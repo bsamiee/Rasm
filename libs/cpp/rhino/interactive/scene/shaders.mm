@@ -146,18 +146,19 @@ auto Shaders::compiled(Vertex vertex, id<MTLFunction> fragment, const Render_pas
 
 auto Shaders::ready(const Render_pass::Format& format) -> void {
     static constexpr auto stages = magic_enum::enum_values<Fragment>();
-    const auto compile = [&] {
+    const auto absent = [&](const Render_pass::Format& wanted) { return !std::ranges::contains(pipelines, wanted, &Pipeline::format); };
+    const auto compile = [&](const Render_pass::Format& wanted) {
         std::array<Pipeline, stages.size()> known{};
         const std::span<Pipeline> rows{known};
         const Shaders& held = *this;
         dispatch_apply(stages.size(), DISPATCH_APPLY_AUTO, ^(std::size_t index) {
             const id<MTLFunction> fragment = held.fragments[index];
             const Vertex vertex = vertex_of(stages[index]);
-            rows[index] = fragment != nil && held.vertices[std::to_underlying(vertex)] != nil ? held.compiled(vertex, fragment, format, MTLBlendFactorOneMinusSourceAlpha) : Pipeline{};
+            rows[index] = fragment != nil && held.vertices[std::to_underlying(vertex)] != nil ? held.compiled(vertex, fragment, wanted, MTLBlendFactorOneMinusSourceAlpha) : Pipeline{};
         });
         pipelines.append_range(known | std::views::filter([](const Pipeline& row) static { return row.fragment != nil; }));
     };
-    std::ranges::contains(pipelines, format, &Pipeline::format) ? void() : compile();
+    std::ranges::for_each(std::views::single(format) | std::views::filter(absent), compile);
 }
 
 auto Shaders::program(Vertex vertex, id<MTLFunction> fragment, const Render_pass::Format& format, MTLBlendFactor destination) -> id<MTLRenderPipelineState> {

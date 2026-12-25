@@ -33,18 +33,20 @@ public sealed record ContentDefinition<TState>(string Caption, string Help, Icon
     public Option<Func<Guid, bool>> Compatible { get; init; }
     public Option<IO<bool>> Defaults { get; init; }
     public Option<Func<TState, IO<Seq<string>>>> Embedded { get; init; }
+}
 
-    public static StateSource<TState> Selected(RowScope scope)
+public static class ContentDefinition {
+    public static StateSource<TState> Selected<TState>(RowScope scope) where TState : notnull
         => new(
-            Held(scope).Map(static held => held.Map(static defined => defined.State)),
+            Held<TState>(scope).Map(static held => held.Map(static defined => defined.State)),
             scope.Document.Fold<DocumentEvent<ContentEvent.Changed>>(ContentEvent.Family.Of<ContentEvent.Changed>(), static (changes, doc) => changes.In(doc))
                 .Choose(static changed => Conversions.Present(changed.Content is IDefinedContent<TState>, changed)).Signal().Feed,
             commit => scope.DocumentIO.Bind(doc => Commits.Commit(doc, commit.Name,
-                from held in Held(scope)
+                from held in Held<TState>(scope)
                 from changed in held.IterM(defined => defined.Change(commit.Change).Map(unit))
                 select unit)).Map(static _ => unit));
 
-    private static IO<Seq<ContentBinding<TState>>> Held(RowScope scope)
+    private static IO<Seq<ContentBinding<TState>>> Held<TState>(RowScope scope) where TState : notnull
         => scope.Mode switch {
             CommitMode.Contents { Selected: var selected } =>
                 selected.Map(static contents => contents.Choose(static content => Optional((content as IDefinedContent<TState>)?.Binding)).Strict()),

@@ -82,11 +82,12 @@ static inline auto strip_coverage(const float position, const float footprint, c
 // --- [ISOLINES]
 
 static inline auto isoline(const float2 field, const float2 widths, const float index_step) -> float {
+    constexpr float2 crowded(0.35F, 0.75F);
     const float2 steps(1.0F, index_step);
     const float2 distances = periodic_distance(field.x / steps) * steps;
-    const float2 resolved = 1.0F - metal::smoothstep(0.35F, 0.75F, field.y / steps);
+    const float2 resolved = 1.0F - metal::smoothstep(crowded.x, crowded.y, field.y / steps);
     const float2 ink = resolved * float2(line_coverage(distances.x, field.y, widths.x), line_coverage(distances.y, field.y, widths.y));
-    return metal::max(ink.x, ink.y) * metal::step(1e-7F, field.y);
+    return metal::max(ink.x, ink.y) * float(field.y > 0.0F);
 }
 
 template <typename Scalar, typename Ramp, typename Gap>
@@ -119,7 +120,7 @@ static inline auto isoline_band(const Scalar scalar, const Ramp ramp, const meta
 template <typename Plate>
 static inline auto print_layers(const float2 paper, const float2 footprint, const float spacing, const float aspect_floor, const Plate& plate) -> float {
     const float scale = metal::max(metal::min(footprint.x, footprint.y), metal::max(footprint.x, footprint.y) * aspect_floor);
-    const float lod = metal::fast::log2(metal::max(scale * spacing, 1e-7F));
+    const float lod = metal::fast::log2(metal::max(scale * spacing, FLT_EPSILON));
     const float pitch = metal::fast::exp2(metal::floor(lod));
     const float2 point = paper / pitch;
     const float2 span = footprint / pitch;
@@ -170,7 +171,7 @@ static inline auto dotted(const float4 paper, const metal_surface_marks marks, c
         const float distance = metal::fast::length(point - metal::round(point));
         const float radius = marks.radius * metal::fast::sqrt(level);
         const float edge = metal::min(0.5F, metal::max(footprint.x, footprint.y));
-        const float disk = field_coverage(distance - radius, metal::max(edge, 1e-6F));
+        const float disk = field_coverage(distance - radius, edge);
         const float mean = disc_coverage(2.0F * radius, 1.0F);
         return metal::mix(disk, mean, metal::smoothstep(0.2F, 0.5F, edge));
     };
@@ -192,7 +193,8 @@ static inline auto surface_print(const metal::texture2d<float, metal::access::re
         const float3 geometric = safe_normalize(metal::cross(safe_normalize(dy), safe_normalize(dx)));
         const float3 supplied = sampled_normal(normals, position, has_normals);
         const bool has_geometric = metal::length_squared(geometric) > 0.0F;
-        const bool use_supplied = metal::length_squared(supplied) > 0.0F && (!has_geometric || metal::abs(metal::dot(supplied, geometric)) > 0.15F);
+        constexpr float least_agreement = 0.15F;
+        const bool use_supplied = metal::length_squared(supplied) > 0.0F && (!has_geometric || metal::abs(metal::dot(supplied, geometric)) > least_agreement);
         const float3 normal = use_supplied ? supplied : has_geometric ? geometric : float3(0.0F, 0.0F, 1.0F);
         const float level = metal::saturate(light());
         const float tone = marks.projection.gamma == 1.0F ? level : metal::powr(level, 1.0F / marks.projection.gamma);

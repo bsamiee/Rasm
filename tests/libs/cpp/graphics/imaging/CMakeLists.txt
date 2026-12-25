@@ -17,25 +17,26 @@ add_executable(
     color/overlays_test.mm
     color/tone_test.mm
     color/transfers_test.mm
+    depth/reprojection_test.mm
+    depth/visibility_test.mm
     filters/cleaning_test.mm
     filters/convolution_test.mm
     filters/edges_test.mm
     filters/kuwahara_test.mm
     filters/local_tone_test.mm
     filters/morphology_test.mm
-    filters/outlines_test.mm
     filters/neural_network_test.mm
-    print/drafting_test.mm
-    depth/reprojection_test.mm
-    depth/visibility_test.mm
+    filters/outlines_test.mm
     lens/bloom_test.mm
     lens/defocus_test.mm
     lens/flares_test.mm
     lens/point_spread_test.mm
+    media/codecs_test.mm
     media/displays_test.mm
     media/glitch_test.mm
     media/video_signals_test.mm
     present/present_test.mm
+    print/drafting_test.mm
     procedural/atmosphere_test.mm
     procedural/cells_test.mm
     procedural/particles_test.mm

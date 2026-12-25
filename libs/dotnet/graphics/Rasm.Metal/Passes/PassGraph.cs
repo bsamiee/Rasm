@@ -179,7 +179,7 @@ internal sealed class PassGraph {
 
         Option<Work> Merged(Work outer)
             => (inner.Work, outer) switch {
-                (Work.FusedChain before, Work.FusedChain after) when Reads(after.Source) && !after.Steps.Exists(Binds)
+                (Work.FusedChain before, Work.FusedChain after) when before.Steps.Count + after.Steps.Count <= (int)Color_program_limit.steps && Reads(after.Source) && !after.Steps.Exists(Binds)
                     => new Work.FusedChain(before.Source, Joined(before.Steps, after.Steps)),
                 (Work.Layers below, Work.Layers above) when below.Drawn.Count + above.Drawn.Count <= (int)Composited_limit.layers && Reads(above.Backdrop) && !above.Drawn.Exists(drawn => Reads(drawn.Layer) || Binds(drawn.Blend))
                     => new Work.Layers(below.Backdrop, below.Drawn + above.Drawn),
@@ -233,7 +233,7 @@ internal sealed class PassGraph {
                 guide, _supplied.Bind(held => held.Guides.Find(guide.Role)).Map<Work>(static pixels => new Work.Data(new ImageSource.Frame(pixels))).IfNone(() =>
                     new Work.Supplied(Some(guide.Role)))),
             PixelPass.Image image => Lower(image, new Work.Data(image.Source)),
-            PixelPass.Point { Transform: ColorTransform.Sequence sequence } point when !sequence.Statistics.IsEmpty
+            PixelPass.Point { Transform: ColorTransform.Sequence sequence } point when !sequence.Statistics.IsEmpty || ColorSteps(sequence, point.Input).Count > (int)Color_program_limit.steps
                 => Digest(sequence.Steps.Fold(point.Input, static (pass, step) => new PixelPass.Point(pass, step))),
             PixelPass.Point point => ColorSteps(point.Transform, point.Input) switch {
                 [] => Digest(point.Input),
@@ -242,6 +242,7 @@ internal sealed class PassGraph {
             PixelPass.Positional positional => positional.Operation switch {
                 PositionalOperation.Unpremultiply when positional.Input is PixelPass.Positional { Operation: PositionalOperation.Premultiply } paired => Digest(paired.Input),
                 PositionalOperation.EdgeSource { Source: EdgeSource.Color } => Digest(positional.Input),
+                PositionalOperation.Halftone halftone => PixelKernels.Positional(halftone, positional.Input).Bind(step => Lower(positional, new Work.FusedChain(positional.Input, Straight(positional.Input, [step])))),
                 var operation => PixelKernels.Positional(operation, positional.Input).Bind(step => Lower(positional, new Work.FusedChain(positional.Input, [step]))),
             },
             PixelPass.Filtered filtered => Lower(filtered, Filtering.Plan(filtered)),

@@ -3,12 +3,12 @@
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 #else
-#include <simd/vector_types.h>
 #include <stdint.h>
 #endif
 
 #include "../../shading/color.h"
 #include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
 #include "../../shading/projections.h"
 #ifdef __METAL_VERSION__
 #include "../../shading/transport.h"

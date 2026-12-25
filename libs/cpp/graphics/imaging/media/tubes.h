@@ -1,8 +1,8 @@
 #pragma once
 
-#include "displays.h"
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
+#include "displays.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -43,14 +43,18 @@ static_assert(sizeof(Display_tube) == 788U && alignof(Display_tube) == 4U);
 PRESET Display_layout display_layout_aperture_grille = {.aspect = 1.0F, .triad = {1.0F / 3.0F, 0.0F}, .count = 1U, .apertures = {{.center = {1.0F / 6.0F, 0.5F}, .half_extent = {0.125F, 0.5F}}}};
 
 PRESET Display_layout display_layout_slot_mask = {
-    .aspect = 0.5F, .triad = {1.0F / 6.0F, 0.0F}, .staggered = 1U, .count = 1U, .apertures = {{.center = {1.0F / 12.0F, 0.25F}, .half_extent = {0.0645F, 0.215F}, .corner = 0.03F}}};
+    .aspect = 0.5F, .triad = {1.0F / 6.0F, 0.0F}, .staggered = 1U, .count = 1U, .apertures = {{.center = {1.0F / 12.0F, 0.25F}, .half_extent = {0.0645F, 0.215F}, .corner = 0.03F}}
+};
 
 PRESET Display_layout display_layout_dot_mask = {
-    .aspect = 1.7320508F, .triad = {-0.5F, -1.7320508F / 6.0F}, .staggered = 1U, .count = 1U, .apertures = {{.center = {0.5F, 1.7320508F / 6.0F}, .half_extent = {0.24F, 0.24F}, .corner = 0.24F}}};
+    .aspect = 1.7320508F, .triad = {-0.5F, -1.7320508F / 6.0F}, .staggered = 1U, .count = 1U, .apertures = {{.center = {0.5F, 1.7320508F / 6.0F}, .half_extent = {0.24F, 0.24F}, .corner = 0.24F}}
+};
 
 // --- [PHOSPHORS]
 
-PRESET Display_phosphor display_phosphor_smpte_c = {.decay = {4.3e-4F, 6e-5F, 3e-5F}, .primaries = {.red = {0.63F, 0.34F}, .green = {0.31F, 0.595F}, .blue = {0.155F, 0.07F}, .white = {0.3127F, 0.329F}}};
+PRESET Display_phosphor display_phosphor_smpte_c = {
+    .decay = {4.3e-4F, 6e-5F, 3e-5F}, .primaries = {.red = {0.63F, 0.34F}, .green = {0.31F, 0.595F}, .blue = {0.155F, 0.07F}, .white = {0.3127F, 0.329F}}
+};
 PRESET Display_phosphor display_phosphor_ebu = {.decay = {4.3e-4F, 6e-5F, 3e-5F}, .primaries = {.red = {0.64F, 0.33F}, .green = {0.29F, 0.6F}, .blue = {0.15F, 0.06F}, .white = {0.3127F, 0.329F}}};
 PRESET Display_phosphor display_phosphor_p22 = {.decay = {4.3e-4F, 6e-5F, 3e-5F}, .primaries = {.red = {0.625F, 0.34F}, .green = {0.28F, 0.605F}, .blue = {0.155F, 0.07F}, .white = {0.3127F, 0.329F}}};
 PRESET Display_phosphor display_phosphor_p1 = {.decay = {0.0104F, 0.0104F, 0.0104F}, .primaries = {.white = {0.218F, 0.712F}}};
@@ -67,40 +71,133 @@ PRESET Display_glass display_glass_etched = {.thickness = 0.009F, .index = 1.54F
 // --- [MACHINES]
 
 PRESET Display_tube display_tube_pvm_20m4u = {
-    .screen = {.face = {.size = {0.386F, 0.2895F}, .curvature = {1.11F, 0.0F}, .corner = 0.004F, .bezel = 0.02F, .frame = {0.03F, 0.03F, 0.032F}, .gloss = 0.06F, .glass = display_glass_tinted}, .rate = 29.97F, .pitch = 3.1e-4F, .layout = display_layout_aperture_grille},
-    .phosphor = display_phosphor_smpte_c, .lines = 480U, .fields = 2U, .spot = {4.5e-4F, 9.5e-4F}, .red = {2e-5F, 0.0F}, .blue = {-2e-5F, 0.0F}, .misconvergence = 3.0F, .backscatter = 0.03F, .haze = 0.02F};
+    .screen =
+        {.face = {.size = {0.386F, 0.2895F}, .curvature = {1.11F, 0.0F}, .corner = 0.004F, .bezel = 0.02F, .frame = {0.03F, 0.03F, 0.032F}, .gloss = 0.06F, .glass = display_glass_tinted},
+            .rate = 29.97F,
+            .pitch = 3.1e-4F,
+            .layout = display_layout_aperture_grille},
+    .phosphor = display_phosphor_smpte_c,
+    .lines = 480U,
+    .fields = 2U,
+    .spot = {4.5e-4F, 9.5e-4F},
+    .red = {2e-5F, 0.0F},
+    .blue = {-2e-5F, 0.0F},
+    .misconvergence = 3.0F,
+    .backscatter = 0.03F,
+    .haze = 0.02F
+};
 
 PRESET Display_tube display_tube_gdm_fw900 = {
-    .screen = {.face = {.size = {0.4821F, 0.3082F}, .corner = 0.003F, .bezel = 0.015F, .frame = {0.12F, 0.12F, 0.13F}, .gloss = 0.05F, .glass = display_glass_tinted}, .rate = 85.0F, .pitch = 2.5e-4F, .layout = display_layout_aperture_grille},
-    .phosphor = display_phosphor_p22, .lines = 1200U, .spot = {2.5e-4F, 3.8e-4F}, .red = {1e-5F, 0.0F}, .blue = {-1e-5F, 0.0F}, .misconvergence = 4.0F, .backscatter = 0.02F, .haze = 0.012F};
+    .screen =
+        {.face = {.size = {0.4821F, 0.3082F}, .corner = 0.003F, .bezel = 0.015F, .frame = {0.12F, 0.12F, 0.13F}, .gloss = 0.05F, .glass = display_glass_tinted},
+            .rate = 85.0F,
+            .pitch = 2.5e-4F,
+            .layout = display_layout_aperture_grille},
+    .phosphor = display_phosphor_p22,
+    .lines = 1200U,
+    .spot = {2.5e-4F, 3.8e-4F},
+    .red = {1e-5F, 0.0F},
+    .blue = {-1e-5F, 0.0F},
+    .misconvergence = 4.0F,
+    .backscatter = 0.02F,
+    .haze = 0.012F
+};
 
 PRESET Display_tube display_tube_1084s = {
-    .screen = {.face = {.size = {0.27F, 0.2F}, .curvature = {1.33F, 1.33F}, .corner = 0.012F, .bezel = 0.02F, .frame = {0.55F, 0.52F, 0.45F}, .gloss = 0.05F, .glass = display_glass_etched}, .rate = 59.94F, .pitch = 8.4e-4F, .layout = display_layout_slot_mask},
-    .phosphor = display_phosphor_ebu, .lines = 240U, .spot = {5e-4F, 1.1e-3F}, .red = {5e-5F, 3e-5F}, .blue = {-5e-5F, -2e-5F}, .misconvergence = 4.0F, .backscatter = 0.05F, .haze = 0.04F};
+    .screen =
+        {.face = {.size = {0.27F, 0.2F}, .curvature = {1.33F, 1.33F}, .corner = 0.012F, .bezel = 0.02F, .frame = {0.55F, 0.52F, 0.45F}, .gloss = 0.05F, .glass = display_glass_etched},
+            .rate = 59.94F,
+            .pitch = 8.4e-4F,
+            .layout = display_layout_slot_mask},
+    .phosphor = display_phosphor_ebu,
+    .lines = 240U,
+    .spot = {5e-4F, 1.1e-3F},
+    .red = {5e-5F, 3e-5F},
+    .blue = {-5e-5F, -2e-5F},
+    .misconvergence = 4.0F,
+    .backscatter = 0.05F,
+    .haze = 0.04F
+};
 
 PRESET Display_tube display_tube_ibm_5153 = {
-    .screen = {.face = {.size = {0.245F, 0.18F}, .curvature = {1.67F, 1.67F}, .corner = 0.012F, .bezel = 0.025F, .frame = {0.5F, 0.47F, 0.4F}, .gloss = 0.05F, .glass = display_glass_etched}, .rate = 59.92F, .pitch = 4.3e-4F, .layout = display_layout_dot_mask},
-    .phosphor = display_phosphor_p22, .lines = 200U, .spot = {4e-4F, 8e-4F}, .red = {8e-5F, 5e-5F}, .blue = {-7e-5F, -4e-5F}, .misconvergence = 4.0F, .backscatter = 0.05F, .haze = 0.04F};
+    .screen =
+        {.face = {.size = {0.245F, 0.18F}, .curvature = {1.67F, 1.67F}, .corner = 0.012F, .bezel = 0.025F, .frame = {0.5F, 0.47F, 0.4F}, .gloss = 0.05F, .glass = display_glass_etched},
+            .rate = 59.92F,
+            .pitch = 4.3e-4F,
+            .layout = display_layout_dot_mask},
+    .phosphor = display_phosphor_p22,
+    .lines = 200U,
+    .spot = {4e-4F, 8e-4F},
+    .red = {8e-5F, 5e-5F},
+    .blue = {-7e-5F, -4e-5F},
+    .misconvergence = 4.0F,
+    .backscatter = 0.05F,
+    .haze = 0.04F
+};
 
 PRESET Display_tube display_tube_television_27_inch = {
-    .screen = {.face = {.size = {0.549F, 0.411F}, .curvature = {0.91F, 0.91F}, .corner = 0.025F, .bezel = 0.03F, .frame = {0.012F, 0.012F, 0.013F}, .gloss = 0.08F, .glass = display_glass_clear}, .rate = 29.97F, .pitch = 1.5e-3F, .layout = display_layout_slot_mask},
-    .phosphor = display_phosphor_p22, .lines = 480U, .fields = 2U, .spot = {7e-4F, 1.5e-3F}, .red = {1e-4F, 1e-4F}, .blue = {-8e-5F, -1e-4F}, .misconvergence = 8.0F, .backscatter = 0.06F, .haze = 0.05F};
+    .screen =
+        {.face = {.size = {0.549F, 0.411F}, .curvature = {0.91F, 0.91F}, .corner = 0.025F, .bezel = 0.03F, .frame = {0.012F, 0.012F, 0.013F}, .gloss = 0.08F, .glass = display_glass_clear},
+            .rate = 29.97F,
+            .pitch = 1.5e-3F,
+            .layout = display_layout_slot_mask},
+    .phosphor = display_phosphor_p22,
+    .lines = 480U,
+    .fields = 2U,
+    .spot = {7e-4F, 1.5e-3F},
+    .red = {1e-4F, 1e-4F},
+    .blue = {-8e-5F, -1e-4F},
+    .misconvergence = 8.0F,
+    .backscatter = 0.06F,
+    .haze = 0.05F
+};
 
 PRESET Display_tube display_tube_delta_gun = {
-    .screen = {.face = {.size = {0.404F, 0.303F}, .curvature = {1.54F, 1.54F}, .corner = 0.045F, .bezel = 0.03F, .frame = {0.08F, 0.045F, 0.025F}, .gloss = 0.06F, .glass = display_glass_clear}, .rate = 29.97F, .pitch = 6e-4F, .layout = display_layout_dot_mask},
-    .phosphor = display_phosphor_p22, .lines = 480U, .fields = 2U, .spot = {7e-4F, 1.8e-3F}, .red = {2.5e-4F, 1.5e-4F}, .blue = {-2e-4F, -1.2e-4F}, .misconvergence = 4.0F, .backscatter = 0.09F, .haze = 0.06F};
+    .screen =
+        {.face = {.size = {0.404F, 0.303F}, .curvature = {1.54F, 1.54F}, .corner = 0.045F, .bezel = 0.03F, .frame = {0.08F, 0.045F, 0.025F}, .gloss = 0.06F, .glass = display_glass_clear},
+            .rate = 29.97F,
+            .pitch = 6e-4F,
+            .layout = display_layout_dot_mask},
+    .phosphor = display_phosphor_p22,
+    .lines = 480U,
+    .fields = 2U,
+    .spot = {7e-4F, 1.8e-3F},
+    .red = {2.5e-4F, 1.5e-4F},
+    .blue = {-2e-4F, -1.2e-4F},
+    .misconvergence = 4.0F,
+    .backscatter = 0.09F,
+    .haze = 0.06F
+};
 
 PRESET Display_tube display_tube_macintosh = {
-    .screen = {.face = {.size = {0.178F, 0.119F}, .curvature = {2.0F, 2.0F}, .corner = 0.006F, .bezel = 0.02F, .frame = {0.52F, 0.49F, 0.42F}, .gloss = 0.05F, .glass = display_glass_clear}, .rate = 60.15F},
-    .phosphor = display_phosphor_p4, .lines = 342U, .spot = {3e-4F, 4.5e-4F}, .backscatter = 0.05F, .haze = 0.03F};
+    .screen =
+        {.face = {.size = {0.178F, 0.119F}, .curvature = {2.0F, 2.0F}, .corner = 0.006F, .bezel = 0.02F, .frame = {0.52F, 0.49F, 0.42F}, .gloss = 0.05F, .glass = display_glass_clear}, .rate = 60.15F},
+    .phosphor = display_phosphor_p4,
+    .lines = 342U,
+    .spot = {3e-4F, 4.5e-4F},
+    .backscatter = 0.05F,
+    .haze = 0.03F
+};
 
 PRESET Display_tube display_tube_ibm_5151 = {
-    .screen = {.face = {.size = {0.224F, 0.15F}, .curvature = {1.67F, 1.67F}, .corner = 0.01F, .bezel = 0.025F, .frame = {0.5F, 0.47F, 0.4F}, .gloss = 0.05F, .glass = display_glass_etched}, .rate = 50.0F},
-    .phosphor = display_phosphor_p39, .lines = 350U, .spot = {3e-4F, 5e-4F}, .backscatter = 0.05F, .haze = 0.04F};
+    .screen =
+        {.face = {.size = {0.224F, 0.15F}, .curvature = {1.67F, 1.67F}, .corner = 0.01F, .bezel = 0.025F, .frame = {0.5F, 0.47F, 0.4F}, .gloss = 0.05F, .glass = display_glass_etched}, .rate = 50.0F},
+    .phosphor = display_phosphor_p39,
+    .lines = 350U,
+    .spot = {3e-4F, 5e-4F},
+    .backscatter = 0.05F,
+    .haze = 0.04F
+};
 
 PRESET Display_tube display_tube_amber_terminal = {
-    .screen = {.face = {.size = {0.224F, 0.15F}, .curvature = {1.67F, 1.67F}, .corner = 0.01F, .bezel = 0.025F, .frame = {0.3F, 0.28F, 0.24F}, .gloss = 0.05F, .glass = display_glass_etched}, .rate = 60.0F},
-    .phosphor = display_phosphor_p3, .lines = 240U, .spot = {3.5e-4F, 6e-4F}, .backscatter = 0.05F, .haze = 0.04F};
+    .screen =
+        {.face = {.size = {0.224F, 0.15F}, .curvature = {1.67F, 1.67F}, .corner = 0.01F, .bezel = 0.025F, .frame = {0.3F, 0.28F, 0.24F}, .gloss = 0.05F, .glass = display_glass_etched}, .rate = 60.0F},
+    .phosphor = display_phosphor_p3,
+    .lines = 240U,
+    .spot = {3.5e-4F, 6e-4F},
+    .backscatter = 0.05F,
+    .haze = 0.04F
+};
 
 #ifdef __METAL_VERSION__
 

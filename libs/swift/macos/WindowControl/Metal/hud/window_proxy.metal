@@ -57,22 +57,33 @@ template <typename Capture>
 Window_picture(Capture, const device overlay_window_proxy_uniforms&, const device overlay_window_proxy_instance&) -> Window_picture<Capture>;
 
 template <typename Picture>
-struct Leaving_picture {
+struct Placed_picture {
     Picture picture;
     float2 origin;
     float2 scale;
 
-    auto first(const float2 uv, const metal::float2x2 steps = metal::float2x2(0.0F)) const -> float4 { return picture(origin + uv * scale, {steps[0] * scale, steps[1] * scale}); }
+    auto operator()(const float2 uv, const metal::float2x2 steps = metal::float2x2(0.0F)) const -> float4 { return picture(origin + uv * scale, {steps[0] * scale, steps[1] * scale}); }
+};
 
-    auto second(const float2, const metal::float2x2 = metal::float2x2(0.0F)) const -> float4 { return float4(0.0F); }
+template <typename Picture>
+Placed_picture(Picture, float2, float2) -> Placed_picture<Picture>;
+
+struct Clear_picture {
+    auto operator()(const float2, const metal::float2x2 = metal::float2x2(0.0F)) const -> float4 { return float4(0.0F); }
+};
+
+template <typename Leaving>
+struct Leaving_picture {
+    Leaving first;
+    Clear_picture second = {};
 
     auto map(const float2) const -> float4 { return float4(0.0F); }
 
     auto coverage(const shader_coverage, const float2) const -> float { return 0.0F; }
 };
 
-template <typename Picture>
-Leaving_picture(Picture, float2, float2) -> Leaving_picture<Picture>;
+template <typename Leaving>
+Leaving_picture(Leaving) -> Leaving_picture<Leaving>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -141,14 +152,14 @@ static inline auto proxy_funnel(const overlay_window_proxy_uniforms& uniforms, c
     const Window_picture picture{capture, uniforms, window};
 
     const auto ordered = [&] {
-        const Leaving_picture pictures{picture, float2(0.0F), float2(1.0F)};
+        const Leaving_picture pictures{picture};
         return pair_transition(
             progress, [&](const bool gone) { return gone ? float4(0.0F) : picture(uv); }, [&] { return window.order(Transition_location{.uv = uv, .extent = size, .pixel = float2(pixel), .progress = progress}, pictures); });
     };
     const auto filmed = [&] {
         const float4 margins = proxy_margins(uniforms, window.shadow_pad) + 2.0F * pixel;
         const float2 extent = size + margins.xy + margins.zw;
-        const Leaving_picture pictures{picture, -margins.xy / size, extent / size};
+        const Leaving_picture pictures{Placed_picture{picture, -margins.xy / size, extent / size}};
         const Transition_location at{.uv = (in.point - window.bounds.xy + margins.xy) / extent, .extent = extent, .pixel = float2(pixel), .progress = 0.5F * progress};
         return progress > 0.0F ? (1.0F - progress) * window.camera(at, pictures) : picture(uv);
     };

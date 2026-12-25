@@ -111,9 +111,8 @@ static inline auto veined(const material_venation veins, const Surface_location 
     const auto run = [&](const Dual<2> away, const float diameter, const float gap, const float span) {
         const float radius = 0.5F * diameter;
         const float seen = noise_visibility(pixel / span);
-        const Dual<2> fall = away * (1.0F / metal::max(radius, finest));
         const float steepness = metal::sqrt(M_PI_2_F) / (metal::max(radius, finest) * gap);
-        return Leaf_veins{mix(Dual<2>(metal::min(diameter / gap, 1.0F)), coverage(away - radius) - coverage(away + radius), seen), (exp(-(fall * fall)) * seen + at.hidden(steepness, seen)) * diameter, 0.0F, 0.0F, metal::max(metal::abs(away.value) - radius, 0.0F)};
+        return Leaf_veins{mix(Dual<2>(metal::min(diameter / gap, 1.0F)), coverage(away - radius) - coverage(away + radius), seen), (mound(away, radius, pixel) * seen + at.hidden(steepness, seen)) * diameter, 0.0F, 0.0F, metal::max(metal::abs(away.value) - radius, 0.0F)};
     };
     const Dual<2> lean = place.beside * veins.curl + 1.0F / metal::tan(veins.angle);
     const Dual<2> climbed = place.beside * (place.beside * (0.5F * veins.curl) + 1.0F / metal::tan(veins.angle));
@@ -150,7 +149,7 @@ static inline auto thin_walled(const metal_surface_properties surface, const sha
     const float passed = metal::max3(light.transmitted.x, light.transmitted.y, light.transmitted.z);
     const float share = safe_div(passed, passed + returned);
     return with<&metal_surface_properties::base, &metal_surface_properties::subsurface, &metal_surface_properties::subsurface_radius, &metal_surface_properties::thin_wall>(
-        surface, float4(safe_div(light.reflected, float3(1.0F - share)), 1.0F), float4(safe_div(light.transmitted, float3(share)), share), float4(surface.subsurface_radius.rgb, 1.0F), 1.0F);
+        surface, float4(metal::min(safe_div(light.reflected, float3(1.0F - share)), 1.0F), 1.0F), float4(safe_div(light.transmitted, float3(share)), share), float4(surface.subsurface_radius.rgb, 1.0F), 1.0F);
 }
 
 inline auto material_leaf::operator()(const Surface_state held) const -> Surface_state {

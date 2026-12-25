@@ -20,23 +20,8 @@ public sealed partial class SpotFunction {
 }
 
 [SmartEnum<string>]
-public sealed partial class Separation {
-    public static readonly Separation Mono = new("mono");
-    public static readonly Separation Process = new("process");
-}
-
-[SmartEnum<string>]
 public sealed partial class GlyphColoring {
     public static readonly GlyphColoring Input = new("input");
     public static readonly GlyphColoring Text = new("text");
     public static readonly GlyphColoring PerCell = new("per-cell");
-}
-
-public sealed record HalftoneScreen(Angle Angle, float U = 0f, float V = 0f) {
-    public static HalftoneScreen Default { get; } = new(Angle.FromDegrees(45d));
-    public static HalftoneScreen Cyan { get; } = new(Angle.FromDegrees(15d));
-    public static HalftoneScreen Magenta { get; } = new(Angle.FromDegrees(75d));
-    public static HalftoneScreen Yellow { get; } = new(Angle.Zero);
-
-    public Matrix3x2 Frame(double pitch) => Matrix3x2.CreateScale((float)(1d / pitch)) * Matrix3x2.CreateRotation(-(float)Angle.Radians) with { Translation = new(U, V) };
 }

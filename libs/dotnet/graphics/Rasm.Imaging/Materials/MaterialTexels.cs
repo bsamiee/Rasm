@@ -38,9 +38,24 @@ public static class MaterialTexels {
     }
 
     extension(metal_surface_properties surface) {
-        public RoughnessLobe SpecularLobe
-            => RoughnessLobe.Of(float.RootN(float.Lerp(
-                float.Pow(surface.roughness, 4f), float.Pow(float.Lerp(surface.roughness, 1f, surface.haze_spread), 4f), surface.haze), 4), surface.anisotropy);
+        private Seq<(float Roughness, Vector64<float> Moment, float Share)> Highlights
+            => [
+                (surface.roughness, surface.anisotropy, 1f - surface.haze),
+                (float.Lerp(surface.roughness, 1f, surface.haze_spread), (1f - 2f * surface.haze_crossing) * surface.anisotropy, surface.haze),
+            ];
+
+        public Seq<(RoughnessLobe Lobe, float Share)> SpecularLobes
+            => surface.Highlights.Filter(static lobe => lobe.Share > 0f).Map(static lobe => (RoughnessLobe.Of(lobe.Roughness, lobe.Moment), lobe.Share)).Strict();
+
+        public RoughnessLobe SpecularLobe {
+            get {
+                (float spread, Vector64<float> moment) = surface.Highlights.Fold((Spread: 0f, Moment: Vector64<float>.Zero), static (sum, lobe) => {
+                    float share = lobe.Share * float.Pow(lobe.Roughness, 4f);
+                    return (sum.Spread + share, sum.Moment + share * lobe.Moment);
+                });
+                return RoughnessLobe.Of(float.RootN(spread, 4), spread > 0f ? moment / spread : surface.anisotropy);
+            }
+        }
 
         public RoughnessLobe CoatLobe => RoughnessLobe.Of(surface.coat_roughness, surface.coat_anisotropy);
     }

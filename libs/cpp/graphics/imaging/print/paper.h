@@ -203,47 +203,6 @@ static inline auto swell(const float2 point, const float2 size, const float angl
     return {noise.w, metal::transpose(frame) * (noise.xy / size)};
 }
 
-static inline auto roughened(const float2 point, const float size, const float texel, const uint field, const float falloff = 0.8F) -> float {
-    constexpr uint octaves = 7U;
-    const float4 sums = fold(Steps<octaves>(), float4(0.0F), [&](const uint octave, const float4 held) {
-        const float finer = metal::exp2(float(octave));
-        const float weight = metal::exp2(-falloff * float(octave));
-        const float seen = noise_visibility(texel * finer / size);
-        return held + float4(seen > 0.0F ? weight * seen * gradient_noise(point * finer / size, branch(field, octave)) : 0.0F, weight * weight, 0.0F, 0.0F);
-    });
-    return sums.x / (noise_deviation * metal::sqrt(sums.y));
-}
-
-// --- [MARKS]
-
-template <typename Mark>
-static inline auto strewn(const float2 point, const float cell, const uint field, const Mark mark) -> float {
-    const float2 at = point / cell;
-    const int2 home = int2(metal::floor(at));
-    return fold(Steps<9U>(), 0.0F, [&](const uint index, const float held) {
-        const int2 owner = home + int2(int(index % 3U), int(index / 3U)) - 1;
-        const float4 drawn = unit_draws(int4(owner, 0, 0), field);
-        return metal::max(held, mark((at - float2(owner) - drawn.xy) * cell, drawn.zw, cell));
-    });
-}
-
-static inline auto speck(const float2 offset, const float2 drawn, const float cell, const float size, const float texel) -> float {
-    const float radius = metal::min(0.5F * size * metal::exp(mark_size_spread * normal_quantile(drawn.x)), 0.5F * cell);
-    const float2 along = rotation(math_tau * drawn.y) * offset;
-    const float angle = metal::precise::atan2(along.y, along.x);
-    const float outline = radius * (1.0F + 0.3F * metal::cos(2.0F * angle) + 0.15F * metal::cos(5.0F * angle + math_tau * drawn.x));
-    const float share = metal::min(1.0F, M_PI_F * radius * radius / (texel * texel));
-    return share * field_coverage(metal::length(offset) - metal::max(outline, 0.5F * texel), texel);
-}
-
-static inline auto hair(const float2 offset, const float2 drawn, const float cell, const float length, const float thickness, const float texel) -> float {
-    const float reach = metal::min(0.5F * length, 0.7F * cell);
-    const float2 along = rotation(math_tau * drawn.x) * offset;
-    const float bend = (2.0F * drawn.y - 1.0F) / reach;
-    const float distance = metal::abs(along.y - bend * along.x * along.x * (1.0F + along.x / reach)) * metal::rsqrt(1.0F + metal::pow(2.0F * bend * along.x, 2.0F));
-    return field_stroke(distance, thickness, texel) * field_coverage(metal::abs(along.x) - reach, texel);
-}
-
 // --- [CREASES]
 
 static inline auto creased(const Creased_sheet sheet, const Paper_fold crease, const float relaxation, const float fibers) -> Creased_sheet {
@@ -314,8 +273,6 @@ static inline auto ragged_depths(const float4 reach, const float2 point, const f
 }
 
 static inline auto least(const float4 values) -> float { return metal::min(metal::min(values.x, values.y), metal::min(values.z, values.w)); }
-
-static inline auto tide_mark(const float distance, const float width) -> float { return metal::exp(-metal::abs(distance) / width); }
 
 static inline auto scorched(const Paper_burn burn, const float depth, const float tide_width) -> float {
     const float reach = safe_div(depth, burn.scorch, 1.0F);

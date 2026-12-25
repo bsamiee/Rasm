@@ -20,7 +20,8 @@ class MaterialLibraryHook(BuildHookInterface[BuilderConfig]):
     def initialize(self, version: str, build_data: dict[str, dict[str, str]]) -> None:
         """Takes the shaders built last with the files beside them."""
         held = Path(self.root, _PACKED)
-        built = (path for parent in held.parents for path in parent.glob(".artifacts/cmake/*/rasm-material-shaders/*.metallib"))
+        projects: list[str] = self.config["projects"]
+        built = (path for parent in held.parents for name in projects for path in parent.glob(f".artifacts/cmake/*/{name}/*.metallib"))
         shaders = held if held.exists() else max(built, key=lambda path: path.stat().st_mtime, default=None)
         target = Path("rasm/textures", _PACKED) if self.target_name == "wheel" else _PACKED
         if shaders is not None and version == "standard":

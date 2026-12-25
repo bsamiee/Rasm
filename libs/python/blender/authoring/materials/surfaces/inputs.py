@@ -1,11 +1,16 @@
-"""Shader socket types, fallback values and multiplication of literal or connected factors."""
+"""Shader socket types, fallback values and arithmetic on literal or connected terms."""
 
-from typing import Annotated, overload
+from collections.abc import Callable
+from typing import Annotated, overload, TYPE_CHECKING
 
 import bpy
 import msgspec
 
-from rasm.nodes.expressions.terms import clamped, Expr, math, Scalar, Term
+from rasm.nodes.expressions.lowering import folded
+from rasm.nodes.expressions.terms import clamped, elementwise, Expr, Scalar, Term
+
+if TYPE_CHECKING:
+    from bpy.stub_internal import rna_enums
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -21,23 +26,27 @@ def value_or[T](value: T | None, default: T, /) -> T:
     return default if value is None else value
 
 
+def given[T, R](apply: Callable[[T], R], value: T | None, /) -> R | None:
+    """Applies a function to a stated value, leaving an absent one absent."""
+    return None if value is None else apply(value)
+
+
+@overload
+def arithmetic(operation: "rna_enums.NodeMathItems", /, *operands: Scalar) -> Scalar: ...
+@overload
+def arithmetic(operation: "rna_enums.NodeMathItems", /, *operands: Term) -> Term: ...
+def arithmetic(operation: "rna_enums.NodeMathItems", /, *operands: Term) -> Term:
+    """Computes an operation on literals, or on connected terms the node that remains once those deciding nothing are left out."""
+    return folded(elementwise(operation, *operands))
+
+
 @overload
 def product(first: Scalar, second: Scalar, /) -> Scalar: ...
 @overload
 def product(first: Term, second: Term, /) -> Term: ...
 def product(first: Term, second: Term, /) -> Term:
-    """Multiplies scalar terms and folds literal identities."""
-    match first, second:
-        case (0.0, _) | (_, 0.0 | None):
-            return 0.0
-        case 1.0, _:
-            return second
-        case _, 1.0:
-            return first
-        case ((int() | float()), (int() | float())):
-            return first * second
-        case _:
-            return math("MULTIPLY", first, second)
+    """Multiplies two terms."""
+    return arithmetic("MULTIPLY", first, second)
 
 
 @overload
@@ -51,4 +60,4 @@ def unit_factor(value: Term, /) -> Expr | float:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Color", "Factor", "Ior", "product", "unit_factor"]
+__all__ = ["Color", "Factor", "Ior", "arithmetic", "given", "product", "unit_factor"]

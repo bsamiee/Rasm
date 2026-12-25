@@ -15,8 +15,10 @@ struct Tangent_plane {
     float3 outward;
 
     auto tilted(const float2 slope) const -> float3 {
-        const float3 upright = safe_normalize(metal::cross(down, across));
-        const float3 normal = safe_normalize(metal::cross(down + slope.y * upright, across + slope.x * upright));
+        const float3 turned = metal::cross(down, across);
+        const float hand = metal::copysign(1.0F, metal::dot(turned, outward));
+        const float3 upright = hand * safe_normalize(turned);
+        const float3 normal = hand * safe_normalize(metal::cross(down + slope.y * upright, across + slope.x * upright));
         return metal::any(normal != 0.0F) ? normal : outward;
     }
 };

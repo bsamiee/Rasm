@@ -33,7 +33,8 @@ auto formed(const limits::Subject& subject, const std::vector<std::byte>& record
 
 auto records(const limits::Subject& subject) -> std::vector<std::pair<std::string, std::vector<std::byte>>> {
     const auto read = [&](const limits::Preset& preset) { return std::pair{std::string{preset.name}, limits::recorded(subject, preset)}; };
-    const auto least = std::ranges::fold_left(subject.controls, std::vector<std::byte>(subject.size), [](std::vector<std::byte> held, const limits::Control& control) { return limits::with(std::move(held), control, control.least); });
+    const auto least = std::ranges::fold_left(
+        subject.controls, std::vector<std::byte>(subject.size), [](std::vector<std::byte> held, const limits::Control& control) { return limits::with(std::move(held), control, control.least); });
     return subject.presets.empty() ? std::vector{std::pair{std::string{"every control at its least"}, least}} : subject.presets | std::views::transform(read) | std::ranges::to<std::vector>();
 }
 
@@ -42,8 +43,9 @@ auto records(const limits::Subject& subject) -> std::vector<std::pair<std::strin
 auto expect_bounded_at_limits(const limits::Subject& subject) -> void {
     struct Fault {
         limits::Outlier worst;
-        std::vector<std::string> presets;
+        std::set<std::string> presets;
     };
+
     std::map<std::pair<std::string, std::string>, Fault> faults;
     const auto judged = [&](const std::string& preset, const std::string& change, const std::vector<std::byte>& record, const limits::Site& site) {
         INFO(std::format("{} {} with {} at {}", subject.name, preset, change, site.name));
@@ -53,7 +55,7 @@ auto expect_bounded_at_limits(const limits::Subject& subject) -> void {
     const auto noted = [&](const std::string& preset, const std::string& change, const limits::Outlier& found) {
         auto& [worst, presets] = faults.try_emplace({change, found.property}, found).first->second;
         worst = std::ranges::max(worst, found, {}, &limits::Outlier::excess);
-        presets.empty() || presets.back() != preset ? presets.push_back(preset) : void();
+        presets.insert(preset);
     };
     std::ranges::for_each(records(subject) | std::views::enumerate, [&](const auto& row) {
         const auto& [at, held] = row;
@@ -71,14 +73,22 @@ auto expect_bounded_at_limits(const limits::Subject& subject) -> void {
                 const auto& [end, value] = limit;
                 const auto change = std::format("{} = {}", control.path, static_cast<float>(value));
                 const auto& site = sites[static_cast<std::size_t>(at + index + end) % sites.size()];
-                std::ranges::for_each(judged(preset, change, limits::with(record, control, value), site) | std::views::filter([&](const limits::Outlier& found) { return !own.contains(found.property); }),
+                std::ranges::for_each(
+                    judged(preset, change, limits::with(record, control, value), site) | std::views::filter([&](const limits::Outlier& found) { return !own.contains(found.property); }),
                     [&](const limits::Outlier& found) { noted(preset, change, found); });
             });
         });
     });
     std::ranges::for_each(faults, [&](const auto& fault) {
         const auto& [key, held] = fault;
-        UNSCOPED_INFO(std::format("{} | {} | {} of {} to {} | {} | {}", subject.name, key.first, key.second, held.worst.least, held.worst.most, static_cast<float>(held.worst.value), held.presets | std::views::take(3) | std::views::join_with(std::string{", "}) | std::ranges::to<std::string>()));
+        UNSCOPED_INFO(std::format("{} | {} | {} of {} to {} | {} | {}",
+            subject.name,
+            key.first,
+            key.second,
+            held.worst.least,
+            held.worst.most,
+            static_cast<float>(held.worst.value),
+            held.presets | std::views::take(3) | std::views::join_with(std::string{", "}) | std::ranges::to<std::string>()));
     });
     CHECK(faults.empty());
 }
@@ -94,7 +104,9 @@ auto expect_return_past_limits(const limits::Subject& subject) -> void {
     std::ranges::for_each(subject.controls, [&](const limits::Control& control) {
         std::ranges::for_each(limits::outside(control), [&](const double value) { entered(std::format("{} = {}", control.path, value), limits::with(record, control, value)); });
     });
-    std::ranges::for_each(std::views::iota(1UZ, 85UZ) | std::views::transform([](const std::size_t words) { return words * sizeof(float); }) | std::views::filter([&](const std::size_t bytes) { return bytes < record.size(); }),
+    std::ranges::for_each(std::views::iota(1UZ, 85UZ) | std::views::transform([](const std::size_t words) { return words * sizeof(float); }) | std::views::filter([&](const std::size_t bytes) {
+        return bytes < record.size();
+    }),
         [&](const std::size_t bytes) { entered(std::format("its record read {} bytes late", bytes), limits::shifted(record, bytes)); });
     CHECK(returned > 0U);
 }
@@ -105,7 +117,7 @@ auto subject(const std::string_view name) -> const limits::Subject& { return *st
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-#define STAGE(name)                                                                                                                             \
+#define STAGE(name) \
     TEST_CASE(name " keeps every property in its range at each limit of its controls", "[limits]") { expect_bounded_at_limits(subject(name)); } \
     TEST_CASE(name " returns whatever its record holds", "[limits]") { expect_return_past_limits(subject(name)); }
 

@@ -44,7 +44,7 @@ typedef struct material_texel {
     float region;
     packed_float2 runoff;
     float washed;
-    float reserved;
+    float part;
 } material_texel;
 
 typedef enum material_property : uint32_t {
@@ -133,6 +133,7 @@ typedef enum material_property : uint32_t {
 
     // --- [IDENTITY]
 
+    material_property_part STORED(part) PARAMETER(parameter_unit_one, 0.0F, 65535.0F, "Kind of the unit within its pattern") = 99U,
     material_property_element STORED(element) PARAMETER(parameter_unit_one, 0.0F, 65535.0F, "Low and high 16 bits of the unit the texel belongs to") = 92U,
     material_property_constituent STORED(constituent) PARAMETER(parameter_unit_one, 0.0F, 65535.0F, "Substance at the texel") = 94U,
     material_property_region STORED(region) PARAMETER(parameter_unit_one, 0.0F, 65535.0F, "Region the texel lies in") = 95U,

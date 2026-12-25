@@ -2,10 +2,11 @@
 
 #include "../../shading/hash.h"
 #include "../../shading/noise.h"
-#include "lens.h"
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 #include "../../shading/projections.h"
+#include "../../shading/spectra.h"
+#include "lens.h"
 
 #ifdef __METAL_VERSION__
 #include "../../shading/fields.h"

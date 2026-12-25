@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../shading/primitives.h"
+#include "../../shading/substances.h"
 #include "../aggregates/matrix.h"
 #include "../aggregates/minerals.h"
 #include "../aggregates/packing.h"
@@ -186,7 +187,9 @@ inline auto material_bed::operator()(const Surface_state held) const -> Surface_
     const Dual<2> swells = swell.amplitude > 0.0F ? along(broken_face(swell, at, branch(seed, 2U)), at) : Dual<2>();
     const float tone = uneven(at.point, patch, brownian, mottle, at.footprint(), branch(seed, 3U)) * uneven(rough)(speckle) * metal::exp(ripples.sorting * blown.value);
     const auto dry = with<&metal_surface_properties::diffuse_roughness>(retoned(surfaced(body), tone), body.roughness);
-    const auto damp = wetted(dry, porosity, moisture, material_medium_water.ior);
+    constexpr float sodium_line = 0.5893F;
+    const metal_refractive_index water = dielectric_water.index;
+    const auto damp = wetted(dry, porosity, moisture, water({.length = float4(sodium_line)}).x);
     const Dual<2> grains = rough * untouched * (relief * (1.0F - moisture));
     const Dual<2> formed = swells + trodden.rise + blown * safe_div(ripples.wavelength, ripples.index) + grains + held.surroundings.loose;
     return held

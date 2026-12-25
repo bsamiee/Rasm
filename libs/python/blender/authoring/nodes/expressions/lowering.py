@@ -12,6 +12,7 @@ import bpy
 from expression import Error, Some
 import msgspec.structs
 import numpy
+from numpy.typing import NDArray
 
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.rna.values import Value
@@ -141,6 +142,12 @@ def lower_expressions(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
 # --- [SIMPLIFICATION]
 
 
+def folded(expr: Expr, /) -> Term:
+    """Constant or operand a shader expression comes to by its own terms, else the expression."""
+    found = simplified(expr, lambda held: held.inputs, shader=True)
+    return expr if found is None else found
+
+
 def simplified(expr: Expr, operands: Inputs, /, *, shader: bool) -> Term:
     """Constant, operand or shorter node an expression comes to over simplified operands, none where it stays as it is."""
     inputs, members, shape = dict(operands(expr.occurrence)), expr.paths, expr.socket_type
@@ -172,6 +179,11 @@ def simplified(expr: Expr, operands: Inputs, /, *, shader: bool) -> Term:
                     return msgspec.structs.replace(source, members={**source.paths, ("use_clamp",): True})
                 case _:
                     return None
+        case bpy.types.ShaderNodeMix, "MIX", (factor, a, b) if a == b and spare(factor, shader=shader):
+            return a
+        case bpy.types.ShaderNodeMix, "MIX", (int() | float() as factor, int() | float() | tuple() as a, int() | float() | tuple() as b) if 0.0 <= factor <= 1.0:
+            first, second = map(components, (a, b))
+            return constant(first + factor * (second - first), shape)
         case bpy.types.ShaderNodeMix, "MIX" | "ADD" | "SUBTRACT" | "MULTIPLY" | "DIVIDE", (factor, a, b) if uniform(factor) == 0.0 and spare(b, shader=shader):
             return a
         case bpy.types.ShaderNodeMix, "MIX", (factor, a, b) if uniform(factor) == 1.0 and spare(a, shader=shader):
@@ -208,12 +220,12 @@ def operation(expr: Expr, /) -> Value:
 def computed(name: Value, shape: type[bpy.types.NodeSocket], /, *terms: Term, shader: bool) -> Term:
     """An operation over constants in Blender's precision, or the operand that decides it alone, none where the node has to run."""
     calculate = CALCULATIONS.get(name)
-    numbers = tuple(numpy.asarray(term[:3] if isinstance(term, tuple) else term, numpy.float32) for term in terms if isinstance(term, int | float | tuple))
+    numbers = tuple(components(term) for term in terms if isinstance(term, int | float | tuple))
     match terms:
         case _ if calculate is None or calculate.nin != len(terms):
             return None
-        case _ if len(numbers) == len(terms) and numpy.isfinite(lanes := calculate(*numbers).astype(float)).all():
-            return broadcast_term(tuple(lanes.tolist()) if lanes.ndim else lanes.item(), shape)
+        case _ if len(numbers) == len(terms) and numpy.isfinite(lanes := calculate(*numbers)).all():
+            return constant(lanes, shape)
         case a, b if uniform(b) == NEUTRAL.get(calculate, numpy.nan):
             return a
         case a, b if uniform(a) == (numpy.nan if calculate.identity is None else calculate.identity):
@@ -227,6 +239,17 @@ def computed(name: Value, shape: type[bpy.types.NodeSocket], /, *terms: Term, sh
 
 
 # --- [OPERANDS]
+
+
+def components(term: Term, /) -> NDArray[numpy.float32]:
+    """Lanes of a constant in Blender's precision, without opacity."""
+    return numpy.asarray(term[:3] if isinstance(term, tuple) else term, numpy.float32)
+
+
+def constant(lanes: NDArray[numpy.float32 | numpy.bool], shape: type[bpy.types.NodeSocket], /) -> Term:
+    """Writes computed lanes as the literal a socket shape takes."""
+    held = lanes.astype(float)
+    return broadcast_term(tuple(held.tolist()) if held.ndim else held.item(), shape)
 
 
 def spare(term: Term, /, *, shader: bool) -> bool:
@@ -287,4 +310,4 @@ def uniform(term: Term, /) -> float | None:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["lower_expressions"]
+__all__ = ["folded", "lower_expressions"]

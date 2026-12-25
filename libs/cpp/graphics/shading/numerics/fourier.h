@@ -1,10 +1,9 @@
 #pragma once
 
+#ifdef __METAL_VERSION__
 #include "../primitives.h"
 #include "iteration.h"
 #include "reduction.h"
-
-#ifdef __METAL_VERSION__
 
 // --- [VALUES] --------------------------------------------------------------------------
 

@@ -2,9 +2,9 @@
 
 #include "../../shading/hash.h"
 #include "../../shading/parameter.h"
-#include "film_stocks.h"
 #include "emulsions.h"
 #ifdef __METAL_VERSION__
+#include "film_stocks.h"
 #include "../../shading/color.h"
 #endif
 

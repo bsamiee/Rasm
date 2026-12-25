@@ -10,6 +10,7 @@
 #include <stdint.h>
 #endif
 
+#include "../shading/parameter.h"
 #include "coverage.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

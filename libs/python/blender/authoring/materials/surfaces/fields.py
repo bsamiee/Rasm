@@ -19,7 +19,7 @@ import PyOpenColorIO
 
 from rasm.materials.surfaces.anisotropy import aspect_fit, geometry_normal, lobe_inputs, Orientation
 from rasm.materials.surfaces.closures import Bsdf, bsdf, bsdf_inputs, bsdf_socket, conductor_bsdf, input_value, mix_shader, openpbr_role, openpbr_term, ports, socket_name, ThinFilm
-from rasm.materials.surfaces.inputs import product, unit_factor, value_or
+from rasm.materials.surfaces.inputs import arithmetic, given, product, unit_factor, value_or
 from rasm.materials.surfaces.layers import layered, mix_fields, mix_terms, phase_areas
 from rasm.materials.surfaces.normals import bump, displacement, uv_frame
 from rasm.materials.texture_maps.channels import DATA_TAG
@@ -148,7 +148,7 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
         return msgspec.structs.replace(surface, **lobes[SurfaceFields])
 
     def inputs(
-        self, *, kind: Bsdf = bpy.types.ShaderNodeBsdfOpenPBR, normal: Term = None, inputs: Mapping[str, Term] = MappingProxyType({}), coverage: Term = None, meters_per_unit: Term = 1.0
+        self, *, kind: Bsdf = bpy.types.ShaderNodeBsdfOpenPBR, normal: Term = None, inputs: Mapping[str, Term] = MappingProxyType({}), coverage: Term = None, meters_per_unit: Scalar = 1.0
     ) -> dict[str, Term]:
         """Projects fitted native sockets in scene units, with coverage supplying cutout independently of the chart."""
         coat, units = self.coat or Coat(), _units_per_meter(meters_per_unit)
@@ -171,7 +171,7 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
         )
 
     def shader(
-        self, *, kind: Bsdf = bpy.types.ShaderNodeBsdfOpenPBR, normal: Term = None, inputs: Mapping[str, Term] = MappingProxyType({}), coverage: Term = None, meters_per_unit: Term = 1.0
+        self, *, kind: Bsdf = bpy.types.ShaderNodeBsdfOpenPBR, normal: Term = None, inputs: Mapping[str, Term] = MappingProxyType({}), coverage: Term = None, meters_per_unit: Scalar = 1.0
     ) -> Expr:
         """Builds the native closure in the supplied shading frame."""
         native = self.inputs(kind=kind, normal=normal, inputs=inputs, coverage=coverage, meters_per_unit=meters_per_unit)
@@ -179,7 +179,7 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
 
     def outputs(
         self,
-        meters_per_unit: Term,
+        meters_per_unit: Scalar,
         /,
         *,
         coarse_bump: Scalar = 0.0,
@@ -204,7 +204,7 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
 
         target = geometry_m if geometry_m is not None else layered(mix_terms, factors, tuple(value_or(field.geometry_m, value_or(field.height_m, 0.0)) for field in fields))
         shifted = product(target, unit_factor(coarse_bump))
-        mesh = _subtract(target, shifted)
+        mesh = arithmetic("SUBTRACT", target, shifted)
         _, displaced = relief(meters_per_unit, displacement_m=mesh)
         roles = {**{openpbr_term(role): role for field in fields for role in (*field.parameters, *field.lengths) if role not in _PORTS.values()}, **_PORTS}
         shaders, signals = zip(*(_realized(field, roles, kind, meters_per_unit, target, shifted, filter_width) for field in fields), strict=True)
@@ -233,7 +233,7 @@ _PORTS: Final[Mapping[str, str]] = (
 
 
 def relief(
-    meters_per_unit: Term, /, *, bump_m: Term = None, displacement_m: Term = None, normal: Term = None, strength: Term = None, filter_width: Term = None, reference_m: Term = 0.0
+    meters_per_unit: Scalar, /, *, bump_m: Term = None, displacement_m: Term = None, normal: Term = None, strength: Term = None, filter_width: Term = None, reference_m: Term = 0.0
 ) -> tuple[Term, Expr | None]:
     """Builds world-space displacement from coarse meters and a normal from residual meters."""
     units = _units_per_meter(meters_per_unit)
@@ -243,16 +243,16 @@ def relief(
     )
 
 
-def _realized(surface: SurfaceFields, roles: Mapping[str, str], kind: Bsdf, meters_per_unit: Term, target: Term, shifted: Term, filter_width: Term, /) -> tuple[Expr, dict[str, Term]]:
+def _realized(surface: SurfaceFields, roles: Mapping[str, str], kind: Bsdf, meters_per_unit: Scalar, target: Term, shifted: Term, filter_width: Term, /) -> tuple[Expr, dict[str, Term]]:
     coarse, detail = value_or(surface.height_m, 0.0), value_or(surface.residual_m, 0.0)
-    height = _add(coarse, detail)
-    residual = _add(_add(_subtract(coarse, target), shifted), detail)
+    height = arithmetic("ADD", coarse, detail)
+    residual = arithmetic("ADD", arithmetic("ADD", arithmetic("SUBTRACT", coarse, target), shifted), detail)
     base_role, coat_role = (_PORTS[name] for name in ("normal", "coat_normal"))
     base_frame = surface.parameters.get(base_role, surface.substrate_normal)
     normal, _ = relief(meters_per_unit, bump_m=residual, normal=base_frame, filter_width=filter_width)
     coat = surface.coat or Coat()
     top_frame = surface.parameters.get(coat_role, coat.normal)
-    top_residual = residual if coat.height_m is None else _add(_subtract(coat.height_m, target), shifted)
+    top_residual = residual if coat.height_m is None else arithmetic("ADD", arithmetic("SUBTRACT", coat.height_m, target), shifted)
     top_normal = (
         normal
         if top_frame is None and top_residual is residual
@@ -273,16 +273,16 @@ def _realized(surface: SurfaceFields, roles: Mapping[str, str], kind: Bsdf, mete
     optics = ports((
         ("coat_height_m", coat.height_m),
         ("coat_thickness_m", coat.thickness_m),
-        ("exterior_height_m", mix_terms(unit_factor(value_or(coat.height_weight, resolved.get("coat_weight", 0.0))), height, coat.height_m) if coat.height_m is not None else height),
+        ("exterior_height_m", mix_terms(unit_factor(value_or(coat.height_weight, resolved.get("coat_weight", 0.0))), height, value_or(coat.height_m, height))),
         ("slope_variance", surface.slope_variance),
         ("coat_slope_variance", coat.slope_variance),
         ("conductor_ior", conductor[0]),
         ("conductor_extinction", conductor[1]),
-        ("conductor_weight", unit_factor(conductor[2]) if conductor[2] is not None else None),
+        ("conductor_weight", given(unit_factor, conductor[2])),
         ("coverage", surface.coverage),
         ("cutout", surface.cutout),
         *((f"{openpbr_term(role)}_m", length) for role, length in surface.lengths.items()),
-        ("thickness", product(surface.thickness_m, _units_per_meter(meters_per_unit)) if surface.thickness_m is not None else None),
+        ("thickness", given(partial(product, _units_per_meter(meters_per_unit)), surface.thickness_m)),
         ("element", surface.element),
     ))
     controls = {name: value for name, value in surface.controls.items() if name not in {"surface", "displacement", "coarse_m"}}
@@ -326,22 +326,8 @@ def _reflection(surface: SurfaceFields, kind: Bsdf, native: Mapping[str, Term], 
     return shader if weight == 1.0 else mix_shader(weight, bsdf(native, kind=kind), shader)
 
 
-def _add(first: Term, second: Term, /) -> Term:
-    if first == 0.0 or second == 0.0:
-        return first if second == 0.0 else second
-    return first + second if isinstance(first, float | int) and isinstance(second, float | int) else math("ADD", first, second)
-
-
-def _subtract(first: Term, second: Term, /) -> Term:
-    if first is second or first == second:
-        return 0.0
-    if second == 0.0:
-        return first
-    return first - second if isinstance(first, float | int) and isinstance(second, float | int) else math("SUBTRACT", first, second)
-
-
-def _units_per_meter(meters_per_unit: Term, /) -> Scalar:
-    return 1.0 / meters_per_unit if isinstance(meters_per_unit, float | int) else math("DIVIDE", 1.0, math("MAXIMUM", meters_per_unit, 0.0))
+def _units_per_meter(meters_per_unit: Scalar, /) -> Scalar:
+    return arithmetic("DIVIDE", 1.0, arithmetic("MAXIMUM", meters_per_unit, 0.0))
 
 
 # --- [MAPS]

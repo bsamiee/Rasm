@@ -3,6 +3,7 @@
 #include "graphics/materials/cement/concrete.h"
 #include "graphics/materials/cement/drywall.h"
 #include "graphics/materials/cement/plaster.h"
+#include "graphics/materials/cement/printed.h"
 #include "graphics/materials/cement/rammed_earth.h"
 #include "graphics/materials/cement/terrazzo.h"
 
@@ -19,5 +20,6 @@ MATERIAL_STAGE(material_dressing);
 MATERIAL_STAGE(material_concrete);
 MATERIAL_STAGE(material_plaster_coat);
 MATERIAL_STAGE(material_plaster);
+MATERIAL_STAGE(material_printed_concrete);
 MATERIAL_STAGE(material_rammed_earth);
 MATERIAL_STAGE(material_terrazzo);

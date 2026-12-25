@@ -330,6 +330,7 @@ Tags:
       SwiftName: FilmGate
       Fields:
           - { Name: focal_length, SwiftName: focalLength }
+    - { Name: Film_burn, SwiftName: FilmBurn }
     - { Name: Flicker_gain, SwiftName: FlickerGain }
     - { Name: Flicker_stops, SwiftName: FlickerStops }
     - { Name: Glitch, SwiftName: GlitchParameters }

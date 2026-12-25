@@ -161,7 +161,10 @@ public sealed partial class StandardCheck {
         IO.lift(() => Missing(plan.Document, Surfaces(plan.Document))).OnMainThread));
 
     public static readonly StandardCheck SurroundingsFound = new(Each(static (doc, job, index) =>
-        job.Inspect(doc, (_, settings) => Surroundings(doc, settings).Map(assets => Missing(doc, assets, Some(index))))
+        job.Inspect(doc, (_, settings) => use(() => settings.GroundPlane).Bind(ground => IO.lift(() =>
+            (RenderEnvironments.ForRendering(doc, settings).Choose(static row => row.Environment.Map<RenderContent>(identity))
+                + Conversions.Present(ground.Enabled, ground.MaterialInstanceId).Bind(id => Optional<RenderContent>(doc.RenderMaterials.Find(id))).ToSeq())
+            .Distinct().Bind(static content => Files(content).Map(asset => (asset.Path, asset.Texture, Objects: Seq<Guid>(), Owner: Conversions.Present(content.Name)))).Strict())).Map(assets => Missing(doc, assets, Some(index))))
             | @catch(static error => error.Only(RhinoReason.Invalid, RhinoReason.OutOfRange, RhinoReason.Missing, RhinoReason.Unsupported), static _ => IO.pure(Seq<RenderFinding>()))));
 
     public static readonly StandardCheck FontsFound = new(new RenderCheck(static plan => Fonts.Missing(plan.Document).Map(static fonts =>
@@ -244,12 +247,6 @@ public sealed partial class StandardCheck {
 
         return FrameLayers.Members(FrameLayers.Objects(doc)).Bind(row => Assets(row.Item).Map(asset => (asset.Path, asset.Texture, row.Objects, Owner: row.Name)));
     }
-
-    private static IO<Seq<(string Path, Option<Guid> Texture, Seq<Guid> Objects, Option<string> Owner)>> Surroundings(RhinoDoc doc, RenderSettings settings)
-        => use(() => settings.GroundPlane).Bind(ground => IO.lift(() =>
-            (RenderEnvironments.ForRendering(doc, settings).Choose(static row => row.Environment.Map<RenderContent>(identity))
-                + Conversions.Present(ground.Enabled, ground.MaterialInstanceId).Bind(id => Optional<RenderContent>(doc.RenderMaterials.Find(id))).ToSeq())
-            .Distinct().Bind(static content => Files(content).Map(asset => (asset.Path, asset.Texture, Objects: Seq<Guid>(), Owner: Conversions.Present(content.Name)))).Strict()));
 
     private static Seq<RenderFinding> Missing(
         RhinoDoc doc, Seq<(string Path, Option<Guid> Texture, Seq<Guid> Objects, Option<string> Owner)> assets, Option<int> job = default)

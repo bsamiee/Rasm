@@ -1,12 +1,14 @@
 #pragma once
 
-#include "weave.h"
+#include "figure.h"
+#include "yarn.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(finish, 0.05F) material_embroidery {
     material_yarn yarn;
     material_weave_figure figure MEANING("Area the stitches cover");
+    material_weave_figure cut MEANING("Holes cut through cloth and stitches, over the same ground");
     float heading PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the stitches run in");
     float spacing PARAMETER(parameter_unit_meter, 0.00005F, 0.01F, "Distance from one thread to the next") USUAL(0.0002F, 0.0005F);
     float stitch PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Length of a stitch of a filled area, 0 for satin stitch from edge to edge") USUAL(0.003F, 0.004F);
@@ -52,13 +54,11 @@ static inline auto stitched(const float along, const float length, const float c
     return length > 0.0F ? dived() : Stitch{0.0F, 0.0F, 1.0F};
 }
 
-static inline auto figure_cell(const material_weave_figure figure) -> float { return 0.5F * metal::min(figure.extent.x, figure.extent.y) / float(material_weave_figure_side); }
-
 inline auto material_embroidery::operator()(const Surface_state held) const -> Surface_state {
     constexpr float edge = 0.5F;
     const auto turn = rotation(heading);
-    const float cell = figure_cell(figure);
-    const auto drawn = [&](const float2 local) { return figure_share(figure, turn * local); };
+    const float cell = figure.cell();
+    const auto drawn = [&](const float2 local) { return figure.share(turn * local); };
     const auto padded = [&](const float2 local) {
         const float inside = metal::saturate(drawn(local) / edge - 1.0F);
         return loft * metal::sqrt(inside * (2.0F - inside));
@@ -90,11 +90,17 @@ inline auto material_embroidery::operator()(const Surface_state held) const -> S
     };
     const auto far = [&](const float width) {
         const float2 point = held.stock.point.xy;
-        const float inside = metal::smoothstep(-0.5F, 0.5F, (figure_share(figure, point) - edge) / metal::max(width / cell, 1.0F));
         const Cloth_sample level = yarn_averaged(yarn, float3(yarn.color), turn[0], 0.0F, compression);
-        return with<&Cloth_sample::height>(level, padded(point * turn)) * inside;
+        return with<&Cloth_sample::height>(level, padded(point * turn)) * figure.inside(point, width);
     };
-    return metal::all(figure.extent > 0.0F) ? cloth_sampled<3U>(held.stock, spacing, near, far).bedded(held) : held;
+    const Surface_state sewn = figure.drawn() ? cloth_sampled<3U>(held.stock, spacing, near, far).bedded(held) : held;
+    const auto pierced = [&] {
+        const float width = held.stock.footprint();
+        const float2 frayed = held.stock.point.xy + unevenness * spacing * Yarn_irregularity::drawn(seed, metal::dot(held.stock.point.xy, float2(1.0F, M_SQRT2_F)) / spacing).value.xy;
+        const float open = metal::mix(metal::saturate(edge + (cut.share(frayed) - edge) * cut.cell() / width), cut.inside(frayed, width), metal::smoothstep(0.5F, 1.0F, width / cut.cell()));
+        return sewn.with<&Surface_state::surface>(with<&metal_surface_properties::opacity>(sewn.surface, sewn.surface.opacity * (1.0F - open)));
+    };
+    return cut.drawn() ? pierced() : sewn;
 }
 
 inline auto material_quilting::operator()(const Surface_state held) const -> Surface_state {
@@ -177,6 +183,18 @@ PRESET material_embroidery material_embroidery_lace MEANING("Solid figures of la
     .compression = 0.2F,
     .unevenness = 0.4F,
     .seed = 4U
+};
+
+PRESET material_embroidery material_embroidery_eyelet MEANING("Eyelets cut through a plain cloth and overcast, over material_weave_poplin") = {
+    .yarn = {.color = {0.8F, 0.79F, 0.79F}, .fiber = material_fiber_cotton, .diameter = 0.0002F, .plies = 2U, .ply_press = 0.35F, .ply_twist = -300.0F, .reach = 0.012F, .drift = 5.3F, .shade = 0.02F, .wander = 0.05F, .twist = 450.0F, .unevenness = 0.05F, .looseness = 0.1F},
+    .figure = {.rows = {0x1CU, 0x1EU, 0xFU, 0xFU, 0x3U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0xE0000000U, 0xF0000000U, 0x78000000U, 0x38000000U, 0x1DF00000U, 0x1FFC0000U, 0x1F1C0000U, 0x3E0E0000U, 0x7C060000U, 0xFC060000U, 0xEE060000U, 0xE0E0000U, 0x879C0000U, 0xF3FE0000U, 0xF9FF8000U, 0xFC7FC000U, 0x3CF1E000U, 0x1CE0E000U, 0x1EC06000U}, .extent = {0.03F, 0.03F}},
+    .cut = {.rows = {0x3U, 0x1U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x80000000U, 0xC0000000U, 0xE0000000U, 0xE0000000U, 0xE0E00000U, 0xC1F00000U, 0x83F80000U, 0x3F80000U, 0x1F80000U, 0x1F00000U, 0x600000U, 0x0U, 0x0U, 0x0U, 0xC00E0000U, 0xE01F0000U, 0xE03F8000U}, .extent = {0.03F, 0.03F}},
+    .heading = 0.7854F,
+    .spacing = 0.0002F,
+    .loft = 0.0003F,
+    .compression = 0.3F,
+    .unevenness = 0.4F,
+    .seed = 6U
 };
 
 PRESET material_embroidery material_embroidery_fill_stitch = {

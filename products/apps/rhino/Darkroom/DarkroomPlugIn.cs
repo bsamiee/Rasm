@@ -26,7 +26,7 @@ internal abstract class DarkroomPlugIn : IDefined<PlugInDefinition> {
     public static PlugInDefinition Definition { get; } = new() {
         LoadTime = PlugInLoadTime.AtStartup,
         Views = [DarkroomPanel.Definition, MaterialsPanel.Definition, DarkroomSettings.Page],
-        Registered = [Registrations.Content<MetalMaterial>()],
+        Registered = [MetalMaterial.Registered(Clock)],
         Commands = [DarkroomPanel.Open, MaterialsPanel.Open, .. DarkroomCommands.All, OutputCapture.Command, .. OutputExport.Commands, .. QueueCommands.All],
         Instrumentation = [PassEncoder.InstrumentationName],
         Load = [DarkroomEffect.Snapshots, DarkroomEffect.Requested, LookStorage.Follow, DarkroomPanel.Interface.Follow(QueueInspection.Observe), QueueRun.Offered],

@@ -1,7 +1,6 @@
 #pragma once
 
 #include "../aggregates/matrix.h"
-#include "../aggregates/packing.h"
 #include "../coatings/strokes.h"
 #include "../stage.h"
 #include "../structure/strands.h"
@@ -83,6 +82,8 @@ PRESET material_plaster material_plaster_tadelakt = {
 #undef BURNISHED
 
 #ifdef __METAL_VERSION__
+
+#include "../aggregates/packing.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

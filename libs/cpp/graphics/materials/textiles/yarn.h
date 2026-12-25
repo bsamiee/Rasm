@@ -42,6 +42,8 @@ typedef struct material_yarn {
     float slubs PARAMETER(parameter_unit_per_meter, 0.0F, 1000.0F, "Thick places per meter") USUAL(0.0F, 30.0F);
     float slub_length PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Length of a thick place") USUAL(0.003F, 0.05F);
     float slub_swell PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Thickness a thick place gains over the mean") USUAL(0.3F, 1.5F);
+    packed_float3 slub_color COLOR("Color of the fibers a thick place is spun from");
+    float slub_share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of those fibers in the middle of a thick place, as in tweed with flecks");
     float looseness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the radius that is loose fiber, which frays the outline and hides the plies") USUAL(0.02F, 0.4F);
     float shade PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of tone between one yarn and the next, and along each") USUAL(0.0F, 0.2F);
     float wander PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of a yarn's place over its diameter") USUAL(0.0F, 0.2F);
@@ -229,6 +231,7 @@ struct Yarn_section {
     float3 tangent;
     float facing;
     uint key;
+    float slub;
 };
 
 struct Fiber_bundle {
@@ -258,17 +261,17 @@ struct Lattice_repeat {
 
 static inline auto limb(const float width) -> float { return metal::sqrt(1.0F - 8.0F / 9.0F * metal::saturate(width)); }
 
-static inline auto yarn_slub(const material_yarn yarn, const uint key, const float along) -> float2 {
+static inline auto yarn_slub(const material_yarn yarn, const uint key, const float along) -> float3 {
     const float cell = metal::max(1.0F / yarn.slubs, 2.0F * yarn.slub_length);
     const float place = along / cell;
     const float first = metal::floor(place - 0.5F);
-    return fold(Steps<2U>(yarn.slubs * yarn.slub_length > 0.0F ? 2U : 0U), float2(0.0F), [&](const uint index, const float2 held) {
+    return fold(Steps<2U>(yarn.slubs * yarn.slub_length > 0.0F ? 2U : 0U), float3(0.0F), [&](const uint index, const float3 held) {
         const float site = first + float(index);
         const float4 draw = unit_draws(pcg(uint4(key, as_type<uint>(int(site)), 0U, 2U)));
         const float reach = yarn.slub_length * (0.5F + draw.z);
         const float t = metal::clamp((place - site - draw.x) * cell / reach, -1.0F, 1.0F);
         const float s = 1.0F - t * t;
-        return held + float(draw.y < cell * yarn.slubs) * 2.0F * draw.w * yarn.slub_swell * float2(s * s, -4.0F * t * s / reach);
+        return held + float(draw.y < cell * yarn.slubs) * float3(2.0F * draw.w * yarn.slub_swell * float2(s * s, -4.0F * t * s / reach), s);
     });
 }
 
@@ -281,7 +284,7 @@ static inline auto yarn_section(const material_yarn yarn, const Yarn_path path, 
     const Yarn_irregularity near = Yarn_irregularity::drawn(path.key, path.along / yarn.reach);
     const Yarn_irregularity far = Yarn_irregularity::drawn(pcg(uint3(path.key, 1U, 0U)).x, path.along / (yarn.drift * yarn.reach));
     const float4 wander = M_SQRT1_2_F * (near.value + far.value);
-    const float2 slub = yarn_slub(yarn, path.key, path.along);
+    const float3 slub = yarn_slub(yarn, path.key, path.along);
     const float thickness = metal::exp(yarn.unevenness * wander.x) * (1.0F + slub.x);
     const float radius = path.radius * thickness * metal::rsqrt(path.flatness);
     const float2 offset = path.offset - float2(0.0F, yarn.wander * yarn.diameter * wander.y);
@@ -333,7 +336,8 @@ static inline auto yarn_section(const material_yarn yarn, const Yarn_path path, 
             metal::float2x2(girth * lay * float2(-math_tau * (yarn.twist + opening * yarn.ply_twist), opening / (radius * facing)), float2(1.0F / lay, 0.0F)),
             metal::normalize(float3(1.0F, winding, slope.x + slope.y * winding)),
             facing,
-            pcg(uint3(path.key, as_type<uint>(int(strand - plies * metal::floor(strand / plies))), 3U)).x
+            pcg(uint3(path.key, as_type<uint>(int(strand - plies * metal::floor(strand / plies))), 3U)).x,
+            metal::saturate(slub.z)
         };
     };
     return reached < radius + fringe ? spun() : Yarn_section{};
@@ -420,7 +424,8 @@ static inline auto yarn_shaded(const material_yarn yarn, const Yarn_section sect
         return metal::mix(parts, float(fine.rank < parts), finest);
     };
     const float rubbed = yarn.core_share * section.path.crest * section.facing * section.facing;
-    const float3 mixed = metal::mix(metal::mix(dyed, float3(yarn.blend), gathered(yarn.blend_share)), float3(yarn.core), gathered(rubbed));
+    const float3 spun = metal::mix(metal::mix(dyed, float3(yarn.blend), gathered(yarn.blend_share)), float3(yarn.slub_color), gathered(yarn.slub_share * section.slub));
+    const float3 mixed = metal::mix(spun, float3(yarn.core), gathered(rubbed));
     const float3 color = mixed * metal::exp(yarn.shade * section.wander.z + fiber.mottle * (bundles.tone + finest * fine.tone));
 
     const metal::float2x2 frame = rotation(section.path.heading);
@@ -434,7 +439,9 @@ static inline auto yarn_averaged(const material_yarn yarn, const float3 dyed, co
     const float2 aside(-heading.y, heading.x);
     const float lay = 0.25F * M_PI_F * M_PI_F * yarn.diameter * (yarn.ply_twist + yarn.twist * ply_radius(yarn));
     const float rounded = 0.5F * (1.0F - compression) * (1.0F - compression);
-    const float3 color = metal::mix(metal::mix(dyed, float3(yarn.blend), yarn.blend_share), float3(yarn.core), crowned * metal::saturate(yarn.core_share));
+    const float thick = crowned * metal::min(2.0F * yarn.slubs * yarn.slub_length, 1.0F) * yarn.slub_share;
+    const float3 spun = metal::mix(metal::mix(dyed, float3(yarn.blend), yarn.blend_share), float3(yarn.slub_color), thick);
+    const float3 color = metal::mix(spun, float3(yarn.core), crowned * metal::saturate(yarn.core_share));
     const Cloth_sample level =
         Cloth_sample::lying(yarn.fiber, color, metal::normalize(float3(heading + lay * aside, 0.0F)), float3(0.0F, 0.0F, 1.0F), 0.0F, 0.5F * yarn.fiber.roundness * yarn.fiber.roundness, 0U);
     return with<&Cloth_sample::power>(level, level.power + float3(rounded * aside * aside + climb * climb * heading * heading, rounded * aside.x * aside.y + climb * climb * heading.x * heading.y));

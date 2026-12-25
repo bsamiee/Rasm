@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Metal.Passes;
@@ -118,6 +119,12 @@ internal static class PixelKernels {
                     scale = depth.Scale.Parameters(plane => bind(plane)), limit = (float)depth.Cap,
                 };
             }).Called("defocus_radius"),
+            PositionalOperation.Halftone halftone =>
+                from tables in Impressions.Tables(halftone.Process, halftone.Rounds)
+                select Parameters.Of(bind => new Halftone {
+                    first = bind(tables.Films[0]), second = tables.Films.At(1).Map(plane => bind(plane)).IfNone(default(metal_table_texture)), inks = bind(tables.Inks), thresholds = bind(tables.Thresholds),
+                    corner = halftone.Corner, process = halftone.Process,
+                }).Called(halftone, taps: 1L + halftone.Process.count * 8L),
             PositionalOperation.Reciprocal reciprocal => Parameters.NoArguments.Called(reciprocal),
         };
 

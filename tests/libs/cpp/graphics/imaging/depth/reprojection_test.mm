@@ -37,7 +37,7 @@ TEST_CASE("Relighting sums the first and last lights and reads an isolated inter
         const auto relit = [&](NSUInteger lights, auto weight) {
             const auto lamp = [&](NSUInteger light) {
                 const float share = weight(light);
-                return Relight_lamp{.place = {0.3F, 0.2F, 1.0F}, .range = 0.0F, .radiance = {0.8F * share, 0.6F * share, 0.4F * share}, .angular_radius = 0.0F, .shadow_distance = 0.0F, .rim = 0.0F};
+                return Relight_lamp{.place = {.x = 0.3F, .y = 0.2F, .z = 1.0F}, .range = 0.0F, .radiance = {.x = 0.8F * share, .y = 0.6F * share, .z = 0.4F * share}, .angular_radius = 0.0F, .shadow_distance = 0.0F, .rim = 0.0F};
             };
             const auto lamps = checked(image.gpu.upload(std::views::indices(lights) | std::views::transform(lamp) | std::ranges::to<std::vector>()));
             const Depth_relight record{

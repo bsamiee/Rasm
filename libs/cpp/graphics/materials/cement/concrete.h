@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../aggregates/matrix.h"
 #include "../aggregates/minerals.h"
+#include "../coatings/strokes.h"
 #include "../layouts/joints.h"
 #include "../layouts/units.h"
 #include "../../shading/primitives.h"
@@ -80,13 +80,9 @@ typedef struct ROLE(finish, 3.0F) material_ties {
 } material_ties;
 
 typedef struct ROLE(finish, 1.0F) material_trowel {
-    float radius PARAMETER(parameter_unit_meter, 0.0F, 3.0F, "Reach of the arm that turns the blades, 0 for a face left as cast") USUAL(0.3F, 0.6F);
-    float pitch PARAMETER(parameter_unit_meter, 0.0001F, 0.1F, "Distance between marks of a blade") USUAL(0.002F, 0.02F);
-    float relief PARAMETER(parameter_unit_meter, 0.0F, 0.002F, "Height of those marks");
-    float burnish PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Change of tone where steel closed the skin") USUAL(-0.5F, 0.0F);
-    float gloss PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the roughness steel removes there");
-    float cover PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the face the last pass closed");
-    uint32_t seed MEANING("Draw of the passes");
+    material_strokes passes MEANING("Last passes of the blade, those it skipped leaving the face open, no side to them for a face left as cast");
+    float burnish PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Change of tone where the heaviest pass closed the skin") USUAL(-0.5F, 0.0F);
+    float gloss PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the roughness that pass removes");
     STAGE
 } material_trowel;
 
@@ -101,6 +97,7 @@ typedef struct ROLE(finish, 0.5F) material_dressing {
     float bruise PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Gain of tone where a blow crushed the face");
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the face that lost its skin");
     float patch PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Size of the largest place that lost it");
+    float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the stones where nothing polished them") USUAL(0.5F, 0.9F);
     float polish PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the roughness the last abrasive took") USUAL(0.0F, 0.8F);
     uint32_t seed MEANING("Draw of the blows");
     STAGE
@@ -117,6 +114,8 @@ typedef struct ROLE(substance, 1.5F) material_concrete {
 } material_concrete;
 
 #ifdef __METAL_VERSION__
+
+#include "../aggregates/matrix.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -261,7 +260,7 @@ inline auto material_ties::operator()(const Surface_state held) const -> Surface
         const Dual<2> y = plane_axis(held.site, float2(0.0F, 1.0F)) - center.y;
         const Dual<2> distance = length(x, y);
         const Dual<2> mouth = coverage(distance - radius);
-        const Dual<2> cone = saturate((radius - distance) * (1.0F / metal::max(radius * (1.0F - taper), metal::length(distance.slope))));
+        const Dual<2> cone = saturate((radius - distance) * (1.0F / metal::max3(radius * (1.0F - taper), metal::length(distance.slope), FLT_MIN)));
         const Dual<2> bored_out = cone * depth + (sleeve > 0.0F ? coverage(distance - radius * taper * sleeve) * sleeve_depth : Dual<2>());
         const uint key = hashed(int4(int2(place), 1, 0), seed).x;
         const bool torn = breaks.share * breaks.size > 0.0F && distance.value < radius + breaks.size;
@@ -271,48 +270,19 @@ inline auto material_ties::operator()(const Surface_state held) const -> Surface
         const Surface_state open = held.with<&Surface_state::surface>(retoned(held.surface, 1.0F + lost * (1.0F - mouth.value))).raised(mix(rise, plug.relief, filled));
         return filled.value > 0.0F ? open.replaced(surfaced(plug), filled, 2U + uint(material_packing_grades)) : open;
     };
-    return metal::all(spacing > 0.0F) ? bored() : held;
+    return metal::all(spacing > 0.0F) && radius > 0.0F ? bored() : held;
 }
 
 // --- [FINISHING]
 
 inline auto material_trowel::operator()(const Surface_state held) const -> Surface_state {
-    struct Pass {
-        Dual<2> rise;
-        float closed;
-    };
-
     const auto worked = [&] {
-        constexpr uint side = 4U;
-        constexpr float ridged = 0.23F;
-        constexpr float ridging = 0.4F;
-        constexpr float2 widths(0.12F, 0.32F);
-        constexpr float2 lifted(-0.2F, 0.9F);
-        constexpr float leading = 0.15F;
-        constexpr float trailing = 0.4F;
-        constexpr float2 pressure(0.75F, 1.2F);
-        const float2 corner = metal::floor(held.site.point.xy / radius - 0.5F);
-        const Pass last = fold(Steps<side * side>(), Pass{0.0F, 0.0F}, [&](const uint index, const Pass so) {
-            const int2 cell = int2(corner) + int2(int(index % side), int(index / side)) - 1;
-            const uint4 words = pcg(uint4(as_type<uint2>(cell), seed, 11U));
-            const float4 draw = unit_draws(words);
-            const float2 center = (float2(cell) + draw.xy) * radius;
-            const Dual<2> x = plane_axis(held.site, float2(1.0F, 0.0F)) - center.x;
-            const Dual<2> y = plane_axis(held.site, float2(0.0F, 1.0F)) - center.y;
-            const Dual<2> reach = length(x, y);
-            const float across = (reach.value / radius - 1.0F) / metal::mix(widths.x, widths.y, draw.z) + 0.5F;
-            const float arc = metal::smoothstep(lifted.x, lifted.y, metal::dot(float2(x.value, y.value), bearing(math_tau * draw.w)) / metal::max(reach.value, FLT_MIN));
-            const float inside = metal::smoothstep(0.0F, leading, across) * metal::smoothstep(0.0F, trailing, 1.0F - across) * arc;
-            const auto drawn_over = [&] {
-                const Dual<2> marks = line_noise(reach * (1.0F / pitch), words.x) + line_noise(reach * (1.0F / (ridged * pitch)), words.y) * ridging;
-                const float pressed = inside * metal::saturate(pressure.x + pressure.y * marks.value);
-                return pressed > so.closed ? Pass{marks * inside, pressed} : so;
-            };
-            return inside > 0.0F && unit_draws(words.wzy).x < cover ? drawn_over() : so;
-        });
-        return held.with<&Surface_state::surface, &Surface_state::wear>(retoned(held.surface, 1.0F + burnish * last.closed, gloss * last.closed), metal::max(held.wear, last.closed)).raised(last.rise * relief);
+        const Stroked hand = passes.laid(held.site, 0.0F);
+        const float closed = metal::saturate(hand.cover.value * hand.load.value / (1.0F + passes.load));
+        const auto pressed = retoned(roughened(held.surface, hand.spread, held.site), 1.0F + burnish * closed, gloss * closed);
+        return held.with<&Surface_state::surface, &Surface_state::wear>(pressed, metal::max(held.wear, closed)).raised(hand.rise);
     };
-    return radius > 0.0F ? worked() : held;
+    return passes.pass.x > 0.0F ? worked() : held;
 }
 
 inline auto material_dressing::operator()(const Surface_state held) const -> Surface_state {
@@ -327,7 +297,7 @@ inline auto material_dressing::operator()(const Surface_state held) const -> Sur
         constexpr float ragged = 0.8F;
         const auto worn = [&] { return patched(wander(place.point, patch, hurst, 1.0F, place.footprint(), branch(seed, 1U)).uneven(0), share, ragged); };
         const float bare = share > 0.0F && share < 1.0F ? worn() : share;
-        const Dual<2> blow = relief > 0.0F ? ruggedness(place, pitch, persistence, seed) * relief : Dual<2>();
+        const Dual<2> blow = relief * pitch > 0.0F ? ruggedness(place, pitch, persistence, seed) * relief : Dual<2>();
         return {bare, blow, min(blow - depth, 0.0F) * bare};
     };
     const Surface_location at = held.stock;
@@ -338,6 +308,7 @@ inline auto material_dressing::operator()(const Surface_state held) const -> Sur
     const Dual<2> reached = cutting ? coverage(above) : Dual<2>(1.0F);
     const float bruised = 1.0F + bruise * metal::saturate(0.5F + safe_div(here.blow.value, 2.0F * relief));
     const auto finished = [&](const metal_surface_properties surface) { return retoned(surface, bruised, polish); };
+    const auto shown = [&](const metal_surface_properties stone) { return finished(with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(stone, metal::max(stone.roughness, roughness), roughness)); };
     const auto washed = [&](const float3 place) {
         const Struck there = struck({place - normal * metal::dot(place - at.point, normal), at.dx, at.dy});
         return Dual<3>(exposure.recess * there.bare + here.level.value - there.level.value);
@@ -346,7 +317,7 @@ inline auto material_dressing::operator()(const Surface_state held) const -> Sur
     const Surface_state left = held.with<&Surface_state::pores>(bubble.taken()).raised(bubble.relief);
     const auto dressed = [&] {
         const Surface_state body = left.with<&Surface_state::surface, &Surface_state::wear>(phase_mixed(held.surface, finished(held.surface), here.bare), metal::max(held.wear, here.bare)).raised(cutting ? min(above, 0.0F) * here.bare : Dual<2>());
-        return aggregate(body, at, exposure, washed, unobstructed, finished, here.level);
+        return aggregate(body, at, exposure, washed, unobstructed, shown, here.level);
     };
     const Surface_state opened = here.bare * reached.value > 0.0F ? dressed() : left;
     return reached.value < 1.0F ? blended(left, opened, reached) : opened;
@@ -387,25 +358,27 @@ PRESET material_concrete material_concrete_board_marked = {
 };
 PRESET material_concrete material_concrete_trowelled = {
     .paste = {.cement = PASTE(0.097F, 0.1F, 0.094F), .shade = {0.075F, 0.077F, 0.069F}, .shaded = 0.4F, .cloud = 0.8F, .stretch = 1.0F, .contrast = 0.2F, SKIN, .laitance = 0.05F, .seed = 11U},
-    .trowel = {.radius = 0.45F, .pitch = 0.006F, .relief = 0.00003F, .burnish = -0.14F, .gloss = 0.25F, .cover = 0.6F, .seed = 12U},
+    .trowel = {.passes = {.pass = {0.42F, 0.21F}, .overlap = 0.35F, .missed = 0.12F, .swing = 3.1416F, .bow = 2.2F, .feather = 0.05F, .bead = 0.00002F, .load = 0.7F, .spending = 0.6F,
+                       .marks = {.length = 0.16F, .length_spread = 1.5F, .width = 0.0015F, .width_spread = 1.5F, .depth = -0.00002F, .depth_spread = 1.5F, .orientation_spread = 0.04F, .density = 0.2F, .density_spread = 1.5F, .taper = 0.9F, .displaced = 0.4F, .seed = 12U}, .seed = 13U},
+        .burnish = -0.16F, .gloss = 0.35F},
     .dressing = {.air = AIR(0.0012F), .share = 1.0F, .polish = 0.35F}
 };
 PRESET material_concrete material_concrete_ground = {
     .paste = {.cement = PASTE(0.33F, 0.262F, 0.198F), .shade = {0.27F, 0.21F, 0.158F}, .shaded = 0.35F, .cloud = 0.5F, .stretch = 1.0F, .contrast = 0.1F, SKIN, .seed = 13U},
-    .dressing = {.aggregate = material_aggregate_sand, .air = AIR(0.006F), .depth = 0.0015F, .relief = 0.00004F, .pitch = 0.004F, .persistence = 0.6F, .share = 1.0F, .polish = 0.1F, .seed = 14U}
+    .dressing = {.aggregate = material_aggregate_sand, .air = AIR(0.006F), .depth = 0.0015F, .relief = 0.00004F, .pitch = 0.004F, .persistence = 0.6F, .share = 1.0F, .roughness = 0.6F, .polish = 0.1F, .seed = 14U}
 };
 PRESET material_concrete material_concrete_worn = {
     .paste = {.cement = PASTE(0.176F, 0.138F, 0.102F), .shade = {0.14F, 0.107F, 0.077F}, .shaded = 0.35F, .cloud = 0.4F, .stretch = 1.0F, .contrast = 0.1F, SKIN, .seed = 15U},
-    .dressing = {.aggregate = material_aggregate_concrete, .exposure = {.recess = 0.0003F, .fillet = 0.0002F, .hold = 0.02F, .hold_spread = 0.06F}, .air = AIR(0.008F), .depth = 0.004F, .relief = 0.00012F, .pitch = 0.01F, .persistence = 0.65F, .share = 1.0F, .seed = 18U}
+    .dressing = {.aggregate = material_aggregate_concrete, .exposure = {.recess = 0.0003F, .fillet = 0.0002F, .hold = 0.02F, .hold_spread = 0.06F}, .air = AIR(0.008F), .depth = 0.004F, .relief = 0.00012F, .pitch = 0.01F, .persistence = 0.65F, .share = 1.0F, .roughness = 0.72F, .seed = 18U}
 };
 PRESET material_concrete material_concrete_washed = {
     .paste = {.cement = PASTE(0.27F, 0.235F, 0.168F), .shade = {0.2F, 0.17F, 0.12F}, .shaded = 0.4F, .cloud = 0.3F, .stretch = 1.0F, .contrast = 0.1F, .flour = 0.22F, .grain = 0.0009F, .relief = 0.00022F, .seed = 19U},
     .dressing = {.aggregate = {.packing = {.grading = {.sieves = {{.opening = 0.0159F, .passing = 1.0F}, {.opening = 0.0095F, .passing = 0.5F}, {.opening = 0.0048F, .passing = 0.08F}, {.opening = 0.002F}}, .finest = 0.0012F}, .shape = material_particle_shape_weathered, .volume = 0.56F, .film = 0.0003F, .patch = 0.2F, .segregation = 0.2F, .seed = 20U}, .parts = {{.kind = material_particle_kind_limestone, .share = 0.64F}, {.kind = material_particle_kind_breccia, .share = 0.22F}, {.kind = material_particle_kind_granite, .share = 0.12F}, {.kind = material_particle_kind_basalt, .share = 0.02F}}},
-        .exposure = {.recess = 0.0028F, .fillet = 0.0009F, .gap = 0.0002F, .hold = 0.3F, .hold_spread = 0.08F, .loosening = 0.1F}, .share = 1.0F, .seed = 21U}
+        .exposure = {.recess = 0.0028F, .fillet = 0.0009F, .gap = 0.0002F, .hold = 0.3F, .hold_spread = 0.08F, .loosening = 0.1F}, .share = 1.0F, .roughness = 0.62F, .seed = 21U}
 };
 PRESET material_concrete material_concrete_bush_hammered = {
     .paste = {.cement = PASTE(0.33F, 0.31F, 0.27F), .shade = {0.26F, 0.24F, 0.205F}, .shaded = 0.35F, .cloud = 0.4F, .stretch = 1.0F, .contrast = 0.1F, .flour = 0.12F, .grain = 0.0008F, .relief = 0.0001F, .seed = 22U},
-    .dressing = {.aggregate = material_aggregate_concrete, .exposure = {.recess = 0.0004F, .fillet = 0.0002F, .hold = 0.12F, .hold_spread = 0.1F}, .depth = 0.004F, .relief = 0.0011F, .pitch = 0.012F, .persistence = 0.6F, .bruise = 0.22F, .share = 1.0F, .seed = 24U}
+    .dressing = {.aggregate = material_aggregate_concrete, .exposure = {.recess = 0.0004F, .fillet = 0.0002F, .hold = 0.12F, .hold_spread = 0.1F}, .depth = 0.004F, .relief = 0.0011F, .pitch = 0.012F, .persistence = 0.6F, .bruise = 0.22F, .share = 1.0F, .roughness = 0.82F, .seed = 24U}
 };
 
 #undef PASTE

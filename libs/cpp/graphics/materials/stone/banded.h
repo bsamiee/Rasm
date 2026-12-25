@@ -248,8 +248,9 @@ static inline auto veneered(const Rock_texture rock, const material_parting film
 
 static inline auto ringed(const Rock_texture rock, const material_rings rings, const Strata_point at, const uint field) -> Rock_texture {
     constexpr float lacunarity = 2.0F;
+    const Steps<material_mottling_octaves> steps(rings.octaves);
     const auto stained = [&] {
-        const Dual<3> wave = fbm(field, {float(Steps<material_mottling_octaves>(rings.octaves).count), rings.roughness, lacunarity}).scaled(float3(1.0F / rings.wavelength))(at.place());
+        const Dual<3> wave = fbm(field, {float(steps.count) - 1.0F, rings.roughness, lacunarity}).scaled(float3(1.0F / rings.wavelength))(at.place()) * octave_weight(steps, rings.roughness);
         const Dual<3> soaked = abs(wave) * (rings.wavelength / (math_tau * noise_deviation * rings.spacing));
         const Dual<3> order = rings.growth > 0.0F ? log(soaked * rings.growth + 1.0F) * (1.0F / metal::log(1.0F + rings.growth)) : soaked;
         const float width = metal::max(at.blur(order), metal::sqrt(FLT_EPSILON));
@@ -257,7 +258,7 @@ static inline auto ringed(const Rock_texture rock, const material_rings rings, c
         const float mean = (settled(order.value + 0.5F * width) - settled(order.value - 0.5F * width)) / width;
         return rock.taken(rings.mineral, rings.share * metal::saturate(mean));
     };
-    return rings.spacing > 0.0F && rings.wavelength > 0.0F ? stained() : rock;
+    return steps.count > 0U && rings.spacing > 0.0F && rings.wavelength > 0.0F ? stained() : rock;
 }
 
 static inline auto embedded(const material_inclusion kind, const float height, const Strata_point at, const float porosity, const uint field, const uint stream) -> Embedded {

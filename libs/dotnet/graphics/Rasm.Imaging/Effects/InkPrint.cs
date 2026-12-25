@@ -13,38 +13,25 @@ namespace Rasm.Imaging.Effects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[Description("How a plate breaks its tones into marks")]
-public closed record Screening {
-    [Description("Dots or lines that grow with the tone on a regular screen")]
-    public sealed record Spots(Screen_spot Spot) : Screening {
-        [Range(8, (int)Screen_tile.side)] public int Side { get; init; } = 64;
-
-        [Description("Image whose dark parts print first in every cell, in place of the drawn dot")]
-        public Option<string> Picture { get; init; }
-    }
-
-    [Description("Grains spread without a pattern")]
-    public sealed record Grain(Screen_grain Grains) : Screening {
-        [Range(8, (int)Screen_tile.side)] public int Side { get; init; } = (int)Screen_tile.side;
-
-        [Description("Times the grains push each other apart")]
-        [Range(1, 32)] public int Rounds { get; init; } = 6;
-    }
-
-    [Description("Fixed marks a print head sets one by one")]
-    public sealed record Raster(Print_raster Marks, Plate_diffusion Diffusion) : Screening;
-}
+[Description("Fixed marks a print head sets one by one")]
+public sealed record Rasterizing(Print_raster Marks, Plate_diffusion Diffusion);
 
 public closed record Printing : ProceduralField {
     public sealed record InkFilms(Print_process Process) : Printing;
 
-    public sealed record ScreenTile(Screening Screen, Option<PixelPass> Picture = default) : Printing;
+    public sealed record ScreenTile(Print_screen Screen, int Rounds, Option<PixelPass> Picture = default) : Printing;
+
+    public sealed record ScreenTiles(Seq<PixelPass> Tiles) : Printing;
 
     public sealed record SeparationTable(Print_process Process) : Printing;
 
+    public sealed record SeparationSlice(PixelPass Table, int Slice) : Printing;
+
     public sealed record SheetRelief(Print_process Process, Paper_sheet Paper) : Printing;
 
-    public sealed record Sheet(PixelPass Picture, Print_process Process, Screening Screen, Paper_sheet Paper) : Printing {
+    public sealed record Sheet(PixelPass Picture, Print_process Process, Paper_sheet Paper, int Rounds) : Printing {
+        public Option<Rasterizing> Raster { get; init; }
+        public Option<PixelPass> Bends { get; init; }
         public Option<PixelPass> ScreenPicture { get; init; }
         public Option<PixelPass> Relief { get; init; }
         public Seq<Photocopier> Copies { get; init; }
@@ -53,8 +40,7 @@ public closed record Printing : ProceduralField {
 }
 
 public sealed record InkPrint(
-    [property: Description("Inks, plates, press and stock")] Print_process Process,
-    [property: Description("Marks the plates hold")] Screening Screen) : IEffect<InkPrint>, IDomains<InkPrint> {
+    [property: Description("Inks, plates with their screens, press and stock")] Print_process Process) : IEffect<InkPrint>, IDomains<InkPrint> {
     public static Seq<DomainRule<InkPrint>> Domains { get; } = [
         DomainRule.Of(static (InkPrint state) => state.Width, static _ => Scale.Length.Above(0d) with { Usual = Some((0.03d, 0.6d)) }),
         DomainRule.Of(static (InkPrint state) => state.Generations, static _ => Scale.Count.Above(0d) with { Usual = Some((1d, 8d)) }),
@@ -63,21 +49,23 @@ public sealed record InkPrint(
 
     // --- [PROCESSES]
 
-    public static InkPrint Default { get; } = new(print_process_newsprint, new Screening.Spots(screen_spot_euclidean));
+    public static InkPrint Default { get; } = new(print_process_newsprint);
     public static InkPrint BlackNewsprint { get; } = Default with { Process = print_process_newsprint with { count = 1u } };
-    public static InkPrint Offset { get; } = new(print_process_offset, new Screening.Spots(screen_spot_chain));
-    public static InkPrint StochasticOffset { get; } = new(print_process_offset.Ruled(9.3f), new Screening.Grain(screen_grain_stochastic) { Side = 96 });
-    public static InkPrint Risograph { get; } = new(print_process_risograph, new Screening.Raster(print_raster_risograph, new Plate_diffusion { jitter = 0.35f, clustering = 0.35f, seed = 9u }));
-    public static InkPrint ScreenPrint { get; } = new(print_process_screen_print, new Screening.Spots(screen_spot_chain));
-    public static InkPrint Letterpress { get; } = new(print_process_letterpress, new Screening.Spots(screen_spot_euclidean));
-    public static InkPrint Linocut { get; } = new(print_process_linocut, new Screening.Spots(screen_spot_round));
-    public static InkPrint Woodblock { get; } = new(print_process_woodblock, new Screening.Spots(screen_spot_round));
-    public static InkPrint Engraving { get; } = new(print_process_engraving, new Screening.Spots(screen_spot_engraved));
-    public static InkPrint Mezzotint { get; } = new(print_process_mezzotint, new Screening.Grain(screen_grain_mezzotint));
-    public static InkPrint Thermal { get; } = Struck(print_process_thermal, print_raster_thermal);
-    public static InkPrint Facsimile { get; } = Struck(print_process_thermal, print_raster_facsimile);
-    public static InkPrint DotMatrix { get; } = Struck(print_process_dot_matrix, print_raster_dot_matrix);
-    public static InkPrint Photocopy { get; } = new(print_process_photocopy, new Screening.Spots(screen_spot_round)) { Copier = Some(photocopier_office) };
+    public static InkPrint Offset { get; } = new(print_process_offset);
+    public static InkPrint StochasticOffset { get; } = new(print_process_offset.Screened(static screen => screen with {
+        ruling = 1270f, lattice = screen.lattice with { columns = 160u, aspect = 1f }, grain = screen_grain_stochastic,
+    }));
+    public static InkPrint Risograph { get; } = Struck(print_process_risograph, print_raster_risograph, new Plate_diffusion { jitter = 0.35f, clustering = 0.35f, seed = 9u, sizes = 1u });
+    public static InkPrint ScreenPrint { get; } = new(print_process_screen_print);
+    public static InkPrint Letterpress { get; } = new(print_process_letterpress);
+    public static InkPrint Linocut { get; } = new(print_process_linocut);
+    public static InkPrint Woodblock { get; } = new(print_process_woodblock);
+    public static InkPrint Engraving { get; } = new(print_process_engraving);
+    public static InkPrint Mezzotint { get; } = new(print_process_mezzotint);
+    public static InkPrint Thermal { get; } = Struck(print_process_thermal, print_raster_thermal, new Plate_diffusion { jitter = 0.1f, seed = 9u, sizes = 1u });
+    public static InkPrint Facsimile { get; } = Struck(print_process_thermal, print_raster_facsimile, new Plate_diffusion { jitter = 0.1f, seed = 9u, sizes = 1u });
+    public static InkPrint DotMatrix { get; } = Struck(print_process_dot_matrix, print_raster_dot_matrix, new Plate_diffusion { jitter = 0.1f, seed = 9u, sizes = 1u });
+    public static InkPrint Photocopy { get; } = new(print_process_photocopy) { Copier = Some(photocopier_office) };
     public static InkPrint WornPhotocopy { get; } = Photocopy with { Copier = Some(photocopier_worn), Generations = 3 };
 
     // --- [SHEETS]
@@ -96,7 +84,7 @@ public sealed record InkPrint(
     public static InkPrint BookScan { get; } = On(paper_sheet_flat) with { Scan = Some(scanned_sheet_book) };
     public static InkPrint DraggedScan { get; } = On(paper_sheet_flat) with { Scan = Some(scanned_sheet_dragged) };
 
-    private static InkPrint Struck(Print_process process, Print_raster marks) => new(process, new Screening.Raster(marks, new Plate_diffusion { jitter = 0.1f, seed = 9u }));
+    private static InkPrint Struck(Print_process process, Print_raster marks, Plate_diffusion diffusion) => new(process) { Raster = Some(new Rasterizing(marks, diffusion)) };
 
     private static InkPrint On(Paper_sheet sheet) => Default with { Sheet = sheet, Width = UnitsNet.Length.FromMeters((decimal)sheet.size.X) };
 
@@ -125,9 +113,19 @@ public sealed record InkPrint(
 
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
-    private Option<string> ScreenPicture => Screen is Screening.Spots { Picture: var path } ? path : None;
+    [Description("Print head that sets fixed marks in place of the plates' screens")]
+    public Option<Rasterizing> Raster { get; init; }
 
-    public EffectNeeds Needs => Clock.Reseeding + new EffectNeeds { Images = Relief.ToSeq() + ScreenPicture.ToSeq() };
+    [Description("Image whose dark parts print first in every cell, in place of the drawn mark")]
+    public Option<string> Picture { get; init; }
+
+    [Description("Image of shifts the rows of a screen follow, across in red and down in green, in meters")]
+    public Option<string> Bends { get; init; }
+
+    [Description("Times the grains of a screen push each other apart")]
+    [Range(1, 32)] public int Rounds { get; init; } = 6;
+
+    public EffectNeeds Needs => Clock.Reseeding + new EffectNeeds { Images = Relief.ToSeq() + Picture.ToSeq() + Bends.ToSeq() };
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
         PixelExtent canvas = context.Window.Map(static region => region.Extent).IfNone(context.Extent);
@@ -136,12 +134,14 @@ public sealed record InkPrint(
         Paper_sheet sheet = Fitted ? Sheet with { size = new Vector2(canvas.Width, canvas.Height) * texel } : Sheet;
         ColorEncoding light = ColorMetadata.LinearSrgb.Encoding;
         return from valid in Fault.Unless(
-                   width is > 0d and < double.PositiveInfinity && Generations >= 0 && Process.count is >= 1u and <= (uint)Print_limit.plates,
-                   ImagingReason.Range, (width, Generations, Process.count))
-               from pattern in ScreenPicture.Traverse(context.Image).As()
+                   width is > 0d and < double.PositiveInfinity && Generations >= 0 && Process.count is >= 1u and <= (uint)Print_limit.plates && Rounds is >= 1 and <= 32,
+                   ImagingReason.Range, (width, Generations, Process.count, Rounds))
+               from pattern in Picture.Traverse(context.Image).As()
+               from bends in Bends.Traverse(context.Image).As()
                from relief in Relief.Traverse(context.Image).As()
                let printed = context.Field(new Printing.Sheet(
-                   input.Converted(context.Encoding, light), Process with { texel_size = texel, seed = unchecked(Process.seed + Clock.At(context).Period) }, Screen, sheet) {
+                   input.Converted(context.Encoding, light), Process with { texel_size = texel, seed = unchecked(Process.seed + Clock.At(context).Period) }, sheet, Rounds) {
+                   Raster = Raster, Bends = bends.Map(static frame => PixelPass.Of(frame)),
                    ScreenPicture = pattern.Map(static frame => PixelPass.Of(frame)),
                    Relief = relief.Map(static frame => PixelPass.Of(frame)),
                    Copies = Copier.ToSeq().Bind(copier => toSeq(Range(0, Generations)).Map(copy => copier with { texel_size = texel, seed = unchecked(copier.seed + (uint)copy) })),

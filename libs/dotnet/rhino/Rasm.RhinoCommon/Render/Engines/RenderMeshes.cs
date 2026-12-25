@@ -7,6 +7,7 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Storage.Digests;
 using Rasm.RhinoCommon.UI;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -107,18 +108,17 @@ file sealed class ProviderHost(MeshProvider provider) : RenderMeshProvider {
         Seq<Instance> given = toSeq(previous).Strict();
         UInt128 hash = ContentKeys.Of("defined-mesh", stream => stream.Integer(place.Document).Id(id).Id(ProviderId).Integer(previous.Hash).Integer(key));
         IO<Seq<Instance>> Kept(IO<Seq<Instance>> make) => make.Map(static made => made.Strict()).Bind(made => IO.lift(() => { _finished.AddOrUpdate(place, made); return made; }));
-        return from held in _builds.TryGet(hash, out Task<Fin<Seq<Instance>>>? found) ? IO.pure(found) :
-                   from make in provider.Build(request, doc, id, ancestry, given)
-                   from started in request.Display.IsNone
-                       ? Kept(make).Map(static made => Task.FromResult(Fin.Succ(made)))
-                       : IO.lift(() => Session.StartAsync(Kept(make).Ensuring(MainLoop.Post(IO.lift(() => RhinoDoc.FromRuntimeSerialNumber(place.Document)?.Views.Redraw())))))
-                   from stored in IO.lift(() => _builds.AddOrUpdate(hash, started))
-                   select started
-               from answer in held switch {
-                   { IsCompletedSuccessfully: false } => Answered(_finished.TryGet(place, out Seq<Instance> earlier) ? earlier : given, previous.Hash, Flags.Incomplete),
-                   { Result: var result } => result.Match(Succ: made => Answered(made, uint.CreateTruncating(hash), Flags.None), Fail: _ => IO.pure((Option<RenderMeshes>.None, request.Flags | Flags.Canceled))),
-               }
-               select answer;
+        IO<Task<Fin<Seq<Instance>>>> building = _builds.TryGet(hash, out Task<Fin<Seq<Instance>>>? found) ? IO.pure(found) :
+            from make in provider.Build(request, doc, id, ancestry, given)
+            from started in request.Display.IsNone
+                ? Kept(make).Map(static made => Task.FromResult(Fin.Succ(made)))
+                : IO.lift(() => Session.StartAsync(Kept(make).Ensuring(MainLoop.Post(IO.lift(() => RhinoDoc.FromRuntimeSerialNumber(place.Document)?.Views.Redraw())))))
+            from stored in IO.lift(() => _builds.AddOrUpdate(hash, started))
+            select started;
+        return building.Bind(held => held switch {
+            { IsCompletedSuccessfully: false } => Answered(_finished.TryGet(place, out Seq<Instance> earlier) ? earlier : given, previous.Hash, Flags.Incomplete),
+            { Result: var result } => result.Match(Succ: made => Answered(made, uint.CreateTruncating(hash), Flags.None), Fail: _ => IO.pure((Option<RenderMeshes>.None, request.Flags | Flags.Canceled))),
+        });
 
         IO<(Option<RenderMeshes>, Flags)> Answered(Seq<Instance> instances, uint stated, Flags added)
             => Scopes.Transfer(() => new RenderMeshes(doc, id, ProviderId, stated, (uint)(request.Flags | added)), made => IO.lift(() => instances.Iter(made.AddInstance)).Map(_ => made))

@@ -37,16 +37,28 @@ constexpr constant float level = 128.0F;
 constexpr constant float white = 255.0F;
 constexpr constant float2 weights(0.299F, 0.114F);
 
-constexpr constant uchar quantization[2][side * side] = {
-    {16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55, 14, 13, 16, 24, 40, 57, 69, 56, 14, 17, 22, 29, 51, 87, 80, 62,
-        18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113, 92, 49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112, 100, 103, 99},
-    {17, 18, 24, 47, 99, 99, 99, 99, 18, 21, 26, 66, 99, 99, 99, 99, 24, 26, 56, 99, 99, 99, 99, 99, 47, 66, 99, 99, 99, 99, 99, 99,
-        99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99}
+constexpr constant uchar quantization[2][side][side] = {
+    {{16, 11, 10, 16, 24, 40, 51, 61},
+        {12, 12, 14, 19, 26, 58, 60, 55},
+        {14, 13, 16, 24, 40, 57, 69, 56},
+        {14, 17, 22, 29, 51, 87, 80, 62},
+        {18, 22, 37, 56, 68, 109, 103, 77},
+        {24, 35, 55, 64, 81, 104, 113, 92},
+        {49, 64, 78, 87, 103, 121, 120, 101},
+        {72, 92, 95, 98, 112, 100, 103, 99}},
+    {{17, 18, 24, 47, 99, 99, 99, 99},
+        {18, 21, 26, 66, 99, 99, 99, 99},
+        {24, 26, 56, 99, 99, 99, 99, 99},
+        {47, 66, 99, 99, 99, 99, 99, 99},
+        {99, 99, 99, 99, 99, 99, 99, 99},
+        {99, 99, 99, 99, 99, 99, 99, 99},
+        {99, 99, 99, 99, 99, 99, 99, 99},
+        {99, 99, 99, 99, 99, 99, 99, 99}}
 };
 
 constexpr auto cosine(const uint sixteenths) -> float {
     constexpr float first = 0.98078528F;
-    return sixteenths > 16U ? cosine(sixteenths % 32U > 16U ? 32U - sixteenths % 32U : sixteenths % 32U)
+    return sixteenths > 16U  ? cosine(sixteenths % 32U > 16U ? 32U - sixteenths % 32U : sixteenths % 32U)
            : sixteenths > 8U ? -cosine(16U - sixteenths)
            : sixteenths > 1U ? 2.0F * first * cosine(sixteenths - 1U) - cosine(sixteenths - 2U)
            : sixteenths > 0U ? first
@@ -81,7 +93,9 @@ struct Coding {
     int scale;
 
     explicit Coding(const Jpeg_parameters parameters)
-        : planes(uint(parameters.color) & 7U), differences((uint(parameters.color) >> 4U & 1U) != 0U), shift(uint2(uint(parameters.color)) >> uint2(8U, 12U) & 3U),
+        : planes(uint(parameters.color) & 7U),
+          differences((uint(parameters.color) >> 4U & 1U) != 0U),
+          shift(uint2(uint(parameters.color)) >> uint2(8U, 12U) & 3U),
           scale(parameters.quality < 50 ? 5000 / metal::max(parameters.quality, 1) : 2 * (100 - metal::min(parameters.quality, 100))) {}
 
     auto encoded(const float3 straight) const -> float4 {
@@ -126,11 +140,12 @@ struct Coding {
     template <uint Stride, bool Forward, typename Block>
     static auto transformed(const uint index, const Block block) -> float4 {
         const uint place = index / Stride % side;
-        return fold(Steps<side>(), float4(0.0F), [&](const uint tap, const float4 held) { return held + waves[Forward ? place * side + tap : tap * side + place] * block(index + (tap - place) * Stride); });
+        return fold(
+            Steps<side>(), float4(0.0F), [&](const uint tap, const float4 held) { return held + waves[Forward ? place * side + tap : tap * side + place] * block(index + (tap - place) * Stride); });
     }
 
     auto quantized(const uint index, const float4 coefficient) const -> float4 {
-        const auto step = [&](const uint table) { return metal::clamp((int(quantization[table][index]) * scale + 50) / 100, 1, 255); };
+        const auto step = [&](const uint table) { return metal::clamp((int(quantization[table][index / side][index % side]) * scale + 50) / 100, 1, 255); };
         const int fine = step(0U);
         const int coarse = differences ? step(1U) : fine;
         const float4 steps = float4(int4(fine, coarse, coarse, fine));

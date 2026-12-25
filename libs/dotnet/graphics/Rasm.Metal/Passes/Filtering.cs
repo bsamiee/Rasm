@@ -298,6 +298,7 @@ internal static class Filtering {
     private static IO<Unit> Respond(Target target, EdgeOperator edge)
         => from first in IO.lift(edge.Kernels.Head.ToFin(Fault.Of(ImagingReason.NoSamples, edge.Key)))
            let weights = edge.Kernels.SelectMany(static kernel => kernel.Weights).ToArray()
+           from bounded in IO.lift(Fault.Unless(weights.Length <= (int)InternalMetalTypes.convolution_tap_limit, ImagingReason.Range, (edge.Key, weights.Length)))
            from responded in target.Scope.Dispatch(
                Parameters.Of(new Convolution_edges {
                    window = Window(first), count = (uint)edge.Kernels.Count, response = new Edge_response_parameters { strongest = edge.Strongest.Flag, gain = edge.Gain },

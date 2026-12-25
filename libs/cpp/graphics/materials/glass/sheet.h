@@ -3,9 +3,7 @@
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 #include "../stage.h"
-#include "../structure/relief.h"
 #include "../structure/solids.h"
-#include "../structure/strands.h"
 #include "../weathering/fronts.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -91,6 +89,9 @@ typedef struct ROLE(substance, 0.5F) material_glass {
 
 #ifdef __METAL_VERSION__
 
+#include "../structure/relief.h"
+#include "../structure/strands.h"
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_spin::operator()(const Surface_location at) const -> Dual<2> {
@@ -109,20 +110,20 @@ inline auto material_ribs::operator()(const Surface_location at) const -> Dual<2
         const float pixel = at.footprint();
         const Strand_guide path = straight_guide(at, direction);
         const float line = metal::floor(path.along.value / spacing);
-        const uint thread = pcg(uint3(as_type<uint>(int(line)), seed, 1U)).x;
+        const uint filament = pcg(uint3(as_type<uint>(int(line)), seed, 1U)).x;
         const Surface_location own{float3(path.across.value, 0.0F, 0.0F), float3(path.across.slope.x, 0.0F, 0.0F), float3(path.across.slope.y, 0.0F, 0.0F)};
-        const Dual<2> strayed = wander > 0.0F ? undulation(own, float3(reach), thread) * wander : Dual<2>(0.0F);
+        const Dual<2> strayed = wander > 0.0F ? undulation(own, float3(reach), filament) * wander : Dual<2>(0.0F);
         const Dual<2> beside = path.along - (line + 0.5F) * spacing + strayed;
         const auto hung = [&] {
-            const Dual<2> run = path.across * (1.0F / drop_spacing) + unit_draws(uint2(thread)).x;
+            const Dual<2> run = path.across * (1.0F / drop_spacing) + unit_draws(uint2(filament)).x;
             const float place = metal::floor(run.value);
-            const float2 draw = unit_draws(pcg(uint3(as_type<uint>(int(place)), thread, 2U))).xy;
+            const float2 draw = unit_draws(pcg(uint3(as_type<uint>(int(place)), filament, 2U))).xy;
             const float room = 1.0F - metal::min(2.0F * drop / drop_spacing, 1.0F);
             const Dual<2> from = (run - place - 0.5F - room * (draw.x - 0.5F)) * drop_spacing;
             return mound<2>(length(from, beside), drop * (0.5F + 0.5F * draw.y), pixel) * drop_height;
         };
-        const Dual<2> thread_rise = mound(beside, width, pixel) * height;
-        return drop > 0.0F ? max(thread_rise, hung()) : thread_rise;
+        const Dual<2> risen = mound(beside, width, pixel) * height;
+        return drop > 0.0F ? max(risen, hung()) : risen;
     };
     return spacing > 0.0F ? spun() : Dual<2>(0.0F);
 }

@@ -163,6 +163,12 @@ PRESET material_matrix material_matrix_bark_beech MEANING("Lightness: 15 % of vi
     .color = {0.168F, 0.15F, 0.126F}, .porosity = 0.25F, .grit = material_spots_lenticels_beech, .relief = 0.0002F, .pitch = 0.015F, .persistence = 0.55F, .mottle = 0.2F, .patch = 0.1F, .marbling = 0.7F, .roughness = 0.78F, .seed = 66U};
 PRESET material_matrix material_matrix_bark_cork = {
     .color = {0.21F, 0.18F, 0.145F}, .porosity = 0.6F, .relief = 0.0008F, .pitch = 0.008F, .persistence = 0.6F, .mottle = 0.2F, .patch = 0.04F, .marbling = 0.7F, .roughness = 0.94F, .seed = 67U};
+PRESET material_matrix material_matrix_bark_palm MEANING("Color: median of the scan of a king palm") = {
+    .color = {0.125F, 0.092F, 0.057F}, .porosity = 0.25F, .grit = material_spots_lenticels_beech, .relief = 0.0012F, .pitch = 0.015F, .persistence = 0.55F, .mottle = 0.2F, .patch = 0.1F, .marbling = 0.7F, .roughness = 0.78F, .seed = 68U};
+PRESET material_matrix material_matrix_bark_fern MEANING("Color: darker half of the scan of Cyathea arborea") = {
+    .color = {0.06F, 0.05F, 0.034F}, .porosity = 0.6F, .relief = 0.0022F, .pitch = 0.008F, .persistence = 0.6F, .mottle = 0.2F, .patch = 0.04F, .marbling = 0.7F, .roughness = 0.94F, .seed = 69U};
+PRESET material_matrix material_matrix_bark_tropical MEANING("Color: median of the scan") = {
+    .color = {0.078F, 0.052F, 0.021F}, .porosity = 0.5F, .relief = 0.0009F, .pitch = 0.007F, .persistence = 0.62F, .mottle = 0.25F, .patch = 0.03F, .marbling = 0.7F, .roughness = 0.92F, .seed = 70U};
 
 // --- [CORK]
 
@@ -204,3 +210,12 @@ PRESET material_bark material_bark_beech = {
 PRESET material_bark material_bark_cork_oak MEANING("Relief: cork of 6 to 46 mm, Forest Ecology and Management 2018, S0378112718310181") = {
     .skin = material_matrix_bark_cork, .cork = material_matrix_cork_natural, .fresh = {0.266F, 0.151F, 0.081F}, .fresh_roughness = 0.9F, .furrows = material_fractures_corky, .periderms = material_periderms_cork_years,
     .shedding = {.amplitude = 0.0025F, .wavelength = 0.03F, .hinge = 0.05F, .persistence = 0.04F, .cuspation = 0.2F, .roughness = 0.5F, .octaves = 3U}, .heading = 1.5708F, .relief = 0.035F, .batter = 0.016F, .crown = 0.012F, .reach = 0.016F, .steepness = 1.5F, .interval = 10.0F, .turning = 3.0F, .unevenness = 0.8F, .variety = 0.1F, .seed = 75U};
+PRESET material_bark material_bark_palm MEANING("Leaf scars ring the stem") = {
+    .skin = material_matrix_bark_palm, .cork = material_matrix_cork_beech, .fresh = {0.168F, 0.15F, 0.126F}, .fresh_roughness = 0.78F,
+    .shedding = {.amplitude = 0.0016F, .wavelength = 0.3F, .hinge = 0.03F, .persistence = 0.2F, .roughness = 0.5F, .octaves = 4U}, .growth = material_growth_lichen, .heading = 1.5708F, .seed = 76U};
+PRESET material_bark material_bark_fern MEANING("Roots of Cyathea arborea run down the stem") = {
+    .skin = material_matrix_bark_fern, .cork = material_matrix_cork_beech, .fresh = {0.168F, 0.15F, 0.126F}, .fresh_roughness = 0.78F,
+    .shedding = {.amplitude = 0.004F, .wavelength = 0.02F, .hinge = 0.09F, .persistence = 0.05F, .roughness = 0.65F, .octaves = 4U}, .growth = material_growth_lichen, .heading = 1.5708F, .seed = 77U};
+PRESET material_bark material_bark_tropical MEANING("Fresh color: cracks of the scan") = {
+    .skin = material_matrix_bark_tropical, .cork = material_matrix_cork_oak, .fresh = {0.24F, 0.075F, 0.018F}, .fresh_roughness = 0.9F, .furrows = material_fractures_ridged, .periderms = material_periderms_corky,
+    .shedding = {.amplitude = 0.0032F, .wavelength = 0.013F, .hinge = 0.024F, .persistence = 0.03F, .cuspation = 0.3F, .roughness = 0.6F, .octaves = 4U}, .growth = material_growth_algae, .heading = 1.5708F, .relief = 0.012F, .batter = 0.008F, .crown = 0.008F, .reach = 0.009F, .steepness = 1.5F, .interval = 4.0F, .turning = 2.0F, .unevenness = 0.6F, .variety = 0.1F, .seed = 71U};

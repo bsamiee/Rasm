@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Metal;
-using NodaTime;
+using Rasm.Imaging.Shading;
+using Duration = NodaTime.Duration;
 
 namespace Rasm.Metal.Simulation;
 

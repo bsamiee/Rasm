@@ -1,8 +1,10 @@
 using System.Drawing;
+using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Skia.Editing.Values;
 using Rhino.Display;
 using Rhino.DocObjects;
+using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Display.Conduits;
 
@@ -97,6 +99,9 @@ public closed record LookEffect {
         public Option<WireframeLines> Lines { get; init; }
     }
 
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "ConstPointer")]
+    private static extern nint ConstPointer(CommonObject value);
+
     internal unsafe rhino_look_effect Row
         => this switch {
             Tinted { Color: var color } => new() { kind = rhino_look_kind.tinted, data = new() { tint = Native.Argb(color) } },
@@ -109,7 +114,7 @@ public closed record LookEffect {
                 => new() { kind = rhino_look_kind.edged, data = new() { edges = new() { edge = Native.Argb(edge), silhouette = Native.Argb(silhouette) } } },
             Placed { Motion: var motion } => new() { kind = rhino_look_kind.placed, data = new() { pose = motion } },
             Hidden => new() { kind = rhino_look_kind.hidden },
-            Shaded { Material: var material } => new() { kind = rhino_look_kind.shaded, data = new() { material = (void*)material.CppPointer } },
+            Shaded { Material: var material } => new() { kind = rhino_look_kind.shaded, data = new() { material = (void*)ConstPointer(material) } },
             Wireframe { Wire: var wire, Width: var width, FaceOpacity: var faceOpacity, Lines: var lines } => new() {
                 kind = rhino_look_kind.wireframe,
                 data = new() {

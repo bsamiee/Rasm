@@ -6,6 +6,7 @@ using Rasm.Storage.Digests;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Settings;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.Render;

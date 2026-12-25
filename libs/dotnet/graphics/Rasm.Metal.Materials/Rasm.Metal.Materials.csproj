@@ -6,10 +6,17 @@
         <Version>0.1.0</Version>
         <Description>Procedural materials formed on Metal from composable stages, baked to textures or sampled at points</Description>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <NeedsMacOSDeploymentTarget>true</NeedsMacOSDeploymentTarget>
         <_NativeLibrary>rasm-material-shaders</_NativeLibrary>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Platform">
+        <SupportedPlatform Remove="@(SupportedPlatform)" />
+        <SupportedPlatform Include="macOS" />
+        <AssemblyAttribute Include="System.Runtime.Versioning.SupportedOSPlatformAttribute"><_Parameter1>macos$(MacOSDeploymentTarget)</_Parameter1></AssemblyAttribute>
+    </ItemGroup>
 
     <ItemGroup Label="Packages">
         <PackageReference Include="CommunityToolkit.HighPerformance" />
@@ -32,8 +39,9 @@
     <ItemGroup Label="Native Library">
         <NativeLibrary Include="$(_NativeLibrary)" />
         <InterfaceHeader Include="$(NativeIncludeRoot)graphics/materials/**/*.h" />
-        <BindingHeader Include="$(NativeIncludeRoot)graphics/scheduling/pace.h;$(NativeIncludeRoot)graphics/materials/materials.h;$(NativeIncludeRoot)graphics/materials/lighting.h;$(NativeIncludeRoot)graphics/materials/preview.h" LibraryPath="$(_NativeLibrary)" IncludeDirectory="$(NativeIncludeRoot)"
+        <BindingHeader Include="$(NativeIncludeRoot)graphics/materials/materials.h;$(NativeIncludeRoot)graphics/materials/lighting.h;$(NativeIncludeRoot)graphics/materials/preview.h" Access="Public" Presets="false" LibraryPath="$(_NativeLibrary)" IncludeDirectory="$(NativeIncludeRoot)"
             Using="Rasm.Imaging.Materials;Rasm.Imaging.Shading" />
+        <BindingHeader Include="$(NativeIncludeRoot)graphics/scheduling/pace.h" MethodClassName="PaceTypes" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" />
         <EmbeddedResource Include="$(NativeOutputRoot)xcode/$(_NativeLibrary)/$(_NativeLibrary).metallib" LogicalName="$(AssemblyName).metallib" WithCulture="false" Condition="$([MSBuild]::IsOSPlatform('OSX'))" />
     </ItemGroup>
 </Project>

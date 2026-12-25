@@ -471,9 +471,9 @@ struct Over_lobes {
 
     auto normal() const -> float3 { return metal::select(below[Lobe::media - 1U].normal(), top.frame[2], bool3(coverage > 0.0F)); }
 
-    auto average() const -> Energy { return mean; }
+    auto average() const -> Energy { return coverage > 0.0F ? mean : below[Lobe::media - 1U].average(); }
 
-    auto mirrored_share(const float) const -> float { return mean.mirrored_share(); }
+    auto mirrored_share(const float cosine) const -> float { return coverage > 0.0F ? mean.mirrored_share() : below[Lobe::media - 1U].mirrored_share(cosine); }
 
     static auto reaching(const uint medium, const float3 covered, const float covering) -> float3 { return float(medium == 0U) * covered + float(medium + 1U == Lobe::media) * (1.0F - covering); }
 
@@ -596,7 +596,7 @@ struct Over<Layer<Lobe>, Below> {
             };
         };
         const auto exposed = seen[Lobe::media - 1U];
-        return coverage > 0.0F ? covered() : Lobes{.top = layer, .below = seen, .view = passage.view, .trap = {.index = 1.0F}, .mean = exposed.average(), .outgoing = exposed.outgoing};
+        return coverage > 0.0F ? covered() : Lobes{.top = layer, .below = seen, .view = passage.view, .trap = {.index = 1.0F}, .outgoing = exposed.outgoing};
     }
 };
 

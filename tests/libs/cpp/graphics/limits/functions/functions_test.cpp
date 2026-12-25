@@ -43,7 +43,8 @@ auto surface(const std::uint32_t seed) -> functions::Surface {
 }
 
 auto farthest(const functions::Surface& left, const functions::Surface& right) -> float {
-    return std::ranges::max(std::views::zip_transform([](const float a, const float b) { return std::isfinite(a) && std::isfinite(b) ? std::abs(a - b) / std::max(1.0F, std::abs(b)) : infinity; }, left.lanes, right.lanes));
+    return std::ranges::max(std::views::zip_transform(
+        [](const float a, const float b) { return std::isfinite(a) && std::isfinite(b) ? std::abs(a - b) / std::max(1.0F, std::abs(b)) : infinity; }, left.lanes, right.lanes));
 }
 
 }
@@ -51,17 +52,15 @@ auto farthest(const functions::Surface& left, const functions::Surface& right) -
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("a fold runs the rounds its count asks for and never more than its limit", "[limits]") {
-    const auto [wanted, want] = GENERATE(table<std::uint32_t, std::uint32_t>({
-        {0U, 0U}, {1U, 1U}, {11U, 11U}, {12U, 12U}, {13U, 12U}, {std::bit_cast<std::uint32_t>(0.6F), 12U}, {std::bit_cast<std::uint32_t>(-1), 12U}, {last_count, 12U}
-    }));
+    const auto [wanted, want] = GENERATE(table<std::uint32_t, std::uint32_t>(
+        {{0U, 0U}, {1U, 1U}, {11U, 11U}, {12U, 12U}, {13U, 12U}, {std::bit_cast<std::uint32_t>(0.6F), 12U}, {std::bit_cast<std::uint32_t>(-1), 12U}, {last_count, 12U}}));
     CAPTURE(wanted);
     CHECK(functions::rounds(wanted) == want);
 }
 
 TEST_CASE("a fold over a computed count runs its whole rounds, and none for a count below one", "[limits]") {
-    const auto [wanted, want] = GENERATE(table<float, std::uint32_t>({
-        {0.0F, 0U}, {-0.0F, 0U}, {0.999F, 0U}, {1.0F, 1U}, {11.5F, 11U}, {12.0F, 12U}, {12.5F, 12U}, {4294967296.0F, 12U}, {infinity, 12U}, {-1.0F, 0U}, {-infinity, 0U}, {nothing, 0U}
-    }));
+    const auto [wanted, want] = GENERATE(table<float, std::uint32_t>(
+        {{0.0F, 0U}, {-0.0F, 0U}, {0.999F, 0U}, {1.0F, 1U}, {11.5F, 11U}, {12.0F, 12U}, {12.5F, 12U}, {4294967296.0F, 12U}, {infinity, 12U}, {-1.0F, 0U}, {-infinity, 0U}, {nothing, 0U}}));
     CAPTURE(wanted);
     CHECK(functions::rounds(wanted) == want);
 }

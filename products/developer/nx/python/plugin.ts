@@ -46,7 +46,7 @@ const ProjectTable = Schema.Struct({
     'entry-points': Schema.Record(Schema.String, StringMap).pipe(Schema.optionalKey),
 });
 const UvTool = Schema.Struct({ environments: NxWorkspace.listOf(Schema.String), conflicts: Schema.optionalKey(Schema.Unknown), index: Schema.Struct({ name: Schema.optionalKey(Schema.String), 'publish-url': Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey) });
-const Hooked = Schema.Struct({ hooks: Schema.optionalKey(Schema.Unknown) });
+const Hooked = Schema.Struct({ hooks: Schema.Struct({ custom: Schema.Struct({ projects: strings.pipe(Schema.optionalKey) }).pipe(Schema.optionalKey) }).pipe(Schema.optionalKey) });
 const HatchTool = Schema.Struct({ build: Schema.Struct({ ...Hooked.fields, 'dev-mode-dirs': Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey), targets: Schema.Record(Schema.String, Hooked).pipe(Schema.optionalKey) }).pipe(Schema.optionalKey) });
 const Pyproject = Schema.Struct({ project: Schema.optionalKey(ProjectTable), 'build-system': Schema.optionalKey(Schema.Struct({ 'build-backend': Schema.optionalKey(Schema.String) })), tool: Schema.Struct({ uv: Schema.optionalKey(UvTool), hatch: Schema.optionalKey(HatchTool) }).pipe(Schema.optionalKey) });
 const MypyWorkers = Schema.Union([Schema.Literal('auto'), Schema.Int, Schema.FiniteFromString.check(Schema.isInt())]);
@@ -155,11 +155,13 @@ const plugin = Plugin({
             const manifests = Record.map(locals, (at, id) => {
                 const doc = Option.getOrUndefined(decodePyproject(tables.get(posix.join(at, MANIFEST))));
                 const hatch = doc?.tool?.hatch?.build;
-                const hooked = [hatch, ...Record.values(hatch?.targets ?? {})].some((each) => each?.hooks !== undefined);
+                const hooks = [hatch, ...Record.values(hatch?.targets ?? {})].flatMap((each) => Array.fromNullishOr(each?.hooks));
+                const hooked = hooks.length > 0;
                 const pureBackend = PURE_BACKENDS.test(doc?.['build-system']?.['build-backend'] ?? '');
                 const stubsOnly = (doc?.project?.classifiers ?? []).includes('Typing :: Stubs Only');
                 return {
                     project: doc?.project,
+                    packed: Array.dedupe(hooks.flatMap(({ custom }) => custom?.projects ?? [])),
                     pure: !hooked && pureBackend,
                     compiles: uvWorkspace.resolution[id]?.source?.virtual === undefined && (!pureBackend || (hooked && !stubsOnly)),
                     editables: (hatch?.['dev-mode-dirs'] ?? []).map((d) => context.relativize(resolve(context.workspaceRoot, at, d))).filter(NxWorkspace.isWorkspacePath),
@@ -488,7 +490,7 @@ const plugin = Plugin({
                           }),
                       ]
                     : [];
-                const { pure = false, compiles = false } = manifests[member.id] ?? {};
+                const { packed = [], pure = false, compiles = false } = manifests[member.id] ?? {};
                 const build = packaged
                     ? [
                           {
@@ -498,7 +500,13 @@ const plugin = Plugin({
                                   executor: 'nx:run-commands',
                                   cache: true,
                                   options: { command: ['uv', 'build', '--project', '.', '--package', member.name, '--no-sources', ...flag('--python', range), '--out-dir', posix.relative(root, folder)], cwd: root },
-                                  inputs: [...projectFiles, ...(isUvRoot ? [] : [NxWorkspace.fileset(root, MANIFEST)]), ...(pure ? [] : [...interpreterInputs, context.platformInput, ...(compiles ? Environment.compiler.map((name) => ({ env: name })) : [])])],
+                                  ...(packed.length > 0 && { dependsOn: [{ projects: packed, target: context.targetName('build') }] }),
+                                  inputs: [
+                                      ...projectFiles,
+                                      ...(packed.length > 0 ? [{ dependentTasksOutputFiles: '**/*' }] : []),
+                                      ...(isUvRoot ? [] : [NxWorkspace.fileset(root, MANIFEST)]),
+                                      ...(pure ? [] : [...interpreterInputs, context.platformInput, ...(compiles ? Environment.compiler.map((name) => ({ env: name })) : [])]),
+                                  ],
                                   outputs: [`${distribution}.tar.gz`, `${distribution}-*.whl`, '.gitignore'].map((file) => NxWorkspace.fileset(folder, file)),
                                   metadata: { help: Plugin.help('uv build --help', '--wheel') },
                               } satisfies TargetConfiguration,
@@ -562,7 +570,7 @@ const plugin = Plugin({
                     sharedEnvs: [...checkTasks, ...suites].flatMap(Struct.get('sharedEnvs')),
                     checks: checkTargets.length > 0,
                     clean,
-                    project: { name: projectName, ...(versioned && { release: { version: { versionActionsOptions: { lock } } } }), ...(linked.length > 0 && { implicitDependencies: linked }), targets: [...checkTargets, ...upgrade, ...build, ...install, ...publish, ...test, ...bench] },
+                    project: { name: projectName, ...(versioned && { release: { version: { versionActionsOptions: { lock } } } }), ...(linked.length + packed.length > 0 && { implicitDependencies: [...linked, ...packed] }), targets: [...checkTargets, ...upgrade, ...build, ...install, ...publish, ...test, ...bench] },
                 };
             });
             const ownerDependencies = defined.flatMap(Struct.get('ownerChecks')).map((target) => ({ projects: [NxWorkspace.projectAt(root)], target }));

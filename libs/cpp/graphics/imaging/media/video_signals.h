@@ -148,10 +148,15 @@ PRESET Video_band video_band_secam = {.luma = 3.8e6F, .chroma = {1.3e6F, 1.3e6F}
 PRESET Video_standard video_standard_ntsc = {.raster = video_raster_525, .carrier = video_carrier_ntsc, .source = video_band_ntsc, .gamma = 2.2F};
 PRESET Video_standard video_standard_ntsc_progressive = {.raster = video_raster_262, .carrier = video_carrier_ntsc, .source = video_band_ntsc, .gamma = 2.2F};
 PRESET Video_standard video_standard_nes = {
-    .raster = {.line = 63.5114e-6F, .picture = 47.68e-6F, .lead = 11.9e-6F, .sync = 4.7e-6F, .lines = 262U, .active = 240U, .fields = 1U}, .carrier = {.system = video_color_system_ntsc, .cycles = 682U, .run = 3U}, .gamma = 2.2F};
+    .raster = {.line = 63.5114e-6F, .picture = 47.68e-6F, .lead = 11.9e-6F, .sync = 4.7e-6F, .lines = 262U, .active = 240U, .fields = 1U},
+    .carrier = {.system = video_color_system_ntsc, .cycles = 682U, .run = 3U},
+    .gamma = 2.2F
+};
 PRESET Video_standard video_standard_pal = {.raster = video_raster_625, .carrier = {.system = video_color_system_pal, .cycles = 709379U, .run = 2500U}, .source = video_band_pal, .gamma = 2.2F};
 PRESET Video_standard video_standard_pal_m = {.raster = video_raster_525, .carrier = {.system = video_color_system_pal, .cycles = 909U, .run = 4U}, .source = video_band_pal_narrow, .gamma = 2.2F};
-PRESET Video_standard video_standard_pal_n = {.raster = video_raster_625, .carrier = {.system = video_color_system_pal, .cycles = 573129U, .run = 2500U}, .source = video_band_pal_narrow, .gamma = 2.2F};
+PRESET Video_standard video_standard_pal_n = {
+    .raster = video_raster_625, .carrier = {.system = video_color_system_pal, .cycles = 573129U, .run = 2500U}, .source = video_band_pal_narrow, .gamma = 2.2F
+};
 PRESET Video_standard video_standard_secam = {.raster = video_raster_625, .carrier = {.system = video_color_system_secam, .cycles = 272U, .run = 1U}, .source = video_band_secam, .gamma = 2.2F};
 
 // --- [CHANNELS]
@@ -159,7 +164,8 @@ PRESET Video_standard video_standard_secam = {.raster = video_raster_625, .carri
 PRESET Video_channel video_channel_cable = {.noise = 0.002F};
 PRESET Video_channel video_channel_antenna = {.carrier_noise = 0.025F, .bandwidth = 4.2e6F, .echo = 0.18F, .echo_delay = 1.6e-6F, .echo_phase = 0.4F};
 PRESET Video_channel video_channel_fringe = {
-    .carrier_noise = 0.2F, .bandwidth = 4.2e6F, .echo = 0.12F, .echo_delay = 2.4e-6F, .echo_phase = 2.6F, .beat = 0.03F, .beat_frequency = 0.92e6F, .hum = 0.02F, .mains = 60.0F};
+    .carrier_noise = 0.2F, .bandwidth = 4.2e6F, .echo = 0.12F, .echo_delay = 2.4e-6F, .echo_phase = 2.6F, .beat = 0.03F, .beat_frequency = 0.92e6F, .hum = 0.02F, .mains = 60.0F
+};
 PRESET Video_channel video_channel_empty = {.carrier_noise = 100.0F, .bandwidth = 4.2e6F};
 
 // --- [TAPES]
@@ -168,27 +174,75 @@ PRESET Video_transport video_transport_vhs = {.head_step = 4e-6F, .head_lines = 
 PRESET Video_transport video_transport_vhs_long_play = {.head_step = 7e-6F, .head_lines = 7.0F, .jitter = 5e-8F, .wow = 1.2e-7F, .wow_lines = 60.0F};
 
 PRESET Video_tape video_tape_vhs = {
-    .band = {.luma = 3e6F, .chroma = {4e5F, 4e5F}, .lobes = 2.0F, .delay = 2.5e-7F}, .transport = video_transport_vhs, .deviation = 0.714e6F, .emphasis = 4.0F, .emphasis_time = 1.3e-6F, .clip = 1.6F,
-    .carrier_noise = 0.03F, .chroma_noise = 0.0126F, .hue_noise = 0.04F, .comb = 0.5F, .dropouts = 6.0F, .dropout_length = 8e-6F, .compensation = 0.9F};
+    .band = {.luma = 3e6F, .chroma = {4e5F, 4e5F}, .lobes = 2.0F, .delay = 2.5e-7F},
+    .transport = video_transport_vhs,
+    .deviation = 0.714e6F,
+    .emphasis = 4.0F,
+    .emphasis_time = 1.3e-6F,
+    .clip = 1.6F,
+    .carrier_noise = 0.03F,
+    .chroma_noise = 0.0126F,
+    .hue_noise = 0.04F,
+    .comb = 0.5F,
+    .dropouts = 6.0F,
+    .dropout_length = 8e-6F,
+    .compensation = 0.9F
+};
 PRESET Video_tape video_tape_vhs_long_play = {
-    .band = {.luma = 2.4e6F, .chroma = {3e5F, 3e5F}, .lobes = 2.0F, .delay = 4e-7F}, .transport = video_transport_vhs_long_play, .deviation = 0.714e6F, .emphasis = 4.0F, .emphasis_time = 1.3e-6F, .clip = 1.5F,
-    .carrier_noise = 0.065F, .chroma_noise = 0.025F, .hue_noise = 0.08F, .comb = 0.5F, .dropouts = 60.0F, .dropout_length = 1e-5F, .compensation = 0.7F};
+    .band = {.luma = 2.4e6F, .chroma = {3e5F, 3e5F}, .lobes = 2.0F, .delay = 4e-7F},
+    .transport = video_transport_vhs_long_play,
+    .deviation = 0.714e6F,
+    .emphasis = 4.0F,
+    .emphasis_time = 1.3e-6F,
+    .clip = 1.5F,
+    .carrier_noise = 0.065F,
+    .chroma_noise = 0.025F,
+    .hue_noise = 0.08F,
+    .comb = 0.5F,
+    .dropouts = 60.0F,
+    .dropout_length = 1e-5F,
+    .compensation = 0.7F
+};
 PRESET Video_tape video_tape_super_vhs = {
-    .band = {.luma = 5e6F, .chroma = {4e5F, 4e5F}, .lobes = 2.0F, .delay = 1.5e-7F}, .transport = video_transport_vhs, .deviation = 1.14e6F, .emphasis = 4.0F, .emphasis_time = 1.3e-6F, .clip = 2.1F,
-    .carrier_noise = 0.022F, .chroma_noise = 0.01F, .hue_noise = 0.03F, .comb = 0.5F, .dropouts = 3.0F, .dropout_length = 8e-6F, .compensation = 0.95F};
+    .band = {.luma = 5e6F, .chroma = {4e5F, 4e5F}, .lobes = 2.0F, .delay = 1.5e-7F},
+    .transport = video_transport_vhs,
+    .deviation = 1.14e6F,
+    .emphasis = 4.0F,
+    .emphasis_time = 1.3e-6F,
+    .clip = 2.1F,
+    .carrier_noise = 0.022F,
+    .chroma_noise = 0.01F,
+    .hue_noise = 0.03F,
+    .comb = 0.5F,
+    .dropouts = 3.0F,
+    .dropout_length = 8e-6F,
+    .compensation = 0.95F
+};
 PRESET Video_tape video_tape_betacam_sp = {
-    .band = {.luma = 4.5e6F, .chroma = {1.5e6F, 1.5e6F}, .lobes = 3.0F}, .deviation = 1.43e6F, .emphasis = 2.0F, .emphasis_time = 6e-7F, .clip = 2.5F,
-    .carrier_noise = 0.0095F, .chroma_noise = 0.0022F, .dropouts = 0.5F, .dropout_length = 6e-6F, .compensation = 1.0F};
+    .band = {.luma = 4.5e6F, .chroma = {1.5e6F, 1.5e6F}, .lobes = 3.0F},
+    .deviation = 1.43e6F,
+    .emphasis = 2.0F,
+    .emphasis_time = 6e-7F,
+    .clip = 2.5F,
+    .carrier_noise = 0.0095F,
+    .chroma_noise = 0.0022F,
+    .dropouts = 0.5F,
+    .dropout_length = 6e-6F,
+    .compensation = 1.0F
+};
 
 // --- [RECEIVERS]
 
 PRESET Video_receiver video_receiver_portable = {
-    .band = {.luma = 3e6F, .chroma = {5e5F, 5e5F}, .lobes = 2.0F, .delay = 1.2e-7F}, .peaking = 0.5F, .killer = 0.355F, .saturation = 0.14F, .gamma = 2.4F, .flywheel = 6.0F};
+    .band = {.luma = 3e6F, .chroma = {5e5F, 5e5F}, .lobes = 2.0F, .delay = 1.2e-7F}, .peaking = 0.5F, .killer = 0.355F, .saturation = 0.14F, .gamma = 2.4F, .flywheel = 6.0F
+};
 PRESET Video_receiver video_receiver_comb = {
-    .band = {.luma = 4.2e6F, .chroma = {6e5F, 6e5F}, .lobes = 2.0F}, .comb = 1.0F, .comb_luma = 1.0F, .comb_caution = 8.0F, .peaking = 0.3F, .killer = 0.355F, .gamma = 2.4F, .flywheel = 6.0F};
+    .band = {.luma = 4.2e6F, .chroma = {6e5F, 6e5F}, .lobes = 2.0F}, .comb = 1.0F, .comb_luma = 1.0F, .comb_caution = 8.0F, .peaking = 0.3F, .killer = 0.355F, .gamma = 2.4F, .flywheel = 6.0F
+};
 PRESET Video_receiver video_receiver_pal = {.band = {.luma = 3.8e6F, .chroma = {8e5F, 8e5F}, .lobes = 2.0F}, .comb = 1.0F, .peaking = 0.3F, .killer = 0.355F, .gamma = 2.4F, .flywheel = 6.0F};
 PRESET Video_receiver video_receiver_monitor = {
-    .band = {.luma = 6e6F, .chroma = {1.3e6F, 1.3e6F}, .lobes = 2.0F}, .comb = 1.0F, .comb_luma = 1.0F, .comb_caution = 12.5F, .killer = 0.5F, .gamma = 2.4F, .flywheel = 6.0F};
+    .band = {.luma = 6e6F, .chroma = {1.3e6F, 1.3e6F}, .lobes = 2.0F}, .comb = 1.0F, .comb_luma = 1.0F, .comb_caution = 12.5F, .killer = 0.5F, .gamma = 2.4F, .flywheel = 6.0F
+};
 
 // --- [PATHS]
 
@@ -202,8 +256,12 @@ PRESET Video_path video_path_fringe = {.standard = video_standard_ntsc, .channel
 PRESET Video_path video_path_empty = {.standard = video_standard_ntsc, .channel = video_channel_empty, .receiver = video_receiver_portable};
 PRESET Video_path video_path_vhs = {.standard = video_standard_ntsc, .channel = video_channel_cable, .tape = video_tape_vhs, .receiver = video_receiver_portable};
 PRESET Video_path video_path_vhs_long_play = {.standard = video_standard_ntsc, .channel = video_channel_cable, .tape = video_tape_vhs_long_play, .receiver = video_receiver_portable};
-PRESET Video_path video_path_super_vhs = {.standard = video_standard_ntsc, .wiring = video_wiring_separate, .channel = video_channel_cable, .tape = video_tape_super_vhs, .receiver = video_receiver_comb};
-PRESET Video_path video_path_betacam_sp = {.standard = video_standard_ntsc, .wiring = video_wiring_component, .channel = video_channel_cable, .tape = video_tape_betacam_sp, .receiver = video_receiver_monitor};
+PRESET Video_path video_path_super_vhs = {
+    .standard = video_standard_ntsc, .wiring = video_wiring_separate, .channel = video_channel_cable, .tape = video_tape_super_vhs, .receiver = video_receiver_comb
+};
+PRESET Video_path video_path_betacam_sp = {
+    .standard = video_standard_ntsc, .wiring = video_wiring_component, .channel = video_channel_cable, .tape = video_tape_betacam_sp, .receiver = video_receiver_monitor
+};
 
 #ifdef __METAL_VERSION__
 
@@ -589,7 +647,7 @@ static inline auto line_error(const Clock clock, const uint row) -> float {
     const float envelope = metal::max(clock.tracked(row), FLT_EPSILON);
     const float edge = 0.5F * metal::min(clock.path.channel.carrier_noise, 1.0F) / clock.width(clock.path.channel.bandwidth);
     const float error = transport.head_step * metal::exp(-age / metal::max(clock.path.receiver.flywheel, FLT_EPSILON)) + clock.steadied(Disturbance::sync, edge, row)
-        + clock.wander(Disturbance::wow, transport.wow, transport.wow_lines, row) + clock.wander(Disturbance::jitter, transport.jitter / (envelope * envelope), 1.0F, row);
+                        + clock.wander(Disturbance::wow, transport.wow, transport.wow_lines, row) + clock.wander(Disturbance::jitter, transport.jitter / (envelope * envelope), 1.0F, row);
     return metal::clamp(error, -raster.line, raster.line);
 }
 

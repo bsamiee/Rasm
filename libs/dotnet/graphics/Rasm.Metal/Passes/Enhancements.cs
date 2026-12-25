@@ -23,9 +23,9 @@ internal static class Enhancements {
         };
 
     private static IO<Unit> Guided(CommandScope scope, Enhancement.Guided filter, PixelExtent extent, MPSImage destination) {
-        PixelExtent grid = PixelExtent.Validated((extent.Width - 1) / filter.Downsample + 1, (extent.Height - 1) / filter.Downsample + 1).ThrowIfFail();
         uint radius = (uint)((int.Min(filter.Radius, int.Max(extent.Width, extent.Height)) - 1) / filter.Downsample + 1);
-        return (from picture in scope.Image(filter.Picture)
+        return (from grid in IO.lift(PixelExtent.Validated((extent.Width - 1) / filter.Downsample + 1, (extent.Height - 1) / filter.Downsample + 1))
+                from picture in scope.Image(filter.Picture)
                 from guide in scope.Image(filter.Guide)
                 from source in IO.lift(picture.Dimensions)
                 from guidance in IO.lift(guide.Dimensions)
@@ -34,14 +34,14 @@ internal static class Enhancements {
                 let texels = long.Max(Resampling.FootprintReads(source, grid), Resampling.FootprintReads(guidance, grid))
                 from moments in scope.Scratch(grid, 12)
                 from prepared in scope.Dispatch(light.Called("guided_moments", external ? 2L * texels : texels) with { WritesLayers = true }, moments, [picture, guide])
-                from across in Averaged(moments, column: false, 0f, 12)
-                from fitted in Averaged(across, column: true, filter.Epsilon, 8)
-                from smoothed in Averaged(fitted, column: false, 0f, 8)
-                from finished in Averaged(smoothed, column: true, 0f, 8)
+                from across in Averaged(grid, moments, column: false, 0f, 12)
+                from fitted in Averaged(grid, across, column: true, filter.Epsilon, 8)
+                from smoothed in Averaged(grid, fitted, column: false, 0f, 8)
+                from finished in Averaged(grid, smoothed, column: true, 0f, 8)
                 from restored in scope.Dispatch(light.Called("guided_reconstruction", 3L), destination, [guide, finished])
                 select restored).Bracket();
 
-        IO<MPSTemporaryImage> Averaged(MPSTemporaryImage prior, bool column, float tolerance, int channels)
+        IO<MPSTemporaryImage> Averaged(PixelExtent grid, MPSTemporaryImage prior, bool column, float tolerance, int channels)
             => scope.Chain(grid, prior, (input, output) => scope.Dispatch(
                 Kernel(new Guided_average { radius = radius, column = column.Flag, tolerance = tolerance },
                     (long)prior.FeatureChannels / 4L * (long.Min(column ? grid.Height : grid.Width, 2L * radius + 1L) / 2L + 2L)) with { WritesLayers = true },

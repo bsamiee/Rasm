@@ -10,7 +10,7 @@ enum { material_whorl_branches = 8 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum material_wood : uint32_t { material_wood_grain, material_wood_knot, material_wood_joint } material_wood;
+typedef enum material_wood : uint32_t { material_wood_grain, material_wood_knot, material_wood_joint, material_wood_rind } material_wood;
 
 typedef enum material_match : uint32_t { material_match_slip, material_match_book, material_match_box, material_match_random, material_match_continuous } material_match;
 
@@ -79,6 +79,8 @@ typedef struct material_log_anatomy {
 
     auto closing() const -> struct Vessels;
 
+    auto thickening(const float density) const -> float;
+
     auto tissue(const float ripe) const -> float3;
 #endif
 } material_log_anatomy;
@@ -128,6 +130,8 @@ typedef struct material_buds {
     float core PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of the dark pin at its middle over its size");
     float cluster PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of the clusters buds gather in");
     float clustering PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Contrast between those clusters and clear wood");
+    float swelling PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height the years rise where buds crowd, which curls the grain around a cluster") USUAL(0.0F, 0.02F);
+    float raggedness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Departure of a pin's outline from round, over its size");
 } material_buds;
 
 typedef struct material_fibers {
@@ -337,9 +341,16 @@ static inline auto budded(const material_buds buds, const Stem_point stem, const
     const Dual<3> along = stem.along / buds.spacing;
     const float2 first = metal::floor(float2(along.value, around.value) - 0.5F);
     const float3 spot(stem.along.value, safe_normalize(float2(stem.across.value, stem.through.value)) * radius);
-    const float crowd = gradient_noise(field).scaled(1.0F / buds.cluster)(spot).value / noise_deviation;
-    const float likely = buds.share * metal::exp(buds.clustering * (crowd - 0.5F * buds.clustering));
-    return fold(Steps<4U>(), stem, [&](const uint index, const Stem_point held) {
+    const auto crowded = gradient_noise(field).scaled(1.0F / buds.cluster)(spot);
+    const float likely = buds.share * metal::exp(buds.clustering * (crowded.value / noise_deviation - 0.5F * buds.clustering));
+    const float lobed = buds.raggedness > 0.0F ? buds.raggedness * gradient_noise(branch(field, 1U)).scaled(2.0F / buds.size)(spot).value / noise_deviation : 0.0F;
+    const auto swollen = [&] {
+        const float stretch = radius / metal::max(metal::length(float2(stem.across.value, stem.through.value)), FLT_EPSILON);
+        const float3 grade = crowded.slope * float3(1.0F, stretch, stretch) * (buds.clustering / noise_deviation);
+        const Dual<3> near = (stem.along - stem.along.value) * grade.x + (stem.across - stem.across.value) * grade.y + (stem.through - stem.through.value) * grade.z;
+        return with<&Stem_point::growth>(stem, stem.growth + buds.swelling * (1.0F - 1.0F / (1.0F + likely * exp(near))));
+    };
+    return fold(Steps<4U>(), buds.swelling > 0.0F ? swollen() : stem, [&](const uint index, const Stem_point held) {
         const float2 cell = first + float2(index & 1U, index >> 1U);
         const float4 draw = unit_draws(int4(int(cell.x), int(cell.y - count * metal::floor(cell.y / count)), 0, 0), field);
         const float size = metal::exp2(buds.spread * triangular_quantile(draw.z));
@@ -348,7 +359,7 @@ static inline auto budded(const material_buds buds, const Stem_point stem, const
             const Dual<3> u = offset(along, cell.x, draw.x);
             const Dual<3> v = offset(around, cell.y, draw.y);
             const Dual<3> apart = u * u + v * v;
-            const float rim = (buds.core - metal::sqrt(apart.value)) * 0.5F * buds.size * size;
+            const float rim = (buds.core * (1.0F + lobed) - metal::sqrt(apart.value)) * 0.5F * buds.size * size;
             const float pin = buds.core > 0.0F ? metal::saturate(0.5F + rim / pixel) : 0.0F;
             return {held.growth + exp(-apart) * (buds.depth * size), held.along, held.across, held.through, held.knot, held.bark, metal::max(held.resin, pin)};
         };
@@ -394,7 +405,7 @@ static inline auto branched(const material_branches set, const Stem_point stem, 
                 const Dual<3> healed = exp(-scar * scar);
                 const Dual<3> beyond = radius - reach;
                 const Dual<3> lift = flow * exp(-max(beyond, 0.0F) / flow) * healed * 0.5F;
-                const Dual<2> rim = along(beyond, stock);
+                const Dual<2> rim = along(length(radius, max(run - (shed - reach.value), 0.0F)) - reach, stock);
                 const bool within = run.value < shed && rim.value < 0.0F;
                 const float knot = run.value < shed ? coverage(rim).value : 0.0F;
                 const float bark = run.value < shed && !live ? coverage(abs(rim - 0.5F * set.bark) - 0.5F * set.bark).value : 0.0F;
@@ -588,16 +599,20 @@ static inline auto dated(const material_log_anatomy wood, const material_years y
 
 // --- [TONE]
 
+inline auto material_log_anatomy::thickening(const float density) const -> float {
+    const auto absorbing = [](const float dense) { return dense / (wall_density - dense); };
+    return absorbing(metal::min(density, 0.5F * (latewood_density + wall_density))) / absorbing(metal::mix(earlywood_density, latewood_density, latewood));
+}
+
 inline auto material_log_anatomy::tissue(const float ripe) const -> float3 {
     constexpr float darkest = 0x1p-10F;
-    const float usual = metal::mix(earlywood_density, latewood_density, latewood);
     const float open = metal::saturate(metal::mix(closing().share(), opening().share(), porous()));
     const float soaked = ripe * extractive_share;
     const float3 planed = metal::mix(float3(sapwood), float3(heartwood), ripe) - open * deposit_share * float3(deposit);
     const float3 body = between_lumens(metal::max(planed, 0.0F), M_2_PI_F, open, deposit_share);
     const float3 clear = absorption_ratio(metal::clamp((body - soaked * float3(extractive)) / metal::max(1.0F - soaked, darkest), darkest, 1.0F));
     const auto toned = [&](const float3 ratio) {
-        return metal::mix(deep_reflectance(ratio * (earlywood_density / usual), float3(1.0F)), deep_reflectance(ratio * (latewood_density / usual), float3(1.0F)), latewood);
+        return metal::mix(deep_reflectance(ratio * thickening(earlywood_density), float3(1.0F)), deep_reflectance(ratio * thickening(latewood_density), float3(1.0F)), latewood);
     };
     return fold(Steps<3U>(), clear, [&](const uint, const float3 ratio) { return ratio * safe_div(clear, absorption_ratio(toned(ratio)), float3(1.0F)); });
 }
@@ -631,7 +646,7 @@ inline auto material_log::grown(const Surface_state held) const -> Grown {
     const float ripe = coverage(straight.growth - (stem.radius - wood.living) + cloud * wood.ring, wood.ring).value;
     const float taken = metal::saturate(ripe * wood.extractive_share * year.grade.y * metal::exp(board.y) * metal::mix(1.0F, year.late.value / metal::max(year.share, FLT_EPSILON), wood.affinity))
                         * (1.0F - point.resin);
-    const float3 clear = metal::mix(wood.tissue(ripe) * (gravity / usual), absorption_ratio(float3(stem.branches.color)), point.resin) * (1.0F + point.bark);
+    const float3 clear = metal::mix(wood.tissue(ripe) * wood.thickening(gravity), absorption_ratio(float3(stem.branches.color)), point.resin) * (1.0F + point.bark);
     const float shade = metal::exp(board.x + cloud + fibers.contrast * strand.bundle.value);
     const float3 tint = metal::mix(deep_reflectance(clear * shade, float3(1.0F)), deep_reflectance(absorption_ratio(float3(wood.extractive)) * shade, float3(1.0F)), taken);
 
@@ -642,7 +657,7 @@ inline auto material_log::grown(const Surface_state held) const -> Grown {
     const float walls = fibers.slope * (1.0F - solid);
     const float3 tilt = fibers.luster * dive * (axis - dive * normal);
     const float mouth = lumen_mouth(metal::length(facing), safe_div(vessel_element, wood.earlywood_vessel));
-    const float3 sawn = metal::mix(tint, lumen_light(tint, lumen_mouth(0.0F, 1.0F)), (1.0F - solid) * metal::abs(dive));
+    const float3 sawn = metal::mix(tint, lumen_light(tint, lumen_mouth(0.0F, 1.0F)), (1.0F - usual / wall_density) * metal::abs(dive));
     const auto face = with<&metal_surface_properties::base, &metal_surface_properties::ior, &metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(
         held.surface, float4(sawn, 1.0F), cellulose_index, fibers.roughness, fibers.diffuse_roughness);
     const auto lumen = with<&metal_surface_properties::base, &metal_surface_properties::specular, &metal_surface_properties::roughness>(

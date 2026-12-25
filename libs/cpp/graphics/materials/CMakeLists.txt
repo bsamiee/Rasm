@@ -32,7 +32,7 @@ target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal MetalFX)
 
 # --- [SHADERS]
 
-target_metallib(${PROJECT_NAME} INTERFACE materials.h SOURCES ${kernels} ${relief} INCLUDE_TARGETS ${PROJECT_NAME} rasm-imaging-shaders)
+target_metallib(${PROJECT_NAME} INTERFACE materials.h preview.h SOURCES ${kernels} ${relief} INCLUDE_TARGETS ${PROJECT_NAME} rasm-imaging-shaders)
 
 # --- [INSTALL] --------------------------------------------------------------------------
 

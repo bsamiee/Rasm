@@ -157,11 +157,17 @@ static inline auto swept(const Section section, const Dual<2> across) -> Dual<2>
 
 template <int Axes = 1>
 static inline auto mound(const Dual<2> from, const float breadth, const float pixel) -> Dual<2> {
-    const float width = metal::length(float2(breadth, pixel));
-    const float ratio = breadth / width;
-    const float kept = metal::powr(ratio, float(Axes));
-    const Dual<2> level = exp(from * from * (-1.0F / (width * width)));
-    return level * kept + hidden(from, level.value * metal::powr(M_SQRT1_2_F, float(2 - Axes)) * kept * (1.0F - kept * ratio * ratio) / (breadth * breadth));
+    constexpr float faded = 64.0F;
+    const auto spread = [&] {
+        const float width = metal::length(float2(breadth, pixel));
+        const float ratio = breadth / width;
+        const float kept = metal::powr(ratio, float(Axes));
+        const float place = from.value / width;
+        const float level = metal::exp(-metal::min(place * place, faded));
+        const float lost = level * metal::powr(M_SQRT1_2_F, float(2 - Axes)) * kept * (1.0F - kept * ratio * ratio) / (breadth * breadth);
+        return from.mapped(level * kept, -2.0F * place / width * level * kept, (4.0F * place * place - 2.0F) / (width * width) * level * kept) + hidden(from, lost);
+    };
+    return breadth > 0.0F ? spread() : Dual<2>(0.0F);
 }
 
 static inline auto rounded(const float share, const float fullness) -> float { return 1.0F - metal::powr(metal::max(1.0F - metal::powr(share, fullness), 0.0F), 1.0F / fullness); }

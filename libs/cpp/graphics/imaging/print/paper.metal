@@ -65,10 +65,8 @@
 
     const Film_variation clouds{stock.formation, stock.formation_size, stock.formation_size, 0.0F};
     const float formed = 1.0F + stock.formation * varied(clouds, point, texel, branch(field, 1U));
-    const auto fibrous = [&] {
-        return strewn(point, stock.fleck_spacing, branch(field, 2U), [&](const float2 offset, const float2 drawn, const float cell) { return drawn.x * hair(offset, drawn, cell, stock.fleck_length, stock.tooth_size * 0.25F, texel); });
-    };
-    const float flecked = stock.fleck_spacing > 0.0F ? fibrous() : 0.0F;
+    const Strewing flecks{.size = stock.fleck_length, .least = 0.4F, .spacing = stock.fleck_spacing};
+    const float flecked = stock.fleck_spacing > 0.0F ? hairs(flecks, point, texel, branch(field, 2U), 0.25F * stock.tooth_size) : 0.0F;
     const float3 aged = metal::pow(float3(sheet.age.color), form.browning);
     const auto shown = [&] { return 1.0F - stock.show_through * metal::saturate(filmed_at(float2(-form.picture.x, form.picture.y)).total()); };
     const float behind = stock.show_through > 0.0F ? shown() : 1.0F;

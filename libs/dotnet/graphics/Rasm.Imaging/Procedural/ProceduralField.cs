@@ -150,16 +150,6 @@ public closed record ProceduralField {
     public sealed record MosaicSites(
         PixelPass Input, float Pitch, NoiseBasis Sites, HashSeed Seed, float Grout, float Bevel, Vector2 Light, Unicolour GroutColor, ColorEncoding Encoding) : ProceduralField;
 
-    public sealed record Halftone(
-        PixelPass Input, HalftoneScreen Cyan, HalftoneScreen Magenta, HalftoneScreen Yellow, HalftoneScreen Key,
-        double Pitch, float CrossOnset, SpotFunction Spot, Separation Separation,
-        Unicolour Ink, Option<Unicolour> Paper, ColorEncoding Encoding, float DotGain = 0.06f, float BlackReplacement = 1f,
-        float InkLimit = 3f, float InkGamma = 1f, Vector2 CenterOffset = default) : ProceduralField {
-        public Unicolour CyanInk { get; init; } = new(ColourSpace.RgbLinear, 0.0015d, 0.3535d, 0.772d);
-        public Unicolour MagentaInk { get; init; } = new(ColourSpace.RgbLinear, 0.7977d, 0.004d, 0.2162d);
-        public Unicolour YellowInk { get; init; } = new(ColourSpace.RgbLinear, 1d, 0.8512d, 0.0015d);
-    }
-
     public sealed record GlyphTiles(
         PixelPass Input, Glyphs Atlas, GlyphColoring Coloring, float Saturation, float Jitter, Unicolour Text,
         Unicolour Background, ColorEncoding Encoding, HashSeed Seed, float FollowEdges = 0f, Option<float> Aspect = default) : ProceduralField;

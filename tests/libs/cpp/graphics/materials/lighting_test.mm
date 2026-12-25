@@ -170,7 +170,7 @@ TEST_CASE("A body that absorbs nothing vanishes in uniform light, whatever it is
         std::ranges::for_each(substances, [&](const Substance& substance) {
             CAPTURE(form, substance.name);
             const auto seen = bench.lit({shape_of(form, substance.texel, 1)}, room, shot_from(simd_float3{1.1F, -1.7F, 1.2F}, 0.12F, 64));
-            CHECK_THAT(mean_where(seen, [](const Pixel& pixel) static { return pixel[3] > 0.5F; }), WithinAbs(1.0F, 0.02F));
+            CHECK_THAT(mean_where(seen, [](const Pixel& pixel) static { return pixel[3] > 0.5F; }), WithinAbs(1.0, 0.02));
         });
     });
 }

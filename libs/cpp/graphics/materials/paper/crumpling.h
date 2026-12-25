@@ -40,6 +40,11 @@ struct Crushed_sheet {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+static inline auto whitened(const metal_surface_properties sound, const float broken) -> metal_surface_properties {
+    const auto scattered = [&](const float4 color) { return broken > 0.0F ? float4(deep_reflectance(absorption_ratio(color.rgb), float3(1.0F + broken)), color.a) : color; };
+    return with<&metal_surface_properties::base, &metal_surface_properties::subsurface>(sound, scattered(sound.base), scattered(sound.subsurface));
+}
+
 inline auto material_crumpling::operator()(const Surface_state held) const -> Surface_state {
     const Surface_location at = held.stock;
     const float footprint = at.footprint();
@@ -71,10 +76,8 @@ inline auto material_crumpling::operator()(const Surface_state held) const -> Su
     };
     const Crushed_sheet flat{plane_axis(at, float2(0.0F, 1.0F)), plane_axis(at, float2(1.0F, 0.0F))};
     const Crushed_sheet sheet = fold(Steps<material_crumpling_generations>(generations), flat, crushed);
-    const float white = 1.0F + cracking * sheet.crease.value;
-    const auto whitened = [&](const float4 sound) { return white > 1.0F ? float4(deep_reflectance(absorption_ratio(sound.rgb), float3(white)), sound.a) : sound; };
-    const auto surface = with<&metal_surface_properties::base, &metal_surface_properties::subsurface>(held.surface, whitened(held.surface.base), whitened(held.surface.subsurface));
-    return held.with<&Surface_state::surface, &Surface_state::wear>(surface, metal::max(held.wear, sheet.crease.value)).raised(sheet.rise + sheet.crease * ridge);
+    return held.with<&Surface_state::surface, &Surface_state::wear>(whitened(held.surface, cracking * sheet.crease.value), metal::max(held.wear, sheet.crease.value))
+        .raised(sheet.rise + sheet.crease * ridge);
 }
 
 #endif

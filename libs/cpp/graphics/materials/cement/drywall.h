@@ -2,11 +2,9 @@
 
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
-#include "../aggregates/packing.h"
 #include "../layouts/units.h"
 #include "../stage.h"
 #include "../structure/fractures.h"
-#include "../structure/relief.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -32,13 +30,16 @@ typedef struct ROLE(substance, 1.0F) material_drywall {
 
 #ifdef __METAL_VERSION__
 
+#include "../aggregates/packing.h"
+#include "../structure/relief.h"
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_drywall::operator()(const Surface_state held) const -> Surface_state {
     const Laid_unit board = boards.laid(held);
     const Surface_state hung = board.state;
     const Surface_location at = hung.stock;
-    const Dual<2> strayed = wander > 0.0F ? ruggedness(at, band, brownian, branch(seed, 1U)) * wander : Dual<2>();
+    const Dual<2> strayed = wander * band > 0.0F ? ruggedness(at, band, brownian, branch(seed, 1U)) * wander : Dual<2>();
     const float fade = metal::max(feather * band, FLT_MIN);
     const Dual<2> taped = band > 0.0F ? coverage(-hung.edge - band + strayed + 0.5F * fade, fade) : coverage(-hung.edge);
     const auto fixed = [&] {
@@ -49,7 +50,7 @@ inline auto material_drywall::operator()(const Surface_state held) const -> Surf
     };
     const Dual<2> spotted = metal::all(fixings > 0.0F) && spot > 0.0F ? fixed() : Dual<2>();
     const Dual<2> filled = max(taped, spotted);
-    const Dual<2> rolled = stipple > 0.0F ? ruggedness(held.site, nap, persistence, branch(seed, 2U)) * (stipple * hiding) : Dual<2>();
+    const Dual<2> rolled = stipple * nap > 0.0F ? ruggedness(held.site, nap, persistence, branch(seed, 2U)) * (stipple * hiding) : Dual<2>();
     const auto lined = phase_mixed(surfaced(face, held.surface), surfaced(compound, held.surface), filled.value);
     const auto coat = surfaced(paint, held.surface);
     const auto drunk = with<&metal_surface_properties::roughness>(coat, metal::saturate(coat.roughness + flashing * filled.value));

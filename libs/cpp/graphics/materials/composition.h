@@ -52,6 +52,7 @@ static inline auto blended(const Surface_state first, const Surface_state second
         &Surface_state::deposit,
         &Surface_state::wear,
         &Surface_state::element,
+        &Surface_state::part,
         &Surface_state::constituent>(phase_mixed(first.surface, second.surface, share.value),
         seen.stock,
         level(first.height, second.height),
@@ -65,6 +66,7 @@ static inline auto blended(const Surface_state first, const Surface_state second
         mean(first.deposit, second.deposit),
         mean(first.wear, second.wear),
         seen.element,
+        seen.part,
         seen.constituent);
 }
 

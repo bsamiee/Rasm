@@ -7,3 +7,4 @@ s/struct ([A-Za-z0-9_]+)\n *\{\n *public ([A-Za-z0-9_.]+) e0;/&\
         public readonly override bool Equals(object other) => other is \1 held \&\& System.MemoryExtensions.SequenceEqual(Bytes, held.Bytes);\
         public readonly override int GetHashCode() { System.HashCode hash = default; hash.AddBytes(Bytes); return hash.ToHashCode(); }/
 }
+s/^\[AttributeUsage\(AttributeTargets\.Struct \|/& AttributeTargets.Method |/

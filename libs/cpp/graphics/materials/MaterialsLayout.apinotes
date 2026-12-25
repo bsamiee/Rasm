@@ -518,6 +518,7 @@ Globals:
     - { Name: material_grout_pale, SwiftName: MaterialMatrix.materialGroutPale }
     - { Name: material_forming_pressed_tile, SwiftName: MaterialForming.pressedTile }
     - { Name: material_forming_chiseled, SwiftName: MaterialForming.chiseled }
+    - { Name: material_units_paving, SwiftName: MaterialUnits.paving }
     - { Name: material_units_wall_tile, SwiftName: MaterialUnits.wallTile }
     - { Name: material_units_finger_tile, SwiftName: MaterialUnits.fingerTile }
     - { Name: material_units_zellige, SwiftName: MaterialUnits.zellige }

@@ -3,7 +3,6 @@
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 #include "../stage.h"
-#include "../structure/relief.h"
 #include "../structure/strands.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -84,6 +83,7 @@ typedef struct ROLE(wear, 0.3F) material_dust {
 
 #ifdef __METAL_VERSION__
 
+#include "../structure/relief.h"
 #include "../../shading/strewing.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -195,7 +195,7 @@ inline auto material_condensation::operator()(const Surface_state held) const ->
         const Dual<2> ring = mix(Dual<2>(foot), exp(max(wet.rise, 0.0F) * (-1.0F / tide)), noise_visibility(pixel / largest)) * (dried * wet.taken);
         return damp.replaced(with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(float3(lime), 1.0F), 1.0F), ring, held.constituent).raised(ring * crust).with<&Surface_state::deposit>(metal::max(held.deposit, ring.value));
     };
-    return dried > 0.0F ? spotted() : damp;
+    return dried * tide > 0.0F ? spotted() : damp;
 }
 
 inline auto material_dust::operator()(const Surface_state held) const -> Surface_state {

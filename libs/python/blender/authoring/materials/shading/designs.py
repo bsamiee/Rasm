@@ -247,7 +247,7 @@ def export_material_textures(call: Call[SetChoices]) -> Outcome[Answer]:
 
     def written(found: Found, /) -> Outcome[tuple[Path, ...]]:
         maps = found.design.library.bake(found.design, texels=form.texels, origin=found.origin, channels=properties(form.profile))
-        return maps.bind(lambda baked: exported(baked, call.paths[0], found.material.name, form.profile))
+        return maps.bind(lambda baked: exported(baked, call.paths[0], bpy.path.clean_name(found.material.name), form.profile))
 
     return _found(call).bind(written).map(Done.wrote)
 

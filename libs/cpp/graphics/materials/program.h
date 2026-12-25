@@ -147,6 +147,7 @@ static inline auto texel_of(const Surface_state held, const float coverage) -> m
         .region = float(around.region),
         .runoff = around.runoff,
         .washed = around.washed,
+        .part = float(held.part),
     };
 }
 

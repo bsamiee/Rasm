@@ -3,7 +3,6 @@
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 #include "../stage.h"
-#include "../structure/relief.h"
 #include "../structure/strands.h"
 #include "../textiles/yarn.h"
 
@@ -46,6 +45,8 @@ typedef struct ROLE(substance, 0.15F) material_fur {
 } material_fur;
 
 #ifdef __METAL_VERSION__
+
+#include "../structure/relief.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

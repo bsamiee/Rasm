@@ -62,3 +62,10 @@ PRESET material_rubble material_rubble_granite = {
     .pointing = {.mortar = {.color = {0.27F, 0.215F, 0.14F}, .porosity = 0.3F, .sand = {.color = {0.3915F, 0.3117F, 0.196F}, .dark = {0.1215F, 0.09675F, 0.063F}, .opacity = 0.75F, .size = 0.0022F, .share = 0.5F, .relief = 0.3F, .raggedness = 0.25F, .roughness = 0.88F, .halvings = 2U}, .relief = 0.0011F, .pitch = 0.03F, .persistence = 0.6F, .mottle = 0.12F, .patch = 0.08F, .marbling = 0.7F, .roughness = 0.9F, .seed = 14U},
         .joint = {.recess = 0.012F, .hollow = 0.002F, .fullness = 2.0F, .shed = 1.5708F, .feather = 1.4F}, .missing = 0.08F, .cavity = 0.01F, .crumble = 0.12F, .raggedness = 0.6F, .seed = 13U}
 };
+
+PRESET material_units material_units_paving = {
+    .size = {0.463F, 0.368F}, .joint = {0.002F, 0.002F}, .depth = 0.004F, .cell = material_cell_running, .scatter = {0.145F, 0.0F},
+    .tolerance = {.shift = {0.0002F, 0.0002F}, .size = {0.0002F, 0.0002F}, .tilt = {0.0008F, 0.0008F}, .turn = 0.0004F, .thickness = 0.0002F},
+    .edge = {.breaks = {.share = 0.03F, .size = 0.006F, .slope = 0.4F, .jag = 0.2F, .raggedness = 0.55F, .halvings = 2U}, .width = 0.0012F, .depth = 0.0007F, .fullness = 2.0F},
+    .cut = {4.0F, 4.0F, 4.0F}, .turns = 2U, .seed = 17U
+};

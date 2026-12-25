@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "graphics/shading/fiber.h"
 #include "graphics/shading/surface_layers.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -41,6 +42,26 @@ static inline auto draws(const uint lane, const uint path) -> float3 { return un
         return held + float4(scattered.value, scattered.density);
     });
     output[index] = packed_float4(sum * (4.0F * M_PI_F / float(paths_per_thread)));
+}
+
+[[kernel]] void fiber_probe(device packed_float2* output [[buffer(0)]],
+    const device metal_fiber* fibers [[buffer(1)]],
+    const device packed_float2* strikes [[buffer(2)]],
+    constant uint& repeats [[buffer(3)]],
+    const uint index [[thread_position_in_grid]]) {
+    const uint item = index / repeats;
+    const float along = strikes[item].x;
+    const float offset = strikes[item].y;
+    const float3 axis(1.0F, 0.0F, 0.0F);
+    const float3 forward(0.0F, 0.0F, 1.0F);
+    const float3 normal = offset * metal::cross(forward, axis) + metal::sqrt(1.0F - offset * offset) * forward;
+    const auto response = shading::Fiber{fibers[item], float3(0.0F), axis, normal}({.view = along * axis + metal::sqrt(1.0F - along * along) * forward});
+    const float2 sum = fold(Steps<paths_per_thread>(), float2(0.0F), [&](const uint path, const float2 held) {
+        const float2 random = draws(index, path).xy;
+        const shading::Scattered scattered = response.evaluate(shading::cone_offset(metal::float3x3(1.0F), 2.0F * random.y, random.x));
+        return held + float2(scattered.value.x, scattered.density);
+    });
+    output[index] = packed_float2(sum * (4.0F * M_PI_F / float(paths_per_thread)));
 }
 
 [[kernel]] void reciprocity_probe(device packed_float4* output [[buffer(0)]],

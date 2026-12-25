@@ -117,19 +117,6 @@ internal static class ProceduralKernels {
                     Parameters.Of(mosaic.Finish()).Called(mosaic),
                     [mosaic.Input, means, ColorKernels.Table(mosaic.Encoding, mosaic.GroutColor)]),
             ProceduralField.MosaicSites mosaic => Sites(mosaic, generated.Extent),
-            ProceduralField.Halftone halftone => Dispatch(new Halftone_plates {
-                cyan = halftone.Cyan.Frame(halftone.Pitch), magenta = halftone.Magenta.Frame(halftone.Pitch),
-                yellow = halftone.Yellow.Frame(halftone.Pitch), key = halftone.Key.Frame(halftone.Pitch),
-                luminance = halftone.Encoding.Gamut.Luminance, cross_onset = halftone.CrossOnset, spot = halftone.Spot.Code,
-                separation = halftone.Separation.Map(mono: Separation_code.mono, process: Separation_code.process),
-                dot_gain = halftone.DotGain, black_replacement = halftone.BlackReplacement, ink_limit = halftone.InkLimit, ink_gamma = halftone.InkGamma,
-                center_offset = halftone.CenterOffset,
-                inks = new() {
-                    cyan = halftone.Encoding.Gamut.Linear(halftone.CyanInk).AsVector3(), magenta = halftone.Encoding.Gamut.Linear(halftone.MagentaInk).AsVector3(),
-                    yellow = halftone.Encoding.Gamut.Linear(halftone.YellowInk).AsVector3(),
-                },
-            },
-                [halftone.Input, ColorKernels.Table(halftone.Encoding, halftone.Ink.Cons(halftone.Paper.ToSeq()))]),
             ProceduralField.GlyphTiles tiles =>
                 from aspect in tiles.Aspect.Match(
                     Some: static ratio => ratio,

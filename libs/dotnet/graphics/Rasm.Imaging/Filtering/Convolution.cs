@@ -110,14 +110,22 @@ public closed record ImageFilter {
         [Description("Share of the greatest dot under which dots fade out")][Range(0f, 1f)] public float Faint { get; init; } = 0.12f;
         public uint Seed { get; init; }
     }
-    public sealed record Watercolor(PixelPass Paper, Gamut Working) : ImageFilter {
+    public sealed record Watercolor(PixelPass Paper) : ImageFilter {
         [Description("Region of each pixel as a whole number. Paint stays inside its region")] public Option<PixelPass> Regions { get; init; }
-        [Description("Changes of lightness across a pixel from which pigment gathers, and at which it gathers fully")] public LevelRange Edge { get; init; } = new(0.015f, 0.15f);
-        [Description("Pigment added where a wash ends")] public float EdgeDarkening { get; init; } = 0.6f;
-        [Description("Pixels the paint wanders")] public float Bleed { get; init; } = 2f;
-        [Description("Pigment the valleys of the paper hold")] public float Granulation { get; init; } = 0.5f;
-        [Description("Unevenness along the end of a wash")] public float Backrun { get; init; } = 0.4f;
-        [Description("Pixels between waves of the paint")] public float Wavelength { get; init; } = 16f;
+        [Description("Steps the water runs. What still floats then settles where it is")][Range(0, 512)] public int Steps { get; init; } = 96;
+        [Description("Water laid with the paint, in depths of a usual wash")][Range(0f, 8f)] public float Water { get; init; } = 0.6f;
+        [Description("Share by which the water varies from place to place, whose fronts leave backruns")][Range(0f, 1f)] public float Unevenness { get; init; } = 0.5f;
+        [Description("Pixels between pools of the water")] public float Wavelength { get; init; } = 60f;
+        [Description("Share of the pigment the paper takes at once")][Range(0f, 1f)] public float Staining { get; init; } = 0.6f;
+        [Range(0f, 0.25f)] public float Flow { get; init; } = 0.22f;
+        [Range(0f, 0.25f)] public float Spreading { get; init; } = 0.05f;
+        [Description("Height of the paper, in depths of a usual wash")][Range(0f, 1f)] public float Relief { get; init; } = 0.07f;
+        [Description("Water lost everywhere in one step")][Range(0f, 1f)] public float Drying { get; init; } = 0.004f;
+        [Description("Water lost besides where a wash ends, which draws pigment to a dark edge")][Range(0f, 1f)] public float Rim { get; init; } = 0.08f;
+        [Range(0f, 1f)] public float Settling { get; init; } = 0.012f;
+        [Description("Share by which more settles in the valleys of the paper")][Range(0f, 1f)] public float Granulation { get; init; } = 1f;
+        [Description("Change of density between neighbors, as a share of their density, at which a wash ends")][Range(0.01f, 16f)] public float Ending { get; init; } = 0.25f;
+        [Description("Density under which the paper stays dry")][Range(0f, 1f)] public float Bare { get; init; } = 0.07f;
         public float PaperRepeat { get; init; } = 1f;
         public Angle PaperTurn { get; init; } = Angle.Zero;
         public uint Seed { get; init; }
@@ -133,7 +141,10 @@ public readonly record struct HatchLayer(
     [property: Description("Pixels of the widest line")] float Width,
     [property: Description("Darkness from which the layer is drawn")][property: Range(0f, 1f)] float Onset,
     [property: Description("Darkness over which its lines grow to full width")][property: Range(0f, 1f)] float Softness = 0.2f,
-    [property: Range(0f, 1f)] float Jitter = 0.5f);
+    [property: Range(0f, 1f)] float Jitter = 0.5f,
+    [property: Description("Share of the length the shortest strokes lack")][property: Range(0f, 1f)] float Shortening = 0.5f,
+    [property: Description("Share of the width the thinnest strokes lack")][property: Range(0f, 1f)] float Thinning = 0.45f,
+    [property: Description("Share of a stroke over which it narrows to its ends")][property: Range(0f, 1f)] float Taper = 0.4f);
 
 public sealed record HazeRemoval(float Strength, Option<Vector3> Air = default) {
     public float MinimumTransmission { get; init; } = 0.1f;

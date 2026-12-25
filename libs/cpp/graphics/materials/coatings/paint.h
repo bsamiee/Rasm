@@ -111,11 +111,11 @@ PRESET material_flakes material_flakes_mica = {.color = {0.93F, 0.92F, 0.9F}, .e
 // --- [WALLS]
 
 PRESET material_paint material_paint_brushed = {
-    .color = {.film = {.colorants = {{pigment_titanium_white, 0.15F}, {pigment_ivory_black, 0.0283F}, {pigment_yellow_ochre, 0.1189F}}, .thickness = 0.00007F, .leveling = 0.0011F, .cling = 0.3F, .unevenness = 0.08F, .reach = 0.5F, .roughness = 0.28F, .haze = 0.93F, .haze_spread = 0.45F, .ior = 1.5F, .hunger = 0.5F},
+    .color = {.film = {.colorants = {{pigment_titanium_white, 0.15F}, {pigment_ivory_black, 0.0283F}, {pigment_yellow_ochre, 0.1189F}}, .thickness = 0.00007F, .leveling = 0.0011F, .cling = 0.3F, .unevenness = 0.25F, .reach = 0.5F, .roughness = 0.28F, .haze = 0.93F, .haze_spread = 0.45F, .ior = 1.5F, .hunger = 0.5F, .chalking = 0.1F},
         .strokes = material_strokes_brush,
         .seed = 31U}};
 PRESET material_paint material_paint_rolled = {
-    .color = {.film = {.colorants = {{pigment_titanium_white, 0.15F}, {pigment_ivory_black, 0.0144F}, {pigment_yellow_ochre, 0.0109F}}, .thickness = 0.00016F, .leveling = 0.0012F, .cling = 0.3F, .unevenness = 0.06F, .reach = 0.8F, .roughness = 0.28F, .haze = 0.93F, .haze_spread = 0.45F, .ior = 1.5F, .hunger = 0.4F},
+    .color = {.film = {.colorants = {{pigment_titanium_white, 0.15F}, {pigment_ivory_black, 0.0073F}, {pigment_chrome_oxide_green, 0.0187F}}, .thickness = 0.00016F, .leveling = 0.0007F, .cling = 0.3F, .unevenness = 0.06F, .reach = 0.8F, .roughness = 0.28F, .haze = 0.93F, .haze_spread = 0.45F, .ior = 1.5F, .hunger = 0.4F},
         .strokes = material_strokes_roller,
         .seed = 32U}};
 PRESET material_paint material_paint_sprayed = {
@@ -123,10 +123,10 @@ PRESET material_paint material_paint_sprayed = {
         .strokes = material_strokes_spray,
         .seed = 33U}};
 PRESET material_paint material_paint_limewash = {
-    .primer = {.film = {.colorants = {{pigment_lime, 0.2F}, {pigment_cadmium_orange, 0.4966F}, {pigment_yellow_ochre, 0.0954F}}, .thickness = 0.00003F, .cling = 0.3F, .unevenness = 0.2F, .reach = 0.3F, .roughness = 0.88F, .ior = 1.5F, .chalking = 0.85F},
+    .primer = {.film = {.colorants = {{pigment_lime, 0.05F}, {pigment_cadmium_orange, 0.4966F}, {pigment_iron_oxide_yellow, 0.4473F}}, .thickness = 0.00003F, .cling = 0.3F, .unevenness = 0.2F, .reach = 0.3F, .roughness = 0.88F, .ior = 1.5F, .chalking = 0.85F},
         .strokes = material_strokes_brush,
         .seed = 34U},
-    .color = {.film = {.colorants = {{pigment_lime, 0.3F}, {pigment_cadmium_orange, 0.25F}, {pigment_yellow_ochre, 0.05F}}, .thickness = 0.000008F, .cling = 0.1F, .unevenness = 0.5F, .reach = 0.25F, .roughness = 0.88F, .ior = 1.5F, .chalking = 0.85F},
+    .color = {.film = {.colorants = {{pigment_lime, 0.4F}, {pigment_cadmium_orange, 0.35F}, {pigment_iron_oxide_yellow, 0.3F}}, .thickness = 0.000003F, .cling = 0.1F, .unevenness = 0.5F, .reach = 0.25F, .roughness = 0.88F, .ior = 1.5F, .chalking = 0.85F},
         .strokes = material_strokes_brush,
         .seed = 35U}};
 
@@ -149,7 +149,7 @@ PRESET material_paint material_paint_powder_textured = {
 PRESET material_paint material_paint_metallic = {
     .color = {.film = {.colorants = {{pigment_ivory_black, 0.1F}, {pigment_phthalo_blue, 0.2F}}, .thickness = 0.00003F, .leveling = 0.001F, .cling = 0.6F, .roughness = 0.35F, .ior = 1.5F}, .seed = 43U},
     .flakes = material_flakes_aluminum,
-    .clear = {.film = {.colorants = {{{{0.012F, 0.03F, 0.3F}, 2000.0F}, 0.02F}}, .thickness = 0.00005F, .leveling = 0.004F, .cling = 0.6F, .roughness = 0.04F, .ior = 1.5F},
+    .clear = {.film = {.colorants = {{{{0.012F, 0.03F, 0.3F}, 2000.0F}, 0.2F}}, .thickness = 0.00005F, .leveling = 0.004F, .cling = 0.6F, .roughness = 0.04F, .ior = 1.5F},
         .strokes = {.stipple = {0.006F, 0.006F}, .relief = 0.0000015F, .smoothness = 0.8F, .seed = 16U},
         .seed = 44U}};
 PRESET material_paint material_paint_coarse_metallic = {
@@ -176,12 +176,12 @@ PRESET material_paint material_paint_peeling_wood = {
 PRESET material_paint material_paint_peeling_plaster = {
     .primer = {.film = {.colorants = {{pigment_titanium_white, 0.15F}, {pigment_ivory_black, 0.0094F}, {pigment_yellow_ochre, 0.05F}}, .thickness = 0.0002F, .leveling = 0.002F, .cling = 0.3F, .unevenness = 0.2F, .reach = 0.3F, .roughness = 0.75F, .ior = 1.5F, .chalking = 0.5F},
         .strokes = material_strokes_brush,
-        .loss = {.fronts = {.preference = {.reach = 0.01F, .clustering = 1.2F, .cluster = 1.0F}, .sites = {.spacing = 0.6F, .delay = 5.0F, .speed = 0.09F, .speed_spread = 1.5F, .raggedness = 0.7F, .generations = 5U}, .seed = 55U}, .dose = 0.8F},
+        .loss = {.fronts = {.preference = {.reach = 0.01F, .clustering = 1.2F, .cluster = 1.0F}, .sites = {.spacing = 0.6F, .delay = 5.0F, .speed = 0.09F, .speed_spread = 1.5F, .raggedness = 0.7F, .generations = 5U}, .seed = 55U}, .dose = 0.6F},
         .seed = 56U},
-    .color = {.film = {.colorants = {{pigment_titanium_white, 0.15F}, {pigment_ivory_black, 0.0024F}}, .thickness = 0.0006F, .leveling = 0.004F, .cling = 0.3F, .unevenness = 0.12F, .reach = 0.4F, .roughness = 0.6F, .ior = 1.5F, .chalking = 0.15F},
+    .color = {.film = {.colorants = {{pigment_titanium_white, 0.15F}, {pigment_ivory_black, 0.0022F}}, .thickness = 0.0006F, .leveling = 0.004F, .cling = 0.3F, .unevenness = 0.12F, .reach = 0.4F, .roughness = 0.6F, .ior = 1.5F, .chalking = 0.15F},
         .strokes = material_strokes_roller,
-        .cracks = {.walls = {.amplitude = 0.003F, .reach = 0.05F, .hurst = 0.8F}, .across = 0.16F, .along = 0.2F, .turn = 0.6F, .spread = 0.7F, .bend = 0.4F, .share = 1.0F, .aperture = 0.0012F, .aperture_spread = 0.7F, .scaling = 0.8F, .zone = 0.8F, .zoning = 0.6F, .divisions = 10U, .division = 0.88F, .curl = 0.002F, .curl_reach = 0.009F, .seed = 57U},
-        .loss = {.fronts = {.preference = {.reach = 0.01F, .clustering = 1.2F, .cluster = 1.0F}, .sites = {.spacing = 0.6F, .delay = 5.0F, .speed = 0.09F, .speed_spread = 1.5F, .raggedness = 0.7F, .generations = 5U}, .seed = 55U}, .dose = 1.5F, .breakage = 1.0F, .scatter = 0.012F, .crazing = 0.05F},
+        .cracks = {.walls = {.amplitude = 0.003F, .reach = 0.05F, .hurst = 0.8F}, .across = 0.08F, .along = 0.1F, .turn = 1.0F, .spread = 0.8F, .bend = 0.5F, .share = 1.0F, .aperture = 0.0005F, .aperture_spread = 0.7F, .scaling = 0.8F, .zone = 0.8F, .zoning = 0.6F, .divisions = 4U, .division = 1.0F, .healing = 0.5F, .curl = 0.0008F, .curl_reach = 0.006F, .seed = 57U},
+        .loss = {.fronts = {.preference = {.reach = 0.01F, .clustering = 1.2F, .cluster = 1.0F}, .sites = {.spacing = 0.6F, .delay = 5.0F, .speed = 0.09F, .speed_spread = 1.5F, .raggedness = 0.7F, .generations = 5U}, .seed = 55U}, .dose = 0.9F, .breakage = 1.0F, .scatter = 0.01F, .crazing = 0.03F},
         .seed = 58U}};
 PRESET material_paint material_paint_peeling_steel = {.primer = material_coating_red_oxide, .color = material_coating_enamel};
 PRESET material_paint material_paint_alligatored = {

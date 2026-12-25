@@ -108,6 +108,7 @@ inline auto Diffraction_spread::operator()(const float2 offset) const -> float4 
     const uint blades = uint(metal::clamp(iris.blades, 3, int(pupil_edge_limit)));
     const uint bends = iris.roundness > 0.0F ? uint(metal::ceil(M_PI_F * metal::sqrt(farthest) / float(blades))) : 1U;
     const uint edges = blades * metal::clamp(bends, 1U, uint(pupil_edge_limit) / blades);
+    const uint sides = 1U + uint(blades % 2U == 0U);
     const auto corner = [&](const uint index) {
         const float angle = boundary.phase + math_tau * float(index) / float(edges);
         return bearing(angle) * boundary(angle) * float2(1.0F / iris.squeeze, 1.0F);
@@ -117,14 +118,15 @@ inline auto Diffraction_spread::operator()(const float2 offset) const -> float4 
             Phasor sum;
             float2 corner;
         };
-        return fold(Steps<uint(pupil_edge_limit)>(edges), Outline{Phasor(), corner(0U)}, [&](const uint index, const Outline held) {
+        const Phasor outline = fold(Steps<uint(pupil_edge_limit)>(edges / sides), Outline{Phasor(), corner(0U)}, [&](const uint index, const Outline held) {
             const float2 next = corner(index + 1U);
             const float2 edge = next - held.corner;
             const float2 middle = 0.5F * (next + held.corner);
             const float4 swept = 0.5F * (across * edge.x + down * edge.y);
             const float4 slit = metal::select(metal::sin(swept) / swept, float4(1.0F), metal::abs(swept) < metal::sqrt(FLT_EPSILON));
             return Outline{held.sum + Phasor::turned((across * middle.x + down * middle.y) / -math_tau) * (slit * (across * edge.y - down * edge.x)), next};
-        }).sum * (1.0F / (across * across + down * down));
+        }).sum;
+        return Phasor(sides == 1U ? outline.real : float4(0.0F), float(sides) * outline.imaginary) * (1.0F / (across * across + down * down));
     };
     const Sample_sequence places = sample_sequence(uint2(0U), 0U, 0U, range.count);
     const float area = iris_area(iris);

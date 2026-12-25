@@ -10,6 +10,7 @@
 #include "../../shading/gradient_noise.h"
 #include "../../shading/perceptual.h"
 #include "../../shading/sampling.h"
+#include "../../shading/strewing.h"
 #include "../color/steps.h"
 #endif
 
@@ -28,6 +29,12 @@ constexpr constant float separation_stiffness = 1.0E-4F;
 
 // --- [PLATES]
 
+typedef struct Plate_curve {
+    float onset PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Tone the plate begins to print at");
+    float full PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Tone it prints solid at, 0 to leave the tones as they are");
+    float lift PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Halvings of the exponent between them, above 0 for darker middle tones");
+} Plate_curve;
+
 typedef struct Print_plate {
     Print_ink ink;
     Print_screen screen;
@@ -36,6 +43,8 @@ typedef struct Print_plate {
     float stretch PARAMETER(parameter_unit_one, -0.1F, 0.1F, "Growth of the printed picture as a share of the plate's length");
     float load PARAMETER(parameter_unit_one, -1.0F, 4.0F, "Film this plate carries beyond the press's own, as a share of it");
     float dulling PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Roughness this ink adds to the press's own, below 0 for a gloss");
+    uint32_t follows PARAMETER(parameter_unit_one, 0.0F, 7.0F, "Places back to the plate whose tones this one prints again, 0 for a separation of its own");
+    Plate_curve curve;
 } Print_plate;
 
 typedef struct Print_separation {
@@ -56,6 +65,21 @@ typedef struct Film_variation {
     float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction the pattern runs in");
 } Film_variation;
 
+typedef struct Ink_wash {
+    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sheet one wash of thin ink reaches, 0 for a full film");
+    float size PARAMETER(parameter_unit_meter, 1.0E-4F, 1.0F, "Width of a pool");
+    uint32_t layers PARAMETER(parameter_unit_one, 1.0F, 6.0F, "Washes laid one over another");
+    float pooling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the film inside a pool");
+    float tide PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Film pigment leaves where a pool dries, as a share of its thickness");
+    float tide_width PARAMETER(parameter_unit_meter, 1.0E-5F, 0.05F, "Width of that line");
+} Ink_wash;
+
+typedef struct Ink_splatter {
+    float spacing PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Mean distance between the largest drops, 0 for none");
+    float size PARAMETER(parameter_unit_meter, 1.0E-5F, 0.1F, "Width of the largest drops");
+    uint32_t halvings PARAMETER(parameter_unit_one, 0.0F, 7.0F, "Times the size halves and the number of drops doubles");
+} Ink_splatter;
+
 typedef struct Print_press {
     float film PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Thickness of the dry film of a solid") USUAL(5.0E-7F, 3.0E-5F);
     float roughness PARAMETER(parameter_unit_one, 0.02F, 1.0F, "Roughness of the dry film, low for gloss");
@@ -73,6 +97,9 @@ typedef struct Print_press {
     Film_variation mottle MEANING("Clouds in a solid");
     Film_variation streaks MEANING("Lines from rollers, squeegees or the grain of a block");
     Film_variation chatter MEANING("Ridges a gouge leaves standing in cleared ground");
+    float dryness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sheet the thin streaks and hollows of a dry brush or roller leave bare");
+    Ink_wash wash MEANING("Pools of thin ink in place of an even film");
+    Ink_splatter splatter MEANING("Drops thrown beside the picture");
 } Print_press;
 
 typedef struct Paper_stock {
@@ -107,59 +134,60 @@ typedef struct Halftone {
     metal_table_texture first MEANING("Films of the first four plates over every color, as `separation_table` solves them");
     metal_table_texture second MEANING("Films of the plates beyond four");
     metal_table_texture inks MEANING("Solved inks and the register of their plates, as `ink_films` writes them");
+    metal_table_texture thresholds MEANING("Screens of all plates one below another, as `screen_thresholds` writes them");
     packed_float2 corner MEANING("Place on the sheet of the picture's first corner, meters");
     Print_process process;
 } Halftone;
 
-static_assert(sizeof(Halftone) == 2072U && alignof(Halftone) == 8U && __builtin_offsetof(Halftone, process) == 32U);
+static_assert(sizeof(Halftone) == 3272U && alignof(Halftone) == 8U && __builtin_offsetof(Halftone, process) == 40U);
 static_assert(ink_table_width == ink_table_bands + 1U);
-static_assert(sizeof(Print_plate) == 220U && alignof(Print_plate) == 4U);
+static_assert(sizeof(Print_plate) == 364U && alignof(Print_plate) == 4U);
 static_assert(sizeof(Print_separation) == 24U && sizeof(Film_variation) == 16U);
-static_assert(sizeof(Print_press) == 104U && __builtin_offsetof(Print_press, mottle) == 56U);
+static_assert(sizeof(Print_press) == 144U && __builtin_offsetof(Print_press, mottle) == 56U && __builtin_offsetof(Print_press, wash) == 108U);
 static_assert(sizeof(Paper_stock) == 132U && alignof(Paper_stock) == 4U);
-static_assert(sizeof(Print_process) == 2040U && __builtin_offsetof(Print_process, count) == 1760U && __builtin_offsetof(Print_process, stock) == 1908U);
+static_assert(sizeof(Print_process) == 3232U && __builtin_offsetof(Print_process, count) == 2912U && __builtin_offsetof(Print_process, stock) == 3100U);
 
 // --- [PROCESSES]
 
 PRESET Print_process print_process_offset = {
-    .plates = {{.ink = ink_offset_black, .screen = {.ruling = 175.0F, .angle = 0.785398F, .least_dot = 0.02F}},
-        {.ink = ink_offset_cyan, .screen = {.ruling = 175.0F, .angle = 0.261799F, .least_dot = 0.02F}},
-        {.ink = ink_offset_magenta, .screen = {.ruling = 175.0F, .angle = 1.308997F, .least_dot = 0.02F}},
-        {.ink = ink_offset_yellow, .screen = {.ruling = 175.0F, .least_dot = 0.02F}}}, .count = 4U, .texel_size = 5.0E-5F,
+    .plates = {{.ink = ink_offset_black, .screen = {.ruling = 175.0F, .angle = 0.785398F, .least_dot = 0.02F, .lattice = screen_lattice_square, .mark = screen_mark_chain}},
+        {.ink = ink_offset_cyan, .screen = {.ruling = 175.0F, .angle = 0.261799F, .least_dot = 0.02F, .lattice = screen_lattice_square, .mark = screen_mark_chain}},
+        {.ink = ink_offset_magenta, .screen = {.ruling = 175.0F, .angle = 1.308997F, .least_dot = 0.02F, .lattice = screen_lattice_square, .mark = screen_mark_chain}},
+        {.ink = ink_offset_yellow, .screen = {.ruling = 175.0F, .least_dot = 0.02F, .lattice = screen_lattice_square, .mark = screen_mark_chain}}}, .count = 4U, .texel_size = 5.0E-5F,
     .separation = {.black_replacement = 0.6F, .ink_limit = 3.2F, .gain_compensation = 1.0F, .trap = 5E-5F},
     .press = {.film = 1.0E-6F, .roughness = 0.35F, .spread = 5E-6F, .raggedness = 1.5E-6F, .rim = 1.5E-5F, .rim_gain = 0.08F, .starvation = 0.002F, .misregistration = 2.5E-5F, .skew = 5E-5F, .mottle = {.amount = 0.02F, .width = 0.0006F, .length = 0.0006F}},
     .stock = {.reflectance = reflectance_coated_paper, .scattering = 4E-5F, .tooth = 1E-6F, .tooth_size = 6E-5F, .fiber_aspect = 3.0F, .formation = 0.004F, .formation_size = 0.003F, .roughness = 0.35F, .relaxation = 0.02F}};
 
 PRESET Print_process print_process_newsprint = {
-    .plates = {{.ink = ink_newsprint_black, .screen = {.ruling = 85.0F, .angle = 0.785398F, .least_dot = 0.04F}},
-        {.ink = ink_newsprint_cyan, .screen = {.ruling = 85.0F, .angle = 0.261799F, .least_dot = 0.04F}},
-        {.ink = ink_newsprint_magenta, .screen = {.ruling = 85.0F, .angle = 1.308997F, .least_dot = 0.04F}},
-        {.ink = ink_newsprint_yellow, .screen = {.ruling = 85.0F, .least_dot = 0.04F}}}, .count = 4U, .texel_size = 5.0E-5F,
+    .plates = {{.ink = ink_newsprint_black, .screen = {.ruling = 85.0F, .angle = 0.785398F, .least_dot = 0.04F, .lattice = screen_lattice_square, .mark = screen_mark_euclidean}},
+        {.ink = ink_newsprint_cyan, .screen = {.ruling = 85.0F, .angle = 0.261799F, .least_dot = 0.04F, .lattice = screen_lattice_square, .mark = screen_mark_euclidean}},
+        {.ink = ink_newsprint_magenta, .screen = {.ruling = 85.0F, .angle = 1.308997F, .least_dot = 0.04F, .lattice = screen_lattice_square, .mark = screen_mark_euclidean}},
+        {.ink = ink_newsprint_yellow, .screen = {.ruling = 85.0F, .least_dot = 0.04F, .lattice = screen_lattice_square, .mark = screen_mark_euclidean}}}, .count = 4U, .texel_size = 5.0E-5F,
     .separation = {.black_replacement = 0.7F, .ink_limit = 2.4F, .gain_compensation = 0.6F},
     .press = {.film = 1.5E-6F, .roughness = 0.9F, .spread = 1.8E-5F, .raggedness = 1.4E-5F, .starvation = 0.04F, .misregistration = 0.00012F, .skew = 0.0004F, .ghost = 0.03F, .ghost_offset = {0.0003F, 0.0011F}, .mottle = {.amount = 0.12F, .width = 0.0005F, .length = 0.0005F}, .streaks = {.amount = 0.03F, .width = 0.004F, .length = 0.4F, .angle = 1.570796F}},
     .stock = {.reflectance = reflectance_gray_board, .scattering = 0.0001F, .tooth = 6E-6F, .tooth_size = 0.00011F, .fiber_aspect = 3.0F, .formation = 0.035F, .formation_size = 0.0012F, .fleck_spacing = 0.0041F, .fleck_length = 6.0E-4F, .fleck_depth = 0.6F, .roughness = 0.95F, .show_through = 0.05F, .relaxation = 0.03F}};
 
-PRESET Print_process print_process_risograph = {.plates = {{.ink = ink_risograph_yellow, .screen = {.ruling = 300.0F}}, {.ink = ink_risograph_fluorescent_pink, .screen = {.ruling = 300.0F}}, {.ink = ink_risograph_blue, .screen = {.ruling = 300.0F}}}, .count = 3U, .texel_size = 5.0E-5F,
+PRESET Print_process print_process_risograph = {.plates = {{.ink = ink_risograph_yellow, .screen = {.ruling = 300.0F, .lattice = {.columns = 160U, .aspect = 1.0F}, .grain = screen_grain_stochastic}}, {.ink = ink_risograph_fluorescent_pink, .screen = {.ruling = 300.0F, .lattice = {.columns = 160U, .aspect = 1.0F}, .grain = screen_grain_stochastic}}, {.ink = ink_risograph_blue, .screen = {.ruling = 300.0F, .lattice = {.columns = 160U, .aspect = 1.0F}, .grain = screen_grain_stochastic}}}, .count = 3U, .texel_size = 5.0E-5F,
     .separation = {.key = print_limit_plates, .ink_limit = 2.6F, .gain_compensation = 0.5F},
     .press = {.film = 4.0E-6F, .roughness = 0.9F, .spread = 8E-6F, .raggedness = 1E-5F, .starvation = 0.05F, .misregistration = 0.00035F, .skew = 0.001F, .ghost = 0.015F, .ghost_offset = {0.0F, 0.02F}, .mottle = {.amount = 0.16F, .width = 0.0012F, .length = 0.0016F}, .streaks = {.amount = 0.05F, .width = 0.0015F, .length = 0.15F, .angle = 1.570796F}},
     .stock = {.reflectance = reflectance_office_paper, .scattering = 8E-5F, .tooth = 8E-6F, .tooth_size = 0.00013F, .fiber_aspect = 3.0F, .formation = 0.02F, .formation_size = 0.002F, .fleck_spacing = 0.011F, .fleck_length = 7.0E-4F, .fleck_depth = 0.6F, .roughness = 0.95F, .relaxation = 0.02F}};
 
-PRESET Print_process print_process_screen_print = {.plates = {{.ink = ink_hansa_yellow, .screen = {.ruling = 45.0F, .angle = 0.392699F, .least_dot = 0.05F}}, {.ink = ink_pyrrole_red, .screen = {.ruling = 45.0F, .angle = 0.916298F, .least_dot = 0.05F}}, {.ink = ink_phthalo_blue, .screen = {.ruling = 45.0F, .angle = 1.439897F, .least_dot = 0.05F}}, {.ink = ink_carbon_black, .screen = {.ruling = 45.0F, .angle = 1.178097F, .least_dot = 0.05F}}}, .count = 4U, .texel_size = 5.0E-5F,
+PRESET Print_process print_process_screen_print = {.plates = {{.ink = ink_hansa_yellow, .screen = {.ruling = 45.0F, .angle = 0.392699F, .least_dot = 0.05F, .lattice = screen_lattice_square, .mark = screen_mark_chain}}, {.ink = ink_pyrrole_red, .screen = {.ruling = 45.0F, .angle = 0.916298F, .least_dot = 0.05F, .lattice = screen_lattice_square, .mark = screen_mark_chain}}, {.ink = ink_phthalo_blue, .screen = {.ruling = 45.0F, .angle = 1.439897F, .least_dot = 0.05F, .lattice = screen_lattice_square, .mark = screen_mark_chain}}, {.ink = ink_carbon_black, .screen = {.ruling = 45.0F, .angle = 1.178097F, .least_dot = 0.05F, .lattice = screen_lattice_square, .mark = screen_mark_chain}}}, .count = 4U, .texel_size = 5.0E-5F,
     .separation = {.key = 3U, .black_replacement = 0.8F, .ink_limit = 3.0F, .gain_compensation = 0.8F},
     .press = {.film = 1.2E-5F, .roughness = 0.6F, .spread = 1.2E-5F, .raggedness = 6E-6F, .rim = 6E-5F, .rim_gain = 0.12F, .starvation = 0.003F, .misregistration = 0.0002F, .skew = 0.0004F, .mottle = {.amount = 0.03F, .width = 0.0015F, .length = 0.0015F}, .streaks = {.amount = 0.04F, .width = 0.002F, .length = 0.3F, .angle = 1.570796F}},
     .stock = {.reflectance = reflectance_natural_paper, .scattering = 7E-5F, .tooth = 9E-6F, .tooth_size = 0.00016F, .fiber_aspect = 3.0F, .formation = 0.012F, .formation_size = 0.003F, .roughness = 0.9F, .relaxation = 0.03F}};
 
-PRESET Print_process print_process_letterpress = {.plates = {{.ink = ink_pyrrole_red, .screen = {.tool = 8.0E-5F}}, {.ink = ink_carbon_black, .screen = {.ruling = 110.0F, .angle = 0.785398F, .least_dot = 0.05F}}}, .count = 2U, .texel_size = 5.0E-5F,
+PRESET Print_process print_process_letterpress = {.plates = {{.ink = ink_pyrrole_red, .screen = {.tool = 8.0E-5F}}, {.ink = ink_carbon_black, .screen = {.ruling = 110.0F, .angle = 0.785398F, .least_dot = 0.05F, .lattice = screen_lattice_square, .mark = screen_mark_euclidean}}}, .count = 2U, .texel_size = 5.0E-5F,
     .separation = {.key = 1U, .black_replacement = 0.9F, .ink_limit = 2.0F, .gain_compensation = 0.6F},
     .press = {.film = 4.0E-6F, .roughness = 0.5F, .spread = 2E-5F, .raggedness = 1E-5F, .rim = 7E-5F, .rim_gain = 0.35F, .starvation = 0.025F, .misregistration = 0.00012F, .skew = 0.0005F, .bite = 0.00014F, .mottle = {.amount = 0.09F, .width = 0.0007F, .length = 0.0007F}},
     .stock = {.reflectance = reflectance_natural_paper, .scattering = 9E-5F, .tooth = 1.6E-5F, .tooth_size = 0.00024F, .fiber_aspect = 3.0F, .formation = 0.015F, .formation_size = 0.004F, .fleck_spacing = 0.011F, .fleck_length = 7.0E-4F, .fleck_depth = 0.6F, .roughness = 0.95F, .relaxation = 0.05F}};
 
-PRESET Print_process print_process_engraving = {.plates = {{.ink = ink_vine_black, .screen = {.ruling = 60.0F, .angle = 0.4363323F, .least_dot = 0.04F, .relief = 2.2E-3F, .tool = 6.0E-4F}}}, .count = 1U, .texel_size = 5.0E-5F,
+PRESET Print_process print_process_engraving = {.plates = {{.ink = ink_vine_black, .screen = {.ruling = 60.0F, .angle = 0.4363323F, .least_dot = 0.04F, .relief = 2.2E-3F, .tool = 6.0E-4F, .lattice = screen_lattice_square, .mark = screen_mark_line}}}, .count = 1U, .texel_size = 5.0E-5F,
     .separation = {.black_replacement = 1.0F, .ink_limit = 1.0F, .gain_compensation = 0.8F},
     .press = {.film = 1.2E-5F, .roughness = 0.5F, .spread = 6.0E-6F, .raggedness = 8.0E-6F, .starvation = 0.004F, .mottle = {.amount = 0.12F, .width = 4.0E-4F, .length = 4.0E-4F}},
     .stock = {.reflectance = reflectance_cream_paper, .scattering = 8.0E-5F, .tooth = 8.0E-6F, .tooth_size = 1.6E-4F, .fiber_aspect = 3.0F, .formation = 0.02F, .formation_size = 3.0E-3F, .roughness = 0.95F, .relaxation = 0.03F}};
 
-PRESET Print_process print_process_mezzotint = {.plates = {{.ink = ink_bone_black, .screen = {.ruling = 5.0F}}}, .count = 1U, .texel_size = 5.0E-5F,
+PRESET Print_process print_process_mezzotint = {.plates = {{.ink = ink_bone_black, .screen = {.ruling = 425.0F, .lattice = {.columns = 85U, .aspect = 1.0F}, .grain = screen_grain_mezzotint}}}, .count = 1U, .texel_size = 5.0E-5F,
     .separation = {.black_replacement = 1.0F, .ink_limit = 1.0F, .gain_compensation = 0.8F},
     .press = {.film = 6.0E-6F, .roughness = 0.8F, .spread = 1.5E-5F, .raggedness = 1.5E-5F, .starvation = 0.004F, .mottle = {.amount = 0.2F, .width = 5.0E-4F, .length = 5.0E-4F}},
     .stock = {.reflectance = reflectance_cream_paper, .scattering = 1.0E-4F, .tooth = 1.0E-5F, .tooth_size = 2.0E-4F, .fiber_aspect = 3.0F, .formation = 0.02F, .formation_size = 3.0E-3F, .roughness = 0.95F, .relaxation = 0.03F}};
@@ -174,17 +202,17 @@ PRESET Print_process print_process_woodblock = {.plates = {{.ink = ink_gamboge, 
     .press = {.film = 2.0E-6F, .roughness = 0.95F, .spread = 3E-5F, .raggedness = 4E-5F, .starvation = 0.04F, .misregistration = 0.0003F, .skew = 0.0008F, .bite = 2E-5F, .mottle = {.amount = 0.12F, .width = 0.0012F, .length = 0.0012F}, .streaks = {.amount = 0.22F, .width = 0.0006F, .length = 0.05F, .angle = 0.02F}},
     .stock = {.reflectance = reflectance_cream_paper, .scattering = 0.00013F, .tooth = 1.4E-5F, .tooth_size = 0.0003F, .fiber_aspect = 3.0F, .formation = 0.05F, .formation_size = 0.0025F, .fleck_spacing = 0.005F, .fleck_length = 1.6E-3F, .fleck_depth = 0.6F, .roughness = 1.0F, .relaxation = 0.05F}};
 
-PRESET Print_process print_process_thermal = {.plates = {{.ink = ink_thermal_black, .screen = {.ruling = 203.0F}}}, .count = 1U, .texel_size = 5.0E-5F,
+PRESET Print_process print_process_thermal = {.plates = {{.ink = ink_thermal_black, .screen = {.ruling = 203.0F, .lattice = {.columns = 160U, .aspect = 1.0F}, .grain = screen_grain_stochastic}}}, .count = 1U, .texel_size = 5.0E-5F,
     .separation = {.black_replacement = 1.0F, .ink_limit = 1.0F, .gain_compensation = 0.6F},
     .press = {.film = 1.0E-6F, .roughness = 0.4F, .spread = 4E-6F, .raggedness = 6E-6F, .starvation = 0.01F, .mottle = {.amount = 0.06F, .width = 0.0003F, .length = 0.0003F}, .streaks = {.amount = 0.08F, .width = 0.0005F, .length = 0.3F, .angle = 1.570796F}},
     .stock = {.reflectance = reflectance_white_board, .scattering = 5E-5F, .tooth = 2E-6F, .tooth_size = 8E-5F, .fiber_aspect = 3.0F, .formation = 0.012F, .formation_size = 0.002F, .roughness = 0.4F, .relaxation = 0.01F}};
 
-PRESET Print_process print_process_photocopy = {.plates = {{.ink = ink_toner_black}}, .count = 1U, .texel_size = 5.0E-5F,
+PRESET Print_process print_process_photocopy = {.plates = {{.ink = ink_toner_black, .screen = {.tool = 3.0E-5F}}}, .count = 1U, .texel_size = 5.0E-5F,
     .separation = {.black_replacement = 1.0F, .ink_limit = 1.0F},
     .press = {.film = 8.0E-6F, .roughness = 0.45F, .spread = 6E-6F, .raggedness = 1.4E-5F, .starvation = 0.01F, .mottle = {.amount = 0.08F, .width = 0.0004F, .length = 0.0004F}},
     .stock = {.reflectance = reflectance_office_paper, .scattering = 7E-5F, .tooth = 5E-6F, .tooth_size = 0.00011F, .fiber_aspect = 3.0F, .formation = 0.02F, .formation_size = 0.0025F, .roughness = 0.9F, .relaxation = 0.02F}};
 
-PRESET Print_process print_process_dot_matrix = {.plates = {{.ink = ink_ribbon_black, .screen = {.ruling = 72.0F}}}, .count = 1U, .texel_size = 5.0E-5F,
+PRESET Print_process print_process_dot_matrix = {.plates = {{.ink = ink_ribbon_black, .screen = {.ruling = 72.0F, .lattice = {.columns = 160U, .aspect = 1.0F}, .grain = screen_grain_stochastic}}}, .count = 1U, .texel_size = 5.0E-5F,
     .separation = {.black_replacement = 1.0F, .ink_limit = 1.0F, .gain_compensation = 0.6F},
     .press = {.film = 2.0E-6F, .roughness = 0.9F, .spread = 1E-5F, .raggedness = 1.6E-5F, .rim = 5E-5F, .rim_gain = 0.2F, .starvation = 0.12F, .bite = 2.5E-5F, .mottle = {.amount = 0.25F, .width = 0.0009F, .length = 0.0009F}, .streaks = {.amount = 0.1F, .width = 0.0028F, .length = 0.2F}},
     .stock = {.reflectance = reflectance_white_board, .scattering = 8E-5F, .tooth = 6E-6F, .tooth_size = 0.00012F, .fiber_aspect = 3.0F, .formation = 0.03F, .formation_size = 0.0025F, .roughness = 0.95F, .relaxation = 0.02F}};
@@ -206,6 +234,11 @@ struct Plate_films {
 
     auto total() const -> float { return metal::dot(first, float4(1.0F)) + metal::dot(second, float4(1.0F)); }
 };
+
+template <typename Level>
+static inline auto films_of(const Level level) -> Plate_films {
+    return {float4(level(0U), level(1U), level(2U), level(3U)), float4(level(4U), level(5U), level(6U), level(7U))};
+}
 
 struct Printed_light {
     Band_spectrum near;
@@ -250,6 +283,23 @@ static inline auto sheet_bands(const Stock& stock) -> Band_spectrum {
     return product(sampled_bands(stock.reflectance), Band_spectrum::reflecting(metal::exp10(-float3(stock.density))));
 }
 
+template <typename Layer>
+static inline auto printed_reflectance(const Band_spectrum paper, const uint count, const Layer layer, const Plate_films films) -> Band_spectrum {
+    struct Light {
+        Band_spectrum passed;
+        Band_spectrum turned;
+    };
+    const Light light = fold(Steps<print_limit_plates>(count), Light{1.0F, 0.0F}, [&](const uint plate, const Light held) {
+        const auto covered = [&] {
+            const Ink_layer here = filmed(layer(plate), films[plate]);
+            return Light{product(held.passed, here.passed), here.reflected + product(product(here.passed, here.passed), held.turned)};
+        };
+        return films[plate] > 0.0F ? covered() : held;
+    });
+    const Band_spectrum returned = product(paper, light.turned).mapped([](const float4 again) { return 1.0F / (1.0F - again); });
+    return light.turned + product(product(paper, returned), product(light.passed, light.passed));
+}
+
 // --- [VARIATION]
 
 static inline auto varied(const Film_variation variation, const float2 point, const float texel, const uint field) -> float {
@@ -257,6 +307,19 @@ static inline auto varied(const Film_variation variation, const float2 point, co
     const auto drawn = [&] { return gradient_noise(along / float2(variation.length, variation.width), field) / noise_deviation * noise_visibility(texel / variation.width); };
     return variation.amount > 0.0F ? drawn() : 0.0F;
 }
+
+static inline auto roughened(const float2 point, const float size, const float texel, const uint field, const float falloff = 0.8F) -> float {
+    constexpr uint octaves = 7U;
+    const float4 sums = fold(Steps<octaves>(), float4(0.0F), [&](const uint octave, const float4 held) {
+        const float finer = metal::exp2(float(octave));
+        const float weight = metal::exp2(-falloff * float(octave));
+        const float seen = noise_visibility(texel * finer / size);
+        return held + float4(seen > 0.0F ? weight * seen * gradient_noise(point * finer / size, branch(field, octave)) : 0.0F, weight * weight, 0.0F, 0.0F);
+    });
+    return sums.x / (noise_deviation * metal::sqrt(sums.y));
+}
+
+static inline auto tide_mark(const float distance, const float width) -> float { return metal::exp(-metal::abs(distance) / width); }
 
 static inline auto share_below(const float share, const float level, const float grains_per_texel) -> float {
     const float seen = noise_visibility(grains_per_texel);
@@ -267,6 +330,42 @@ static inline auto share_below(const float share, const float level, const float
 static inline auto film_share(const float darkness, const float film) -> float {
     const float passed = 1.0F - metal::clamp(darkness, 0x1p-10F, 1.0F - 0x1p-10F);
     return film < 1.0F ? (1.0F - metal::powr(passed, metal::max(film, 0.0F))) / (1.0F - passed) : film;
+}
+
+static inline auto washed(const Ink_wash wash, const float2 point, const float texel, const uint field) -> float {
+    constexpr uint most_layers = 6U;
+    const float least = normal_quantile(1.0F - wash.share);
+    const auto pooled = [&](const uint layer, const float held) {
+        const uint own = branch(field, layer);
+        const float inside = (roughened(point, wash.size, texel, branch(own, 0U)) - least) * wash.size;
+        const float film = 1.0F + wash.pooling * roughened(point, 2.0F * wash.size, texel, branch(own, 1U)) + wash.tide * tide_mark(inside, wash.tide_width);
+        return held + metal::max(film, 0.0F) * field_coverage(-inside, texel);
+    };
+    return wash.share > 0.0F ? fold(Steps<most_layers>(wash.layers), 0.0F, pooled) : 1.0F;
+}
+
+template <typename Mark>
+static inline auto strewn_marks(const Strewing law, const float2 point, const float texel, const uint field, const Mark mark) -> float {
+    const auto painted = [&](const float held, const Strewn<2> element) { return metal::max(held, mark(float2(element.local[0].value, element.local[1].value) * element.radius, element.radius, element.draw)); };
+    const auto merged = [](const float held, const float drawn, const Strewn_level level) { return metal::max(held, drawn * level.seen + level.covered().value); };
+    return strewn<2>(law, Surface_location{float3(point, 0.0F), float3(texel, 0.0F, 0.0F), float3(0.0F, texel, 0.0F)}, field, 0.0F, painted, merged);
+}
+
+static inline auto specks(const Strewing law, const float2 point, const float texel, const uint field) -> float {
+    return strewn_marks(law, point, texel, field, [&](const float2 offset, const float radius, const float4 drawn) {
+        const float angle = metal::precise::atan2(offset.y, offset.x) + math_tau * drawn.y;
+        const float outline = 1.0F + 0.3F * metal::cos(2.0F * angle) + 0.15F * metal::cos(5.0F * angle + math_tau * drawn.z);
+        return field_coverage(metal::length(offset) - 0.69F * radius * outline, texel);
+    });
+}
+
+static inline auto hairs(const Strewing law, const float2 point, const float texel, const uint field, const float thickness) -> float {
+    return strewn_marks(law, point, texel, field, [&](const float2 offset, const float radius, const float4 drawn) {
+        const float2 along = rotation(math_tau * drawn.y) * offset;
+        const float bend = (2.0F * drawn.z - 1.0F) / radius;
+        const float distance = metal::abs(along.y - bend * along.x * along.x * (1.0F + along.x / radius)) * metal::rsqrt(1.0F + 4.0F * bend * bend * along.x * along.x);
+        return drawn.w * field_stroke(distance, thickness, texel) * field_coverage(metal::abs(along.x) - radius, texel);
+    });
 }
 
 static inline auto tooth_of(const Paper_stock stock, const float2 point, const float texel, const uint seed) -> Dual<2> {
@@ -286,6 +385,10 @@ static inline auto tooth_of(const Paper_stock stock, const float2 point, const f
 
 static inline auto spread_tone(const Print_screen screen, const float tone, const float spread) -> float {
     return metal::saturate(tone + spread * screen.ruling / meters_per_inch * dot_perimeter(tone));
+}
+
+static inline auto curved(const Plate_curve curve, const float tone) -> float {
+    return curve.full > curve.onset ? metal::powr(metal::saturate((tone - curve.onset) / (curve.full - curve.onset)), metal::exp2(-curve.lift)) : tone;
 }
 
 template <typename Table>
@@ -311,7 +414,7 @@ static inline auto registered(const float2 point, const float4 placed, const flo
 // --- [HALFTONE]
 
 template <typename Table>
-static inline auto halftone_from(const float4 color, const float2 point, const device Halftone& halftone, const Table first, const Table second, const Table inks) -> float4 {
+static inline auto halftone_from(const float4 color, const float2 point, const device Halftone& halftone, const Table first, const Table second, const Table inks, const Table thresholds) -> float4 {
     const device Print_process& process = halftone.process;
     const float texel = process.texel_size;
     const float2 place = point * texel + float2(halftone.corner);
@@ -320,24 +423,22 @@ static inline auto halftone_from(const float4 color, const float2 point, const d
         const Print_screen screen = process.plates[index].screen;
         const auto printed = [&] {
             const float2 at = registered(place, inks.read(uint2(ink_table_bands, index)), process.plates[index].stretch);
-            const auto order = [&](const float2 cell) { return drawn_order(screen.dot, cell); };
-            const float edge = screened_edge(screen, order, at, {tones[index], float2(0.0F)}, texel, branch(process.seed, index));
+            const auto order = [&](const Screen_place cell) { return tile_order(thresholds, index, screen, cell); };
+            const float edge = screened_edge(screen, order, at, {tones[index], float2(0.0F)}, texel, branch(process.seed, index), {float2(0.0F), metal::float2x2(0.0F)});
             const float share = screened_coverage(screen, edge, edge * texel - process.press.spread, process.press.spread, texel, texel);
             const float scattered = metal::exp(-math_tau * process.stock.scattering * screen.ruling / meters_per_inch);
-            return float2(share, metal::mix(tones[index], share, scattered));
+            return float2(share, metal::mix(spread_tone(screen, tones[index], process.press.spread), share, scattered));
         };
         return index < process.count ? printed() : float2(0.0F);
     };
     const metal::array<float2, print_limit_plates> films{{struck(0U), struck(1U), struck(2U), struck(3U), struck(4U), struck(5U), struck(6U), struck(7U)}};
-    const auto gathered = [&](const uint side) {
-        return Plate_films{float4(films[0U][side], films[1U][side], films[2U][side], films[3U][side]), float4(films[4U][side], films[5U][side], films[6U][side], films[7U][side])};
-    };
+    const auto gathered = [&](const uint side) { return films_of([&](const uint plate) { return films[plate][side]; }); };
     const Band_spectrum light = printed_reflectance(sheet_bands(process.stock), process.count, [&](const uint plate) { return solved_ink(inks, plate); }, gathered(0U), gathered(1U));
     return float4(light.color(), color.a);
 }
 
 static inline auto halftone_applied(const float4 color, const float2 point, const device Halftone& halftone) -> float4 {
-    return halftone_from(color, point, halftone, halftone.first, halftone.second, halftone.inks);
+    return halftone_from(color, point, halftone, halftone.first, halftone.second, halftone.inks, halftone.thresholds);
 }
 
 #endif
