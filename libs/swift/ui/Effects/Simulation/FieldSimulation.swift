@@ -76,6 +76,13 @@ public enum FieldSimulation: Sendable {
             self.gradientStrength = gradientStrength
             self.maximumSubsteps = maximumSubsteps
         }
+
+        func pace(over side: Int, deltaTime: Float) -> (speed: Double, stableStep: Double, steps: Int) {
+            let (courantLimit, minimumStep) = (0.7, Double(Float.leastNormalMagnitude))
+            let speed = min(Double(self.speed) * Double(side), courantLimit / minimumStep)
+            let steps = min(max(1, (Double(deltaTime) * speed / courantLimit).rounded(.up)), (Double(deltaTime) / minimumStep).rounded(.down))
+            return (speed, speed > 0 ? courantLimit / speed : .infinity, Int(min(max(steps, 0), Double(1 << 20))))
+        }
     }
 
     public static func fluid(
@@ -87,7 +94,8 @@ public enum FieldSimulation: Sendable {
         try RenderingError.require(
             settings.allSatisfy { $0.isFinite && $0 >= 0 } && [fluid.buoyancy, fluid.swirl, fluid.lightDirection.x, fluid.lightDirection.y].allSatisfy(\.isFinite) && fluid.pressureIterations > 0
                 && fluid.sourceHeight <= 1 && (0...1).contains(fluid.advectionCorrection), .parameters)
-        try RenderingError.require(fluid.pressureIterations <= 256, .capacity(fluid.pressureIterations, limit: 256))
+        let sweeps = mostSweeps(over: destination)
+        try RenderingError.require(fluid.pressureIterations <= sweeps, .capacity(fluid.pressureIterations, limit: sweeps))
         let mask = try blocked(by: obstacles, image: obstacleImage, over: injection, in: context, session: session.instance(ObjectIdentifier(Fluid.self)), into: &graph)
         let field = try stored(Fluid.self, at: destination, formats: [.rg32Float, .rg32Float, .r32Float, .r32Float, .rgba16Float, .rgba16Float], session: session, in: graph)
         let velocity = field.textures[0]
@@ -135,6 +143,10 @@ public enum FieldSimulation: Sendable {
         try EffectLibrary.encode(passes, into: &graph, retiring: field.seeds, preserving: [(nextDye, dye)])
     }
 
+    static func mostSweeps(width: Int, height: Int) -> Int { min(256, max(1, (1 << 29) / max(1, width * height))) }
+
+    private static func mostSweeps(over field: any MTLTexture) -> Int { mostSweeps(width: field.width, height: field.height) }
+
     private static func relaxations(sweeps: Int, over extent: Int) -> some Sequence<(Int, Float)> {
         let halves = 2 * sweeps
         let radius = min(Float(1).nextDown, Float(min(cos(.pi / Double(extent + 1)), 1 / cosh(3 / Double(halves)))))
@@ -166,16 +178,9 @@ public enum FieldSimulation: Sendable {
         let mask = try blocked(by: obstacles, image: obstacleImage, over: initialElevation, in: context, session: session.instance(ObjectIdentifier(Wave.self)), into: &graph)
         let field = try stored(Wave.self, at: gradient, formats: [.rg32Float, .rg32Float], session: session, in: graph)
         let levels = field.textures
-        let frameTime = Double(deltaTime)
-        let minimumStep = Double(Float.leastNormalMagnitude)
-        let courantLimit = 0.7
-        let side = Double(min(gradient.width, gradient.height))
-        let speed = min(Double(wave.speed) * side, courantLimit / minimumStep)
-        let stableStep = speed > 0 ? courantLimit / speed : .infinity
-        let desired = max(1, (frameTime * speed / courantLimit).rounded(.up))
-        let available = min(Double(min(wave.maximumSubsteps, 1 << 10)), (frameTime / minimumStep).rounded(.down))
-        let substeps = Int(min(desired, available))
-        let step = substeps > 0 ? min(frameTime / Double(substeps), stableStep) : 0
+        let (speed, stableStep, stableSteps) = wave.pace(over: min(gradient.width, gradient.height), deltaTime: deltaTime)
+        let substeps = min(stableSteps, wave.maximumSubsteps, mostSweeps(over: gradient))
+        let step = substeps > 0 ? min(Double(deltaTime) / Double(substeps), stableStep) : 0
         let inputs: [Pass.Argument] = [.value(SIMD3(Float(step), Float((step * speed) * speed), Float(exp(-Double(max(0, wave.damping)) * step))))]
         let seed = EffectLibrary.seed("field_wave_seed", arguments: field.seeds, textures: [levels[0], initialElevation, mask])
         let integrate = (0..<substeps).map { n in EffectLibrary.pass("field_wave_equation", textures: [levels[(n + 1) % 2], levels[n % 2], forcing, mask], buffers: inputs) }
@@ -183,6 +188,20 @@ public enum FieldSimulation: Sendable {
         let preserve = substeps.isMultiple(of: 2) ? [] : [(latest, levels[0])]
         let resolve = EffectLibrary.pass("field_wave_gradient", textures: [gradient, latest, mask], buffers: [.value(0.5 * wave.gradientStrength)])
         try EffectLibrary.encode([seed] + integrate + [resolve], into: &graph, retiring: field.seeds, preserving: preserve)
+    }
+
+    @discardableResult public static func wave(
+        _ wave: Wave, deltaTime: Float, initialElevation: any MTLTexture, forcing: any MTLTexture, gradient: any MTLTexture, session: ComputeEffectSession, on ring: FrameRing,
+        within budget: SubmissionBudget = SubmissionBudget(ceiling: 32), obstacles: Coverage? = nil, obstacleImage: (any MTLTexture)? = nil, context: EffectContext = .idle
+    ) async throws(RenderingError) -> SubmissionBudget {
+        let steps = max(1, wave.pace(over: min(gradient.width, gradient.height), deltaTime: deltaTime).steps)
+        return try await ring.submit(units: steps, within: budget, label: "field_wave_equation") { graph, range throws(RenderingError) in
+            var piece = wave
+            piece.maximumSubsteps = range.count
+            try Self.wave(
+                piece, deltaTime: deltaTime * Float(range.count) / Float(steps), initialElevation: initialElevation, forcing: forcing, gradient: gradient, session: session, into: &graph,
+                obstacles: obstacles, obstacleImage: obstacleImage, context: context)
+        }
     }
 
     private static func blocked(

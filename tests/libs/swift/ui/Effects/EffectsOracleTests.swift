@@ -50,8 +50,8 @@ struct EffectsOracleTests {
         let reduced = EffectBudget.resolve(motionPolicy: .reduced, thermalState: .nominal, lowPowerMode: false)
         let disabled = EffectBudget.resolve(motionPolicy: .disabled, thermalState: .nominal, lowPowerMode: false)
         let critical = EffectBudget.resolve(motionPolicy: .disabled, thermalState: .critical, lowPowerMode: false)
-        expectNoDifference(burst.passes(context: .idle, budget: reduced).count, 1)
-        expectNoDifference(burst.passes(context: EffectContext(time: Motion().reducedDuration), budget: reduced).count, 0)
+        expectNoDifference(burst.passes(context: .idle, budget: .full).count, 1)
+        expectNoDifference(burst.passes(context: .idle, budget: reduced).count, 0)
         expectNoDifference(burst.passes(context: .idle, budget: disabled).count, 0)
         #expect(!critical.permitsShaders)
     }
@@ -64,6 +64,16 @@ struct EffectsOracleTests {
         expectNoDifference(waves, 64)
         expectNoDifference(studio, 256)
         #expect(throws: RenderingError.unmet(.capacity(255, limit: 64))) { try FinishingStipple(dotCount: 10, radius: 1...2, rounds: 255, ink: .black, paper: .white) }
+    }
+
+    @Test(arguments: [(256, 256), (1_920, 1_080), (3_840, 2_160), (16_384, 16_384)]) func aSolverStaysWithinOneShortCommand(_ width: Int, _ height: Int) {
+        let sweeps = FieldSimulation.mostSweeps(width: width, height: height)
+        #expect((1...256).contains(sweeps))
+        #expect(sweeps == 1 || sweeps * width * height <= 1 << 29)
+    }
+
+    @Test(arguments: [(1, 1.0 / 60, 13), (400, 1.0 / 60, 5_143), (1, 0, 0)] as [(Float, Float, Int)]) func aFastWaveTakesTheStepsItsSpeedNeeds(_ speed: Float, _ deltaTime: Float, _ steps: Int) {
+        expectNoDifference(FieldSimulation.Wave(speed: speed).pace(over: 540, deltaTime: deltaTime).steps, steps)
     }
 
     // --- [BLURS]

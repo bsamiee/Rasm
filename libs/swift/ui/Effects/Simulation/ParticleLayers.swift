@@ -53,9 +53,8 @@ public struct CelebrationBurst: SurfaceEffect, FiniteSurfaceEffect {
     public var drivers: EffectDriver { .clock }
 
     private func lifetime(in budget: EffectBudget) -> Range<Double>? {
-        let length = budget.prefersTransitionCrossfade ? min(budget.transitionDuration, Double(duration)) : Double(duration)
-        let end = startTime + length
-        return budget.permitsShaders && startTime.isFinite && end.isFinite && end > startTime ? startTime..<end : nil
+        let end = startTime + Double(duration)
+        return budget.permitsShaders && !budget.prefersTransitionCrossfade && startTime.isFinite && end.isFinite && end > startTime ? startTime..<end : nil
     }
 
     internal func animationWindows(in _: CGSize, budget: EffectBudget) -> [Range<Double>]? { lifetime(in: budget).map { [$0] } ?? [] }
@@ -72,11 +71,10 @@ public struct CelebrationBurst: SurfaceEffect, FiniteSurfaceEffect {
     public func encode(at time: Double, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(RenderingError) {
         try RenderingError.require(
             [origin.x, origin.y, duration, size, speed, gravity, drag, spread, sway].allSatisfy(\.isFinite) && startTime.isFinite && time.isFinite && duration > 0 && size > 0 && speed >= 0
-                && drag >= 0 && spread >= 0 && sway >= 0 && 0...1 ~= speedSpread && 0...1 ~= sizeSpread && 0...1 ~= fadeStart && aspect.isFinite && aspect > 0 && 1...Int(UInt32.max) ~= count,
-            .parameters)
+                && drag >= 0 && spread >= 0 && sway >= 0 && 0...1 ~= speedSpread && 0...1 ~= sizeSpread && 0...1 ~= fadeStart && aspect.isFinite && aspect > 0 && count > 0, .parameters)
+        try RenderingError.require(count <= 1 << 16, .capacity(count, limit: 1 << 16))
         let interval = lifetime(in: budget)
         let visible = interval?.contains(time) == true
-        let reduced = budget.prefersTransitionCrossfade
         let lifetime = interval.map { Float($0.upperBound - $0.lowerBound) } ?? 0
         let elapsed = min(Float(max(0, time - startTime)), lifetime)
         let age = lifetime > 0 ? elapsed / lifetime : 1
@@ -89,11 +87,10 @@ public struct CelebrationBurst: SurfaceEffect, FiniteSurfaceEffect {
         let layout = try graph.scratch.allocate(SIMD4(origin.x, origin.y, Float(destination.width), Float(destination.height))).binding
         let launch = try graph.scratch.allocate(SIMD4(side * speed * decay, spread, side * drop, side * sway * age)).binding
         let shape = try graph.scratch.allocate(SIMD4(side * size, aspect, sizeSpread, speedSpread)).binding
-        let motion = try graph.scratch.allocate(SIMD4(elapsed, age, reduced ? 0 : fadeStart, reduced ? 1 : 0)).binding
+        let motion = try graph.scratch.allocate(SIMD4(elapsed, age, fadeStart, 0)).binding
         let palette = try graph.scratch.allocate(tint.span).binding
         let paletteKey = try graph.scratch.allocate(SIMD2(UInt32(tint.count), seed)).binding
-        try ParticleLayers.draw(
-            Self.functions, destination: destination, vertices: 4, instances: visible ? (reduced ? 1 : count) : 0, buffers: [layout, launch, shape, motion, palette, paletteKey], into: &graph)
+        try ParticleLayers.draw(Self.functions, destination: destination, vertices: 4, instances: visible ? count : 0, buffers: [layout, launch, shape, motion, palette, paletteKey], into: &graph)
     }
 }
 

@@ -134,6 +134,8 @@ public struct FinishingStipple: ComputeEffect, Equatable {
         let (width, height) = (source.width, source.height)
         let pixels = width * height
         try RenderingError.require(dotCount <= pixels, .capacity(dotCount, limit: pixels))
+        let mostRounds = max(1, (1 << 27) / max(1, pixels))
+        try RenderingError.require(Int(rounds) <= mostRounds, .capacity(Int(rounds), limit: mostRounds))
         let storage = try session.resources(of: Self.self, for: (width, height, dotCount), in: graph) { allocator throws(RenderingError) in
             (
                 positions: try allocator.buffer(of: SIMD2<Float>.self, count: dotCount, label: "Finishing.StippleSeeds"),
