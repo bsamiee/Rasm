@@ -53,7 +53,8 @@
                             "label": "Submit"
                         }
                     ],
-                    "text": true
+                    "text": true,
+                    "names": true
                 }
             }
         },
@@ -399,6 +400,16 @@
                                     [0, 0],
                                     [64, 48]
                                 ]
+                            }
+                        ],
+                        "generatedNames": [
+                            {
+                                "ref": 9,
+                                "frame": [
+                                    [4, 4],
+                                    [24, 12]
+                                ],
+                                "name": "Add bookmark"
                             }
                         ],
                         "at": "2026-04-01T12:34:56.789Z",
