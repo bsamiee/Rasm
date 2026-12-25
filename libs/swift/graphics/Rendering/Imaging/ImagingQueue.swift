@@ -238,22 +238,24 @@ public final class ImagingQueue: Sendable {
         }
     }
 
-    public func createCGImage(from image: CIImage, bounds: CGRect? = nil, role: ColorRole = .working, highlights: HighlightMapping? = nil) async throws(RenderingError) -> CGImage {
+    public func createCGImage(
+        from image: CIImage, bounds: CGRect? = nil, role: ColorRole = .working, highlights: HighlightMapping? = nil, within memory: PixelBudget = .memory
+    ) async throws(RenderingError) -> CGImage {
         let extent = try (bounds ?? image.extent).finitePixelExtent()
         let output = try colorContract.outputImage(image, for: role, highlights: highlights)
         switch role {
-        case .mask: return try await maskImage(output, bounds: extent.integral, width: extent.width, height: extent.height)
+        case .mask: return try await maskImage(output, bounds: extent.integral, width: extent.width, height: extent.height, within: memory)
         case .working, .intermediate, .drawable:
             let space = try colorContract.colorSpace(for: role)
             let format = colorContract.ciFormat(for: role)
             let bitmapFormat = format == .RGB10 && colorContract.alphaMode(for: role) != .none ? CIFormat.RGBA16 : format
             let hdr = role == .drawable ? colorContract.dynamicRange.isExtended : colorContract.dynamicRange.isExtended || image.contentHeadroom > 1
-            return try await ciContext.cgImage(of: output, in: extent.integral, format: bitmapFormat, colorSpace: space, calculatesHDRStats: hdr)
+            return try await ciContext.cgImage(of: output, in: extent.integral, format: bitmapFormat, colorSpace: space, calculatesHDRStats: hdr, within: memory)
         }
     }
 
-    private func maskImage(_ image: CIImage, bounds: CGRect, width: Int, height: Int) async throws(RenderingError) -> CGImage {
-        let samples = try await ciContext.samples(UInt8.self, of: image, in: bounds, format: colorContract.ciFormat(for: .mask)) { [colorContract] destination throws(RenderingError) in
+    private func maskImage(_ image: CIImage, bounds: CGRect, width: Int, height: Int, within memory: PixelBudget) async throws(RenderingError) -> CGImage {
+        let samples = try await ciContext.samples(UInt8.self, of: image, in: bounds, format: colorContract.ciFormat(for: .mask), within: memory) { [colorContract] destination throws(RenderingError) in
             try colorContract.configureDestination(destination, for: .mask)
         }
         let bytes = Data(samples)

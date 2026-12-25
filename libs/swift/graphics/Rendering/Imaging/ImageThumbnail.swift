@@ -125,11 +125,14 @@ public enum ImageThumbnail: Equatable, Sendable {
 
     // --- [DECODING]
 
-    @concurrent public func decode(maximumPixelDimension: Int, at requestedIndex: Int? = nil, range: DynamicRangeMode? = nil) async throws(RenderingError) -> CGImage {
+    @concurrent public func decode(
+        maximumPixelDimension: Int, at requestedIndex: Int? = nil, range: DynamicRangeMode? = nil, within memory: PixelBudget = .memory
+    ) async throws(RenderingError) -> CGImage {
         try RenderingError.require(maximumPixelDimension > 0, .parameters)
         try RenderingError.checkCancellation()
         let source = try openSource()
         let index = try index(requestedIndex, in: source)
+        try admit(properties(of: source, at: index).0, range: range, within: memory)
         try RenderingError.checkCancellation()
         let options = decodeOptions(range).merging([
             kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: maximumPixelDimension
@@ -139,12 +142,13 @@ public enum ImageThumbnail: Equatable, Sendable {
         return thumbnail
     }
 
-    @concurrent public func revision(at requestedIndex: Int? = nil, range: DynamicRangeMode? = nil) async throws(RenderingError) -> RasterRevision {
+    @concurrent public func revision(at requestedIndex: Int? = nil, range: DynamicRangeMode? = nil, within memory: PixelBudget = .memory) async throws(RenderingError) -> RasterRevision {
         try RenderingError.checkCancellation()
         let version = fileVersion
         let source = try openSource()
         let index = try index(requestedIndex, in: source)
-        let (_, orientation) = try properties(of: source, at: index)
+        let (properties, orientation) = try properties(of: source, at: index)
+        try admit(properties, range: range, within: memory)
         try RenderingError.checkCancellation()
         let options = decodeOptions(range ?? .edr(headroom: 1))
         let pixels = try read(CGImageSourceCreateImageAtIndex(source, index, options as CFDictionary))
@@ -154,6 +158,12 @@ public enum ImageThumbnail: Equatable, Sendable {
         case version: try RasterRevision(CIImage(cgImage: pixels).oriented(orientation), metadata: metadata, layout: pixels.bitsPerComponent > 8 ? .rgba16Float : nil)
         default: throw .cancelled
         }
+    }
+
+    private func admit(_ properties: [CFString: Any], range: DynamicRangeMode?, within memory: PixelBudget) throws(RenderingError) {
+        let (width, height) = try (read(properties[kCGImagePropertyPixelWidth] as? Int), read(properties[kCGImagePropertyPixelHeight] as? Int))
+        let depth = max((properties[kCGImagePropertyDepth] as? Int ?? 8) / 8, range?.isExtended == true ? 2 : 1)
+        try memory.admit(width: width, height: height, bytesPerPixel: 4 * depth)
     }
 
     private func decodeOptions(_ range: DynamicRangeMode?) -> [CFString: Any] {

@@ -226,6 +226,9 @@ struct ImagingUnitTests {
         await #expect(throws: RenderingError.self) { try await ImageStreamExporter.export(RasterRevision(CIImage(color: CIColor.red)), to: directory.appending(path: "infinite.png")) }
         await #expect(throws: RenderingError.self) { try await ImageStreamExporter.export(revision, to: directory.appending(path: "missing-dir/out.png")) }
         await #expect(throws: RenderingError.self) { try await ImageStreamExporter.export(revision, to: directory.appending(path: "bad.txt")) }
+        let crowded = directory.appending(path: "crowded.png")
+        await #expect(throws: RenderingError.self) { try await ImageStreamExporter.export(revision, to: crowded, within: PixelBudget(bytes: 1_000)) }
+        #expect(!FileManager.default.fileExists(atPath: crowded.path))
         #expect(throws: RenderingError.self) { _ = try decodedPNG.encodedData(as: .plainText) }
 
         let remoteURL = try #require(URL(string: "https://example.com/export.png"))

@@ -131,6 +131,13 @@ struct ImagingUnitTests {
         let fileThumb = try await fileSource.decode(maximumPixelDimension: 32)
         expectNoDifference(max(fileThumb.width, fileThumb.height), 32)
 
+        let room = PixelBudget(bytes: 4 * 256 * 256)
+        #expect(try await dataSource.decode(maximumPixelDimension: 64, within: room).width == 64)
+        #expect(try await dataSource.revision(within: room).bounds.width == 256)
+        let cramped = PixelBudget(bytes: room.bytes - 1)
+        await #expect(throws: RenderingError.unmet(.capacity(65_536, limit: 65_535))) { _ = try await dataSource.decode(maximumPixelDimension: 64, within: cramped) }
+        await #expect(throws: RenderingError.unmet(.capacity(65_536, limit: 65_535))) { _ = try await dataSource.revision(within: cramped) }
+
         await #expect(throws: RenderingError.self) { _ = try await dataSource.decode(maximumPixelDimension: 0) }
         await #expect(throws: RenderingError.self) { _ = try await ImageThumbnail.data(Data([0, 1, 2, 3])).decode(maximumPixelDimension: 32) }
         #expect(throws: RenderingError.self) { _ = try ImageThumbnail.data(Data()).properties() }

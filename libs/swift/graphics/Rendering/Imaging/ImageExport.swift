@@ -64,21 +64,23 @@ public enum ImageStreamExporter: Sendable {
     public static func export(
         _ revision: RasterRevision, to destinationURL: URL, as type: UTType? = nil, region: CGRect? = nil, layout: StreamingPixelLayout? = nil, colorSpace: CGColorSpace? = nil,
         context: CIContext? = nil, compressionQuality: Double = 0.92, maximumStripBytes: Int = 4_194_304, range: ImageEncodingRange = .preserve, metadata: Metadata = .preserve,
-        optimizeColorForSharing: Bool = true, embedThumbnail: Bool = false, auxiliaryData: [AuxiliaryImageKind: CFDictionary] = [:]
+        optimizeColorForSharing: Bool = true, embedThumbnail: Bool = false, auxiliaryData: [AuxiliaryImageKind: CFDictionary] = [:], within disk: PixelBudget? = nil
     ) async throws(RenderingError) {
         try RenderingError.checkCancellation()
         try requireDestination(destinationURL, as: type ?? UTType(filenameExtension: destinationURL.pathExtension) ?? .png, count: 1)
         let (extent, width, height) = try revision.pixelBounds(in: region).finitePixelExtent()
         let layout = layout ?? (range.requiresFloat ? .rgba16Float : revision.layout)
-        let (bytesPerRow, rowOverflow) = width.multipliedReportingOverflow(by: layout.bytesPerPixel)
-        let (totalBytes, totalOverflow) = bytesPerRow.multipliedReportingOverflow(by: height)
+        let folder = FileManager.default.temporaryDirectory
+        let budget: PixelBudget =
+            switch disk {
+            case let disk?: disk
+            case nil: try PixelBudget(ofVolumeHolding: folder)
+            }
+        try budget.admit(width: width, height: height, bytesPerPixel: layout.bytesPerPixel)
+        let bytesPerRow = width * layout.bytesPerPixel
         let targetType = type ?? UTType(filenameExtension: destinationURL.pathExtension) ?? .png
-        switch (rowOverflow || totalOverflow || totalBytes <= 0, range.requiresFloat && layout == .rgba8, maximumStripBytes < bytesPerRow) {
-        case (true, _, _): throw .unavailable(.bitmapContext(width: width, height: height))
-        case (false, true, _): throw .unmet(.parameters)
-        case (false, false, true): throw .unmet(.capacity(bytesPerRow, limit: maximumStripBytes))
-        default: ()
-        }
+        try RenderingError.require(!range.requiresFloat || layout != .rgba8, .parameters)
+        try RenderingError.require(bytesPerRow <= maximumStripBytes, .capacity(bytesPerRow, limit: maximumStripBytes))
         let sourceMetadata: CGImageMetadata? =
             switch metadata {
             case .preserve: revision.metadata
@@ -88,7 +90,7 @@ public enum ImageStreamExporter: Sendable {
         let resolvedSpace = colorSpace ?? revision.outputColorSpace(for: layout)
         let renderContext = context ?? ImagingContextCache.displayP3
         let stripRows = min(height, maximumStripBytes / bytesPerRow)
-        let staging = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let staging = folder.appending(path: UUID().uuidString)
         defer { _ = Result { try FileManager.default.removeItem(at: staging) } }
         let file = try RenderingError.bridging(as: RenderingError.exportFailed) {
             try Data().write(to: staging, options: .withoutOverwriting)

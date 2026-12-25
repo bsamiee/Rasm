@@ -248,13 +248,24 @@ extension CGImage {
     }
 }
 
+extension CIFormat {
+    fileprivate var bytesPerPixel: Int {
+        switch self {
+        case .RGBAf: 16
+        case .RGBAh, .RGBA16, .LAf: 8
+        default: 4
+        }
+    }
+}
+
 extension CIContext {
     func samples<Sample: BitwiseCopyable & Sendable>(
-        _: Sample.Type, perPixel count: Int = 1, of image: CIImage, in bounds: CGRect, format: CIFormat, configure: @escaping @Sendable (CIRenderDestination) throws(RenderingError) -> Void
+        _: Sample.Type, perPixel count: Int = 1, of image: CIImage, in bounds: CGRect, format: CIFormat, within memory: PixelBudget = .memory,
+        configure: @escaping @Sendable (CIRenderDestination) throws(RenderingError) -> Void
     ) async throws(RenderingError) -> [Sample] {
         let (region, width, height) = try bounds.finitePixelExtent()
         let stride = count * MemoryLayout<Sample>.stride
-        try RenderingError.require(width <= Int.max / stride / height, .capacity(width, limit: Int.max / stride / height))
+        try memory.admit(width: width, height: height, bytesPerPixel: stride)
         return try await ImagingContextCache.renders.run(on: .global(qos: .userInitiated)) { [self] () throws(RenderingError) in
             try RenderingError.bridging(as: RenderingError.renderFailed) {
                 try unsafe [Sample](unsafeUninitializedCapacity: width * height * count) { samples, initialized in
@@ -278,8 +289,12 @@ extension CIContext {
         }
     }
 
-    package func cgImage(of image: CIImage, in bounds: CGRect, format: CIFormat, colorSpace: CGColorSpace?, calculatesHDRStats: Bool = false) async throws(RenderingError) -> CGImage {
-        try await ImagingContextCache.renders.run(on: .global(qos: .userInitiated)) { [self] () throws(RenderingError) in
+    package func cgImage(
+        of image: CIImage, in bounds: CGRect, format: CIFormat, colorSpace: CGColorSpace?, calculatesHDRStats: Bool = false, within memory: PixelBudget = .memory
+    ) async throws(RenderingError) -> CGImage {
+        let (_, width, height) = try bounds.finitePixelExtent()
+        try memory.admit(width: width, height: height, bytesPerPixel: format.bytesPerPixel)
+        return try await ImagingContextCache.renders.run(on: .global(qos: .userInitiated)) { [self] () throws(RenderingError) in
             switch createCGImage(image, from: bounds, format: format, colorSpace: colorSpace, deferred: false, calculateHDRStats: calculatesHDRStats) {
             case let rendered?: rendered
             case nil: throw .renderFailed(nil)
