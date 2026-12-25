@@ -19,11 +19,12 @@ type Placed = Container & { readonly parent: Container['ref'] | undefined };
 class InterfaceTree extends Schema.Opaque<InterfaceTree>()(Schema.Struct({ sequence: Schema.Int, elements: InterfaceElement.cases.container.fields.children, pointer: Schema.optionalKey(Pointer) })) {
     static readonly Pointer = Pointer;
     static readonly Scope = Schema.TaggedUnion({ application: {}, container: { ref: InterfaceElement.Ref }, menu: { ref: InterfaceElement.Ref }, rows: { ref: InterfaceElement.Ref, from: Schema.Natural, count: Schema.Int.check(Schema.isGreaterThan(0)) }, text: { ref: InterfaceElement.Ref }, menus: {} });
-    static readonly flatten = (elements: readonly InterfaceElement[], parent?: Placed['parent']): readonly Placed[] => elements.filter(isContainer).flatMap(({ children, ...held }) => [{ ...held, parent, children: children.filter(Predicate.not(isContainer)) }, ...InterfaceTree.flatten(children, held.ref)]);
+    static readonly flatten = (elements: readonly InterfaceElement[], parent?: Placed['parent']): readonly Placed[] =>
+        elements.filter(isContainer).flatMap(({ children, ...container }) => [{ ...container, parent, children: children.filter(Predicate.not(isContainer)) }, ...InterfaceTree.flatten(children, container.ref)]);
     static readonly nest = Function.memoize((containers: readonly Placed[]): InterfaceTree['elements'] => {
         const refs = new Set(containers.map(Struct.get('ref')));
         const inner = Map.groupBy(containers, ({ parent }) => (parent !== undefined && refs.has(parent) ? parent : undefined));
-        const beneath = (at?: Placed['parent']): readonly Container[] => Array.map(inner.get(at) ?? [], ({ parent: _, ...held }) => ({ ...held, children: [...held.children, ...beneath(held.ref)] }));
+        const beneath = (at?: Placed['parent']): readonly Container[] => Array.map(inner.get(at) ?? [], ({ parent: _, ...container }) => ({ ...container, children: [...container.children, ...beneath(container.ref)] }));
         return beneath();
     });
 }

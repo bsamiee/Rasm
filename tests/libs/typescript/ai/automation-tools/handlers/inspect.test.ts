@@ -16,7 +16,7 @@ const decodeTree = Schema.decodeUnknownEffect(Schema.Struct({ tree: Schema.Struc
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { container, control, entry, installation, instance, open, remembered, supervised } = FakeApplication;
+const { container, control, entry, installation, instance, open, storedControl, withSupervisor } = FakeApplication;
 const opening = { action: 'open', application: instance.instance } as const;
 const swatches = (children: readonly ReturnType<typeof control>[]) => container(1, 'main', { title: 'Canvas', children: [control(5, 'palette', { text: 'Swatches', kind: 'collection', total: 29, children })] });
 const canvas = (...children: readonly InterfaceElement[]) => [container(1, 'main', { title: 'Canvas', children })];
@@ -116,7 +116,7 @@ it.effect('reads again after an event of the target, and names the event that ch
 );
 
 it.effect('waits past a sequence that moved over an identical tree, and past the start of the application', () =>
-    supervised((settle) =>
+    withSupervisor((settle) =>
         Effect.gen(function* () {
             const { reads, wait, happen } = yield* watched({ sequence: 0, elements: canvas() });
             yield* Ref.set(reads, { sequence: 2, elements: canvas() });
@@ -164,7 +164,7 @@ it.effect('keeps waiting through unanswered reads until one after a later event 
 
 it.effect('lists as unopened the controls marked to open something that no read has seen open', () =>
     Effect.gen(function* () {
-        const main = entry('Canvas', { prefs: remembered('Preferences…', { lastBuild: '1.0' }), plain: remembered('Save', { lastBuild: '1.0' }) }, { lastBuild: '1.0' });
+        const main = entry('Canvas', { prefs: storedControl('Preferences…', { lastBuild: '1.0' }), plain: storedControl('Save', { lastBuild: '1.0' }) }, { lastBuild: '1.0' });
         const { call } = yield* open({
             map: new InterfaceMap({ application: { builds: ['1.0'], options: {}, cursors: {} }, containers: { main } }),
             read: (scope) => Effect.succeed({ sequence: 1, elements: scope._tag === 'application' ? canvas(control(2, 'prefs', { text: 'Preferences…' }), control(3, 'plain', { text: 'Save' })) : [] }),
@@ -184,11 +184,19 @@ it.effect('names the other tools seen with the cursor shown, the active tool lef
     }),
 );
 
+it.effect('refuses a remembered match the server gives no reference, naming its path', () =>
+    Effect.gen(function* () {
+        const { call } = yield* open({ map: new InterfaceMap({ application: InterfaceMap.empty.application, containers: { closed: entry('Gallery', { past: storedControl('Past') }) } }), client: { intern: () => Effect.succeed([]) } });
+        yield* call('applications', opening);
+        assert.strictEqual((yield* Effect.flip(call('inspect', { find: 'Past' }))).message, 'Gallery > Past: not interned');
+    }),
+);
+
 it.effect('groups remembered search matches under their container path with interned refs that act drives through openers', () =>
     Effect.gen(function* () {
         const sent = yield* Ref.make<readonly (readonly (typeof Action.Step.Type)[])[]>([]);
-        const main = entry('Canvas', { prefs: remembered('Preferences') });
-        const prefs = entry('Preferences', { apply: remembered('Apply') }, { openers: [{ container: 'main', control: 'prefs' }] });
+        const main = entry('Canvas', { prefs: storedControl('Preferences') });
+        const prefs = entry('Preferences', { apply: storedControl('Apply') }, { openers: [{ container: 'main', control: 'prefs' }] });
         const { call } = yield* open({
             map: new InterfaceMap({ application: InterfaceMap.empty.application, containers: { main, prefs } }),
             read: (scope) => Effect.succeed({ sequence: 1, elements: scope._tag === 'application' ? canvas(control(10, 'prefs', { text: 'Preferences' })) : [] }),

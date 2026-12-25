@@ -57,10 +57,10 @@ UXP context lifetime:
 
 UXP runtime differences:
 - CJS bundles set `codeSplitting: false`, `minify: { mangle: false }`, and strip `adobe:` prefixes through output `paths`
-- `chrome118` holds `Object.groupBy` and regex flag `v`, and lacks iterator helpers, `Promise.withResolvers`, `Set` algebra methods, and `using`
+- `chrome118` holds `Object.groupBy` and regex flag `v`, and lacks `using`, iterator helpers, `Promise.withResolvers`, `Promise.try`, and `Set` algebra methods. `@rasm/uxp/host` adds all but `using`
 - Hosts withhold `node:*`, `Buffer`, `MessageChannel`, `Worker`, and `structuredClone`
 - `effect` supplies `Array` for iterator helpers, `DateTime` for `Temporal`, `Predicate.isError`, and `Base64` and `Hex` (`effect/encoding`)
-- `URL.canParse` requires `core-js/modules/web.url.can-parse.js`; `TextEncoder` and `TextDecoder` inject from `@exodus/bytes/encoding-lite.js`
+- `URL.canParse` requires `core-js/modules/web.url.can-parse.js`; `TextEncoder` and `TextDecoder` inject from `@exodus/bytes/encoding-lite.js`, or from `encoding.js` for Shift JIS, Big5 and GB18030
 - `process.hrtime.bigint` returns a number, and nanosecond reads of Effect's default `Clock` throw on it
 - `fs` holds synchronous reads, `writeFileSync` (call on default import), and `lstatSync`, omitting `existsSync`, `mkdirSync`, `statSync`
 - `fs.lstatSync` throws raw numeric `-2` for missing paths while `fs.readFileSync` throws `{ code: -2 }`

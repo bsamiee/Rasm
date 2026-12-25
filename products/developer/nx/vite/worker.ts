@@ -46,7 +46,7 @@ const handle = Effect.fnUntraced(function* ({ entry, environment, outDir }: { re
     );
     const resolveFor = (command: 'build' | 'serve') => {
         const mode = command === 'build' ? 'production' : 'development';
-        const inline = { configFile: entry, configLoader: 'native', plugins: [capture], ...(command === 'serve' && { logLevel: 'silent' }), ...(outDir !== undefined && { build: { outDir } }) } satisfies InlineConfig;
+        const inline = { configFile: entry, configLoader: 'native', logLevel: 'silent', plugins: [capture], ...(outDir !== undefined && { build: { outDir } }) } satisfies InlineConfig;
         return Effect.tryPromise({
             try: () =>
                 vite.resolveConfig(inline, command, mode, mode, false, undefined, (plugins) => {

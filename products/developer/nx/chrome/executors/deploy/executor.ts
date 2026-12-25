@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { ZipArchive } from '@rasm/nx/delivery/zip-archive';
+import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
@@ -50,7 +51,7 @@ const deploy = executor(
                 Effect.tap((created) => fs.writeFileString(storeFile, NxWorkspace.editJson(declared, [[['itemId'], created]], { getInsertionIndex: () => 0 }))),
                 Effect.tap((created) => Console.log(`created item ${created} from ${archive}, its ID written to ${storeFile}`)),
             ));
-        const { status, changes } = yield* dashboard.compare(itemId, { ...urls, item: stated, images: [...written, icon] });
+        const { status, changes } = yield* dashboard.compare(itemId, { ...urls, item: stated, images: [...written, icon] }).pipe(Effect.catchReason('ExtensionError', 'Refused', ({ detail = '' }, error) => NxError.from({ _tag: 'Refused', detail }, storeFile)(error)));
         yield* !Option.contains(status, 'Draft') && stated.itemId !== undefined && Array.isReadonlyArrayEmpty(changes) ? Cause.done(`${itemId} lists what ${storeFile} and the store images state, so nothing is submitted`) : Effect.void;
         yield* dryRun ? Cause.done([...changes.map(({ description }) => `would ${description}`), `would submit ${itemId} for review`].join('\n')) : Effect.void;
         yield* Stream.runForEach(dashboard.save(itemId, changes), (description) => Console.log(description));

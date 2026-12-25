@@ -17,7 +17,7 @@ const Reply = Schema.Struct({
         Schema.Struct({
             attachmentsDir: Schema.String,
             seedFlag: Schema.NonEmptyString,
-            ...Struct.Record(['reports', 'triggers'], Schema.Array(Schema.String)),
+            ...Struct.Record(['reports', 'triggers', 'globs'], Schema.Array(Schema.String)),
             listed: Schema.Boolean,
             projects: Schema.Array(
                 Schema.Struct({
@@ -153,7 +153,7 @@ const plugin = Plugin({
                                               ...(mixed && { variant: pool }),
                                               sampling: { flags: [suite.seedFlag] },
                                               target: {
-                                                  executor: executor(providers.length > 0 ? 'browser' : 'test'),
+                                                  executor: executor('test'),
                                                   weight: Number.clamp(files.size, { minimum: 1, maximum: Array.max(Array.map(held, Struct.get('maxWorkers')), Number.Order) }),
                                                   options: stated,
                                                   cache: !hosted,
@@ -184,7 +184,7 @@ const plugin = Plugin({
                               const nodes = Record.fromIterableWith(evaluatedSuites, ({ root, node }) => [root, node]);
                               const patterns = prepared.flatMap(({ benches, tests }) => [...benches, ...tests]);
                               const listings = suite.listed
-                                  ? [...manifests, '**/{playwright,vite,vitest}.config.*', ...patterns.flatMap(({ kept, positive }) => (kept.every((raw) => NxWorkspace.isContained(posix.normalize(normalizePath(raw)))) ? kept.map((raw) => posix.join('**', normalizePath(raw))) : positive))]
+                                  ? [...manifests, '**/{playwright,vite,vitest}.config.*', ...suite.globs.map(relativize).filter(NxWorkspace.isContained), ...patterns.flatMap(({ kept, positive }) => (kept.every((raw) => NxWorkspace.isContained(posix.normalize(normalizePath(raw)))) ? kept.map((raw) => posix.join('**', normalizePath(raw))) : positive))]
                                   : [posix.join(escapeGlob(folder), 'playwright.config.*'), ...patterns.flatMap(Struct.get('positive'))];
                               return {
                                   projects: Option.match(evaluatedSuites.length > 0 ? Array.findFirst(NxWorkspace.ancestors(file), isProject) : Option.none(), {

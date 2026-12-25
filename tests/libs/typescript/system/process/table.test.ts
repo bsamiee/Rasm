@@ -62,7 +62,7 @@ describe(ProcessTable, () => {
         }),
     );
 
-    it.effect.skipIf(process.platform !== 'linux')(
+    it.effect.each(process.platform === 'linux' ? ['/proc'] : [])(
         'states what ps states of a program whose name looks like the fields behind it, and its CPU time',
         Effect.fnUntraced(
             function* () {
@@ -93,7 +93,7 @@ describe(ProcessTable, () => {
         }),
     );
 
-    it.effect.skipIf(process.platform !== 'linux')(
+    it.effect.each(process.platform === 'linux' ? ['/proc'] : [])(
         'knows a process again after the system clock was set, and takes one of an earlier boot for another',
         Effect.fnUntraced(function* () {
             const system = yield* Ref.make({ ahead: 0, boot: '' });

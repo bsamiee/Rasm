@@ -8,6 +8,10 @@ import { nodeProvider } from '#/node-provider';
 import { openInstructions } from '#/open-instructions';
 import { Workload } from '#/workload';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const COUNTERS = platform === 'linux' ? ['perf'] : [];
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const samplesOf = ({ task }: TestContext, name: string, metric: string) => Array.fromNullishOr(task.meta.benchmarks?.[name]?.metrics[metric]).flatMap((reading) => ('samples' in reading ? reading.samples : reading.rounds.flat()));
@@ -36,7 +40,7 @@ describe(Workload, { timeout: 120_000 }, () => {
         expect(samplesOf(context, `copy ${doubles.length}`, 'alloc_bytes')).toStrictEqual([expect.closeTo(doubles.length * Float64Array.BYTES_PER_ELEMENT, -3)]);
     });
 
-    it.runIf(platform === 'linux')('charges twice the work twice the instructions', async (context) => {
+    it.for(COUNTERS)('charges twice the work twice the instructions', async (_counter, context) => {
         const inputs = [1, 2].map((mebibytes) => [mebibytes, Buffer.alloc(mebibytes * 2 ** 20)] as const);
         await Workload.measure(measuredBy(context), inputs, (workload) => [workload('hash', { work: (bytes) => hash('sha256', bytes), verify: (digest) => assert.lengthOf(digest, 64) })]);
 

@@ -1,6 +1,8 @@
 import { assert, expect, it } from '@effect/vitest';
+import { attachElement } from '@rasm/testing/web/attach-element';
 import { openCase } from '@rasm/testing/web/open-case';
-import { Effect } from 'effect';
+import { Move } from '@rasm/web-interaction/pointer/move';
+import { Array, Effect, Fiber, Stream } from 'effect';
 import { page } from 'vitest/browser';
 import { MoveCases } from '#/pointer/move.cases';
 
@@ -18,24 +20,32 @@ const open = Effect.fnUntraced(function* (state: (typeof MoveCases)[keyof typeof
 it.live(
     'reports the first move of a drag pressed, moved and released at once, and takes its click',
     Effect.fnUntraced(function* () {
-        const { at, clicked, point, reads } = yield* open(MoveCases.press);
+        const { at, clicked, heard, point, reads } = yield* open(MoveCases.press);
+        const clicks = yield* heard('click');
         yield* point({ ...at(100, 50), keys: '[MouseLeft>]' }, at(130, 60), { keys: '[/MouseLeft]' });
 
         yield* reads('Reports', 'from 100,50 | by 30,10 | to 30,10');
-        yield* clicked(0);
+        assert.deepStrictEqual(
+            clicks().map(({ defaultPrevented }) => defaultPrevented),
+            [true],
+        );
+        yield* Effect.sync(() => board.element().dispatchEvent(new MouseEvent('click', { bubbles: true })));
+        yield* clicked(1);
     }),
 );
 
-it.live(
-    'leaves a press that travels less than its threshold to the click',
-    Effect.fnUntraced(function* () {
-        const { at, clicked, point, reads } = yield* open(MoveCases.threshold);
-        yield* point({ ...at(100, 50), keys: '[MouseLeft>]' }, at(103, 50), { keys: '[/MouseLeft]' });
+it.live.each([
+    { threshold: 'the threshold it is given', state: MoveCases.threshold, still: 4, drags: 5 },
+    { threshold: 'the shake of a hand on a mouse', state: MoveCases.defaults, still: 3, drags: 4 },
+])('leaves a press that travels less than $threshold to the click', ({ state, still, drags }) =>
+    Effect.gen(function* () {
+        const { at, clicked, point, reads } = yield* open(state);
+        yield* point({ ...at(100, 50), keys: '[MouseLeft>]' }, at(100 + still, 50), { keys: '[/MouseLeft]' });
         yield* clicked(1);
         yield* reads('Reports', '');
-        yield* point({ ...at(100, 50), keys: '[MouseLeft>]' }, at(103, 50), at(140, 50), { keys: '[/MouseLeft]' });
+        yield* point({ ...at(100, 50), keys: '[MouseLeft>]' }, at(100 + still, 50), at(100 + drags, 50), { keys: '[/MouseLeft]' });
 
-        yield* reads('Reports', 'from 100,50 | by 40,0 | to 40,0');
+        yield* reads('Reports', `from 100,50 | by ${drags},0 | to ${drags},0`);
         yield* clicked(1);
     }),
 );
@@ -45,21 +55,66 @@ it.live(
     Effect.fnUntraced(function* () {
         const { at, point, reads } = yield* open(MoveCases.press);
         yield* point({ ...at(390, 100), keys: '[MouseLeft>]' }, at(600, 260));
-        yield* Effect.promise(() => expect.element(board).toHaveAttribute('data-moving'));
+        yield* Effect.promise(() => expect.element(board).toHaveAttribute('data-dragging'));
         yield* point({ keys: '[/MouseLeft]' });
 
         yield* reads('Reports', 'from 390,100 | by 210,160 | to 210,160');
-        yield* Effect.promise(() => expect.element(board).not.toHaveAttribute('data-moving'));
+        yield* Effect.promise(() => expect.element(board).not.toHaveAttribute('data-dragging'));
     }),
 );
 
 it.live(
-    'measures along right-to-left text from the right edge',
+    'measures way and speed along right-to-left text from the right edge',
     Effect.fnUntraced(function* () {
-        const { at, point, reads } = yield* open(MoveCases.mirrored);
-        yield* point({ ...at(100, 50), keys: '[MouseLeft>]' }, at(60, 50), { keys: '[/MouseLeft]' });
+        const { at, heard, point, reads } = yield* open(MoveCases.mirrored);
+        const downs = yield* heard('pointerdown');
+        const ups = yield* heard('pointerup');
+        yield* point({ ...at(100, 50), keys: '[MouseLeft>]' }, at(60, 70), { keys: '[/MouseLeft]' });
 
-        yield* reads('Reports', 'from 100,50 | by 40,0 | to 40,0');
+        yield* reads('Reports', 'from 100,50 | by 40,20 | to 40,20');
+        const seconds = Array.zipWith(ups(), downs(), (up, down) => (up.timeStamp - down.timeStamp) / 1000);
+        yield* reads('Speed', seconds.map((time) => `${Math.round(40 / time)},${Math.round(20 / time)}`).join());
+    }),
+);
+
+it.live(
+    'ends with no speed once the pointer rested before the release',
+    Effect.fnUntraced(function* () {
+        const { at, point, reads } = yield* open(MoveCases.rested);
+        yield* point({ ...at(100, 50), keys: '[MouseLeft>]' }, at(130, 50), at(170, 50));
+        yield* Effect.sleep('60 millis');
+        yield* point({ keys: '[/MouseLeft]' });
+
+        yield* reads('Speed', '0,0');
+    }),
+);
+
+it.live.each([
+    { along: 'the axis it set out along', state: MoveCases.dominant, by: 'by 0,30 | by 0,60 | to 0,60' },
+    { along: 'both axes, with an axis that binds a finger alone', state: MoveCases.touchInline, by: 'by 10,30 | by 50,60 | to 50,60' },
+])('drags with a mouse along $along', ({ state, by }) =>
+    Effect.gen(function* () {
+        const { at, point, reads } = yield* open(state);
+        yield* point({ ...at(100, 50), keys: '[MouseLeft>]' }, at(110, 80), at(150, 110), { keys: '[/MouseLeft]' });
+
+        yield* reads('Reports', `from 100,50 | ${by}`);
+    }),
+);
+
+it.live(
+    'takes a press a screen reader makes for a click, not for a drag',
+    Effect.fnUntraced(function* () {
+        const { clicked, reads } = yield* open(MoveCases.press);
+        yield* Effect.sync(() => {
+            const { left, top } = board.element().getBoundingClientRect();
+            const facts = { bubbles: true, cancelable: true, composed: true, isPrimary: true, pointerId: 1, pointerType: 'mouse', clientX: left + 200, clientY: top + 100, width: 0, height: 0 };
+            board.element().dispatchEvent(new PointerEvent('pointerdown', { ...facts, buttons: 1 }));
+            board.element().dispatchEvent(new PointerEvent('pointerup', facts));
+            board.element().dispatchEvent(new PointerEvent('click', { ...facts, detail: 1 }));
+        });
+
+        yield* clicked(1);
+        yield* reads('Reports', '');
     }),
 );
 
@@ -97,9 +152,9 @@ it.live(
         const { at, point, reads } = yield* open(MoveCases.hover);
         yield* point(at(100, 100), at(120, 100));
         yield* reads('Reports', 'over 120,100');
+        const scrolled = yield* Effect.forkChild(Stream.runHead(Stream.fromEventListener(document, 'scrollend')), { startImmediately: true });
         window.scrollBy({ top: 30, behavior: 'instant' });
-        yield* Effect.sleep('100 millis');
-        yield* reads('Reports', 'over 120,100');
+        yield* Fiber.join(scrolled);
         yield* point(at(500, 300));
 
         yield* reads('Reports', 'over 120,100 | left');
@@ -112,7 +167,7 @@ it.live(
         const { at, clicked, point, reads } = yield* open(MoveCases.reach);
         yield* point({ ...at(100, 50), keys: '[MouseLeft>]' }, at(170, 50));
         yield* reads('Reports', 'from 100,50 | by 70,0 | disabled');
-        yield* Effect.promise(() => expect.element(board).not.toHaveAttribute('data-moving'));
+        yield* Effect.promise(() => expect.element(board).not.toHaveAttribute('data-dragging'));
         yield* point(at(200, 50), { keys: '[/MouseLeft]' });
 
         yield* reads('Reports', 'from 100,50 | by 70,0 | disabled');
@@ -146,6 +201,17 @@ it.live(
             menus().map(({ defaultPrevented }) => defaultPrevented),
             [true, false],
         );
+    }),
+);
+
+it.live(
+    'gives the element its touch scrolling back once it ends',
+    Effect.fnUntraced(function* () {
+        const node = yield* attachElement('div');
+        const drags = yield* Effect.forkChild(Stream.runDrain(Move.stream(node, { axis: 'inline' })), { startImmediately: true });
+        assert.include(node.style.touchAction, 'pan-y');
+        yield* Fiber.interrupt(drags);
+        assert.strictEqual(node.style.touchAction, '');
     }),
 );
 

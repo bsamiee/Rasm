@@ -68,7 +68,7 @@ const press = (node: Element, turn: Turn, { key, shiftKey, altKey }: KeyboardEve
     return Record.get(strides, key).pipe(
         Option.map(([sign, by]) => scale.advance(from, sign * units[by] * rateOf(args, { shift: shiftKey, alt: altKey }))),
         Option.orElse(() => Option.flatMap(Record.get<string, number | undefined>({ Home: scale.minimum, End: scale.maximum }, key), Option.fromUndefinedOr)),
-        Option.map((next) => ({ state: { ...turn, sent: pending(turn.sent, value, next) }, emit: next === from ? [] : [Event.Changed({ value: next }), Event.Committed({ value: next, from })], take: true, after: settle })),
+        Option.map((next) => ({ state: { ...turn, sent: pending(turn.sent, value, next) }, emit: next === from ? [] : [Event.Changed({ value: next }), Event.Committed({ value: next, from })], consume: true, after: settle })),
         Option.getOrUndefined,
     );
 };
@@ -90,7 +90,7 @@ const roll = (node: Element, turn: Turn, event: WheelEvent, args: typeof Args.Ty
     const whole = event.altKey ? total : Math.trunc(total);
     const next = scale.advance(from, whole);
     const moves = turn.from !== undefined || scale.canMove(from, steps);
-    return moves && steps !== 0 ? { state: { sent: pending(turn.sent, value, next), rest: total - whole, from: turn.from ?? from }, emit: next === from ? [] : [Event.Changed({ value: next })], take: true, after: settle } : undefined;
+    return moves && steps !== 0 ? { state: { sent: pending(turn.sent, value, next), rest: total - whole, from: turn.from ?? from }, emit: next === from ? [] : [Event.Changed({ value: next })], consume: true, after: settle } : undefined;
 };
 
 const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Stream<typeof Args.Type> = Stream.succeed(args)): Stream.Stream<typeof Event.Type> => {
@@ -130,7 +130,7 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
                     { capture: true, passive: false },
                 ],
             ],
-            elapsed: ({ sent, from }, { value }) => {
+            onElapsed: ({ sent, from }, { value }) => {
                 const reached = latest(sent, value);
                 return { state: { sent: [], rest: 0 }, emit: from === undefined || from === reached ? [] : [Event.Committed({ value: reached, from })] };
             },

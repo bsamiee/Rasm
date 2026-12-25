@@ -5,7 +5,7 @@ import { FakeApplication } from '#/fake-application';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const { installation, instance, open } = FakeApplication;
-const unread = { reports: [], samples: [], logs: [], unified: Result.succeed([]), unreadable: [] };
+const noEntries = { reports: [], samples: [], logs: [], unified: Result.succeed([]), unreadable: [] };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -15,14 +15,14 @@ it.effect('parses structured diagnostic lines and preserves invalid JSON or inva
         const wrongShape = '{"timestamp":17,"body":"not a diagnostic record"}';
         const raw = 'brush engine initialized';
         const requests = yield* Ref.make<readonly unknown[]>([]);
-        const serverLogs = [{ url: new URL('file:///synthetic/logs'), glob: '*.log' }] as const;
+        const serverLogFolders = [{ url: new URL('file:///synthetic/logs'), glob: '*.log' }] as const;
         const { call } = yield* open({
-            toolkit: { serverLogs },
+            toolkit: { serverLogFolders },
             client: {
                 diagnostics: (query) =>
                     Ref.update(requests, Array.append(query)).pipe(
                         Effect.as({
-                            ...unread,
+                            ...noEntries,
                             logs: [
                                 { file: 'engine.log', text: Formatter.formatJson(structured) },
                                 { file: 'engine.log', text: wrongShape },
@@ -38,7 +38,7 @@ it.effect('parses structured diagnostic lines and preserves invalid JSON or inva
             { file: 'engine.log', entry: wrongShape },
             { file: 'startup.log', entry: raw },
         ]);
-        assert.deepStrictEqual(yield* Ref.get(requests), [{ limit: 17, find: 'brush', folders: serverLogs }]);
+        assert.deepStrictEqual(yield* Ref.get(requests), [{ limit: 17, find: 'brush', folders: serverLogFolders }]);
     }),
 );
 
@@ -46,7 +46,7 @@ it.effect('queries an application with its running instance and configured log f
     Effect.gen(function* () {
         const requests = yield* Ref.make<readonly unknown[]>([]);
         const folders = [{ url: new URL('file:///Users/artist/Library/Logs/Sketchbook'), glob: '*.txt' }] as const;
-        const { call, list } = yield* open({ toolkit: { logs: ({ url }) => Effect.succeed(url.href === installation.url.href ? folders : []) }, client: { diagnostics: (query) => Ref.update(requests, Array.append(query)).pipe(Effect.as(unread)) } });
+        const { call, list } = yield* open({ toolkit: { logFolders: ({ url }) => Effect.succeed(url.href === installation.url.href ? folders : []) }, client: { diagnostics: (query) => Ref.update(requests, Array.append(query)).pipe(Effect.as(noEntries)) } });
         const read = call('diagnostics', { application: 'Sketchbook', limit: 10, find: 'brush' });
         yield* read;
         yield* list([]);

@@ -11,6 +11,8 @@ const Options = Schema.Struct({ presses: Presses.Options, motion: Schema.optiona
 
 const glow = 'radial-gradient(circle at calc(50% + var(--press-x) * 50%) calc(50% + var(--press-y) * 50%), color-mix(in oklab, white calc(var(--press) * 60%), var(--color-accent-fill, teal)), var(--color-accent-fill, teal) calc(20% + var(--press-progress) * 80%))';
 
+const plate = { color: 'var(--color-neutral-text, black)', background: 'var(--color-panel, whitesmoke)' };
+
 const Pad = Html.component({ name: 'Pad', props: Options, model: Schema.Null, message: Schema.Never }).make({
     init: () => null,
     update: ($) => $.model,
@@ -24,8 +26,8 @@ const Pad = Html.component({ name: 'Pad', props: Options, model: Schema.Null, me
                     .attrs({ 'aria-label': 'Backdrop', role: 'img', 'data-press': '' })
                     .style({ position: 'absolute', insetBlock: '0', insetInlineEnd: '0', inlineSize: '200px', background: glow, pointerEvents: 'none' })
                     .onMount(Presses({ ...h.props.presses, within: 'section' })),
-                h.label.style({ position: 'relative', blockSize: '50px' }).children(h.input.attrs({ type: 'checkbox' }), 'Loud'),
-                h.button.attrs({ 'data-press': '' }).style({ position: 'relative', inlineSize: '100px', blockSize: '50px', background: glow }).onMount(Presses({})).children('Save'),
+                h.label.style({ ...plate, position: 'relative', blockSize: '50px' }).children(h.input.attrs({ type: 'checkbox' }), 'Loud'),
+                h.button.attrs({ 'data-press': '' }).style({ position: 'relative', inlineSize: '100px', blockSize: '50px', background: glow }).onMount(Presses({})).children(h.span.style(plate).children('Save')),
             ),
 });
 

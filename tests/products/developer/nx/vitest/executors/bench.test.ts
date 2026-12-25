@@ -32,7 +32,7 @@ test('runs the benchmarks of the selected package alone, named by their file and
     const task = { graph, project: 'a', target: 'bench' };
     workspace.nested(task).committed();
 
-    await expect(workspace.execute(bench, task, { noiseFloorNs: 1e9, allocToleranceBytes: 1e9, alpha: 0.5, tailRatio: 0 })).resolves.toMatchObject({ success: true });
+    await expect(workspace.execute(bench, task, { noiseFloorNs: 1e9, allocToleranceBytes: 1e9, alpha: 0.5, tailRatio: 0, instructionMinDeltaRatio: 1e9 })).resolves.toMatchObject({ success: true });
 
     const { base, head } = Schema.decodeSync(Schema.fromJsonString(Comparison))(readFileSync(join(workspace.root, '.artifacts/vitest/a/bench/a.bench.json'), 'utf-8'));
     const expected = ['nested/a.bench.ts > adds > adds > sum 2'];

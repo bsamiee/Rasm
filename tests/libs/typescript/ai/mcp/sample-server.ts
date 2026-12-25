@@ -25,7 +25,7 @@ const STATE = 'asked once';
 const MANIFEST = { name: 'test', version: '1.2.3', description: 'Sample MCP server' } as const;
 const INSTRUCTIONS = { stated: 'Specifiers come from results', shown: 'Simple text answers at once', hidden: 'Hidden tools stay unmentioned' } as const;
 const CLIENT = { name: 'sample-client', version: '1.0.0' } as const;
-const SETTLED = Duration.seconds(5);
+const SETTLED = Duration.seconds(20);
 const SETTINGS = { retention: Duration.minutes(1), notices: 64, answerWithin: Duration.minutes(1) } as const;
 const ROUTED: Record.ReadonlyRecord<string, string> = { [McpSchema.ReadResource._tag]: 'uri', [McpSchema.CallTool._tag]: 'name', [McpSchema.GetPrompt._tag]: 'name' };
 

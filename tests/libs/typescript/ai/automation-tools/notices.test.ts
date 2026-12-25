@@ -19,7 +19,7 @@ const heard = ({ notices }: { readonly notices: readonly Schema.Json[] }) => Eff
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { container, installation, instance, open, supervised } = FakeApplication;
+const { container, installation, instance, open, withSupervisor } = FakeApplication;
 const UNREAD: InterfaceTree = { sequence: 1, elements: [] };
 const notice = (change: (typeof Notice.Type)['change'], unresponsiveSince?: DateTime.Utc): typeof Notice.Type => ({ application: installation.name, instance: instance.instance, change, ...(unresponsiveSince !== undefined && { unresponsiveSince }) });
 const targeted = Effect.fnUntraced(function* (settle: Effect.Effect<void>, { shown = UNREAD, ...options }: { readonly shown?: InterfaceTree } & NonNullable<Parameters<typeof open>[0]> = {}) {
@@ -33,7 +33,7 @@ const targeted = Effect.fnUntraced(function* (settle: Effect.Effect<void>, { sho
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect('reports a dialog opened after the last read, and neither a window that read covers nor a toolbar', () =>
-    supervised(
+    withSupervisor(
         Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
             const { happen, next } = yield* targeted(settle, { shown: { sequence: 30, elements: [container(7, 'main', { title: 'Canvas', children: [] })] } });
             const opened = { _tag: 'opened', container: 9, kind: 'dialog', title: 'Save sketch', buttons: [], text: [] } as const;
@@ -46,7 +46,7 @@ it.effect('reports a dialog opened after the last read, and neither a window tha
 );
 
 it.effect('reports a prompt with a secure field even in a container the last read covers', () =>
-    supervised(
+    withSupervisor(
         Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
             const prompting = { _tag: 'prompting', container: 9, kind: 'prompt', answers: [{ ref: 10, label: 'Cancel' }], secure: { ref: 11, label: 'Private field' }, text: [] } as const;
             const { happen, next } = yield* targeted(settle, { shown: { sequence: 30, elements: [container(9, 'prompt', { title: 'Account settings', children: [], kind: 'prompt' })] } });
@@ -57,7 +57,7 @@ it.effect('reports a prompt with a secure field even in a container the last rea
 );
 
 it.effect('reports hang reports and samples of a stalled application alone, each with the start of its stall, as its recovery is', () =>
-    supervised(
+    withSupervisor(
         Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
             const { happen, next } = yield* targeted(settle);
             const stalled = { _tag: 'status', status: { _tag: 'unresponsive', thread: 'sleeping', source: 'accessibility' } } as const;
@@ -82,7 +82,7 @@ it.effect('reports hang reports and samples of a stalled application alone, each
 );
 
 it.effect('reports that an application hid, except while a call launches it', () =>
-    supervised((settle) =>
+    withSupervisor((settle) =>
         Effect.gen(function* () {
             const [begun, opened] = yield* Effect.all([Deferred.make<void>(), Deferred.make<void>()]);
             const { LaunchEvent } = AutomationRpcs;
@@ -110,7 +110,7 @@ it.effect('reports that an application hid, except while a call launches it', ()
 );
 
 it.effect('keeps the target of a process whose crash report is pending, and reports its exit', () =>
-    supervised((settle) =>
+    withSupervisor((settle) =>
         Effect.gen(function* () {
             const { happen, next } = yield* targeted(settle);
             const exited = { _tag: 'exited', termination: { _tag: 'signal', signal: 11, reportPending: true } } as const;
@@ -124,7 +124,7 @@ it.effect.each([
     { ended: 'nobody here quits', quits: false, reported: true },
     { ended: 'a call here quits', quits: true, reported: false },
 ])('clears the target of a process $ended (reports exit: $reported)', ({ quits, reported }) =>
-    supervised((settle) =>
+    withSupervisor((settle) =>
         Effect.gen(function* () {
             const termination = { _tag: 'status', status: 0 } as const;
             const { call, list, happen, next } = yield* targeted(settle, { client: { quit: () => Effect.succeed({ state: Instance.State.cases.exited.make({ termination }) }) } });
@@ -140,7 +140,7 @@ it.effect.each([
 );
 
 it.effect('reports a crash during a quit of this agent, and blames no other agent for it', () =>
-    supervised((settle) =>
+    withSupervisor((settle) =>
         Effect.gen(function* () {
             const crashed = { _tag: 'signal', signal: 11 } as const;
             const { call, list, happen } = yield* targeted(settle, { client: { quit: () => Effect.succeed({ state: Instance.State.cases.exited.make({ termination: crashed }) }) } });
@@ -154,7 +154,7 @@ it.effect('reports a crash during a quit of this agent, and blames no other agen
 );
 
 it.effect('reports the exit of a process that outlived the call asked to quit it', () =>
-    supervised((settle) =>
+    withSupervisor((settle) =>
         Effect.gen(function* () {
             const { call, happen, next } = yield* targeted(settle, { client: { quit: () => AutomationError.of({ _tag: 'cancelled' }, 'quit') } });
             yield* call('applications', { action: 'close' });

@@ -93,7 +93,7 @@ const hover = ({ depth, shown }: Over, transfer: DataTransfer, args: typeof Args
     const next = args.disabled === true || Option.contains(count, 0) ? Option.none<Option.Option<number>>() : Option.some(count);
     const told = Option.match(next, { onNone: () => Event.Left(), onSome: (possible) => Event.Targeted({ count: possible }) });
     Object.assign(transfer, { dropEffect: Option.isSome(next) ? (args.effect ?? 'copy') : 'none' });
-    return { state: { depth, shown: next }, emit: Equal.equals(next, shown) ? [] : [told], take: true };
+    return { state: { depth, shown: next }, emit: Equal.equals(next, shown) ? [] : [told], consume: true };
 };
 
 const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stream<typeof Args.Type>): Stream.Stream<typeof Event.Type> => {
@@ -130,7 +130,7 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stre
                                       )
                                     : [],
                             );
-                            return transfer && { state: away, emit: [...left(over), ...(now.disabled === true ? [] : [{ held, args: now }])], take: true };
+                            return transfer && { state: away, emit: [...left(over), ...(now.disabled === true ? [] : [{ held, args: now }])], consume: true };
                         },
                     },
                 ],

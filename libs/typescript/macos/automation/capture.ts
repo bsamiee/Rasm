@@ -1,4 +1,4 @@
-import { Duration, Effect, Schema, SchemaTransformation } from 'effect';
+import { Effect, Schema, SchemaTransformation } from 'effect';
 import { Instance } from '#/application/instance';
 import { InstanceEvent } from '#/application/instance-event';
 import { AutomationError } from '#/errors';
@@ -29,11 +29,7 @@ class Capture extends Schema.Opaque<Capture>()(
         longestSide: Schema.OptionFromOptionalKey(LongestSide),
         mode: Schema.TaggedUnion({
             still: { annotations: Schema.Array(Schema.Struct({ frame: InterfaceElement.Frame, label: Schema.String })).pipe(Schema.withConstructorDefault(Effect.succeed([]))), text: Schema.optionalKey(Schema.Boolean) },
-            recording: {
-                keyFrameLimit: Schema.Int.check(Schema.isGreaterThan(0)),
-                duration: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: Duration.toMillis(Duration.minutes(1)), exclusiveMinimum: true })).pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis)),
-                movie: Schema.optionalKey(Schema.URL),
-            },
+            recording: { keyFrameLimit: Schema.Int.check(Schema.isGreaterThan(0)), duration: Schema.Finite.check(Schema.isGreaterThan(0)).pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis)), movie: Schema.optionalKey(Schema.URL) },
         }),
     }),
 ) {

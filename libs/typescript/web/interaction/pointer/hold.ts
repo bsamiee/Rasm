@@ -44,13 +44,13 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stre
                         pointercancel: cancel,
                         pointermove: (press, event, { slop = 8 }) => (owns(press, event) && press.count === 0 && Math.hypot(event.clientX - press.down.clientX, event.clientY - press.down.clientY) > slop ? cancel(press, event) : undefined),
                         pointerup: (press, event) => (owns(press, event) ? { state: press.count > 0 ? Press.Released({ last: event }) : idle, emit: [Event.Ended()] } : undefined),
-                        click: (press, event) => (Press.$is('Released')(press) && Move.followsRelease(press.last, event) ? { state: press, take: true } : undefined),
-                        contextmenu: (press) => (Press.$is('Down')(press) ? { state: press, take: true } : undefined),
+                        click: (press, event) => (Press.$is('Released')(press) && Move.followsRelease(press.last, event) ? { state: press, consume: true } : undefined),
+                        contextmenu: (press) => (Press.$is('Down')(press) ? { state: press, consume: true } : undefined),
                     },
                     { capture: true },
                 ],
             ],
-            elapsed: (press, { every }) => (Press.$is('Down')(press) ? { state: Press.Down({ ...press, count: press.count + 1 }), emit: [Event.Held({ count: press.count + 1 })], after: every } : undefined),
+            onElapsed: (press, { every }) => (Press.$is('Down')(press) ? { state: Press.Down({ ...press, count: press.count + 1 }), emit: [Event.Held({ count: press.count + 1 })], after: every } : undefined),
             draw: (press, before) => {
                 const begins = press !== before && Press.$is('Down')(press) && press.count === 1 && press.down.pointerType === 'touch';
                 quiet.forEach((name) => node.style.setProperty(name, 'none'));

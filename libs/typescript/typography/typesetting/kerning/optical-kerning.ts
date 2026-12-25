@@ -1,4 +1,5 @@
 import { Array, Cache, Data, Effect, Number, Option, Order, Struct } from 'effect';
+import { StyleTag } from 'harfbuzzjs/engine/types';
 import type { TypographyError } from '#/errors';
 import type { FontFace } from '#/font/face';
 import type { FontInstance } from '#/font/instance';
@@ -111,7 +112,9 @@ class Session extends Data.Class<{ readonly bidi: BidiLevels; readonly segmentat
     calibration({ rule, owner: { run, script } }: Facing) {
         const { face, synthesis, character } = run.font;
         const settings = CharacterStyle.Kerning.guards.Optical(character.kerning) ? character.kerning : CharacterStyle.Kerning.cases.Optical.make({});
-        const subject = { rule, settings, face, synthesis, character: CharacterStyle.make({ ...character, tracking: 0 }), script: script.code };
+        const { size, leading, kerning } = CharacterStyle.of();
+        const sized = character.opticalSizing === 'auto' && face.axes.some(({ tag }) => tag === StyleTag.OPTICAL_SIZE);
+        const subject = { rule, settings, face, synthesis, character: CharacterStyle.make({ ...character, tracking: 0, leading, kerning, ...(!sized && { size }) }), script: script.code };
         return Effect.all({ held: Cache.has(this.calibrations, subject), calibrated: Cache.get(this.calibrations, subject) });
     }
     kern(facing: Facing, size: number) {

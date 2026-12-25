@@ -1,10 +1,16 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import swiftPlugin from '@rasm/nx-swift';
 import { run } from '@rasm/nx-swift/executors/run/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
+import { Schema, Struct } from 'effect';
 import { expect, vi } from 'vitest';
 import { test } from '@rasm/test-nx-swift/xcode-workspace';
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeSummary = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct(Struct.Record(['passedTests', 'totalTestCount'], Schema.Int))));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -25,10 +31,14 @@ it('writes each declared output of a build where swift build puts the product, w
     expect({ success, written: declared.filter((output) => existsSync(join(fileWorkspace.root, output))).map((output) => basename(output)), files: fileWorkspace.files('tmp', ...written) }).toStrictEqual({ success: true, written: ['Cli'], files: before });
 });
 
-it('runs the tests of a package directly through its workspace scheme', async ({ graph, fileWorkspace }) => {
+it('runs each test of a package directly through its workspace scheme', async ({ graph, fileWorkspace }) => {
     vi.stubEnv('CFFIXED_USER_HOME', fileWorkspace.root);
     vi.stubEnv('XDG_CONFIG_HOME', join(fileWorkspace.root, '.config'));
+    const { results: [bundle = ''] = [] } = await fileWorkspace.targetOptions(run.options, { graph, project: 'Fixture-Package', target: 'test' });
+
     const { success } = await fileWorkspace.execute(run, { graph, project: 'Fixture-Package', target: 'test' });
 
-    expect(success).toBe(true);
+    const summary = decodeSummary(execFileSync(...fileWorkspace.spawned('xcrun', ['xcresulttool', 'get', 'test-results', 'summary', '--path', join(fileWorkspace.root, bundle), '--compact'], { encoding: 'utf-8' })));
+
+    expect({ success, ...summary }).toStrictEqual({ success: true, passedTests: 1, totalTestCount: 1 });
 });

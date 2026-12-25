@@ -1,5 +1,6 @@
 import { Array, Data, Equal, HashMap, HashSet, Option } from 'effect';
 import type { Stmt } from 'sh-syntax';
+import { Field } from '#/evaluation/field';
 import type { Origin } from '#/evaluation/origin';
 import { Parameter } from '#/evaluation/parameter';
 import type { Dialect } from '#/syntax/dialect';
@@ -8,6 +9,7 @@ import type { Script } from '#/syntax/script';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const MAX_ALTERNATIVES = 16;
+const lists = new Set(['array', 'association']);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -64,7 +66,7 @@ class Scope extends Data.Class<{
     static readonly assignment = /^[A-Z_a-z]\w*=/v;
 
     static start({ dialect, operands = [], pwd = Option.none() }: { readonly dialect: Dialect; readonly operands?: readonly string[]; readonly pwd?: Option.Option<string> }): Scope {
-        const stated = dialect.variables.entries().map(([name, { value, exported, list }]) => [name, Variable.of(list ? Parameter.unknown([], true) : Parameter.from(value), exported)] as const);
+        const stated = dialect.variables.entries().map(([name, { value, attributes }]) => [name, Variable.of(attributes.isDisjointFrom(lists) ? Parameter.from(value) : Parameter.unknown([], true), attributes.has('export'))] as const);
         return new Scope({
             dialects: [dialect],
             variables: new Table({ listed: HashMap.fromIterable([...stated, ['PWD', Variable.of(Parameter.from(pwd), true)]]), unlisted: dialect.complete ? Variable.of(Parameter.unset) : unknown }),
@@ -96,6 +98,11 @@ class Scope extends Data.Class<{
     get separators(): Option.Option<string> {
         const { items, list } = this.variables.get('IFS').read();
         return list ? Option.none() : Option.map(items, ([separators = ' \t\n']) => separators);
+    }
+
+    get cwd(): Field {
+        const { text, origins } = this.get('PWD');
+        return Option.match(text, { onNone: () => Field.unknown(...origins), onSome: Field.known });
     }
 
     get succeeded(): Option.Option<boolean> {
@@ -154,6 +161,10 @@ class Scope extends Data.Class<{
         return this.#with({ functions: names.reduce((functions, name) => functions.set(name, callees), this.functions) });
     }
 
+    forget(names: readonly string[]): Scope {
+        return this.#with({ functions: names.reduce((functions, name) => functions.set(name, [Option.none()]), this.functions) });
+    }
+
     position(positional: Scope['positional']): Scope {
         return this.#with({ positional });
     }
@@ -170,14 +181,14 @@ class Scope extends Data.Class<{
     }
 
     enter(started: Scope, positional: Scope['positional'], name: string): Scope {
-        const { listed, unlisted } = this.variables.unlisted.exported ? new Table({ listed: HashMap.empty<string, Variable>(), unlisted: this.variables.unlisted }) : started.variables;
+        const own = HashMap.filter(started.variables.listed, ({ exported }) => !exported);
         const passed = HashMap.filter(this.variables.listed, ({ exported }) => exported);
-        return new Scope({ ...started, variables: new Table({ listed: HashMap.union(listed, passed), unlisted }), positional, name });
+        const { unlisted } = this.variables.unlisted.exported ? this.variables : started.variables;
+        return new Scope({ ...started, variables: new Table({ listed: HashMap.union(own, passed), unlisted }), positional, name });
     }
 
-    isolate(): Scope {
-        const { listed, unlisted } = this.variables;
-        return this.#with({ variables: new Table({ listed: HashMap.map(listed, ({ values }) => new Variable({ values, exported: false })), unlisted: new Variable({ ...unlisted, exported: false }) }) });
+    clear(value: Parameter): Scope {
+        return this.#with({ variables: new Table({ listed: HashMap.filter(this.variables.listed, (_, name) => name === 'PWD'), unlisted: Variable.of(value, true) }) });
     }
 
     havoc(): Scope {

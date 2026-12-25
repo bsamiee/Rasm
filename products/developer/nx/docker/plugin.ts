@@ -1,11 +1,11 @@
 import { posix } from 'node:path';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, Option, Record, Schema, Struct } from 'effect';
+import { Array, Effect, Equal, Option, Schema, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Pinned = Schema.Struct({ nx: Schema.Struct({ metadata: Schema.Struct({ docker: Schema.Struct({ images: Schema.Record(Schema.String, Schema.String) }) }) }) });
+const Pinned = Schema.Struct({ nx: Schema.Struct({ metadata: Schema.Struct({ docker: Schema.Struct({ images: Schema.Unknown }) }) }) });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -19,7 +19,7 @@ const plugin = Plugin({
             const root = NxWorkspace.normalizeRoot(posix.dirname(file));
             const manifest = posix.join(root, 'package.json');
             const beside = dockerfiles[root] ?? [];
-            const pinned = Option.exists(context.readJson(manifest, Pinned), ({ nx }) => !Record.isEmptyRecord(nx.metadata.docker.images));
+            const pinned = Option.exists(context.readJson(manifest, Pinned), ({ nx }) => !Equal.equals(nx.metadata.docker.images, {}));
             const engine = file === manifest && NxWorkspace.dependencyNames(context.settings(root), ['dependencies', 'devDependencies', 'optionalDependencies']).some((name) => context.options.clients.some((client) => posix.matchesGlob(name, client)));
             const upgrade = context.upgrade({
                 options: { commands: [{ executor: context.executor('upgrade'), options: { ...(pinned && { manifest }), dockerfiles: beside } }] },

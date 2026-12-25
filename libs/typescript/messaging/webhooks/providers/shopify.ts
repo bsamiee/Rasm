@@ -1,11 +1,13 @@
-import { Schema } from 'effect';
+import { Array, Schema } from 'effect';
 import { Base64 } from 'effect/encoding';
 import { Endpoint } from '#/endpoint';
 import { Scheme } from '#/signing/scheme';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Shopify = Endpoint.make({ scheme: Scheme.hmac('x-shopify-hmac-sha256', { encoding: Base64, id: { header: 'x-shopify-webhook-id' } }), payload: Schema.JsonObject, eventType: (_, headers) => headers['x-shopify-topic'], deliveryId: (_, headers) => headers['x-shopify-webhook-id'] });
+const signedUnder = (prefix: string) => ({ scheme: Scheme.hmac(`${prefix}-hmac-sha256`, { encoding: Base64, id: { header: `${prefix}-webhook-id` } }) });
+
+const Shopify = Endpoint.make({ scheme: Scheme.firstOf(signedUnder('x-shopify'), signedUnder('shopify')), payload: Schema.JsonObject, eventType: (_, headers) => headers['x-shopify-topic'] ?? [headers['shopify-topic'], headers['shopify-action']].flatMap(Array.fromNullishOr).join('/') });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

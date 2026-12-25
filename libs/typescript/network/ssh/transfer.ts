@@ -15,14 +15,14 @@ const transfer = Effect.fn('transfer')(function* (
     to: Place,
     {
         followSymlinks = true,
-        overwrite = true,
+        existing = 'replace',
         preserveTimestamps = false,
         concurrency = 4,
         filter = PathFilter.empty,
         onFile = () => Effect.void,
     }: {
         readonly followSymlinks?: boolean | undefined;
-        readonly overwrite?: boolean | undefined;
+        readonly existing?: 'replace' | 'keep' | 'refuse' | undefined;
         readonly preserveTimestamps?: boolean | undefined;
         readonly concurrency?: number | undefined;
         readonly filter?: PathFilter.Input | undefined;
@@ -33,16 +33,18 @@ const transfer = Effect.fn('transfer')(function* (
     const rules = PathFilter.fromInput(filter);
     const shared = from.fs === to.fs;
     const read = followSymlinks ? from.fs.stat : from.fs.lstat;
-    const clear = Effect.fnUntraced(function* (target: string, type: FileSystem.File.Type, parent: Effect.Effect<void, PlatformError.PlatformError>) {
+    const clear = Effect.fnUntraced(function* (target: string, type: FileSystem.File.Type, parent: Effect.Effect<unknown, PlatformError.PlatformError>) {
         yield* parent;
-        const held = yield* to.fs.lstat(target).pipe(
+        const standing = yield* to.fs.lstat(target).pipe(
             Effect.asSome,
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
         );
-        yield* overwrite || Option.isNone(held) ? Effect.void : PlatformError.systemError({ _tag: 'AlreadyExists', module: 'FileSystem', method: 'copy', pathOrDescriptor: target });
-        yield* Option.exists(held, (found) => found.type === 'SymbolicLink' || type === 'SymbolicLink') ? to.fs.remove(target) : Effect.void;
+        yield* existing === 'refuse' && Option.isSome(standing) ? PlatformError.systemError({ _tag: 'AlreadyExists', module: 'FileSystem', method: 'copy', pathOrDescriptor: target }) : Effect.void;
+        const free = existing !== 'keep' || Option.isNone(standing);
+        yield* free && type !== 'Directory' && Option.exists(standing, (found) => found.type === 'SymbolicLink' || type === 'SymbolicLink') ? to.fs.remove(target) : Effect.void;
+        return free;
     });
-    const walk: (inner: string, kept: boolean, ancestors: HashSet.HashSet<string>, parent: Effect.Effect<void, PlatformError.PlatformError>) => Effect.Effect<boolean, PlatformError.PlatformError> = Effect.fnUntraced(function* (inner, kept, ancestors, parent) {
+    const walk: (inner: string, kept: boolean, ancestors: HashSet.HashSet<string>, parent: Effect.Effect<unknown, PlatformError.PlatformError>) => Effect.Effect<boolean, PlatformError.PlatformError> = Effect.fnUntraced(function* (inner, kept, ancestors, parent) {
         const source = posix.join(from.path, inner);
         const target = posix.join(to.path, inner);
         const info = yield* read(source);
@@ -52,13 +54,13 @@ const transfer = Effect.fn('transfer')(function* (
             Match.when('SymbolicLink', () => Effect.flatMap(from.fs.readLink(source), (link) => to.fs.symlink(link, target))),
             Match.orElse((type) => refuse(`cannot copy ${type}: ${source}`)),
         );
-        const entry = kept ? Effect.as(Effect.andThen(cleared, placed), true) : Effect.succeed(false);
+        const entry = kept ? Effect.flatMap(cleared, (free) => (free ? Effect.as(placed, true) : Effect.succeed(false))) : Effect.succeed(false);
         const written = yield* info.type === 'Directory' ? descend(inner, info.mode === 0 ? 0o755 : info.mode & 0o777, kept, ancestors, cleared) : entry;
         const times = Option.all([info.atime, info.mtime]);
         yield* written && preserveTimestamps && info.type !== 'SymbolicLink' && Option.isSome(times) ? to.fs.utimes(target, ...times.value) : Effect.void;
         return written;
     });
-    const descend = Effect.fnUntraced(function* (inner: string, mode: number, kept: boolean, ancestors: HashSet.HashSet<string>, cleared: Effect.Effect<void, PlatformError.PlatformError>) {
+    const descend = Effect.fnUntraced(function* (inner: string, mode: number, kept: boolean, ancestors: HashSet.HashSet<string>, cleared: Effect.Effect<boolean, PlatformError.PlatformError>) {
         const source = posix.join(from.path, inner);
         const target = posix.join(to.path, inner);
         const key = yield* from.fs.realPath(source);

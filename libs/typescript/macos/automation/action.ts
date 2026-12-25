@@ -9,8 +9,8 @@ import { omitDefault } from '#/omit-default';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const PLANE = 2_147_483_647;
-const DEADLINE = Duration.minutes(2);
+const MAX_COORDINATE = 2_147_483_647;
+const MAX_STEP_DURATION = Duration.minutes(2);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -23,7 +23,7 @@ interface PointerFields extends Pick<Schema.Struct.Type<typeof pacing>, 'count'>
 
 // --- [INPUT]
 
-const Milliseconds = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: Duration.toMillis(DEADLINE) })).pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis));
+const Milliseconds = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: Duration.toMillis(MAX_STEP_DURATION) })).pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis));
 const Pressure = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 const Tilt = Schema.Finite.check(Schema.isBetween({ minimum: -1, maximum: 1 }));
 const Pen = [Schema.Tuple([Schema.Finite, Schema.Finite, Pressure]), Schema.Tuple([Schema.Finite, Schema.Finite, Pressure, Tilt, Tilt])] as const;
@@ -31,18 +31,24 @@ const Sample = Schema.Union([Schema.Tuple([Schema.Finite, Schema.Finite]), ...Pe
 const isPen = Schema.is(Schema.Union(Pen));
 const isSample = Schema.is(Sample);
 const pacingChecks = [
-    Schema.makeFilter(({ hold = Duration.zero, count = 1, every = Duration.zero }: Schema.Struct.Type<typeof pacing>) => every.pipe(Duration.times(count - 1), Duration.sum(hold), Duration.isLessThanOrEqualTo(DEADLINE)), { expected: `run within ${Duration.format(DEADLINE)}` }),
+    Schema.makeFilter(({ hold = Duration.zero, count = 1, every = Duration.zero }: Schema.Struct.Type<typeof pacing>) => every.pipe(Duration.times(count - 1), Duration.sum(hold), Duration.isLessThanOrEqualTo(MAX_STEP_DURATION)), { expected: `run within ${Duration.format(MAX_STEP_DURATION)}` }),
     Schema.makeFilter(({ every, jitter = Duration.zero }: Schema.Struct.Type<typeof pacing>) => every !== undefined || Duration.isZero(jitter), { expected: 'jitter only with every' }),
     Schema.makeFilter(({ hold = Duration.zero, every = Duration.infinity, jitter = Duration.zero }: Schema.Struct.Type<typeof pacing>) => Duration.isGreaterThanOrEqualTo(every, Duration.sum(hold, jitter)), { expected: 'every at least hold plus jitter' }),
 ] as const;
 const pointerChecks = [
-    Schema.makeFilter(({ pointer, path = [] }: PointerFields) => [pointer, ...path].filter(isSample).every(([x, y]) => Math.abs(x) <= PLANE && Math.abs(y) <= PLANE), { expected: 'coordinates within 32 bits' }),
-    Schema.makeFilter(({ by: [horizontal, vertical] = [1, 1] }: PointerFields) => Number.between(Math.round(Math.max(Math.abs(horizontal), Math.abs(vertical))), { minimum: 1, maximum: PLANE - 1 }), { expected: 'by of 1 or more, within 32 bits' }),
+    Schema.makeFilter(({ pointer, path = [] }: PointerFields) => [pointer, ...path].filter(isSample).every(([x, y]) => Math.abs(x) <= MAX_COORDINATE && Math.abs(y) <= MAX_COORDINATE), { expected: 'coordinates within 32 bits' }),
+    Schema.makeFilter(({ by: [horizontal, vertical] = [1, 1] }: PointerFields) => Number.between(Math.round(Math.max(Math.abs(horizontal), Math.abs(vertical))), { minimum: 1, maximum: MAX_COORDINATE - 1 }), { expected: 'by of 1 or more, within 32 bits' }),
     Schema.makeFilter(({ path = [], by, count = 1 }: PointerFields) => path.length === 0 || (by === undefined && count === 1), { expected: 'path without by or count' }),
     Schema.makeFilter(({ pointer, path = [], button = 'left', by }: PointerFields) => ([pointer, ...path].every(isPen) ? by === undefined && button === 'left' : ![pointer, ...path].some(isPen)), { expected: 'pen data on every point of a left press without by' }),
 ] as const;
 const modifiers = Schema.Array(Shortcut.Modifier).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([])));
-const pacing = { hold: Schema.optionalKey(Milliseconds), count: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Duration.toMillis(DEADLINE) }))), every: Schema.optionalKey(Milliseconds), jitter: Schema.optionalKey(Milliseconds), edge: Schema.optionalKey(Schema.Literals(['down', 'up'])) };
+const pacing = {
+    hold: Schema.optionalKey(Milliseconds),
+    count: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Duration.toMillis(MAX_STEP_DURATION) }))),
+    every: Schema.optionalKey(Milliseconds),
+    jitter: Schema.optionalKey(Milliseconds),
+    edge: Schema.optionalKey(Schema.Literals(['down', 'up'])),
+};
 const pointerInput = <Position extends Schema.Top>(position: Position) =>
     Schema.Struct({
         pointer: position,
@@ -64,7 +70,9 @@ const Step = Schema.Union([
     Schema.TaggedStruct('key', keyFields).check(
         ...pacingChecks,
         Schema.makeFilter(({ key, text }: Schema.Struct.Type<typeof keyFields>) => (key === undefined) !== (text === undefined), { expected: 'key or text' }),
-        Schema.makeFilter(({ text, modifiers: held, hold = Duration.zero, edge }: Schema.Struct.Type<typeof keyFields>) => text === undefined || isCharacter(text) || (Duration.isZero(hold) && edge === undefined && !held.some(isCommanding)), { expected: 'multi-character text without hold, edge, command, or control' }),
+        Schema.makeFilter(({ text, modifiers: stepModifiers, hold = Duration.zero, edge }: Schema.Struct.Type<typeof keyFields>) => text === undefined || isCharacter(text) || (Duration.isZero(hold) && edge === undefined && !stepModifiers.some(isCommanding)), {
+            expected: 'multi-character text without hold, edge, command, or control',
+        }),
     ),
     pointerInput(Schema.Union([Target, Sample])).mapFields((fields) => ({ _tag: Schema.tag('pointer'), ...fields, windows: InterfaceElement.WindowNumber.pipe(Schema.Array, Schema.optionalKey), from }), { unsafePreserveChecks: true }),
     Schema.TaggedStruct('press', { at: Target, action: Schema.optionalKey(Schema.String), to: Schema.optionalKey(InterfaceElement.Scalar), range: Schema.optionalKey(Schema.Union([InterfaceElement.TextRange, Schema.String])), from }).check(

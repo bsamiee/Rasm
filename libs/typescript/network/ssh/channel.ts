@@ -131,6 +131,7 @@ const openChannel = Effect.fnUntraced(function* ({ timeout, wire, rest, writer }
 
     const order = Semaphore.makeUnsafe(1);
     return {
+        window: { size: INITIAL_WINDOW_SIZE, packet: MAXIMUM_PACKET_SIZE },
         status,
         stdout: read(stdout),
         stderr: read(stderr),

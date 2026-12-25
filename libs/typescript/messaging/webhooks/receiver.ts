@@ -2,9 +2,10 @@ import { ATTR_MESSAGING_MESSAGE_ID, ATTR_MESSAGING_OPERATION_NAME, ATTR_MESSAGIN
 import { HttpError } from '@rasm/http/errors';
 import { CacheControl } from '@rasm/http/message/cache-control';
 import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
-import { Effect, Metric, Number, Option, Record, Schema, String } from 'effect';
+import { Brand, Effect, Metric, Number, Option, Record, Schema, String } from 'effect';
 import { type CryptoError, Digest } from 'effect/crypto';
 import { Headers, type HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/http';
+import type { JoseError } from 'effect/jose';
 import { MIMEType } from 'whatwg-mimetype';
 import type { AbuseProtection } from '#/abuse-protection';
 import type { Endpoint } from '#/endpoint';
@@ -17,10 +18,13 @@ const privateCacheControl = CacheControl.make({ private: true }).header;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Refusal = HttpError | CryptoError.CryptoError | HttpServerError.HttpServerError | Schema.SchemaError;
+type Refusal = HttpError | CryptoError.CryptoError | HttpServerError.HttpServerError | JoseError.JoseError | Schema.SchemaError;
+
+type Unsigned = Brand.Branded<string, 'Unsigned'>;
 
 interface Delivery<A> {
     readonly id: string;
+    readonly providerId: Option.Option<Unsigned>;
     readonly type: Option.Option<string>;
     readonly event: A;
     readonly credentialInUrl: boolean;
@@ -57,13 +61,13 @@ class Receiver<S extends Schema.Top = Schema.Top, out E = never, out R = never> 
             const { tolerance, maxBodySize, eventType, deliveryId, timestamp } = this.#policy.endpoint;
             const body = new Uint8Array(yield* Effect.provideService(request.arrayBuffer, HttpServerRequest.MaxBodySize, maxBodySize));
             const { verify } = yield* verifier(request);
-            const { parameters, credentialInUrl = false } = yield* verify(request, { tolerance });
+            const { parameters, covered = body, unsignedId, credentialInUrl = false } = yield* verify(request, { tolerance });
             const event = yield* this.#decode(body);
             yield* HttpError.rejectStale('event', tolerance, { issued: Option.fromUndefinedOr(timestamp?.(event)) });
             const stated = Option.orElse(present(parameters.nonce), () => present(deliveryId?.(event, request.headers)));
-            const id = yield* Option.match(stated, { onNone: () => digest.digestHex(Digest.sha256, body), onSome: Effect.succeed });
+            const id = yield* Option.match(stated, { onNone: () => digest.digestHex(Digest.sha256, covered), onSome: Effect.succeed });
             yield* Effect.annotateCurrentSpan(ATTR_MESSAGING_MESSAGE_ID, id);
-            return { id, type: present(eventType?.(event, request.headers)), event, credentialInUrl };
+            return { id, providerId: Option.map(present(unsignedId), Brand.nominal<Unsigned>()), type: present(eventType?.(event, request.headers)), event, credentialInUrl };
         }).pipe(Effect.withSpan('Receiver.verify', { attributes: Receiver.metrics.attributes }, { captureStackTrace: false }));
     }
 

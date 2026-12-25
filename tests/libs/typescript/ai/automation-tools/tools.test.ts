@@ -37,13 +37,14 @@ it.effect.each([
     { given: { duration: 300, of: 'object', id: 'rectangle' }, refusal: 'not taken with annotations, text, or of:"object"\n  at ["duration"]' },
     { given: { text: true, of: 'object', id: 'rectangle' }, refusal: 'not taken with of:"object"\n  at ["text"]' },
     { given: { annotations: true, of: 'document', id: 'file:///synthetic/board.sketch' }, refusal: 'not taken with of:"document" or of:"object"\n  at ["annotations"]' },
-    { given: { into: 'file:///synthetic/recording.mov' }, refusal: 'takes duration\n  at ["into"]' },
+    { given: { movie: 'file:///synthetic/recording.mov' }, refusal: 'takes duration\n  at ["movie"]' },
+    { given: { keyFrameLimit: 2 }, refusal: 'takes duration\n  at ["keyFrameLimit"]' },
     { given: { of: 'document' }, refusal: 'required with of:"document" or of:"object"\n  at ["id"]' },
     { given: { of: 'object' }, refusal: 'required with of:"document" or of:"object"\n  at ["id"]' },
     { given: { id: 'file:///synthetic/board.sketch' }, refusal: 'takes of:"document" or of:"object"\n  at ["id"]' },
     { given: { in: 7 }, refusal: 'takes a rectangle in of\n  at ["in"]' },
     { given: { of: 'front', space: 'screen' }, refusal: 'takes a rectangle in of\n  at ["space"]' },
-    { given: { duration: 300, into: 'https://example.com/clip.mov' }, refusal: 'Expected absolute file path or file URL\n  at ["into"]' },
+    { given: { duration: 300, movie: 'https://example.com/clip.mov' }, refusal: 'Expected absolute file path or file URL\n  at ["movie"]' },
     { given: { of: [0, 0, 0, 12] }, refusal: 'Expected rectangle [x, y, width, height] with positive size\n  at ["of"]' },
     { given: { of: [0, 0, 11, 0] }, refusal: 'Expected rectangle [x, y, width, height] with positive size\n  at ["of"]' },
     { given: { of: [0, 0, -5, 12] }, refusal: 'Expected rectangle [x, y, width, height] with positive size\n  at ["of"]' },
@@ -52,7 +53,7 @@ it.effect.each([
 it.effect.each([
     { given: { application: 'Sketchbook', documents: ['/synthetic/draft.sketch'] }, refusal: 'takes action:"open" or action:"list" without application\n  at ["documents"]' },
     { given: { action: 'close', documents: ['/synthetic/draft.sketch'] }, refusal: 'takes action:"open" or action:"list" without application\n  at ["documents"]' },
-    { given: { arguments: ['--safe'], mode: 'saving' }, refusal: 'takes action:"open"\n  at ["arguments"]\ntakes action:"close"\n  at ["mode"]' },
+    { given: { arguments: ['--safe'], quitMode: 'saving' }, refusal: 'takes action:"open"\n  at ["arguments"]\ntakes action:"close"\n  at ["quitMode"]' },
     { given: { action: 'open', application: 'Sketchbook', wait: 300 }, refusal: 'takes action:"close"\n  at ["wait"]' },
     { given: { action: 'open', documents: [] }, refusal: 'required without documents\n  at ["application"]' },
 ])('refuses applications given $given, naming the requests that read the field', ({ given, refusal }) => applications.failEffect(given, refusal));
@@ -71,8 +72,11 @@ it.effect.each([
     { given: { in: 5, from: 20, wait: 1 }, expected: { in: 5, from: 20, wait: Duration.millis(1) } },
 ] as const)('takes an inspect of $given', ({ given, expected }) => inspect.succeedEffect(given, expected));
 
-it.effect('takes a recording of a rectangle left of the main display into a file', () =>
-    view.succeedEffect({ of: [-30, 0, 11, 12], in: 7, space: 'screen', duration: 750, frames: 3, into: '/synthetic/drawing.mov', annotations: false, text: false }, { of: [-30, 0, 11, 12], in: 7, space: 'screen', duration: Duration.millis(750), frames: 3, into: new URL('file:///synthetic/drawing.mov'), annotations: false, text: false }),
+it.effect('takes a recording longer than a minute, of a rectangle left of the main display, into a file', () =>
+    view.succeedEffect(
+        { of: [-30, 0, 11, 12], in: 7, space: 'screen', duration: 90_000, keyFrameLimit: 3, movie: '/synthetic/drawing.mov', annotations: false, text: false },
+        { of: [-30, 0, 11, 12], in: 7, space: 'screen', duration: Duration.seconds(90), keyFrameLimit: 3, movie: new URL('file:///synthetic/drawing.mov'), annotations: false, text: false },
+    ),
 );
 
 it.effect.each([

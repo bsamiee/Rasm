@@ -1,4 +1,4 @@
-import { assert, expect, it } from '@effect/vitest';
+import { expect, it } from '@effect/vitest';
 import { openCase } from '@rasm/testing/web/open-case';
 import { Array, Effect } from 'effect';
 import { page, userEvent } from 'vitest/browser';
@@ -63,7 +63,7 @@ it.live(
         yield* point({ ...at(300, 5), keys: '[MouseLeft>]' }, at(100, 50), at(100, 52), { keys: '[/MouseLeft]' });
         yield* Effect.promise(() => userEvent.keyboard('{/Control}'));
         yield* reads('Reports', 'Section Detail Schedule');
-        assert.strictEqual(canvas.element().getAttribute('style')?.includes('--marquee'), false);
+        yield* Effect.promise(() => expect.poll(() => canvas.element().getAttribute('style')).not.toContain('--marquee'));
     }),
 );
 

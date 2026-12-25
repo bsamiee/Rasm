@@ -4,6 +4,7 @@ import { HttpRouter, type HttpServerError, HttpServerRequest, HttpServerResponda
 import { NetAddress } from 'effect/net';
 import { type Rpc, RpcClient, type RpcGroup, type RpcSerialization, RpcServer } from 'effect/rpc';
 import { Socket, SocketServer } from 'effect/socket';
+import { makeClient } from '#/make-client';
 import { Peer } from '#/transport/peer';
 import { makeSocketProtocol } from '#/transport/socket-protocol';
 
@@ -19,7 +20,7 @@ interface ListenOptions<Rpcs extends Rpc.Any, Identity, RI, EA, RA, EC, RC> exte
     readonly origin?: OriginPolicy | undefined;
     readonly authorize?: ((request: HttpServerRequest.HttpServerRequest) => Effect.Effect<void, EA, RA | HttpRouter.Provided>) | undefined;
     readonly onConnection?: ((peer: Peer<Rpcs, NoInfer<Identity>>) => Effect.Effect<void, EC, RC | Scope.Scope>) | undefined;
-    readonly client?: Omit<NonNullable<Parameters<typeof RpcClient.make>[1]>, 'flatten'> | undefined;
+    readonly client?: Omit<NonNullable<Parameters<typeof makeClient>[1]>, 'circuitBreaker'> | undefined;
 }
 type ListenServices<Rpcs extends Rpc.Any, R> = Scope.Scope | HttpRouter.HttpRouter | RpcSerialization.RpcSerialization | Rpc.MiddlewareClient<Rpcs> | R | HttpRouter.Request.From<'Error', HttpServerError.HttpServerError | Schema.SchemaError>;
 
@@ -51,7 +52,7 @@ class Peers<Rpcs extends Rpc.Any, Identity = undefined> extends Data.Class<{ rea
                 const { protocol, writer, ended } = yield* makeSocketProtocol(socket, { ...pings, retryPolicy: Schedule.recurs(0) }).pipe(
                     Effect.provideService(RpcClient.ConnectionHooks, { onConnect: Deferred.succeed(opened, true), onDisconnect: Deferred.succeed(opened, false).pipe(Effect.andThen(closing.open), Effect.andThen(unlisted.await)) }),
                 );
-                const client = yield* RpcClient.make(group, clientOptions).pipe(Effect.provideService(RpcClient.Protocol, protocol));
+                const client = yield* makeClient(group, clientOptions).pipe(Effect.provideService(RpcClient.Protocol, protocol));
                 const peer = new Peer({ ...identified, client, requests: new Set(Array.ensure(params['requests'] ?? [])), disconnect: (close = new Socket.CloseEvent()) => Effect.ignore(writer.write(close)) });
                 yield* Effect.acquireUseRelease(
                     Effect.andThen(

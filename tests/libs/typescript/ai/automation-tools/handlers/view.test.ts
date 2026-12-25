@@ -1,10 +1,11 @@
 import { assert, it } from '@effect/vitest';
-import { assertInstanceOf } from '@effect/vitest/utils';
+import { assertInstanceOf, assertUndefined } from '@effect/vitest/utils';
 import { AutomationToolsError } from '@rasm/automation-tools/errors';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { Capture } from '@rasm/macos-automation/capture';
-import { Array, Effect, Number, Option, Ref, Result, Schema, Struct } from 'effect';
+import { Array, Effect, Fiber, Number, Option, Queue, Ref, Result, Schema, Struct } from 'effect';
 import { McpSchema } from 'effect/ai';
+import { TestClock } from 'effect/testing';
 import { FakeApplication } from '#/fake-application';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -13,7 +14,7 @@ const decodeCaptures = Schema.decodeUnknownEffect(Schema.Struct({ captures: Sche
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { container, control, frame, instance, open, target, window } = FakeApplication;
+const { container, control, frame, instance, open, target, window, withSupervisor } = FakeApplication;
 const panel = { ...window, number: 5, kind: 'panel' as const };
 const prompt = { ...window, number: 9, prompting: true, kind: 'dialog' as const };
 const shows = (...windows: readonly (typeof window)[]) => Instance.State.cases.running.make({ active: true, status: { _tag: 'responding' }, windows });
@@ -165,6 +166,27 @@ it.effect('views a window number or a container it read without reading the inte
             { _tag: 'windows', numbers: [7] },
         ]);
     }),
+);
+
+it.effect('reports the seconds recorded to a client that asks for progress, until the recording ends', () =>
+    withSupervisor((settle) =>
+        Effect.gen(function* () {
+            const { client, target: choose } = yield* viewing({ client: { capture: ({ mode }) => Effect.as(Effect.sleep(mode._tag === 'recording' ? mode.duration : 0), { frames: [Result.succeed(frame)] }) } });
+            const { handle } = yield* choose;
+            const recording = yield* Effect.forkChild(client.callTool({ name: 'view', arguments: { handle, duration: 2500 }, _meta: { progressToken: 'clip' } }));
+            yield* settle;
+            yield* TestClock.adjust('1 second');
+            yield* TestClock.adjust('1 second');
+            yield* settle;
+            assertUndefined(recording.pollUnsafe());
+            yield* TestClock.adjust('500 millis');
+            yield* Fiber.join(recording);
+            assert.deepStrictEqual<unknown>(
+                Array.map(yield* Queue.clear(client.notifications), Struct.get('payload')),
+                [0, 1, 2].map((progress) => ({ progressToken: 'clip', progress, total: 2.5, message: `recorded ${progress} of 2.5 s` })),
+            );
+        }),
+    ),
 );
 
 it.effect.each([{ duration: 200 }, { text: true }])('refuses %j of the whole screen, which no target is held for', (given) =>

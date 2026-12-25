@@ -36,7 +36,7 @@ const start = Effect.gen(function* () {
     yield* fs.rename(`${files.certified}-cert.pub`, path.join(keys, 'certificate.pub'));
     const authorized = yield* Effect.map(fs.readFileString(`${files.client}.pub`), String.trim);
     const held = Record.map({ HostKey: files.server, HostCertificate: `${files.server}-cert.pub`, TrustedUserCAKeys: `${files.authority}.pub` }, (source) => ({ source, target: posix.join('/keys', path.basename(source)) }));
-    const options = { ...Record.map(held, ({ target }) => target), AuthorizedKeysFile: '/keys/authorized', Subsystem: 'sftp internal-sftp', StrictModes: 'no', AcceptEnv: 'SENT', MaxStartups: '100:30:100', PerSourcePenalties: 'no', PidFile: 'none' };
+    const options = { ...Record.map(held, ({ target }) => target), AuthorizedKeysFile: '/keys/authorized', Subsystem: 'sftp internal-sftp', StrictModes: 'no', AcceptEnv: 'SENT TRACEPARENT', MaxStartups: '100:30:100', PerSourcePenalties: 'no', PidFile: 'none' };
     const policy = ['-f', '/dev/null', ...Record.toEntries(options).flatMap(([option, value]) => ['-o', `${option}=${value}`])];
     const container = yield* Effect.acquireDisposable(
         Effect.promise(() =>

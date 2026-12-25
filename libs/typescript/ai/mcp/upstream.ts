@@ -237,7 +237,7 @@ const connect = <Target, E extends Error, R, RT>(
         ),
     );
     const live = Effect.gen(function* () {
-        const [connection, stale, services] = yield* Effect.all([RcRef.make({ acquire: open, idleTimeToLive: Duration.infinity }), Queue.dropping<void>(1), Effect.context<never>()]);
+        const [connection, stale, services, scope] = yield* Effect.all([RcRef.make({ acquire: open, idleTimeToLive: Duration.infinity }), Queue.dropping<void>(1), Effect.context<never>(), Effect.scope]);
         const run = <A>(use: (session: Parameters<typeof list>[0]) => Effect.Effect<A, McpClientError.McpClientError>) =>
             RcRef.get(connection).pipe(
                 Effect.flatMap((session) => Effect.tapError(use(session), ({ reason }) => (isDisconnected(reason) ? RcRef.invalidate(connection) : Effect.void))),
@@ -279,7 +279,7 @@ const connect = <Target, E extends Error, R, RT>(
         return Stream.merge(Stream.fromQueue(stale), Stream.tick(refresh)).pipe(
             Stream.mapEffect(() => run(list).pipe(Effect.sandbox, Effect.result)),
             Stream.changesWith(equivalentResultListings),
-            Stream.tap(Result.match({ onFailure: (cause) => Effect.logWarning(`${key}: no answer, last listing stays`, cause), onSuccess: () => Effect.logDebug(`${key}: answering`) })),
+            Stream.tap(Result.match({ onFailure: (cause) => (scope.state._tag === 'Closed' ? Effect.void : Effect.logWarning(`${key}: no answer, last listing stays`, cause)), onSuccess: () => Effect.logDebug(`${key}: answering`) })),
             Stream.filterMap(Result.map((listing) => [offer(listing)])),
         );
     });

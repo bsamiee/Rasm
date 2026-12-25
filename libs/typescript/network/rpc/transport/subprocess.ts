@@ -1,4 +1,4 @@
-import { Bytes, ByteSize, Cause, type Duration, Effect, Fiber, flow, Function, Layer, MutableRef, PlatformError, Ref, Schedule, type Scope, Stdio, Stream, String } from 'effect';
+import { Bytes, ByteSize, Cause, type Duration, Effect, Fiber, flow, Function, Layer, Logger, MutableRef, PlatformError, Ref, Schedule, type Scope, Stdio, Stream, String } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 import { RpcClient } from 'effect/rpc';
 import { Socket } from 'effect/socket';
@@ -104,7 +104,7 @@ const Subprocess = {
     layerStdio: Layer.effect(
         Socket.Socket,
         Stdio.Stdio.use((io) => make(Effect.succeed({ stdin: io.stdout(), stdout: io.stdin }))),
-    ),
+    ).pipe(Layer.merge(Layer.succeed(Logger.LogToStderr, true))),
     makeProtocol,
     layerProtocol: <E, R>(spawn: Effect.Effect<Handle, E, R | Scope.Scope>, options?: Parameters<typeof makeProtocol>[1]) => Layer.effect(RpcClient.Protocol, makeProtocol(spawn, options)),
 };

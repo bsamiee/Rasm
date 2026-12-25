@@ -6,7 +6,7 @@ const BYTE_UNITS = ['byte', 'kilobyte', 'megabyte', 'gigabyte', 'terabyte', 'pet
 const DIGIT_LIMITS = ['minimumFractionDigits', 'maximumFractionDigits', 'minimumSignificantDigits', 'maximumSignificantDigits', 'roundingIncrement', 'roundingPriority'] as const;
 const RELATIVE_UNITS: Array.NonEmptyReadonlyArray<{ readonly unit: Intl.RelativeTimeFormatUnit; readonly size: number }> = [
     { unit: 'year', size: Duration.toMillis('365 days') },
-    { unit: 'month', size: Duration.toMillis('30 days') },
+    { unit: 'month', size: Duration.toMillis('365 days') / 12 },
     { unit: 'week', size: Duration.toMillis('1 week') },
     { unit: 'day', size: Duration.toMillis('1 day') },
     { unit: 'hour', size: Duration.toMillis('1 hour') },

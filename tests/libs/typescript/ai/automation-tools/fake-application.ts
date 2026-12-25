@@ -1,9 +1,12 @@
 import { layerAead, layerSecureRandom } from '@effect/platform-node/NodeCrypto';
+import { layer } from '@effect/platform-node/NodeServices';
 import { ApplicationInterface } from '@rasm/automation-tools/application-interface';
 import type { Target } from '@rasm/automation-tools/target';
 import { AutomationToolkit } from '@rasm/automation-tools/toolkit';
+import { AutomationTools } from '@rasm/automation-tools/tools';
 import { Host } from '@rasm/darwin/host';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
+import type { Installation } from '@rasm/macos-automation/application/installation';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import type { InstanceEvent } from '@rasm/macos-automation/application/instance-event';
 import { Capture } from '@rasm/macos-automation/capture';
@@ -16,7 +19,7 @@ import type { InterfaceTree } from '@rasm/macos-automation/interface/tree';
 import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { Handle } from '@rasm/mcp/handle';
 import { Server } from '@rasm/mcp/server';
-import { Array, Cause, Context, Deferred, Effect, type Exit, Fiber, FiberDiagnostics, Layer, Option, Queue, Ref, Result, Schema, type Scope, Stream, SubscriptionRef } from 'effect';
+import { Array, Cause, Context, Deferred, Effect, type Exit, Fiber, FiberDiagnostics, FileSystem, Layer, Option, Queue, Ref, Result, Schema, type Scope, Stream, SubscriptionRef } from 'effect';
 import { McpProtocol, type McpSchema, McpTest, Tool, Toolkit } from 'effect/ai';
 import { KeyValueStore } from 'effect/persistence';
 import type { Rpc, RpcGroup } from 'effect/rpc';
@@ -38,7 +41,7 @@ const decodeRefusal = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.St
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const bundle = new URL('file:///Applications/Sketchbook.app/');
-const installation = ApplicationCatalog.Application.make({ url: bundle, identifier: 'test.sketchbook', name: 'Sketchbook', product: 'Sketchbook', channel: Option.none(), drivenBy: Option.none(), activationPolicy: 'regular' });
+const installation = ApplicationCatalog.Application.make({ url: bundle, identifier: 'test.sketchbook', name: 'Sketchbook', product: 'test.sketchbook', channel: Option.none(), drivenBy: Option.none(), activationPolicy: 'regular' });
 const window = Instance.State.cases.running.fields.windows.value.make({
     number: 7,
     frame: [
@@ -60,21 +63,11 @@ const instance = Instance.Watched.make({
     listeningPorts: Result.succeed([]),
 });
 const frame: typeof Capture.Image.Type = Capture.Image.make({ png: Uint8Array.of(137, 80, 78, 71), width: 120, height: 80, frame: window.frame, windows: [window.number], backingStore: true });
-const target = new ApplicationInterface({ application: installation, live: instance, source: Effect.succeedNone });
-const stats = ({ first = '2026-01-01T00:00:00Z', ...stated }: { readonly first?: string; readonly lastBuild?: string } = {}) => ({ seen: 1, missed: 0, first, last: first, lastOpened: first, persistent: true, unexplained: [], ...stated });
-const remembered = (text: string, stated?: Parameters<typeof stats>[0]) => ({ kind: 'action', role: 'AXButton', positional: false, label: { text }, stats: stats(stated) });
-const unexpected = () => Effect.die(new Error('unexpected host call'));
-const host = Host.of({
-    memory: Effect.die('unrequested memory'),
-    thermal: Effect.die('unrequested thermal'),
-    advisory: Effect.die('unrequested advisory'),
-    lowPowerMode: Effect.die('unrequested power mode'),
-    power: Effect.die('unrequested power'),
-    pressure: Effect.succeed({ memory: { pressure: 'DISPATCH_MEMORYPRESSURE_NORMAL', freePercentage: 61 }, thermal: 'kOSThermalPressureLevelNominal', advisory: {}, lowPowerMode: false }),
-    state: Effect.die('unrequested host state'),
-    pressureChanges: Stream.empty,
-    changes: Stream.empty,
-});
+const target = new ApplicationInterface({ application: installation, watched: instance, source: Effect.succeedNone });
+const stats = ({ first = '2026-01-01T00:00:00Z', ...fields }: { readonly first?: string; readonly lastBuild?: string } = {}) => ({ seen: 1, absent: { openings: 0, chance: 1, last: first }, first, last: first, lastOpened: first, ...fields });
+const storedControl = (text: string, fields?: Parameters<typeof stats>[0]) => ({ kind: 'action', role: 'AXButton', positional: false, label: { text }, stats: stats(fields) });
+const failUnexpected = () => Effect.die(new Error('unexpected host call'));
+const ordinaryPressure = Effect.succeed({ memory: { pressure: 'DISPATCH_MEMORYPRESSURE_NORMAL', freePercentage: 61 }, thermal: 'kOSThermalPressureLevelNominal', advisory: {}, lowPowerMode: false } as const);
 
 const FakeApplication: {
     readonly installation: typeof installation;
@@ -82,9 +75,9 @@ const FakeApplication: {
     readonly window: typeof window;
     readonly frame: typeof frame;
     readonly target: typeof target;
-    readonly remembered: typeof remembered;
+    readonly storedControl: typeof storedControl;
     readonly entry: (title: string, controls: Readonly<Record<string, unknown>>, options?: { readonly openers?: readonly { readonly container: string; readonly control: string }[]; readonly lastBuild?: string }) => InterfaceMap['containers'][string];
-    readonly supervised: <E, R>(task: (settle: Effect.Effect<void>) => Effect.Effect<void, E, R>) => Effect.Effect<void, E, Exclude<R, Scope.Scope>>;
+    readonly withSupervisor: <E, R>(task: (settle: Effect.Effect<void>) => Effect.Effect<void, E, R>) => Effect.Effect<void, E, Exclude<R, Scope.Scope>>;
     readonly container: (ref: number, locator: string, options: { readonly title: string; readonly children: readonly InterfaceElement[] } & Partial<typeof InterfaceElement.cases.container.Type>) => typeof InterfaceElement.cases.container.Type;
     readonly control: (ref: number, locator: string, options: { readonly text: string } & Partial<typeof InterfaceElement.cases.control.Type>) => typeof InterfaceElement.cases.control.Type;
     readonly open: (options?: {
@@ -94,10 +87,11 @@ const FakeApplication: {
         readonly client?: { readonly [R in Exclude<RpcGroup.Rpcs<typeof AutomationRpcs>, { readonly _tag: 'launch' | 'subscribe' }> as R['_tag']]?: (payload: Rpc.Payload<R>) => Effect.Effect<Rpc.Success<R>, Rpc.Error<R>> } & {
             readonly launch?: (payload: Rpc.Payload<Extract<RpcGroup.Rpcs<typeof AutomationRpcs>, { readonly _tag: 'launch' }>>) => Stream.Stream<typeof AutomationRpcs.LaunchEvent.Type>;
         };
-        readonly catalog?: Partial<ApplicationCatalog['Service']>;
+        readonly installed?: readonly Installation[];
         readonly session?: typeof AutomationRpcs.LoginSession.Type;
         readonly pressure?: Host['Service']['pressure'];
         readonly toolkit?: Parameters<typeof AutomationToolkit.layerNoDeps>[0];
+        readonly limits?: Partial<(typeof AutomationTools.Limits)['Service']>;
         readonly store?: Layer.Layer<KeyValueStore.KeyValueStore>;
         readonly handle?: string;
     }) => Effect.Effect<
@@ -118,39 +112,39 @@ const FakeApplication: {
     window,
     frame,
     target,
-    remembered,
-    entry: (title, controls, { openers = [], ...stated } = {}) => decodeEntry({ container: { title, kind: 'window', modal: false, readings: [], stats: stats(stated), openers: openers.map((opener) => ({ ...opener, stats: stats(stated) })) }, controls }),
-    supervised: (task) => Effect.flatMap(FiberDiagnostics.make(), (diagnostics) => task(FiberDiagnostics.settle(diagnostics)).pipe(Effect.scoped, Effect.withSupervisor(diagnostics))),
+    storedControl,
+    entry: (title, controls, { openers = [], ...fields } = {}) => decodeEntry({ container: { title, kind: 'window', modal: false, readings: [], stats: stats(fields), openers: openers.map((opener) => ({ ...opener, stats: stats(fields) })) }, controls }),
+    withSupervisor: (task) => Effect.flatMap(FiberDiagnostics.make(), (diagnostics) => task(FiberDiagnostics.settle(diagnostics)).pipe(Effect.scoped, Effect.withSupervisor(diagnostics))),
     container: (ref, locator, options) => InterfaceElement.cases.container.make({ ref, locator, kind: 'window', ...options }),
     control: (ref, locator, { text, ...options }) => InterfaceElement.cases.control.make({ ref, locator, label: { text }, kind: 'action', ...options }),
-    open: Effect.fnUntraced(function* ({ running = [instance], map = InterfaceMap.empty, read = () => Effect.succeed({ sequence: 0, elements: [] }), client: answers = {}, catalog = {}, session, pressure = host.pressure, toolkit, store = KeyValueStore.layerMemory, handle: restored } = {}) {
-        const [pushes, watches, stored, pending, handle] = yield* Effect.all([
+    open: Effect.fnUntraced(function* ({ running = [instance], installed = [installation], map, read = () => Effect.succeed({ sequence: 0, elements: [] }), client: answers = {}, session, pressure = ordinaryPressure, toolkit, limits = {}, store = KeyValueStore.layerMemory, handle: restored } = {}) {
+        const [pushes, watches, pending, handle, folder] = yield* Effect.all([
             Queue.unbounded<typeof AutomationRpcs.Event.Type>(),
             SubscriptionRef.make<readonly Parameters<AutomationClient['Service']['watch']>[0][]>([]),
-            Ref.make(map),
             Queue.unbounded<Effect.Effect<void, never, Handle | Held>>(),
             Ref.make(Option.fromUndefinedOr(restored)),
+            FileSystem.FileSystem.use((files) => files.makeTempDirectoryScoped()),
         ]);
 
         // --- [APPLICATION]
 
         const requests = AutomationRpcs.toLayer({
-            installations: unexpected,
-            installation: unexpected,
-            pasteboard: unexpected,
-            query: unexpected,
-            actions: unexpected,
-            intern: unexpected,
-            installationsOpening: unexpected,
-            act: unexpected,
-            activate: unexpected,
-            quit: unexpected,
-            dictionary: unexpected,
-            execute: unexpected,
-            capture: unexpected,
-            screen: unexpected,
-            scale: unexpected,
-            diagnostics: unexpected,
+            installations: failUnexpected,
+            installation: failUnexpected,
+            pasteboard: failUnexpected,
+            query: failUnexpected,
+            actions: failUnexpected,
+            intern: failUnexpected,
+            installationsOpening: failUnexpected,
+            act: failUnexpected,
+            activate: failUnexpected,
+            quit: failUnexpected,
+            dictionary: failUnexpected,
+            execute: failUnexpected,
+            capture: failUnexpected,
+            screen: failUnexpected,
+            scale: failUnexpected,
+            diagnostics: failUnexpected,
             launch: () => Stream.die(new Error('unexpected launch')),
             watch: (request) => SubscriptionRef.update(watches, Array.append(request)).pipe(Effect.as(instance)),
             release: () => Effect.void,
@@ -159,23 +153,11 @@ const FakeApplication: {
             ...answers,
         });
         const { Event } = AutomationRpcs;
-        yield* Queue.offerAll(pushes, [...(session === undefined ? [] : [Event.cases.session.make({ read: Result.succeed(session) })]), Event.cases.installations.make({ installations: [installation], unreadable: [] }), Event.cases.instances.make({ read: Result.succeed(running) })]);
-        const connected = yield* Layer.build(AutomationClient.layerHandlers.pipe(Layer.provide(requests)));
-        const automation = Context.get(connected, AutomationClient);
-        const application = Context.mergeAll(
-            connected,
-            Context.make(ApplicationCatalog, {
-                entries: Effect.succeed([installation]),
-                byBundle: Effect.succeed({ [installation.url.href]: installation }),
-                changes: Stream.succeed([installation]),
-                find: () => Effect.succeed(installation),
-                findUnclaimed: () => Effect.succeed(installation),
-                owner: () => Effect.succeedNone,
-                ...catalog,
-            }),
-            Context.make(InterfaceMaps, { read: () => Effect.map(Ref.get(stored), (held) => ({ en: held })), use: (_, use) => use({ present: Ref.get(stored), modify: (step) => Ref.modify(stored, step), update: (step) => Ref.update(stored, step).pipe(Effect.as(undefined)) }) }),
-            Context.make(Host, { ...host, pressure }),
-        );
+        yield* Queue.offerAll(pushes, [...(session === undefined ? [] : [Event.cases.session.make({ read: Result.succeed(session) })]), Event.cases.installations.make({ installations: installed, unreadable: [] }), Event.cases.instances.make({ read: Result.succeed(running) })]);
+        const application = yield* Layer.build(Layer.mergeAll(ApplicationCatalog.layer(), InterfaceMaps.layer({ folder }), Layer.mock(Host, { pressure })).pipe(Layer.provideMerge(AutomationClient.layerHandlers), Layer.provide(requests)));
+        const { instances } = Context.get(application, AutomationClient);
+        const { use } = Context.get(application, InterfaceMaps);
+        yield* map === undefined ? Effect.void : use(instance, ({ update }) => update(() => map));
 
         // --- [SERVER]
 
@@ -192,7 +174,7 @@ const FakeApplication: {
                 ),
             ),
         );
-        const registrations = probe.pipe(Layer.provideMerge(AutomationToolkit.layerNoDeps({ longestSide: 640, ...toolkit })), Layer.provideMerge(Layer.succeedContext(application)));
+        const registrations = probe.pipe(Layer.provideMerge(AutomationToolkit.layerNoDeps(toolkit).pipe(Layer.provide(Layer.succeed(AutomationTools.Limits, { ...AutomationTools.Limits.defaultValue(), ...limits })))), Layer.provideMerge(Layer.succeedContext(application)));
         const client = yield* McpTest.makeClient(Server.layer({ name: 'automation', version: '1.0.0', registrations, store }).pipe(Layer.provide([layerAead, layerSecureRandom]), Layer.orDie), { protocols: [McpProtocol.v2025_11_25] });
         const call = Effect.fnUntraced(function* (name: string, given: Readonly<Record<string, Schema.Json>> = {}) {
             const { content, isError, structuredContent } = yield* client.callTool({ name, arguments: { ...given, ...Option.getOrUndefined(Option.bindTo(yield* Ref.get(handle), 'handle')) } });
@@ -221,13 +203,13 @@ const FakeApplication: {
             client,
             watches,
             list: Effect.fnUntraced(function* (rows: readonly Instance[]) {
-                const applied = yield* automation.instances.changes.pipe(Stream.drop(1), Stream.runHead, Effect.forkChild({ startImmediately: true }));
+                const applied = yield* instances.changes.pipe(Stream.drop(1), Stream.runHead, Effect.forkChild({ startImmediately: true }));
                 yield* Queue.offer(pushes, Event.cases.instances.make({ read: Result.succeed(rows) }));
                 yield* Fiber.join(applied);
             }),
-            publish: (event) => Effect.asVoid(Queue.offer(pushes, Event.cases.changed.make({ read: Result.succeed(event) }))),
+            publish: (event: InstanceEvent) => Effect.asVoid(Queue.offer(pushes, Event.cases.changed.make({ read: Result.succeed(event) }))),
         };
-    }),
+    }, Effect.provide(layer)),
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

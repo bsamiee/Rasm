@@ -54,3 +54,27 @@ it.effect.each([
         assert.deepStrictEqual({ entering: entering[0], leaving }, { entering: side, leaving: [0, -side] });
     }),
 );
+
+it.effect(
+    'mixes a thumbnail with its picture around the middle of the way, and shows each alone at its end',
+    Effect.fnUntraced(function* () {
+        yield* attachElement('style', { textContent: MotionScheme.make({ transitions: Record.map(MotionToken.scale, () => Transition.bezier('10 minutes', [0.4, 0, 0.6, 1])) }).toCss() });
+        yield* BrowserCase.mount(TransitionPatternCases.containerTransform, yield* attachElement('main'));
+        yield* Effect.promise(() => userEvent.click(page.getByRole('button', { name: 'On', exact: true })));
+        yield* Effect.promise(() => vi.waitUntil(() => pictured('new').length > 0));
+        const mixed = [0.1, 0.5, 0.9].map((share) => {
+            document.getAnimations().forEach((animation) => {
+                animation.pause();
+                Object.assign(animation, { currentTime: 600_000 * share });
+            });
+            return (['old', 'new'] as const).map((picture) => Number.parseFloat(getComputedStyle(document.documentElement, `::view-transition-${picture}(page)`).opacity));
+        });
+        document.getAnimations().forEach((animation) => animation.finish());
+
+        assert.deepStrictEqual(mixed, [
+            [1, 0],
+            [0.5, 0.5],
+            [0, 1],
+        ]);
+    }),
+);

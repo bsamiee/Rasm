@@ -43,7 +43,7 @@ const run = executor.batch(
             const structured = group.length > 1 && program === 'mypy' && values.output === undefined;
             const permits = Number.clamp(Math.round(taskGraph?.tasks[head.id]?.weight ?? head.project.data.targets?.[head.target]?.weight ?? 1), { minimum: 1, maximum: parallel });
             yield* program === 'mypy' && Predicate.isString(values['cache-dir']) && values['cache-dir'] !== devNull ? Runtime.hold(join(resolve(directory, values['cache-dir']), '.lock')) : Effect.void;
-            yield* Effect.acquireRelease(workers.take(permits), () => workers.release(permits));
+            yield* Semaphore.takeScoped(workers, permits);
             const startTime = yield* Clock.currentTimeMillis;
             const { stdout, stderr, reason, message } = yield* start([...uv.command, ...command, ...(structured ? ['-O', 'json'] : []), ...group.flatMap(({ options }) => Array.fromNullishOr(options.source)), ...words], {
                 cwd: directory,

@@ -73,6 +73,26 @@ it.effect.each([
     }),
 );
 
+it.effect('asks for as many rows, key frames, pixels and log entries as its limits state, where a call names no number', () =>
+    Effect.gen(function* () {
+        const asked = yield* Ref.make<Record.ReadonlyRecord<string, unknown>>({});
+        const ask = (given: Record.ReadonlyRecord<string, unknown>) => Ref.update(asked, Struct.assign(given));
+        const layers = FakeApplication.container(1, 'main', { title: 'Canvas', children: [FakeApplication.control(5, 'layers', { text: 'Layers', kind: 'collection', total: 40 })] });
+        const { call } = yield* targeted({
+            limits: { longestSide: 640, keyFrames: 2, rows: 7, logEntries: 11 },
+            read: (scope) => Effect.as(scope._tag === 'rows' ? ask({ rows: scope.count }) : Effect.void, { sequence: 1, elements: [layers] }),
+            client: {
+                capture: ({ longestSide, mode }) => Effect.as(ask({ longestSide, keyFrames: mode._tag === 'recording' && mode.keyFrameLimit }), { frames: [Result.succeed(FakeApplication.frame)] }),
+                diagnostics: ({ limit }) => Effect.as(ask({ logEntries: limit }), { reports: [], samples: [], logs: [], unified: Result.succeed([]), unreadable: [] }),
+            },
+        });
+        yield* call('inspect', { in: 5 });
+        yield* call('view', { duration: 300 });
+        yield* call('diagnostics');
+        assert.deepStrictEqual(yield* Ref.get(asked), { rows: 7, longestSide: Option.some(640), keyFrames: 2, logEntries: 11 });
+    }),
+);
+
 // --- [SCRIPTS]
 
 it.effect.each([

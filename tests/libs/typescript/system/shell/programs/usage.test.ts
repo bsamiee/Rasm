@@ -3,7 +3,7 @@ import { assertSome } from '@effect/vitest/utils';
 import { Usage } from '@rasm/shell/programs/usage';
 import { Shell } from '@rasm/shell/shell';
 import { Dialect } from '@rasm/shell/syntax/dialect';
-import { Array, Effect, FileSystem, Formatter, Layer, Option, PlatformError, Record, Result, Schema, Struct } from 'effect';
+import { Array, Effect, FileSystem, Formatter, Layer, Option, PlatformError, Result, Schema, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 import { processor } from 'sh-syntax/sync';
 
@@ -35,7 +35,7 @@ const programs: Parameters<typeof Shell.make>[0]['programs'] = [
     {
         name: 'runner',
         flags: '-a',
-        interspersed: false,
+        interspersed: 0,
         operands: [
             { roles: ['assignment'], count: 'rest' },
             { roles: ['command'], count: 'rest' },
@@ -65,7 +65,7 @@ describe('usage', () => {
             input: { roles: ['read'] },
             output: { roles: ['write'] },
             abbreviates: true,
-            interspersed: false,
+            interspersed: 0,
             commands: [{ name: 'mix', flags: '--mode[=]' }],
         };
         assert.deepStrictEqual(encode(decode(row)), row);
@@ -132,20 +132,14 @@ describe('usage', () => {
         );
     });
 
-    it.each(
-        Array.cartesianWith(
-            ['abbreviates', 'interspersed'] as const,
-            [
-                { parent: true, own: [], expected: true },
-                { parent: false, own: [], expected: false },
-                { parent: true, own: [false], expected: false },
-                { parent: false, own: [true], expected: true },
-            ],
-            (policy, row) => ({ policy, ...row }),
-        ),
-    )('gives a subcommand $policy=$expected from its parent $parent and its own $own', ({ policy, parent, own, expected }) => {
-        const usage = decode({ name: 'paint', [policy]: parent, commands: [{ name: 'mix', ...Record.fromEntries(own.map((held) => [policy, held])) }] });
-        assert.deepStrictEqual(Option.flatMap(usage.command('mix'), Struct.get(policy)), Option.some(expected));
+    it.each([
+        { parent: { abbreviates: true, interspersed: 0 }, own: {}, expected: { abbreviates: true, interspersed: 0 } },
+        { parent: { abbreviates: true, interspersed: 0 }, own: { abbreviates: false }, expected: { abbreviates: false, interspersed: 0 } },
+        { parent: { abbreviates: false, interspersed: 0 }, own: { interspersed: 1 }, expected: { abbreviates: false, interspersed: 1 } },
+    ])('gives a subcommand of $parent that states $own the policies $expected', ({ parent, own, expected }) => {
+        const usage = decode({ name: 'paint', ...parent, commands: [{ name: 'mix', ...own }] });
+        const policies = Option.map(usage.command('mix'), ({ abbreviates, interspersed }) => ({ abbreviates, interspersed }));
+        assert.deepStrictEqual(policies, Option.some({ abbreviates: Option.some(expected.abbreviates), interspersed: Option.some(expected.interspersed) }));
     });
 });
 

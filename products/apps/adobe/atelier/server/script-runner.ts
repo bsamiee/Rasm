@@ -34,7 +34,7 @@ const Route = Data.taggedEnum<Route>();
 const makeScriptRunner = Effect.fnUntraced(function* (links: { readonly current: Effect.Effect<readonly EvaluationPeer[]>; readonly changes: Stream.Stream<readonly EvaluationPeer[]> }, identifier: string) {
     const [server, declarations, platform] = yield* Effect.all([AutomationClient, Declarations, Effect.map(Effect.context<FileSystem.FileSystem | Path.Path>(), Context.pick(FileSystem.FileSystem, Path.Path))]);
     const dictionaries = yield* Cache.makeWith(({ href }: { readonly href: string; readonly version: Option.Option<string> }) => server.dictionary({ url: new URL(href) }), { capacity: 128, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) });
-    return Effect.fnUntraced(function* ({ application, live }: ApplicationInterface, code: string) {
+    return Effect.fnUntraced(function* ({ application, watched }: ApplicationInterface, code: string) {
         const [peers, { returnEarly }] = yield* Effect.all([links.current, ToolCall]);
         const serving = (peer: EvaluationPeer) => UxpPeer.runsIn(application)(peer.identity) && peer.serves(UxpPeer.Evaluate);
         const found = yield* Option.match(Array.findFirst(peers, serving), {
@@ -75,13 +75,13 @@ const makeScriptRunner = Effect.fnUntraced(function* (links: { readonly current:
         const script = yield* (found._tag === 'Script' ? found.engine : UxpScript).compile(code);
         yield* declarations.check(application, script.program);
         const evaluate = (peer: EvaluationPeer) => Effect.catchTag(peer.client.evaluate({ code: script.source.text, label: script.label }), 'ObjectModelError', (error) => script.locate(error));
-        const exited = Effect.andThen(server.exit(live.instance), ObjectModelError.unavailable(`linked plugin of ${application.name}`)());
+        const exited = Effect.andThen(server.exit(watched.instance), ObjectModelError.unavailable(`linked plugin of ${application.name}`)());
         const awaited = links.changes.pipe(Stream.flattenIterable, Stream.filter(serving), Stream.runHead, Effect.flatMap(Effect.fromOption(ObjectModelError.unavailable(`linked plugin of ${application.name}`))));
         return yield* Route.$match(found, {
             Linked: ({ peer }) => evaluate(peer),
             Unlinked: ({ _tag }) => Stream.succeed({ application: application.name, route: _tag }).pipe(returnEarly, Effect.andThen(awaited), Effect.raceFirst(exited), Effect.flatMap(evaluate)),
             Script: Effect.fnUntraced(function* ({ given }) {
-                const { reply, written, released } = yield* server.execute({ instance: live.instance, arguments: { direct: script.source.text, ...given } });
+                const { reply, written, released } = yield* server.execute({ instance: watched.instance, arguments: { direct: script.source.text, ...given } });
                 const result = yield* script
                     .decode(Schema.Json)(reply)
                     .pipe(Effect.catchTag('SchemaError', ObjectModelError.refused(`${application.name} script reply`)));

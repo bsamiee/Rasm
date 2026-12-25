@@ -8,7 +8,7 @@ import { Annotations } from '@rasm/mcp/annotations';
 import { PeerTools } from '@rasm/mcp/peer-tools';
 import { Upstream } from '@rasm/mcp/upstream';
 import { Peer } from '@rasm/rpc/transport/peer';
-import { Array, Context, Duration, Effect, Formatter, Layer, Match, MutableRef, Number, Option, Queue, Ref, Schema, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, Context, Duration, Effect, Exit, Formatter, Layer, Match, MutableRef, Number, Option, Queue, Ref, Schema, Scope, Stream, Struct, SubscriptionRef } from 'effect';
 import { McpProtocol, McpSchema, McpServer, type McpTest, Tool, Toolkit } from 'effect/ai';
 import { FetchHttpClient, HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
@@ -34,6 +34,7 @@ const Tools = Toolkit.make(
 
 const isStaleCall = Schema.is(Schema.Struct({ jsonrpc: Schema.Literal('2.0'), id: Schema.Union([Schema.Int, Schema.String]), method: Schema.Literal('tools/call'), params: Schema.Struct({ name: Schema.Literal('ephemeral') }) }));
 const isTemplateListCall = Schema.is(Schema.Struct({ jsonrpc: Schema.Literal('2.0'), id: Schema.Union([Schema.Int, Schema.String]), method: Schema.Literal('resources/templates/list'), params: Schema.optionalKey(Schema.Struct({ cursor: Schema.optionalKey(Schema.String) })) }));
+const isToolListCall = Schema.is(Schema.Struct({ method: Schema.Literal('tools/list') }));
 const echoed = ({ structuredContent }: { readonly structuredContent?: unknown }) => Schema.decodeUnknownOption(Echoed)(structuredContent);
 const heard = (client: McpTest.Client) => Effect.map(Queue.clear(client.notifications), (notifications) => Array.dedupe(Array.map(notifications, Struct.get('method'))).toSorted());
 const listed = (client: McpTest.Client) =>
@@ -46,7 +47,7 @@ const listed = (client: McpTest.Client) =>
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const HOST = { token: 'first', available: true, outage: false };
+const HOST: { readonly token: string; readonly available: boolean; readonly outage: boolean; readonly hang?: () => void } = { token: 'first', available: true, outage: false };
 const UNSEEN = { rejected: 0, stale: 0, invalid: 0, refused: 0 };
 const registrations = Layer.mergeAll(
     McpServer.toolkit(Tools).pipe(Layer.provide(Tools.toLayer({ echo: ({ value }) => Effect.succeed({ echoed: value }), secret: () => Effect.succeed('secret'), test_simple_text: () => Effect.succeed('upstream') }))),
@@ -107,7 +108,11 @@ const proxied = Effect.fnUntraced(function* (
         ({ dispose }) => Effect.promise(dispose),
     ).pipe(Effect.map(Struct.get('handler')));
     const handler = MutableRef.make(yield* built);
-    const answer = Match.type<{ readonly request: Request; readonly body: unknown; readonly available: boolean; readonly outage: boolean; readonly paginateTemplates: boolean }>().pipe(
+    const answer = Match.type<typeof HOST & { readonly request: Request; readonly body: unknown; readonly paginateTemplates: boolean }>().pipe(
+        Match.when({ hang: Match.defined, body: isToolListCall }, ({ hang }) => {
+            hang();
+            return Promise.withResolvers<Response>().promise;
+        }),
         Match.when({ outage: true }, () => {
             count('refused');
             return new Response(null, { status: 500 });
@@ -284,6 +289,21 @@ describe('upstream session', () => {
                 yield* SubscriptionRef.set(present, true);
                 yield* settle;
                 assert.deepStrictEqual([yield* heard(client), yield* listed(client)], [CHANGED.toSorted(), [true, true, true, true]]);
+            }),
+        ),
+    );
+
+    it.effect('logs nothing of an upstream it is listing when it stops', () =>
+        SampleServer.supervised(
+            Effect.fnUntraced(function* () {
+                const own = yield* Effect.flatMap(Effect.scope, (scope) => Scope.fork(scope));
+                const { change } = yield* proxied(McpProtocol.v2025_11_25, { refresh: Duration.seconds(1) }).pipe(Scope.provide(own));
+                const asked = Promise.withResolvers<void>();
+                yield* change({ hang: asked.resolve });
+                yield* TestClock.adjust(Duration.seconds(1));
+                yield* Effect.promise(() => asked.promise);
+                yield* Scope.close(own, Exit.void);
+                assert.deepStrictEqual(yield* TestConsole.logLines, []);
             }),
         ),
     );

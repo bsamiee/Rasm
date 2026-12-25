@@ -1,4 +1,4 @@
-import { assert, describe, it, vi } from '@effect/vitest';
+import { assert, describe, it } from '@effect/vitest';
 import { assertDefined, assertInstanceOf } from '@effect/vitest/utils';
 import type { Action } from '@rasm/macos-automation/action';
 import { AutomationError } from '@rasm/macos-automation/errors';
@@ -8,7 +8,7 @@ import { InterfaceSource } from '@rasm/macos-automation/interface/source';
 import { SearchError } from '@rasm/search/errors';
 import { Array, Cause, Effect, Formatter, Option, Order, Ref, Result, Stream, Struct } from 'effect';
 import { RpcTest } from 'effect/rpc';
-import { TestConsole } from 'effect/testing';
+import { Spy, TestConsole } from 'effect/testing';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -169,11 +169,11 @@ describe('InterfaceSource.toolbar', () => {
     ])(
         '$name',
         Effect.fnUntraced(function* ({ tool, outcome, calls }) {
-            const operate = vi.fn<(id: string, path: readonly string[], to: unknown) => Effect.Effect<void>>(() => Effect.void);
+            const operate = Spy.effect((_id: string, _path: readonly string[], _to: unknown) => Effect.void);
             const source = InterfaceSource.toolbar({ current: Effect.succeed(tool), select: () => Effect.die('unexpected selection'), options: { describe: () => Effect.succeed([]), operate } });
             const read = yield* Effect.match(source.operate({ _tag: 'press', locator: [...PEN, ['group', 'stroke'], ['number', 'thickness']], to: 27 }), { onSuccess: () => 'set', onFailure: stated });
             assert.deepStrictEqual<unknown>(read, outcome);
-            assert.deepStrictEqual<unknown>(operate.mock.calls, calls);
+            assert.deepStrictEqual<unknown>(Spy.runs(operate).map(Struct.get('args')), calls);
         }),
     );
 
@@ -184,7 +184,7 @@ describe('InterfaceSource.toolbar', () => {
                 [10, 20],
                 [100, 60],
             ] as const;
-            const apply = vi.fn<(input: typeof Action.PointerInput.Type) => Effect.Effect<{ readonly member: string; readonly approximated: readonly ['pressure'] }>>(() => Effect.succeed({ member: 'draw', approximated: ['pressure'] }));
+            const apply = Spy.effect((_input: typeof Action.PointerInput.Type) => Effect.succeed({ member: 'draw', approximated: ['pressure'] }));
             const source = InterfaceSource.toolbar({ current: Effect.succeed(TOOLS[0]), select: () => Effect.void, canvas: { view: Effect.succeedSome({ frame, transform: [2, -1, 3, 4, 7, -9] }), apply } });
             assert.deepStrictEqual((yield* source.describe({})).containers[0]?.controls[1], { locator: CANVAS, kind: 'region', label: { text: 'canvas' }, frame });
             const route = yield* source.operate({
@@ -200,7 +200,7 @@ describe('InterfaceSource.toolbar', () => {
                 },
             });
             assert.deepStrictEqual(route, { _tag: 'source', member: 'draw', approximated: ['pressure'] });
-            assert.deepStrictEqual(apply.mock.calls, [
+            assert.deepStrictEqual(Spy.runs(apply).map(Struct.get('args')), [
                 [
                     {
                         pointer: [28, 8, 0.25, -0.5, 0.7],

@@ -64,7 +64,7 @@ class SshKey extends Schema.Class<SshKey, { readonly brand: unique symbol }>('Ss
     ) {
         const target = yield* Effect.mapError(Effect.fromResult(Host.hostPortFromInput({ host, port })), SshError.from({ _tag: 'Protocol', detail: 'invalid host or port' }, host));
         const limit = Math.max(1, Math.ceil(Duration.toSeconds(timeout)));
-        const { stdout, stderr } = yield* runProcess(['ssh-keyscan', '-q', '-p', `${target.port}`, ...(types.length > 0 ? ['-t', Array.dedupe(types).join(',')] : []), ...(Number.isFinite(limit) ? ['-T', `${limit}`] : []), '--', Host.formatHost(target.host)], { timeout: Duration.seconds(limit + 1) }).pipe(
+        const { stdout, stderr } = yield* runProcess(['ssh-keyscan', '-q', '-p', `${target.port}`, ...(types.length > 0 ? ['-t', Array.dedupe(types).join(',')] : []), ...(Number.isFinite(limit) ? ['-T', `${limit}`] : []), '--', Host.formatHost(target.host)]).pipe(
             Effect.catchTag('ProcessError', (ended) => SshError.of({ _tag: 'Unreachable', output: ended.stderr.trim() }, host, ended)),
         );
         const keys = Array.filterMap(String.split(stdout, '\n'), (row) => Schema.decodeResult(SshKey.Line)(row.trim().split(/\s+/v).slice(1).join(' ')));

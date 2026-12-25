@@ -97,3 +97,25 @@ it.effect.each([
         assert.approximately(mark.getBoundingClientRect()[side], dir === 'ltr' ? place : frame.getBoundingClientRect().right, 20);
     }),
 );
+
+it.effect.each([
+    { policy: 'system', enters: 40, leaves: -20 },
+    { policy: 'reduced', enters: 0, leaves: 0 },
+])(
+    'fades an element in at one edge of its frame and out at the other, and shows it whole while it holds the focus, where motion is $policy',
+    Effect.fnUntraced(function* ({ policy, enters, leaves }) {
+        const { read } = yield* open(AttributesCases.through, policy);
+        const frame = page.getByRole('region', { name: 'Frame' }).element();
+        const at = (top: number, opacity: number, down: number) =>
+            Effect.promise(() => {
+                frame.scrollTop = top;
+                return expect.poll(() => [read().opacity, read().down].map(Number.round(2))).toStrictEqual([opacity, down]);
+            });
+        yield* at(150, 0.5, enters / 2);
+        yield* at(250, 1, 0);
+        yield* at(350, 0.6, leaves / 2);
+        page.getByRole('button', { name: 'Open' }).element().focus({ preventScroll: true });
+
+        yield* at(350, 1, 0);
+    }),
+);

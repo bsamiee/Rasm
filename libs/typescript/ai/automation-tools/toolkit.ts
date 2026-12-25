@@ -3,7 +3,6 @@ import { Launchd } from '@rasm/darwin/launchd';
 import { KernelStatistics } from '@rasm/darwin/telemetry/kernel-statistics';
 import { UnifiedLog } from '@rasm/darwin/telemetry/unified-log';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
-import { Capture } from '@rasm/macos-automation/capture';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { InterfaceMaps } from '@rasm/macos-automation/interface/maps.node';
 import { Cli } from '@rasm/mcp/cli.node';
@@ -11,7 +10,7 @@ import type { Handle } from '@rasm/mcp/handle';
 import { Server } from '@rasm/mcp/server';
 import { SearchError } from '@rasm/search/errors';
 import { NodeTelemetry } from '@rasm/telemetry/telemetry.node';
-import { Array, Cause, Config, Context, Duration, Effect, Layer, Option, Path, Record, Struct } from 'effect';
+import { Array, Cause, Config, Context, Duration, Effect, HashMap, Layer, Option, Path, Record, Schema, String, Struct } from 'effect';
 import { type Tool, Toolkit } from 'effect/ai';
 import { type Command, Flag, GlobalFlag } from 'effect/cli';
 import { SecureRandom } from 'effect/crypto';
@@ -23,7 +22,6 @@ import { diagnostics } from '#/handlers/diagnostics';
 import { inspect } from '#/handlers/inspect';
 import { view } from '#/handlers/view';
 import { notices } from '#/notices';
-import { ShownImages } from '#/shown-images';
 import { drivingApplications } from '#/skill';
 import { Target } from '#/target';
 import { AutomationTools } from '#/tools';
@@ -35,62 +33,61 @@ interface Script {
     readonly description: string;
     readonly run: (target: ApplicationInterface, code: string) => Effect.Effect<Tool.Success<Tools['execute_script']>, Error, AutomationClient>;
 }
-interface Options extends NonNullable<Parameters<typeof Target.make>[0]>, Omit<Parameters<typeof diagnostics>[0], 'serverLogs'> {
+interface Options extends NonNullable<Parameters<typeof Target.make>[0]>, Omit<Parameters<typeof diagnostics>[0], 'serverLogFolders'> {
     readonly tools?: readonly (keyof Tools)[] | undefined;
     readonly descriptions?: Readonly<Partial<Record<Exclude<keyof Tools, 'execute_script'>, string>>> | undefined;
     readonly script?: Script | undefined;
     readonly render?: Parameters<typeof view>[0];
-    readonly longestSide?: typeof Capture.LongestSide.Type | undefined;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const bind = <P, A, E, R>(run: (given: P) => Effect.Effect<A, E, R | Handle>) => Effect.map(Effect.context<R>(), (built) => (given: P) => Effect.updateContext(run(given), (request: Context.Context<Handle>) => Context.merge(built, request)));
+const withServices = <P, A, E, R>(run: (given: P) => Effect.Effect<A, E, R | Handle>) => Effect.map(Effect.context<R>(), (services) => (given: P) => Effect.updateContext(run(given), (request: Context.Context<Handle>) => Context.merge(services, request)));
 
 const clipboard = Effect.fnUntraced(function* () {
-    const [client, { current, condition }] = yield* Effect.all([AutomationClient, Target]);
-    const { live } = yield* current;
-    const { instance } = live;
+    const [client, { current, hostState }] = yield* Effect.all([AutomationClient, Target]);
+    const target = yield* current;
     const pasteboard = yield* client.pasteboard({ content: true });
-    const refs = yield* client.intern({ instance, locators: [pasteboard.locator] });
-    const ref = yield* Effect.fromOption(Array.head(refs), () => AutomationToolsError.of({ _tag: 'NotInterned' }, AutomationTools.tools.clipboard.name));
-    return { clipboard: { ...pasteboard, ref }, ...(yield* condition([instance])) };
+    const refs = yield* target.intern([pasteboard.locator]);
+    const ref = yield* Effect.fromOption(HashMap.get(refs, pasteboard.locator), () => AutomationToolsError.of({ _tag: 'NotInterned' }, AutomationTools.tools.clipboard.name));
+    return { clipboard: { ...pasteboard, ref }, ...(yield* hostState([target.watched.instance])) };
 }, Effect.scoped);
 const executeScript = (run: Script['run']) =>
     Effect.fnUntraced(function* ({ code }: Tool.Parameters<Tools['execute_script']>) {
         const { current, returnEarly } = yield* Target;
         const target = yield* current;
-        yield* returnEarly(target.application, target.live.instance);
+        yield* returnEarly(target.application, target.watched.instance);
         return yield* run(target, code);
     }, Effect.scoped);
 const scriptCommand: Script = {
     description: 'code is the direct parameter of the script command in the target dictionary',
-    run: Effect.fnUntraced(function* ({ application, live }, code) {
+    run: Effect.fnUntraced(function* ({ application, watched }, code) {
         const client = yield* AutomationClient;
         const { script, command } = yield* client.dictionary({ url: application.url });
         yield* Effect.fromOption(script, SearchError.from({ _tag: 'Missing' }, `script command in the dictionary of ${application.name}`, { candidates: command.map(Struct.get('name')) }));
-        const { reply, ...ran } = yield* client.execute({ instance: live.instance, arguments: { direct: code } });
+        const { reply, ...ran } = yield* client.execute({ instance: watched.instance, arguments: { direct: code } });
         return { result: Option.some(reply), ...ran };
     }),
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const longestSideSetting = GlobalFlag.Setting('longest-side')({
-    flag: Flag.Int('longest-side').pipe(Flag.withSchema(Capture.LongestSide), Flag.withFallbackConfig(Config.schema(Capture.LongestSide, ['longest', 'side'])), Flag.withDefault(ShownImages.LongestSide.defaultValue()), Flag.withDescription('Longest side in pixels of each image a view returns')),
-});
+const Limit = Schema.Int.check(Schema.isGreaterThan(0));
+const limitSetting = <const Name extends string>(name: Name, fallback: number, description: string) => GlobalFlag.Setting(name)({ flag: Flag.Int(name).pipe(Flag.withSchema(Limit), Flag.withFallbackConfig(Config.schema(Limit, String.split(name, '-'))), Flag.withDefault(fallback), Flag.withDescription(description)) });
 
-const layerNoDeps = ({ tools = Struct.keys(AutomationTools.tools), descriptions, script = scriptCommand, render, source, logs, longestSide, serverLogs }: Options & Pick<Parameters<typeof diagnostics>[0], 'serverLogs'> = {}) => {
+const layerNoDeps = ({ tools = Struct.keys(AutomationTools.tools), descriptions, script = scriptCommand, render, source, logFolders, serverLogFolders }: Options & Pick<Parameters<typeof diagnostics>[0], 'serverLogFolders'> = {}) => {
     const offered = { ...AutomationTools.tools, ...(render === undefined && { view: AutomationTools.viewWithoutObjects }) };
     const served = Toolkit.make(...tools.map((name) => offered[name]));
-    const handlers = Effect.all({ applications: bind(applications), view: bind(view(render)), inspect: bind(inspect), clipboard: bind(clipboard), act: bind(act), execute_script: bind(executeScript(script.run)), diagnostics: bind(diagnostics({ logs, serverLogs })) });
-    return Server.toolkit(served, { descriptions: { ...descriptions, execute_script: script.description } }).pipe(
-        Layer.provide(AutomationTools.toLayer(handlers)),
-        Layer.merge(notices),
-        Layer.merge(drivingApplications),
-        Layer.provideMerge(Target.layer({ source })),
-        Layer.provide([SecureRandom.layerWebCrypto, longestSide === undefined ? Layer.empty : Layer.succeed(ShownImages.LongestSide, longestSide)]),
-    );
+    const handlers = Effect.all({
+        applications: withServices(applications),
+        view: withServices(view(render)),
+        inspect: withServices(inspect),
+        clipboard: withServices(clipboard),
+        act: withServices(act),
+        execute_script: withServices(executeScript(script.run)),
+        diagnostics: withServices(diagnostics({ logFolders, serverLogFolders })),
+    });
+    return Server.toolkit(served, { descriptions: { ...descriptions, execute_script: script.description } }).pipe(Layer.provide(AutomationTools.toLayer(handlers)), Layer.merge(notices), Layer.merge(drivingApplications), Layer.provideMerge(Target.layer({ source })), Layer.provide(SecureRandom.layerWebCrypto));
 };
 
 const AutomationToolkit = {
@@ -104,7 +101,7 @@ const AutomationToolkit = {
             Effect.gen(function* () {
                 const [{ logs, state }, path] = yield* Effect.all([Cli, Path.Path]);
                 const url = yield* Effect.orDie(path.toFileUrl(logs));
-                return layerNoDeps({ ...options, serverLogs: [{ url, glob: '*.log' }] }).pipe(Layer.provideMerge([ApplicationCatalog.layer({ identify }), InterfaceMaps.layer({ folder: state })]), Layer.provide(Host.layer));
+                return layerNoDeps({ ...options, serverLogFolders: [{ url, glob: '*.log' }] }).pipe(Layer.provideMerge([ApplicationCatalog.layer({ identify }), InterfaceMaps.layer({ folder: state })]), Layer.provide(Host.layer));
             }),
         ),
     serve: Effect.fnUntraced(
@@ -120,6 +117,13 @@ const AutomationToolkit = {
             readonly settings?: Settings | undefined;
             readonly program?: Pick<Launchd['Service'], 'identifier' | 'version' | 'executable'> | undefined;
         }) {
+            const { longestSide, keyFrames, rows, logEntries } = yield* AutomationTools.Limits;
+            const limits = {
+                longestSide: limitSetting('longest-side', longestSide, 'Longest side in pixels of each image a view returns'),
+                keyFrames: limitSetting('key-frames', keyFrames, 'Most key frames of a recording that names no number'),
+                rows: limitSetting('rows', rows, 'Rows of a collection one read returns'),
+                logEntries: limitSetting('log-entries', logEntries, 'Newest log lines and entries of each kind where diagnostics names no limit'),
+            };
             const job = yield* Layer.build(Launchd.layer).pipe(
                 Effect.map(Context.get(Launchd)),
                 Effect.asSome,
@@ -134,8 +138,8 @@ const AutomationToolkit = {
                 ...server,
                 identifier,
                 version,
-                settings: [longestSideSetting, ...(settings ?? Array.empty<never>())],
-                registrations: registrations.pipe(Layer.provide(Layer.effect(ShownImages.LongestSide, longestSideSetting)), Layer.provideMerge(AutomationClient.layer(executable, Record.getSomes({ forceKillAfter: exitWindow })))),
+                settings: [...Record.values(limits), ...(settings ?? Array.empty<never>())],
+                registrations: registrations.pipe(Layer.provide(Layer.effect(AutomationTools.Limits, Effect.all(limits))), Layer.provideMerge(AutomationClient.layer(executable, Record.getSomes({ forceKillAfter: exitWindow })))),
                 ending: AutomationClient.use(Struct.get('ended')),
                 address: Option.getOrUndefined(Option.flatMap(job, Struct.get('address'))),
                 descriptors: Option.getOrUndefined(Option.flatMap(job, Struct.get('descriptors'))),

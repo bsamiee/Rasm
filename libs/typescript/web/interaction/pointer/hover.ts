@@ -1,6 +1,5 @@
 import { Array, Duration, Equal, Number, Option, Schema, type Stream, Struct, UndefinedOr } from 'effect';
 import { Mount } from 'effect/ui';
-import { stirs } from '#/pointer/stirs';
 import { track } from '#/track';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -95,7 +94,8 @@ const steer = (node: Element, { from, nearest = Infinity, beneath, ...held }: He
 const follow = (node: Element, { rest, ...held }: Held, event: PointerEvent, args: typeof Args.Type) => {
     const { item, suppressed = false, travel = 2 } = args;
     const resting = suppressed || (rest !== undefined && Math.hypot(event.clientX - rest.clientX, event.clientY - rest.clientY) <= travel);
-    return resting ? { state: { ...held, rest: suppressed ? event : rest, last: event } } : steer(node, { ...held, last: event }, event, stirs(held.last, event) ? under(node, event, item) : (held.beneath ?? held.over), args);
+    const moved = held.last !== undefined && (held.last.clientX !== event.clientX || held.last.clientY !== event.clientY);
+    return resting ? { state: { ...held, rest: suppressed ? event : rest, last: event } } : steer(node, { ...held, last: event }, event, moved ? under(node, event, item) : (held.beneath ?? held.over), args);
 };
 
 const overtake = (held: Held, { suppressed, current }: typeof Args.Type) => {
@@ -113,11 +113,11 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stre
                 [node.ownerDocument, { pointermove: (held, event, now) => (event.pointerType === 'touch' ? undefined : follow(node, held, event, now)) }, { capture: true, passive: true }],
                 [node, { pointerleave: (held, event, now) => steer(node, { ...held, last: event }, event, Option.none(), now) }],
             ],
-            elapsed: (held) => {
+            onElapsed: (held) => {
                 const over = held.beneath ?? held.over;
                 return Equal.equals(over, held.shown) ? undefined : { state: { ...Struct.omit(held, ['beneath', 'nearest']), over, shown: over, from: UndefinedOr.map(held.last, pixel) }, emit: [over] };
             },
-            flushed: overtake,
+            onFlush: overtake,
         },
         args,
         changes,

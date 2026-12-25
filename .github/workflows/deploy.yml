@@ -83,7 +83,7 @@ jobs:
               if: ${{ contains(steps.stacks.outputs.projects, '@rasm/infra') }}
               run: nx deploy @rasm/infra
             - name: Deploy apps
-              if: ${{ steps.stacks.outputs.projects != '' && steps.stacks.outputs.projects != '@rasm/infra' }}
+              if: ${{ !cancelled() && steps.stacks.outputs.projects != '' && steps.stacks.outputs.projects != '@rasm/infra' }}
               env:
                   PROJECTS: ${{ steps.stacks.outputs.projects }}
               run: nx run-many -t deploy -p "${PROJECTS}" --exclude=@rasm/infra

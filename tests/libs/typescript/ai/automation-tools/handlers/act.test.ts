@@ -1,10 +1,11 @@
 import { assert, it } from '@effect/vitest';
+import { assertUndefined } from '@effect/vitest/utils';
 import { Action } from '@rasm/macos-automation/action';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { InterfaceMaps } from '@rasm/macos-automation/interface/maps.node';
 import { InterfaceSource } from '@rasm/macos-automation/interface/source';
-import { Array, DateTime, Effect, Number, Option, Ref, Result, Schema, Struct } from 'effect';
+import { Array, DateTime, Effect, Number, Option, Queue, Ref, Result, Schema, Struct } from 'effect';
 import { FakeApplication } from '#/fake-application';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -13,7 +14,7 @@ const decodeFrames = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ mar
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { container, control, entry, frame, installation, instance, open, remembered, window } = FakeApplication;
+const { container, control, entry, frame, instance, open, storedControl, window } = FakeApplication;
 const canvasRefusal = AutomationError.of({ _tag: 'notOpen' }, 'canvas');
 const opening = { action: 'open', application: instance.instance } as const;
 const refusalOf = ({ reason, message }: AutomationError) => ({ $error: { _tag: 'AutomationError', reason: reason._tag, values: [], message } });
@@ -80,7 +81,30 @@ it.effect('keeps the files and frames of the batches that could be read beside t
         const { value, content } = yield* call('act', { steps: [{ key: 'return' }, { key: 'a' }], record: true, observe: ['files'] });
         assert.deepStrictEqual(value['written'], [saved.href]);
         assert.strictEqual(content.filter(({ type }) => type === 'image').length, 1);
-        assert.deepStrictEqual(value['unread'], [refusalOf(unreadable).$error, refusalOf(canvasRefusal).$error]);
+        assert.deepStrictEqual(value['unreadable'], [refusalOf(unreadable).$error, refusalOf(canvasRefusal).$error]);
+    }),
+);
+
+it.effect('reports the step it is about to run to a client that asks for progress', () =>
+    Effect.gen(function* () {
+        const { call, client } = yield* open({ client: { act: ({ steps }) => Effect.succeed(proved(steps, { proof: 'delivered' })) } });
+        const { handle } = yield* call('applications', opening);
+        yield* client.callTool({ name: 'act', arguments: { handle, steps: [{ key: 'a' }, { key: 'return' }, { key: 'b' }] }, _meta: { progressToken: 'run' } });
+        assert.deepStrictEqual(Array.map(yield* Queue.clear(client.notifications), Struct.pick(['method', 'payload'])), [
+            { method: 'notifications/progress', payload: { progressToken: 'run', progress: 0, total: 3, message: 'step 1 of 3' } },
+            { method: 'notifications/progress', payload: { progressToken: 'run', progress: 2, total: 3, message: 'step 3 of 3' } },
+        ]);
+    }),
+);
+
+it.effect('records a run whose file is named, whether or not it is asked to record', () =>
+    Effect.gen(function* () {
+        const recorded = yield* Ref.make<readonly unknown[]>([]);
+        const { call } = yield* open({ client: { act: ({ steps, record }) => Ref.update(recorded, Array.append(record?.movie?.href)).pipe(Effect.as(proved(steps, { proof: 'delivered' }))) } });
+        yield* call('applications', opening);
+        const { value } = yield* call('act', { steps: [{ key: 'return' }, { key: 'a' }], record: false, movie: '/synthetic/run.mov' });
+        assert.deepStrictEqual(yield* Ref.get(recorded), ['file:///synthetic/run.mov', 'file:///synthetic/run-1.mov']);
+        assertUndefined(value['frames']);
     }),
 );
 
@@ -97,14 +121,14 @@ it.effect('sends a reference number no read printed as it stands', () =>
 it.effect('starts a plain press at the route remembered for its control, and learns one from a plain press alone', () =>
     Effect.gen(function* () {
         const sent = yield* Ref.make<readonly (readonly (typeof Action.Step.Type)[])[]>([]);
-        const map = new InterfaceMap({ application: InterfaceMap.empty.application, containers: { main: entry('Canvas', { save: { ...remembered('Save'), route: { passed: 'window', failed: [] } }, export: remembered('Export') }) } });
+        const map = new InterfaceMap({ application: InterfaceMap.empty.application, containers: { main: entry('Canvas', { save: { ...storedControl('Save'), route: { passed: 'window', failed: [] } }, export: storedControl('Export') }) } });
         const main = container(1, 'main', { title: 'Canvas', children: [control(2, 'save', { text: 'Save' }), control(3, 'export', { text: 'Export' })] });
         const { call, run } = yield* open({
             map,
             read: (scope) => Effect.succeed({ sequence: 1, elements: scope._tag === 'application' ? [main] : [] }),
             client: { act: ({ steps }) => Ref.update(sent, Array.append(steps)).pipe(Effect.as(proved(steps, { proof: 'accepted', route: { _tag: 'window', number: window.number } }))) },
         });
-        const learned = run(InterfaceMaps.use(({ read }) => read(installation.identifier))).pipe(Effect.map(({ value }) => value['en']?.route({ container: 'main', control: 'export' })));
+        const learned = run(InterfaceMaps.use(({ use }) => use(instance, Struct.get('present')))).pipe(Effect.map(({ value }) => value.route({ container: 'main', control: 'export' })));
         yield* call('applications', opening);
         yield* call('act', { steps: [{ at: 2 }] });
         yield* call('act', { steps: [{ at: 2, action: 'AXShowMenu' }] });
@@ -119,7 +143,7 @@ it.effect('starts a plain press at the route remembered for its control, and lea
 it.effect('opens what hides a remembered control first, names the step that blocked it, and sends nothing after a step left unanswered', () =>
     Effect.gen(function* () {
         const batches = yield* Ref.make<readonly unknown[]>([]);
-        const map = new InterfaceMap({ application: InterfaceMap.empty.application, containers: { main: entry('Canvas', { prefs: remembered('Preferences') }), prefs: entry('Preferences', { apply: remembered('Apply') }, { openers: [{ container: 'main', control: 'prefs' }] }) } });
+        const map = new InterfaceMap({ application: InterfaceMap.empty.application, containers: { main: entry('Canvas', { prefs: storedControl('Preferences') }), prefs: entry('Preferences', { apply: storedControl('Apply') }, { openers: [{ container: 'main', control: 'prefs' }] }) } });
         const main = container(1, 'main', { title: 'Canvas', children: [control(10, 'prefs', { text: 'Preferences' })] });
         const { call } = yield* open({
             map,

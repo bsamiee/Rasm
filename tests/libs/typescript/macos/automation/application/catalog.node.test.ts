@@ -72,7 +72,7 @@ describe('ApplicationCatalog.Location', () => {
     });
 
     it.each(['Canvas.app', ''])('rejects non-URL relative location %j', (raw) => {
-        assert.include(readLocation(raw).pipe(Result.flip, Result.getOrThrow).message, 'expected URL or absolute path');
+        assert.strictEqual(readLocation(raw).pipe(Result.flip, Result.getOrThrow).message, `${raw}: expected URL or absolute path`);
     });
 });
 

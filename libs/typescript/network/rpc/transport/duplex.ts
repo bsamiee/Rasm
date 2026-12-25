@@ -1,6 +1,7 @@
 import { Array, Data, Effect, Function, Latch, MutableRef, Option, Predicate, Queue, Record, Result, Schedule, Schema, type Scope, UndefinedOr } from 'effect';
 import { type Rpc, RpcClient, RpcClientError, type RpcGroup, RpcMessage, RpcSerialization, RpcServer } from 'effect/rpc';
 import { Socket, SocketServer } from 'effect/socket';
+import { makeClient } from '#/make-client';
 import { makeSocketProtocol } from '#/transport/socket-protocol';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -21,7 +22,7 @@ interface DuplexOptions<Local extends Rpc.Any, Remote extends Rpc.Any> extends P
     readonly local: RpcGroup.RpcGroup<Local>;
     readonly remote: RpcGroup.RpcGroup<Remote>;
     readonly server?: Parameters<typeof RpcServer.make<Local>>[1];
-    readonly client?: Omit<NonNullable<Parameters<typeof RpcClient.make>[1]>, 'flatten'> | undefined;
+    readonly client?: Omit<NonNullable<Parameters<typeof makeClient>[1]>, 'circuitBreaker'> | undefined;
 }
 
 class Duplex<Rpcs extends Rpc.Any> extends Data.Class<{ readonly client: RpcClient.RpcClient<Rpcs, RpcClientError.RpcClientError>; readonly closed: Effect.Effect<void> }> {
@@ -78,7 +79,7 @@ class Duplex<Rpcs extends Rpc.Any> extends Data.Class<{ readonly client: RpcClie
         yield* RpcServer.make(local, server).pipe(Effect.provideService(RpcServer.Protocol, serverProtocol), Effect.forkScoped({ startImmediately: true }));
         yield* Effect.addFinalizer(() => end);
         yield* ready.open;
-        return new Duplex({ client: yield* RpcClient.make(remote, client).pipe(Effect.provideService(RpcClient.Protocol, protocol)), closed: ended });
+        return new Duplex({ client: yield* makeClient(remote, client).pipe(Effect.provideService(RpcClient.Protocol, protocol)), closed: ended });
     });
 
     static readonly serve = <Local extends Rpc.Any, Remote extends Rpc.Any, E = never, R = never>(options: DuplexOptions<Local, Remote>, onConnection: (connection: Duplex<Remote>) => Effect.Effect<void, E, R | Scope.Scope> = () => Effect.void) =>

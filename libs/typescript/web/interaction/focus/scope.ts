@@ -45,7 +45,7 @@ const recover = (node: HTMLElement): Stream.Stream<never> =>
                     { capture: true },
                 ],
             ],
-            flushed: ({ focused }) => (focused === undefined || isFocusable(focused) ? undefined : { state: { lost: focused } }),
+            onFlush: ({ focused }) => (focused === undefined || isFocusable(focused) ? undefined : { state: { lost: focused } }),
             draw: ({ lost }, before) => (lost === undefined || lost === before.lost ? undefined : node)?.focus({ preventScroll: true }),
         },
         undefined,

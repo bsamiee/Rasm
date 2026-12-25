@@ -96,6 +96,7 @@ it.layer(layer, { excludeTestServices: true })('uxpVite', (suite) => {
         { app: 'PS', link: new URL(LINK.url), domains: [LINK.domain], loadEvent: 'startup' },
         { app: 'PS', link: new URL('https://example.test:9443/app?q=1'), domains: ['wss://example.test:9443'], loadEvent: 'startup' },
         { app: 'PS', link: new URL('wss://example.test:9443/app'), domains: ['wss://example.test:9443'], loadEvent: 'startup' },
+        { app: 'PS', link: new URL('ws://example.test:9080/app'), domains: ['ws://example.test:9080'], loadEvent: 'startup' },
         { app: 'ID', link: undefined, domains: ['https://already.test'], loadEvent: 'use' },
     ] as const)(
         'replaces the stated network domains with the WebSocket origin of link $link, keeping them with no link, and loads $app at $loadEvent',

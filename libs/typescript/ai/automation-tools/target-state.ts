@@ -12,20 +12,21 @@ const InstanceLease = Schema.TaggedUnion({ using: { instance: Id }, launching: {
 
 class TargetState extends Schema.Class<TargetState, { readonly brand: unique symbol }>('@rasm/automation-tools/target-state/TargetState')({
     target: Schema.OptionFromOptionalKey(Schema.Struct({ instance: Id, bundle: Schema.String })),
-    named: Schema.OptionFromOptionalKey(Schema.String),
+    lastBundle: Schema.OptionFromOptionalKey(Schema.String),
     attached: Schema.HashSet(Schema.String),
-    seen: Bundles,
+    bundleByInstance: Bundles,
     departed: Bundles,
     leases: Schema.Array(InstanceLease).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]), { encodingStrategy: 'omit' })),
     opened: Schema.HashSet(Id),
 }) {
-    static readonly InstanceLease = InstanceLease;
-    static readonly Current = Context.Reference<TargetState>('@rasm/automation-tools/target-state/Current', { defaultValue: () => new TargetState({ target: Option.none(), named: Option.none(), attached: HashSet.empty(), seen: HashMap.empty(), departed: HashMap.empty(), leases: [], opened: HashSet.empty() }) });
+    static readonly Current = Context.Reference<TargetState>('@rasm/automation-tools/target-state/Current', {
+        defaultValue: () => new TargetState({ target: Option.none(), lastBundle: Option.none(), attached: HashSet.empty(), bundleByInstance: HashMap.empty(), departed: HashMap.empty(), leases: [], opened: HashSet.empty() }),
+    });
 
     // --- [READS]
 
-    get known() {
-        return Option.match(this.target, { onNone: () => this.seen, onSome: ({ instance, bundle }) => HashMap.set(this.seen, instance, bundle) });
+    get bundleByKnownInstance() {
+        return Option.match(this.target, { onNone: () => this.bundleByInstance, onSome: ({ instance, bundle }) => HashMap.set(this.bundleByInstance, instance, bundle) });
     }
 
     get leased() {
@@ -37,16 +38,16 @@ class TargetState extends Schema.Class<TargetState, { readonly brand: unique sym
     }
 
     isAttached({ instance, url }: { readonly instance: Id; readonly url?: URL | undefined }) {
-        const bundle = Option.firstSomeOf([Option.fromUndefinedOr(url?.href), HashMap.get(this.seen, instance), HashMap.get(this.departed, instance)]);
+        const bundle = Option.firstSomeOf([Option.fromUndefinedOr(url?.href), HashMap.get(this.bundleByInstance, instance), HashMap.get(this.departed, instance)]);
         return HashSet.has(this.leased, instance) || Option.exists(bundle, (href) => HashSet.has(this.attached, href));
     }
 
     isQuitting(instance: Id) {
-        return this.leases.some(Equal.equals(InstanceLease.cases.quitting.make({ instance })));
+        return this.leases.some((lease) => lease._tag === 'quitting' && lease.instance === instance);
     }
 
     bundleOf(given: string) {
-        return Option.flatMap(decodeInstance(given), (instance) => Option.firstSomeOf([HashMap.get(this.known, instance), HashMap.get(this.departed, instance)]));
+        return Option.flatMap(decodeInstance(given), (instance) => Option.firstSomeOf([HashMap.get(this.bundleByKnownInstance, instance), HashMap.get(this.departed, instance)]));
     }
 
     matching(instances: Instances, application: Pick<Instance, 'url' | 'identifier'>) {
@@ -57,35 +58,35 @@ class TargetState extends Schema.Class<TargetState, { readonly brand: unique sym
 
     // --- [TRANSITIONS]
 
-    with(change: Partial<Pick<TargetState, 'target' | 'named' | 'attached' | 'seen' | 'leases' | 'opened'>>) {
+    with(change: Partial<Pick<TargetState, 'target' | 'lastBundle' | 'attached' | 'bundleByInstance' | 'leases' | 'opened'>>) {
         const next = new TargetState({ ...this, ...change });
-        return change.seen === undefined ? next : new TargetState({ ...next, departed: HashMap.removeMany(HashMap.union(this.departed, this.known), HashMap.keys(next.seen)) });
+        return change.bundleByInstance === undefined ? next : new TargetState({ ...next, departed: HashMap.removeMany(HashMap.union(this.departed, this.bundleByKnownInstance), HashMap.keys(next.bundleByInstance)) });
     }
 
-    release(taken: TargetState['leases']) {
-        const leases = taken.reduce((left, each) => Option.match(Array.findFirstIndex(left, Equal.equals(each)), { onNone: () => left, onSome: (at) => Array.remove(left, at) }), this.leases);
+    release(released: TargetState['leases']) {
+        const leases = released.reduce((remaining, each) => Option.match(Array.findFirstIndex(remaining, Equal.equals(each)), { onNone: () => remaining, onSome: (at) => Array.remove(remaining, at) }), this.leases);
         return this.with({ leases });
     }
 
     attach(bundle: string, instances: Instances) {
         const next = this.with({ attached: HashSet.add(this.attached, bundle) });
-        return next.with({ seen: bundlesOf(instances.running.filter((row) => next.isAttached(row))) });
+        return next.with({ bundleByInstance: bundlesOf(instances.running.filter((row) => next.isAttached(row))) });
     }
 
-    listed({ appeared, disappeared }: { readonly appeared: readonly Instance[]; readonly disappeared: readonly Instance[] }) {
-        const left = disappeared.map(({ instance }) => instance);
-        return this.with({ seen: HashMap.union(HashMap.removeMany(this.seen, left), bundlesOf(appeared.filter((row) => this.isAttached(row)))) });
+    updateInstances({ appeared, disappeared }: { readonly appeared: readonly Instance[]; readonly disappeared: readonly Instance[] }) {
+        const instances = disappeared.map(({ instance }) => instance);
+        return this.with({ bundleByInstance: HashMap.union(HashMap.removeMany(this.bundleByInstance, instances), bundlesOf(appeared.filter((row) => this.isAttached(row)))) });
     }
 
-    without(gone: Iterable<Id>) {
-        const left = HashSet.fromIterable(gone);
-        const ended = Option.filter(this.target, ({ instance }) => HashSet.has(left, instance));
+    removeInstances(removed: Iterable<Id>) {
+        const instances = HashSet.fromIterable(removed);
+        const ended = Option.filter(this.target, ({ instance }) => HashSet.has(instances, instance));
         return this.with({
             target: Option.isSome(ended) ? Option.none() : this.target,
-            named: Option.firstSomeOf([Option.map(ended, ({ bundle }) => bundle), this.named]),
-            seen: HashMap.removeMany(this.seen, left),
-            leases: this.leases.filter(({ instance }) => !HashSet.has(left, instance)),
-            opened: HashSet.difference(this.opened, left),
+            lastBundle: Option.firstSomeOf([Option.map(ended, ({ bundle }) => bundle), this.lastBundle]),
+            bundleByInstance: HashMap.removeMany(this.bundleByInstance, instances),
+            leases: this.leases.filter(({ instance }) => !HashSet.has(instances, instance)),
+            opened: HashSet.difference(this.opened, instances),
         });
     }
 }

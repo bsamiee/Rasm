@@ -94,12 +94,12 @@ class Context extends Data.Class<{
         return this.with({ breakable: true, guarded: this.guarded || condition }).set({ loop: Option.some({ script: this.script, clause: Equal.byReferenceUnsafe(clause), condition }) });
     }
 
-    open(source: Option.Option<string>, dialect: Option.Option<Dialect>, remote = this.remote): Effect.Effect<Option.Option<Context>> {
+    open(source: Option.Option<string>, dialect: Option.Option<Dialect>): Effect.Effect<Option.Option<Context>> {
         const parsed = Option.match(Option.all([source, dialect]), { onNone: () => Effect.succeedNone, onSome: ([text, spoken]) => Effect.option(this.services.parse(text, spoken)) });
         return Effect.map(parsed, (found) =>
             Option.map(
                 Option.filter(found, (script) => !this.opened.has(script)),
-                (script) => this.with({ script, remote, opened: new Set([...this.opened, script]) }),
+                (script) => this.with({ script, opened: new Set([...this.opened, script]) }),
             ),
         );
     }
@@ -115,9 +115,9 @@ class Context extends Data.Class<{
     }
 
     invoke(command: Pick<Invocation, 'stmt' | 'words' | 'redirections'> & Partial<Pick<Invocation, 'assigns'>>, scope: Scope, program: Invocation['program'], usage: Option.Option<Usage> = Option.none()): Invocation {
-        const cwd = this.cwd(scope);
+        const { cwd } = scope;
         const args = Arguments.parse(usage, command.words, cwd);
-        const opaque = Invocation.Program.$match(program, { Function: () => false, Builtin: () => args.opaque && Option.isSome(usage), External: () => args.opaque, Shell: () => false, Unknown: () => true });
+        const opaque = Invocation.Program.$match(program, { Function: () => false, Builtin: () => args.opaque && Option.isSome(Option.flatMap(usage, Struct.get('operands'))), External: () => args.opaque, Shell: () => false, Unknown: () => true });
         return new Invocation({ assigns: [], ...command, ...this.at, stmt: Equal.byReferenceUnsafe(command.stmt), script: this.script, program, arguments: args, opaque, inner: [], host: Option.match(this.remote, { onNone: () => Invocation.Host.Local({ cwd }), onSome: (name) => Invocation.Host.Remote({ name }) }) });
     }
 
@@ -133,11 +133,6 @@ class Context extends Data.Class<{
     }
 
     // --- [WORDS]
-
-    cwd(scope: Scope): Field {
-        const { text, origins } = scope.get('PWD');
-        return Option.match(Option.isNone(this.remote) ? text : Option.none(), { onNone: () => Field.unknown(...origins), onSome: Field.known });
-    }
 
     expand(words: readonly Word[], scope: Scope): readonly [Scope, readonly Expansion[]] {
         return Array.mapAccum(words, scope, (from, word) => {
@@ -188,7 +183,7 @@ class Context extends Data.Class<{
             const isFile = op === RedirOperator.DplOut && n === null && Option.exists(Option.flatMap(target, Struct.get('text')), (text) => !/^(?:\d*-?|p)$/v.test(text));
             const { descriptors, modes, feeds } = redirections[isFile ? RedirOperator.RdrAll : op];
             const text = feeds === undefined ? Option.none() : Option.map(Option.flatMap(target, Struct.get('text')), feeds);
-            return { modes, descriptors: n === null ? descriptors : [n.value], target: modes.includes('duplicate') ? target : Option.map(target, (field) => field.resolve(this.cwd(scope))), text };
+            return { modes, descriptors: n === null ? descriptors : [n.value], target: modes.includes('duplicate') ? target : Option.map(target, (field) => field.resolve(scope.cwd)), text };
         });
     }
 
@@ -226,8 +221,8 @@ class Context extends Data.Class<{
         );
     }
 
-    fetch(path: Field, remote = this.remote): Effect.Effect<Option.Option<string>> {
-        return Option.match(Option.isNone(remote) ? path.text : Option.none(), { onNone: () => Effect.succeedNone, onSome: (file) => this.load(file) });
+    fetch(path: Field): Effect.Effect<Option.Option<string>> {
+        return Option.match(Option.isNone(this.remote) ? path.text : Option.none(), { onNone: () => Effect.succeedNone, onSome: (file) => this.load(file) });
     }
 
     record({ redirections: given, stdin, arguments: args }: Invocation, printed: Option.Option<string> = Option.none()): Effect.Effect<void> {

@@ -9,12 +9,13 @@ GitHub Actions applies cloud changes and publishes releases. Run checks and suit
 - Non-Markdown pushes, the daily run and manual applies share one queue. A new pending apply replaces the previous pending apply
 - Pushes compare with the latest successful push or scheduled deployment. A missing base or a force push that removed it selects every stack
 - Runs that select no stack end after about a minute, the time the shell and the graph take
+- Stacks are selected by the files their program imports, the package versions it reads and the Forge pin, which holds its inventory
 - Scheduled and manual runs apply every stack. Only successful pushes and scheduled runs set the next comparison base
 - Daily runs copy new 1Password values to Doppler and GitHub, and restore declared settings changed by hand
 - Use `nx dry-run <project>` for a local preview
 - Runner labels come from repository variable `CI_RUNNERS`, which the infrastructure stack writes from the pinned Forge plan
 - When GitHub retires a label the variable holds, run `nx deploy @rasm/infra` locally
-- Infrastructure applies before the apps, which read its outputs
+- Infrastructure applies before the apps, which read its outputs. Apps still deploy after a failed infrastructure step, and read the outputs of its last success
 - Tailscale repeats a webhook event for 24 hours, so a path that moves loses none while its app deploys
 - `NX_ENABLED_PLUGINS` limits the graph to the plugins whose tools shell `deploy` holds
 - Google workload identity uses environment `deploy`

@@ -1,7 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { assertInstanceOf, assertTrue } from '@effect/vitest/utils';
 import { ApplicationInterface } from '@rasm/automation-tools/application-interface';
-import { AutomationToolsError } from '@rasm/automation-tools/errors';
 import { Action } from '@rasm/macos-automation/action';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import type { InterfaceElement } from '@rasm/macos-automation/interface/element';
@@ -9,20 +8,19 @@ import { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { InterfaceOutline } from '@rasm/macos-automation/interface/outline';
 import type { InterfaceTree } from '@rasm/macos-automation/interface/tree';
 import { Handle } from '@rasm/mcp/handle';
-import { Array, Effect, Match, Option, Predicate, Ref, Result } from 'effect';
+import { Array, Effect, Function, HashMap, Match, Option, Predicate, Ref, Result } from 'effect';
 import { FakeApplication } from '#/fake-application';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const locator = (element: ReturnType<InterfaceOutline['recall']>[number]['element']) => ('locator' in element ? element.locator : undefined);
+const locator = (element: Parameters<InterfaceOutline['openers']>[0]['element']) => ('locator' in element ? element.locator : undefined);
 const resolved = (held: InterfaceOutline, at: number | string) => Effect.fromResult(held.resolve(at));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { container, control, entry, instance, open, remembered, target } = FakeApplication;
+const { container, control, entry, instance, open, storedControl, target } = FakeApplication;
 const index = (elements: readonly InterfaceElement[], map = InterfaceMap.empty) => InterfaceOutline.make({ instance: instance.instance, tree: { sequence: 0, elements }, map });
 const mapOf = (containers: InterfaceMap['containers']) => new InterfaceMap({ application: InterfaceMap.empty.application, containers });
-const gallery = index([container(1, 'main', { title: 'Canvas', children: [control(12, 'shown', { text: 'Live' })] })], mapOf({ closed: entry('Gallery', { past: remembered('Past') }) }));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -138,7 +136,7 @@ it.effect('grafts a newly opened menu into the initiating window rather than dup
         });
         yield* run(target.read());
         yield* run(target.read({ _tag: 'menu', ref: 11 }));
-        const { value } = yield* run(target.last());
+        const { value } = yield* run(target.current());
         const held = yield* Effect.fromOption(value);
         assert.deepStrictEqual(
             held.tree.elements.map(({ ref }) => ref),
@@ -149,32 +147,50 @@ it.effect('grafts a newly opened menu into the initiating window rather than dup
     }),
 );
 
-it.effect('fills incomplete collections with at most 200 rows and skips already-filled collections at the same sequence', () =>
+it.effect.each([{ total: 21 }, { total: 245 }])('finds the last of $total rows, reading each once and none again while the list stays as it was', ({ total }) =>
     Effect.gen(function* () {
-        const collection = control(10, 'layers', { text: 'Layers', kind: 'collection', total: 245, children: [control(11, 'one', { text: 'One', kind: 'row' })] });
-        const page = container(1, 'main', { title: 'Canvas', children: [control(10, 'layers', { text: 'Layers', kind: 'collection', total: 245, children: [control(11, 'one', { text: 'One', kind: 'row' }), control(12, 'two', { text: 'Two', kind: 'row' })] })] });
-        const requested = yield* Ref.make<readonly (typeof InterfaceTree.Scope.Type)[]>([]);
-        const { run } = yield* open({
-            read: (scope) =>
-                Ref.update(requested, (held) => [...held, scope]).pipe(
-                    Effect.as(
-                        Match.value(scope._tag).pipe(
-                            Match.when('application', () => ({ sequence: 1, elements: [container(1, 'main', { title: 'Canvas', children: [collection] })] })),
-                            Match.when('rows', () => ({ sequence: 2, elements: [page] })),
-                            Match.orElse(() => ({ sequence: 1, elements: [] })),
-                        ),
-                    ),
-                ),
+        const requested = yield* Ref.make<readonly (typeof InterfaceTree.Scope.cases.rows.Type)[]>([]);
+        const layers = Array.makeBy(total, (at) => control(100 + at, `layer-${at}`, { text: `Layer ${at + 1}`, kind: 'row' }));
+        const showing = (rows: readonly InterfaceElement[]) => ({ sequence: 1, elements: [container(1, 'main', { title: 'Canvas', children: [control(10, 'layers', { text: 'Layers', kind: 'collection', total, children: rows })] })] });
+        const { call } = yield* open({
+            read: Match.type<typeof InterfaceTree.Scope.Type>().pipe(
+                Match.tag('application', () => Effect.succeed(showing(layers.slice(3, 5)))),
+                Match.tag('rows', (page) => Effect.as(Ref.update(requested, Array.append(page)), showing(layers.slice(page.from, page.from + page.count)))),
+                Match.orElse(() => Effect.succeed({ sequence: 1, elements: [] })),
+            ),
         });
-        yield* run(target.read());
-        const first = yield* run(target.fill());
-        assert.deepStrictEqual(first.value, [{ ref: 10, total: 245, read: Result.succeed(2) }]);
-        const second = yield* run(target.fill());
-        assert.deepStrictEqual(second.value, []);
+        yield* call('applications', { action: 'open', application: instance.instance });
+        const { value } = yield* call('inspect', { find: `Layer ${total}` });
+        assert.deepStrictEqual([value['items'], value['partialCollections']], [[{ ref: 99 + total, kind: 'row', label: `Layer ${total}` }], undefined]);
+        const read = yield* Ref.get(requested);
         assert.deepStrictEqual(
-            (yield* Ref.get(requested)).filter(({ _tag }) => _tag === 'rows'),
-            [{ _tag: 'rows', ref: 10, from: 0, count: 200 }],
+            read.flatMap(({ from, count }) => Array.makeBy(count, (at) => from + at)),
+            Array.makeBy(total, Function.identity),
         );
+        yield* call('inspect', { find: 'Layer 1' });
+        assert.deepStrictEqual(yield* Ref.get(requested), read);
+    }),
+);
+
+it.effect('keeps the rows read before one page of a list failed, names the list as read in part, and reads it again at the next search', () =>
+    Effect.gen(function* () {
+        const refused = AutomationError.of({ _tag: 'unanswered' }, 'rows');
+        const hasFailed = yield* Ref.make(false);
+        const layers = Array.makeBy(245, (at) => control(100 + at, `layer-${at}`, { text: `Layer ${at + 1}`, kind: 'row' }));
+        const showing = (rows: readonly InterfaceElement[]) => ({ sequence: 1, elements: [container(1, 'main', { title: 'Canvas', children: [control(10, 'layers', { text: 'Layers', kind: 'collection', total: layers.length, children: rows })] })] });
+        const { call } = yield* open({
+            read: Match.type<typeof InterfaceTree.Scope.Type>().pipe(
+                Match.tag('application', () => Effect.succeed(showing([]))),
+                Match.tag('rows', ({ from, count }) => Effect.flatMap(from === 0 ? Effect.succeed(true) : Ref.getAndSet(hasFailed, true), (isAnswered) => (isAnswered ? Effect.succeed(showing(layers.slice(from, from + count))) : Effect.fail(refused)))),
+                Match.orElse(() => Effect.succeed({ sequence: 1, elements: [] })),
+            ),
+        });
+        yield* call('applications', { action: 'open', application: instance.instance });
+        const { value } = yield* call('inspect', { find: 'Layer 20' });
+        assert.deepStrictEqual(value['items'], [{ ref: 119, kind: 'row', label: 'Layer 20' }]);
+        assert.deepStrictEqual(value['partialCollections'], [{ ref: 10, total: 245, read: { $error: { _tag: 'AutomationError', reason: 'unanswered', values: [], message: refused.message } } }]);
+        const again = yield* call('inspect', { find: 'Layer 245' });
+        assert.deepStrictEqual([again.value['items'], again.value['partialCollections']], [[{ ref: 344, kind: 'row', label: 'Layer 245' }], undefined]);
     }),
 );
 
@@ -187,29 +203,18 @@ it.effect('aims at a number no read printed as it stands, and refuses a label no
     }),
 );
 
-it.effect('registers remembered controls in one batch and keeps shown references', () =>
+it.effect('registers remembered controls in one batch, each found again by the reference the server gave it', () =>
     Effect.gen(function* () {
         const asked = yield* Ref.make<readonly (readonly string[])[]>([]);
-        const { run } = yield* open({ client: { intern: ({ locators }) => Ref.update(asked, Array.append(locators)).pipe(Effect.as([88])) } });
-        const [shown, past] = yield* Effect.all([resolved(gallery, 12), resolved(gallery, 'Gallery > Past')]);
+        const { run } = yield* open({ client: { intern: ({ locators }) => Ref.update(asked, Array.append(locators)).pipe(Effect.as([88, 61])) } });
+        const gallery = index([], mapOf({ closed: entry('Gallery', { past: storedControl('Past'), older: storedControl('Older') }) }));
         yield* run(Handle.use((handle) => handle.set(ApplicationInterface.Current, Option.some(gallery))));
-        assert.deepStrictEqual([(yield* run(target.intern([shown]))).value, yield* Ref.get(asked)], [[12], []]);
-        assert.deepStrictEqual([(yield* run(target.intern([past, shown, past]))).value, yield* Ref.get(asked)], [[88, 12, 88], [['past']]]);
-        const { value } = yield* run(Handle.use((handle) => handle.get(ApplicationInterface.Current)));
-        assert.deepStrictEqual(
-            Option.map(value, (held) => held.resolve(88)),
-            Option.some(Result.succeed(past)),
-        );
-    }),
-);
-
-it.effect('refuses a remembered control the server gives no reference', () =>
-    Effect.gen(function* () {
-        const { run } = yield* open({ client: { intern: () => Effect.succeed([]) } });
-        const past = yield* resolved(gallery, 'Gallery > Past');
-        const { value } = yield* run(Effect.flip(target.intern([past])));
-        assertInstanceOf(value, AutomationToolsError);
-        assert.deepStrictEqual([value.reason, value.subject], [{ _tag: 'NotInterned' }, 'Gallery > Past']);
+        const { value } = yield* run(target.intern(['past', 'older']));
+        const { value: current } = yield* run(Handle.use((handle) => handle.get(ApplicationInterface.Current)));
+        const known = yield* Effect.fromOption(current);
+        assert.deepStrictEqual(yield* Ref.get(asked), [['past', 'older']]);
+        assert.deepStrictEqual(value, HashMap.make(['past', 88], ['older', 61]));
+        assert.deepStrictEqual([yield* resolved(known, 88), yield* resolved(known, 61)], [yield* resolved(gallery, 'Gallery > Past'), yield* resolved(gallery, 'Gallery > Older')]);
     }),
 );
 
@@ -240,7 +245,7 @@ it.effect('expands unread menu bar items and submenus along a label path without
         assert.deepStrictEqual([opener.value.live, opener.value.element._tag, locator(opener.value.element)], [true, 'control', 'file']);
         const bold = yield* run(target.resolve('Format > Font > Bold'));
         assert.deepStrictEqual([bold.value.live, locator(bold.value.element), bold.value.path], [true, 'bold', Option.some('Format > Font > Bold')]);
-        const recalled = index([], mapOf({ bar: entry('', { file: remembered('File') }), menu: entry('File', { new: remembered('New') }, { openers: [{ container: 'bar', control: 'file' }] }) }));
+        const recalled = index([], mapOf({ bar: entry('', { file: storedControl('File') }), menu: entry('File', { new: storedControl('New') }, { openers: [{ container: 'bar', control: 'file' }] }) }));
         const rememberedNew = yield* resolved(recalled, 'File > New');
         assert.deepStrictEqual([locator(rememberedNew.element), rememberedNew.path], ['new', Option.some('File > New')]);
     }),

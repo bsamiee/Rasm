@@ -49,6 +49,7 @@ const handle = Effect.fnUntraced(function* ({ entry }: { readonly entry: string 
                     }),
                     triggers: Array.difference(forceRerunTriggers, require('vitest/config').configDefaults.forceRerunTriggers),
                     listed: Predicate.isNotNullish(projects),
+                    globs: Array.fromNullishOr(projects).flat().filter(Predicate.isString).flatMap((glob) => (glob.startsWith('!') ? [] : [resolve(root, glob.replace('<rootDir>', root))])),
                     projects: declared.flatMap(({ hidden, viteConfig, projectConfig }) => {
                         const { name, setupFiles, globalSetup, browser, benchmark } = projectConfig;
                         return hidden === true || benchmark.enabled

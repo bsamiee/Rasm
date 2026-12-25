@@ -3,12 +3,13 @@ import { layerTest } from '@effect/platform-node/NodeHttpServer';
 import { assert, it } from '@effect/vitest';
 import { RpcError } from '@rasm/rpc/errors';
 import { Array, Context, Duration, Effect, ErrorReporter, Layer, MutableRef, Number, Schema, Struct } from 'effect';
-import { HttpRouter, HttpServer } from 'effect/http';
+import { HttpBody, HttpClient, HttpIncomingMessage, HttpRouter, HttpServer } from 'effect/http';
 import { OpenRpc, Rpc, RpcClient, RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const Catalog = RpcGroup.make(Rpc.make('find', { error: RpcError.JsonRpc }));
+const ErrorResponse = Schema.Struct({ error: Schema.Struct({ code: Schema.Int, message: Schema.String, data: Schema.Struct({ message: Schema.optionalKey(Schema.String) }) }) });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -25,23 +26,27 @@ it.effect(
 );
 
 it.live.each([
-    { _tag: 'Unauthorized', detail: 'expired token' },
-    { _tag: 'Forbidden' },
-    { _tag: 'NotFound', resource: 'item-7' },
-    { _tag: 'InvalidArgument', detail: 'negative count' },
-    { _tag: 'DeadlineExceeded', duration: Duration.millis(250) },
-    { _tag: 'RateLimited', retryAfter: Duration.seconds(5) },
-    { _tag: 'Unavailable', retryAfter: Duration.seconds(8) },
+    { reason: { _tag: 'Unauthorized', detail: 'expired token' }, code: -32_001, title: 'Unauthorized', text: 'find: unauthorized (expired token)' },
+    { reason: { _tag: 'Forbidden' }, code: -32_003, title: 'Forbidden', text: 'find: forbidden' },
+    { reason: { _tag: 'NotFound', resource: 'item-7' }, code: -32_004, title: 'Not Found', text: 'find: not found (item-7)' },
+    { reason: { _tag: 'InvalidArgument', detail: 'negative count' }, code: -32_602, title: 'Invalid Argument', text: 'find: invalid argument (negative count)' },
+    { reason: { _tag: 'DeadlineExceeded', duration: Duration.millis(250) }, code: -32_054, title: 'Deadline Exceeded', text: 'find: deadline exceeded (250ms)' },
+    { reason: { _tag: 'RateLimited', retryAfter: Duration.seconds(5) }, code: -32_029, title: 'Rate Limited', text: 'find: rate limited (5s)' },
+    { reason: { _tag: 'Unavailable', retryAfter: Duration.seconds(8) }, code: -32_053, title: 'Unavailable', text: 'find: unavailable (8s)' },
 ] as const)(
-    'a strict JSON-RPC client reads back $_tag with all it holds',
-    Effect.fnUntraced(function* (reason) {
+    'a strict JSON-RPC client reads back $reason._tag with all it holds, and a client of any language its code, title and text',
+    Effect.fnUntraced(function* ({ reason, code, title, text }) {
         const failed = RpcError.of(reason, 'find');
         const strict = RpcSerialization.layerJsonRpc({ strict: true });
         const routes = RpcServer.layerHttp({ group: Catalog, path: '/rpc', protocol: 'http' }).pipe(Layer.provide([Catalog.toLayer({ find: () => failed }), strict]));
-        const { address } = Context.get(yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layerTest), Layer.build), HttpServer.HttpServer);
-        const protocol = yield* RpcClient.layerProtocolHttp({ url: `${HttpServer.formatAddress(address)}/rpc` }).pipe(Layer.provide([layerFetch, strict]), Layer.build);
+        const served = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layerTest), Layer.build);
+        const protocol = yield* RpcClient.layerProtocolHttp({ url: `${HttpServer.formatAddress(Context.get(served, HttpServer.HttpServer).address)}/rpc` }).pipe(Layer.provide([layerFetch, strict]), Layer.build);
         const client = yield* Catalog.pipe(RpcClient.make, Effect.provide(protocol));
         assert.deepStrictEqual(yield* Effect.flip(client.find()), failed);
+        const { error } = yield* Context.get(served, HttpClient.HttpClient)
+            .post('/rpc', { body: HttpBody.text('{"jsonrpc":"2.0","id":1,"method":"find"}', 'application/json') })
+            .pipe(Effect.flatMap(HttpIncomingMessage.schemaBodyJson(ErrorResponse)));
+        assert.deepStrictEqual(error, { code, message: title, data: { message: text } });
     }),
 );
 

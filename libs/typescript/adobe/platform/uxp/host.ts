@@ -9,7 +9,7 @@ import type uxp from 'adobe:uxp';
 import { Clock, Context, Duration, Effect, FileSystem, Layer, Logger, Path, Predicate, Schema } from 'effect';
 import { FetchHttpClient } from 'effect/http';
 import { Socket } from 'effect/socket';
-import { UxpFileSystem } from '#/file-system';
+import { makeFileSystem } from '#/file-system';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -34,7 +34,7 @@ class UxpHost extends Context.Service<UxpHost, { readonly uxp: typeof uxp }>()('
             UxpHost,
             Effect.map(UxpHost.require('uxp', Module), (module) => ({ uxp: module })),
         ),
-        Layer.effect(FileSystem.FileSystem, Effect.zipWith(UxpHost.require('fs', UxpFileSystem.Module), Path.Path, UxpFileSystem.make)),
+        Layer.effect(FileSystem.FileSystem, Effect.flatMap(UxpHost.require('fs', Schema.Unknown), makeFileSystem)),
         Layer.succeed(Logger.LogToStderr, true),
         Socket.layerWebSocketConstructorGlobal,
         FetchHttpClient.layer,

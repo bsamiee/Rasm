@@ -169,9 +169,9 @@ Measurement rules:
 
 Raw samples reach the gate through one path:
 - Provider writes `{ host, benchmarks: { <name>: { digest, metrics } } }` into `test.meta`, and Vitest returns tinybench results with samples
-- `@rasm/nx-vitest:run` reads each `TestCase`, converts tinybench latency from milliseconds to nanoseconds, and merges provider metrics by name
-- `Suite.comparable` keeps throughput, rate, and ratio metrics out of the comparison
-- `Suite.merge` keeps each round's series per metric, refusing rounds with different coverage, digest, or unit
+- `@rasm/nx-vitest:bench` reads each `TestCase`, converts tinybench latency from milliseconds to nanoseconds, and merges provider metrics by name
+- `Suite.regime` names throughput, rate and ratio metrics `context`, which comparisons leave out
+- `Comparison.measure` keeps each round's series per metric, refusing rounds with different coverage, digest or unit
 - Vitest reports go to `outputDir`, and harness reports to `.artifacts/bench/<ecosystem>/<suite>.json`
 - Vitest's `writeResult` and `bench.from()` baselines stay unused, as the merge base is the one reference
 - Harnesses outside Vitest hand `runBenchmarks` one function per suite returning `Suite` rows, which the gate merges by round
@@ -275,10 +275,10 @@ Each row names who waits, and the production change that turns it red in `wall_n
 |  [34]   | `list.Queried+cleared`                      | Each keystroke in a terminal list            | Every row built in place of the visible ones                    |
 |  [35]   | `harfbuzz.import`, `icu.import`             | First line of text                           | Larger or slower module                                         |
 |  [36]   | `segmenter.segment`                         | Line breaking                                | Build flags or baked data of `@rasm/icu`                        |
-|  [37]   | `fontStack.runs+ShapedText.of`              | Each paragraph                               | Shaping repeated per run                                        |
+|  [37]   | `FontStack.runs+FontInstance.shape`         | Each paragraph                               | Shaping repeated per run                                        |
 |  [38]   | `Paragraph.of`, `paragraph.compose`         | Each edit, resize and export of a text       | Breaks tried beyond the active set                              |
-|  [39]   | `opticalKerning.kerns`                      | Display type                                 | Outlines measured per pair                                      |
-|  [40]   | `Face.open`, `Subset.file`                  | First use of a face, site builds             | Second WOFF2 decode                                             |
+|  [39]   | `Paragraph.of optical kerning`              | Display type                                 | Outlines measured per pair                                      |
+|  [40]   | `Fonts.open`, `Fonts.subset`                | First use of a face, site builds             | Second WOFF2 decode                                             |
 |  [41]   | `HtmlRenderer.render`                       | Visitor of a portfolio                       | Page rendered or serialized twice                               |
 |  [42]   | `ingestFile`                                | Person uploading a photograph                | Second decode of the whole picture                              |
 |  [43]   | `listbox.mount`, `listbox.setProps`         | Opening and reordering a list                | Nodes replaced in place of moved                                |

@@ -40,7 +40,7 @@ class ProcessError extends ReasonError.tagged<ProcessError>()(
     { Exited: { code: Schema.Int }, Signaled: { signal: Schema.toType(Signal) }, StartTimedOut: { after: Schema.Duration }, TimedOut: { after: Schema.Duration } },
     { severity: { Exited: 'Warn', Signaled: 'Warn', StartTimedOut: 'Warn', TimedOut: 'Warn' }, fields: { cwd: Schema.optionalKey(Schema.String), stdout: Schema.String, stderr: Schema.String } },
 ) {
-    static override format(reason: ProcessError['reason'], subject: string, _: unknown, { stdout, stderr }: Pick<ProcessError, 'stdout' | 'stderr'>) {
+    static override format(reason: ProcessError['reason'], subject: string, { stdout, stderr }: Pick<ProcessError, 'stdout' | 'stderr'>) {
         const ended = ProcessError.fields.reason.match(reason, { Exited: ({ code }) => `exited ${code}`, Signaled: ({ signal }) => `signaled ${signal}`, StartTimedOut: ({ after }) => `did not start within ${Duration.format(after)}`, TimedOut: ({ after }) => `timed out after ${Duration.format(after)}` });
         return [`${subject} ${ended}`, ...Option.toArray(Array.findFirst([stderr.trim(), stdout.trim()], String.isNonEmpty))].join(': ');
     }

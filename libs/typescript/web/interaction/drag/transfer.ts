@@ -1,5 +1,6 @@
 import { Array, Data, Duration, Effect, Equal, Option, Record, Schema, Stream, Struct } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
+import { ancestors } from '#/ancestors';
 import { Placement } from '#/drag/placement';
 import { Move } from '#/pointer/move';
 import { EdgeScroll } from '#/scroll/edge';
@@ -51,15 +52,6 @@ const treeOf = (node: Element) => {
     const root = node.getRootNode();
     return root instanceof ShadowRoot ? root : node.ownerDocument;
 };
-
-const ancestors = (element: Element): readonly Element[] =>
-    Array.unfold(
-        Option.some(element),
-        Option.map((at) => {
-            const root = at.getRootNode();
-            return [at, Option.fromNullOr(at.parentElement ?? (root instanceof ShadowRoot ? root.host : null))] as const;
-        }),
-    );
 
 const scrolled = (element: Element): Point => ancestors(element).reduce(({ x, y }, { scrollLeft, scrollTop }) => ({ x: x + scrollLeft, y: y + scrollTop }), { x: 0, y: 0 });
 
@@ -150,14 +142,14 @@ const drags = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Stream
 
 // --- [KEYS]
 
-const cancel = { state: Turn.Idle(), emit: [Event.Cancelled()], take: true };
+const cancel = { state: Turn.Idle(), emit: [Event.Cancelled()], consume: true };
 
 const lifts = (node: Element, args: typeof Args.Type, id: string) =>
     Placement.payload(args, id).pipe(
         Option.map((payload) => {
             const target = Placement.origin(args, payload, id);
             marks(node, id, handle)[0]?.focus();
-            return { state: Turn.Lifted({ id, payload, target }), emit: [Event.Lifted({ payload, target, by: 'key' })], take: true };
+            return { state: Turn.Lifted({ id, payload, target }), emit: [Event.Lifted({ payload, target, by: 'key' })], consume: true };
         }),
         Option.getOrUndefined,
     );
@@ -165,7 +157,7 @@ const lifts = (node: Element, args: typeof Args.Type, id: string) =>
 const drops = ({ id, payload, target }: Extract<Turn, { readonly _tag: 'Lifted' }>, { lists }: typeof Args.Type, onto: string, { altKey }: MouseEvent) => {
     const container = Record.findFirst(lists, (ids) => ids.includes(onto)).pipe(Option.match({ onNone: () => payload.source, onSome: ([found]) => found }));
     const chosen = payload.ids.includes(onto) ? target : Placement.Target.cases.Between.make({ container, before: onto });
-    return { state: Turn.Placed({ id, mark: handle, index: 0 }), emit: [Event.Dropped({ payload, target: chosen, effect: altKey ? 'copy' : 'move' })], take: true, after: '1 second' as const };
+    return { state: Turn.Placed({ id, mark: handle, index: 0 }), emit: [Event.Dropped({ payload, target: chosen, effect: altKey ? 'copy' : 'move' })], consume: true, after: '1 second' as const };
 };
 
 const press = (node: Element, turn: Turn, event: MouseEvent, args: typeof Args.Type) => {
@@ -182,7 +174,7 @@ const steer = (node: Element, turn: Extract<Turn, { readonly _tag: 'Lifted' }>, 
     const sign = node.matches(':dir(rtl)') ? -1 : 1;
     const moved = Option.map(Record.get(arrows, key), ({ block, inline }) => {
         const target = Placement.step(args, turn, args.axis === 'inline' ? { along: inline * sign, across: block } : { along: block, across: inline * sign });
-        return { state: Turn.Lifted({ ...turn, target }), emit: Equal.equals(target, turn.target) ? [] : [Event.Hovered({ target, effect: altKey ? 'copy' : 'move' })], take: true };
+        return { state: Turn.Lifted({ ...turn, target }), emit: Equal.equals(target, turn.target) ? [] : [Event.Hovered({ target, effect: altKey ? 'copy' : 'move' })], consume: true };
     });
     return key === 'Escape' ? cancel : Option.getOrUndefined(moved);
 };
@@ -205,20 +197,20 @@ const keys = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Stream<
                     node.ownerDocument.defaultView ?? globalThis.window,
                     {
                         pointerdown: (turn, event) => {
-                            const ended = isLifted(turn) ? { ...cancel, take: false } : { state: Turn.Idle() };
+                            const ended = isLifted(turn) ? { ...cancel, consume: false } : { state: Turn.Idle() };
                             return Turn.$is('Idle')(turn) || onHandle(event) ? undefined : ended;
                         },
                         keydown: (turn, event, now) => {
-                            const again = event.repeat && event.key === 'Enter' && onHandle(event) ? { state: turn, take: true } : undefined;
+                            const again = event.repeat && event.key === 'Enter' && onHandle(event) ? { state: turn, consume: true } : undefined;
                             return isLifted(turn) && event.composedPath().includes(node) ? (again ?? steer(node, turn, event, now)) : again;
                         },
                     },
                     { capture: true },
                 ],
-                [node, { focusout: (turn, { relatedTarget }) => (isLifted(turn) && relatedTarget instanceof Node && !node.contains(relatedTarget) ? { ...cancel, take: false } : undefined) }],
+                [node, { focusout: (turn, { relatedTarget }) => (isLifted(turn) && relatedTarget instanceof Node && !node.contains(relatedTarget) ? { ...cancel, consume: false } : undefined) }],
             ],
-            elapsed: (turn) => (Turn.$is('Placed')(turn) ? { state: Turn.Idle() } : undefined),
-            flushed: (turn, { disabled }) => {
+            onElapsed: (turn) => (Turn.$is('Placed')(turn) ? { state: Turn.Idle() } : undefined),
+            onFlush: (turn, { disabled }) => {
                 restore(node, turn);
                 return isLifted(turn) && disabled === true ? cancel : undefined;
             },
