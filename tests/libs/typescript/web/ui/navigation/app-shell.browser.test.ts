@@ -49,7 +49,7 @@ const main = page.getByRole('main');
 it.live(
     'stands a sidebar beside its page with room, and over it behind one button without',
     Effect.fnUntraced(function* () {
-        const { container, keys } = yield* openShell('sidebar');
+        const { container, keyboard } = yield* openShell('sidebar');
         yield* measures(sheets, 160);
 
         expect(isOverlay()).toBe(false);
@@ -67,7 +67,7 @@ it.live(
 
         expect(yield* scan(sheets.element())).toStrictEqual([]);
 
-        yield* keys('{Escape}');
+        yield* keyboard('{Escape}');
         yield* Effect.promise(() => expect.poll(isOverlay).toBe(false));
         yield* click(trigger);
         yield* Effect.promise(() => expect.poll(isOverlay).toBe(true));
@@ -121,36 +121,36 @@ it.live(
 it.live(
     'takes focus round the parts by F6, from a field too, and back to where each part held it',
     Effect.fnUntraced(function* () {
-        const { focused, keys } = yield* openShell('sidebar');
+        const { expectFocus, keyboard } = yield* openShell('sidebar');
         const note = page.getByRole('textbox', { name: 'Note' });
         yield* click(note);
-        yield* keys('{F6}');
-        yield* focused(page.getByRole('contentinfo'));
-        yield* keys('{F6}');
-        yield* focused(page.getByRole('banner'));
-        yield* keys('{F6}');
-        yield* focused(sheets);
-        yield* keys('{F6}');
-        yield* focused(note);
-        yield* keys('{Shift>}{F6}{/Shift}');
-        yield* focused(sheets);
+        yield* keyboard('{F6}');
+        yield* expectFocus(page.getByRole('contentinfo'));
+        yield* keyboard('{F6}');
+        yield* expectFocus(page.getByRole('banner'));
+        yield* keyboard('{F6}');
+        yield* expectFocus(sheets);
+        yield* keyboard('{F6}');
+        yield* expectFocus(note);
+        yield* keyboard('{Shift>}{F6}{/Shift}');
+        yield* expectFocus(sheets);
     }),
 );
 
 it.live(
     'skips to each part that stands in the page, with focus',
     Effect.fnUntraced(function* () {
-        const { focused, keys } = yield* openShell('both');
+        const { expectFocus, keyboard } = yield* openShell('both');
         const skip = page.getByRole('link', { name: 'Skip to Facts' });
         yield* Effect.sync(() => skip.element().focus());
-        yield* keys('{Enter}');
-        yield* focused(page.getByRole('navigation', { name: 'Facts' }));
+        yield* keyboard('{Enter}');
+        yield* expectFocus(page.getByRole('navigation', { name: 'Facts' }));
         yield* Effect.promise(() => page.viewport(400, 700));
         yield* Effect.promise(() => expect.element(skip).not.toBeInTheDocument());
         const toMain = page.getByRole('link', { name: 'Skip to content' });
         yield* Effect.sync(() => toMain.element().focus());
-        yield* keys('{Enter}');
-        yield* focused(main);
+        yield* keyboard('{Enter}');
+        yield* expectFocus(main);
     }),
 );
 

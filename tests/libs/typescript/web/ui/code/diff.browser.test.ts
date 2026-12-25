@@ -46,16 +46,16 @@ it.live.each([
 it.live(
     'gives a line to a person by one tab stop, the arrows and Enter',
     Effect.fnUntraced(function* () {
-        const { container, keys, focused } = yield* openCase(DiffCases.joined);
+        const { container, keyboard, expectFocus } = yield* openCase(DiffCases.joined);
         yield* until(() => container.querySelectorAll("[part~='CodeDiff-lineButton'][tabindex='0']").length, 1);
         page.getByRole('button', { name: 'Line 11' }).element().focus();
-        yield* keys('{ArrowDown}');
-        yield* focused(page.getByRole('button', { name: 'Deleted line 12' }));
-        yield* keys('{ArrowDown}');
-        yield* focused(page.getByRole('button', { name: 'Added line 12' }));
-        yield* keys('{Enter}');
+        yield* keyboard('{ArrowDown}');
+        yield* expectFocus(page.getByRole('button', { name: 'Deleted line 12' }));
+        yield* keyboard('{ArrowDown}');
+        yield* expectFocus(page.getByRole('button', { name: 'Added line 12' }));
+        yield* keyboard('{Enter}');
         yield* until(() => container.querySelector('[role=note]')?.textContent, 'Note on after 12');
-        yield* keys('{Shift>}{Tab}{/Shift}{Tab}');
-        yield* focused(page.getByRole('button', { name: 'Added line 12' }));
+        yield* keyboard('{Shift>}{Tab}{/Shift}{Tab}');
+        yield* expectFocus(page.getByRole('button', { name: 'Added line 12' }));
     }),
 );

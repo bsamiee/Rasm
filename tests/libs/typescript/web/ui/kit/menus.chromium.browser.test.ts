@@ -17,20 +17,20 @@ const command = (name: string) => page.getByRole('menuitem', { name, exact: true
 it.live(
     'shows its commands for a tap with no keyboard over them, and filters once a composed word is written',
     Effect.fnUntraced(function* () {
-        const { focused, reads } = yield* openCase(MenusCases.filter);
+        const { expectFocus, expectStatus } = yield* openCase(MenusCases.filter);
         yield* DeviceInput.touch(page.getByRole('button', { name: 'Edit' })).tap;
         yield* Effect.promise(() => expect.element(command('Paste')).toBeVisible());
         yield* nextFrame;
         assert.notStrictEqual(document.activeElement, filter.element());
         yield* DeviceInput.touch(filter).tap;
-        yield* focused(filter);
+        yield* expectFocus(filter);
         const word = DeviceInput.compose('pas');
         yield* word.begin;
         yield* Effect.promise(() => expect.element(filter).toHaveValue('pas'));
         yield* nextFrame;
-        yield* reads('Query', '');
+        yield* expectStatus('Query', '');
         yield* word.end;
-        yield* reads('Query', 'pas');
+        yield* expectStatus('Query', 'pas');
         yield* Effect.promise(() => expect.element(command('Copy')).not.toBeInTheDocument());
         yield* Effect.promise(() => expect.element(command('Paste')).toBeVisible());
     }),

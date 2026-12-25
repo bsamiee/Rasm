@@ -61,7 +61,7 @@ const onFrame = (source: Readable, handle: (body: Uint8Array) => void) => {
     advance();
 };
 
-const pieces = (bytes: Uint8Array, size: number) => Array.makeBy(Math.ceil(bytes.length / size), (index) => bytes.subarray(index * size, (index + 1) * size));
+const splitBytes = (bytes: Uint8Array, size: number) => Array.makeBy(Math.ceil(bytes.length / size), (index) => bytes.subarray(index * size, (index + 1) * size));
 
 const byCode = <Kinds extends Readonly<Record<string, number>>>(kinds: Kinds, handlers: Handlers<Kinds>) => new Map<number | undefined, NonNullable<Handlers<Kinds>[keyof Kinds]>>(Record.toEntries(kinds).flatMap(([name, code]) => Array.fromNullishOr(handlers[name]).map((handler) => [code, handler] as const)));
 
@@ -73,12 +73,12 @@ const fakeControlMaster = Effect.fnUntraced(function* (control: string, { step =
                 sockets.add(socket);
                 const requests = new Readable({ read: Function.constVoid });
                 const send: Send<typeof CHANNEL> = (kind, ...fields) => {
-                    pieces(frame([0, CHANNEL[kind]], [0, ...fields]), step).forEach((part) => {
+                    splitBytes(frame([0, CHANNEL[kind]], [0, ...fields]), step).forEach((part) => {
                         socket.write(part);
                     });
                 };
-                const answer: Send<typeof SFTP> = (kind, ...fields) => {
-                    pieces(frame([SFTP[kind]], fields), PACKET).forEach((part) => send('data', part));
+                const sendSftp: Send<typeof SFTP> = (kind, ...fields) => {
+                    splitBytes(frame([SFTP[kind]], fields), PACKET).forEach((part) => send('data', part));
                 };
                 const channels = byCode(CHANNEL, {
                     open: () => send('confirm', 7, 64 * PACKET, PACKET),
@@ -92,11 +92,11 @@ const fakeControlMaster = Effect.fnUntraced(function* (control: string, { step =
                     }),
                     ...channel,
                 });
-                const files = byCode(SFTP, { init: () => answer('version', 3), close: (request) => answer('status', request.readUint32(), 0, 'ok', ''), ...sftp });
+                const files = byCode(SFTP, { init: () => sendSftp('version', 3), close: (request) => sendSftp('status', request.readUint32(), 0, 'ok', ''), ...sftp });
                 socket.on('error', Function.constVoid);
                 onFrame(requests, (body) => {
                     const request = new SshReader(body);
-                    files.get(request.readUint8())?.(request, answer);
+                    files.get(request.readUint8())?.(request, sendSftp);
                 });
                 onFrame(socket, (body) => {
                     const message = new SshReader(body);

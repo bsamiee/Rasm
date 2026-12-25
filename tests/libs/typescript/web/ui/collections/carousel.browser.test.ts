@@ -10,7 +10,7 @@ import { CarouselCases } from '#/collections/carousel.cases';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const open = Effect.fnUntraced(function* (state: (typeof CarouselCases)[keyof typeof CarouselCases]) {
-    const { container, reads } = yield* openCase(state);
+    const { container, expectStatus } = yield* openCase(state);
     const viewport = yield* Effect.fromNullishOr(container.querySelector<HTMLElement>("[part~='slides']"));
     const edge = viewport.matches(':dir(rtl)') ? 'right' : 'left';
     const showsSlides = (...names: readonly string[]) =>
@@ -23,7 +23,7 @@ const open = Effect.fnUntraced(function* (state: (typeof CarouselCases)[keyof ty
                 .toStrictEqual({ names, isAligned: true }),
         );
     const press = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name, exact: true })));
-    return { container, viewport, reads, showsSlides, press };
+    return { container, viewport, reads: expectStatus, showsSlides, press };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -33,15 +33,15 @@ it.live.each([
     { state: CarouselCases.persian, back: 300, previous: 'اسلاید قبلی' },
 ])('opens at the last of three slides, scrolls to the one $previous asks for, and reports the one a person scrolls to', ({ state, back, previous }) =>
     Effect.gen(function* () {
-        const { viewport, reads, showsSlides, press } = yield* open(state);
+        const { viewport, expectStatus, showsSlides, press } = yield* open(state);
         yield* showsSlides('Detail');
-        yield* reads('Reports', '');
+        yield* expectStatus('Reports', '');
         yield* press(previous);
         yield* showsSlides('Section');
-        yield* reads('Reports', 'Section');
+        yield* expectStatus('Reports', 'Section');
         viewport.scrollBy({ left: back, behavior: 'instant' });
         yield* showsSlides('Plan');
-        yield* reads('Reports', 'Section Plan');
+        yield* expectStatus('Reports', 'Section Plan');
     }),
 );
 
@@ -94,13 +94,13 @@ it.live(
 it.live(
     'reaches the slide it was sent to while the page scrolls under it, and reports none it passes',
     Effect.fnUntraced(function* () {
-        const { viewport, reads, showsSlides, press } = yield* open(CarouselCases.ten);
+        const { viewport, expectStatus, showsSlides, press } = yield* open(CarouselCases.ten);
         yield* showsSlides('One');
         yield* press('Show the last');
         yield* Effect.promise(() => expect.poll(() => Math.abs(viewport.scrollLeft)).toBeGreaterThan(0));
         viewport.parentElement?.scrollIntoView({ block: 'center' });
         viewport.scrollTo({ left: viewport.scrollLeft, behavior: 'instant' });
         yield* showsSlides('Ten');
-        yield* reads('Reports', '');
+        yield* expectStatus('Reports', '');
     }),
 );

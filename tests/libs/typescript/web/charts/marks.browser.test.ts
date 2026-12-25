@@ -3,7 +3,7 @@ import { assert, it, vi } from '@effect/vitest';
 import { animationsOf } from '@rasm/testing/web/animations-of';
 import { pixelsOf } from '@rasm/testing/web/pixels-of';
 import { Array, DateTime, Effect, Number } from 'effect';
-import { drawChart } from '#/fixtures/drawn-chart.browser';
+import { drawChart } from '#/fixtures/draw-chart.browser';
 import { levels } from '#/fixtures/levels.browser';
 import { samples } from '#/fixtures/samples.browser';
 import { HistogramCases } from '#/histogram.cases';

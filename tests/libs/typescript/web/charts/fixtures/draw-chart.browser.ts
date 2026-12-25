@@ -75,7 +75,7 @@ const drawChart = Effect.fnUntraced(function* <Data extends object>(state: Case.
                 observer.observe(container, { attributes: true, childList: true, subtree: true });
                 root.send({ _tag: 'Supplied', data });
             }).pipe(Effect.andThen(settled)),
-        told: () => container.querySelector('output')?.textContent,
+        reported: () => container.querySelector('output')?.textContent,
         tooltips: () => [...container.querySelectorAll<HTMLElement>('[part~=Chart-tooltip]')].map((tooltip) => (tooltip.checkVisibility() ? [...tooltip.querySelectorAll('strong, dl > div, p')].map(rowOf).join(' | ') : null)),
         point: (x: number, y: number) =>
             Effect.andThen(

@@ -18,31 +18,31 @@ it.live.each([
 ] as const)('reads "$reads" in $state after scrolls to $to', ({ state, to, reads }) =>
     Effect.gen(function* () {
         const opened = yield* openCase(ScrollSpyCases[state]);
-        yield* opened.reads('Reports', / at rest$/v);
+        yield* opened.expectStatus('Reports', / at rest$/v);
         const scroller = page.getByTestId('scroller').element();
         yield* Effect.forEach(to, (place) => Effect.all([Stream.runHead(Stream.fromEventListener(scroller, 'scrollend')), Effect.sync(() => scroller.scrollTo({ ...place, behavior: 'instant' }))], { concurrency: 'unbounded', discard: true }));
-        yield* opened.reads('Reports', reads);
+        yield* opened.expectStatus('Reports', reads);
     }),
 );
 
 it.live(
     'prefers the item the address names among those the end of the page shows',
     Effect.fnUntraced(function* () {
-        const { reads } = yield* openCase(ScrollSpyCases.block);
-        yield* reads('Reports', 'plan at rest');
+        const { expectStatus } = yield* openCase(ScrollSpyCases.block);
+        yield* expectStatus('Reports', 'plan at rest');
         yield* Effect.acquireRelease(
             Effect.sync(() => location.assign('#detail')),
             () => Effect.sync(() => location.assign('#')),
         );
-        yield* reads('Reports', 'plan at rest detail');
+        yield* expectStatus('Reports', 'plan at rest detail');
     }),
 );
 
 it.live(
     'rests on the first of a few items that all fit',
     Effect.fnUntraced(function* () {
-        const { reads } = yield* openCase(ScrollSpyCases.short);
-        yield* reads('Reports', 'detail at rest');
+        const { expectStatus } = yield* openCase(ScrollSpyCases.short);
+        yield* expectStatus('Reports', 'detail at rest');
     }),
 );
 
@@ -50,9 +50,9 @@ it.live(
     'follows a page that scrolls by the overflow of its body',
     Effect.fnUntraced(function* () {
         yield* attachElement('style', { textContent: 'html, body { block-size: 100% } body { margin: 0; overflow: auto }' });
-        const { reads } = yield* openCase(ScrollSpyCases.page, { height: 200 });
-        yield* reads('Reports', 'plan at rest');
+        const { expectStatus } = yield* openCase(ScrollSpyCases.page, { height: 200 });
+        yield* expectStatus('Reports', 'plan at rest');
         yield* Effect.sync(() => window.scrollTo({ top: 310, behavior: 'instant' }));
-        yield* reads('Reports', 'plan at rest section');
+        yield* expectStatus('Reports', 'plan at rest section');
     }),
 );

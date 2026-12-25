@@ -18,30 +18,30 @@ const press = (name: string) => Effect.promise(() => userEvent.click(page.getByR
 it.live(
     'runs a key two panes share in the one last pressed or focused, and in neither after a press beside them',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* open('panes');
-        yield* keys('{Delete}?');
-        yield* reads('Reports', 'help');
+        const { keyboard, expectStatus } = yield* open('panes');
+        yield* keyboard('{Delete}?');
+        yield* expectStatus('Reports', 'help');
         yield* press('Rename styles');
-        yield* keys('{Delete}');
-        yield* reads('Reports', 'help style');
+        yield* keyboard('{Delete}');
+        yield* expectStatus('Reports', 'help style');
         yield* press('Rename layers');
-        yield* keys('{Delete}{Tab}{Delete}');
-        yield* reads('Reports', 'help style layer style');
+        yield* keyboard('{Delete}{Tab}{Delete}');
+        yield* expectStatus('Reports', 'help style layer style');
         yield* Effect.promise(() => userEvent.click(page.getByText('Sheet A-101')));
-        yield* keys('{Delete}?');
-        yield* reads('Reports', 'help style layer style help');
+        yield* keyboard('{Delete}?');
+        yield* expectStatus('Reports', 'help style layer style help');
     }),
 );
 
 it.live(
     'gives an open question every key until it closes',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* open('asking');
-        yield* keys('?k');
-        yield* reads('Reports', 'keep');
+        const { keyboard, expectStatus } = yield* open('asking');
+        yield* keyboard('?k');
+        yield* expectStatus('Reports', 'keep');
         yield* press('Ask');
-        yield* keys('k?');
-        yield* reads('Reports', 'keep help');
+        yield* keyboard('k?');
+        yield* expectStatus('Reports', 'keep help');
     }),
 );
 

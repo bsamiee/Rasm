@@ -13,7 +13,7 @@ const decodeConfig = Schema.decodeEffect(WorkerConfig);
 const encodeConfig = Schema.encodeEffect(WorkerConfig);
 const decodeAddress = Schema.decodeUnknownEffect(Schema.Struct({ port: Schema.Port }));
 
-const startWorker = Effect.fnUntraced(function* ({ root, state, env = {} }: { readonly root: string; readonly state: string; readonly env?: Readonly<Record<string, string>> }) {
+const startWorkerd = Effect.fnUntraced(function* ({ root, state, env = {} }: { readonly root: string; readonly state: string; readonly env?: Readonly<Record<string, string>> }) {
     const fs = yield* FileSystem.FileSystem;
     yield* fs.copy(join(root, BUILD_OUTPUT_ROOT), join(state, BUILD_OUTPUT_ROOT), { overwrite: true });
     const file = getWorkerConfigPath(state);
@@ -29,9 +29,9 @@ const startWorker = Effect.fnUntraced(function* ({ root, state, env = {} }: { re
     );
     const { port } = yield* decodeAddress(server.httpServer.address());
     const origin = `http://127.0.0.1:${port}`;
-    return { origin, client: HttpClient.mapRequest(yield* HttpClient.HttpClient, HttpClientRequest.prependUrl(origin)), written: Queue.clear(lines) };
+    return { origin, client: HttpClient.mapRequest(yield* HttpClient.HttpClient, HttpClientRequest.prependUrl(origin)), takeLines: Queue.clear(lines) };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { startWorker };
+export { startWorkerd };

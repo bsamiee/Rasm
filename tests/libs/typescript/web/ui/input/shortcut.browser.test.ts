@@ -27,84 +27,84 @@ const shows = (text: string) => Effect.promise(() => expect.element(page.getByTe
 it.live(
     'records the keys a person presses, while the page keeps still, and names who holds them already',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* openCase(ShortcutCases.empty);
+        const { keyboard, expectStatus } = yield* openCase(ShortcutCases.empty);
         yield* says('Record shortcut');
         yield* start;
-        yield* keys('{Control>}');
+        yield* keyboard('{Control>}');
         yield* says('Ctrl');
-        yield* keys('e{/Control}');
+        yield* keyboard('e{/Control}');
         yield* says('Ctrl+E');
-        yield* reads('Reports', 'Mod+E');
+        yield* expectStatus('Reports', 'Mod+E');
         yield* shows('Already used by Export sheet');
 
-        yield* keys('{Control>}e{/Control}');
-        yield* reads('Reports', 'Mod+E, exported');
+        yield* keyboard('{Control>}e{/Control}');
+        yield* expectStatus('Reports', 'Mod+E, exported');
     }),
 );
 
 it.live(
     'says why keys are refused and goes on listening, and Escape keeps what was there',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* openCase(ShortcutCases.held);
+        const { keyboard, expectStatus } = yield* openCase(ShortcutCases.held);
         yield* says('Ctrl+K');
         yield* start;
-        yield* keys('e');
+        yield* keyboard('e');
         yield* shows('Include Control, Alt or the Windows key');
-        yield* keys('{Control>}l{/Control}');
+        yield* keyboard('{Control>}l{/Control}');
         yield* shows('This shortcut is not available');
-        yield* keys('{Escape}');
+        yield* keyboard('{Escape}');
         yield* says('Ctrl+K');
-        yield* reads('Reports', '');
+        yield* expectStatus('Reports', '');
 
         yield* start;
-        yield* keys('{Control>}p{/Control}');
+        yield* keyboard('{Control>}p{/Control}');
         yield* shows('Already used by Print sheet');
-        yield* reads('Reports', 'Mod+P');
+        yield* expectStatus('Reports', 'Mod+P');
     }),
 );
 
 it.live(
     'takes back a shortcut by Backspace and by its button',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* openCase(ShortcutCases.held);
+        const { keyboard, expectStatus } = yield* openCase(ShortcutCases.held);
         yield* start;
-        yield* keys('{Backspace}');
-        yield* reads('Reports', 'cleared');
+        yield* keyboard('{Backspace}');
+        yield* expectStatus('Reports', 'cleared');
         yield* start;
-        yield* keys('{Control>}j{/Control}');
+        yield* keyboard('{Control>}j{/Control}');
         yield* click('Clear shortcut');
         yield* says('Record shortcut');
-        yield* reads('Reports', 'cleared, Mod+J, cleared');
+        yield* expectStatus('Reports', 'cleared, Mod+J, cleared');
     }),
 );
 
 it.live(
     'records keys pressed one after another, and one alone by Enter',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* openCase(ShortcutCases.sequence);
+        const { keyboard, expectStatus } = yield* openCase(ShortcutCases.sequence);
         yield* start;
-        yield* keys('g');
+        yield* keyboard('g');
         yield* says('G');
-        yield* keys('l');
-        yield* reads('Reports', 'G L');
+        yield* keyboard('l');
+        yield* expectStatus('Reports', 'G L');
         yield* start;
-        yield* keys('{Control>}j{/Control}{Enter}');
-        yield* reads('Reports', 'G L, Mod+J');
+        yield* keyboard('{Control>}j{/Control}{Enter}');
+        yield* expectStatus('Reports', 'G L, Mod+J');
     }),
 );
 
 it.live(
     'stops when focus leaves, and passes the accessibility rules at rest and listening',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* openCase(ShortcutCases.held);
+        const { keyboard, expectStatus } = yield* openCase(ShortcutCases.held);
         yield* start;
 
         expect(yield* Effect.promise(() => scanAccessibility(document.body))).toStrictEqual([]);
 
-        yield* keys('{Tab}');
+        yield* keyboard('{Tab}');
         yield* says('Ctrl+K');
-        yield* keys('{Control>}m{/Control}');
-        yield* reads('Reports', '');
+        yield* keyboard('{Control>}m{/Control}');
+        yield* expectStatus('Reports', '');
 
         expect(yield* Effect.promise(() => scanAccessibility(document.body))).toStrictEqual([]);
     }),

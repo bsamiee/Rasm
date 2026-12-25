@@ -28,22 +28,22 @@ const placeCaret = (position: number) =>
 it.live(
     'steps the part of a time under the caret, stays on that part, and stops at the hours it is open',
     Effect.fnUntraced(function* () {
-        const { keys, reads, container } = yield* openCase(TimeCases.american);
+        const { keyboard, expectStatus, container } = yield* openCase(TimeCases.american);
         yield* placeCaret(0);
-        yield* keys('{ArrowUp}');
-        yield* reads('Value', '15:30');
-        yield* keys('{ArrowUp}');
-        yield* reads('Value', '16:30');
+        yield* keyboard('{ArrowUp}');
+        yield* expectStatus('Value', '15:30');
+        yield* keyboard('{ArrowUp}');
+        yield* expectStatus('Value', '16:30');
         yield* placeCaret(2);
-        yield* keys('{ArrowDown}');
-        yield* reads('Value', '16:15');
+        yield* keyboard('{ArrowDown}');
+        yield* expectStatus('Value', '16:15');
         yield* placeCaret(6);
-        yield* keys('{ArrowDown}');
+        yield* keyboard('{ArrowDown}');
         yield* placeCaret(0);
-        yield* keys('{ArrowUp}');
-        yield* reads('Value', '17:15');
-        yield* keys('{ArrowUp}{ArrowUp}{ArrowDown}');
-        yield* reads('Value', '16:15');
+        yield* keyboard('{ArrowUp}');
+        yield* expectStatus('Value', '17:15');
+        yield* keyboard('{ArrowUp}{ArrowUp}{ArrowDown}');
+        yield* expectStatus('Value', '16:15');
 
         expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([]);
     }),
@@ -55,14 +55,14 @@ it.live.each([
 ])(
     'refuses a typed time outside the hours it is open, and names them',
     Effect.fnUntraced(function* ({ state, text, refusal }) {
-        const { keys, reads } = yield* openCase(state);
+        const { keyboard, expectStatus } = yield* openCase(state);
         yield* type(text);
-        yield* keys('{Enter}');
+        yield* keyboard('{Enter}');
         yield* Effect.promise(() => expect.element(opens).toHaveAccessibleDescription(refusal));
-        yield* reads('Value', '14:30');
+        yield* expectStatus('Value', '14:30');
         yield* type('17:00');
-        yield* keys('{Enter}');
-        yield* reads('Value', '17:00');
+        yield* keyboard('{Enter}');
+        yield* expectStatus('Value', '17:00');
         yield* Effect.promise(() => expect.element(opens).not.toHaveAccessibleDescription());
     }),
 );
@@ -70,23 +70,23 @@ it.live.each([
 it.live(
     'reads a time in Persian digits, and an emptied one as none',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* openCase(TimeCases.persian);
+        const { keyboard, expectStatus } = yield* openCase(TimeCases.persian);
         yield* Effect.promise(() => expect.element(opens).toHaveValue('۱۴:۳۰'));
         yield* type('۹:۰۵');
-        yield* keys('{Enter}');
-        yield* reads('Value', '09:05');
+        yield* keyboard('{Enter}');
+        yield* expectStatus('Value', '09:05');
         yield* type('');
-        yield* keys('{Tab}');
-        yield* reads('Value', 'null');
+        yield* keyboard('{Tab}');
+        yield* expectStatus('Value', 'null');
     }),
 );
 
 it.live(
     "leaves the picker to the browser's own field",
     Effect.fnUntraced(function* () {
-        const { reads } = yield* openCase(TimeCases.native);
+        const { expectStatus } = yield* openCase(TimeCases.native);
         yield* type('09:15');
-        yield* reads('Value', '09:15');
+        yield* expectStatus('Value', '09:15');
         yield* Effect.promise(() => expect.element(opens).toHaveAttribute('min', '08:00'));
     }),
 );

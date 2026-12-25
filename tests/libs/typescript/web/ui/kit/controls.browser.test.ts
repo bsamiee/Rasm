@@ -18,65 +18,65 @@ const press = (role: 'button' | 'checkbox', name: string) => Effect.promise(() =
 it.live(
     'steps a price by a cent to the exact cent',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* openCase(ControlsCases.price);
+        const { keyboard, expectStatus } = yield* openCase(ControlsCases.price);
         yield* Effect.promise(() => userEvent.click(amount));
-        yield* keys('{ArrowUp}');
-        yield* reads('Value', '3031107.08');
+        yield* keyboard('{ArrowUp}');
+        yield* expectStatus('Value', '3031107.08');
     }),
 );
 
 it.live(
     'keeps the amount of a number copied from a page in another language',
     Effect.fnUntraced(function* () {
-        const { reads } = yield* openCase(ControlsCases.copied);
+        const { expectStatus } = yield* openCase(ControlsCases.copied);
         getSelection()?.selectAllChildren(page.getByText('1,234.56').element());
         yield* Effect.promise(() => userEvent.copy());
         yield* Effect.promise(() => userEvent.click(amount));
         yield* Effect.promise(() => userEvent.paste());
-        yield* reads('Value', '1234.56');
+        yield* expectStatus('Value', '1234.56');
     }),
 );
 
 it.live(
     'tells which text it could not read as a number',
     Effect.fnUntraced(function* () {
-        const { reads } = yield* openCase(ControlsCases.american);
+        const { expectStatus } = yield* openCase(ControlsCases.american);
         yield* Effect.promise(() => userEvent.fill(amount, '12a'));
-        yield* reads('Reports', 'unread 12a');
+        yield* expectStatus('Reports', 'unread 12a');
     }),
 );
 
 it.live(
     'reads a slash typed for the decimal mark of a Persian number',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* openCase(ControlsCases.persian);
+        const { keyboard, expectStatus } = yield* openCase(ControlsCases.persian);
         yield* Effect.promise(() => userEvent.click(amount));
-        yield* keys('12/5');
-        yield* reads('Value', '12.5');
+        yield* keyboard('12/5');
+        yield* expectStatus('Value', '12.5');
     }),
 );
 
 it.live(
     'takes a sign-in code in Persian digits',
     Effect.fnUntraced(function* () {
-        const { reads } = yield* openCase(ControlsCases.code);
+        const { expectStatus } = yield* openCase(ControlsCases.code);
         yield* Effect.promise(() => userEvent.fill(page.getByRole('textbox').first(), '۱۲۳۴'));
-        yield* reads('Value', '1234');
+        yield* expectStatus('Value', '1234');
     }),
 );
 
 it.live(
     'takes a drag of a slider back at Escape and saves nothing',
     Effect.fnUntraced(function* () {
-        const { keys, point, reads, within } = yield* openCase(ControlsCases.opacity);
-        const at = within(page.getByTestId('opacity'));
-        yield* point({ ...at(40, 20), keys: '[MouseLeft>]' }, at(80, 20));
-        yield* reads('Value', '20');
-        yield* keys('{Escape}');
-        yield* reads('Value', '40');
-        yield* point(at(90, 20), { keys: '[/MouseLeft]' });
-        yield* reads('Value', '40');
-        yield* reads('Reports', '');
+        const { keyboard, pointer, expectStatus, coordsIn } = yield* openCase(ControlsCases.opacity);
+        const at = coordsIn(page.getByTestId('opacity'));
+        yield* pointer({ ...at(40, 20), keys: '[MouseLeft>]' }, at(80, 20));
+        yield* expectStatus('Value', '20');
+        yield* keyboard('{Escape}');
+        yield* expectStatus('Value', '40');
+        yield* pointer(at(90, 20), { keys: '[/MouseLeft]' });
+        yield* expectStatus('Value', '40');
+        yield* expectStatus('Reports', '');
     }),
 );
 
@@ -98,25 +98,25 @@ it.live.each([
     { role: 'radio', name: 'A4' },
 ] as const)('sends the form by Enter on a $role', ({ role, name }) =>
     Effect.gen(function* () {
-        const { keys, reads } = yield* openCase(ControlsCases.order);
+        const { keyboard, expectStatus } = yield* openCase(ControlsCases.order);
         yield* focus(role, name);
-        yield* keys('{Enter}');
-        yield* reads('Sent', '1');
+        yield* keyboard('{Enter}');
+        yield* expectStatus('Sent', '1');
     }),
 );
 
 it.live(
     'ticks every right from a box mixed by a group below it, and not the last mix alone',
     Effect.fnUntraced(function* () {
-        const { reads } = yield* openCase(ControlsCases.rights);
+        const { expectStatus } = yield* openCase(ControlsCases.rights);
         yield* press('checkbox', 'Read');
         yield* press('checkbox', 'All rights');
-        yield* reads('Rights', 'Read Write');
+        yield* expectStatus('Rights', 'Read Write');
         yield* press('checkbox', 'All rights');
-        yield* reads('Rights', '');
+        yield* expectStatus('Rights', '');
         yield* press('button', 'Share one layer');
         yield* press('checkbox', 'All rights');
-        yield* reads('Rights', 'Read Write');
+        yield* expectStatus('Rights', 'Read Write');
     }),
 );
 

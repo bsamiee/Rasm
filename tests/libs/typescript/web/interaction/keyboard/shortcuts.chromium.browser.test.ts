@@ -18,18 +18,18 @@ it.live.each([
     { key: 'κ', by: 'a Greek layout' },
 ])('finds Ctrl with K under $by', ({ key }) =>
     Effect.gen(function* () {
-        const { reads } = yield* open;
-        yield* DeviceInput.press({ key, code: 'KeyK', modifiers: ['Control'] });
-        yield* reads('Reports', 'search');
+        const { expectStatus } = yield* open;
+        yield* DeviceInput.pressKey({ key, code: 'KeyK', modifiers: ['Control'] });
+        yield* expectStatus('Reports', 'search');
     }),
 );
 
 it.live(
     'leaves the Command key alone away from a Mac',
     Effect.fnUntraced(function* () {
-        const { reads } = yield* open;
-        yield* DeviceInput.press({ key: 'k', code: 'KeyK', modifiers: ['Meta'] });
-        yield* DeviceInput.press({ key: 'k', code: 'KeyK', modifiers: ['Control'] });
-        yield* reads('Reports', 'search');
+        const { expectStatus } = yield* open;
+        yield* DeviceInput.pressKey({ key: 'k', code: 'KeyK', modifiers: ['Meta'] });
+        yield* DeviceInput.pressKey({ key: 'k', code: 'KeyK', modifiers: ['Control'] });
+        yield* expectStatus('Reports', 'search');
     }),
 );

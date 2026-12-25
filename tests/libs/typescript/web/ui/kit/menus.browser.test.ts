@@ -60,99 +60,99 @@ const readerPress = (locator: Locator) =>
 it.live(
     'opens under its own name for a press of a screen reader, and stays open on its first command',
     Effect.fnUntraced(function* () {
-        const { focused, keys, reads } = yield* openCase(MenusCases.commands);
+        const { expectFocus, keyboard, expectStatus } = yield* openCase(MenusCases.commands);
         yield* readerPress(edit);
-        yield* focused(item('Copy'));
+        yield* expectFocus(item('Copy'));
         yield* shows(page.getByRole('menu', { name: 'Edit commands', exact: true }));
-        yield* keys('{Enter}');
-        yield* reads('Log', 'open pick Copy close');
+        yield* keyboard('{Enter}');
+        yield* expectStatus('Log', 'open pick Copy close');
     }),
 );
 
 it.live(
     'stays open for a press that slips off the edge of its button',
     Effect.fnUntraced(function* () {
-        const { point, reads, within } = yield* openCase(MenusCases.commands);
-        const at = within(edit);
-        yield* point({ ...at(2, 12), keys: '[MouseLeft>]' });
-        yield* reads('Log', 'open');
-        yield* point(at(-3, 12), { keys: '[/MouseLeft]' });
+        const { pointer, expectStatus, coordsIn } = yield* openCase(MenusCases.commands);
+        const at = coordsIn(edit);
+        yield* pointer({ ...at(2, 12), keys: '[MouseLeft>]' });
+        yield* expectStatus('Log', 'open');
+        yield* pointer(at(-3, 12), { keys: '[/MouseLeft]' });
         yield* press(item('Paste'));
-        yield* reads('Log', 'open pick Paste close');
+        yield* expectStatus('Log', 'open pick Paste close');
     }),
 );
 
 it.live(
     'opens once for an Enter held down, and picks nothing with it',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* openCase(MenusCases.commands);
+        const { keyboard, expectStatus } = yield* openCase(MenusCases.commands);
         yield* focus(edit);
-        yield* keys('{Enter>6/}');
+        yield* keyboard('{Enter>6/}');
         yield* highlights('Copy');
-        yield* keys('{ArrowDown}');
+        yield* keyboard('{ArrowDown}');
         yield* highlights('Paste');
-        yield* keys('{Enter}');
-        yield* reads('Log', 'open pick Paste close');
+        yield* keyboard('{Enter}');
+        yield* expectStatus('Log', 'open pick Paste close');
     }),
 );
 
 it.live(
     'follows a link by Space',
     Effect.fnUntraced(function* () {
-        const { focused, heard, keys, reads } = yield* openCase(MenusCases.links);
-        const moves = yield* heard('hashchange');
+        const { expectFocus, recordEvents, keyboard, expectStatus } = yield* openCase(MenusCases.links);
+        const moves = yield* recordEvents('hashchange');
         yield* focus(edit);
-        yield* keys('{Enter}');
-        yield* focused(item('Manual'));
-        yield* keys(' ');
+        yield* keyboard('{Enter}');
+        yield* expectFocus(item('Manual'));
+        yield* keyboard(' ');
         yield* Effect.promise(() => expect.poll(() => moves().map(({ newURL }) => new URL(newURL).hash)).toStrictEqual(['#Manual']));
-        yield* reads('Log', 'open pick Manual');
+        yield* expectStatus('Log', 'open pick Manual');
     }),
 );
 
 it.live(
     'goes on at the next file once the highlighted one is deleted',
     Effect.fnUntraced(function* () {
-        const { focused, keys, reads } = yield* openCase(MenusCases.files);
+        const { expectFocus, keyboard, expectStatus } = yield* openCase(MenusCases.files);
         yield* focus(edit);
-        yield* keys('{Enter}');
-        yield* focused(item('one.txt'));
-        yield* keys('{ArrowDown}{Enter}');
-        yield* focused(item('three.txt'));
+        yield* keyboard('{Enter}');
+        yield* expectFocus(item('one.txt'));
+        yield* keyboard('{ArrowDown}{Enter}');
+        yield* expectFocus(item('three.txt'));
         yield* highlights('three.txt');
-        yield* keys('{Enter}');
-        yield* reads('Log', 'open pick two.txt pick three.txt');
+        yield* keyboard('{Enter}');
+        yield* expectStatus('Log', 'open pick two.txt pick three.txt');
     }),
 );
 
 it.live(
     'picks the command beside an open submenu that the pointer stops on',
     Effect.fnUntraced(function* () {
-        const { point, reads, within } = yield* openCase(MenusCases.share);
+        const { pointer, expectStatus, coordsIn } = yield* openCase(MenusCases.share);
         yield* press(edit);
         yield* shows(item('Share'));
-        const at = within(item('Share'));
-        yield* point(at(70, 14), at(72, 16));
+        const at = coordsIn(item('Share'));
+        yield* pointer(at(70, 14), at(72, 16));
         yield* shows(item('Mail'));
-        yield* point(at(87, 21), at(102, 25), at(116, 30), at(130, 34));
+        yield* pointer(at(87, 21), at(102, 25), at(116, 30), at(130, 34));
         yield* highlights('Copy');
-        yield* point({ ...at(130, 34), keys: '[MouseLeft]' });
-        yield* reads('Log', 'open pick Copy close');
+        yield* pointer({ ...at(130, 34), keys: '[MouseLeft]' });
+        yield* expectStatus('Log', 'open pick Copy close');
     }),
 );
 
 it.effect(
     'leaves a submenu open for its delay once the pointer is on another command',
     Effect.fnUntraced(function* () {
-        const { point, within } = yield* openCase(MenusCases.slowShare);
+        const { pointer, coordsIn } = yield* openCase(MenusCases.slowShare);
         yield* press(edit);
         yield* shows(item('Share'));
-        const at = within(item('Share'));
-        yield* point(at(70, 14), at(72, 16));
+        const at = coordsIn(item('Share'));
+        yield* pointer(at(70, 14), at(72, 16));
         yield* highlights('Share');
         yield* pass('1 second');
         yield* shows(item('Mail'));
-        yield* point(at(69, 29), at(68, 44), at(67, 59), at(66, 74));
+        yield* pointer(at(69, 29), at(68, 44), at(67, 59), at(66, 74));
         yield* highlights('Paste');
         yield* pass('1 second');
         yield* shows(item('Mail'));
@@ -164,16 +164,16 @@ it.effect(
 it.effect(
     'opens a menu that still fades at once for a pointer that comes back',
     Effect.fnUntraced(function* () {
-        const { container, point, within } = yield* openCase(MenusCases.hover);
+        const { container, pointer, coordsIn } = yield* openCase(MenusCases.hover);
         yield* attachElement('style', { textContent: '.popup { transition: opacity 60s } .popup[data-ending-style] { opacity: 0 }' });
-        const at = within(edit);
-        yield* point(away, at(20, 10), at(22, 12));
+        const at = coordsIn(edit);
+        yield* pointer(away, at(20, 10), at(22, 12));
         yield* pass('5 seconds');
         yield* expands(edit);
-        yield* point(away);
+        yield* pointer(away);
         yield* pass('1 second');
         yield* Effect.promise(() => expect.poll(() => container.querySelector('.popup[data-ending-style]')).not.toBeNull());
-        yield* point(at(20, 10), at(22, 12));
+        yield* pointer(at(20, 10), at(22, 12));
         yield* pass(0);
         yield* expands(edit);
     }),
@@ -182,59 +182,59 @@ it.effect(
 it.effect(
     'leaves the caret in the field a person types in until the pointer reaches a command',
     Effect.fnUntraced(function* () {
-        const { focused, point, within } = yield* openCase(MenusCases.hoverFilter);
-        yield* point(away);
+        const { expectFocus, pointer, coordsIn } = yield* openCase(MenusCases.hoverFilter);
+        yield* pointer(away);
         yield* focus(nameField);
-        const at = within(edit);
-        yield* point(at(20, 10), at(22, 12));
+        const at = coordsIn(edit);
+        yield* pointer(at(20, 10), at(22, 12));
         yield* pass('5 seconds');
         yield* shows(item('Paste'));
         yield* pass(0);
-        yield* focused(nameField);
-        const on = within(item('Paste'));
-        yield* point(on(20, 10), on(22, 12));
-        yield* focused(filter);
+        yield* expectFocus(nameField);
+        const on = coordsIn(item('Paste'));
+        yield* pointer(on(20, 10), on(22, 12));
+        yield* expectFocus(filter);
     }),
 );
 
 it.live(
     'walks from the last match back to the filter, and picks no command the pointer has left',
     Effect.fnUntraced(function* () {
-        const { keys, point, reads, within } = yield* openCase(MenusCases.filter);
+        const { keyboard, pointer, expectStatus, coordsIn } = yield* openCase(MenusCases.filter);
         yield* focus(edit);
-        yield* keys('{Enter}');
+        yield* keyboard('{Enter}');
         yield* highlights('Copy');
-        yield* keys('{ArrowUp}');
+        yield* keyboard('{ArrowUp}');
         yield* highlights();
-        yield* keys('{ArrowUp}');
+        yield* keyboard('{ArrowUp}');
         yield* highlights('Delete');
-        const on = within(item('Paste'));
-        yield* point(on(20, 10), on(22, 12));
+        const on = coordsIn(item('Paste'));
+        yield* pointer(on(20, 10), on(22, 12));
         yield* highlights('Paste');
-        yield* point(away);
+        yield* pointer(away);
         yield* highlights();
-        yield* keys('{Enter}{ArrowDown}');
+        yield* keyboard('{Enter}{ArrowDown}');
         yield* highlights('Copy');
-        yield* keys('{Enter}');
-        yield* reads('Log', 'open pick Copy close');
+        yield* keyboard('{Enter}');
+        yield* expectStatus('Log', 'open pick Copy close');
     }),
 );
 
 it.effect(
     'keeps the panel of a site menu for a pointer that crosses another button on its way, and walks its links by the arrow keys',
     Effect.fnUntraced(function* () {
-        const { focused, keys, point, within } = yield* openCase(MenusCases.site);
-        const at = within(page.getByRole('button', { name: 'Products' }));
-        yield* point(away, at(45, 15), at(47, 15));
+        const { expectFocus, keyboard, pointer, coordsIn } = yield* openCase(MenusCases.site);
+        const at = coordsIn(page.getByRole('button', { name: 'Products' }));
+        yield* pointer(away, at(45, 15), at(47, 15));
         yield* pass('5 seconds');
         yield* shows(link('Products one'));
-        yield* point(at(80, 20), at(113, 25), at(140, 29), at(179, 35), at(245, 45), at(377, 65));
+        yield* pointer(at(80, 20), at(113, 25), at(140, 29), at(179, 35), at(245, 45), at(377, 65));
         yield* pass(0);
         yield* shows(link('Products one'));
         yield* focus(link('Products one'));
-        yield* keys('{ArrowDown}');
-        yield* focused(link('Products two'));
-        yield* keys('{ArrowLeft}');
-        yield* focused(link('Products one'));
+        yield* keyboard('{ArrowDown}');
+        yield* expectFocus(link('Products two'));
+        yield* keyboard('{ArrowLeft}');
+        yield* expectFocus(link('Products one'));
     }),
 );

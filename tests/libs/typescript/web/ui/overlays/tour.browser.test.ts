@@ -31,7 +31,7 @@ const expectSpotlightOn = (id: string) =>
 it.live(
     'goes from target to target in sight, passes one that is hidden, both ways, and tells how it ended',
     Effect.fnUntraced(function* () {
-        const { reads } = yield* openCase(TourCases.page);
+        const { expectStatus } = yield* openCase(TourCases.page);
         yield* expectStep('Pick a tool');
         yield* expectSpotlightOn('tools');
         yield* press('Next');
@@ -43,7 +43,7 @@ it.live(
         yield* press('Next');
         yield* expectStep('Name a layer');
         yield* press('Done');
-        yield* reads('Steps', '0 2 0 2 finished');
+        yield* expectStatus('Steps', '0 2 0 2 finished');
         yield* Effect.promise(() => expect.element(page.getByRole('dialog')).not.toBeInTheDocument());
 
         expect(document.getElementById('layers')?.style.getPropertyValue('anchor-name')).toBe('');
@@ -53,15 +53,15 @@ it.live(
 it.live(
     'lets the target be used, closes by Escape, and speaks the language of its region',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* openCase(TourCases.persian);
+        const { keyboard, expectStatus } = yield* openCase(TourCases.persian);
         yield* expectStep('Pick a tool');
         yield* Effect.promise(() => expect.element(page.getByText(/۱ از ۳/v)).toBeVisible());
         yield* press('Tools');
-        yield* reads('Presses', '1');
+        yield* expectStatus('Presses', '1');
         yield* Effect.promise(() => expect.element(page.getByRole('heading', { name: 'Pick a tool' })).toBeVisible());
         yield* press('بعدی');
         yield* expectStep('Name a layer');
-        yield* keys('{Escape}');
-        yield* reads('Steps', '0 2 dismissed');
+        yield* keyboard('{Escape}');
+        yield* expectStatus('Steps', '0 2 dismissed');
     }),
 );

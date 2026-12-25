@@ -12,16 +12,16 @@ import { PhaseCases } from '#/styles/phase.cases';
 
 const open = Effect.fnUntraced(function* (state: (typeof PhaseCases)[keyof typeof PhaseCases], policy: string) {
     yield* attachElement('style', { textContent: MotionScheme.default.toCss() });
-    const { container, keys, point, within } = yield* openCase(state);
+    const { container, keyboard, pointer, coordsIn } = yield* openCase(state);
     container.dataset['motion'] = policy;
     const chip = page.getByRole('button');
     const number = (element: Element, name: string) => Number.round(globalThis.Number(getComputedStyle(element).getPropertyValue(name)), 2);
     return {
-        keys,
-        over: point(within(chip)(100, 30)),
-        away: point({ coords: { x: 2, y: 2 } }),
-        down: point({ ...within(chip)(100, 30), keys: '[MouseLeft>]' }),
-        up: point({ keys: '[/MouseLeft]' }),
+        keyboard,
+        over: pointer(coordsIn(chip)(100, 30)),
+        away: pointer({ coords: { x: 2, y: 2 } }),
+        down: pointer({ ...coordsIn(chip)(100, 30), keys: '[MouseLeft>]' }),
+        up: pointer({ keys: '[/MouseLeft]' }),
         moves: animationsOf(chip.element()),
         phase: () => number(chip.element(), '--phase'),
         slices: () => Array.fromIterable(chip.element().querySelectorAll('[data-part]')).map((part) => number(part, '--staggered-phase')),
@@ -47,10 +47,10 @@ it.effect(
 it.effect(
     'rises for focus by key and falls once it moves on',
     Effect.fnUntraced(function* () {
-        const { keys, phase } = yield* open(PhaseCases.focus, 'system');
-        yield* keys('{Tab}');
+        const { keyboard, phase } = yield* open(PhaseCases.focus, 'system');
+        yield* keyboard('{Tab}');
         yield* settles(phase, 1);
-        yield* keys('{Shift>}{Tab}{/Shift}');
+        yield* keyboard('{Shift>}{Tab}{/Shift}');
         yield* settles(phase, 0);
     }),
 );

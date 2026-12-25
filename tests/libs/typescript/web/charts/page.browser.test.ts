@@ -8,8 +8,8 @@ import { Effect, Number } from 'effect';
 import { userEvent } from 'vitest/browser';
 import { CandlesCases } from '#/candles.cases';
 import { DonutCases } from '#/donut.cases';
-import { drawChart } from '#/fixtures/drawn-chart.browser';
-import { servedChart } from '#/fixtures/served-chart.browser';
+import { drawChart } from '#/fixtures/draw-chart.browser';
+import { serveChart } from '#/fixtures/serve-chart.browser';
 import { HeatmapCases } from '#/heatmap.cases';
 import { LiveLineCases } from '#/live-line.cases';
 import { ScatterCases } from '#/scatter.cases';
@@ -47,7 +47,7 @@ it.effect.each(
     }),
 );
 
-it.effect.each([servedChart(CandlesCases.autumn), servedChart(DonutCases.visits), servedChart(HeatmapCases.activity), servedChart(LiveLineCases.paused), servedChart(ScatterCases.symbols), servedChart(StackedBarCases.patterned)])(
+it.effect.each([serveChart(CandlesCases.autumn), serveChart(DonutCases.visits), serveChart(HeatmapCases.activity), serveChart(LiveLineCases.paused), serveChart(ScatterCases.symbols), serveChart(StackedBarCases.patterned)])(
     'adopts every element a server drew for $name',
     Effect.fnUntraced(function* ({ rendered, adopt }) {
         const { html, state } = yield* rendered;

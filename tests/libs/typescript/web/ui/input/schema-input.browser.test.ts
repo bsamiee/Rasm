@@ -25,20 +25,20 @@ const choose = Effect.fnUntraced(function* (label: string, option: string) {
 it.live(
     'fills a form nobody laid out, every kind of field through its own input, and sends typed values',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* openCase(SchemaInputCases.ltr);
+        const { keyboard, expectStatus } = yield* openCase(SchemaInputCases.ltr);
         yield* press(textbox('Recipient'));
-        yield* keys('Ada Lovelace ');
+        yield* keyboard('Ada Lovelace ');
         yield* Effect.promise(() => expect.element(textbox('Recipient')).toHaveValue('Ada Lovelace '));
         yield* press(textbox('Weight'));
-        yield* keys('12');
+        yield* keyboard('12');
         yield* press(page.getByRole('checkbox', { name: 'Insured' }));
         yield* choose('Speed', 'fast');
         yield* press(page.getByRole('checkbox', { name: 'Tuesday' }));
         yield* choose('Delivery', 'door');
         yield* press(textbox('Street'));
-        yield* keys('Rue 1');
+        yield* keyboard('Rue 1');
         yield* press(button('Send'));
-        yield* reads('Submitted', 'Ada Lovelace 12 true fast Tuesday A+B door');
+        yield* expectStatus('Submitted', 'Ada Lovelace 12 true fast Tuesday A+B door');
         yield* Effect.promise(() => expect.element(textbox('Recipient')).toHaveValue('Ada Lovelace'));
     }, Effect.scoped),
 );
@@ -46,14 +46,14 @@ it.live(
 it.live(
     'keeps the focus among the rows as one is removed and one is added',
     Effect.fnUntraced(function* () {
-        const { focused } = yield* openCase(SchemaInputCases.ltr);
+        const { expectFocus } = yield* openCase(SchemaInputCases.ltr);
         yield* press(button('Remove: Parcels 1'));
         yield* Effect.promise(() => expect.element(textbox('Code')).toHaveValue('B'));
-        yield* focused(textbox('Code'));
+        yield* expectFocus(textbox('Code'));
         yield* press(button('Remove: Parcels 1'));
-        yield* focused(button('Add'));
+        yield* expectFocus(button('Add'));
         yield* press(button('Add'));
-        yield* focused(textbox('Code'));
+        yield* expectFocus(textbox('Code'));
     }, Effect.scoped),
 );
 

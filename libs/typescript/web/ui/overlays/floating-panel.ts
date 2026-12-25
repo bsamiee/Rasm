@@ -25,9 +25,9 @@ const Position = Schema.Struct({ x: Schema.Finite, y: Schema.Finite });
 
 const directions: Record.ReadonlyRecord<string, (typeof Position)['Type']> = { ArrowUp: { x: 0, y: -1 }, ArrowDown: { x: 0, y: 1 }, ArrowLeft: { x: -1, y: 0 }, ArrowRight: { x: 1, y: 0 } };
 
-const Message = UiSchema.TaggedEnum({ Moved: { place: Position }, PressedArrow: { direction: Position, isLargeStep: Schema.Boolean }, ToggledContent: {}, ToggledWindow: {}, RequestedOpen: { open: Schema.Boolean } });
+const Message = UiSchema.TaggedEnum({ Moved: { position: Position }, PressedArrow: { direction: Position, isLargeStep: Schema.Boolean }, ToggledContent: {}, ToggledWindow: {}, RequestedOpen: { open: Schema.Boolean } });
 
-const Events = UiSchema.TaggedEnum({ Moved: { place: Position }, RequestedOpen: { open: Schema.Boolean } });
+const Events = UiSchema.TaggedEnum({ Moved: { position: Position }, RequestedOpen: { open: Schema.Boolean } });
 
 const WindowProps = Schema.Struct({ view: Schema.declare((view): view is () => View.Input<unknown> => Predicate.isFunction(view)), locale: Schema.optional(Locale), title: Schema.String });
 
@@ -41,8 +41,8 @@ interface Options<Msg, R> extends StyleOptions {
     readonly onOpen?: ((open: boolean) => Msg) | undefined;
     readonly summary?: View.Input<Msg, R>;
     readonly placement?: `${'top' | 'bottom'}-${'start' | 'center' | 'end'}` | 'start' | 'center' | 'end' | undefined;
-    readonly place?: (typeof Position)['Type'] | undefined;
-    readonly onPlace?: ((place: (typeof Position)['Type']) => Msg) | undefined;
+    readonly position?: (typeof Position)['Type'] | undefined;
+    readonly onMove?: ((position: (typeof Position)['Type']) => Msg) | undefined;
     readonly detachable?: boolean | undefined;
     readonly children: () => View.Input<Msg, R>;
 }
@@ -53,18 +53,18 @@ const HeaderRef = Html.ref('PanelHeader', 'div');
 
 const StatefulDialog = popup(Dialog, DialogProps.mapFields(Struct.assign(popup.fields)));
 
-const Move = Command.make('PanelMove', { args: { place: Position, direction: Position, isLargeStep: Schema.Boolean } }, ({ place, direction, isLargeStep }) =>
+const Move = Command.make('PanelMove', { args: { position: Position, direction: Position, isLargeStep: Schema.Boolean } }, ({ position, direction, isLargeStep }) =>
     Renderer.Refs.use((refs) => refs.lookup(HeaderRef)).pipe(
         Effect.map((element) => {
             const closest = (part: string) => Option.flatMapNullishOr(element, (header) => header.closest<HTMLElement>(`[part~='${part}']`));
             return Option.match(Option.all({ header: element, panel: closest('Panel-frame'), viewport: closest('Panel-viewport') }), {
-                onNone: () => Message.Moved({ place }),
+                onNone: () => Message.Moved({ position }),
                 onSome: ({ header, panel, viewport }) => {
                     const step = isLargeStep ? { x: panel.offsetWidth, y: panel.offsetHeight } : { x: header.offsetHeight, y: header.offsetHeight };
                     return Message.Moved({
-                        place: {
-                            x: Number.clamp(place.x + direction.x * step.x, { minimum: -panel.offsetLeft, maximum: viewport.clientWidth - panel.offsetWidth - panel.offsetLeft }),
-                            y: Number.clamp(place.y + direction.y * step.y, { minimum: -panel.offsetTop, maximum: viewport.clientHeight - panel.offsetHeight - panel.offsetTop }),
+                        position: {
+                            x: Number.clamp(position.x + direction.x * step.x, { minimum: -panel.offsetLeft, maximum: viewport.clientWidth - panel.offsetWidth - panel.offsetLeft }),
+                            y: Number.clamp(position.y + direction.y * step.y, { minimum: -panel.offsetTop, maximum: viewport.clientHeight - panel.offsetHeight - panel.offsetTop }),
                         },
                     });
                 },
@@ -74,7 +74,7 @@ const Move = Command.make('PanelMove', { args: { place: Position, direction: Pos
 );
 
 const openWindow = (opener: Window, size: { readonly width: number; readonly height: number }) =>
-    Effect.tryPromise({ try: () => opener.documentPictureInPicture.requestWindow(size), catch: UiError.from({ _tag: 'Refused' }, 'documentPictureInPicture') }).pipe(
+    Effect.tryPromise({ try: () => opener.documentPictureInPicture.requestWindow(size), catch: UiError.from({ _tag: 'Rejected' }, 'documentPictureInPicture') }).pipe(
         Effect.catch(() =>
             Effect.flatMap(
                 Effect.sync(() => opener.open('', '', `popup,width=${size.width},height=${size.height}`)),
@@ -139,17 +139,17 @@ const ShowInWindow: <Msg, R>(props: Omit<(typeof WindowProps)['Type'], 'view'> &
     ),
 );
 
-const Panel = Html.component({ name: 'Panel', props: Schema.Struct({ open: Schema.optional(Schema.Boolean), place: Schema.optional(Position) }), model: Schema.Struct({ place: Position, isCollapsed: Schema.Boolean, isDetached: Schema.Boolean }), message: Message, events: Events, restore: false }).make({
-    init: ({ props }) => ({ place: props.place ?? { x: 0, y: 0 }, isCollapsed: false, isDetached: false }),
-    onPropsChange: ({ place }, previous) => (place === undefined || (place.x === previous.place?.x && place.y === previous.place.y) ? undefined : Message.Moved({ place })),
+const Panel = Html.component({ name: 'Panel', props: Schema.Struct({ open: Schema.optional(Schema.Boolean), position: Schema.optional(Position) }), model: Schema.Struct({ position: Position, isCollapsed: Schema.Boolean, isDetached: Schema.Boolean }), message: Message, events: Events, restore: false }).make({
+    init: ({ props }) => ({ position: props.position ?? { x: 0, y: 0 }, isCollapsed: false, isDetached: false }),
+    onPropsChange: ({ position }, previous) => (position === undefined || (position.x === previous.position?.x && position.y === previous.position.y) ? undefined : Message.Moved({ position })),
     update: {
-        Moved: ($, { place }) => (place.x === $.model.place.x && place.y === $.model.place.y ? $.model : $.evolve({ place: () => place }).emit(Events.Moved({ place }))),
-        PressedArrow: ($, { direction, isLargeStep }) => $.run(Move.make({ place: $.model.place, direction, isLargeStep })),
+        Moved: ($, { position }) => (position.x === $.model.position.x && position.y === $.model.position.y ? $.model : $.evolve({ position: () => position }).emit(Events.Moved({ position }))),
+        PressedArrow: ($, { direction, isLargeStep }) => $.run(Move.make({ position: $.model.position, direction, isLargeStep })),
         ToggledContent: ($) => $.evolve({ isCollapsed: !$.model.isCollapsed }),
         ToggledWindow: ($) => $.evolve({ isDetached: !$.model.isDetached }),
         RequestedOpen: ($, { open }) => $.evolve({ isDetached: open && $.model.isDetached }).emit(Events.RequestedOpen({ open })),
     },
-    parts: (p, { place, isCollapsed, isDetached }) =>
+    parts: (p, { position, isCollapsed, isDetached }) =>
         p.child(StatefulDialog, {
             props: { ...Struct.pick(p.props, ['open']), modal: false, topLayer: false, disablePointerDismissal: true },
             onEmit: { RequestedOpen: () => Message.RequestedOpen({ open: true }), RequestedClose: () => Message.RequestedOpen({ open: false }), Settled: () => undefined },
@@ -159,8 +159,8 @@ const Panel = Html.component({ name: 'Panel', props: Schema.Struct({ open: Schem
                 isDetached,
                 frame: p.part('div', (b) =>
                     b
-                        .style({ '--drag-x': `${place.x}px`, '--drag-y': `${place.y}px` })
-                        .onMount(Drag({ handle: "[part~='Panel-header']", offset: place, bounds: { _tag: 'Within', selector: "[part~='Panel-viewport']" } }).pipe(Mount.map((event) => (event._tag === 'Released' ? Message.Moved({ place: event.target }) : Component.noop)))),
+                        .style({ '--drag-x': `${position.x}px`, '--drag-y': `${position.y}px` })
+                        .onMount(Drag({ handle: "[part~='Panel-header']", offset: position, bounds: { _tag: 'Within', selector: "[part~='Panel-viewport']" } }).pipe(Mount.map((event) => (event._tag === 'Released' ? Message.Moved({ position: event.target }) : Component.noop)))),
                 ),
                 header: p.part('div', (b) => b.ref(HeaderRef)),
                 move: p.part('button', (b) => b.attr('type', 'button').on('keydown', ({ key, shift }) => Option.getOrUndefined(Option.map(Record.get(directions, key), (direction) => Message.PressedArrow({ direction, isLargeStep: shift }))), { preventDefault: true })),
@@ -173,13 +173,13 @@ const Panel = Html.component({ name: 'Panel', props: Schema.Struct({ open: Schem
 const DecoratedPanel = decorate(Panel);
 
 const FloatingPanel = <Msg, R = never>(h: Localized<Msg>, options: Options<Msg, R>) => {
-    const { key, title, trigger, onOpen, summary, placement = 'center', onPlace, detachable = false, children } = options;
+    const { key, title, trigger, onOpen, summary, placement = 'center', onMove, detachable = false, children } = options;
     const text = texts(h.reads.locale);
     const drawButton = (label: string) => decorate(h.button.attr('aria-label', label), 'button', { size: 'xs', variant: 'ghost', shape: 'square' });
     return DecoratedPanel(h, {
         ...(key !== undefined && { key }),
-        props: Struct.pick(options, ['open', 'place']),
-        onEmit: { Moved: ({ place }) => onPlace?.(place), RequestedOpen: ({ open }) => onOpen?.(open) },
+        props: Struct.pick(options, ['open', 'position']),
+        onEmit: { Moved: ({ position }) => onMove?.(position), RequestedOpen: ({ open }) => onOpen?.(open) },
         view: (panel) => {
             const detachButton = panel.detach(drawButton(text.detach));
             const windowButton = panel.isDetached ? detachButton.onMount(ShowInWindow({ view: children, locale: h.reads.locale, title })) : detachButton;

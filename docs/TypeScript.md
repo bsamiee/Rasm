@@ -229,8 +229,8 @@ it.effect.prop(
 - Apps run one list of cases on each built host, as Vitest's own pool loads an app into a Worker already running
 - `builtApp(import.meta.resolve('<package>/package.json'))` of `@rasm/testing/built-app` answers the `root` of an app or extension and the `outDir` of its build
 - `startApp({ outDir, bundle: App.bundle, env })` starts a built Node server on a free port
-- `startWorker({ root, state, env })` starts a built Worker in `workerd` over a copy of its output
-- Both answer a `client` for that address and the lines their app wrote (`written`), and a line no case reads fails its case
+- `startWorkerd({ root, state, env })` starts a built Worker in `workerd` over a copy of its output
+- Both answer a `client` for that address and the lines their app wrote (`takeLines`), and a line no case reads fails its case
 - `implicitDependencies` of a suite names its app, so `test` builds that app first
 
 [CLAUDE_CODE]: `@rasm/testing-claude-mods/<name>` runs a built plugin in Claude Code itself, headless and without an account:

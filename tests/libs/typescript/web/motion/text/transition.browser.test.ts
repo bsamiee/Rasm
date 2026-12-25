@@ -160,7 +160,7 @@ it.effect(
     'hides the text under its pieces',
     Effect.fnUntraced(function* () {
         const { status, next, at } = yield* open(TextTransitionCases.replaced);
-        const colors = Effect.map(pixelsOf(status), (picture) => new Set(picture.every(1).map(String)).size);
+        const colors = Effect.map(pixelsOf(status), (picture) => new Set(picture.sample(1).map(String)).size);
         const plain = yield* colors;
         yield* next;
         yield* at(LENGTH / 4);
@@ -213,10 +213,10 @@ it.effect(
         yield* next;
         yield* at(LENGTH / 4);
         yield* emulateMedia({ media: 'print' });
-        const printed = (yield* pixelsOf(status)).every(1);
+        const printed = (yield* pixelsOf(status)).sample(1);
         status.querySelector(LAYER)?.remove();
         CSS.highlights.get('moving-text')?.clear();
 
-        assert.deepStrictEqual(printed, (yield* pixelsOf(status)).every(1));
+        assert.deepStrictEqual(printed, (yield* pixelsOf(status)).sample(1));
     }),
 );

@@ -31,15 +31,15 @@ const startApp = Effect.fnUntraced(function* ({ outDir, bundle, env }: { readonl
     );
     const origin = `http://127.0.0.1:${port}`;
     const client = HttpClient.mapRequest(yield* HttpClient.HttpClient, HttpClientRequest.prependUrl(origin));
-    const written = Queue.clear(lines);
+    const takeLines = Queue.clear(lines);
     yield* client.get('/').pipe(
         Effect.repeat({ until: ({ status }) => status !== 503, schedule: Schedule.upTo(Schedule.spaced('10 millis'), { duration: '10 seconds' }) }),
         Effect.filterOrElse(
             ({ status }) => status !== 503,
-            ({ text }) => Effect.flatMap(Effect.all([text, written]), ([body, left]) => Effect.fail(failure(`answers 503 for 10 seconds: ${body}`, left))),
+            ({ text }) => Effect.flatMap(Effect.all([text, takeLines]), ([body, left]) => Effect.fail(failure(`answers 503 for 10 seconds: ${body}`, left))),
         ),
     );
-    return { origin, client, written };
+    return { origin, client, takeLines };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -24,21 +24,21 @@ const test = Workspace.it.extend('launchTask', ({ workspace }) => async ({ launc
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('launched tasks', () => {
-    const sampling = { flags: ['--shuffle-seed'], environment: 'SUITE_SEED' };
+    const randomSeed = { flags: ['--shuffle-seed'], environment: 'SUITE_SEED' };
 
     test.for([
         { case: 'a word', overrides: { __unparsed__: ['--seed', '17', '--only', 'a'] } },
         { case: 'a word holding its value', overrides: { __unparsed__: ['--seed=17', '--only', 'a'] } },
         { case: 'an option', overrides: { seed: 17, __unparsed__: ['--seed=17', '--only', 'a'] } },
     ])('take the seed the run states as $case, in the flag and the variable of the tool', async ({ overrides }, { launchTask }) => {
-        const { words, environment } = await launchTask({ launch: { sampling }, overrides });
+        const { words, environment } = await launchTask({ launch: { randomSeed }, overrides });
 
         expect([words, environment['SUITE_SEED']]).toStrictEqual([['--shuffle-seed=17', '--only', 'a'], '17']);
     });
 
     test('draw one seed from the hash of the task, the same on every run of it', async ({ launchTask }) => {
-        const first = await launchTask({ launch: { sampling } });
-        const second = await launchTask({ launch: { sampling } });
+        const first = await launchTask({ launch: { randomSeed } });
+        const second = await launchTask({ launch: { randomSeed } });
 
         expect(first.words).toStrictEqual([expect.stringMatching(/^--shuffle-seed=\d+$/v)]);
         expect(second.words).toStrictEqual(first.words);

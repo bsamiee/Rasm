@@ -82,7 +82,7 @@ class PanZoomTransform extends Schema.Class<PanZoomTransform, { readonly brand: 
         return this.#limit(bounds, viewport, (overscroll, length) => rubberBand?.clamp(overscroll, EDGE, length).value ?? 0);
     }
     withoutResistance(bounds: Option.Option<Box>, viewport: Size, rubberBand?: RubberBand): PanZoomTransform {
-        return this.#limit(bounds, viewport, (offset, length) => rubberBand?.pull(offset, EDGE, length) ?? offset);
+        return this.#limit(bounds, viewport, (offset, length) => rubberBand?.invert(offset, EDGE, length) ?? offset);
     }
     #limit(bounds: Option.Option<Box>, viewport: Size, overscroll: (distance: number, length: number) => number): PanZoomTransform {
         return Option.match(bounds, {

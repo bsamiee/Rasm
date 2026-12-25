@@ -2,7 +2,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { SshConnection } from '@rasm/ssh/connection';
 import { SshError } from '@rasm/ssh/errors';
-import { fakeControlMaster } from '@rasm/testing/ssh/fake-control-master';
+import { fakeControlMaster } from '@rasm/testing/fake-control-master';
 import { Array, Bytes, Deferred, Effect, Exit, FileSystem, Option, Queue, Redacted, Schema, Stream } from 'effect';
 import { ChildProcess } from 'effect/process';
 

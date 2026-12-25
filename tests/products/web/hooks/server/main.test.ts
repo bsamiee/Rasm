@@ -7,7 +7,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { builtApp } from '@rasm/testing/built-app';
 import { startApp } from '@rasm/testing/server/start-app';
-import { startWorker } from '@rasm/testing/server/start-worker';
+import { startWorkerd } from '@rasm/testing/server/start-workerd';
 import { App } from '@rasm/web-hosting/app';
 import { Cause, Context, DateTime, Effect, FileSystem, Layer, Record, Schedule, Schema, Struct } from 'effect';
 import { HttpBody } from 'effect/http';
@@ -41,7 +41,7 @@ const hosts = {
         return { client, items: Effect.flatMap(query(file, "SELECT id, attempts, state = 'completed' AS completed FROM effect_queue ORDER BY id"), decodeItems) };
     }),
     workerd: Effect.fnUntraced(function* (folder: string) {
-        const { client } = yield* startWorker({ root: app.root, state: folder, env: { LOG_LEVEL: 'warning', TAILSCALE_WEBHOOK_SECRET: secret } });
+        const { client } = yield* startWorkerd({ root: app.root, state: folder, env: { LOG_LEVEL: 'warning', TAILSCALE_WEBHOOK_SECRET: secret } });
         return {
             client,
             items: Effect.flatMap(

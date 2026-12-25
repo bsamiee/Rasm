@@ -22,7 +22,7 @@ const Entries = {
         h: Localized<Msg>,
         options: {
             readonly entries: readonly (typeof Portfolio.Entry)['Type'][];
-            readonly last: (typeof Portfolio.Entry)['Type']['id'] | null;
+            readonly lastOpenedId: (typeof Portfolio.Entry)['Type']['id'] | null;
             readonly rowRef: Renderer.Ref<HTMLButtonElement>;
             readonly isLocked: (keys: ReadonlySet<string>) => boolean;
             readonly onSelect: (id: (typeof Portfolio.Entry)['Type']['id']) => Msg;
@@ -30,7 +30,7 @@ const Entries = {
             readonly onRemove: (prompt: ReturnType<typeof Labels.confirm>, keys: readonly string[]) => Msg;
         },
     ) => {
-        const { entries, last, rowRef, isLocked, onSelect, onReorder, onRemove } = options;
+        const { entries, lastOpenedId, rowRef, isLocked, onSelect, onReorder, onRemove } = options;
         return h.div.class('editor-sequence').children(
             EntryList(h, {
                 key: 'entries',
@@ -50,7 +50,7 @@ const Entries = {
                         .children(
                             Button(h, { element: h.button.ref(rowRef.at(entry.id)), onPress: onSelect(entry.id) })
                                 .class('entry-open')
-                                .attr('aria-pressed', `${last === entry.id}`)
+                                .attr('aria-pressed', `${lastOpenedId === entry.id}`)
                                 .children(Portfolio.Entry.label(entry), h.span.class('meta', 'meta-line').children(Labels.format.count(entry.compositions.length, { one: 'composition', other: 'compositions' }))),
                             Button(h, { props: { disabled: isLocked(new Set([entry.id])) }, onPress: onRemove(removeConfirmation, [entry.id]) })
                                 .class('button', 'button-ghost')

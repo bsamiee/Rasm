@@ -14,13 +14,13 @@ const texts = translate('en', { back: 'Back', next: 'Next', done: 'Done' }, { ar
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Ending = Schema.Literals(['finished', 'dismissed']);
+const Outcome = Schema.Literals(['finished', 'dismissed']);
 
 const Direction = Schema.Literals([1, -1]);
 
 const Message = UiSchema.TaggedEnum({ RequestedStep: { start: Schema.Int, direction: Direction }, FoundStep: { step: Schema.NullOr(Schema.Int), direction: Direction }, Dismissed: {} });
 
-const Events = UiSchema.TaggedEnum({ Stepped: { step: Schema.NullOr(Schema.Int), ending: Schema.optionalKey(Ending) } });
+const Events = UiSchema.TaggedEnum({ Stepped: { step: Schema.NullOr(Schema.Int), outcome: Schema.optionalKey(Outcome) } });
 
 interface Step<Msg, R> extends Pick<(typeof PopoverProps)['Type'], 'side' | 'align'> {
     readonly target: string;
@@ -33,7 +33,7 @@ interface Options<Msg, R> extends StyleOptions {
     readonly label: string;
     readonly steps: Array.NonEmptyReadonlyArray<Step<Msg, R>>;
     readonly step?: number | null | undefined;
-    readonly onStep?: ((step: number | null, ending?: (typeof Ending)['Type']) => Msg) | undefined;
+    readonly onStep?: ((step: number | null, outcome?: (typeof Outcome)['Type']) => Msg) | undefined;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -52,15 +52,15 @@ const FindStep = Command.make('TourFindStep', { args: { targets: Schema.Array(Sc
 );
 
 const AnchorSpotlight = Mount.makeStream('TourAnchorSpotlight', { args: { target: Schema.String } }, (node: HTMLElement, args, changes) => {
-    const styleOf = (target: string | undefined) => node.ownerDocument.getElementById(target ?? '')?.style;
+    const getStyle = (target: string | undefined) => node.ownerDocument.getElementById(target ?? '')?.style;
     return track<{ readonly target: string }, string | undefined, never>(
         {
             initial: undefined,
             listeners: [],
             onFlush: (_, { target }) => ({ state: target }),
             draw: (target, previousTarget) => {
-                (target === previousTarget ? undefined : styleOf(previousTarget))?.removeProperty('anchor-name');
-                styleOf(target)?.setProperty('anchor-name', '--tour-target');
+                (target === previousTarget ? undefined : getStyle(previousTarget))?.removeProperty('anchor-name');
+                getStyle(target)?.setProperty('anchor-name', '--tour-target');
             },
         },
         args,
@@ -79,7 +79,7 @@ const Tour = Html.component({ name: 'Tour', props: Schema.Struct({ targets: Sche
         FoundStep: ($, { step, direction }) => {
             const { currentStep, latestStep } = $.model;
             const isClosedByOwner = $.props.step === null;
-            const finish = () => $.set({ currentStep: null, latestStep }).emit(...(isClosedByOwner ? [] : [Events.Stepped({ step: null, ending: 'finished' })]));
+            const finish = () => $.set({ currentStep: null, latestStep }).emit(...(isClosedByOwner ? [] : [Events.Stepped({ step: null, outcome: 'finished' })]));
             return step === currentStep || (step === null && direction === -1 && !isClosedByOwner)
                 ? $.model
                 : Option.match(Option.fromNullishOr(step), {
@@ -90,7 +90,7 @@ const Tour = Html.component({ name: 'Tour', props: Schema.Struct({ targets: Sche
                               .emit(Events.Stepped({ step: next })),
                   });
         },
-        Dismissed: ($) => $.set({ ...$.model, currentStep: null }).emit(Events.Stepped({ step: null, ending: 'dismissed' })),
+        Dismissed: ($) => $.set({ ...$.model, currentStep: null }).emit(Events.Stepped({ step: null, outcome: 'dismissed' })),
     },
     parts: (p, { currentStep, latestStep }) => {
         const { targets } = p.props;
@@ -118,7 +118,7 @@ const OverlayTour = <Msg, R = never>(h: Localized<Msg>, options: Options<Msg, R>
     return DecoratedTour(h, {
         ...(key !== undefined && { key }),
         props: { targets: steps.map(Struct.get('target')), step: options.step },
-        onEmit: { Stepped: ({ step, ending }) => onStep?.(step, ending) },
+        onEmit: { Stepped: ({ step, outcome }) => onStep?.(step, outcome) },
         view: (tour) => {
             const { title, children } = steps[tour.step] ?? steps[0];
             const position = sharedText.position({ position: tour.step + 1, count: steps.length });

@@ -9,15 +9,15 @@ import { ReservedKeysCases } from '#/keyboard/reserved.cases';
 it.live(
     'says what the browser gave, the full screen and its keys, and leaves shortcuts working in it',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* openCase(ReservedKeysCases.deck);
+        const { keyboard, expectStatus } = yield* openCase(ReservedKeysCases.deck);
         yield* Effect.addFinalizer(() => Effect.promise(() => (document.fullscreenElement === null ? Promise.resolve() : document.exitFullscreen())));
         yield* Effect.promise(() => userEvent.click(page.getByRole('button', { name: 'Present' })));
-        yield* reads('Reports', /./v);
+        yield* expectStatus('Reports', /./v);
         const surface = { chromium: 'fullscreen', firefox: 'locked', webkit: 'fullscreen' }[server.browser] ?? '';
         const given = document.fullscreenElement === null ? 'refused' : surface;
-        yield* reads('Reports', given);
+        yield* expectStatus('Reports', given);
         assert.include([null, 'main'], document.fullscreenElement?.localName ?? null);
-        yield* keys('n');
-        yield* reads('Reports', `${given} next`);
+        yield* keyboard('n');
+        yield* expectStatus('Reports', `${given} next`);
     }),
 );

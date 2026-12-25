@@ -4,7 +4,7 @@ import { runProcess } from '@rasm/process/run';
 import { SshClient } from '@rasm/ssh/client';
 import { Destination } from '@rasm/ssh/destination';
 import { SshKey } from '@rasm/ssh/key';
-import { fakeControlMaster } from '@rasm/testing/ssh/fake-control-master';
+import { fakeControlMaster } from '@rasm/testing/fake-control-master';
 import { Array, Effect, Equal, FileSystem, Order, Path, Record, Result, Schema, SchemaIssue, Struct } from 'effect';
 import { ChildProcess } from 'effect/process';
 

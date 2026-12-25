@@ -26,7 +26,7 @@ const open = Effect.fnUntraced(function* (state: keyof typeof EdgeScrollCases, {
     const panel = page.getByTestId('panel').element();
     yield* Effect.sync(() => panel instanceof HTMLDialogElement && panel[by]());
     const scrolled = () => [...document.querySelectorAll<HTMLElement>('[data-testid]'), document.documentElement].flatMap((element) => (element.scrollTop === 0 && element.scrollLeft === 0 ? [] : [element.dataset['testid'] ?? 'page']));
-    return { ...opened, scrolled, drag: (from: readonly [number, number], ...to: readonly (readonly [number, number])[]) => opened.point({ coords: { x: from[0], y: from[1] }, keys: '[MouseLeft>]' }, ...to.map(([x, y]) => ({ coords: { x, y } }))) };
+    return { ...opened, scrolled, drag: (from: readonly [number, number], ...to: readonly (readonly [number, number])[]) => opened.pointer({ coords: { x: from[0], y: from[1] }, keys: '[MouseLeft>]' }, ...to.map(([x, y]) => ({ coords: { x, y } }))) };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -34,46 +34,46 @@ const open = Effect.fnUntraced(function* (state: keyof typeof EdgeScrollCases, {
 it.live(
     'holds a list still until the pointer nears an edge, then pulls it to its end, past the edge too',
     Effect.fnUntraced(function* () {
-        const { drag, point, scrolled } = yield* open('board');
+        const { drag, pointer, scrolled } = yield* open('board');
         const list = column.element();
         yield* drag([100, 190], [100, 180], [100, 165]);
         yield* rest;
         assert.deepStrictEqual(scrolled(), []);
-        yield* point({ coords: { x: 100, y: 195 } });
+        yield* pointer({ coords: { x: 100, y: 195 } });
         yield* Effect.promise(() => expect.poll(() => list.scrollTop).toBeGreaterThan(20));
-        yield* point({ coords: { x: 100, y: 300 } });
+        yield* pointer({ coords: { x: 100, y: 300 } });
         yield* Effect.promise(() => expect.poll(() => list.scrollHeight - list.clientHeight - list.scrollTop, { timeout: 20_000 }).toBeLessThan(1));
-        yield* point({ keys: '[/MouseLeft]' });
+        yield* pointer({ keys: '[/MouseLeft]' });
     }),
 );
 
 it.live(
     'reports the pointer again where it rests when the list turns by the wheel',
     Effect.fnUntraced(function* () {
-        const { drag, point, reads } = yield* open('board');
+        const { drag, pointer, expectStatus } = yield* open('board');
         yield* drag([100, 90], [100, 95], [100, 100]);
-        yield* reads('Row', '0.2');
+        yield* expectStatus('Row', '0.2');
         yield* Effect.sync(() => column.element().scrollBy(0, 200));
-        yield* reads('Row', '0.7');
-        yield* point({ keys: '[/MouseLeft]' });
+        yield* expectStatus('Row', '0.7');
+        yield* pointer({ keys: '[/MouseLeft]' });
     }),
 );
 
 it.live(
     'hands a slow pull to what lies around a list once that has come to its end',
     Effect.fnUntraced(function* () {
-        const { drag, point, scrolled } = yield* open('tall');
+        const { drag, pointer, scrolled } = yield* open('tall');
         yield* Effect.sync(() => column.element().scrollTo(0, column.element().scrollHeight));
         yield* drag([100, 200], [100, 340]);
         yield* Effect.promise(() => expect.poll(scrolled).toEqual(['column 0', 'page']));
-        yield* point({ keys: '[/MouseLeft]' });
+        yield* pointer({ keys: '[/MouseLeft]' });
     }),
 );
 
 it.live(
     'glides over a board that snaps from column to column, and lets it snap again after the drag',
     Effect.fnUntraced(function* () {
-        const { drag, point } = yield* open('snapping');
+        const { drag, pointer } = yield* open('snapping');
         const board = page.getByTestId('board').element();
         yield* drag([200, 100], [300, 100], [390, 100]);
         const places = yield* Effect.replicateEffect(
@@ -83,7 +83,7 @@ it.live(
             ),
             20,
         );
-        yield* point({ keys: '[/MouseLeft]' });
+        yield* pointer({ keys: '[/MouseLeft]' });
         const furthest = Number.ReducerMax.combineAll(Array.zipWith(places, places.slice(1), (one, next) => next - one));
         assert.isAbove(furthest, 0);
         assert.isBelow(furthest, 200);
@@ -105,12 +105,12 @@ it.live.each([
 ] as const)(
     'pulls $scrolls by a drag from $from to $to, $state $by $overflow',
     Effect.fnUntraced(function* ({ state, from, to, scrolls, ...opening }) {
-        const { drag, point, scrolled } = yield* open(state, opening);
+        const { drag, pointer, scrolled } = yield* open(state, opening);
         assert.deepStrictEqual(scrolled(), []);
         yield* drag(from, to);
         yield* Effect.promise(() => expect.poll(scrolled).toEqual(scrolls));
         yield* rest;
         assert.deepStrictEqual<readonly string[]>(scrolled(), scrolls);
-        yield* point({ keys: '[/MouseLeft]' });
+        yield* pointer({ keys: '[/MouseLeft]' });
     }),
 );

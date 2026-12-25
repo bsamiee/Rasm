@@ -2,7 +2,7 @@ import 'virtual:@rasm/web-ui/theme.css';
 import { assert, it, vi } from '@effect/vitest';
 import { Array, Effect, MutableRef, Number } from 'effect';
 import { userEvent } from 'vitest/browser';
-import { drawChart } from '#/fixtures/drawn-chart.browser';
+import { drawChart } from '#/fixtures/draw-chart.browser';
 import { LineCases } from '#/line.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------

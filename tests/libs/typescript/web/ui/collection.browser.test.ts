@@ -32,13 +32,13 @@ it.effect.each([['selectable'], ['clickable'], ['linked'], ['plain'], ['grouped'
 it.effect(
     'walks, chooses and extends by keys, and passes over a row that is locked',
     Effect.fnUntraced(function* () {
-        const { keys } = yield* openCase(CollectionCases.selectable);
+        const { keyboard } = yield* openCase(CollectionCases.selectable);
         yield* Effect.promise(() => page.getByRole('searchbox').click());
-        yield* keys('{ArrowDown}');
+        yield* keyboard('{ArrowDown}');
         yield* expectFocus('Ann');
-        yield* keys(' ');
+        yield* keyboard(' ');
         yield* expectLog('a');
-        yield* keys('{Shift>}{ArrowDown}{ArrowDown}{/Shift}');
+        yield* keyboard('{Shift>}{ArrowDown}{ArrowDown}{/Shift}');
         yield* expectLog('a c');
         yield* Effect.promise(() => expect.element(row('Bo')).toHaveAttribute('aria-disabled', 'true'));
         yield* Effect.promise(() => page.getByRole('checkbox', { name: 'Select all' }).click());
@@ -52,13 +52,13 @@ it.effect(
 it.effect(
     'keeps what is chosen while a search hides it, says so, and lets go of rows that are gone',
     Effect.fnUntraced(function* () {
-        const { container, keys } = yield* openCase(CollectionCases.selectable);
+        const { container, keyboard } = yield* openCase(CollectionCases.selectable);
         yield* Effect.promise(() => page.getByRole('checkbox', { name: 'Select Ann' }).click());
         yield* Effect.promise(() => page.getByRole('searchbox').click());
-        yield* keys('cy');
+        yield* keyboard('cy');
         yield* expectItems(container, ['Cy 10', 'Cy 9']);
         yield* Effect.promise(() => expect.element(page.getByText('1 selected, 1 hidden')).toBeVisible());
-        yield* keys('{Escape}');
+        yield* keyboard('{Escape}');
         yield* expectItems(container, ['Ann', 'Bo', 'Cy 10', 'Cy 9']);
         yield* Effect.promise(() => page.getByRole('button', { name: 'Remove' }).click());
         yield* expectItems(container, ['Bo', 'Cy 10', 'Cy 9']);
@@ -69,19 +69,19 @@ it.effect(
 it.effect(
     'opens by a press, by Enter and from the search field, and chooses by a press with a modifier',
     Effect.fnUntraced(function* () {
-        const { keys, mod } = yield* openCase(CollectionCases.clickable);
+        const { keyboard, mod } = yield* openCase(CollectionCases.clickable);
         yield* Effect.promise(() => row('Ann').click());
         yield* expectLog('opened a');
-        yield* keys('{End}');
+        yield* keyboard('{End}');
         yield* expectFocus('Cy 9');
-        yield* keys('{Enter}');
+        yield* keyboard('{Enter}');
         yield* expectLog('opened d');
         yield* Effect.promise(() => row('Bo').click({ force: true }));
         yield* expectLog('opened d');
         yield* Effect.promise(() => row('Cy 10').click({ modifiers: [mod] }));
         yield* expectLog('c');
         yield* Effect.promise(() => page.getByRole('searchbox').click());
-        yield* keys('cy 9{Enter}');
+        yield* keyboard('cy 9{Enter}');
         yield* expectLog('opened d');
     }),
 );
@@ -89,13 +89,13 @@ it.effect(
 it.effect(
     'is a link where a row has an address, and focus rests on the link',
     Effect.fnUntraced(function* () {
-        const { keys } = yield* openCase(CollectionCases.linked);
+        const { keyboard } = yield* openCase(CollectionCases.linked);
         const link = page.getByRole('link', { name: 'Ann' });
         yield* Effect.promise(() => expect.element(link).toHaveAttribute('href', '#a'));
         yield* Effect.promise(() => page.getByRole('searchbox').click());
-        yield* keys('{ArrowDown}');
+        yield* keyboard('{ArrowDown}');
         yield* Effect.promise(() => expect.element(link).toHaveFocus());
-        yield* keys('{Enter}');
+        yield* keyboard('{Enter}');
         yield* Effect.promise(() => expect.poll(() => location.hash).toBe('#a'));
     }),
 );
@@ -103,7 +103,7 @@ it.effect(
 it.effect(
     'draws every column of a board, one without cards too, and says which is full',
     Effect.fnUntraced(function* () {
-        const { container, keys } = yield* openCase(CollectionCases.board);
+        const { container, keyboard } = yield* openCase(CollectionCases.board);
         const columns = [...container.querySelectorAll<HTMLElement>(`[part~='Collection-heading']`)].map((heading) => [heading.textContent, Object.hasOwn(heading.dataset, 'full')]);
         assert.deepStrictEqual(columns, [
             ['Paid3 of 3', true],
@@ -111,11 +111,11 @@ it.effect(
             ['Refunded0 of 3', false],
         ]);
         yield* Effect.promise(() => page.getByRole('searchbox').click());
-        yield* keys('{ArrowDown}');
+        yield* keyboard('{ArrowDown}');
         yield* expectFocus('Ann');
-        yield* keys('{ArrowDown}');
+        yield* keyboard('{ArrowDown}');
         yield* expectFocus('Cy 10');
-        yield* keys('{ArrowUp}{ArrowRight}');
+        yield* keyboard('{ArrowUp}{ArrowRight}');
         yield* expectFocus('Bo');
     }),
 );
@@ -126,22 +126,22 @@ it.effect.each([
 ] as const)(
     'goes into and out of a branch by the arrows of the reader: %s',
     Effect.fnUntraced(function* ([state, inward, outward]) {
-        const { container, keys } = yield* openCase(CollectionCases[state]);
+        const { container, keyboard } = yield* openCase(CollectionCases[state]);
         yield* Effect.promise(() => page.getByRole('searchbox').click());
-        yield* keys('{ArrowDown}');
+        yield* keyboard('{ArrowDown}');
         yield* expectFocus('Plans');
-        yield* keys(`{${inward}}`);
+        yield* keyboard(`{${inward}}`);
         yield* expectFocus('Ground floor');
-        yield* keys(`{ArrowDown}{${outward}}`);
+        yield* keyboard(`{ArrowDown}{${outward}}`);
         yield* expectItems(container, ['Plans', 'Ground floor', 'Upper floors', 'Notes']);
-        yield* keys(`{${outward}}`);
+        yield* keyboard(`{${outward}}`);
         yield* expectFocus('Plans');
-        yield* keys(`{${outward}}`);
+        yield* keyboard(`{${outward}}`);
         yield* expectItems(container, ['Plans', 'Notes']);
-        yield* keys('{Enter}');
+        yield* keyboard('{Enter}');
         yield* expectLog('opened plans');
         yield* Effect.promise(() => page.getByRole('searchbox').click());
-        yield* keys('first');
+        yield* keyboard('first');
         yield* expectItems(container, ['Plans', 'Upper floors', 'First floor']);
         yield* Effect.promise(() => expect.element(row('Plans').getByRole('button', { expanded: true })).toBeInTheDocument());
     }),
@@ -167,7 +167,7 @@ it.effect(
 it.effect(
     'moves, hides, widens and brings back a column by keys and menus',
     Effect.fnUntraced(function* () {
-        const { container, keys } = yield* openCase(CollectionCases.table);
+        const { container, keyboard } = yield* openCase(CollectionCases.table);
         const headings = () => [...container.querySelectorAll(`[part~='CollectionTable-sort']`)].map(({ textContent }) => textContent);
         const menu = (name: string) => Effect.promise(() => page.getByRole('button', { name: `Options for ${name}` }).click());
         const press = (name: string) => Effect.promise(() => page.getByRole('button', { name, exact: true }).click());
@@ -184,7 +184,7 @@ it.effect(
             assert.instanceOf(element, HTMLElement);
             element.focus();
         });
-        yield* keys('{ArrowRight}');
+        yield* keyboard('{ArrowRight}');
         yield* Effect.promise(() => expect.element(edge).toHaveAttribute('aria-valuenow', `${Math.round(width + 16)}`));
         yield* press('Columns');
         yield* Effect.promise(() => page.getByRole('checkbox', { name: 'Status' }).click());
@@ -195,7 +195,7 @@ it.effect(
 it.live(
     'moves a row by keys from its handle, and says where it is on the way',
     Effect.fnUntraced(function* () {
-        const { container, keys } = yield* openCase(CollectionCases.movable);
+        const { container, keyboard } = yield* openCase(CollectionCases.movable);
         const handle = page.getByRole('button', { name: 'Move Ann' });
         const hears = (text: string) => Effect.promise(() => expect.poll(() => [...container.querySelectorAll(`[role='status']`)].map(({ textContent }) => textContent).join(' ')).toContain(text));
         yield* Effect.sync(() => {
@@ -203,15 +203,15 @@ it.live(
             assert.instanceOf(element, HTMLElement);
             element.focus();
         });
-        yield* keys('{Enter}');
+        yield* keyboard('{Enter}');
         yield* hears('Ann picked up, position 1 of 4.');
-        yield* keys('{ArrowDown}{ArrowDown}');
+        yield* keyboard('{ArrowDown}{ArrowDown}');
         yield* hears('Ann moved to position 3 of 4.');
-        yield* keys('{Enter}');
+        yield* keyboard('{Enter}');
         yield* expectItems(container, ['Bo', 'Cy 10', 'Ann', 'Cy 9']);
         yield* expectLog('a to , before d');
         yield* Effect.promise(() => expect.element(handle).toHaveFocus());
-        yield* keys('{Enter}{ArrowUp}{Escape}');
+        yield* keyboard('{Enter}{ArrowUp}{Escape}');
         yield* hears('Ann move canceled.');
         yield* expectItems(container, ['Bo', 'Cy 10', 'Ann', 'Cy 9']);
     }),
@@ -220,7 +220,7 @@ it.live(
 it.effect(
     'moves the chosen rows as one block without a drag, and not while a search hides rows',
     Effect.fnUntraced(function* () {
-        const { container, keys } = yield* openCase(CollectionCases.movable);
+        const { container, keyboard } = yield* openCase(CollectionCases.movable);
         const press = (role: 'button' | 'checkbox', name: string) => Effect.promise(() => page.getByRole(role, { name }).click());
         yield* press('checkbox', 'Select Ann');
         yield* press('checkbox', 'Select Cy 10');
@@ -235,7 +235,7 @@ it.effect(
         yield* expectItems(container, ['Ann', 'Cy 10', 'Bo', 'Cy 9']);
         yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'Move earlier' })).toHaveFocus());
         yield* Effect.promise(() => page.getByRole('searchbox').click());
-        yield* keys('cy');
+        yield* keyboard('cy');
         yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'Move earlier' })).not.toBeInTheDocument());
     }),
 );
@@ -243,7 +243,7 @@ it.effect(
 it.effect(
     'moves a card to another column by keys, past one that refuses it',
     Effect.fnUntraced(function* () {
-        const { container, keys } = yield* openCase(CollectionCases.movableBoard);
+        const { container, keyboard } = yield* openCase(CollectionCases.movableBoard);
         const focus = (name: string) =>
             Effect.sync(() => {
                 const element = page.getByRole('button', { name: `Move ${name}` }).element();
@@ -252,10 +252,10 @@ it.effect(
             });
         const counts = () => [...container.querySelectorAll(`[part~='Collection-count']`)].map(({ textContent }) => textContent);
         yield* focus('Ann');
-        yield* keys('{Enter}{ArrowRight}{Enter}');
+        yield* keyboard('{Enter}{ArrowRight}{Enter}');
         yield* Effect.promise(() => expect.poll(counts).toStrictEqual(['2 of 3', '2 of 3', '0 of 3']));
         yield* focus('Cy 9');
-        yield* keys('{Enter}{ArrowRight}{ArrowRight}{Enter}');
+        yield* keyboard('{Enter}{ArrowRight}{ArrowRight}{Enter}');
         yield* Effect.promise(() => expect.poll(counts).toStrictEqual(['1 of 3', '2 of 3', '1 of 3']));
     }),
 );
@@ -273,17 +273,17 @@ it.effect(
 it.live(
     'drags a row to its new place by pointer',
     Effect.fnUntraced(function* () {
-        const { container, point } = yield* openCase(CollectionCases.movable);
+        const { container, pointer } = yield* openCase(CollectionCases.movable);
         const middle = (name: string, down = 0) => {
             const { left, top, width, height } = row(name).element().getBoundingClientRect();
             return { coords: { x: left + width / 2, y: top + height / 2 + down } };
         };
-        yield* Effect.addFinalizer(() => point({ keys: '[/MouseLeft]' }));
-        yield* point({ ...middle('Ann'), keys: '[MouseLeft>]' });
-        yield* point(middle('Ann', 12));
-        yield* point(middle('Cy 10', 2));
-        yield* point(middle('Cy 10', 4));
-        yield* point({ keys: '[/MouseLeft]' });
+        yield* Effect.addFinalizer(() => pointer({ keys: '[/MouseLeft]' }));
+        yield* pointer({ ...middle('Ann'), keys: '[MouseLeft>]' });
+        yield* pointer(middle('Ann', 12));
+        yield* pointer(middle('Cy 10', 2));
+        yield* pointer(middle('Cy 10', 4));
+        yield* pointer({ keys: '[/MouseLeft]' });
         yield* expectItems(container, ['Bo', 'Cy 10', 'Ann', 'Cy 9']);
     }),
 );
@@ -291,7 +291,7 @@ it.live(
 it.effect(
     'shows a row the page makes current, in its closed branch too, and leaves focus in the search field',
     Effect.fnUntraced(function* () {
-        const { container, focused } = yield* openCase(CollectionCases.sought);
+        const { container, expectFocus } = yield* openCase(CollectionCases.sought);
         const search = page.getByRole('searchbox');
         yield* Effect.promise(() => search.click());
         yield* Effect.promise(() =>
@@ -304,26 +304,26 @@ it.effect(
         );
         yield* expectItems(container, ['Plans', 'Ground floor', 'Upper floors', 'First floor', 'Notes']);
         yield* Effect.promise(() => expect.element(page.getByRole('row', { name: 'First floor' })).toHaveAttribute('aria-current', 'true'));
-        yield* focused(search);
+        yield* expectFocus(search);
     }),
 );
 
 it.live(
     'tells why a column refuses a card held over it, and leaves the card where it was',
     Effect.fnUntraced(function* () {
-        const { container, point } = yield* openCase(CollectionCases.movableBoard);
+        const { container, pointer } = yield* openCase(CollectionCases.movableBoard);
         const middle = (locator: Locator, down = 0) => {
             const { left, top, width, height } = locator.element().getBoundingClientRect();
             return { coords: { x: left + width / 2, y: top + height / 2 + down } };
         };
         const refunded = page.getByRole('rowgroup', { name: 'Refunded' });
-        yield* Effect.addFinalizer(() => point({ keys: '[/MouseLeft]' }));
-        yield* point({ ...middle(row('Ann')), keys: '[MouseLeft>]' });
-        yield* point(middle(row('Ann'), 12));
-        yield* point(middle(refunded, 2));
-        yield* point(middle(refunded, 4));
+        yield* Effect.addFinalizer(() => pointer({ keys: '[/MouseLeft]' }));
+        yield* pointer({ ...middle(row('Ann')), keys: '[MouseLeft>]' });
+        yield* pointer(middle(row('Ann'), 12));
+        yield* pointer(middle(refunded, 2));
+        yield* pointer(middle(refunded, 4));
         yield* Effect.promise(() => expect.poll(() => [...container.querySelectorAll(`[role='status']`)].map(({ textContent }) => textContent).join(' ')).toContain('Ann keeps her order'));
-        yield* point({ keys: '[/MouseLeft]' });
+        yield* pointer({ keys: '[/MouseLeft]' });
         yield* expectItems(container, ['Ann', 'Cy 10', 'Cy 9', 'Bo']);
     }),
 );

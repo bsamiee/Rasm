@@ -111,16 +111,16 @@ it.effect(
 it.effect(
     'sets the end of a meeting by keys and by a drag, and starts a new one at the time pressed',
     Effect.fnUntraced(function* () {
-        const { keys, point, within } = yield* openCase(CalendarCases.week, { width: 1024, height: 900 });
+        const { keyboard, pointer, coordsIn } = yield* openCase(CalendarCases.week, { width: 1024, height: 900 });
         const end = findMeeting('Review').getByRole('slider');
         yield* Effect.promise(() => expect.element(end).toHaveAttribute('aria-valuetext', expect.stringMatching(/^11:30\sAM$/v)));
         end.element().focus();
-        yield* keys('{ArrowDown}');
+        yield* keyboard('{ArrowDown}');
         yield* expectStatus('review until 2026-12-22T11:00:00.000Z');
 
         const { height } = measureMeeting('Review');
-        const pointAt = within(end);
-        yield* point({ ...pointAt(5, 2), keys: '[MouseLeft>]' }, pointAt(5, 2 + height / 3), pointAt(5, 2 + (2 * height) / 3), { keys: '[/MouseLeft]' });
+        const pointAt = coordsIn(end);
+        yield* pointer({ ...pointAt(5, 2), keys: '[MouseLeft>]' }, pointAt(5, 2 + height / 3), pointAt(5, 2 + (2 * height) / 3), { keys: '[/MouseLeft]' });
         yield* expectStatus('review until 2026-12-22T11:30:00.000Z');
 
         yield* press('New event');
@@ -131,15 +131,15 @@ it.effect(
 it.live(
     'moves a meeting to the day it is dropped on, at the time it had',
     Effect.fnUntraced(function* () {
-        const { point } = yield* openCase(CalendarCases.monthMovable, { width: 1024, height: 900 });
+        const { pointer } = yield* openCase(CalendarCases.monthMovable, { width: 1024, height: 900 });
         const middle = ({ left, top, width, height }: DOMRect, down = 0) => ({ coords: { x: left + width / 2, y: top + height / 2 + down } });
         const day = findDay('Thursday, December 24').element().getBoundingClientRect();
-        yield* Effect.addFinalizer(() => point({ keys: '[/MouseLeft]' }));
-        yield* point({ ...middle(measureMeeting('Call')), keys: '[MouseLeft>]' });
-        yield* point(middle(measureMeeting('Call'), 12));
-        yield* point(middle(day));
-        yield* point(middle(day, 2));
-        yield* point({ keys: '[/MouseLeft]' });
+        yield* Effect.addFinalizer(() => pointer({ keys: '[/MouseLeft]' }));
+        yield* pointer({ ...middle(measureMeeting('Call')), keys: '[MouseLeft>]' });
+        yield* pointer(middle(measureMeeting('Call'), 12));
+        yield* pointer(middle(day));
+        yield* pointer(middle(day, 2));
+        yield* pointer({ keys: '[/MouseLeft]' });
         yield* expectStatus('call moved to 2026-12-24T09:30:00.000Z');
     }),
 );

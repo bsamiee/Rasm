@@ -9,11 +9,11 @@ import { ValueAnimationCases } from '#/value-animation.cases';
 it.effect(
     'shows its number at once where motion is reduced, and still says that it arrived',
     Effect.fnUntraced(function* () {
-        const { reads } = yield* openCase(ValueAnimationCases.reduced);
+        const { expectStatus } = yield* openCase(ValueAnimationCases.reduced);
         yield* Effect.promise(() => userEvent.click(page.getByRole('button', { name: 'Count' })));
 
-        yield* reads('Drawings', '480');
-        yield* reads('Settled', '1');
+        yield* expectStatus('Drawings', '480');
+        yield* expectStatus('Settled', '1');
     }),
 );
 

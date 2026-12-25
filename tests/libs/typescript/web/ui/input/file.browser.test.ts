@@ -29,13 +29,13 @@ const paste = (name: string, files: readonly File[]) =>
 it.live(
     'adds files beside those of the server, once each, and says of every other why it was refused',
     Effect.fnUntraced(function* () {
-        const { reads, container } = yield* openCase(FileCases.several);
+        const { expectStatus, container } = yield* openCase(FileCases.several);
         yield* paste('Choose files', [makeFile('roof.png', 'image/png'), makeFile('notes.txt', 'text/plain'), makeFile('notes.txt', 'text/plain'), makeFile('site.pdf', 'application/pdf', 3_000_001)]);
-        yield* reads('Files', 'plan.pdf roof.png');
+        yield* expectStatus('Files', 'plan.pdf roof.png');
         yield* Effect.promise(() => expect.element(page.getByText('notes.txt: this kind of file is not accepted')).toBeVisible());
         yield* Effect.promise(() => expect.element(page.getByText('site.pdf: the file is too large')).toBeVisible());
         yield* paste('Choose files', [makeFile('roof.png', 'image/png'), makeFile('wall.png', 'image/png'), makeFile('door.png', 'image/png')]);
-        yield* reads('Files', 'plan.pdf roof.png wall.png');
+        yield* expectStatus('Files', 'plan.pdf roof.png wall.png');
         yield* Effect.promise(() => expect.element(page.getByText('door.png: there is no room for more files')).toBeVisible());
         yield* Effect.promise(() => expect.element(page.getByRole('progressbar', { name: 'Upload of roof.png' })).toBeVisible());
 
@@ -46,21 +46,21 @@ it.live(
 it.live(
     'tries a failed file again, and keeps focus in the field once a file is removed',
     Effect.fnUntraced(function* () {
-        const { focused, reads } = yield* openCase(FileCases.several);
+        const { expectFocus, expectStatus } = yield* openCase(FileCases.several);
         yield* Effect.promise(() => expect.element(page.getByText('The connection dropped')).toBeVisible());
         yield* press('Try plan.pdf again');
-        yield* reads('Retried', 'server-1');
+        yield* expectStatus('Retried', 'server-1');
         yield* press('Remove plan.pdf');
-        yield* reads('Files', '');
-        yield* focused(page.getByRole('button', { name: 'Choose files' }));
+        yield* expectStatus('Files', '');
+        yield* expectFocus(page.getByRole('button', { name: 'Choose files' }));
     }),
 );
 
 it.live(
     'replaces the file where one alone fits',
     Effect.fnUntraced(function* () {
-        const { reads } = yield* openCase(FileCases.one);
+        const { expectStatus } = yield* openCase(FileCases.one);
         yield* paste('Choose a file', [makeFile('roof.png', 'image/png')]);
-        yield* reads('Files', 'roof.png');
+        yield* expectStatus('Files', 'roof.png');
     }),
 );

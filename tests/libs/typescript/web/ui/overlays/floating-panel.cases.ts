@@ -9,10 +9,10 @@ import { Case } from 'effect/ui/testing';
 
 const Message = UiSchema.TaggedEnum({ Moved: { x: Schema.Finite, y: Schema.Finite }, Pressed: {} });
 
-const Board = Html.component({ name: 'Board', props: Schema.Struct({ language: Schema.optionalKey(Schema.String) }), model: Schema.Struct({ place: Schema.Struct({ x: Schema.Finite, y: Schema.Finite }), count: Schema.Int }), message: Message }).make({
-    init: () => ({ place: { x: 0, y: 0 }, count: 0 }),
-    update: { Moved: ($, place) => $.evolve({ place: Struct.pick(place, ['x', 'y']) }), Pressed: ($) => $.evolve({ count: (previous) => previous + 1 }) },
-    view: (h, { place, count }) => {
+const Board = Html.component({ name: 'Board', props: Schema.Struct({ language: Schema.optionalKey(Schema.String) }), model: Schema.Struct({ position: Schema.Struct({ x: Schema.Finite, y: Schema.Finite }), count: Schema.Int }), message: Message }).make({
+    init: () => ({ position: { x: 0, y: 0 }, count: 0 }),
+    update: { Moved: ($, position) => $.evolve({ position: Struct.pick(position, ['x', 'y']) }), Pressed: ($) => $.evolve({ count: (previous) => previous + 1 }) },
+    view: (h, { position, count }) => {
         const locale = new Intl.Locale(h.props.language ?? 'en');
         return LocaleProvider.region(h, {
             locale,
@@ -20,7 +20,7 @@ const Board = Html.component({ name: 'Board', props: Schema.Struct({ language: S
                 region.main
                     .attrs(attributes)
                     .children(
-                        FloatingPanel(region, { title: 'Layers', trigger: region.button.children('Open layers'), placement: 'top-start', summary: 'Four layers', detachable: true, place, onPlace: Message.Moved, children: () => region.button.on('click', Message.Pressed()).children(`Pressed ${count}`) }),
+                        FloatingPanel(region, { title: 'Layers', trigger: region.button.children('Open layers'), placement: 'top-start', summary: 'Four layers', detachable: true, position, onMove: Message.Moved, children: () => region.button.on('click', Message.Pressed()).children(`Pressed ${count}`) }),
                         region.output.attr('aria-label', 'Count').children(`${count}`),
                     ),
         });

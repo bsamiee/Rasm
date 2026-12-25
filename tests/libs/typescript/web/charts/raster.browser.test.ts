@@ -3,7 +3,7 @@ import { assert, it, vi } from '@effect/vitest';
 import { emulateMedia } from '@rasm/testing/web/emulate-media';
 import { pixelsOf } from '@rasm/testing/web/pixels-of';
 import { Array, Effect, Number } from 'effect';
-import { drawChart } from '#/fixtures/drawn-chart.browser';
+import { drawChart } from '#/fixtures/draw-chart.browser';
 import { ScatterCases } from '#/scatter.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------

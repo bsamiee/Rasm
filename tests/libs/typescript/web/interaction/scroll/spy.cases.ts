@@ -33,7 +33,7 @@ const Chapters = Html.component({
             h.div
                 .attrs({ 'data-testid': 'scroller', tabindex: '0' })
                 .style(isPage === true ? {} : { display: inline ? 'flex' : 'block', blockSize: '200px', inlineSize: '300px', overflow: 'auto', scrollPaddingBlockStart: '20px' })
-                .onMount(ScrollSpy({ item: 'data-chapter', axis, requested }).pipe(Mount.map((event) => Message.Rested({ event }))))
+                .onMount(ScrollSpy({ item: 'data-chapter', axis, requestedSection: requested }).pipe(Mount.map((event) => Message.Rested({ event }))))
                 .children(
                     h.div
                         .attr('tabindex', table === undefined ? undefined : '0')

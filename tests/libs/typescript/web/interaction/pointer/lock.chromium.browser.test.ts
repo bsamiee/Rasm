@@ -15,16 +15,16 @@ const click = Effect.promise(() => userEvent.click(model));
 it.live(
     'reports a lock, the movement under it, and who ended it',
     Effect.fnUntraced(function* () {
-        const { point, reads, within } = yield* openCase(PointerLockCases.free);
+        const { pointer, expectStatus, coordsIn } = yield* openCase(PointerLockCases.free);
         yield* click;
-        yield* reads('Reports', 'locked');
-        yield* point(within(model)(100, 100), within(model)(140, 100));
-        yield* reads('Travel', /^-?[1-9]/v);
+        yield* expectStatus('Reports', 'locked');
+        yield* pointer(coordsIn(model)(100, 100), coordsIn(model)(140, 100));
+        yield* expectStatus('Travel', /^-?[1-9]/v);
         yield* click;
-        yield* reads('Reports', 'locked | released requested');
+        yield* expectStatus('Reports', 'locked | released requested');
         yield* click;
-        yield* reads('Reports', 'locked | released requested | locked');
+        yield* expectStatus('Reports', 'locked | released requested | locked');
         document.exitPointerLock();
-        yield* reads('Reports', 'locked | released requested | locked | released browser');
+        yield* expectStatus('Reports', 'locked | released requested | locked | released browser');
     }),
 );

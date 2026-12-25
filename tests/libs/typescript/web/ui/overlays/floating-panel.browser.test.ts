@@ -32,7 +32,7 @@ const expectPosition = (x: number, y: number) =>
 it.live(
     'stays open beside a page in use, folds to its summary, and gives the focus back to its button',
     Effect.fnUntraced(function* () {
-        const { keys, focused } = yield* openCase(FloatingPanelCases.page);
+        const { keyboard, expectFocus } = yield* openCase(FloatingPanelCases.page);
         yield* press('Open layers');
         yield* expectOpen();
         yield* Effect.promise(() => page.getByRole('status', { name: 'Count' }).click());
@@ -42,31 +42,31 @@ it.live(
         yield* press('Collapse');
         yield* press('Pressed 0');
         yield* Effect.promise(() => expect.element(button('Pressed 1')).toBeVisible());
-        yield* keys('{Escape}');
+        yield* keyboard('{Escape}');
         yield* Effect.promise(() => expect.element(panel).not.toBeInTheDocument());
-        yield* focused(button('Open layers'));
+        yield* expectFocus(button('Open layers'));
     }),
 );
 
 it.live(
     'moves by its header and by keys as far as the window goes, and keeps its place when it opens again',
     Effect.fnUntraced(function* () {
-        const { keys, point, within } = yield* openCase(FloatingPanelCases.page);
+        const { keyboard, pointer, coordsIn } = yield* openCase(FloatingPanelCases.page);
         yield* press('Open layers');
         yield* expectOpen();
         yield* expectPosition(0, 0);
-        const locate = within(page.getByRole('heading', { name: 'Layers' }));
-        yield* point({ keys: '[MouseLeft>]', ...locate(4, 4) }, locate(8, 4));
+        const locate = coordsIn(page.getByRole('heading', { name: 'Layers' }));
+        yield* pointer({ keys: '[MouseLeft>]', ...locate(4, 4) }, locate(8, 4));
         yield* Effect.promise(() => expect.poll(() => document.querySelector("[part~='Panel-frame'][data-dragging]")).not.toBeNull());
-        yield* point(locate(127, 84));
+        yield* pointer(locate(127, 84));
         yield* Effect.sleep('120 millis');
-        yield* point({ keys: '[/MouseLeft]', ...locate(127, 84) });
+        yield* pointer({ keys: '[/MouseLeft]', ...locate(127, 84) });
         yield* expectPosition(120, 80);
         yield* Effect.sync(() => button('Move with the arrow keys').element().focus());
-        yield* keys('{Shift>}{ArrowLeft}{ArrowUp}{/Shift}');
+        yield* keyboard('{Shift>}{ArrowLeft}{ArrowUp}{/Shift}');
         yield* expectPosition(0, 0);
         const line = document.querySelector("[part~='Panel-header']")?.getBoundingClientRect().height ?? 0;
-        yield* keys('{ArrowDown}');
+        yield* keyboard('{ArrowDown}');
         yield* expectPosition(0, Math.round(line));
         yield* press('Close');
         yield* press('Open layers');
@@ -77,7 +77,7 @@ it.live(
 it.live(
     'goes on in a window of its own with its language and its looks, and comes back when that window closes',
     Effect.fnUntraced(function* () {
-        const { reads } = yield* openCase(FloatingPanelCases.persian);
+        const { expectStatus } = yield* openCase(FloatingPanelCases.persian);
         const panelWindow = MutableRef.make<Window | null>(null);
         const iframe = document.createElement('iframe');
         yield* Effect.acquireRelease(
@@ -101,7 +101,7 @@ it.live(
         const findButton = () => MutableRef.get(panelWindow)?.document.querySelector<HTMLElement>('main button');
         yield* Effect.promise(() => expect.poll(() => findButton()?.textContent).toBe('Pressed 0'));
         findButton()?.click();
-        yield* reads('Count', '1');
+        yield* expectStatus('Count', '1');
         yield* Effect.promise(() => expect.poll(() => findButton()?.textContent).toBe('Pressed 1'));
 
         expect(findButton()?.closest('main')?.lang).toBe('fa');

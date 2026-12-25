@@ -23,11 +23,11 @@ const formatOf = Function.memoize((locales: Intl.Locale) => Record.map({ utc: 'U
 
 const examplePage = <Data extends object, D, X extends ChartValue, Y extends ChartValue>(name: string, data: Schema.Codec<Data, unknown>, Drawn: ReturnType<typeof chart<Data, D, X, Y>>) => {
     const Message = UiSchema.TaggedEnum({
-        Supplied: { data, told: Schema.optionalKey(Schema.String) },
-        Read: { value: Schema.optionalKey(ChartInspection.Target.fields.value), told: Schema.String },
-        Selected: { interval: ChartInspection.Interval, told: Schema.String },
+        Supplied: { data, reported: Schema.optionalKey(Schema.String) },
+        Read: { value: Schema.optionalKey(ChartInspection.Target.fields.value), reported: Schema.String },
+        Selected: { interval: ChartInspection.Interval, reported: Schema.String },
         Switched: { series: Schema.String },
-        Told: { told: Schema.String },
+        Told: { reported: Schema.String },
     });
     return Html.component({
         name,
@@ -50,19 +50,19 @@ const examplePage = <Data extends object, D, X extends ChartValue, Y extends Cha
             switches: Schema.optionalKey(Schema.Boolean),
             step: Schema.optionalKey(Schema.Finite),
         }),
-        model: Schema.Struct({ supplied: Schema.NullOr(data), inspected: Schema.NullOr(ChartInspection.Target), selection: ChartInspection.Interval, hidden: Schema.Array(Schema.String), told: Schema.String }),
+        model: Schema.Struct({ supplied: Schema.NullOr(data), inspected: Schema.NullOr(ChartInspection.Target), selection: ChartInspection.Interval, hidden: Schema.Array(Schema.String), reported: Schema.String }),
         message: Message,
     }).make({
-        init: () => ({ supplied: null, inspected: null, selection: {}, hidden: [], told: '' }),
+        init: () => ({ supplied: null, inspected: null, selection: {}, hidden: [], reported: '' }),
         update: ($, message) =>
             Message.match(message, {
-                Supplied: ({ data: supplied, told = $.model.told }) => $.set({ ...$.model, supplied, told }),
-                Read: ({ value, told }) => $.set({ ...$.model, inspected: value === undefined ? null : { value }, told }),
-                Selected: ({ interval, told }) => $.set({ ...$.model, selection: interval, told }),
+                Supplied: ({ data: supplied, reported = $.model.reported }) => $.set({ ...$.model, supplied, reported }),
+                Read: ({ value, reported }) => $.set({ ...$.model, inspected: value === undefined ? null : { value }, reported }),
+                Selected: ({ interval, reported }) => $.set({ ...$.model, selection: interval, reported }),
                 Switched: ({ series }) => $.set({ ...$.model, hidden: $.model.hidden.includes(series) ? $.model.hidden.filter((shown) => shown !== series) : [...$.model.hidden, series] }),
-                Told: ({ told }) => $.set({ ...$.model, told }),
+                Told: ({ reported }) => $.set({ ...$.model, reported }),
             }),
-        view: (h, { supplied, inspected, selection, hidden, told }) => {
+        view: (h, { supplied, inspected, selection, hidden, reported }) => {
             const { data: rows, label, description, locale = british, zone = 'utc', theme, markBudget, transition, brush, zoom, window, paused, pending, twin = false, inspected: shared, switches = false, step } = h.props;
             const draw = (key: string) =>
                 Drawn(h, {
@@ -83,11 +83,11 @@ const examplePage = <Data extends object, D, X extends ChartValue, Y extends Cha
                     onEmit: (event) =>
                         Match.value(event).pipe(
                             Match.tagsExhaustive({
-                                Inspected: ({ value, points }) => Message.Read({ ...(value !== null && { value }), told: `Inspected ${points.map(({ yValue }) => String(yValue)).join(', ')}` }),
-                                Picked: ({ points }) => Message.Told({ told: `Picked ${points.map(({ yValue }) => String(yValue)).join(', ')}` }),
-                                Paused: ({ paused: stopped }) => Message.Told({ told: stopped ? 'Paused' : 'Resumed' }),
-                                Toggled: ({ series }) => (switches ? Message.Switched({ series }) : Message.Told({ told: `Toggled ${series}` })),
-                                Brushed: ({ interval }) => Message.Selected({ interval, told: `Brushed ${(interval.x ?? []).map(String).join(' to ')}` }),
+                                Inspected: ({ value, points }) => Message.Read({ ...(value !== null && { value }), reported: `Inspected ${points.map(({ yValue }) => String(yValue)).join(', ')}` }),
+                                Picked: ({ points }) => Message.Told({ reported: `Picked ${points.map(({ yValue }) => String(yValue)).join(', ')}` }),
+                                Paused: ({ paused: stopped }) => Message.Told({ reported: stopped ? 'Paused' : 'Resumed' }),
+                                Toggled: ({ series }) => (switches ? Message.Switched({ series }) : Message.Told({ reported: `Toggled ${series}` })),
+                                Brushed: ({ interval }) => Message.Selected({ interval, reported: `Brushed ${(interval.x ?? []).map(String).join(' to ')}` }),
                                 Zoomed: ({ interval, settled }) => Message.Told({ told: `${settled ? 'Zoomed' : 'Zooms'} ${(interval.x ?? []).map(String).join(' to ')}`.trim() }),
                             }),
                         ),
@@ -98,7 +98,7 @@ const examplePage = <Data extends object, D, X extends ChartValue, Y extends Cha
                     props: { locale },
                     view: () => ChartProvider(h, { props: { format: formatOf(locale)[zone], ...(theme !== undefined && { theme }), ...(markBudget !== undefined && { markBudget }), ...(transition !== undefined && { transition }) }, view: () => h.div(draw('one'), twin && draw('two')) }),
                 }),
-                h.output(told),
+                h.output(reported),
             );
         },
     });

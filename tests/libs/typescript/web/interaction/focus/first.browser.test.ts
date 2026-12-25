@@ -12,13 +12,13 @@ it.live.each([
     { where: 'a refused field in details of a section hidden until found', state: FocusFirstCases.margin, field: 'Left margin', found: ['Margins'] },
 ])('puts focus on $where', ({ state, field, found }) =>
     Effect.gen(function* () {
-        const { container, focused } = yield* openCase(state);
+        const { container, expectFocus } = yield* openCase(state);
         const opened = MutableRef.make<readonly (string | null)[]>([]);
         container.addEventListener('beforematch', ({ target }) => {
             MutableRef.update(opened, Array.appendAll(target instanceof HTMLElement && target.ariaLabel !== null ? [target.ariaLabel] : []));
         });
         yield* Effect.promise(() => userEvent.click(page.getByRole('button', { name: 'Export' })));
-        yield* focused(page.getByRole('textbox', { name: field }));
+        yield* expectFocus(page.getByRole('textbox', { name: field }));
         assert.deepStrictEqual(MutableRef.get(opened), found);
     }),
 );

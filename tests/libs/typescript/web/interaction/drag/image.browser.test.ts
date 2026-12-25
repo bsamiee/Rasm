@@ -34,23 +34,23 @@ const waitUntil = (holds: () => boolean) => Effect.promise(() => expect.poll(hol
 
 const waitUntilNear = (distance: () => number) => Effect.promise(() => expect.poll(distance).toBeLessThan(0.6));
 
-const grab = Effect.fnUntraced(function* (id: string, { point }: { readonly point: (...actions: readonly { readonly coords?: { readonly x: number; readonly y: number }; readonly keys?: string }[]) => Effect.Effect<void> }) {
+const grab = Effect.fnUntraced(function* (id: string, { pointer }: { readonly pointer: (...actions: readonly { readonly coords?: { readonly x: number; readonly y: number }; readonly keys?: string }[]) => Effect.Effect<void> }) {
     yield* waitUntil(() => document.querySelector<HTMLElement>('[style*="touch-action"]') !== null);
     const [start] = boxes(cardOf(id));
-    const pointer = { x: (start?.x ?? 0) + (start?.width ?? 0) / 4, y: (start?.y ?? 0) + (start?.height ?? 0) / 3 };
-    const to = (x: number, y: number) => ({ coords: { x: pointer.x + x, y: pointer.y + y } });
-    yield* Effect.acquireRelease(point({ ...to(0, 0), keys: '[MouseLeft>]' }), () => point({ keys: '[/MouseLeft]' }));
-    return { pointer, to, point };
+    const origin = { x: (start?.x ?? 0) + (start?.width ?? 0) / 4, y: (start?.y ?? 0) + (start?.height ?? 0) / 3 };
+    const to = (x: number, y: number) => ({ coords: { x: origin.x + x, y: origin.y + y } });
+    yield* Effect.acquireRelease(pointer({ ...to(0, 0), keys: '[MouseLeft>]' }), () => pointer({ keys: '[/MouseLeft]' }));
+    return { origin, to, pointer };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.live.each(['flat', 'turned', 'zoomed', 'table', 'grid'] as const)(
-    'draws a card as it waitUntilNear under the hand, above the list that clips it: %s',
+    'draws a card as it stands under the hand, above the list that clips it: %s',
     Effect.fnUntraced(function* (state) {
-        const { to, point, pointer } = yield* grab('Section', yield* openCase(DragImageCases[state]));
+        const { to, pointer, origin } = yield* grab('Section', yield* openCase(DragImageCases[state]));
         const originalBoxes = boxes(cardOf('Section'));
-        yield* point(to(150, 170), to(330, 190));
+        yield* pointer(to(150, 170), to(330, 190));
         yield* waitUntilNear(() => maxDistance(originalBoxes, boxes(hosts()[0]?.firstElementChild), 330, 190));
         const [host] = hosts();
         assert.isBelow(maxDistance(originalBoxes, boxes(cardOf('Section'))), 0.01);
@@ -58,8 +58,8 @@ it.live.each(['flat', 'turned', 'zoomed', 'table', 'grid'] as const)(
         assert.strictEqual(scrollWidth, clientWidth);
         Object.assign(host ?? {}, { inert: false });
         host?.style.setProperty('pointer-events', 'auto');
-        assert.isTrue(host?.contains(document.elementFromPoint(pointer.x + 330, pointer.y + 190)));
-        yield* point({ keys: '[/MouseLeft]' });
+        assert.isTrue(host?.contains(document.elementFromPoint(origin.x + 330, origin.y + 190)));
+        yield* pointer({ keys: '[/MouseLeft]' });
         yield* waitUntil(() => hosts().length === 0);
     }),
 );
@@ -67,12 +67,12 @@ it.live.each(['flat', 'turned', 'zoomed', 'table', 'grid'] as const)(
 it.live(
     'holds a picture of its own by the same share as the card',
     Effect.fnUntraced(function* () {
-        const { to, point, pointer } = yield* grab('Section', yield* openCase(DragImageCases.chip));
-        yield* point(to(100, 60), to(120, 80));
-        const distanceToPointer = () => boxes(hosts()[0]?.firstElementChild).map(({ x, y, width, height }) => Math.hypot(x + width / 4 - pointer.x - 120, y + height / 3 - pointer.y - 80))[0] ?? Infinity;
+        const { to, pointer, origin } = yield* grab('Section', yield* openCase(DragImageCases.chip));
+        yield* pointer(to(100, 60), to(120, 80));
+        const distanceToPointer = () => boxes(hosts()[0]?.firstElementChild).map(({ x, y, width, height }) => Math.hypot(x + width / 4 - origin.x - 120, y + height / 3 - origin.y - 80))[0] ?? Infinity;
         yield* waitUntilNear(distanceToPointer);
         assert.closeTo(hosts()[0]?.firstElementChild?.getBoundingClientRect().width ?? 0, 0.7 * (50 * Math.cos(Math.PI / 22.5) + 20 * Math.sin(Math.PI / 22.5)), 0.5);
-        yield* point({ keys: '[/MouseLeft]' });
+        yield* pointer({ keys: '[/MouseLeft]' });
     }),
 );
 
@@ -84,10 +84,10 @@ it.live.each([
     'waits in the air for an answer, then lands in $list on "$answer", in $state',
     Effect.fnUntraced(function* ({ state, answer, list }) {
         yield* slowTransitions;
-        const { to, point } = yield* grab('Section', yield* openCase(DragImageCases[state]));
+        const { to, pointer } = yield* grab('Section', yield* openCase(DragImageCases[state]));
         const originalBoxes = boxes(cardOf('Section'));
         const distanceToPointer = () => maxDistance(originalBoxes, boxes(hosts()[0]?.firstElementChild), 250, 40);
-        yield* point(to(150, 20), to(250, 40), { keys: '[/MouseLeft]' });
+        yield* pointer(to(150, 20), to(250, 40), { keys: '[/MouseLeft]' });
         yield* waitUntilNear(distanceToPointer);
         yield* Effect.promise(() => document.body.animate([], 400).finished);
         yield* waitUntilNear(distanceToPointer);
@@ -113,8 +113,8 @@ it.live(
     'lands each picture of a selection on its own card, past one that is folded away',
     Effect.fnUntraced(function* () {
         yield* slowTransitions;
-        const { to, point } = yield* grab('Section', yield* openCase(DragImageCases.several));
-        yield* point(to(150, 20), to(250, 40), { keys: '[/MouseLeft]' });
+        const { to, pointer } = yield* grab('Section', yield* openCase(DragImageCases.several));
+        yield* pointer(to(150, 20), to(250, 40), { keys: '[/MouseLeft]' });
         yield* waitUntil(() => hosts().length === 2 && hosts().every((host) => host.getAnimations().length > 0));
         const animations = yield* Effect.forEach(hosts(), (host) => animationsOf(host).seek({ progress: 1 }));
         const countLanded = (id: string) => hosts().filter((host) => maxDistance(boxes(cardOf(id)), boxes(host.firstElementChild)) < 0.6).length;
@@ -130,8 +130,8 @@ it.live(
     'lands on its card also when the list scrolls on the way',
     Effect.fnUntraced(function* () {
         yield* slowTransitions;
-        const { to, point } = yield* grab('Section', yield* openCase(DragImageCases.flat));
-        yield* point(to(10, 10), to(20, 12), { keys: '[/MouseLeft]' });
+        const { to, pointer } = yield* grab('Section', yield* openCase(DragImageCases.flat));
+        yield* pointer(to(10, 10), to(20, 12), { keys: '[/MouseLeft]' });
         yield* waitUntil(() => (hosts()[0]?.getAnimations().length ?? 0) > 0);
         cardOf('Section')?.closest('[data-drag-list]')?.scrollBy(0, 60);
         yield* Effect.promise(() => document.body.animate([], 100).finished);
@@ -150,15 +150,15 @@ it.live(
         yield* slowTransitions;
         const opened = yield* openCase(DragImageCases.flat);
         const first = yield* grab('Section', opened);
-        yield* first.point(first.to(150, 20), first.to(250, 40), { keys: '[/MouseLeft]' });
+        yield* first.pointer(first.to(150, 20), first.to(250, 40), { keys: '[/MouseLeft]' });
         yield* waitUntil(() => (hosts()[0]?.getAnimations().length ?? 0) > 0);
         yield* animationsOf(hosts()[0] ?? document.body).seek({ progress: 0.5 });
         const flying = boxes(hosts()[0]?.firstElementChild);
         const again = yield* grab('Section', opened);
-        yield* again.point(again.to(6, 0));
+        yield* again.pointer(again.to(6, 0));
         yield* waitUntilNear(() => maxDistance(flying, boxes(hosts()[0]?.firstElementChild), 6));
         assert.strictEqual(hosts().length, 1);
-        yield* again.point(again.to(0, 300), { keys: '[/MouseLeft]' });
+        yield* again.pointer(again.to(0, 300), { keys: '[/MouseLeft]' });
         yield* waitUntil(() => hosts()[0]?.getAttribute(DragImage.image) === 'leaving');
         assert.isNull(cardOf('Section'));
         yield* animationsOf(hosts()[0] ?? document.body).finish;
@@ -170,10 +170,10 @@ it.live(
     'stays in the hand when the list it came from goes, and leaves with its mount',
     Effect.fnUntraced(function* () {
         yield* Effect.gen(function* () {
-            const { to, point } = yield* grab('Section', yield* openCase(DragImageCases.flat));
+            const { to, pointer } = yield* grab('Section', yield* openCase(DragImageCases.flat));
             const originalBoxes = boxes(cardOf('Section'));
             const distanceToPointer = () => maxDistance(originalBoxes, boxes(hosts()[0]?.firstElementChild), 250, 40);
-            yield* point(to(100, 20), to(250, 40));
+            yield* pointer(to(100, 20), to(250, 40));
             yield* waitUntilNear(distanceToPointer);
             page.getByRole('button', { name: 'Close Draft' })
                 .element()
@@ -207,11 +207,11 @@ it.live(
         card?.querySelector('pre')?.scrollTo(0, 30);
         const entered = { text: 'Ground floor', checked: [false, true], selected: 'Issued', pixel: [0, 0, 0, 255], scrolled: 30 };
         assert.deepStrictEqual(parts(card), entered);
-        const cardPoint = opened.within(page.getByLabelText('Plan', { exact: true }));
-        yield* opened.point({ ...cardPoint(8, 8), keys: '[MouseLeft>]' }, cardPoint(100, 60), cardPoint(200, 80));
+        const cardPoint = opened.coordsIn(page.getByLabelText('Plan', { exact: true }));
+        yield* opened.pointer({ ...cardPoint(8, 8), keys: '[MouseLeft>]' }, cardPoint(100, 60), cardPoint(200, 80));
         yield* Effect.promise(() => expect.poll(() => parts(hosts()[0])).toEqual(entered));
         assert.deepStrictEqual(parts(card), entered);
         assert.strictEqual(document.querySelectorAll('#name-Plan').length, 1);
-        yield* opened.point({ keys: '[/MouseLeft]' });
+        yield* opened.pointer({ keys: '[/MouseLeft]' });
     }),
 );

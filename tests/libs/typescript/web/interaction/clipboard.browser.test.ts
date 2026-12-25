@@ -19,50 +19,50 @@ const paste = Effect.promise(() => userEvent.paste());
 it.live(
     'gives back each copied item with all its types',
     Effect.fnUntraced(function* () {
-        const { reads } = yield* openCase(ClipboardCases.editable);
+        const { expectStatus } = yield* openCase(ClipboardCases.editable);
         yield* focusRows;
         yield* copy;
-        yield* reads('Reports', 'copied');
+        yield* expectStatus('Reports', 'copied');
         yield* paste;
-        yield* reads('Reports', 'copied | Plan at https://example.com/plan, Section at https://example.com/section');
+        yield* expectStatus('Reports', 'copied | Plan at https://example.com/plan, Section at https://example.com/section');
     }),
 );
 
 it.live(
     'gives a text field one line per item',
     Effect.fnUntraced(function* () {
-        const { reads } = yield* openCase(ClipboardCases.editable);
+        const { expectStatus } = yield* openCase(ClipboardCases.editable);
         yield* focusRows;
         yield* copy;
         yield* Effect.promise(() => userEvent.click(note));
         yield* paste;
         yield* Effect.promise(() => expect.element(note).toHaveValue('Plan\nSection'));
-        yield* reads('Reports', 'copied');
+        yield* expectStatus('Reports', 'copied');
     }),
 );
 
 it.live(
     'leaves copy to text the person selected',
     Effect.fnUntraced(function* () {
-        const { reads } = yield* openCase(ClipboardCases.editable);
+        const { expectStatus } = yield* openCase(ClipboardCases.editable);
         yield* focusRows;
         getSelection()?.selectAllChildren(page.getByText('Printed at one to fifty').element());
         yield* copy;
         yield* Effect.promise(() => userEvent.click(note));
         yield* paste;
         yield* Effect.promise(() => expect.element(note).toHaveValue('Printed at one to fifty'));
-        yield* reads('Reports', '');
+        yield* expectStatus('Reports', '');
     }),
 );
 
 it.live(
     'cuts and pastes only where the rows can change',
     Effect.fnUntraced(function* () {
-        const { reads } = yield* openCase(ClipboardCases.readOnly);
+        const { expectStatus } = yield* openCase(ClipboardCases.readOnly);
         yield* focusRows;
         yield* Effect.promise(() => userEvent.cut());
         yield* copy;
         yield* paste;
-        yield* reads('Reports', 'copied');
+        yield* expectStatus('Reports', 'copied');
     }),
 );

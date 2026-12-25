@@ -11,9 +11,9 @@ const encodedValue = Match.type<number | string | Uint8Array>().pipe(
     Match.orElse((bytes) => bytes),
 );
 
-const encoded = (row: readonly (number | string | Uint8Array)[]) => Buffer.concat(row.map(encodedValue));
+const encodeRow = (row: readonly (number | string | Uint8Array)[]) => Buffer.concat(row.map(encodedValue));
 
-const drawn = ({
+const drawFont = ({
     family = 'Sample',
     glyphs = [
         { name: 'A', unicode: 0x41, advance: 600, right: 500, top: 700 },
@@ -46,17 +46,17 @@ const drawn = ({
     return sfnt;
 };
 
-const named = (names: Readonly<Record<number, string>>) => {
+const encodeNames = (names: Readonly<Record<number, string>>) => {
     const strings = Record.toEntries(names).map(([id, text]) => [globalThis.Number(id), Buffer.from(text, 'utf16le').swap16()] as const);
     const [, records] = Array.mapAccum(strings, 0, (offset, [id, text]) => [offset + text.byteLength, [3, 1, 0x04_09, id, text.byteLength, offset]] as const);
     return [0, strings.length, 6 + strings.length * 12, ...records.flat(), ...strings.map(([, text]) => text)];
 };
 
-const sampleFont = ({ names, tables = {}, ...outlines }: ({ readonly source: Uint8Array } | Parameters<typeof drawn>[0]) & { readonly names?: Parameters<typeof named>[0]; readonly tables?: Readonly<Record<string, Parameters<typeof encoded>[0]>> } = {}): Uint8Array => {
-    const font = 'source' in outlines ? readSfntOtf(Buffer.from(outlines.source)) : drawn(outlines);
+const sampleFont = ({ names, tables = {}, ...outlines }: ({ readonly source: Uint8Array } | Parameters<typeof drawFont>[0]) & { readonly names?: Parameters<typeof encodeNames>[0]; readonly tables?: Readonly<Record<string, Parameters<typeof encodeRow>[0]>> } = {}): Uint8Array => {
+    const font = 'source' in outlines ? readSfntOtf(Buffer.from(outlines.source)) : drawFont(outlines);
     font.tables.get('head')?.fill(0, 8, 12);
-    Record.toEntries(names === undefined ? tables : { name: named(names), ...tables }).forEach(([tag, row]) => {
-        font.tables.set(tag, encoded(row));
+    Record.toEntries(names === undefined ? tables : { name: encodeNames(names), ...tables }).forEach(([tag, row]) => {
+        font.tables.set(tag, encodeRow(row));
     });
     return Uint8Array.from(writeSfntOtf(font));
 };

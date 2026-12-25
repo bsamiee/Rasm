@@ -74,8 +74,8 @@ it.live(
     'runs a light of one length along the line, wherever it is steep',
     Effect.fnUntraced(function* () {
         const lit = Effect.fnUntraced(function* (share: number) {
-            const { every } = yield* pixelsOf(yield* mountConnector({ ...ends, beam: { size: 40, at: share } }, { x: 20, y: 20 }, { x: 220, y: 180 }));
-            return every(1).filter(([red, green]) => red === 255 && green === 0).length;
+            const { sample } = yield* pixelsOf(yield* mountConnector({ ...ends, beam: { size: 40, position: share } }, { x: 20, y: 20 }, { x: 220, y: 180 }));
+            return sample(1).filter(([red, green]) => red === 255 && green === 0).length;
         }, Effect.scoped);
         const [flat = 0, steep = 0] = yield* Effect.forEach([0.15, 0.5], lit);
         assert.isAbove(flat, 200);
@@ -131,7 +131,7 @@ it.live(
         const drawn = Effect.fnUntraced(function* (bleed: number, radius: number) {
             const page = yield* mountConnector({ ...ends, from: { anchor: '--a', x: 1 }, to: { anchor: '--b', x: 0 }, bleed }, { x: 20, y: 20 }, { x: 220, y: 180 });
             page.querySelector('section')?.style.setProperty('border-radius', `${radius}px`);
-            return (yield* pixelsOf(page)).every(1);
+            return (yield* pixelsOf(page)).sample(1);
         }, Effect.scoped);
         const [plain, ...others] = yield* Effect.all([drawn(0, 0), drawn(40, 0), drawn(0, 120)]);
         assert.isAbove(plain.filter(([, green]) => green < 128).length, 1000);

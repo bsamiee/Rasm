@@ -94,12 +94,12 @@ it.live.prop(
     'edits as one line of text does, under any run of keys however quick',
     { pressedKeys: Schema.NonEmptyArray(Schema.Literals(Struct.keys(keyEffects))) },
     Effect.fnUntraced(function* ({ pressedKeys }) {
-        const { mod, keys, reads, focused } = yield* openCase(OneTimeCodeCases.partial);
+        const { mod, keyboard, expectStatus, expectFocus } = yield* openCase(OneTimeCodeCases.partial);
         const { text, caret } = pressedKeys.reduce(pressKey, { text: '12', caret: 2 });
         yield* clickSlot(3);
-        yield* keys(pressedKeys.join('').replaceAll('Mod', mod));
-        yield* reads('Code', text);
-        yield* focused(slot(caret + 1));
+        yield* keyboard(pressedKeys.join('').replaceAll('Mod', mod));
+        yield* expectStatus('Code', text);
+        yield* expectFocus(slot(caret + 1));
     }),
     { arbitrary: { runs: 20, size: 60 } },
 );
@@ -113,9 +113,9 @@ it.live.each([
     { source: 'Code: 𝟰𝟴𝟮𝟵𝟭𝟯', description: 'digits of a bold font' },
 ])('finds the code in $description', ({ source }) =>
     Effect.gen(function* () {
-        const { reads } = yield* openCase(OneTimeCodeCases.empty);
+        const { expectStatus } = yield* openCase(OneTimeCodeCases.empty);
         yield* pasteAt(source, 1);
-        yield* reads('Completed', '482913');
+        yield* expectStatus('Completed', '482913');
     }),
 );
 
@@ -126,34 +126,34 @@ it.live.each([
     Effect.gen(function* () {
         const opened = yield* openCase(state);
         yield* pasteAt(source, 1);
-        yield* opened.reads('Completed', expected);
+        yield* opened.expectStatus('Completed', expected);
     }),
 );
 
 it.live(
     'puts a part of a code from its place on, and a whole one in place of all, telling of the same code twice',
     Effect.fnUntraced(function* () {
-        const { reads, focused } = yield* openCase(OneTimeCodeCases.complete);
+        const { expectStatus, expectFocus } = yield* openCase(OneTimeCodeCases.complete);
         yield* pasteAt('98', 3);
-        yield* reads('Code', '129856');
+        yield* expectStatus('Code', '129856');
         yield* pasteAt('314159', 4);
         yield* pasteAt('314159', 2);
-        yield* reads('Completed', '129856 | 314159 | 314159');
-        yield* focused(slot(6));
+        yield* expectStatus('Completed', '129856 | 314159 | 314159');
+        yield* expectFocus(slot(6));
     }),
 );
 
 it.live(
     'shows the whole code selected, and cuts it',
     Effect.fnUntraced(function* () {
-        const { chord, reads } = yield* openCase(OneTimeCodeCases.complete);
+        const { pressShortcut, expectStatus } = yield* openCase(OneTimeCodeCases.complete);
         const textarea = yield* attachElement('textarea');
         const { backgroundColor } = getComputedStyle(assertPresent(getSlots()[5]));
         yield* clickSlot(2);
-        yield* chord('a');
+        yield* pressShortcut('a');
         assert.notStrictEqual(getComputedStyle(assertPresent(getSlots()[5])).backgroundColor, backgroundColor);
         yield* Effect.promise(() => userEvent.cut());
-        yield* reads('Code', '');
+        yield* expectStatus('Code', '');
         yield* Effect.sync(() => textarea.focus());
         yield* Effect.promise(() => userEvent.paste());
         yield* Effect.promise(() => expect.poll(() => textarea.value).toBe('123456'));
@@ -163,13 +163,13 @@ it.live(
 it.live(
     'folds a digit of another script, and keeps the digit a refused textarea was typed on',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* openCase(OneTimeCodeCases.partial);
+        const { keyboard, expectStatus } = yield* openCase(OneTimeCodeCases.partial);
         yield* clickSlot(3);
-        yield* keys('۷');
-        yield* reads('Code', '127');
+        yield* keyboard('۷');
+        yield* expectStatus('Code', '127');
         yield* clickSlot(1);
-        yield* keys('x9');
-        yield* reads('Code', '927');
+        yield* keyboard('x9');
+        yield* expectStatus('Code', '927');
     }),
 );
 
@@ -182,7 +182,7 @@ it.live.each([
     { description: 'a manager writes one character into one slot after another', state: OneTimeCodeCases.empty, firstSlot: 0, texts: [...'482913'], pause: nextFrame },
 ])('completes once where $description', ({ state, firstSlot, texts, pause }) =>
     Effect.gen(function* () {
-        const { reads } = yield* openCase(state);
+        const { expectStatus } = yield* openCase(state);
         yield* clickSlot(firstSlot + 1);
         yield* Effect.forEach(
             Array.zip(getSlots().slice(firstSlot), texts),
@@ -193,31 +193,31 @@ it.live.each([
                 ),
             { discard: true },
         );
-        yield* reads('Code', '482913');
-        yield* reads('Completed', '482913');
+        yield* expectStatus('Code', '482913');
+        yield* expectStatus('Completed', '482913');
     }),
 );
 
 it.live(
     'keeps its focus through a check, and begins anew once the code is refused, each time',
     Effect.fnUntraced(function* () {
-        const { keys, reads, focused } = yield* openCase(OneTimeCodeCases.complete);
+        const { keyboard, expectStatus, expectFocus } = yield* openCase(OneTimeCodeCases.complete);
         yield* clickSlot(6);
         yield* startCheck;
-        yield* keys('9');
+        yield* keyboard('9');
         yield* clickButton('Refuse');
-        yield* focused(slot(6));
-        yield* reads('Code', '123456');
-        yield* keys('{ArrowLeft}');
+        yield* expectFocus(slot(6));
+        yield* expectStatus('Code', '123456');
+        yield* keyboard('{ArrowLeft}');
         yield* startCheck;
         yield* clickButton('Refuse');
-        yield* keys('314159');
-        yield* reads('Completed', '314159');
+        yield* keyboard('314159');
+        yield* expectStatus('Completed', '314159');
         yield* startCheck;
         yield* clickButton('Refuse');
-        yield* keys('7');
-        yield* reads('Code', '7');
-        yield* focused(slot(2));
+        yield* keyboard('7');
+        yield* expectStatus('Code', '7');
+        yield* expectFocus(slot(2));
     }),
 );
 
@@ -228,10 +228,10 @@ it.live.each([
     { arrival: 'Tab into an unfinished code', state: OneTimeCodeCases.partial, enterField: Effect.promise(() => userEvent.keyboard('{Tab}')), expected: '127' },
 ])('types 7 after $arrival and holds $expected', ({ state, enterField, expected }) =>
     Effect.gen(function* () {
-        const { keys, reads } = yield* openCase(state);
+        const { keyboard, expectStatus } = yield* openCase(state);
         yield* enterField;
-        yield* keys('7');
-        yield* reads('Code', expected);
+        yield* keyboard('7');
+        yield* expectStatus('Code', expected);
     }),
 );
 
@@ -242,7 +242,7 @@ it.live.each([
     { description: 'a serial of three groups', state: OneTimeCodeCases.serial, width: 900, rows: 1, code: 'AB12CD34EF56' },
 ])('stands in $rows row(s) for $description on a page $width px wide, with a field of its own for a password manager behind the last', ({ state, width, rows, code }) =>
     Effect.gen(function* () {
-        const { container, reads } = yield* openCase(state, { width, style: 'padding: 16px; overflow-x: auto; box-sizing: border-box' });
+        const { container, expectStatus } = yield* openCase(state, { width, style: 'padding: 16px; overflow-x: auto; box-sizing: border-box' });
         const boxes = getSlots().map((element) => element.getBoundingClientRect());
         const target = assertPresent(container.querySelector<HTMLInputElement>('input[aria-hidden]'));
         const { left, top, width: room, height } = target.getBoundingClientRect();
@@ -254,18 +254,18 @@ it.live.each([
         assert.strictEqual(document.elementFromPoint(left + room / 2, top + height / 2), target);
 
         yield* Effect.sync(() => writeValue(target, code));
-        yield* reads('Completed', code);
+        yield* expectStatus('Completed', code);
     }),
 );
 
 it.live(
     'reads from left to right in a Persian region, with its places in Persian',
     Effect.fnUntraced(function* () {
-        const { keys, focused } = yield* openCase(OneTimeCodeCases.persian);
+        const { keyboard, expectFocus } = yield* openCase(OneTimeCodeCases.persian);
         assert.isBelow(assertPresent(getSlots()[0]).getBoundingClientRect().left, assertPresent(getSlots()[1]).getBoundingClientRect().left);
         yield* Effect.promise(() => userEvent.click(assertPresent(getSlots()[2])));
-        yield* keys('{ArrowLeft}');
-        yield* focused(page.getByRole('textbox', { name: 'Verification code ۲ از ۶' }));
+        yield* keyboard('{ArrowLeft}');
+        yield* expectFocus(page.getByRole('textbox', { name: 'Verification code ۲ از ۶' }));
     }),
 );
 

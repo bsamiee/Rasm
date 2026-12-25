@@ -6,7 +6,7 @@ import { assert, it } from '@effect/vitest';
 import { PresignedUrl } from '@rasm/object-storage/presigned-url';
 import { builtApp } from '@rasm/testing/built-app';
 import { startApp } from '@rasm/testing/server/start-app';
-import { startWorker } from '@rasm/testing/server/start-worker';
+import { startWorkerd } from '@rasm/testing/server/start-workerd';
 import { startBucket } from '@rasm/testing/web/start-bucket';
 import { validateHtml } from '@rasm/testing/web/validate-html';
 import { App } from '@rasm/web-hosting/app';
@@ -27,7 +27,7 @@ const folder = FileSystem.FileSystem.use((files) => files.makeTempDirectoryScope
 const hosts = {
     Node: (state: string, identity: Readonly<Record<string, string>>) =>
         startApp({ outDir: app.outDir, bundle: App.bundle, env: { LOG_LEVEL: 'warning', DB: join(state, 'portfolio.sqlite'), BUCKET: 'portfolio', AWS_ENDPOINT_URL_S3: 'https://storage.example', AWS_REGION: 'auto', AWS_ACCESS_KEY_ID: 'portfolio', AWS_SECRET_ACCESS_KEY: 'portfolio', ...identity } }),
-    workerd: (state: string, identity: Readonly<Record<string, string>>) => startWorker({ root: app.root, state, env: { LOG_LEVEL: 'warning', ...identity } }),
+    workerd: (state: string, identity: Readonly<Record<string, string>>) => startWorkerd({ root: app.root, state, env: { LOG_LEVEL: 'warning', ...identity } }),
 };
 
 const start = Effect.fnUntraced(function* (state: string) {

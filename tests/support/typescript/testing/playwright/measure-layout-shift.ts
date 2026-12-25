@@ -3,7 +3,7 @@ import { waitForPaint } from '#/playwright/wait-for-paint';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const layoutShift = async (page: Page, action: () => Promise<unknown>): Promise<number> => {
+const measureLayoutShift = async (page: Page, action: () => Promise<unknown>): Promise<number> => {
     await using observed = await page.evaluateHandle(() => {
         const shifts = new Set<PerformanceEntry>();
         const observer = new PerformanceObserver((list) => {
@@ -26,4 +26,4 @@ const layoutShift = async (page: Page, action: () => Promise<unknown>): Promise<
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { layoutShift };
+export { measureLayoutShift };

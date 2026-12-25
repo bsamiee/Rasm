@@ -32,7 +32,7 @@ it.live.each([
             (observer) => Effect.sync(() => observer.disconnect()),
         );
         const finger = DeviceInput.touch(page.getByRole('group', { name: 'Facade before and after' }));
-        yield* travel.x === 0 && travel.y === 0 ? finger.tap : Effect.all([finger.press, finger.travel(travel), Effect.sleep('100 millis'), finger.release], { discard: true });
+        yield* travel.x === 0 && travel.y === 0 ? finger.tap : Effect.all([finger.press, finger.move(travel), Effect.sleep('100 millis'), finger.release], { discard: true });
         yield* Effect.promise(() => expect.poll(() => [window.scrollY > 0, divider.element().getAttribute('aria-valuetext')]).toStrictEqual([scrolled, reads]));
 
         assert.strictEqual(MutableRef.get(moves) > 0, !scrolled);

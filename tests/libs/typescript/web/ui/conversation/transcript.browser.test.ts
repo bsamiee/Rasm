@@ -126,13 +126,13 @@ it.live(
 it.live(
     'gives focus to the outcome after an answer, so a second Enter grants nothing',
     Effect.fnUntraced(function* () {
-        const { keys, container } = yield* openCase(TranscriptCases.asks);
+        const { keyboard, container } = yield* openCase(TranscriptCases.asks);
         const first = page.getByRole('group', { name: 'Allow RunTests?' });
         yield* Effect.promise(() => userEvent.click(first.getByRole('checkbox')));
         first.getByRole('button', { name: 'Allow', exact: true }).element().focus();
-        yield* keys('{Enter}');
+        yield* keyboard('{Enter}');
         yield* Effect.promise(() => expect.element(first).toHaveFocus());
-        yield* keys('{Enter}');
+        yield* keyboard('{Enter}');
         yield* waitForValue(() => readStatus('Answer'), 'first true true ');
 
         const second = page.getByRole('group', { name: 'Allow Remove files?' });
@@ -181,7 +181,7 @@ it.live(
 it.live(
     'keeps the keyboard in place as a message is sent again and as the last version comes up',
     Effect.fnUntraced(function* () {
-        const { keys } = yield* openCase(TranscriptCases.mixed);
+        const { keyboard } = yield* openCase(TranscriptCases.mixed);
         const focus = (name: string) =>
             Effect.promise(async () => {
                 await expect.element(page.getByRole('button', { name })).toBeVisible();
@@ -190,12 +190,12 @@ it.live(
             });
 
         yield* focus('Try again');
-        yield* keys('{Enter}');
+        yield* keyboard('{Enter}');
         yield* Effect.promise(() => expect.element(page.getByText('Sending', { exact: true })).toBeVisible());
         yield* Effect.promise(() => expect.element(page.getByRole('article', { name: 'You' })).toHaveFocus());
 
         yield* focus('Next version');
-        yield* keys('{Enter}{Enter}');
+        yield* keyboard('{Enter}{Enter}');
         yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'Next version' })).toHaveAttribute('aria-disabled', 'true'));
         yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'Next version' })).toHaveFocus());
     }, Effect.scoped),

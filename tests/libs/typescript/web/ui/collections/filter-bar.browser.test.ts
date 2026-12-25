@@ -60,11 +60,11 @@ it.effect(
 it.effect(
     'leaves a condition as it was once Escape closes its editor',
     Effect.fnUntraced(function* () {
-        const { keys } = yield* openCase(FilterBarCases.filled);
+        const { keyboard } = yield* openCase(FilterBarCases.filled);
         const before = page.getByLabelText('Request').element().textContent;
         yield* press('Phase is Design or Built');
         yield* Effect.promise(() => page.getByRole('checkbox', { name: 'Built' }).click());
-        yield* keys('{Escape}');
+        yield* keyboard('{Escape}');
 
         yield* Effect.promise(() => expect.element(page.getByRole('dialog')).not.toBeInTheDocument());
         assert.strictEqual(page.getByLabelText('Request').element().textContent, before);

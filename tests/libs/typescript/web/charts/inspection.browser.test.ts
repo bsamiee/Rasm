@@ -7,7 +7,7 @@ import { userEvent } from 'vitest/browser';
 import { BarsCases } from '#/bars.cases';
 import { CandlesCases } from '#/candles.cases';
 import { DonutCases } from '#/donut.cases';
-import { drawChart } from '#/fixtures/drawn-chart.browser';
+import { drawChart } from '#/fixtures/draw-chart.browser';
 import { HeatmapCases } from '#/heatmap.cases';
 import { HistogramCases } from '#/histogram.cases';
 import { LineCases } from '#/line.cases';

@@ -40,25 +40,25 @@ const focus = (locator: Locator) =>
 it.live.each([{ direction: 'ltr' }, { direction: 'rtl' }])(
     'puts the point where it was pressed, from the top left of a picture, in $direction',
     Effect.fnUntraced(function* ({ direction }) {
-        const { container, point, reads, within } = yield* openReady(XyPadCases.point);
+        const { container, pointer, expectStatus, coordsIn } = yield* openReady(XyPadCases.point);
         container.dir = direction;
-        const at = within(body());
-        yield* point({ ...at(...place(0.2, 0.7)), keys: '[MouseLeft>]' });
-        yield* reads('Value', '20, 70');
-        yield* point(at(...place(0.8, 0.9)), { keys: '[/MouseLeft]' });
-        yield* reads('Saves', '80, 90');
+        const at = coordsIn(body());
+        yield* pointer({ ...at(...place(0.2, 0.7)), keys: '[MouseLeft>]' });
+        yield* expectStatus('Value', '20, 70');
+        yield* pointer(at(...place(0.8, 0.9)), { keys: '[/MouseLeft]' });
+        yield* expectStatus('Saves', '80, 90');
     }),
 );
 
 it.live(
     'moves the point along both axes by the arrow keys of either',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* openReady(XyPadCases.point);
+        const { keyboard, expectStatus } = yield* openReady(XyPadCases.point);
         yield* focus(page.getByRole('slider', { name: 'Across' }));
-        yield* keys('{ArrowRight}');
-        yield* reads('Saves', '55, 25');
-        yield* keys('{ArrowDown}');
-        yield* reads('Saves', '55, 25 | 55, 30');
+        yield* keyboard('{ArrowRight}');
+        yield* expectStatus('Saves', '55, 25');
+        yield* keyboard('{ArrowDown}');
+        yield* expectStatus('Saves', '55, 25 | 55, 30');
     }),
 );
 
@@ -71,12 +71,12 @@ it.live.each([
 ] as const)(
     'crops by $grip',
     Effect.fnUntraced(function* ({ start, end, region }) {
-        const { point, reads, within } = yield* openReady(XyPadCases.crop);
-        const at = within(body());
-        yield* point({ ...at(...place(start.x, start.y)), keys: '[MouseLeft>]' }, at(...place(end.x, end.y)));
-        yield* reads('Value', region);
-        yield* point({ keys: '[/MouseLeft]' });
-        yield* reads('Saves', region);
+        const { pointer, expectStatus, coordsIn } = yield* openReady(XyPadCases.crop);
+        const at = coordsIn(body());
+        yield* pointer({ ...at(...place(start.x, start.y)), keys: '[MouseLeft>]' }, at(...place(end.x, end.y)));
+        yield* expectStatus('Value', region);
+        yield* pointer({ keys: '[/MouseLeft]' });
+        yield* expectStatus('Saves', region);
     }),
 );
 

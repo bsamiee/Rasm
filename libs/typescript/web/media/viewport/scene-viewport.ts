@@ -301,8 +301,8 @@ const Drawing = Mount.makeStream('SceneDrawing', { args: { source: Source, style
                     yield* args.commanded ? steer(args.aim) : wake;
                 }),
             );
-            const restyled = Stream.mapEffect(Pacing.restyled(canvas), () => wake);
-            yield* Stream.runDrain(Stream.mergeAll<unknown, WebMediaError, never>([pressed, turns, zooms, updated, restyled, Pacing.whileSeen(canvas, Stream.succeed({ margin: '0px' }), play)], { concurrency: 'unbounded' }));
+            const restyled = Stream.mapEffect(Pacing.styleChanges(canvas), () => wake);
+            yield* Stream.runDrain(Stream.mergeAll<unknown, WebMediaError, never>([pressed, turns, zooms, updated, restyled, Pacing.playWhileVisible(canvas, Stream.succeed({ margin: '0px' }), play)], { concurrency: 'unbounded' }));
         }),
     ).pipe(Stream.catch((error) => Stream.fromEffect(error.pipe(Cause.fail, Effect.logWarning, Effect.as(Message.FailedLoad()))))),
 );

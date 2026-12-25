@@ -24,13 +24,13 @@ const press = (key: string) => Effect.promise(() => userEvent.keyboard(key));
 it.live(
     'opens at the first tab with nobody holding it, and turns to another by arrow and Enter',
     Effect.fnUntraced(function* () {
-        const { container, reads } = yield* openCase(NavigationTabsCases.three);
+        const { container, expectStatus } = yield* openCase(NavigationTabsCases.three);
         yield* isSelected('Plan');
         yield* Effect.promise(() => userEvent.click(findTab('Section')));
         yield* isSelected('Section');
         yield* press('{ArrowRight}{Enter}');
         yield* isSelected('Detail');
-        yield* reads('Reports', 'Section Detail');
+        yield* expectStatus('Reports', 'Section Detail');
         assert.deepStrictEqual(yield* Effect.promise(() => scanAccessibility(container)), []);
     }),
 );
@@ -38,13 +38,13 @@ it.live(
 it.live(
     'gives way to the next tab once the current one is gone, and to the one before from the last',
     Effect.fnUntraced(function* () {
-        const { reads } = yield* openCase(NavigationTabsCases.three);
+        const { expectStatus } = yield* openCase(NavigationTabsCases.three);
         yield* Effect.promise(() => userEvent.click(findTab('Section')));
         yield* Effect.promise(() => userEvent.click(page.getByRole('button', { name: 'Close Section' })));
         yield* isSelected('Detail');
         yield* Effect.promise(() => userEvent.click(page.getByRole('button', { name: 'Close Detail' })));
         yield* isSelected('Plan');
-        yield* reads('Reports', 'Section Detail Plan');
+        yield* expectStatus('Reports', 'Section Detail Plan');
     }),
 );
 

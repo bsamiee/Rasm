@@ -3,7 +3,7 @@ import { test } from '#/playwright/test';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const appTest = <App extends { readonly origin: string; readonly written: Effect.Effect<readonly string[]> }, E>(serve: Effect.Effect<App, E, Scope.Scope>) =>
+const appTest = <App extends { readonly origin: string; readonly takeLines: Effect.Effect<readonly string[]> }, E>(serve: Effect.Effect<App, E, Scope.Scope>) =>
     test.extend<object, { readonly app: App }>({
         app: [
             ({}, use) =>
@@ -15,9 +15,9 @@ const appTest = <App extends { readonly origin: string; readonly written: Effect
             { scope: 'worker' },
         ],
         baseURL: ({ app: { origin } }, use) => use(origin),
-        problems: async ({ app: { written }, problems }, use) => {
+        problems: async ({ app: { takeLines }, problems }, use) => {
             await use(problems);
-            const lines = await Effect.runPromise(written);
+            const lines = await Effect.runPromise(takeLines);
             lines.forEach((line) => {
                 problems.report(`server: ${line}`);
             });

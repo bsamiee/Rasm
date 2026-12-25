@@ -25,7 +25,7 @@ it.live(
         window.scrollTo(0, 0);
         assert.deepStrictEqual(yield* front, [0, 0, 255]);
         yield* finger.press;
-        yield* finger.travel({ x: -100, y: 0 });
+        yield* finger.move({ x: -100, y: 0 });
 
         assert.deepStrictEqual(yield* front, [255, 0, 0]);
         assert.strictEqual(window.scrollY, 0);
@@ -38,7 +38,7 @@ it.live(
     Effect.fnUntraced(function* () {
         const { container } = yield* openCase(SceneViewportCases.turning, { width: 400, height: 400, style: 'display: grid; block-size: 400px;' });
         const canvas = page.getByRole('img', { name: 'Painted box' });
-        const blue = Effect.map(pixelsOf(canvas.element()), ({ every }) => every(10).filter(([red, , depth]) => depth > 200 && red < 50).length);
+        const blue = Effect.map(pixelsOf(canvas.element()), ({ sample }) => sample(10).filter(([red, , depth]) => depth > 200 && red < 50).length);
         yield* Effect.promise(() => vi.waitUntil(() => container.querySelector("[data-status='loaded']"), { timeout: 20_000 }));
         const before = yield* blue;
         const { left = 0, top = 0 } = window.frameElement?.getBoundingClientRect() ?? {};

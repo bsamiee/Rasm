@@ -19,10 +19,10 @@ const frontToast = page.getByRole('dialog', { name: 'Sheet renamed' });
 it.live(
     'opens its stack without a layout per frame',
     Effect.fnUntraced(function* () {
-        const { point, within } = yield* openCase(ToastsCases.stacked);
+        const { pointer, coordsIn } = yield* openCase(ToastsCases.stacked);
         yield* Effect.promise(() => expect.element(frontToast).toBeVisible());
         yield* Effect.sleep('600 millis');
-        yield* point(within(frontToast)(20, 10));
+        yield* pointer(coordsIn(frontToast)(20, 10));
         yield* Effect.promise(() => expect.poll(() => document.querySelector(`[part~='Toasts'][data-expanded]`)).not.toBeNull());
         assert.isNotEmpty(document.querySelector(`[part~='ToastProvider-viewport']`)?.getAnimations({ subtree: true }) ?? []);
         assert.isAtMost(yield* countLayouts(Effect.sleep('200 millis')), 2);

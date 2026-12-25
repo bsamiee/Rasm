@@ -44,32 +44,32 @@ const focus = (locator: Locator) =>
 it.live(
     'gives back the very color when the hue returns to where its drag began, though hues on the way hold less chroma',
     Effect.fnUntraced(function* () {
-        const { point, reads, within } = yield* openReady(ColorCases.brick);
-        const on = within(hue());
+        const { pointer, expectStatus, coordsIn } = yield* openReady(ColorCases.brick);
+        const on = coordsIn(hue());
         const [y] = at(hue(), 0, 0.5).slice(1);
         const { width } = hue().element().getBoundingClientRect();
         const start = Number(new Map([...document.querySelectorAll('input')].map((input) => [input.getAttribute('aria-label') ?? input.labels?.[0]?.textContent ?? '', input.value])).get('Hue') ?? 0) / 360;
-        yield* point({ ...on(width * start, y ?? 0), keys: '[MouseLeft>]' }, on(width * 0.6, y ?? 0));
+        yield* pointer({ ...on(width * start, y ?? 0), keys: '[MouseLeft>]' }, on(width * 0.6, y ?? 0));
         yield* Effect.promise(() => expect.poll(() => page.getByRole('status', { name: 'Value' }).element().textContent).not.toBe('#aa3b2f'));
-        yield* reads('Saves', '0');
-        yield* point(on(width * start, y ?? 0), { keys: '[/MouseLeft]' });
-        yield* reads('Value', '#aa3b2f');
+        yield* expectStatus('Saves', '0');
+        yield* pointer(on(width * start, y ?? 0), { keys: '[/MouseLeft]' });
+        yield* expectStatus('Value', '#aa3b2f');
     }),
 );
 
 it.live(
     'shades along the plane from gray at the left to black at the bottom',
     Effect.fnUntraced(function* () {
-        const { point, reads, within } = yield* openReady(ColorCases.brick);
+        const { pointer, expectStatus, coordsIn } = yield* openReady(ColorCases.brick);
         const plane = part('InputXyPad-control');
-        const on = within(plane);
-        yield* point({ ...on(...at(plane, 0.5, 0.5)), keys: '[MouseLeft>]' }, on(...at(plane, -0.02, 1.1)));
-        yield* reads('Value', '#000000');
-        yield* point(on(...at(plane, -0.02, -0.1)));
-        yield* reads('Value', '#ffffff');
-        yield* reads('Saves', '0');
-        yield* point({ keys: '[/MouseLeft]' });
-        yield* reads('Saves', '1');
+        const on = coordsIn(plane);
+        yield* pointer({ ...on(...at(plane, 0.5, 0.5)), keys: '[MouseLeft>]' }, on(...at(plane, -0.02, 1.1)));
+        yield* expectStatus('Value', '#000000');
+        yield* pointer(on(...at(plane, -0.02, -0.1)));
+        yield* expectStatus('Value', '#ffffff');
+        yield* expectStatus('Saves', '0');
+        yield* pointer({ keys: '[/MouseLeft]' });
+        yield* expectStatus('Saves', '1');
     }),
 );
 
@@ -81,11 +81,11 @@ it.live.each([
 ])(
     'reads "$typed" as $value',
     Effect.fnUntraced(function* ({ typed, value, saves }) {
-        const { keys, reads } = yield* openReady(ColorCases.brick);
+        const { keyboard, expectStatus } = yield* openReady(ColorCases.brick);
         yield* Effect.promise(() => code.tripleClick());
-        yield* keys(typed);
-        yield* reads('Value', value);
-        yield* reads('Saves', saves);
+        yield* keyboard(typed);
+        yield* expectStatus('Value', value);
+        yield* expectStatus('Saves', saves);
         yield* Effect.promise(() => expect.element(page.getByRole('alert')).toHaveLength(typed.startsWith('nonsense') ? 1 : 0));
     }),
 );
@@ -93,10 +93,10 @@ it.live.each([
 it.live(
     'keeps a color wider than sRGB when its field is only passed through',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* openReady(ColorCases.wide);
+        const { keyboard, expectStatus } = yield* openReady(ColorCases.wide);
         yield* focus(code);
-        yield* keys('{Tab}');
-        yield* reads('Saves', '0');
+        yield* keyboard('{Tab}');
+        yield* expectStatus('Saves', '0');
         yield* Effect.promise(() => expect.element(code).toHaveValue('color(display-p3 1 0 0)'));
     }),
 );

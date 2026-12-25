@@ -1,6 +1,6 @@
 import { type CDPSession, expect } from '@playwright/test';
 import { Color } from '@rasm/color/color';
-import { layoutShift } from '@rasm/testing/playwright/layout-shift';
+import { measureLayoutShift } from '@rasm/testing/playwright/measure-layout-shift';
 import { waitForPaint } from '@rasm/testing/playwright/wait-for-paint';
 import { Array, Effect, Number, Result } from 'effect';
 import { SwitcherPage } from '#/switcher-page';
@@ -54,7 +54,7 @@ it('shifts no page content as the panel opens, steps, and closes', async ({ page
     await switcher.openTab('https://peer.test/', 'Peer');
     await switcher.open();
 
-    const shift = await layoutShift(page, async () => {
+    const shift = await measureLayoutShift(page, async () => {
         await switcher.pressShortcut();
         await page.keyboard.press('ArrowRight');
         await switcher.dismiss();

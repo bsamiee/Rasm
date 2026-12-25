@@ -112,7 +112,7 @@ it.live(
 it.live(
     'follows output to its end until a person scrolls away, holds their place, and goes back on request',
     Effect.fnUntraced(function* () {
-        const { container, focused } = yield* openCase(BlockCases.streaming);
+        const { container, expectFocus } = yield* openCase(BlockCases.streaming);
         const code = parts(container, 'CodeBlock-code')[0] ?? container;
         code.style.blockSize = '240px';
         yield* until(() => isAtEnd(code), true);
@@ -128,7 +128,7 @@ it.live(
 
         yield* click('Go to the end');
         yield* until(() => isAtEnd(code), true);
-        yield* focused(page.getByRole('group', { name: 'Build' }));
+        yield* expectFocus(page.getByRole('group', { name: 'Build' }));
         yield* click('Add');
         yield* until(() => [code.textContent.includes('step 260'), isAtEnd(code)], [true, true]);
     }),
@@ -161,20 +161,20 @@ it.live(
 it.live(
     'shows the last lines alone and all of them on request',
     Effect.fnUntraced(function* () {
-        const { container, focused } = yield* openCase(BlockCases.tail);
+        const { container, expectFocus } = yield* openCase(BlockCases.tail);
         yield* until(() => selected(container), '38 step 38\n39 step 39\n40 step 40');
         yield* click('Show all 40 lines');
         yield* until(() => selected(container)?.split('\n').length, 40);
-        yield* focused(page.getByRole('group', { name: 'Build' }));
+        yield* expectFocus(page.getByRole('group', { name: 'Build' }));
     }),
 );
 
 it.live(
     'names code without a title where a person tabs to it',
     Effect.fnUntraced(function* () {
-        const { keys, focused } = yield* openCase(BlockCases.unnamed);
-        yield* keys('{Tab}{Tab}');
-        yield* focused(page.getByRole('group', { name: 'Code' }));
+        const { keyboard, expectFocus } = yield* openCase(BlockCases.unnamed);
+        yield* keyboard('{Tab}{Tab}');
+        yield* expectFocus(page.getByRole('group', { name: 'Code' }));
     }),
 );
 

@@ -2,7 +2,7 @@ import 'virtual:@rasm/web-ui/theme.css';
 import { assert, it } from '@effect/vitest';
 import { emulateMedia } from '@rasm/testing/web/emulate-media';
 import { Effect } from 'effect';
-import { drawChart } from '#/fixtures/drawn-chart.browser';
+import { drawChart } from '#/fixtures/draw-chart.browser';
 import { LiveLineCases } from '#/live-line.cases';
 import { StackedBarCases } from '#/stacked-bar.cases';
 

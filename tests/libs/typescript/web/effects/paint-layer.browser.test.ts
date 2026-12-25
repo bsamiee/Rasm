@@ -228,7 +228,7 @@ it.live(
         const inked = (color: string, layers: Parameters<typeof written>[1]) =>
             written(color, layers).pipe(
                 Effect.flatMap(pixelsOf),
-                Effect.map(({ every }) => every(1).map(([, green]) => green < 128)),
+                Effect.map(({ sample }) => sample(1).map(([, green]) => green < 128)),
                 Effect.scoped,
             );
         const own = yield* inked('rgb(255 0 0)', []);
@@ -302,7 +302,7 @@ it.live.each((['oklab', 'oklch', 'oklch longer hue', 'oklch increasing hue', 'ok
         const mixed = yield* attachElement('div');
         mixed.setAttribute('style', 'display: flex; inline-size: 320px; block-size: 4px');
         mixed.innerHTML = parts.flatMap(({ from, to, length }) => Array.makeBy(length, (step) => `<i style="flex: none; inline-size: 1px; background: color-mix(in ${interpolation}, ${from}, ${to} ${50 * (1 - Math.cos((Math.PI * (step + 0.5)) / length))}%)"></i>`)).join('');
-        const [drawn = [], expected = []] = yield* Effect.forEach([eased, mixed], (element) => Effect.map(pixelsOf(element), ({ every }) => every(1).slice(320, 640)));
+        const [drawn = [], expected = []] = yield* Effect.forEach([eased, mixed], (element) => Effect.map(pixelsOf(element), ({ sample }) => sample(1).slice(320, 640)));
         const strays = drawn.filter((pixel, x) => {
             const near = expected.slice(Math.max(0, x - 1), x + 2);
             return pixel.some((level, channel) => near.every((other) => (other[channel] ?? 0) < level - 6) || near.every((other) => (other[channel] ?? 0) > level + 6));

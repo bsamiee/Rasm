@@ -37,7 +37,7 @@ const RadarCases = Case.make(examplePage('Radar', Marks, RadarChart), {
                 { subject, pupil: 'Lin', points: 90 - index * 9 },
             ]),
             label: 'Marks by subject',
-            theme: ChartTheme.make({ patterns: Array.map([45, 135], (rotation) => Pattern.make({ cell: { width: 8, height: 8 }, mark: { _tag: 'Outline', data: 'M-4 0H4' }, stroke: { width: 2 }, rotation })) }),
+            theme: ChartTheme.make({ patterns: Array.map([45, 135], (rotation) => Pattern.make({ cell: { width: 8, height: 8 }, mark: { _tag: 'Path', data: 'M-4 0H4' }, stroke: { width: 2 }, rotation })) }),
         },
     },
 });

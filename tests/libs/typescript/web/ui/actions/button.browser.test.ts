@@ -22,13 +22,13 @@ const spoken = (live: string) => () => [...document.querySelectorAll(`[aria-live
 it.live(
     'sends its message, tells its state, and answers why it is off without sending',
     Effect.fnUntraced(function* () {
-        const { container, reads } = yield* openCase(ButtonCases.english);
+        const { container, expectStatus } = yield* openCase(ButtonCases.english);
         yield* press('Save');
         yield* press('Bold');
-        yield* reads('Done', 'saved bold');
+        yield* expectStatus('Done', 'saved bold');
         yield* press('Close');
         yield* Effect.promise(() => button('Send').click({ force: true }));
-        yield* reads('Done', 'saved bold closed');
+        yield* expectStatus('Done', 'saved bold closed');
         yield* Effect.promise(() => expect.element(button('Bold')).toHaveAttribute('aria-pressed', 'true'));
         yield* Effect.promise(() => expect.element(button('Send')).toHaveAccessibleDescription('Choose a file first'));
         yield* Effect.promise(() => expect.element(page.getByRole('link', { name: 'Help' })).toHaveAttribute('href', '#help'));
@@ -66,30 +66,30 @@ it.live(
 it.live(
     'does what cannot be undone once it is held, by pointer or space bar, and asks whoever cannot hold',
     Effect.fnUntraced(function* () {
-        const { point, reads, within } = yield* openCase(ButtonCases.english);
-        yield* point({ ...within(button('Delete'))(12, 8), keys: '[MouseLeft]' });
-        yield* reads('Done', '');
+        const { pointer, expectStatus, coordsIn } = yield* openCase(ButtonCases.english);
+        yield* pointer({ ...coordsIn(button('Delete'))(12, 8), keys: '[MouseLeft]' });
+        yield* expectStatus('Done', '');
         yield* Effect.promise(() => expect.poll(outcomes('Delete')).toBe(' Hold to confirm'));
-        yield* point({ ...within(button('Delete'))(12, 8), keys: '[MouseLeft>]' });
-        yield* reads('Done', 'deleted');
-        yield* point({ keys: '[/MouseLeft]' });
+        yield* pointer({ ...coordsIn(button('Delete'))(12, 8), keys: '[MouseLeft>]' });
+        yield* expectStatus('Done', 'deleted');
+        yield* pointer({ keys: '[/MouseLeft]' });
         yield* Effect.promise(() => userEvent.keyboard('{ >}'));
-        yield* reads('Done', 'deleted deleted');
+        yield* expectStatus('Done', 'deleted deleted');
         yield* Effect.promise(() => userEvent.keyboard('{/ }{Enter}'));
-        yield* reads('Done', 'deleted deleted asked');
+        yield* expectStatus('Done', 'deleted deleted asked');
     }),
 );
 
 it.live(
     'lets keys reach a link that is off, which says why and leads nowhere',
     Effect.fnUntraced(function* () {
-        const { focused, keys } = yield* openCase(ButtonCases.english);
+        const { expectFocus, keyboard } = yield* openCase(ButtonCases.english);
         const link = page.getByRole('link', { name: 'Invoices' });
         button('Close').element().focus();
-        yield* keys('{Tab}{Tab}');
-        yield* focused(link);
+        yield* keyboard('{Tab}{Tab}');
+        yield* expectFocus(link);
         yield* Effect.promise(() => expect.element(link).toHaveAccessibleDescription('Sign in first'));
-        yield* keys('{Enter}');
+        yield* keyboard('{Enter}');
 
         expect(location.hash).not.toBe('#invoices');
     }),
@@ -98,8 +98,8 @@ it.live(
 it.live(
     'asks to hold in the language of its region',
     Effect.fnUntraced(function* () {
-        const { point, within } = yield* openCase(ButtonCases.persian);
-        yield* point({ ...within(button('Delete'))(12, 8), keys: '[MouseLeft]' });
+        const { pointer, coordsIn } = yield* openCase(ButtonCases.persian);
+        yield* pointer({ ...coordsIn(button('Delete'))(12, 8), keys: '[MouseLeft]' });
         yield* Effect.promise(() => expect.poll(outcomes('Delete')).toBe(' برای تأیید نگه دارید'));
     }),
 );

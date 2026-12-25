@@ -31,18 +31,18 @@ const expectNoHint = () => Effect.promise(() => expect.poll(readHints).toStrictE
 it.live(
     'names a popover by its title, gives it the focus of its first field and gives the focus back',
     Effect.fnUntraced(function* () {
-        const { container, keys, focused, reads } = yield* openCase(AnchoredCases.page);
+        const { container, keyboard, expectFocus, expectStatus } = yield* openCase(AnchoredCases.page);
         yield* press('Filter');
         yield* expectVisible(page.getByRole('dialog', { name: 'Filter' }));
-        yield* focused(page.getByRole('textbox', { name: 'Name' }));
+        yield* expectFocus(page.getByRole('textbox', { name: 'Name' }));
         const violations = yield* Effect.promise(() => scanAccessibility(container));
 
         expect(violations.filter(({ outcome }) => outcome === 'violations')).toStrictEqual([]);
 
-        yield* keys('{Escape}');
+        yield* keyboard('{Escape}');
         yield* expectHidden(page.getByRole('dialog', { name: 'Filter' }));
-        yield* focused(button('Filter'));
-        yield* reads('Requests', 'true false');
+        yield* expectFocus(button('Filter'));
+        yield* expectStatus('Requests', 'true false');
     }),
 );
 
@@ -60,14 +60,14 @@ it.live(
 it.live(
     'leaves the button of a modal popover to the pointer, and closes at a press on it',
     Effect.fnUntraced(function* () {
-        const { point, within } = yield* openCase(AnchoredCases.page);
+        const { pointer, coordsIn } = yield* openCase(AnchoredCases.page);
         const trigger = button('Lock').element();
-        const at = within(button('Lock'));
+        const at = coordsIn(button('Lock'));
         yield* press('Lock');
         yield* expectVisible(page.getByRole('dialog', { name: 'Lock' }));
-        yield* point({ coords: { x: 2, y: 2 } }, at(6, 6));
+        yield* pointer({ coords: { x: 2, y: 2 } }, at(6, 6));
         yield* nextFrame;
-        yield* point(at(8, 8));
+        yield* pointer(at(8, 8));
 
         yield* Effect.promise(() => expect.poll(() => trigger.matches(':hover')).toBe(true));
 
@@ -79,12 +79,12 @@ it.live(
 it.live(
     'stands beside a place nobody pressed, without taking the focus, and lets an owner decide',
     Effect.fnUntraced(function* () {
-        const { focused, reads } = yield* openCase(AnchoredCases.controlled);
+        const { expectFocus, expectStatus } = yield* openCase(AnchoredCases.controlled);
         yield* press('Zoom');
         yield* expectVisible(page.getByRole('dialog', { name: 'Zoom level' }));
-        yield* focused(button('Zoom'));
+        yield* expectFocus(button('Zoom'));
         yield* press('Filter');
-        yield* reads('Requests', 'true');
+        yield* expectStatus('Requests', 'true');
 
         expect(page.getByRole('dialog', { name: 'Filter' }).query()).toBeNull();
     }),
@@ -93,7 +93,7 @@ it.live(
 it.live(
     'shows what a link leads to while the pointer rests on it, and keeps the link a link',
     Effect.fnUntraced(function* () {
-        const { keys } = yield* openCase(AnchoredCases.page);
+        const { keyboard } = yield* openCase(AnchoredCases.page);
         const link = page.getByRole('link', { name: 'the first plan' });
         yield* hover(link);
         yield* expectVisible(page.getByText('Plan of 1931'));
@@ -105,7 +105,7 @@ it.live(
                 .filter((name) => name.startsWith('aria-')),
         ).toStrictEqual([]);
 
-        yield* keys('{Escape}');
+        yield* keyboard('{Escape}');
         yield* expectHidden(page.getByText('Plan of 1931'));
     }),
 );
@@ -135,15 +135,15 @@ it.live(
 it.live(
     'opens at once for the keyboard, closes by Escape or by the press of its control, and stays closed until the control is met again',
     Effect.fnUntraced(function* () {
-        const { keys } = yield* openCase(AnchoredCases.page);
+        const { keyboard } = yield* openCase(AnchoredCases.page);
         yield* hover(page.getByText(/^Drawn after/v));
         yield* expectNoHint();
         yield* Effect.sync(() => button('Bold').element().focus());
-        yield* keys('{Tab}');
+        yield* keyboard('{Tab}');
 
         yield* expectHint('Undo', expect.stringMatching(/Z$/v));
 
-        yield* keys('{Escape}');
+        yield* keyboard('{Escape}');
         yield* expectNoHint();
         yield* hover(button('Undo'));
         yield* press('Undo');

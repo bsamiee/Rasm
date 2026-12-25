@@ -51,7 +51,11 @@ const Board = Html.component({ name: 'Board', props: Schema.Struct({ start: Sche
                                 actions.fit.part(h.button).children('Show all'),
                                 actions.in.part(h.button),
                                 h.output(level, ' ', `${changes}`),
-                                PanZoomOverview(h, { key: 'map', props: PanZoomOverview.Options.make({ label: 'Map of the plan', bounds: sheet }), view: ({ map, plane: drawing, view }) => map(h.div.attr('data-testid', 'map').style({ position: 'fixed', top: '300px', left: '20px', width: '160px', height: '120px' })).children(drawing(h.svg).children(view(h.rect))) }),
+                                PanZoomOverview(h, {
+                                    key: 'map',
+                                    props: PanZoomOverview.Options.make({ label: 'Map of the plan', bounds: sheet }),
+                                    view: ({ map, plane: drawing, view }) => map(h.div.attr('data-testid', 'map').style({ position: 'fixed', top: '300px', left: '20px', width: '160px', height: '120px' })).children(drawing(h.svg).children(view(h.rect))),
+                                }),
                             ),
                     }),
                 ),

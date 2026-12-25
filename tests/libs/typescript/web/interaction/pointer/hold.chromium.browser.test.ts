@@ -10,14 +10,14 @@ import { HoldCases } from '#/pointer/hold.cases';
 it.live(
     'focuses the button a finger holds, with no text selected and no menu',
     Effect.fnUntraced(function* () {
-        const { focused, reads } = yield* openCase(HoldCases.once);
+        const { expectFocus, expectStatus } = yield* openCase(HoldCases.once);
         const button = page.getByRole('button', { name: 'Delete sheet' });
         const finger = DeviceInput.touch(button);
         yield* finger.press;
-        yield* reads('Reports', 'down held 1');
-        yield* focused(button);
+        yield* expectStatus('Reports', 'down held 1');
+        yield* expectFocus(button);
         yield* finger.release;
-        yield* reads('Reports', 'down held 1 up');
+        yield* expectStatus('Reports', 'down held 1 up');
 
         assert.isTrue(getSelection()?.isCollapsed);
     }),

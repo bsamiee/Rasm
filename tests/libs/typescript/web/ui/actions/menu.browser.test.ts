@@ -22,7 +22,7 @@ const closes = () => Effect.promise(() => expect.element(page.getByRole('menu').
 it.live(
     'picks a row by its keys, tells checks and choices, and gives focus back to its trigger',
     Effect.fnUntraced(function* () {
-        const { container, focused, keys, reads } = yield* openCase(MenuCases.english);
+        const { container, expectFocus, keyboard, expectStatus } = yield* openCase(MenuCases.english);
         yield* press('Drawing');
         yield* shows('Copy');
         yield* Effect.promise(() => expect.element(row('Copy')).toHaveAttribute('aria-keyshortcuts', expect.stringMatching(/\+C$/v)));
@@ -35,25 +35,25 @@ it.live(
 
         yield* Effect.promise(() => page.getByRole('menuitemradio', { name: 'Right' }).click());
         yield* closes();
-        yield* reads('Done', 'Right');
-        yield* focused(page.getByRole('button', { name: 'Drawing', exact: true }));
-        yield* keys('{Enter}');
+        yield* expectStatus('Done', 'Right');
+        yield* expectFocus(page.getByRole('button', { name: 'Drawing', exact: true }));
+        yield* keyboard('{Enter}');
         yield* shows('Copy');
-        yield* keys('{Enter}');
-        yield* reads('Done', 'Right Copy');
+        yield* keyboard('{Enter}');
+        yield* expectStatus('Done', 'Right Copy');
     }),
 );
 
 it.live(
     'runs an effect in its row and stays open for its outcome, asks before a held action, and leaves an empty menu shut',
     Effect.fnUntraced(function* () {
-        const { reads } = yield* openCase(MenuCases.english);
+        const { expectStatus } = yield* openCase(MenuCases.english);
         yield* press('Drawing');
         yield* Effect.promise(() => row('Export').click());
         yield* Effect.promise(() => expect.poll(() => document.querySelector("[part~='Menu-popup'] [data-outcome='success']")?.textContent).toBe(' Exported'));
         yield* Effect.promise(() => row('Delete').click());
         yield* closes();
-        yield* reads('Done', 'asked');
+        yield* expectStatus('Done', 'asked');
         yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'Nothing' })).toBeDisabled());
     }),
 );
@@ -61,67 +61,67 @@ it.live(
 it.live.each(['english', 'persian'] as const)(
     'opens a submenu by the arrow of its side and comes back by the other, in %s',
     Effect.fnUntraced(function* (language) {
-        const { keys, reads } = yield* openCase(MenuCases[language]);
+        const { keyboard, expectStatus } = yield* openCase(MenuCases[language]);
         const [deeper, back] = language === 'persian' ? ['{ArrowLeft}', '{ArrowRight}'] : ['{ArrowRight}', '{ArrowLeft}'];
         yield* Effect.sync(() => document.querySelector('button')?.focus());
-        yield* keys('{Enter}');
+        yield* keyboard('{Enter}');
         yield* shows('Copy');
-        yield* keys('s');
-        yield* keys('h');
+        yield* keyboard('s');
+        yield* keyboard('h');
         yield* Effect.promise(() => expect.element(row('Share')).toHaveAttribute('data-highlighted'));
-        yield* keys(deeper);
+        yield* keyboard(deeper);
         yield* shows('Mail');
-        yield* keys(back);
+        yield* keyboard(back);
         yield* Effect.promise(() => expect.element(row('Mail')).not.toBeInTheDocument());
-        yield* keys(deeper);
+        yield* keyboard(deeper);
         yield* shows('Mail');
-        yield* keys('{ArrowDown}{Enter}');
+        yield* keyboard('{ArrowDown}{Enter}');
         yield* closes();
-        yield* reads('Done', 'Chat');
+        yield* expectStatus('Done', 'Chat');
     }),
 );
 
 it.live(
     'finds a row by what is typed, says when none is left, and keeps the own action of a split menu first',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* openCase(MenuCases.english);
+        const { keyboard, expectStatus } = yield* openCase(MenuCases.english);
         yield* press('Find');
         yield* Effect.promise(() => expect.element(page.getByRole('searchbox', { name: 'Find an action' })).toHaveFocus());
-        yield* keys('pri');
+        yield* keyboard('pri');
         yield* Effect.promise(() => expect.element(row('Open')).not.toBeInTheDocument());
-        yield* keys('q');
+        yield* keyboard('q');
         yield* Effect.promise(() => expect.element(page.getByText('No results')).toBeVisible());
-        yield* keys('{Backspace}{Enter}');
-        yield* reads('Done', 'Print');
+        yield* keyboard('{Backspace}{Enter}');
+        yield* expectStatus('Done', 'Print');
         yield* press('Save');
         yield* Effect.promise(() => page.getByRole('menuitem').first().click());
-        yield* reads('Done', 'Print Save');
+        yield* expectStatus('Done', 'Print Save');
     }),
 );
 
 it.live(
     'opens where a place is pressed for its menu, and moves along a bar of menus',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* openCase(MenuCases.english);
+        const { keyboard, expectStatus } = yield* openCase(MenuCases.english);
         yield* Effect.promise(() => page.getByText('Canvas').click({ button: 'right' }));
         yield* Effect.promise(() => row('Paste').click());
-        yield* reads('Done', 'Paste');
+        yield* expectStatus('Done', 'Paste');
         yield* Effect.promise(() => page.getByRole('menubar').getByRole('menuitem', { name: 'File' }).click());
         yield* shows('New');
-        yield* keys('{ArrowRight}');
+        yield* keyboard('{ArrowRight}');
         yield* shows('Zoom');
-        yield* keys('{Enter}');
-        yield* reads('Done', 'Paste Zoom');
+        yield* keyboard('{Enter}');
+        yield* expectStatus('Done', 'Paste Zoom');
     }),
 );
 
 it.live(
     'opens a menu whose rows are all off to say why, and names a menu that no button opens',
     Effect.fnUntraced(function* () {
-        const { keys } = yield* openCase(MenuCases.english);
+        const { keyboard } = yield* openCase(MenuCases.english);
         yield* press('Archive');
         yield* Effect.promise(() => expect.element(row('Close the year')).toHaveAccessibleDescription('Two invoices are open'));
-        yield* keys('{Escape}');
+        yield* keyboard('{Escape}');
         yield* closes();
         yield* Effect.promise(() => page.getByText('Canvas').click({ button: 'right' }));
         yield* Effect.promise(() => expect.element(page.getByRole('menu')).toHaveAccessibleName('Canvas'));

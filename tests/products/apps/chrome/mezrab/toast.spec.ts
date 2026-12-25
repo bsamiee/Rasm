@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test';
 import { Color } from '@rasm/color/color';
-import { layoutShift } from '@rasm/testing/playwright/layout-shift';
+import { measureLayoutShift } from '@rasm/testing/playwright/measure-layout-shift';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { Formatter, Result } from 'effect';
 import { ToastPage } from '#/toast-page';
@@ -240,7 +240,7 @@ it('shifts no page content as it shows and leaves', async ({ page, toast }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await toast.open({ body: '<main><h1>Article</h1><p>Body copy</p></main>' });
 
-    const shift = await layoutShift(page, async () => {
+    const shift = await measureLayoutShift(page, async () => {
         await toast.show();
         await toast.timeout(([animation]) => animation?.finish());
         await expect(toast.host).toHaveCount(0);

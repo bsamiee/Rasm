@@ -42,7 +42,7 @@ const openStack = Effect.gen(function* () {
     const opened = yield* openDrawer(DialogCases.stack);
     const { height } = boxOf(layers);
     yield* click(button('Open styles'));
-    yield* opened.focused(styles);
+    yield* opened.expectFocus(styles);
     return { ...opened, height };
 });
 
@@ -57,50 +57,50 @@ const openToasts = Effect.fnUntraced(function* (state: Parameters<typeof openCas
 it.live(
     'goes on at the next row once a dialog has deleted the row it was opened from',
     Effect.fnUntraced(function* () {
-        const { focused, keys } = yield* openCase(DialogCases.rows);
-        yield* keys('{Tab}{Tab}{Enter}');
-        yield* focused(button('Delete'));
-        yield* keys('{Enter}');
+        const { expectFocus, keyboard } = yield* openCase(DialogCases.rows);
+        yield* keyboard('{Tab}{Tab}{Enter}');
+        yield* expectFocus(button('Delete'));
+        yield* keyboard('{Enter}');
         yield* Effect.promise(() => expect.element(button('Delete A2')).not.toBeInTheDocument());
-        yield* focused(button('Delete A3'));
+        yield* expectFocus(button('Delete A3'));
     }),
 );
 
 it.live(
     'types at once in the second step of a dialog, and ends at the button that opened the first',
     Effect.fnUntraced(function* () {
-        const { focused, keys } = yield* openCase(DialogCases.steps);
-        yield* keys('{Tab}{Enter}');
-        yield* focused(button('Next'));
-        yield* keys('{Enter}');
-        yield* focused(field('Name'));
-        yield* keys('{Escape}');
+        const { expectFocus, keyboard } = yield* openCase(DialogCases.steps);
+        yield* keyboard('{Tab}{Enter}');
+        yield* expectFocus(button('Next'));
+        yield* keyboard('{Enter}');
+        yield* expectFocus(field('Name'));
+        yield* keyboard('{Escape}');
         yield* Effect.promise(() => expect.element(page.getByRole('dialog')).not.toBeInTheDocument());
-        yield* focused(button('New sheet'));
+        yield* expectFocus(button('New sheet'));
     }),
 );
 
 it.live(
     'closes on Escape after its pressed button turned disabled',
     Effect.fnUntraced(function* () {
-        const { focused, keys } = yield* openCase(DialogCases.modal);
-        yield* keys('{Tab}{Enter}');
-        yield* focused(button('Save'));
-        yield* keys('{Enter}');
-        yield* focused(page.getByRole('dialog', { name: 'Export' }));
-        yield* keys('{Escape}');
-        yield* focused(button('Export'));
+        const { expectFocus, keyboard } = yield* openCase(DialogCases.modal);
+        yield* keyboard('{Tab}{Enter}');
+        yield* expectFocus(button('Save'));
+        yield* keyboard('{Enter}');
+        yield* expectFocus(page.getByRole('dialog', { name: 'Export' }));
+        yield* keyboard('{Escape}');
+        yield* expectFocus(button('Export'));
     }),
 );
 
 it.live(
     'opens a long dialog on its text, with no focus on a button out of sight',
     Effect.fnUntraced(function* () {
-        const { focused, keys } = yield* openCase(DialogCases.long);
-        yield* keys('{Tab}{Enter}');
-        yield* focused(page.getByRole('dialog', { name: 'Export' }));
-        yield* keys('{Tab}');
-        yield* focused(button('Save'));
+        const { expectFocus, keyboard } = yield* openCase(DialogCases.long);
+        yield* keyboard('{Tab}{Enter}');
+        yield* expectFocus(page.getByRole('dialog', { name: 'Export' }));
+        yield* keyboard('{Tab}');
+        yield* expectFocus(button('Save'));
     }),
 );
 
@@ -126,10 +126,10 @@ it.live(
 it.live(
     'takes the name typed in a dialog that an open menu holds',
     Effect.fnUntraced(function* () {
-        const { keys } = yield* openCase(DialogCases.menu);
+        const { keyboard } = yield* openCase(DialogCases.menu);
         yield* click(page.getByRole('menuitem', { name: 'Rename' }));
         yield* click(field('Layer name'));
-        yield* keys('Walls');
+        yield* keyboard('Walls');
         yield* Effect.promise(() => expect.element(field('Layer name')).toHaveValue('Walls'));
     }),
 );
@@ -137,17 +137,17 @@ it.live(
 it.live(
     'follows the pointer from where a moving drawer is grabbed',
     Effect.fnUntraced(function* () {
-        const { point, within } = yield* openDrawer(DialogCases.slow);
-        const at = within(layers);
+        const { pointer, coordsIn } = yield* openDrawer(DialogCases.slow);
+        const at = coordsIn(layers);
         const { top } = boxOf(layers);
-        yield* point({ ...at(20, 20), keys: '[MouseLeft>]' }, at(20, 60), at(20, 120));
+        yield* pointer({ ...at(20, 20), keys: '[MouseLeft>]' }, at(20, 60), at(20, 120));
         yield* Effect.sleep('400 millis');
-        yield* point({ keys: '[/MouseLeft]' });
+        yield* pointer({ keys: '[/MouseLeft]' });
         yield* Effect.promise(() => expect.element(layers).not.toHaveAttribute('data-swiping'));
-        yield* point({ ...at(20, 140), keys: '[MouseLeft>]' }, at(20, 141), at(20, 142));
+        yield* pointer({ ...at(20, 140), keys: '[MouseLeft>]' }, at(20, 141), at(20, 142));
         yield* Effect.promise(() => expect.element(layers).toHaveAttribute('data-swiping'));
         assert.isAbove(boxOf(layers).top - top, 50);
-        yield* point({ keys: '[/MouseLeft]' });
+        yield* pointer({ keys: '[/MouseLeft]' });
     }),
 );
 
@@ -162,9 +162,9 @@ it.live(
 it.live(
     'fades the backdrop as fast as a swipe takes its drawer away',
     Effect.fnUntraced(function* () {
-        const { point, within } = yield* openDrawer(DialogCases.held);
-        const at = within(layers);
-        yield* point({ ...at(20, 20), keys: '[MouseLeft>]' }, at(20, 120), at(20, 220), { keys: '[/MouseLeft]' });
+        const { pointer, coordsIn } = yield* openDrawer(DialogCases.held);
+        const at = coordsIn(layers);
+        yield* pointer({ ...at(20, 20), keys: '[MouseLeft>]' }, at(20, 120), at(20, 220), { keys: '[/MouseLeft]' });
         yield* Effect.promise(() => expect.element(layers).toHaveAttribute('data-swipe-dismiss'));
         yield* Effect.promise(() => expect.poll(() => read(backdrop, '--drawer-swipe-strength')).toBe(read(layers, '--drawer-swipe-strength')));
     }),
@@ -173,20 +173,20 @@ it.live(
 it.live(
     'tells the drawer below how far the one above it is swiped',
     Effect.fnUntraced(function* () {
-        const { point, within } = yield* openStack;
-        const at = within(styles);
-        yield* point({ ...at(20, 20), keys: '[MouseLeft>]' }, at(20, 40), at(20, 80));
+        const { pointer, coordsIn } = yield* openStack;
+        const at = coordsIn(styles);
+        yield* pointer({ ...at(20, 20), keys: '[MouseLeft>]' }, at(20, 40), at(20, 80));
         yield* Effect.promise(() => expect.poll(() => read(layers, '--drawer-swipe-progress')).toBeGreaterThan(0.2));
-        yield* point({ keys: '[/MouseLeft]' });
+        yield* pointer({ keys: '[/MouseLeft]' });
     }),
 );
 
 it.live(
     'gives a drawer its height back once the shorter one above it has closed',
     Effect.fnUntraced(function* () {
-        const { height, keys } = yield* openStack;
+        const { height, keyboard } = yield* openStack;
         yield* Effect.promise(() => expect.poll(() => boxOf(layers).height).toBeLessThan(height));
-        yield* keys('{Escape}');
+        yield* keyboard('{Escape}');
         yield* Effect.promise(() => expect.element(styles).not.toBeInTheDocument());
         yield* Effect.promise(() => expect.poll(() => boxOf(layers).height).toBe(height));
     }),
@@ -195,13 +195,13 @@ it.live(
 it.live(
     'goes on typing in a field after a toast is closed with the mouse',
     Effect.fnUntraced(function* () {
-        const { focused, keys } = yield* openToasts(DialogCases.toasts, 2);
+        const { expectFocus, keyboard } = yield* openToasts(DialogCases.toasts, 2);
         yield* click(field('Note'));
-        yield* keys('ro');
+        yield* keyboard('ro');
         yield* click(button('Dismiss sheet-2'));
         yield* Effect.promise(() => expect.element(toast(2)).not.toBeInTheDocument());
-        yield* focused(field('Note'));
-        yield* keys('of');
+        yield* expectFocus(field('Note'));
+        yield* keyboard('of');
         yield* Effect.promise(() => expect.element(field('Note')).toHaveValue('roof'));
     }),
 );
@@ -209,31 +209,31 @@ it.live(
 it.live(
     'keeps a toast that was pulled out and back',
     Effect.fnUntraced(function* () {
-        const { point, reads, within } = yield* openToasts(DialogCases.toasts, 1);
-        const at = within(toast(1));
-        yield* point({ ...at(8, 8), keys: '[MouseLeft>]' }, at(58, 8), at(108, 8), at(88, 8), at(68, 8));
+        const { pointer, expectStatus, coordsIn } = yield* openToasts(DialogCases.toasts, 1);
+        const at = coordsIn(toast(1));
+        yield* pointer({ ...at(8, 8), keys: '[MouseLeft>]' }, at(58, 8), at(108, 8), at(88, 8), at(68, 8));
         yield* Effect.promise(() => expect.element(toast(1)).toHaveAttribute('data-swiping'));
         yield* Effect.sleep('200 millis');
-        yield* point({ keys: '[/MouseLeft]' });
+        yield* pointer({ keys: '[/MouseLeft]' });
         yield* Effect.promise(() => expect.element(toast(1)).not.toHaveAttribute('data-swiping'));
         yield* Effect.promise(() => expect.element(toast(1)).not.toHaveAttribute('data-swipe-direction'));
-        yield* reads('Reports', '');
+        yield* expectStatus('Reports', '');
     }),
 );
 
 it.live(
     'comes back from the toasts to the field it left with F6, past their last button',
     Effect.fnUntraced(function* () {
-        const { focused, keys } = yield* openToasts(DialogCases.toasts, 1);
+        const { expectFocus, keyboard } = yield* openToasts(DialogCases.toasts, 1);
         yield* click(field('Note'));
-        yield* keys('{F6}');
-        yield* focused(stack);
-        yield* keys('{Tab}');
-        yield* focused(toast(1));
-        yield* keys('{Tab}');
-        yield* focused(button('Dismiss sheet-1'));
-        yield* keys('{Tab}');
-        yield* focused(field('Note'));
+        yield* keyboard('{F6}');
+        yield* expectFocus(stack);
+        yield* keyboard('{Tab}');
+        yield* expectFocus(toast(1));
+        yield* keyboard('{Tab}');
+        yield* expectFocus(button('Dismiss sheet-1'));
+        yield* keyboard('{Tab}');
+        yield* expectFocus(field('Note'));
     }),
 );
 

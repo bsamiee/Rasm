@@ -23,10 +23,10 @@ const stands = (position: string) =>
 
 const picture = page.getByRole('img', { name: 'Courtyard facade' }).first();
 
-const drag = Effect.fnUntraced(function* (point: Effect.Success<ReturnType<typeof openCase>>['point'], { x, y }: { readonly x: number; readonly y: number }) {
+const drag = Effect.fnUntraced(function* (pointer: Effect.Success<ReturnType<typeof openCase>>['pointer'], { x, y }: { readonly x: number; readonly y: number }) {
     const { left, top, width, height } = picture.element().getBoundingClientRect();
     const at = (share: number) => ({ coords: { x: left + width / 2 + x * share, y: top + height / 2 + y * share } });
-    yield* point({ keys: '[MouseLeft>]', ...at(0) }, at(0.5), at(1), { keys: '[/MouseLeft]' });
+    yield* pointer({ keys: '[MouseLeft>]', ...at(0) }, at(0.5), at(1), { keys: '[/MouseLeft]' });
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -34,17 +34,17 @@ const drag = Effect.fnUntraced(function* (point: Effect.Success<ReturnType<typeo
 it.live(
     'opens an accessible dialog that arrow keys and filmstrip clicks move through and Escape closes',
     Effect.fnUntraced(function* () {
-        const { container, keys, focused } = yield* openCase(LightboxCases.gallery);
+        const { container, keyboard, expectFocus } = yield* openCase(LightboxCases.gallery);
         yield* Effect.promise(() => expect.element(page.getByRole('listbox', { name: 'Filmstrip' })).toBeVisible());
-        yield* focused(page.elementLocator(yield* Effect.fromNullishOr(container.querySelector<HTMLElement>('[part~="Lightbox-viewport"]'))));
+        yield* expectFocus(page.elementLocator(yield* Effect.fromNullishOr(container.querySelector<HTMLElement>('[part~="Lightbox-viewport"]'))));
 
         expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([]);
 
-        yield* keys('{ArrowRight}');
+        yield* keyboard('{ArrowRight}');
         yield* stands('2 of 3');
         yield* Effect.promise(() => userEvent.click(page.getByRole('option', { name: 'Courtyard facade' })));
         yield* stands('1 of 3');
-        yield* keys('{Escape}');
+        yield* keyboard('{Escape}');
         yield* Effect.promise(() => expect.element(dialog).not.toBeInTheDocument());
     }),
 );
@@ -52,14 +52,14 @@ it.live(
 it.live(
     'leaves focus on the button that steps, also past the last picture',
     Effect.fnUntraced(function* () {
-        const { keys, focused } = yield* openCase(LightboxCases.gallery);
+        const { keyboard, expectFocus } = yield* openCase(LightboxCases.gallery);
         yield* Effect.promise(() => userEvent.click(button('Next image')));
         yield* stands('2 of 3');
-        yield* focused(button('Next image'));
-        yield* keys('{Enter}');
+        yield* expectFocus(button('Next image'));
+        yield* keyboard('{Enter}');
         yield* stands('3 of 3');
-        yield* focused(button('Next image'));
-        yield* keys('{Enter}{Shift>}{Tab}{/Shift}{Enter}');
+        yield* expectFocus(button('Next image'));
+        yield* keyboard('{Enter}{Shift>}{Tab}{/Shift}{Enter}');
         yield* stands('2 of 3');
     }),
 );
@@ -70,9 +70,9 @@ it.live.each([
     { x: -20, y: 0, position: '1 of 3', by: 'by a part of the way' },
 ])('stands at $position after a drag $by', ({ x, y, position }) =>
     Effect.gen(function* () {
-        const { point } = yield* openCase(LightboxCases.gallery);
+        const { pointer } = yield* openCase(LightboxCases.gallery);
         yield* Effect.promise(() => expect.element(page.getByRole('group', { name: 'Project gallery' })).not.toHaveAttribute('data-pannable'));
-        yield* drag(point, { x, y });
+        yield* drag(pointer, { x, y });
         yield* Effect.sleep('100 millis');
         yield* stands(position);
     }),
@@ -81,14 +81,14 @@ it.live.each([
 it.live(
     'pans a zoomed picture by drag and by arrow, and turns no page',
     Effect.fnUntraced(function* () {
-        const { point, keys } = yield* openCase(LightboxCases.gallery);
+        const { pointer, keyboard } = yield* openCase(LightboxCases.gallery);
         yield* Effect.promise(() => userEvent.click(picture));
-        yield* keys('{+}{+}{+}');
-        yield* drag(point, { x: -120, y: 0 });
-        yield* keys('{ArrowRight}');
+        yield* keyboard('{+}{+}{+}');
+        yield* drag(pointer, { x: -120, y: 0 });
+        yield* keyboard('{ArrowRight}');
         yield* Effect.sleep('100 millis');
         yield* stands('1 of 3');
-        yield* keys('{End}');
+        yield* keyboard('{End}');
         yield* stands('3 of 3');
     }),
 );
