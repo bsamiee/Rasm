@@ -101,7 +101,7 @@ struct CommandPaletteView: View {
 
     var body: some View {
         CommandPaletteResults(
-            groups: center.inventory.results(for: query, in: center.sections, recent: center.recent, recentLimit: configuration.recentLimit, locale: locale) { $0.id != .palette }, center: center,
+            groups: center.inventory.results(for: query, in: center.groups, recent: center.recent, recentLimit: configuration.recentLimit, locale: locale) { $0.id != .palette }, center: center,
             configuration: configuration, query: $query, onSelect: onSelect
         ).onExitCommand(perform: onDismiss)
     }

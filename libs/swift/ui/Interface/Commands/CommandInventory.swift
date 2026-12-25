@@ -35,39 +35,54 @@ public enum CommandShortcut: Hashable, Sendable {
     }
 }
 
-public struct Command: Identifiable, Sendable {
-    struct Presentation: Equatable, Sendable {
-        let title: LocalizedStringResource
-        let subtitle: LocalizedStringResource?
-        let systemImage: String?
-        let keywords: [String]
-        let role: ButtonRole?
-        let shortcuts: [CommandShortcut]
-        let isEnabled: Bool
-        let recordsRecent: Bool
+@dynamicMemberLookup public struct Command: Identifiable, Sendable {
+    public struct Presentation: Equatable, Sendable {
+        public var title: LocalizedStringResource
+        public var subtitle: LocalizedStringResource?
+        public var systemImage: String?
+        public var keywords: [String]
+        public var role: ButtonRole?
+        public var shortcuts: [CommandShortcut]
+        public var isEnabled: Bool
+        public var recordsRecent: Bool
     }
 
     public let id: CommandID
-    let presentation: Presentation
-    let action: @MainActor @Sendable () async throws(any Error) -> Void
+    var presentation: Presentation
+    private(set) var action: (@MainActor @Sendable () async throws(any Error) -> Bool)?
     private(set) var target: ConcurrencyExtras.AnyHashableSendable?
 
-    private init(id: CommandID, presentation: Presentation, target: ConcurrencyExtras.AnyHashableSendable?, action: @escaping @MainActor @Sendable () async throws(any Error) -> Void) {
+    public init(
+        _ id: CommandID, _ title: LocalizedStringResource, subtitle: LocalizedStringResource? = nil, systemImage: String? = nil, keywords: [String] = [], role: ButtonRole? = nil,
+        shortcuts: [CommandShortcut] = [], isEnabled: Bool = true, recordsRecent: Bool = true, action: (@MainActor @Sendable () async throws(any Error) -> Void)? = nil
+    ) {
         self.id = id
-        self.presentation = presentation
-        self.target = target
-        self.action = action
+        self.action = action.map(Self.completing)
+        presentation = Presentation(
+            title: title, subtitle: subtitle, systemImage: systemImage, keywords: keywords, role: role, shortcuts: shortcuts, isEnabled: isEnabled, recordsRecent: recordsRecent)
     }
 
-    public init<Failure: Error>(
-        _ id: CommandID, _ title: LocalizedStringResource, subtitle: LocalizedStringResource? = nil, systemImage: String? = nil, keywords: [String] = [], role: ButtonRole? = nil,
-        shortcuts: [CommandShortcut] = [], isEnabled: Bool = true, recordsRecent: Bool = true, action: @escaping @MainActor @Sendable () async throws(Failure) -> Void
-    ) {
-        self.init(
-            id: id,
-            presentation: Presentation(
-                title: title, subtitle: subtitle, systemImage: systemImage, keywords: keywords, role: role, shortcuts: shortcuts, isEnabled: isEnabled, recordsRecent: recordsRecent),
-            target: nil, action: { () async throws(any Error) in try await action() })
+    public subscript<Value>(dynamicMember path: WritableKeyPath<Presentation, Value>) -> Value {
+        get { presentation[keyPath: path] }
+        set { presentation[keyPath: path] = newValue }
+    }
+
+    public var canPerform: Bool { presentation.isEnabled && action != nil }
+
+    private static func completing(_ action: @escaping @MainActor @Sendable () async throws(any Error) -> Void) -> @MainActor @Sendable () async throws(any Error) -> Bool {
+        { () async throws(any Error) in
+            try await action()
+            return true
+        }
+    }
+
+    public func performing(isEnabled: Bool? = nil, _ action: @escaping @MainActor @Sendable () async throws(any Error) -> Void) -> Self { answering(isEnabled: isEnabled, Self.completing(action)) }
+
+    func answering(isEnabled: Bool? = nil, _ action: @escaping @MainActor @Sendable () async throws(any Error) -> Bool) -> Self {
+        var command = self
+        command.action = action
+        command.presentation.isEnabled = isEnabled ?? presentation.isEnabled
+        return command
     }
 
     func targeting(_ target: some Hashable & Sendable) -> Self {
@@ -76,16 +91,21 @@ public struct Command: Identifiable, Sendable {
         return command
     }
 
-    func replacingAction(_ action: @escaping @MainActor @Sendable () async throws(any Error) -> Void) -> Self { Self(id: id, presentation: presentation, target: target, action: action) }
+    func isDeclared(as other: Self) -> Bool { id == other.id && presentation == other.presentation && target == other.target && (action == nil) == (other.action == nil) }
 
     @MainActor @discardableResult public func perform() async throws(any Error) -> Bool {
-        switch (presentation.isEnabled, Task.isCancelled) {
-        case (true, false):
-            try await action()
-            return true
-        default: return false
+        switch (action, presentation.isEnabled && !Task.isCancelled) {
+        case (let action?, true): try await action()
+        default: false
         }
     }
+}
+
+public struct CommandSection: Sendable {
+    public var title: LocalizedStringResource
+    public var commands: [Command]
+
+    public init(_ title: LocalizedStringResource, @CommandBuilder commands: () -> [Command]) { (self.title, self.commands) = (title, commands()) }
 }
 
 @resultBuilder public enum CommandBuilder: Sendable {

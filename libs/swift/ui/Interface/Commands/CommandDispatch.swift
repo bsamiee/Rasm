@@ -1,10 +1,11 @@
 internal import Algorithms
 internal import AppKit
+internal import Concurrency
 internal import ConcurrencyExtras
 internal import Foundation
 internal import IdentifiedCollections
 internal import Logging
-internal import Observation
+public import Observation
 internal import OrderedCollections
 public import SwiftUI
 
@@ -23,7 +24,7 @@ private struct CommandContribution: Equatable {
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.center === rhs.center && lhs.source == rhs.source && lhs.overlayID == rhs.overlayID && lhs.scopeDepth == rhs.scopeDepth && lhs.title == rhs.title
-            && lhs.commands.elementsEqual(rhs.commands) { left, right in left.id == right.id && left.presentation == right.presentation && left.target == right.target }
+            && lhs.commands.elementsEqual(rhs.commands) { left, right in left.isDeclared(as: right) }
     }
 }
 
@@ -33,7 +34,7 @@ enum WindowCommandAdmission: Equatable {
     case keyboard
 }
 
-@MainActor @Observable final class CommandCenter {
+@MainActor @Observable public final class CommandCenter {
     fileprivate struct Route: Equatable {
         let source: Namespace.ID
         let overlayID: UUID?
@@ -46,14 +47,14 @@ enum WindowCommandAdmission: Equatable {
         let id: CommandID
     }
 
-    private(set) var sections: [CommandInventory.Section] = []
+    private(set) var groups: [CommandInventory.Section] = []
     private(set) var inventory = CommandInventory([])
     private(set) var recent: [CommandID] = []
     fileprivate private(set) var shortcutSuspensions: Set<ObjectIdentifier> = []
     fileprivate weak var windowCommands: WindowCommands?
     fileprivate var windowAdmission = WindowCommandAdmission.inactive
     @ObservationIgnored fileprivate weak var windowProbe: NSView?
-    @ObservationIgnored fileprivate weak var parent: CommandCenter?
+    @ObservationIgnored weak var parent: CommandCenter?
     @ObservationIgnored private weak var parentContext: Overlay.Presentation?
     private var runners: [ExecutionKey: ActionRun] = [:]
     fileprivate private(set) var routes: [CommandID: Route] = [:]
@@ -67,6 +68,33 @@ enum WindowCommandAdmission: Equatable {
     init() {}
 
     isolated deinit { runners.values.forEach { $0.cancel() } }
+
+    // --- [LISTING]
+
+    public var sections: [CommandSection] {
+        groups.map { group in
+            CommandSection(group.title) {
+                group.ids.compactMap { id in
+                    inventory[id].map { command in
+                        var listed = command.answering(isEnabled: canSubmit(id) && allowsWindowRoute(id)) { [weak self] () async throws(any Error) in
+                            switch self {
+                            case let center?: try await center.perform(id)
+                            case nil: false
+                            }
+                        }
+                        listed.shortcuts = inventory.shortcuts(running: command)
+                        return listed
+                    }
+                }
+            }
+        }
+    }
+
+    public var collisions: [ShortcutCollision] { inventory.collisions }
+
+    static var front: [Command] { (WindowCommands.front?.admitted ?? []).flatMap(\.sections).flatMap(\.commands).uniqued(on: \.id) }
+
+    // --- [WINDOW]
 
     var ownsWindowInput: Bool { windowCommands?.selected === self }
     var mayRestoreWindowFocus: Bool { windowCommands?.allowsFocusRestoration(from: self) == true }
@@ -116,7 +144,7 @@ enum WindowCommandAdmission: Equatable {
         let contributions = registrations.values.filter { $0.scopeDepth != nil }
         let titles = contributions.map(\.title)
         let grouped = OrderedDictionary(grouping: contributions.enumerated()) { entry in titles.firstIndex(of: entry.element.title) ?? entry.offset }
-        sections = grouped.compactMap { offset, entries in
+        groups = grouped.compactMap { offset, entries in
             let ids = OrderedSet(entries.flatMap { _, section in routed[section.source]?.map(\.id) ?? [] })
             return ids.isEmpty ? nil : CommandInventory.Section(title: titles[offset], ids: Array(ids))
         }
@@ -185,15 +213,23 @@ enum WindowCommandAdmission: Equatable {
     // --- [EXECUTION]
 
     func canSubmit(_ id: CommandID) -> Bool {
-        let enabled = windowCommands != nil && inventory[id]?.presentation.isEnabled == true
+        let enabled = windowCommands != nil && inventory[id]?.canPerform == true
         return enabled && runner(for: id)?.isRunning != true
     }
 
     fileprivate func execution(for id: CommandID) -> ExecutionState<any Error> { runner(for: id)?.execution ?? .idle }
 
-    fileprivate func submitFromWindow(_ id: CommandID) -> Bool { allowsWindowRoute(id) && submit(id) }
+    @discardableResult public func run(_ id: CommandID) -> Bool { allowsWindowRoute(id) && submit(id) }
 
-    @discardableResult func submit(_ id: CommandID, after ready: (@MainActor () async throws(any Error) -> Void)? = nil) -> Bool {
+    private func perform(_ id: CommandID) async throws(any Error) -> Bool {
+        let ended = Deferred<Bool, any Error>()
+        return switch allowsWindowRoute(id) && submit(id, onEnd: { outcome in ended.resolve(with: outcome) }) {
+        case true: try await (ended.outcome() ?? .failure(CancellationError())).get()
+        case false: false
+        }
+    }
+
+    @discardableResult func submit(_ id: CommandID, onEnd: (@MainActor (Result<Bool, any Error>) -> Void)? = nil) -> Bool {
         switch (canSubmit(id), routes[id]) {
         case (true, let route?):
             let key = ExecutionKey(source: route.source, id: id)
@@ -201,25 +237,28 @@ enum WindowCommandAdmission: Equatable {
             runners[key] = runner
             let accepted = runner.start(
                 action: { [weak self] _ async throws(any Error) in
-                    try await ready?()
                     try Task.checkCancellation()
                     switch self?.activeCommand(id, route: route) {
-                    case let command?: try await command.action()
+                    case let command?: try await command.perform()
                     case nil: throw CancellationError()
                     }
-                }, onCompletion: { [weak self] outcome in self?.complete(key, outcome: outcome) })
+                },
+                onCompletion: { [weak self] outcome in
+                    self?.complete(key, outcome: outcome, reportsFailure: onEnd == nil)
+                    onEnd?(outcome.map { result in result.map { _ in true } } ?? .failure(CancellationError()))
+                })
             return accepted
         default: return false
         }
     }
 
     private func activeCommand(_ id: CommandID, route: Route) -> Command? {
-        windowCommands != nil && routes[id] == route && allowsWindowRoute(overlay: route.overlayID) ? inventory[id].flatMap { $0.presentation.isEnabled ? $0 : nil } : nil
+        windowCommands != nil && routes[id] == route && allowsWindowRoute(overlay: route.overlayID) ? inventory[id].flatMap { $0.canPerform ? $0 : nil } : nil
     }
 
     private func runner(for id: CommandID) -> ActionRun? { routes[id].flatMap { runners[ExecutionKey(source: $0.source, id: id)] } }
 
-    private func complete(_ key: ExecutionKey, outcome: Result<Void, any Error>?) {
+    private func complete(_ key: ExecutionKey, outcome: Result<Void, any Error>?, reportsFailure: Bool) {
         runners[key] = nil
         switch outcome {
         case .some(.success) where registrations[key.source]?.commands[id: key.id]?.presentation.recordsRecent == true:
@@ -228,8 +267,8 @@ enum WindowCommandAdmission: Equatable {
             case let storageKey?: UserDefaults.standard.set(recent.map(\.rawValue), forKey: storageKey)
             case nil: break
             }
-        case .some(.success), nil: break
-        case .some(.failure(let error)): (registrations[key.source]?.actions?.reportFailure ?? onFailure)?(error)
+        case .some(.failure(let error)) where reportsFailure: (registrations[key.source]?.actions?.reportFailure ?? onFailure)?(error)
+        case .some, nil: break
         }
     }
 }
@@ -353,11 +392,14 @@ enum WindowCommandAdmission: Equatable {
 
     // --- [SCOPE]
 
+    static var front: WindowCommands? { NSApplication.shared.orderedWindows.firstNonNil { window in registry.object(forKey: window) } }
+
+    var admitted: [CommandCenter] { registrations.values.compactMap(\.center).filter { center in !lineage(from: center).adjacentPairs().contains { child, parent in !parent.admitsChild(child) } } }
+
     private var eligibleCenters: [CommandCenter] {
         let attachedWindow = window
-        return registrations.values.compactMap(\.center).filter { center in
+        return admitted.filter { center in
             attachedWindow != nil && center.windowAdmission != .inactive && center.windowProbe.map { probe in (unsafe probe.window) === attachedWindow && !probe.isHiddenOrHasHiddenAncestor } == true
-                && !lineage(from: center).adjacentPairs().contains { child, parent in !parent.admitsChild(child) }
         }
     }
 
@@ -530,7 +572,7 @@ enum WindowCommandAdmission: Equatable {
     private func submit(in centers: [CommandCenter], matching: (CommandInventory) -> CommandID?) -> Bool {
         let match = centers.firstNonNil { center -> (CommandCenter, CommandID)? in matching(center.inventory).flatMap { id in centers.first { $0.routes[id] != nil } === center ? (center, id) : nil } }
         return switch match {
-        case let matched?: matched.0.submitFromWindow(matched.1)
+        case let matched?: matched.0.run(matched.1)
         case nil: false
         }
     }
@@ -643,15 +685,15 @@ private struct WindowCommandScopeProbe: NSViewRepresentable {
 }
 
 @MainActor private final class CommandSectionActions {
-    private var actions: [CommandID: @MainActor @Sendable () async throws(any Error) -> Void] = [:]
+    private var actions: [CommandID: @MainActor @Sendable () async throws(any Error) -> Bool] = [:]
     private(set) var reportFailure: (@MainActor (any Error) -> Void)?
 
     func update(_ commands: [Command], reportFailure: (@MainActor (any Error) -> Void)?) {
-        actions = Dictionary(commands.lazy.map { ($0.id, $0.action) }, uniquingKeysWith: { _, latest in latest })
+        actions = Dictionary(commands.compactMap { command in command.action.map { action in (command.id, action) } }, uniquingKeysWith: { _, latest in latest })
         self.reportFailure = reportFailure
     }
 
-    func perform(_ id: CommandID) async throws(any Error) {
+    func perform(_ id: CommandID) async throws(any Error) -> Bool {
         switch actions[id] {
         case let action?: try await action()
         case nil: throw CancellationError()
@@ -659,7 +701,7 @@ private struct WindowCommandScopeProbe: NSViewRepresentable {
     }
 }
 
-private struct CommandSection: ViewModifier {
+private struct CommandRegistration: ViewModifier {
     let title: LocalizedStringResource
     let commands: [Command]
     @Namespace private var source
@@ -675,12 +717,14 @@ private struct CommandSection: ViewModifier {
         actions.update(commands, reportFailure: reportActionFailure)
         let forwarded = commands.map { command in
             let id = command.id
-            return command.replacingAction { [weak actions] () async throws(any Error) in
-                switch actions {
-                case let current?: try await current.perform(id)
-                case nil: throw CancellationError()
+            return command.action == nil
+                ? command
+                : command.answering { [weak actions] () async throws(any Error) in
+                    switch actions {
+                    case let current?: try await current.perform(id)
+                    case nil: throw CancellationError()
+                    }
                 }
-            }
         }
         let contribution = CommandContribution(
             center: center, source: source, overlayID: overlays?.parent(overlayPresentation), scopeDepth: scopeDepth, title: title,
@@ -745,7 +789,7 @@ public struct CommandMenus: Commands {
 
     public var body: some Commands {
         let routing = KeyWindowCommands.shared
-        let sections = routing.centers.flatMap { center in center.sections.map { (center, $0) } }
+        let sections = routing.centers.flatMap { center in center.groups.map { (center, $0) } }
         let titles = sections.map { _, section in section.title }
         let grouped = OrderedDictionary(grouping: sections.enumerated()) { entry in titles.firstIndex(of: entry.element.1.title) ?? entry.offset }
         let menus: [MenuSections.Section] = grouped.compactMap { offset, entries in
@@ -787,7 +831,7 @@ private struct CommandControl: View {
         let shortcut = center.inventory.shortcuts(running: command).first.map { ShortcutDisplayFormatter.format($0) }
         return Button(role: presentation.role) {
             let current = center.routes[id] == route && (!isMenu || KeyWindowCommands.shared.owner(of: id) === center) ? center : nil
-            _ = current?.submitFromWindow(id)
+            current?.run(id)
         } label: {
             switch presentation.systemImage {
             case let symbol?:
@@ -803,22 +847,15 @@ private struct CommandControl: View {
     }
 }
 
-struct ScopedHostedContent<Content: View>: View {
-    let content: Content
-    let environment: EnvironmentValues
-
-    var body: some View { content.environment(\.self, environment) }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension EnvironmentValues {
-    @Entry var commandCenter: CommandCenter?
+    @Entry public var commandCenter: CommandCenter?
     @Entry var commandScopeDepth: Int? = 0
 }
 
 extension View {
-    public func commands(_ title: LocalizedStringResource, @CommandBuilder _ commands: () -> [Command]) -> some View { modifier(CommandSection(title: title, commands: commands())) }
+    public func commands(_ title: LocalizedStringResource, @CommandBuilder _ commands: () -> [Command]) -> some View { modifier(CommandRegistration(title: title, commands: commands())) }
 
     func windowCommandScope(_ center: CommandCenter, admission: WindowCommandAdmission, parent: CommandCenter?, context: Overlay.Presentation?) -> some View {
         background { WindowCommandScopeProbe(center: center, admission: admission, parent: parent, parentContext: context).allowsHitTesting(false).accessibilityHidden(true) }
