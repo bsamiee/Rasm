@@ -20,7 +20,7 @@ const Chip = Html.component({ name: 'Chip', props: Props, model: Schema.Null, me
                     h.span
                         .attrs({ 'data-slice': '', 'data-stagger': h.props.stagger })
                         .style({ display: 'flex' })
-                        .children(Array.makeBy(3, (index) => h.span.attr('data-part', `${index}`).style({ opacity: 'calc(0.4 + 0.6 * var(--slice))' }).children('Save'))),
+                        .children(Array.makeBy(3, (index) => h.span.attr('data-part', `${index}`).style({ color: 'color-mix(in oklab, var(--color-accent-text, mediumblue) calc(100% * var(--slice)), var(--color-neutral-text, black))' }).children('Save'))),
                 ),
         ),
 });
