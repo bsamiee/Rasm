@@ -23,12 +23,12 @@ const GLOBALS: ReadonlySet<string> = new Set([...DECLARED.matchAll(/^declare (?:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const removeOwn = (held: unknown, isRemoved: (name: string) => boolean) => {
-    if (Predicate.isObjectKeyword(held)) {
-        Object.getOwnPropertyNames(held)
+const removeOwn = (target: unknown, isRemoved: (name: string) => boolean) => {
+    if (Predicate.isObjectKeyword(target)) {
+        Object.getOwnPropertyNames(target)
             .filter(isRemoved)
             .forEach((name) => {
-                Reflect.deleteProperty(held, name);
+                Reflect.deleteProperty(target, name);
             });
     }
 };
@@ -39,11 +39,11 @@ const runEcmaScript = (source: string, ecmaVersion: 3 | 5, host: object = {}): u
     Record.toEntries(ecmaVersion === 5 ? {} : MEMBERS)
         .filter(([name]) => GLOBALS.has(name) && !Object.hasOwn(host, name))
         .forEach(([name, members]) => {
-            const held: unknown = runInContext(`this.${name}`, context);
-            const own = new Set(['length', 'name', 'prototype', ...(typeof held === 'function' ? (MEMBERS[`${name}Constructor`] ?? []) : members)]);
+            const builtIn: unknown = runInContext(`this.${name}`, context);
+            const own = new Set(['length', 'name', 'prototype', ...(typeof builtIn === 'function' ? (MEMBERS[`${name}Constructor`] ?? []) : members)]);
             const inherited = new Set(['constructor', 'length', 'name', ...members, ...(MEMBERS['Object'] ?? [])]);
-            removeOwn(held, (member) => !own.has(member));
-            removeOwn(typeof held === 'function' && name !== 'RegExp' ? held.prototype : undefined, (member) => !inherited.has(member));
+            removeOwn(builtIn, (member) => !own.has(member));
+            removeOwn(typeof builtIn === 'function' && name !== 'RegExp' ? builtIn.prototype : undefined, (member) => !inherited.has(member));
         });
     return runInContext(source, context);
 };

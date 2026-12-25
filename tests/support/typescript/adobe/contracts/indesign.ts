@@ -22,8 +22,8 @@ const inDesignContract = new HostContract({
         {
             name: 'addresses a page by its id under the document holding it, and names its class and that of its spread',
             run: ({ app: { documents } }, { document, page }) => {
-                const held = documents.itemByID(document).pages.itemByID(page);
-                return [held.constructorName, held.parent.constructorName, held.documentOffset, held.toSpecifier().endsWith(`[@id=${page}]`)];
+                const pageObject = documents.itemByID(document).pages.itemByID(page);
+                return [pageObject.constructorName, pageObject.parent.constructorName, pageObject.documentOffset, pageObject.toSpecifier().endsWith(`[@id=${page}]`)];
             },
             expected: () => ['Page', 'Spread', 0, true],
         },
@@ -33,9 +33,9 @@ const inDesignContract = new HostContract({
             run: ({ app: { documents } }, { document }) => {
                 const { eventListeners } = documents.itemByID(document);
                 eventListeners.add('afterSave', () => undefined, false, { name: 'contract:afterSave' });
-                const found = ['contract:afterSave', 'contract:afterOpen'].map((name) => eventListeners.itemByName(name).isValid);
+                const validity = ['contract:afterSave', 'contract:afterOpen'].map((name) => eventListeners.itemByName(name).isValid);
                 eventListeners.itemByName('contract:afterSave').remove();
-                return [...found, eventListeners.itemByName('contract:afterSave').isValid];
+                return [...validity, eventListeners.itemByName('contract:afterSave').isValid];
             },
             expected: () => [true, false, false],
         },
@@ -43,37 +43,37 @@ const inDesignContract = new HostContract({
             name: 'clears every find preference by one NOTHING',
             run: ({ app: host, NothingEnum: { NOTHING } }) => {
                 Object.assign(host.findGrepPreferences, { findWhat: 'lot' });
-                const held = host.findGrepPreferences.findWhat;
+                const pattern = host.findGrepPreferences.findWhat;
                 Object.assign(host, { findGrepPreferences: NOTHING });
-                return [held, host.findGrepPreferences.findWhat === 'lot'];
+                return [pattern, host.findGrepPreferences.findWhat === 'lot'];
             },
             expected: () => ['lot', false],
         },
         {
             name: 'takes back what an undo step changed before its function threw',
             run: ({ app: host, ScriptLanguage: { UXPSCRIPT }, UndoModes: { ENTIRE_SCRIPT } }, { document }) => {
-                const held = host.documents.itemByID(document);
-                Object.assign(held, { label: 'before' });
+                const documentObject = host.documents.itemByID(document);
+                Object.assign(documentObject, { label: 'before' });
                 const step = () => {
-                    Object.assign(held, { label: 'during' });
+                    Object.assign(documentObject, { label: 'during' });
                     throw new Error('stop');
                 };
                 try {
                     host.doScript(step, UXPSCRIPT, [], ENTIRE_SCRIPT, 'Contract');
                     return 'returned';
                 } catch {
-                    return held.label;
+                    return documentObject.label;
                 }
             },
             expected: () => 'before',
         },
         {
-            name: 'finds a match on a locked layer when told to, and leaves it out of the change',
+            name: 'finds and changes a match on a locked layer when told to',
             run: ({ app: host, NothingEnum: { NOTHING } }, { document, page }) => {
-                const held = host.documents.itemByID(document);
+                const documentObject = host.documents.itemByID(document);
                 const place = (contents: string) => {
-                    const layer = held.layers.add();
-                    return { layer, frame: Object.assign(held.pages.itemByID(page).textFrames.add(layer), { contents }) };
+                    const layer = documentObject.layers.add();
+                    return { layer, frame: Object.assign(documentObject.pages.itemByID(page).textFrames.add(layer), { geometricBounds: [0, 0, 100, 100], contents }) };
                 };
                 const open = place('lot 1');
                 const locked = place('lot 3');
@@ -82,12 +82,12 @@ const inDesignContract = new HostContract({
                 Object.assign(host.findGrepPreferences, { findWhat: 'lot' });
                 Object.assign(host.changeGrepPreferences, { changeTo: 'plot' });
                 Object.assign(host.findChangeGrepOptions, { includeLockedLayersForFind: true });
-                const found = held.findGrep().length;
-                held.changeGrep();
+                const matchCount = documentObject.findGrep().length;
+                documentObject.changeGrep();
                 Object.assign(host, { findGrepPreferences: NOTHING, changeGrepPreferences: NOTHING, findChangeGrepOptions: NOTHING });
-                return [found, open.frame.contents, locked.frame.contents];
+                return [matchCount, open.frame.contents, locked.frame.contents];
             },
-            expected: () => [2, 'plot 1', 'lot 3'],
+            expected: () => [2, 'plot 1', 'plot 3'],
         },
     ],
 });

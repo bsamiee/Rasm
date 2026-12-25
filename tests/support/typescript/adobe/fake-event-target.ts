@@ -19,9 +19,9 @@ class FakeEventTarget extends EventTarget {
     }
 
     override addEventListener(...registration: Parameters<EventTarget['addEventListener']>) {
-        const heard = Option.getOrThrowWith(Option.fromNullishOr(this.#events.get(registration[0])), () => new Error(`${registration[0]} is not stated on this event target`));
+        const subscription = Option.getOrThrowWith(Option.fromNullishOr(this.#events.get(registration[0])), () => new Error(`${registration[0]} is not stated on this event target`));
         super.addEventListener(...registration);
-        heard.resolve();
+        subscription.resolve();
     }
 
     listenerCount() {
