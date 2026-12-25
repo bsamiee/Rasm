@@ -196,7 +196,7 @@ private struct LogBlock<ID: Hashable & Sendable>: View, Equatable {
         ForEach(block.matches) { row in
             let line = row.line
             let traits = line.level.traits
-            let (fill, selection): (PerceptualColor, AccessibilityTraits) = selected?.contains(row.number) == true ? (theme.colors[.selected], .isSelected) : (.clear, [])
+            let (fill, selection): (SwiftUI.Color, AccessibilityTraits) = selected?.contains(row.number) == true ? (theme.colors[.selected].swiftUIColor, .isSelected) : (.clear, [])
             HStack(alignment: .firstTextBaseline, spacing: theme.spacing.sm) {
                 line.timestamp.map { date in Text(date, format: time).monospacedDigit().foregroundStyle(theme.colors.muted) }
                 traits.symbol.map { symbol in Image(systemName: symbol).accessibilityLabel(Text(.error)) }

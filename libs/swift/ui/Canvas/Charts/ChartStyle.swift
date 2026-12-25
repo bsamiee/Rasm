@@ -73,7 +73,7 @@ public import SwiftUI
     public var symbolSize: CGFloat = 7
     public var legendIndicatorSize: CGFloat?
     public var heatmap: Heatmap = Heatmap()
-    @Init(default: Export()) public var export: Export?
+    public var export: Export? = Export()
 }
 
 struct ChartAppearance<Series: Plottable & Hashable>: ViewModifier {

@@ -40,7 +40,7 @@ struct SeriesText<Position: Plottable & Sendable>: Sendable where Position.Primi
     private func number<Number: BinaryFloatingPoint>(_ value: Number) -> String { FloatingPointFormatStyle<Number>(locale: locale).format(value) }
 }
 
-public struct SeriesReadings<Position: Plottable & Sendable>: ChartReadings where Position.PrimitivePlottable: Comparable & Hashable & Sendable {
+public struct SeriesReadings<Position: Plottable & Sendable>: ChartReadings, ~Sendable where Position.PrimitivePlottable: Comparable & Hashable & Sendable {
     private let data: ChartData<Position>
     private let dimensions: (positions: ChartDimension<Position>, values: ChartDimension<Double>)
     private let style: SeriesPlotStyle

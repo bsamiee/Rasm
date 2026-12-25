@@ -65,8 +65,10 @@ public struct ChartData<Position: Plottable & Sendable>: ExpressibleByArrayLiter
         var count: Int { lines.count + bridges.count + points.count }
 
         func spacing(over visible: ClosedRange<Double>?, across width: CGFloat) -> CGFloat? {
-            let extent = visible.map { visible in visible.upperBound - visible.lowerBound } ?? lines.lazy.map(\.offset).minAndMax().map { ends in ends.max - ends.min }
-            let step = lines.adjacentPairs().lazy.filter { earlier, later in earlier.run == later.run }.map { earlier, later in abs(later.offset - earlier.offset) }.min()
+            let measured: (min: Double, max: Double)? = lines.lazy.map(\.offset).minAndMax()
+            let extent: Double? = visible.map { visible in visible.upperBound - visible.lowerBound } ?? measured.map { ends in ends.max - ends.min }
+            let steps: [Double] = lines.adjacentPairs().compactMap { earlier, later -> Double? in earlier.run == later.run ? abs(later.offset - earlier.offset) : nil }
+            let step: Double? = steps.min()
             return step.flatMap { step in extent.flatMap { extent in extent > 0 ? CGFloat(step / extent) * width : nil } }
         }
     }
@@ -143,7 +145,7 @@ public struct ChartData<Position: Plottable & Sendable>: ExpressibleByArrayLiter
 
     private mutating func arrange(after known: Int = 0) {
         let added = supplied[known...]
-        let follows = Self.isCategorical || chain(positions.last.map { last in [last] } ?? [], added).adjacentPairs().allSatisfy { earlier, later in earlier < later }
+        let follows = Self.isCategorical || chain(positions.suffix(1), added).adjacentPairs().allSatisfy { earlier, later in earlier < later }
         positions = follows ? positions : []
         positions.append(contentsOf: follows ? Array(added) : supplied.sorted())
         let changed = positions[(follows ? max(0, known - 1) : 0)...]

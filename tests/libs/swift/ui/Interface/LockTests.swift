@@ -71,7 +71,7 @@ private let tick = FrameTick(timestamp: 1, targetTimestamp: 1.01, duration: 0.01
     // --- [ENDS]
 
     @Test(
-        arguments: [(.userAction, { lock in lock?.unlock() }), (.activityPaused, { lock in lock?.updateActivity(.paused) }), (nil, { lock in lock = nil })]
+        arguments: [(.userAction, { @MainActor (lock: inout PointerLock?) in lock?.unlock() }), (.activityPaused, { @MainActor (lock: inout PointerLock?) in lock?.updateActivity(.paused) }), (nil, { @MainActor (lock: inout PointerLock?) in lock = nil })]
             as [(PointerLockReleaseReason?, @MainActor @Sendable (inout PointerLock?) -> Void)]) func theCursorReturnsOnceHoweverALockEnds(
             reason: PointerLockReleaseReason?, end: @MainActor @Sendable (inout PointerLock?) -> Void
         )

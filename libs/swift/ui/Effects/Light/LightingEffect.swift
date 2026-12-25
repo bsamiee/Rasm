@@ -33,7 +33,7 @@ internal enum LightFunction: String, EffectFunction {
     var dithersColor: Bool { usage == .colorEffect }
 }
 
-public enum LightingEffect {
+public enum LightingEffect: Sendable {
     @MemberwiseInit(.public) public struct FlareAppearance: Equatable, Sendable {
         public struct Stage: Equatable, Sendable {
             public static let hotspot = Self(spectrum: linear([SIMD3(1, 0.96, 0.88), SIMD3(1, 0.72, 0.38)]), gain: exp2(1.4))

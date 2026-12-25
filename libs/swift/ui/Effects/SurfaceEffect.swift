@@ -137,6 +137,8 @@ extension InlineSurfaceEffect { public func passes(context: EffectContext, budge
     private let entries: [(effect: any SurfaceEffect, key: ResolvedEffectPass.EffectKey, occurrence: Int)]
     public let metadata: Metadata
 
+    public init(@EffectChain _ build: () -> Self) { self = build() }
+
     public init(_ effect: some SurfaceEffect, id: some Hashable & Sendable) {
         let key = ConcurrencyExtras.AnyHashableSendable(id)
         self.init(Self.buildExpression(effect).entries.map { ($0.effect, .init(type: $0.key.type, scope: [key] + $0.key.scope)) })

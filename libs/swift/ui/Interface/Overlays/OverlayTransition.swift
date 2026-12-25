@@ -22,7 +22,7 @@ extension Overlay {
         @MainActor func transition(insteadOf own: AnyTransition) -> AnyTransition {
             switch self {
             case .ownTransitions: own
-            case .crossfade, .fadeIn: .asymmetric(insertion: .opacity, removal: own)
+            case .crossfade, .fadeIn: unsafe .asymmetric(insertion: .opacity, removal: own)
             case .fadeOut, .cut: .asymmetric(insertion: .identity, removal: own)
             }
         }

@@ -21,8 +21,10 @@ public struct HistogramData: Equatable, ExpressibleByArrayLiteral, Sendable {
         let finite = samples.filter(\.isFinite)
         let limit = max(1, maximumBinCount)
         let thresholds = Self.thresholds(over: finite, binCount: binCount.map { count in min(max(1, count), limit) }, limit: limit)
-        let counts = finite.reduce(into: [Int](repeating: 0, count: max(0, thresholds.count - 1))) { counts, sample in
-            counts[min(counts.count - 1, max(0, thresholds.partitioningIndex { threshold in threshold > sample } - 1))] += 1
+        let count = max(0, thresholds.count - 1)
+        let counts = finite.reduce(into: [Int](repeating: 0, count: count)) { (counts: inout [Int], sample: Double) in
+            let above: Int = thresholds.partitioningIndex { threshold in threshold > sample }
+            counts[min(count - 1, max(0, above - 1))] += 1
         }
         bins = zip(thresholds.adjacentPairs(), counts).map { ends, count in Bin(range: ends.0..<ends.1, count: count) }
         excludedCount = samples.count - finite.count

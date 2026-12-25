@@ -295,7 +295,9 @@ internal import os
         gutterView.canToggleBreakpoints = requested.isEnabled
         gutterView.diffMarkers = requested.diffMarkers
         let colors = requested.theme.colors
-        gutterView.marks = behavior.gutter.map { marks in { line in marks(line).map { mark in (mark, NSColor(colors[mark.role].swiftUIColor)) } } }
+        gutterView.marks = behavior.gutter.map { marks -> @MainActor (Int) -> [(mark: CodeGutterMark, color: NSColor)] in
+            return { line in marks(line).map { mark in (mark, NSColor(colors[mark.role].swiftUIColor)) } }
+        }
         gutterView.diagnostics = presentation.diagnostics
         gutterView.folds = presentation.position.folds
         nativeFolds = presentation.position.folds

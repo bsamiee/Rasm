@@ -130,9 +130,10 @@ public import Observation
     }
 
     private func row(_ offset: Int, from number: Int) -> Row? {
-        offset > 0
-            ? blocks.lazy.filter { $0.numbers.upperBound > number }.flatMap(\.matches).first { $0.number > number }
-            : blocks.lazy.reversed().filter { $0.numbers.lowerBound < number }.flatMap { $0.matches.reversed() }.first { $0.number < number }
+        switch offset > 0 {
+        case true: blocks.firstNonNil { (block: Block) -> Row? in block.numbers.upperBound > number ? block.matches.first { row in row.number > number } : nil }
+        case false: blocks.reversed().firstNonNil { (block: Block) -> Row? in block.numbers.lowerBound < number ? block.matches.last { row in row.number < number } : nil }
+        }
     }
 
     private func dropEmptySelection() {

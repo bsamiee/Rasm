@@ -20,7 +20,7 @@ internal enum BlurFunction: String, EffectFunction {
 
 public protocol SurfaceBlurEffect: DrawnEffect { func recipe(context: EffectContext, budget: EffectBudget) throws(RenderingError) -> BlurEffect.Recipe }
 
-public enum BlurEffect {
+public enum BlurEffect: Sendable {
     public enum GaussianAxis: CaseIterable, Sendable {
         case both
         case horizontal

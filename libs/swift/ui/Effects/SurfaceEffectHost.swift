@@ -174,17 +174,19 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
                     })
             }.padding(-margin)
         }
-        return timeline.background { surfaces(.background) }.overlay { surfaces(.overlay).allowsHitTesting(false) }.onGeometryChange(for: CGSize.self) { proxy in
+        let measured = timeline.background { surfaces(.background) }.overlay { surfaces(.overlay).allowsHitTesting(false) }.onGeometryChange(for: CGSize.self) { proxy in
             proxy.size
         } action: { size in
             surfaceSize = size
-        }.surfaceInteractionDemand(active && readsPointer).onPointerSample(isEnabled: tracksHover) { sample in
+        }
+        let touched = measured.surfaceInteractionDemand(active && readsPointer).onPointerSample(isEnabled: tracksHover) { sample in
             held = sample.isInside ? SurfaceInteraction(phase: .hovered, normalizedLocation: normalized(sample.location)) : SurfaceInteraction(normalizedLocation: held.normalizedLocation)
         }.simultaneousGesture(
             DragGesture(minimumDistance: 0, coordinateSpace: .local).updating($drag) { value, interaction, _ in
                 interaction = SurfaceInteraction(phase: .dragging, normalizedLocation: normalized(value.location), velocity: CGVector(dx: value.velocity.width, dy: value.velocity.height))
             }, isEnabled: tracksDrag
-        ).simultaneousGesture(SpatialTapGesture().onEnded { tap in start(at: tap.location) }, isEnabled: motionAllowed && play?.onTap == true).onChange(of: trigger) {
+        ).simultaneousGesture(SpatialTapGesture().onEnded { tap in start(at: tap.location) }, isEnabled: motionAllowed && play?.onTap == true)
+        return touched.onChange(of: trigger) {
             switch (motionAllowed, play) {
             case (true, let play?): start(at: CGPoint(x: play.origin.x * surfaceSize.width, y: play.origin.y * surfaceSize.height))
             default: ()

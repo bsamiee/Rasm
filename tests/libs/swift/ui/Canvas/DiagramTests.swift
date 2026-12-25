@@ -156,7 +156,7 @@ struct DiagramTests {
     @Test func aCancelledRoutingPassKeepsWhatItFoundAndNoFalseFailure() async {
         func request(to x: CGFloat) -> GraphRouteRequest { GraphRouteRequest(start: .zero, end: CGPoint(x: x, y: 90), style: .obstacleAware()) }
         let cancelled = Task {
-            _ = try? await Task.waitForCancellation()
+            do { try await Task.waitForCancellation() } catch {}
             var cache = GraphRouteCache<Int>()
             _ = cache.resolve(edgeID: 0, request: GraphRouteRequest(start: .zero, end: CGPoint(x: 200, y: 90), style: .obstacleAware()))
             return cache.count

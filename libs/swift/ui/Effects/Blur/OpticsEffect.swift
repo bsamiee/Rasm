@@ -54,7 +54,7 @@ public struct Aperture: Hashable, Sendable {
     }
 }
 
-public enum OpticsEffect {
+public enum OpticsEffect: Sendable {
     public enum ChromaticMode: CaseIterable, Sendable {
         case radial
         case directional

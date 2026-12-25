@@ -1,6 +1,7 @@
 internal import AppKit
 public import CoreTransferable
 public import Foundation
+internal import Interface
 public import SwiftUI
 public import UniformTypeIdentifiers
 

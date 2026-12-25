@@ -1,6 +1,7 @@
 internal import CustomDump
 internal import Fixtures
 internal import Foundation
+internal import OrderedCollections
 internal import SwiftUI
 internal import TestSupport
 internal import Testing

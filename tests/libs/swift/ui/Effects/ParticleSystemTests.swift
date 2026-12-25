@@ -46,7 +46,7 @@ struct ParticleSystemTests {
     }
 
     @Test func aStillSkyIsDrawnUnderReduceMotionAndABurstIsNot() {
-        let still = EffectBudget.resolve(motionPolicy: .reduced, thermalState: .nominal, lowPowerMode: false)
+        let still = EffectBudget.resolve(motionPolicy: .reduced)
         let sky = ParticleSystem.snow
         let burst = ParticleSystem.confetti.with { system in system.emission = .bursts(count: 20, times: [0]) }
         expectNoDifference(sky.passes(context: .idle, budget: still).count, 1)

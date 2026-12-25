@@ -220,15 +220,15 @@ private struct CanvasPlacementModifier: ViewModifier {
     }
 }
 
+@CasePathable @dynamicMemberLookup private enum CanvasMovement<ID: Comparable & Hashable & Sendable> {
+    case idle
+    case dragging(CanvasPlacementDrag<ID>)
+    case interrupted
+
+    var cancelled: Self { self.dragging == nil ? self : .interrupted }
+}
+
 private struct MovableCanvasPlacement<Handle: View, ID: Comparable & Hashable & Sendable>: ViewModifier {
-    @CasePathable @dynamicMemberLookup fileprivate enum Movement {
-        case idle
-        case dragging(CanvasPlacementDrag<ID>)
-        case interrupted
-
-        var cancelled: Self { self.dragging == nil ? self : .interrupted }
-    }
-
     @Binding var position: CGPoint
     let anchor: UnitPoint
     let isDragEnabled: Bool
@@ -241,7 +241,7 @@ private struct MovableCanvasPlacement<Handle: View, ID: Comparable & Hashable & 
     @Environment(\.canvasStyle) private var canvasStyle
     @Environment(\.isEnabled) private var isEnabled
     @FocusState private var handleFocused: Bool
-    @State private var movement: Movement = .idle
+    @State private var movement: CanvasMovement<ID> = .idle
 
     private var resolvedKeyboardStep: CGFloat { keyboardStep ?? canvasStyle.keyboardNudgeStep }
 
@@ -264,7 +264,7 @@ private struct MovableCanvasPlacement<Handle: View, ID: Comparable & Hashable & 
 
     func body(content: Content) -> some View {
         content.overlay(alignment: handleAlignment) { movementHandle }.canvasPlacement(.point(displayedPosition, anchor: anchor)).onChange(of: canMove ? position : nil) {
-            movement = activeDrag.map(Movement.dragging) ?? movement.cancelled
+            movement = activeDrag.map(CanvasMovement.dragging) ?? movement.cancelled
         }.onChange(of: activeDrag == nil ? nil : placementContext) { _, updated in
             movement = updated.flatMap { context in activeDrag.map { .dragging($0.projecting(at: $0.pointer, in: context)) } } ?? movement.cancelled
         }.onChange(of: handleFocused) { _, focused in movement = focused ? movement : movement.cancelled }.onDisappear { movement = .idle }
@@ -392,7 +392,7 @@ final class CanvasProjection: Observable, Sendable {
     }
 
     @MainActor private func follow(_ change: (inout sending State) -> Void) {
-        withTransaction(\.disablesAnimations, true) { registrar.withMutation(of: self, keyPath: \.presented) { state.withLock(change) } }
+        withTransaction(\.disablesAnimations, true) { registrar.withMutation(of: self, keyPath: \.presented) { state.withLock { state in change(&state) } } }
     }
 }
 
