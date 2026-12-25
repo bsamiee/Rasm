@@ -75,4 +75,11 @@ describe('workspace', () => {
 
         await expect(runRule(workspace, workspaceRule, undefined, { files: { '.gitignore': 'ignored/\n' } })).resolves.toStrictEqual([{ file: 'ignored/leaked.txt', message: 'is tracked by git while matched by .gitignore, untrack it or refine .gitignore so Nx hashes it consistently' }]);
     });
+
+    it('sends a row of the root ignore file that names a path of one project to that project, and leaves patterns every project shares', async ({ workspace }) => {
+        const row = (text: string) => ({ sourceProject: 'lib', message: `is named by row ${text} of the root .gitignore, which Nx hashes into every task, state the row in a .gitignore of the project` });
+        const files = { '.gitignore': 'dist/\n/libs/**/generated/\nlibs/library/\nlibs/lib/engine/\n!/libs/lib/tables.ts\n', 'libs/lib/.gitignore': '/engine/\n' };
+
+        await expect(runRule(workspace, workspaceRule, undefined, { files, projects: { lib: {} } })).resolves.toStrictEqual([row('libs/lib/engine/'), row('!/libs/lib/tables.ts')]);
+    });
 });

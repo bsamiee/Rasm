@@ -29,7 +29,7 @@ const describeCause = (cause: unknown) => (Error.isError(cause) ? cause.message 
 const rule = createConformanceRule({
     name: 'workspace',
     category: 'reliability',
-    description: 'Validates nx.json schema, Nx package group version alignment, project tags beyond those Nx infers or nx.json releases by, metadata hygiene, release project selection, and git-tracked ignored files.',
+    description: 'Validates nx.json schema, Nx package group version alignment, project tags beyond those Nx infers or nx.json releases by, metadata hygiene, release project selection, git-tracked ignored files, and rows of the root .gitignore that name a path of one project.',
     implementation: ({ tree, projectGraph, fileMapCache }) =>
         Effect.gen(function* () {
             const nxJson = Result.try({ try: (): NxJsonConfiguration => readNxJson(tree) ?? {}, catch: describeCause });
@@ -54,6 +54,7 @@ const rule = createConformanceRule({
             const trackedIgnoredFiles = tree.exists('.git')
                 ? run(['git', 'ls-files', '-i', '--exclude-standard', '-c', '-z', '--format=%(objecttype) %(path)'], { cwd: tree.root }).pipe(Effect.map(({ stdout }) => stdout.split('\0').flatMap((entry) => (entry.startsWith('blob ') ? [entry.slice('blob '.length)] : []))))
                 : Effect.succeed(Array.empty<string>());
+            const ignoreRows = tree.isFile('.gitignore') ? (tree.read('.gitignore', 'utf-8') ?? '').split(/\r?\n/v) : [];
             const versions = pipe(
                 Record.values(projectGraph.externalNodes ?? {}),
                 Array.filter(({ type, data }) => type === 'npm' && ALIGNED_PACKAGES.has(data.packageName)),
@@ -72,6 +73,7 @@ const rule = createConformanceRule({
                 ...Array.filterMap(nodes, ({ name, data: { metadata = {} } }) => Result.flip(decodeMetadata(metadata)).pipe(Result.map(({ message }) => ({ sourceProject: name, message: `states invalid metadata, ${message}` })))),
                 ...(yield* releaseViolations),
                 ...(yield* trackedIgnoredFiles).map((file) => ({ file, message: 'is tracked by git while matched by .gitignore, untrack it or refine .gitignore so Nx hashes it consistently' })),
+                ...nodes.flatMap(({ name, data: { root } }) => ignoreRows.filter((row) => row.replace(/^!?\//v, '').startsWith(`${root}/`)).map((row) => ({ sourceProject: name, message: `is named by row ${row} of the root .gitignore, which Nx hashes into every task, state the row in a .gitignore of the project` }))),
             ];
             return { severity: 'high' as const, details: { violations } };
         }).pipe(Effect.provide(layer), Effect.runPromise),

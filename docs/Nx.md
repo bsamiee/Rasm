@@ -79,6 +79,8 @@ Workspace configuration and operations for Nx plugins.
 - Use `{projectRoot}` for the project’s files and `{workspaceRoot}` for files elsewhere in the checkout
 - Use JSON field inputs for commands that read specific manifest fields
 - Nx includes the root ignore files and `nx.json` in task hashes. Keep runtime options in the configs their tools read
+- Rows naming a path of one project sit in a `.gitignore` of that project, as one line of the root file changes the key of every task
+- Generated folders outside `dist` get their row beside their `codegen.ts`, and conformance refuses it in the root file
 - Root `nx.json` holds `extends` alone, and `.config/nx.json` holds every setting, so an edit there changes the keys of tasks it configures
 - Targets with a launch policy hash `pluginsConfig` of that file, which `@rasm/nx/launch` reads for host channels
 - Nx hashes the root `tsconfig.json` into every task of every language, which holds references alone
