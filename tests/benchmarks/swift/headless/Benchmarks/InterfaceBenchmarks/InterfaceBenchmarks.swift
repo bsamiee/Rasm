@@ -138,10 +138,7 @@ private struct Graph: View {
     private let host: NSHostingView<Content>
     private let window: NSWindow
 
-    init(
-        _ content: Content, width: CGFloat, height: CGFloat,
-        in make: (CGRect) -> NSWindow = { frame in NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: true) }
-    ) {
+    init(_ content: Content, width: CGFloat, height: CGFloat, in make: (CGRect) -> NSWindow = { frame in NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: true) }) {
         host = NSHostingView(rootView: content)
         window = make(CGRect(x: 0, y: 0, width: width, height: height))
         window.contentView = host
