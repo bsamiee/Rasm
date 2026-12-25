@@ -60,8 +60,9 @@ public struct ListBox<Item: Identifiable, Row: View>: View where Item.ID: Sendab
         return HStack(spacing: 0) {
             outline.isFlat
                 ? nil
-                : Image(systemName: "chevron.forward").font(theme.typography.caption.weight(.semibold)).foregroundStyle(theme.colors.secondary).rotationEffect(turn).frame(width: theme.spacing.lg)
-                    .opacity(entry.isBranch ? 1 : 0).accessibilityHidden(true)
+                : Image(systemName: "chevron.right").font(theme.typography.caption.weight(.semibold)).foregroundStyle(theme.colors.secondary).rotationEffect(turn).flipsForRightToLeftLayoutDirection(
+                    true
+                ).frame(width: theme.spacing.lg).opacity(entry.isBranch ? 1 : 0).accessibilityHidden(true)
             row(entry.item, highlighted == entry.id)
         }.padding(.leading, CGFloat(entry.depth) * theme.spacing.lg).contentShape(.rect).onTapGesture { choose(entry) }.allowsWindowActivationEvents().onRestFilteredHover(
             suppress: isScrolling || !isReachable
