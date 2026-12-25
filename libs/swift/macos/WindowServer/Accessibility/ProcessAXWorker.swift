@@ -61,7 +61,7 @@ package final class ProcessAXWorker: Sendable {
         var waiting: [Turn] = []
         var observers: [UUID: Observation] = [:]
         var facts: BoundedCache<AXUIElement, AXUIElement.Facts>
-        var tabs: TabGroups
+        var tabs: TabGroups<AXElementHandle>
 
         mutating func enter(_ turn: Turn, limit: Int) -> Turn? {
             waiting.insert(turn, at: waiting.firstIndex { queued in turn.priority > queued.priority } ?? waiting.endIndex)
@@ -381,9 +381,9 @@ package final class ProcessAXWorker: Sendable {
         }
     }
 
-    func tabBars(of listed: Set<CGWindowID>) -> [CGWindowID: TabGroups.Bar] { state.withLock { held in held.live?.tabs.bars(of: listed) } ?? [:] }
+    func tabBars(of listed: Set<CGWindowID>) -> [CGWindowID: TabGroups<AXElementHandle>.Bar] { state.withLock { held in held.live?.tabs.bars(of: listed) } ?? [:] }
 
-    func settleTabs(_ read: [CGWindowID: TabGroups.Bar], of listed: Set<CGWindowID>) -> [Set<CGWindowID>] { state.withLock { held in held.live?.tabs.settle(read, of: listed) } ?? [] }
+    func settleTabs(_ read: [CGWindowID: TabGroups<AXElementHandle>.Bar], of listed: Set<CGWindowID>) -> [Set<CGWindowID>] { state.withLock { held in held.live?.tabs.settle(read, of: listed) } ?? [] }
 
     // --- [NOTIFICATIONS]
 

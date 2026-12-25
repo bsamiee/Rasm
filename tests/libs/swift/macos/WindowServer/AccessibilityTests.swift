@@ -307,7 +307,7 @@ struct AccessibilityTests {
     // --- [ELEMENTS]
 
     @Test func anAnswerNamesTheElementsItHoldsAndNoPlaceInAList() {
-        let (first, second) = (AXUIElementCreateApplication(11), AXUIElementCreateApplication(12))
+        let (first, second) = (ProcessAXWorker(pid: 11, connectionID: 1, stall: { nil }).application, ProcessAXWorker(pid: 12, connectionID: 1, stall: { nil }).application)
         let answer: CFTypeRef = [first, ["SectionObject": second] as CFDictionary] as CFArray
         let decoded = AttributeValue.decode(answer)
         expectNoDifference(decoded?.elements.map(\.element), [first])
@@ -332,20 +332,18 @@ struct AccessibilityTests {
 
     // --- [TABS]
 
-    private static let (firstBar, secondBar) = (AXElementHandle(AXUIElementCreateApplication(11)), AXElementHandle(AXUIElementCreateApplication(12)))
-
     @Test func tabsShownInTurnUnderOneBarAreOneGroupUntilOneIsTornOff() {
-        var tabs = TabGroups(capacity: 8)
-        let shown = [1, 2, 3].map { (id: CGWindowID) in tabs.settle([id: .shown(Self.firstBar)], of: [id]) }
+        var tabs = TabGroups<String>(capacity: 8)
+        let shown = [1, 2, 3].map { (id: CGWindowID) in tabs.settle([id: .shown("first")], of: [id]) }
         expectNoDifference(shown, [[[1]], [[1, 2]], [[1, 2, 3]]])
-        expectNoDifference(tabs.settle([1: .shown(Self.firstBar), 3: .absent], of: [1, 3]), [[1, 2]])
-        expectNoDifference(Set(tabs.settle([1: .shown(Self.firstBar), 2: .shown(Self.secondBar)], of: [1, 2])), [[1], [2]])
+        expectNoDifference(tabs.settle([1: .shown("first"), 3: .absent], of: [1, 3]), [[1, 2]])
+        expectNoDifference(Set(tabs.settle([1: .shown("first"), 2: .shown("second")], of: [1, 2])), [[1], [2]])
     }
 
     @Test func windowsOfAnAppAreAskedForTheirTabsAgainOnlyOnceItListsOthers() {
-        var tabs = TabGroups(capacity: 8)
-        _ = tabs.settle([1: .shown(Self.firstBar)], of: [1, 2])
-        expectNoDifference(tabs.bars(of: [1, 2]), [1: .shown(Self.firstBar)])
+        var tabs = TabGroups<String>(capacity: 8)
+        _ = tabs.settle([1: .shown("first")], of: [1, 2])
+        expectNoDifference(tabs.bars(of: [1, 2]), [1: .shown("first")])
         expectNoDifference(tabs.bars(of: [1, 3]), [:])
     }
 
@@ -358,7 +356,7 @@ struct AccessibilityTests {
         )
     {
         let retained = Dictionary(uniqueKeysWithValues: prior.flatMap { key, windows in windows.map { window in (window, key) } })
-        let keys = TabGroups.keys(of: shown, apart: separate, in: [1, 2, 3], retaining: retained)
+        let keys = TabGroups<String>.keys(of: shown, apart: separate, in: [1, 2, 3], retaining: retained)
         expectNoDifference(Set(Dictionary(grouping: keys.keys) { window in keys[window] }.values.map(Set.init)), expected)
     }
 

@@ -22,14 +22,14 @@ internal import System
     public let documentURL: URL?
 }
 
-struct TabGroups: Sendable {
+struct TabGroups<Element: Hashable & Sendable>: Sendable {
     enum Bar: Equatable, Sendable {
         case absent
-        case shown(AXElementHandle)
+        case shown(Element)
     }
 
     private var bars: (listed: Set<CGWindowID>, read: [CGWindowID: Bar]) = ([], [:])
-    private var members: BoundedCache<AXElementHandle, Set<CGWindowID>>
+    private var members: BoundedCache<Element, Set<CGWindowID>>
 
     init(capacity: Int) { members = BoundedCache(capacity: capacity) }
 
@@ -37,7 +37,7 @@ struct TabGroups: Sendable {
 
     mutating func settle(_ read: [CGWindowID: Bar], of listed: Set<CGWindowID>) -> [Set<CGWindowID>] {
         bars = (listed, read)
-        let showing: [AXElementHandle: Set<CGWindowID>] = read.reduce(into: [:]) { groups, entry in
+        let showing: [Element: Set<CGWindowID>] = read.reduce(into: [:]) { groups, entry in
             switch entry.value {
             case .shown(let group): groups[group, default: []].insert(entry.key)
             case .absent: ()
@@ -118,7 +118,8 @@ extension ServerConnection {
             }
         }
         let reads: [CGWindowID: AXUIElement.Attributes] = outcome[case: \.success]?.attributes ?? [:]
-        let tabs = TabGroups.keys(of: outcome[case: \.success]?.shown ?? [], apart: outcome[case: \.success]?.separate ?? [], in: desired, retaining: prior.compactMapValues(\.tabGroupID))
+        let tabs = TabGroups<AXElementHandle>.keys(
+            of: outcome[case: \.success]?.shown ?? [], apart: outcome[case: \.success]?.separate ?? [], in: desired, retaining: prior.compactMapValues(\.tabGroupID))
         let process: ProcessInstance? = owner[case: \.success]
         let identities: [(CGWindowID, WindowIdentity)] = desired.map { (id: CGWindowID) -> (CGWindowID, WindowIdentity) in
             let attributes: AXUIElement.Attributes? = reads[id]
@@ -153,7 +154,7 @@ extension ProcessAXWorker {
         return (settleTabs(read, of: listed), Set(read.filter { _, bar in bar == .absent }.keys))
     }
 
-    private func tabBar(of window: AXUIElement) throws(WindowServerError) -> TabGroups.Bar? {
+    private func tabBar(of window: AXUIElement) throws(WindowServerError) -> TabGroups<AXElementHandle>.Bar? {
         let children = try visit(window.elements(.children)) { child in (element: child, role: child.role) }
         return switch children.first(where: { child in child.role == .tabGroup })?.element {
         case let group?: .shown(AXElementHandle(group))
