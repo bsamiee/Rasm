@@ -42,6 +42,7 @@ public import SwiftUI
     public var gridPicker: GridPickerMetrics = .init()
     public var symbolPicker: SymbolPickerMetrics = .init()
     public var statusItem: StatusItemMetrics = .init()
+    public var menu: MenuMetrics = .init()
 
     public mutating func apply(_ density: Density) { (spacing, radii) = density.metrics }
 

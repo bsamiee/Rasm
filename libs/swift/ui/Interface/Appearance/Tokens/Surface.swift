@@ -95,7 +95,7 @@ private struct SurfaceModifier<Outline: Shape>: ViewModifier {
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.hairlineWidth) private var hairline
 
-    let tier: SurfaceStyle.Tier
+    let tier: SurfaceStyle.Tier?
     let outline: Outline
     let elevation: Elevation.Level?
 
@@ -115,6 +115,7 @@ private struct SurfaceModifier<Outline: Shape>: ViewModifier {
             }
         }
         switch tier {
+        case nil: return Drawing()
         case .panel: return layer(style.panel, onGlass: AnyShapeStyle(colors[style.panel.opaqueFill]))
         case .clearPanel: return layer(style.clearPanel, onGlass: AnyShapeStyle(colors[style.clearPanel.opaqueFill]))
         case .control(let isInteractive): return layer(style.control, onGlass: AnyShapeStyle(.fill.tertiary), isInteractive: isInteractive ?? style.isInteractive)
@@ -195,7 +196,7 @@ extension EnvironmentValues {
 extension View {
     public func grounded(on fill: AdaptiveColor?) -> some View { modifier(Grounded(fill: fill)) }
 
-    public func surface(_ tier: SurfaceStyle.Tier, in outline: some Shape = ConcentricRectangle(), elevation: Elevation.Level? = nil) -> some View {
+    public func surface(_ tier: SurfaceStyle.Tier?, in outline: some Shape = ConcentricRectangle(), elevation: Elevation.Level? = nil) -> some View {
         modifier(SurfaceModifier(tier: tier, outline: outline, elevation: elevation))
     }
 }
