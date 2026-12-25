@@ -101,12 +101,15 @@ test.for([
     { words: ['-t', 'adds'], outcome: { success: true, terminalOutput: '' } },
     { words: ['-t', 'later'], outcome: { success: false, terminalOutput: 'FAIL  sum.test.ts > sums > later\nTest skipped' } },
     { words: ['-t', 'absent'], outcome: { success: false, terminalOutput: 'No tests ran in libs/a/vitest.config.ts' } },
-])('judges under $words the cases the name selects, and none it leaves out', async ({ words, outcome }, { workspace }) => {
+    { words: ['--tags-filter=quick'], outcome: { success: true, terminalOutput: '' } },
+    { words: ['--tags-filter=slow'], outcome: { success: false, terminalOutput: 'No tests ran in libs/a/vitest.config.ts' } },
+    { words: ['sum.test.ts:4'], outcome: { success: true, terminalOutput: '' } },
+])('judges under $words the cases the filter selects, and none it leaves out', async ({ words, outcome }, { workspace }) => {
     const graph = await workspace
         .write({
             ...A,
-            'libs/a/vitest.config.ts': 'export default {};\n',
-            'libs/a/sum.test.ts': "import { describe, expect, test } from 'vitest';\n\ndescribe('sums', () => {\n    test('adds', () => expect(1 + 1).toBe(2));\n    test('takes away', () => expect(1 - 1).toBe(2));\n    test.skip('later', () => expect(1).toBe(1));\n});\n",
+            'libs/a/vitest.config.ts': "export default { test: { includeTaskLocation: true, tags: [{ name: 'quick' }, { name: 'slow' }] } };\n",
+            'libs/a/sum.test.ts': "import { describe, expect, test } from 'vitest';\n\ndescribe('sums', () => {\n    test('adds', { tags: ['quick'] }, () => expect(1 + 1).toBe(2));\n    test('takes away', () => expect(1 - 1).toBe(2));\n    test.skip('later', { tags: ['slow'] }, () => expect(1).toBe(1));\n});\n",
         })
         .graph(plugin);
 

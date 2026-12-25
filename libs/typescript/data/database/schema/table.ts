@@ -9,9 +9,9 @@ import { SqlDialect } from '#/sql-dialect';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Fields = Record.ReadonlyRecord<string, Column['schema']>;
-type Listed<A> = A | Array.NonEmptyReadonlyArray<A>;
+type OneOrMany<A> = A | Array.NonEmptyReadonlyArray<A>;
 type Constant<F extends Fields, K extends keyof F> = Extract<F[K]['Encoded'], string | number>;
-type Where<F extends Fields> = { readonly [K in keyof F & string]?: null | Listed<Constant<F, K>> | { readonly not: null | Listed<Constant<F, K>> } };
+type Where<F extends Fields> = { readonly [K in keyof F & string]?: null | OneOrMany<Constant<F, K>> | { readonly not: null | OneOrMany<Constant<F, K>> } };
 type NonNullKey<F extends Fields> = (string extends keyof F ? string : { readonly [K in keyof F]: null extends F[K]['Encoded'] ? never : K }[keyof F]) & keyof F & string;
 interface TableOptions<F extends Fields = Fields> {
     readonly key?: Array.NonEmptyReadonlyArray<NonNullKey<F>>;
@@ -36,8 +36,8 @@ type KeyRow<F extends Fields, O> = Schema.Struct.Type<Pick<F, keyof F & (O exten
 type InsertRow<F extends Fields, O> = Schema.Struct.Type<Omit<F, Declared<F, O, 'generated' | 'defaults'>>> & Partial<Schema.Struct.Type<Pick<F, Declared<F, O, 'defaults'>>>>;
 type Selection<F extends Fields> = {
     readonly [K in keyof F & string]?:
-        | Listed<F[K]['Type']>
-        | { readonly not?: Listed<F[K]['Type']>; readonly gt?: Exclude<F[K]['Type'], null>; readonly gte?: Exclude<F[K]['Type'], null>; readonly lt?: Exclude<F[K]['Type'], null>; readonly lte?: Exclude<F[K]['Type'], null>; readonly between?: readonly [Exclude<F[K]['Type'], null>, Exclude<F[K]['Type'], null>] };
+        | OneOrMany<F[K]['Type']>
+        | { readonly not?: OneOrMany<F[K]['Type']>; readonly gt?: Exclude<F[K]['Type'], null>; readonly gte?: Exclude<F[K]['Type'], null>; readonly lt?: Exclude<F[K]['Type'], null>; readonly lte?: Exclude<F[K]['Type'], null>; readonly between?: readonly [Exclude<F[K]['Type'], null>, Exclude<F[K]['Type'], null>] };
 };
 type SelectOptions<F extends Fields> = { readonly order?: readonly ((keyof F & string) | { readonly descending: keyof F & string })[] } & ({ readonly limit?: number; readonly offset?: number; readonly per?: never } | { readonly limit: number; readonly offset?: number; readonly per: keyof F & string });
 
@@ -74,7 +74,7 @@ class Table<const Shape extends Fields = Fields, Options = object> {
     #traced<A, E, R>(operation: string, effect: Effect.Effect<A, E, R>) {
         return Effect.withSpan(effect, `Table.${operation}`, { attributes: { table: this.name } });
     }
-    #written<A extends readonly unknown[], E, R>(operation: string, rows: Effect.Effect<A, E, R>) {
+    #invalidateAfter<A extends readonly unknown[], E, R>(operation: string, rows: Effect.Effect<A, E, R>) {
         return this.#traced(
             operation,
             Effect.tap(rows, (changed) => Effect.flatMap(Effect.serviceOption(Reactivity.Reactivity), Option.match({ onNone: () => Effect.void, onSome: (reactivity) => (Array.isReadonlyArrayNonEmpty(changed) ? reactivity.invalidate([this.name]) : Effect.void) }))),
@@ -84,19 +84,19 @@ class Table<const Shape extends Fields = Fields, Options = object> {
     // --- [WRITES]
 
     insert(rows: Array.NonEmptyReadonlyArray<InsertRow<Shape, Options>>) {
-        return this.#written('insert', this.#compiled.insert(rows));
+        return this.#invalidateAfter('insert', this.#compiled.insert(rows));
     }
     upsert(rows: Array.NonEmptyReadonlyArray<InsertRow<Shape, Options>>, { keep = [] }: { readonly keep?: readonly (keyof InsertRow<Shape, Options> & string)[] | undefined } = {}) {
-        return this.#written('upsert', this.#compiled.upsert(rows, keep));
+        return this.#invalidateAfter('upsert', this.#compiled.upsert(rows, keep));
     }
     ensure(rows: Array.NonEmptyReadonlyArray<InsertRow<Shape, Options>>) {
-        return this.#written('ensure', this.#compiled.ensure(rows));
+        return this.#invalidateAfter('ensure', this.#compiled.ensure(rows));
     }
     update(where: Selection<Shape>, patch: Partial<InsertRow<Shape, Options>>) {
-        return this.#written('update', this.#compiled.update({ where, patch }));
+        return this.#invalidateAfter('update', this.#compiled.update({ where, patch }));
     }
     delete(where: Selection<Shape>) {
-        return this.#written('delete', this.#compiled.delete(where));
+        return this.#invalidateAfter('delete', this.#compiled.delete(where));
     }
 
     // --- [READS]
@@ -312,10 +312,10 @@ const compileQueries = <F extends Fields>(
         insert: Function.flow(complete, SqlSchema.findNonEmpty({ Request: Batch, Result: schema, execute: (rows) => run((built) => built.insert(rows)) }), Effect.catchTag('NoSuchElementError', Effect.die)),
         ensure: Function.flow(complete, SqlSchema.findNonEmpty({ Request: Schema.fromJsonString(Batch), Result: schema, execute: (body) => run((built) => built.ensure(body)) }), Effect.catchTag('NoSuchElementError', Effect.die)),
         upsert: <Row extends object>(rows: Array.NonEmptyReadonlyArray<Row>, keep: readonly string[]) => {
-            const offered = complete(rows);
-            const byKey = HashMap.fromIterable(offered.map((row) => [pickKey(row), row] as const));
+            const rowsWithDefaults = complete(rows);
+            const byKey = HashMap.fromIterable(rowsWithDefaults.map((row) => [pickKey(row), row] as const));
             return Effect.map(
-                write({ rows: offered, keep }),
+                write({ rows: rowsWithDefaults, keep }),
                 Array.map((written) => ({ row: HashMap.getUnsafe(byKey, written.key), inserted: written.inserted })),
             );
         },

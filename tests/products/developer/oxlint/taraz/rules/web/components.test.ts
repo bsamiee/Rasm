@@ -87,6 +87,10 @@ testRule('no-render-intl-allocation', {
 
 testRule('no-impure-ui-callback', {
     valid: [
+        { name: 'accepts browser reads in an event handler', code: `import { Html } from 'effect/ui/html'; Html.component('a').make({ view: (h) => h.button.on('click', () => ({ _tag: 'Measured', width: innerWidth, ratio: self.devicePixelRatio, at: Temporal.Now.instant() })) });` },
+        { name: 'accepts names of browser globals the module binds', code: `import { Html } from 'effect/ui/html'; import { Image, name } from './parts'; Html.component('a').make({ view: (h, { event }) => h.div(name, event, new Image()) });` },
+        { name: 'accepts a browser type in an annotation', code: `import { Html } from 'effect/ui/html'; Html.component('a').make({ view: (h) => h.div(((node: HTMLElement | undefined) => String(node))(undefined)) });` },
+        { name: 'accepts a managed runtime run in an event handler', code: `import { ManagedRuntime } from 'effect'; import { Html } from 'effect/ui/html'; const runtime = ManagedRuntime.make(layer); Html.component('a').make({ view: (h) => h.button.on('click', () => runtime.runFork(save)) });` },
         { name: 'accepts a timer in an event handler', code: `import { Html } from 'effect/ui/html'; Html.component('ok').make({ view: (h) => h.button.on('click', () => setTimeout(run, 50)) });` },
         { name: 'accepts a location read in an event handler', code: `import { Html } from 'effect/ui/html'; Html.component('a').make({ view: (h) => h.button.on('click', () => ({ _tag: 'Opened', url: document.location.href })) });` },
         { name: 'accepts an Effect run in an event handler', code: `import { Effect } from 'effect'; import { Html } from 'effect/ui/html'; Html.component('a').make({ view: (h) => h.button.on('click', () => Effect.runSyncWith(ctx)(task)) });` },
@@ -106,6 +110,12 @@ testRule('no-impure-ui-callback', {
         { name: 'accepts a view replaced before make', code: `import { Html } from 'effect/ui/html'; const view = () => document.title; const spec = { view }; spec.view = other; Html.component('a').make(spec);` },
     ],
     invalid: [
+        ...['innerWidth', 'devicePixelRatio', 'screen', 'indexedDB', 'scrollY', 'matchMedia'].flatMap((source) =>
+            ['', 'globalThis.', 'self.', 'window.'].map((host) => ({ name: `reports ${host}${source} in view`, code: `import { Html } from 'effect/ui/html';\nHtml.component('a').make({ view: (h) => h.div(String(${host}${source})) });`, errors: [{ messageId: 'global', line: 2 }] })),
+        ),
+        { name: 'reports a browser constructor in update', code: `import { Html } from 'effect/ui/html';\nHtml.component('a').make({ update: () => ({ icon: new Image() }) });`, errors: [{ messageId: 'global', line: 2 }] },
+        { name: 'reports the present time read through Temporal', code: `import { Html } from 'effect/ui/html';\nHtml.component('a').make({ view: (h) => h.time(Temporal.Now.plainDateISO().toString()) });`, errors: [{ messageId: 'ambient', line: 2 }] },
+        { name: 'reports a managed runtime run in update', code: `import { ManagedRuntime } from 'effect';\nimport { Html } from 'effect/ui/html';\nconst runtime = ManagedRuntime.make(layer);\nHtml.component('a').make({ update: () => runtime.runSync(load) });`, errors: [{ messageId: 'run', line: 4 }] },
         {
             name: 'reports ambient WebSocket, timers, listeners, Date.now, and Math.random inside lifecycle callbacks',
             code: `import { Html } from 'effect/ui/html';\nconst draw = () => Array.from([1], () => Math.random());\nconst stamp = (rows: readonly string[]) => rows.map(() => Date.now());\nHtml.component('clock').make({\nview: () => [new WebSocket(url), draw(), stamp(['a'])],\ninit: () => globalThis.setTimeout(start, 1),\nonPropsChange: () => addEventListener('resize', resize) });`,

@@ -1,11 +1,14 @@
-import { PutBucketCorsCommand, S3Client } from '@aws-sdk/client-s3';
+import { createServer } from 'node:http';
+import { GetObjectCommand, ListObjectsV2Command, PutBucketCorsCommand, S3Client } from '@aws-sdk/client-s3';
+import { layerServer } from '@effect/platform-node/NodeHttpServer';
 import { assert, layer } from '@effect/vitest';
 import { PresignedUrl } from '@rasm/object-storage/presigned-url';
 import { S3 } from '@rasm/object-storage/providers/s3';
 import { SignatureV4 } from '@rasm/object-storage/signature-v4';
 import { ObjectStorage } from '@rasm/object-storage/storage';
-import { ByteSize, Config, Effect, Option, Redacted, Struct } from 'effect';
-import { HttpBody, HttpClient, HttpClientRequest } from 'effect/http';
+import { uploadObject } from '@rasm/object-storage/upload-object';
+import { Array, ByteSize, Config, Context, Effect, Layer, Number, Option, Record, Redacted, Ref, Schedule, Stream, Struct } from 'effect';
+import { HttpBody, HttpClient, HttpClientRequest, HttpClientResponse, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { rustfs } from '#/rustfs';
 import { signingCases } from '#/signing-cases';
 import { storageCases } from '#/storage-cases';
@@ -26,12 +29,79 @@ const send = Effect.fnUntraced(function* (target: typeof PresignedUrl.Request.Ty
     return { status: response.status, body: yield* response.text };
 });
 
+const connect = Effect.gen(function* () {
+    const { bucket, credentials, ...connection } = yield* settings;
+    const client = yield* Effect.acquireRelease(
+        Effect.sync(() => new S3Client({ ...connection, forcePathStyle: true, credentials: { accessKeyId: Redacted.value(credentials.accessKeyId), secretAccessKey: Redacted.value(credentials.secretAccessKey) } })),
+        (opened) => Effect.sync(() => opened.destroy()),
+    );
+    return { bucket, client };
+});
+const observe = Effect.fnUntraced(
+    function* (prefix: string) {
+        const { bucket, client } = yield* connect;
+        const { Contents = [] } = yield* Effect.promise(() => client.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix })));
+        const held = yield* Effect.forEach(Contents, ({ Key = '' }) =>
+            Effect.promise(async () => {
+                const { Body, ETag } = await client.send(new GetObjectCommand({ Bucket: bucket, Key }));
+                return [Key, { body: (await Body?.transformToByteArray()) ?? new Uint8Array(), etag: ETag }] as const;
+            }),
+        );
+        return Record.fromEntries(held);
+    },
+    Effect.scoped,
+    Effect.orDie,
+);
+const upload = Effect.fnUntraced(function* (key: string, file: Blob, { completion, resumed }: { readonly completion: 'Answered' | 'Repeated' | 'Refused'; readonly resumed: boolean }) {
+    const [storage, http, failing] = yield* Effect.all([ObjectStorage, HttpClient.HttpClient, Ref.make({ Answered: 0, Repeated: 1, Refused: 2 }[completion])]);
+    const answering = HttpClient.transform(http, (response, request) =>
+        request.method === 'POST' && request.url.includes('uploadId=') ? Effect.flatMap(Ref.getAndUpdate(failing, Number.decrement), (left) => (left > 0 ? Effect.succeed(HttpClientResponse.fromWeb(request, new Response('<Error><Code>InternalError</Code></Error>'))) : response)) : response,
+    );
+    const options = { key, file, retry: Schedule.recurs(1) };
+    const cut = uploadObject({
+        ...options,
+        abortOnError: false,
+        sign: (request) =>
+            Effect.filterOrFail(
+                storage.sign(request),
+                () => request._tag !== 'CompleteMultipartUpload',
+                () => request,
+            ),
+    }).pipe(
+        Stream.runDrain,
+        Effect.flip,
+        Effect.flatMap((failure) => (failure._tag === 'CompleteMultipartUpload' ? Effect.succeed(failure.uploadId) : Effect.fail(failure))),
+    );
+    const resume = yield* resumed ? cut : Effect.undefined;
+    return yield* uploadObject({ ...options, resume, sign: storage.sign }).pipe(Stream.runDrain, Effect.provideService(HttpClient.HttpClient, answering));
+}, Effect.isSuccess);
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 layer(rustfs, { excludeTestServices: true })('S3', (it) => {
-    storageCases(it, { deleteLimit: 1000 });
+    storageCases(it, { deleteLimit: 1000, refused: ['', '.', '..', 'x/../a', 'x/./a'], observe, upload });
 
     signingCases(it);
+
+    it.effect(
+        'deletes one key by a request of its own, which servers without batches answer, and more in one batch',
+        Effect.fnUntraced(function* () {
+            const seen = yield* Ref.make(Array.empty<string>());
+            const recording = HttpRouter.add(
+                '*',
+                '*',
+                HttpServerRequest.HttpServerRequest.use(({ method, url }) => Effect.as(Ref.update(seen, Array.append(`${method} ${url.replace(/[&?]x-id=\w+/v, '')}`)), HttpServerResponse.text('<DeleteResult/>', { contentType: 'application/xml' }))),
+            );
+            const context = yield* Layer.build(HttpRouter.serve(recording, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layerServer(createServer, { port: 0, host: '127.0.0.1' }))));
+            const endpoint = HttpServer.formatAddress(Context.get(context, HttpServer.HttpServer).address);
+            const storage = Effect.andThen(
+                ObjectStorage.use((held) => held.delete('a/b')),
+                ObjectStorage.use((held) => held.delete(['a', 'b'])),
+            );
+            yield* storage.pipe(Effect.provide(S3.layer({ bucket: 'media', region: 'us-east-1', endpoint, credentials: { accessKeyId: Redacted.make('access'), secretAccessKey: Redacted.make('secret') } })));
+            assert.deepStrictEqual(yield* Ref.get(seen), ['DELETE /media/a/b', 'POST /media/?delete=']);
+        }),
+    );
 
     it.effect(
         'refuses a presigned upload of another size than it was signed for',
@@ -43,20 +113,35 @@ layer(rustfs, { excludeTestServices: true })('S3', (it) => {
     );
 
     it.effect(
-        'lets a page of another origin send every header it signs, under the rules PresignedUrl states',
+        'lets a page of another origin send every header it signs, under the rules PresignedUrl states and the metadata it names',
         Effect.fnUntraced(function* () {
-            const { bucket, credentials, ...connection } = yield* settings;
+            const { bucket, client } = yield* connect;
             const { methods, headers, exposeHeaders } = PresignedUrl.cors;
-            const client = yield* Effect.acquireRelease(
-                Effect.sync(() => new S3Client({ ...connection, forcePathStyle: true, credentials: { accessKeyId: Redacted.value(credentials.accessKeyId), secretAccessKey: Redacted.value(credentials.secretAccessKey) } })),
-                (opened) => Effect.sync(() => opened.destroy()),
-            );
-            yield* Effect.promise(() => client.send(new PutBucketCorsCommand({ Bucket: bucket, CORSConfiguration: { CORSRules: [{ AllowedOrigins: ['https://app.test'], AllowedMethods: [...methods], AllowedHeaders: headers, ExposeHeaders: exposeHeaders }] } })));
-            const signed = yield* ObjectStorage.use((storage) => storage.sign(PutObject.make({ key: 'cors.txt' }), { contentType: 'text/plain', contentEncoding: 'gzip', contentLanguage: 'fa', contentDisposition: 'inline', cacheControl: 'no-cache' }));
+            yield* Effect.promise(() => client.send(new PutBucketCorsCommand({ Bucket: bucket, CORSConfiguration: { CORSRules: [{ AllowedOrigins: ['https://app.test'], AllowedMethods: [...methods], AllowedHeaders: [...headers, 'x-amz-meta-title'], ExposeHeaders: exposeHeaders }] } })));
+            const signed = yield* ObjectStorage.use((storage) => storage.sign(PutObject.make({ key: 'cors.txt' }), { contentType: 'text/plain', contentEncoding: 'gzip', contentLanguage: 'fa', contentDisposition: 'inline', cacheControl: 'no-cache', metadata: { title: 'plan' } }));
             const names = Struct.keys(signed.headers);
             const preflight = yield* HttpClient.execute(HttpClientRequest.options(signed.url, { headers: { origin: 'https://app.test', 'access-control-request-method': signed.method, 'access-control-request-headers': names.join() } }));
             const allowed = (preflight.headers['access-control-allow-headers'] ?? '').toLowerCase().split(/, ?/v);
-            assert.deepStrictEqual([names.length, names.filter((name) => !allowed.includes(name)), preflight.headers['access-control-allow-origin']], [6, [], 'https://app.test']);
+            assert.deepStrictEqual([names.length, names.filter((name) => !allowed.includes(name)), preflight.headers['access-control-allow-origin']], [7, [], 'https://app.test']);
+        }),
+    );
+
+    it.effect(
+        'refuses to copy an object another writer replaced since its attributes were read',
+        Effect.fnUntraced(function* () {
+            const storage = yield* ObjectStorage;
+            const { requestHandler } = (yield* connect).client.config;
+            const context = yield* Effect.context<never>();
+            const replace = storage.put('raced/source', 'second', { contentType: 'text/plain' });
+            const replacing = {
+                handle: async (request: { readonly headers: Readonly<Record<string, string>> }, options?: Parameters<typeof requestHandler.handle>[1]) => {
+                    await Effect.runPromiseWith(context)('x-amz-copy-source' in request.headers ? replace : Effect.void);
+                    return requestHandler.handle(request, options);
+                },
+            };
+            yield* storage.put('raced/source', '<p>first</p>', { contentType: 'text/html' });
+            const error = yield* ObjectStorage.use((raced) => Effect.flip(raced.copy('raced/source', 'raced/target', { cacheControl: 'no-cache' }))).pipe(Effect.provide(S3.layerConfig(Config.map(settings, (held) => ({ ...held, client: { requestHandler: replacing } })))));
+            assert.deepStrictEqual([error.reason._tag, error.key, yield* storage.head('raced/target')], ['PreconditionFailed', 'raced/source', Option.none()]);
         }),
     );
 

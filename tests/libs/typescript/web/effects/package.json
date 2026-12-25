@@ -11,6 +11,7 @@
         "@rasm/testing": "workspace:*",
         "@rasm/web-effects": "workspace:*",
         "@rasm/web-motion": "workspace:*",
+        "@rasm/web-ui": "workspace:*",
         "effect": "catalog:",
         "vitest": "catalog:"
     }

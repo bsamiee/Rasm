@@ -35,6 +35,22 @@ FakePremierePro.suite('PremierePro', (suite) => {
     );
 
     suite.effect(
+        'names a sequence of any open project by an address that finds it again once another project is active',
+        Effect.fnUntraced(function* () {
+            const { Project, sequences, other } = yield* FakePremierePro;
+            const { containment } = yield* PremierePro.snapshot;
+            const held = [...sequences, ...other.sequences];
+            const addresses = held.map((sequence) => Option.match(containment.reference(sequence), { onNone: () => '', onSome: ({ specifier }) => specifier }));
+            vi.spyOn(Project, 'getActiveProject').mockResolvedValue(other);
+            const found = yield* Effect.forEach(addresses, (address) => Effect.flatMap(Specifier.parse(address), PremierePro.resolveSequence));
+            assert.deepStrictEqual(
+                found.map(({ name }) => name),
+                ['Assembly', 'Final', 'Teaser'],
+            );
+        }),
+    );
+
+    suite.effect(
         'runs every action as one transaction under its label, and fails naming those the application declined',
         Effect.fnUntraced(function* () {
             const { project } = yield* FakePremierePro;

@@ -49,7 +49,7 @@ catalog:
     '@vitejs/devtools-oxc': 0.9.2
     '@vitejs/devtools-rolldown': 0.9.2
     '@vitejs/devtools-vite': 0.9.2
-    lightningcss: 1.33.0 # Custom media lowering in stylesheets processed by ThemePlugin
+    lightningcss: 1.33.0 # Names of the features `uiVite` has Vite compile and leave alone
     postcss: 8.5.35
     tsdown: 0.23.12
     unplugin-macros: 0.23.6
@@ -209,13 +209,15 @@ catalog:
 
     # --- [IMAGING]
 
-    '@6over3/zeroperl-ts': 1.0.10 # Perl interpreter compiled to WebAssembly that ExifTool runs in
+    '@6over3/zeroperl-ts': 1.0.10 # Perl interpreter with ExifTool on WebAssembly, reading and rewriting metadata of images and video without touching pixel data
     '@jsquash/avif': 2.1.1 # AVIF encoding through libavif on WebAssembly where a canvas returns PNG for image/avif
     '@jsquash/jxl': 1.3.0 # JPEG XL encoding through libjxl on WebAssembly, as no canvas encodes image/jxl
     '@jsquash/webp': 1.5.0 # WebP encoding through libwebp on WebAssembly where a canvas returns PNG for image/webp
-    '@mediabunny/mp3-encoder': 1.66.8 # MP3 writing for mediabunny through LAME on WebAssembly, as no browser encodes MP3
+    '@mediabunny/aac-encoder': 1.66.8 # AAC writing for mediabunny on WebAssembly where a browser encodes none (Firefox, Chromium on Linux)
+    '@mediabunny/flac-encoder': 1.66.8 # FLAC writing for mediabunny on WebAssembly, as Chromium and Firefox encode none and WebKit writes one no reader opens
+    '@mediabunny/mp3-encoder': 1.66.8 # MP3 writing for mediabunny through LAME on WebAssembly, as Chromium and Firefox encode none and WebKit drops the end
     '@napi-rs/canvas': 1.2.1 # Skia-backed Node canvas for image test fixtures
-    '@uswriting/exiftool': 1.0.9 # ExifTool on WebAssembly, rewriting image and video metadata without touching pixel data
+    '@uswriting/exiftool': 1.0.9 # Command line of ExifTool on WebAssembly, tagging test photographs and reading them back apart from the library
     fast-png: 8.0.0 # PNG signature test, encoding, and decoding with CRC checks
     mediabunny: 1.66.8 # Media container tracks, codecs, extents, and durations parsed in plain TypeScript, so workers read them where no media element exists
     pixelmatch: 8.0.0 # Pixel difference of two equal-size RGBA images by OKLab HyAB distance, skipping anti-aliased pixels and drawing a diff mask
@@ -255,6 +257,7 @@ catalog:
     eslint: 10.17.0 # Peer of the oxlint jsPlugins
     eslint-plugin-playwright: 2.12.3
     eslint-plugin-regexp: 3.3.3
+    globals: 17.15.1 # Global names of each JavaScript host
     refa: 0.12.1
     knip: 6.58.0 # Unused files, internal exports, and dependencies per package, catalog rows never reported
     oxlint: 1.99.0
@@ -396,8 +399,6 @@ catalog:
     '@ot-builder/io-bin-sfnt': 1.8.1 # Tables of an OpenType file read and written with their checksums
     '@types/emscripten': 1.41.6
     '@types/opentype.js': 1.3.10
-    harfbuzzjs: 'workspace:@rasm/harfbuzz@*' # HarfBuzz text shaping and glyph extents compiled to WebAssembly, AAT and legacy kern included
-    icu: 'workspace:@rasm/icu@*' # ICU4X properties, segmenters, locales, and case mapping compiled to WebAssembly over baked data, Southeast Asian dictionaries in a blob loaded on first import
     justif: 0.10.0 # Justified total-fit line breaking with protrusion, expansion, and tracking
     opentype.js: 2.0.2 # OpenType CFF font writing with COLRv0 layers, CPAL palettes, and GSUB ligatures
     utopia-core: 1.6.0 # Fluid viewport type and space scales
@@ -464,6 +465,9 @@ catalogs:
         '@jsquash/avif': ^2.1.1
         '@jsquash/jxl': ^1.3.0
         '@jsquash/webp': ^1.5.0
+        '@mediabunny/aac-encoder': ^1.66.8
+        '@mediabunny/flac-encoder': ^1.66.8
+        '@mediabunny/mp3-encoder': ^1.66.8
         '@myriaddreamin/typst-ts-node-compiler': ^0.8.0-0
         '@nx/devkit': ~24.2.0
         '@nx/js': ~24.2.0
@@ -488,7 +492,6 @@ catalogs:
         '@types/node': ^26.6.12
         '@types/photoshop': ^27.11.0
         '@typescript/native': npm:typescript@^7.2.0-0
-        '@uswriting/exiftool': ^1.0.9
         '@videojs/html': ^10.10.0
         '@vitest/browser-playwright': ^5.2.0-0
         ag-psd: ^34.2.9
@@ -538,9 +541,10 @@ catalogs:
 
 patchesDir: .config/patches/pnpm
 patchedDependencies:
+    '@6over3/zeroperl-ts@1.0.10': .config/patches/pnpm/@6over3__zeroperl-ts@1.0.10.patch # `index.d.ts` importing the declarations of `MemoryFileSystem` by a path Node's resolution finds, where the class had no type at all, until the package writes extensions
     '@effect/platform-node-shared@4.2.2': .config/patches/pnpm/@effect__platform-node-shared@4.2.2.patch # `ENAMETOOLONG` mapped to the `BadResource` reason `ENOTDIR` and `ELOOP` take, until `handleErrnoException` maps it in a release
     '@effect/tsgo@0.80.0': .config/patches/pnpm/@effect__tsgo@0.80.0.patch # `patch` staging each replacement beside its target and swapping it in one rename, so installs of several checkouts patch a package they share at once, until upstream does
-    '@google/model-viewer@4.4.0': .config/patches/pnpm/@google__model-viewer@4.4.0.patch # A failed glTF load dropped from the loader cache instead of kept as an empty model, so a retry of its URL fetches again, until a release ships merged google/model-viewer#5212
+    '@google/model-viewer@4.4.0': .config/patches/pnpm/@google__model-viewer@4.4.0.patch # A failed glTF load dropped from the loader cache instead of kept as an empty model, so a retry of its URL fetches again, until a release ships merged google/model-viewer#5212. `load` fired once a frame is drawn, however long its shaders compile, until a release drops the limit of 500 ms. Decoders of Draco, KTX2 and Meshopt taken from the installed Three.js where a page names no address, in place of gstatic.com, which a content policy of `connect-src 'self'` refuses, until a release does so
     '@grpc/proto-loader@0.8.1': .config/patches/pnpm/@grpc__proto-loader@0.8.1.patch # `build/src/index.d.ts` without its reference to Node's types, which gave every importer Node globals, until the package drops the directive
     '@libpdf/core@0.5.4': .config/patches/pnpm/@libpdf__core@0.5.4.patch # `SignOptions.certification` writing the DocMDP signature reference (ISO 32000-2 Table 257) and the catalog `/Perms /DocMDP` entry, refusing a document already signed, until `sign()` certifies upstream; `ContentStreamParser` exported with its token and operation types and the `Op` type, its tokenizer position marking each operation's end, until the package exports the parser its text extraction and flattening read
     '@projectwallace/stylelint-plugin@1.1.1': .config/patches/pnpm/@projectwallace__stylelint-plugin@1.1.1.patch # `no-unused-custom-properties` counts `style()` queries (values and `@container` preludes), names `transition` and `will-change` list, and `@property` shorthand/list names, and `no-unused-layers` resolves nested `@layer` paths and caches reference roots, until a release handles style queries, listed names, `@property` syntax, and nested layers upstream
@@ -555,6 +559,7 @@ patchedDependencies:
     effect@4.2.2: .config/patches/pnpm/effect@4.2.2.patch # Single-pass O(n) `Array.chunksOf` and `Array.groupWith`, and `Schema.isPattern` exporting JSON Schema `pattern` for u-compatible `/v` regexes, until upstream fixes the quadratic loops and `/v` pattern export
     jscolorengine@1.7.3: .config/patches/pnpm/jscolorengine@1.7.3.patch # Declarations of the embedded profile reader and of `Spectral`'s illuminant, observer and integration members, until the package declares them
     kura-pdf-wasm@1.4.1: .config/patches/pnpm/kura-pdf-wasm@1.4.1.patch # `engine/kura.d.ts` declaring the raw engine module and its `convert` member, until the package ships types beside its `./engine/kura.js` export
+    mediabunny@1.66.8: .config/patches/pnpm/mediabunny@1.66.8.patch # An ID3 frame that is too short or names an unknown text encoding skipped, as compressed and encrypted ones are, where it refused the whole sound, until a release skips it
     nx@24.2.1: .config/patches/pnpm/nx@24.2.1.patch # Commit scopes (nrwl/nx#36427), pnpm edge changes (#36929), prerequisites of filtered publishing, sync in noninteractive shells, shared DB lifetime, batch slots (#37804), results and order of batch members, uploads to the self-hosted cache beside and after a run, tried once and only with its token, pnpm's version read for npm scripts alone, a configuration a `dependsOn` entry names, an edit of the file `nx.json` extends as an edit of `nx.json` in `nx affected`, one part of a run's tasks by `--shard`
     paper@1.0.0-rc.8: .config/patches/pnpm/paper@1.0.0-rc.8.patch # Arcs and ellipses split into the fewest cubics whose 2/27 sin^6(φ/4) / cos^2(φ/4) error stays within 2^-24 of their radius, in place of one cubic per 90° straying 2.7e-4 of it, so stroke and offset round caps, joins and dots hold to binary32 rounding of the circle, until paper bounds the error of its arcs upstream
     playwright-core@1.67.0-alpha-2026-12-24: .config/patches/pnpm/playwright-core@1.67.0-alpha-2026-12-24.patch # Clean up temporary directories on synchronous `amendEnvironment`/`spawn` errors and kill the launched process on cancellation during `launchProcess` (microsoft/playwright#44744 already covers `_prepareToLaunch`), until upstream covers `launchProcess` cleanup and cancellation

@@ -1,13 +1,13 @@
 import { it } from '@effect/vitest';
 import { MediaAsset } from '@rasm/web-media/asset';
 import { ingestFile } from '@rasm/web-media/ingest/file';
-import { Rendition } from '@rasm/web-media/rendition';
+import { Ladder } from '@rasm/web-media/ladder';
 import { Duration, Effect, Option } from 'effect';
 import { expect } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const options = { ladder: Rendition.Ladder.make({ widths: { _tag: 'Layout', slots: [{ minimum: 4, maximum: 8 }], density: { minimum: 1, maximum: 1 } }, formats: [{ mime: 'image/jpeg' }] }), peakCount: 4 } as const;
+const options = { ladder: Ladder.make({ widths: { _tag: 'Layout', slots: [{ minimum: 4, maximum: 8 }], density: { minimum: 1, maximum: 1 } }, formats: [{ mime: 'image/jpeg' }] }), peakCount: 4 } as const;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

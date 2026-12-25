@@ -8,7 +8,7 @@ import { ShortcutsCases } from '#/keyboard/shortcuts.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const open = Effect.tap(openCase(ShortcutsCases.page), () => Effect.promise(() => vi.waitUntil(() => getHotkeyManager().getRegistrationCount() === 7)));
+const open = Effect.tap(openCase(ShortcutsCases.page), () => Effect.promise(() => vi.waitUntil(() => getHotkeyManager().getRegistrationCount() === 8)));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

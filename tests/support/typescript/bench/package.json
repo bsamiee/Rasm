@@ -9,6 +9,7 @@
     },
     "exports": {
         "./cold-import": "./cold-import.ts",
+        "./extract-corpus": "./extract-corpus.ts",
         "./measure-commands": "./measure-commands.ts",
         "./node-provider": "./node-provider.ts",
         "./open-instructions": "./open-instructions.ts",
@@ -21,6 +22,7 @@
     "dependencies": {
         "@effect/platform-node": "catalog:",
         "@rasm/benchmark": "workspace:*",
+        "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
         "@rasm/testing": "workspace:*"
     },

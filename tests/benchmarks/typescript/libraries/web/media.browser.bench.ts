@@ -1,13 +1,13 @@
 import { Workload } from '@rasm/bench/workload';
 import { MediaAsset } from '@rasm/web-media/asset';
 import { ingestFile } from '@rasm/web-media/ingest/file';
-import { Rendition } from '@rasm/web-media/rendition';
+import { Ladder } from '@rasm/web-media/ladder';
 import { Array, Effect, Option, Schema, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const LADDER = Schema.decodeSync(Rendition.Ladder)({ widths: { _tag: 'Layout', slots: [{ minimum: 16, maximum: 16 }], density: { minimum: 1, maximum: 1 } }, formats: [{ mime: 'image/png' }] });
+const LADDER = Schema.decodeSync(Ladder)({ widths: { _tag: 'Layout', slots: [{ minimum: 16, maximum: 16 }], density: { minimum: 1, maximum: 1 } }, formats: [{ mime: 'image/png' }] });
 const THUMBHASH_COLOR_ERROR = 0.06;
 const GRAIN_MEAN = (96 + 31.5) / 255;
 const PHOTOGRAPHS = [

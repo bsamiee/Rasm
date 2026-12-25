@@ -3,12 +3,12 @@ import { assert, it } from '@effect/vitest';
 import { SshConnection } from '@rasm/ssh/connection';
 import { SshError } from '@rasm/ssh/errors';
 import { fakeControlMaster } from '@rasm/testing/ssh/fake-control-master';
-import { Array, Bytes, Deferred, Effect, Exit, FileSystem, Queue, Redacted, Schema, Stream } from 'effect';
+import { Array, Bytes, Deferred, Effect, Exit, FileSystem, Option, Queue, Redacted, Schema, Stream } from 'effect';
 import { ChildProcess } from 'effect/process';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const served = Effect.fnUntraced(function* (handlers: Parameters<typeof fakeControlMaster>[1], options: Partial<Parameters<typeof SshConnection.attach>[1]> = {}) {
+const serveMaster = Effect.fnUntraced(function* (handlers: Parameters<typeof fakeControlMaster>[1], options: Partial<Parameters<typeof SshConnection.attach>[1]> = {}) {
     const control = `${yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped())}/control`;
     yield* fakeControlMaster(control, handlers);
     return SshConnection.attach(control, { name: 'master', ...options });
@@ -25,7 +25,7 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('SshConnection 
     master.effect(
         'reads the output, errors, and signal exit of a command from frames split across writes',
         Effect.fnUntraced(function* () {
-            const connection = yield* served({
+            const connection = yield* serveMaster({
                 step: 3,
                 request: (_, send) => {
                     send('success');
@@ -47,7 +47,7 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('SshConnection 
     master.effect(
         'refuses a command whose channel request the master fails',
         Effect.fnUntraced(function* () {
-            const connection = yield* served({ request: (_, send) => send('failure') });
+            const connection = yield* serveMaster({ request: (_, send) => send('failure') });
             const refused = yield* Effect.flip(connection.session(command));
             assert.strictEqual(refused._tag === 'SshError' && refused.reason._tag, 'Refused');
         }),
@@ -57,21 +57,21 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('SshConnection 
         'asks the server for each variable first, and states in the command line only a plain one it refused',
         Effect.fnUntraced(function* () {
             const requests = yield* Queue.unbounded<readonly string[]>();
-            const connection = yield* served({
+            const connection = yield* serveMaster({
                 request: (message, send) => {
                     const name = message.readString();
                     message.readUint8();
-                    const stated = name === 'env' ? [name, message.readString(), message.readString()] : [name, message.readString()];
-                    Queue.offerUnsafe(requests, stated);
-                    send(stated[1] === 'REFUSED' ? 'failure' : 'success');
+                    const requestFields = name === 'env' ? [name, message.readString(), message.readString()] : [name, message.readString()];
+                    Queue.offerUnsafe(requests, requestFields);
+                    send(requestFields[1] === 'REFUSED' ? 'failure' : 'success');
                 },
             });
-            yield* connection.session(ChildProcess.make('any', [], { env: { GRANTED: 'kept off', REFUSED: 'shown', SECRET: Redacted.make('hidden') } }));
+            yield* connection.session(ChildProcess.make('any', [], { env: { 'GRANTED.NAME': 'kept off', REFUSED: 'shown', SECRET: Redacted.make('hidden') } }));
             const [granted, refused, secret, exec] = yield* Queue.takeN(requests, 4);
             assert.deepStrictEqual(
                 [granted, refused, secret],
                 [
-                    ['env', 'GRANTED', 'kept off'],
+                    ['env', 'GRANTED.NAME', 'kept off'],
                     ['env', 'REFUSED', 'shown'],
                     ['env', 'SECRET', 'hidden'],
                 ],
@@ -87,7 +87,7 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('SshConnection 
         'refuses a session by the name of $label the server refuses, and runs no command',
         Effect.fnUntraced(function* ({ env, refusedEnv }) {
             const requests = yield* Queue.unbounded<string>();
-            const connection = yield* served(
+            const connection = yield* serveMaster(
                 {
                     request: (message, send) => {
                         Queue.offerUnsafe(requests, message.readString());
@@ -101,10 +101,32 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('SshConnection 
         }),
     );
 
+    master.effect.each([
+        { at: 'env', lost: 'Unreachable', late: 'StartTimedOut' },
+        { at: 'pty-req', lost: 'Unreachable', late: 'StartTimedOut' },
+        { at: 'exec', lost: 'Disconnected', late: 'TimedOut' },
+    ] as const)(
+        'reports a connection lost or silent at $at as $lost and $late, so a caller knows which command never went out',
+        Effect.fnUntraced(function* ({ at, lost, late }) {
+            const stopping = (answer: 'close' | 'none') =>
+                serveMaster({
+                    request: (message, send) => {
+                        const isReached = message.readString() === at;
+                        const kinds = { close: ['close'], none: [] } as const;
+                        (isReached ? kinds[answer] : (['success'] as const)).forEach((kind) => send(kind));
+                    },
+                });
+            const withVariable = ChildProcess.make('any', [], { env: { GRANTED: 'yes' } });
+            const dropped = yield* Effect.flatMap(stopping('close'), ({ session }) => Effect.flip(session(withVariable, { pty: {} })));
+            const silent = yield* Effect.flatMap(stopping('none'), ({ run }) => Effect.flip(run(withVariable, { timeout: '2 seconds' }))).pipe(Effect.when(Effect.succeed(at !== 'pty-req')));
+            assert.deepStrictEqual([dropped._tag === 'SshError' && dropped.reason._tag, Option.map(silent, (ended) => ended._tag === 'ProcessError' && ended.reason._tag)], [lost, at === 'pty-req' ? Option.none() : Option.some(late)]);
+        }),
+    );
+
     master.effect(
         'reports a command whose channel closes without an exit status as disconnected',
         Effect.fnUntraced(function* () {
-            const connection = yield* served({
+            const connection = yield* serveMaster({
                 request: (_, send) => {
                     send('success');
                     send('close');
@@ -120,7 +142,7 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('SshConnection 
         Effect.fnUntraced(function* () {
             const received = yield* Queue.unbounded<Uint8Array>();
             const adjusting = yield* Deferred.make<() => void>();
-            const connection = yield* served({
+            const connection = yield* serveMaster({
                 open: (_, send) => {
                     send('confirm', 7, 16, 8);
                     Deferred.doneUnsafe(
@@ -144,7 +166,7 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('SshConnection 
     master.effect(
         'fails a session whose peer grows its window past 2^32 - 1 bytes',
         Effect.fnUntraced(function* () {
-            const connection = yield* served({
+            const connection = yield* serveMaster({
                 request: (_, send) => {
                     send('success');
                     send('windowAdjust', 0xff_ff_ff_ff);
@@ -160,7 +182,7 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('SshConnection 
         Effect.fnUntraced(function* () {
             const part = new Uint8Array(64 * 1024).fill(0x61);
             const adjusted = yield* Deferred.make<number>();
-            const connection = yield* served({
+            const connection = yield* serveMaster({
                 request: (_, send) => {
                     send('success');
                     Array.makeBy(17, () => send('data', part));

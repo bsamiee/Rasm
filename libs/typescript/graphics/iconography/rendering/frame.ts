@@ -31,21 +31,21 @@ const Frame = Object.assign(Frames, {
                 artwork: width,
                 place: ({ viewBox, size }: Canvas) => {
                     const magnification = width / Math.max(size.width, size.height);
-                    return Result.succeed({ viewBox: Box.centered(viewBox, (width * viewBox.width) / (size.width * (magnification < 1 ? magnification : Math.floor(magnification)))), size: square(width) });
+                    return Result.succeed({ viewBox: viewBox.resize((width * viewBox.width) / (size.width * (magnification < 1 ? magnification : Math.floor(magnification)))), size: square(width) });
                 },
             }),
-            OpticalPad: ({ width, padding }) => ({ artwork: width * (1 - 2 * padding), place: balanced(width, ({ bounds, centroid }) => Math.max(centroid.x - bounds.minX, bounds.maxX - centroid.x, centroid.y - bounds.minY, bounds.maxY - centroid.y) / (1 / 2 - padding)) }),
+            OpticalPad: ({ width, padding }) => ({ artwork: width * (1 - 2 * padding), place: centerOnCentroid(width, ({ bounds, centroid }) => Math.max(centroid.x - bounds.minX, bounds.maxX - centroid.x, centroid.y - bounds.minY, bounds.maxY - centroid.y) / (1 / 2 - padding)) }),
             Contain: ({ width, height, padding }) => {
                 const inset = 2 * padding * Math.min(width, height);
                 return {
                     artwork: Math.min(width, height) - inset,
                     place: ({ viewBox }: Canvas) => {
                         const scale = Math.min((width - inset) / viewBox.width, (height - inset) / viewBox.height);
-                        return Result.succeed({ viewBox: Box.centered(viewBox, width / scale, height / scale), size: { width, height } });
+                        return Result.succeed({ viewBox: viewBox.resize(width / scale, height / scale), size: { width, height } });
                     },
                 };
             },
-            Square: ({ width }) => ({ artwork: width, place: fitted(width) }),
+            Square: ({ width }) => ({ artwork: width, place: fitSquare(width) }),
             Region: ({ width, box }) => ({
                 artwork: box === undefined ? width : Number.POSITIVE_INFINITY,
                 place: ({ viewBox: whole }: Canvas) => {
@@ -53,25 +53,25 @@ const Frame = Object.assign(Frames, {
                     return Result.succeed({ viewBox, size: { width, height: Math.max(1, Math.round((width * viewBox.height) / viewBox.width)) } });
                 },
             }),
-            Inscribed: ({ width, radius }) => ({ artwork: 2 * radius * width, place: balanced(width, (metrics) => metrics.radius / radius) }),
+            Inscribed: ({ width, radius }) => ({ artwork: 2 * radius * width, place: centerOnCentroid(width, (metrics) => metrics.radius / radius) }),
         }),
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const fitted =
+const fitSquare =
     (width: number): Layout['place'] =>
     (canvas, ink) =>
         Frame.layout(canvas.size.width === canvas.size.height ? Frames.cases.PixelGrid.make({ width }) : Frames.cases.Contain.make({ width, height: width })).place(canvas, ink);
 
 const square = (side: number): Box['size'] => ({ width: side, height: side });
 
-const balanced =
+const centerOnCentroid =
     (width: number, sideOf: (metrics: typeof Ink.Metrics.Type) => number): Layout['place'] =>
     ({ viewBox }, ink) =>
         Result.map(ink(), (measured) => {
             const metrics = Option.getOrElse(measured, () => ({ bounds: viewBox, centroid: viewBox.center, radius: Math.hypot(viewBox.width, viewBox.height) / 2 }));
-            return { viewBox: Box.centered(Box.make({ ...metrics.centroid, width: 0, height: 0 }), sideOf(metrics)), size: square(width) };
+            return { viewBox: Box.around(metrics.centroid, sideOf(metrics)), size: square(width) };
         });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

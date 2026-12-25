@@ -44,13 +44,24 @@ const order = (player: string, run: (node: HTMLMediaElement) => Effect.Effect<un
         Effect.catch((error) => error.pipe(Cause.fail, Effect.logInfo, Effect.as(false))),
     );
 
+const measured = (node: HTMLMediaElement, player: string) =>
+    Effect.callback<void, WebMediaError>((resume, signal) => {
+        node.addEventListener('loadedmetadata', () => resume(Effect.void), { signal });
+        node.addEventListener('error', () => resume(Effect.fail(WebMediaError.of({ _tag: 'Unreadable' }, player))), { signal });
+    });
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Playback = Object.assign(Event, {
     stream,
     Play: Command.make('MediaPlay', { args: { player: Schema.NonEmptyString } }, ({ player }) => order(player, (node) => Effect.tryPromise({ try: () => node.play(), catch: WebMediaError.from({ _tag: 'Unavailable' }, player) }))),
     Pause: Command.make('MediaPause', { args: { player: Schema.NonEmptyString } }, ({ player }) => order(player, (node) => Effect.sync(() => node.pause()))),
-    Seek: Command.make('MediaSeek', { args: { player: Schema.NonEmptyString, time: Schema.Finite } }, ({ player, time }) => order(player, (node) => Effect.sync(() => Object.assign(node, { currentTime: time })))),
+    Seek: Command.make('MediaSeek', { args: { player: Schema.NonEmptyString, time: Schema.Finite }, mode: 'switch', group: ['player'] }, ({ player, time }) =>
+        order(player, (node) => {
+            const move = Effect.sync(() => Object.assign(node, { currentTime: time }));
+            return node.readyState === node.HAVE_NOTHING ? Effect.all([move, measured(node, player), move], { discard: true }) : move;
+        }),
+    ),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

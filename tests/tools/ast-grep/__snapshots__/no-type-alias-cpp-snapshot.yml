@@ -58,3 +58,9 @@ snapshots:
               style: primary
               start: 0
               end: 30
+    "using value_type = sdk::Size;":
+        labels:
+            - source: using value_type = sdk::Size;
+              style: primary
+              start: 0
+              end: 29

@@ -37,6 +37,6 @@ describe('@rasm/tui', () => {
                     return [count, { count, search: show(queryMessage, queryMessage.query, Math.min(ROWS, items.filter(({ label }) => label.startsWith(queryMessage.query)).length)).pipe(Effect.tap(show({ ...queryMessage, query: '' }, first))) }] as const;
                 }),
             );
-            yield* Effect.promise(() => Workload.measure(bench, inputs, (workload) => [workload('list.Queried+cleared items', { work: ({ search }) => run(search), verify: (model) => assert.deepStrictEqual([model?.query, model?.highlighted, model?.offset], [queryMessage.query, 0, 0]) })]));
+            yield* Effect.promise(() => Workload.measure(bench, inputs, (workload) => [workload('list.Queried+cleared items', { work: ({ search }) => run(search), verify: (model) => assert.deepStrictEqual([model?.query, model?.at, model?.offset], [queryMessage.query, 0, 0]) })]));
         }).pipe(Effect.provide(TuiHost.layerHeadless({ width: 100, height: ROWS + 6, theme: { depth: 24 } }).pipe(Layer.provideMerge(TestOpenTuiEvents.layer), Layer.provideMerge(TestHost.layer()))), Effect.scoped, Effect.runPromise));
 });

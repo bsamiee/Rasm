@@ -21,7 +21,7 @@ declare module 'vitest' {
 class InstalledDialects extends Context.Service<InstalledDialects>()('@rasm/test-shell/installed-dialects/InstalledDialects', {
     make: Effect.gen(function* () {
         const [shell, installedShell] = yield* Effect.all([Shell, InstalledShell]);
-        const installed = Record.map(inject('dialects'), (group) => Record.map(group, (payload) => new Dialect({ ...payload, variables: new Map(payload.variables.entries().map(([key, held]) => [key, { ...held, value: Option.fromUndefinedOr(held.value) }])) })));
+        const installed = Record.map(inject('dialects'), (group) => Record.map(group, (payload) => new Dialect({ ...payload, variables: new Map(payload.variables.entries().map(([key, variable]) => [key, { ...variable, value: Option.fromUndefinedOr(variable.value) }])) })));
         return {
             ...installed,
             start: Effect.fnUntraced(function* (program: string, { startup, environment, sourced }: { readonly startup?: string | undefined; readonly environment?: Readonly<Record<string, string>> | undefined; readonly sourced?: string }) {
@@ -51,7 +51,10 @@ class InstalledDialects extends Context.Service<InstalledDialects>()('@rasm/test
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const dehydrate = (dialect: Dialect) => ({ ...Struct.pick(dialect, ['binary', 'variant', 'environment', 'features', 'settings', 'builtins', 'aliases', 'suffixes', 'complete']), variables: new Map(dialect.variables.entries().map(([key, held]) => [key, { ...held, value: Option.getOrUndefined(held.value) }])) });
+const dehydrate = (dialect: Dialect) => ({
+    ...Struct.pick(dialect, ['binary', 'variant', 'environment', 'features', 'settings', 'builtins', 'aliases', 'suffixes', 'complete']),
+    variables: new Map(dialect.variables.entries().map(([key, variable]) => [key, { ...variable, value: Option.getOrUndefined(variable.value) }])),
+});
 
 const probe = (shell: Shell['Service'], installedShell: InstalledShell['Service'], program: string, given: Readonly<Record<string, string>>, startup?: string) =>
     installedShell.locate(program).pipe(Effect.flatMap((binary) => shell.dialect({ binary, environment: { ...installedShell.environment, ...given }, timeout: '2 minutes', ...(startup !== undefined && { startup }) })));

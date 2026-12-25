@@ -1,6 +1,6 @@
+import { StyleTag } from '@rasm/harfbuzz/types';
 import { Array, Cache, Data, Effect, Number, Option, Order, Struct } from 'effect';
-import { StyleTag } from 'harfbuzzjs/engine/types';
-import type { TypographyError } from '#/errors';
+import type { TypesettingError } from '#/errors';
 import type { FontFace } from '#/font/face';
 import type { FontInstance } from '#/font/instance';
 import { JoinKerning } from '#/kerning/join';
@@ -40,8 +40,8 @@ type Calibrated = {
         readonly scale: number;
     }) => Option.Option<{ readonly kerning: number; readonly rise: number }>;
 };
-type Rule = { readonly units: (text: string, word: Span) => readonly Span[]; readonly separators: RegExp; readonly calibrate: (context: Subject & Optical) => Effect.Effect<Calibrated, TypographyError> };
-type Calibrations = Cache.Cache<Subject & { readonly rule: Rule; readonly settings: Optical }, Calibrated, TypographyError>;
+type Rule = { readonly units: (text: string, word: Span) => readonly Span[]; readonly separators: RegExp; readonly calibrate: (context: Subject & Optical) => Effect.Effect<Calibrated, TypesettingError> };
+type Calibrations = Cache.Cache<Subject & { readonly rule: Rule; readonly settings: Optical }, Calibrated, TypesettingError>;
 type Facing = { readonly preceding: Unit; readonly following: Unit; readonly point: Span; readonly direction: TextDirection; readonly rule: Rule; readonly owner: Item };
 
 class Session extends Data.Class<{ readonly bidi: BidiLevels; readonly segmentation: Segmentation; readonly runs: readonly Run[]; readonly calibrations: Calibrations }> {
@@ -172,8 +172,8 @@ const choose = (preceding: Unit, following: Unit, separator: string): Option.Opt
 };
 const opticalKerning = Effect.fn('opticalKerning')(function* (bidi: BidiLevels, segmentation: Segmentation, runs: readonly Run[]) {
     const calibrations: Calibrations = yield* Cache.make({ capacity: Infinity, lookup: ({ rule, settings, ...subject }: Subject & { readonly rule: Rule; readonly settings: Optical }) => rule.calibrate({ ...subject, ...settings }) });
-    const session = new Session({ bidi, segmentation, runs, calibrations });
-    return yield* Effect.forEach(runs.some(isOptical) ? runs : [], (run) => session.kernRun(run));
+    const sessions = runs.some(isOptical) ? [new Session({ bidi, segmentation, runs, calibrations })] : [];
+    return yield* Effect.forEach(Array.cartesian(sessions, runs), ([session, run]) => session.kernRun(run));
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

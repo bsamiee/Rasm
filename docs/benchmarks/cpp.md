@@ -49,7 +49,7 @@ tests/
 - `measure` and `measure_batch` keep refills of consumed input outside time and counts
 - `verify_oracle` fails a case with a wrong last result, a refused `std::expected` included
 - Every added counter needs a `Metric` passed to `describe`, as decoding refuses an undescribed one
-- `Metric` budget `latency`, `instructions`, `ceiling`, or `zero_tolerance` picks its threshold, and sampling `context` leaves it ungated
+- `Metric` budget `instructions` or `zero_tolerance` picks its own threshold, any other takes that of its unit and sampling, and sampling `context` leaves it ungated
 - `Deterministic_lcg` seeds fixtures, and `Cache_evictor` empties caches for cases named `cold`
 - Counts the code promises (calls, passes, refreshes) are Catch2 assertions, and counters measure what a toolchain or machine decides
 

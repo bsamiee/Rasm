@@ -4,7 +4,7 @@ import { Path } from '@rasm/vector/path';
 import { Point } from '@rasm/vector/primitives/point';
 import { PathMeasure } from '@rasm/vector/queries/path-measure';
 import { Region } from '@rasm/vector/region';
-import { Number, Option, Result, Schema } from 'effect';
+import { Array, Number, Option, Result, Schema } from 'effect';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -32,6 +32,31 @@ describe(MedialAxis, () => {
         const { disks } = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ disks: Schema.Array(Schema.Struct({ center: Point, radius: Schema.Finite })) })))(wire);
         assert.closeTo(Number.ReducerMax.combineAll(disks.map(({ radius }) => radius)), 5, 0.05);
         assert.deepStrictEqual(Schema.decodeSync(json)(wire), axis);
+    });
+
+    it('ranks the spine of a rectangle above the branches into its corners', () => {
+        const saliences = axis.branches.flatMap(({ salience }) => Option.toArray(salience)).map((share) => Number.round(share, 6)).toSorted(Number.Order);
+        assert.deepStrictEqual(Array.dedupe(saliences), [Number.round(10 / (5 * Math.SQRT2), 6), (2 * 35 + 10) / 10]);
+    });
+
+    it('reads one transform for every scale it is pruned to', () => {
+        const region = Region.of(Path.fromShape({ _tag: 'Rect', x: 0, y: 0, width: 40, height: 10 }));
+        const scales = [1, 1.2, 2];
+        const drawn = Result.getOrThrow(MedialAxis.of(region, { applySat: false }));
+        const lengths = scales.map((scale) => PathMeasure.of(Result.getOrThrow(drawn.pruneScaleAxis(scale)).skeleton).length);
+        const alone = scales.map((satScale) => PathMeasure.of(Result.getOrThrow(MedialAxis.of(Region.of(region.path), { satScale })).skeleton).length);
+        assert.deepStrictEqual(lengths, alone);
+    });
+
+    it('draws a finished axis with fewer disks within a distance', () => {
+        const bulb = Result.getOrThrow(MedialAxis.of(Region.of(Path.fromShape({ _tag: 'Ellipse', cx: 0, cy: 0, rx: 20, ry: 8 })), { simplify: false }));
+        const simple = Result.getOrThrow(bulb.simplify(0.1));
+        const outline = PathMeasure.of(bulb.skeleton);
+        assert.isBelow(simple.disks.length, bulb.disks.length);
+        assert.deepStrictEqual(
+            simple.disks.filter(({ center }) => Option.getOrThrow(outline.closest(center)).distance > 0.1),
+            [],
+        );
     });
 
     it('finds the widest place of a shape off its middle', () => {

@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { assert, it } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
-import { Fonts } from '@rasm/typography/fonts';
-import { Paragraph } from '@rasm/typography/paragraph';
-import type { CharacterStyle } from '@rasm/typography/style/character';
-import { Span } from '@rasm/typography/text/span';
+import { Fonts } from '@rasm/typesetting/fonts';
+import { Paragraph } from '@rasm/typesetting/paragraph';
+import type { CharacterStyle } from '@rasm/typesetting/style/character';
+import { Span } from '@rasm/typesetting/text/span';
 import { Effect, Option, Predicate } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -43,7 +43,7 @@ it.layer(Fonts.layer, { excludeTestServices: true })('optical kerning', (methods
         'refuses optical kerning as unsupported for a face missing $missing',
         Effect.fnUntraced(function* ({ font, kerning }) {
             const failure = yield* Effect.flip(kerned(font, kerning));
-            assert.strictEqual(failure._tag === 'TypographyError' ? failure.reason._tag : failure._tag, 'Unsupported');
+            assert.strictEqual(failure._tag === 'TypesettingError' ? failure.reason._tag : failure._tag, 'Unsupported');
         }),
     );
 

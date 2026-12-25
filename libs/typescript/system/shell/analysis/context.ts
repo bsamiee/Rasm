@@ -61,7 +61,7 @@ class Context extends Data.Class<{
     readonly calls: ReadonlySet<Stmt>;
     readonly programs: ReadonlyMap<Node, readonly string[]>;
     readonly guarded: boolean;
-    readonly breakable: boolean;
+    readonly loops: number;
     readonly called: boolean;
     readonly at: Pick<Invocation, 'contexts' | 'stage' | 'stdin' | 'background' | 'loop'>;
 }> {
@@ -73,12 +73,12 @@ class Context extends Data.Class<{
             Cache.make({ capacity: Infinity, lookup: ({ source, dialect }: { readonly source: string; readonly dialect: Dialect }) => services.parse(source, dialect) }),
         ]);
         const at = { contexts: [], stage: Option.none(), stdin: Invocation.Stdin.Inherited(), background: false, loop: Option.none() };
-        return new Context({ services: { ...services, parse: (source, dialect) => Cache.get(parsed, { source, dialect }) }, files, found, looped, script, remote: Option.none(), opened: new Set([script]), aliased: new Set(), calls: new Set(), programs: new Map(), guarded: false, breakable: false, called: false, at });
+        return new Context({ services: { ...services, parse: (source, dialect) => Cache.get(parsed, { source, dialect }) }, files, found, looped, script, remote: Option.none(), opened: new Set([script]), aliased: new Set(), calls: new Set(), programs: new Map(), guarded: false, loops: 0, called: false, at });
     });
 
     // --- [SITUATION]
 
-    with(change: Partial<Pick<Context, 'found' | 'script' | 'remote' | 'opened' | 'aliased' | 'calls' | 'programs' | 'guarded' | 'breakable' | 'called'>>): Context {
+    with(change: Partial<Pick<Context, 'found' | 'script' | 'remote' | 'opened' | 'aliased' | 'calls' | 'programs' | 'guarded' | 'loops' | 'called'>>): Context {
         return new Context({ ...this, ...change });
     }
 
@@ -91,7 +91,11 @@ class Context extends Data.Class<{
     }
 
     loop(clause: Node, condition: boolean): Context {
-        return this.with({ breakable: true, guarded: this.guarded || condition }).set({ loop: Option.some({ script: this.script, clause: Equal.byReferenceUnsafe(clause), condition }) });
+        return this.with({ loops: this.loops + 1, guarded: this.guarded || condition }).set({ loop: Option.some({ script: this.script, clause: Equal.byReferenceUnsafe(clause), condition }) });
+    }
+
+    detach({ isBash }: Dialect): Context {
+        return this.with({ loops: isBash ? 0 : this.loops });
     }
 
     open(source: Option.Option<string>, dialect: Option.Option<Dialect>): Effect.Effect<Option.Option<Context>> {

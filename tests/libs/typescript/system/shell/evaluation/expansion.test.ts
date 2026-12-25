@@ -10,7 +10,7 @@ import { InstalledShell } from '#/installed-shell';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const shapeOf = ({ failed, fields }: Expansion) => {
-    const shapes = fields.map(({ text, matching, prefix, suffix }) => (Option.isSome(text) ? undefined : Option.match(matching, { onNone: () => ({ prefix, suffix }), onSome: (held) => (held._tag === 'Paths' ? { paths: held.unmatched } : held._tag) })));
+    const shapes = fields.map(({ text, matching, prefix, suffix }) => (Option.isSome(text) ? undefined : Option.match(matching, { onNone: () => ({ prefix, suffix }), onSome: (matcher) => (matcher._tag === 'Paths' ? { paths: matcher.unmatched } : matcher._tag) })));
     return Option.match(failed, { onNone: () => (shapes.every((shape) => shape === undefined) ? fields.length : shapes), onSome: ({ _tag }) => ({ failed: _tag }) });
 };
 

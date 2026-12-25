@@ -32,11 +32,11 @@ describe(encode, () => {
     });
 
     it.each([
-        { held: 'nonfinite numbers', value: { ratio: Number.NaN, bounds: [Infinity, -Infinity, 0.5] }, expected: { ratio: null, bounds: [null, null, 0.5] } },
-        { held: 'an undefined field', value: { first: undefined, last: 7 }, expected: { last: 7 } },
-        { held: 'undefined alone', value: undefined, expected: undefined },
-        { held: 'a sparse array with an explicit undefined', value: Object.assign([], { 1: 'Ink', 2: undefined, length: 4 }), expected: [null, 'Ink', null, null] },
-    ])('writes $held as native JSON does', ({ value, expected }) => {
+        { subject: 'nonfinite numbers', value: { ratio: Number.NaN, bounds: [Infinity, -Infinity, 0.5] }, expected: { ratio: null, bounds: [null, null, 0.5] } },
+        { subject: 'an undefined field', value: { first: undefined, last: 7 }, expected: { last: 7 } },
+        { subject: 'undefined alone', value: undefined, expected: undefined },
+        { subject: 'a sparse array with an explicit undefined', value: Object.assign([], { 1: 'Ink', 2: undefined, length: 4 }), expected: [null, 'Ink', null, null] },
+    ])('writes $subject as native JSON does', ({ value, expected }) => {
         assert.deepStrictEqual(encode(value), expected);
     });
 

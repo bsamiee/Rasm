@@ -2,14 +2,12 @@ import { OpenTuiPlay } from '@effect/ui-opentui/testing';
 import { assert, describe, it } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
 import { defineForm } from '@rasm/tui/widgets/define-form';
-import { Effect, Option, Predicate, Redacted, Schema } from 'effect';
+import { Array, Effect, Option, Predicate, Record, Redacted, Schema } from 'effect';
 import { Locator } from 'effect/ui/testing';
-import { headlessApp } from '#/headless-app';
-import { renderedApp } from '#/rendered-app';
+import { TestApp } from '#/test-app';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const STAGE = { width: 100, height: 24, theme: { depth: 24 } } as const;
 const SUBMIT = { submit: 'Apply settings' } as const;
 
 const field = (placeholder: string) =>
@@ -34,7 +32,15 @@ const PolicyForm = defineForm(
     { mode: 'onBlur' },
 );
 
-const ReleaseForm = defineForm({ channel: { label: 'Channel', required: 'Channel is required', schema: Schema.Literals(['stable', 'beta']), choices: { stable: 'Stable', beta: 'Beta' } }, notes: { label: 'Notes', placeholder: 'What changed', lines: 3 } });
+const ReleaseForm = defineForm({
+    channel: { label: 'Channel', required: 'Channel is required', schema: Schema.Literals(['stable', 'beta']), choices: { stable: 'Stable', beta: 'Beta' } },
+    pace: { label: 'Pace', schema: Schema.Literals(['fast', 'slow']), choices: { fast: 'Fast', slow: 'Slow' } },
+    notes: { label: 'Notes', placeholder: 'What changed', lines: 3 },
+});
+
+const FIELDS = ['Region', ...Array.makeBy(7, (index) => `Field ${index}`)];
+
+const LongForm = defineForm({ region: { label: 'Region', schema: Schema.Literals(['r0', 'r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7', 'r8']), choices: { r7: 'Region 7' } }, ...Record.fromEntries(Array.makeBy(7, (index) => [`field${index}`, { label: `Field ${index}` }])) });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -42,7 +48,7 @@ describe('Form', () => {
     it.effect(
         'walks its fields on Return and submits decoded, redacted, and absent values',
         Effect.fnUntraced(function* () {
-            const { root, press } = yield* headlessApp(OpenTuiPlay.make(EditorForm, SUBMIT), STAGE);
+            const { root, press } = yield* TestApp.headless(OpenTuiPlay.make(EditorForm, SUBMIT));
             yield* root.expect(field('Units')).toBeFocused();
             yield* root.type('17');
             yield* press('return');
@@ -70,7 +76,7 @@ describe('Form', () => {
     ])(
         'refuses $name and focuses it',
         Effect.fnUntraced(function* ({ initial, focused }) {
-            const { root } = yield* headlessApp(OpenTuiPlay.make(EditorForm, { ...SUBMIT, initial }), STAGE);
+            const { root } = yield* TestApp.headless(OpenTuiPlay.make(EditorForm, { ...SUBMIT, initial }));
             yield* root.click('Apply settings');
             yield* root.expect(field(focused)).toBeFocused();
             assert.deepStrictEqual(root.root.emitted, []);
@@ -80,7 +86,7 @@ describe('Form', () => {
     it.effect(
         'submits a supplied zero as a value in an optional field',
         Effect.fnUntraced(function* () {
-            const { root } = yield* headlessApp(OpenTuiPlay.make(EditorForm, { ...SUBMIT, initial: { quantity: '5', token: 'supplied', limit: '0' } }), STAGE);
+            const { root } = yield* TestApp.headless(OpenTuiPlay.make(EditorForm, { ...SUBMIT, initial: { quantity: '5', token: 'supplied', limit: '0' } }));
             yield* root.click('Apply settings');
             const [submitted, ...rest] = root.root.emitted;
             assertTrue(Predicate.isTagged(submitted, 'Submitted'));
@@ -91,7 +97,7 @@ describe('Form', () => {
     it.effect(
         'shows why a field is required once focus leaves it, where its condition holds',
         Effect.fnUntraced(function* () {
-            const { root, press } = yield* headlessApp(OpenTuiPlay.make(PolicyForm, { submit: 'Save' }), STAGE);
+            const { root, press } = yield* TestApp.headless(OpenTuiPlay.make(PolicyForm, { submit: 'Save' }));
             yield* root.type('custom');
             yield* press('tab');
             yield* root.expect(field('URL')).toBeFocused();
@@ -103,7 +109,7 @@ describe('Form', () => {
     it.effect(
         'refuses a field whose rule compares it with another',
         Effect.fnUntraced(function* () {
-            const { root } = yield* headlessApp(OpenTuiPlay.make(PolicyForm, { submit: 'Save', initial: { mode: 'standard', confirm: 'other' } }), STAGE);
+            const { root } = yield* TestApp.headless(OpenTuiPlay.make(PolicyForm, { submit: 'Save', initial: { mode: 'standard', confirm: 'other' } }));
             yield* root.click('Save');
             yield* root.expect(Locator.text('Must match mode')).toExist();
             assert.deepStrictEqual(root.root.emitted, []);
@@ -113,7 +119,7 @@ describe('Form', () => {
     it.effect(
         'submits without a field whose condition does not hold',
         Effect.fnUntraced(function* () {
-            const { root } = yield* headlessApp(OpenTuiPlay.make(PolicyForm, { submit: 'Save', initial: { mode: 'standard', confirm: 'standard' } }), STAGE);
+            const { root } = yield* TestApp.headless(OpenTuiPlay.make(PolicyForm, { submit: 'Save', initial: { mode: 'standard', confirm: 'standard' } }));
             yield* root.click('Save');
             const [submitted] = root.root.emitted;
             assertTrue(Predicate.isTagged(submitted, 'Submitted'));
@@ -124,26 +130,73 @@ describe('Form', () => {
     it.effect(
         'cancels on Escape without its values',
         Effect.fnUntraced(function* () {
-            const { root, press } = yield* headlessApp(OpenTuiPlay.make(EditorForm, { ...SUBMIT, initial: { quantity: '8', token: 'supplied' } }), STAGE);
+            const { root, press } = yield* TestApp.headless(OpenTuiPlay.make(EditorForm, { ...SUBMIT, initial: { quantity: '8', token: 'supplied' } }));
             yield* press('escape');
             assert.deepStrictEqual(root.root.emitted, [{ _tag: 'Cancelled' }]);
         }),
     );
 
-    it.effect(
-        'chooses among the literals of a schema by arrow key and by click, and refuses to submit without a choice',
-        Effect.fnUntraced(function* () {
-            const { root, press } = yield* headlessApp(OpenTuiPlay.make(ReleaseForm, { submit: 'Publish' }), STAGE);
-            yield* root.click('Publish');
-            yield* root.expect(Locator.text('Channel is required')).toExist();
-            yield* press('right');
-            yield* press('right');
-            yield* root.click('Publish');
-            yield* root.click('Stable');
-            yield* root.click('Publish');
+    it.live.each([
+        { width: 80, height: 24, depth: 24 },
+        { width: 60, height: 16, depth: 8 },
+        { width: 30, height: 9, depth: undefined },
+    ] as const)(
+        'reaches every field and button of a form longer than $width by $height cells, each drawn whole with its label once it has the keyboard',
+        Effect.fnUntraced(function* ({ depth, ...size }) {
+            const { rows, press, type } = yield* TestApp.rendered(LongForm, { submit: 'Create', initial: { region: 'r7' }, description: 'Everything a project needs before its first build' }, { ...size, theme: { depth } });
+            const visits = yield* Effect.forEach(FIELDS, (label, index) =>
+                Effect.gen(function* () {
+                    yield* Effect.when(type(`v${index}`), Effect.succeed(index > 0));
+                    const drawn = yield* rows;
+                    yield* press('tab');
+                    return { label: drawn.some((row) => row.includes(label)), value: index === 0 ? drawn.some((row) => row.includes('✓  Region 7')) : drawn.some((row) => row.includes(`v${index}`)), submit: drawn.some((row) => row.includes('Create')) };
+                }),
+            );
             assert.deepStrictEqual(
-                root.root.emitted.map((event) => (event._tag === 'Submitted' ? event.values.channel : event)),
-                ['beta', 'stable'],
+                visits,
+                FIELDS.map(() => ({ label: true, value: true, submit: true })),
+            );
+        }),
+    );
+
+    it.live(
+        'draws a secret as marks, in color and without, and gives none of it to a selection',
+        Effect.fnUntraced(function* () {
+            const { type, press, frame, find, act, setup, copied, emitted } = yield* TestApp.rendered(EditorForm, { ...SUBMIT, initial: { quantity: '1' } }, { theme: {} });
+            yield* press('tab');
+            yield* type('hunter2');
+            const drawn = yield* frame;
+            assert.include(drawn, '•••••••');
+            assert.notInclude(drawn, 'hunter2');
+            const [mask] = yield* find('•••••••');
+            assertTrue(mask !== undefined);
+            yield* act(() => setup.mockMouse.drag(mask.x, mask.y, mask.x + 6, mask.y));
+            yield* press('ctrl+c');
+            assert.isUndefined(copied());
+            assert.deepStrictEqual(emitted(), []);
+        }),
+    );
+
+    it.live(
+        'chooses among the literals of a schema by key and by click, refuses to submit without a choice, and takes an optional one back',
+        Effect.fnUntraced(function* () {
+            const { press, click, frame, emitted } = yield* TestApp.rendered(ReleaseForm, { submit: 'Publish' });
+            yield* click('Publish');
+            assert.include(yield* frame, 'Channel is required');
+            yield* press('down return');
+            yield* click('Publish');
+            yield* click('Stable');
+            yield* click('Slow');
+            yield* click('Publish');
+            yield* click('Slow');
+            yield* click('Publish');
+            assert.deepStrictEqual(
+                emitted().map((event) => (event._tag === 'Submitted' ? [event.values.channel, Option.getOrNull(event.values.pace)] : event)),
+                [
+                    ['beta', null],
+                    ['stable', 'slow'],
+                    ['stable', null],
+                ],
             );
         }),
     );
@@ -151,16 +204,14 @@ describe('Form', () => {
     it.live(
         'keeps Return for a new line in a field of several lines',
         Effect.fnUntraced(function* () {
-            const { press, setup, act, frame } = yield* renderedApp(ReleaseForm, { submit: 'Publish', initial: { channel: 'beta' } }, STAGE);
-            yield* press('tab');
-            yield* act(() => setup.mockInput.typeText('Faster'));
+            const { press, type, find } = yield* TestApp.rendered(ReleaseForm, { submit: 'Publish', initial: { channel: 'beta' } });
+            yield* press('tab tab');
+            yield* type('Faster');
             yield* press('return');
-            yield* act(() => setup.mockInput.typeText('Smaller'));
-            const rows = (yield* frame).split('\n');
-            assert.strictEqual(
-                rows.findIndex((row) => row.includes('Smaller')),
-                rows.findIndex((row) => row.includes('Faster')) + 1,
-            );
+            yield* type('Smaller');
+            const [[faster], [smaller]] = [yield* find('Faster'), yield* find('Smaller')];
+            assertTrue(faster !== undefined && smaller !== undefined);
+            assert.deepStrictEqual(smaller, { x: faster.x, y: faster.y + 1 });
         }),
     );
 });

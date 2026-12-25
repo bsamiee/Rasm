@@ -58,7 +58,7 @@ class Comparison extends Data.Class<{ readonly before: Document; readonly after:
             Effect.gen({ self: this }, function* () {
                 const { threshold, antialiasing, ignored = [], pages = Array.zip(this.before.indices, this.after.indices), ...raster } = yield* decodePixelOptions(options).pipe(Effect.mapError(PdfError.from({ _tag: 'Invalid' }, 'pixel comparison options')));
                 const { default: pixelmatch } = yield* Effect.tryPromise({ try: () => import('pixelmatch'), catch: PdfError.from({ _tag: 'Unavailable' }, 'pixelmatch') });
-                const points = Length.to({ _tag: 'Absolute', value: 1 / raster.resolution, unit: 'in' }, 'pt');
+                const points = Length.of(1 / raster.resolution, 'in').to('pt');
                 const placed = ({ x, y }: Raster, { minX, minY, maxX, maxY }: Pick<Box, 'minX' | 'minY' | 'maxX' | 'maxY'>): Box => Box.fromBounds({ minX: (x + minX) * points, minY: (y + minY) * points, maxX: (x + maxX) * points, maxY: (y + maxY) * points });
                 const drawn = (document: Document, index: number) => Effect.scoped(Effect.flatMap(document.page(index), (page) => Raster.render(page, { ...raster, transparent: true })));
                 return Stream.fromIterable(pages).pipe(

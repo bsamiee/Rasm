@@ -45,16 +45,15 @@ class ConformanceReport extends Schema.Class<ConformanceReport, { readonly brand
 
     static readonly validate = Effect.fn('ConformanceReport.validate')(function* (document: Document, standard: Standard, { limits }: Pick<ValidationOptions, 'limits'> = {}) {
         const subject = Standard.designation(standard);
-        const bytes = yield* document.bytes;
+        const [bytes, decrypted] = yield* Effect.all([document.bytes, document.decrypted]);
         const engine = yield* Effect.tryPromise({ try: () => import('#/conformance/page-validation'), catch: PdfError.from({ _tag: 'Unavailable' }, ENGINE) });
-        const encrypted = yield* document.use('encryption', (pdf) => !pdf.getTrailer().get('Encrypt').isNull());
-        const profile = encrypted ? undefined : Record.values(engine.ValidationProfile).find((value: string) => value === standard);
+        const profile = Record.values(engine.ValidationProfile).find((value: string) => value === standard);
         const checked = ConformanceEngine.run(bytes, { level: Option.some(standard), options: unlocked(document), check: true }).pipe(
             Effect.map(({ compliant = false, findings }) => [{ compliant, findings }]),
             Effect.catchReason('PdfError', 'Unsupported', (_, error) => (profile === undefined ? Effect.fail(error) : Effect.succeed([]))),
         );
         const validated = Effect.forEach(Array.fromNullishOr(profile), (covered) =>
-            Effect.map(Effect.tryPromise({ try: () => engine.validatePdfBytes(bytes, { profile: covered, ...(limits !== undefined && { limits }) }), catch: (cause) => PdfError.of(cause instanceof engine.PageError ? FAILURES[cause.kind] : FAILURES.unknown, subject, cause) }), ({ isCompliant, failures }) => ({
+            Effect.map(Effect.tryPromise({ try: () => engine.validatePdfBytes(decrypted, { profile: covered, ...(limits !== undefined && { limits }) }), catch: (cause) => PdfError.of(cause instanceof engine.PageError ? FAILURES[cause.kind] : FAILURES.unknown, subject, cause) }), ({ isCompliant, failures }) => ({
                 compliant: isCompliant,
                 findings: failures.map(({ ruleId, message, locations }) =>
                     Finding.make({ code: ruleId, detail: message, severity: 'Error', pages: Array.sort(Array.dedupe(locations.flatMap(Struct.get('pageNumbers'))), Order.Number).map(Number.decrement), fixed: false, clause: Option.map(decodeRule(ruleId), Tuple.get(2)), source: ENGINE }),
@@ -64,7 +63,7 @@ class ConformanceReport extends Schema.Class<ConformanceReport, { readonly brand
         const inspected = Effect.forEach(
             Struct.keys(STRUCTURAL).filter((covered) => covered === standard),
             (covered) =>
-                Effect.map(Effect.tryPromise({ try: () => import('pdfnative').then((checks) => STRUCTURAL[covered](checks)(bytes)), catch: PdfError.from({ _tag: 'Engine', engine: 'pdfnative' }, subject) }), ({ valid, errors, warnings }) => ({
+                Effect.map(Effect.tryPromise({ try: () => import('pdfnative').then((checks) => STRUCTURAL[covered](checks)(decrypted)), catch: PdfError.from({ _tag: 'Engine', engine: 'pdfnative' }, subject) }), ({ valid, errors, warnings }) => ({
                     compliant: valid,
                     findings: Record.collect({ Error: errors, Warn: warnings }, (severity, messages) => messages.map((detail) => Finding.make({ code: standard, detail, severity, pages: [], fixed: false, clause: Option.none(), source: 'pdfnative' }))).flat(),
                 })),

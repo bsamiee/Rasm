@@ -21,7 +21,7 @@
         "@quran.ws/tajweed-rules": "catalog:",
         "@quran.ws/text": "catalog:",
         "@rasm/errors": "workspace:*",
-        "@rasm/format": "workspace:*",
+        "@rasm/intl": "workspace:*",
         "@rasm/search": "workspace:*",
         "quran-meta": "catalog:"
     },

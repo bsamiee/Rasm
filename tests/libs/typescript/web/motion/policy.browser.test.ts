@@ -8,8 +8,8 @@ import { MotionPolicyCases } from '#/policy.cases';
 
 it.effect.each([
     { regions: 'nothing itself', state: MotionPolicyCases.followed, moving: ['system', 'system'], still: ['reduced', 'reduced'] },
-    { regions: 'no motion, around one that reduces it', state: MotionPolicyCases.stopped, moving: ['none', 'none'], still: ['none', 'none'] },
-    { regions: 'less motion, around one without any', state: MotionPolicyCases.stoppedInside, moving: ['reduced', 'none'], still: ['reduced', 'none'] },
+    { regions: 'no motion, around one that reduces it', state: MotionPolicyCases.stopped, moving: ['disabled', 'disabled'], still: ['disabled', 'disabled'] },
+    { regions: 'less motion, around one without any', state: MotionPolicyCases.stoppedInside, moving: ['reduced', 'disabled'], still: ['reduced', 'disabled'] },
     { regions: 'less motion, around one that asks for nothing', state: MotionPolicyCases.reducedAround, moving: ['reduced', 'reduced'], still: ['reduced', 'reduced'] },
 ] as const)(
     'gives the strictest of the regions and the reader’s own setting where a page asks for $regions',

@@ -9,7 +9,7 @@ import { SqlDialect } from '#/sql-dialect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Planned = Effect.Success<ReturnType<SqlDialect['Service']['plan']>>;
+type Plan = Effect.Success<ReturnType<SqlDialect['Service']['plan']>>;
 
 class Database extends Data.Class<{ readonly tables: Array.NonEmptyReadonlyArray<Pick<Table, 'define'>>; readonly retired: readonly string[]; readonly reader: Option.Option<string>; readonly timeouts: Option.Option<{ readonly lock: Duration.Duration; readonly transaction: Duration.Duration }> }> {
     static readonly make = ({ tables, retired = [], reader, timeouts }: Pick<Database, 'tables'> & { readonly retired?: readonly string[] | undefined; readonly reader?: string | undefined; readonly timeouts?: { readonly lock: Duration.Input; readonly transaction: Duration.Input } | undefined }) =>
@@ -75,15 +75,15 @@ class Database extends Data.Class<{ readonly tables: Array.NonEmptyReadonlyArray
 
 const unordered = Array.sort(Order.mapInput(Order.String, Formatter.formatJson));
 const statementSql = (written: readonly Statement.Statement<object>[]) => written.map((statement) => statement.compile(true)[0]);
-const sameSql = Equivalence.mapInput(Array.makeEquivalence(Equivalence.String), ({ statements }: Planned) => statementSql(statements));
+const sameSql = Equivalence.mapInput(Array.makeEquivalence(Equivalence.String), ({ statements }: Plan) => statementSql(statements));
 
-const execute = ({ statements }: Planned) => Effect.flatMap(Effect.all([SqlDialect, SqlClient.SqlClient]), ([dialect, client]): Effect.Effect<unknown, SqlError.SqlError> => dialect.execute?.(statements) ?? client.batch(statements));
-const reconcile = Effect.fnUntraced(function* (database: Database, runtime: string | undefined, apply: (planned: Planned) => Effect.Effect<unknown, SqlError.SqlError, SqlDialect | SqlClient.SqlClient>) {
+const execute = ({ statements }: Plan) => Effect.flatMap(Effect.all([SqlDialect, SqlClient.SqlClient]), ([dialect, client]): Effect.Effect<unknown, SqlError.SqlError> => dialect.execute?.(statements) ?? client.batch(statements));
+const reconcile = Effect.fnUntraced(function* (database: Database, runtime: string | undefined, apply: (planned: Plan) => Effect.Effect<unknown, SqlError.SqlError, SqlDialect | SqlClient.SqlClient>) {
     const [dialect, client] = yield* Effect.all([SqlDialect, SqlClient.SqlClient]);
     const declared = database.define(dialect.transformQueryNames);
     yield* Reconciliation.validate(client.driver, dialect.ddl, declared);
     const steps = dialect.plan(client.withoutTransforms(), declared, Option.fromUndefinedOr(runtime));
-    const attempt = (planned: Planned): Effect.Effect<Planned, SqlError.SqlError | DatabaseError, SqlDialect | SqlClient.SqlClient> =>
+    const attempt = (planned: Plan): Effect.Effect<Plan, SqlError.SqlError | DatabaseError, SqlDialect | SqlClient.SqlClient> =>
         apply(planned).pipe(
             Effect.as(planned),
             Effect.catch((error) =>

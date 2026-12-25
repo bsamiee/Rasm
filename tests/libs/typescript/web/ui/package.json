@@ -3,18 +3,21 @@
     "private": true,
     "description": "@rasm/web-ui suites for theme derivation, accessible composition, selection, navigation and overlays",
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "devDependencies": {
         "@effect/vitest": "catalog:",
         "@rasm/color": "workspace:*",
         "@rasm/iconography": "workspace:*",
         "@rasm/testing": "workspace:*",
-        "@rasm/typography": "workspace:*",
+        "@rasm/typesetting": "workspace:*",
+        "@rasm/web-interaction": "workspace:*",
         "@rasm/web-ui": "workspace:*",
         "@types/node": "catalog:",
         "axe-core": "catalog:",
         "effect": "catalog:",
         "html-validate": "catalog:",
-        "postcss": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:"
     }

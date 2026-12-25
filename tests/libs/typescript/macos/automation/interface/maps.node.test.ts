@@ -22,7 +22,7 @@ const observing = (read: InterfaceSnapshot) => (map: InterfaceMap) => map.observ
 
 const { BUNDLE, BUTTON, BUTTON_SHAPE, DIALOG, DOCUMENT, LAYOUT, NEW, OWNER, START, instant, newDocument, observation } = SampleApplication;
 const storageLayer = Effect.map(Effect.all([FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped()), Path.Path]), ([folder, path]) => InterfaceMaps.database.layer(SqliteNode.layer({ filename: path.join(folder, 'map.sqlite') })));
-const unlisted = { installed: { get: Effect.never, changes: Stream.never }, instances: { get: Effect.never, changes: Stream.never }, exit: () => Effect.never };
+const unlisted = { installed: { get: Effect.never, changes: Stream.never }, instances: { get: Effect.never, changes: Stream.never }, awaitExit: () => Effect.never };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -33,7 +33,7 @@ layer(nodeServicesLayer, { buildPerTest: true })('InterfaceMaps', (suite) => {
             const opened = yield* storageLayer;
             const written = yield* InterfaceMaps.open(BUNDLE, 'en').pipe(
                 Effect.tap(({ modify }) => Effect.forEach(newDocument, (read) => modify(observing(read)))),
-                Effect.flatMap(Struct.get('present')),
+                Effect.flatMap(Struct.get('get')),
                 Effect.scoped,
                 Effect.provide(opened),
             );
@@ -57,11 +57,11 @@ layer(nodeServicesLayer, { buildPerTest: true })('InterfaceMaps', (suite) => {
                 assert.deepStrictEqual(yield* storedReads, original);
                 yield* Effect.forEach(newDocument, (read) => map.modify(observing(Struct.assign(read, { at: DateTime.add(read.at, { minutes: 1 }) }))));
                 assert.deepStrictEqual(yield* storedReads, original);
-                const { [LAYOUT]: opener } = (yield* map.present).containers;
+                const { [LAYOUT]: opener } = (yield* map.get).containers;
                 assertDefined(opener);
                 assert.deepStrictEqual(opener.controls[NEW]?.opens, Option.some(DIALOG));
                 yield* map.modify(observing(Struct.assign(dialog, { opened: DateTime.add(dialog.at, { minutes: 2 }), at: DateTime.add(dialog.at, { minutes: 2 }) })));
-                assert.strictEqual((yield* map.present).containers[LAYOUT], opener);
+                assert.strictEqual((yield* map.get).containers[LAYOUT], opener);
             }).pipe(Effect.scoped, Effect.provide(opened));
             assert.deepStrictEqual(yield* storedReads.pipe(Effect.provide(Layer.fresh(opened))), [
                 { locator: DIALOG, last: instant(3) },
@@ -89,7 +89,7 @@ layer(nodeServicesLayer, { buildPerTest: true })('InterfaceMaps', (suite) => {
                 const map = yield* InterfaceMaps.open(BUNDLE, 'en');
                 yield* Effect.forEach([read, missed, neighbor], (each) => map.modify(observing(each)));
                 yield* corrupt(sql);
-                return yield* map.present;
+                return yield* map.get;
             }).pipe(Effect.scoped, Effect.provide(opened));
 
             const stale = yield* InterfaceMaps.read(BUNDLE, 'en').pipe(Effect.provide(Layer.fresh(opened)));
@@ -138,11 +138,11 @@ layer(nodeServicesLayer, { buildPerTest: true })('InterfaceMaps', (suite) => {
                 );
 
                 yield* store.use(first, ({ modify }) => modify(observing(Struct.assign(observed, { at: DateTime.add(observed.at, { seconds: 10 }) }))));
-                const shared = yield* store.use(second, Struct.get('present'));
+                const shared = yield* store.use(second, Struct.get('get'));
                 assert.deepStrictEqual(Record.keys(shared.containers), [DOCUMENT]);
                 assert.deepStrictEqual(shared.containers[DOCUMENT]?.container.stats.last, DateTime.makeUnsafe(START + 10_000));
-                assert.deepStrictEqual(yield* store.use(french, Struct.get('present')), InterfaceMap.empty);
-                assert.deepStrictEqual(yield* store.use(unrelated, Struct.get('present')), InterfaceMap.empty);
+                assert.deepStrictEqual(yield* store.use(french, Struct.get('get')), InterfaceMap.empty);
+                assert.deepStrictEqual(yield* store.use(unrelated, Struct.get('get')), InterfaceMap.empty);
 
                 yield* store.use(french, ({ modify }) => modify(observing(different)));
                 assert.deepStrictEqual(
@@ -161,9 +161,9 @@ layer(nodeServicesLayer, { buildPerTest: true })('InterfaceMaps', (suite) => {
             yield* Effect.gen(function* () {
                 const [store, sql] = yield* Effect.all([InterfaceMaps, SqlClient.SqlClient]);
                 yield* sql`ALTER TABLE containers RENAME TO hidden`;
-                yield* Effect.flip(store.use(watched, Struct.get('present')));
+                yield* Effect.flip(store.use(watched, Struct.get('get')));
                 yield* sql`ALTER TABLE hidden RENAME TO containers`;
-                assert.deepStrictEqual(yield* store.use(watched, Struct.get('present')), InterfaceMap.empty);
+                assert.deepStrictEqual(yield* store.use(watched, Struct.get('get')), InterfaceMap.empty);
                 yield* store.use(watched, ({ modify }) => modify(observing(observation({ controls: { [BUTTON]: BUTTON_SHAPE } }))));
                 assert.deepStrictEqual(yield* storedReads, [{ locator: DOCUMENT, last: instant(0) }]);
             }).pipe(Effect.provide(maps));

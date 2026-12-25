@@ -72,11 +72,12 @@ it.effect(
 it.effect(
     'answers a hosting failure with the Problem Details of its HTTP status',
     Effect.fnUntraced(function* () {
-        const host = makeHost(App.make({ name: 'drawing' }), () => HttpRouter.add('GET', '/drawing', HostingError.of({ _tag: 'RateLimited' }, 'drawing')));
+        const host = makeHost(App.make({ name: 'drawing' }), () => HttpRouter.add('GET', '/drawing', HostingError.of({ _tag: 'RateLimited', retryAfter: Duration.millis(1500) }, 'drawing')));
         const { handler } = yield* serve(host);
         const response = yield* Effect.promise(() => handler(new Request('https://drawing.example/drawing')));
         assert.strictEqual(response.status, 429);
         assert.strictEqual(response.headers.get('content-type'), 'application/problem+json');
+        assert.strictEqual(response.headers.get('retry-after'), '2');
         assert.deepStrictEqual(yield* Effect.promise(() => response.json()), { type: 'about:blank', status: 429, title: 'Too Many Requests' });
     }),
 );
@@ -93,6 +94,16 @@ it.effect(
         assert.strictEqual(yield* Effect.promise(() => response.text()), 'whsec');
         yield* Effect.provide(WebHost.trigger(['archive']), state);
         assert.strictEqual(yield* Ref.get(runs), 1);
+    }),
+);
+
+it.effect(
+    'leaves the address of sign-in to an app that declares no access, in development too',
+    Effect.fnUntraced(function* () {
+        const { appLayer, state } = makeHost(App.make({ name: 'drawing' }), () => HttpRouter.add('GET', '/signin', HttpServerResponse.text('Sign in at the desk')));
+        const { handler } = yield* serve({ appLayer: Layer.provide(appLayer, ConfigProvider.layer(ConfigProvider.fromUnknown({ APP_DEVELOPMENT: 'true' }))), state });
+        const [signIn, signOut] = yield* Effect.forEach(['signin', 'signout'], (path) => Effect.promise(() => handler(new Request(`https://drawing.example/${path}`)).then(async (response) => [response.status, await response.text()])));
+        assert.deepStrictEqual([signIn, signOut?.[0]], [[200, 'Sign in at the desk'], 404]);
     }),
 );
 

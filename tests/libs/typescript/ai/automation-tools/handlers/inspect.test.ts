@@ -135,7 +135,7 @@ it.effect('waits past a sequence that moved over an identical tree, and past the
     ),
 );
 
-it.effect('keeps waiting through unanswered reads until one after a later event is answered', () =>
+it.effect.each(['unanswered', 'unresponsive', 'circuitOpen'] as const)('keeps waiting through reads refused as %s until one after a later event is answered', (reason) =>
     Effect.gen(function* () {
         const [attempts, entered] = yield* Effect.all([Ref.make(Option.none<number>()), Deferred.make<void>()]);
         const { call, publish } = yield* open({
@@ -143,7 +143,7 @@ it.effect('keeps waiting through unanswered reads until one after a later event 
                 scope._tag === 'application'
                     ? Ref.updateAndGet(attempts, Option.map(Number.increment)).pipe(
                           Effect.tap((attempt) => Effect.forEach(Option.toArray(attempt), () => Deferred.succeed(entered, undefined))),
-                          Effect.flatMap(Option.match({ onNone: () => Effect.succeed({ sequence: 1, elements: canvas() }), onSome: (attempt) => (attempt < 3 ? AutomationError.of({ _tag: 'unanswered' }, 'interface') : Effect.succeed({ sequence: 4, elements: canvas(control(2, 'done', { text: 'Done' })) })) })),
+                          Effect.flatMap(Option.match({ onNone: () => Effect.succeed({ sequence: 1, elements: canvas() }), onSome: (attempt) => (attempt < 3 ? AutomationError.of({ _tag: reason }, 'interface') : Effect.succeed({ sequence: 4, elements: canvas(control(2, 'done', { text: 'Done' })) })) })),
                       )
                     : Effect.succeed({ sequence: 0, elements: [] }),
         });

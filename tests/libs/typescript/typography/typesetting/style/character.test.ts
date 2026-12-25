@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
-import { CharacterStyle } from '@rasm/typography/style/character';
-import { Effect, Option, SchemaIssue } from 'effect';
+import { CharacterStyle } from '@rasm/typesetting/style/character';
+import { Effect, Option, Schema, SchemaIssue } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -18,6 +18,14 @@ it.effect(
             language: Option.none(),
         });
         assert.deepStrictEqual(merged, CharacterStyle.make({ features: { smcp: 1 }, variations: { wdth: 75 }, ligatures: { common: 'no-common-ligatures', discretionary: 'discretionary-ligatures' } }));
+    }),
+);
+
+it.effect.each(['features', 'variations'] as const)(
+    'refuses a five-letter tag among the $0, and pads one of three letters to four',
+    Effect.fnUntraced(function* (field) {
+        assert.isTrue(Schema.isSchemaError(yield* Effect.flip(CharacterStyle.decode({ [field]: { liga1: 1 } }))));
+        assert.deepStrictEqual((yield* CharacterStyle.decode({ [field]: { cv1: 1 } }))[field], { 'cv1 ': 1 });
     }),
 );
 

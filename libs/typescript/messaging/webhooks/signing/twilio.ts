@@ -10,8 +10,8 @@ import type { SignatureScheme } from '#/signing/signature-scheme';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const signatureHeader = 'x-twilio-signature';
-const settingsHeader = 'x-twilio-webhooks-signature-settings';
+const SIGNATURE_HEADER = 'x-twilio-signature';
+const SETTINGS_HEADER = 'x-twilio-webhooks-signature-settings';
 const algorithms = { HMAC_SHA1: Mac.hmacSha1, HMAC_SHA256: Mac.hmacSha256 } as const;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder(undefined, { fatal: true, ignoreBOM: true });
@@ -37,7 +37,7 @@ const TwilioScheme: SignatureScheme<NamedSecret, Mac.Mac | Digest.Digest> = {
                         );
                         const parameters = yield* signedParameters(digest, { method: request.method, url, headers: request.headers, body: yield* bodyBytes(request.body) });
                         const signature = yield* mac.sign(key, encoder.encode(`${url.href}${parameters}`));
-                        return HttpClientRequest.setHeaders(request, { [signatureHeader]: Base64.encode(signature), [settingsHeader]: settings });
+                        return HttpClientRequest.setHeaders(request, { [SIGNATURE_HEADER]: Base64.encode(signature), [SETTINGS_HEADER]: settings });
                     },
                     Effect.catchTag('HttpError', ({ message }) => new Cause.IllegalArgumentError(message)),
                 ),
@@ -46,11 +46,11 @@ const TwilioScheme: SignatureScheme<NamedSecret, Mac.Mac | Digest.Digest> = {
     loadVerifier: (secrets) =>
         Effect.map(Effect.all([loadKeys(secrets), Digest.Digest, Mac.Mac]), ([keys, digest, mac]) => ({
             verify: Effect.fnUntraced(function* (request: HttpServerRequest.HttpServerRequest) {
-                const mismatch = () => HttpError.of({ _tag: 'Mismatch' }, signatureHeader);
-                const header = yield* Effect.fromOption(Headers.get(request.headers, signatureHeader), () => HttpError.of({ _tag: 'Unsigned' }, signatureHeader));
+                const mismatch = () => HttpError.of({ _tag: 'Mismatch' }, SIGNATURE_HEADER);
+                const header = yield* Effect.fromOption(Headers.get(request.headers, SIGNATURE_HEADER), () => HttpError.of({ _tag: 'Unsigned' }, SIGNATURE_HEADER));
                 const signature = yield* Effect.mapError(Effect.fromResult(Base64.decode(header)), mismatch);
                 const settings: Record.ReadonlyRecord<string, string | undefined> = Record.fromEntries(
-                    (request.headers[settingsHeader] ?? '')
+                    (request.headers[SETTINGS_HEADER] ?? '')
                         .split(',')
                         .map((entry) => entry.split('=', 2).map(String.trim))
                         .filter(Predicate.isTupleOf(2)),
@@ -73,7 +73,7 @@ const loadKeys = (secrets: Array.NonEmptyReadonlyArray<NamedSecret>) =>
     Effect.forEach(secrets, (secret) => {
         const { keyid, algorithm, key } = Predicate.hasProperty(secret, 'key') ? secret : { keyid: undefined, algorithm: undefined, key: secret };
         const own = Record.keys(algorithms).filter((name) => (algorithm ?? name) === name && (!Mac.isKey(key) || key.algorithm.name === algorithms[name].name));
-        return Array.match(own, { onEmpty: () => Effect.fail(SigningKey.invalid(`expected ${algorithm ?? Record.keys(algorithms).join(' or ')} key`)), onNonEmpty: Effect.forEach((name) => Effect.map(SigningKey.macKey(algorithms[name], key), (held) => ({ keyid, algorithm: name, key: held }))) });
+        return Array.match(own, { onEmpty: () => Effect.fail(SigningKey.invalidKeyError(`expected ${algorithm ?? Record.keys(algorithms).join(' or ')} key`)), onNonEmpty: Effect.forEach((name) => Effect.map(SigningKey.macKey(algorithms[name], key), (held) => ({ keyid, algorithm: name, key: held }))) });
     }).pipe(Effect.map(Array.flatten));
 
 const signedAddresses = (url: URL, sent: string): readonly string[] => {
@@ -108,8 +108,8 @@ const formParameters = (body: Uint8Array) =>
 const checkBodyDigest = (digest: Digest.Digest['Service'], url: URL, body: Uint8Array) => {
     const mismatch = () => HttpError.of({ _tag: 'Mismatch' }, 'bodySHA256');
     return Result.gen(function* () {
-        const stated = yield* Result.liftPredicate(url.searchParams.getAll('bodySHA256'), Array.some(String.isNonEmpty), () => HttpError.of({ _tag: 'Unsigned' }, 'bodySHA256'));
-        const [hex] = yield* Result.liftPredicate(stated, Predicate.isTupleOf(1), mismatch);
+        const bodyDigests = yield* Result.liftPredicate(url.searchParams.getAll('bodySHA256'), Array.some(String.isNonEmpty), () => HttpError.of({ _tag: 'Unsigned' }, 'bodySHA256'));
+        const [hex] = yield* Result.liftPredicate(bodyDigests, Predicate.isTupleOf(1), mismatch);
         return yield* Result.mapError(Hex.decode(hex), mismatch);
     }).pipe(
         Effect.fromResult,

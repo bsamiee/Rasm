@@ -1,6 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import { Transition } from '@rasm/web-motion/transition';
 import { MotionValue } from '@rasm/web-motion/value';
+import { Array, Function } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -23,10 +24,10 @@ it.each([
     { change: 'the place it is passing', to: critical({ from: 0, to: 100, velocity: 0 }, 0.08).value },
 ])('keeps its place and speed on its way to $change', ({ to }) => {
     const passed = critical({ from: 0, to: 100, velocity: 0 }, 0.08);
-    const turned = MotionValue.make({ from: 0, to: 100, velocity: 0, since: 1000 }).toward(to, 1080, spring);
+    const turned = MotionValue.make({ from: 0, to: 100, velocity: 0, startTime: 1000 }).retarget(to, 1080, spring);
 
     [0, 20, 60, 140].forEach((elapsed) => {
-        const { value, velocity } = turned.at(1080 + elapsed, spring);
+        const { value, velocity } = turned.sample(1080 + elapsed, spring);
         const expected = critical({ from: passed.value, to, velocity: passed.velocity }, elapsed / 1000);
         assert.approximately(value, expected.value, 1e-6);
         assert.approximately(velocity, expected.velocity, 1e-6);
@@ -34,21 +35,40 @@ it.each([
 });
 
 it('stays on its path when it is sent where it already goes', () => {
-    const moving = MotionValue.make({ from: 0, to: 100, velocity: 0, since: 0 });
+    const moving = MotionValue.make({ from: 0, to: 100, velocity: 0, startTime: 0 });
 
-    assert.deepStrictEqual(moving.toward(100, 80, spring).at(120, spring), moving.at(120, spring));
+    assert.deepStrictEqual(moving.retarget(100, 80, spring).sample(120, spring), moving.sample(120, spring));
 });
 
 it.each([0.001, 1, 1e9])('comes to rest over a distance of %d in the time its stylesheet takes', (distance) => {
     const { duration } = spring.timing();
-    const moving = MotionValue.make({ from: 0, to: distance, velocity: 0, since: 0 });
+    const moving = MotionValue.make({ from: 0, to: distance, velocity: 0, startTime: 0 });
 
-    assert.isFalse(moving.at(duration - 1, spring).settled);
-    assert.deepStrictEqual(moving.at(duration, spring), { value: distance, velocity: 0, settled: true });
+    assert.isFalse(moving.sample(duration - 1, spring).settled);
+    assert.deepStrictEqual(moving.sample(duration, spring), { value: distance, velocity: 0, settled: true });
 });
 
 it('reaches its target at once without a transition to follow, whatever its speed', () => {
-    const moving = MotionValue.make({ from: 0, to: 100, velocity: 900, since: 0 });
+    const moving = MotionValue.make({ from: 0, to: 100, velocity: 900, startTime: 0 });
 
-    assert.deepStrictEqual(moving.at(0, Transition.instant), { value: 100, velocity: 0, settled: true });
+    assert.deepStrictEqual(moving.sample(0, Transition.instant), { value: 100, velocity: 0, settled: true });
+});
+
+it.each([
+    { response: 0.5, leads: 'runs ahead of' },
+    { response: -0.4, leads: 'pulls back from' },
+])('$leads a target by the share of its jump that becomes speed at once', ({ response }) => {
+    const stiffness = 309.5;
+    const damping = 22.9;
+    const transition = Transition.make({ curve: { _tag: 'Physical', stiffness, damping, mass: 1 } });
+    const following = MotionValue.rest(0).retarget(100, 0, transition, { response });
+    const step = 1e-5;
+    const integrated = Array.scan(Array.makeBy(20_000, Function.identity), { value: 0, velocity: (response * 100 * damping) / 2 }, ({ value, velocity }) => {
+        const next = velocity + (stiffness * (100 - value) - damping * velocity) * step;
+        return { value: value + next * step, velocity: next };
+    });
+
+    [0, 2000, 6000, 12_000, 20_000].forEach((at) => {
+        assert.approximately(following.sample(at * step * 1000, transition).value, Array.getUnsafe(integrated, at).value, 0.1);
+    });
 });

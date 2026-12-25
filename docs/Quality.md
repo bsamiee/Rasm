@@ -99,7 +99,7 @@ Rust's `NESTED_LOGIC` counts nested closures, branches, match arms and loops. `S
 
 Checks that need types, symbols, or resolved names use a rule API. Syntax patterns cannot resolve aliased imports, re-exports, or shadowed names.
 - Languages with a rule API (TypeScript, CSS, C#, Rust, Python, Java) take new rules there, and `ast-grep` keeps what that API misses
-- Shared matchers sit in `utilDirs` per language, and `ast-grep test` runs each rule's cases under `testConfigs`
+- Shared matchers sit in `utilDirs` per language, and `ast-grep test` runs each rule's cases under `testConfigs`, as `nx test @rasm/test-ast-grep` does
 - `hk` sends only `sgconfig.yml` and the ast-grep catalogs, rules and utilities to the YAML rules. Arbitre handles workflows and shell blocks
 - `hk check` writes rule fixes through `ast-grep scan --update-all`, so each `fix` holds in every file its rule reads, embedded Bash included
 - `outlineRules` extend the bundled extractors for navigation. The compiler and language server resolve symbols and references
@@ -128,7 +128,7 @@ Settings with an owner outside their linter:
 
 ### [04.1]-[TYPESCRIPT]
 
-Keep `oxlint.config.ts` at the root. Its ignore patterns cover only files below the config directory. Moving it to `.config/` includes the generated Darwin SDK and the benchmark fixtures that contain deliberate violations. Nx, hk and VS Code read the same file. The TypeScript and Oxc extensions run on the SSH host when editing remotely.
+Keep `oxlint.config.ts` at the root, as Oxlint resolves its globs from the folder of its configuration. Nx, hk and VS Code read the same file. The TypeScript and Oxc extensions run on the SSH host when editing remotely.
 
 Owners in order: `.config/typescript/base.json` option, oxlint native row, `effecttsgo` row, restriction row, oxlint product rule, review.
 

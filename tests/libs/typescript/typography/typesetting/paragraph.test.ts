@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { assert, it } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
-import { Line } from '@rasm/typography/composition/line';
-import type { FontFace } from '@rasm/typography/font/face';
-import { Fonts } from '@rasm/typography/fonts';
-import { Paragraph } from '@rasm/typography/paragraph';
-import { ParagraphStyle } from '@rasm/typography/style/paragraph';
+import { Line } from '@rasm/typesetting/composition/line';
+import type { FontFace } from '@rasm/typesetting/font/face';
+import { Fonts } from '@rasm/typesetting/fonts';
+import { Paragraph } from '@rasm/typesetting/paragraph';
+import { ParagraphStyle } from '@rasm/typesetting/style/paragraph';
 import { Array, Effect, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -282,7 +282,7 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Paragraph', (methods) => {
         'refuses vertical lines, which it cannot set, in place of answering horizontal ones',
         Effect.fnUntraced(function* () {
             const refused = yield* Effect.flip(makeParagraph('縦書き', yield* INTER, { paragraph: { writingMode: 'vertical-rl' } }));
-            assert.strictEqual(refused._tag === 'TypographyError' ? refused.reason._tag : refused._tag, 'Unsupported');
+            assert.strictEqual(refused._tag === 'TypesettingError' ? refused.reason._tag : refused._tag, 'Unsupported');
         }),
     );
 });

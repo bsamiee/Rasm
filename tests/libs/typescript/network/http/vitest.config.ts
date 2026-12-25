@@ -1,6 +1,6 @@
 import { cloudflareTest } from '@cloudflare/vitest-plugin';
-import { vitestConfig } from '@rasm/testing/vitest';
+import { vitestConfig } from '@rasm/testing/vitest/config';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default vitestConfig(import.meta.dirname, { workers: cloudflareTest({ config: true }) });
+export default vitestConfig(import.meta.dirname, { projects: { workers: { plugins: [cloudflareTest({ config: true })] } } });

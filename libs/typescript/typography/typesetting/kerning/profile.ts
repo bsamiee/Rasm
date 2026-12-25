@@ -1,6 +1,6 @@
+import { StyleTag } from '@rasm/harfbuzz/types';
 import { Transform } from '@rasm/vector/primitives/transform';
 import { Array, Data, Function, Number, Record, Result, Struct } from 'effect';
-import { StyleTag } from 'harfbuzzjs/engine/types';
 import type { ShapedText } from '#/text/shaped-text';
 
 // --- [VALUES] --------------------------------------------------------------------------

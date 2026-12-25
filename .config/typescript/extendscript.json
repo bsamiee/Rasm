@@ -1,1 +1,1 @@
-{ "extends": "./base.json", "compilerOptions": { "lib": ["es5"] }, "include": ["../../**/*.es5.ts"], "exclude": ["../../assets", "../../tests/benchmarks/typescript/oxlint/fixtures"] }
+{ "extends": "./base.json", "compilerOptions": { "lib": ["es5"] }, "include": ["../../**/*.es5.ts"], "exclude": ["../../assets"] }

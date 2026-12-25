@@ -7,7 +7,7 @@ import { IccProfile } from '@rasm/color/icc/profile';
 import { IccTransform } from '@rasm/color/icc/transform';
 import { Raster } from '@rasm/color/image/raster';
 import { spaces, to } from 'colorjs.io/fn';
-import { Array, Effect, ErrorReporter, Result, Schema } from 'effect';
+import { Array, Effect, ErrorReporter, Result } from 'effect';
 import { deviations } from '#/deviations';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -76,8 +76,9 @@ describe(IccTransform, () => {
         Effect.fnUntraced(function* () {
             using transform = yield* toSrgb();
             using restored = yield* Effect.fromResult(transform.toPortableLut({ dataType: 'u8' }).pipe(Result.flatMap(IccTransform.fromPortableLut)));
-            const coords = yield* Schema.decodeUnknownEffect(Color.fields.coords)(yield* Effect.fromResult(restored.applyChannels(RED_IN_P3)));
-            assert.isBelow(Color.of(spaces.sRGB, coords).deltaE(RED, 'OK'), Color.jnd);
+            const applied = yield* Effect.fromResult(restored.apply(Color.of(spaces.P3, RED_IN_P3)));
+            assert.strictEqual(applied.space, spaces.sRGB);
+            assert.isBelow(applied.deltaE(RED, 'OK'), Color.jnd);
         }),
     );
 

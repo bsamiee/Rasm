@@ -34,7 +34,7 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
         Schema.decodeTo(
             Transform,
             SchemaTransformation.transformEffect({
-                decode: (text, options) => Result.try({ try: () => compose([identity(), ...fromDefinition(fromTransformAttribute(text))]), catch: () => new SchemaIssue.InvalidValue({ expected: 'SVG transform list grammar' }, text, options) }).pipe(Effect.fromResult),
+                decode: (text, options) => Result.try({ try: () => compose([identity(), ...fromDefinition(fromTransformAttribute(text))]), catch: (cause) => new SchemaIssue.InvalidValue({ message: `SVG transform list: ${Predicate.isError(cause) ? cause.message : ''}`, cause }, text, options) }).pipe(Effect.fromResult),
                 encode: (matrix) => Effect.succeed(toSVG(matrix)),
             }),
         ),
@@ -48,8 +48,8 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
         return Transform.make(scale(x, y, about.x, about.y));
     };
     static readonly rotate = (angle: number, about = Point.zero): Transform => {
-        const x = snapped(Math.cos(angle));
-        const y = snapped(Math.sin(angle));
+        const x = snapToZero(Math.cos(angle));
+        const y = snapToZero(Math.sin(angle));
         return Transform.make({ a: x, b: y, c: 0 - y, d: x, e: about.x - about.x * x + about.y * y, f: about.y - about.x * y - about.y * x });
     };
     static readonly skew = (x: number, y: number): Transform => Transform.make(skew(x, y));
@@ -74,7 +74,15 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
     decompose(): { readonly scale: Point; readonly skew: number; readonly rotation: number; readonly translation: Point } {
         const { a, b, c, d, e, f, determinant } = this;
         const stretch = Math.hypot(a, b);
-        return { scale: Point.of(stretch, Option.getOrElse(Number.divide(determinant, stretch), () => Math.hypot(c, d))), skew: Math.atan2((a * c + b * d) * Math.sign(determinant), Math.abs(determinant)), rotation: stretch === 0 ? Math.atan2(-c, d) : Math.atan2(b, a), translation: Point.of(e, f) };
+        return {
+            scale: Point.of(
+                stretch,
+                Option.getOrElse(Number.divide(determinant, stretch), () => Math.hypot(c, d)),
+            ),
+            skew: Math.atan2((a * c + b * d) * Math.sign(determinant), Math.abs(determinant)),
+            rotation: stretch === 0 ? Math.atan2(-c, d) : Math.atan2(b, a),
+            translation: Point.of(e, f),
+        };
     }
     inverse(): Option.Option<Transform> {
         return decodeTransform(inverse(this));
@@ -89,7 +97,7 @@ class Transform extends Schema.Class<Transform, { readonly brand: unique symbol 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const snapped = (ratio: number): number => (Math.abs(ratio) < 4 * Number.Number.EPSILON ? 0 : ratio);
+const snapToZero = (ratio: number): number => (Math.abs(ratio) < 4 * Number.Number.EPSILON ? 0 : ratio);
 
 const frame = ([origin, along, across]: readonly [Point, Point, Point?]) => {
     const u = Point.subtract(along, origin);

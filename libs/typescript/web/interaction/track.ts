@@ -1,4 +1,4 @@
-import { type Duration, Effect, FiberMap, MutableRef, Queue, Stream, Struct, UndefinedOr } from 'effect';
+import { type Duration, Effect, FiberMap, MutableRef, Queue, Scheduler, Stream, Struct, UndefinedOr } from 'effect';
 import { Renderer } from 'effect/ui';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -19,12 +19,16 @@ interface Step<State, Out> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const track = <Args, State, Out>(
+const microtask = Effect.promise(() => Promise.resolve());
+
+const reports = <Args, State, Out>(
     {
         initial,
         listeners,
         onElapsed,
         onFlush,
+        onTaken,
+        onAnswer,
         draw,
         clear,
     }: {
@@ -36,13 +40,15 @@ const track = <Args, State, Out>(
         ])[];
         readonly onElapsed?: (state: State, args: Args) => Step<State, Out> | undefined;
         readonly onFlush?: (state: State, args: Args) => Step<State, Out> | undefined;
+        readonly onTaken?: (state: State, out: Out) => State;
+        readonly onAnswer?: (state: State, args: Args) => Step<State, Out> | undefined;
         readonly draw?: (state: State, before: State, args: Args) => void;
         readonly clear?: () => void;
     },
     args: Args,
     changes: Stream.Stream<Args> = Stream.succeed(args),
-): Stream.Stream<Out> =>
-    Stream.callback<Out>((queue) =>
+): Stream.Stream<() => Out> =>
+    Stream.callback<() => Out>((queue) =>
         Effect.gen(function* () {
             const current = MutableRef.make<{ readonly state: State; readonly args: Args }>({ state: initial, args });
             const set = (next: { readonly state?: State; readonly args?: Args }): void => {
@@ -56,24 +62,33 @@ const track = <Args, State, Out>(
                     clear?.();
                 }),
             );
-            const defer = yield* FiberMap.makeRuntime<never, 'onElapsed' | 'onFlush'>();
+            const defer = yield* FiberMap.makeRuntime<never, 'onElapsed' | 'onFlush' | 'onAnswer'>();
             const signal = yield* Effect.abortSignal;
             const apply = ({ state, emit = [], after, act }: Step<State, Out>): void => {
                 set({ state });
-                Queue.offerAllUnsafe(queue, emit);
+                Queue.offerAllUnsafe(
+                    queue,
+                    emit.map((out) => () => {
+                        UndefinedOr.map(onTaken, (step) => set({ state: step(MutableRef.get(current).state, out) }));
+                        UndefinedOr.map(onAnswer, () => later('onAnswer', Effect.andThen(microtask, microtask)));
+                        return out;
+                    }),
+                );
                 UndefinedOr.map(after, (wait) => later('onElapsed', Effect.sleep(wait)));
                 act?.();
             };
-            const later = (moment: 'onElapsed' | 'onFlush', wait: Effect.Effect<void>) =>
+            const run = (moment: 'onElapsed' | 'onFlush' | 'onAnswer'): void => {
+                const now = MutableRef.get(current);
+                UndefinedOr.map({ onElapsed, onFlush, onAnswer }[moment]?.(now.state, now.args), apply);
+            };
+            const later = (moment: Parameters<typeof run>[0], wait: Effect.Effect<void>) =>
                 defer(
                     moment,
-                    Effect.map(wait, () => {
-                        const now = MutableRef.get(current);
-                        UndefinedOr.map({ onElapsed, onFlush }[moment]?.(now.state, now.args), apply);
-                    }),
+                    Effect.map(wait, () => run(moment)),
                 );
             const refresh = (next: { readonly args?: Args }): void => {
                 set(next);
+                UndefinedOr.map(next.args, () => run('onAnswer'));
                 later('onFlush', Effect.yieldNow);
             };
             listeners.forEach(([target, steps, options]) => {
@@ -100,10 +115,13 @@ const track = <Args, State, Out>(
             refresh({});
             yield* changes.pipe(
                 Stream.runForEach((next) => Effect.sync(() => refresh({ args: next }))),
+                Effect.provideService(Scheduler.PreventSchedulerYield, onAnswer !== undefined),
                 Effect.forkScoped({ startImmediately: true }),
             );
         }),
     );
+
+const track = Object.assign(<Args, State, Out>(...given: Parameters<typeof reports<Args, State, Out>>): Stream.Stream<Out> => Stream.map(reports(...given), (report) => report()), { reports });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

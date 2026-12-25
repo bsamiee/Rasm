@@ -1,10 +1,10 @@
+import { Buffer } from '@rasm/harfbuzz/buffer';
+import { shape } from '@rasm/harfbuzz/shape';
+import { Subsetter } from '@rasm/harfbuzz/subsetter';
+import { SubsetFlags, SubsetSets } from '@rasm/harfbuzz/types';
 import { Array, Effect, Function, Match, Option, Record, Schema, String, Struct } from 'effect';
-import { Buffer, shape } from 'harfbuzzjs';
-import source subsetModule from 'harfbuzzjs/engine/harfbuzz-subset.wasm';
-import { SubsetFlags, SubsetSets } from 'harfbuzzjs/engine/types';
-import { Subsetter } from 'harfbuzzjs/subsetter';
 import { createWoff2Codec, type Woff2Codec } from 'woff2-codec';
-import { TypographyError } from '#/errors';
+import { TypesettingError } from '#/errors';
 import { FontFace } from '#/font/face';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -17,8 +17,8 @@ const CONTAINERS = { sfnt: (sfnt: Uint8Array) => sfnt, woff2: (sfnt: Uint8Array,
 
 const decodePlan = Schema.decodeEffect(FontFace.SubsetPlan);
 const FontSubset = Effect.gen(function* () {
-    const subsetter = yield* Effect.tryPromise({ try: () => Subsetter.instantiate(subsetModule), catch: TypographyError.from({ _tag: 'Unsupported' }, 'HarfBuzz subsetter') });
-    const codec = yield* Effect.acquireDisposable(Effect.tryPromise({ try: () => createWoff2Codec(), catch: TypographyError.from({ _tag: 'Unsupported' }, 'WOFF2 encoder') }));
+    const subsetter = yield* Effect.tryPromise({ try: () => Subsetter.instantiate(), catch: TypesettingError.from({ _tag: 'Unsupported' }, 'HarfBuzz subsetter') });
+    const codec = yield* Effect.acquireDisposable(Effect.tryPromise({ try: () => createWoff2Codec(), catch: TypesettingError.from({ _tag: 'Unsupported' }, 'WOFF2 encoder') }));
     return Effect.fnUntraced(function* (face: FontFace, given: (typeof FontFace.SubsetPlan)['Encoded']) {
         const plan = yield* decodePlan(given);
         const subject = face.name();
@@ -26,7 +26,7 @@ const FontSubset = Effect.gen(function* () {
         const sfnt = yield* Effect.scoped(
             Effect.gen(function* () {
                 const source = yield* Effect.acquireDisposable(Effect.sync(() => subsetter.createFace(face.sfnt.data, face.sfnt.index)));
-                const input = yield* Effect.acquireDisposable(Effect.fromOption(Option.fromUndefinedOr(subsetter.createInput()), () => TypographyError.of({ _tag: 'Unsupported' }, subject)));
+                const input = yield* Effect.acquireDisposable(Effect.fromOption(Option.fromUndefinedOr(subsetter.createInput()), () => TypesettingError.of({ _tag: 'Unsupported' }, subject)));
                 const unicodes = input.set(SubsetSets.UNICODE);
                 const glyphs = input.set(SubsetSets.GLYPH_INDEX);
                 const features = input.set(SubsetSets.LAYOUT_FEATURE_TAG);
@@ -71,16 +71,16 @@ const FontSubset = Effect.gen(function* () {
                     Record.toEntries(plan.axes),
                     ([tag, axis]) =>
                         Effect.filterOrFail(
-                            Effect.sync(() => Match.valueTags(axis, { Pinned: ({ value }) => input.pinAxisLocation(source, tag, value), Range: (range) => input.setAxisRange(source, tag, Option.getOrUndefined(range.min), Option.getOrUndefined(range.max), Option.getOrUndefined(range.default)) })),
+                            Effect.sync(() => Match.valueTags(axis, { Pinned: ({ value }) => input.pinAxisLocation(source, tag, value), Range: (range) => input.setAxisRange(source, tag, Record.map(Struct.pick(range, ['min', 'default', 'max']), Option.getOrUndefined)) })),
                             Function.identity,
-                            () => TypographyError.of({ _tag: 'Unsupported' }, `${String.trimEnd(tag)} axis of ${subject}`),
+                            () => TypesettingError.of({ _tag: 'Unsupported' }, `${String.trimEnd(tag)} axis of ${subject}`),
                         ),
                     { discard: true },
                 );
-                return yield* Effect.fromOption(Option.fromUndefinedOr(subsetter.subset(source, input)), () => TypographyError.of({ _tag: 'Unsupported' }, subject));
+                return yield* Effect.fromOption(Option.fromUndefinedOr(source.subset(input)), () => TypesettingError.of({ _tag: 'Unsupported' }, subject));
             }),
         );
-        return yield* Effect.try({ try: () => CONTAINERS[plan.container](sfnt, codec), catch: TypographyError.from({ _tag: 'Unsupported' }, `${plan.container} encoding of ${subject}`) });
+        return yield* Effect.try({ try: () => CONTAINERS[plan.container](sfnt, codec), catch: TypesettingError.from({ _tag: 'Unsupported' }, `${plan.container} encoding of ${subject}`) });
     });
 });
 

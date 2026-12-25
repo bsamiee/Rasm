@@ -1,10 +1,10 @@
 import type { RateLimitBindingOptions } from '@cloudflare/config/public';
 import { CacheControl } from '@rasm/http/message/cache-control';
 import { ResponsePolicy } from '@rasm/http/policy/response';
-import { Array, type ByteSize, Cron, Data, Duration, Number, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, type ByteSize, Cron, Data, Duration, Number, Option, Record, Result, Schema, String, Struct } from 'effect';
 import type { Entity } from 'effect/cluster';
-import { Reserved } from '#/app/reserved';
 import { HostingError } from '#/errors';
+import { ReservedNames } from '#/reserved-names';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -50,6 +50,15 @@ class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.Readon
         abortMultipartUpload: PositiveDuration,
         expire: Schema.optionalKey(Schema.Struct(Record.map(App.environments, () => Schema.optionalKey(BucketAges)))),
         infrequentAccess: Schema.optionalKey(BucketAges),
+        lock: Schema.optionalKey(Schema.Record(Schema.String, Schema.Duration.check(Schema.makeIsGreaterThan({ order: Duration.Order })(Duration.zero)))),
+        notify: Schema.optionalKey(
+            Schema.Record(
+                Schema.NonEmptyString,
+                Schema.NonEmptyArray(
+                    Schema.Struct({ actions: Schema.NonEmptyArray(Schema.Literals(['PutObject', 'CopyObject', 'CompleteMultipartUpload', 'DeleteObject', 'LifecycleDeletion'])), prefix: Schema.optionalKey(Schema.String), suffix: Schema.optionalKey(Schema.String), description: Schema.optionalKey(Schema.String) }),
+                ),
+            ),
+        ),
         cors: Schema.Struct({
             origins: Schema.NonEmptyArray(Schema.NonEmptyString),
             methods: Schema.NonEmptyArray(Schema.Literals(['GET', 'PUT', 'POST', 'DELETE', 'HEAD'])),
@@ -63,7 +72,7 @@ class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.Readon
 
     static readonly #decodeBucket = Schema.decodeResult(App.Bucket, { errors: 'all' });
     static readonly #decodeAccess = Schema.decodeResult(Schema.UndefinedOr(Access), { errors: 'all' });
-    static readonly #reservedVariables: ReadonlySet<string> = new Set(Record.values(Reserved.variables));
+    static readonly #reservedVariables: ReadonlySet<string> = new Set(Record.values(ReservedNames.variables));
 
     private constructor(props: Pick<App<E, A, S>, 'name' | 'env' | 'access' | 'schedules' | 'domains' | 'cache' | 'responses' | 'limits' | 'gracefulShutdownTimeout'>) {
         super(props);
@@ -124,7 +133,11 @@ class App<const E extends Record.ReadonlyRecord<string, Binding> = Record.Readon
         );
     }
 
-    storageName(environment: keyof typeof App.environments, variable: string, scope?: string) {
+    get webhookUrls() {
+        return Record.map(Record.filter(this.env, App.Binding.$is('Webhook')), ({ path }) => Option.map(Array.head(this.domains), (domain) => new URL(path, `https://${domain}`)));
+    }
+
+    bucketName(environment: keyof typeof App.environments, variable: string, scope?: string) {
         return scope === undefined ? this.resourceName(environment, variable) : this.resourceName('production', variable, scope);
     }
 

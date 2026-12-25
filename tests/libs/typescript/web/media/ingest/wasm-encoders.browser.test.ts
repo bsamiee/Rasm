@@ -1,6 +1,6 @@
 import { assert, layer } from '@effect/vitest';
 import { DecodedImage } from '@rasm/web-media/ingest/decoded-image';
-import { wasmEncoders } from '@rasm/web-media/ingest/wasm-encoders';
+import { WasmEncoders } from '@rasm/web-media/ingest/wasm-encoders';
 import { Array, Effect } from 'effect';
 import { samplePicture } from '#/sample-picture';
 
@@ -14,7 +14,7 @@ const stripes = samplePicture(
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(wasmEncoders)('encoders beside the canvas', (it) => {
+layer(WasmEncoders.layer)('encoders beside the canvas', (it) => {
     it.effect.each([
         { mime: 'image/jxl', offset: 0, signature: 'ff0a' },
         { mime: 'image/avif', offset: 4, signature: '6674797061766966' },
@@ -34,9 +34,9 @@ layer(wasmEncoders)('encoders beside the canvas', (it) => {
         'writes a lossless WebP that decodes to the pixels it was given, where a lossy one does not',
         Effect.fnUntraced(function* () {
             const { encode, sample } = yield* DecodedImage.decode((yield* stripes).canvas, 'stripes');
-            const pixels = (blob: Blob) => Effect.flatMap(DecodedImage.decode(blob, 'encoded'), ({ sample: read }) => Effect.map(read({ max: 64, colorSpace: 'srgb' }), ({ data }) => [...data]));
+            const pixels = (blob: Blob) => Effect.flatMap(DecodedImage.decode(blob, 'encoded'), ({ sample: read }) => Effect.map(read({ maxSize: 64, colorSpace: 'srgb' }), ({ data }) => [...data]));
             const [lossless, lossy] = yield* Effect.forEach(['lossless', 0.9] as const, (quality) => encode({ width: 64, mime: 'image/webp', quality, effort: 0 }).pipe(Effect.flatMap(({ blob }) => pixels(blob))));
-            const { data } = yield* sample({ max: 64, colorSpace: 'srgb' });
+            const { data } = yield* sample({ maxSize: 64, colorSpace: 'srgb' });
 
             assert.deepStrictEqual(lossless, [...data]);
             assert.notDeepEqual(lossy, [...data]);

@@ -146,6 +146,34 @@ describe('persistent handles', () => {
         ),
     );
 
+    it.effect.each([
+        { condition: 'ends after it', waited: 0 },
+        { condition: 'drops its own idle copy after it ended', waited: 9 },
+    ])('keeps what a server changed last where another one over the same store $condition', ({ waited }) =>
+        SampleServer.supervised(
+            Effect.fnUntraced(function* (settle: Effect.Effect<void>) {
+                const [scope, memory] = yield* Effect.all([Effect.scope, Layer.build(KeyValueStore.layerMemory)]);
+                const open = Effect.fnUntraced(function* () {
+                    const own = yield* Scope.fork(scope);
+                    const { client, server } = yield* SampleServer.connect((yield* jobs()).registrations, { store: Layer.succeedContext(memory), retention: Duration.seconds(RETENTION) }).pipe(Scope.provide(own));
+                    return { counts: Stream.runHead(server.states(Count)), ask: (name: 'get_count' | 'set_count', given: Schema.JsonObject) => client.callTool({ name, arguments: given }).pipe(Effect.map(SampleServer.lines), Effect.tap(settle)), close: Scope.close(own, Exit.void) };
+                });
+                const first = yield* open();
+                const [line] = yield* first.ask('set_count', { count: 1 });
+                const handle = yield* Effect.fromOption(SampleServer.issued(line));
+                const second = yield* open();
+                assert.deepStrictEqual(yield* second.counts, Option.some([1]));
+                yield* TestClock.adjust(Duration.seconds(2));
+                yield* first.ask('set_count', { count: 2, handle });
+                yield* first.close;
+                yield* TestClock.adjust(Duration.seconds(waited));
+                yield* settle;
+                yield* second.close;
+                assert.deepStrictEqual(yield* (yield* open()).ask('get_count', { handle }), ['2']);
+            }),
+        ),
+    );
+
     it.live(
         'keeps the newest state where an earlier write is still under way at shutdown',
         Effect.fnUntraced(function* () {

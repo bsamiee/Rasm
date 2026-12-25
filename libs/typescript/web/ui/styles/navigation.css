@@ -5,7 +5,7 @@
 
     [data-app-shell] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-block-size: 100dvb; }
 
-    [data-app-shell-header] { position: sticky; inset-block-start: 0; z-index: var(--layer-sticky); background: var(--color-canvas); }
+    [data-app-shell-header] { position: sticky; inset-block-start: 0; z-index: var(--z-index-sticky); background: var(--color-canvas); }
 
     :is([data-app-shell-main], [data-app-shell-footer], [data-app-shell-main] [id], [data-app-shell-footer] [id]) { scroll-margin-block-start: var(--app-shell-sticky, 0); }
 

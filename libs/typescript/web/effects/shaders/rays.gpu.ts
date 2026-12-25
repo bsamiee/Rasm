@@ -1,4 +1,5 @@
 import { d, std } from 'typegpu';
+import { Domain } from '#/shaders/domain.gpu';
 import { Program } from '#/shaders/program.gpu';
 import { Random } from '#/shaders/random.gpu';
 import { Site } from '#/shaders/site.gpu';
@@ -6,11 +7,12 @@ import { Site } from '#/shaders/site.gpu';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Rays = Program.field({
-    params: { origin: [-0.6, 0.62], angle: -50, spread: 46, softness: 0.7, density: 5, sharpness: 2.6, falloff: 0.7, speed: 0.1, haze: 0.12 },
+    params: { origin: [-0.1, -0.12], angle: -50, spread: 46, softness: 0.7, density: 5, sharpness: 2.6, falloff: 0.7, speed: 0.1, haze: 0.12 },
+    moves: ['speed'],
     quality: 0.6,
     draw: (p, params) => {
         'use gpu';
-        const from = p.sub(params.origin);
+        const from = p.sub(Domain.point(params.origin));
         const far = std.length(from);
         const bearing = from.div(std.max(far, 1e-4));
         const aim = std.radians(params.angle);

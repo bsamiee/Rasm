@@ -1,6 +1,7 @@
 import { Array, Number, Option } from 'effect';
+import type { Blob } from '#/engine/blob';
+import { Face as EngineFace } from '#/engine/face';
 import { exports, hb_untag, language_from_string, language_to_string } from '#/engine/helpers';
-import { type Blob, Face as EngineFace } from '#/engine/index';
 import { Memory } from '#/memory';
 import { Symbols } from '#/symbols';
 
@@ -69,6 +70,24 @@ class Face extends EngineFace {
     }
 
     // --- [LAYOUT]
+
+    hasGlyphClasses(): boolean {
+        return wasm.hb_ot_layout_has_glyph_classes(this.ptr) !== 0;
+    }
+
+    opticalSize(): { readonly designSize: number; readonly subfamily: { readonly id: number; readonly nameId: number; readonly rangeStart: number; readonly rangeEnd: number } | undefined } | undefined {
+        return memory.outputs(wasm.hb_ot_layout_get_size_params, [this.ptr], 5, (held) => {
+            const [designSize = 0, id = 0, nameId = 0, rangeStart = 0, rangeEnd = 0] = new Uint32Array(held);
+            return { designSize: designSize / 10, subfamily: id === 0 ? undefined : { id, nameId, rangeStart: rangeStart / 10, rangeEnd: rangeEnd / 10 } };
+        });
+    }
+
+    requiredFeature(table: LayoutTable, script: number, language: number): { readonly index: number; readonly tag: string } | undefined {
+        return memory.outputs(wasm.hb_ot_layout_language_get_required_feature, [this.ptr, Memory.tag(table), script, language], 2, (held) => {
+            const [index = 0, tag = 0] = new Uint32Array(held);
+            return { index, tag: hb_untag(tag) };
+        });
+    }
 
     selectTableScript(table: LayoutTable, scripts: readonly string[]): { readonly index: number; readonly tag: string; readonly requested: boolean } | undefined {
         return memory.words(2 + scripts.length, (pointer, view) => {

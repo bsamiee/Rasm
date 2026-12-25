@@ -6,7 +6,7 @@
     "devDependencies": {
         "@effect/vitest": "catalog:",
         "@quran.ws/text": "catalog:",
-        "@rasm/format": "workspace:*",
+        "@rasm/intl": "workspace:*",
         "@rasm/quran": "workspace:*",
         "@rasm/search": "workspace:*",
         "@types/node": "catalog:",

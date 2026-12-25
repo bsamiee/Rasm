@@ -8,7 +8,7 @@ import { expect } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const props = { audio: MediaAsset.cases.audio.make({ mime: 'audio/wav', duration: Duration.seconds(4), type: 'audio/wav', peaks: Uint8Array.of(0, 255, 128, 0), poster: [] }), src: '/narration.wav', label: 'Narration' };
+const props = { audio: MediaAsset.cases.audio.make({ mime: 'audio/wav', duration: Duration.seconds(4), type: 'audio/wav', peaks: Uint8Array.of(0, 255, 128, 0) }), src: '/narration.wav', label: 'Narration' };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -1,11 +1,18 @@
-import { Array, Effect, Match, Optic, Option, Schema, SchemaIssue, String, Struct } from 'effect';
+import { layerLocalStorage } from '@effect/platform-browser/BrowserKeyValueStore';
+import { Array, Effect, Equal, Function, Match, Optic, Option, Result, Schema, SchemaIssue, Stream, String, Struct } from 'effect';
+import { SecureRandom } from 'effect/crypto';
 import { FetchHttpClient, type HttpClientError } from 'effect/http';
 import { type HttpApi, HttpApiClient, type HttpApiEndpoint, type HttpApiGroup } from 'effect/http-api';
-import { Command, UiSchema } from 'effect/ui';
+import { KeyValueStore } from 'effect/persistence';
+import { Command, Component, Mount, UiSchema } from 'effect/ui';
 import { Api, type PlacementConflictError, type PreconditionFailedError, type UploadRefusedError } from '#/model/api';
 import { Asset } from '#/model/asset';
 import type { Placement } from '#/model/placement';
 import { Portfolio, PortfolioComposition } from '#/model/portfolio';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const EDITS = 'portfolio/draft';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -50,6 +57,10 @@ const SaveDraftOutcome = UiSchema.TaggedEnum({ Saved: { portfolio: portfolioCode
 
 const DeleteAssetOutcome = Schema.TaggedUnion({ Deleted: { id: Asset.Id }, Failed: { error: RequestError } });
 
+const RestoredEdits = Schema.Struct({ draft: Draft, conflict: Schema.NullOr(RequestError) });
+
+const UnsavedEdits = Schema.Struct({ portfolio: Portfolio.Stored, revision: Schema.Natural });
+
 const DiscardUploadOutcome = Schema.TaggedUnion({ Discarded: { upload: Api.Recovery }, Failed: { upload: Api.Recovery, error: RequestError } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -78,6 +89,17 @@ const updatePortfolio =
 const isPendingUpload = ({ status }: typeof UploadItem.Type): boolean => !UploadStatus.guards.Done(status);
 
 const encodePortfolio = Schema.encodeEffect(Portfolio);
+const decodePortfolio = Schema.decodeEffect(Portfolio);
+
+const unsavedEdits = <A, E>(use: (store: KeyValueStore.SchemaStore<typeof UnsavedEdits>) => Effect.Effect<A, E>) =>
+    KeyValueStore.KeyValueStore.use((store) => use(KeyValueStore.toSchemaStore(store, UnsavedEdits))).pipe(
+        Effect.provide(layerLocalStorage),
+        Effect.catchDefect((cause) => Effect.fail(new KeyValueStore.KeyValueStoreError({ method: 'open', message: 'Browser refuses storage', cause }))),
+    );
+const dropEdits = Effect.ignore(
+    unsavedEdits(({ remove }) => remove(EDITS)),
+    { log: 'Warn' },
+);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -96,6 +118,7 @@ const EditorState = {
     SaveDraftOutcome,
     DeleteAssetOutcome,
     DiscardUploadOutcome,
+    RestoredEdits,
     LoadDraft: Command.make('Editor.LoadDraft', { args: {} }, () =>
         request(
             (api) => Effect.map(api.documents.draft({}), ({ body, headers }) => DraftLoad.Loaded({ draft: { portfolio: body.portfolio, saved: body.portfolio, assets: body.assets, revision: headers['draft-etag'] } })),
@@ -107,10 +130,46 @@ const EditorState = {
             (api) =>
                 encodePortfolio(portfolio).pipe(
                     Effect.flatMap((payload) => (publish ? api.documents.publish : api.documents.save)({ payload, headers: { 'if-match': revision } })),
+                    Effect.tap(dropEdits),
                     Effect.map(({ headers }) => SaveDraftOutcome.Saved({ portfolio, assets, revision: headers['draft-etag'], publish })),
                 ),
             (error) => SaveDraftOutcome.Failed({ error, portfolio }),
         ),
+    ),
+    KeepEdits: Mount.make('Editor.KeepEdits', { args: { draft: Schema.NullOr(Draft) } }, (_node, _initial, changes) =>
+        changes.pipe(
+            Stream.runForEach(({ draft }) =>
+                draft === null || draft.portfolio === draft.saved
+                    ? Effect.void
+                    : encodePortfolio(draft.portfolio).pipe(
+                          Effect.flatMap((portfolio) => unsavedEdits(({ set }) => set(EDITS, { portfolio, revision: draft.revision }))),
+                          Effect.ignore({ log: 'Warn' }),
+                      ),
+            ),
+            Effect.as(Component.noop),
+        ),
+    ),
+    RestoreEdits: Command.make('Editor.RestoreEdits', { args: { draft: Draft } }, ({ draft }) =>
+        Effect.gen(function* () {
+            const { portfolio, revision } = yield* Effect.flatMap(
+                unsavedEdits(({ get }) => get(EDITS)),
+                Effect.fromOption,
+            );
+            const edited = yield* Effect.provideService(decodePortfolio(portfolio), Asset.Library, draft.assets).pipe(Effect.result);
+            return Result.match(edited, {
+                onFailure: ({ issue }) => RestoredEdits.make({ draft, conflict: RequestError.cases.SchemaError.make({ issue }) }),
+                onSuccess: (restored) => (Equal.equals(restored, draft.saved) ? null : RestoredEdits.make({ draft: { ...draft, portfolio: restored, revision }, conflict: revision === draft.revision ? null : RequestError.cases.PreconditionFailedError.make({ revision: draft.revision }) })),
+            });
+        }).pipe(Effect.orElseSucceed(() => null)),
+    ),
+    DropEdits: Command.make('Editor.DropEdits', { args: {} }, () => Effect.as(dropEdits, Component.noop)),
+    MakeIds: Command.make('Editor.MakeIds', { args: { count: Schema.Int } }, ({ count }) =>
+        SecureRandom.SecureRandom.use((random) =>
+            Effect.forEach(
+                Array.makeBy(count, () => random.uuidV7()),
+                Function.identity,
+            ),
+        ).pipe(Effect.provide(SecureRandom.layerWebCrypto)),
     ),
     DeleteAsset: Command.make('Editor.DeleteAsset', { args: { id: Asset.Id } }, ({ id }) =>
         request(

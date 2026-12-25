@@ -47,7 +47,7 @@ const inspectPoint = Effect.fnUntraced(function* (target: ApplicationInterface, 
 
 // --- [WAITING]
 
-const isShown = ({ tree }: InterfaceOutline) => tree.sequence > 0 || tree.elements.some((element) => element._tag === 'container' && !InterfaceOutline.Kinds.menus(element.kind));
+const isShown = ({ tree }: InterfaceOutline) => tree.sequence > 0 || tree.elements.some((element) => element._tag === 'container' && !InterfaceOutline.Kinds.isMenu(element.kind));
 const awaitChange = Effect.fnUntraced(function* (target: ApplicationInterface, before: Option.Option<InterfaceOutline>, bound: Duration.Duration) {
     const client = yield* AutomationClient;
     const { instance } = target.watched;
@@ -55,11 +55,11 @@ const awaitChange = Effect.fnUntraced(function* (target: ApplicationInterface, b
     const attempt = (event: ReadAfterEvent['event']) =>
         read(event).pipe(
             Effect.asSome,
-            Effect.catchIf(AutomationError.hasReason('unanswered'), () => Effect.succeedNone),
+            Effect.catchIf(AutomationError.hasReason('unanswered', 'unresponsive', 'circuitOpen'), () => Effect.succeedNone),
         );
     const wakes = yield* Queue.unbounded<ReadAfterEvent['event']>();
     yield* Stream.merge(
-        client.changes.pipe(
+        client.events.pipe(
             Stream.filter((event) => event.instance === instance && event.change._tag !== 'started'),
             Stream.map(Option.some),
         ),
@@ -188,7 +188,7 @@ const inspectTree = Effect.fnUntraced(function* (target: ApplicationInterface, g
     const remembered = yield* remember(target, merged, rememberedNodes);
     const root = Option.flatMap(focus, (node) => (node.live ? shown.get(node.element.ref) : Option.none()));
     const { cursor, tool } = read.tree.pointer ?? {};
-    const cursorTools = cursor?._tag === 'custom' ? Option.toArray(read.map.cursor(cursor.digest)).flatMap(Record.keys) : [];
+    const cursorTools = cursor?._tag === 'custom' ? Option.toArray(read.map.toolsWithCursor(cursor.digest)).flatMap(Record.keys) : [];
     const next = Option.gen(function* () {
         const { ref, count } = yield* Option.filter(reading, InterfaceTree.Scope.isAnyOf(['rows']));
         const { element } = yield* shown.get(ref);

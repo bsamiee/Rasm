@@ -57,6 +57,8 @@ class StructureElement extends Schema.Opaque<StructureElement>()(
 
     static readonly flatten = (forest: readonly StructureNode[]): readonly StructureElement[] => forest.filter(Node.guards.Element).flatMap((node) => [node, ...StructureElement.flatten(node.kids)]);
 
+    static readonly relocate = (roots: readonly StructureElement[], place: { readonly page: (index: number) => Option.Option<number>; readonly object: (number: number) => number }): readonly StructureElement[] => roots.flatMap((root) => relocated(root, place)).filter(Node.guards.Element);
+
     static readonly elements = Optic.makeOptional<Array.NonEmptyReadonlyArray<StructureElement>, readonly Omit<StructureElement, 'kids'>[]>(
         (roots) => Result.succeed(StructureElement.flatten(roots).map(Struct.omit(['kids']))),
         (replaced, roots) => {
@@ -233,6 +235,16 @@ const rebuilt = (pending: readonly Omit<StructureElement, 'kids'>[], node: Struc
     const [left, kids] = Array.mapAccum(node.kids, pending.slice(1), (rest, kid): readonly [readonly Omit<StructureElement, 'kids'>[], StructureNode] => (Node.guards.Element(kid) ? rebuilt(rest, kid) : [rest, kid]));
     return [left, StructureElement.make({ ...(pending[0] ?? node), kids })];
 };
+
+const relocated = (node: StructureNode, place: { readonly page: (index: number) => Option.Option<number>; readonly object: (number: number) => number }): readonly StructureNode[] =>
+    Node.match(node, {
+        Element: (element) => {
+            const kids = element.kids.flatMap((kid) => relocated(kid, place));
+            return kids.length === 0 && element.kids.length > 0 ? [] : [StructureElement.make({ ...element, kids })];
+        },
+        Content: ({ page: from, mcid, stream }) => Option.toArray(place.page(from)).map((at) => Content.make({ page: at, mcid, stream: Option.map(stream, place.object) })),
+        Object: ({ page: from, object }) => Option.toArray(place.page(from)).map((at) => Referenced.make({ page: at, object: place.object(object) })),
+    });
 
 // --- [READING]
 

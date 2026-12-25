@@ -1,4 +1,4 @@
-import { Array, Data, Equal, Hash, Option } from 'effect';
+import { Array, Data, Equal, Hash, Option, Struct } from 'effect';
 import type { Node, Stmt, Word } from 'sh-syntax';
 import type { Arguments } from '#/analysis/arguments';
 import type { CommandWord } from '#/analysis/command-word';
@@ -41,6 +41,10 @@ class Invocation extends Data.Class<{
         return Hash.hash(this.words);
     }
 
+    [Equal.symbol](that: Equal.Equal): boolean {
+        return that instanceof Invocation && Struct.keys<Invocation>(this).every((key) => key === 'arguments' || Equal.equals(this[key], that[key]));
+    }
+
     get name(): Option.Option<string> {
         return 'name' in this.program ? Option.some(this.program.name) : Option.none();
     }
@@ -75,8 +79,8 @@ class Invocation extends Data.Class<{
         return Option.all(this.words.slice(1).map(({ text }) => text));
     }
 
-    operand(at = 0): Option.Option<string> {
-        return Option.flatMap(Array.get(this.arguments.operands, at), ({ word }) => word.text);
+    operand(index = 0): Option.Option<string> {
+        return Option.flatMap(Array.get(this.arguments.operands, index), ({ word }) => word.text);
     }
 
     // --- [FLAGS]

@@ -1,8 +1,4 @@
-@property --clip-bottom { inherits: true; initial-value: 0; syntax: '<length>'; }
-
-@property --clip-left { inherits: true; initial-value: 0; syntax: '<length>'; }
-
-@property --clip-right { inherits: true; initial-value: 0; syntax: '<length>'; }
+@property --arrival { inherits: true; initial-value: 1; syntax: '<number>'; }
 
 @property --drag-x { inherits: true; initial-value: 0; syntax: '<length>'; }
 
@@ -15,6 +11,10 @@
 @property --pointer-y { inherits: true; initial-value: 0; syntax: '<number>'; }
 
 @property --pointer-near { inherits: true; initial-value: 0; syntax: '<number>'; }
+
+@property --pointer-velocity-x { inherits: true; initial-value: 0; syntax: '<number>'; }
+
+@property --pointer-velocity-y { inherits: true; initial-value: 0; syntax: '<number>'; }
 
 @property --pointer-present { inherits: true; initial-value: 0; syntax: '<number>'; }
 
@@ -35,6 +35,14 @@
 /* --- [MOTION] ----------------------------------------------------------------------- */
 
 @layer motion {
+    [data-arrival] {
+        --arrival: 1;
+
+        animation: arrival var(--motion-spatial-slow) both;
+
+        &:is([data-starting-style], [data-starting-style] *) { --arrival: 0; animation: none; }
+    }
+
     [data-phase] {
         --phase-length: var(--phase-duration, var(--motion-cycle, 4s));
 
@@ -70,6 +78,8 @@
 
         &:is([data-press-held='true'], :active:not([data-press-held])) { --press: var(--motion-travel); transition-timing-function: var(--press-easing, var(--motion-spatial-fast-easing)); transition-duration: var(--press-duration, var(--motion-spatial-fast-duration)); }
     }
+
+    @keyframes arrival { 0% { --arrival: 0; } }
 
     @keyframes phase { 100% { --phase: 1; } }
 }

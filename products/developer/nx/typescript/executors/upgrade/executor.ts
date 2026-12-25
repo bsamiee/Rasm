@@ -31,13 +31,12 @@ const read = (map: CST.Token | undefined) => {
 const select = (token: CST.Token | undefined): readonly (ReturnType<typeof read>[number] & { readonly kind: (typeof KINDS)[string] })[] =>
     token?.type === 'document'
         ? select(token.value)
-        : read(token).flatMap((section) =>
-              Match.value(section.name).pipe(
-                  Match.when('catalogs', () => read(section.token).flatMap((catalog) => read(catalog.token).map((row) => ({ ...row, kind: 'catalog' as const })))),
-                  Match.when('workspaces', () => select(section.token)),
-                  Match.orElse((name) => Option.match(Record.get(KINDS, name), { onNone: () => [], onSome: (kind) => read(section.token).map((row) => ({ ...row, kind })) })),
-              ),
-          );
+        : read(token).flatMap(({ name, token: section }) => {
+              const groups = name === 'catalogs' ? read(section).map(Struct.get('token')) : [section];
+              const kind = name === 'catalogs' ? 'catalog' : KINDS[name];
+              const rows = groups.flatMap(read).flatMap((row) => (kind === undefined ? [] : [{ ...row, kind }]));
+              return name === 'workspaces' ? select(section) : rows;
+          });
 
 const scalar = (token: CST.Token) => Option.fromNullishOr(CST.resolveAsScalar(token)).pipe(Option.map(({ value }) => value));
 

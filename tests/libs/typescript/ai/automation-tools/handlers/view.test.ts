@@ -257,7 +257,7 @@ it.effect('refuses an object where no renderer draws it', () =>
 
 it.effect('shows the object a renderer draws under its title and scaled size', () =>
     Effect.gen(function* () {
-        const { call, target: choose } = yield* viewing({ toolkit: { render: ({ name }, id) => Effect.succeed({ image: Uint8Array.of(137, 80, 78, 71), title: `${name} · ${id}` }) }, client: { scale: ({ image }) => Effect.succeed({ png: image.toReversed(), width: 117, height: 43 }) } });
+        const { call, target: choose } = yield* viewing({ toolkit: { render: ({ application: { name } }, id) => Effect.succeed({ image: Uint8Array.of(137, 80, 78, 71), title: `${name} · ${id}` }) }, client: { scale: ({ image }) => Effect.succeed({ png: image.toReversed(), width: 117, height: 43 }) } });
         yield* choose;
         const { value, content } = yield* call('view', { of: 'object', id: 'rectangle' });
         assert.deepStrictEqual(value, { object: { title: 'Sketchbook · rectangle', width: 117, height: 43 } });

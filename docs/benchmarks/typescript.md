@@ -88,9 +88,9 @@ Benchmarks answer whether an event somebody waits on got slower:
 
 Workloads measure public Rasm operations over inputs shaped like production data:
 - Each `work` calls a Rasm export, and a case timing a dependency alone has no row, as the dependency owns that cost
-- Catalog aliases resolving a dependency name to a Rasm build (`harfbuzzjs` to `@rasm/harfbuzz`) make its cases Rasm operations
-- Fixtures come from pinned `fixtures/` corpora (stylesheets, ICC profiles), catalog packages (Material Symbols, fonts), or domain-shaped generators
-- Corpora read from the live tree (`git ls-files`) change with every commit, so a refresh copies them into `fixtures/` and starts a new series
+- Inputs come from repository files at a pinned commit, `fixtures/` (ICC profiles), catalog packages (fonts), or domain-shaped generators
+- `extractCorpus(folder, commit)` of `@rasm/bench/extract-corpus` reads a folder as a commit held it, as the live tree changes with every commit
+- Corpora are extracted inside the checkout, as a glob over files outside the working folder lists each folder up to their common parent
 - Benchmark config sets `seed: 'bench'`. Generators split the `random` fixture per input with `random.fork(<label>)`
 - Each family runs at least 2 sizes a decade apart, the larger one an input somebody has, so fixed cost and growth show apart. Time over sizes takes at least 4 where the curve itself is the question
 - Growth bounds a count can state are assertions in the subject's cached `test` suite, and drift between revisions is the paired comparison's job
@@ -175,6 +175,7 @@ Raw samples reach the gate through one path:
 - Vitest reports go to `outputDir`, and harness reports to `.artifacts/bench/<ecosystem>/<suite>.json`
 - Vitest's `writeResult` and `bench.from()` baselines stay unused, as the merge base is the one reference
 - Harnesses outside Vitest hand `runBenchmarks` one function per suite returning `Suite` rows, which the gate merges by round
+- Suites start each program with `environment`, the variables of the run with paths below head pointing into the measured checkout
 
 Merge-base side:
 - Base checkouts install their own `node_modules`, as pnpm's relative workspace links in head's resolve back into head sources
@@ -282,13 +283,14 @@ Each row names who waits, and the production change that turns it red in `wall_n
 |  [41]   | `HtmlRenderer.render`                       | Visitor of a portfolio                       | Page rendered or serialized twice                               |
 |  [42]   | `ingestFile`                                | Person uploading a photograph                | Second decode of the whole picture                              |
 |  [43]   | `listbox.mount`, `listbox.setProps`         | Opening and reordering a list                | Nodes replaced in place of moved                                |
-|  [44]   | `Chart.of` as SVG, as canvas                | Dashboard whose data changed                 | Unchanged marks drawn again                                     |
-|  [45]   | `Chart.live`                                | Each frame a person watches a live price     | Scene compiled twice a frame                                    |
-|  [46]   | `switcher.open`, `switcher.type`            | Shortcut to drawn tabs, keystroke to results | Index rebuilt per keystroke, or cards drawn past the strip      |
-|  [47]   | `oxlint`, `stylelint`                       | Each save and check                          | Rule visiting more nodes, references read per sheet             |
-|  [48]   | `graph`, `affected`, `sync`                 | Every `nx` command                           | Plugin reading more files, or missing its cache                 |
-|  [49]   | `conformance`                               | Each check                                   | Rule walking the graph twice                                    |
-|  [50]   | `cache`, `batch`                            | Fresh checkouts and cold builds              | Outputs widened, copied twice, or setup repeated per task       |
-|  [51]   | `hk`                                        | Person after each edit                       | Step added or widened                                           |
-|  [52]   | `view` in Photoshop                         | Each look an agent takes at a document       | Frame encoded twice                                             |
-|  [53]   | `typecheck`                                 | Editor and check                             | Type that expands (`type_instantiations`)                       |
+|  [44]   | `chart` as SVG, as canvas                   | Dashboard whose data changed                 | Unchanged marks drawn again                                     |
+|  [45]   | `chart` with `feed`                         | Each frame a person watches a live price     | Scene compiled twice a frame                                    |
+|  [46]   | `downsample rows`                           | Person zooming into a long series            | Levels of a row read again for each extreme                     |
+|  [47]   | `switcher.open`, `switcher.type`            | Shortcut to drawn tabs, keystroke to results | Index rebuilt per keystroke, or cards drawn past the strip      |
+|  [48]   | `oxlint`, `stylelint`                       | Each save and check                          | Rule visiting more nodes, references read per sheet             |
+|  [49]   | `graph`, `affected`, `sync`                 | Every `nx` command                           | Plugin reading more files, or missing its cache                 |
+|  [50]   | `conformance`                               | Each check                                   | Rule walking the graph twice                                    |
+|  [51]   | `cache`, `batch`                            | Fresh checkouts and cold builds              | Outputs widened, copied twice, or setup repeated per task       |
+|  [52]   | `hk`                                        | Person after each edit                       | Step added or widened                                           |
+|  [53]   | `view` in Photoshop                         | Each look an agent takes at a document       | Frame encoded twice                                             |
+|  [54]   | `typecheck`                                 | Editor and check                             | Type that expands (`type_instantiations`)                       |

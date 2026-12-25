@@ -1,10 +1,46 @@
 import { assert, type Vitest } from '@effect/vitest';
 import { ObjectInfo } from '@rasm/object-storage/object-info';
+import { PresignedUrl } from '@rasm/object-storage/presigned-url';
 import { ObjectStorage } from '@rasm/object-storage/storage';
-import { Array, Bytes, ByteSize, Effect, Option, Stream, Struct } from 'effect';
+import { Arbitrary, Array, Bytes, ByteSize, Effect, Option, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Digest, SecureRandom } from 'effect/crypto';
+import { Hex } from 'effect/encoding';
 import { HttpServerRequest, HttpServerResponse } from 'effect/http';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const PART = ByteSize.toNumberUnsafe(ByteSize.mebibytes(5));
+const ABSENT = '"absent"';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Step = Schema.TaggedUnion({
+    Put: { key: Schema.Natural, writers: Schema.Literals([1, 2, 3]), condition: Schema.Literals(['None', 'Create', 'Current', 'Superseded']) },
+    Copy: { source: Schema.Natural, target: Schema.Natural, create: Schema.Boolean },
+    Delete: { keys: Schema.Array(Schema.Natural).check(Schema.isMaxLength(3)) },
+    Upload: { key: Schema.Natural, resumed: Schema.Boolean, completion: Schema.Literals(['Answered', 'Repeated', 'Refused']) },
+});
+
+interface Held {
+    readonly digest: string;
+    readonly etag?: string | undefined;
+    readonly superseded?: string | undefined;
+}
+
+interface Provided<R> {
+    readonly attributes?: readonly (keyof typeof ObjectInfo.Attributes.fields)[];
+    readonly conditionalCopy?: boolean;
+    readonly deleteLimit?: number;
+    readonly refused: readonly string[];
+    readonly apart?: readonly string[];
+    readonly runs?: number;
+    readonly observe: (prefix: string) => Effect.Effect<Record.ReadonlyRecord<string, { readonly body: Uint8Array; readonly etag?: string | undefined }>, never, ObjectStorage | R>;
+    readonly upload?: (key: string, file: Blob, options: Omit<typeof Step.cases.Upload.Type, '_tag' | 'key'>) => Effect.Effect<boolean, never, ObjectStorage | R>;
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const digestOf = (body: Uint8Array) => Digest.Digest.use((digester) => digester.digest(Digest.sha256, body)).pipe(Effect.map(Hex.encode), Effect.provide(Digest.layerWebCrypto));
 
 const read = (key: string, options?: Parameters<ObjectStorage['Service']['get']>[1]) =>
     ObjectStorage.use(({ get }) => get(key, options)).pipe(
@@ -25,28 +61,128 @@ const serve = (key: string, init: RequestInit = {}) =>
         ),
     );
 
+const take = <R>({ prefix, keys, observe, upload, conditionalCopy = true }: Provided<R> & { readonly prefix: string; readonly keys: readonly string[] }) => {
+    const keyAt = (at: number) => keys[at % keys.length] ?? '';
+    const found = observe(prefix).pipe(Effect.flatMap((objects) => Effect.all(Record.map(objects, ({ body, etag }) => Effect.map(digestOf(body), (digest) => ({ digest, etag }))))));
+    return Effect.fnUntraced(function* (model: Record.ReadonlyRecord<string, Held>, step: typeof Step.Type, index: number) {
+        const storage = yield* ObjectStorage;
+        const next = yield* Step.match(step, {
+            Put: Effect.fnUntraced(function* ({ key: at, writers, condition }) {
+                const key = keyAt(at);
+                const { [key]: before } = model;
+                const { options, expected } = {
+                    None: { options: {}, expected: writers },
+                    Create: { options: { ifNoneMatch: '*' as const }, expected: before === undefined ? 1 : 0 },
+                    Current: { options: { ifMatch: before?.etag ?? ABSENT }, expected: before === undefined ? 0 : 1 },
+                    Superseded: { options: { ifMatch: before?.superseded ?? ABSENT }, expected: before !== undefined && before.superseded === before.etag ? 1 : 0 },
+                }[condition];
+                const bodies = Array.makeBy(writers, (writer) => new TextEncoder().encode(`body ${index}.${writer}`));
+                const [stored, refused] = yield* Effect.partition(bodies, (body) => Effect.zipWith(storage.put(key, body, options), digestOf(body), ({ etag }, digest) => ({ digest, etag })), { concurrency: 'unbounded' });
+                assert.deepStrictEqual([stored.length, Array.dedupe(refused.map(({ reason }) => reason._tag))], [expected, expected === writers ? [] : ['PreconditionFailed']], `writers of ${key} let through, and why the others were not`);
+                assert.lengthOf(Array.dedupe(stored.map(Struct.get('etag'))), stored.length, `ETags answered to ${stored.length} writers of ${key}`);
+                const { [key]: held } = yield* found;
+                const last = Option.orElse(
+                    Array.findFirst(stored, ({ digest }) => digest === held?.digest),
+                    () => Array.head(stored),
+                );
+                return Option.match(last, { onNone: () => model, onSome: (written) => ({ ...model, [key]: { ...written, superseded: before?.etag } }) });
+            }),
+            Copy: Effect.fnUntraced(function* ({ source, target, create }) {
+                const from = keyAt(source);
+                const to = keyAt(target);
+                const { [from]: copied, [to]: before } = model;
+                const creating = create && conditionalCopy;
+                const answer = yield* Effect.result(storage.copy(from, to, { contentType: 'text/csv', ...(creating && { ifNoneMatch: '*' }) }));
+                const expected = creating && before !== undefined ? 'PreconditionFailed' : undefined;
+                assert.strictEqual(Option.getOrUndefined(Result.getFailure(answer))?.reason._tag, copied === undefined ? 'NotFound' : expected, `copy of ${from} to ${to}`);
+                return Result.match(answer, { onFailure: () => model, onSuccess: ({ etag }) => ({ ...model, [to]: { digest: copied?.digest ?? '', etag, superseded: before?.etag } }) });
+            }),
+            Delete: ({ keys: at }) => {
+                const gone = new Set(at.map(keyAt));
+                return Effect.as(
+                    storage.delete([...gone]),
+                    Record.filter(model, (_, key) => !gone.has(key)),
+                );
+            },
+            Upload:
+                upload === undefined
+                    ? () => Effect.succeed(model)
+                    : Effect.fnUntraced(function* ({ key: at, completion, resumed }) {
+                          const key = keyAt(at);
+                          const file = Bytes.concat([new Uint8Array(PART), Uint8Array.of(index)]);
+                          const stored = yield* upload(key, new Blob([file]), { completion, resumed });
+                          assert.strictEqual(stored, model[key] === undefined && completion !== 'Refused', `upload to ${key} went through`);
+                          return stored ? { ...model, [key]: { digest: yield* digestOf(file), etag: (yield* found)[key]?.etag } } : model;
+                      }),
+        });
+        const held = yield* found;
+        const stated = Record.map(next, ({ digest, etag }, key) => ({ digest, etag: held[key]?.etag === undefined ? undefined : etag }));
+        assert.deepStrictEqual(held, stated, `objects a second client finds after step ${index}, ${step._tag}`);
+        return next;
+    });
+};
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
-const storageCases = (
-    it: Vitest.MethodsNonLive<ObjectStorage>,
-    { attributes = Struct.keys(ObjectInfo.Attributes.fields), conditionalCopy = true, deleteLimit = 1 }: { readonly attributes?: readonly (keyof typeof ObjectInfo.Attributes.fields)[]; readonly conditionalCopy?: boolean; readonly deleteLimit?: number } = {},
-) => {
+const storageCases = <R = never>(it: Vitest.MethodsNonLive<ObjectStorage | R>, provided: Provided<R>) => {
+    const { attributes = Struct.keys(ObjectInfo.Attributes.fields), conditionalCopy = true, deleteLimit = 1, apart = [], runs = 25 } = provided;
+
+    it.effect.prop(
+        'holds for a second client what a plain record holds, after any writes, copies, removals and uploads',
+        { steps: Arbitrary.array(Arbitrary.schema(Step), { minLength: 1, maxLength: 8 }) },
+        Effect.fnUntraced(function* ({ steps }) {
+            const prefix = `${SecureRandom.uuidV7Unsafe()}/`;
+            const keys = ['a', 'b/c', "b/d e+%2F!'()*.txt", ...apart].map((key) => `${prefix}${key}`);
+            yield* Effect.reduce(steps, () => Record.empty<string, Held>(), take({ ...provided, prefix, keys }));
+        }),
+        { arbitrary: { runs } },
+    );
+
+    it.effect.each(provided.refused.map((key) => ({ key })))(
+        'refuses key $key in every operation, and does nothing of what it was asked with it',
+        Effect.fnUntraced(function* ({ key }) {
+            const storage = yield* ObjectStorage;
+            yield* storage.put('refused/held', 'held');
+            yield* Effect.forEach(
+                [storage.sign(PresignedUrl.Request.cases.DeleteObject.make({ key })), storage.abortUpload(key, 'upload'), storage.head(key), storage.get(key), storage.put(key, 'replacement'), storage.copy('refused/held', key), storage.copy(key, 'refused/copied'), storage.delete(['refused/held', key])],
+                (attempt) =>
+                    attempt.pipe(
+                        Effect.asVoid,
+                        Effect.flip,
+                        Effect.map((error) => assert.deepStrictEqual([error.reason._tag, error.key], ['InvalidKey', key], error.subject)),
+                    ),
+                { discard: true },
+            );
+            assert.deepStrictEqual([yield* read('refused/held'), yield* storage.head('refused/copied')], ['held', Option.none()]);
+        }),
+    );
+
+    it.effect.each(['signed/a/../other.txt', 'signed/../../elsewhere/x', '..'])(
+        'refuses to sign key %s, which a URL resolves to another object',
+        Effect.fnUntraced(function* (key) {
+            const error = yield* ObjectStorage.use((storage) => Effect.flip(storage.sign(PresignedUrl.Request.cases.GetObject.make({ key }))));
+            assert.deepStrictEqual([error.reason._tag, error.key], ['InvalidKey', key]);
+        }),
+    );
+
     it.effect(
-        'reports the byte length of a multibyte object consistently on put, head, get, and list',
+        'describes an object alike when it stores, looks up, lists and reads it, whole and in part',
         Effect.fnUntraced(function* () {
             const storage = yield* ObjectStorage;
             const key = 'described/clip.mp4';
-            const expected = Uint8Array.of(0xe9, 0x9f, 0xb3, 0, 0xf0, 0x9f, 0x8e, 0x9e);
-            const stored = yield* storage.put(key, '音\0🎞', { contentType: 'video/mp4' });
+            const body = yield* Effect.promise(() => new Response(new Blob(['音\0🎞']).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()).pipe(Effect.map((bytes) => new Uint8Array(bytes)));
+            const original = { contentType: 'video/mp4', contentEncoding: 'gzip', contentLanguage: 'de', contentDisposition: 'inline', cacheControl: 'max-age=60', metadata: { title: 'first' } };
+            const stored = yield* storage.put(key, body, original);
             const held = yield* storage.head(key).pipe(Effect.flatMap(Effect.fromOption));
-            const { info, bytes } = yield* storage.get(key);
-            const listed = yield* Stream.runCollect(storage.list({ prefix: key }));
-            const etag = yield* Effect.fromNullishOr(stored.etag);
-            assert.deepStrictEqual(
-                [stored, held, info, ...listed].map((entry) => ({ key: entry.key, size: entry.size, etag: entry.etag })),
-                Array.replicate({ key, size: ByteSize.bytes(expected.byteLength), etag }, 4),
-            );
-            assert.deepStrictEqual(yield* bytes, expected);
+            const [listed] = yield* Stream.runCollect(storage.list({ prefix: key }));
+            const whole = yield* storage.get(key);
+            const part = yield* storage.get(key, { range: { start: 2, end: 5 } });
+            assert.deepStrictEqual([yield* whole.bytes, yield* part.bytes, ByteSize.toNumberUnsafe(held.size)], [body, body.slice(2, 6), body.byteLength]);
+            assert.deepStrictEqual(Struct.pick(held, attributes), Struct.pick(original, attributes));
+            assert.deepStrictEqual(Struct.pick(held, Struct.keys(stored)), stored);
+            assert.deepStrictEqual(Struct.pick(listed ?? held, ['key', 'size', 'etag']), Struct.pick(held, ['key', 'size', 'etag']));
+            assert.deepStrictEqual([whole.info, Struct.omit(part.info, ['digest'])], [held, Struct.omit(held, ['digest'])]);
+            assert.include([undefined, held.digest], part.info.digest);
         }),
     );
 
@@ -208,21 +344,6 @@ const storageCases = (
             assert.deepStrictEqual([yield* read(key), yield* read(target), yield* list({ prefix: 'reserved/' })], ['reserved', 'reserved', [key, target]]);
             yield* storage.delete([key, target]);
             assert.deepStrictEqual(yield* list({ prefix: 'reserved/' }), []);
-        }),
-    );
-
-    it.effect.each(['dots/a/../b', 'dots/./b'])(
-        'refuses key %s or holds it apart from the object a URL resolves it to',
-        Effect.fnUntraced(function* (key) {
-            const storage = yield* ObjectStorage;
-            yield* storage.put('dots/b', 'other');
-            const refusal = yield* storage.put(key, 'held').pipe(Effect.flip, Effect.option);
-            const copied = yield* Effect.option(storage.copy(key, 'dots/copied'));
-            const found = yield* Effect.option(read(key));
-            yield* Effect.ignore(storage.copy('dots/b', key));
-            yield* Effect.ignore(storage.delete(key));
-            assert.strictEqual(yield* read('dots/b'), 'other');
-            assert.deepStrictEqual([Option.map(refusal, ({ reason }) => reason._tag), found, Option.isSome(copied)], Option.isSome(refusal) ? [Option.some('InvalidKey'), Option.none(), false] : [Option.none(), Option.some('held'), true]);
         }),
     );
 

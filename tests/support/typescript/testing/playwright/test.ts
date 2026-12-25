@@ -2,7 +2,7 @@ import { type BrowserContext, type ConsoleMessage, expect, type Request, type Re
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const ENGINE_NOTES = /^Failed to load resource: |"The execution of microtasks on this page was reordered to avoid unsafe execution\."/v;
+const ENGINE_NOTES = /^Failed to load resource: |"The execution of microtasks on this page was reordered to avoid unsafe execution\."|"Fingerprinting Protection is altering /v;
 const CANCELLED = /aborted$|cancelled/iv;
 const SEVERE: ReadonlySet<string> = new Set(['assert', 'error', 'warning']);
 

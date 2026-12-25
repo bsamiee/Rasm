@@ -37,7 +37,7 @@ const drawLive = Effect.gen(function* () {
         line,
         ticks,
         ends: () => Array.map(line().split('C').slice(-2), (segment) => globalThis.Number(segment.split(',').at(-2))),
-        badge: () => globalThis.Number(container.querySelector('[data-chart-latest]')?.textContent),
+        badge: () => globalThis.Number(container.querySelector('[part~=Chart-latest]')?.textContent),
         feed: (times: readonly number[], price = 104) =>
             Effect.sync(() => {
                 root.send({ _tag: 'Supplied', data: { seconds: 60, quotes: [...rows, ...times.map((time) => ({ at: DateTime.fromDateUnsafe(at).pipe(DateTime.addDuration(Duration.millis(time)), DateTime.toDateUtc), price, market: 'London' }))] } });
@@ -164,5 +164,19 @@ it.effect(
         yield* frame(400);
 
         assert.notStrictEqual(line(), drawn);
+    }),
+);
+
+it.effect(
+    'says where the newest reading is heading, beside it and aloud, and says it of no earlier one',
+    Effect.fnUntraced(function* () {
+        const { container, keys, surface } = yield* drawChart(LiveLineCases.paused);
+        const badge = yield* Effect.fromNullishOr(container.querySelector('[part~=Chart-latest]'));
+        assert.strictEqual(getComputedStyle(badge, '::after').opacity, '1');
+        assert.match(surface.getAttribute('aria-valuetext') ?? '', / rising$/v);
+        surface.focus();
+        yield* keys('{Home}');
+
+        assert.notMatch(surface.getAttribute('aria-valuetext') ?? '', /falling|rising/v);
     }),
 );

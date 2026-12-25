@@ -32,6 +32,7 @@
         "./rubber-band": "./rubber-band.ts",
         "./scheme": "./scheme.ts",
         "./styles/formation.css": "./styles/formation.css",
+        "./styles/layout-transition.css": "./styles/layout-transition.css",
         "./styles/loop.css": "./styles/loop.css",
         "./styles/motion.css": "./styles/motion.css",
         "./styles/navigation.css": "./styles/navigation.css",
@@ -52,7 +53,7 @@
         "./package.json": "./package.json"
     },
     "dependencies": {
-        "@rasm/format": "workspace:*",
+        "@rasm/intl": "workspace:*",
         "@rasm/web-interaction": "workspace:*",
         "motion-dom": "catalog:",
         "motion-utils": "catalog:"

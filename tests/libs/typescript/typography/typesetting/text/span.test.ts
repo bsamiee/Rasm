@@ -1,5 +1,5 @@
 import { assert, it } from '@effect/vitest';
-import { Span } from '@rasm/typography/text/span';
+import { Span } from '@rasm/typesetting/text/span';
 import { Array, Option, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------

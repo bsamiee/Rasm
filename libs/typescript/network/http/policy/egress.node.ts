@@ -20,11 +20,11 @@ const NodeEgressPolicy = {
                     layerUndiciOptions({
                         connect: {
                             lookup: ((hostname, { family = 0, all = false }, callback) => {
-                                const admitted = Effect.flatMap(dns.lookup(hostname, { family: families[family] }), (addresses) => {
+                                const allowedAddresses = Effect.flatMap(dns.lookup(hostname, { family: families[family] }), (addresses) => {
                                     const checked = Array.map(addresses, (address) => egress.checkAddress(address, hostname));
                                     return Array.match(Array.getSuccesses(checked), { onEmpty: () => Effect.map(Effect.fromResult(Array.headNonEmpty(checked)), Array.of), onNonEmpty: Effect.succeed });
                                 }).pipe(Effect.map(Array.map((address) => ({ address: NetAddress.formatIp(address), family: NetAddress.match(address, { onIpv4: () => 4, onIpv6: () => 6 }) }))));
-                                Effect.runCallbackWith(context)(admitted, {
+                                Effect.runCallbackWith(context)(allowedAddresses, {
                                     onExit: Exit.match({
                                         onFailure: (cause) =>
                                             callback(

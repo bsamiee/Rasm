@@ -3,7 +3,7 @@ import { Illustrator } from '#/application';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const IllustratorInterface = InterfaceSource.toolbar({ current: Illustrator.activeTool, select: Illustrator.selectTool });
+const IllustratorInterface = InterfaceSource.toolbar({ activeTool: Illustrator.activeTool, selectTool: Illustrator.selectTool });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

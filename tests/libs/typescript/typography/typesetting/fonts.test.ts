@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { assert, it } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
-import { Fonts } from '@rasm/typography/fonts';
+import { Fonts } from '@rasm/typesetting/fonts';
 import { Array, Effect, Option } from 'effect';
 import { woff2Decode } from 'woff-lib/decode';
 
@@ -126,7 +126,7 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Fonts.open', (methods) => 
         'refuses $refused as $tag',
         Effect.fnUntraced(function* ({ data, selection, tag }) {
             const failure = yield* Effect.flip(opened(data, selection));
-            assert.strictEqual(failure._tag === 'TypographyError' ? failure.reason._tag : failure._tag, tag);
+            assert.strictEqual(failure._tag === 'TypesettingError' ? failure.reason._tag : failure._tag, tag);
         }),
     );
 

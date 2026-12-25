@@ -22,7 +22,7 @@ const subscribeEvents = (
         return Ref.get(state).pipe(
             Effect.flatMap(({ id }) => client.execute(Predicate.isString(id) && String.isNonEmpty(id) ? HttpClientRequest.setHeader(subscribe, 'last-event-id', id) : HttpClientRequest.removeHeader(subscribe, 'last-event-id'))),
             Effect.map((response) => {
-                const closed = (cause?: unknown) => new HttpClientError.HttpClientError({ reason: new HttpClientError.TransportError({ request: response.request, cause, description: 'event stream closed' }) });
+                const toClosedError = (cause?: unknown) => new HttpClientError.HttpClientError({ reason: new HttpClientError.TransportError({ request: response.request, cause, description: 'event stream closed' }) });
                 return Match.value(response).pipe(
                     Match.when({ status: 204 }, () => Stream.empty),
                     Match.when(
@@ -30,13 +30,13 @@ const subscribeEvents = (
                         () => Stream.fail(new HttpClientError.HttpClientError({ reason: new HttpClientError.DecodeError({ request: response.request, response, description: `content type is not ${contentType}` }) })),
                     ),
                     Match.orElse(({ stream }) =>
-                        decodeEvents(stream.pipe(Stream.mapError(closed), Stream.decodeText, Stream.onEnd(Effect.failSync(closed))), decode).pipe(
+                        decodeEvents(stream.pipe(Stream.mapError(toClosedError), Stream.decodeText, Stream.onEnd(Effect.failSync(toClosedError))), decode).pipe(
                             Stream.filterMapEffect((event) =>
                                 Sse.Retry.is(event)
-                                    ? Ref.update(state, (held) => ({ ...held, delay: event.duration })).pipe(Effect.as(Result.failVoid))
-                                    : Ref.modify(state, (held) => {
-                                          const id = event.id ?? held.id;
-                                          return [Result.succeed({ ...event, id }), { ...held, id }];
+                                    ? Ref.update(state, (previousState) => ({ ...previousState, delay: event.duration })).pipe(Effect.as(Result.failVoid))
+                                    : Ref.modify(state, (previousState) => {
+                                          const id = event.id ?? previousState.id;
+                                          return [Result.succeed({ ...event, id }), { ...previousState, id }];
                                       }),
                             ),
                         ),

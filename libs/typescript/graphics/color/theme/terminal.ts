@@ -1,5 +1,5 @@
 import { spaces } from 'colorjs.io/fn';
-import { Array, Effect, Option, Schema, SchemaGetter, pipe } from 'effect';
+import { Array, Effect, Option, Result, Schema, SchemaGetter, pipe } from 'effect';
 import { Color } from '#/color';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -48,7 +48,7 @@ class Terminal extends Schema.Class<Terminal, { readonly brand: unique symbol }>
         const shown = color.compositeOver(background).toGamut({ space: spaces.sRGB });
         const direct = Option.fromUndefinedOr(background).pipe(
             Option.filter((backdrop) => shown.margin([backdrop], { level }) < 1),
-            Option.match({ onNone: () => shown, onSome: (backdrop) => shown.withContrast([backdrop], { level }).toGamut({ space: spaces.sRGB }) }),
+            Option.match({ onNone: () => shown, onSome: (backdrop) => Result.getOrElse(shown.withContrast([backdrop], { level }), ({ closest = shown }) => closest).toGamut({ space: spaces.sRGB }) }),
         );
         return Depth.match(this.depth, {
             Indexed: ({ bits }) => {

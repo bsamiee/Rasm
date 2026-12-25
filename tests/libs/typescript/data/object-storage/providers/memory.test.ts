@@ -2,10 +2,10 @@ import { assert, it, layer } from '@effect/vitest';
 import { PresignedUrl } from '@rasm/object-storage/presigned-url';
 import { MemoryProvider } from '@rasm/object-storage/providers/memory';
 import { ObjectStorage } from '@rasm/object-storage/storage';
-import { Array, Effect, ErrorReporter, Formatter, Layer, Record, Schema, Stream, Struct } from 'effect';
+import { Array, Effect, ErrorReporter, Formatter, Layer, Record, Result, Schema, Stream, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
-import { HttpServerRequest } from 'effect/http';
-import { TestConsole } from 'effect/testing';
+import { Headers, HttpServerRequest } from 'effect/http';
+import { TestClock, TestConsole } from 'effect/testing';
 import { storageCases } from '#/storage-cases';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -16,14 +16,30 @@ const Key = Schema.NonEmptyArray(Schema.Literals(['a', 'b', '/'])).check(Schema.
 
 const nameOf = ObjectStorage.Entry.match({ Folder: Struct.get('prefix'), Object: ({ info }) => info.key });
 
+const observe = (prefix: string) =>
+    ObjectStorage.use((storage) =>
+        Stream.runCollect(storage.list({ prefix })).pipe(
+            Effect.flatMap(
+                Effect.forEach(({ key, etag }) =>
+                    storage.get(key).pipe(
+                        Effect.flatMap(({ bytes }) => bytes),
+                        Effect.map((body) => [key, { body, etag }] as const),
+                    ),
+                ),
+            ),
+            Effect.map(Record.fromEntries),
+            Effect.orDie,
+        ),
+    );
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const holding = (initial: Record.ReadonlyRecord<string, string>) => MemoryProvider.layer({ objects: initial }).pipe(Layer.provide(Digest.layerWebCrypto));
+const memoryWith = (initial: Record.ReadonlyRecord<string, string>) => MemoryProvider.layer({ objects: initial }).pipe(Layer.provide(Digest.layerWebCrypto));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(holding({}))('MemoryProvider', (suite) => {
-    storageCases(suite);
+layer(memoryWith({}))('MemoryProvider', (suite) => {
+    storageCases(suite, { refused: [''], apart: ['x/../a', 'x/./a'], runs: 100, observe });
 
     suite.effect.each([
         { operation: 'endpoint', attempt: ObjectStorage.use((storage) => storage.endpoint), held: {} },
@@ -39,15 +55,18 @@ layer(holding({}))('MemoryProvider', (suite) => {
 });
 
 it.effect.each([
-    { reason: 'NotFound', status: 404, logged: /^\[\]$/v },
-    { reason: 'AccessDenied', status: 502, logged: /get: access denied \(k\)/v },
+    { reason: { _tag: 'NotFound' }, status: 404, wait: undefined, logged: /^\[\]$/v },
+    { reason: { _tag: 'InvalidKey' }, status: 404, wait: undefined, logged: /^\[\]$/v },
+    { reason: { _tag: 'AccessDenied' }, status: 502, wait: undefined, logged: /get: access denied \(k\)/v },
+    { reason: { _tag: 'Throttled', retryAfter: Result.getSuccess(Headers.parseRetryAfter('Thu, 01 Jan 1970 00:00:01 GMT')) }, status: 503, wait: '1', logged: /get: throttled/v },
 ] as const)(
-    'answers $status when a provider reports $reason, logging a failure and no expected answer',
-    Effect.fnUntraced(function* ({ reason, status, logged }) {
-        const refused = Effect.fail({ _tag: reason });
+    'answers $status when a provider reports $reason._tag, with the wait it asks for, logging a failure and no expected answer',
+    Effect.fnUntraced(function* ({ reason, status, wait, logged }) {
+        yield* TestClock.adjust('600 millis');
+        const refused = Effect.fail(reason);
         const refusing = ObjectStorage.driver(() => Effect.succeed({ head: () => refused, get: () => refused, put: () => refused, list: { keys: () => refused }, delete: { limit: 1, run: () => refused } }));
         const response = yield* ObjectStorage.use((storage) => storage.serve({ key: 'k' })).pipe(Effect.provide(refusing.layer(undefined)), Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(new Request('https://storage.test/k'))));
-        assert.strictEqual(response.status, status);
+        assert.deepStrictEqual([response.status, response.headers['retry-after']], [status, wait]);
         assert.match(Formatter.format(yield* TestConsole.logLines), logged);
     }),
 );
@@ -61,7 +80,7 @@ it.effect(
             const error = yield* Effect.flip(storage.put('absent', 'first', { ifMatch: '*' }));
             assert.strictEqual(error.reason._tag, 'PreconditionFailed');
         },
-        Effect.provide(holding({ held: 'first' })),
+        Effect.provide(memoryWith({ held: 'first' })),
     ),
 );
 
@@ -71,7 +90,7 @@ it.effect.prop(
     Effect.fnUntraced(function* ({ keys, prefix: characters }) {
         const prefix = characters.join('');
         const held = Array.dedupe(keys.map((key) => key.join('')));
-        const entries = yield* ObjectStorage.use((storage) => Stream.runCollect(storage.folder({ prefix }))).pipe(Effect.provide(holding(Record.fromIterableWith(held, (key) => [key, key]))));
+        const entries = yield* ObjectStorage.use((storage) => Stream.runCollect(storage.folder({ prefix }))).pipe(Effect.provide(memoryWith(Record.fromIterableWith(held, (key) => [key, key]))));
         const covering = entries.map(ObjectStorage.Entry.match({ Folder: (entry) => held.filter((key) => key.startsWith(entry.prefix)), Object: ({ info }) => held.filter((key) => key === info.key) }));
         const names = entries.map(nameOf);
         assert.deepStrictEqual(names, Array.dedupe(names).toSorted());

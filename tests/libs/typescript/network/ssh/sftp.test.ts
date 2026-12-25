@@ -10,7 +10,7 @@ import { Sshd } from '#/sshd';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const digest = (bytes: Uint8Array) => hash('sha256', bytes);
-const modified = (stat: FileSystem.File.Info) => Option.map(stat.mtime, (at) => at.getTime());
+const modified = (stat: FileSystem.File.Info) => Option.map(stat.mtime, (mtime) => mtime.getTime());
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -24,12 +24,12 @@ const remote = Effect.gen(function* () {
     return { folder, run, sftp: yield* connection.sftp };
 });
 
-const served = Effect.fnUntraced(function* (sftp: NonNullable<NonNullable<Parameters<typeof fakeControlMaster>[1]>['sftp']>, peer?: Scope.Scope) {
+const serveSftp = Effect.fnUntraced(function* (sftp: NonNullable<NonNullable<Parameters<typeof fakeControlMaster>[1]>['sftp']>, peer?: Scope.Scope) {
     const control = `${yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped())}/control`;
     yield* Scope.provide(fakeControlMaster(control, { sftp }), peer ?? (yield* Effect.scope));
     return yield* SshConnection.attach(control, { name: 'master' }).sftp;
 });
-const shortReads: Parameters<typeof served>[0] = {
+const shortReads: Parameters<typeof serveSftp>[0] = {
     init: (_, send) => send('version', 3, 'limits@openssh.com', '1'),
     extended: (request, send) => send('extendedReply', request.readUint32(), 4096n, 1000n, 1000n, 16n),
     open: (request, send) => send('handle', request.readUint32(), 'h1'),
@@ -106,6 +106,17 @@ Sshd.describe('Sftp', (live) => {
     );
 
     live.effect(
+        'refuses the target of a file that is no link as the file system of this machine does',
+        Effect.fnUntraced(function* () {
+            const [{ sftp, folder }, fs] = yield* Effect.all([remote, FileSystem.FileSystem]);
+            const local = yield* fs.makeTempFileScoped();
+            yield* sftp.writeFileString(`${folder}/note`, 'kept');
+            const [theirs, ours] = yield* Effect.all([Effect.flip(fs.readLink(local)), Effect.flip(sftp.readLink(`${folder}/note`))]);
+            assert.strictEqual(ours.reason._tag, theirs.reason._tag);
+        }),
+    );
+
+    live.effect(
         'creates nested folders again where they exist, appends through a sink, and removes the tree and a missing path it is told to force',
         Effect.fnUntraced(function* () {
             const { sftp, folder } = yield* remote;
@@ -143,14 +154,14 @@ Sshd.describe('Sftp', (live) => {
     );
 
     live.effect.each([
-        { label: 'seconds', time: 1_700_000_000, at: 1_700_000_000_000 },
-        { label: 'a date', time: DateTime.toDateUtc(DateTime.makeUnsafe(1_710_000_000_000)), at: 1_710_000_000_000 },
+        { label: 'seconds', time: 1_700_000_000, expectedMillis: 1_700_000_000_000 },
+        { label: 'a date', time: DateTime.toDateUtc(DateTime.makeUnsafe(1_710_000_000_000)), expectedMillis: 1_710_000_000_000 },
     ])(
         'sets the modification time of a remote file given in $label',
-        Effect.fnUntraced(function* ({ time, at }) {
+        Effect.fnUntraced(function* ({ time, expectedMillis }) {
             const { sftp, folder } = yield* remote;
             yield* Effect.andThen(sftp.writeFileString(`${folder}/stamp`, 'stamped'), sftp.utimes(`${folder}/stamp`, time, time));
-            assert.deepStrictEqual(modified(yield* sftp.stat(`${folder}/stamp`)), Option.some(at));
+            assert.deepStrictEqual(modified(yield* sftp.stat(`${folder}/stamp`)), Option.some(expectedMillis));
         }),
     );
 
@@ -234,7 +245,7 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('Sftp over a sc
     protocol.effect(
         'reads a file whose reads the server answers short under the limits it states',
         Effect.fnUntraced(function* () {
-            const sftp = yield* served(shortReads);
+            const sftp = yield* serveSftp(shortReads);
             assert.deepStrictEqual(yield* sftp.readFile('/short.bin'), short);
         }),
     );
@@ -245,16 +256,16 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('Sftp over a sc
     ])(
         'keeps one channel window of $direction in flight before the server answers any',
         Effect.fnUntraced(function* ({ act }) {
-            const held = yield* Queue.unbounded<() => void>();
+            const pendingAnswers = yield* Queue.unbounded<() => void>();
             const hold =
-                (code: number): NonNullable<Parameters<typeof served>[0]['read']> =>
+                (code: number): NonNullable<Parameters<typeof serveSftp>[0]['read']> =>
                 (request, send) => {
                     const id = request.readUint32();
-                    Queue.offerUnsafe(held, () => send('status', id, code, '', ''));
+                    Queue.offerUnsafe(pendingAnswers, () => send('status', id, code, '', ''));
                 };
-            const sftp = yield* served({ open: (request, send) => send('handle', request.readUint32(), 'h1'), read: hold(1), write: hold(0) });
+            const sftp = yield* serveSftp({ open: (request, send) => send('handle', request.readUint32(), 'h1'), read: hold(1), write: hold(0) });
             const moving = yield* Effect.forkChild(act(sftp));
-            const answers = yield* Queue.takeN(held, 64);
+            const answers = yield* Queue.takeN(pendingAnswers, 64);
             answers.forEach((answer) => answer());
             yield* Fiber.join(moving);
         }),
@@ -265,7 +276,7 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('Sftp over a sc
         Effect.fnUntraced(function* () {
             const unread = new Set<string>();
             const inside = (path: string) => (path.split('/').length > 4 ? [] : Array.makeBy(8, (index) => `${index}`));
-            const sftp = yield* served({
+            const sftp = yield* serveSftp({
                 opendir: (request, send) => {
                     const id = request.readUint32();
                     const path = request.readString();
@@ -290,7 +301,7 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('Sftp over a sc
         Effect.fnUntraced(function* () {
             const reading = yield* Deferred.make<void>();
             const peer = yield* Effect.flatMap(Effect.scope, Scope.fork);
-            const sftp = yield* served(
+            const sftp = yield* serveSftp(
                 {
                     open: (request, send) => send('handle', request.readUint32(), 'h1'),
                     read: () => {
@@ -315,10 +326,14 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('Sftp over a sc
         { code: 11, reason: 'AlreadyExists' },
         { code: 17, reason: 'Busy' },
         { code: 18, reason: 'DirectoryNotEmpty' },
+        { code: 23, reason: 'BadArgument' },
+        { code: 25, reason: 'Busy' },
+        { code: 26, reason: 'PermissionDenied' },
+        { code: 28, reason: 'InvalidData' },
     ])(
         'reports SFTP status $code as a $reason platform error',
         Effect.fnUntraced(function* ({ code, reason }) {
-            const sftp = yield* served(shortReads);
+            const sftp = yield* serveSftp(shortReads);
             assert.strictEqual((yield* Effect.flip(sftp.stat(`/status/${code}`))).reason._tag, reason);
         }),
     );
@@ -354,7 +369,7 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('Sftp over a sc
     ])(
         'refuses $label on the remote file system as a bad argument',
         Effect.fnUntraced(function* ({ refused }) {
-            const sftp = yield* served(shortReads);
+            const sftp = yield* serveSftp(shortReads);
             assert.strictEqual((yield* Effect.flip(refused(sftp))).reason._tag, 'BadArgument');
         }),
     );

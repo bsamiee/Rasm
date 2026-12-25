@@ -1,12 +1,25 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Specifier } from '@rasm/object-model/specifier';
-import { Option, Schema } from 'effect';
+import { Array, Equal, Hash, Option, Schema } from 'effect';
 import { TestSchema } from 'effect/testing';
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const Steps = Schema.Array(Schema.Tuple([Schema.Literals(['page', '@color']), Schema.Union([Schema.Undefined, Schema.Literals([0, 1]), Schema.Struct({ name: Schema.Literals([0, '0']) })])])).check(Schema.isMaxLength(2));
+
+const buildSpecifier = Array.reduce(Specifier.root, (owner: Specifier, [kind, selector]: (typeof Steps.Type)[number]) => owner.child(kind, selector));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe(Specifier, () => {
     it.effect('reads back every path it writes', () => new TestSchema.Asserts(Specifier.FromString).verifyRoundTripEffect());
+
+    it.prop('equals and hashes as another specifier of its path, and equals no other', { one: Steps, other: Steps }, ({ one, other }) => {
+        const built = buildSpecifier(one);
+        const compared = buildSpecifier(other);
+        const read = Schema.decodeSync(Specifier.FromString)(built.path);
+        assert.deepStrictEqual([Equal.equals(built, read), Hash.hash(built) === Hash.hash(read), Equal.equals(built, compared)], [true, true, built.path === compared.path]);
+    });
 
     it('reads a range whose quoted name holds the range word', () => {
         assert.deepStrictEqual(
@@ -42,8 +55,9 @@ describe(Specifier, () => {
         { text: '/document[2]/page', expected: { isRoot: false, isProperty: false, isCollection: true, parent: '/document[2]', collection: '/document[2]/page', leaf: 'page' } },
         { text: '(/document[0]/page[1] to /document[2]/page[-1])', expected: { isRoot: false, isProperty: false, isCollection: false, parent: '/document[0]', collection: '/document[0]/page', leaf: 'page[1] to page[-1]' } },
     ])('places $text among its parent, collection, and kinds', ({ text, expected }) => {
-        const { isRoot, isProperty, isCollection, parent, collection, leaf } = Schema.decodeSync(Specifier.FromString)(text);
-        assert.deepStrictEqual({ isRoot, isProperty, isCollection, parent: parent.path, collection: collection.path, leaf }, expected);
+        const specifier = Schema.decodeSync(Specifier.FromString)(text);
+        const { isRoot, isProperty, isCollection, leaf } = specifier;
+        assert.deepStrictEqual({ isRoot, isProperty, isCollection, parent: specifier.parent().path, collection: specifier.collection().path, leaf }, expected);
     });
 
     it.each([

@@ -30,8 +30,8 @@ const Regions = Html.component({ name: 'Regions', props: Props, model: Schema.Nu
 
 const MotionPolicyCases = Case.make(Regions, {
     followed: { props: Props.make({ outer: 'system', inner: 'system' }) },
-    stopped: { props: Props.make({ outer: 'none', inner: 'reduced' }) },
-    stoppedInside: { props: Props.make({ outer: 'reduced', inner: 'none' }) },
+    stopped: { props: Props.make({ outer: 'disabled', inner: 'reduced' }) },
+    stoppedInside: { props: Props.make({ outer: 'reduced', inner: 'disabled' }) },
     reducedAround: { props: Props.make({ outer: 'reduced', inner: 'system' }) },
 });
 

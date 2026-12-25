@@ -1,7 +1,7 @@
 import { Array, type Cause, Deferred, Duration, Effect, Exit, FiberSet, Function, Match, Number, Option, Predicate, Queue, Record, Result, Schema, Stream, String, Struct, SubscriptionRef, type Types, UndefinedOr } from 'effect';
 import { Atom } from 'effect/reactivity';
 import { HtmlMount } from 'effect/ui/html';
-import { AnnotationEditorType, getDocument, PasswordException, PasswordResponses, PDFDataRangeTransport, PDFWorker, ResponseException } from 'pdfjs-dist';
+import { AnnotationEditorType, getDocument, InvalidPDFException, PasswordException, PasswordResponses, PDFDataRangeTransport, PDFWorker, ResponseException } from 'pdfjs-dist';
 import type { DocumentInitParameters } from 'pdfjs-dist/types/src/display/api.js';
 import type { PDFViewerOptions } from 'pdfjs-dist/types/web/pdf_viewer.js';
 import type { DEFAULT_SCALE_VALUE, MAX_SCALE, MIN_SCALE, TextLayerMode } from 'pdfjs-dist/types/web/ui_utils.js';
@@ -40,7 +40,7 @@ const ScaleValue = Schema.Union([Schema.Literals(['auto', 'page-actual', 'page-f
 const Editor = Schema.Literals(Struct.keys(EDITORS).map((key) => AnnotationEditorType[key])).transform(Struct.keys(EDITORS).map((key) => EDITORS[key]));
 const MatchesCount = Schema.Struct({ current: Schema.Int, total: Schema.Int });
 const Snapshot = Schema.Struct({ currentPageNumber: Schema.Int, currentScaleValue: ScaleValue, annotationEditorMode: Editor });
-const Gestures = Schema.Struct({ wheel: Schema.optionalKey(Schema.Finite), bounds: Schema.optionalKey(Schema.Struct({ minimum: Schema.Finite, maximum: Schema.Finite })), drawingDelay: Schema.optionalKey(Schema.Duration) });
+const Gestures = Schema.Struct({ wheelSpeed: Schema.optionalKey(Schema.Finite), bounds: Schema.optionalKey(Schema.Struct({ minimum: Schema.Finite, maximum: Schema.Finite })), drawingDelay: Schema.optionalKey(Schema.Duration) });
 const Action = Schema.TaggedUnion({
     StepScale: { delta: Schema.Literals([-1, 1]) },
     SetScale: { value: ScaleValue },
@@ -75,8 +75,8 @@ const classifyOpenError = Match.type<unknown>().pipe(
         (cause: unknown) => cause instanceof ResponseException && cause.missing === true,
         () => ({ _tag: 'Missing' }) as const,
     ),
-    Match.when(Match.instanceOf(ResponseException), () => ({ _tag: 'Unavailable' }) as const),
-    Match.orElse(() => ({ _tag: 'Malformed' }) as const),
+    Match.when(Match.instanceOf(InvalidPDFException), () => ({ _tag: 'Malformed' }) as const),
+    Match.orElse(() => ({ _tag: 'Unavailable' }) as const),
 );
 
 const pageLabel = (labels: readonly string[] | null, index: number) => Array.get(labels ?? [], index).pipe(Option.filter(String.isNonEmpty));
@@ -138,7 +138,7 @@ const Pdfjs = {
         const pageLabels = Array.makeBy(document.numPages, (index) => pageLabel(labels, index).pipe(Option.getOrElse(() => `${index + 1}`)));
         const panning = yield* SubscriptionRef.make(pan);
         const eventBus = new components.EventBus();
-        const linkService = new components.PDFLinkService({ eventBus });
+        const linkService = new components.PDFLinkService({ eventBus, externalLinkTarget: components.LinkTarget.BLANK });
         const signal = yield* Effect.abortSignal;
         const settings: PDFViewerOptions & { readonly abortSignal: AbortSignal } = { container, eventBus, linkService, findController: new components.PDFFindController({ eventBus, linkService }), ...viewerOptions, textLayerMode: UndefinedOr.map(text, (mode) => TEXT_LAYER[mode]), abortSignal: signal };
         const viewer = yield* Effect.acquireRelease(
@@ -174,6 +174,7 @@ const Pdfjs = {
                                 (state, event) =>
                                     Effect.sync(() =>
                                         PanZoom.Event.match(event, {
+                                            Tapped: () => state,
                                             Previewed: ({ change }) => ({ ...state, start: Option.some(scroll(state.start, change.delta)) }),
                                             Cancelled: () => {
                                                 scroll(state.start, { x: 0, y: 0 });

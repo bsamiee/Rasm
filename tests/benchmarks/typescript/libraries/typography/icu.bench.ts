@@ -1,7 +1,7 @@
 import { coldImport } from '@rasm/bench/cold-import';
 import { Workload } from '@rasm/bench/workload';
+import { GraphemeClusterSegmenter, LineSegmenter, WordSegmenter } from '@rasm/icu/icu4x';
 import { Array, Struct } from 'effect';
-import { GraphemeClusterSegmenter, LineSegmenter, WordSegmenter } from 'icu';
 import { assert, describe, it } from 'vitest';
 import { passage } from '#/passage';
 
@@ -11,9 +11,9 @@ const boundaries = (text: string, granularity: 'grapheme' | 'word') => [...Array
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-describe('icu', () => {
+describe('@rasm/icu', () => {
     it('module load in a fresh worker', async ({ bench }) => {
-        await Workload.measure(bench, [[1, import.meta.resolve('icu')]], (workload) => [workload('icu.import modules', { work: coldImport, verify: ({ exported }) => assert.includeMembers([...exported], Struct.keys({ LineSegmenter, WordSegmenter })), digest: Struct.get('exported') })]);
+        await Workload.measure(bench, [[1, import.meta.resolve('@rasm/icu/icu4x')]], (workload) => [workload('icu.import modules', { work: coldImport, verify: ({ exported }) => assert.includeMembers([...exported], Struct.keys({ LineSegmenter, WordSegmenter })), digest: Struct.get('exported') })]);
     });
 
     it('segmentation', async ({ bench }) => {

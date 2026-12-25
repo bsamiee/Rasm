@@ -213,11 +213,12 @@ Files cross by Git's rules:
 - Setup step `store` mounts a base's Nix store image under an overlay, and passes where a sandbox holds none
 - Step `nix` installs static Nix for one user with no daemon, as a daemon started during a restore keeps a slow view of `/nix`
 - Step `tools` fetches `flakenv`, `sccache` and the `default` shell by store path, with no flake fetch and no evaluation
-- Step text holds x86-64 Linux store paths on every caller, so a Mac and a Linux machine write one definition and name one base
+- Step text holds x86-64 Linux store paths on every caller, so a Mac and a Linux machine write one definition and save one base
 - Sandboxes created from a base hold its record of each `[[ensure]]` key and skip the step, and a step with `key_files` and no record runs
 - Sandboxes keep the disk of their creation, so a need of every sandbox is an `[[ensure]]` step, reaching old ones at their next command
 - Each toolchain with a lockfile gets one step (`pnpm`, `uv`, a folder's own), keyed by that lock and a digest of its setup scripts
 - Lock moves rerun their own install, and a Forge move reruns `tools` alone
+- Rows for a sandbox alone (mounts, kernel settings, Nix, apt packages) state `runs_on = "sandbox"`, and a host running commands itself skips them
 - Step `machine-id` binds a sandbox's first machine id over each later machine's, as Nx names its task database by that id
 - Toolchains of a shell state its package stores, build folder, lockfiles, variables, warm-up and split options, and Forge writes the steps
 - `devSandbox.sysctl` states kernel settings of each boot: `kernel.perf_event_paranoid` for `nx bench`, `kernel.yama.ptrace_scope` for attaching tests
@@ -233,16 +234,17 @@ Files cross by Git's rules:
 - Settings changing a verdict, a cache key or a test result sit in the repository, as a sandbox reads no home folder's configuration
 
 [BASE]:
-- That helper builds a base Boat lacks, or one `max_age_hours` old, in a checkout at a commit of its default remote branch
+- That helper builds a base Boat lacks, one `max_age_hours` old or one of another definition, in a checkout at a commit of its default remote branch
 - Each base builds on a new blank builder, saved while it runs and deleted after, so a base holds what its steps wrote alone
 - Builders sync that commit, run each step and `[base] warm`, and save their disk as their project's base
 - Builders attach no environment, so a base holds no credential
-- Creates take their project's newest ready base and wait on none, and a project keeps its 2 newest
+- Creates take their project's base and wait on none, and each save replaces the one before it
 - Sandboxes created before a first base start blank and run every step
 - Failed builds keep the base before them
 - Refreshed bases reach sandboxes created after them alone
-- Base names hash their steps, `warm` and history mode, with no commit or machine, so machines share one base
-- Step `tools` holds the shell's store path, so a moved shell names a new base
+- Bases take one name per project on every machine (`bp-<project>`), so Boat keeps the files its sandboxes open first across saves
+- Bases state their commit and definition in `.boatparty/base.json`, which a machine that built none reads from Boat
+- Step `tools` holds the shell's store path, so a moved shell saves its base again
 - `stale_inputs` stays unset, as a lockfile's change costs a new sandbox one install and a new base its whole build
 - Paths enter a base when every new sandbox needs them and no shared store supplies them (shell closure, package stores, dependencies)
 - Restore time grows with the count of files holding content, so `warm` compiles nothing and shared stores return compiled results

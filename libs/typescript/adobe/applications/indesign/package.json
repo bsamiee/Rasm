@@ -10,8 +10,9 @@
     },
     "exports": {
         "./application": "./application.ts",
+        "./fields": "./fields.ts",
         "./find-change": "./find-change.ts",
-        "./inspect": "./inspect.ts",
+        "./inspection": "./inspection.ts",
         "./interface": "./interface.ts",
         "./object": "./object.ts",
         "./preflight-process": "./preflight-process.ts",
@@ -25,10 +26,10 @@
         "./package.json": "./package.json"
     },
     "dependencies": {
-        "@rasm/format": "workspace:*",
+        "@rasm/intl": "workspace:*",
         "@rasm/object-model": "workspace:*",
         "@rasm/search": "workspace:*",
-        "@rasm/typography": "workspace:*",
+        "@rasm/typesetting": "workspace:*",
         "@rasm/uxp": "workspace:*"
     },
     "devDependencies": {

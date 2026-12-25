@@ -15,17 +15,20 @@ import { Ridges } from '@rasm/web-effects/programs/ridges';
 import { Rings } from '@rasm/web-effects/programs/rings';
 import { Ripples } from '@rasm/web-effects/programs/ripples';
 import { Strands } from '@rasm/web-effects/programs/strands';
-import { Trail } from '@rasm/web-effects/programs/trail';
 import { Truchet } from '@rasm/web-effects/programs/truchet';
 import { Waves } from '@rasm/web-effects/programs/waves';
 import { RenderingContext } from '@rasm/web-effects/rendering-context';
 import { Shader } from '@rasm/web-effects/shader';
 import { PointerPosition } from '@rasm/web-motion/gestures/pointer-position';
-import { Schema } from 'effect';
+import { Presses } from '@rasm/web-motion/gestures/presses';
+import { Schema, Stream } from 'effect';
+import { Mount } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Case } from 'effect/ui/testing';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+const Signals = Mount.makeStream('Signals', {}, (node: HTMLElement) => Stream.merge(PointerPosition.stream(node, {}), Presses.stream(node, {})));
 
 const Backdrop = Html.component({ name: 'Shader', props: Schema.Struct({ look: Shader, pictures: Schema.Array(Schema.String) }), model: Schema.Null, message: Schema.Never }).make({
     init: () => null,
@@ -33,7 +36,7 @@ const Backdrop = Html.component({ name: 'Shader', props: Schema.Struct({ look: S
     view: (h) =>
         h.section
             .style({ display: 'grid', placeItems: 'center', blockSize: '16rem', color: 'var(--color-neutral-text)' })
-            .onMount(PointerPosition())
+            .onMount(Signals())
             .children(h.a.attr('href', '#read').children('Harbour Library'), Shader.view(h, h.props.look, ...h.props.pictures.map((src) => h.img.attrs({ src, alt: '' })))),
 });
 
@@ -52,12 +55,12 @@ const { layer } = RenderingContext;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const ShaderCases = Case.make(Backdrop, {
-    drift: { props: { pictures: [], look: Shader.make({ program: Noise, ramp: night, fallback, params: { octaves: 2, warp: 1.6, evolution: 0.16, contrast: 1.9 } }) }, layer },
+    drift: { props: { pictures: [], look: Shader.make({ program: Noise, ramp: night, fallback, params: { octaves: 2, evolution: 0.16, contrast: 1.9 }, domain: { warp: 1.6, warpScale: 0.6 } }) }, layer },
     heightLines: { props: { pictures: [], look: Shader.make({ program: Noise, ramp: clear, fallback, params: { octaves: 3, contrast: 1.4 }, toneMap: { levels: 12, line: 1.4 } }) }, layer },
     orderedScreen: { props: { pictures: [], look: Shader.make({ program: Noise, ramp: night, fallback, params: { octaves: 4 }, toneMap: { size: 4, levels: 4, screen: 'ordered', order: 2 } }) }, layer },
     engravedLines: { props: { pictures: [], look: Shader.make({ program: Noise, ramp: night, fallback, params: { octaves: 2 }, toneMap: { size: 6, angle: 46, screen: 'line' } }) }, layer },
     swell: { props: { pictures: [], look: Shader.make({ program: Waves, ramp: pair, fallback, params: { layers: 3, fan: 12, frequency: 4 } }) }, layer },
-    bars: { props: { pictures: [], look: Shader.make({ program: Waves, ramp: pair, fallback, params: { angle: 40, frequency: 3, sharpness: 2, warp: 0.8, layers: 2, fan: 68 }, toneMap: { size: 14, gap: 0.16, roundness: 0.5 } }) }, layer },
+    bars: { props: { pictures: [], look: Shader.make({ program: Waves, ramp: pair, fallback, params: { angle: 40, frequency: 3, sharpness: 2, layers: 2, fan: 68 }, domain: { warp: 0.27 }, toneMap: { size: 14, gap: 0.16, roundness: 0.5 } }) }, layer },
     curtain: { props: { pictures: [], look: Shader.make({ program: Curtain, ramp: pair, fallback, toneMap: { halo: 0.35 } }) }, layer },
     rays: { props: { pictures: [], look: Shader.make({ program: Rays, ramp: clear, fallback, toneMap: { gain: 1.4 } }) }, layer },
     rings: { props: { pictures: [], look: Shader.make({ program: Rings, ramp: clear, fallback, toneMap: { gain: 1.3 } }) }, layer },
@@ -65,7 +68,7 @@ const ShaderCases = Case.make(Backdrop, {
     flickeringTiles: { props: { pictures: [], look: Shader.make({ program: Lattice, ramp: clear, fallback, params: { size: 0.4, flicker: 1, rate: 1.2 }, domain: { pitch: 10, scale: 1 }, toneMap: { gain: 0.6 } }) }, layer },
     hexagons: { props: { pictures: [], look: Shader.make({ program: Lattice, ramp: clear, fallback, params: { sides: 6, tiles: 0, lines: 0.04, velocity: [0.1, 0.1] } }) }, layer },
     depthOfDots: { props: { pictures: [], look: Shader.make({ program: Lattice, ramp: pair, fallback, params: { dots: 1, tiles: 0, size: 0.07, softness: 0.4, jitter: 1, density: 0.45, flicker: 0.7, rate: 1, layers: 5, depth: 0.55, velocity: [0.05, 0.02] }, domain: { scale: 7 }, toneMap: { halo: 0.8 } }) }, layer },
-    floor: { props: { pictures: [], look: Shader.make({ program: Lattice, ramp: clear, fallback, params: { tiles: 0, lines: 0.03, velocity: [0, -0.6] }, domain: { scale: 5, tilt: 68, center: [0.5, 0.35] } }) }, layer },
+    floor: { props: { pictures: [], look: Shader.make({ program: Lattice, ramp: clear, fallback, params: { tiles: 0, lines: 0.03, velocity: [0, -0.6] }, domain: { scale: 5, tilt: [68, 0], center: [0.5, 0.65] } }) }, layer },
     strands: { props: { pictures: [], look: Shader.make({ program: Strands, ramp: pair, fallback }) }, layer },
     orb: { props: { pictures: [], look: Shader.make({ program: Blobs, ramp: night, fallback }) }, layer },
     mergingBlobs: { props: { pictures: [], look: Shader.make({ program: Blobs, ramp: night, fallback, params: { count: 7, radius: 0.13, variation: 0.5, orbit: 0.3, blend: 0.16, fill: 0.55, rim: 0.6, shade: 0.6, glow: 0.35 } }) }, layer },
@@ -73,21 +76,8 @@ const ShaderCases = Case.make(Backdrop, {
     crackedLines: { props: { pictures: [], look: Shader.make({ program: Cells, ramp: clear, fallback, params: { body: 0, lines: 1, edge: 0.02 } }) }, layer },
     ridges: { props: { pictures: [], look: Shader.make({ program: Ridges, ramp: [[{ color: 'accent-fill' }, { color: 'accent-tint' }, { color: 'canvas' }]], fallback }) }, layer },
     truchet: { props: { pictures: [], look: Shader.make({ program: Truchet, ramp: clear, fallback }) }, layer },
-    pointerTrail: {
-        props: {
-            pictures: [],
-            look: Shader.make({
-                program: Trail,
-                ramp: clear,
-                fallback,
-                params: {
-                    at: [
-                        { follows: 'pointer-x', from: -0.5, to: 0.5 },
-                        { follows: 'pointer-y', from: 0.5, to: -0.5 },
-                    ],
-                },
-            }),
-        },
+    litByPointer: {
+        props: { pictures: [], look: Shader.make({ program: Lattice, ramp: clear, fallback, params: { dots: 1, tiles: 0, size: 0.3 }, domain: { pitch: 16, scale: 1 }, toneMap: { gain: 0.3 }, influence: { light: 4, push: 0.4, radius: 0.35, duration: 0.6, bounce: 0.5, life: 0.4, ringPush: 0.05, ringLight: 3 } }) },
         layer,
     },
     pointerRipples: {
@@ -99,8 +89,8 @@ const ShaderCases = Case.make(Backdrop, {
                 fallback,
                 params: {
                     at: [
-                        { follows: 'pointer-x', from: -0.5, to: 0.5 },
-                        { follows: 'pointer-y', from: 0.5, to: -0.5 },
+                        { follows: 'pointer-x', from: 0, to: 1 },
+                        { follows: 'pointer-y', from: 0, to: 1 },
                     ],
                     force: 0.3,
                 },
@@ -108,8 +98,8 @@ const ShaderCases = Case.make(Backdrop, {
         },
         layer,
     },
-    ripplesAlongLine: { props: { pictures: [], look: Shader.make({ program: Ripples, ramp: [[{ color: 'accent-fill' }, { color: 'accent-fill', alpha: 0 }, { color: 'success-fill' }]], fallback, params: { at: [{ follows: 'phase', from: -0.6, to: 0.6 }, 0], force: 0.3 }, phase: 'alternate' }) }, layer },
-    halftonePicture: { props: { pictures: [drawing], look: Shader.make({ program: Picture, ramp: night, fallback, speed: 0, toneMap: { size: 8, angle: 15, screen: 'dot' } }) }, layer },
+    ripplesAlongLine: { props: { pictures: [], look: Shader.make({ program: Ripples, ramp: [[{ color: 'accent-fill' }, { color: 'accent-fill', alpha: 0 }, { color: 'success-fill' }]], fallback, params: { at: [{ follows: 'phase', from: 0.1, to: 0.9 }, 0.5], force: 0.3 }, phase: 'alternate' }) }, layer },
+    halftonePicture: { props: { pictures: [drawing], look: Shader.make({ program: Picture, ramp: night, fallback, toneMap: { gradientMap: 1, size: 8, angle: 15, screen: 'dot' } }) }, layer },
     pointsOfColor: {
         props: {
             pictures: [],
@@ -117,15 +107,20 @@ const ShaderCases = Case.make(Backdrop, {
                 program: ColorPoints,
                 ramp: [[{ color: 'canvas' }, { color: 'accent-fill' }, { color: 'success-fill' }, { color: 'accent-tint' }]],
                 fallback,
-                params: { warp: 0.3 },
-                records: [{ at: [-0.6, 0.3], drift: [0.1, 0.1] }, { at: [0.5, 0.35], drift: [0.15, 0.1] }, { at: [0.4, -0.35], drift: [0.1, 0.2], weight: 0.8 }, { at: [-0.4, -0.3] }],
+                domain: { warp: 0.3, warpScale: 1.4, warpSpeed: 0.12 },
+                records: [{ at: [0.1, 0.2], drift: [0.1, 0.1] }, { at: [0.9, 0.15], drift: [0.15, 0.1] }, { at: [0.8, 0.85], drift: [0.1, 0.2], weight: 0.8 }, { at: [0.2, 0.8] }],
             }),
         },
         layer,
     },
     distanceLines: { props: { pictures: [shape], look: Shader.make({ program: Contours, ramp: clear, fallback, params: { body: 1, reach: 0.5, offset: { follows: 'phase', from: 0, to: 1 } }, phase: 'infinite' }) }, layer },
     dissolvingPictures: { props: { pictures: [drawing, scene], look: Shader.make({ program: Dissolve, ramp: [[{ color: 'accent-fill' }]], fallback, params: { progress: { follows: 'phase', from: 0, to: 1 } }, phase: 'alternate' }) }, layer },
-    dissolvedHalfway: { props: { pictures: [drawing, scene], look: Shader.make({ program: Dissolve, ramp: [[{ color: 'accent-fill' }]], fallback, params: { progress: 0.5, sweep: [1, 0] } }) }, layer },
+    litRelief: { props: { pictures: [], look: Shader.make({ program: Noise, ramp: night, fallback, params: { octaves: 3 }, domain: { warp: 0.6 }, toneMap: { relief: 0.4, shine: 0.6, gain: 0.7 } }) }, layer },
+    swellingDots: { props: { pictures: [], look: Shader.make({ program: Noise, ramp: clear, fallback, params: { octaves: 2, contrast: 2.4 }, toneMap: { size: 10, swell: 1, roundness: 1, gap: 0.1, toe: 0.2 } }) }, layer },
+    halfArrived: { props: { pictures: [], look: Shader.make({ program: Waves, ramp: pair, fallback, params: { frequency: 4 }, toneMap: { size: 8, gap: 0.2, front: 0.5, frontScatter: 0.2, frontLight: 0.8 } }) }, layer },
+    funnel: { props: { pictures: [], look: Shader.make({ program: Lattice, ramp: clear, fallback, params: { tiles: 0, lines: 0.06, velocity: [0, -0.4] }, domain: { polar: 1, scale: 16, twist: 0.2 } }) }, layer },
+    screenOverPicture: { props: { pictures: [scene], look: Shader.make({ program: Picture, fallback, over: [Shader.layer({ program: Lattice, ramp: clear, params: { tiles: 0, lines: 0.04 }, domain: { pitch: 24, scale: 1 } })] }) }, layer },
+    dissolvedHalfway: { props: { pictures: [drawing, scene], look: Shader.make({ program: Dissolve, ramp: [[{ color: 'accent-fill' }]], fallback, params: { progress: 0.5, along: [1, 0], scatter: 0.3 } }) }, layer },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

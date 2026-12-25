@@ -38,8 +38,8 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
             Dialect.probe((source, dialect) => attempt(dialect, source, () => processor(source, { variant: dialect.variant }))),
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         );
-        const lasting = <A, E>(exit: Exit.Exit<A, E>) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero);
-        const dialects = yield* Cache.makeWith(detect, { capacity: Infinity, timeToLive: lasting });
+        const timeToLiveOf = <A, E>(exit: Exit.Exit<A, E>) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero);
+        const dialects = yield* Cache.makeWith(detect, { capacity: Infinity, timeToLive: timeToLiveOf });
         const services = {
             programs,
             maxLoopedCommands,
@@ -68,7 +68,7 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
             const source = stop === -1 ? text.source : text.source.slice(0, stop);
             const analysis = yield* Effect.cachedWithTTL(
                 Effect.suspend(() => analyze(script, services)),
-                lasting,
+                timeToLiveOf,
             );
             const script: Script = Equal.byReferenceUnsafe(
                 new Script({
@@ -128,8 +128,8 @@ class Shell extends Context.Service<Shell>()('@rasm/shell/shell', {
                         );
                     }),
                 ),
-            script: (at: Dialect | Script) => {
-                const [dialect, origin] = at instanceof Script ? [at.dialect, Option.some(at)] : [at, Option.none<Script>()];
+            script: (base: Dialect | Script) => {
+                const [dialect, origin] = base instanceof Script ? [base.dialect, Option.some(base)] : [base, Option.none<Script>()];
                 const host = { assemble: (text: Pick<Script, 'source' | 'redacted'>) => assemble(text, Scope.start({ dialect })), programs };
                 return Effect.fn('Shell.script')((strings: TemplateStringsArray, ...expressions: Parameters<typeof Editor.interpolate>[3]) => Editor.interpolate(host, origin, strings, expressions));
             },

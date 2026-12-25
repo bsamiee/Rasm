@@ -65,7 +65,7 @@ printf '<rss />' > "$last/appcast.xml"
     });
 
     it('skips publishing where the live appcast already lists the version of the HEAD tag', async ({ workspace, released, log }) => {
-        vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('<rss><channel><item><sparkle:shortVersionString>1.0.0</sparkle:shortVersionString></item></channel></rss>', { headers: { 'content-type': 'application/xml' } }));
+        vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle"><channel><item><sparkle:shortVersionString>1.0.0</sparkle:shortVersionString></item></channel></rss>', { headers: { 'content-type': 'application/xml' } }));
         workspace.commands({ rclone: 'exit 1', generate_appcast: 'exit 1' });
 
         await expect(released()).resolves.toMatchObject({ success: true });

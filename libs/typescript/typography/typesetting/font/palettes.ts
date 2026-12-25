@@ -1,7 +1,7 @@
 import { Color } from '@rasm/color/color';
+import type { Face } from '@rasm/harfbuzz/face';
+import { ColorPaletteFlags } from '@rasm/harfbuzz/types';
 import { Array, Data, Match, Number, Option, Predicate, Record } from 'effect';
-import { ColorPaletteFlags } from 'harfbuzzjs/engine/types';
-import type { Face } from 'harfbuzzjs/face';
 import type { FontNames } from '#/font/names';
 
 // --- [VALUES] --------------------------------------------------------------------------

@@ -1,13 +1,16 @@
 import { readFileSync } from 'node:fs';
 import { assert, it } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
-import { Fonts } from '@rasm/typography/fonts';
-import { Array, Effect, Option, Order, Struct } from 'effect';
+import { FontFace } from '@rasm/typesetting/font/face';
+import { Fonts } from '@rasm/typesetting/fonts';
+import { Array, Effect, Option, Order, Schema, Struct } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const INTER_WOFF2 = readFileSync(new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')));
 const DIGITS_AV = [0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x41, 0x56];
+
+const PlanJson = Schema.fromJsonString(FontFace.SubsetPlan);
 
 const opened = (data: Uint8Array) => Fonts.use((fonts) => fonts.open(data));
 const subsetted = Effect.fnUntraced(function* (plan: Parameters<Fonts['Service']['subset']>[1]) {
@@ -58,7 +61,17 @@ it.layer(Fonts.layer, { excludeTestServices: true })('Fonts.subset', (methods) =
         'refuses an axis the face lacks as Unsupported',
         Effect.fnUntraced(function* () {
             const refused = yield* Effect.flip(Fonts.use((fonts) => Effect.flatMap(fonts.open(INTER_WOFF2), (face) => fonts.subset(face, { unicodes: { _tag: 'All' }, axes: { ZZZZ: { _tag: 'Pinned', value: 100 } }, container: 'sfnt' }))));
-            assert.strictEqual(refused._tag === 'TypographyError' ? refused.reason._tag : refused._tag, 'Unsupported');
+            assert.strictEqual(refused._tag === 'TypesettingError' ? refused.reason._tag : refused._tag, 'Unsupported');
+        }),
+    );
+
+    methods.effect(
+        'cuts by a plan a file states in part, and refuses one whose axis tag has five letters',
+        Effect.fnUntraced(function* () {
+            const stated = (tag: string) => Schema.decodeEffect(PlanJson)(`{ "unicodes": { "_tag": "Text", "text": "AV" }, "axes": { "${tag}": { "_tag": "Pinned", "value": 700 } } }`);
+            const face = yield* subsetted(yield* Schema.encodeEffect(FontFace.SubsetPlan)(yield* stated('wght')));
+            assert.deepStrictEqual({ weight: face.weight, glyphs: [face.glyph(0x41), face.glyph(0x56)] }, { weight: 700, glyphs: [Option.some(1), Option.some(2)] });
+            assert.isTrue(Schema.isSchemaError(yield* Effect.flip(stated('wghts'))));
         }),
     );
 

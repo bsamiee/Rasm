@@ -47,8 +47,8 @@ function Authentication(): unknown {
                 layerRequest(
                     Effect.fnUntraced(function* (request) {
                         const refuse = (detail: string) => () => RpcError.of({ _tag: 'Unauthorized', detail }, request.rpc._tag);
-                        const sent = yield* Effect.fromOption(Headers.get(request.headers, header), refuse(`missing ${header} header`));
-                        const { token } = yield* Option.fromUndefinedOr(CREDENTIAL.exec(sent)?.groups).pipe(
+                        const credentialHeader = yield* Effect.fromOption(Headers.get(request.headers, header), refuse(`missing ${header} header`));
+                        const { token } = yield* Option.fromUndefinedOr(CREDENTIAL.exec(credentialHeader)?.groups).pipe(
                             Option.filter((groups) => String.toLowerCase(groups['scheme'] ?? '') === String.toLowerCase(scheme)),
                             Effect.fromOption(refuse(`invalid ${header} header`)),
                         );

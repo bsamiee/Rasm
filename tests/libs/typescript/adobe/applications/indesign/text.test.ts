@@ -1,13 +1,13 @@
 import { assert } from '@effect/vitest';
 import { InDesign } from '@rasm/indesign/application';
 import { InDesignText } from '@rasm/indesign/text';
-import { Effect, Option } from 'effect';
+import { Array, Effect, Formatter, Option } from 'effect';
 import { vi } from 'vitest';
 import { FakeInDesign } from '#/fake-indesign';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const typeset = (characters: readonly (readonly [string, number])[], gaps: readonly (readonly [string, number])[]) => {
+const sampleText = (characters: readonly (readonly [string, number])[], gaps: readonly (readonly [string, number])[]) => {
     const glyphs = characters.map(([contents, extent]) => ({ contents, horizontalOffset: 10, endHorizontalOffset: 10 + extent }));
     const insertions = gaps.map(([kerningMethod, kerningValue], index) => FakeInDesign.domObject('InsertionPoint', `/story[0]/insertionPoint[${index}]`, { kerningMethod, kerningValue }));
     const story = { characters: FakeInDesign.collection(glyphs), insertionPoints: { ...FakeInDesign.collection(insertions), everyItem: () => ({ kerningMethod: gaps.map(([method]) => method) }) } };
@@ -25,7 +25,7 @@ FakeInDesign.suite('InDesignText', (it) => {
     it.effect(
         'adds tracking and mark offsets in thousandths of an em to each run, and baseline shift in points of its size',
         Effect.fnUntraced(function* () {
-            const { text, runs } = typeset([], []);
+            const { text, runs } = sampleText([], []);
             assert.sameMembers(yield* new InDesignText({ text }).adjust({ tracking: 0.025, baselineShift: 0.3, marks: { x: -0.075, y: 0.02 } }), ['tracking', 'baselineShift', 'xOffsetDiacritic', 'yOffsetDiacritic']);
             assert.deepStrictEqual(
                 runs.map(({ tracking, baselineShift, xOffsetDiacritic, yOffsetDiacritic }) => [tracking, baselineShift, xOffsetDiacritic, yOffsetDiacritic]),
@@ -44,7 +44,7 @@ FakeInDesign.suite('InDesignText', (it) => {
                 ['a', 4],
                 ['b', 5],
             ],
-            kerned: [0, 0, 65],
+            expected: [0, 0, 65],
         },
         {
             last: 'a right-to-left letter',
@@ -52,7 +52,7 @@ FakeInDesign.suite('InDesignText', (it) => {
                 ['ب', -4],
                 ['ت', -5],
             ],
-            kerned: [0, 0, 65],
+            expected: [0, 0, 65],
         },
         {
             last: 'a separator',
@@ -60,7 +60,7 @@ FakeInDesign.suite('InDesignText', (it) => {
                 ['a', 4],
                 [' ', 3],
             ],
-            kerned: [0, 0, 65],
+            expected: [0, 0, 65],
         },
         {
             last: 'a letter after a default ignorable',
@@ -68,7 +68,7 @@ FakeInDesign.suite('InDesignText', (it) => {
                 ['\u200C', 0],
                 ['b', 5],
             ],
-            kerned: [0, 0, 65],
+            expected: [0, 0, 65],
         },
         {
             last: 'a letter after a zero-width letter',
@@ -76,7 +76,7 @@ FakeInDesign.suite('InDesignText', (it) => {
                 ['a', 0],
                 ['b', 5],
             ],
-            kerned: [0, 40, 25],
+            expected: [0, 40, 25],
         },
         {
             last: 'a left-to-right combining mark',
@@ -84,12 +84,12 @@ FakeInDesign.suite('InDesignText', (it) => {
                 ['a', 5],
                 ['\u0301', 1],
             ],
-            kerned: [0, 40, 25],
+            expected: [0, 40, 25],
         },
     ] as const)(
         'adds kerning in thousandths of an em to the gap its base ends after $last',
-        Effect.fnUntraced(function* ({ glyphs, kerned }) {
-            const { text, insertions } = typeset(glyphs, [
+        Effect.fnUntraced(function* ({ glyphs, expected }) {
+            const { text, insertions } = sampleText(glyphs, [
                 ['Manual', 0],
                 ['Manual', 0],
                 ['Manual', 25],
@@ -97,7 +97,7 @@ FakeInDesign.suite('InDesignText', (it) => {
             assert.deepStrictEqual(yield* new InDesignText({ text }).adjust({ kerning: 0.04 }), ['kerningValue']);
             assert.deepStrictEqual(
                 insertions.map(({ kerningValue }) => kerningValue),
-                [...kerned],
+                [...expected],
             );
         }),
     );
@@ -122,7 +122,7 @@ FakeInDesign.suite('InDesignText', (it) => {
     ] as const)(
         'refuses to kern text ending in $last, where the gap is ambiguous',
         Effect.fnUntraced(function* ({ glyphs }) {
-            const { text } = typeset(glyphs, []);
+            const { text } = sampleText(glyphs, []);
             assert.include(yield* Effect.flip(new InDesignText({ text }).adjust({ kerning: 0.01 })), { _tag: 'SearchError', subject: 'kerned gap' });
         }),
     );
@@ -130,7 +130,7 @@ FakeInDesign.suite('InDesignText', (it) => {
     it.effect(
         'carries nonzero metrics and optical kerning back to the nearest manual gap',
         Effect.fnUntraced(function* () {
-            const { text, insertions } = typeset(
+            const { text, insertions } = sampleText(
                 [
                     ['a', 3],
                     ['b', 4],
@@ -173,7 +173,7 @@ FakeInDesign.suite('InDesignText', (it) => {
         Effect.fnUntraced(function* () {
             const { app } = yield* FakeInDesign;
             Object.assign(app, { textPreferences: { kerningKeyIncrement: 25, baselineShiftKeyIncrement: 3 } });
-            assert.deepStrictEqual(yield* new InDesignText({ text: typeset([], []).text }).increments(), { kerning: 0.025, baselineShift: 0.3 });
+            assert.deepStrictEqual(yield* new InDesignText({ text: sampleText([], []).text }).increments(), { kerning: 0.025, baselineShift: 0.3 });
         }),
     );
 
@@ -181,12 +181,56 @@ FakeInDesign.suite('InDesignText', (it) => {
         'takes the text of the one selected frame, and refuses a selection of two',
         Effect.fnUntraced(function* () {
             const { app } = yield* FakeInDesign;
-            const { text } = typeset([], []);
+            const { text } = sampleText([], []);
             const frame = FakeInDesign.domObject('TextFrame', '/textFrame[0]', { texts: FakeInDesign.collection([text]) });
             Object.assign(app, { windows: { length: 1 }, selection: [frame] });
             assert.strictEqual((yield* InDesignText.selected).text, text);
             Object.assign(app, { selection: [frame, text] });
             assert.strictEqual((yield* Effect.flip(InDesignText.selected)).reason._tag, 'Ambiguous');
+        }),
+    );
+
+    it.effect(
+        'lists the grammar issues inside its range alone, corrects the last first, and refuses an issue the text no longer has',
+        Effect.fnUntraced(function* () {
+            const story = { text: 'He go home. Their is two mistake.' };
+            const mistakes = [
+                ['go', 'goes'],
+                ['Their is', 'There are'],
+                ['mistake.', 'mistakes.'],
+            ] as const;
+            const find = () => mistakes.flatMap(([foundText, right]) => (story.text.includes(foundText) ? [{ startIndex: story.text.indexOf(foundText), foundText, suggestions: ['?', right] }] : []));
+            const range = FakeInDesign.domObject('Text', '/story[0]/text[12]', {
+                parentTextFrames: [],
+                index: 12,
+                length: 21,
+                checkGrammar: () => Formatter.formatJson(find()),
+                applyGrammarFix: (startIndex: number, suggestion: number) => {
+                    const issue = find().find((each) => each.startIndex === startIndex);
+                    story.text = `${story.text.slice(0, startIndex)}${issue?.suggestions[suggestion]}${story.text.slice(startIndex + (issue?.foundText.length ?? 0))}`;
+                    return 1;
+                },
+            });
+            const text = Option.liftPredicate(range, InDesign.is.Text).pipe(
+                Option.map((held) => new InDesignText({ text: held })),
+                Option.getOrThrow,
+            );
+            const issues = yield* text.grammar();
+            assert.deepStrictEqual(
+                Array.map(issues, ({ foundText }) => foundText),
+                ['Their is', 'mistake.'],
+            );
+            yield* text.correct(Array.map(issues, ({ startIndex, foundText }) => ({ startIndex, foundText, suggestion: 1 })));
+            assert.strictEqual(story.text, 'He go home. There are two mistakes.');
+            assert.include(yield* Effect.flip(text.correct([{ startIndex: 12, foundText: 'Their is' }])), { _tag: 'SearchError', subject: 'grammar issue' });
+        }),
+    );
+
+    it.effect(
+        'refuses a grammar check InDesign is too old for, by the version that has it',
+        Effect.fnUntraced(function* () {
+            const failed = yield* Effect.flip(new InDesignText({ text: sampleText([], []).text }).grammar());
+            assert.include(failed.message, 'version 22');
         }),
     );
 });

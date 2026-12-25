@@ -213,4 +213,4 @@ const macEncodings = Effect.fnUntraced(function* ({ data }: { readonly data: str
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export default Record.map({ hyphenation, 'composition/operator-dictionary.ts': operatorDictionary, 'font/mac-encodings.ts': macEncodings, 'text/italic-mappings.ts': italicMappings }, (make) => ({ sources: { data: { package: 'typography-data', inputs: ['flake'], system: 'x86_64-linux' } }, make }));
+export default Record.map({ hyphenation, 'composition/operator-dictionary.ts': operatorDictionary, 'font/mac-encodings.ts': macEncodings, 'text/italic-mappings.ts': italicMappings }, (make) => ({ sources: { data: { package: 'typesetting-data', inputs: ['flake'], system: 'x86_64-linux' } }, make }));

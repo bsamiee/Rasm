@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { FsTree, flushChanges } from '@nx/devkit/internal';
@@ -10,7 +9,7 @@ import { test } from '#/msbuild-analyzer';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const evaluated = (workspace: Workspace) => execFileSync(...workspace.spawned('dotnet', ['msbuild', 'libs/Lib/Lib.csproj', '-getProperty:Version'], { encoding: 'utf-8' })).trim();
+const evaluated = (workspace: Workspace) => workspace.run('dotnet', ['msbuild', 'libs/Lib/Lib.csproj', '-getProperty:Version']).then(({ stdout }) => stdout.trim());
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -38,7 +37,7 @@ const it = test.extend('release', ({ workspace }) =>
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe('release of a packable project stating its Version', () => {
+describe.concurrent('release of a packable project stating its Version', () => {
     it('writes the version MSBuild then evaluates, and moves the unshipped rules of the project and its unreleased reference under the release', async ({ workspace, release }) => {
         const { actions, tree } = await release();
 
@@ -47,7 +46,7 @@ describe('release of a packable project stating its Version', () => {
 
         const read = (file: string) => readFileSync(join(workspace.root, file), 'utf-8');
 
-        expect({ version: evaluated(workspace), shipped: [read('libs/Lib/AnalyzerReleases.Shipped.md'), read('libs/Rules/AnalyzerReleases.Shipped.md')], unshipped: [read('libs/Lib/AnalyzerReleases.Unshipped.md'), read('libs/Rules/AnalyzerReleases.Unshipped.md')] }).toStrictEqual({
+        expect({ version: await evaluated(workspace), shipped: [read('libs/Lib/AnalyzerReleases.Shipped.md'), read('libs/Rules/AnalyzerReleases.Shipped.md')], unshipped: [read('libs/Lib/AnalyzerReleases.Unshipped.md'), read('libs/Rules/AnalyzerReleases.Unshipped.md')] }).toStrictEqual({
             version: '1.3.0',
             shipped: Object.values(RELEASES.rules).map((rule) => `${RELEASES.shipped}\n## Release 1.3.0\n${RELEASES.table}${rule}`),
             unshipped: [RELEASES.header, RELEASES.header],
@@ -62,7 +61,7 @@ describe('release of a packable project stating its Version', () => {
 
         const read = (file: string) => readFileSync(join(workspace.root, file), 'utf-8');
 
-        expect([evaluated(workspace), read('libs/Lib/AnalyzerReleases.Shipped.md'), read('libs/Lib/AnalyzerReleases.Unshipped.md')]).toStrictEqual(['1.3.0-alpha.1', FILES['libs/Lib/AnalyzerReleases.Shipped.md'], FILES['libs/Lib/AnalyzerReleases.Unshipped.md']]);
+        expect([await evaluated(workspace), read('libs/Lib/AnalyzerReleases.Shipped.md'), read('libs/Lib/AnalyzerReleases.Unshipped.md')]).toStrictEqual(['1.3.0-alpha.1', FILES['libs/Lib/AnalyzerReleases.Shipped.md'], FILES['libs/Lib/AnalyzerReleases.Unshipped.md']]);
     });
 
     it.for([
@@ -76,7 +75,7 @@ describe('release of a packable project stating its Version', () => {
         await actions.updateProjectVersion(tree, version);
         flushChanges(workspace.root, tree.listChanges());
 
-        expect(evaluated(workspace)).toBe(version);
+        await expect(evaluated(workspace)).resolves.toBe(version);
     });
 });
 

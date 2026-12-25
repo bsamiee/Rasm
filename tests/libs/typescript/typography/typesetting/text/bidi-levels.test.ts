@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
-import { BidiLevels } from '@rasm/typography/text/bidi-levels';
-import { Span } from '@rasm/typography/text/span';
+import { BidiLevels } from '@rasm/typesetting/text/bidi-levels';
+import { Span } from '@rasm/typesetting/text/span';
 import { Array, Function, Order, Schema } from 'effect';
 
 // --- [TESTS] ---------------------------------------------------------------------------

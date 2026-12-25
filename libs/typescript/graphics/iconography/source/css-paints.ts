@@ -26,7 +26,7 @@ class CssPaints extends Data.Class<{ readonly css: CssNode; readonly declaration
         );
 
     toCurrentColor(isPainted: (property: string) => boolean): string {
-        const fixed = new Set(this.declarations.flatMap((held) => (isPainted(held.property) ? held.fixed : [])));
+        const fixed = new Set(this.declarations.flatMap((entry) => (isPainted(entry.property) ? entry.fixed : [])));
         return generate(this.css, { decorator: (handlers) => ({ ...handlers, node: (node) => handlers.node(fixed.has(node) ? { type: 'Identifier', name: 'currentColor' } : node) }) });
     }
 }

@@ -1,11 +1,7 @@
-import type { ExifTags } from '@uswriting/exiftool';
-import { Context, DateTime, Duration, Effect, Exit, Function, Layer, Match, Option, Schema, SchemaGetter, SchemaTransformation, Scope, Semaphore, String, Struct, UndefinedOr } from 'effect';
+import type { PerlConvertible } from '@6over3/zeroperl-ts';
+import { Array, Context, DateTime, Duration, Effect, Function, Layer, Option, Pool, Predicate, Record, Schema, SchemaGetter, SchemaTransformation, String, Struct, UndefinedOr } from 'effect';
 import { WebMediaError } from '#/errors';
 import { WebMediaMetadata } from '#/metadata';
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const permit = Semaphore.makeUnsafe(1);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -17,43 +13,53 @@ const stamp = Schema.optionalKey(Schema.String).pipe(
     ),
 );
 const Tags = Schema.Struct({ Title: tag, Description: tag, Album: tag, Creator: tag, Copyright: tag, DateTimeOriginal: stamp, CreateDate: stamp, Make: tag, Model: tag, LensModel: tag, ProfileDescription: tag });
-const Output = Schema.fromJsonString(
-    Schema.Tuple([
-        Tags.pipe(
-            Schema.decodeTo(WebMediaMetadata, {
-                decode: SchemaGetter.transform(({ DateTimeOriginal, CreateDate, Make, Model, LensModel, ...named }) => ({
-                    ...Struct.renameKeys(named, { Title: 'title', Description: 'description', Album: 'album', Creator: 'creator', Copyright: 'copyright', ProfileDescription: 'profile' }),
-                    ...UndefinedOr.map(DateTimeOriginal ?? CreateDate, (captured) => ({ captured })),
-                    ...(Make !== undefined && Model !== undefined && { camera: { make: Make, model: Model, ...UndefinedOr.map(LensModel, (lens) => ({ lens })) } }),
-                })),
-                encode: SchemaGetter.forbiddenEncoding,
-            }),
-        ),
-    ]),
+const Described = Tags.pipe(
+    Schema.decodeTo(WebMediaMetadata, {
+        decode: SchemaGetter.transform(({ DateTimeOriginal, CreateDate, Make, Model, LensModel, ...named }) => ({
+            ...Struct.renameKeys(named, { Title: 'title', Description: 'description', Album: 'album', Creator: 'creator', Copyright: 'copyright', ProfileDescription: 'colorProfile' }),
+            ...UndefinedOr.map(DateTimeOriginal ?? CreateDate, (capturedAt) => ({ capturedAt })),
+            ...(Make !== undefined && Model !== undefined && { camera: { make: Make, model: Model, ...UndefinedOr.map(LensModel, (lens) => ({ lens })) } }),
+        })),
+        encode: SchemaGetter.forbiddenEncoding,
+    }),
 );
 
 class FileMetadata extends Context.Service<FileMetadata>()('@rasm/web-media/ingest/file-metadata/FileMetadata', {
     make: Effect.gen(function* () {
-        const exiftool = yield* Effect.acquireRelease(Effect.tryPromise({ try: () => import('@uswriting/exiftool'), catch: WebMediaError.from({ _tag: 'Unavailable' }, '@uswriting/exiftool') }), ({ dispose }) => permit.withPermit(Effect.promise(dispose))).pipe(
-            Scope.provide(yield* Effect.scope),
-            Effect.cachedWithTTL((exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero)),
-        );
-        const run = <A>(file: File, call: (loaded: Effect.Success<typeof exiftool>) => Promise<A>) =>
-            Effect.flatMap(exiftool, (loaded) => permit.withPermit(Effect.uninterruptible(Effect.tryPromise({ try: () => call(loaded), catch: WebMediaError.from({ _tag: 'Unavailable' }, file.name) }))));
-        const write = Effect.fn('FileMetadata.write')(function* (file: File, tags: ExifTags) {
-            const result = yield* run(file, ({ writeMetadata }) => writeMetadata(file, tags, { fetch: fetchInterpreter, args: ['-m', '-q', '-q', '-if', 'Image::ExifTool::CanWrite($FileTypeExtension)'] }));
-            return yield* Match.value(result).pipe(
-                Match.when({ success: true }, ({ data }) => Effect.succeed(new File([data], file.name, { type: file.type, lastModified: file.lastModified }))),
-                Match.when({ exitCode: 2 }, ({ error }) => WebMediaError.of({ _tag: 'Unsupported' }, file.name, error)),
-                Match.orElse(({ error }) => WebMediaError.of({ _tag: 'Unreadable' }, file.name, error)),
+        const interpreters = yield* Pool.makeWithTTL({ acquire: loadExifTool, min: 0, max: 1, timeToLive: Duration.infinity });
+        const run = (subroutine: string, file: File, args: readonly PerlConvertible[]) =>
+            Pool.use(interpreters, (interpreter) => {
+                const { perl, files } = interpreter;
+                const unreadable = WebMediaError.from({ _tag: 'Unreadable' }, file.name);
+                const from = `/from${/\.[^.\/]+$/v.exec(file.name)?.[0] ?? ''}`;
+                const to = '/to';
+                files.addFile(from, file);
+                const given = [from, to, ...args].map((value) => perl.toPerlValue(value));
+                return Effect.tryPromise({ try: () => perl.call(subroutine, given, 'list'), catch: unreadable }).pipe(
+                    Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => unreadable(perl.getLastError())),
+                    Effect.onError(() => Pool.invalidate(interpreters, interpreter)),
+                    Effect.map((returned) => {
+                        const [refusal, ...results] = returned.map((value) => value.project());
+                        [...given, ...returned].forEach((value) => value.dispose());
+                        return { refusal, results, written: files.lookup(to) };
+                    }),
+                    Effect.filterOrFail(({ refusal }) => refusal === null, ({ refusal }) => unreadable(refusal)),
+                    Effect.ensuring(Effect.sync(() => [from, to].forEach((path) => files.removeFile(path)))),
+                    Effect.uninterruptible,
+                );
+            });
+        const write = Effect.fn('FileMetadata.write')(function* (file: File, tags: Record.ReadonlyRecord<string, string | number | boolean | readonly (string | number | boolean)[]>) {
+            const { written } = yield* run(
+                'write_tags',
+                file,
+                Record.toEntries(tags).flatMap(([name, value]) => [name, value === '' ? null : Array.ensure(value).map(globalThis.String)]),
             );
+            return written?.type === 'file' && Predicate.isUint8Array(written.content) ? new File([new Uint8Array(written.content)], file.name, { type: file.type, lastModified: file.lastModified }) : yield* WebMediaError.of({ _tag: 'Unsupported' }, file.name);
         });
         return {
             read: Effect.fn('FileMetadata.read')(function* (file: File) {
-                const result = yield* run(file, ({ parseMetadata }) => parseMetadata(file, { fetch: fetchInterpreter, args: readArgs }));
-                const unreadable = WebMediaError.from({ _tag: 'Unreadable' }, file.name);
-                const [metadata] = result.success ? yield* Effect.mapError(decodeOutput(result.data), unreadable) : yield* unreadable(result.error);
-                return metadata;
+                const { results } = yield* run('read_tags', file, Struct.keys(Tags.fields));
+                return yield* Effect.mapError(describe(Object.fromEntries(Array.chunksOf(results, 2))), WebMediaError.from({ _tag: 'Unreadable' }, file.name));
             }),
             write,
             strip: (file: File) => write(file, { 'Location:all': '', '*Serial*': '', 'MakerNotes:all': '' }),
@@ -65,8 +71,51 @@ class FileMetadata extends Context.Service<FileMetadata>()('@rasm/web-media/inge
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readArgs = ['-json', '-n', '-q', '-q', '-use', 'MWG', '-sep', ', ', '-api', 'StructFormat=JSONQ', '-api', 'QuickTimeUTC', ...Struct.keys(Tags.fields).map((name) => `-${name}`)];
-const decodeOutput = Schema.decodeEffect(Output);
+const describe = Schema.decodeUnknownEffect(Described);
+
+const loadExifTool = Effect.gen(function* () {
+    const unavailable = WebMediaError.from({ _tag: 'Unavailable' }, '@6over3/zeroperl-ts');
+    const { MemoryFileSystem, ZeroPerl } = yield* Effect.tryPromise({ try: () => import('@6over3/zeroperl-ts'), catch: unavailable });
+    const files = new MemoryFileSystem({ '/': '' });
+    const perl = yield* Effect.acquireRelease(Effect.tryPromise({ try: () => ZeroPerl.create({ fileSystem: files, fetch: fetchInterpreter }), catch: unavailable }), (created) => Effect.sync(() => created.dispose()));
+    const { success, error } = yield* Effect.tryPromise({ try: () => perl.eval(`
+use strict;
+use warnings;
+use Image::ExifTool;
+use Image::ExifTool::MWG;
+
+Image::ExifTool::MWG::Load();
+
+sub read_tags {
+    my ($from, $to, @names) = @_;
+    my $tool = Image::ExifTool->new;
+    my $tags = $tool->ImageInfo($from, @names, { PrintConv => 0, Duplicates => 0, QuickTimeUTC => 1 });
+    my %texts = map { $_ => ref $$tags{$_} eq 'ARRAY' ? join(', ', @{$$tags{$_}}) : $$tags{$_} } keys %$tags;
+    utf8::decode($_) for values %texts;
+    return (scalar $tool->GetValue('Error'), map { $_ => "$texts{$_}" } grep { defined $texts{$_} && !ref $texts{$_} } @names);
+}
+
+sub write_tags {
+    my ($from, $to, @tags) = @_;
+    my $type = Image::ExifTool::ImageInfo($from, 'FileTypeExtension', { FastScan => 3 });
+    return (undef, 0) unless Image::ExifTool::CanWrite($$type{FileTypeExtension});
+    my $tool = Image::ExifTool->new;
+    $tool->Options(IgnoreMinorErrors => 1);
+    while (my ($name, $value) = splice @tags, 0, 2) {
+        utf8::encode($_) for ref $value ? @$value : ();
+        my ($set, $refusal) = $tool->SetNewValue($name => $value);
+        return $refusal if $refusal && !$set;
+    }
+    $tool->WriteInfo($from, \\my $written) or return scalar $tool->GetValue('Error');
+    open my $out, '>:raw', $to or return "$!";
+    syswrite $out, $written;
+    close $out;
+    return (undef, 1);
+}
+`), catch: unavailable });
+    return success ? { perl, files } : yield* unavailable(error);
+});
+
 const fetchInterpreter = () =>
     import('#/ingest/interpreter-file').then(({ readFile }) => readFile()).then(({ buffer }) => new Response(buffer));
 

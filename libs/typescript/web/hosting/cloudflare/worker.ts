@@ -42,17 +42,17 @@ class CloudflareWorker extends Context.Service<CloudflareWorker, ExecutionContex
             Effect.gen(function* () {
                 const router = yield* Deferred.make<Context.Context<never>>();
                 const routes = yield* HttpRouter.use(() => Effect.contextWith((context: Context.Context<never>) => Deferred.succeed(router, context))).pipe(Layer.provideMerge(handlers.fetch ?? Layer.empty), Layer.provide(HttpServer.layerServices), HttpRouter.toHttpEffect);
-                const served = handlers.fetchMiddleware?.(routes) ?? routes;
+                const handled = handlers.fetchMiddleware?.(routes) ?? routes;
                 const app = Effect.gen(function* () {
                     const { promise, resolve } = Promise.withResolvers<void>();
                     (yield* PendingTasks).add(promise);
                     yield* Effect.addFinalizer(() => Effect.sync(resolve));
-                    return yield* served;
+                    return yield* handled;
                 });
                 return HttpEffect.toWebHandlerWith<never, Effect.Services<typeof app>, never>(yield* Deferred.await(router))(app, handlers.disableLogger === true ? HttpMiddleware.baggage : Function.flow(HttpMiddleware.logger, HttpMiddleware.baggage));
             }),
         ).pipe(Layer.provideMerge(services));
-        const ready = setInitializer(() =>
+        const buildServices = setInitializer(() =>
             Effect.gen(function* () {
                 const scope = yield* Scope.make();
                 return yield* graph.pipe(
@@ -65,7 +65,7 @@ class CloudflareWorker extends Context.Service<CloudflareWorker, ExecutionContex
         const invoke = <A, EI>(execution: ExecutionContext, effect: Effect.Effect<A, EI, Layer.Success<typeof graph> | CloudflareWorker | PendingTasks | Scope.Scope>): Promise<A> =>
             Effect.gen(function* () {
                 const pending = new Set<Promise<unknown>>();
-                const invocation = (yield* Effect.promise(() => ready(env))).pipe(Context.add(CloudflareWorker, execution), Context.add(PendingTasks, pending));
+                const invocation = (yield* Effect.promise(() => buildServices(env))).pipe(Context.add(CloudflareWorker, execution), Context.add(PendingTasks, pending));
                 const scope = yield* Scope.make('parallel');
                 const exit = yield* effect.pipe(Scope.provide(scope), Effect.provideContext(invocation), Effect.exit);
                 execution.waitUntil(

@@ -1,4 +1,4 @@
-import { Host } from '@rasm/darwin/host';
+import { DarwinHost } from '@rasm/darwin/host';
 import { Launchd } from '@rasm/darwin/launchd';
 import { KernelStatistics } from '@rasm/darwin/telemetry/kernel-statistics';
 import { UnifiedLog } from '@rasm/darwin/telemetry/unified-log';
@@ -8,10 +8,11 @@ import { InterfaceMaps } from '@rasm/macos-automation/interface/maps.node';
 import { Cli } from '@rasm/mcp/cli.node';
 import type { Handle } from '@rasm/mcp/handle';
 import { Server } from '@rasm/mcp/server';
+import { ToolCall } from '@rasm/mcp/tool-call';
 import { SearchError } from '@rasm/search/errors';
 import { NodeTelemetry } from '@rasm/telemetry/telemetry.node';
 import { Array, Cause, Config, Context, Duration, Effect, HashMap, Layer, Option, Path, Record, Schema, String, Struct } from 'effect';
-import { type Tool, Toolkit } from 'effect/ai';
+import { McpSchema, type Tool, Toolkit } from 'effect/ai';
 import { type Command, Flag, GlobalFlag } from 'effect/cli';
 import { SecureRandom } from 'effect/crypto';
 import type { ApplicationInterface } from '#/application-interface';
@@ -45,9 +46,10 @@ interface Options extends NonNullable<Parameters<typeof Target.make>[0]>, Omit<P
 const withServices = <P, A, E, R>(run: (given: P) => Effect.Effect<A, E, R | Handle>) => Effect.map(Effect.context<R>(), (services) => (given: P) => Effect.updateContext(run(given), (request: Context.Context<Handle>) => Context.merge(services, request)));
 
 const clipboard = Effect.fnUntraced(function* () {
-    const [client, { current, hostState }] = yield* Effect.all([AutomationClient, Target]);
+    const [client, { current, hostState }, { add }, { longestSide }] = yield* Effect.all([AutomationClient, Target, ToolCall, AutomationTools.Limits]);
     const target = yield* current;
     const pasteboard = yield* client.pasteboard({ content: true });
+    yield* pasteboard.content?._tag === 'image' ? Effect.flatMap(client.scale({ image: pasteboard.content.data, longestSide }), ({ png }) => add(McpSchema.ImageContent.make({ data: png, mimeType: 'image/png' }))) : Effect.void;
     const refs = yield* target.intern([pasteboard.locator]);
     const ref = yield* Effect.fromOption(HashMap.get(refs, pasteboard.locator), () => AutomationToolsError.of({ _tag: 'NotInterned' }, AutomationTools.tools.clipboard.name));
     return { clipboard: { ...pasteboard, ref }, ...(yield* hostState([target.watched.instance])) };
@@ -94,14 +96,14 @@ const AutomationToolkit = {
     layerNoDeps,
     layer: <R = never>({ identify, ...options }: Options & NonNullable<Parameters<typeof ApplicationCatalog.layer<Error, R>>[0]> = {}): Layer.Layer<
         Target | ApplicationCatalog | InterfaceMaps,
-        Layer.Error<typeof Host.layer> | Layer.Error<ReturnType<typeof ApplicationCatalog.layer<Error, R>>> | Layer.Error<ReturnType<typeof InterfaceMaps.layer>>,
-        Cli | Path.Path | Layer.Services<ReturnType<typeof ApplicationCatalog.layer<Error, R>>> | Layer.Services<ReturnType<typeof InterfaceMaps.layer>> | Exclude<Layer.Services<ReturnType<typeof layerNoDeps>>, ApplicationCatalog | InterfaceMaps | Host>
+        Layer.Error<typeof DarwinHost.layer> | Layer.Error<ReturnType<typeof ApplicationCatalog.layer<Error, R>>> | Layer.Error<ReturnType<typeof InterfaceMaps.layer>>,
+        Cli | Path.Path | Layer.Services<ReturnType<typeof ApplicationCatalog.layer<Error, R>>> | Layer.Services<ReturnType<typeof InterfaceMaps.layer>> | Exclude<Layer.Services<ReturnType<typeof layerNoDeps>>, ApplicationCatalog | InterfaceMaps | DarwinHost>
     > =>
         Layer.unwrap(
             Effect.gen(function* () {
                 const [{ logs, state }, path] = yield* Effect.all([Cli, Path.Path]);
                 const url = yield* Effect.orDie(path.toFileUrl(logs));
-                return layerNoDeps({ ...options, serverLogFolders: [{ url, glob: '*.log' }] }).pipe(Layer.provideMerge([ApplicationCatalog.layer({ identify }), InterfaceMaps.layer({ folder: state })]), Layer.provide(Host.layer));
+                return layerNoDeps({ ...options, serverLogFolders: [{ url }] }).pipe(Layer.provideMerge([ApplicationCatalog.layer({ identify }), InterfaceMaps.layer({ folder: state })]), Layer.provide(DarwinHost.layer));
             }),
         ),
     serve: Effect.fnUntraced(
@@ -115,7 +117,7 @@ const AutomationToolkit = {
             readonly instructions?: string | undefined;
             readonly registrations: Layer.Layer<A, E, R>;
             readonly settings?: Settings | undefined;
-            readonly program?: Pick<Launchd['Service'], 'identifier' | 'version' | 'executable'> | undefined;
+            readonly program?: Readonly<Record<'identifier' | 'version' | 'executable', string>> | undefined;
         }) {
             const { longestSide, keyFrames, rows, logEntries } = yield* AutomationTools.Limits;
             const limits = {
@@ -124,11 +126,8 @@ const AutomationToolkit = {
                 rows: limitSetting('rows', rows, 'Rows of a collection one read returns'),
                 logEntries: limitSetting('log-entries', logEntries, 'Newest log lines and entries of each kind where diagnostics names no limit'),
             };
-            const job = yield* Layer.build(Launchd.layer).pipe(
-                Effect.map(Context.get(Launchd)),
-                Effect.asSome,
-                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
-            );
+            const { current } = Context.get(yield* Layer.build(Launchd.layer), Launchd);
+            const job = yield* current;
             const { identifier, version, executable } = yield* Effect.fromOption(
                 Option.orElse(Option.fromUndefinedOr(program), () => job),
                 () => new Cause.NoSuchElementError('no launch agent runs this program, state its identifier, version and executable in program'),
@@ -142,7 +141,7 @@ const AutomationToolkit = {
                 registrations: registrations.pipe(Layer.provide(Layer.effect(AutomationTools.Limits, Effect.all(limits))), Layer.provideMerge(AutomationClient.layer(executable, Record.getSomes({ forceKillAfter: exitWindow })))),
                 ending: AutomationClient.use(Struct.get('ended')),
                 address: Option.getOrUndefined(Option.flatMap(job, Struct.get('address'))),
-                descriptors: Option.getOrUndefined(Option.flatMap(job, Struct.get('descriptors'))),
+                descriptors: Option.getOrUndefined(Option.map(job, ({ sockets }) => Record.values(sockets).flat())),
                 gracefulShutdownTimeout: Option.getOrUndefined(exitWindow),
                 provider: Option.getOrUndefined(Option.map(job, Struct.get('preferences'))),
                 telemetry: NodeTelemetry.layerSystem,

@@ -141,15 +141,40 @@ it('lays a deferred overlay out unseen and inert until revealed', async ({ page 
     expect(states).toStrictEqual({ deferred: { inert: true, laidOut: true, seen: false }, revealed: { inert: false, laidOut: true, seen: true } });
 });
 
-it('refuses to reveal an overlay removed from its page', async ({ page }) => {
-    const revealed = await page.evaluate((options) => {
+it.for(['removed by its page', 'closed before it was shown'] as const)('keeps an overlay unseen when its caller reveals it once it was %s', async (ended, { page }) => {
+    const states = await page.evaluate(
+        ({ options, act }) => {
+            const { ExtensionOverlay, Option } = globalThis.window.modules;
+            const overlay = Option.getOrThrow(ExtensionOverlay.open({ ...options, deferred: true }));
+            ({ 'removed by its page': () => document.querySelector(options.tag)?.remove(), 'closed before it was shown': () => overlay.close() })[act]();
+            const revealed = overlay.reveal();
+            const seen = overlay.popover.checkVisibility({ opacityProperty: true });
+            overlay.popover.getAnimations().forEach((animation) => animation.finish());
+            return { revealed, seen };
+        },
+        { options: { ...OPTIONS, css: '[popover] { transition: display 60s allow-discrete, overlay 60s allow-discrete; }' }, act: ended },
+    );
+
+    expect(states).toStrictEqual({ revealed: false, seen: false });
+
+    await page.locator(OPTIONS.tag).waitFor({ state: 'detached' });
+});
+
+it('ends the signal of each caller that opened it, and stays away from a page that took it out', async ({ page }) => {
+    const left = await page.evaluate(async (options) => {
         const { ExtensionOverlay, Option } = globalThis.window.modules;
-        const overlay = Option.getOrThrow(ExtensionOverlay.open(options));
+        const field = document.createElement('input');
+        document.body.append(field);
+        const signals = ['first', 'second'].map(() => Option.getOrThrow(ExtensionOverlay.open(options)).signal);
+        const { promise, resolve } = Promise.withResolvers<unknown>();
         document.querySelector(options.tag)?.remove();
-        return overlay.reveal();
+        requestAnimationFrame(resolve);
+        await promise;
+        field.focus();
+        return { ended: signals.map(({ aborted }) => aborted), hosts: document.querySelectorAll(options.tag).length };
     }, OPTIONS);
 
-    expect(revealed).toBe(false);
+    expect(left).toStrictEqual({ ended: [true, true], hosts: 0 });
 });
 
 it('lets styles of its caller win over its reset in the order the caller gives their layers, and replaces them', async ({ page }) => {

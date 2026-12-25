@@ -13,11 +13,11 @@ const Byte = getU8Codec();
 const Word = getU16Codec();
 const Dword = getU32Codec();
 const Long = getI32Codec();
-const LARGEST = 2 ** (8 * Byte.fixedSize);
+const MAX_DIMENSION = 2 ** (8 * Byte.fixedSize);
 const DimensionByte = transformCodec(
     Byte,
-    (dimension: number) => dimension % LARGEST,
-    (byte: number) => (byte === 0 ? LARGEST : byte),
+    (dimension: number) => dimension % MAX_DIMENSION,
+    (byte: number) => (byte === 0 ? MAX_DIMENSION : byte),
 );
 const Entry = getStructCodec([
     ['width', DimensionByte],
@@ -46,16 +46,16 @@ const DibHeader = getStructCodec([
 
 const CHANNEL_BITS: Readonly<Record<number, number>> = { 1: 8, 2: 8, 4: 8, 8: 8, 16: 5, 24: 8, 32: 8 };
 
-const isSide: (side: number) => boolean = Schema.is(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: LARGEST })));
-const Image = Png.check(Schema.makeFilter(({ width, height }) => isSide(width) && isSide(height), { expected: `an image of 1 to ${LARGEST} pixels a side` }));
+const isSide: (side: number) => boolean = Schema.is(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MAX_DIMENSION })));
+const Image = Png.check(Schema.makeFilter(({ width, height }) => isSide(width) && isSide(height), { expected: `an image of 1 to ${MAX_DIMENSION} pixels a side` }));
 
 class Ico extends Schema.Class<Ico, { readonly brand: unique symbol }>('Ico')({ images: Schema.Array(Image).check(Schema.isMinLength(1)) }) {
     static readonly of = (pngs: Array.NonEmptyReadonlyArray<Uint8Array>, subject: string = 'ico'): Result.Result<Ico, IconographyError> =>
-        Result.all(pngs.map((png) => Result.flatMap(Png.decode(png, subject), (image) => Result.map(sided([image.width, image.height], subject), () => image)))).pipe(Result.map((images) => Ico.make({ images })));
+        Result.all(pngs.map((png) => Result.flatMap(Png.decode(png, subject), (image) => Result.map(validateSides([image.width, image.height], subject), () => image)))).pipe(Result.map((images) => Ico.make({ images })));
 
     static readonly render = Effect.fn('Ico.render')(function* (icon: IconFamily, { sizes, frame = (width) => Frame.cases.Square.make({ width }), ...rendition }: Omit<typeof Renderer.Rendition.Type, 'frame'> & { readonly sizes: Array.NonEmptyReadonlyArray<number>; readonly frame?: (size: number) => Frame }) {
         const { subject } = icon.select();
-        yield* Effect.fromResult(sided(sizes, subject));
+        yield* Effect.fromResult(validateSides(sizes, subject));
         const { png } = yield* Renderer;
         const pngs = yield* Effect.forEach(Array.dedupe(sizes), (size) => png(icon, { ...rendition, frame: frame(size) }), { concurrency: 'unbounded' });
         return yield* Effect.fromResult(Ico.of(pngs, subject));
@@ -66,8 +66,8 @@ class Ico extends Schema.Class<Ico, { readonly brand: unique symbol }>('Ico')({ 
         return Result.try({ try: () => Directory.decode(bytes), catch: malformed }).pipe(
             Result.filterOrFail(
                 (entries) => {
-                    const held = [{ offset: 0, size: directoryEnd(entries.length) }, ...Array.sortWith(entries, Struct.get('offset'), Order.Number), { offset: bytes.byteLength, size: 0 }];
-                    return Array.window(held, 2).every(([left, right]) => left.offset + left.size <= right.offset);
+                    const sections = [{ offset: 0, size: directoryEnd(entries.length) }, ...Array.sortWith(entries, Struct.get('offset'), Order.Number), { offset: bytes.byteLength, size: 0 }];
+                    return Array.window(sections, 2).every(([left, right]) => left.offset + left.size <= right.offset);
                 },
                 () => malformed(),
             ),
@@ -91,9 +91,9 @@ class Ico extends Schema.Class<Ico, { readonly brand: unique symbol }>('Ico')({ 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const sided = (sides: readonly number[], subject: string): Result.Result<void, IconographyError> => {
-    const beyond = sides.find((side) => !isSide(side));
-    return beyond === undefined ? Result.void : Result.fail(IconographyError.of({ _tag: 'Bounds', quantity: 'width', received: beyond, minimum: 1, maximum: LARGEST }, subject));
+const validateSides = (sides: readonly number[], subject: string): Result.Result<void, IconographyError> => {
+    const invalidSide = sides.find((side) => !isSide(side));
+    return invalidSide === undefined ? Result.void : Result.fail(IconographyError.of({ _tag: 'Bounds', quantity: 'width', received: invalidSide, minimum: 1, maximum: MAX_DIMENSION }, subject));
 };
 
 const directoryEnd = (images: number): number => Directory.encode([]).byteLength + Entry.fixedSize * images;

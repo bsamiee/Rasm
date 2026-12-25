@@ -6,7 +6,7 @@ import { MotionToken } from '@rasm/web-motion/token';
 import { Transition } from '@rasm/web-motion/transition';
 import { Effect, Record } from 'effect';
 import { BrowserCase } from 'effect/ui/html/testing';
-import { vi } from 'vitest';
+import { expect, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { TransitionPatternCases } from '#/transition-pattern.cases';
 
@@ -76,5 +76,23 @@ it.effect(
             [0.5, 0.5],
             [0, 1],
         ]);
+    }),
+);
+
+it.effect(
+    'lets a press through to the page while one part of it still moves',
+    Effect.fnUntraced(function* () {
+        yield* attachElement('style', { textContent: MotionScheme.make({ transitions: Record.map(MotionToken.scale, () => Transition.bezier('10 minutes', [0.4, 0, 0.6, 1])) }).toCss() });
+        yield* BrowserCase.mount(TransitionPatternCases.sharedAxis, yield* attachElement('main'));
+        const on = page.getByRole('button', { name: 'On', exact: true });
+        const { left, top, width, height } = page.getByRole('status').element().getBoundingClientRect();
+        yield* Effect.promise(() => userEvent.click(on));
+        yield* Effect.promise(() => vi.waitUntil(() => pictured('new').length > 0));
+        const beneath = document.elementFromPoint(left + width / 2, top + height / 2)?.localName;
+        yield* Effect.promise(() => userEvent.click(on, { timeout: 2000 }));
+        yield* Effect.promise(() => expect.element(page.getByRole('status')).toHaveTextContent('Page 3'));
+        document.getAnimations().forEach((animation) => animation.finish());
+
+        assert.strictEqual(beneath, 'main');
     }),
 );

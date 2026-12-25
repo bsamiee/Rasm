@@ -1,168 +1,213 @@
-import { Array, Equal, Function, Match, Number, Option, Order, Schema, Struct } from 'effect';
-import type { JoiningGroup } from 'icu';
+import { CodePointMapData8, CodePointSetData, type JoiningGroup, JoiningType, Script, ScriptWithExtensions } from '@rasm/icu/icu4x';
+import { Array, Data, Equal, Function, Match, Number, Option, Order, Record, Result, Schema, Struct } from 'effect';
 import type { Justification } from '#/composition/justification';
 import type { FontInstance } from '#/font/instance';
 import { FontLayout } from '#/font/layout';
 import { ParagraphStyle } from '#/style/paragraph';
-import { Joining } from '#/text/joining';
+import { CursiveJoin } from '#/text/cursive-join';
 import { Segmentation } from '#/text/segmentation';
-import type { ShapedText } from '#/text/shaped-text';
 import { Span } from '#/text/span';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const EXTENSIONS = new ScriptWithExtensions().asBorrowed;
 const BY_RANK = Order.Struct({ rank: Order.Number, cluster: Order.flip(Order.Number) });
 const BY_PLACE = Order.Struct({ rank: Order.Number, distance: Order.Number });
+const BY_REACH = Order.mapInput(Order.Number, ({ count, length }: { readonly count: number; readonly length: number }) => count * length);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Elongation = Extract<ParagraphStyle['kashida'], { readonly _tag: 'Tatweel' | 'Stretched' }>;
 type Row = Elongation['places'][number];
-type Extender = { readonly character: string; readonly advance: number };
+
+class Kashida extends Data.Class<Pick<Justification, 'shaped' | 'words' | 'script'> & { readonly elongation: Elongation; readonly unit: { readonly character: string; readonly advance: number }; readonly desired: number }> {
+    static readonly of = ({ shaped, words, script, paragraph }: Pick<Justification, 'shaped' | 'words' | 'script' | 'paragraph'>): Option.Option<Kashida> =>
+        Option.liftPredicate(paragraph.kashida, elongates).pipe(
+            Option.filter(() => script.spacing === 'cursive'),
+            Option.zipWith(extender(shaped.font, script.code), (elongation, unit) => new Kashida({ shaped, words, script, elongation, unit, desired: paragraph.spacing.glyph.desired })),
+        );
+
+    get ranks(): readonly number[] {
+        return PLACES(this).keys().toArray();
+    }
+    clusters(rank: number): readonly number[] {
+        return (PLACES(this).get(rank) ?? []).map(Struct.get('cluster'));
+    }
+    places(stage: Row['stage'], stretched = false) {
+        const { shaped, words, script, elongation } = this;
+        const { rows, pairs } = ROWS(elongation).getOrInsertComputed(script.code, (code) => {
+            const staged = Map.groupBy(
+                elongation.places.filter((row) => Option.getOrElse(row.script, () => code) === code),
+                Struct.get('stage'),
+            );
+            return Record.map({ text: staged.get('text'), line: staged.get('line') }, (held = []) => ({ rows: held, pairs: new Map() }));
+        })[stage];
+        return (rows.length === 0 ? [] : words.overlapping(shaped.span))
+            .flatMap(({ span }) =>
+                Option.toArray(
+                    Array.findFirst(
+                        pairs.getOrInsertComputed(span.slice(shaped.text), (word) => pairsOf(word, rows)),
+                        ({ at, rank }) => Option.liftPredicate({ rank, cluster: span.start + at }, ({ cluster }) => this.#takes(span, cluster, stretched)),
+                    ),
+                ),
+            )
+            .toSorted(BY_RANK);
+    }
+    #takes(word: Span, cluster: number, stretched: boolean) {
+        const { shaped } = this;
+        const held = shaped.glyphs.filter((glyph) => glyph.cluster === cluster);
+        return held.some(({ glyph, flags }) => flags.includes('SAFE_TO_INSERT_TATWEEL') || (stretched && isAlternated(shaped.font, glyph))) || (held.length > 0 && this.#inserts(word, cluster));
+    }
+    #inserts(word: Span, cluster: number) {
+        const { words, shaped, unit } = this;
+        return PROBES(words).getOrInsertComputed(cluster, () => {
+            const base = shaped.reshape({ span: word, flags: [] });
+            const inserted = base.reshape({ ...lengthen({ shaped: base, words }, [cluster], unit.character).request, span: Span.between(word.start, word.end + unit.character.length) });
+            const kept = inserted.glyphs.flatMap((glyph) => (glyph.cluster === cluster ? [] : [{ ...Struct.omit(glyph, ['flags']), cluster: glyph.cluster > cluster ? glyph.cluster - unit.character.length : glyph.cluster }]));
+            return inserted.advance() > base.advance() && Equal.equals(base.glyphs.map(Struct.omit(['flags'])), kept);
+        });
+    }
+
+    prepare(state: Justification): Justification {
+        const { lower, limit } = this.elongation;
+        const clusters = this.places('text').map(Struct.get('cluster'));
+        return this.#lengthen(state, clusters.slice(0, Option.getOrUndefined(limit)), { length: lower, most: Infinity });
+    }
+    opportunity(rank: number) {
+        const { elongation, unit, desired } = this;
+        const cap = Option.getOrElse(elongation.limit, () => Infinity);
+        return {
+            mechanism: 'kashida' as const,
+            capacity: Math.min(cap, this.clusters(rank).length) * elongation.upper * unit.advance * Math.max(0, desired),
+            apply: (current: Justification, amount: number): Justification => {
+                const left = (held: Justification) => amount - (held.added.kashida - current.added.kashida) * desired;
+                const { alternated, applied } = this.#alternate(current, rank, left);
+                const alternates = alternated.shaped.features.flatMap(({ tag, value, start = 0, end = 0 }) => (tag === FontLayout.justificationAlternates && value > 0 && end - start === 1 ? [start] : []));
+                const taken = alternated.words.words.filter(({ span }) => alternates.some((at) => span.contains(at)));
+                const [extended, open] = Array.partition(
+                    Option.toArray(alternated.kashida)
+                        .flatMap((held) => held.clusters(rank))
+                        .filter((cluster) => alternates.includes(cluster) || !taken.some(({ span }) => span.contains(cluster))),
+                    Result.liftPredicate((cluster: number) => applied.has(cluster), Function.identity),
+                );
+                return this.#fill(alternated, [...open.slice(0, cap - applied.size), ...extended], Math.max(0, left(alternated)));
+            },
+        };
+    }
+    #alternate(current: Justification, rank: number, left: (held: Justification) => number) {
+        const { elongation } = this;
+        const { layout } = this.shaped.font.face;
+        const cap = Option.getOrElse(elongation.limit, () => Infinity);
+        const places =
+            elongation._tag === 'Stretched'
+                ? Option.toArray(current.kashida)
+                      .flatMap((held) => held.places('line', true))
+                      .filter((place) => place.rank === rank)
+                : [];
+        return places.reduce(
+            (held, { cluster }) => {
+                const room = held.applied.size < cap ? left(held.alternated) : 0;
+                const target = room > 0 ? held.alternated.shaped.glyphs.find((each) => each.cluster === cluster && isAlternated(this.shaped.font, each.glyph)) : undefined;
+                const probes = target === undefined ? [] : Array.makeBy(Math.max(1, layout.alternates(FontLayout.justificationAlternates, target.glyph).length), (index) => held.alternated.applyFeature({ tag: FontLayout.justificationAlternates, value: index + 1, start: cluster, end: cluster + 1 }, room));
+                return Array.match(Array.getSomes(probes), {
+                    onEmpty: () => held,
+                    onNonEmpty: (found) => {
+                        const { next, gain } = Array.max(found, Order.mapInput(Order.Number, Struct.get('gain')));
+                        return { alternated: next.gain('kashida', gain), applied: held.applied.union(new Set([cluster])) };
+                    },
+                });
+            },
+            { alternated: current, applied: new Set<number>() },
+        );
+    }
+    #fill(state: Justification, clusters: readonly number[], room: number) {
+        const { elongation, unit, desired } = this;
+        const { lower, upper, fractional } = elongation;
+        const most = room / desired;
+        const units = (most + (fractional ? 0 : globalThis.Number.EPSILON * (2 * state.base.advance + most))) / unit.advance;
+        const fitting = Number.clamp(Math.floor(units / lower), { minimum: 0, maximum: clusters.length });
+        const spread = Math.min(fitting, Math.ceil(units / upper));
+        const { count, length } = fractional
+            ? { count: spread, length: Math.min(upper, units / spread) }
+            : Array.max(
+                  Array.makeBy(fitting + 1, (tried) => ({ count: tried, length: Math.min(upper, Math.floor(units / tried)) })),
+                  BY_REACH,
+              );
+        return this.#lengthen(state, clusters.slice(0, count), { length, most });
+    }
+    #lengthen(state: Justification, clusters: readonly number[], { length, most }: { readonly length: number; readonly most: number }): Justification {
+        const { character } = this.unit;
+        const extenders = Math.ceil(length);
+        const chosen = Array.sort(clusters, Order.Number);
+        const lengthened = () => {
+            const { shifted, request, words } = lengthen(state, chosen, character.repeat(extenders));
+            const scales = new Map([...state.scales.entries().map(([cluster, ratio]) => [shifted(cluster + 1) - 1, ratio] as const), ...chosen.flatMap((cluster) => Array.makeBy(extenders, (index) => [shifted(cluster) + index * character.length, length / extenders] as const))]);
+            return state.reshape(request, { words, scales });
+        };
+        const next = chosen.length === 0 ? state : lengthened();
+        const gain = next.base.advance - state.base.advance;
+        return gain > 0 && gain <= most + globalThis.Number.EPSILON * (state.base.advance + next.base.advance) ? next.gain('kashida', gain) : state;
+    }
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const EXTENDERS = Function.memoize((_: FontInstance) => new Map<string, Option.Option<Extender>>());
-const extender = ({ shaped: { font }, script }: Pick<Justification, 'shaped' | 'script'>) =>
-    EXTENDERS(font).getOrInsertComputed(script.code, (code) =>
+const elongates = ParagraphStyle.Kashida.isAnyOf(['Tatweel', 'Stretched']);
+const isAlternated = ({ face: { layout } }: FontInstance, glyph: number) => layout.coverage(FontLayout.justificationAlternates).has(glyph);
+const EXTENDERS = Function.memoize((_: FontInstance) => new Map<string, Option.Option<Kashida['unit']>>());
+const extender = (font: FontInstance, script: string) =>
+    EXTENDERS(font).getOrInsertComputed(script, (code) =>
         Option.gen(function* () {
             const stated = font.face.handle.extenderGlyphs(code, Option.getOrUndefined(font.character.language));
-            const codePoint = yield* Joining.extender(code);
+            const written = yield* Option.fromNullishOr(Script.tryFromStr(code));
+            const codePoint = yield* Array.findFirst(CodePointMapData8.createJoiningType().iterRangesForValue(JoiningType.JoinCausing.toIntegerValue()), (point) => CodePointSetData.extenderForChar(point) && EXTENSIONS.hasScript(point, written.toIntegerValue()));
             const glyph = yield* Option.filter(font.face.glyph(codePoint), (held) => stated.length === 0 || stated.includes(held));
             const advance = yield* Option.liftPredicate(font.fromPosition(font.font.glyphHAdvance(glyph)) * font.character.size, Number.isGreaterThan(0));
             return { character: String.fromCodePoint(codePoint), advance };
         }),
     );
-const elongating = (state: Justification) => (state.script.spacing === 'cursive' ? Option.all({ elongation: Kashida.elongation(state.paragraph), unit: extender(state) }) : Option.none());
-const members = Function.memoize((set: Option.Option.Value<Row['before']>) => new Set(set.groups.flatMap((name) => Option.toArray(Schema.decodeOption(Joining.Group)(name))).map((group) => group.toIntegerValue())));
-const matchesGroups = (groups: Row['before'], group: JoiningGroup) => Option.match(groups, { onNone: Function.constTrue, onSome: (set) => members(set).has(group.toIntegerValue()) !== set.except });
+const ROWS = Function.memoize((_: Elongation) => new Map<string, Record.ReadonlyRecord<Row['stage'], { readonly rows: readonly Row[]; readonly pairs: Map<string, ReturnType<typeof pairsOf>> }>>());
+const PLACES = Function.memoize((kashida: Kashida) => Map.groupBy(kashida.places('line'), Struct.get('rank')));
+const PROBES = Function.memoize((_: Segmentation) => new Map<number, boolean>());
+const members = Function.memoize((set: Option.Option.Value<Row['before']>) => new Set(set.groups.flatMap((name) => Option.toArray(Schema.decodeOption(CursiveJoin.Group)(name))).map((group) => group.toIntegerValue())));
+const holds = (groups: Row['before'], group: JoiningGroup) => Option.match(groups, { onNone: Function.constTrue, onSome: (set) => members(set).has(group.toIntegerValue()) !== set.except });
+const pairsOf = (word: string, rows: readonly Row[]) => {
+    const joins = CursiveJoin.of(word);
+    const last = Number.sumAll(joins.map(({ letters }) => letters.length)) - 1;
+    const [, found] = Array.mapAccum(joins, 0, (opening, { letters }) => {
+        const matched = Array.window(letters, 2).flatMap(([before, after], index) => {
+            const next = letters[index + 2]?.group;
+            const position = opening + index;
+            const half = position < Math.floor(last / 2) ? 'start' : 'end';
+            return rows
+                .filter(
+                    (row) =>
+                        holds(row.before, before.group) &&
+                        holds(row.after, after.group) &&
+                        Option.getOrElse(row.half, () => half) === half &&
+                        Option.match(row.next, { onNone: Function.constTrue, onSome: Match.valueTags({ End: () => next === undefined, Letter: ({ groups }) => next !== undefined && holds(groups, next) }) }),
+                )
+                .map((row) => ({ at: after.at, rank: row.rank, distance: Option.contains(row.half, 'start') ? position : last - 1 - position }));
+        });
+        return [opening + letters.length, matched] as const;
+    });
+    return found.flat().toSorted(BY_PLACE);
+};
 const lengthen = ({ shaped, words }: Pick<Justification, 'shaped' | 'words'>, chosen: readonly number[], inserted: string) => {
-    const shifted = (offset: number, precedes: (cluster: number, offset: number) => boolean) => offset + inserted.length * chosen.filter((cluster) => precedes(cluster, offset)).length;
-    const moved = ({ start, end }: Span) => Span.between(shifted(start, Number.isLessThan), shifted(end, Number.isLessThan));
-    const text = chosen.reduceRight((inserting, cluster) => `${inserting.slice(0, cluster)}${inserted}${inserting.slice(cluster)}`, shaped.text);
+    const shifted = (offset: number) => offset + inserted.length * chosen.filter(Number.isLessThan(offset)).length;
+    const moved = ({ start, end }: Span) => Span.between(shifted(start), shifted(end));
+    const text = Array.zipWith([0, ...chosen], [...chosen, shaped.text.length], (start, end) => shaped.text.slice(start, end)).join(inserted);
     return {
         shifted,
         request: {
             text,
             span: moved(shaped.span),
-            features: shaped.features.map(({ start = 0, end = shaped.text.length, ...feature }) => ({ ...feature, start: shifted(start, Number.isLessThanOrEqualTo), end: shifted(end, Number.isLessThan) })),
-            kerns: shaped.kerns.map(({ index, length, ...row }) => ({ ...row, index: shifted(index, Number.isLessThanOrEqualTo), length: shifted(index + length, Number.isLessThan) - shifted(index, Number.isLessThanOrEqualTo) })),
+            features: shaped.features.map(({ start = 0, end = shaped.text.length, ...feature }) => ({ ...feature, start: shifted(start + 1) - 1, end: shifted(end) })),
+            kerns: shaped.kerns.map(({ index, length, ...row }) => ({ ...row, index: shifted(index + 1) - 1, length: shifted(index + length) - shifted(index + 1) + 1 })),
         },
         words: new Segmentation({ text, breaks: [], words: words.overlapping(shaped.span).map((word) => ({ ...word, span: moved(word.span) })) }),
     };
 };
-const PROBES = Function.memoize((_: Segmentation) => new Map<number, boolean>());
-const inserts = (shaped: ShapedText, words: Segmentation, word: Span, cluster: number, { character }: Extender) =>
-    PROBES(words).getOrInsertComputed(cluster, () => {
-        const base = shaped.reshape({ span: word, flags: [] });
-        const { request } = lengthen({ shaped: base, words }, [cluster], character);
-        const inserted = shaped.reshape({ ...request, flags: [], span: Span.between(word.start, word.end + character.length) });
-        const kept = inserted.glyphs.flatMap((glyph) => (glyph.cluster === cluster ? [] : [{ ...Struct.omit(glyph, ['flags']), cluster: glyph.cluster > cluster ? glyph.cluster - character.length : glyph.cluster }]));
-        return inserted.advance() > base.advance() && Equal.equals(base.glyphs.map(Struct.omit(['flags'])), kept);
-    });
-const candidates = (state: Justification, stage: Row['stage'], stretched: boolean) =>
-    state.pipe(elongating, Option.toArray).flatMap(({ elongation, unit }) => {
-        const { shaped, words, script } = state;
-        const { layout } = shaped.font.face;
-        const rows = elongation.places.filter((row) => row.stage === stage && Option.getOrElse(row.script, () => script.code) === script.code);
-        const glyphs = new Map(shaped.clusters().map(({ span, glyphs: held }) => [span.start, held] as const));
-        const takes = (word: Span, cluster: number) => {
-            const held = glyphs.get(cluster) ?? [];
-            return held.some(({ glyph, flags }) => flags.includes('SAFE_TO_INSERT_TATWEEL') || (stretched && layout.coverage(FontLayout.justificationAlternates).has(glyph))) || (held.length > 0 && inserts(shaped, words, word, cluster, unit));
-        };
-        const placed = (rows.length === 0 ? [] : words.overlapping(shaped.span)).flatMap(({ span }) => {
-            const letters = Joining.groups(span.slice(shaped.text)).map(({ offset, group }, index) => ({ at: span.start + offset, group, index }));
-            const found = Joining.joins(shaped.text, span).flatMap((join) => {
-                const joined = letters.filter(({ at }) => join.contains(at));
-                return Array.window(joined, 2).flatMap(([before, after], at) => {
-                    const next = joined[at + 2]?.group;
-                    const half = before.index < Math.floor((letters.length - 1) / 2) ? 'start' : 'end';
-                    const matches = (row: Row) =>
-                        matchesGroups(row.before, before.group) &&
-                        matchesGroups(row.after, after.group) &&
-                        Option.getOrElse(row.half, () => half) === half &&
-                        Option.match(row.next, { onNone: Function.constTrue, onSome: Match.valueTags({ End: () => next === undefined, Letter: ({ groups }) => next !== undefined && matchesGroups(groups, next) }) });
-                    return rows.filter(matches).map((row) => ({ cluster: after.at, rank: row.rank, distance: Option.contains(row.half, 'start') ? before.index : letters.length - 2 - before.index }));
-                });
-            });
-            return Option.toArray(Array.findFirst(found.toSorted(BY_PLACE), ({ cluster }) => takes(span, cluster)));
-        });
-        return placed.toSorted(BY_RANK);
-    });
-const LINE = Function.memoize((state: Justification) => Map.groupBy(candidates(state, 'line', false), Struct.get('rank')));
-const solve = ({ lower, upper, limit, fractional }: Elongation, places: number, units: Option.Option<number>) => {
-    const most = Math.min(
-        places,
-        Option.getOrElse(limit, () => places),
-    );
-    const { count, length } = Option.match(units, {
-        onNone: () => ({ count: most, length: lower }),
-        onSome: (room) => {
-            const fitting = Number.clamp(Math.floor(room / lower), { minimum: 0, maximum: most });
-            const spread = Math.min(fitting, Math.ceil(room / upper));
-            const whole = globalThis.Array.from({ length: fitting }, (_, index) => ({ count: index + 1, length: Math.min(upper, Math.floor(room / (index + 1))) }));
-            return fractional ? { count: spread, length: Math.min(upper, room / spread) } : whole.reduce((best, tried) => (tried.count * tried.length > best.count * best.length ? tried : best), { count: 0, length: 0 });
-        },
-    });
-    return { count, reach: count === 0 ? 0 : count * length, extenders: Math.ceil(length), scale: length / Math.ceil(length) };
-};
-const elongate = (state: Justification, elongation: Elongation, { unit, clusters, room }: { readonly unit: Extender; readonly clusters: readonly number[]; readonly room: Option.Option<number> }) => {
-    const advance = state.shaped.advance();
-    const limit = Option.map(room, (width) => width / state.paragraph.spacing.glyph.desired);
-    const rounding = (width: number) => (elongation.fractional ? 0 : globalThis.Number.EPSILON * (2 * advance + Math.max(0, width)));
-    const { count, extenders, scale } = solve(
-        elongation,
-        clusters.length,
-        Option.map(limit, (width) => (width + rounding(width)) / unit.advance),
-    );
-    const chosen = Array.sort(clusters.slice(0, count), Order.Number);
-    const lengthened = () => {
-        const { shifted, request, words } = lengthen(state, chosen, unit.character.repeat(extenders));
-        const scales = new Map([...state.scales.entries().map(([cluster, ratio]) => [shifted(cluster, Number.isLessThanOrEqualTo), ratio] as const), ...chosen.flatMap((cluster) => Array.makeBy(extenders, (index) => [shifted(cluster, Number.isLessThan) + index * unit.character.length, scale] as const))]);
-        return state.reshape(request, { words, scales });
-    };
-    const elongated = count > 0 ? lengthened() : state;
-    const gain = elongated.shaped.advance() - advance;
-    return gain > 0 && !Option.exists(limit, (most) => gain > most + globalThis.Number.EPSILON * (advance + elongated.shaped.advance())) ? elongated.gain('kashida', gain) : state;
-};
-
-const Kashida = {
-    elongation: ({ kashida }: Pick<ParagraphStyle, 'kashida'>) => Option.liftPredicate(kashida, ParagraphStyle.Kashida.isAnyOf(['Tatweel', 'Stretched'])),
-    ranks: (paragraph: Pick<ParagraphStyle, 'kashida'>) => Option.toArray(Kashida.elongation(paragraph)).flatMap(({ places }) => Array.dedupe(places.flatMap((row) => (row.stage === 'line' ? [row.rank] : [])))),
-    prepare: (state: Justification) => elongating(state).pipe(Option.match({ onNone: () => state, onSome: ({ elongation, unit }) => elongate(state, elongation, { unit, clusters: candidates(state, 'text', false).map(Struct.get('cluster')), room: Option.none() }) })),
-    opportunities: (state: Justification, rank: number) =>
-        state.pipe(elongating, Option.toArray).map(({ elongation, unit }) => {
-            const alternating = FontLayout.justificationAlternates;
-            const { layout } = state.shaped.font.face;
-            const cap = Option.getOrElse(elongation.limit, () => Infinity);
-            const { desired } = state.paragraph.spacing.glyph;
-            const apply = (current: Justification, amount: number) => {
-                const left = (held: Justification) => amount - (held.added.kashida - current.added.kashida) * desired;
-                const stretching = elongation._tag === 'Stretched' ? candidates(current, 'line', true).filter((place) => place.rank === rank) : [];
-                const { alternated, applied } = stretching.reduce(
-                    (held, { cluster }) => {
-                        const room = left(held.alternated);
-                        const target = room > 0 && held.applied.size < cap ? held.alternated.shaped.glyphs.find((each) => each.cluster === cluster && layout.coverage(alternating).has(each.glyph)) : undefined;
-                        const probes = target === undefined ? [] : Array.makeBy(Math.max(1, layout.alternates(alternating, target.glyph).length), (index) => held.alternated.applyFeature({ tag: alternating, value: index + 1, start: cluster, end: cluster + 1 }, room)).flatMap(Option.toArray);
-                        return Array.match(probes, {
-                            onEmpty: () => held,
-                            onNonEmpty: (found) => {
-                                const { next, gain } = Array.max(found, Order.mapInput(Order.Number, Struct.get('gain')));
-                                return { alternated: next.gain('kashida', gain), applied: new Set([...held.applied, cluster]) };
-                            },
-                        });
-                    },
-                    { alternated: current, applied: new Set<number>() },
-                );
-                const alternates = alternated.shaped.features.flatMap(({ tag, value, start = 0, end = 0 }) => (tag === alternating && value > 0 && end - start === 1 ? [start] : []));
-                const taken = alternated.words.words.filter(({ span }) => alternates.some((at) => span.contains(at)));
-                const extending = (LINE(alternated).get(rank) ?? []).map(Struct.get('cluster')).filter((cluster) => alternates.includes(cluster) || !taken.some(({ span }) => span.contains(cluster)));
-                const clusters = [...extending.filter((cluster) => !applied.has(cluster)).slice(0, cap - applied.size), ...extending.filter((cluster) => applied.has(cluster))];
-                return elongate(alternated, { ...elongation, limit: Option.none() }, { unit, clusters, room: Option.some(Math.max(0, left(alternated))) });
-            };
-            return { mechanism: 'kashida' as const, capacity: solve(elongation, LINE(state).get(rank)?.length ?? 0, Option.some(Infinity)).reach * unit.advance * Math.max(0, desired), apply };
-        }),
-} as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

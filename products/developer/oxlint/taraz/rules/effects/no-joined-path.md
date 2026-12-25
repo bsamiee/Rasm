@@ -8,6 +8,8 @@ Join filesystem paths with `node:path` or `Path.Path`. A file URL has the origin
 
 Node supplies `import.meta.dirname` and `import.meta.filename` as filesystem paths. Removing `file://` from a module URL before a filesystem call leaves the encoding intact. URL calculations can use `pathname` directly.
 
+A URL counts as a file URL when its text says so, when `pathToFileURL` built it, once `fileURLToPath` took it or its text, and behind a test that its `protocol` is `file:`.
+
 ## [02]-[REFUSED]
 
 ```ts

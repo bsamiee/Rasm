@@ -1,6 +1,6 @@
-import { translate } from '@rasm/format/translate';
+import { translate } from '@rasm/intl/translate';
 import { MotionPolicy } from '@rasm/web-motion/policy';
-import { Messages } from '@rasm/web-ui/messages';
+import { LocaleProvider } from '@rasm/web-ui/localization';
 import { Array, Cause, Effect, Function, Match, Number, Option, Order, Queue, Schema, Stream, Struct } from 'effect';
 import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlMount, HtmlSubscription } from 'effect/ui/html';
@@ -87,13 +87,7 @@ const Playing = Mount.makeStream('VideoPlaying', { args: { source: Source, skin:
             );
             const hold = Effect.succeed(Component.noop);
             const pause = Effect.sync(() => node.pause()).pipe(Effect.as(Component.noop));
-            const play = Effect.tryPromise({
-                try: () => {
-                    node.muted = true;
-                    return node.play();
-                },
-                catch: WebMediaError.from({ _tag: 'Unavailable' }, source.src),
-            }).pipe(
+            const play = Effect.tryPromise({ try: () => Object.assign(node, { muted: true } satisfies Partial<HTMLVideoElement>).play(), catch: WebMediaError.from({ _tag: 'Unavailable' }, source.src) }).pipe(
                 Effect.as<typeof Message.Type | Component.Noop>(Component.noop),
                 Effect.catch((error) => error.pipe(Cause.fail, Effect.logInfo, Effect.as(Message.Blocked()))),
             );
@@ -127,7 +121,7 @@ const VideoPlayer = Object.assign(
         model: Schema.Struct({ ...Load.fields, revealed: Schema.Option(Extent), skin: Skin, motion: Schema.Boolean }),
         message: Message,
         events: Playback,
-        reads: { locale: { provider: Messages.Locale, optional: true }, motion: { provider: MotionPolicy, optional: true, onChange: (policy) => Message.PreferredMotion({ reduced: policy !== 'system' }) } },
+        reads: { locale: { provider: LocaleProvider, optional: true }, motion: { provider: MotionPolicy, optional: true, onChange: (policy) => Message.PreferredMotion({ reduced: policy !== 'system' }) } },
     }).make({
         init: () => ({ ...Load.initial, revealed: Option.none(), skin: 'pending' as const, motion: false }),
         onPropsChange: Load.reload(({ source }) => source.src),

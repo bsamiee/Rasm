@@ -16,7 +16,7 @@ const Mark = Html.component({ name: 'Mark', props: Props, model: Schema.Null, me
         const { attribute } = h.props;
         const scrolls = attribute === 'reveal' || attribute === 'through';
         const box = h.div
-            .attrs({ role: 'img', 'aria-label': 'Mark', ...(scrolls ? { 'data-reveal': attribute === 'reveal' ? 'progress' : 'through' } : { [`data-${attribute}`]: '' }) })
+            .attrs({ role: attribute === 'through' ? 'group' : 'img', 'aria-label': 'Mark', ...(scrolls ? { 'data-reveal': attribute === 'reveal' ? 'progress' : 'through' } : { [`data-${attribute}`]: '' }) })
             .style({ ...Presence.style({ enter: { opacity: 0, y: '40px' }, exit: { opacity: 0.2, y: '-20px' } }), inlineSize: '100px', blockSize: '100px', background: 'var(--color-accent-fill, teal)', ...(attribute === 'scroll-progress' && { '--scroll-source': 'nearest', position: 'sticky', insetBlockStart: '0' }) });
         return attribute === 'draw'
             ? h.svg.attrs({ viewBox: '0 0 24 24', width: '96', height: '96', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round' }).children(h.path.attrs({ role: 'img', 'aria-label': 'Mark', 'data-draw': '', pathLength: '1', d: 'M4 12 L10 18 L20 6' }))

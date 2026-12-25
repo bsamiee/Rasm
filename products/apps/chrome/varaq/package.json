@@ -10,7 +10,8 @@
         "#/*.json": "./*.json"
     },
     "exports": {
-        "./rank": "./rank.ts",
+        "./recent-tabs": "./recent-tabs.ts",
+        "./switcher/entry": "./switcher/entry.ts",
         "./switcher/page.css": "./switcher/page.css",
         "./switcher/view": "./switcher/view.ts",
         "./package.json": "./package.json"

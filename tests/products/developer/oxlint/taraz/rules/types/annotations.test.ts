@@ -32,13 +32,13 @@ testRule('no-readonly-wrapper', {
     valid: [
         { name: 'accepts Readonly around a record', code: `type A = Readonly<Record<string, number>>;` },
         { name: 'accepts Readonly around a union of arrays', code: `type A<T> = Readonly<T[] | number[]>;` },
+        { name: 'leaves a plain array type to the native rule', code: `type Words = Readonly<string[]>;` },
         { name: 'accepts Readonly around an object type', code: `type A = Readonly<{ a: string; readonly b: number }>;` },
     ],
     invalid: [
-        { name: 'fixes Readonly wrapping an array type directly to readonly', code: `type Words = Readonly<string[]>;`, output: `type Words = readonly string[];`, errors: [{ messageId: 'sequence', line: 1 }] },
         { name: 'parenthesizes readonly tuple when nested inside an outer array type', code: `type Word = Readonly<[first: string, ...rest: string[]]>[];`, output: `type Word = (readonly [first: string, ...rest: string[]])[];`, errors: [{ messageId: 'sequence', line: 1 }] },
-        { name: 'parenthesizes readonly array when used as an indexed access object type', code: `type Word = Readonly<string[]>[number];`, output: `type Word = (readonly string[])[number];`, errors: [{ messageId: 'sequence', line: 1 }] },
+        { name: 'parenthesizes a readonly array used as an indexed access object type', code: `type Word = Readonly<readonly string[]>[number];`, output: `type Word = (readonly string[])[number];`, errors: [{ messageId: 'sequence', line: 1 }] },
         { name: 'strips duplicate Readonly around an already-readonly tuple without doubling readonly', code: `type Word = Readonly<readonly [string, number]>[];`, output: `type Word = (readonly [string, number])[];`, errors: [{ messageId: 'sequence', line: 1 }] },
-        { name: 'reports Readonly around an array without autofixing when removing the wrapper would drop a comment', code: `type Word = Readonly</* Retained */ string[]>;`, errors: [{ messageId: 'sequence', line: 1 }] },
+        { name: 'reports a tuple without a fix where removing the wrapper would drop a comment', code: `type Word = Readonly</* Retained */ [string]>;`, errors: [{ messageId: 'sequence', line: 1 }] },
     ],
 });

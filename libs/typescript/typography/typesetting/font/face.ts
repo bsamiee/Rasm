@@ -1,12 +1,13 @@
+import { Buffer, Direction } from '@rasm/harfbuzz/buffer';
+import type { Face } from '@rasm/harfbuzz/face';
+import { Font } from '@rasm/harfbuzz/font';
+import { shape } from '@rasm/harfbuzz/shape';
+import { StyleTag } from '@rasm/harfbuzz/types';
+import { Variation } from '@rasm/harfbuzz/variation';
+import { CodePointSetData, GeneralCategory, GeneralCategoryGroup, Script, ScriptWithExtensions } from '@rasm/icu/icu4x';
 import { Path } from '@rasm/vector/path';
 import { Array, Data, Effect, Function, Number, Option, Record, Result, Schema, Struct } from 'effect';
-import { Buffer, shape, Variation } from 'harfbuzzjs';
-import { Direction } from 'harfbuzzjs/engine/buffer';
-import { StyleTag } from 'harfbuzzjs/engine/types';
-import type { Face } from 'harfbuzzjs/face';
-import { Font } from 'harfbuzzjs/font';
-import { CodePointSetData, GeneralCategory, GeneralCategoryGroup, Script, ScriptWithExtensions } from 'icu';
-import { TypographyError } from '#/errors';
+import { TypesettingError } from '#/errors';
 import { CharacterSets } from '#/font/character-sets';
 import { FontFallback } from '#/font/fallback';
 import { FontInstance } from '#/font/instance';
@@ -181,23 +182,23 @@ class FontFace extends Data.Class<
     fallback(local: FontFace, { language, text, size = 16 }: { readonly language: string; readonly text?: string; readonly size?: number }) {
         return Effect.gen({ self: this }, function* () {
             const subject = `${language} fallback of ${local.name()} for ${this.name()}`;
-            const character = yield* Effect.mapError(CharacterStyle.makeEffect({ language: Option.some(language), size }), TypographyError.from({ _tag: 'Unsupported' }, `language ${language}`));
+            const character = yield* Effect.mapError(CharacterStyle.makeEffect({ language: Option.some(language), size }), TypesettingError.from({ _tag: 'Unsupported' }, `language ${language}`));
             const listed = text === undefined ? [...((yield* CharacterSets.exemplars(language)).sets['main'] ?? [])] : [];
             const sample = text ?? listed.filter((cluster) => this.covers(cluster) && local.covers(cluster)).join('');
             const shaped = (face: FontFace, opticalSize: number) => face.at(CharacterStyle.make({ ...character, variations: { [StyleTag.OPTICAL_SIZE]: opticalSize } })).shape(sample);
             const web = shaped(this, size);
             const missing = Array.dedupe([...web.missing(), ...shaped(local, size).missing()]);
-            yield* Array.isArrayNonEmpty(missing) ? TypographyError.of({ _tag: 'Unmapped', characters: missing }, `sample of ${this.name()} in ${local.name()}`) : Effect.void;
+            yield* Array.isArrayNonEmpty(missing) ? TypesettingError.of({ _tag: 'Unmapped', characters: missing }, `sample of ${this.name()} in ${local.name()}`) : Effect.void;
             const settle = (ratio: number, held: ReadonlySet<number>): Option.Option<number> =>
                 Number.divide(web.advance(), shaped(local, ratio * size).advance()).pipe(
                     Option.map((quotient) => Number.round(quotient, 2)),
                     Option.filter(Number.isGreaterThan(0)),
                     Option.flatMap((next) => (held.has(next) ? Option.some(next) : settle(next, new Set([...held, next])))),
                 );
-            const sizeAdjust = yield* Effect.fromOption(settle(1, new Set()), () => TypographyError.of({ _tag: 'Unsupported' }, subject));
+            const sizeAdjust = yield* Effect.fromOption(settle(1, new Set()), () => TypesettingError.of({ _tag: 'Unsupported' }, subject));
             const { ascender, descender, lineGap } = web.font.metrics.horizontal;
             const fallback = Schema.decodeUnknownEffect(FontFallback)({ local: Array.dedupe(Array.getSomes([local.fullName, local.postscriptName])), sizeAdjust, ascentOverride: ascender / sizeAdjust, descentOverride: -descender / sizeAdjust, lineGapOverride: lineGap / sizeAdjust });
-            return yield* Effect.mapError(fallback, TypographyError.from({ _tag: 'Unsupported' }, subject));
+            return yield* Effect.mapError(fallback, TypesettingError.from({ _tag: 'Unsupported' }, subject));
         }).pipe(Effect.withSpan('FontFace.fallback'));
     }
     slices() {

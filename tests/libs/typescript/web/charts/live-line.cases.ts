@@ -1,5 +1,5 @@
 import { cartesian } from '@rasm/web-charts/cartesian';
-import { Chart } from '@rasm/web-charts/chart';
+import { chart } from '@rasm/web-charts/chart';
 import { ChartTheme } from '@rasm/web-charts/theme';
 import { areaY } from '@tanstack/charts/area';
 import { d3Curve } from '@tanstack/charts/d3/shape';
@@ -20,11 +20,11 @@ const Quotes = Schema.Struct({ quotes: Schema.Array(Schema.Struct({ at: Schema.D
 
 const curve = d3Curve(curveMonotoneX);
 
-const LiveLineChart = Chart.live({
+const LiveLineChart = chart({
     name: 'LiveLineChart',
     recede: true,
     data: Quotes,
-    track: ({ quotes: rows, seconds }) => ({ rows, x: 'at', y: 'price', series: 'market', window: { seconds } }),
+    feed: ({ quotes: rows, seconds }) => ({ rows, x: 'at', y: 'price', series: 'market', window: { seconds }, trend: {} }),
     definition: (_quotes, { theme }, { x, y, rows }) =>
         cartesian([areaY(rows, { x: 'at', y: 'price', y1: y[0], z: 'market', color: 'market', fill: 'url(#fade)', curve }), lineY(rows, { x: 'at', y: 'price', z: 'market', color: 'market', curve })], {
             gradients: [

@@ -1,4 +1,4 @@
-import { Array, Effect, Option, Record, Schema, SchemaIssue, SchemaParser, SchemaTransformation, Struct } from 'effect';
+import { Effect, Option, Record, Schema, SchemaIssue, SchemaTransformation, Struct } from 'effect';
 import type { Box } from '#/primitives/box';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -11,37 +11,39 @@ const GRAMMAR = new RegExp(String.raw`^[\t\n\f\r ]*([+-]?(?:\d+(?:\.\d+)?|\.\d+)
 
 const Unit = Schema.Literals(Struct.keys(PER_INCH));
 
-const Cases = Schema.TaggedUnion({ Absolute: { value: Schema.Finite, unit: Unit }, Percentage: { value: Schema.Finite } });
+const Percentage = Schema.TaggedStruct('Percentage', { value: Schema.Finite });
 
-const Length = Object.assign(Cases, {
-    Css: Schema.String.pipe(
+class Length extends Schema.TaggedClass<Length, { readonly brand: unique symbol }>()('Length', { value: Schema.Finite, unit: Unit }) {
+    static readonly Percentage = Percentage;
+    static readonly Css = Schema.String.pipe(
         Schema.decodeTo(
-            Cases,
+            Schema.Union([Length, Percentage]),
             SchemaTransformation.transformEffect({
                 decode: (text, options) =>
                     Option.match(Option.fromNullishOr(GRAMMAR.exec(text)), {
                         onNone: () => Effect.fail(new SchemaIssue.InvalidValue({ expected: 'CSS absolute length or percentage' }, text, options)),
-                        onSome: ([, value, unit = 'px', percentage]) =>
-                            SchemaParser.decodeUnknownEffect(Cases)(percentage === undefined ? { _tag: 'Absolute', value: Number(value), unit: Option.getOrUndefined(Array.findFirst(Unit.literals, (literal) => literal.toLowerCase() === unit.toLowerCase())) } : { _tag: 'Percentage', value: Number(value) }, options),
+                        onSome: ([, digits, name = 'px', percentage]) => {
+                            const value = Number(digits);
+                            return Effect.succeed(percentage === undefined ? { _tag: 'Length' as const, value, unit: Unit.literals.find((literal) => literal.toLowerCase() === name.toLowerCase()) ?? 'px' } : { _tag: 'Percentage' as const, value });
+                        },
                     }),
-                encode: (length) => Effect.succeed(Cases.match(length, { Absolute: ({ value, unit }) => `${String(value)}${unit}`, Percentage: ({ value }) => `${String(value)}%` })),
+                encode: (length) => Effect.succeed(length._tag === 'Percentage' ? `${length.value}%` : `${length.value}${length.unit}`),
             }),
         ),
-    ),
-    to: (length: typeof Cases.cases.Absolute.Type, unit: typeof Unit.Type): number => (length.value / PER_INCH[length.unit]) * PER_INCH[unit],
-    natural: ({ width, height, viewBox }: { readonly width: Option.Option<typeof Cases.Type>; readonly height: Option.Option<typeof Cases.Type>; readonly viewBox: Option.Option<Box> }): Option.Option<typeof Box.Size.Type> => {
-        const given = Record.map({ width, height }, (length) =>
-            length.pipe(
-                Option.filter(Cases.guards.Absolute),
-                Option.map((absolute) => Length.to(absolute, 'px')),
-                Option.filter((pixels) => pixels >= 0),
-            ),
-        );
+    );
+
+    static readonly of = (value: number, unit: typeof Unit.Type): Length => Length.make({ value, unit });
+    static readonly natural = ({ width, height, viewBox }: { readonly width: Option.Option<typeof Length.Css.Type>; readonly height: Option.Option<typeof Length.Css.Type>; readonly viewBox: Option.Option<Box> }): Option.Option<typeof Box.Size.Type> => {
+        const given = Record.map({ width, height }, (side) => Option.flatMap(side, (length) => (length._tag === 'Length' && length.value >= 0 ? Option.some(length.to('px')) : Option.none())));
         const frame = Option.filter(viewBox, (box) => !box.isEmpty);
         const side = (along: keyof typeof given, across: keyof typeof given) => Option.orElse(given[along], () => Option.map(frame, (box) => Option.match(given[across], { onNone: () => box[along], onSome: (other) => (other * box[along]) / box[across] })));
         return Option.all({ width: side('width', 'height'), height: side('height', 'width') });
-    },
-});
+    };
+
+    to(unit: typeof Unit.Type): number {
+        return (this.value / PER_INCH[this.unit]) * PER_INCH[unit];
+    }
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

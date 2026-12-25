@@ -1,5 +1,5 @@
 import { SpatialNavigation } from '@rasm/web-ui/interaction/spatial-navigation';
-import { Messages } from '@rasm/web-ui/messages';
+import { LocaleProvider } from '@rasm/web-ui/localization';
 import { Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -18,13 +18,13 @@ const Gallery = Html.component({
     model: Schema.Null,
     message: Events,
     events: Events,
-    reads: { locale: { provider: Messages.Locale, optional: true } },
+    reads: { locale: { provider: LocaleProvider, optional: true } },
 }).make({
     init: () => null,
     update: ($, event) => $.emit(event).viewTransition(),
     view: (h) => {
         const { items, label, row, index } = h.props;
-        const { position } = Messages.builtin(h.reads.locale);
+        const { position } = LocaleProvider.text(h.reads.locale);
         return SpatialNavigation(h, {
             key: 'navigation',
             props: { focused: index },

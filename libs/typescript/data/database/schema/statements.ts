@@ -25,37 +25,37 @@ interface Selection {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const Writing = SqlDialect.withCapabilities<'writes'>();
+const WritableDialect = SqlDialect.withCapabilities<'writes'>();
 const tableStatements = (definition: TableDefinition, sql: SqlClient.SqlClient, rows: SqlDialect['Service']['rows']) => {
     const { name, key, columns } = definition;
     const table = sql`${sql(name)}`;
     const prefix = sql`${table}.`;
     const unscoped = sql.literal('');
-    const listed = (names: readonly string[], scope = unscoped) => sql.csv(names.map((column) => sql`${scope}${sql(column)}`));
-    const keys = (scope?: Statement.Fragment) => listed(key, scope);
+    const inList = (names: readonly string[], scope = unscoped) => sql.csv(names.map((column) => sql`${scope}${sql(column)}`));
+    const keys = (scope?: Statement.Fragment) => inList(key, scope);
     const projection = (scope = unscoped) => sql.csv(columns.map((column) => rows.read(column, scope)));
-    const keyed = Array.getSomes(key.map((part) => definition.column(part)));
-    const offered = sql.csv(keyed.map(rows.field));
+    const keyColumns = Array.getSomes(key.map((part) => definition.column(part)));
+    const offered = sql.csv(keyColumns.map(rows.field));
     const [writable, computed] = Array.partition(columns, (column) => (Option.isNone(column.generated) ? Result.succeed(column) : Result.fail(column)));
-    const into = sql`INSERT INTO ${table} (${listed(writable.map(Struct.get('name')))}) SELECT ${sql.csv(writable.map(rows.field))} FROM`;
+    const into = sql`INSERT INTO ${table} (${inList(writable.map(Struct.get('name')))}) SELECT ${sql.csv(writable.map(rows.field))} FROM`;
     const insertInto = (body: string, ...clauses: readonly Statement.Fragment[]) => sql`${sql.join(' ', false)([into, rows.rowSource(body), sql`ORDER BY ${offered}`, ...clauses])}`;
     const among = (body: string) => sql`(${keys()}) IN (SELECT ${offered} FROM ${rows.rowSource(body)})`;
     const find = (body: string) => sql`SELECT ${projection()} FROM ${table} WHERE ${among(body)} ORDER BY ${keys(prefix)}`;
-    const context = { sql, name, table, prefix, aliases, keys, projection, returnedKey: sql.csv(keyed.map((column) => rows.read(column, unscoped))), onConflict: (action: string | Statement.Fragment) => sql.join(' ', false)([sql`ON CONFLICT (${keys()})`, action]), insertInto, find };
+    const context = { sql, name, table, prefix, aliases, keys, projection, returnedKey: sql.csv(keyColumns.map((column) => rows.read(column, unscoped))), onConflict: (action: string | Statement.Fragment) => sql.join(' ', false)([sql`ON CONFLICT (${keys()})`, action]), insertInto, find };
     const ranked = (column: Column, operand: Statement.Fragment) => rows.ranked?.(column, operand) ?? operand;
     const matching = (rules: Rules) =>
         sql.and(
             columns.flatMap((column) => {
                 const subject = sql`${prefix}${sql(column.name)}`;
-                const bound = (scalar: Scalar) => ranked(column, rows.element(column, sql`${`${scalar}`}`));
+                const castScalar = (scalar: Scalar) => ranked(column, rows.element(column, sql`${`${scalar}`}`));
                 const member = (body: string) => {
                     const source = rows.valueSource(body);
                     return sql.or([sql`${subject} IN (SELECT ${rows.element(column, sql.literal('e.value'))} FROM ${source})`, ...(column.nullable ? [sql`(${subject} IS NULL AND EXISTS (SELECT 1 FROM ${source} WHERE e.value IS NULL))`] : [])]);
                 };
                 const compared = ({ not, between, ...range }: Comparison) => [
                     ...Array.fromNullishOr(not).map((body) => sql`NOT coalesce(${member(body)}, false)`),
-                    ...Array.fromNullishOr(between).map(([low, high]) => sql`${ranked(column, subject)} BETWEEN ${bound(low)} AND ${bound(high)}`),
-                    ...Struct.keys(comparisons).flatMap((comparison) => Array.fromNullishOr(range[comparison]).map((scalar) => sql`${ranked(column, subject)} ${sql.literal(comparisons[comparison])} ${bound(scalar)}`)),
+                    ...Array.fromNullishOr(between).map(([low, high]) => sql`${ranked(column, subject)} BETWEEN ${castScalar(low)} AND ${castScalar(high)}`),
+                    ...Struct.keys(comparisons).flatMap((comparison) => Array.fromNullishOr(range[comparison]).map((scalar) => sql`${ranked(column, subject)} ${sql.literal(comparisons[comparison])} ${castScalar(scalar)}`)),
                 ];
                 return Array.fromNullishOr(rules[column.name]).flatMap((rule) => (Predicate.isString(rule) ? [member(rule)] : compared(rule)));
             }),
@@ -70,7 +70,7 @@ const tableStatements = (definition: TableDefinition, sql: SqlClient.SqlClient, 
         };
         const count = limit ?? Number.MAX_SAFE_INTEGER;
         const paging = limit === undefined && offset === 0 ? unscoped : sql` LIMIT ${count} OFFSET ${offset}`;
-        const inner = listed(columns.map(Struct.get('name')), prefix);
+        const inner = inList(columns.map(Struct.get('name')), prefix);
         const outer = sql.literal('t.');
         const position = sql('#position');
         return per === undefined
@@ -96,8 +96,8 @@ const tableStatements = (definition: TableDefinition, sql: SqlClient.SqlClient, 
                           () => find(Formatter.formatJson(offeredRows)),
                       ),
                   ),
-        upsert: (body: string, updated: readonly string[]) => Writing.use(({ writes }) => Database.atomic(writes.upsert(context, body, updated))).pipe(Effect.map(Array.flatMap(Array.map(({ [aliases.inserted.value]: inserted, ...held }: SqlConnection.Row) => ({ key: held, inserted }))))),
-        ensure: (body: string) => Writing.use(({ writes }) => Database.atomic(writes.ensure(context, body))).pipe(Effect.map(Array.lastNonEmpty)),
+        upsert: (body: string, updated: readonly string[]) => WritableDialect.use(({ writes }) => Database.atomic(writes.upsert(context, body, updated))).pipe(Effect.map(Array.flatMap(Array.map(({ [aliases.inserted.value]: inserted, ...held }: SqlConnection.Row) => ({ key: held, inserted }))))),
+        ensure: (body: string) => WritableDialect.use(({ writes }) => Database.atomic(writes.ensure(context, body))).pipe(Effect.map(Array.lastNonEmpty)),
         update: (where: Rules, patch: Record.ReadonlyRecord<string, Scalar | null | undefined>) =>
             sql`UPDATE ${table} SET ${sql.csv(
                 writable.flatMap((column) => {

@@ -1,4 +1,4 @@
-import { Array, Effect, HashSet, Number, Option, Predicate, Schema, Struct } from 'effect';
+import { Array, Effect, HashSet, Number, Option, Order, Predicate, Schema, Struct } from 'effect';
 import type { Data } from 'effect';
 import type { PDFDocument, PDFObject } from 'mupdf';
 import type { Document } from '#/document';
@@ -24,12 +24,12 @@ class OptionalContent extends Schema.Class<OptionalContent, { readonly brand: un
             const groups = PdfObject.elements(properties(pdf, 'OCGs'));
             const [defaults, ...alternates] = configurations(pdf);
             return OptionalContent.make({
-                groups: groups.map((group) => described(pdf, groups, defaults, group)),
+                groups: groups.map(described(pdf, groups, defaults)),
                 configurations: Array.fromNullishOr(defaults)
                     .concat(alternates)
                     .map((configuration) => {
-                        const held = groups.map((group) => ({ number: group.asIndirect(), described: described(pdf, groups, configuration, group) }));
-                        return { name: PdfObject.text(configuration.get('Name')), creator: PdfObject.text(configuration.get('Creator')), order: entries(new Map(held.map(({ number, described: group }) => [number, group])), inherited(pdf, configuration, 'Order'), HashSet.empty()) };
+                        const held = groups.map(described(pdf, groups, configuration));
+                        return { name: PdfObject.text(configuration.get('Name')), creator: PdfObject.text(configuration.get('Creator')), order: entries(new Map(held.map((group) => [group.object, group])), inherited(pdf, configuration, 'Order'), HashSet.empty()) };
                     }),
             });
         }),
@@ -58,8 +58,8 @@ class OptionalContent extends Schema.Class<OptionalContent, { readonly brand: un
                 (group) => {
                     const defaults = PdfObject.dictionary(properties(pdf), 'D');
                     place(defaults, group, visible);
-                    Option.toArray(layer(pdf, groups, group)).forEach((loaded) => pdf.setLayerVisible(loaded, visible));
-                    return described(pdf, groups, defaults, group);
+                    Array.fromNullishOr(layers(pdf, groups).get(object)).forEach((loaded) => pdf.setLayerVisible(loaded, visible));
+                    return described(pdf, groups, defaults)(group);
                 },
             );
         });
@@ -102,20 +102,32 @@ const inherited = (pdf: PDFDocument, configuration: PDFObject | undefined, key: 
         Option.getOrElse(() => properties(pdf, 'D', key)),
     );
 
-const layer = (pdf: PDFDocument, groups: readonly PDFObject[], group: PDFObject): Option.Option<number> => {
-    const loaded = pdf.countLayers();
-    return Option.liftPredicate(groups.filter((other) => other.asIndirect() > group.asIndirect()).length - (groups.length - loaded), (index) => Number.between(index, { minimum: 0, maximum: loaded - 1 }) && pdf.getLayerName(index) === group.get('Name').asString());
+const layers = (pdf: PDFDocument, groups: readonly PDFObject[]): ReadonlyMap<number, number> => {
+    const absent = groups.length - pdf.countLayers();
+    const newest = Array.sort(
+        groups.map((group) => ({ object: group.asIndirect(), name: group.get('Name').asString() })),
+        Order.mapInput(Order.flip(Order.Number), ({ object }: { readonly object: number }) => object),
+    );
+    return new Map(newest.flatMap(({ object, name }, rank) => (rank >= absent && pdf.getLayerName(rank - absent) === name ? [[object, rank - absent] as const] : [])));
 };
 
-const described = (pdf: PDFDocument, groups: readonly PDFObject[], configuration: PDFObject | undefined, group: PDFObject): typeof Group.Type =>
-    Group.make({
-        object: group.asIndirect(),
-        name: group.get('Name').asString(),
-        intents: PdfObject.items(group.get('Intent')).map((intent) => intent.asName()),
-        visible: Option.match(layer(pdf, groups, group), { onNone: () => true, onSome: (loaded) => pdf.isLayerVisible(loaded) }),
-        locked: configuration !== undefined && PdfObject.elements(configuration.get('Locked')).some((held) => PdfObject.isSame(held, group)),
-        radio: Array.findFirstIndex(PdfObject.elements(inherited(pdf, configuration, 'RBGroups')), (radio) => PdfObject.elements(radio).some((held) => PdfObject.isSame(held, group))),
-    });
+const described = (pdf: PDFDocument, groups: readonly PDFObject[], configuration: PDFObject | undefined): ((group: PDFObject) => typeof Group.Type) => {
+    const members = (list: PDFObject) => new Set(PdfObject.elements(list).map((held) => held.asIndirect()));
+    const loaded = layers(pdf, groups);
+    const locked = configuration === undefined ? new Set<number>() : members(configuration.get('Locked'));
+    const radios = PdfObject.elements(inherited(pdf, configuration, 'RBGroups')).map(members);
+    return (group) => {
+        const object = group.asIndirect();
+        return Group.make({
+            object,
+            name: group.get('Name').asString(),
+            intents: PdfObject.items(group.get('Intent')).map((intent) => intent.asName()),
+            visible: Array.fromNullishOr(loaded.get(object)).every((layer) => pdf.isLayerVisible(layer)),
+            locked: locked.has(object),
+            radio: Array.findFirstIndex(radios, (radio) => radio.has(object)),
+        });
+    };
+};
 
 const place = (defaults: PDFObject, group: PDFObject, visible: boolean): void =>
     Struct.keys({ ON: true, OFF: false }).forEach((key) => {

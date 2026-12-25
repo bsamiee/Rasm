@@ -116,7 +116,7 @@ const readLayers = (documentID: number) =>
     );
 ```
 
-`index: 1` starts above any background layer, `count: -1` runs to the final element, and `failOnMissingProperty: false` omits absent fields.
+`index: 1` starts above any background layer, which sits at `index: 0` only where `document.backgroundLayer` is set. `count: -1` runs to the final element, and `failOnMissingProperty: false` omits absent fields.
 
 | [INDEX] | [VALUE]     | [FORM]                                                             |
 | :-----: | :---------- | :----------------------------------------------------------------- |
@@ -200,6 +200,8 @@ One `get` of application property `fontList` returns parallel arrays `fontName`,
 
 Photoshop adds recording, panel, and script behavior:
 - `host.data.enableMenuRecording` records `command` entrypoints as Action steps
+- `action.recordAction({ name, methodName }, info)` adds a step calling global function `methodName(executionContext, info)`
+- Its answer replaces `info` under Record Again
 - Load runs panel `create` and `show`; quit runs panel `hide`, `destroy`, then plugin `destroy` regardless of visibility
 - Panel visibility toggles raise `uxpshowpanel` and `uxphidepanel` commands with no handler call
 - `.psjs` scripts require user confirmation on JavaScript load warnings, allow absolute `fs` writes, and throw `EvalError` on `eval` or `new Function`

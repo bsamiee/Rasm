@@ -33,10 +33,10 @@ const writeMessage = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 const openSession = Effect.fnUntraced(function* (settings: ConstructorParameters<typeof FakeExtendScriptDebugger>[0] = {}) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const folder = yield* temporaryFolder({ 'extension/dist/core/ESDCore.js': `module.exports = globalThis['${CORE}'];` });
+    const extensionFolder = yield* temporaryFolder({ 'extension/dist/core/ESDCore.js': `module.exports = globalThis['${CORE}'];` });
     const host = new FakeExtendScriptDebugger(settings);
     vi.stubGlobal(CORE, host);
-    const adapter = new ExtendScriptDebugAdapter({ folder });
+    const adapter = new ExtendScriptDebugAdapter({ extensionFolder });
     adapter.setRunAsServer(true);
     const next = yield* Ref.make(1);
     const responses = new Map<number, Deferred.Deferred<typeof Response.Type>>();
@@ -73,7 +73,7 @@ const openSession = Effect.fnUntraced(function* (settings: ConstructorParameters
         const configured = event('initialized').pipe(Effect.andThen(configure), Effect.andThen(request('configurationDone')), Effect.andThen(response));
         return yield* Effect.raceFirst(response, configured);
     });
-    const file = path.join(folder, 'R&D art.jsx');
+    const file = path.join(extensionFolder, 'R&D art.jsx');
     return {
         fs,
         path,

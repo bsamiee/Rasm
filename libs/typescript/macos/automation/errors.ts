@@ -9,6 +9,7 @@ const SEVERITY = {
     alreadyRunning: 'Info',
     cancelled: 'Info',
     dropRefused: 'Info',
+    circuitOpen: 'Warn',
     ended: 'Error',
     foregroundRequired: 'Info',
     foreign: 'Error',
@@ -22,6 +23,7 @@ const SEVERITY = {
     unanswered: 'Warn',
     unansweredMayHaveRun: 'Warn',
     undelivered: 'Warn',
+    unresponsive: 'Warn',
 } as const satisfies Record<string, LogLevel.Severity>;
 
 // --- [TYPES] ---------------------------------------------------------------------------

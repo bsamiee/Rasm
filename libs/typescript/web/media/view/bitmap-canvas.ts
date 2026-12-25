@@ -23,8 +23,7 @@ const Rendering = Mount.makeStream('BitmapCanvasRendering', { args: { source: So
                         Effect.flatMap(({ bitmap }) =>
                             Effect.try({
                                 try: () => {
-                                    node.width = bitmap.width;
-                                    node.height = bitmap.height;
+                                    Object.assign(node, { width: bitmap.width, height: bitmap.height } satisfies Partial<HTMLCanvasElement>);
                                     context.transferFromImageBitmap(bitmap);
                                     return Message.Loaded();
                                 },

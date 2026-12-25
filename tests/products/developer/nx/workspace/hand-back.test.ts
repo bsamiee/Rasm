@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import process, { execPath } from 'node:process';
@@ -37,17 +36,17 @@ describe('a call handed back to the system of its caller', () => {
         { call: ['run-many', '-t', 'check', '--exclude=reader,near'], selected: ['far'] },
         { call: ['run-many', '-t', 'check', '--exclude', '!far'], selected: ['far'] },
         { call: ['run', 'far:check'], selected: ['far'] },
-    ])('selects $selected of what $call named', ({ call, selected }, { workspace }) => {
+    ])('selects $selected of what $call named', { concurrent: true }, async ({ call, selected }, { workspace }) => {
         const commands = join(workspace.root, 'hand-back');
         workspace
             .install(import.meta.resolve('nx/package.json'), import.meta.resolve('@rasm/nx/package.json'), import.meta.resolve('@rasm/nx-workspace/package.json'))
             .write({ 'package.json': '{ "name": "repo", "private": true }', 'nx.json': Formatter.formatJson({ plugins: ['@rasm/nx-workspace', './systems.mjs'] }), 'systems.mjs': systems, 'hand-back': '', ...projects });
-        execFileSync(...workspace.spawned(execPath, [NX, ...call], { encoding: 'utf-8', env: { CALLER_PLATFORM: ELSEWHERE, BOATPARTY_HAND_BACK: commands, NX_ISOLATE_PLUGINS: 'false' } }));
+        await workspace.run(execPath, [NX, ...call], { env: { CALLER_PLATFORM: ELSEWHERE, BOATPARTY_HAND_BACK: commands, NX_ISOLATE_PLUGINS: 'false' } });
 
         workspace.commands({ npm: 'exit 0', nx: `exec '${execPath}' '${NX}' "$@" --graph=stdout` });
-        const planned = execFileSync(...workspace.spawned('sh', [commands], { encoding: 'utf-8', env: { NX_ISOLATE_PLUGINS: 'false', PATH: process.env['PATH'] } }));
+        const { stdout } = await workspace.run('sh', [commands], { env: { NX_ISOLATE_PLUGINS: 'false', PATH: process.env['PATH'] } });
 
-        const { tasks } = parseJson<{ readonly tasks: { readonly tasks: Record.ReadonlyRecord<string, { readonly target: { readonly project: string } }> } }>(planned);
+        const { tasks } = parseJson<{ readonly tasks: { readonly tasks: Record.ReadonlyRecord<string, { readonly target: { readonly project: string } }> } }>(stdout);
 
         expect(
             Record.values(tasks.tasks)
@@ -59,16 +58,25 @@ describe('a call handed back to the system of its caller', () => {
     it.for([
         { packages: 'as the lock file states them', current: true, called: ['--config.verify-deps-before-run=error exec true'] },
         { packages: 'behind the lock file', current: false, called: ['--config.verify-deps-before-run=error exec true', 'install --frozen-lockfile'] },
-    ])('has pnpm install only where the packages of the caller stand $packages: $current', { timeout: 120_000 }, ({ current, called }, { workspace }) => {
+    ])('has pnpm install only where the packages of the caller stand $packages: $current', { concurrent: true }, async ({ current, called }, { workspace }) => {
         const commands = join(workspace.root, 'hand-back');
         workspace
             .install(import.meta.resolve('nx/package.json'), import.meta.resolve('@rasm/nx/package.json'), import.meta.resolve('@rasm/nx-workspace/package.json'))
-            .write({ 'package.json': '{ "name": "repo", "private": true }', 'pnpm-lock.yaml': "lockfileVersion: '9.0'\n\nimporters:\n\n  .: {}\n", 'node_modules/.modules.yaml': '', 'nx.json': Formatter.formatJson({ plugins: ['@rasm/nx-workspace', './systems.mjs'] }), 'systems.mjs': systems, 'hand-back': '', calls: '', ...projects });
-        execFileSync(...workspace.spawned(execPath, [NX, 'run', 'far:check'], { encoding: 'utf-8', env: { CALLER_PLATFORM: ELSEWHERE, BOATPARTY_HAND_BACK: commands, NX_ISOLATE_PLUGINS: 'false' } }));
+            .write({
+                'package.json': '{ "name": "repo", "private": true }',
+                'pnpm-lock.yaml': "lockfileVersion: '9.0'\n\nimporters:\n\n  .: {}\n",
+                'node_modules/.modules.yaml': '',
+                'nx.json': Formatter.formatJson({ plugins: ['@rasm/nx-workspace', './systems.mjs'] }),
+                'systems.mjs': systems,
+                'hand-back': '',
+                calls: '',
+                ...projects,
+            });
+        await workspace.run(execPath, [NX, 'run', 'far:check'], { env: { CALLER_PLATFORM: ELSEWHERE, BOATPARTY_HAND_BACK: commands, NX_ISOLATE_PLUGINS: 'false' } });
 
         workspace.commands({ pnpm: `echo "$*" >> calls; [ "$1" = install ] || exit ${current ? 0 : 1}`, nx: 'echo ran' });
-        const printed = execFileSync(...workspace.spawned('sh', [commands], { encoding: 'utf-8', env: { PATH: process.env['PATH'] } }));
+        const { stdout } = await workspace.run('sh', [commands], { env: { PATH: process.env['PATH'] } });
 
-        expect({ called: readFileSync(join(workspace.root, 'calls'), 'utf-8').trimEnd().split('\n'), printed }).toStrictEqual({ called, printed: 'ran\n' });
+        expect({ called: readFileSync(join(workspace.root, 'calls'), 'utf-8').trimEnd().split('\n'), printed: stdout }).toStrictEqual({ called, printed: 'ran\n' });
     });
 });

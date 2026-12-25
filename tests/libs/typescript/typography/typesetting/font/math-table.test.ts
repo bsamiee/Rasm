@@ -1,8 +1,8 @@
 import { assert, it } from '@effect/vitest';
+import { MathConstant } from '@rasm/harfbuzz/types';
 import { sampleFont } from '@rasm/testing/sample-font';
-import { Fonts } from '@rasm/typography/fonts';
+import { Fonts } from '@rasm/typesetting/fonts';
 import { Array, Effect, Option, Record } from 'effect';
-import { MathConstant } from 'harfbuzzjs/engine/types';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

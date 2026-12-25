@@ -100,7 +100,7 @@ class Server extends Context.Service<Server, Effect.Success<ReturnType<typeof op
         const serialization = RpcSerialization.jsonRpc({ strict: true });
         const refusal = HttpServerResponse.text(message, { status: HttpStatus.fromLiteral('ServiceUnavailable') });
         const exit: RpcMessage.ResponseExitEncoded['exit'] = { _tag: 'Failure', cause: [{ _tag: 'Fail', error: McpSchema.InternalError.make({ message }) }] };
-        const answered = Effect.gen(function* () {
+        const answerUnavailable = Effect.gen(function* () {
             const request = yield* HttpServerRequest.HttpServerRequest;
             const parser = serialization.makeUnsafe();
             const body = yield* request.text;
@@ -115,7 +115,7 @@ class Server extends Context.Service<Server, Effect.Success<ReturnType<typeof op
                 },
             );
         });
-        return Layer.mergeAll(Layer.effectDiscard(Effect.logError('application failed to start', cause)), HttpRouter.add('POST', path, answered), HttpRouter.add('GET', path, refusal), HttpRouter.add('DELETE', path, refusal));
+        return Layer.mergeAll(Layer.effectDiscard(Effect.logError('application failed to start', cause)), HttpRouter.add('POST', path, answerUnavailable), HttpRouter.add('GET', path, refusal), HttpRouter.add('DELETE', path, refusal));
     };
 
     // --- [REGISTRATIONS]

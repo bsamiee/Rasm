@@ -68,7 +68,8 @@ Published libraries expose their source modules directly in the workspace.
 - Release tooling owns `version`. Private projects set `private: true` and omit the release version and tarball allowlist
 - Write a specific `description` without an opening article or trailing period
 - Sort public subpaths with `./package.json` last. Nx and lint plugins expose their entry at `.`. Omit legacy `main`, `module` and top-level `types`
-- Map each public module to its source with runtime suffixes (`.node.ts`, `.es5.ts`, `.worker.ts`, `.gpu.ts`) where applicable
+- Map each public module to its source with a host suffix (`.node.ts`, `.browser.ts`, `.workerd.ts`, `.es5.ts`) where one host alone loads it
+- Shader sources take `.gpu.ts`
 - List specific export conditions such as `workerd` before `default`
 - Add `imports` only for paths the package uses. Internal `#/` imports omit `.ts` and keep asset extensions (`.json`, `.css`, `.svg`)
 - `@rasm/vite/workspace` resolves queries such as `#/style.css?inline`. Oxlint enforces internal import spelling and Knip flags unused mappings
@@ -102,7 +103,10 @@ Each check compiles the files one project owns under each runtime listing them:
 - Runtimes list in `references` those holding files their own files import. An import of a file in any other runtime of the package fails with TS6307
 - Projects receive the ambient declarations (`*.d.ts`) of the packages they depend on, and of no other package
 - Generators (`codegen.ts`) run in Node, are checked with their project and stay out of its output and tarball
-- New folders of a runtime other than their parent's take an `include` line there and an `exclude` line in the config listing the parent
+- Files for one host in a package other hosts load take that host's suffix, which its config lists as a pattern
+- Packages of one runtime take an `include` line for their folder there and an `exclude` line in `universal.json`
+- Packages under `libs/typescript/web` compile as page code, and take that `exclude` line once they name a page's globals
+- Modules of a plug-in package that Node reads too stand under `files` in `universal.json`, which its `exclude` lines leave in
 - Nx hashes the first of a root `tsconfig.base.json` and `tsconfig.json` into every task of every language, so options sit outside both
 - Builds hash the configs their programs reach without editor plugins, and of `files`, `include` and `exclude` the entries that can match a file of the project or of a dependency
 - Oxlint reads the full configs, including plugins
@@ -132,13 +136,22 @@ Each check compiles the files one project owns under each runtime listing them:
 
 ## [04]-[TESTING]
 
-`@rasm/testing/vitest` declares projects, and `@rasm/nx-vitest` infers targets from Vitest's resolved config.
+`@rasm/testing/vitest/config` declares projects, and `@rasm/nx-vitest` infers targets from Vitest's resolved config.
 
 [PROJECTS]:
-- Root `vitest.config.ts` discovers packages with `*.test.ts` under `tests/{libs,products,tools,support,e2e}/`, and Vitest selects tests within each package
+- Root `vitest.config.ts` discovers packages with `*.test.ts` under `tests/{libs,products,tools,support,e2e}/`
 - `tests/benchmarks/typescript/vitest.config.ts` discovers packages with `*.bench.ts`
-- Package manifests supply project names, and local Vitest or Vite configs own their suites
-- Browser and Worker projects select `*.browser.test.ts` and `*.workers.test.ts`. Nx loads Vitest beside each config
+- Package manifests supply project names. Packages holding `*.browser.test.ts` get a browser project beside their Node project
+- Packages needing Vite plugins or Workers state them in a `vitest.config.ts` of their own, over the same settings
+
+```ts
+export default vitestConfig(import.meta.dirname, {
+    projects: { browser: { plugins: [uiVite(Theme.of({}))] }, workers: { plugins: [cloudflareTest({ config: true })] } },
+});
+```
+
+- `projects` takes the options of `node`, `browser` and `workers`, and any other project a package names with its `include`
+- Packages drawing with `TestHost` run their Node suites a second time with each render last, which fails a step that leans on when one runs
 - Packages whose `os` leaves out the current system stay out of Vitest's project list, and of direct runs with it
 - `@rasm/nx-vitest` still states rows for such a package, from the workspace's package list, as rows the executor ends
 - Such a package belongs to the nearest configuration above it and takes the projects that configuration gives its other packages
@@ -147,9 +160,11 @@ Each check compiles the files one project owns under each runtime listing them:
 - `playwrightConfig` of `@rasm/testing/playwright/config` retries no test and fails a run where a retried test passes
 
 [RUNS]:
-- Shared Node projects load existing `global-setup.ts` and `setup.ts`, and each test file runs in a fork of its own
+- Node projects load `global-setup.ts` and `setup.ts` of their package, and each test file runs in a fork of its own
 - `isolate: false` stays unset, as a module mock (`vi.mock`) binds only modules loaded after it and stays bound in the files that follow
-- Shared settings restrict snapshot writes and restore mocks, stubs, and randomness. Integration suites own exceptions to the default timeout
+- Shared settings restrict snapshot writes and restore mocks, stubs, and randomness
+- Tests and hooks have 30 seconds, and 5 minutes in packages declaring `testcontainers`, whose first run pulls an image
+- `expect.poll` waits half of those 30 seconds, so its message arrives before the case is stopped
 - `provideScoped(key, start)` of `@rasm/testing/provide-scoped` is a `setup` holding one scoped effect for a run (a container, a compiler server)
 - Files read its value by `inject(key)`, typed `Effect.Success<typeof start>` in `ProvidedContext` of `vitest`, and open a database or bucket each
 - Direct Vitest runs write attachments under `.artifacts/vitest/<config owner>/`. Nx assigns attachments per project

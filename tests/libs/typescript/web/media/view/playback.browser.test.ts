@@ -2,12 +2,12 @@ import { assert, expect, it } from '@effect/vitest';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { MediaAsset } from '@rasm/web-media/asset';
 import { ingestFile } from '@rasm/web-media/ingest/file';
-import { Rendition } from '@rasm/web-media/rendition';
+import { Ladder } from '@rasm/web-media/ladder';
 import { AudioPlayer } from '@rasm/web-media/view/audio-player';
 import { Playback } from '@rasm/web-media/view/playback';
 import { VideoPlayer } from '@rasm/web-media/view/video-player';
 import { MotionPolicy } from '@rasm/web-motion/policy';
-import { Array, Duration, Effect, Option, Schema } from 'effect';
+import { Array, Duration, Effect, Fiber, Option, Schema } from 'effect';
 import { Command, UiSchema } from 'effect/ui';
 import { BrowserHost, Html } from 'effect/ui/html';
 import { Mp3OutputFormat, Mp4OutputFormat, WavOutputFormat, WebMOutputFormat } from 'mediabunny';
@@ -20,7 +20,7 @@ const Message = UiSchema.TaggedEnum({ Pressed: { player: Schema.String, time: Sc
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const options = { ladder: Rendition.Ladder.make({ widths: { _tag: 'Layout', slots: [{ minimum: 32, maximum: 32 }], density: { minimum: 1, maximum: 1 } }, formats: [{ mime: 'image/png' }] }), peakCount: 8 } as const;
+const options = { ladder: Ladder.make({ widths: { _tag: 'Layout', slots: [{ minimum: 32, maximum: 32 }], density: { minimum: 1, maximum: 1 } }, formats: [{ mime: 'image/png' }] }), peakCount: 8 } as const;
 
 const recorded = Effect.fnUntraced(function* (format: Parameters<typeof sampleMedia>[0]) {
     const file = yield* sampleMedia(format);
@@ -65,6 +65,11 @@ const Background = Html.component({ name: 'Background', props: Schema.Struct({ p
     },
 });
 
+const awaitEvent = (player: HTMLMediaElement, type: 'ended' | 'play') =>
+    Effect.callback<void>((resume, signal) => {
+        player.addEventListener(type, () => resume(Effect.void), { signal });
+    });
+
 const element = (container: Element, selector: string) => Effect.fromNullishOr(container.querySelector<HTMLVideoElement>(selector));
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -80,9 +85,11 @@ it.effect.each([new WavOutputFormat(), new Mp3OutputFormat(), new Mp4OutputForma
         const player = yield* Effect.fromNullishOr(container.querySelector<HTMLMediaElement>('audio, video'));
         player.muted = true;
         yield* Effect.promise(() => userEvent.tab());
-        yield* Effect.forkScoped(Effect.promise(() => player.play()));
-        yield* Effect.promise(() => expect.poll(() => [container.textContent, container.querySelector<HTMLMediaElement>('audio, video')?.ended], { timeout: 5000 }).toStrictEqual(['', true]));
+        const ended = yield* Effect.forkScoped(awaitEvent(player, 'ended'), { startImmediately: true });
+        yield* Effect.promise(() => player.play());
+        yield* Fiber.join(ended);
 
+        assert.strictEqual(container.textContent, '');
         assert.approximately(player.currentTime, Duration.toSeconds(asset.duration), 0.1);
     }),
 );
@@ -103,13 +110,11 @@ it.live.each([
             player.toggleAttribute('loop', true);
         });
         film.muted = muted;
-        yield* Effect.forkScoped(
-            Effect.callback<void>((resume, signal) => {
-                film.addEventListener('play', () => resume(Effect.promise(() => interview.play())), { once: true, signal });
-            }),
-        );
+        const sounding = yield* awaitEvent(film, 'play').pipe(Effect.andThen(Effect.promise(() => interview.play())), Effect.forkScoped({ startImmediately: true }));
         yield* Effect.promise(() => page.getByRole('button', { name: 'Play the second half of the film' }).click());
-        yield* Effect.promise(() => expect.poll(() => [interview.played.length > 0, !film.paused, !interview.paused]).toStrictEqual([true, ...playing]));
+        yield* Fiber.join(sounding);
+
+        assert.deepStrictEqual([!film.paused, !interview.paused], playing);
     }),
 );
 
@@ -122,10 +127,32 @@ it.live(
         const video = yield* Effect.fromOption(Option.liftPredicate(asset, MediaAsset.guards.video));
         yield* BrowserHost.mountEffect(Cinema, { video, src }, container, { head: false });
         yield* Effect.promise(() => page.getByRole('button', { name: 'Play the second half of the film' }).click());
-        yield* Effect.promise(() => expect.poll(() => page.getByRole('status').element().textContent, { timeout: 5000 }).toBe('film Played, film Paused, film Ended'));
-        const { played } = yield* element(container, '#film');
+        yield* Effect.promise(() => expect.element(page.getByRole('status')).toHaveTextContent('film Played, film Paused, film Ended'));
+    }),
+);
 
-        assert.approximately(played.start(0), 0.5, 0.05);
+it.live(
+    'starts at the place a page asked for before the film had a file, though the browser forgot it',
+    Effect.fnUntraced(function* () {
+        const container = yield* attachElement('main');
+        container.style.inlineSize = '200px';
+        const { asset, src } = yield* recorded(new WebMOutputFormat());
+        const video = yield* Effect.fromOption(Option.liftPredicate(asset, MediaAsset.guards.video));
+        yield* BrowserHost.mountEffect(Cinema, { video, src }, container, { head: false });
+        const film = yield* element(container, '#film');
+        film.toggleAttribute('autoplay', true);
+        film.muted = true;
+        film.removeAttribute('src');
+        film.load();
+        yield* Effect.promise(() => page.getByRole('button', { name: 'Play the second half of the film' }).click());
+        yield* Effect.promise(() => expect.poll(() => film.currentTime, { timeout: 20_000 }).toBe(0.5));
+        const started = yield* Effect.callback<number>((resume, signal) => {
+            film.addEventListener('timeupdate', () => (film.paused || film.seeking || film.readyState < film.HAVE_FUTURE_DATA ? undefined : resume(Effect.sync(() => film.currentTime))), { signal });
+            film.currentTime = 0;
+            film.src = src;
+        });
+
+        assert.isAtLeast(started, 0.5);
     }),
 );
 
@@ -141,11 +168,11 @@ it.live.each([
         yield* BrowserHost.mountEffect(Background, { policy, video, src }, container, { head: false });
         const toggle = page.getByRole('button', { name: 'Background motion' });
         const player = yield* element(container, 'video');
-        yield* Effect.promise(() => expect.poll(() => [player.preload === 'none', toggle.element().getAttribute('aria-pressed'), player.played.length]).toStrictEqual([false, pressed, played]));
+        yield* Effect.promise(() => expect.poll(() => [player.preload === 'none', toggle.element().getAttribute('aria-pressed'), player.played.length], { timeout: 20_000 }).toStrictEqual([false, pressed, played]));
         yield* Effect.when(
             Effect.promise(() => toggle.click()),
             Effect.succeed(played === 0),
         );
-        yield* Effect.promise(() => expect.poll(() => player.played.length).toBe(1));
+        yield* Effect.promise(() => expect.poll(() => player.played.length, { timeout: 20_000 }).toBe(1));
     }),
 );

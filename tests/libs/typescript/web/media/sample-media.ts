@@ -1,6 +1,6 @@
 import { registerMp3Encoder } from '@mediabunny/mp3-encoder';
 import { Array, Effect, Function } from 'effect';
-import { AudioSample, AudioSampleSource, BufferTarget, CanvasSource, getFirstEncodableAudioCodec, getFirstEncodableVideoCodec, type MetadataTags, Output, type OutputFormat, Quality } from 'mediabunny';
+import { AudioSample, AudioSampleSource, BufferTarget, CanvasSource, getFirstEncodableAudioCodec, getFirstEncodableVideoCodec, type MetadataTags, Mp3OutputFormat, Output, type OutputFormat, Quality } from 'mediabunny';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -11,7 +11,7 @@ const PIECES = 50;
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const sampleMedia = Effect.fnUntraced(function* (format: OutputFormat, { colors = ['red', 'lime', 'lime', 'blue'], tags = {} }: { readonly colors?: readonly string[]; readonly tags?: MetadataTags } = {}) {
-    registerMp3Encoder();
+    yield* format instanceof Mp3OutputFormat ? Effect.sync(registerMp3Encoder) : Effect.void;
     const quality = new Quality('high');
     const target = new BufferTarget();
     const output = new Output({ format, target });

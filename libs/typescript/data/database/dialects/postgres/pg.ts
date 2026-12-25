@@ -6,7 +6,7 @@ import { SqlDialect } from '#/sql-dialect';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const codecError = (message: string) => new PgTypes.CodecError({ message });
-const types = () => {
+const makeTypeRegistry = () => {
     const { OID, ParameterTypeId, decode, encode, writeParameter } = PgTypes;
     const registry = PgTypes.makeRegistry();
     const builtins = PgTypes.makeRegistry();
@@ -42,8 +42,8 @@ const dialect = (client: PgClient.PgClient) => Effect.flatMap(client.poolStats, 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Pg = {
-    ...SqlDialect.driver(PgClient.PgClient, (config: PgClient.PgPoolConfig) => PgClient.make({ ...config, transformJson: false, types: types() }), dialect),
-    layerConnection: SqlDialect.driver(PgClient.PgClient, (config: Parameters<typeof PgClient.makeClient<never>>[0]) => PgClient.makeClient({ ...config, transformJson: false, types: types() }), dialect).layer,
+    ...SqlDialect.driver(PgClient.PgClient, (config: PgClient.PgPoolConfig) => PgClient.make({ ...config, transformJson: false, types: makeTypeRegistry() }), dialect),
+    layerConnection: SqlDialect.driver(PgClient.PgClient, (config: Parameters<typeof PgClient.makeClient<never>>[0]) => PgClient.makeClient({ ...config, transformJson: false, types: makeTypeRegistry() }), dialect).layer,
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

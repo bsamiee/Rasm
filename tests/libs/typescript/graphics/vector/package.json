@@ -5,6 +5,7 @@
     "type": "module",
     "devDependencies": {
         "@effect/vitest": "catalog:",
+        "@rasm/testing": "workspace:*",
         "@rasm/vector": "workspace:*",
         "@types/d3-shape": "catalog:",
         "@types/node": "catalog:",

@@ -50,7 +50,7 @@ describe(Master, () => {
         { content: 'fixed paints', svg: '<rect fill="#ff0000" style="stroke:#00ff00"/>', findings: [Master.Finding.cases.FixedColor.make({ attribute: 'fill', value: '#ff0000' }), Master.Finding.cases.FixedColor.make({ attribute: 'stroke', value: '#00ff00' })] },
         { content: 'a fixed paint of a part', svg: '<rect class="accent" fill="#339af0"/>', findings: [] },
         { content: 'transparent paints', svg: '<rect fill="transparent" stroke="none"/>', findings: [] },
-    ])('audits $content', ({ svg, findings }) => {
+    ])('verifies $content', ({ svg, findings }) => {
         assert.deepStrictEqual(masterOf(svgOf(svg)).findings, findings);
     });
 
@@ -60,7 +60,7 @@ describe(Master, () => {
         { root: 'of another size than expected', opticalSize: 16, attributes: 'viewBox="0 0 32 32" fill="currentColor"', findings: [Master.Finding.cases.OpticalSize.make({ expected: 16, received: 32 })] },
         { root: 'without paint', opticalSize: 16, attributes: 'viewBox="0 0 16 16"', findings: [Master.Finding.cases.DefaultPaint.make({})] },
         { root: 'of the size expected', opticalSize: 16, attributes: 'viewBox="0 0 16 16" fill="currentColor"', findings: [] },
-    ])('audits a drawing $root', ({ opticalSize, attributes, findings }) => {
+    ])('verifies a drawing $root', ({ opticalSize, attributes, findings }) => {
         assert.deepStrictEqual(masterOf(svgOf('<rect width="16" height="16"/>', attributes), { opticalSize: Option.some(opticalSize) }).findings, findings);
     });
 

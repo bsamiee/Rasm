@@ -4,7 +4,7 @@ import { Html, HtmlSubscription } from 'effect/ui/html';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Policy = Schema.Literals(['system', 'reduced', 'none']);
+const Policy = Schema.Literals(['system', 'reduced', 'disabled']);
 
 const Message = UiSchema.TaggedEnum({ Preferred: { reduced: Schema.Boolean } });
 

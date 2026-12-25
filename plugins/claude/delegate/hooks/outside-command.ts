@@ -1,5 +1,5 @@
 import { Bash } from '@rasm/claude-mods/session/bash';
-import { Format } from '@rasm/format/format';
+import { Format } from '@rasm/intl/format';
 import { ProcessTree } from '@rasm/process/tree';
 import { Array, ByteSize, Data, DateTime, Duration, Effect, Equal, FileSystem, Match, Option, Path, Record, Schedule, Schema, Stream, Struct } from 'effect';
 import type { ChildProcess } from 'effect/process';

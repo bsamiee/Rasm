@@ -1,31 +1,26 @@
 import { assert, layer } from '@effect/vitest';
 import { ObjectModelError } from '@rasm/object-model/errors';
+import { HostObject } from '@rasm/object-model/host-object';
 import { Specifier } from '@rasm/object-model/specifier';
 import { Photoshop } from '@rasm/photoshop/application';
 import { fakeHostObject } from '@rasm/testing-adobe/fake-host-object';
 import { fakeUxpHost } from '@rasm/testing-adobe/fake-uxp-host';
 import type { File } from 'adobe:uxp';
-import { Deferred, Effect, Exit, Fiber, Layer, Option, Queue, Schema, Stream } from 'effect';
+import { Array, Deferred, Effect, Exit, Fiber, Layer, Option, Queue, Ref, Schema, Stream } from 'effect';
 import { Assert } from 'effect/testing';
-import { vi } from 'vitest';
 import { FakePhotoshop } from '#/fake-photoshop';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const OUTPUT_FILE = fakeHostObject<File>({ isEntry: true, url: 'file:///plugin/temp/proof.png', nativePath: '/plugin/temp/proof.png' });
 
-const nestLayers = ({ app }: FakePhotoshop['Service'], document: InstanceType<FakePhotoshop['Service']['app']['Document']>) => {
-    const group = new app.Layer(12, document);
-    const inner = new app.Layer(27, document, group);
-    const target = new app.Layer(63, document, inner);
-    const sibling = new app.Layer(71, document, inner);
-    const uncle = new app.Layer(88, document, group);
+const nestLayers = ({ app, document }: FakePhotoshop['Service']) => {
     const outside = new app.Layer(97, document);
-    Object.assign(target, { bounds: { left: 13, top: 21, right: 89, bottom: 134 } });
-    Object.assign(group, { layers: [inner, uncle] });
-    Object.assign(inner, { layers: [target, sibling] });
-    Object.assign(document, { layers: [group, outside] });
-    return [group, inner, target, sibling, uncle, outside] as const;
+    const group = new app.Layer(12, document);
+    const uncle = new app.Layer(88, document, group);
+    const inner = new app.Layer(27, document, group);
+    const target = Object.assign(new app.Layer(63, document, inner), { bounds: { left: 13, top: 21, right: 89, bottom: 134 } });
+    return { group, inner, outside, target, uncle, sibling: new app.Layer(71, document, inner) };
 };
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -132,11 +127,14 @@ FakePhotoshop.suite('Photoshop', (it) => {
     ])(
         'leaves $states in the history of each document still open after a change ends as $outcome',
         Effect.fnUntraced(function* ({ outcome, states }) {
-            const { app, action, document } = yield* FakePhotoshop;
-            const second = new app.Document(82);
-            app.documents.push(second, new app.Document(93));
-            action.validateReference.mockImplementation(Schema.is(Schema.Struct({ _ref: Schema.Literal('document'), _id: Schema.Literals([41, 82]) })));
-            assert.deepStrictEqual(yield* Effect.exit(Photoshop.commit('Change image', outcome)), outcome);
+            const { add, close, document } = yield* FakePhotoshop;
+            const second = add(82);
+            const closed = add(93);
+            const change = Effect.andThen(
+                Effect.sync(() => close(closed)),
+                outcome,
+            );
+            assert.deepStrictEqual(yield* Effect.exit(Photoshop.commit('Change image', change)), outcome);
             assert.deepStrictEqual(
                 [document, second].map(({ historyStates }) => historyStates.map(({ name }) => name)),
                 [states, states],
@@ -145,16 +143,35 @@ FakePhotoshop.suite('Photoshop', (it) => {
     );
 
     it.effect(
-        'resolves a nested layer by its document id and references it under its document',
+        'resolves a nested layer by its id under its document or a group holding it, and refuses it under another document or group',
         Effect.fnUntraced(function* () {
-            const { app, document } = yield* FakePhotoshop;
+            const photoshop = yield* FakePhotoshop;
             const { containment } = yield* Photoshop;
-            const group = new app.Layer(10, document);
-            const child = new app.Layer(95, document, group);
-            group.layers = [child];
-            document.layers = [group];
-            assert.strictEqual(yield* containment.resolve(yield* Specifier.parse('/document[@id=41]/layer[@id=95]')), child);
-            assert.deepStrictEqual(containment.reference(child), Option.some({ type: 'Layer', specifier: '/document[@id=41]/layer[@id=95]', name: Option.none(), valid: true }));
+            const { target } = nestLayers(photoshop);
+            photoshop.add(82);
+            const find = (path: string) => Effect.flatMap(Specifier.parse(path), containment.resolve);
+            assert.deepStrictEqual([yield* find('/document[@id=41]/layer[@id=63]'), yield* find('/document[@id=41]/layer[@id=12]/layer[@id=63]')], [target, target]);
+            const refused = yield* Effect.forEach(['/document[@id=82]/layer[@id=63]', '/document[@id=41]/layer[@id=97]/layer[@id=63]', '/document[@id=41]/layer[@id=63]/layer[@id=63]'], (path) => Effect.flip(find(path)));
+            assert.deepStrictEqual(
+                refused.map(({ _tag }) => _tag),
+                ['SearchError', 'SearchError', 'SearchError'],
+            );
+            assert.deepStrictEqual(containment.reference(target), Option.some({ type: 'Layer', specifier: '/document[@id=41]/layer[@id=63]', name: Option.some('Layer 63'), valid: true }));
+        }),
+    );
+
+    it.effect(
+        'addresses each channel by a specifier that finds it again, two of one name by their place',
+        Effect.fnUntraced(function* () {
+            const { document } = yield* FakePhotoshop;
+            const { containment } = yield* Photoshop;
+            const first = Object.assign(document.channels.add(), { name: 'Mask' });
+            const second = Object.assign(document.channels.add(), { name: 'Mask' });
+            const single = document.channels.add();
+            const references = [first, second, single].flatMap((channel) => Option.toArray(containment.reference(channel)).map(({ specifier }) => specifier));
+            assert.deepStrictEqual(references, ['/document[@id=41]/alphaChannel[3]', '/document[@id=41]/alphaChannel[4]', '/document[@id=41]/alphaChannel[@name="Alpha 3"]']);
+            const found = yield* Effect.forEach(references, (path) => Effect.flatMap(Specifier.parse(path), containment.resolve));
+            assert.isTrue(found.every((channel, index) => channel === [first, second, single][index]));
         }),
     );
 
@@ -163,7 +180,7 @@ FakePhotoshop.suite('Photoshop', (it) => {
         Effect.fnUntraced(function* () {
             const { document } = yield* FakePhotoshop;
             const { containment } = yield* Photoshop;
-            const countItems = Object.assign(new Array<unknown>(), { parent: document });
+            const countItems = Object.assign(Array.empty<unknown>(), { parent: document });
             const marker = { typename: 'CountItem', parent: countItems, name: 'Marker' };
             countItems.push(marker);
             Object.assign(document, { countItems });
@@ -186,72 +203,126 @@ FakePhotoshop.suite('Photoshop', (it) => {
     );
 
     it.effect(
-        'reads the named properties of every layer in one call, leaving out what a layer lacks',
+        'reads the named properties of every layer in one call, a background layer among them where the document has one',
+        Effect.fnUntraced(function* () {
+            const { action, add, app, document } = yield* FakePhotoshop;
+            const photograph = add(82);
+            [document, photograph].forEach((each) => {
+                Reflect.construct(app.Layer, [27, each]);
+            });
+            const names = Schema.Struct({ layerID: Schema.Int, name: Schema.String });
+            const read = (_id: number) => Photoshop.multiGet(names, 'layer', { _ref: 'document', _id });
+            assert.deepStrictEqual(
+                [yield* read(41), yield* read(82)],
+                [
+                    [{ layerID: 27, name: 'Layer 27' }],
+                    [
+                        { layerID: 1, name: 'Layer 1' },
+                        { layerID: 27, name: 'Layer 27' },
+                    ],
+                ],
+            );
+            assert.strictEqual(action.batchPlay.mock.calls.length, 2);
+        }),
+    );
+
+    // --- [ACTIONS]
+
+    it.effect(
+        'plays a recorded step with the settings it holds, and records what each run ended with',
         Effect.fnUntraced(function* () {
             const { action } = yield* FakePhotoshop;
-            action.batchPlay.mockResolvedValue([{ list: [{ layerID: 12, name: 'Ink' }, { layerID: 27 }] }]);
-            assert.deepStrictEqual(yield* Photoshop.multiGet(Schema.Struct({ layerID: Schema.Int, name: Schema.optionalKey(Schema.String) }), 'layer', { _ref: 'document', _id: 41 }), [{ layerID: 12, name: 'Ink' }, { layerID: 27 }]);
-            assert.deepStrictEqual(action.batchPlay.mock.lastCall?.[0], [{ _obj: 'multiGet', _target: { _ref: 'document', _id: 41 }, extendedReference: [['layerID', 'name'], { _obj: 'layer', index: 1, count: -1 }], options: { failOnMissingProperty: false, failOnMissingElement: false } }]);
+            const applied = yield* Ref.make<readonly number[]>([]);
+            const Trim = Schema.Struct({ margin: Schema.FiniteFromString });
+            const trim = Photoshop.recordable({ name: 'Trim', method: 'playTrim', info: Trim, run: ({ margin }) => Effect.as(Ref.update(applied, Array.append(margin)), { margin: Math.min(margin, 50) }) });
+            yield* Effect.gen(function* () {
+                const { playTrim } = yield* Schema.decodeUnknownEffect(HostObject({ playTrim: HostObject.Callable }))(globalThis);
+                const play = (recorded: unknown) => Effect.tryPromise({ try: () => Promise.resolve(playTrim({}, recorded)), catch: ObjectModelError.refused('playTrim') });
+                yield* trim.run({ margin: 80 });
+                assert.deepStrictEqual(action.recordAction.mock.calls, [[{ name: 'Trim', methodName: 'playTrim' }, { margin: '50' }]]);
+                assert.deepStrictEqual(yield* play({ margin: '12' }), { margin: '12' });
+                const { cause } = yield* play({ margin: 'wide' }).pipe(Effect.asVoid, Effect.flip);
+                assert.instanceOf(cause, Schema.SchemaError);
+            }).pipe(Effect.provide(trim.layer));
+            assert.deepStrictEqual([yield* Ref.get(applied), Reflect.get(globalThis, 'playTrim'), action.recordAction.mock.calls.length], [[80, 12], undefined, 1]);
         }),
     );
 
-    // --- [RENDERS]
+    // --- [IMAGES]
 
     it.effect.each([
-        { target: '/document[@id=41]', source: { documentID: 41 } },
-        { target: '/document[@id=41]/layer[@id=63]', source: { documentID: 41, layerID: 63 } },
+        { target: '/document[@id=41]', size: [32, 24, 3], alpha: 'RGB' },
+        { target: '/document[@id=41]/layer[@id=63]', size: [32, 24, 4], alpha: 'RGBA' },
     ])(
-        'reads the pixels of $target scaled as asked, and releases the image data Photoshop holds',
-        Effect.fnUntraced(function* ({ target, source }) {
+        'reads the pixels of $target scaled as asked and in the layout asked, and releases the image Photoshop holds',
+        Effect.fnUntraced(function* ({ target, size: [width = 0, height = 0, components = 0], alpha }) {
             const photoshop = yield* FakePhotoshop;
-            nestLayers(photoshop, photoshop.document);
-            const dispose = vi.fn<() => void>();
-            const data = new Uint8Array([9, 8, 7]);
-            const bounds = { left: 0, top: 0, right: 1, bottom: 1 };
-            photoshop.imaging.getPixels.mockResolvedValue({ imageData: { width: 1, height: 1, components: 3, colorProfile: 'sRGB', getData: () => Promise.resolve(data), dispose }, sourceBounds: bounds, level: 2 });
-            assert.deepStrictEqual(yield* Photoshop.getPixels(yield* Specifier.parse(target), { targetSize: { height: 1 } }), { data, width: 1, height: 1, components: 3, colorProfile: 'sRGB', bounds, level: 2 });
-            assert.deepStrictEqual(photoshop.imaging.getPixels.mock.calls, [[{ targetSize: { height: 1 }, ...source }]]);
-            assert.strictEqual(dispose.mock.calls.length, 1);
-        }),
-    );
-
-    it.effect.each([
-        { target: '/document[@id=41]', visible: [true, true, true, true, true, true], crop: [] },
-        { target: '/document[@id=41]/layer[@id=63]', visible: [true, true, true, false, false, false], crop: [[{ left: 13, top: 21, right: 89, bottom: 134 }]] },
-    ])(
-        'crops and isolates a nested layer in a PNG duplicate for $target, or keeps the whole document',
-        Effect.fnUntraced(function* ({ target, visible, crop }) {
-            const photoshop = yield* FakePhotoshop;
-            const source = nestLayers(photoshop, photoshop.document);
-            const duplicate = new photoshop.app.Document(209);
-            const copied = nestLayers(photoshop, duplicate);
-            photoshop.document.duplicate.mockResolvedValue(duplicate);
-            yield* Photoshop.render(yield* Specifier.parse(target), OUTPUT_FILE, { compression: 9 });
-            assert.deepStrictEqual(
-                copied.map((item) => item.visible),
-                visible,
-            );
-            assert.isTrue(source.every((item) => item.visible));
-            assert.deepStrictEqual<readonly unknown[]>(duplicate.crop.mock.calls, crop);
-            assert.deepStrictEqual(duplicate.saveAs.png.mock.calls, [[OUTPUT_FILE, { compression: 9 }, true]]);
-            assert.deepStrictEqual(photoshop.hostControl.registerAutoCloseDocument.mock.calls, [[duplicate.id]]);
-            assert.isEmpty(photoshop.document.saveAs.png.mock.calls);
+            nestLayers(photoshop);
+            const specifier = yield* Specifier.parse(target);
+            const { data, ...image } = yield* Photoshop.getPixels(specifier, { targetSize: { height: 24 } });
+            assert.deepStrictEqual(image, { width, height, components, pixelFormat: alpha, colorProfile: 'sRGB', bounds: { left: 0, top: 0, right: 64, bottom: 48 }, level: 1 });
+            const planar = yield* Photoshop.getPixels(specifier, { chunky: false });
+            assert.deepStrictEqual([data.length, data[0], planar.data[0]], [width * height * components, 8, 1]);
+            assert.strictEqual(photoshop.images.size, 0);
         }),
     );
 
     it.effect(
-        'closes the duplicate unsaved and saves nothing when Photoshop refuses to close it with the modal scope',
+        'encodes a layer with alpha as JPEG bytes at the size asked, and releases the image when Photoshop refuses to encode it',
         Effect.fnUntraced(function* () {
             const photoshop = yield* FakePhotoshop;
-            const duplicate = new photoshop.app.Document(209);
-            photoshop.document.duplicate.mockResolvedValue(duplicate);
-            photoshop.hostControl.registerAutoCloseDocument.mockRejectedValue(new Error('no modal ownership'));
-            const failed = yield* Effect.flip(Photoshop.render(yield* Specifier.parse('/document[@id=41]'), OUTPUT_FILE));
-            assert.instanceOf(failed, ObjectModelError);
-            assert.strictEqual(failed.reason._tag, 'Refused');
-            assert.strictEqual(duplicate.closeWithoutSaving.mock.calls.length, 1);
-            assert.isEmpty(duplicate.saveAs.png.mock.calls);
-            assert.isEmpty(photoshop.document.closeWithoutSaving.mock.calls);
+            nestLayers(photoshop);
+            const target = yield* Specifier.parse('/document[@id=41]/layer[@id=63]');
+            assert.deepStrictEqual(yield* Photoshop.encodeImageData(target, { targetSize: { height: 24 } }), new Uint8Array([0xff, 0xd8, 32, 24]));
+            photoshop.imaging.encodeImageData.mockRejectedValueOnce(new Error('unsupported profile'));
+            const failed = yield* Effect.flip(Photoshop.encodeImageData(target));
+            assert.deepStrictEqual([failed._tag, photoshop.images.size], ['ObjectModelError', 0]);
+        }),
+    );
+
+    it.effect.each([
+        { target: '/document[@id=41]', shown: [97, 12, 27, 63, 71], size: [64, 48] },
+        { target: '/document[@id=41]/layer[@id=63]', shown: [12, 27, 63], size: [76, 113] },
+        { target: '/document[@id=41]/layer[@id=27]', shown: [12, 27, 63, 71], size: [9, 14] },
+        { target: '/document[@id=41]/layer[@id=88]', shown: [12, 88], size: [9, 14] },
+    ])(
+        'draws $target on a copy showing the layers $shown at $size, closes the copy, and leaves the document as it was',
+        Effect.fnUntraced(function* ({ target, shown, size }) {
+            const photoshop = yield* FakePhotoshop;
+            const { document, held } = photoshop;
+            const { uncle } = nestLayers(photoshop);
+            uncle.visible = false;
+            const before = document.lineage.map(({ visible }) => visible);
+            const drawn = yield* Deferred.make<readonly unknown[]>();
+            photoshop.onSave((copy, options, asCopy) => {
+                const visible = copy.lineage.filter((each) => each.shown).map(({ id }) => id);
+                Deferred.doneUnsafe(drawn, Effect.succeed([visible, [copy.width, copy.height], options, asCopy]));
+            });
+            yield* Photoshop.render(yield* Specifier.parse(target), OUTPUT_FILE, { compression: 9 });
+            assert.deepStrictEqual(yield* Deferred.await(drawn), [shown, size, { compression: 9 }, true]);
+            assert.deepStrictEqual(
+                document.lineage.map(({ visible }) => visible),
+                before,
+            );
+            assert.deepStrictEqual([...held.keys()], [41]);
+        }),
+    );
+
+    it.effect(
+        'closes the copy unsaved when the user cancels in the middle, or when Photoshop refuses to close it with the scope',
+        Effect.fnUntraced(function* () {
+            const { cancel, held, hostControl, onSave } = yield* FakePhotoshop;
+            const saved = yield* Deferred.make<void>();
+            onSave(() => {
+                Deferred.doneUnsafe(saved, Effect.void);
+                cancel();
+            });
+            const document = yield* Specifier.parse('/document[@id=41]');
+            hostControl.registerAutoCloseDocument.mockRejectedValueOnce(new Error('no modal ownership'));
+            const refused = yield* Effect.flip(Photoshop.render(document, OUTPUT_FILE));
+            assert.deepStrictEqual([refused.reason._tag, [...held.keys()], yield* Deferred.isDone(saved)], ['Refused', [41], false]);
+            const cancelled = yield* Effect.flip(Photoshop.render(document, OUTPUT_FILE));
+            assert.deepStrictEqual([cancelled.reason._tag, [...held.keys()], yield* Deferred.isDone(saved)], ['Cancelled', [41], true]);
         }),
     );
 });

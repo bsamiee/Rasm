@@ -1,4 +1,4 @@
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { layerNodeHttp } from '@effect/platform-node/NodeHttpClient';
 import { layer } from '@effect/platform-node/NodeServices';
@@ -9,7 +9,7 @@ import { validateHtml } from '@rasm/testing/web/validate-html';
 import { App } from '@rasm/web-hosting/app';
 import { Identity } from '@rasm/web-hosting/auth/identity';
 import { hostedApp } from '@rasm/web-hosting/vite/hosted-app.node';
-import { Context, DateTime, Effect, FileSystem, Layer, Queue, Record, Schedule, Schema, String, Struct } from 'effect';
+import { Context, DateTime, Effect, FileSystem, Formatter, Layer, Queue, Record, Schedule, Schema, Stream, String, Struct } from 'effect';
 import { HttpClient, type HttpClientResponse } from 'effect/http';
 import { CorePaths } from 'miniflare';
 import { createBuilder, createServer, type InlineConfig, type Plugin } from 'vite';
@@ -19,23 +19,42 @@ import { hosting } from '#/drawing/hosting';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const root = join(import.meta.dirname, 'drawing');
+const PLAN = 'A+B: plan #1*.txt';
+const COUNTING_SERVER = `
+import { DurableObject } from 'cloudflare:workers';
+import served from ${Formatter.formatJson(join(root, 'server/main.ts'))};
+export class SheetCounter extends DurableObject {
+    async add() {
+        const count = ((await this.ctx.storage.get('count')) ?? 0) + 1;
+        await this.ctx.storage.put('count', count);
+        return count;
+    }
+}
+export default { ...served, fetch: async (request, env, context) => (request.method === 'POST' ? new Response(await context.exports.SheetCounter.getByName('all').add()) : served.fetch(request, env, context)) };
+`;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const build = (config: InlineConfig, options: Pick<Parameters<typeof hostedApp>[1], 'worker' | 'node'>) => Effect.promise(() => createBuilder({ configFile: false, logLevel: 'warn', ...config, plugins: [hostedApp(hosting, { server: join(root, 'server/main.ts'), ...options })] }).then((builder) => builder.buildApp()));
+const build = (config: InlineConfig, { server, ...options }: Parameters<typeof hostedApp>[1]) => Effect.promise(() => createBuilder({ configFile: false, logLevel: 'warn', ...config, plugins: [hostedApp(hosting, { server: resolve(root, server), ...options })] }).then((builder) => builder.buildApp()));
 
+const template = (title: string) => `<!DOCTYPE html><html lang="en"><head><title>${title}</title></head><body><div id="app"><!--app-html--></div></body></html>`;
 const decodeAddress = Schema.decodeUnknownEffect(Schema.Struct({ port: Schema.Port }));
 const read = Effect.flatMap(({ text }: HttpClientResponse.HttpClientResponse) => text);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+const folder = FileSystem.FileSystem.use((files) => files.makeTempDirectoryScoped());
 
 class Bundle extends Context.Service<Bundle, string>()('@rasm/test-web-hosting/serve.test/Bundle') {
     static readonly layer = Layer.effect(
         Bundle,
         Effect.gen(function* () {
             vi.stubEnv('NODE_ENV', 'production');
-            const outDir = yield* FileSystem.FileSystem.use((files) => files.makeTempDirectoryScoped());
-            yield* build({ root, build: { outDir, emptyOutDir: true } }, { worker: { compatibilityDate: '2026-11-27', env: { TOKEN: { type: 'secrets-store-secret', storeId: 'account', secretName: 'token' } } } });
+            const [outDir, publicDir] = yield* Effect.all([folder, folder]);
+            const files = yield* FileSystem.FileSystem;
+            yield* files.makeDirectory(join(publicDir, 'plans'));
+            yield* Effect.forEach(Record.toEntries({ [PLAN]: 'Plan of the first floor', 'plans/index.html': template('Plans'), 'sheet.html': template('Sheet') }), ([name, text]) => files.writeFileString(join(publicDir, name), text), { discard: true });
+            yield* build({ root, publicDir, build: { outDir, emptyOutDir: true } }, { server: 'server/main.ts', worker: { compatibilityDate: '2026-11-27', env: { TOKEN: { type: 'secrets-store-secret', storeId: 'account', secretName: 'token' } } } });
             return join(outDir, App.bundle.environment, `${App.bundle.entry}.js`);
         }),
     );
@@ -51,7 +70,6 @@ const start = Effect.fnUntraced(function* (host: keyof typeof hosts, state: stri
     const { client } = yield* hosts[host](state, identity);
     return client;
 });
-const folder = FileSystem.FileSystem.use((files) => files.makeTempDirectoryScoped());
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -68,6 +86,30 @@ it.layer(Layer.provideMerge(Bundle.layer, [layerNodeHttp, layer]), { excludeTest
             yield* validateHtml(html);
             const script = yield* Effect.fromNullishOr(/<script [^>]*src="(?<src>[^"]+)"/v.exec(html)?.groups?.['src']).pipe(Effect.flatMap((src) => client.get(src)));
             assert.deepStrictEqual([script.status, script.headers['cache-control']], [200, 'public, max-age=31536000, immutable']);
+        }),
+    );
+
+    methods.effect.each(['Node', 'workerd'] as const)(
+        'renders into the template a page names, and refuses one its assets lack at each request, on %s',
+        Effect.fnUntraced(function* (host) {
+            const [state, identity] = yield* Effect.all([folder, Identity.encodeEnv(forwarded)]);
+            const { client, written } = yield* hosts[host](state, identity);
+            const answers = yield* Effect.forEach(['/plans/', '/sheet.html', '/missing.html', '/missing.html', '/../index.js'], (name) =>
+                Effect.flatMap(client.get('/print', { urlParams: { template: name } }), ({ status, text }) => Effect.map(text, (html) => [status, /<title[^>]*>(?<title>[^<]*)/v.exec(html)?.groups?.['title']])),
+            );
+            assert.deepStrictEqual(answers, [
+                [200, 'Plans'],
+                [200, 'Sheet'],
+                [503, undefined],
+                [503, undefined],
+                [503, undefined],
+            ]);
+            const refusals = yield* Stream.fromIterableEffectRepeat(written).pipe(
+                Stream.map((line) => /"body":"(?<body>[^"]*)"/v.exec(line)?.groups?.['body']),
+                Stream.take(3),
+                Stream.runCollect,
+            );
+            assert.deepStrictEqual(refusals, ['/missing.html: unavailable', '/missing.html: unavailable', '/../index.js: unavailable']);
         }),
     );
 
@@ -110,6 +152,16 @@ it.layer(Layer.provideMerge(Bundle.layer, [layerNodeHttp, layer]), { excludeTest
         }),
     );
 
+    methods.effect.each(['Node', 'workerd'] as const)(
+        'tells a caller past its limit when to come back on %s',
+        Effect.fnUntraced(function* (host) {
+            const client = yield* Effect.flatMap(folder, (state) => start(host, state));
+            const [first, second] = yield* Effect.all([client.get('/downloads'), client.get('/downloads')]);
+            const wait = Number(second.headers['retry-after']);
+            assert.deepStrictEqual({ statuses: [first.status, second.status], isWithinWindow: wait > 0 && wait <= 60 }, { statuses: [200, 429], isWithinWindow: true });
+        }),
+    );
+
     methods.effect(
         'runs a schedule Cloudflare fires on Mondays under its own number for that day',
         Effect.fnUntraced(function* () {
@@ -119,14 +171,27 @@ it.layer(Layer.provideMerge(Bundle.layer, [layerNodeHttp, layer]), { excludeTest
         }),
     );
 
+    methods.effect.each(['Node', 'workerd'] as const)(
+        'serves a file under each address its name has, beside its security headers, on %s',
+        Effect.fnUntraced(function* (host) {
+            const client = HttpClient.followRedirects(yield* Effect.flatMap(folder, (state) => start(host, state)));
+            const answers = yield* Effect.forEach([encodeURIComponent(PLAN), encodeURI(PLAN).replace('#', '%23')], (path) => Effect.flatMap(client.get(`/${path}`), ({ status, headers, text }) => Effect.map(text, (plan) => ({ status, plan, sniffed: headers['x-content-type-options'] }))));
+            const answer = { status: 200, plan: 'Plan of the first floor', sniffed: 'nosniff' };
+            assert.deepStrictEqual(answers, [answer, answer]);
+        }),
+    );
+
     methods.effect(
-        'answers in a Worker dated before Cloudflare gave each one the modules of Node',
+        'keeps a count in a Durable Object the server file exports, in a Worker dated before Cloudflare gave each one the modules of Node',
         Effect.fnUntraced(function* () {
-            const [dated, state] = yield* Effect.all([folder, folder]);
-            yield* FileSystem.FileSystem.use((files) => files.copyFile(join(root, 'index.html'), join(dated, 'index.html')));
-            yield* build({ root: dated }, { worker: { compatibilityDate: '2026-08-03' }, node: false });
+            const [dated, state, files] = yield* Effect.all([folder, folder, FileSystem.FileSystem]);
+            yield* files.copyFile(join(root, 'index.html'), join(dated, 'index.html'));
+            yield* files.symlink(join(import.meta.dirname, 'node_modules'), join(dated, 'node_modules'));
+            yield* files.writeFileString(join(dated, 'server.js'), COUNTING_SERVER);
+            yield* build({ root: dated }, { server: join(dated, 'server.js'), node: false, worker: { compatibilityDate: '2026-08-03', exports: { SheetCounter: { type: 'durable-object', storage: 'sqlite' } } } });
             const { client } = yield* startWorker({ root: dated, state, env: { LOG_LEVEL: 'warning', ...(yield* Identity.encodeEnv(forwarded)) } });
             assert.strictEqual((yield* client.get(App.probes.liveness)).status, 204);
+            assert.deepStrictEqual(yield* Effect.all([read(client.post('/sheets')), read(client.post('/sheets'))]), ['1', '2']);
         }),
     );
 

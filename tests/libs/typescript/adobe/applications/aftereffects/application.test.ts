@@ -4,13 +4,13 @@ import { AfterEffects } from '@rasm/aftereffects/application';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
-import { Effect, Option, Struct } from 'effect';
+import { Effect, Fiber, Option, Struct } from 'effect';
 import { vi } from 'vitest';
 import { FakeAfterEffects } from '#/fake-after-effects';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const WRITTEN = { nativePath: '/plugin/frame.png' };
+const OUTPUT_FILE = { nativePath: '/plugin/output' };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -74,8 +74,8 @@ FakeAfterEffects.suite('AfterEffects', (it) => {
         'saves only the requested composition as $asked asks, and restores its preview',
         Effect.fnUntraced(function* ({ options, saved }) {
             const { comp, other } = yield* FakeAfterEffects;
-            yield* AfterEffects.render(yield* Specifier.parse('/project/item[@id=31]'), WRITTEN, options);
-            assert.deepStrictEqual([comp.frames, other.frames, other.resolutionFactor], [[], [{ ...saved, path: WRITTEN.nativePath }], [3, 5]]);
+            yield* AfterEffects.render(yield* Specifier.parse('/project/item[@id=31]'), OUTPUT_FILE, options);
+            assert.deepStrictEqual([comp.frames, other.frames, other.resolutionFactor], [[], [{ ...saved, path: OUTPUT_FILE.nativePath }], [3, 5]]);
         }),
     );
 
@@ -92,7 +92,7 @@ FakeAfterEffects.suite('AfterEffects', (it) => {
                     throw cause;
                 }),
             );
-            const failed = yield* Effect.flip(AfterEffects.render(yield* Specifier.parse('/project/item[0]'), WRITTEN));
+            const failed = yield* Effect.flip(AfterEffects.render(yield* Specifier.parse('/project/item[0]'), OUTPUT_FILE));
             assert.instanceOf(failed, ObjectModelError);
             assert.deepStrictEqual([failed.reason._tag, failed.cause, comp.frames, comp.resolutionFactor], ['Refused', cause, [], [2, 4]]);
         }),
@@ -101,19 +101,98 @@ FakeAfterEffects.suite('AfterEffects', (it) => {
     it.effect(
         'refuses a folder, which has no frame',
         Effect.fnUntraced(function* () {
-            const failed = yield* Effect.flip(AfterEffects.render(yield* Specifier.parse('/project/item[2]'), WRITTEN));
+            const failed = yield* Effect.flip(AfterEffects.render(yield* Specifier.parse('/project/item[2]'), OUTPUT_FILE));
             assert.instanceOf(failed, SearchError);
             assert.deepStrictEqual([failed.reason._tag, failed.subject], ['Missing', 'CompItem']);
+        }),
+    );
+
+    // --- [EXPORTS]
+
+    it.effect.each([
+        { asked: 'nothing', options: {}, film: { renderSettings: 'Best Settings', outputModule: 'Lossless', timeSpanStart: 0, timeSpanDuration: 9, skipFrames: 0 } },
+        {
+            asked: 'templates in any case, a second of it and every other frame',
+            options: { renderSettings: 'draft settings', outputModule: 'Alpha Only', timeSpanStart: 2, timeSpanDuration: 1, skipFrames: 1 },
+            film: { renderSettings: 'Draft Settings', outputModule: 'Alpha Only', timeSpanStart: 2, timeSpanDuration: 1, skipFrames: 1 },
+        },
+    ])(
+        'renders the requested composition alone as $asked asks, and leaves the queue as it was',
+        Effect.fnUntraced(function* ({ options, film }) {
+            const { renderQueue } = yield* FakeAfterEffects;
+            const before = renderQueue.statuses;
+            yield* AfterEffects.exportComposition(yield* Specifier.parse('/project/item[@id=31]'), OUTPUT_FILE, options);
+            assert.deepStrictEqual([renderQueue.films, renderQueue.statuses], [[{ ...film, composition: 31, file: OUTPUT_FILE.nativePath }], before]);
+        }),
+    );
+
+    it.effect.each([true, false])(
+        'hands the composition alone to Media Encoder, its queue started: %s',
+        Effect.fnUntraced(function* (start) {
+            const { renderQueue } = yield* FakeAfterEffects;
+            const before = renderQueue.statuses;
+            yield* AfterEffects.exportComposition(yield* Specifier.parse('/project/item[@id=31]'), OUTPUT_FILE, { queueInAME: { start } });
+            assert.deepStrictEqual(
+                renderQueue.sent.map((sent) => [sent.start, sent.films.map(Struct.pick(['composition', 'file']))]),
+                [[start, [{ composition: 31, file: OUTPUT_FILE.nativePath }]]],
+            );
+            assert.deepStrictEqual([renderQueue.films, renderQueue.statuses], [[], before]);
+        }),
+    );
+
+    it.effect.each([
+        { end: 'ERR_STOPPED', lastError: 'disk is full', options: {}, reason: 'Refused', cause: 'disk is full' },
+        { end: 'USER_STOPPED', lastError: '', options: {}, reason: 'Cancelled', cause: undefined },
+        { end: 'DONE', lastError: '', options: { renderSettings: 'Fast' }, reason: 'Missing', cause: undefined },
+        { end: 'DONE', lastError: '', options: { outputModule: 'Fast' }, reason: 'Missing', cause: undefined },
+    ] as const)(
+        'fails as $reason for $options in a queue that ends as $end, and leaves the queue as it was',
+        Effect.fnUntraced(function* ({ end, lastError, options, reason, cause }) {
+            const { renderQueue } = yield* FakeAfterEffects;
+            const before = renderQueue.statuses;
+            Object.assign(renderQueue, { end, lastError });
+            const failed = yield* Effect.flip(AfterEffects.exportComposition(yield* Specifier.parse('/project/item[@id=31]'), OUTPUT_FILE, options));
+            assert.deepStrictEqual([failed.reason._tag, failed.cause], [reason, cause]);
+            assert.deepStrictEqual([renderQueue.films, renderQueue.statuses], [[], before]);
+        }),
+    );
+
+    it.effect(
+        'stops the render of an export that is interrupted, and leaves the queue as it was',
+        Effect.fnUntraced(function* () {
+            const { renderQueue } = yield* FakeAfterEffects;
+            const before = renderQueue.statuses;
+            Object.assign(renderQueue, { end: 'RENDERING' });
+            const exporting = yield* Effect.forkChild(AfterEffects.exportComposition(yield* Specifier.parse('/project/item[@id=31]'), OUTPUT_FILE));
+            yield* Effect.repeat(Effect.yieldNow, { until: () => renderQueue.rendering });
+            yield* Fiber.interrupt(exporting);
+            assert.deepStrictEqual([renderQueue.rendering, renderQueue.films, renderQueue.statuses], [false, [], before]);
+        }),
+    );
+
+    it.effect(
+        'refuses to export while the queue renders, which takes no change then',
+        Effect.fnUntraced(function* () {
+            const { renderQueue } = yield* FakeAfterEffects;
+            Object.assign(renderQueue, { end: 'RENDERING' });
+            renderQueue.renderAsync();
+            const during = renderQueue.statuses;
+            const failed = yield* Effect.flip(AfterEffects.exportComposition(yield* Specifier.parse('/project/item[@id=31]'), OUTPUT_FILE));
+            assert.deepStrictEqual([failed.reason._tag, renderQueue.rendering, renderQueue.statuses], ['Unavailable', true, during]);
         }),
     );
 
     // --- [TOOLS]
 
     it.effect(
-        'reads the tool it selected',
+        'selects each tool it lists, by the number After Effects gives it',
         Effect.fnUntraced(function* () {
-            yield* AfterEffects.selectTool('Tool_Arrow');
-            assert.strictEqual((yield* AfterEffects.activeTool).id, 'Tool_Arrow');
+            const [{ app }, listed] = yield* Effect.all([FakeAfterEffects, AfterEffects.tools]);
+            const selected = yield* Effect.forEach(listed, ({ id }) => Effect.map(Effect.andThen(AfterEffects.selectTool(id), AfterEffects.activeTool), (active) => [app.project.toolType, active]));
+            assert.deepStrictEqual(selected, [
+                [7, { id: 'Tool_Pen', label: 'Tool_Pen' }],
+                [13, { id: 'Tool_Arrow', label: 'Tool_Arrow' }],
+            ]);
         }),
     );
 

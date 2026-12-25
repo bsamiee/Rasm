@@ -18,7 +18,7 @@ const keys = defineAppHotkeys({ all: { hotkey: 'Mod+A' }, none: { hotkey: 'Escap
 
 const chosen = { all: ListSelection.Event.SelectedAll(), none: ListSelection.Event.Replaced({ ids: [] }) };
 
-const DrawingList = Html.component({ name: 'DrawingList', props: Schema.Struct({ drawings: Schema.Array(Schema.String), height: Schema.Finite }), model: ListSelection, message: Message }).make({
+const DrawingList = Html.component({ name: 'DrawingList', props: Schema.Struct({ drawings: Schema.Array(Schema.String), height: Schema.Finite, plane: Schema.optional(Schema.String) }), model: ListSelection, message: Message }).make({
     init: () => ListSelection.empty,
     subscriptions: () => [Shortcuts(keys, (id) => Message.Selected({ event: chosen[id] }))],
     update: ($, message) => {
@@ -30,7 +30,7 @@ const DrawingList = Html.component({ name: 'DrawingList', props: Schema.Struct({
         });
     },
     view: (h, { selected }) =>
-        h.div.children(
+        h.div.style({ transform: h.props.plane, transformOrigin: '0 0' }).children(
             h.div
                 .attr('data-testid', 'canvas')
                 .style({ position: 'relative', overflow: 'auto', blockSize: `${h.props.height}px`, inlineSize: '400px', userSelect: 'none', outline: '1px solid' })
@@ -58,7 +58,9 @@ const DrawingList = Html.component({ name: 'DrawingList', props: Schema.Struct({
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const DrawingListCases = Case.make(DrawingList, { short: { props: { drawings: ['Plan', 'Section', 'Elevation', 'Detail', 'Schedule'], height: 240 } }, scrolling: { props: { drawings: Array.makeBy(20, (at) => `A-${at + 101}`), height: 160 } } } as const);
+const short = { drawings: ['Plan', 'Section', 'Elevation', 'Detail', 'Schedule'], height: 240 } as const;
+
+const DrawingListCases = Case.make(DrawingList, { short: { props: short }, turned: { props: { ...short, plane: 'rotate(20deg) scale(0.7)' } }, scrolling: { props: { drawings: Array.makeBy(20, (at) => `A-${at + 101}`), height: 160 } } } as const);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -1,11 +1,11 @@
+import { AxisFlags, StyleTag } from '@rasm/harfbuzz/types';
 import { SearchError } from '@rasm/search/errors';
 import { lookup } from '@rasm/search/lookup';
 import { SearchMatcher } from '@rasm/search/matcher';
 import { Array, Cache, Context, Data, Duration, Effect, Equal, Exit, Hash, Layer, Number, Option, Order, Record, Schema, Scope, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
-import { AxisFlags, StyleTag } from 'harfbuzzjs/engine/types';
 import { woff2Decode, woffDecode } from 'woff-lib/decode';
-import { TypographyError } from '#/errors';
+import { TypesettingError } from '#/errors';
 import { FontFace } from '#/font/face';
 import { FontNames } from '#/font/names';
 import { StyleAttributes } from '#/font/style-attributes';
@@ -32,13 +32,13 @@ class Request extends Data.Class<{ readonly digest: string; readonly selection: 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const Capacity = Context.Reference<number>('@rasm/typography/fonts/Capacity', { defaultValue: () => 64 });
+const Capacity = Context.Reference<number>('@rasm/typesetting/fonts/Capacity', { defaultValue: () => 64 });
 const decodeGenerated = Schema.decodeUnknownOption(FontNames.Generated);
 const lifetime = <A, E>(exit: Exit.Exit<A, E>) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero);
 const read = Effect.fnUntraced(function* ({ bytes, selection: { postscriptName, size, variations = {}, coordinates = [] } }: Request) {
     const subject = postscriptName ?? 'default face';
     const decode = CONTAINERS[String.fromCodePoint(...bytes.subarray(0, 4))];
-    const data = decode === undefined ? bytes : yield* Effect.tryPromise({ try: () => decode(bytes), catch: TypographyError.from({ _tag: 'Unreadable' }, subject) });
+    const data = decode === undefined ? bytes : yield* Effect.tryPromise({ try: () => decode(bytes), catch: TypesettingError.from({ _tag: 'Unreadable' }, subject) });
     const members = yield* Effect.forEach(yield* FontTables.members(data, subject), (handle, index) =>
         Effect.gen(function* () {
             const names = FontNames.of(handle, Option.getOrElse(yield* FontTables.names(handle, subject), Array.empty));
@@ -98,7 +98,7 @@ const read = Effect.fnUntraced(function* ({ bytes, selection: { postscriptName, 
     );
 });
 
-class Fonts extends Context.Service<Fonts>()('@rasm/typography/fonts', {
+class Fonts extends Context.Service<Fonts>()('@rasm/typesetting/fonts', {
     make: Effect.gen(function* () {
         const digest = yield* Digest.Digest;
         const scope = yield* Scope.Scope;

@@ -1,7 +1,7 @@
 {
     "name": "@rasm/web-ui",
     "version": "0.1.0",
-    "description": "Accessible web component SDK over effect/ui/kit: a theme derived from rules and emitted per site by a Vite plugin, an overlay layer host awaiting results, and compositions reading the theme from the cascade",
+    "description": "Accessible interface components over effect/ui/kit, styled by named parts from one theme per site",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
@@ -15,54 +15,61 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./appearance": "./appearance.ts",
+        "./appearance/preference": "./appearance/preference.ts",
         "./collection/action-menu": "./collection/action-menu.ts",
         "./collection/focus-strip": "./collection/focus-strip.ts",
         "./collection/listbox": "./collection/listbox.ts",
         "./collection/reorderable": "./collection/reorderable.ts",
+        "./decorate": "./decorate.ts",
         "./display/avatar": "./display/avatar.ts",
         "./display/icon": "./display/icon.ts",
+        "./errors": "./errors.ts",
         "./form/choice": "./form/choice.ts",
         "./form/error-summary": "./form/error-summary.ts",
         "./form/field": "./form/field.ts",
         "./interaction/carousel": "./interaction/carousel.ts",
-        "./interaction/keyboard-session": "./interaction/keyboard-session.ts",
         "./interaction/resize": "./interaction/resize.ts",
         "./interaction/spatial-navigation": "./interaction/spatial-navigation.ts",
         "./interaction/viewport": "./interaction/viewport.ts",
-        "./messages": "./messages.ts",
+        "./localization": "./localization.ts",
         "./navigation/app-shell": "./navigation/app-shell.ts",
         "./navigation/section-nav": "./navigation/section-nav.ts",
         "./navigation/skip-link": "./navigation/skip-link.ts",
         "./overlay/dialog": "./overlay/dialog.ts",
         "./overlay/host": "./overlay/host.ts",
+        "./overlays/toasts": "./overlays/toasts.ts",
+        "./popup": "./popup.ts",
+        "./preference": "./preference.ts",
         "./styles/base.css": "./styles/base.css",
         "./styles/collection.css": "./styles/collection.css",
         "./styles/display.css": "./styles/display.css",
         "./styles/form.css": "./styles/form.css",
-        "./styles/index.css": "./styles/index.css",
         "./styles/interaction.css": "./styles/interaction.css",
         "./styles/navigation.css": "./styles/navigation.css",
         "./styles/overlay.css": "./styles/overlay.css",
+        "./styles/overlays.css": "./styles/overlays.css",
+        "./styles/parts.css": "./styles/parts.css",
         "./styles/reset.css": "./styles/reset.css",
         "./styles/surface.css": "./styles/surface.css",
+        "./styles/ui.css": "./styles/ui.css",
         "./theme": "./theme.ts",
-        "./theme.node": "./theme.node.ts",
+        "./vite.node": "./vite.node.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
-        "@rasm/format": "workspace:*",
+        "@rasm/errors": "workspace:*",
         "@rasm/iconography": "workspace:*",
+        "@rasm/intl": "workspace:*",
+        "@rasm/web-interaction": "workspace:*",
         "@rasm/web-motion": "workspace:*",
         "@rolldown/pluginutils": "catalog:",
         "lightningcss": "catalog:",
         "motion-dom": "catalog:",
-        "postcss": "catalog:",
         "utopia-core": "catalog:"
     },
     "devDependencies": {
         "@rasm/color": "workspace:*",
-        "@rasm/typography": "workspace:*",
+        "@rasm/typesetting": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "lucide": "catalog:",
@@ -70,7 +77,7 @@
     },
     "peerDependencies": {
         "@rasm/color": "workspace:^",
-        "@rasm/typography": "workspace:^",
+        "@rasm/typesetting": "workspace:^",
         "effect": "catalog:peers",
         "lucide": "catalog:peers",
         "vite": "catalog:peers"
@@ -79,7 +86,7 @@
         "@rasm/color": {
             "optional": true
         },
-        "@rasm/typography": {
+        "@rasm/typesetting": {
             "optional": true
         },
         "lucide": {

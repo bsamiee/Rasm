@@ -44,11 +44,11 @@ const plugin = Plugin({
                       const suites = resolved.suites.map((suite) => ({ ...suite, testDir: relativize(suite.testDir), outputDir: relativize(suite.outputDir), files: suite.files.flatMap((at) => Option.toArray(Option.liftPredicate(relativize(at), NxWorkspace.isContained))) }));
                       const outsideTestDirs = suites.flatMap(({ testDir }) => (NxWorkspace.isContained(testDir) && !isUnder(testDir, home) ? NxWorkspace.filesIn(testDir) : []));
                       const reported = resolved.reported.map(relativize);
-                      const to = posix.relative(home, resolvedOutput ?? home);
-                      const located = resolvedOutput === undefined ? undefined : { PLAYWRIGHT_OUTPUT_DIR: to };
+                      const relativeOutput = posix.relative(home, resolvedOutput ?? home);
+                      const outputEnv = resolvedOutput === undefined ? undefined : { PLAYWRIGHT_OUTPUT_DIR: relativeOutput };
                       const outputFolders = Array.fromNullishOr(resolvedOutput).flatMap((at) => ['test-results', ...resolved.routes].map((leaf) => posix.join(at, leaf)));
-                      const apart = (at: string): boolean => !outputFolders.some((folder) => isUnder(at, folder));
-                      const packed = suites.filter(({ outputDir, files }) => files.length > 0 && resolvedOutput !== undefined && isUnder(outputDir, resolvedOutput) && apart(outputDir));
+                      const isOutsideOutput = (at: string): boolean => !outputFolders.some((folder) => isUnder(at, folder));
+                      const packed = suites.filter(({ outputDir, files }) => files.length > 0 && resolvedOutput !== undefined && isUnder(outputDir, resolvedOutput) && isOutsideOutput(outputDir));
                       const reach = (chosen: typeof suites) => {
                           const names = new Set(chosen.flatMap(Struct.get('closure')));
                           return suites.filter(({ name }) => names.has(name));
@@ -65,9 +65,9 @@ const plugin = Plugin({
                               verb: 'test',
                               merge: hasVitest,
                               chosen: tested,
-                              flags: resolvedOutput === undefined ? [] : [`--output=${posix.join(to, 'test-results')}`],
-                              variables: UndefinedOr.map(located, (held) => ({ ...held, ...Record.fromIterableWith(resolved.routes, (name) => [`PLAYWRIGHT_${name.toUpperCase()}_OUTPUT_DIR`, posix.join(to, name)]) })),
-                              outputs: [...outputFolders, ...(resolvedOutput === undefined ? tested.map(Struct.get('outputDir')) : []), ...reported.filter(apart)],
+                              flags: resolvedOutput === undefined ? [] : [`--output=${posix.join(relativeOutput, 'test-results')}`],
+                              variables: UndefinedOr.map(outputEnv, (held) => ({ ...held, ...Record.fromIterableWith(resolved.routes, (name) => [`PLAYWRIGHT_${name.toUpperCase()}_OUTPUT_DIR`, posix.join(relativeOutput, name)]) })),
+                              outputs: [...outputFolders, ...(resolvedOutput === undefined ? tested.map(Struct.get('outputDir')) : []), ...reported.filter(isOutsideOutput)],
                               description: `Runs every Playwright project a run without --project selects and ${targetName('pack')} does not run, with the projects each depends on and its teardown, after builds of dependencies and once each reused webServer task is ready`,
                           },
                           {
@@ -75,7 +75,7 @@ const plugin = Plugin({
                               merge: false,
                               chosen: packed,
                               flags: resolved.routes.length > 0 || resolved.reported.length > 0 ? [`--reporter=${resolved.quiet.join(',')}`] : [],
-                              variables: located,
+                              variables: outputEnv,
                               outputs: reach(packed).map(Struct.get('outputDir')),
                               description: `Writes files of Playwright projects ${packed.map(({ name }) => name).join(', ')} into their outputDir, which playwright test empties first, with the projects each depends on and its teardown, reporting through the config reporters that write no files, else the Playwright default reporter`,
                           },
@@ -105,14 +105,7 @@ const plugin = Plugin({
                               dependsOn,
                               cache: true,
                               ...(resolved.hasWebServer && tasks.length === 0 && { parallelism: false }),
-                              inputs: [
-                                  'default',
-                                  ...browserInputs,
-                                  ...outsideTestDirs,
-                                  ...config.inputs,
-                                  ...envInputs,
-                                  ...rows.flatMap((other) => (other.verb === verb ? [] : [...other.files.difference(files)])).map((at) => NxWorkspace.excluded(home, escapeGlob(at))),
-                              ],
+                              inputs: ['default', ...browserInputs, ...outsideTestDirs, ...config.inputs, ...envInputs, ...rows.flatMap((other) => (other.verb === verb ? [] : [...other.files.difference(files)])).map((at) => NxWorkspace.excluded(home, escapeGlob(at)))],
                               outputs: Array.dedupe(outputs.flatMap((at) => (NxWorkspace.isContained(at) ? [NxWorkspace.fileset(at)] : []))),
                               metadata: { description, help: Plugin.help(`${commands().exec} playwright test --help`, '--project', '<name>') },
                           },

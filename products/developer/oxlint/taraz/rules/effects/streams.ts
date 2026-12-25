@@ -1,7 +1,8 @@
-import { Edits } from '#/ast/edits';
-import { Nodes, type Site } from '#/ast/nodes';
+import type { Stream } from 'effect';
+import { Node } from '#/ast/node';
 import type { Program } from '#/ast/program';
 import { recurrence } from '#/ast/recurrence';
+import { Template } from '#/ast/template';
 import { defineRules } from '#/define-rules';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -9,7 +10,7 @@ import { defineRules } from '#/define-rules';
 const FOLDS = new Set(['at', 'join', 'reduce']);
 const READS = new Set(['0', 'length']);
 const FOLDED = { 'Effect.map(Stream.runCollect($stream), ($items) => $items.length)': 'Stream.runCount($stream)', 'Effect.map(Stream.runCollect($stream), Array.head)': 'Stream.runHead($stream)', 'Effect.map(Stream.runCollect($stream), Array.last)': 'Stream.runLast($stream)' };
-const PRESERVES_COMPLETION = new Set(['as', 'drop', 'dropRight', 'filter', 'filterMap', 'map', 'rechunk', 'scan']);
+const PRESERVES_COMPLETION = new Set<string>(['as', 'drop', 'dropRight', 'filter', 'filterMap', 'map', 'rechunk', 'scan'] satisfies readonly (keyof typeof Stream)[]);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -17,14 +18,14 @@ type Completion = 'open' | 'finite' | 'unknown';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const completion = (program: Program, stream: Site): Completion =>
+const completion = (program: Program, stream: Node): Completion =>
     program.fold<Completion>(stream, 'Stream', 'unknown', ({ name, subject, rest: [first, second] }, previous) => {
-        const isPerpetual = (policy: Site) => ['open', 'ineffective'].includes(recurrence(program, policy));
+        const isPerpetual = (policy: Node) => ['open', 'ineffective'].includes(recurrence(program, policy));
         const open = (): Completion => 'open';
         const finite = (): Completion => 'finite';
         const when = (holds: boolean): Completion => (holds ? previous() : 'unknown');
         const repeated = (): Completion => (previous() === 'unknown' ? 'unknown' : 'open');
-        const completions: Partial<Record<string, () => Completion>> = {
+        const completions = {
             never: open,
             tick: open,
             iterate: open,
@@ -33,13 +34,14 @@ const completion = (program: Program, stream: Site): Completion =>
             forever: repeated,
             repeat: () => (isPerpetual(first) ? repeated() : when(previous() === 'open')),
             take: () => when(program.value(first)?.value === Infinity),
-            takeWhile: () => when(Nodes.isLiteral(Nodes.returned(first), true)),
-            takeUntil: () => when(Nodes.isLiteral(Nodes.returned(first), false)),
+            takeWhile: () => when(Node.isLiteral(Node.returned(first), true)),
+            takeUntil: () => when(Node.isLiteral(Node.returned(first), false)),
             range: () => (Number.isFinite(program.value(subject)?.value) && program.value(first)?.value === Infinity ? 'open' : 'unknown'),
             fromSchedule: () => (isPerpetual(subject) ? 'open' : 'unknown'),
             fromEventListener: () => (first !== undefined && program.isOption(second, 'once', [undefined, false]) ? 'open' : 'unknown'),
-        };
-        return (completions[name] ?? (PRESERVES_COMPLETION.has(name) ? previous : undefined))?.() ?? 'unknown';
+        } satisfies Partial<Record<keyof typeof Stream, () => Completion>>;
+        const read: Partial<Record<string, () => Completion>> = completions;
+        return (read[name] ?? (PRESERVES_COMPLETION.has(name) ? previous : undefined))?.() ?? 'unknown';
     });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -61,20 +63,20 @@ const streams = defineRules(import.meta.url, {
 
             const next = program.next(collected);
             const fold = program.is(next?.callee, { Effect: ['map'] }) ? next?.rest[0] : undefined;
-            const read = Nodes.as(Nodes.head(Nodes.returned(fold)), 'MemberExpression');
-            const names = Nodes.call(read) === undefined ? READS : FOLDS;
-            const isRead = Nodes.isCallable(fold) && read !== undefined && names.has(Nodes.key(read) ?? '') && program.reads(fold.params[0]).includes(read.object);
-            const isFolded = isRead || program.is(Nodes.head(fold), { Array: ['head', 'join', 'last', 'reduce'] });
+            const read = Node.as(Node.head(Node.returned(fold)), 'MemberExpression');
+            const names = Node.call(read) === undefined ? READS : FOLDS;
+            const isRead = Node.isCallable(fold) && read !== undefined && names.has(Node.key(read) ?? '') && program.reads(fold.params[0]).includes(read.object);
+            const isFolded = isRead || program.is(Node.head(fold), { Array: ['head', 'join', 'last', 'reduce'] });
 
-            const items = Nodes.as(program.result(collected).parent, 'YieldExpression');
-            const list = Nodes.owner(Nodes.owner(items, 'SpreadElement', 'argument'), 'ArrayExpression', 'elements');
-            const call = Nodes.argument(items, 0);
-            const isCopied = list?.elements.length === 1 || (call?.arguments.length === 1 && (program.is(call.callee, { Array: ['fromIterable'] }) || program.isGlobal(Nodes.receiver(call, 'from'), 'Array')));
+            const items = Node.as(program.result(collected).parent, 'YieldExpression');
+            const list = Node.owner(Node.owner(items, 'SpreadElement', 'argument'), 'ArrayExpression', 'elements');
+            const call = Node.argument(items, 0);
+            const isCopied = list?.elements.length === 1 || (call?.arguments.length === 1 && (program.is(call.callee, { Array: ['fromIterable'] }) || program.isGlobal(Node.receiver(call, 'from'), 'Array')));
             const copy = list ?? call;
             return [
                 isOpen && { node: collected, messageId: 'unbounded' },
-                !isOpen && next !== undefined && isFolded && { node: next.node, messageId: 'folded', to: Edits.rewrite(program, next.node, FOLDED) },
-                !isOpen && isCopied && items !== undefined && copy !== undefined && { node: items.parent, messageId: 'copied', captures: { $items: items }, to: Edits.to(program, copy, '$items', { $items: items }) },
+                !isOpen && next !== undefined && isFolded && { node: next.node, messageId: 'folded', to: Template.rewrite(program, next.node, FOLDED) },
+                !isOpen && isCopied && items !== undefined && copy !== undefined && { node: items.parent, messageId: 'copied', captures: { $items: items }, to: Template.of('$items').write(program, copy, { $items: items }) },
             ];
         },
     },

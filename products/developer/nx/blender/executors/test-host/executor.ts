@@ -14,7 +14,7 @@ import { Pyproject } from '#/pyproject';
 
 const MODES = { headless: 'test', ui: 'test', bench: 'bench', viewport: 'bench' } as const;
 const GPU_BACKENDS: Partial<Record.ReadonlyRecord<NodeJS.Platform, 'metal' | 'vulkan'>> = { darwin: 'metal', linux: 'vulkan' };
-const TIMED = ['--benchmark-only', '--benchmark-warmup=on', '--benchmark-disable-gc', '--benchmark-precision=0.02', '--benchmark-min-rounds=10', '--benchmark-max-time=30'] as const;
+const BENCHMARK_FLAGS = ['--benchmark-only', '--benchmark-warmup=on', '--benchmark-disable-gc', '--benchmark-precision=0.02', '--benchmark-min-rounds=10', '--benchmark-max-time=30'] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -22,7 +22,7 @@ const decodeTotals = Schema.decodeUnknownEffect(Schema.Struct({ tests: Schema.Fi
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const flagged = (flag: string, value: string | number | undefined) => UndefinedOr.match(value, { onUndefined: Array.empty<string>, onDefined: (entry) => [flag, `${entry}`] });
+const flag = (name: string, value: string | number | undefined) => UndefinedOr.match(value, { onUndefined: Array.empty<string>, onDefined: (entry) => [name, `${entry}`] });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -88,9 +88,9 @@ const testHost = benchmarkExecutor(
                         artifacts,
                         '--mode',
                         mode,
-                        ...flagged('--gpu-backend', resolvedGpu),
-                        ...flagged('--blender-bin', blenderBin),
-                        ...flagged('--timeout', timeout),
+                        ...flag('--gpu-backend', resolvedGpu),
+                        ...flag('--blender-bin', blenderBin),
+                        ...flag('--timeout', timeout),
                         ...(debugCycles === true ? ['--debug-cycles'] : []),
                         '--',
                         path.resolve(tree, project.data.root),
@@ -99,7 +99,7 @@ const testHost = benchmarkExecutor(
                         '--blender-share',
                         `${share}`,
                         `${shares}`,
-                        ...(benchmark ? ['-o', `python_files=${glob}`, ...TIMED, '--benchmark-json', timings] : []),
+                        ...(benchmark ? ['-o', `python_files=${glob}`, ...BENCHMARK_FLAGS, '--benchmark-json', timings] : []),
                         ...words,
                     ],
                     { cwd: tree, env, stdout: 'inherit' },

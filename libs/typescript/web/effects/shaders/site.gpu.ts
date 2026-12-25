@@ -1,41 +1,81 @@
+import { linearToSrgb, srgbToLinear } from '@typegpu/color';
 import { Record } from 'effect';
 import { d, std, tgpu } from 'typegpu';
 import { Stage } from '#/shaders/stage.gpu';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const layout = tgpu.bindGroupLayout({ frameValues: { uniform: Stage.uniforms({ extent: [1, 1], box: [1, 1], time: 0, delta: 0, step: 0, count: 0 }) }, linear: { sampler: 'filtering' }, rampRows: { texture: d.texture2d(d.f32) }, recordRows: { texture: d.texture2d(d.f32) } });
+const texture = { texture: d.texture2d(d.f32) };
+
+const layout = tgpu.bindGroupLayout({ frameValues: { uniform: Stage.uniforms({ extent: [1, 1], box: [1, 1], bleed: 0, time: 0, delta: 0, step: 0, beat: 0, count: 0, presses: 0 }) }, linear: { sampler: 'filtering' }, rampRows: texture, recordRows: texture, pressRows: texture });
 
 const position = tgpu.privateVar(d.vec2f);
 
 const frame = <const Name extends string>(name: Name) => {
-    const held = tgpu.bindGroupLayout(Record.singleton(name, { texture: d.texture2d(d.f32) }));
+    const held = tgpu.bindGroupLayout(Record.singleton(name, texture));
     return tgpu.accessor(d.texture2d(d.f32), () => held.$[name]);
 };
 
-const drawn = (name: string) => {
-    const texture = frame(name);
-    return (uv: d.v2f, level: number) => {
-        'use gpu';
-        return std.textureSampleLevel(texture.$, layout.$.linear, uv, d.f32(level));
+const drawn = <const Name extends string>(name: Name) => {
+    const image = frame(name);
+    return {
+        at: (uv: d.v2f, level: number) => {
+            'use gpu';
+            return std.textureSampleLevel(image.$, layout.$.linear, uv, d.f32(level));
+        },
+        size: () => {
+            'use gpu';
+            return d.vec2f(std.textureDimensions(image.$));
+        },
+        smooth: (uv: d.v2f, level: number) => {
+            'use gpu';
+            const size = d.vec2f(std.textureDimensions(image.$, d.i32(level)));
+            const seat = uv.mul(size).sub(0.5);
+            const after = std.fract(seat);
+            const before = after.mul(-1).add(1);
+            const cubes = d.vec4f(before.mul(before).mul(before), after.mul(after).mul(after)).div(6);
+            const near = cubes.xy.add(
+                after
+                    .mul(after)
+                    .mul(after.mul(0.5).sub(1))
+                    .add(2 / 3),
+            );
+            const far = near.mul(-1).add(1);
+            const low = std.floor(seat).sub(0.5).add(near.sub(cubes.xy).div(near)).div(size);
+            const high = std.floor(seat).add(1.5).add(cubes.zw.div(far)).div(size);
+            const upper = std
+                .textureSampleLevel(image.$, layout.$.linear, low, d.f32(level))
+                .mul(near.x)
+                .add(std.textureSampleLevel(image.$, layout.$.linear, d.vec2f(high.x, low.y), d.f32(level)).mul(far.x));
+            const lower = std
+                .textureSampleLevel(image.$, layout.$.linear, d.vec2f(low.x, high.y), d.f32(level))
+                .mul(near.x)
+                .add(std.textureSampleLevel(image.$, layout.$.linear, high, d.f32(level)).mul(far.x));
+            return upper.mul(near.y).add(lower.mul(far.y));
+        },
     };
 };
 
-const picture = (name: string) => {
-    const texture = frame(name);
+const picture = <const Name extends string>(name: Name) => {
+    const image = frame(`${name}Frame`);
+    const placed = `${name}Place` as const;
+    const held = tgpu.bindGroupLayout(Record.singleton(placed, { uniform: d.vec4f }));
+    const place = tgpu.accessor(d.vec4f, () => held.$[placed]);
     return (uv: d.v2f, level: number) => {
         'use gpu';
-        const size = d.vec2f(std.textureDimensions(texture.$));
-        const extent = layout.$.frameValues.extent;
-        const covered = size.mul(std.max(extent.x / size.x, extent.y / size.y));
-        const at = uv.sub(0.5).mul(extent).div(covered);
-        return std.textureSampleLevel(texture.$, layout.$.linear, d.vec2f(0.5 + at.x, 0.5 - at.y), level + std.max(std.log2(size.x / covered.x), 0));
+        const seat = place.$;
+        const at = uv.sub(seat.xy).div(seat.zw);
+        const fills = std.step(seat.xy, d.vec2f(1e-3)).mul(std.step(d.vec2f(1 - 1e-3), seat.xy.add(seat.zw)));
+        const outside = std.max(std.abs(at.sub(0.5)).sub(0.5), d.vec2f()).mul(d.vec2f(1).sub(fills));
+        const shrunk = std.log2(d.f32(std.textureDimensions(image.$).x) / (seat.z * layout.$.frameValues.extent.x));
+        return std.textureSampleLevel(image.$, layout.$.linear, at, level + std.max(shrunk, 0)).mul(1 - std.step(1e-6, outside.x + outside.y));
     };
 };
 
 const Site = {
     position,
-    fade: tgpu.privateVar(d.f32),
+    light: tgpu.privateVar(d.f32),
+    lift: tgpu.privateVar(d.f32),
     extent: () => {
         'use gpu';
         return d.vec2f(layout.$.frameValues.extent);
@@ -43,6 +83,10 @@ const Site = {
     box: () => {
         'use gpu';
         return d.vec2f(layout.$.frameValues.box);
+    },
+    bleed: () => {
+        'use gpu';
+        return layout.$.frameValues.bleed;
     },
     time: () => {
         'use gpu';
@@ -56,6 +100,10 @@ const Site = {
         'use gpu';
         return layout.$.frameValues.step;
     },
+    beat: () => {
+        'use gpu';
+        return layout.$.frameValues.beat;
+    },
     count: () => {
         'use gpu';
         return layout.$.frameValues.count;
@@ -68,6 +116,21 @@ const Site = {
         'use gpu';
         return std.max(std.length(std.dpdx(p)), std.length(std.dpdy(p)));
     },
+    hairline: (width: number, footprint: number) => {
+        'use gpu';
+        const held = std.max(width, footprint);
+        return d.vec2f(held, width / held);
+    },
+    stripes: (coordinate: number, slope: number, width: number) => {
+        'use gpu';
+        const off = std.abs(std.fract(coordinate + 0.5) - 0.5) / slope;
+        const crowded = std.saturate(slope * std.max(width, 1));
+        return std.mix(std.saturate(std.max(width, 1) * 0.5 + 0.5 - off) * std.min(width, 1), slope * width, crowded * crowded);
+    },
+    bearing: (p: d.v2f) => {
+        'use gpu';
+        return (std.select(-1, 1, p.y > 0) * std.acos(std.clamp(p.x / std.max(std.length(p), 1e-6), -1, 1))) / (2 * Math.PI);
+    },
     rotate: (p: d.v2f, degrees: number) => {
         'use gpu';
         const angle = std.radians(degrees);
@@ -77,13 +140,36 @@ const Site = {
         'use gpu';
         return std.textureSampleLevel(layout.$.rampRows, layout.$.linear, d.vec2f(std.saturate(at), row), d.f32(0));
     },
+    linear: (color: d.v4f) => {
+        'use gpu';
+        return d.vec4f(srgbToLinear(std.max(color.rgb, d.vec3f()).div(std.max(color.a, 1e-4))).mul(color.a), color.a);
+    },
+    encoded: (color: d.v4f) => {
+        'use gpu';
+        return d.vec4f(linearToSrgb(std.max(color.rgb, d.vec3f()).div(std.max(color.a, 1e-4))).mul(color.a), color.a);
+    },
     record: (index: number, column: number) => {
         'use gpu';
         return std.textureLoad(layout.$.recordRows, d.vec2i(d.i32(column), d.i32(index)), 0).xy;
     },
+    presses: () => {
+        'use gpu';
+        return layout.$.frameValues.presses;
+    },
+    press: (index: number) => {
+        'use gpu';
+        return std.textureLoad(layout.$.pressRows, d.vec2i(0, d.i32(index)), 0);
+    },
+    strength: (index: number) => {
+        'use gpu';
+        return std.textureLoad(layout.$.pressRows, d.vec2i(1, d.i32(index)), 0).x;
+    },
+    influence: drawn('influenceFrame'),
     previous: drawn('previousFrame'),
+    drawing: drawn('drawingFrame'),
+    source: picture('source'),
     passes: [drawn('passFrame0'), drawn('passFrame1'), drawn('passFrame2'), drawn('passFrame3'), drawn('passFrame4'), drawn('passFrame5'), drawn('passFrame6'), drawn('passFrame7')],
-    pictures: [picture('pictureFrame0'), picture('pictureFrame1'), picture('pictureFrame2'), picture('pictureFrame3')],
+    pictures: [picture('picture0'), picture('picture1'), picture('picture2'), picture('picture3')],
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

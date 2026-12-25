@@ -2,7 +2,7 @@ import { ReasonError } from '@rasm/errors/reason';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class TuiError extends ReasonError.tagged<TuiError>()('TuiError', { NotInteractive: {}, Unavailable: {} }, { severity: { NotInteractive: 'Warn', Unavailable: 'Warn' } }) {}
+class TuiError extends ReasonError.tagged<TuiError>()('TuiError', { NotInteractive: {}, Unanswerable: {}, Unavailable: {} }, { severity: { NotInteractive: 'Warn', Unavailable: 'Warn' } }) {}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

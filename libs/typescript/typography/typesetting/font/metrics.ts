@@ -1,8 +1,7 @@
+import { Direction } from '@rasm/harfbuzz/buffer';
+import type { Font } from '@rasm/harfbuzz/font';
+import { BaselineTag, MetricsTag, StyleTag } from '@rasm/harfbuzz/types';
 import { Data, Option, Record } from 'effect';
-import { Direction } from 'harfbuzzjs/engine/buffer';
-import { MetricsTag } from 'harfbuzzjs/engine/font';
-import { BaselineTag, StyleTag } from 'harfbuzzjs/engine/types';
-import type { Font } from 'harfbuzzjs/font';
 
 // --- [VALUES] --------------------------------------------------------------------------
 

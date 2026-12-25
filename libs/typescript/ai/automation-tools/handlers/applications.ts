@@ -4,7 +4,6 @@ import { Instance } from '@rasm/macos-automation/application/instance';
 import type { Instances } from '@rasm/macos-automation/application/instances';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { AutomationError } from '@rasm/macos-automation/errors';
-import { InterfaceElement } from '@rasm/macos-automation/interface/element';
 import type { InterfaceMap } from '@rasm/macos-automation/interface/map';
 import { InterfaceMaps } from '@rasm/macos-automation/interface/maps.node';
 import { InterfaceOutline } from '@rasm/macos-automation/interface/outline';
@@ -12,7 +11,7 @@ import { Handle } from '@rasm/mcp/handle';
 import { Server } from '@rasm/mcp/server';
 import { ToolCall } from '@rasm/mcp/tool-call';
 import { SearchError } from '@rasm/search/errors';
-import { Array, Context, Effect, Equivalence, HashSet, Number, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Array, Context, Effect, Equivalence, HashSet, Number, Option, Predicate, Record, Result, type Schema, Stream, Struct } from 'effect';
 import { McpSchema, type Tool } from 'effect/ai';
 import { AutomationToolsError } from '#/errors';
 import { Target } from '#/target';
@@ -32,8 +31,7 @@ const LatestOpen = Context.Reference<{ readonly call: number }>('@rasm/automatio
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isWindow = Schema.is(InterfaceElement.cases.container.fields.kind.pick(['window', 'dialog', 'panel', 'sheet', 'prompt']));
-const isPresenting = (state: Instance['state']) => Instance.windows(state).some(({ onScreen, presented, minimized, prompting, kind, title }) => onScreen && presented && !minimized && (prompting || (kind === undefined ? Boolean(title?.trim()) : isWindow(kind))));
+const isPresenting = (state: Instance['state']) => Instance.windows(state).some(({ onScreen, presented, minimized, prompting, kind, title }) => onScreen && presented && !minimized && (prompting || (kind === undefined ? Boolean(title?.trim()) : InterfaceOutline.Kinds.isWindow(kind))));
 const targetOf = ({ target }: TargetState, instances: Instances) =>
     target.pipe(
         Option.map(Struct.get('instance')),
@@ -84,7 +82,7 @@ const open = Effect.fnUntraced(function* ({ application, documents = [], activat
         target: watched.instance,
         launched: { ...Struct.pick(opened, ['created', 'replacedOnDisk', 'failed']), ...opened.opened.pipe(Option.bindTo('reply'), Option.getOrUndefined), otherAgents: Number.max(0, drivers - 1) },
         ...activation.pipe(Option.bindTo('activation'), Option.getOrUndefined),
-        ...Result.match(read, { onFailure: (failure) => ({ unreadable: [failure] }), onSuccess: ({ tree }) => ({ tree: { ...tree, elements: tree.elements.flatMap((element) => (element._tag === 'container' && !InterfaceOutline.Kinds.menus(element.kind) ? [{ ...element, children: [] }] : [])) } }) }),
+        ...Result.match(read, { onFailure: (failure) => ({ unreadable: [failure] }), onSuccess: ({ tree }) => ({ tree: { ...tree, elements: tree.elements.flatMap((element) => (element._tag === 'container' && !InterfaceOutline.Kinds.isMenu(element.kind) ? [{ ...element, children: [] }] : [])) } }) }),
         ...(yield* target.hostState([watched.instance])),
     } satisfies ApplicationsResult;
 }, Effect.scoped);
@@ -108,7 +106,7 @@ const close = Effect.fnUntraced(function* ({ application, ...given }: Applicatio
         ({ instance }) => client.quit({ instance, ...Struct.renameKeys(Struct.pick(given, ['quitMode', 'wait']), { quitMode: 'mode', wait: 'within' }) }).pipe(AutomationError.toResult),
         { concurrency: 'unbounded' },
     );
-    const exited = Array.zipWith(leaving, outcomes, ({ instance }, outcome) => (Option.exists(Result.getSuccess(outcome), Predicate.not(Instance.isAlive)) ? [instance] : [])).flat();
+    const exited = Array.zipWith(leaving, outcomes, ({ instance }, outcome) => (Option.exists(Result.getSuccess(outcome), Predicate.not(Instance.isRunning)) ? [instance] : [])).flat();
     const present = yield* client.instances.changes.pipe(
         Stream.filter((now) => !exited.some((instance) => now.isRunning(instance))),
         Stream.runHead,
@@ -158,10 +156,10 @@ const list = Effect.fnUntraced(function* ({ documents = [], installed = false }:
         .filter(({ opens, matched }) => opens.length + matched.length > 0);
     const listed = new Set(shown.map(({ row }) => row.url.href));
     const shownInstances = new Set(shown.flatMap(({ matched }) => matched.map(Struct.get('instance'))));
-    const unlistedInstances = Array.isReadonlyArrayEmpty(documents) ? instances.rows.filter(({ instance, url, state }) => !shownInstances.has(instance) && !Record.has(bundles, url.href) && isPresenting(state)) : [];
+    const unlistedInstances = Array.isReadonlyArrayEmpty(documents) ? instances.entries.filter(({ instance, url, state }) => !shownInstances.has(instance) && !Record.has(bundles, url.href) && isPresenting(state)) : [];
     const unlisted = yield* Effect.forEach(Record.values(Array.groupBy(unlistedInstances, ({ url }) => url.href)), (group) => {
         const [{ name, identifier, url }] = group;
-        return Effect.map(catalog.owner(identifier), (drivenBy) => ({ name: name ?? identifier, url, instances: group, drivenBy, opens: [] }));
+        return Effect.map(catalog.drivenBy(identifier), (drivenBy) => ({ name: name ?? identifier, url, instances: group, drivenBy, opens: [] }));
     });
     const outermost = entries.filter(({ url }) => {
         const folders = Array.unfold(new URL('..', url), (at) => (at.pathname === '/' ? Option.none() : Option.some([at.href, new URL('..', at)] as const)));

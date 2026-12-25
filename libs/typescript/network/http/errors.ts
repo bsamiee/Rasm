@@ -38,7 +38,7 @@ class HttpError extends ReasonError.tagged<HttpError>()(
 
     static readonly rejectStale = (subject: string, tolerance: Duration.Duration, { issued, expires = Option.none() }: { readonly issued: Option.Option<DateTime.Utc>; readonly expires?: Option.Option<DateTime.Utc> }) =>
         Effect.flatMap(DateTime.now, (now) =>
-            Array.findFirst([...Option.toArray(issued).map((at) => at.pipe(DateTime.distance(now), Duration.abs)), ...Option.toArray(expires).map(DateTime.distance(now))], Duration.isGreaterThan(tolerance)).pipe(
+            Array.findFirst([...Option.toArray(issued).map((issuedAt) => issuedAt.pipe(DateTime.distance(now), Duration.abs)), ...Option.toArray(expires).map(DateTime.distance(now))], Duration.isGreaterThan(tolerance)).pipe(
                 Option.map((skew) => HttpError.of({ _tag: 'Stale', skew }, subject)),
                 Effect.transposeOption,
                 Effect.asVoid,

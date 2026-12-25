@@ -2,7 +2,7 @@ import { Effect, Match, Option, Predicate, Schema, Struct, type Types } from 'ef
 import { MediaAsset } from '#/asset';
 import { WebMediaError } from '#/errors';
 import { DecodedImage } from '#/ingest/decoded-image';
-import type { Rendition } from '#/rendition';
+import type { Ladder } from '#/ladder';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -11,7 +11,7 @@ const { High, Standard } = MediaAsset.cases.video.fields.dynamicRange.cases;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isHighTransfer = Schema.is(High.fields.transfer);
-const kinds = { image: Schema.is(MediaAsset.cases.image.fields.mime), video: Schema.is(MediaAsset.cases.video.fields.mime), audio: Schema.is(MediaAsset.cases.audio.fields.mime), model: Schema.is(MediaAsset.cases.model.fields.mime) };
+const isKind = { image: Schema.is(MediaAsset.cases.image.fields.mime), video: Schema.is(MediaAsset.cases.video.fields.mime), audio: Schema.is(MediaAsset.cases.audio.fields.mime), model: Schema.is(MediaAsset.cases.model.fields.mime) };
 const readDynamicRange = ({ transfer }: VideoColorSpaceInit) => (isHighTransfer(transfer) ? High.make({ transfer }) : Standard.make({}));
 
 const decodeColorSpace = Effect.fnUntraced(function* (file: File, type: string) {
@@ -25,64 +25,62 @@ const decodeColorSpace = Effect.fnUntraced(function* (file: File, type: string) 
     return colorSpace;
 }, Effect.scoped);
 
-const ingestFile = Effect.fn('ingestFile')(function* (
-    file: File,
-    { ladder, concurrency = 1, peakCount = 1000, poster = 0.5 }: { readonly ladder: typeof Rendition.Ladder.Type; readonly concurrency?: Types.Concurrency | undefined; readonly peakCount?: number | undefined; readonly poster?: Blob | number | undefined },
-) {
-    const unreadable = WebMediaError.from({ _tag: 'Unreadable' }, file.name);
-    const mime =
-        file.type === ''
+const ingestFile = Effect.fn('ingestFile')(function* (given: File, { ladder, concurrency = 1, peakCount = 1000, poster = 0.5 }: { readonly ladder: Ladder; readonly concurrency?: Types.Concurrency | undefined; readonly peakCount?: number | undefined; readonly poster?: Blob | number | undefined }) {
+    const file =
+        given.type === ''
             ? yield* Effect.tryPromise({ try: () => import('effect/http'), catch: WebMediaError.from({ _tag: 'Unavailable' }, 'effect/http') }).pipe(
-                  Effect.map(({ Mime }) => Mime.getType(file.name)),
-                  Effect.map(Option.getOrElse(() => '')),
+                  Effect.map(({ Mime }) => Option.getOrElse(Mime.getType(given.name), () => '')),
+                  Effect.map((type) => new File([given], given.name, { type, lastModified: given.lastModified })),
               )
-            : file.type;
-    const timed = Effect.tryPromise({ try: () => import('#/ingest/timed-media'), catch: WebMediaError.from({ _tag: 'Unavailable' }, 'mediabunny') });
-    const show = (image: DecodedImage, original?: File) => Effect.all({ placeholder: image.placeholder, encoded: image.renditions(ladder, { original, concurrency }) });
-    const illustrate = Effect.fnUntraced(function* (still: Option.Option<DecodedImage>) {
-        const chosen = Predicate.isNumber(poster) ? still : Option.some(yield* DecodedImage.decode(poster, file.name));
-        const shown = yield* Effect.transposeOption(Option.map(chosen, (image) => show(image)));
-        const encoded = Option.match(shown, { onNone: () => [], onSome: Struct.get('encoded') });
-        return { encoded, pictures: { ...Option.match(shown, { onNone: () => ({}), onSome: Struct.pick(['placeholder']) }), poster: encoded.map(Struct.get('rendition')) } };
+            : given;
+    const unreadable = WebMediaError.from({ _tag: 'Unreadable' }, file.name);
+    const loadTimedMedia = Effect.tryPromise({ try: () => import('#/ingest/timed-media'), catch: WebMediaError.from({ _tag: 'Unavailable' }, 'mediabunny') });
+    const encodeRenditions = (image: DecodedImage, original?: File) => Effect.all({ placeholder: image.placeholder, encoded: image.renditions(ladder, { original, concurrency }) });
+    const encodePoster = Effect.fnUntraced(function* (still: Option.Option<DecodedImage>) {
+        const posterImage = Predicate.isNumber(poster) ? still : Option.some(yield* DecodedImage.decode(poster, file.name));
+        const posterFiles = yield* Effect.transposeOption(Option.map(posterImage, (image) => encodeRenditions(image)));
+        const encoded = Option.match(posterFiles, { onNone: () => [], onSome: Struct.get('encoded') });
+        return { encoded, pictures: { ...Option.match(posterFiles, { onNone: () => ({}), onSome: Struct.pick(['placeholder']) }), poster: encoded.map(Struct.get('rendition')) } };
     });
-    return yield* Match.value(mime).pipe(
+    const described = yield* Match.value(file.type).pipe(
         Match.when(
-            kinds.image,
+            isKind.image,
             Effect.fnUntraced(function* (type: typeof MediaAsset.cases.image.fields.mime.Type) {
-                const decodes = yield* Predicate.hasProperty(globalThis, 'ImageDecoder') ? Effect.promise(() => ImageDecoder.isTypeSupported(type)) : Effect.succeed(false);
-                const { image, colorSpace } = yield* Effect.all({ image: DecodedImage.decode(file, file.name), colorSpace: decodes ? decodeColorSpace(file, type) : Effect.undefined }, { concurrency: 'unbounded' });
-                const { placeholder, encoded } = yield* show(image, file);
+                const isDecodable = yield* Predicate.hasProperty(globalThis, 'ImageDecoder') ? Effect.promise(() => ImageDecoder.isTypeSupported(type)) : Effect.succeed(false);
+                const { image, colorSpace } = yield* Effect.all({ image: DecodedImage.decode(file, file.name), colorSpace: isDecodable ? decodeColorSpace(file, type) : Effect.undefined }, { concurrency: 'unbounded' });
+                const { placeholder, encoded } = yield* encodeRenditions(image, file);
                 const { width, height } = image.bitmap;
                 return { asset: yield* Effect.mapError(MediaAsset.cases.image.makeEffect({ mime: type, width, height, ...(colorSpace !== undefined && { dynamicRange: readDynamicRange(colorSpace) }), placeholder, renditions: encoded.map(Struct.get('rendition')) }), unreadable), encoded };
             }),
         ),
         Match.when(
-            kinds.video,
+            isKind.video,
             Effect.fnUntraced(function* (type: typeof MediaAsset.cases.video.fields.mime.Type) {
-                const { timedMedia } = yield* timed;
+                const { timedMedia } = yield* loadTimedMedia;
                 const { fields, colorSpace, still } = yield* timedMedia.video(file, { poster: Option.liftPredicate(poster, Predicate.isNumber) });
-                const { pictures, encoded } = yield* illustrate(still);
+                const { pictures, encoded } = yield* encodePoster(still);
                 return { asset: yield* Effect.mapError(MediaAsset.cases.video.makeEffect({ mime: type, ...fields, dynamicRange: readDynamicRange(colorSpace), ...pictures }), unreadable), encoded };
             }),
         ),
         Match.when(
-            kinds.audio,
+            isKind.audio,
             Effect.fnUntraced(function* (type: typeof MediaAsset.cases.audio.fields.mime.Type) {
-                const { timedMedia } = yield* timed;
+                const { timedMedia } = yield* loadTimedMedia;
                 const { fields, still } = yield* timedMedia.audio(file, { peakCount });
-                const { pictures, encoded } = yield* illustrate(still);
+                const { pictures, encoded } = yield* encodePoster(still);
                 return { asset: yield* Effect.mapError(MediaAsset.cases.audio.makeEffect({ mime: type, ...fields, ...pictures }), unreadable), encoded };
             }),
         ),
         Match.when(
-            kinds.model,
+            isKind.model,
             Effect.fnUntraced(function* (type: typeof MediaAsset.cases.model.fields.mime.Type) {
-                const { pictures, encoded } = yield* illustrate(Option.none());
+                const { pictures, encoded } = yield* encodePoster(Option.none());
                 return { asset: MediaAsset.cases.model.make({ mime: type, ...pictures }), encoded };
             }),
         ),
         Match.orElse(() => WebMediaError.of({ _tag: 'Unsupported' }, file.name)),
     );
+    return { ...described, file };
 }, Effect.scoped);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

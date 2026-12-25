@@ -9,12 +9,12 @@ import { HttpApiError } from 'effect/http-api';
 import type { JoseError } from 'effect/jose';
 import { Head } from 'effect/ui';
 import { Html, HtmlHead, HtmlServer } from 'effect/ui/html';
-import { Reserved } from '#/app/reserved';
 import { CurrentUser } from '#/auth/current-user';
 import { RequireAllowed } from '#/auth/require-allowed';
 import { RequireSignedIn } from '#/auth/require-signed-in';
 import { Session } from '#/auth/session';
 import { HostingError } from '#/errors';
+import { ReservedNames } from '#/reserved-names';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -34,7 +34,7 @@ type State = typeof Session.State.Type;
 const Header = Schema.NonEmptyString.pipe(Schema.decode(SchemaTransformation.toLowerCase()));
 const Origin = Schema.NonEmptyString.pipe(
     Schema.decodeTo(Schema.URLFromString.check(Schema.makeFilter(({ href, origin, protocol }) => protocol === 'https:' && href === `${origin}/`, { expected: 'HTTPS origin or its host' })), {
-        decode: SchemaGetter.transform((stated: string) => (SCHEME_PREFIX.test(stated) ? stated : `https://${stated}`)),
+        decode: SchemaGetter.transform((value: string) => (SCHEME_PREFIX.test(value) ? value : `https://${value}`)),
         encode: SchemaGetter.passthrough(),
     }),
 );
@@ -50,7 +50,7 @@ const ProviderJson = Schema.fromJsonString(Provider);
 
 class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/identity', {
     make: Effect.fnUntraced(function* ({ allowedEmails }: { readonly allowedEmails: readonly string[] }, options?: { readonly development?: boolean }) {
-        const [configured, emails] = yield* Effect.all([Config.option(Config.schema(ProviderJson, Reserved.variables.identityProvider)), Config.schema(Emails, Reserved.variables.allowedEmails).pipe(Config.withDefault(allowedEmails))]);
+        const [identityProvider, emails] = yield* Effect.all([Config.option(Config.schema(ProviderJson, ReservedNames.variables.identityProvider)), Config.schema(Emails, ReservedNames.variables.allowedEmails).pipe(Config.withDefault(allowedEmails))]);
         const allowed = new Set(emails.map(String.toLowerCase));
         const htmlResponse = (status?: number) =>
             HtmlServer.renderToHtml(SignInPage, { emails }).pipe(
@@ -64,8 +64,8 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
             const encoded = yield* Effect.orDie(encodeUser({ id: email, email: Option.some(email), name: Option.none() }));
             return HttpServerResponse.setCookieUnsafe(yield* redirectBack, developmentCookie, encoded, { path: '/', httpOnly: true, sameSite: 'lax' });
         }).pipe(Effect.catchTag('SchemaError', () => htmlResponse(HttpStatus.fromLiteral('BadRequest'))));
-        yield* Option.isNone(configured) && options?.development !== true && allowed.size > 0 ? HostingError.of({ _tag: 'Unconfigured' }, 'Identity') : Effect.void;
-        const { user, routes } = yield* Option.match(configured, {
+        yield* Option.isNone(identityProvider) && options?.development !== true && allowed.size > 0 ? HostingError.of({ _tag: 'Unconfigured' }, 'Identity') : Effect.void;
+        const { user, routes } = yield* Option.match(identityProvider, {
             onNone: () =>
                 Effect.succeed(
                     options?.development === true
@@ -80,19 +80,19 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
                     CloudflareAccess: Effect.fnUntraced(function* ({ teamDomain, audience }) {
                         const [{ Jwks, Jwt }, signature] = yield* Effect.all([Effect.promise(() => import('effect/jose')), Signature.Signature]);
                         const jwks = yield* Jwks.makeRemote({ url: new URL(CLOUDFLARE.certs, teamDomain).href }).pipe(Effect.provide(EgressPolicy.layer({ hosts: [teamDomain.hostname] })));
-                        const verified = Effect.gen(function* () {
+                        const verifyUser = Effect.gen(function* () {
                             const { headers, cookies } = yield* HttpServerRequest.HttpServerRequest;
                             const token = yield* Option.firstSomeOf([Headers.get(headers, CLOUDFLARE.header), Record.get(cookies, CLOUDFLARE.cookie)]).pipe(Option.filter(Function.flow(String.length, Number.isLessThanOrEqualTo(CLOUDFLARE.maxTokenLength))), Effect.fromOption);
                             const { claims } = yield* Jwt.verifyWithKeySet(CloudflareClaims, token, { issuer: teamDomain.origin, audience, algorithms: [CLOUDFLARE.algorithm], requiredClaims: ['exp'], clockTolerance: CLOUDFLARE.clockTolerance });
                             return normalizeUser(claims);
                         }).pipe(Effect.provideService(Jwks.Jwks, jwks), Effect.provideService(Signature.Signature, signature));
-                        return { user: verified, logout: CLOUDFLARE.logout, redactedHeaders: [CLOUDFLARE.header] };
+                        return { user: verifyUser, logout: CLOUDFLARE.logout, redactedHeaders: [CLOUDFLARE.header] };
                     }),
                     ForwardAuth: ({ id, email, name, logout }) =>
                         Effect.succeed({ user: Effect.map(HttpServerRequest.HttpServerRequest, ({ headers }) => normalizeUser({ id: headers[id], email: headers[email], name: name === undefined ? undefined : headers[name] })), logout, redactedHeaders: [id, email, ...(name === undefined ? [] : [name])] }),
                 }).pipe(
-                    Effect.map(({ user: provided, logout, redactedHeaders }) => ({
-                        user: resolveUser(provided),
+                    Effect.map(({ user: readUser, logout, redactedHeaders }) => ({
+                        user: resolveUser(readUser),
                         routes: Layer.mergeAll(
                             HttpRouter.addAll([HttpRouter.route('GET', Session.paths.signIn, redirectBack), ...HttpServerResponse.redirect(logout).pipe(withNoStore, Effect.succeed, signOut)]),
                             Layer.effect(Headers.CurrentRedactedNames, Headers.CurrentRedactedNames.useSync(Array.union(redactedHeaders))),
@@ -140,7 +140,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
         });
 
     static readonly encodeEnv = Effect.fnUntraced(function* (provider: typeof Provider.Encoded, allowedEmails?: readonly string[]) {
-        return { [Reserved.variables.identityProvider]: yield* decodeProvider(provider).pipe(Effect.flatMap(encodeProvider)), ...(allowedEmails !== undefined && { [Reserved.variables.allowedEmails]: yield* encodeEmails(allowedEmails) }) };
+        return { [ReservedNames.variables.identityProvider]: yield* decodeProvider(provider).pipe(Effect.flatMap(encodeProvider)), ...(allowedEmails !== undefined && { [ReservedNames.variables.allowedEmails]: yield* encodeEmails(allowedEmails) }) };
     });
 }
 
@@ -169,8 +169,8 @@ const redirectBack = HttpServerRequest.schemaSearchParams(Session.ReturnTo).pipe
         ),
     ),
 );
-const normalizeUser = (raw: { readonly id?: string | undefined; readonly sub?: string | undefined; readonly common_name?: string | undefined; readonly email?: string | undefined; readonly name?: string | undefined }): Option.Option<typeof CurrentUser.Service> =>
-    Array.findFirst([raw.id, raw.sub, raw.common_name], isNonEmpty).pipe(Option.map((id) => ({ id, email: nonEmpty(raw.email), name: nonEmpty(raw.name) })));
+const normalizeUser = (claims: { readonly id?: string | undefined; readonly sub?: string | undefined; readonly common_name?: string | undefined; readonly email?: string | undefined; readonly name?: string | undefined }): Option.Option<typeof CurrentUser.Service> =>
+    Array.findFirst([claims.id, claims.sub, claims.common_name], isNonEmpty).pipe(Option.map((id) => ({ id, email: nonEmpty(claims.email), name: nonEmpty(claims.name) })));
 const SignInPage = Html.component({ name: 'SignInPage', props: Schema.Struct({ emails: Schema.Array(Schema.String) }), model: Schema.Struct({}), message: Schema.Never }).make({
     init: () => ({}),
     update: ($) => $.model,
@@ -186,8 +186,8 @@ const SignInPage = Html.component({ name: 'SignInPage', props: Schema.Struct({ e
             ),
 });
 const noUser = Function.constant<Effect.Effect<Option.Option<typeof CurrentUser.Service>>>(Effect.succeedNone);
-const resolveUser = (read: Effect.Effect<Option.Option<typeof CurrentUser.Service>, Cause.NoSuchElementError | Schema.SchemaError | JoseError.JoseError, HttpServerRequest.HttpServerRequest>) =>
-    read.pipe(
+const resolveUser = (user: Effect.Effect<Option.Option<typeof CurrentUser.Service>, Cause.NoSuchElementError | Schema.SchemaError | JoseError.JoseError, HttpServerRequest.HttpServerRequest>) =>
+    user.pipe(
         Effect.catchTag(['NoSuchElementError', 'SchemaError'], noUser),
         Effect.catchReasons('JoseError', { InvalidToken: noUser, AlgorithmNotAllowed: noUser, SignatureVerificationFailed: noUser, KeyNotFound: noUser, AmbiguousKey: noUser, ClaimValidationFailed: noUser }),
         Effect.tapError(Effect.logError),

@@ -1,116 +1,176 @@
 import type { Transition } from '@rasm/web-motion/transition';
 import { MotionValue } from '@rasm/web-motion/value';
-import { Array, Duration, Number, Option, Predicate, Record, Schema } from 'effect';
-import { dateOf } from '#/date-of';
-import type { Track } from '#/track';
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const SLEW = 0.25;
+import { Array, DateTime, Duration, Number, Predicate, Record, Schema } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const State = Schema.Struct({ pace: Schema.Literals(['moving', 'scrolling', 'stepping']), time: Schema.NullOr(Schema.Finite), clock: Schema.Finite, newest: Schema.NullOr(Schema.Finite), lag: MotionValue, span: MotionValue, low: MotionValue, high: MotionValue, latest: Schema.Record(Schema.String, MotionValue) });
+type KeyOf<Row, Value> = { readonly [Key in keyof Row]-?: Row[Key] extends Value ? Key : never }[keyof Row];
+
+const State = Schema.Struct({
+    pace: Schema.Literals(['moving', 'scrolling', 'stepping', 'resting']),
+    time: Schema.NullOr(Schema.Finite),
+    paused: Schema.NullOr(Schema.Finite),
+    stopped: Schema.Finite,
+    clock: Schema.Finite,
+    lead: Schema.Finite,
+    newest: Schema.NullOr(Schema.Finite),
+    lag: MotionValue,
+    span: MotionValue,
+    low: MotionValue,
+    high: MotionValue,
+    latest: Schema.Record(Schema.String, Schema.Struct({ value: MotionValue, trend: Schema.Literals([-1, 0, 1]) })),
+});
+
+interface Feed<Row> {
+    readonly rows: readonly Row[];
+    readonly x: KeyOf<NoInfer<Row>, Date>;
+    readonly y: KeyOf<NoInfer<Row>, number>;
+    readonly series?: KeyOf<NoInfer<Row>, string> | ((row: Row) => string);
+    readonly window: Duration.Input;
+    readonly tolerance?: Duration.Input;
+    readonly limits?: (extent: readonly [low: number, high: number]) => readonly [low: number, high: number];
+    readonly trend?: { readonly readings?: number; readonly deviations?: number };
+}
 
 class LiveWindow<Row> {
     static readonly State = State;
 
-    readonly #track: Track<Row>;
+    static readonly pause = (state: typeof State.Type, now: number): typeof State.Type => ({ ...state, paused: state.paused ?? (state.time === null ? now : state.time + state.stopped), pace: 'resting' });
+
+    readonly #feed: Feed<Row>;
 
     readonly #window: number;
+
+    readonly #tolerance: number;
 
     readonly #newest: number | null;
 
     readonly #lines: Record.ReadonlyRecord<string, Array.NonEmptyReadonlyArray<Row>>;
 
-    constructor(track: Track<Row>) {
-        const newest = track.rows.at(-1);
-        this.#track = track;
-        this.#window = Duration.toMillis(track.window);
-        this.#newest = newest === undefined ? null : this.#time(newest);
-        const { series = () => '' } = track;
-        this.#lines = Array.groupBy(track.rows, Predicate.isFunction(series) ? series : (row) => String(row[series]));
+    constructor(feed: Feed<Row>) {
+        const { rows, series = () => '', window, tolerance = Duration.divideUnsafe(Duration.fromInputUnsafe(window), 20) } = feed;
+        this.#feed = feed;
+        this.#window = Duration.toMillis(window);
+        this.#tolerance = Duration.toMillis(tolerance);
+        this.#lines = Array.groupBy(rows, Predicate.isFunction(series) ? series : (row) => String(row[series]));
+        const ends = Object.values(this.#lines).map((line) => this.#time(Array.lastNonEmpty(line)));
+        this.#newest = ends.length === 0 ? null : Number.ReducerMax.combineAll(ends);
     }
 
-    start(time: number | null = null): typeof State.Type {
+    start(time: number | null = null, stopped = 0): typeof State.Type {
         const clock = this.#newest ?? 0;
         const shown = this.#since(clock - this.#window);
-        const { low, high } = this.#extent(shown);
-        return State.make({ pace: 'scrolling', time, clock, newest: this.#newest, lag: MotionValue.rest(0), span: MotionValue.rest(Math.log(this.#window)), low: MotionValue.rest(low), high: MotionValue.rest(high), latest: Record.map(shown, (line) => MotionValue.rest(this.#value(Array.lastNonEmpty(line)))) });
+        const [low, high] = this.#extent(shown);
+        return State.make({
+            pace: 'scrolling',
+            time,
+            paused: null,
+            stopped,
+            clock,
+            lead: 0,
+            newest: this.#newest,
+            lag: MotionValue.rest(0),
+            span: MotionValue.rest(Math.log(this.#window)),
+            low: MotionValue.rest(low),
+            high: MotionValue.rest(high),
+            latest: Record.map(shown, (line) => ({ value: MotionValue.rest(this.#value(Array.lastNonEmpty(line))), trend: this.#trend(line) })),
+        });
     }
 
-    advance(state: typeof State.Type, time: number, motion: { readonly transition: Transition; readonly moves: boolean }): typeof State.Type {
-        const run = state.clock + time - (state.time ?? time);
-        return Option.all([Option.fromNullOr(state.newest), Option.fromNullOr(this.#newest)]).pipe(
-            Option.filter(([before, newest]) => newest >= before && newest - run <= this.#window),
-            Option.match({ onNone: () => this.start(time), onSome: ([before, newest]) => this.#follow({ ...state, time, clock: run }, motion, { newest, arrived: newest > before }) }),
-        );
+    advance(state: typeof State.Type, now: number, { transition, hasMotion }: { readonly transition: Transition; readonly hasMotion: boolean }): typeof State.Type {
+        const missed = now - (state.paused ?? now);
+        const stopped = state.stopped + missed;
+        const time = now - stopped;
+        const passed = time - (state.time ?? time) + missed;
+        const waits = Math.min(passed, state.lead * (1 - Math.exp(-passed / this.#tolerance)));
+        const run = state.clock + passed - waits;
+        const ahead = run - (this.#newest ?? run);
+        const arrived = this.#newest !== state.newest;
+        const restarts = state.newest === null || this.#newest === null || this.#newest < state.newest || (arrived && Math.abs(ahead) > this.#window);
+        const jump = arrived ? Math.max(0, -ahead) : 0;
+        const lead = arrived ? Math.max(0, ahead) : state.lead - waits;
+        const owed = missed === 0 ? jump : Math.min(run + jump - state.clock, this.#window);
+        const behind = state.lag.sample(time, transition);
+        const lag = owed === 0 ? state.lag : MotionValue.make({ from: behind.value + owed, to: 0, velocity: behind.velocity, startTime: time });
+        return restarts ? this.start(time, stopped) : this.#settle({ ...state, time, paused: null, stopped, clock: run + jump, lead, newest: this.#newest, lag }, time, { transition, hasMotion });
     }
 
     frame({ time, clock, lag, span, low, high, latest }: typeof State.Type, transition: Transition) {
-        const { x, y, momentum = 5 } = this.#track;
-        const read = (value: MotionValue) => value.at(time ?? 0, transition).value;
+        const { x, y } = this.#feed;
+        const read = (value: MotionValue) => value.sample(time ?? 0, transition).value;
         const now = clock - read(lag);
         const since = now - Math.exp(read(span));
-        const range = [read(low), read(high)] as const;
+        const end = DateTime.toDateUtc(DateTime.makeUnsafe(now));
         const lines = Record.map(this.#since(since), (line, name) => {
             const last = Array.lastNonEmpty(line);
-            const value = latest[name] === undefined ? this.#value(last) : read(latest[name]);
-            const edge = { ...last, [y]: value };
-            const before = line[line.length - momentum] ?? last;
-            return { rows: [...Array.initNonEmpty(line), edge], extension: now > this.#time(last) ? [{ ...edge, [x]: dateOf(now) }] : [], latest: { value, trend: (this.#value(last) - this.#value(before)) / (range[1] - range[0] || 1) } };
+            const { value = MotionValue.rest(this.#value(last)), trend = 0 } = latest[name] ?? {};
+            const edge = { ...last, [y]: read(value) };
+            return { rows: [...Array.initNonEmpty(line), edge], extension: now > this.#time(last) ? [{ ...edge, [x]: end }] : [], latest: { value: read(value), ...(this.#feed.trend !== undefined && { trend }) } };
         });
         const drawn = Object.values(lines);
-        return { x: [dateOf(since), dateOf(now)] as const, y: range, rows: drawn.flatMap(({ rows, extension }): readonly Row[] => [...rows, ...extension]), latest: Record.map(lines, (line) => line.latest), extensions: new Set<unknown>(drawn.flatMap(({ extension }) => extension)) };
+        return {
+            x: [DateTime.toDateUtc(DateTime.makeUnsafe(since)), end] as const,
+            y: [read(low), read(high)] as const,
+            rows: drawn.flatMap(({ rows, extension }): readonly Row[] => [...rows, ...extension]),
+            latest: Record.map(lines, (line) => line.latest),
+            extensions: new Set<unknown>(drawn.flatMap(({ extension }) => extension)),
+        };
     }
 
-    #follow({ time, clock: run, ...state }: typeof State.Type & { readonly time: number }, { transition, moves }: { readonly transition: Transition; readonly moves: boolean }, { newest, arrived }: { readonly newest: number; readonly arrived: boolean }): typeof State.Type {
-        const lead = arrived ? run - newest : 0;
-        const jump = -lead * (lead > 0 ? SLEW : 1);
-        const clock = run + jump;
-        const behind = state.lag.at(time, transition);
-        const shown = this.#since(clock - this.#window);
-        const { low, high } = this.#extent(shown);
-        const toward = (value: MotionValue, to: number) => value.toward(to, time, transition);
-        const axes = { lag: jump === 0 ? state.lag : MotionValue.make({ from: behind.value + jump, to: 0, velocity: behind.velocity, since: time }), span: toward(state.span, Math.log(this.#window)), low: toward(state.low, low), high: toward(state.high, high) };
+    #settle(state: typeof State.Type, time: number, { transition, hasMotion }: { readonly transition: Transition; readonly hasMotion: boolean }): typeof State.Type {
+        const shown = this.#since(state.clock - this.#window);
+        const [low, high] = this.#extent(shown);
+        const toward = (value: MotionValue, to: number) => value.retarget(to, time, transition);
+        const axes = { lag: state.lag, span: toward(state.span, Math.log(this.#window)), low: toward(state.low, low), high: toward(state.high, high) };
         const latest = Record.map(shown, (line, name) => {
-            const value = this.#value(Array.lastNonEmpty(line));
-            return toward(state.latest[name] ?? MotionValue.rest(value), value);
+            const to = this.#value(Array.lastNonEmpty(line));
+            const { value = MotionValue.rest(to), trend } = state.latest[name] ?? {};
+            return { value: toward(value, to), trend: this.#trend(line, trend) };
         });
-        const settled = [...Object.values(axes), ...Object.values(latest)].every((value) => value.at(time, transition).settled);
-        const pace = settled ? 'scrolling' : 'moving';
-        return State.make({ pace: moves ? pace : 'stepping', time, clock, newest, ...axes, latest });
+        const settled = [...Object.values(axes), ...Object.values(latest).map(({ value }) => value)].every((value) => value.sample(time, transition).settled);
+        const running = hasMotion ? 'scrolling' : 'stepping';
+        return State.make({ ...state, ...axes, latest, pace: settled ? running : 'moving' });
+    }
+
+    #trend(line: readonly Row[], held: -1 | 0 | 1 = 0): -1 | 0 | 1 {
+        const { trend } = this.#feed;
+        const { readings = 10, deviations = 2.58 } = trend ?? {};
+        const recent = line.slice(-readings).map((row) => this.#value(row));
+        const { length } = recent;
+        const rises = trend === undefined ? 0 : Number.sumAll(recent.flatMap((later, index) => recent.slice(0, index).map((earlier) => Math.sign(later - earlier))));
+        const leans = Number.sign(rises);
+        return leans === held || Math.abs(rises) > deviations * Math.sqrt((length * (length - 1) * (2 * length + 5)) / 18) ? leans : 0;
     }
 
     #time(row: Row): number {
-        return globalThis.Number(row[this.#track.x]);
+        return globalThis.Number(row[this.#feed.x]);
     }
 
     #value(row: Row): number {
-        return globalThis.Number(row[this.#track.y]);
+        return globalThis.Number(row[this.#feed.y]);
     }
 
     #since(since: number): Record.ReadonlyRecord<string, Array.NonEmptyReadonlyArray<Row>> {
         return Record.map(this.#lines, (line) => {
-            const shown = line.slice(
-                Math.max(
-                    0,
-                    line.findLastIndex((row) => this.#time(row) <= since),
-                ),
-            );
+            const from = line.findLastIndex((row) => this.#time(row) <= since);
+            const shown = line.slice(Math.max(0, from));
             return Array.isReadonlyArrayNonEmpty(shown) ? shown : line;
         });
     }
 
-    #extent(shown: Record.ReadonlyRecord<string, readonly Row[]>) {
-        const { range = [], padding = 0.12 } = this.#track;
-        const values = [...range, ...Object.values(shown).flatMap((line) => line.map((row) => this.#value(row)))];
-        const low = Number.ReducerMin.combineAll(values);
-        const high = Number.ReducerMax.combineAll(values);
-        const room = padding * (high - low || Math.abs(high) || 1);
-        return values.length === 0 ? { low: 0, high: 1 } : { low: low - room, high: high + room };
+    #extent(shown: Record.ReadonlyRecord<string, readonly Row[]>): readonly [low: number, high: number] {
+        const { limits = roomy } = this.#feed;
+        const values = Object.values(shown).flatMap((line) => line.map((row) => this.#value(row)));
+        return values.length === 0 ? [0, 1] : limits([Number.ReducerMin.combineAll(values), Number.ReducerMax.combineAll(values)]);
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const roomy = ([low, high]: readonly [low: number, high: number]): readonly [low: number, high: number] => {
+    const room = 0.12 * (high - low || Math.abs(high) || 1);
+    return [low - room, high + room];
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

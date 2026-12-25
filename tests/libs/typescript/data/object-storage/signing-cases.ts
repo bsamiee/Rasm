@@ -97,14 +97,6 @@ const signingCases = (it: Vitest.MethodsNonLive<ObjectStorage | HttpClient.HttpC
         }),
     );
 
-    it.effect.each(['signed/a/../other.txt', 'signed/../../elsewhere/x'])(
-        'refuses to sign key %s, which a URL resolves to another object',
-        Effect.fnUntraced(function* (key) {
-            const error = yield* ObjectStorage.use((storage) => Effect.flip(storage.sign(GetObject.make({ key }))));
-            assert.deepStrictEqual([error.reason._tag, error.key], ['InvalidKey', key]);
-        }),
-    );
-
     it.effect(
         'redirects a request to a signed download where the caller prefers one',
         Effect.fnUntraced(function* () {

@@ -1,9 +1,16 @@
+import { layer as nodeServices } from '@effect/platform-node/NodeServices';
 import { assert, layer, vi } from '@effect/vitest';
 import { Ffi } from '@rasm/darwin/ffi';
 import { sdk } from '@rasm/darwin/sdk';
 import { UnifiedLog } from '@rasm/darwin/telemetry/unified-log';
 import { SystemLog } from '@rasm/telemetry/logs/system';
-import { Context, Effect, Layer } from 'effect';
+import { Context, Effect, Layer, Schedule, Schema, Sink, Stream } from 'effect';
+import { SecureRandom } from 'effect/crypto';
+import { ChildProcess } from 'effect/process';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Entry = Schema.fromJsonString(Schema.Struct({ category: Schema.String, messageType: Schema.String, eventMessage: Schema.String, formatString: Schema.String }));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -16,12 +23,48 @@ const listening = Effect.gen(function* () {
     const enabled = vi.spyOn(functions, 'darwin_unified_log_is_enabled').mockReturnValue(1);
     const written = vi.spyOn(functions, 'darwin_unified_log_write').mockReturnValue(1);
     const closed = vi.spyOn(functions, 'darwin_unified_log_close').mockReturnValue(undefined);
-    return { log: Context.get(yield* UnifiedLog.layer.pipe(Layer.fresh, Layer.build), SystemLog), opened, enabled, written, closed };
+    return { log: Context.get(yield* UnifiedLog.layerNoDeps.pipe(Layer.fresh, Layer.build), SystemLog), opened, enabled, written, closed };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(Ffi.layer)('UnifiedLog', (suite) => {
+layer(nodeServices, { excludeTestServices: true })('UnifiedLog of the system log', (suite) => {
+    suite.effect(
+        'hands `log` each message under its category and level, marked private unless the program discloses it',
+        Effect.fnUntraced(function* () {
+            const subsystem = `org.example.${SecureRandom.uuidV7Unsafe()}`;
+            const opened = (privacy: 'private' | 'public') =>
+                UnifiedLog.layer.pipe(
+                    Layer.provide(Layer.succeed(UnifiedLog.Privacy, privacy)),
+                    Layer.fresh,
+                    Layer.build,
+                    Effect.map(Context.get(SystemLog)),
+                    Effect.flatMap(({ open }) => open(subsystem)),
+                );
+            const [disclose, withhold] = yield* Effect.all([opened('public'), opened('private')]);
+            const reader = yield* ChildProcess.make('log', ['stream', '--style', 'ndjson', '--level', 'debug', '--predicate', `subsystem == "${subsystem}"`], { stderr: 'inherit' });
+            const entries = reader.stdout.pipe(
+                Stream.decodeText,
+                Stream.splitLines,
+                Stream.filter((line) => line.startsWith('{')),
+                Stream.mapEffect((line) => Schema.decodeEffect(Entry)(line)),
+            );
+            yield* Effect.sync(() => disclose('ready', 'Error', () => 'ready')).pipe(Effect.repeat(Schedule.spaced('100 millis').pipe(Schedule.upTo({ duration: '20 seconds' }))), Effect.forkScoped);
+            const [, listed] = yield* entries.pipe(Stream.peel(Sink.head()));
+            disclose('topic', 'Warn', () => 'pässword');
+            withhold('other', 'Fatal', () => 'pässword');
+            const [disclosed, withheld] = yield* listed.pipe(
+                Stream.filter(({ category }) => category !== 'ready'),
+                Stream.take(2),
+                Stream.runCollect,
+            );
+            assert.deepStrictEqual(disclosed, { category: 'topic', messageType: 'Default', formatString: '%{public}s', eventMessage: 'pässword' });
+            assert.include(withheld, { category: 'other', messageType: 'Fault', formatString: '%{private}s' });
+        }),
+    );
+});
+
+layer(Ffi.layer)('UnifiedLog of a scripted log', (suite) => {
     suite.effect.each([
         { level: 'Trace', type: 0x02 },
         { level: 'Debug', type: 0x02 },
@@ -39,13 +82,16 @@ layer(Ffi.layer)('UnifiedLog', (suite) => {
         }),
     );
 
-    suite.effect.each(['All', 'None'] as const)(
-        'writes no message at the %s threshold',
-        Effect.fnUntraced(function* (level) {
+    suite.effect(
+        'writes no message at the thresholds `All` and `None`, between two it writes',
+        Effect.fnUntraced(function* () {
             const { log, written } = yield* listening;
             const write = yield* log.open('org.example.app');
-            write('topic', level, () => 'started');
-            assert.deepStrictEqual(written.mock.calls, []);
+            (['Warn', 'All', 'None', 'Fatal'] as const).forEach((level) => write('topic', level, () => level));
+            assert.deepStrictEqual(
+                written.mock.calls.map((call) => call[2]),
+                ['Warn', 'Fatal'],
+            );
         }),
     );
 
@@ -63,19 +109,6 @@ layer(Ffi.layer)('UnifiedLog', (suite) => {
     );
 
     suite.effect(
-        'replaces each NUL that would end a message early',
-        Effect.fnUntraced(function* () {
-            const { log, written } = yield* listening;
-            const write = yield* log.open('org.example.app');
-            write('topic', 'Error', () => 'alpha\0beta\0');
-            assert.deepStrictEqual(
-                written.mock.calls.map((call) => call[2]),
-                ['alpha\uFFFDbeta\uFFFD'],
-            );
-        }),
-    );
-
-    suite.effect(
         'refuses a subsystem holding a NUL',
         Effect.fnUntraced(function* () {
             const { log } = yield* listening;
@@ -84,21 +117,21 @@ layer(Ffi.layer)('UnifiedLog', (suite) => {
     );
 
     suite.effect(
-        'routes each valid category through its own handle and rejects an embedded NUL',
+        'keeps one handle for each category, and replaces a NUL that would end a category or message early',
         Effect.fnUntraced(function* () {
             const { log, opened, written } = yield* listening;
             opened.mockReturnValueOnce(31n).mockReturnValueOnce(52n);
             const write = yield* log.open('org.example.app');
-            ['topic', 'topic\0name', 'other', 'topic'].forEach((category) => write(category, 'Error', () => category));
+            ['topic', 'topic\0name', 'topic'].forEach((category) => write(category, 'Error', () => category));
             assert.deepStrictEqual(opened.mock.calls, [
                 ['org.example.app', 'topic'],
-                ['org.example.app', 'other'],
+                ['org.example.app', 'topic\uFFFDname'],
             ]);
             assert.deepStrictEqual(
                 written.mock.calls.map(([handle, , message]) => [handle, message]),
                 [
                     [31n, 'topic'],
-                    [52n, 'other'],
+                    [52n, 'topic\uFFFDname'],
                     [31n, 'topic'],
                 ],
             );

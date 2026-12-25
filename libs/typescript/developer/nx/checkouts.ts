@@ -15,6 +15,15 @@ const Target = Schema.Struct({ ...Struct.Record(['project', 'target'], Schema.St
 const decodePlan = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ tasks: Schema.Struct({ dependencies: Schema.Record(Schema.String, Schema.Array(Schema.Struct({ id: Schema.String }))), tasks: Schema.Record(Schema.String, Schema.Struct({ target: Target })) }) })));
 const under = (base: string, at: string) => at === base || at.startsWith(`${base}${sep}`);
 
+const environmentIn = ({ root, tree }: { readonly root: string; readonly tree: string }) =>
+    Record.filterMap(process.env, (value = '') => {
+        const mapped = value
+            .split(delimiter)
+            .map((path) => (under(root, path) && !under(tree, path) ? join(tree, relative(root, path)) : path))
+            .join(delimiter);
+        return mapped === value ? Result.failVoid : Result.succeed(mapped);
+    });
+
 const checkouts = Object.assign(
     Effect.fnUntraced(function* (
         { root, nxJsonConfiguration, projectName = '', targetName = '', configurationName }: Pick<ExecutorContext, 'root' | 'nxJsonConfiguration'> & Partial<Record<'projectName' | 'targetName' | 'configurationName', string | undefined>>,
@@ -22,13 +31,7 @@ const checkouts = Object.assign(
     ) {
         const location = resolveSharedDataLocation(root);
         const tree = location.share === 'user' ? join(yield* UserDirectories.make().cache('merge-base'), location.dirName) : join(dirname(cacheDirectoryForWorkspace(root)), 'merge-base');
-        const environment = Record.filterMap(process.env, (value = '') => {
-            const mapped = value
-                .split(delimiter)
-                .map((path) => (under(root, path) && !under(tree, path) ? join(tree, relative(root, path)) : path))
-                .join(delimiter);
-            return mapped === value ? Result.failVoid : Result.succeed(mapped);
-        });
+        const environment = environmentIn({ root, tree });
         const inside = { cwd: tree, env: { ...environment, NX_CACHE_DIRECTORY: undefined, NX_WORKSPACE_DATA_DIRECTORY: undefined, NX_PROJECT_GRAPH_CACHE_DIRECTORY: undefined, CALLER_PLATFORM: undefined } };
         yield* Runtime.hold(`${tree}.lock`);
         const sha = yield* Effect.gen(function* () {
@@ -67,7 +70,7 @@ const checkouts = Object.assign(
         }).pipe(Runtime.provide);
         return { base: { root: tree, environment, sha }, head: { root, environment: {} } };
     }),
-    { options: { base: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Ref whose merge base with HEAD the run measures against, defaulting to the nx.json base' }) } },
+    { environmentIn, options: { base: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Ref whose merge base with HEAD the run measures against, defaulting to the nx.json base' }) } },
 );
 
 // --- [EXPORTS] -------------------------------------------------------------------------

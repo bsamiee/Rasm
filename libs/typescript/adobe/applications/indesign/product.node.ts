@@ -1,13 +1,14 @@
 import { AdobeInstallation } from '@rasm/adobe-installation/installation';
 import type { AdobeProduct } from '@rasm/adobe-installation/product';
 import { ShortcutNotation } from '@rasm/adobe-installation/shortcut-notation';
-import { host } from '@rasm/extendscript/host-script';
-import { ScriptEngine } from '@rasm/extendscript/script-engine';
+import { ScriptCompiler } from '@rasm/extendscript/script-compiler';
+import { scriptRuntime } from '@rasm/extendscript/script-runtime';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { Array, Effect, FileSystem, Formatter, Option, Path, PathFilter, Predicate, Record, Schema, SchemaGetter, Stream } from 'effect';
 import { Xml } from 'effect/encoding';
 import type { InDesignDOMObject } from 'indesign-uxp-types/flat';
 import { inDesignDeclarations } from '#/declarations.node';
+import { scriptPreferences } from '#/script-preferences';
 import { runInUndoStep } from '#/undo-step';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -42,17 +43,17 @@ const InDesignProduct = {
         return yield* tools(application, { stated: Array.getSomes(bound.map(({ 'action-id': { attributes }, string }) => Option.map(decodeShortcut(string.children[0]), (shortcut) => [attributes.value, { shortcut }] as const))) });
     }),
     script: {
-        engine: new ScriptEngine({
+        compiler: new ScriptCompiler({
             targets: UxpManifest.engine,
-            offset: 2,
+            lineOffset: 2,
             wrap: (body, label) =>
                 [
                     `(() => { const { script } = require('uxp'); const answer = (reply) => script.setResult(encodeURIComponent(reply)); try {`,
-                    `const around = ${String(runInUndoStep)}; const hosted = require('indesign'); const prepare = Error.prepareStackTrace; const lines = [];`,
-                    host,
+                    `const runInUndoStep = ${String(runInUndoStep)}; const scriptPreferences = ${String(scriptPreferences)}; const indesign = require('indesign'); const previous = Error.prepareStackTrace; const lines = [];`,
+                    scriptRuntime,
                     `Error.prepareStackTrace = (error, frames) => { lines.push(...frames.filter((frame) => frame.getScriptNameOrSourceURL() === 'body.js').map((frame) => frame.getLineNumber())); return String(error); };`,
-                    `try { answer(host.ExtendScriptHost.reply(() => around(hosted, () => { let value; try { value = new Function(${Formatter.formatJson(`return ${body}\n//# sourceURL=body.js`)})()(); } catch (error) { void error?.stack; throw { message: String(error?.message ?? error), number: error?.number, line: lines[0] }; }`,
-                    `if (typeof value?.then === 'function') { value.then(undefined, () => undefined); throw { _tag: 'IllegalArgument', message: 'body returned a promise: do script runs synchronously' }; } return { result: value }; }, ${Formatter.formatJson(label)}), { describe: ${String(
+                    `try { answer(runtime.ScriptRuntime.reply(() => host.ExtendScriptHost.preserve(indesign.app.scriptPreferences, scriptPreferences(indesign), () => runInUndoStep(indesign, () => { let value; try { value = new Function(${Formatter.formatJson(`return ${body}\n//# sourceURL=body.js`)})()(); } catch (error) { void error?.stack; throw { message: String(error?.message ?? error), number: error?.number, line: lines[0] }; }`,
+                    `if (typeof value?.then === 'function') { value.then(undefined, () => undefined); throw { _tag: 'IllegalArgument', message: 'body returned a promise: do script runs synchronously' }; } return { result: value }; }, ${Formatter.formatJson(label)})), { describe: ${String(
                         (value: object): { readonly type: string; readonly specifier: string; readonly valid: boolean; readonly name?: string } | undefined => {
                             try {
                                 const held: Partial<Pick<InDesignDOMObject<unknown>, 'constructorName' | 'isValid' | 'toSpecifier'>> & { readonly name?: unknown } = value;
@@ -63,7 +64,7 @@ const InDesignProduct = {
                             }
                         },
                     )} }));`,
-                    `} finally { Error.prepareStackTrace = prepare; } } catch (error) { answer(JSON.stringify({ _tag: 'Thrown', message: String(error?.message ?? error), number: error?.number })); } })();`,
+                    `} finally { Error.prepareStackTrace = previous; } } catch (error) { answer(JSON.stringify({ _tag: 'Thrown', message: String(error?.message ?? error), number: error?.number })); } })();`,
                 ].join('\n'),
         }),
         language: 'USLg',

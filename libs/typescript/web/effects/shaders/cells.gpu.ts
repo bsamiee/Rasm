@@ -7,6 +7,7 @@ import { Site } from '#/shaders/site.gpu';
 
 const Cells = Program.field({
     params: { jitter: 1, speed: 0.12, body: 1, sharpness: 1.4, variation: 0.6, lines: 0, edge: 0.05 },
+    moves: ['speed'],
     domain: { scale: 5 },
     quality: 0.8,
     draw: (p, params) => {

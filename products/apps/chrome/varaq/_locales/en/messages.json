@@ -15,6 +15,8 @@
     "muted": { "message": "Muted" },
     "previous_tabs": { "message": "$COUNT$ previous tabs", "placeholders": { "count": { "content": "$1", "example": "3" } } },
     "next_tabs": { "message": "$COUNT$ next tabs", "placeholders": { "count": { "content": "$1", "example": "3" } } },
+    "other_window": { "message": "Other window" },
+    "copy_refused": { "message": "Press $KEY$ to copy here", "placeholders": { "key": { "content": "$1", "example": "⌘C" } } },
     "recently_closed": { "message": "Recently closed" },
     "split_view": { "message": "Split View" },
     "actions": { "message": "Actions" },
@@ -34,5 +36,6 @@
     "action_close": { "message": "Close tab" },
     "accent": { "message": "Ring and caret" },
     "seed": { "message": "Panel" },
+    "color_unsaved": { "message": "Chrome did not save this color" },
     "reset": { "message": "Reset colors" }
 }

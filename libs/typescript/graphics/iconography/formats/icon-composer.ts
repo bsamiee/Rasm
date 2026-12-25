@@ -50,24 +50,29 @@ const Fill = Schema.Union([
     Schema.Struct({ 'linear-gradient': Schema.Tuple([DocumentColor, DocumentColor]), orientation: Schema.optionalKey(Schema.Struct({ start: Point, stop: Point })) }),
 ]);
 const Position = Schema.Struct({ scale: Schema.Finite, 'translation-in-points': Schema.Tuple([Schema.Finite, Schema.Finite]) });
-const specialized = <const Key extends string, Value extends Schema.Constraint>(key: Key, value: Value) => ({
+const withSpecializations = <const Key extends string, Value extends Schema.Constraint>(key: Key, value: Value) => ({
     ...Struct.Record([key], Schema.optionalKey(value)),
     ...Struct.Record([`${key}-specializations` as const], Schema.Struct({ appearance: Schema.optionalKey(Appearance), idiom: Schema.optionalKey(Idiom), value }).pipe(Schema.Array, Schema.optionalKey)),
 });
-const Compositing = { ...specialized('hidden', Schema.Boolean), ...specialized('opacity', Schema.Finite), ...specialized('blend-mode', Schema.Literals(['normal', 'plus-lighter', 'plus-darker', 'overlay', 'multiply', 'soft-light', 'hard-light', 'darken', 'lighten', 'screen'])), ...specialized('position', Position) };
-const Layer = Schema.Struct({ name: Schema.optionalKey(Schema.String), ...specialized('image-name', Schema.NonEmptyString), ...specialized('glass', Schema.Boolean), ...specialized('fill', Fill), ...Compositing });
+const Compositing = {
+    ...withSpecializations('hidden', Schema.Boolean),
+    ...withSpecializations('opacity', Schema.Finite),
+    ...withSpecializations('blend-mode', Schema.Literals(['normal', 'plus-lighter', 'plus-darker', 'overlay', 'multiply', 'soft-light', 'hard-light', 'darken', 'lighten', 'screen'])),
+    ...withSpecializations('position', Position),
+};
+const Layer = Schema.Struct({ name: Schema.optionalKey(Schema.String), ...withSpecializations('image-name', Schema.NonEmptyString), ...withSpecializations('glass', Schema.Boolean), ...withSpecializations('fill', Fill), ...Compositing });
 const Group = Schema.Struct({
     name: Schema.optionalKey(Schema.String),
     layers: Schema.Array(Layer),
     ...Compositing,
-    ...specialized('shadow', Schema.Struct({ kind: Schema.Literals(['none', 'neutral', 'layer-color']), opacity: Schema.Finite })),
-    ...specialized('translucency', Schema.Struct({ enabled: Schema.Boolean, value: Schema.Finite })),
-    ...specialized('specular', Schema.Boolean),
-    ...specialized('lighting', Schema.Literals(['individual', 'combined'])),
-    ...specialized('blur-material', Schema.NullOr(Schema.Finite)),
+    ...withSpecializations('shadow', Schema.Struct({ kind: Schema.Literals(['none', 'neutral', 'layer-color']), opacity: Schema.Finite })),
+    ...withSpecializations('translucency', Schema.Struct({ enabled: Schema.Boolean, value: Schema.Finite })),
+    ...withSpecializations('specular', Schema.Boolean),
+    ...withSpecializations('lighting', Schema.Literals(['individual', 'combined'])),
+    ...withSpecializations('blur-material', Schema.NullOr(Schema.Finite)),
 });
 const Document = Schema.Struct({
-    ...specialized('fill', Fill),
+    ...withSpecializations('fill', Fill),
     groups: Schema.Array(Group),
     'supported-platforms': Schema.optionalKey(Schema.Struct(Record.map(SHAPES, (platforms) => Schema.optionalKey(Schema.Union([Schema.Literal('shared'), Schema.Array(Schema.Literals(platforms))]))))),
     'color-space-for-untagged-svg-colors': Schema.optionalKey(Schema.Literals(['display-p3'])),
@@ -87,14 +92,14 @@ class IconComposer extends Schema.Class<IconComposer, { readonly brand: unique s
         const scale = extent / ink.canvas.width;
         const [width, ...others] = Array.dedupe(Array.filterMap(ink.layers, Filter.tagged('Stroke')).map((layer) => layer.stroke.width));
         yield* others.length > 0 ? IconographyError.of({ _tag: 'Conflict', key: 'stroke-width' }, subject) : Effect.void;
-        const weighted = width === undefined ? ink : ink.mapStrokes((held) => Stroke.make({ ...held, width: (held.width * stroke * ink.canvas.width) / width }));
-        const painted = yield* Effect.forEach(weighted.layers, (layer) => {
+        const scaledInk = width === undefined ? ink : ink.mapStrokes((original) => Stroke.make({ ...original, width: (original.width * stroke * ink.canvas.width) / width }));
+        const layerPaints = yield* Effect.forEach(scaledInk.layers, (layer) => {
             const role = Ink.Layer.guards.Stroke(layer) ? 'stroke' : 'fill';
-            const themed = (part?: string) => Effect.succeed({ layer, paint: fills(theme?.colorOf(role, part)) });
-            return Ink.Paint.match(layer.paint, { Current: () => themed(), Part: ({ name }) => themed(name), Fixed: () => Effect.succeed({ layer, paint: {} }), Server: ({ kind }) => IconographyError.of({ _tag: 'Unsupported', format: 'icon', variant: kind }, subject) });
+            const paintFromTheme = (part?: string) => Effect.succeed({ layer, paint: fills(theme?.colorOf(role, part)) });
+            return Ink.Paint.match(layer.paint, { Current: () => paintFromTheme(), Part: ({ name }) => paintFromTheme(name), Fixed: () => Effect.succeed({ layer, paint: {} }), Server: ({ kind }) => IconographyError.of({ _tag: 'Unsupported', format: 'icon', variant: kind }, subject) });
         });
-        const runs = Array.isArrayNonEmpty(painted) ? Array.groupWith(painted, (left, right) => Equal.equals(left.paint, right.paint)) : [];
-        const translation = Option.match(weighted.filled().metrics(), { onNone: () => Point.zero, onSome: ({ centroid }) => Point.scale(Point.subtract(ink.canvas.center, centroid), scale) });
+        const runs = Array.isArrayNonEmpty(layerPaints) ? Array.groupWith(layerPaints, (left, right) => Equal.equals(left.paint, right.paint)) : [];
+        const translation = Option.match(scaledInk.filled().metrics(), { onNone: () => Point.zero, onSome: ({ centroid }) => Point.scale(Point.subtract(ink.canvas.center, centroid), scale) });
         const layers = yield* Effect.forEach(runs, (run, index) => {
             const name = runs.length === 1 ? 'mark' : `mark ${index + 1}`;
             const svg = Ink.make({ ...ink, layers: run.map(Struct.get('layer')) })
@@ -115,9 +120,9 @@ class IconComposer extends Schema.Class<IconComposer, { readonly brand: unique s
             const text = yield* Result.try({ try: () => new TextDecoder('utf-8', { fatal: true }).decode(json), catch: malformed });
             const document = yield* Result.mapError(decodeDocument(text), malformed);
             const assets = Record.fromEntries(Array.filterMap(Record.toEntries(files), ([path, bytes]) => Result.map(decodeAssetPath(path), ([, name]) => [name, bytes] as const)));
-            const named = document.groups.flatMap(({ layers }) => layers.flatMap((layer) => [...Array.fromNullishOr(layer['image-name']), ...(layer['image-name-specializations'] ?? []).map(Struct.get('value'))]));
-            const absent = Array.difference(Array.dedupe(named), Record.keys(assets));
-            yield* Array.isArrayNonEmpty(absent) ? Result.fail(IconographyError.of({ _tag: 'Missing', names: absent }, DOCUMENT)) : Result.void;
+            const imageNames = document.groups.flatMap(({ layers }) => layers.flatMap((layer) => [...Array.fromNullishOr(layer['image-name']), ...(layer['image-name-specializations'] ?? []).map(Struct.get('value'))]));
+            const missingAssets = Array.difference(Array.dedupe(imageNames), Record.keys(assets));
+            yield* Array.isArrayNonEmpty(missingAssets) ? Result.fail(IconographyError.of({ _tag: 'Missing', names: missingAssets }, DOCUMENT)) : Result.void;
             return IconComposer.make({ document, assets });
         });
 

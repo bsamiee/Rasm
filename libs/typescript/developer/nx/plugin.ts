@@ -107,7 +107,7 @@ type TargetRow = ({ readonly name: string; readonly verb?: never } | { readonly 
     readonly sampling?: typeof Launch.Sampling.Type;
     readonly toolchain?: typeof Launch.Toolchain.Type;
 };
-type Described = Pick<TargetRow, 'technology'> & { readonly description?: string; readonly help?: string };
+type TargetDescription = Pick<TargetRow, 'technology'> & { readonly description?: string; readonly help?: string };
 type ProjectDefinition = Omit<ProjectConfiguration, 'root' | 'targets' | 'metadata'> & {
     readonly metadata?: ProjectConfiguration['metadata'] & Pick<TargetRow, 'channels' | 'platforms'>;
     readonly targets?: Record.ReadonlyRecord<string, TargetConfiguration> | readonly TargetRow[];
@@ -134,7 +134,7 @@ type ImportResult = PackageClosure & { readonly files: readonly string[]; readon
 type Plugin<Options = unknown> = { readonly Context: PluginContext<Options>; readonly CleanContribution: CleanContribution; readonly ProjectDefinition: ProjectDefinition; readonly TargetRow: TargetRow; readonly NodeResult: NodeResult };
 
 const Limits = Schema.Struct({ os: NxWorkspace.listOf(Schema.String), ...NxWorkspace.dependencyFields });
-const UNLIMITED = Schema.decodeSync(Limits)({});
+const EMPTY_MANIFEST = Schema.decodeSync(Limits)({});
 const PackageSettings = Schema.Struct({ nx: Schema.Unknown });
 const ProjectName = Schema.Struct({ name: Schema.NonEmptyString });
 const ProjectTargets = Schema.Struct({ targets: Schema.Record(Schema.String, Schema.Unknown) });
@@ -308,7 +308,7 @@ const answerFiles = Effect.fnUntraced(function* <A, I>(workspaceRoot: string, { 
 
 const extendDependencies = <A>(items: readonly A[]): (A | '...')[] => (items[0] === '...' ? [...items] : ['...', ...items]);
 const technologyOf = (technology: string | null | undefined): { readonly technologies?: string[] } => (Predicate.isNotNullish(technology) ? { technologies: [technology] } : {});
-const describe = ({ description, help }: Described, example = {}): NonNullable<TargetConfiguration['metadata']> => ({ ...(description !== undefined && { description }), ...(help !== undefined && { help: { command: help, example } }) });
+const describe = ({ description, help }: TargetDescription, example = {}): NonNullable<TargetConfiguration['metadata']> => ({ ...(description !== undefined && { description }), ...(help !== undefined && { help: { command: help, example } }) });
 const targetNames = (raw: unknown) => {
     const stated = decodeNames(Record.filter(Predicate.isObject(raw) ? raw : {}, (_, option) => option.endsWith('TargetName')));
     return (verb: string, part?: string): string => [stated[`${String.camelCase(verb)}TargetName`] ?? verb, ...Array.fromNullishOr(part)].join('--');
@@ -522,7 +522,7 @@ const makePluginContext = <Options>(
     const declaredNames = new Map<string, Option.Option<string>>();
     const readJson = <A>(file: string, schema: Schema.Decoder<A, never>): Option.Option<A> => Option.liftThrowable(readJsonFile)(resolve(workspaceRoot, file)).pipe(Option.flatMap(Schema.decodeUnknownOption(schema)));
     const readStated = <A>(root: string, schema: Schema.Decoder<A, never>): readonly A[] => Array.getSomes([Option.flatMap(readJson(posix.join(root, 'package.json'), PackageSettings), ({ nx }) => Schema.decodeUnknownOption(schema)(nx)), readJson(posix.join(root, 'project.json'), schema)]);
-    const readLimits = (root: string) => Option.getOrElse(readJson(posix.join(root, 'package.json'), Limits), () => UNLIMITED);
+    const readLimits = (root: string) => Option.getOrElse(readJson(posix.join(root, 'package.json'), Limits), () => EMPTY_MANIFEST);
     const readProjectName = (root: string, fallback?: string): string =>
         Option.getOrElse(
             declaredNames.getOrInsertComputed(NxWorkspace.normalizeRoot(root), (dir) =>
@@ -650,7 +650,7 @@ const makePluginContext = <Options>(
             target: { executor: `${pluginName}:install`, dependsOn: [...dependsOn], inputs: [{ dependentTasksOutputFiles: '**/*' }], parallelism: false, ...row },
         }),
         publish: (
-            row: Described &
+            row: TargetDescription &
                 Pick<TargetConfiguration, 'weight'> & { readonly dependsOn?: readonly string[]; readonly files?: readonly string[] } & (
                     | { readonly executor?: never; readonly options: (typeof releasePublish)['options']['Encoded'] }
                     | { readonly executor: string; readonly options: object; readonly credentials: readonly string[] }
@@ -669,7 +669,7 @@ const makePluginContext = <Options>(
             },
         }),
         upgrade: (
-            row: Described & Pick<TargetConfiguration, 'parallelism' | 'weight'> & { readonly dependsOn?: NonNullable<TargetConfiguration['dependsOn']>; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly options: Pick<(typeof upgrade)['options']['Encoded'], 'commands'> & { readonly cwd?: string } },
+            row: TargetDescription & Pick<TargetConfiguration, 'parallelism' | 'weight'> & { readonly dependsOn?: NonNullable<TargetConfiguration['dependsOn']>; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly options: Pick<(typeof upgrade)['options']['Encoded'], 'commands'> & { readonly cwd?: string } },
         ): TargetRow => ({
             ...Struct.pick(row, ['technology']),
             verb: 'upgrade',
@@ -1024,7 +1024,7 @@ const Plugin = Object.assign(
         }),
         bench: (
             context: Pick<PluginContext<unknown>, 'executor'>,
-            spec: Described & Pick<TargetConfiguration, 'executor' | 'dependsOn' | 'inputs' | 'outputs' | 'configurations' | 'defaultConfiguration' | 'weight'> & Pick<TargetRow, 'toolchain'> & { readonly options?: Record.ReadonlyRecord<string, unknown> },
+            spec: TargetDescription & Pick<TargetConfiguration, 'executor' | 'dependsOn' | 'inputs' | 'outputs' | 'configurations' | 'defaultConfiguration' | 'weight'> & Pick<TargetRow, 'toolchain'> & { readonly options?: Record.ReadonlyRecord<string, unknown> },
         ): TargetRow => {
             const target: TargetConfiguration = { ...Struct.pick(spec, ['dependsOn', 'inputs', 'outputs', 'configurations', 'defaultConfiguration', 'weight']), executor: spec.executor ?? context.executor('bench'), parallelism: false, options: spec.options ?? {}, metadata: describe(spec) };
             return { verb: 'bench', ...Struct.pick(spec, ['technology', 'toolchain']), target };

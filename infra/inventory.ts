@@ -5,7 +5,7 @@ import { Effect, Option, Record, Schema, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Names = Schema.Array(Schema.NonEmptyString);
+const NonEmptyStrings = Schema.Array(Schema.NonEmptyString);
 
 class Inventory extends Schema.Opaque<Inventory>()(
     Schema.Struct({
@@ -15,7 +15,7 @@ class Inventory extends Schema.Opaque<Inventory>()(
         chromeWebStore: Schema.Struct({ publisherId: Schema.NonEmptyString }),
         hosts: Schema.Record(Schema.NonEmptyString, Schema.Struct({ records: Schema.Struct(Struct.Record(['A', 'AAAA'], Schema.Array(Schema.NonEmptyString))), ingress: Schema.NullOr(Schema.Struct({ port: Schema.Port, alpn: Schema.NonEmptyArray(Schema.NonEmptyString) })) })),
         publicServices: Schema.Record(Schema.NonEmptyString, Schema.Struct({ target: Schema.NonEmptyString, proxied: Schema.Boolean })),
-        serverTags: Names,
+        serverTags: NonEmptyStrings,
         tailscaleServices: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyArray(Schema.NonEmptyString)),
         onePasswordVault: Schema.NonEmptyString,
         secretReferences: Schema.Struct(Struct.Record(['NIX_CACHE_R2_ACCESS_KEY', 'CLOUDFLARE_DNS_TOKEN', 'NIKS3_TOKEN', 'PREVIEW_CA'], Schema.Struct({ item: Schema.NonEmptyString }))),
@@ -24,7 +24,7 @@ class Inventory extends Schema.Opaque<Inventory>()(
         ciRunners: Schema.Record(Schema.NonEmptyString, Schema.Struct({ runner: Schema.NonEmptyString, timeout: Schema.Int })),
         repositories: Schema.Record(Schema.NonEmptyString, Schema.Struct({ doppler: Schema.NullOr(Schema.Struct(Struct.Record(['project', 'config'], Schema.NonEmptyString))) })),
         docker: Schema.Struct({
-            engines: Names,
+            engines: NonEmptyStrings,
             machines: Schema.Record(Schema.NonEmptyString, Schema.Struct({ dockerHost: Schema.NullOr(Schema.NonEmptyString), ...Struct.Record(['fqdn', 'user'], Schema.NonEmptyString) })),
             preview: Schema.Struct({ address: Schema.NonEmptyString, socket: Schema.NonEmptyString, ports: Schema.Struct(Struct.Record(['web', 'websecure'], Schema.Port)) }),
         }),
@@ -34,11 +34,11 @@ class Inventory extends Schema.Opaque<Inventory>()(
         cwd: workspaceRoot,
     }).pipe(Effect.map(Struct.get('stdout')), Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(Inventory))), Effect.cached, Effect.runSync);
     static readonly docker = Effect.map(Inventory.read, ({ docker: { engines, machines, preview } }) => {
-        const current = hostname().toLowerCase();
+        const hostName = hostname().toLowerCase();
         return {
             engines,
             preview,
-            endpoint: Record.findFirst(machines, ({ fqdn }, name) => [name, `${name}.local`, fqdn].some((candidate) => candidate.toLowerCase() === current)).pipe(
+            endpoint: Record.findFirst(machines, ({ fqdn }, name) => [name, `${name}.local`, fqdn].some((candidate) => candidate.toLowerCase() === hostName)).pipe(
                 Option.flatMapNullishOr(([, { dockerHost }]) => dockerHost),
                 Option.flatMap((name) => Record.get(machines, name)),
                 Option.match({ onNone: () => `unix://${preview.socket}`, onSome: ({ fqdn, user }) => `ssh://${user}@${fqdn}` }),

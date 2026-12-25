@@ -6,7 +6,7 @@ import { htmlRoutes } from '@rasm/web-hosting/html/routes';
 import { serveApp } from '@rasm/web-hosting/serve';
 import { Config, Effect, Layer, Schema } from 'effect';
 import { SecureRandom } from 'effect/crypto';
-import { HttpRouter, HttpServerResponse } from 'effect/http';
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { KeyValueStore } from 'effect/persistence';
 import { Route } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -18,6 +18,8 @@ import { hosting } from '#/drawing/hosting';
 const responses = ResponsePolicy.make({ contentSecurityPolicy: { 'default-src': ["'none'"], 'script-src': ["'self'"] } });
 
 const DrawingsPage = Html.component({ name: 'DrawingsPage', model: Schema.Struct({}), message: Schema.Never }).make({ init: () => ({}), update: ($) => $.model, view: (h) => h.h1('Drawings') });
+
+const PrintSearch = Schema.Struct({ template: Schema.String });
 
 const SheetRoute = Route.union({ Sheet: Route.make('/sheets/:sheet', { params: { sheet: Schema.String } }), NotFound: Route.make('/*') });
 
@@ -31,7 +33,7 @@ const Export = Workflow.make('Export', { payload: { sheet: Schema.String }, succ
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-export default serveApp(hosting, ({ NOTES, EXPORTS }, { archive }) =>
+export default serveApp(hosting, ({ NOTES, EXPORTS, DOWNLOADS }, { archive }) =>
     Layer.mergeAll(
         Export.toLayer(({ sheet }) =>
             SecureRandom.SecureRandom.use((random) => random.uuidV4()).pipe(
@@ -40,9 +42,15 @@ export default serveApp(hosting, ({ NOTES, EXPORTS }, { archive }) =>
             ),
         ),
         HttpRouter.add('GET', '/', HtmlRenderer.render(DrawingsPage, {}, { responses })),
+        HttpRouter.add(
+            'GET',
+            '/print',
+            Effect.flatMap(HttpServerRequest.schemaSearchParams(PrintSearch), ({ template }) => HtmlRenderer.render(DrawingsPage, {}, { template, responses })),
+        ),
+        HttpRouter.add('GET', '/downloads', Effect.as(DOWNLOADS('A-101'), HttpServerResponse.text('A-101'))),
         HttpRouter.add('GET', '/session', Effect.map(Identity.session, HttpServerResponse.text)),
         HttpRouter.add('GET', '/token', Config.NonEmptyString('TOKEN').pipe(Effect.match({ onSuccess: () => 'set', onFailure: ({ message }) => message }), Effect.map(HttpServerResponse.text))),
-        htmlRoutes(SheetPage, { routes: SheetRoute, responses }),
+        htmlRoutes(SheetRoute, (route, stated) => HtmlRenderer.render(SheetPage, { route }, { ...stated, responses })),
         HttpRouter.addAll(
             Effect.gen(function* () {
                 const services = yield* Effect.context<Layer.Success<typeof NOTES> | Layer.Success<typeof EXPORTS>>();

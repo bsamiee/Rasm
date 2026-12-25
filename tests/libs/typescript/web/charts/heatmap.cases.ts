@@ -1,5 +1,5 @@
 import { activityCalendar } from '@rasm/web-charts/activity-calendar';
-import { Chart } from '@rasm/web-charts/chart';
+import { chart } from '@rasm/web-charts/chart';
 import { cell } from '@tanstack/charts/rect';
 import { scaleBand } from '@tanstack/charts/scales/band';
 import { defineChart } from '@tanstack/charts/scene';
@@ -14,7 +14,7 @@ const Activity = Schema.Struct({ from: Schema.String, to: Schema.String, commits
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const HeatmapChart = Chart.of({
+const HeatmapChart = chart({
     name: 'HeatmapChart',
     data: Activity,
     definition: ({ from, to, commits }, { format, locale, theme }) => {

@@ -1,6 +1,64 @@
+import { ok } from 'node:assert/strict';
+import { devNull } from 'node:os';
+import { PassThrough } from 'node:stream';
+import { Predicate } from 'effect';
+import { expect, it } from 'vitest';
 import { testRule } from '#/test-rule';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const member = async (source: string, name: string): Promise<unknown> => {
+    const operations: unknown = await import(source);
+    return Predicate.hasProperty(operations, name) ? operations[name] : undefined;
+};
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const SIGNALLED = [
+    { source: 'node:events', name: 'once', text: `emitter, 'ready'`, given: () => [new EventTarget(), 'ready'] },
+    { source: 'node:fs/promises', name: 'readFile', text: 'path', given: () => [import.meta.filename] },
+    { source: 'node:fs/promises', name: 'writeFile', text: 'path, text', given: () => [devNull, ''] },
+    { source: 'node:stream/promises', name: 'finished', text: 'stream', given: () => [new PassThrough()] },
+    { source: 'node:timers/promises', name: 'setImmediate', text: 'value', given: () => [undefined] },
+    { source: 'node:timers/promises', name: 'setTimeout', text: '10, value', given: () => [10, undefined] },
+];
+
 // --- [TESTS] ---------------------------------------------------------------------------
+
+it.for(SIGNALLED)('$name of $source stops at the signal the rule asks for', async ({ source, name, given }) => {
+    const operation = await member(source, name);
+    ok(Predicate.isFunction(operation));
+
+    await expect(Reflect.apply(operation, undefined, [...given(), { signal: AbortSignal.abort() }])).rejects.toMatchObject({ name: 'AbortError' });
+});
+
+testRule('no-async-function', {
+    valid: [
+        { name: 'accepts an arrow that returns an Effect', code: `import { Effect } from 'effect'; const read = () => Effect.gen(function* () { return yield* load; });` },
+        { name: 'accepts a generator that is not async', code: `function* walk() { yield 1; }` },
+        { name: 'accepts an async generator that ends with a value', code: `on('turn.step', {}, async function* ($, e, next) { return yield* next(e); });` },
+    ],
+    invalid: [
+        {
+            name: 'reports async arrows, declarations and methods',
+            code: `const read = async () => fetch(url);\nasync function load() { return 1; }\nclass A { async run() { return 2; } }`,
+            errors: [
+                { messageId: 'steps', line: 1 },
+                { messageId: 'steps', line: 2 },
+                { messageId: 'steps', line: 3 },
+            ],
+        },
+        {
+            name: 'reports an async generator that only yields',
+            code: `const pages = async function* () { yield 1; };\nasync function* walk(node) { yield* node.rows; return; }`,
+            errors: [
+                { messageId: 'elements', line: 1 },
+                { messageId: 'elements', line: 2 },
+            ],
+        },
+        { name: 'reports a result only an inner function returns', code: `async function* walk() { yield () => { return 1; }; }`, errors: [{ messageId: 'elements', line: 1 }] },
+    ],
+});
 
 testRule('no-promise-in-callback', {
     valid: [
@@ -38,6 +96,8 @@ testRule('require-abort-signal', {
         { name: 'accepts a named callback that forwards its signal', code: `import { Effect } from 'effect'; import { promises } from 'node:fs'; function raw(signal: AbortSignal) { return promises.readFile(path, { signal }); } Effect.promise(raw);` },
     ],
     invalid: [
+        ...SIGNALLED.map(({ source, name, text }) => ({ name: `reports ${name} without the signal it takes`, code: `import { Effect } from 'effect';\nimport { ${name} } from '${source}';\nEffect.promise(() => ${name}(${text})).pipe(Effect.timeout('2 seconds'));`, errors: 1 })),
+        { name: 'reports a fetch reached through self', code: `import { Effect } from 'effect';\nEffect.tryPromise(() => self.fetch('https://example.test')).pipe(Effect.timeout('2 seconds'));`, errors: 1 },
         {
             name: 'reports readFile and fetch missing signals, including a Request overridden with null',
             code: `import { Effect } from 'effect';\nimport * as fs from 'node:fs/promises';\nEffect.promise(() => fs.readFile(path, 'utf-8'));\nfunction raw() { return fs.readFile(path); }\nEffect.tryPromise({ try: raw, catch: wrap });\nEffect.promise((signal) => fetch('https://example.test', { ...{ signal }, ...known, signal: undefined }));\nEffect.promise((signal) => fetch(new Request(endpoint, { signal }), { signal: null }));\nEffect.promise((signal) => fetch(new Request(endpoint, { signal }), { signal: undefined })).pipe(Effect.timeout(100));`,

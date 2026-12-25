@@ -1,4 +1,4 @@
-import { Host } from '@rasm/darwin/host';
+import { DarwinHost } from '@rasm/darwin/host';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { InstanceEvent } from '@rasm/macos-automation/application/instance-event';
@@ -36,7 +36,7 @@ const interruptionOf = (application: string, seen: Option.Option<Instance>, prom
 const refuseTarget = (state: TargetState, instances: Instances, listed: Record.ReadonlyRecord<string, Application>) => {
     const { target, lastBundle } = state;
     const last = Option.flatMap(Option.firstSomeOf([Option.map(target, Struct.get('bundle')), lastBundle]), (bundle) => Record.get(listed, bundle));
-    const present = instances.rows.filter(({ state: shown }) => hasPresence(shown)).flatMap(({ url }) => Option.toArray(Record.get(listed, url.href)));
+    const present = instances.entries.filter(({ state: shown }) => hasPresence(shown)).flatMap(({ url }) => Option.toArray(Record.get(listed, url.href)));
     const showing = Array.dedupe(present.filter(({ drivenBy }) => Option.isNone(drivenBy)).map(Struct.get('name')));
     const statusOf = (application: Application) => Option.match(Array.head(state.matching(instances, application).matched), { onNone: () => 'not running', onSome: ({ state: seen }) => (seen._tag === 'failed' ? seen.failure.message : seen._tag) });
     return Option.match(last, {
@@ -55,7 +55,7 @@ const followInstances = Effect.gen(function* () {
             Stream.mapAccum(
                 () => Option.none<Instances>(),
                 (previous, listed) => {
-                    const before = Option.getOrElse(previous, () => new Instances({ rows: [] }));
+                    const before = Option.getOrElse(previous, () => new Instances({ entries: [] }));
                     const appeared = listed.running.filter(({ instance }) => !before.isRunning(instance));
                     const disappeared = before.running.filter(({ instance }) => !listed.isRunning(instance));
                     return [Option.some(listed), Option.isSome(previous) && appeared.length + disappeared.length === 0 ? [] : [{ listed, appeared, disappeared, isFirst: Option.isNone(previous) }]] as const;
@@ -84,7 +84,7 @@ const watchAttached = Effect.gen(function* () {
         );
     const isRunning = (instance: Id) => Effect.map(client.instances.get, (now) => now.isRunning(instance));
     yield* server.deliver(Stream.fromPubSub(failed), ({ row, failure }, context) => (Context.get(context, Current).isAttached(row) ? Option.some({ notice: { event: { application: row.name ?? row.identifier, instance: row.instance, change: { _tag: 'unwatched', failure: failure.message } } } }) : Option.none()));
-    yield* Stream.zipLatestAll(server.states(Current), client.instances.changes, client.connections).pipe(
+    yield* Stream.zipLatestAll(Stream.changes(server.states(Current)), client.instances.changes, client.connections).pipe(
         Stream.mapAccum(
             () => HashMap.empty<Id, { readonly connection: number; readonly mode: typeof Instance.ObservationMode.Type }>(),
             (before, [states, instances, connection]) => {
@@ -99,7 +99,7 @@ const watchAttached = Effect.gen(function* () {
                 return [watches, requests] as const;
             },
         ),
-        Stream.runForEach(([instance, request]) => requestInTurn(instance, request.pipe(Effect.raceFirst(client.exit(instance)), Effect.when(isRunning(instance))))),
+        Stream.runForEach(([instance, request]) => requestInTurn(instance, request.pipe(Effect.raceFirst(client.awaitExit(instance)), Effect.when(isRunning(instance))))),
         Effect.forkScoped,
     );
     return (instance: Id) => Effect.flatMap(requestInTurn(instance, client.watch({ instance, mode: 'active' })), Fiber.join);
@@ -109,7 +109,7 @@ const watchAttached = Effect.gen(function* () {
 
 class Target extends Context.Service<Target>()('@rasm/automation-tools/target', {
     make: Effect.fnUntraced(function* ({ source = () => Effect.succeedNone }: { readonly source?: ((application: Application) => ApplicationInterface['source']) | undefined } = {}) {
-        const [client, catalog, server, { pressure }] = yield* Effect.all([AutomationClient, ApplicationCatalog, Server, Host]);
+        const [client, catalog, server, { pressure }] = yield* Effect.all([AutomationClient, ApplicationCatalog, Server, DarwinHost]);
         yield* server.persist(Current, TargetState);
         yield* followInstances;
         const watchActively = yield* watchAttached;
@@ -130,7 +130,7 @@ class Target extends Context.Service<Target>()('@rasm/automation-tools/target', 
                 return row;
             });
         const interruptionsOf = (name: string, followed: Stream.Stream<Option.Option<Instance>>, isFollowed: (instance: Id, instances: Instances) => boolean) => {
-            const prompts = client.changes.pipe(
+            const prompts = client.events.pipe(
                 Stream.filterMap((event) => (event.change._tag === 'prompting' ? Result.succeed({ instance: event.instance, prompt: Struct.pick(event.change, ['container']) }) : Result.failVoid)),
                 Stream.mapEffect(({ instance, prompt }) => Effect.map(client.instances.get, (instances) => ({ instance, prompt, instances }))),
                 Stream.filter(({ instance, instances }) => isFollowed(instance, instances)),
@@ -158,7 +158,7 @@ class Target extends Context.Service<Target>()('@rasm/automation-tools/target', 
                 Match.typeTags<TargetState['leases'][number]>()({
                     using: Array.empty<ReturnType<typeof instanceInterruptionsOf>>,
                     launching: ({ instance, name }) => [instanceInterruptionsOf(name, instance, followOnceListed(instance))],
-                    quitting: ({ instance }) => Option.toArray(instances.get(instance)).map(({ name, identifier }) => instanceInterruptionsOf(name ?? identifier, instance, Stream.takeWhile(followOnceListed(instance), Option.exists(Instance.isAlive)))),
+                    quitting: ({ instance }) => Option.toArray(instances.get(instance)).map(({ name, identifier }) => instanceInterruptionsOf(name ?? identifier, instance, Stream.takeWhile(followOnceListed(instance), Option.exists(Instance.isRunning)))),
                 }),
             );
             yield* Array.isReadonlyArrayNonEmpty(interruptionStreams) ? returnEarly(Stream.mergeAll(interruptionStreams, { concurrency: 'unbounded' })) : Effect.void;
@@ -170,10 +170,10 @@ class Target extends Context.Service<Target>()('@rasm/automation-tools/target', 
             findUnclaimed: attach(catalog.findUnclaimed),
             current: Effect.gen(function* () {
                 const [state, instances, listed] = yield* Effect.all([current, client.instances.get, catalog.byBundle]);
-                const found = Option.flatMap(state.target, ({ bundle, instance }) => Option.all({ application: Record.get(listed, bundle), seen: Option.filter(instances.get(instance), Instance.isAlive) }));
+                const found = Option.flatMap(state.target, ({ bundle, instance }) => Option.all({ application: Record.get(listed, bundle), seen: Option.filter(instances.get(instance), Instance.isRunning) }));
                 const { application, seen } = yield* Effect.fromOption(found, () => refuseTarget(state, instances, listed));
                 const { instance } = seen;
-                const watched = isWatched(seen) ? seen : yield* Effect.raceFirst(watchActively(instance), Effect.andThen(client.exit(instance), AutomationToolsError.of({ _tag: 'WatchEnded' }, instance)));
+                const watched = isWatched(seen) ? seen : yield* Effect.raceFirst(watchActively(instance), Effect.andThen(client.awaitExit(instance), AutomationToolsError.of({ _tag: 'WatchEnded' }, instance)));
                 yield* lease([{ _tag: 'using', instance }]);
                 return yield* open(application, watched);
             }),
@@ -193,7 +193,7 @@ class Target extends Context.Service<Target>()('@rasm/automation-tools/target', 
                 return yield* open(application, watched);
             }),
             returnEarly: (application: Pick<Application, 'name' | 'url' | 'identifier'>, instance?: Id) => {
-                const front = (instances: Instances) => Array.head(instances.of(application).here);
+                const front = (instances: Instances) => Array.head(instances.ofApplication(application).sameBundle);
                 const followed = instance === undefined ? interruptionsOf(application.name, Stream.map(client.instances.changes, front), (prompting, instances) => Option.exists(front(instances), (row) => row.instance === prompting)) : instanceInterruptionsOf(application.name, instance);
                 return ToolCall.use(({ returnEarly }) => returnEarly(followed));
             },

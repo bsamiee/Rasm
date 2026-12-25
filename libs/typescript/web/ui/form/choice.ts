@@ -1,16 +1,19 @@
+import { translate } from '@rasm/intl/translate';
 import { Option, Schema, Struct } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { makeRadioGroup, makeSelect } from 'effect/ui/kit';
 import { Indexed } from '#/collection/indexed';
 import { FormField } from '#/form/field';
-import { Messages } from '#/messages';
+import { LocaleProvider } from '#/localization';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Model = Schema.Struct({ open: Schema.Boolean });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const texts = translate('en', { select: ({ label }: { readonly label: string }) => `Select ${label}` }, { ar: { select: ({ label }) => `تحديد ${label}` }, fa: { select: ({ label }) => `انتخاب ${label}` } });
 
 const SelectControl = makeSelect({ value: Schema.String });
 const RadioControl = makeRadioGroup({ value: Schema.String });
@@ -37,7 +40,7 @@ const Choice = {
             model: Model,
             message: ChoiceMessage,
             events: ChoiceEvents,
-            reads: { locale: { provider: Messages.Locale, optional: true } },
+            reads: { locale: { provider: LocaleProvider, optional: true } },
         }).make({
             init: () => ({ open: false }),
             update: { Changed: ($, { value: chosen }) => $.evolve({ open: false }).emit(ChoiceEvents.Changed({ value: chosen })), SetOpen: ($, { open }) => $.evolve({ open }) },
@@ -58,7 +61,7 @@ const Choice = {
                         return control === 'select'
                             ? SelectControl(h, {
                                   key: 'select',
-                                  props: { id: controlId, open: model.open, items: keyed.map(({ key, label: itemLabel, disabled }) => ({ value: key, label: itemLabel, disabled })), value: picked, placeholder: placeholder ?? Messages.builtin(h.reads.locale).select({ label }), required, disabled: field.disabled },
+                                  props: { id: controlId, open: model.open, items: keyed.map(({ key, label: itemLabel, disabled }) => ({ value: key, label: itemLabel, disabled })), value: picked, placeholder: placeholder ?? texts(h.reads.locale).select({ label }), required, disabled: field.disabled },
                                   onEmit: { RequestedOpen: () => ChoiceMessage.SetOpen({ open: true }), RequestedClose: () => ChoiceMessage.SetOpen({ open: false }), Picked: ({ value: next }) => (typeof next === 'string' ? emitKey(next) : undefined), Settled: () => undefined },
                                   view: (s) =>
                                       field.root(h.div).children(

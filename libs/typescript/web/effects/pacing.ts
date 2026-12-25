@@ -1,13 +1,11 @@
-import { Cause, Context, Effect, Predicate, Queue, Schema, Stream } from 'effect';
+import { Array, Cause, Context, Duration, Effect, Function, Latch, MutableRef, Option, Predicate, Queue, Ref, Schema, Stream, SubscriptionRef } from 'effect';
 import { HtmlMount, HtmlSubscription } from 'effect/ui/html';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Pressure = Schema.Literals(['nominal', 'fair', 'serious', 'critical']);
 
-const Host = Schema.Struct({
-    PressureObserver: Schema.declare((value): value is new (report: (records: readonly { readonly state: typeof Pressure.Type }[]) => void) => { readonly observe: (source: 'cpu', options: { readonly sampleInterval: number }) => Promise<void>; readonly disconnect: () => void } => Predicate.isFunction(value)),
-});
+const Host = Schema.Struct({ PressureObserver: Schema.declare((value): value is new (report: (records: readonly { readonly state: typeof Pressure.Type }[]) => void) => { readonly observe: (source: 'cpu') => Promise<void>; readonly disconnect: () => void } => Predicate.isFunction(value)) });
 
 interface Tier {
     readonly rate: number;
@@ -33,47 +31,113 @@ const pressure = Stream.callback<typeof Pressure.Type>((queue) =>
             ),
             (held) => Effect.sync(() => held.disconnect()),
         );
-        yield* Effect.tryPromise({ try: () => observer.observe('cpu', { sampleInterval: 2000 }), catch: (error) => new Cause.UnknownError(error) });
+        yield* Effect.tryPromise({ try: () => observer.observe('cpu'), catch: (error) => new Cause.UnknownError(error) });
     }).pipe(Effect.ignore),
 ).pipe(Stream.prepend(['nominal' as const]), Stream.changes);
+
+const ratios = Effect.map(HtmlSubscription.MediaQueries, ({ listen }) => {
+    const moved = Effect.callback<void>((resume) => {
+        const stop = listen(`(resolution: ${devicePixelRatio}dppx)`, () => {
+            stop();
+            resume(Effect.void);
+        });
+        return Effect.sync(stop);
+    });
+    return Stream.fromEffectRepeat(moved).pipe(
+        Stream.prepend([undefined]),
+        Stream.map(() => devicePixelRatio),
+        Stream.changes,
+    );
+}).pipe(Stream.unwrap);
 
 const Pacing = {
     Tiers,
 
-    whileSeen: <Scene extends { readonly margin: string }, A, E, R>(element: Element, scenes: Stream.Stream<Scene>, play: (scene: Scene, box: { readonly width: number; readonly height: number }, tier: Tier) => Stream.Stream<A, E, R>) =>
-        Effect.map(Tiers, (tiers) =>
-            Stream.zipLatestAll(
-                scenes,
-                HtmlMount.size(element),
-                HtmlMount.onScreen(
-                    element,
-                    {},
-                    Stream.map(scenes, ({ margin }) => ({ rootMargin: margin })),
-                ),
-                Stream.map(pressure, (state) => tiers[state]),
-            ).pipe(Stream.switchMap(([scene, box, seen, tier]) => (seen && box.width > 0 && box.height > 0 ? play(scene, box, tier) : Stream.empty))),
-        ).pipe(Stream.unwrap),
-
-    restyled: (element: Element) => Stream.fromEventListener<TransitionEvent>(element, 'transitionend').pipe(Stream.filter(({ propertyName }) => propertyName.startsWith('--'))),
-
-    rate: (element: Element, rate: number): number => (getComputedStyle(element).getPropertyValue('--motion-ambient').trim() === 'paused' ? 0 : rate),
-
-    frames: Effect.fnUntraced(function* (rate: number) {
-        const { listen, now } = yield* HtmlSubscription.AnimationFrames;
-        const ticks = Stream.callback<number>(
-            (queue) =>
-                Effect.acquireRelease(
-                    Effect.sync(() =>
-                        listen((time) => {
-                            Queue.offerUnsafe(queue, time);
-                        }),
-                    ),
-                    (stop) => Effect.sync(stop),
-                ),
-            { bufferSize: 1, strategy: 'sliding' },
+    whileSeen: Effect.fnUntraced(function* <Scene extends { readonly margin: string }, A, E, R>(element: Element, scenes: Stream.Stream<Scene>, play: (scene: Scene, box: { readonly width: number; readonly height: number; readonly ratio: number }, tier: Tier, slow: Effect.Effect<void>) => Stream.Stream<A, E, R>) {
+        const tiers = yield* Tiers;
+        const own = yield* SubscriptionRef.make({ level: 0, falls: 0 });
+        const slow = SubscriptionRef.update(own, ({ level, falls }) => ({ level: Math.min(level + 1, Pressure.literals.length - 1), falls: falls + 1 }));
+        const measured = SubscriptionRef.changes(own).pipe(
+            Stream.switchMap(({ level, falls }) => {
+                const rises = Effect.delay(SubscriptionRef.set(own, { level: level - 1, falls }), Duration.seconds(2 ** falls));
+                return Stream.prepend(level > 0 ? Stream.fromEffectDrain(rises) : Stream.empty, [level]);
+            }),
         );
-        return rate > 0 ? Stream.mapAccum(ticks, now, (last, time) => (time - last < 1000 / rate - 2 ? [last, []] : [time, [Math.min(time - last, 250) / 1000]])) : Stream.empty;
+        const chosen = Stream.zipLatestWith(pressure, measured, (state, level) => tiers[Pressure.literals[Math.max(Pressure.literals.indexOf(state), level)] ?? 'critical']).pipe(Stream.changes);
+        return Stream.zipLatestAll(
+            scenes,
+            HtmlMount.size(element),
+            HtmlMount.onScreen(
+                element,
+                {},
+                Stream.map(scenes, ({ margin }) => ({ rootMargin: margin })),
+            ),
+            chosen,
+            ratios,
+        ).pipe(Stream.switchMap(([scene, box, seen, tier, ratio]) => (seen && box.width > 0 && box.height > 0 ? play(scene, { ...box, ratio }, tier, slow) : Stream.empty)));
     }, Stream.unwrap),
+
+    restyled: (element: Element) => {
+        const transitions = Stream.merge(Stream.fromEventListener<TransitionEvent>(element, 'transitionrun'), Stream.fromEventListener<TransitionEvent>(element, 'transitionend')).pipe(Stream.filter(({ propertyName }) => propertyName.startsWith('--')));
+        const animations = Stream.fromEventListener<AnimationEvent>(element.ownerDocument, 'animationstart', { capture: true }).pipe(Stream.filter(({ target }) => target instanceof Element && target.contains(element)));
+        return Stream.merge(transitions, animations).pipe(Stream.map(Function.constVoid));
+    },
+
+    animated: (element: Element): boolean => Array.unfold(element.parentElement, (at) => Option.map(Option.fromNullishOr(at), (held) => [held, held.parentElement] as const)).some((held) => held.getAnimations().some(({ playState }) => playState === 'running')),
+
+    presented: (video: HTMLVideoElement) =>
+        Stream.callback<number>(
+            (queue) =>
+                Effect.gen(function* () {
+                    const request = MutableRef.make(0);
+                    const listen = () => {
+                        const next = video.requestVideoFrameCallback((time) => {
+                            Queue.offerUnsafe(queue, time);
+                            listen();
+                        });
+                        MutableRef.set(request, next);
+                    };
+                    yield* Effect.addFinalizer(() => Effect.sync(() => video.cancelVideoFrameCallback(MutableRef.get(request))));
+                    listen();
+                }),
+            { bufferSize: 1, strategy: 'sliding' },
+        ),
+
+    frames: Effect.fnUntraced(function* <E, R, E2, R2>(rate: number, wakes: Stream.Stream<unknown, E, R>, draw: (time: number, delta: number) => Effect.Effect<boolean, E2, R2>) {
+        const { listen } = yield* HtmlSubscription.AnimationFrames;
+        const due = yield* Latch.make(true);
+        const rested = { seen: Option.none<number>(), drawn: Option.none<number>(), pace: Number.POSITIVE_INFINITY };
+        const held = yield* Ref.make(rested);
+        const frame = Effect.callback<number>((resume) => {
+            const stop = listen((time) => {
+                stop();
+                resume(Effect.succeed(time));
+            });
+            return Effect.sync(stop);
+        });
+        const drawn = Effect.fnUntraced(function* (time: number, gap: number, pace: number) {
+            yield* due.close;
+            const works = yield* draw(time, rate > 0 && Number.isFinite(gap) ? Math.min(gap, 2 * pace) / 1000 : 0);
+            const goes = works && rate > 0;
+            yield* Ref.set(held, goes ? { seen: Option.some(time), drawn: Option.some(time), pace: gap } : rested);
+            yield* goes ? due.open : Effect.void;
+        });
+        const tick = Effect.gen(function* () {
+            yield* due.await;
+            const time = yield* frame;
+            const before = yield* Ref.get(held);
+            const since = Option.match({ onNone: () => Number.POSITIVE_INFINITY, onSome: (earlier: number) => time - earlier });
+            const gap = since(before.drawn);
+            yield* gap + since(before.seen) / 2 < 1000 / rate ? Ref.set(held, { ...before, seen: Option.some(time) }) : drawn(time, gap, before.pace);
+        });
+        return yield* Effect.raceFirst(
+            Effect.andThen(
+                Stream.runForEach(wakes, () => due.open),
+                Effect.never,
+            ),
+            Effect.forever(tick),
+        );
+    }),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

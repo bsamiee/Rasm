@@ -11,9 +11,9 @@ const REST = { '--press-progress': '1', '--press-x': '0', '--press-y': '0', '--p
 
 const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
 
-const Options = Schema.Struct({
-    within: Schema.optionalKey(Schema.String),
-    except: Schema.optionalKey(Schema.String),
+const Args = Schema.Struct({
+    area: Schema.optionalKey(Schema.String),
+    ignore: Schema.optionalKey(Schema.String),
     limit: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
     lifetime: Schema.optionalKey(Schema.Duration),
     progress: Schema.optionalKey(Schema.Duration),
@@ -31,7 +31,7 @@ interface Press {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const stream = (node: HTMLElement, args: typeof Options.Type, changes: Stream.Stream<typeof Options.Type> = Stream.succeed(args)): Stream.Stream<never> =>
+const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Stream<typeof Args.Type> = Stream.succeed(args)): Stream.Stream<never> =>
     Stream.callback<never>(
         Effect.fnUntraced(function* () {
             const signal = yield* Effect.abortSignal;
@@ -75,7 +75,7 @@ const stream = (node: HTMLElement, args: typeof Options.Type, changes: Stream.St
                 }
             };
             const lift = (event: Event) => {
-                const lifts = ({ ended, pointerId }: Press) => ended === Infinity && !(event instanceof PointerEvent && event.pointerId !== pointerId);
+                const lifts = ({ ended, pointerId }: Press) => ended === Infinity && (!(event instanceof PointerEvent) || event.pointerId === pointerId);
                 if (MutableRef.get(alive).some(lifts)) {
                     change(
                         Array.map((press) => (lifts(press) ? { ...press, ended: event.timeStamp } : press)),
@@ -87,17 +87,17 @@ const stream = (node: HTMLElement, args: typeof Options.Type, changes: Stream.St
                 const { left, top, width, height } = node.getBoundingClientRect();
                 return Array.map(points, ([x, y]) => [(2 * (x - left)) / width - 1, (2 * (y - top)) / height - 1] as const);
             };
-            const area = () => {
-                const { within } = MutableRef.get(latest);
-                return (within === undefined ? undefined : node.closest(within)) ?? node;
+            const region = () => {
+                const { area } = MutableRef.get(latest);
+                return (area === undefined ? undefined : node.closest(area)) ?? node;
             };
             const lands = (event: Event) => {
-                const { except = ":any-link, button, input, select, textarea, label, summary, :read-write, [role='button']" } = MutableRef.get(latest);
+                const { ignore = ":any-link, button, input, select, textarea, label, summary, :read-write, [role='button']" } = MutableRef.get(latest);
                 const path = event.composedPath();
-                const depth = path.indexOf(area());
-                return depth !== -1 && !path.slice(0, depth).some((element) => element instanceof Element && element.matches(`:is(${except})`));
+                const depth = path.indexOf(region());
+                return depth !== -1 && !path.slice(0, depth).some((element) => element instanceof Element && element.matches(`:is(${ignore})`));
             };
-            const follow = ({ pointerId, clientX, clientY, timeStamp }: PointerEvent, trail: NonNullable<(typeof Options.Type)['trail']>) => {
+            const follow = ({ pointerId, clientX, clientY, timeStamp }: PointerEvent, trail: NonNullable<(typeof Args.Type)['trail']>) => {
                 const [x, y] = Option.getOrElse(MutableHashMap.get(trails, pointerId), () => [clientX, clientY] as const);
                 const away = Math.hypot(clientX - x, clientY - y);
                 const share = trail.spacing / Math.max(away, trail.spacing);
@@ -108,7 +108,7 @@ const stream = (node: HTMLElement, args: typeof Options.Type, changes: Stream.St
                     record(locate(shed), timeStamp, trail);
                 }
             };
-            const pulses = (repeat: NonNullable<(typeof Options.Type)['repeat']>) => {
+            const pulses = (repeat: NonNullable<(typeof Args.Type)['repeat']>) => {
                 const { every, at } = repeat;
                 const chance = Random.nextBetween(-1, 1);
                 const [place, clock] = at === undefined ? [Effect.all([chance, chance]), Schedule.jittered(Schedule.spaced(every))] : [Effect.succeed(at), Schedule.spaced(every)];
@@ -143,12 +143,12 @@ const stream = (node: HTMLElement, args: typeof Options.Type, changes: Stream.St
             });
             listen('pointermove', (event) => {
                 const { trail } = MutableRef.get(latest);
-                if (trail !== undefined && event.composedPath().includes(area())) {
+                if (trail !== undefined && event.composedPath().includes(region())) {
                     follow(event, trail);
                 }
             });
             listen('pointerleave', ({ target, pointerId }) => {
-                if (target === area()) {
+                if (target === region()) {
                     MutableHashMap.remove(trails, pointerId);
                 }
             });
@@ -166,7 +166,7 @@ const stream = (node: HTMLElement, args: typeof Options.Type, changes: Stream.St
         }),
     );
 
-const Presses = Object.assign(Mount.makeStream('Presses', { args: Options }, stream), { Options, stream });
+const Presses = Object.assign(Mount.makeStream('Presses', { args: Args }, stream), { Args, stream });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

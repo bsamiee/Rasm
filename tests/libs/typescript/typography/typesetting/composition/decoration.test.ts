@@ -1,8 +1,8 @@
 import { assert, it } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
-import { decoration } from '@rasm/typography/composition/decoration';
-import { Fonts } from '@rasm/typography/fonts';
-import { Paragraph } from '@rasm/typography/paragraph';
+import { decoration } from '@rasm/typesetting/composition/decoration';
+import { Fonts } from '@rasm/typesetting/fonts';
+import { Paragraph } from '@rasm/typesetting/paragraph';
 import { Array, Effect } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------

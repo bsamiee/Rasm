@@ -1,4 +1,4 @@
-@import '@rasm/web-ui/styles/index.css';
+@import '@rasm/web-ui/styles/ui.css';
 @import '@rasm/web-media/view/picture.css';
 
 /* --- [TOKENS] ----------------------------------------------------------------------- */
@@ -171,7 +171,7 @@
     .sticky-bar {
         position: sticky;
         inset-block-start: 0;
-        z-index: var(--layer-sticky);
+        z-index: var(--z-index-sticky);
 
         label[data-surface] {
             display: none;

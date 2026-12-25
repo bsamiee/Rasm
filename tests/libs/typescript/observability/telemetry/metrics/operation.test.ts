@@ -5,9 +5,10 @@ import { TestClock } from 'effect/testing';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const query = new OperationMetrics({ name: 'query.duration', boundaries: { min: '100 millis', max: '1 second', precision: 0.2 }, count: Metric.counter('query.count', { incremental: true, attributes: { unit: '{query}' } }), cardinalityLimits: { table: 2 }, attributes: { system: 'postgresql', pool: 'default' } });
+const query = new OperationMetrics({ name: 'query.duration', boundaries: { min: '100 millis', max: '1 second', precision: 0.2 }, count: { name: 'query.count', unit: '{query}' }, cardinalityLimits: { table: 2 }, attributes: { system: 'postgresql', pool: 'default' } });
 
-const recorded = (attributes: Metric.Metric.AttributeSet) => Effect.all([query.duration.pipe(Metric.withAttributes(attributes), Metric.value, Effect.map(Struct.pick(['count', 'sum']))), query.count.pipe(Metric.withAttributes(attributes), Metric.value, Effect.map(Struct.get('count')))]);
+const recorded = (attributes: Metric.Metric.AttributeSet) =>
+    Effect.all([query.duration.pipe(Metric.withAttributes(attributes), Metric.value, Effect.map(Struct.pick(['count', 'sum']))), Metric.counter('query.count', { incremental: true, attributes: { unit: '{query}' } }).pipe(Metric.withAttributes(attributes), Metric.value, Effect.map(Struct.get('count')))]);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -53,6 +54,15 @@ layer(
             yield* TestClock.adjust('1 second');
             yield* Fiber.interrupt(operation);
             assert.deepStrictEqual(yield* recorded({ system: 'postgresql', pool: 'default', 'error.type': 'canceled' }), [{ count: 1, sum: 1 }, 1]);
+        }),
+    );
+
+    suite.effect(
+        'counts work without a duration under its outcome, apart from the durations',
+        Effect.fnUntraced(function* () {
+            yield* query.record('1 second', { table: 'orders' }, Exit.fail({ _tag: 'Refused' }));
+            yield* query.record(undefined, { table: 'orders' }, Exit.fail({ _tag: 'Refused' }));
+            assert.deepStrictEqual(yield* recorded({ system: 'postgresql', pool: 'default', table: 'orders', 'error.type': 'Refused' }), [{ count: 1, sum: 1 }, 2]);
         }),
     );
 

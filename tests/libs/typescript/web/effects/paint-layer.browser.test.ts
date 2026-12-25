@@ -1,10 +1,14 @@
-import { assert, it } from '@effect/vitest';
+import '@rasm/web-motion/styles/motion.css';
+import { assert, expect, it } from '@effect/vitest';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { pixelsOf } from '@rasm/testing/web/pixels-of';
 import { Paint } from '@rasm/web-effects/paint';
 import { PaintLayer } from '@rasm/web-effects/paint-layer';
 import { Pattern } from '@rasm/web-effects/pattern';
+import { Arrival } from '@rasm/web-motion/arrival';
+import { MotionScheme } from '@rasm/web-motion/scheme';
 import { Effect, Schema } from 'effect';
+import { Component, Mount } from 'effect/ui';
 import { BrowserHost, Html } from 'effect/ui/html';
 import { PaintLayerCases } from '#/paint-layer.cases';
 
@@ -29,6 +33,16 @@ const Word = Html.component({ name: 'Word', props: Schema.Struct({ layers: Schem
     init: () => null,
     update: ($) => $.model,
     view: (h) => h.p.style({ position: 'relative', margin: '0', inlineSize: '240px', font: 'bold 80px sans-serif', color: h.props.color }).children('HI', ...h.props.layers.map((layer) => PaintLayer.view(h, layer, 'HI'))),
+});
+
+const Card = Html.component({ name: 'Card', model: Schema.Null, message: Schema.Never }).make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) =>
+        h.section
+            .style({ blockSize: '200px' })
+            .onMount(Arrival({}).pipe(Mount.map(() => Component.noop)))
+            .children(PaintLayer.view(h, { arrival: true, opacity: { follows: 'arrival', from: 0, to: 1 }, paint: [red] })),
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -198,5 +212,24 @@ it.live(
         assert.isAbove(count(own), 1000);
         assert.isBelow(count(own.map((inside, index) => inside !== painted[index])), count(own) / 50);
         assert.isAbove(count(lit), count(own) * 1.05);
+    }, Effect.scoped),
+);
+
+it.live(
+    'waits with its host until a reader reaches it, and comes in from there',
+    Effect.fnUntraced(function* () {
+        yield* attachElement('style', { textContent: MotionScheme.default.toCss() });
+        const gap = yield* attachElement('div');
+        gap.style.blockSize = '4000px';
+        const page = yield* attachElement('main');
+        yield* BrowserHost.mountEffect(Card, {}, page, { head: false });
+        const drawing = yield* Effect.fromNullishOr(page.querySelector('[data-effect] > *'));
+        const opacity = () => globalThis.Number(getComputedStyle(drawing).opacity);
+        const becomes = (value: number) => Effect.promise(() => expect.poll(opacity, { timeout: 5000 }).toBe(value));
+        yield* becomes(0);
+        yield* Effect.sleep('200 millis');
+        assert.strictEqual(opacity(), 0);
+        page.scrollIntoView();
+        yield* becomes(1);
     }, Effect.scoped),
 );

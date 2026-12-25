@@ -1,11 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { assert, it } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
-import { TextFrame } from '@rasm/typography/composition/text-frame';
-import { Drawing } from '@rasm/typography/drawing';
-import { Fonts } from '@rasm/typography/fonts';
-import { Paragraph } from '@rasm/typography/paragraph';
-import { ParagraphStyle } from '@rasm/typography/style/paragraph';
+import { TextFrame } from '@rasm/typesetting/composition/text-frame';
+import { Drawing } from '@rasm/typesetting/drawing';
+import { Fonts } from '@rasm/typesetting/fonts';
+import { Paragraph } from '@rasm/typesetting/paragraph';
+import { ParagraphStyle } from '@rasm/typesetting/style/paragraph';
 import { Path } from '@rasm/vector/path';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';

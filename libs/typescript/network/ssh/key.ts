@@ -65,7 +65,7 @@ class SshKey extends Schema.Class<SshKey, { readonly brand: unique symbol }>('Ss
         const target = yield* Effect.mapError(Effect.fromResult(Host.hostPortFromInput({ host, port })), SshError.from({ _tag: 'Protocol', detail: 'invalid host or port' }, host));
         const limit = Math.max(1, Math.ceil(Duration.toSeconds(timeout)));
         const { stdout, stderr } = yield* runProcess(['ssh-keyscan', '-q', '-p', `${target.port}`, ...(types.length > 0 ? ['-t', Array.dedupe(types).join(',')] : []), ...(Number.isFinite(limit) ? ['-T', `${limit}`] : []), '--', Host.formatHost(target.host)]).pipe(
-            Effect.catchTag('ProcessError', (ended) => SshError.of({ _tag: 'Unreachable', output: ended.stderr.trim() }, host, ended)),
+            Effect.catchTag('ProcessError', (processError) => SshError.of({ _tag: 'Unreachable', output: processError.stderr.trim() }, host, processError)),
         );
         const keys = Array.filterMap(String.split(stdout, '\n'), (row) => Schema.decodeResult(SshKey.Line)(row.trim().split(/\s+/v).slice(1).join(' ')));
         return Array.isArrayNonEmpty(keys) ? keys : yield* SshError.of({ _tag: 'Unreachable', output: stderr.trim() === '' ? 'no host keys returned' : stderr.trim() }, host);
@@ -84,7 +84,7 @@ class SshKey extends Schema.Class<SshKey, { readonly brand: unique symbol }>('Ss
 
     verify(signature: string, data: Uint8Array, { namespace = 'file' }: { readonly namespace?: string | undefined } = {}) {
         return Effect.try({ try: () => SshSignature.fromText(signature), catch: SshError.from({ _tag: 'Protocol', detail: 'invalid signature' }, 'ssh-key') }).pipe(
-            Effect.flatMap((stated) => (stated.namespace === namespace && stated.publicKey?.keyType === this.type ? attempt('signature verification', () => stated.verify(data, new SshPublicKey(parsePublicKey(this.toString())))) : Effect.succeed(false))),
+            Effect.flatMap((parsedSignature) => (parsedSignature.namespace === namespace && parsedSignature.publicKey?.keyType === this.type ? attempt('signature verification', () => parsedSignature.verify(data, new SshPublicKey(parsePublicKey(this.toString())))) : Effect.succeed(false))),
             Effect.withSpan('SshKey.verify'),
         );
     }

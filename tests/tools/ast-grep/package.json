@@ -1,0 +1,29 @@
+{
+    "name": "@rasm/test-ast-grep",
+    "private": true,
+    "description": "Samples of every ast-grep rule, and the files the workspace configuration reads them in",
+    "type": "module",
+    "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@effect/vitest": "catalog:",
+        "@rasm/process": "workspace:*",
+        "@rasm/testing": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "vitest": "catalog:"
+    },
+    "nx": {
+        "targets": {
+            "test": {
+                "inputs": [
+                    "...",
+                    "{workspaceRoot}/sgconfig.yml",
+                    "{workspaceRoot}/tools/ast-grep/**/*",
+                    {
+                        "runtime": "ast-grep --version"
+                    }
+                ]
+            }
+        }
+    }
+}

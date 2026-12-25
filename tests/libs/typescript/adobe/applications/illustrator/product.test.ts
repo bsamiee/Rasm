@@ -27,9 +27,14 @@ const CUSTOM_CHOSEN = { 'Adobe Illustrator Prefs': '/plugin { /KBSCShortcutFile 
 
 it.layer(layer)('IllustratorProduct', (suite) => {
     suite.effect.each([
+        { chosen: 'preset of an application whose set nobody chose', settings: { 'Adobe Illustrator Prefs': '/plugin {}' }, tool: 'Default' },
         { chosen: 'installed preset', settings: { ...PRESET_CHOSEN, 'MySets.kys': '/Tools { /Custom { /Modifiers 0 /Key 90 } }' }, tool: 'Installed' },
         { chosen: 'custom set beside the preferences', settings: { ...CUSTOM_CHOSEN, 'MySets.kys': '/Tools { /Custom { /Modifiers 0 /Key 90 } }' }, tool: 'Custom' },
-    ])('reads the tools, and no menus, of the $chosen', ({ settings, tool }) => Effect.map(readTools(settings, { 'MySets.kys': '/Menus { /cut2 { /Modifiers 64 /Key 88 } } /Tools { /Installed { /Modifiers 0 /Key 90 } }' }), (tools) => assert.deepStrictEqual(tools, [[tool, { shortcut: { key: 'z', modifiers: [] } }]])));
+    ])('reads the tools, and no menus, of the $chosen', ({ settings, tool }) =>
+        Effect.map(readTools(settings, { 'Illustrator Defaults.kys': '/Tools { /Default { /Modifiers 0 /Key 90 } }', 'MySets.kys': '/Menus { /cut2 { /Modifiers 64 /Key 88 } } /Tools { /Installed { /Modifiers 0 /Key 90 } } /type { /raw }' }), (tools) =>
+            assert.deepStrictEqual(tools, [[tool, { shortcut: { key: 'z', modifiers: [] } }]]),
+        ),
+    );
 
     suite.effect.each([
         { modifiers: 0, code: 126, held: { shortcut: { key: '~', modifiers: [] } } },
@@ -40,23 +45,18 @@ it.layer(layer)('IllustratorProduct', (suite) => {
         { modifiers: 224, code: 9, held: { shortcut: { key: 'tab', modifiers: ['shift', 'command', 'option'] } } },
         { modifiers: 0, code: 14, held: { shortcut: { key: 'f1', modifiers: [] } } },
         { modifiers: 0, code: 25, held: { shortcut: { key: 'f12', modifiers: [] } } },
+        { modifiers: 0, code: 63_253, held: { shortcut: { key: 'f18', modifiers: [] } } },
+        { modifiers: 64, code: 201, held: { shortcut: { key: 'é', modifiers: ['command'] } } },
         { modifiers: 0, code: 0, held: {} },
-    ] as const)('reads modifiers $modifiers and key $code as $held', ({ modifiers, code, held }) =>
+        { modifiers: 225, code: 67, held: {} },
+        { modifiers: 0, code: 1, held: {} },
+        { modifiers: 0, code: 127, held: {} },
+        { modifiers: 0, code: 63_232, held: {} },
+    ] as const)('reads modifiers $modifiers and key $code as $expected', ({ modifiers, code, held }) =>
         Effect.map(readTools({ ...CUSTOM_CHOSEN, 'MySets.kys': `/Tools { /Adobe\\ Brush\\ Tool { /Modifiers ${modifiers} /Key ${code} } }` }), (tools) => assert.deepStrictEqual<readonly unknown[]>(tools, [['Adobe Brush Tool', held]])),
     );
 
     suite.effect('reads no tools from a chosen set whose file is missing', () => Effect.map(readTools(CUSTOM_CHOSEN), (tools) => assert.isEmpty(tools)));
-
-    suite.effect.each([
-        { form: 'an unknown modifier bit', modifiers: 225, code: 67 },
-        { form: 'a control character', modifiers: 0, code: 1 },
-        { form: 'the delete character', modifiers: 0, code: 127 },
-    ])('refuses $form', ({ modifiers, code }) =>
-        readTools({ ...CUSTOM_CHOSEN, 'MySets.kys': `/Tools { /Invalid { /Modifiers ${modifiers} /Key ${code} } }` }).pipe(
-            Effect.flip,
-            Effect.map((failed) => assert.instanceOf(failed, Schema.SchemaError)),
-        ),
-    );
 
     // --- [SCRIPT]
 
@@ -64,7 +64,7 @@ it.layer(layer)('IllustratorProduct', (suite) => {
         'hides alerts while a script runs and shows them again after it throws',
         Effect.fnUntraced(function* () {
             const app = { userInteractionLevel: 'interactive' };
-            const script = yield* IllustratorProduct.script.engine.compile('throw { message: app.userInteractionLevel };');
+            const script = yield* IllustratorProduct.script.compiler.compile('throw { message: app.userInteractionLevel };');
             const failed = yield* Effect.flip(script.decode(Schema.Json)(runEcmaScript(script.source.text, 3, { app, UserInteractionLevel: { DONTDISPLAYALERTS: 'silent' } })));
             assert.deepStrictEqual([failed.message, app.userInteractionLevel], ['Run throw { message: app.userInteractionLevel };: silent: thrown', 'interactive']);
         }),
@@ -72,7 +72,9 @@ it.layer(layer)('IllustratorProduct', (suite) => {
 
     // --- [SERVER]
 
-    suite.effect('signs calls to its MCP server with the token in its preferences', () => Effect.map(readHeaders('/AIMCPServer { /AuthToken [ 9 696c73745f74657374 ] }'), (headers) => assert.deepStrictEqual(headers, { authorization: 'Bearer ilst_test' })));
+    suite.effect('signs calls to its MCP server with the token in its preferences, whatever stands beside it', () =>
+        Effect.map(readHeaders('/KBSCShortcutFile { /IsPreset 2 /FileName (no hex) } /AIMCPServer { /AuthToken [ 9 696c73745f74657374 ] }'), (headers) => assert.deepStrictEqual(headers, { authorization: 'Bearer ilst_test' })),
+    );
 
     suite.effect('names the application whose preferences hold no token', () =>
         readHeaders('').pipe(

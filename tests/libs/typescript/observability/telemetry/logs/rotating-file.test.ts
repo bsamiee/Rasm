@@ -1,20 +1,18 @@
-import { watch } from 'node:fs';
+import { globSync, watch } from 'node:fs';
+import process from 'node:process';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
-import { assertNone, assertSome } from '@effect/vitest/utils';
+import { LogFile } from '@rasm/telemetry/logs/log-file';
 import { NodeTelemetry } from '@rasm/telemetry/telemetry.node';
-import { ByteSize, ConfigProvider, DateTime, Deferred, Duration, Effect, FileSystem, Formatter, Layer, Schema, Stream, Struct } from 'effect';
+import { Array, ByteSize, ConfigProvider, DateTime, Deferred, Duration, Effect, FileSystem, Formatter, Layer, Schema, Stream, Struct } from 'effect';
 import { Ndjson } from 'effect/encoding';
+import { ChildProcess } from 'effect/process';
 import { TestClock, TestConsole } from 'effect/testing';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-const Line = Schema.Struct({ severity_text: Schema.String, body: Schema.String, attributes: Schema.Record(Schema.String, Schema.Unknown) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decode = Ndjson.decodeSchema(Line);
-const decodeLine = Schema.decodeUnknownEffect(Schema.fromJsonString(Line));
+const decode = Ndjson.decodeSchema(LogFile.Line);
+const decodeLine = Schema.decodeUnknownEffect(Schema.fromJsonString(LogFile.Line));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -22,7 +20,13 @@ const temporaryLog = Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const directory = yield* fs.makeTempDirectoryScoped();
     const file = `${directory}/events.log`;
-    return { fs, directory, file, bodies: (path = file) => fs.stream(path).pipe(Stream.pipeThroughChannel(decode()), Stream.map(Struct.get('body')), Stream.runCollect), seed: (body: string, path = file) => fs.writeFileString(path, `${Formatter.formatJson({ severity_text: 'INFO', body, attributes: {} })}\n`) };
+    return {
+        fs,
+        directory,
+        file,
+        bodies: (path = file) => fs.stream(path).pipe(Stream.pipeThroughChannel(decode()), Stream.map(Struct.get('body')), Stream.runCollect),
+        seed: (body: string, path = file) => fs.writeFileString(path, `${Formatter.formatJson({ timestamp: '2025-01-01T00:00:00.000000Z', severity_text: 'INFO', severity_number: 9, body, resource: {} })}\n`),
+    };
 });
 
 const logger = (path: string | undefined, log: Readonly<Record<string, string>> = {}, rotation: NonNullable<Parameters<typeof NodeTelemetry.layer>[0]['file']> = {}) =>
@@ -77,7 +81,7 @@ it.effect.each([
         const lines = yield* TestConsole.errorLines;
         const records = yield* Effect.forEach(lines, (line) => decodeLine(line));
         assert.deepStrictEqual(
-            records.map(({ severity_text, attributes }) => [severity_text, attributes['variable'], attributes['value']]),
+            records.map(({ severity_text, attributes }) => [severity_text, attributes?.['setting'], attributes?.['value']]),
             [
                 ['WARN', `log.${setting}`, value],
                 ['INFO', undefined, undefined],
@@ -91,7 +95,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { fs, directory, file, bodies } = yield* temporaryLog;
         yield* Effect.forEach(['first', 'second', 'third', 'fourth'], (body) => Effect.logInfo(body).pipe(Effect.provide(logger(file, { size: '1', backups: ' 2 ' }))));
-        assert.sameMembers(yield* fs.readDirectory(directory), ['events.log', 'events.log.1', 'events.log.2']);
+        assert.sameMembers(yield* fs.readDirectory(directory), ['events.log', 'events.log.1', 'events.log.2', 'events.log.lock']);
         assert.deepStrictEqual(yield* Effect.all([bodies(), bodies(`${file}.1`), bodies(`${file}.2`)]), [['fourth'], ['third'], ['second']]);
     }, Effect.provide(layer)),
 );
@@ -171,21 +175,43 @@ it.effect(
 );
 
 it.effect(
-    'appends without rotating while another process holds the lock',
+    'appends without rotating while another process rotates, and rotates once that process is killed',
     Effect.fnUntraced(function* () {
-        const { fs, file, bodies, seed } = yield* temporaryLog;
-        const locked = DateTime.makeUnsafe('2025-01-02T03:04:05.000Z');
-        yield* Effect.all([seed('old'), fs.writeFileString(`${file}.lock`, 'other process')]);
-        yield* fs.utimes(`${file}.lock`, DateTime.toDate(locked), DateTime.toDate(locked));
-        const rotate = Effect.logInfo('new').pipe(Effect.provide(logger(file, {}, { size: ByteSize.bytes(8) })));
-        yield* TestClock.setTime(DateTime.toEpochMillis(locked) + 29_999);
-        yield* rotate;
-        assert.deepStrictEqual(yield* bodies(), ['old', 'new']);
-        assertSome(yield* Effect.option(fs.readFileString(`${file}.lock`)), 'other process');
-        yield* TestClock.adjust('1 millis');
-        yield* rotate;
-        assert.deepStrictEqual(yield* Effect.all([bodies(`${file}.1`), bodies()]), [['old', 'new'], ['new']]);
-        assertNone(yield* Effect.option(fs.readFileString(`${file}.lock`)));
+        const { file, bodies, seed } = yield* temporaryLog;
+        yield* seed('old');
+        const holder = `import { DatabaseSync } from 'node:sqlite'; const lock = new DatabaseSync(process.argv[1]); lock.exec('BEGIN EXCLUSIVE'); process.stdout.write('held'); setInterval(() => lock.isOpen, 1000);`;
+        const other = yield* ChildProcess.make(process.execPath, ['--input-type=module', '--eval', holder, `${file}.lock`]);
+        yield* Stream.runHead(other.stdout);
+        const write = (body: string) => Effect.logInfo(body).pipe(Effect.provide(logger(file, {}, { size: ByteSize.bytes(8) })));
+        yield* write('during');
+        assert.deepStrictEqual(yield* bodies(), ['old', 'during']);
+        yield* other.kill({ killSignal: 'SIGKILL' });
+        yield* write('after');
+        assert.deepStrictEqual(yield* Effect.all([bodies(`${file}.1`), bodies()]), [['old', 'during'], ['after']]);
+    }, Effect.provide(layer)),
+);
+
+it.live(
+    'keeps every record of processes that rotate one file side by side',
+    Effect.fnUntraced(function* () {
+        const { directory, file, bodies } = yield* temporaryLog;
+        const writer = `
+            import { NodeTelemetry } from '@rasm/telemetry/telemetry.node';
+            import { ByteSize, Effect, Layer } from 'effect';
+            const [, path, name] = process.argv;
+            const file = { path, size: ByteSize.bytes(4096), backups: 400, batchWindow: 1 };
+            Effect.forEach(Array(500).keys(), (index) => Effect.logInfo(name + index).pipe(Effect.andThen(index % 10 === 0 ? Effect.sleep(1) : Effect.void)), { discard: true }).pipe(
+                Effect.provide(NodeTelemetry.layer({ resource: { serviceName: name }, file, metrics: Layer.empty, exporters: Layer.empty })),
+                Effect.runPromise,
+            );
+        `;
+        const names = ['a', 'b', 'c', 'd'];
+        const codes = yield* Effect.forEach(names, (name) => ChildProcess.make(process.execPath, ['--input-type=module', '--eval', writer, file, name], { cwd: import.meta.dirname }).pipe(Effect.flatMap(({ exitCode }) => exitCode)), { concurrency: 'unbounded' });
+        assert.deepStrictEqual(codes, [0, 0, 0, 0]);
+        const files = globSync(LogFile.glob, { cwd: directory });
+        const kept = yield* Effect.forEach(files, (name) => bodies(`${directory}/${name}`));
+        assert.isAbove(files.length, names.length);
+        assert.deepStrictEqual(kept.flat().toSorted(), names.flatMap((name) => Array.makeBy(500, (index) => `${name}${index}`)).toSorted());
     }, Effect.provide(layer)),
 );
 

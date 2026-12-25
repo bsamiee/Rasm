@@ -10,7 +10,7 @@ const isRetryAfter = Schema.is(Schema.RetryAfter);
 
 class ObjectStorageError extends ReasonError.tagged<ObjectStorageError>()(
     'ObjectStorageError',
-    { NotFound: {}, PreconditionFailed: {}, RangeNotSatisfiable: {}, InvalidKey: {}, ExpiryOutOfRange: {}, Unsupported: {}, AccessDenied: {}, Throttled: { retryAfter: Schema.OptionFromOptionalKey(Schema.RetryAfter) }, Unavailable: {} },
+    { NotFound: {}, PreconditionFailed: {}, RangeNotSatisfiable: {}, InvalidKey: {}, ExpiryOutOfRange: {}, Unsupported: { detail: Schema.optionalKey(Schema.String) }, AccessDenied: {}, Throttled: { retryAfter: Schema.OptionFromOptionalKey(Schema.RetryAfter) }, Unavailable: {} },
     {
         severity: { NotFound: 'Info', PreconditionFailed: 'Info', RangeNotSatisfiable: 'Info', InvalidKey: 'Warn', ExpiryOutOfRange: 'Warn', Unsupported: 'Warn', Throttled: 'Warn' },
         describe: (value) => (isRetryAfter(value) ? Headers.formatRetryAfter(value) : undefined),

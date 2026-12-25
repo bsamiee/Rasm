@@ -10,13 +10,13 @@ class SwitcherPage {
 
     readonly page: Page;
     readonly #extension: ChromeExtension;
-    readonly #split: Worker | undefined;
+    readonly #incognitoWorker: Worker | undefined;
     readonly host: Locator;
 
-    constructor(page: Page, extension: ChromeExtension, split?: Worker) {
+    constructor(page: Page, extension: ChromeExtension, incognitoWorker?: Worker) {
         this.page = page;
         this.#extension = extension;
-        this.#split = split;
+        this.#incognitoWorker = incognitoWorker;
         this.host = page.locator('varaq-switcher');
     }
 
@@ -30,12 +30,12 @@ class SwitcherPage {
 
     async openTab(url: string, title: string) {
         const tab = await this.page.context().newPage();
-        await new SwitcherPage(tab, this.#extension, this.#split).open({ url, title, body: `<h1>${title}</h1>` });
+        await new SwitcherPage(tab, this.#extension, this.#incognitoWorker).open({ url, title, body: `<h1>${title}</h1>` });
         return tab;
     }
 
     async #worker() {
-        return this.#split ?? this.#extension.startWorker();
+        return this.#incognitoWorker ?? this.#extension.startWorker();
     }
 
     tabs(url: string) {
@@ -51,35 +51,30 @@ class SwitcherPage {
         return this.#worker().then((worker) => worker.evaluate(`(${run.toString()})((command, tab) => Promise.resolve(Reflect.apply(Reflect.get(browser.commands.onCommand, 'dispatch'), browser.commands.onCommand, [command, tab])), ${Formatter.formatJson(argument)})`));
     }
 
-    async hostMessages() {
+    async contentScriptMessages() {
         const worker = await this.#worker();
-        const ports = await worker.evaluateHandle(() => {
-            const sent = new Set<unknown>();
-            const received = new Set<unknown>();
-            const connect = browser.tabs.connect.bind(browser.tabs);
-            Reflect.set(browser.tabs, 'connect', (tabId: number, info?: chrome.tabs.ConnectInfo) => {
-                const port = connect(tabId, info);
+        const sent = await worker.evaluateHandle(() => {
+            const messages = new Set<unknown>();
+            browser.runtime.onConnect.addListener((port) => {
                 const post = port.postMessage.bind(port);
-                port.onMessage.addListener((message: unknown) => {
-                    received.add(message);
-                });
                 Reflect.set(port, 'postMessage', (message: unknown) => {
-                    sent.add(message);
+                    if (port.sender?.frameId === 0) {
+                        messages.add(message);
+                    }
                     post(message);
                 });
-                return port;
             });
-            return { sent, received };
+            return messages;
         });
-        return () => ports.evaluate(({ sent, received }) => ({ sent: [...sent], received: [...received] }));
+        return () => sent.evaluate((messages) => [...messages]);
     }
 
-    async incognito() {
+    async openIncognito() {
         const context = this.page.context();
         const worker = await this.#extension.reload({ enableInIncognito: true });
-        const [tab, split] = await Promise.all([context.waitForEvent('page'), context.waitForEvent('serviceworker', (candidate) => new URL(candidate.url()).host === this.#extension.id && candidate !== worker), worker.evaluate(() => browser.windows.create({ incognito: true, url: 'about:blank' }))]);
-        await split.evaluate(() => browser.windows.getLastFocused().then(({ id }) => browser.windows.update(id ?? browser.windows.WINDOW_ID_NONE, { focused: true })));
-        const incognito = new SwitcherPage(tab, this.#extension, split);
+        const [tab, incognitoWorker] = await Promise.all([context.waitForEvent('page'), context.waitForEvent('serviceworker', (candidate) => new URL(candidate.url()).host === this.#extension.id && candidate !== worker), worker.evaluate(() => browser.windows.create({ incognito: true, url: 'about:blank' }))]);
+        await incognitoWorker.evaluate(() => browser.windows.getLastFocused().then(({ id }) => browser.windows.update(id ?? browser.windows.WINDOW_ID_NONE, { focused: true })));
+        const incognito = new SwitcherPage(tab, this.#extension, incognitoWorker);
         await incognito.open();
         return incognito;
     }
@@ -87,9 +82,9 @@ class SwitcherPage {
     // --- [PANEL]
 
     async panel(): Promise<Frame> {
-        const drawn = (frame: Frame) => frame.url().startsWith(`chrome-extension://${this.#extension.id}/switcher/page.html`);
-        const frame = this.page.frames().find(drawn) ?? (await this.page.waitForEvent('framenavigated', drawn));
-        await expect(frame.locator('.monolith')).toHaveAttribute('data-ready', 'true');
+        const isPanel = (frame: Frame) => frame.url().startsWith(`chrome-extension://${this.#extension.id}/switcher/page.html`);
+        const frame = this.page.frames().find(isPanel) ?? (await this.page.waitForEvent('framenavigated', isPanel));
+        await expect(frame.locator('.panel')).toHaveAttribute('data-ready', 'true');
         return frame;
     }
 
@@ -123,11 +118,17 @@ class SwitcherPage {
         return panel.locator('.card-title').filter({ hasNotText: 'about:blank' });
     }
 
+    static overPreviews(panel: Frame) {
+        return panel
+            .locator('.card')
+            .evaluateAll((cards) => cards.flatMap(({ id }) => ['title', 'host'].map((part) => ({ rule: 'color-contrast', outcome: 'incomplete', target: `#${CSS.escape(id)} > .card-caption > .card-text > .card-${part}`, reasons: ["Element's background color could not be determined due to a pseudo element"] }))));
+    }
+
     glass() {
         return this.#extension
             .evaluate(
                 this.page,
-                "(() => { const style = getComputedStyle(browser.dom.openOrClosedShadowRoot(document.querySelector('varaq-switcher')).querySelector(':popover-open'), '::before'); return { backgroundColor: style.backgroundColor, backdropFilter: style.backdropFilter, borderStyle: style.borderTopStyle }; })()",
+                "(() => { const style = getComputedStyle(browser.dom.openOrClosedShadowRoot(document.querySelector('varaq-switcher')).querySelector(':popover-open'), '::before'); return { backgroundColor: style.backgroundColor, backgroundImage: style.backgroundImage, backdropFilter: style.backdropFilter, borderStyle: style.borderTopStyle }; })()",
             )
             .then(decodeGlass);
     }
@@ -135,7 +136,7 @@ class SwitcherPage {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeGlass = Schema.decodeUnknownPromise(Schema.Struct({ backgroundColor: Schema.String, backdropFilter: Schema.String, borderStyle: Schema.String }));
+const decodeGlass = Schema.decodeUnknownPromise(Schema.Struct({ backgroundColor: Schema.String, backgroundImage: Schema.String, backdropFilter: Schema.String, borderStyle: Schema.String }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -91,8 +91,11 @@ describe(Pigment, () => {
     });
 
     it('reports how far a palette stays from a color it cannot mix', () => {
-        const { reason } = Pigment.recipe(Color.of(spaces.sRGB, [1, 0, 1]), [YELLOW, PALE]).pipe(Result.flip, Result.getOrThrow);
+        const magenta = Color.of(spaces.sRGB, [1, 0, 1]);
+        const { reason, closest } = Pigment.recipe(magenta, [YELLOW, PALE]).pipe(Result.flip, Result.getOrThrow);
         assert(reason._tag === 'Unsolved');
-        assert.isAbove(reason.residual, Color.jnd);
+        assert.isAbove(reason.reached, reason.required);
+        assert.isDefined(closest);
+        assert.closeTo(closest.deltaE(magenta, 'OK'), reason.reached, 1e-9);
     });
 });

@@ -4,7 +4,7 @@ import { Specifier } from '@rasm/object-model/specifier';
 import { Peers } from '@rasm/rpc/transport/peers';
 import { SearchError } from '@rasm/search/errors';
 import { Effect, Layer, Predicate, Result, Schema } from 'effect';
-import { Rpc, RpcGroup, RpcMiddleware, RpcSerialization } from 'effect/rpc';
+import { Rpc, type RpcClient, type RpcClientError, RpcGroup, RpcMiddleware, RpcSerialization } from 'effect/rpc';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -45,11 +45,11 @@ class UxpPeer extends Schema.Class<UxpPeer, { readonly brand: unique symbol }>('
         ({ url, name }: { readonly url: { readonly href: string }; readonly name: string }) =>
         ({ application }: { readonly application: { readonly href: string } | string }) =>
             Predicate.isString(application) ? application === name : application.href === url.href;
-    static readonly listen = <const Groups extends readonly RpcGroup.Any[], EA = never, RA = never, EC = never, RC = never>({
+    static readonly listen = <const Groups extends readonly RpcGroup.Any[], EA = never, RA = never, EC = never, RC = never, Client = RpcClient.FromGroup<ReturnType<typeof serving<Groups>>, RpcClientError.RpcClientError>>({
         protocols,
         origin = 'file://',
         ...options
-    }: Omit<Parameters<typeof Peers.make<RpcGroup.Rpcs<ReturnType<typeof serving<Groups>>>, UxpPeer, never, EA, RA, EC, RC>>[1], 'path' | 'identity' | 'origin'> & { readonly protocols: Groups; readonly origin?: string | undefined }) =>
+    }: Omit<Parameters<typeof Peers.make<RpcGroup.Rpcs<ReturnType<typeof serving<Groups>>>, UxpPeer, never, EA, RA, EC, RC, Client>>[1], 'path' | 'identity' | 'origin'> & { readonly protocols: Groups; readonly origin?: string | undefined }) =>
         Peers.make(serving(protocols), { ...options, path: UxpPeer.path, origin: OriginPolicy.make({ trustedOrigins: [origin] }), identity: { schema: UxpPeer, key: ({ key }) => key } }).pipe(Effect.provide(UxpPeer.serialization));
 
     get key(): string {

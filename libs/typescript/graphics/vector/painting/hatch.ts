@@ -1,7 +1,7 @@
 import { Array, Effect, Number, Option, pipe, Record, Schema, SchemaIssue, SchemaTransformation, String } from 'effect';
-import { Numerical } from 'paper/core';
 import { Path } from '#/path';
 import { Point } from '#/primitives/point';
+import { Transform } from '#/primitives/transform';
 import type { Region } from '#/region';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -85,58 +85,36 @@ class Hatch extends Schema.Class<Hatch, { readonly brand: unique symbol }>('Hatc
     );
 
     fill(region: Region): Path {
-        return Option.match(region.bounds(), {
-            onNone: () => Path.empty,
-            onSome: (box) =>
-                Path.concat(
-                    ...this.families.map(({ angle, origin, offset, dashes }) => {
-                        const along = Point.polar(angle, 1);
-                        const across = Point.perpendicular(along);
-                        const projected = (axis: Point) => {
-                            const middle = Point.dot(Point.subtract(box.center, origin), axis);
-                            const half = (Math.abs(axis.x) * box.width + Math.abs(axis.y) * box.height) / 2;
-                            return { low: middle - half, high: middle + half };
-                        };
-                        const extent = projected(along);
-                        const spread = projected(across);
-                        const steps: readonly [number, number] = [spread.low / offset.y, spread.high / offset.y];
-                        const first = Math.ceil(Array.min(steps, Number.Order));
-                        const last = Math.floor(Array.max(steps, Number.Order));
-                        const chords = region.clip(
-                            Path.fromPolygons(
-                                last < first
-                                    ? []
-                                    : Array.range(first, last).map((index) => {
-                                          const base = Point.add(origin, Point.scale(across, index * offset.y));
-                                          return [Point.add(base, Point.scale(along, extent.low)), Point.add(base, Point.scale(along, extent.high))];
-                                      }),
-                                false,
-                            ),
-                        );
-                        const phase = Point.subtract(along, Point.scale(across, offset.x / offset.y));
-                        const position = (point: Point) => Point.dot(Point.subtract(point, origin), phase);
-                        return Array.match(dashes, {
-                            onEmpty: () => chords,
-                            onNonEmpty: (pattern) => {
-                                const [period, entries] = Array.mapAccum(pattern, 0, (lead, dash) => [lead + Math.abs(dash), { lead, dash }]);
-                                const runs = chords.contours.flatMap(({ start, segments }) => Option.toArray(Array.last(segments)).map(({ to }) => ({ start, from: position(start), until: position(to) })));
-                                const marks = runs.flatMap((run) => Array.cartesianWith(Array.range(Math.ceil(run.from / period - 1), Math.floor(run.until / period)), entries, (repeat, { lead, dash }) => ({ ...run, begin: repeat * period + lead, dash })));
-                                return Path.fromPolygons(
-                                    marks.flatMap(({ start, from, until, begin, dash }) => {
-                                        const at = (distance: number) => Point.add(start, Point.scale(along, distance - from));
-                                        const low = Math.max(begin, from);
-                                        const drawn = Math.min(begin + dash, until) - low;
-                                        return dash >= 0 && drawn > Numerical.GEOMETRIC_EPSILON * (dash === 0 ? -1 : 1) ? [[at(low), at(low + Math.max(0, drawn))]] : [];
-                                    }),
-                                    false,
-                                );
-                            },
-                        });
-                    }),
-                ),
-        });
+        return Path.concat(
+            ...this.families.map((family) => {
+                const level = region.transform(Transform.translate(Point.scale(family.origin, -1)).compose(Transform.rotate(-family.angle)));
+                return hatched(level, family).transform(Transform.rotate(family.angle).compose(Transform.translate(family.origin)));
+            }),
+        );
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const between = <A>(low: number, high: number, make: (index: number) => A): readonly A[] => globalThis.Array.from({ length: Math.floor(high) - Math.ceil(low) + 1 }, (_, step) => make(Math.ceil(low) + step));
+
+const hatched = (region: Region, { offset, dashes }: typeof Family.Type): Path =>
+    Option.match(region.bounds(), {
+        onNone: () => Path.empty,
+        onSome: ({ minX, minY, maxX, maxY, magnitude }) => {
+            const lines = between(Math.min(minY / offset.y, maxY / offset.y), Math.max(minY / offset.y, maxY / offset.y), (index) => [Point.of(minX, index * offset.y), Point.of(maxX, index * offset.y)]);
+            const chords = Array.chunksOf(lines, Math.sqrt(lines.length)).flatMap((group) => region.clip(Path.fromPolygons(group, { closed: false })).toPolygons());
+            const [period, pattern] = Array.mapAccum(dashes, 0, (lead, dash) => [lead + Math.abs(dash), { lead, dash }]);
+            const drawn = ([from = Point.zero, to = from]: readonly Point[]) => {
+                const phase = (from.y * offset.x) / offset.y;
+                return between(Math.floor((from.x - phase) / period), (to.x - phase) / period, (repeat) => phase + repeat * period)
+                    .flatMap((start) => pattern.map(({ lead, dash }) => ({ dash, low: Math.max(start + lead, from.x), high: Math.min(start + lead + dash, to.x) })))
+                    .filter(({ dash, low, high }) => (dash === 0 ? high >= low : high - low > Path.Tolerance.binary32(magnitude)))
+                    .map(({ low, high }) => [Point.of(low, from.y), Point.of(high, from.y)]);
+            };
+            return Path.fromPolygons(dashes.length === 0 ? chords : chords.flatMap(drawn), { closed: false });
+        },
+    });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

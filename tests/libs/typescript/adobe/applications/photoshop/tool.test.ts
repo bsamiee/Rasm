@@ -14,7 +14,7 @@ const BRUSH = new PhotoshopTool({ id: 'paintbrushTool', label: 'Brush', classId:
 const OPTIONS = { _obj: 'brushOptions', smoothing: true, opacity: 54, name: 'Architectural', size: { _unit: 'pixelsUnit', _value: 19 }, mode: { _enum: 'blendMode', _value: 'normal' }, advanced: { _obj: 'dynamics', scatter: { _unit: 'percentUnit', _value: 37 }, jitter: 4 }, unknown: { note: 'not an ActionObject' } };
 
 const draw = (stroke: Parameters<PhotoshopTool['draw']>[0]) => Effect.flatMap(PhotoshopTool.active, (tool) => tool.draw(stroke));
-const holdPaths = ({ document }: FakePhotoshop['Service']) => {
+const fakePathItems = ({ document }: FakePhotoshop['Service']) => {
     const strokePath = vi.fn<(tool: string, pressure: boolean) => Promise<void>>(() => Promise.resolve());
     const original = { name: 'paintbrushTool 0' };
     const paths = new Map([[original.name, original]]);
@@ -156,14 +156,14 @@ FakePhotoshop.suite('PhotoshopTool', (it) => {
                     ],
                     modifiers,
                 }),
-                { member: 'Selection.selectRectangle', approximated: [] },
+                { member: 'Selection.selectRectangle', approximated: ['feather of the tool', 'smoothing of the tool'] },
             );
-            assert.deepStrictEqual(document.selection.selectRectangle.mock.calls, [[{ left: 19, top: 23, right: 95, bottom: 83 }, mode]]);
+            assert.deepStrictEqual(document.selection.selectRectangle.mock.calls, [[{ left: 19, top: 23, right: 95, bottom: 83 }, mode, undefined, undefined]]);
         }),
     );
 
     it.effect(
-        'selects an ellipse through its own member, and a lasso polygon through every point of the drag',
+        'selects an ellipse through its own member and a lasso polygon through every point of the drag, with the edge a caller states',
         Effect.fnUntraced(function* () {
             const { core, document } = yield* FakePhotoshop;
             core.getActiveTool.mockResolvedValueOnce({ classId: 'marqueeEllipTool', key: 'ellipse', title: 'Ellipse' }).mockResolvedValueOnce({ classId: 'lassoTool', key: 'lasso', title: 'Lasso' });
@@ -172,6 +172,8 @@ FakePhotoshop.suite('PhotoshopTool', (it) => {
                     [12, 17],
                     [75, 36],
                 ],
+                feather: 2.5,
+                antiAlias: false,
             });
             const polygon = yield* draw({
                 points: [
@@ -180,9 +182,16 @@ FakePhotoshop.suite('PhotoshopTool', (it) => {
                     [24, 10],
                 ],
                 modifiers: ['shift'],
+                feather: 0,
             });
-            assert.deepStrictEqual([ellipse.member, polygon.member], ['Selection.selectEllipse', 'Selection.selectPolygon']);
-            assert.deepStrictEqual(document.selection.selectEllipse.mock.calls, [[{ left: 12, top: 17, right: 75, bottom: 36 }, 'set']]);
+            assert.deepStrictEqual(
+                [ellipse, polygon],
+                [
+                    { member: 'Selection.selectEllipse', approximated: [] },
+                    { member: 'Selection.selectPolygon', approximated: ['smoothing of the tool'] },
+                ],
+            );
+            assert.deepStrictEqual(document.selection.selectEllipse.mock.calls, [[{ left: 12, top: 17, right: 75, bottom: 36 }, 'set', 2.5, false]]);
             assert.deepStrictEqual(document.selection.selectPolygon.mock.calls, [
                 [
                     [
@@ -191,6 +200,8 @@ FakePhotoshop.suite('PhotoshopTool', (it) => {
                         { x: 24, y: 10 },
                     ],
                     'addTo',
+                    0,
+                    undefined,
                 ],
             ]);
             assert.isEmpty(document.selection.selectRectangle.mock.calls);
@@ -223,7 +234,6 @@ FakePhotoshop.suite('PhotoshopTool', (it) => {
             const first = new app.Layer(37, document);
             const second = new app.Layer(54, document);
             const unselected = new app.Layer(68, document);
-            document.layers = [first, second, unselected];
             document.activeLayers = [first, second];
             const receipt = yield* draw({
                 points: [
@@ -246,7 +256,7 @@ FakePhotoshop.suite('PhotoshopTool', (it) => {
         Effect.fnUntraced(function* ({ pressure, taper, approximated }) {
             const photoshop = yield* FakePhotoshop;
             photoshop.core.getActiveTool.mockResolvedValue({ classId: 'paintbrushTool', key: 'brush', title: 'Brush' });
-            const { add, strokePath, original } = holdPaths(photoshop);
+            const { add, strokePath, original } = fakePathItems(photoshop);
             const receipt = yield* draw({
                 points: [
                     [17, 23, 0.25],
@@ -278,7 +288,7 @@ FakePhotoshop.suite('PhotoshopTool', (it) => {
         Effect.fnUntraced(function* () {
             const photoshop = yield* FakePhotoshop;
             photoshop.core.getActiveTool.mockResolvedValue({ classId: 'paintbrushTool', key: 'brush', title: 'Brush' });
-            const { strokePath, original } = holdPaths(photoshop);
+            const { strokePath, original } = fakePathItems(photoshop);
             const cause = new Error('stroke refused');
             strokePath.mockRejectedValue(cause);
             const failed = yield* Effect.flip(

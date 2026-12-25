@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-indesign",
     "private": true,
-    "description": "@rasm/indesign suites over object resolution, property reads and writes, find/change, text settings and adjustments, preflight, PNG renders, workspace controls, do script bodies, and shortcut sets",
+    "description": "@rasm/indesign suites over object resolution, property reads and writes, find/change, text settings and adjustments, preflight, PNG renders, interface controls, do script bodies, and shortcut sets",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"

@@ -1,4 +1,4 @@
-import { Chart } from '@rasm/web-charts/chart';
+import { chart } from '@rasm/web-charts/chart';
 import { rect } from '@tanstack/charts/rect';
 import { scaleLinear } from '@tanstack/charts/scales/linear';
 import { defineChart } from '@tanstack/charts/scene';
@@ -11,7 +11,7 @@ import { examplePage } from '#/fixtures/example-page';
 
 const Durations = Schema.Array(Schema.Finite);
 
-const HistogramChart = Chart.of({
+const HistogramChart = chart({
     name: 'HistogramChart',
     data: Durations,
     definition: (samples, { format }) => {

@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { assert, it } from '@effect/vitest';
 import { Mushaf } from '@quran.ws/text';
-import { Digits } from '@rasm/format/digits';
+import { Digits } from '@rasm/intl/digits';
 import { Corpus } from '@rasm/quran/corpus';
 import { QuranError } from '@rasm/quran/errors';
 import { SearchError } from '@rasm/search/errors';

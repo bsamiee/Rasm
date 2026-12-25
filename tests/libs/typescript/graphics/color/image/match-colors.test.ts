@@ -3,7 +3,7 @@ import { Color } from '@rasm/color/color';
 import { matchColors } from '@rasm/color/image/match-colors';
 import { Raster } from '@rasm/color/image/raster';
 import { spaces } from 'colorjs.io/fn';
-import { Result } from 'effect';
+import { Array, Result } from 'effect';
 import { deviations } from '#/deviations';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -59,7 +59,21 @@ describe(matchColors, () => {
         );
     });
 
-    it('takes a picture of one color to the middle of its reference, and a color beside it no further apart', () => {
+    it('reads the same look out of a large picture, however its colors repeat and however little of it is visible', () => {
+        const repeated = (pixels: typeof SOURCE | typeof REFERENCE) => Array.makeBy(4096, () => pixels).flat();
+        const hidden = Array.makeBy(2 ** 18, () => [0.9, 0.3, -0.3] as const);
+        const match = Result.getOrThrow(matchColors(picture(repeated(SOURCE), hidden), picture(repeated(REFERENCE)))).transform();
+        assert.deepStrictEqual(
+            deviations(
+                SOURCE.flatMap((lab) => [...match(Color.of(spaces.OKLab, lab)).coords]),
+                COLOR_MATCHER.flat(),
+                1 / 255,
+            ),
+            [],
+        );
+    });
+
+    it('takes a picture of one color to the middle of its reference', () => {
         const flat = Result.getOrThrow(
             matchColors(
                 picture([

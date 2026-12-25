@@ -10,8 +10,8 @@ import { Case } from 'effect/ui/testing';
 const Room = Schema.Struct({ id: Schema.String, title: Schema.String });
 
 const Props = Schema.Struct({
-    enter: Presence.Offset,
-    exit: Presence.Offset,
+    enter: Presence.Keyframe,
+    exit: Presence.Keyframe,
     stagger: Schema.optionalKey(Schema.Literals(['first', 'last', 'center', 'edges'])),
     wait: Schema.optionalKey(Schema.Boolean),
     appear: Schema.optionalKey(Schema.Boolean),

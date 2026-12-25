@@ -1,4 +1,4 @@
-import { Host } from '@rasm/darwin/host';
+import { DarwinHost } from '@rasm/darwin/host';
 import { Action } from '@rasm/macos-automation/action';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import { Installation } from '@rasm/macos-automation/application/installation';
@@ -15,6 +15,7 @@ import { omitDefault } from '@rasm/macos-automation/omit-default';
 import { AutomationRpcs } from '@rasm/macos-automation/rpcs';
 import { Annotations } from '@rasm/mcp/annotations';
 import { Handle } from '@rasm/mcp/handle';
+import { LogFile } from '@rasm/telemetry/logs/log-file';
 import { Array, Context, Option, Record, Schema, SchemaGetter, SchemaTransformation, Struct } from 'effect';
 import { Tool, Toolkit } from 'effect/ai';
 
@@ -48,7 +49,7 @@ const Key = Schema.Union([Schema.String, Shortcut.KeyCode])
     .pipe(Schema.decodeTo(Shortcut.fields.key, { decode: SchemaGetter.passthrough(), encode: SchemaGetter.passthrough() }));
 const HoldModifiers = Schema.Array(Shortcut.Modifier).check(Schema.isMinLength(1)).pipe(Schema.refine(Array.isReadonlyArrayNonEmpty));
 const Position = Schema.Union([ActionTarget, Sample]);
-const Movie = ApplicationCatalog.Location.check(Schema.makeFilter((url: URL) => url.protocol === 'file:', { expected: 'absolute file path or file URL' }));
+const FileLocation = ApplicationCatalog.Location.check(Schema.makeFilter((url: URL) => url.protocol === 'file:', { expected: 'absolute file path or file URL' }));
 const Wait = Schema.Finite.check(Schema.isGreaterThan(0)).pipe(Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis));
 const timing = {
     hold: Schema.optionalKey(Action.PointerInput.fields.hold.schema.pipe(Schema.annotateEncoded({ description: 'Milliseconds from down to up' }))),
@@ -93,7 +94,7 @@ const Step = Schema.Union([
             _tag: Schema.tagDefaultOmit(fields._tag.schema.literal),
             at: ActionTarget,
             action: fields.action.annotate({ description: 'Accessibility action inspect prints, press when absent' }),
-            to: fields.to.annotate({ description: 'Value set, dates in ISO 8601, choices by option label, window frames as [[x, y], [width, height]]; text on the clipboard reference copies it' }),
+            to: Schema.optionalKey(Schema.Union([InterfaceElement.Scalar, ...Record.values(Struct.evolve(Action.Copied.cases, { files: (files) => files.mapFields(Struct.assign({ urls: Schema.NonEmptyArray(FileLocation) })), image: (image) => image.mapFields(Struct.assign({ data: Schema.Uint8ArrayFromBase64 })) }))])).annotate({ description: 'Value set, dates in ISO 8601, choices by option label, window frames as [[x, y], [width, height]]. On the clipboard reference it is copied: text, text with its HTML, files by path, or a picture in base64.' }),
             range: fields.range.annotate({ description: 'Text selected, or replaced by to, as { location, length } or itself' }),
             from: fields.from.annotate({ description: 'First macOS route allowed for the action.' }),
         }),
@@ -106,7 +107,7 @@ const Rectangle = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Sch
 
 // --- [RESULTS]
 
-const ReportedPressure = Host.Pressure.mapFields(
+const ReportedPressure = DarwinHost.Pressure.mapFields(
     Struct.evolve({
         memory: (memory) => memory.mapFields(Struct.evolve({ pressure: (level) => omitDefault(level, 'DISPATCH_MEMORYPRESSURE_NORMAL') })),
         thermal: (level) => omitDefault(level, 'kOSThermalPressureLevelNominal'),
@@ -129,11 +130,11 @@ const ShownElement: Schema.Codec<ShownElement, Schema.Json> = Schema.Union([
     Schema.Struct({ ...Struct.omit(InterfaceElement.cases.option.fields, ['children', ...HIDDEN.option]), _tag: Schema.tagDefaultOmit(InterfaceElement.cases.option.fields._tag.schema.literal), children: shownChildren }),
 ]);
 const ShownTree = InterfaceTree.mapFields(Struct.assign({ elements: shownChildren }));
-const Pasteboard = Action.Pasteboard.mapFields(Struct.omit(['locator']));
+const Pasteboard = Action.Pasteboard.mapFields(({ content, ...fields }) => ({ ...Struct.omit(fields, ['locator']), content: Schema.optionalKey(Schema.Union(Record.values(Struct.evolve(content.schema.cases, { image: (image) => image.mapFields(Struct.omit(['data'])) })))) }));
 const ListedInstance = Instance.mapFields(Struct.omit(['usage', 'powerAssertions']));
 const tree = ShownTree.pipe(Schema.revealCodec, Schema.optionalKey);
 const RememberedItem = Schema.Struct({ ref: InterfaceElement.Ref, kind: Schema.Union([InterfaceMap.Entry.fields.container.fields.kind, InterfaceMap.Entry.fields.controls.value.fields.kind]), label: Schema.optionalKey(Schema.String), value: Schema.optionalKey(InterfaceElement.Scalar) });
-const LogRecord = Schema.Struct({ timestamp: Schema.DateTimeUtcFromString, severity_text: Schema.String, scope: Schema.optionalKey(Schema.String), body: Schema.String, attributes: Schema.optionalKey(Schema.JsonObject) });
+const LogRecord = LogFile.Line.mapFields(Struct.omit(['severity_number', 'trace_flags', 'resource']));
 const decodeRecord = Schema.decodeOption(Schema.fromJsonString(LogRecord));
 const LogLine = Schema.Union([LogRecord, Schema.String]).pipe(Schema.decodeTo(Schema.String, { decode: encodeOnly, encode: SchemaGetter.transform((line: string) => Option.getOrElse(decodeRecord(line), () => line)) }));
 
@@ -158,7 +159,7 @@ const parameters = (shown: Schema.Literals<readonly (typeof ViewSubject.literals
         text: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Reads on-screen text with clickable coordinates' })),
         duration: Schema.optionalKey(Capture.fields.mode.cases.recording.fields.duration.pipe(Schema.annotateEncoded({ description: 'Milliseconds of recording, returned as key frames' }))),
         keyFrameLimit: Schema.optionalKey(Capture.fields.mode.cases.recording.fields.keyFrameLimit.annotate({ description: 'Maximum key frames, 1 the last state' })),
-        movie: Schema.optionalKey(Movie.pipe(Schema.annotateEncoded({ description: 'Path the recording is also written to, .mov or .mp4' }))),
+        movie: Schema.optionalKey(FileLocation.pipe(Schema.annotateEncoded({ description: 'Path the recording is also written to, .mov or .mp4' }))),
     }).check(
         Schema.makeFilter(({ of, id, in: within, space, annotations = false, text = false, duration, keyFrameLimit, movie }) =>
             refusals({
@@ -257,15 +258,15 @@ const inspect = Tool.make('inspect', {
     ...toolOptions,
 }).annotateMerge(Context.make(Tool.Readonly, true).pipe(Context.add(Annotations.AlwaysLoad, true), Context.add(Annotations.Instructions, ['Search with inspect find before opening a menu or dialog, act takes each ref or path it prints.'])));
 
-const clipboard = Tool.make('clipboard', { description: 'Reads the clipboard with the reference a press step takes as to, copying its text', success: Schema.Struct({ clipboard: Pasteboard.mapFields(Struct.assign({ ref: InterfaceElement.Ref })), ...hostState }), ...toolOptions }).annotate(Tool.Readonly, true);
+const clipboard = Tool.make('clipboard', { description: 'Reads the clipboard (text, text with its HTML, files, or a picture shown as an image) with its reference. A press step at that reference copies what to holds.', success: Schema.Struct({ clipboard: Pasteboard.mapFields(Struct.assign({ ref: InterfaceElement.Ref })), ...hostState }), ...toolOptions }).annotate(Tool.Readonly, true);
 const act = Tool.make('act', {
     description: 'Runs steps in the target application in order until a step fails, goes unanswered, or the application exits. Use at for an element action, pointer for a position or gesture, and text or key for typing or a shortcut.',
     parameters: Schema.Struct({
         steps: Schema.Array(Step).check(Schema.isMinLength(1)),
         through: Action.fields.through.annotate({ description: 'Last macOS route allowed for this call. Use window to allow targeted window input while excluding temporary focus.' }),
         record: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Returns key frames of the run' })),
-        movie: Schema.optionalKey(Movie.pipe(Schema.annotateEncoded({ description: 'Path the run is recorded to beside its key frames, .mov or .mp4, a recording begun at a later step taking its index as suffix' }))),
-        observe: Action.fields.observe.annotate({ description: 'Requests diagnostics on failed or stalled runs, files written, the front for a step that needs its application there, pixel change, or pasteboard metadata. Choose pasteboardText to also request readable text.' }),
+        movie: Schema.optionalKey(FileLocation.pipe(Schema.annotateEncoded({ description: 'Path the run is recorded to beside its key frames, .mov or .mp4, a recording begun at a later step taking its index as suffix' }))),
+        observe: Action.fields.observe.annotate({ description: 'Requests diagnostics on failed or stalled runs, files written, the front for a step that needs its application there, pixel change, or pasteboard metadata. Choose pasteboardText to also request what was copied.' }),
     }),
     success: Schema.Struct({
         steps: Schema.Array(Schema.Struct({ index: Schema.Natural, opener: omitDefault(Schema.Boolean, false), outcome: Action.Outcome.fields.outcomes.value })),

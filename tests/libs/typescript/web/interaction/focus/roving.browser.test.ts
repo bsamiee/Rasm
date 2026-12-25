@@ -209,7 +209,7 @@ it.live(
         yield* focused(cell('Section'));
         yield* keys('{Delete}{ArrowRight}');
         yield* Effect.promise(() => expect.element(cell('Section')).not.toBeInTheDocument());
-        assert.strictEqual(document.activeElement === document.body, false);
+        yield* Effect.promise(() => expect.poll(() => document.activeElement === document.body).toBe(false));
     }),
 );
 
@@ -237,6 +237,22 @@ it.live(
         yield* keys('{End}');
         yield* focused(row('A500'));
         yield* keys('{Home}{ArrowUp}');
+        yield* focused(row('A1'));
+    }),
+);
+
+it.live(
+    'goes to the row a key asked for though the next key comes before it is drawn',
+    Effect.fnUntraced(function* () {
+        const { keys, focused } = yield* openCase(RovingFocusCases.register);
+        const row = (id: string) => page.getByRole('option', { name: id, exact: true });
+        yield* keys('{Tab}{End}');
+        yield* focused(row('A500'));
+        yield* Effect.sync(() =>
+            ['Home', 'ArrowUp'].forEach((key) => {
+                document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+            }),
+        );
         yield* focused(row('A1'));
     }),
 );

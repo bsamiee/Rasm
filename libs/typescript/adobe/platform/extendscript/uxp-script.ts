@@ -1,9 +1,9 @@
 import { UxpManifest } from '@rasm/uxp/manifest';
-import { ScriptEngine } from '#/script-engine';
+import { ScriptCompiler } from '#/script-compiler';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const UxpScript = new ScriptEngine({ targets: UxpManifest.engine, awaits: true });
+const UxpScript = new ScriptCompiler({ targets: UxpManifest.engine, async: true });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

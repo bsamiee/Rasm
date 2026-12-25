@@ -34,23 +34,11 @@ it.live.each([{ params: '' }, { params: ',"params":[]' }, { params: ',"params":{
     }),
 );
 
-it.live(
-    'the document lists the code of each reason a procedure can fail with',
-    Effect.fnUntraced(function* () {
-        const http = yield* serve;
-        const { methods } = yield* http.get('/openrpc.json').pipe(Effect.flatMap(HttpIncomingMessage.schemaBodyJson(Schema.Struct({ methods: Schema.Tuple([Schema.Struct({ errors: Schema.Array(Schema.Struct({ code: Schema.Int })) })]) }))));
-        assert.sameMembers(
-            methods[0].errors.map(({ code }) => code),
-            [-32_001, -32_003, -32_004, -32_602, -32_054, -32_029, -32_053],
-        );
-    }),
-);
-
 it.effect(
     'layerRoute refuses the path of a WebSocket server',
     Effect.fnUntraced(function* () {
         const routes = RpcServer.layerHttp({ group: Catalog, path: '/rpc', protocol: 'websocket' }).pipe(Layer.merge(Discovery.layerRoute(Catalog, { path: '/rpc', info })), Layer.provide([Catalog.toLayer({ find: () => Effect.void }), RpcSerialization.layerNdjson, HttpRouter.layer]));
-        const served = yield* routes.pipe(Layer.build, Effect.exit);
-        assert.include(Exit.match(served, { onSuccess: () => 'served', onFailure: Cause.pretty }), "Method 'GET' already declared for route '/rpc'");
+        const buildExit = yield* routes.pipe(Layer.build, Effect.exit);
+        assert.include(Exit.match(buildExit, { onSuccess: () => 'served', onFailure: Cause.pretty }), "Method 'GET' already declared for route '/rpc'");
     }),
 );

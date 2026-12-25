@@ -1,11 +1,11 @@
 import type { ESTree } from '@oxlint/plugins';
-import { Nodes } from '#/ast/nodes';
+import { Node } from '#/ast/node';
 import { defineRules } from '#/define-rules';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isAssertion = Nodes.is('TSAsExpression', 'TSTypeAssertion');
-const chained = (node: ESTree.TSAsExpression | ESTree.TSTypeAssertion) => !Nodes.isConst(node.typeAnnotation) && isAssertion(node.expression) && !isAssertion(node.parent) && { node, messageId: 'chain' as const };
+const isAssertion = Node.is('TSAsExpression', 'TSTypeAssertion');
+const chained = (node: ESTree.TSAsExpression | ESTree.TSTypeAssertion) => !Node.isConst(node.typeAnnotation) && isAssertion(node.expression) && !isAssertion(node.parent) && { node, messageId: 'chain' as const };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -17,23 +17,23 @@ const annotations = defineRules(import.meta.url, {
         messages: { erased: { fix: 'Remove the broad annotation. Let the literal supply its keys and use satisfies to check a required contract' } },
         check: {
             VariableDeclarator: (declarator) => {
-                const node = Nodes.as(Nodes.annotation(Nodes.constant(declarator)?.id), 'TSUnknownKeyword', 'TSObjectKeyword');
-                return node !== undefined && Nodes.is('ObjectExpression', 'ArrayExpression')(declarator.init) && { node, messageId: 'erased', to: [{ range: node.parent.range, text: '' }] };
+                const node = Node.as(Node.annotation(Node.constant(declarator)?.id), 'TSUnknownKeyword', 'TSObjectKeyword');
+                return node !== undefined && Node.is('ObjectExpression', 'ArrayExpression')(declarator.init) && { node, messageId: 'erased', to: [{ range: node.parent.range, text: '' }] };
             },
         },
     },
     'no-readonly-wrapper': {
         type: 'problem',
-        description: 'Report `Readonly` around an inline array or tuple type',
+        description: 'Report `Readonly` around an inline tuple type or an array already marked `readonly`',
         messages: { sequence: { fix: 'Write the array or tuple as `readonly` directly' } },
         check: {
             'TSTypeReference[typeName.name="Readonly"][typeArguments.params.length=1]': (node, program) => {
-                const reference = Nodes.as(node, 'TSTypeReference');
+                const reference = Node.as(node, 'TSTypeReference');
                 const sequence = program.isGlobal(reference?.typeName, 'Readonly') ? reference?.typeArguments?.params[0] : undefined;
                 const isMarked = sequence?.type === 'TSTypeOperator' && sequence.operator === 'readonly';
-                const [open, close] = Nodes.owner(node, 'TSArrayType', 'elementType') !== undefined || Nodes.owner(node, 'TSIndexedAccessType', 'objectType') !== undefined ? ['(', ')'] : ['', ''];
+                const [open, close] = Node.owner(node, 'TSArrayType', 'elementType') !== undefined || Node.owner(node, 'TSIndexedAccessType', 'objectType') !== undefined ? ['(', ')'] : ['', ''];
                 return (
-                    (isMarked || sequence?.type === 'TSArrayType' || sequence?.type === 'TSTupleType') && {
+                    (isMarked || sequence?.type === 'TSTupleType') && {
                         node,
                         messageId: 'sequence',
                         to: [

@@ -11,8 +11,8 @@ const declarations = (nodes: readonly ChildNode[], scope = ''): readonly string[
     nodes.flatMap(
         Match.type<ChildNode>().pipe(
             Match.when({ type: 'decl' }, ({ prop, value }): readonly string[] => [`${scope}${prop}: ${value}`]),
-            Match.when({ type: 'rule' }, ({ selector, nodes: held }) => declarations(held, `${scope}${selector} `)),
-            Match.when({ type: 'atrule' }, ({ name, params, nodes: held = [] }) => declarations(held, `@${name} ${params} `)),
+            Match.when({ type: 'rule' }, ({ selector, nodes: children }) => declarations(children, `${scope}${selector} `)),
+            Match.when({ type: 'atrule' }, ({ name, params, nodes: children = [] }) => declarations(children, `@${name} ${params} `)),
             Match.orElse(() => []),
         ),
     );
@@ -75,9 +75,9 @@ describe(IconTheme, () => {
     });
 
     it.each([
-        { stated: 'no mode, as pairs beside the paints both modes share', mode: undefined, declared: ['svg:root color-scheme: light dark', 'svg color: light-dark(rgba(0, 0, 0), rgba(255, 255, 255))', '.steady fill: rgba(255, 255, 255)'] },
-        { stated: 'the dark mode alone', mode: 'dark', declared: ['svg color: rgba(255, 255, 255)', '.steady fill: rgba(255, 255, 255)'] },
-    ] as const)('declares an adaptive theme for $stated', ({ mode, declared }) => {
+        { output: 'no mode, as pairs beside the paints both modes share', mode: undefined, declared: ['svg:root color-scheme: light dark', 'svg color: light-dark(rgba(0, 0, 0), rgba(255, 255, 255))', '.steady fill: rgba(255, 255, 255)'] },
+        { output: 'the dark mode alone', mode: 'dark', declared: ['svg color: rgba(255, 255, 255)', '.steady fill: rgba(255, 255, 255)'] },
+    ] as const)('declares an adaptive theme for $output', ({ mode, declared }) => {
         assert.deepStrictEqual(declarations(parse(IconTheme.of(INVERTED, { steady: { fill: WHITE } }).toCss(mode)).nodes), declared);
     });
 

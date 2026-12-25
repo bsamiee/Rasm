@@ -29,6 +29,12 @@ describe(Chromaticity, () => {
         assert.deepStrictEqual(deviations(uv, [0.1978, 0.4683], 1e-4), []);
     });
 
+    it('gives a stimulus without luminance the chromaticity of D65, so it still has a color', () => {
+        const chromaticity = Chromaticity.of(Color.of(spaces.XYZ_D65, [0.5, 0, 0.5]));
+        assert.deepStrictEqual(deviations([chromaticity.x, chromaticity.y], [0.3127, 0.329], 1e-4), []);
+        assert.deepStrictEqual(deviations(chromaticity.toColor(1).coords, [0.95047, 1, 1.08883], 1e-3), []);
+    });
+
     it('reads a monochromatic stimulus from the CIE 1931 table and back to its wavelength', () => {
         const tabulated = [0.51205, 1, 0.00575] as const;
         assert.deepStrictEqual(deviations(Option.getOrThrow(Chromaticity.fromWavelength(555)).toColor().coords, tabulated, 1e-4), []);

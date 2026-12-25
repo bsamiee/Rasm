@@ -25,6 +25,7 @@ const drivingApplications = Server.useSync(({ uri }) =>
 - Use \`at\` in place of \`pointer\` where a control has an Accessibility action, as the application takes it in the background
 - Steps run in order and stop at the first one that fails or goes unanswered
 - \`unanswered\` and \`unansweredMayHaveRun\` leave open whether a step ran. Read the control again before the next step
+- \`unresponsive\` states how long the application has taken no input, and \`circuitOpen\` how long every call to it is refused. Wait that long before the next call
 - \`through: "window"\` keeps steps from giving the target focus for a moment. \`from: "focused"\` asks for that focus at once
 
 ## [03]-[CANVAS_AND_POINTS]

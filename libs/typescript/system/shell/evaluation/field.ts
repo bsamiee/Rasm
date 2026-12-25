@@ -1,4 +1,4 @@
-import { Array, Data, Effect, Formatter, Glob, HashSet, Option, Path, Predicate, Redacted, String, Struct } from 'effect';
+import { Array, Data, Effect, Equal, Formatter, Glob, Hash, HashSet, Option, Path, Predicate, Redacted, String, Struct } from 'effect';
 import { Origin } from '#/evaluation/origin';
 import type { splitFields } from '#/evaluation/split-fields';
 import type { Dialect } from '#/syntax/dialect';
@@ -51,6 +51,16 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
             return paths ? Matching.Paths({ glob, unmatched }) : Matching.Strings({ glob });
         };
         return new Field({ pieces, matching: globbed || (options.nocasematch && Option.contains(target, 'Strings')) ? Option.some(compiled()) : Option.none() });
+    }
+
+    // --- [IDENTITY]
+
+    [Hash.symbol](): number {
+        return Hash.structureKeys(this, ['pieces', 'matching']);
+    }
+
+    [Equal.symbol](that: Equal.Equal): boolean {
+        return that instanceof Field && Equal.equals(this.pieces, that.pieces) && Equal.equals(this.matching, that.matching);
     }
 
     // --- [READING]

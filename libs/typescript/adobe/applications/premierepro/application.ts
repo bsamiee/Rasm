@@ -19,19 +19,30 @@ class PremierePro extends Context.Service<PremierePro>()('@rasm/premierepro/appl
 
     static readonly activeProject = PremierePro.use(({ Project: projects }) => Effect.tryPromise({ try: () => projects.getActiveProject(), catch: ObjectModelError.refused('active project') })).pipe(Effect.map((project: Project | null) => Option.fromNullOr(project)));
     static readonly snapshot = Effect.gen(function* () {
-        const project = yield* PremierePro.activeProject;
-        const sequences = yield* Option.match(project, { onNone: () => Effect.succeed(Array.empty<Sequence>()), onSome: (open) => Effect.tryPromise({ try: () => open.getSequences(), catch: ObjectModelError.refused(`sequences of project ${open.name}`) }) });
+        const [{ Project: projects }, project] = yield* Effect.all([PremierePro, PremierePro.activeProject]);
         const active = Option.getOrUndefined(project);
-        const containment = new Containment({ project: active }, { project: Containment.kind({ property: (root: { readonly project: Project | undefined }) => root.project }), sequence: Containment.kind({ items: () => sequences, key: { guid: Struct.get('guid') }, owner: () => active }) });
+        const sequencesOf = (open: Project) => Effect.tryPromise({ try: () => open.getSequences(), catch: ObjectModelError.refused(`sequences of project ${open.name}`) });
+        const sequences = yield* Option.match(project, { onNone: () => Effect.succeed(Array.empty<Sequence>()), onSome: sequencesOf });
+        const open = yield* Effect.try({ try: () => projects.getOpenProjects(), catch: ObjectModelError.refused('open projects') });
+        const [others] = yield* Effect.partition(
+            open.filter(({ guid }) => guid.toString() !== active?.guid.toString()),
+            sequencesOf,
+            { concurrency: 'unbounded' },
+        );
+        const held = new Map([...others.flat(), ...sequences].map((sequence) => [sequence.guid.toString(), sequence]));
+        const containment = new Containment(
+            { project: active },
+            { project: Containment.kind({ property: (root: { readonly project: Project | undefined }) => root.project }), sequence: Containment.kind({ items: () => sequences, key: { guid: Struct.get('guid') }, by: { guid: (_, guid) => held.get(`${guid}`) }, owner: () => active }) },
+        );
         return { containment, sequences };
     });
 
     static readonly resolveSequence = Effect.fnUntraced(function* (target: Specifier) {
-        const { containment, sequences } = yield* PremierePro.snapshot;
-        const found = yield* containment.resolve(target);
-        return yield* Effect.fromOption(
-            Array.findFirst(sequences, (held) => held === found),
-            SearchError.from({ _tag: 'Missing' }, 'sequence', { query: target.path }),
+        const { containment } = yield* PremierePro.snapshot;
+        return yield* Effect.filterOrFail(
+            containment.resolve(target),
+            (found): found is Sequence => Predicate.hasProperty(found, 'getPlayerPosition' satisfies keyof Sequence),
+            () => SearchError.from({ _tag: 'Missing' }, 'sequence', { query: target.path })(),
         );
     });
 

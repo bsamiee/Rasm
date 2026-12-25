@@ -106,8 +106,8 @@ describe(SpriteSheet, () => {
         'leaves out what runs a script, and keeps attributes a rule selects by',
         Effect.fnUntraced(function* () {
             const { elements } = yield* drawn({ mark: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" onclick="boom()" data-state="on"><script>boom()</script><a href="javascript:boom()"><rect onload="boom()" data-part="lid"/></a></svg>' });
-            const held = elements.filter(({ localName }) => localName !== 'svg').map(({ localName, attributes }) => ({ localName, attributes: Struct.omit(attributes, ['id', 'viewBox']) }));
-            assert.deepStrictEqual(held, [
+            const contents = elements.filter(({ localName }) => localName !== 'svg').map(({ localName, attributes }) => ({ localName, attributes: Struct.omit(attributes, ['id', 'viewBox']) }));
+            assert.deepStrictEqual(contents, [
                 { localName: 'symbol', attributes: { 'data-state': 'on' } },
                 { localName: 'a', attributes: {} },
                 { localName: 'rect', attributes: { 'data-part': 'lid' } },
@@ -118,8 +118,8 @@ describe(SpriteSheet, () => {
     it.effect(
         'draws each icon from the optical size its width asks for, the largest without one',
         Effect.fnUntraced(function* () {
-            const sized = (side: number) => Master.parse(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${side} ${side}"/>`);
-            const mark = yield* Effect.fromResult(Result.map(Result.all([sized(16), sized(24)]), ([small, large]) => IconFamily.of(small, large)));
+            const parseSquare = (side: number) => Master.parse(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${side} ${side}"/>`);
+            const mark = yield* Effect.fromResult(Result.map(Result.all([parseSquare(16), parseSquare(24)]), ([small, large]) => IconFamily.of(small, large)));
             const [small, largest] = yield* Effect.all([SpriteSheet.create({ mark }, { targetWidth: 16 }), SpriteSheet.create({ mark })]);
             assert.deepStrictEqual(
                 [small, largest].map(({ symbols }) => symbols['mark']?.viewBox),

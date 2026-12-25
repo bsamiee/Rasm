@@ -18,7 +18,7 @@ const poster = {
     ],
     alt: { _tag: 'Described', text: 'Courtyard' },
 } as const satisfies typeof Picture.Still.Type;
-const video = MediaAsset.cases.video.make({ mime: 'video/mp4', width: 1200, height: 800, duration: Duration.seconds(8), type: 'video/mp4; codecs="avc1.640028, mp4a.40.2"', dynamicRange: { _tag: 'Standard' }, hasAudio: true, poster: [] });
+const video = MediaAsset.cases.video.make({ mime: 'video/mp4', width: 1200, height: 800, duration: Duration.seconds(8), type: 'video/mp4; codecs="avc1.640028, mp4a.40.2"', dynamicRange: { _tag: 'Standard' }, poster: [] });
 const videoProps = { video, source: VideoPlayer.Source.cases.Progressive.make({ src: '/walkthrough.mp4' }), poster, active: true, tracks: [{ kind: 'captions', src: '/captions.vtt', srclang: 'en', label: 'English' }] } as const;
 
 const inline = { ...videoProps, presentation: VideoPlayer.Presentation.cases.Inline.make({ label: 'Walkthrough', controls: 'native' }) };

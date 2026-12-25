@@ -1,11 +1,11 @@
 import { Box } from '@rasm/vector/primitives/box';
 import { Transform } from '@rasm/vector/primitives/transform';
-import { Array, type Effect, Option, Predicate, Record, Schema, Struct } from 'effect';
+import { Array, Effect, Option, Predicate, Record, Schema, Struct } from 'effect';
 import type { DisplayList, PageBox, PDFObject, PDFPage, Rotate } from 'mupdf';
 import type { Document } from '#/document';
 import { Mupdf } from '#/engines/mupdf';
 import { PdfObject } from '#/engines/pdf-object';
-import type { PdfError } from '#/errors';
+import { PdfError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -32,7 +32,10 @@ class Page {
     }
 
     use<A>(run: (page: PDFPage, ...access: readonly [...Access, content: PDFPage | DisplayList]) => A, reason?: PdfError['reason']): Effect.Effect<A, PdfError> {
-        return this.document.use(`page ${this.index + 1}`, (...access) => run(this.#load(), ...access, this.#recording ?? this.#load()), reason);
+        return Effect.suspend(() => {
+            const { index } = this;
+            return index < 0 ? PdfError.of({ _tag: 'Missing' }, 'page taken out of its document') : this.document.use(`page ${index + 1}`, (...access) => run(this.#load(), ...access, this.#recording ?? this.#load()), reason);
+        });
     }
 
     get index(): number {
@@ -88,9 +91,8 @@ class Page {
     }
 
     paint(content: (register: (category: 'ColorSpace' | 'ExtGState' | 'Font' | 'Pattern' | 'Properties' | 'Shading' | 'XObject', resource: PDFObject | number) => string, ...access: Access) => string, { behind = false }: { readonly behind?: boolean } = {}): Effect.Effect<void, PdfError> {
-        return this.document.use(`page ${this.index + 1} content`, (...access) => {
-            const [pdf] = access;
-            const owner = this.#load().getObject();
+        return this.use((page, pdf, library, own) => {
+            const owner = page.getObject();
             const drawn = content(
                 (category, given) => {
                     const resource = Predicate.isNumber(given) ? pdf.newIndirect(given) : given;
@@ -111,7 +113,9 @@ class Page {
                     held.put(name, resource);
                     return name;
                 },
-                ...access,
+                pdf,
+                library,
+                own,
             );
             const existing = PdfObject.items(owner.get('Contents'));
             owner.put('Contents', behind ? [pdf.addStream(`q\n${drawn}\nQ\n`, {}), ...existing] : [pdf.addStream('q\n', {}), ...existing, pdf.addStream(`\nQ\nq\n${drawn}\nQ\n`, {})]);

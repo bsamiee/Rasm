@@ -43,7 +43,7 @@ const Metadata = Schema.Struct({
 }).pipe(Schema.fromJsonString);
 
 class UvWorkspace {
-    static readonly #graphs = new WeakMap<object, Map<string, ReturnType<typeof resolved>>>();
+    static readonly #graphs = new WeakMap<object, Map<string, ReturnType<typeof readWorkspace>>>();
     readonly id: string;
     readonly stale: string | undefined;
     readonly members: readonly { readonly id: string; readonly name: string; readonly root: string }[];
@@ -94,18 +94,22 @@ class UvWorkspace {
         const selected = targets.length > 0 ? targets : NxWorkspace.Platform.literals.map((platform): Target => ({ platform }));
         const interpreter = python === undefined ? undefined : minor(python);
         const minorOf = (tag: string) => globalThis.Number(CPYTHON_MINOR.exec(tag)?.groups?.['minor']);
+        const isLoadable = ({ pythons, abis }: { readonly pythons: readonly string[]; readonly abis: readonly string[] }): boolean => {
+            const isStable = abis.includes('abi3') && pythons.some((tag) => minorOf(tag) <= (interpreter ?? 0));
+            return abis.includes('none') ? pythons.some((tag) => /^(?:cp|py)3/v.test(tag)) : interpreter === undefined || isStable || abis.some((abi) => minorOf(abi) === interpreter);
+        };
         const wheels = Record.map(this.resolution, (entry) =>
-            entry.wheels.flatMap(({ filename }) => {
-                const [pythons = [], abis = [], systems = []] = Array.map(
+            entry.wheels
+                .map(({ filename }) =>
                     filename
                         .replace(/\.whl$/v, '')
                         .split('-')
-                        .slice(-3),
-                    (tags) => tags.split('.'),
-                );
-                const loads = abis.includes('none') ? pythons.some((tag) => /^(?:cp|py)3/v.test(tag)) : interpreter === undefined || abis.some((abi) => (abi === 'abi3' ? pythons.some((tag) => minorOf(tag) <= interpreter) : minorOf(abi) === interpreter));
-                return loads ? systems.filter((tag) => !UNSUPPORTED_TAG.test(tag)) : [];
-            }),
+                        .slice(-3)
+                        .map((tags) => tags.split('.')),
+                )
+                .map(([pythons = [], abis = [], systems = []]) => ({ pythons, abis, systems }))
+                .filter(isLoadable)
+                .flatMap(({ systems }) => systems.filter((tag) => !UNSUPPORTED_TAG.test(tag))),
         );
         const pending = (this.stale === undefined ? selected : [])
             .map(({ platform, arch }) => {
@@ -175,16 +179,16 @@ class UvWorkspace {
 
     // --- [READING]
 
-    static readonly read = ({ nxJsonConfiguration, workspaceRoot }: Pick<CreateNodesContext, 'nxJsonConfiguration' | 'workspaceRoot'>, root: string) => UvWorkspace.#graphs.getOrInsertComputed(nxJsonConfiguration, () => new Map()).getOrInsertComputed(join(workspaceRoot, root), () => resolved(workspaceRoot, root));
+    static readonly read = ({ nxJsonConfiguration, workspaceRoot }: Pick<CreateNodesContext, 'nxJsonConfiguration' | 'workspaceRoot'>, root: string) => UvWorkspace.#graphs.getOrInsertComputed(nxJsonConfiguration, () => new Map()).getOrInsertComputed(join(workspaceRoot, root), () => readWorkspace(workspaceRoot, root));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const resolved = (workspaceRoot: string, root: string) => {
+const readWorkspace = (workspaceRoot: string, root: string) => {
     const lock = posix.join(root, LOCK);
     const folder = join(workspaceRoot, root);
     const uv = (...args: readonly string[]) => run(['uv', '--color', 'never', 'workspace', ...args], { cwd: folder, env: { UV_PROJECT_ENVIRONMENT: posix.join(LOCK, 'environment') } });
-    const listed = (...form: readonly string[]) => Effect.map(uv('list', '--project', '.', '--preview', ...form), ({ stdout }) => stdout.split(/\r?\n/v).filter(String.isNonEmpty));
+    const list = (...form: readonly string[]) => Effect.map(uv('list', '--project', '.', '--preview', ...form), ({ stdout }) => stdout.split(/\r?\n/v).filter(String.isNonEmpty));
     return uv('metadata', '--project', '.', '--frozen', '--output-version', 'preview', '--quiet').pipe(
         Effect.flatMap(({ stdout }) => NxWorkspace.decode(Metadata, lock)(stdout)),
         Effect.tap(({ members }) =>
@@ -195,7 +199,7 @@ const resolved = (workspaceRoot: string, root: string) => {
         Effect.map((metadata) => new UvWorkspace(root, metadata)),
         Effect.catchIf(
             (error) => (Predicate.isTagged(error, 'NxError') ? error.reason._tag === 'Mismatch' : Predicate.isTagged(error, 'ExitError') && error.reason._tag === 'Exited' && error.reason.code === 1),
-            ({ message }) => Effect.map(Effect.all([listed(), listed('--paths')], { concurrency: 'unbounded' }), ([names, paths]) => new UvWorkspace(root, { members: Array.zipWith(names, paths, (name, path) => ({ id: path, name, path })), workspace: { path: folder, id: root }, resolution: {} }, message)),
+            ({ message }) => Effect.map(Effect.all([list(), list('--paths')], { concurrency: 'unbounded' }), ([names, paths]) => new UvWorkspace(root, { members: Array.zipWith(names, paths, (name, path) => ({ id: path, name, path })), workspace: { path: folder, id: root }, resolution: {} }, message)),
         ),
         Effect.mapError(NxError.undecodable(lock)),
         Effect.cached,

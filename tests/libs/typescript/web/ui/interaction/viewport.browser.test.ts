@@ -1,5 +1,5 @@
 import 'virtual:@rasm/web-ui/theme.css';
-import '@rasm/web-ui/styles/index.css';
+import '@rasm/web-ui/styles/ui.css';
 import { assert, expect, it } from '@effect/vitest';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
@@ -15,7 +15,7 @@ const DrawingViewport = Html.component({ name: 'DrawingViewport', model: Schema.
     update: ($, event) => $.emit(event),
     view: (h) =>
         Viewport(h, {
-            props: Viewport.Options.make({ step: 2, wheel: 2, bounds: { minimum: 0.5, maximum: 4 }, keys: true }),
+            props: Viewport.Options.make({ step: 2, wheelSpeed: 2, bounds: { minimum: 0.5, maximum: 4 }, keys: true }),
             onEmit: { Changed: (event) => event },
             view: (p) =>
                 h.div.children(

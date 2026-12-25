@@ -34,6 +34,14 @@ testRule('no-joined-path', {
         { name: 'accepts the pathname of an untyped parameter', code: `import { readFile } from 'node:fs/promises'; const load = (url) => readFile(url.pathname);` },
         { name: 'accepts a URL whose href changes first', code: `const url = new URL('file:///before'); const address = url; address.href = 'https://example.test/page'; const key = url.origin + url.pathname;` },
         { name: 'accepts a URL another function can change first', code: `import { readFileSync } from 'node:fs'; const file = new URL('file:///before'); mutate(file); readFileSync(file.pathname);` },
+        ...[
+            ['another URL than the one converted', `(entry, site) => { const path = fileURLToPath(entry); const url = new URL(site); return [path, url.origin + url.pathname]; }`],
+            ['a URL built from a name written after the conversion', `(entry) => { const path = fileURLToPath(entry); entry = 'https://example.test/'; const url = new URL(entry); return [path, url.origin + url.pathname]; }`],
+            ['a URL converted in the other branch', `(entry, isFile) => { const url = new URL(entry); return isFile ? fileURLToPath(url) : url.origin + url.pathname; }`],
+            ['a URL converted behind a condition', `(entry, isFile) => { const url = new URL(entry); if (isFile) { read(fileURLToPath(url)); } return url.origin + url.pathname; }`],
+            ['a URL of another scheme', `(entry) => { const url = new URL(entry); return url.protocol === 'file:' ? url.href : url.origin + url.pathname; }`],
+            ['a URL relative to a converted one', `(entry) => { const root = fileURLToPath(entry); const url = new URL(site, entry); return [root, url.origin + url.pathname]; }`],
+        ].map(([title, code]) => ({ name: `accepts the origin and pathname of ${title}`, code: `import { fileURLToPath } from 'node:url'; const read = ${code};` })),
         { name: 'accepts a web URL resolved against a file base', code: `import { readFile } from 'node:fs/promises'; const url = new URL('https://example.test/data', 'file:///fallback/'); readFile(url.pathname);` },
     ],
     invalid: [
@@ -54,6 +62,12 @@ testRule('no-joined-path', {
                 { messageId: 'origin', line: 5 },
             ],
         },
+        ...[
+            ['fileURLToPath took it', `(entry) => { const url = new URL(entry); const path = fileURLToPath(url); return [path, url.origin + url.pathname]; }`],
+            ['fileURLToPath took its text', `(entry) => { const path = fileURLToPath(entry); const url = new URL(entry); return [path, \`\${url.origin}\${url.pathname}\`]; }`],
+            ['a ternary tests its scheme', `(entry) => { const url = new URL(entry); return url.protocol === 'file:' ? url.origin + url.pathname : url.href; }`],
+            ['a guard tests its scheme with more', `(entry, isOwn) => { const url = new URL(entry); if (isOwn && url.protocol === 'file:') { return url.origin + url.pathname; } }`],
+        ].map(([title, code = '']) => ({ name: `reports the origin and pathname of a URL once ${title}`, code: `${code.includes('fileURLToPath') ? `import { fileURLToPath } from 'node:url';` : ''}\nconst read = ${code};`, errors: [{ messageId: 'origin', line: 2 }] })),
         {
             name: 'reports paths joined from import.meta.dirname via template, concatenation, or slash join, and file:// template URLs',
             code: `const a = \`\${import.meta.dirname}/x\`;\nconst b = import.meta.dirname + "/x";\nconst root = import.meta.dirname;\nconst c = [root, "x"].join("/");\nconst d = \`file://\${path}\`;`,

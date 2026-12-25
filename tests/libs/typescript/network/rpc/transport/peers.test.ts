@@ -4,9 +4,11 @@ import { assertNone, assertTrue } from '@effect/vitest/utils';
 import { OriginPolicy } from '@rasm/http/policy/origin';
 import { RpcError } from '@rasm/rpc/errors';
 import { Peers } from '@rasm/rpc/transport/peers';
-import { Array, Cause, Context, Deferred, Duration, Effect, Exit, Fiber, Function, Layer, Number, Option, Predicate, Queue, Ref, Schedule, Schema, Scope, Stream, Struct } from 'effect';
+import { withCircuitBreaker } from '@rasm/rpc/with-circuit-breaker';
+import { Arbitrary, Array, Cause, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Function, HashMap, Layer, Logger, Number, Option, Predicate, Queue, Ref, Schedule, Schema, Scope, Stream, Struct } from 'effect';
 import { HttpClient, HttpRouter, HttpServer } from 'effect/http';
 import { NetAddress } from 'effect/net';
+import { CircuitBreaker } from 'effect/persistence';
 import { Rpc, RpcGroup, RpcMessage, RpcSerialization } from 'effect/rpc';
 import { Socket } from 'effect/socket';
 import { TestClock, TestConsole } from 'effect/testing';
@@ -17,6 +19,8 @@ const ORIGIN = 'http://app.example';
 const PATH = '/peers';
 
 const Device = RpcGroup.make(Rpc.make('instance', { success: Schema.String }), Rpc.make('watch', { success: Schema.String, stream: true }), Rpc.make('crash'));
+
+const Step = Schema.TaggedUnion({ Connect: { key: Schema.Natural }, Leave: { key: Schema.Natural }, Close: { key: Schema.Natural } });
 
 const devicesByName = Peers.make(Device, { path: PATH, origin: OriginPolicy.make({ trustedOrigins: [ORIGIN] }), identity: { schema: Schema.Struct({ name: Schema.String, instance: Schema.String }), key: Struct.get('name') } });
 
@@ -34,7 +38,12 @@ const serve = Effect.fnUntraced(function* <A, R>(listen: Effect.Effect<A, never,
 const dial = Effect.fnUntraced(function* (
     url: URL,
     instance: string,
-    { identity = Effect.succeed({ name: 'phone', instance }), watch = Stream.empty, serialization = RpcSerialization.layerJson }: { readonly identity?: Effect.Effect<Readonly<Record<string, string>>>; readonly watch?: Stream.Stream<string>; readonly serialization?: Layer.Layer<RpcSerialization.RpcSerialization> } = {},
+    {
+        identity = Effect.succeed({ name: 'phone', instance }),
+        retryPolicy,
+        watch = Stream.empty,
+        serialization = RpcSerialization.layerJson,
+    }: { readonly identity?: Effect.Effect<Readonly<Record<string, string>>>; readonly retryPolicy?: Schedule.Schedule<unknown>; readonly watch?: Stream.Stream<string>; readonly serialization?: Layer.Layer<RpcSerialization.RpcSerialization> } = {},
 ) {
     const closes = yield* Queue.unbounded<number>();
     const sockets = Layer.succeed(Socket.WebSocketConstructor)((href) => {
@@ -45,19 +54,19 @@ const dial = Effect.fnUntraced(function* (
         return socket;
     });
     const handlers = Device.toLayer({ instance: () => Effect.succeed(instance), watch: () => watch, crash: () => Effect.die('handler died') });
-    const serving = yield* Peers.serve(Device, { url, identity, server: { concurrency: 'unbounded' } }).pipe(Effect.provide([handlers, sockets, serialization]), Effect.forkScoped);
+    const serving = yield* Peers.dial(Device, { url, identity, retryPolicy, server: { concurrency: 'unbounded' } }).pipe(Effect.provide([handlers, sockets, serialization]), Effect.forkScoped);
     return { closes, serving };
 });
 
-const dialUnanswered = Effect.fnUntraced(function* (options: { readonly identity?: Effect.Effect<never, Cause.NoSuchElementError>; readonly redial?: Schedule.Schedule<unknown> }) {
-    const attempts = yield* Queue.unbounded<EventTarget>();
+const dialUnanswered = Effect.fnUntraced(function* (options: { readonly identity?: Effect.Effect<never, Cause.NoSuchElementError>; readonly retryPolicy?: Schedule.Schedule<unknown> }) {
+    const [attempts, clock] = yield* Effect.all([Queue.unbounded<EventTarget & { readonly dialedAt: number }>(), Clock.Clock]);
     const sockets = Layer.succeed(Socket.WebSocketConstructor)(() => {
-        const socket = Object.assign(new EventTarget(), { readyState: 0, close: Function.constVoid, send: Function.constVoid });
+        const socket = Object.assign(new EventTarget(), { dialedAt: clock.currentTimeMillisUnsafe(), readyState: 0, close: Function.constVoid, send: Function.constVoid });
         Queue.offerUnsafe(attempts, socket);
         return socket;
     });
     const handlers = Device.toLayer({ instance: () => Effect.never, watch: () => Stream.never, crash: () => Effect.never });
-    const serving = yield* Peers.serve(Device, { url: new URL(PATH, 'ws://peers.example'), ...options }).pipe(Effect.provide([handlers, sockets, RpcSerialization.layerJson]), Effect.forkScoped);
+    const serving = yield* Peers.dial(Device, { url: new URL(PATH, 'ws://peers.example'), ...options }).pipe(Effect.provide([handlers, sockets, RpcSerialization.layerJson]), Effect.forkScoped);
     return { serving, attempts, next: Queue.take(attempts).pipe(Effect.tap(() => TestClock.adjust(Duration.zero))) };
 });
 
@@ -71,9 +80,9 @@ it.live.each([
     { refusal: 'a foreign origin', headers: { origin: 'http://foreign.example' }, authorize: Effect.void, status: 403, retryAfter: undefined },
     { refusal: 'a missing origin', headers: {}, authorize: Effect.void, status: 403, retryAfter: undefined },
     { refusal: 'Unauthorized', authorize: RpcError.of({ _tag: 'Unauthorized' }, PATH), status: 401 },
-    { refusal: 'InvalidArgument', authorize: RpcError.of({ _tag: 'InvalidArgument', detail: 'missing device' }, PATH), status: 400, detail: 'missing device' },
     { refusal: 'RateLimited', authorize: RpcError.of({ _tag: 'RateLimited', retryAfter: Duration.seconds(15) }, PATH), status: 429, retryAfter: '15' },
     { refusal: 'RateLimited without an end', authorize: RpcError.of({ _tag: 'RateLimited', retryAfter: Duration.infinity }, PATH), status: 429 },
+    { refusal: 'InvalidArgument', authorize: RpcError.of({ _tag: 'InvalidArgument', detail: 'missing device' }, PATH), status: 400, detail: 'missing device' },
     { refusal: 'Unavailable', authorize: RpcError.of({ _tag: 'Unavailable', retryAfter: Duration.millis(1500) }, PATH), status: 503, retryAfter: '2' },
 ])(
     'listen answers $refusal with $status before the WebSocket handshake',
@@ -87,20 +96,96 @@ it.live.each([
     }),
 );
 
-it.live(
-    'listen replaces a peer by a newer one of its key and closes the older with code 4000, logging the replacement',
-    Effect.fnUntraced(function* () {
+it.effect.prop(
+    'lists the peers a plain map holds after any run of connecting, replacing, leaving and closing, and ends the call each held by how its connection ended',
+    { steps: Arbitrary.array(Arbitrary.schema(Step), { maxLength: 10 }) },
+    Effect.fnUntraced(function* ({ steps }) {
         const { listener, url } = yield* serve(devicesByName);
-        const { closes, serving } = yield* dial(url, 'first');
-        yield* listener.waitFor(({ identity }) => identity.instance === 'first');
-        yield* dial(url, 'second');
-        assert.strictEqual(yield* Queue.take(closes), 4000);
-        yield* Fiber.join(serving);
-        const [peer, ...others] = yield* listener.current;
-        assert.isEmpty(others);
-        assert.strictEqual(yield* peer?.client.instance() ?? Effect.succeedNone, 'second');
-        assert.lengthOf(yield* logged('peer replaced by a newer one of its key'), 1);
-    }, Effect.provide(TestConsole.layer)),
+        const start = Effect.fnUntraced(function* (key: string, instance: string) {
+            const scope = yield* Effect.flatMap(Effect.scope, Scope.fork);
+            const { serving } = yield* dial(url, instance, { identity: Effect.succeed({ name: key, instance }), watch: Stream.never }).pipe(Scope.provide(scope));
+            const { client, disconnect } = yield* listener.waitFor(({ identity }) => identity.instance === instance);
+            const held = yield* client.watch().pipe(Stream.runDrain, Effect.flip, Effect.forkIn(scope));
+            yield* client.instance();
+            return { instance, disconnect, held, serving, leave: Scope.close(scope, Exit.void) };
+        });
+        const ended = Effect.fnUntraced(function* ({ held }: Effect.Success<ReturnType<typeof start>>, code: number) {
+            assert.propertyVal((yield* Fiber.join(held)).reason, 'code', code);
+        });
+        yield* Effect.reduce(
+            steps.map((step, at) => ({ step, instance: `${at}` })),
+            () => HashMap.empty<string, Effect.Success<ReturnType<typeof start>>>(),
+            Effect.fnUntraced(function* (model, { step, instance }) {
+                const key = `${step.key % 3}`;
+                const present = HashMap.get(model, key);
+                const next = yield* Step.match(step, {
+                    Connect: Effect.fnUntraced(function* () {
+                        const program = yield* start(key, instance);
+                        yield* Effect.forEach(Option.toArray(present), (older) => Effect.andThen(ended(older, 4000), Fiber.join(older.serving)), { discard: true });
+                        return HashMap.set(model, key, program);
+                    }),
+                    Leave: () =>
+                        Effect.as(
+                            Effect.forEach(Option.toArray(present), ({ leave }) => leave),
+                            HashMap.remove(model, key),
+                        ),
+                    Close: () =>
+                        Effect.as(
+                            Effect.forEach(Option.toArray(present), (peer) => Effect.andThen(peer.disconnect(new Socket.CloseEvent(4001)), ended(peer, 4001))),
+                            HashMap.remove(model, key),
+                        ),
+                });
+                const expected = HashMap.toEntries(next).map(([name, program]) => ({ name, instance: program.instance }));
+                yield* listener.changes.pipe(
+                    Stream.filter((peers) => peers.length === expected.length),
+                    Stream.runHead,
+                );
+                assert.sameDeepMembers(
+                    (yield* listener.current).map(({ identity }) => identity),
+                    expected,
+                );
+                assert.deepStrictEqual(
+                    HashMap.toValues(next).filter(({ held }) => held.pollUnsafe() !== undefined),
+                    [],
+                );
+                return next;
+            }),
+        );
+    }),
+    { arbitrary: { runs: 40 } },
+);
+
+it.live(
+    'listen hands out the client its transform makes of each peer, told apart by key',
+    Effect.fnUntraced(function* () {
+        const breaker = yield* CircuitBreaker.make({ tripPolicy: CircuitBreaker.consecutive(1), openDuration: '1 minute' }).pipe(Effect.provide(CircuitBreaker.layerStoreMemory()));
+        const { listener, url } = yield* serve(Peers.make(Device, { path: PATH, identity: { schema: Schema.Struct({ name: Schema.String }), key: Struct.get('name') }, transformClient: (client, { key }) => withCircuitBreaker(Device, client, { breaker, key: () => key }) }));
+        yield* Effect.all([dial(url, 'first', { identity: Effect.succeed({ name: 'phone' }) }), dial(url, 'second', { identity: Effect.succeed({ name: 'tablet' }) })]);
+        const [phone, tablet] = yield* Effect.all([listener.waitFor(({ key }) => key === 'phone'), listener.waitFor(({ key }) => key === 'tablet')]);
+        yield* Effect.exit(phone.client.crash());
+        assert.propertyVal((yield* Effect.flip(phone.client.instance())).reason, '_tag', 'Unavailable');
+        assert.strictEqual(yield* tablet.client.instance(), 'second');
+    }),
+);
+
+it.live(
+    'listen names the key of a peer in its log lines, and nothing else the peer sent',
+    Effect.fnUntraced(function* () {
+        const lines = yield* Queue.unbounded<string>();
+        yield* Effect.gen(function* () {
+            const { listener, url } = yield* serve(devicesByName);
+            yield* dial(url, 'first');
+            yield* listener.waitFor(({ identity }) => identity.instance === 'first');
+            yield* dial(url, 'second', { identity: Effect.succeed({ name: 'phone', instance: 'second', token: 'sent-in-the-query' }) });
+            const line = yield* Stream.fromQueue(lines).pipe(
+                Stream.filter((text) => text.includes('peer replaced by a newer one of its key')),
+                Stream.runHead,
+                Effect.flatMap(Effect.fromOption),
+            );
+            assert.match(line, /\bpeer=phone\b/v);
+            assert.notMatch(line, /requests|sent-in-the-query/v);
+        }).pipe(Effect.provide(Logger.layer([Logger.map(Logger.formatLogFmt, (text) => Queue.offerUnsafe(lines, text))])));
+    }),
 );
 
 it.live(
@@ -257,7 +342,7 @@ it.live(
     Effect.fnUntraced(function* () {
         const { listener, url } = yield* serve(devicesByName);
         const dials = yield* Ref.make(0);
-        yield* dial(url, 'phone', { identity: Ref.updateAndGet(dials, Number.increment).pipe(Effect.map((count) => ({ name: 'phone', instance: `${count}` }))) });
+        yield* dial(url, 'phone', { retryPolicy: Schedule.spaced('10 millis'), identity: Ref.updateAndGet(dials, Number.increment).pipe(Effect.map((count) => ({ name: 'phone', instance: `${count}` }))) });
         const first = yield* listener.waitFor(({ identity }) => identity.instance === '1');
         yield* first.disconnect();
         const second = yield* listener.waitFor(({ identity }) => identity.instance === '2');
@@ -265,59 +350,58 @@ it.live(
     }),
 );
 
-it.effect.each([
-    { code: 1000, dials: 1, ended: undefined },
-    { code: 1006, dials: 1, ended: undefined },
-    { code: 4000, dials: 0, ended: Exit.void },
-])(
-    'dial opens $dials sockets in the second after close code $code, and ends only where a newer peer took over',
-    Effect.fnUntraced(function* ({ code, dials, ended }) {
-        const { attempts, next, serving } = yield* dialUnanswered({});
-        const socket = yield* next;
-        socket.dispatchEvent(new Event('open'));
-        yield* TestClock.adjust(Duration.zero);
-        socket.dispatchEvent(new CloseEvent('close', { code }));
-        yield* TestClock.adjust('1 second');
-        assert.strictEqual(yield* Queue.size(attempts), dials);
-        assert.deepStrictEqual(serving.pollUnsafe(), ended);
+it.effect.prop(
+    'dial keeps the delay of its policy between two sockets, replaces one that lasted longer as it ends, and stops where a newer peer took over',
+    { connections: Schema.NonEmptyArray(Schema.Struct({ millis: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 2000 })), end: Schema.Literals(['error', 1000, 1006, 1008]) })).check(Schema.isMaxLength(6)) },
+    Effect.fnUntraced(function* ({ connections }) {
+        const { attempts, next, serving } = yield* dialUnanswered({ retryPolicy: Schedule.spaced('1 second') });
+        const held = yield* Effect.forEach(
+            [...connections, { millis: 5000, end: 4000 } as const],
+            Effect.fnUntraced(function* ({ millis, end }) {
+                const socket = yield* next;
+                socket.dispatchEvent(new Event('open'));
+                yield* Effect.andThen(TestClock.adjust(Duration.zero), TestClock.adjust(millis));
+                const endedAt = yield* Clock.currentTimeMillis;
+                socket.dispatchEvent(end === 'error' ? new Event('error') : new CloseEvent('close', { code: end }));
+                yield* TestClock.adjust('1 second');
+                return { dialedAt: socket.dialedAt, endedAt };
+            }),
+        );
+        assert.deepStrictEqual(
+            Array.zipWith(held, held.slice(1), ({ endedAt }, { dialedAt }) => dialedAt - endedAt),
+            connections.map(({ millis }) => Math.max(0, 1000 - millis)),
+        );
+        assert.deepStrictEqual([serving.pollUnsafe(), yield* Queue.size(attempts)], [Exit.void, 0]);
     }),
 );
 
 it.effect(
-    'dial spends its redial schedule on refused connections, restores it after a connection, logs each refusal it retries, and fails with the last',
+    'dial spends its policy on refusals and connections cut short, restores it after one that outlasts its delay, logs each failure once, and fails with the last',
     Effect.fnUntraced(function* () {
-        const { attempts, next, serving } = yield* dialUnanswered({ redial: Schedule.max([Schedule.recurs(1), Schedule.spaced('1 second')]) });
-        const refuse = next.pipe(Effect.map((socket) => socket.dispatchEvent(new Event('error'))));
-        const outcome = Effect.sync(() => Option.fromUndefinedOr(serving.pollUnsafe()).pipe(Option.map(Exit.findErrorOption), Option.map(Option.filter(Socket.isSocketError)), Option.map(Option.map(({ reason }) => reason._tag))));
-        yield* refuse;
-        yield* TestClock.adjust('999 millis');
-        assert.strictEqual(yield* Queue.size(attempts), 0);
-        yield* TestClock.adjust('1 millis');
-        const connected = yield* next;
-        connected.dispatchEvent(new Event('open'));
-        yield* TestClock.adjust(Duration.zero);
-        connected.dispatchEvent(new CloseEvent('close', { code: 1000 }));
-        yield* refuse;
-        yield* TestClock.adjust('1 second');
-        yield* refuse;
+        const { attempts, next, serving } = yield* dialUnanswered({ retryPolicy: Schedule.max([Schedule.recurs(2), Schedule.spaced('1 second')]) });
+        const refuse = Effect.andThen(
+            Effect.map(next, (socket) => socket.dispatchEvent(new Event('error'))),
+            TestClock.adjust('1 second'),
+        );
+        const connect = Effect.fnUntraced(function* (lasted: Duration.Input) {
+            const socket = yield* next;
+            socket.dispatchEvent(new Event('open'));
+            yield* TestClock.adjust(lasted);
+            socket.dispatchEvent(new CloseEvent('close', { code: 1000 }));
+            yield* TestClock.adjust('1 second');
+        });
+        yield* Effect.all([refuse, connect('10 millis'), connect('1 hour'), connect('10 millis'), refuse], { discard: true });
         yield* TestClock.adjust('1 minute');
         assert.strictEqual(yield* Queue.size(attempts), 0);
-        assert.lengthOf(yield* logged('peer connection failed'), 2);
-        assert.deepStrictEqual(yield* outcome, Option.some(Option.some('SocketOpenError')));
-    }),
-);
-
-it.effect(
-    'dial logs a connection that fails and dials again at once',
-    Effect.fnUntraced(function* () {
-        const { attempts, next } = yield* dialUnanswered({});
-        const socket = yield* next;
-        socket.dispatchEvent(new Event('open'));
-        yield* TestClock.adjust(Duration.zero);
-        socket.dispatchEvent(new Event('error'));
-        yield* TestClock.adjust(Duration.zero);
-        assert.strictEqual(yield* Queue.size(attempts), 1);
         assert.lengthOf(yield* logged('peer connection failed'), 1);
+        assert.deepStrictEqual(
+            Option.fromUndefinedOr(serving.pollUnsafe()).pipe(
+                Option.flatMap(Exit.findErrorOption),
+                Option.filter(Socket.isSocketError),
+                Option.map(({ reason }) => reason._tag),
+            ),
+            Option.some('SocketOpenError'),
+        );
     }),
 );
 

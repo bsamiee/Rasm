@@ -1,4 +1,4 @@
-import { type ColorSpace, type Methods, spaces } from 'colorjs.io/fn';
+import { type ColorSpace, type Methods, type RGBColorSpace, spaces } from 'colorjs.io/fn';
 import { constrain } from 'colorjs.io/src/angles.js';
 import { type Cam16Environment, type Cam16Input, type Cam16Object, M as MATRICES, adapt, environment, fromCam16, hueQuadrature, invHueQuadrature, toCam16, unadapt } from 'colorjs.io/src/spaces/cam16.js';
 import { multiplyMatrices, spow } from 'colorjs.io/src/util.js';
@@ -126,18 +126,20 @@ class ViewingConditions extends Schema.Class<ViewingConditions, { readonly brand
         return this.removeGlare(start.mix(end, { ratio: Option.match(Number.divide(step, start.deltaE(end, 'OK')), { onNone: () => 0, onSome: Color.clampUnit }) }));
     }
 
-    tint(ink: Color, minimum: number, grounds: readonly Color[]): Color {
+    tint(ink: Color, minimum: number, grounds: readonly Color[], display?: RGBColorSpace): Color {
         const { veiled } = optics(this);
-        const top = ink.components(spaces.sRGB);
+        const space = display ?? spaces.sRGB;
+        const shown = display === undefined ? Function.identity<number> : (channel: number) => Math.round(channel * 255) / 255;
+        const top = ink.components(space);
         const covered = grounds.map((ground) => {
-            const base = ground.components(spaces.sRGB);
-            const seen = (alpha: number) => spaces.XYZ_D65.to(spaces.OKLab, veiled(spaces.sRGB.to(spaces.XYZ_D65, triple(Array.zipWith(base, top, (from, into) => from + (into - from) * alpha)))));
+            const base = ground.components(space);
+            const seen = (alpha: number) => spaces.XYZ_D65.to(spaces.OKLab, veiled(space.to(spaces.XYZ_D65, triple(Array.zipWith(base, top, (from, into) => shown(from + (into - from) * alpha))))));
             const start = seen(0);
             return (alpha: number) => Math.hypot(...Array.zipWith(start, seen(alpha), (from, into) => (from ?? 0) - (into ?? 0)));
         });
         return ink.withAlpha(
             Option.getOrElse(
-                Color.solve(Function.identity<number>, (alpha) => covered.every((shift) => shift(alpha) >= minimum), { start: 0, end: 1 }),
+                Color.solve(Function.identity<number>, (alpha) => covered.every((shift) => shift(alpha) >= minimum), { start: 0, end: 1, resolution: display === undefined ? undefined : 2 ** -10 }),
                 () => 1,
             ),
         );

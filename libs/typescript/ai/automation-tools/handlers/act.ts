@@ -202,7 +202,7 @@ const refresh = Effect.fnUntraced(function* (target: ApplicationInterface, state
             Option.gen(function* () {
                 const node = yield* (yield* last).get(yield* refOf(step));
                 const { kind, ref } = Array.lastNonEmpty(node.containers);
-                return yield* InterfaceOutline.Kinds.transient(kind) ? Option.none() : Option.some(ref);
+                return yield* InterfaceOutline.Kinds.isTransient(kind) ? Option.none() : Option.some(ref);
             }),
         ),
     );
@@ -218,7 +218,7 @@ const act = Effect.fnUntraced(function* ({ steps, record = false, ...given }: Ac
     const { watched } = target;
     const [client, maps, { awaitRunning, progress }, events, limits] = yield* Effect.all([AutomationClient, InterfaceMaps, ToolCall, Ref.make(Chunk.empty<InstanceEvent>()), AutomationTools.Limits]);
     const run: Run = { ...given, ...Struct.pick(limits, ['longestSide', 'keyFrames']), target, record: record || given.movie !== undefined };
-    yield* client.changes.pipe(
+    yield* client.events.pipe(
         Stream.filter(({ instance }) => instance === watched.instance),
         Stream.runForEach((event) => Ref.update(events, Chunk.append(event))),
         Effect.forkScoped({ startImmediately: true }),
@@ -238,7 +238,7 @@ const act = Effect.fnUntraced(function* ({ steps, record = false, ...given }: Ac
     const observed = Array.sortWith(Chunk.toReadonlyArray(yield* Ref.get(events)), Struct.get('sequence'), Order.Number);
     yield* refresh(target, state, results.filter(({ outcome }) => Result.isSuccess(outcome)).map(Struct.get('step')), observed);
     const proofs = results.flatMap(({ routeProof, operation, outcome }) => (Option.isSome(operation) ? [] : Option.toArray(routeProof).map((proof) => ({ ...proof, outcome }))));
-    yield* maps.use(watched, ({ update }) => update((map) => proofs.reduce((proven, proof) => proven.prove(proof), map)));
+    yield* maps.use(watched, ({ update }) => update((map) => proofs.reduce((proven, proof) => proven.recordRoute(proof), map)));
     yield* awaitRunning;
 
     // --- [RESULTS]

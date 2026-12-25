@@ -82,7 +82,7 @@ function simulate(deficiency: Deficiency, input: Color | Raster): Color | Raster
     return isRaster(input) ? input.map(input.space, transform) : Color.fromPlain(transform(input.toPlain()));
 }
 
-const deprived =
+const removeCone =
     (cone: Cone, severity: number) =>
     (cones: number[]): number[] => {
         const { axis, planes } = PROJECTIONS[cone];
@@ -94,17 +94,17 @@ const deprived =
     };
 
 const operator = Condition.match({
-    Dichromacy: ({ cone }) => ({ space: LMS, map: deprived(cone, 1) }),
+    Dichromacy: ({ cone }) => ({ space: LMS, map: removeCone(cone, 1) }),
     Anomaly: ({ cone, severity }) =>
         UndefinedOr.match(CONES[cone].machado, {
-            onUndefined: () => ({ space: LMS, map: deprived(cone, severity) }),
+            onUndefined: () => ({ space: LMS, map: removeCone(cone, severity) }),
             onDefined: (filter) => {
                 const machado = filter(severity);
                 return {
                     space: spaces.sRGB_Linear,
                     map: ([r = 0, g = 0, b = 0]: number[]): number[] => {
-                        const seen = machado({ mode: 'rgb', r, g, b });
-                        return [seen.r, seen.g, seen.b];
+                        const simulatedColor = machado({ mode: 'rgb', r, g, b });
+                        return [simulatedColor.r, simulatedColor.g, simulatedColor.b];
                     },
                 };
             },

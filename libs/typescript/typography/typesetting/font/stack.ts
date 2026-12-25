@@ -1,6 +1,6 @@
+import { StyleTag } from '@rasm/harfbuzz/types';
+import { CodePointSetData } from '@rasm/icu/icu4x';
 import { Array, Data, Function, Match, Number, Option, Order, type Record } from 'effect';
-import { StyleTag } from 'harfbuzzjs/engine/types';
-import { CodePointSetData } from 'icu';
 import type { FontFace } from '#/font/face';
 import type { FontInstance } from '#/font/instance';
 import { CharacterStyle } from '#/style/character';

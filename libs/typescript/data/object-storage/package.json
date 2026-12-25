@@ -20,7 +20,7 @@
         "./providers/directory": "./providers/directory.ts",
         "./providers/gcs.node": "./providers/gcs.node.ts",
         "./providers/memory": "./providers/memory.ts",
-        "./providers/r2": "./providers/r2.ts",
+        "./providers/r2.workerd": "./providers/r2.workerd.ts",
         "./providers/s3": "./providers/s3.ts",
         "./signature-v4": "./signature-v4.ts",
         "./storage": "./storage.ts",

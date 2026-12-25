@@ -1,6 +1,6 @@
+import { Direction } from '@rasm/harfbuzz/buffer';
+import { MathConstant, MathKern } from '@rasm/harfbuzz/types';
 import { Array, Data, Function, Number, Option, Order, Record, Result, Struct } from 'effect';
-import { Direction } from 'harfbuzzjs/engine/buffer';
-import { MathConstant, MathKern } from 'harfbuzzjs/engine/types';
 import type { FontInstance } from '#/font/instance';
 
 // --- [VALUES] --------------------------------------------------------------------------

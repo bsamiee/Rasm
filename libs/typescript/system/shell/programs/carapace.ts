@@ -53,8 +53,8 @@ class Carapace extends Schema.Opaque<Carapace>()(Schema.Struct({ version: Schema
         Carapace.#run([program, 'export'], { XDG_CONFIG_HOME: '/' }).pipe(Effect.flatMap(flow(String.trim, Option.liftPredicate(String.isNonEmpty), Option.map(decodeExport), Effect.transposeOption)), Effect.mapError(ShellError.from({ _tag: 'Unavailable' }, CommandLine.display(['carapace', program, 'export']))));
 
     static readonly userSpecs = (variants: Carapace['completers'][string]) =>
-        Effect.forEach(Array.dedupe(variants.flatMap(({ overlay, spec }) => [...Array.fromNullishOr(spec), ...Array.fromNullishOr(overlay)])), (at) =>
-            FileSystem.FileSystem.use((fs) => fs.readFileString(at)).pipe(Effect.flatMap(flow(Yaml.parse, Effect.fromResult)), Effect.flatMap(decodeSpec), Effect.mapError(ShellError.from({ _tag: 'Unavailable' }, at))),
+        Effect.forEach(Array.dedupe(variants.flatMap(({ overlay, spec }) => [...Array.fromNullishOr(spec), ...Array.fromNullishOr(overlay)])), (path) =>
+            FileSystem.FileSystem.use((fs) => fs.readFileString(path)).pipe(Effect.flatMap(flow(Yaml.parse, Effect.fromResult)), Effect.flatMap(decodeSpec), Effect.mapError(ShellError.from({ _tag: 'Unavailable' }, path))),
         );
 
     static readonly groups = ({ completers }: Carapace): readonly string[] =>
@@ -70,14 +70,14 @@ class Carapace extends Schema.Opaque<Carapace>()(Schema.Struct({ version: Schema
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const spelled = (spellings: readonly string[], arity: Flag['arity']): readonly Flag[] => (Array.isReadonlyArrayNonEmpty(spellings) ? [{ spellings, arity }] : []);
+const flagsOf = (spellings: readonly string[], arity: Flag['arity']): readonly Flag[] => (Array.isReadonlyArrayNonEmpty(spellings) ? [{ spellings, arity }] : []);
 const fromPflag = ({ Longhand, Shorthand, NoOptDefVal, Type }: typeof Pflag.Type) => {
     const valued = NoOptDefVal === undefined ? 'one' : 'optional';
-    return spelled([...Array.fromNullishOr(Longhand).map((name) => `--${name}`), ...Array.fromNullishOr(Shorthand).map((name) => `-${name}`)], switches.has(Type) ? 'none' : valued);
+    return flagsOf([...Array.fromNullishOr(Longhand).map((name) => `--${name}`), ...Array.fromNullishOr(Shorthand).map((name) => `-${name}`)], switches.has(Type) ? 'none' : valued);
 };
 const fromSpec = (key: string) => {
     const valued = key.includes('=') ? 'one' : 'none';
-    return spelled(key.match(/-[^\s!&*,=?]+/gv) ?? [], key.includes('?') ? 'optional' : valued);
+    return flagsOf(key.match(/-[^\s!&*,=?]+/gv) ?? [], key.includes('?') ? 'optional' : valued);
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -1,0 +1,23 @@
+diff --git a/dist/modules/src/id3.js b/dist/modules/src/id3.js
+index 3772894..0598929 100644
+--- a/dist/modules/src/id3.js
++++ b/dist/modules/src/id3.js
+@@ -227,6 +227,7 @@ export const parseId3V2Tag = (slice, header, tags) => {
+                 throw new Error(`Invalid ID3v2 ${frame.id} frame: too short.`);
+             }
+         };
++        try {
+         tags.raw ??= {};
+         if (frame.id === 'TXXX' || frame.id === 'TXX') {
+             const txxx = tags.raw[frame.id] ??= {};
+@@ -460,6 +461,10 @@ export const parseId3V2Tag = (slice, header, tags) => {
+                 ;
+                 break;
+         }
++        }
++        catch {
++            // A frame that can't be read says nothing about the frames beside it
++        }
+         reader.pos = nextFramePos;
+     }
+     if (year !== null) {

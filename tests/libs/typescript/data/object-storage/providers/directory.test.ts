@@ -3,10 +3,21 @@ import { assert, it } from '@effect/vitest';
 import { assertNone } from '@effect/vitest/utils';
 import { DirectoryProvider } from '@rasm/object-storage/providers/directory';
 import { ObjectStorage } from '@rasm/object-storage/storage';
-import { Array, Effect, FileSystem, Latch, Layer, Path, Ref, Stream, Struct } from 'effect';
+import { Array, Context, Effect, FileSystem, Latch, Layer, Path, Record, Ref, Stream, Struct } from 'effect';
 import { storageCases } from '#/storage-cases';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+class Root extends Context.Service<Root, string>()('@rasm/test-object-storage/providers/directory.test/Root') {}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const observe = Effect.fnUntraced(function* (prefix: string) {
+    const [fs, path, root] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Root]);
+    const names = yield* fs.readDirectory(path.join(root, prefix), { recursive: true }).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed([])));
+    const files = yield* Effect.filter(names, (name) => Effect.map(fs.stat(path.join(root, prefix, name)), ({ type }) => type === 'File'));
+    return Record.fromEntries(yield* Effect.forEach(files, (name) => Effect.map(fs.readFile(path.join(root, prefix, name)), (body) => [`${prefix}${name}`, { body }] as const)));
+}, Effect.orDie);
 
 const refusals = (key: string) =>
     ObjectStorage.use((storage) => Effect.all([Effect.flip(storage.head(key)), Effect.flip(storage.get(key)), Effect.flip(storage.put(key, 'replacement')), Effect.flip(storage.delete(key)), Effect.flip(storage.copy('held.txt', key)), Effect.flip(storage.copy(key, 'out.txt'))])).pipe(
@@ -16,29 +27,23 @@ const refusals = (key: string) =>
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const platform = Layer.merge(layer, Path.layer);
-const directory = Layer.unwrap(FileSystem.FileSystem.use((fs) => Effect.map(fs.makeTempDirectoryScoped(), (root) => DirectoryProvider.layer({ root })))).pipe(Layer.provide(platform));
+const temporaryRoot = Layer.effect(
+    Root,
+    FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped()),
+);
+const directory = Layer.unwrap(Root.useSync((held) => DirectoryProvider.layer({ root: held }))).pipe(Layer.provideMerge(temporaryRoot), Layer.provideMerge(platform));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(directory)('DirectoryProvider', (provider) => {
-    storageCases(provider, { attributes: [] });
+    storageCases(provider, { attributes: [], refused: ['', '.', '..', 'a/./b', 'a/../b', 'a//b', '/a', 'a\0b.txt', String.raw`a\b.txt`], runs: 100, observe });
 
-    provider.effect.each([
-        { name: 'a dot segment', key: 'a/./b' },
-        { name: 'a parent segment', key: 'a/../b' },
-        { name: 'an empty segment', key: 'a//b' },
-        { name: 'a leading slash', key: '/a' },
-        { name: 'no characters', key: '' },
-        { name: 'a NUL byte', key: 'a\0b.txt' },
-        { name: 'a backslash', key: String.raw`a\b.txt` },
-    ])(
-        'refuses a key with $name in every operation',
-        Effect.fnUntraced(function* ({ key }) {
-            yield* ObjectStorage.use((storage) => storage.put('held.txt', 'held'));
-            assert.deepStrictEqual(
-                yield* refusals(key),
-                ['head', 'get', 'put', 'delete', 'copy', 'copy'].map((operation) => [operation, 'InvalidKey']),
-            );
+    provider.effect(
+        'gives each of many files of one size, written in the same moment, an ETag of its own',
+        Effect.fnUntraced(function* () {
+            const storage = yield* ObjectStorage;
+            const stored = yield* Effect.forEach(Array.range(100, 299), (body) => storage.put('replaced', `${body}`), { concurrency: 'unbounded' });
+            assert.lengthOf(Array.dedupe(stored.map(Struct.get('etag'))), stored.length);
         }),
     );
 });

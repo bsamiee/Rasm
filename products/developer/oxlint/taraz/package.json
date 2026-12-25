@@ -38,10 +38,15 @@
     "dependencies": {
         "@babel/helper-validator-identifier": "catalog:",
         "@oxlint/plugins": "catalog:",
-        "acorn": "catalog:"
+        "acorn": "catalog:",
+        "globals": "catalog:"
     },
     "devDependencies": {
+        "@effect/opentelemetry": "catalog:",
+        "@effect/platform-node": "catalog:",
+        "@effect/ui-opentui": "catalog:",
         "@types/node": "catalog:",
+        "effect": "catalog:",
         "oxlint": "catalog:"
     },
     "peerDependencies": {

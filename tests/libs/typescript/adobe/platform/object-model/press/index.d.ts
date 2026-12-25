@@ -24,6 +24,7 @@ export declare namespace Press {
     /** @collection Page */
     interface Pages {
         item(index: number): Page;
+        [Symbol.iterator](): Iterator<Page>;
     }
     /**
      * Document the editor holds

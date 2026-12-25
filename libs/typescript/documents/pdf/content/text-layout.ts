@@ -1,7 +1,7 @@
-import { Locale } from '@rasm/format/locale';
-import { BidiLevels } from '@rasm/typography/text/bidi-levels';
-import { TextDirection } from '@rasm/typography/text/direction';
-import { Span } from '@rasm/typography/text/span';
+import { Locale } from '@rasm/intl/locale';
+import { BidiLevels } from '@rasm/typesetting/text/bidi-levels';
+import { TextDirection } from '@rasm/typesetting/text/direction';
+import { Span } from '@rasm/typesetting/text/span';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Quad } from '@rasm/vector/primitives/quad';
@@ -324,7 +324,7 @@ const lineOf = ({ bbox, wmode, dir, flags, children }: typeof EngineLine.Type, d
                 text: group.map(Struct.get('c')).join(''),
                 ...Struct.pick(shared, ['direction', 'font']),
                 color: painted(color, alpha),
-                bounds: Box.unionAll(Array.map(group, ({ quad }) => quad.bounds)).value,
+                bounds: Box.fromPoints(Array.flatMap(group, ({ quad }) => quad.corners)).value,
                 characters: Array.map(group, (character) => ({ text: character.c, quad: character.quad, origin: Point.of(character.x, character.y), flags: Struct.keys(FLAGS).filter((flag) => (character.flags & FLAGS[flag]) !== 0) })),
             };
         }),

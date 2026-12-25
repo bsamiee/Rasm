@@ -34,7 +34,7 @@ const Graph = Schema.fromJsonString(Schema.Struct({ graph: Schema.Struct({ nodes
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const openNxSession = Effect.fnUntraced(function* ({ workspace, mode, profiles }: { readonly workspace: string; readonly mode: 'compare' | 'profile'; readonly profiles: string }) {
+const openNxSession = Effect.fnUntraced(function* ({ workspace, environment, mode, profiles }: { readonly workspace: string; readonly environment: Record.ReadonlyRecord<string, string>; readonly mode: 'compare' | 'profile'; readonly profiles: string }) {
     const fs = yield* FileSystem.FileSystem;
     const nxBin = Option.liftThrowable(() => createRequire(join(workspace, 'package.json')).resolve('nx/bin/nx'))().pipe(Option.getOrElse(() => FALLBACK_NX));
     const nx = [execPath, nxBin] as const;
@@ -45,7 +45,7 @@ const openNxSession = Effect.fnUntraced(function* ({ workspace, mode, profiles }
     const reportsRoot = profiling ? profiles : join(data, 'reports');
     const directories = NxWorkspace.isolatedDirectories(data);
     yield* fs.copy(NxWorkspace.dataDirectory(workspace, 'cpp'), join(directories.NX_WORKSPACE_DATA_DIRECTORY, 'cpp')).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.void));
-    const variables = { ...Record.filter(process.env, (_, key) => key !== 'NO_COLOR' && !INHERITED.test(key)), NX_DAEMON: 'false', ...directories, NX_SOCKET_DIR: socket, NX_TUI: 'false', NX_NO_CLOUD: 'true', NODE_COMPILE_CACHE: join(data, 'compile'), FORCE_COLOR: '0' };
+    const variables = { ...Record.filter({ ...process.env, ...environment }, (_, key) => key !== 'NO_COLOR' && !INHERITED.test(key)), NX_DAEMON: 'false', ...directories, NX_SOCKET_DIR: socket, NX_TUI: 'false', NX_NO_CLOUD: 'true', NODE_COMPILE_CACHE: join(data, 'compile'), FORCE_COLOR: '0' };
     const nxRun = (args: readonly string[], added: Record.ReadonlyRecord<string, string> = {}) => run([...nx, ...args], { cwd: workspace, env: { ...variables, ...added }, extendEnv: false });
     const files = fs.readFileString(join(variables.NX_WORKSPACE_DATA_DIRECTORY, 'file-map.json')).pipe(
         Effect.flatMap(Schema.decodeEffect(FileMap)),

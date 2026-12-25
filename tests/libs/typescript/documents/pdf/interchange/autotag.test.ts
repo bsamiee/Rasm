@@ -31,7 +31,9 @@ const BLOCKS = [
     Block.cases.Artifact.make({ lines: line('Footer', 5) }),
 ];
 
-const recognizing = Effect.provideService(Recognizer, { recognize: (raster) => Effect.succeed(Recognition.make({ ...Struct.omit(raster, ['data']), rotation: 0, blocks: BLOCKS })) });
+const recognizing = (blocks: Recognition['blocks']) => Effect.provideService(Recognizer, { recognize: (raster) => Effect.succeed(Recognition.make({ ...Struct.omit(raster, ['data']), rotation: 0, blocks })) });
+
+const picture = (width: number, height: number, bottom: number) => `q ${width} 0 0 ${height} 72 ${bottom} cm BI /W 1 /H 1 /CS /G /BPC 8 /F /AHx ID 80> EI Q`;
 
 const marked = (mcid: number) => StructureElement.Content.make({ page: 0, mcid, stream: Option.none() });
 
@@ -54,15 +56,33 @@ describe('autotagging', () => {
         'tags a page once by $name, with heading levels that skip none',
         Effect.fnUntraced(function* ({ page, leading }) {
             const document = yield* samplePdf(page);
-            const passes = yield* recognizing(Effect.all([autotag(document, OPTIONS), autotag(document, OPTIONS)]));
+            const passes = yield* recognizing(BLOCKS)(Effect.all([autotag(document, OPTIONS), autotag(document, OPTIONS)]));
             yield* qpdf(document);
             const content = yield* document.use('content', (pdf) => pdf.findPage(0).get('Contents').readStream().asString());
-            assert.deepStrictEqual(passes, [{ pages: [0] }, { pages: [] }]);
+            assert.deepStrictEqual(passes, [
+                { pages: [0], undescribed: [] },
+                { pages: [], undescribed: [] },
+            ]);
             assertSome(yield* StructureElement.read(document), [TREE]);
             assert.deepStrictEqual(
                 Array.fromIterable(content.matchAll(/\/(?<tag>\w+)\s+(?:<<\s*\/MCID\s+(?<mcid>\d+)\s*>>\s*BDC|BMC)/gv)).map(({ groups }) => [groups?.['tag'], groups?.['mcid']]),
                 [...leading, ['H1', '0'], ['H2', '1'], ['LBody', '2'], ['TH', '3'], ['TD', '4'], ['Artifact', undefined]],
             );
+        }),
+    );
+
+    it.effect(
+        'tags pictures as figures where they stand, described by the text in them, and leaves out one behind the text',
+        Effect.fnUntraced(function* () {
+            const document = yield* samplePdf({});
+            yield* document.use('content', (pdf) => {
+                const text = (words: string, bottom: number) => `BT /F0 12 Tf 72 ${bottom} Td (${words}) Tj ET`;
+                pdf.findPage(0).put('Resources', { Font: { F0: pdf.addObject({ Type: 'Font', Subtype: 'Type1', BaseFont: 'Helvetica' }) } });
+                pdf.findPage(0).put('Contents', pdf.addStream([picture(468, 760, 16), picture(200, 100, 492), picture(200, 100, 292), text('Title', 720), text('Closing', 200)].join('\n'), {}));
+            });
+            const answer = yield* recognizing([Block.cases.Heading.make({ level: 1, lines: line('Title', 0) }), Block.cases.Figure.make({ lines: line('Plan', 7) })])(autotag(document, OPTIONS));
+            assertSome(yield* StructureElement.read(document), [element('Document', [element('H1', [marked(2)]), element('Figure', [marked(0)], { alt: Option.some('Plan') }), element('Figure', [marked(1)]), element('P', [marked(3)])])]);
+            assert.deepStrictEqual(answer, { pages: [0], undescribed: [0] });
         }),
     );
 
@@ -73,7 +93,7 @@ describe('autotagging', () => {
             yield* document.use('content', (pdf) => {
                 pdf.findPage(0).put('Contents', pdf.addStream('EMC', {}));
             });
-            const { reason } = yield* Effect.flip(recognizing(autotag(document, OPTIONS)));
+            const { reason } = yield* Effect.flip(recognizing(BLOCKS)(autotag(document, OPTIONS)));
             assert.deepStrictEqual(reason, { _tag: 'Malformed' });
         }),
     );

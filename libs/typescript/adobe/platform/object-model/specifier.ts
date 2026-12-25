@@ -43,8 +43,14 @@ class Specifier extends Schema.Class<Specifier, { readonly brand: unique symbol 
     static readonly encodeReference = Schema.encodeOption(Specifier.Reference);
 
     child(kind: string, selector?: number | Record.ReadonlyRecord<string, number | string>): Specifier {
-        const stated: Option.Option<typeof Selector.Type> = Predicate.isNumber(selector) ? Option.some(Selector.cases.Index.make({ index: selector })) : Option.map(Array.head(Record.toEntries(selector ?? {})), ([key, value]) => Selector.cases.Key.make({ key, value }));
-        return Specifier.make({ steps: [...this.steps, { separator: '/', kind, ...Record.getSomes({ selector: stated }) }] });
+        const selectors = Predicate.isNumber(selector) ? [Selector.cases.Index.make({ index: selector })] : Record.toEntries(selector ?? {}).map(([key, value]) => Selector.cases.Key.make({ key, value }));
+        return Specifier.make({ steps: [...this.steps, { separator: '/', kind, ...Record.getSomes({ selector: Array.head<typeof Selector.Type>(selectors) }) }] });
+    }
+    parent(): Specifier {
+        return Specifier.make({ steps: Array.dropRight(this.steps, 1) });
+    }
+    collection(): Specifier {
+        return Option.match(this.last, { onNone: () => this, onSome: (last) => Specifier.make({ steps: [...this.parent().steps, Struct.omit(last, ['selector'])] }) });
     }
 
     get path(): string {
@@ -52,12 +58,6 @@ class Specifier extends Schema.Class<Specifier, { readonly brand: unique symbol 
     }
     get last(): Option.Option<typeof Step.Type> {
         return Array.last(this.steps);
-    }
-    get parent(): Specifier {
-        return Specifier.make({ steps: Array.dropRight(this.steps, 1) });
-    }
-    get collection(): Specifier {
-        return Option.match(this.last, { onNone: () => this, onSome: (last) => Specifier.make({ steps: [...this.parent.steps, Struct.omit(last, ['selector'])] }) });
     }
     get leaf(): string {
         return Array.map([this.steps, ...Array.fromNullishOr(this.end)], (steps) => Option.match(Array.last(steps), { onNone: () => '/', onSome: formatStep })).join(RANGE);
@@ -86,11 +86,11 @@ const parseSteps = (text: string) =>
     Option.map(Option.liftPredicate(Array.fromIterable(text.matchAll(STEP)), Array.isReadonlyArrayNonEmpty), (matches) => ({
         steps: Array.map(matches, ({ groups = {} }): typeof Step.Encoded => {
             const { separator, kind = '', index, key, number, value = '' } = groups;
-            const keyed =
+            const keySelector =
                 key === undefined
                     ? undefined
                     : ({ _tag: 'Key', key, value: number === undefined ? value.replaceAll(ESCAPE, (_match, code: string | undefined, character: string | undefined) => (code === undefined ? (character ?? '') : globalThis.String.fromCodePoint(Number.parseInt(code, 16)))) : Number(number) + 0 } as const);
-            const selector = index === undefined ? keyed : ({ _tag: 'Index', index: Number(index) + 0 } as const);
+            const selector = index === undefined ? keySelector : ({ _tag: 'Index', index: Number(index) + 0 } as const);
             return { separator: separator === '//' ? '//' : '/', kind, ...(selector !== undefined && { selector }) };
         }),
         rest: text.slice(Array.reduce(matches, 0, (length, [step]) => length + step.length)),

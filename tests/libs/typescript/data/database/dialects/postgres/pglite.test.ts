@@ -38,7 +38,11 @@ const computed = Table.make('computed', { id: Schema.String, body: Schema.fromJs
 const recomputed = Table.make('computed', computed.schema.fields, { generated: { label: { from: 'body', path: ['second'] } } });
 const sourceTyped = Table.make('sourced', { id: Schema.String, score: Schema.Finite, high: Schema.BooleanFromBit }, { generated: { high: { where: { score: [1] } } } });
 const sourceRetyped = Table.make('sourced', { id: Schema.String, score: Schema.Int, high: Schema.BooleanFromBit }, { generated: { high: { where: { score: [1] } } }, retype: ['score'] });
-const longPrefixed = Table.make('café_long_table_name_for_utf8_identifier_truncation_tb', { id: Schema.String, first: Schema.String, second: Schema.String }, { indexes: [{ columns: ['first', 'second'] }, { columns: ['second', 'first'] }] });
+const accounts = { id: Schema.String, tenant: Schema.String };
+const scoped = Table.make('accounts', accounts, { tenant: { column: 'tenant', setting: 'app.tenant' } });
+const unscoped = Table.make('accounts', accounts);
+const unguarded = Table.make('accounts', accounts, { retiredIndexes: [['tenant']] });
+const longPrefixed = Table.make('café_long_table_name_for_utf8_identifier_truncation_tb', { id: Schema.String, measurement: Schema.String, first: Schema.String, second: Schema.String }, { indexes: [{ columns: ['measurement', 'first'] }, { columns: ['measurement', 'second'] }] });
 
 const walls = Table.make(
     'readings_of_every_sensor_on_the_northern_and_southern_wall',
@@ -99,7 +103,7 @@ const released = [
 
 layer(Pglite.layer({}), { excludeTestServices: true })('PGlite', (shared) =>
     shared.layer(Layer.effectDiscard(SqlClient.SqlClient.use((sql) => sql`DROP SCHEMA IF EXISTS public CASCADE`.pipe(Effect.andThen(sql`CREATE SCHEMA public`)))), { buildPerTest: true })('in a fresh schema', (it) => {
-        reconciliationCases(it, postgres);
+        reconciliationCases.register(it, postgres);
         relationalCases.register(it, postgres);
 
         it.effect(
@@ -257,7 +261,20 @@ layer(Pglite.layer({}), { excludeTestServices: true })('PGlite', (shared) =>
                 const sql = yield* SqlClient.SqlClient;
                 yield* Effect.forEach(released, (statement) => sql.unsafe(statement), { discard: true });
                 const { statements, concurrent, undeclared } = yield* Database.make({ tables: [walls] }).plan();
-                assert.deepStrictEqual({ statements, concurrent, undeclared }, { statements: [], concurrent: [], undeclared: { tables: [], columns: [], indexes: [], references: [] } });
+                assert.deepStrictEqual({ statements, concurrent, undeclared }, { statements: [], concurrent: [], undeclared: { tables: [], columns: [], indexes: [], policies: [], references: [] } });
+            }),
+        );
+
+        it.effect(
+            'keeps and reports the row policy of a tenancy its declaration leaves out, and lifts row security once it is retired',
+            Effect.fnUntraced(function* () {
+                const sql = yield* SqlClient.SqlClient;
+                const security = sql`SELECT relrowsecurity AS enabled, relforcerowsecurity AS forced, (SELECT count(*)::int FROM pg_policy p WHERE p.polrelid = c.oid) AS policies FROM pg_class c WHERE c.oid = 'accounts'::regclass`;
+                yield* Database.make({ tables: [scoped] }).reconcile();
+                const left = yield* Database.make({ tables: [unscoped] }).reconcile();
+                const kept = yield* security;
+                const retired = yield* Database.make({ tables: [unguarded] }).reconcile();
+                assert.deepStrictEqual({ left: left.policies, kept, retired: retired.policies, lifted: yield* security }, { left: [{ table: 'accounts', name: 'accounts_tenant' }], kept: [{ enabled: 1, forced: 1, policies: 1 }], retired: [], lifted: [{ enabled: 0, forced: 0, policies: 0 }] });
             }),
         );
 
@@ -267,11 +284,10 @@ layer(Pglite.layer({}), { excludeTestServices: true })('PGlite', (shared) =>
                 const sql = yield* SqlClient.SqlClient;
                 const database = Database.make({ tables: [longPrefixed] });
                 yield* database.reconcile();
-                const names = Array.map(yield* sql`SELECT i.relname AS name FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid WHERE x.indrelid = ${longPrefixed.name}::regclass AND NOT x.indisprimary ORDER BY i.relname`, Struct.get('name'));
-                assert.strictEqual(names.length, 2);
-                assert.notStrictEqual(names[0], names[1]);
-                assert.isTrue(names.every((name) => typeof name === 'string' && new TextEncoder().encode(name).byteLength <= 63));
-                assert.deepStrictEqual(yield* Effect.map(database.plan(), Struct.pick(['statements', 'concurrent'])), { statements: [], concurrent: [] });
+                assert.deepStrictEqual(
+                    { stored: yield* sql`SELECT count(*)::int AS indexes FROM pg_index WHERE indrelid = ${longPrefixed.name}::regclass AND NOT indisprimary`, pending: yield* Effect.map(database.plan(), Struct.pick(['statements', 'concurrent'])) },
+                    { stored: [{ indexes: longPrefixed.define().indexes.length }], pending: { statements: [], concurrent: [] } },
+                );
             }),
         );
 

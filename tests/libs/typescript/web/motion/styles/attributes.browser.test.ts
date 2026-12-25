@@ -11,11 +11,11 @@ import { AttributesCases } from '#/styles/attributes.cases';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const open = Effect.fnUntraced(function* (state: (typeof AttributesCases)[keyof typeof AttributesCases], policy: string) {
-    yield* attachElement('style', { textContent: MotionScheme.scaled({ visualDuration: '200 millis', ratio: 2, bounce: 0, cycle: Duration.seconds(10) }).toCss() });
+    yield* attachElement('style', { textContent: MotionScheme.of({ visualDuration: '200 millis', ratio: 2, bounce: 0, cycle: Duration.seconds(10) }).toCss() });
     const container = yield* attachElement('main');
     container.dataset['motion'] = policy;
     yield* BrowserCase.mount(state, container);
-    const mark = page.elementLocator(container).getByRole('img', { name: 'Mark' }).element();
+    const mark = page.elementLocator(container).getByLabelText('Mark').element();
     const read = () => {
         const { opacity, strokeDashoffset, translate } = getComputedStyle(mark);
         return { opacity: globalThis.Number.parseFloat(opacity), dash: globalThis.Number.parseFloat(strokeDashoffset), down: globalThis.Number.parseFloat(translate.split(' ')[1] ?? '0') };

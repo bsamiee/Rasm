@@ -72,7 +72,7 @@ it.layer(layer)('IconFamily', (suite) => {
     );
 
     suite.effect(
-        'loads a folder as one icon per stem, each drawing audited against the size its file names',
+        'loads a folder as one icon per stem, each drawing verified against the size its file names',
         Effect.fnUntraced(function* () {
             const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
             const directory = yield* fs.makeTempDirectoryScoped();

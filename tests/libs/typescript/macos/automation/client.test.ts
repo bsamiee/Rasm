@@ -150,7 +150,7 @@ describe('AutomationClient subscription', () => {
             yield* peer.push(subscription, second);
             const client = yield* Fiber.join(started);
             assert.deepStrictEqual((yield* client.installed.get).installations.map(Struct.get('name')), names);
-            assert.deepStrictEqual((yield* client.instances.get).rows.map(Struct.get('instance')), instances);
+            assert.deepStrictEqual((yield* client.instances.get).entries.map(Struct.get('instance')), instances);
         }),
     );
 
@@ -179,7 +179,7 @@ describe('AutomationClient subscription', () => {
                 { logLevel: 'Warn', text: 'event read failed' },
                 { logLevel: 'Error', text: 'server push decode failed' },
             ]);
-            assert.deepStrictEqual((yield* client.instances.get).rows, []);
+            assert.deepStrictEqual((yield* client.instances.get).entries, []);
             assert.deepStrictEqual(yield* client.session, Option.some({ onConsole: false, locked: true, asleep: true, secureInput: { frontmostWhenEnabled: 4242 } }));
         }, Effect.provide(layer)),
     );
@@ -193,7 +193,7 @@ describe('AutomationClient subscription', () => {
             assertUndefined(started.pollUnsafe());
             yield* peer.push(subscription, INSTANCES);
             const client = yield* Fiber.join(started);
-            assert.deepStrictEqual((yield* client.instances.get).rows.map(Struct.get('instance')), ['42@100']);
+            assert.deepStrictEqual((yield* client.instances.get).entries.map(Struct.get('instance')), ['42@100']);
         }),
     );
 
@@ -201,7 +201,7 @@ describe('AutomationClient subscription', () => {
         'ends the wait for an exit once the instance it saw listed is gone, and not before it was listed',
         Effect.fnUntraced(function* () {
             const { peer, subscription, client } = yield* connectClient;
-            const exit = yield* Effect.forkChild(client.exit(INSTANCE_81), { startImmediately: true });
+            const exit = yield* Effect.forkChild(client.awaitExit(INSTANCE_81), { startImmediately: true });
             const listed = yield* client.follow(INSTANCE_81).pipe(Stream.filter(Option.isSome), Stream.runHead, Effect.forkChild({ startImmediately: true }));
             yield* peer.push(subscription, { ...INSTANCES, read: [{ ...PROCESS, instance: INSTANCE_81 }] });
             yield* Fiber.join(listed);
@@ -215,7 +215,7 @@ describe('AutomationClient subscription', () => {
         'publishes a changed instance',
         Effect.fnUntraced(function* () {
             const { peer, subscription, client } = yield* connectClient;
-            const waiting = yield* client.changes.pipe(Stream.take(1), Stream.runCollect, Effect.forkChild({ startImmediately: true }));
+            const waiting = yield* client.events.pipe(Stream.take(1), Stream.runCollect, Effect.forkChild({ startImmediately: true }));
             yield* peer.push(subscription, { _tag: 'changed', read: { instance: PROCESS.instance, sequence: 17, at: '2026-01-02T03:04:05.000Z', change: { _tag: 'announced', text: 'Circle added' } } });
             assert.deepStrictEqual(yield* Fiber.join(waiting), [{ instance: INSTANCE_42, sequence: 17, at: DateTime.makeUnsafe('2026-01-02T03:04:05.000Z'), change: { _tag: 'announced', text: 'Circle added' } }]);
         }),

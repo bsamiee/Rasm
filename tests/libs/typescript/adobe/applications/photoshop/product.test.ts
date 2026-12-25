@@ -1,19 +1,21 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { AdobeInstallation } from '@rasm/adobe-installation/installation';
+import { ObjectModelError } from '@rasm/object-model/errors';
 import { PhotoshopProduct } from '@rasm/photoshop/product.node';
+import { runEcmaScript } from '@rasm/testing-adobe/run-ecmascript';
 import { temporaryFolder } from '@rasm/testing/temporary-folder';
 import { writeVersionAndDescriptor } from 'ag-psd/dist/descriptor.js';
 import { createWriter, getWriterBufferNoCopy, writeSignature, writeUint16 } from 'ag-psd/dist/psdWriter.js';
-import { Effect, Option, Path, Record, Schema } from 'effect';
+import { Effect, HashMap, Option, Path, Record, Schema } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const readInstalled = Effect.fnUntraced(function* (settings: Parameters<typeof temporaryFolder>[0]) {
+const readShortcuts = Effect.fnUntraced(function* (settings: Parameters<typeof temporaryFolder>[0], shipped: Parameters<typeof temporaryFolder>[0] = {}) {
     const path = yield* Path.Path;
-    const library = yield* temporaryFolder(Record.mapKeys(settings, (file) => `Preferences/${file}`));
+    const library = yield* temporaryFolder({ ...Record.mapKeys(settings, (file) => `Preferences/${file}`), ...Record.mapKeys(shipped, (file) => `Adobe Photoshop (Beta).app/${file}`) });
     const url = yield* path.toFileUrl(path.join(library, 'Adobe Photoshop (Beta).app/'));
-    return yield* PhotoshopProduct.tools({ url, urlSchemes: Option.none(), version: Option.none(), build: Option.none(), channel: Option.some('beta') }).pipe(Effect.provide(AdobeInstallation.layer({ library })));
+    return yield* PhotoshopProduct.tools({ url, urlSchemes: Option.some(['adobe+phxs']), version: Option.none(), build: Option.none(), channel: Option.some('beta') }).pipe(Effect.provide(AdobeInstallation.layer({ library })));
 });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -32,7 +34,7 @@ it.layer(layer)('PhotoshopProduct', (suite) => {
     suite.effect(
         'reads each keyed tool with its shortcut, keeps a tool without one or with one no Mac key matches, and leaves out commands, keyless tools, and taskspace tools',
         Effect.fnUntraced(function* () {
-            const { tools } = yield* readInstalled({
+            const { tools } = yield* readShortcuts({
                 'Adobe Photoshop (Beta) Settings/Keyboard Shortcuts.psp': `<?xml version="1.0" encoding="UTF-8"?>
 <photoshop-keyboard-shortcuts version="4" filename="macOS Minimize" modified="0" multi-undo="1">
 	<command kind="dynamic" name="Liquify"><shortcut>Shift+Cmd+X</shortcut></command>
@@ -57,9 +59,38 @@ it.layer(layer)('PhotoshopProduct', (suite) => {
     );
 
     suite.effect(
+        'gives a tool the page of the catalog that names it alike, though the catalog lists it under another id',
+        Effect.fnUntraced(function* () {
+            const catalog = '{"meta":{"host":"phxs"},"items":[{"name":"Brush Tool","itemId":"paintbrushTool","context":{"trigger":"tool_technique"},"cmHelpXDetail":[{"id":"photoshop/using/tool-techniques/brush-tool"}]}]}';
+            const { tools } = yield* readShortcuts(
+                { 'Adobe Photoshop (Beta) Settings/Keyboard Shortcuts.psp': '<photoshop-keyboard-shortcuts version="4"><tool name="Brush Tool" type="1" key="1349676404">B</tool><tool name="Move Tool" type="1" key="1819113074">V</tool></photoshop-keyboard-shortcuts>' },
+                { 'Contents/Required/UXP/com.adobe.unifiedpanel/locale/en/0/curatedContent.json': catalog },
+            );
+            assert.deepStrictEqual(
+                ['$Prmt', '$lmvr'].map((id) => Option.getOrUndefined(HashMap.get(tools, id))),
+                [
+                    { label: 'Brush Tool', shortcut: { key: 'b', modifiers: [] }, help: 'https://helpx.adobe.com/photoshop/using/tool-techniques/brush-tool.html' },
+                    { label: 'Move Tool', shortcut: { key: 'v', modifiers: [] } },
+                ],
+            );
+        }),
+    );
+
+    suite.effect(
+        'shows no dialog while a script runs through the script command, and shows them again after it throws',
+        Effect.fnUntraced(function* () {
+            const app = { displayDialogs: 'all' };
+            const script = yield* PhotoshopProduct.script.compiler.compile('throw { message: app.displayDialogs };');
+            const failed = yield* Effect.flip(script.decode(Schema.Json)(runEcmaScript(script.source.text, 3, { app, DialogModes: { NO: 'none' } })));
+            assert.instanceOf(failed, ObjectModelError);
+            assert.deepStrictEqual([failed.subject, app.displayDialogs], ['Run throw { message: app.displayDialogs };: none', 'all']);
+        }),
+    );
+
+    suite.effect(
         'lists the tools of each slot of the toolbar in order, by their character ids',
         Effect.fnUntraced(function* () {
-            const { toolbar } = yield* readInstalled({ 'Adobe Photoshop (Beta) Settings/Toolbar Customization.psp': toolbarFile('8BPF', [[0x61_72_77_54, 0x41_72_74_54], [0x72_67_6d_74]]) });
+            const { toolbar } = yield* readShortcuts({ 'Adobe Photoshop (Beta) Settings/Toolbar Customization.psp': toolbarFile('8BPF', [[0x61_72_77_54, 0x41_72_74_54], [0x72_67_6d_74]]) });
             assert.deepStrictEqual(toolbar, [['$arwT', '$ArtT'], ['$rgmt']]);
         }),
     );
@@ -70,7 +101,7 @@ it.layer(layer)('PhotoshopProduct', (suite) => {
     ])(
         'refuses a toolbar file with $damage',
         Effect.fnUntraced(function* ({ file }) {
-            const failed = yield* Effect.flip(readInstalled({ 'Adobe Photoshop (Beta) Settings/Toolbar Customization.psp': file }));
+            const failed = yield* Effect.flip(readShortcuts({ 'Adobe Photoshop (Beta) Settings/Toolbar Customization.psp': file }));
             assert.instanceOf(failed, Schema.SchemaError);
         }),
     );

@@ -51,7 +51,7 @@ const released = [
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), { buildPerTest: true, excludeTestServices: true })('SQLite on Node', (node) => {
-    reconciliationCases(node, sqlite);
+    reconciliationCases.register(node, sqlite);
     relationalCases.register(node, sqlite);
 
     node.effect(
@@ -170,6 +170,22 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
         }),
     );
 
+    node.effect.each(['filter', 'over', 'window'])(
+        'keeps AUTOINCREMENT, and refuses to lose a check, of a hand-made table whose column %s stands unquoted',
+        Effect.fnUntraced(function* (word) {
+            const sql = yield* SqlClient.SqlClient;
+            const counted = Table.make('counted', { id: Schema.Int, [word]: Schema.String });
+            yield* sql`CREATE TABLE counted (id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, ${sql.literal(word)} TEXT NOT NULL)`;
+            yield* sql`CREATE TABLE guarded (id INTEGER NOT NULL PRIMARY KEY, ${sql.literal(word)} TEXT CHECK (${sql(word)} <> ''))`;
+            yield* sql`INSERT INTO counted VALUES (9, 'last')`;
+            yield* sql`DELETE FROM counted`;
+            const refused = yield* Effect.flip(Database.make({ tables: [counted, Table.make('guarded', { id: Schema.Int })] }).reconcile());
+            assertInstanceOf(refused, DatabaseError);
+            yield* Database.make({ tables: [counted] }).reconcile();
+            assert.deepStrictEqual({ findings: refused.reason.findings.map(Struct.omit(['detail'])), next: yield* sql`INSERT INTO counted (${sql(word)}) VALUES ('next') RETURNING id` }, { findings: [{ table: 'guarded', columns: [word], option: 'retired' }], next: [{ id: 10 }] });
+        }),
+    );
+
     node.effect(
         'propagates table rebuild across foreign key dependents and preserves undeclared indexes and triggers',
         Effect.fnUntraced(function* () {
@@ -210,7 +226,7 @@ it.layer(SqliteNode.layer({ filename: ':memory:' }).pipe(Layer.provide(layer)), 
             const sql = yield* SqlClient.SqlClient;
             yield* Effect.forEach(released, (statement) => sql.unsafe(statement), { discard: true });
             const { statements, undeclared } = yield* Database.make({ tables: [readings] }).plan();
-            assert.deepStrictEqual({ statements, undeclared }, { statements: [], undeclared: { tables: [], columns: [], indexes: [], references: [] } });
+            assert.deepStrictEqual({ statements, undeclared }, { statements: [], undeclared: { tables: [], columns: [], indexes: [], policies: [], references: [] } });
         }),
     );
 

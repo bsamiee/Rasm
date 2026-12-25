@@ -24,12 +24,12 @@ const critical = ({ from, to, velocity, visual }: { readonly from: number; reado
     return { value: to + (offset + rate * seconds) * decay, velocity: (rate - omega * (offset + rate * seconds)) * decay };
 };
 
-const follow = Effect.fnUntraced(function* (first: typeof Follow.Options.Type, travel: string) {
+const follow = Effect.fnUntraced(function* (first: typeof Follow.Args.Type, travel: string) {
     const node = yield* attachElement('div');
     node.style.setProperty('--motion-travel', travel);
     const frames = TestAnimationFrames.make();
     const listening = new Set<symbol>();
-    const goals = yield* Queue.unbounded<typeof Follow.Options.Type>();
+    const goals = yield* Queue.unbounded<typeof Follow.Args.Type>();
     yield* Queue.offer(goals, first);
     yield* Follow.stream(node, first, Stream.fromQueue(goals)).pipe(
         Stream.runDrain,
@@ -52,7 +52,7 @@ const follow = Effect.fnUntraced(function* (first: typeof Follow.Options.Type, t
         node,
         idle: () => listening.size === 0,
         fire: (delta: number) => Effect.sync(() => frames.fire(delta)),
-        aim: (next: typeof Follow.Options.Type) => Effect.andThen(Queue.offer(goals, next), Effect.repeat(Effect.yieldNow, { times: 10 })),
+        aim: (next: typeof Follow.Args.Type) => Effect.andThen(Queue.offer(goals, next), Effect.repeat(Effect.yieldNow, { times: 10 })),
         read: (name: string) => ({ value: Number.parseFloat(node.style.getPropertyValue(name)), velocity: Number.parseFloat(node.style.getPropertyValue(`${name}-velocity`)) }),
     };
 });

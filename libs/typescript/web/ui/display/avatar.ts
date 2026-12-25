@@ -1,7 +1,7 @@
 import { Array, Function, Result, Schema, Struct } from 'effect';
 import { Html } from 'effect/ui/html';
 import { AvatarProps, Avatar } from 'effect/ui/kit';
-import { Messages } from '#/messages';
+import { LocaleProvider } from '#/localization';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -11,7 +11,7 @@ const runtime = new Intl.Locale(new Intl.Segmenter().resolvedOptions().locale);
 
 const segmentersOf = Function.memoize((locale: Intl.Locale) => ({ grapheme: new Intl.Segmenter(locale, { granularity: 'grapheme' }), word: new Intl.Segmenter(locale, { granularity: 'word' }) }));
 
-const DisplayAvatar = Html.component({ name: 'DisplayAvatar', props: Schema.Struct({ ...AvatarProps.fields, name: Schema.String }), model: Schema.Null, message: Schema.Never, reads: { locale: { provider: Messages.Locale, optional: true } } }).make({
+const DisplayAvatar = Html.component({ name: 'DisplayAvatar', props: Schema.Struct({ ...AvatarProps.fields, name: Schema.String }), model: Schema.Null, message: Schema.Never, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
     init: () => null,
     update: ($) => $.model,
     view: (h) => {

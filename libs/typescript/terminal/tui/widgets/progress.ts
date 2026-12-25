@@ -1,8 +1,9 @@
 import { OpenTui } from '@effect/ui-opentui';
 import { type BoxRenderable, CliRenderer, measureEditText, type ProgramStatus } from '@opentui/core';
 import { Array, Cause, Duration, Effect, Exit, Number, Option, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import { TerminalCapabilities } from 'effect/cli';
 import { Component, Mount, Subscription, UiSchema } from 'effect/ui';
-import { TuiOverlay } from '#/overlay';
+import { TuiScreen } from '#/screen';
 import { TuiTheme } from '#/theme';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -15,9 +16,9 @@ const Sample = Schema.TaggedUnion({ Determinate: { value: Schema.Finite.check(Sc
 
 const Metrics = Schema.Struct({ cells: Schema.Int, frame: Schema.Option(Schema.Duration), widthMethod: Schema.Literals(['wcwidth', 'unicode', 'unicode-wide']) });
 
-const State = Schema.Struct({ sample: Schema.Option(Sample), exit: Schema.Option(Schema.Exit(Schema.Void, Schema.Unknown, Schema.Defect())), tick: Schema.Int, metrics: Schema.Option(Metrics) });
+const State = Schema.Struct({ sample: Schema.Option(Sample), exit: Schema.Option(Schema.Exit(Schema.Void, Schema.Unknown, Schema.Defect())), tick: Schema.Int, run: Schema.Int, metrics: Schema.Option(Metrics) });
 
-const Message = UiSchema.TaggedEnum({ Sampled: { sample: Sample }, Ended: { exit: State.fields.exit.value }, Ticked: {}, Measured: { metrics: Metrics } });
+const Message = UiSchema.TaggedEnum({ Sampled: { sample: Sample }, Ended: { exit: State.fields.exit.value }, Ticked: {}, Restarted: {}, Measured: { metrics: Metrics } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -45,11 +46,17 @@ const TuiProgress = OpenTui.component({
     message: Message,
     reads: TuiTheme.reads,
 }).make({
-    init: () => ({ sample: Option.none(), exit: Option.none(), tick: 0, metrics: Option.none() }),
-    update: { Sampled: ($, { sample }) => $.evolve({ sample: Option.some(sample) }), Ended: ($, { exit }) => $.evolve({ exit: Option.some(exit) }), Ticked: ($) => $.evolve({ tick: $.model.tick + 1 }), Measured: ($, { metrics }) => $.evolve({ metrics: Option.some(metrics) }) },
+    init: () => ({ sample: Option.none(), exit: Option.none(), tick: 0, run: 0, metrics: Option.none() }),
+    onPropsChange: ({ samples }, previous) => (samples === previous.samples ? undefined : Message.Restarted()),
+    update: {
+        Sampled: ($, { sample }) => $.evolve({ sample: Option.some(sample) }),
+        Ended: ($, { exit }) => $.evolve({ exit: Option.some(exit) }),
+        Restarted: ($) => $.evolve({ sample: Option.none(), exit: Option.none(), run: $.model.run + 1 }),
+        Ticked: ($) => $.evolve({ tick: $.model.tick + 1 }),
+        Measured: ($, { metrics }) => $.evolve({ metrics: Option.some(metrics) }),
+    },
     subscriptions: ({ props, model }) => [
-        Subscription.make(
-            '@rasm/tui/Progress',
+        Subscription.make('@rasm/tui/Progress', model.run, () =>
             props.samples.pipe(
                 Stream.mapEffect((sample) => decodeSample(sample)),
                 Stream.map((sample) => Message.Sampled({ sample })),
@@ -63,22 +70,22 @@ const TuiProgress = OpenTui.component({
                 Option.filter(() => Option.isNone(fractionOf(model))),
                 Option.toArray,
             )
-            .map((frame) => Subscription.make('@rasm/tui/Progress/Pulse', Duration.toMillis(frame), (millis) => Stream.tick(Duration.millis(millis)).pipe(Stream.as(Message.Ticked())))),
+            .map((frame) => Subscription.make('@rasm/tui/Progress/Pulse', Duration.toMillis(frame), (millis) => Stream.unwrap(TerminalCapabilities.TerminalCapabilities.useSync(({ canAnimate }) => (canAnimate ? Stream.tick(Duration.millis(millis)) : Stream.never))).pipe(Stream.as(Message.Ticked())))),
     ],
     view: (h, model) => {
         const theme = TuiTheme.from(h.reads);
         const { label, programStatus } = h.props;
-        const percent = (share: number) => theme.format.number(share, { style: 'percent' });
+        const percent = (share: number) => theme.format.number(share, { style: 'percent', maximumFractionDigits: 0 });
         const { cells, widthMethod } = Option.getOrElse(model.metrics, () => ({ cells: 0, widthMethod: 'unicode' as const }));
         const fraction = fractionOf(model);
-        const told = model.sample.pipe(
+        const statusText = model.sample.pipe(
             Option.flatMapNullishOr(({ valueText }) => valueText),
             Option.orElse(() => Option.map(fraction, percent)),
         );
         const { tone, ink, text, status } = Option.match(model.exit, {
-            onNone: () => ({ tone: 'accent-text', ink: 'neutral-text', text: told, status: { state: 'working', ...Option.getOrUndefined(Option.map(fraction, (share) => ({ progress: Math.round(share * 100) }))) } }) as const,
+            onNone: () => ({ tone: 'accent-text', ink: 'neutral-text', text: statusText, status: { state: 'working', ...Option.getOrUndefined(Option.map(fraction, (share) => ({ progress: Math.round(share * 100) }))) } }) as const,
             onSome: Exit.match({
-                onSuccess: () => ({ tone: 'success-text', ink: 'neutral-text', text: told, status: { state: 'done' } }) as const,
+                onSuccess: () => ({ tone: 'success-text', ink: 'neutral-text', text: statusText, status: { state: 'done' } }) as const,
                 onFailure: (cause) =>
                     ({
                         tone: 'danger-text',
@@ -104,7 +111,7 @@ const TuiProgress = OpenTui.component({
             label !== undefined && h.text.style({ ...theme.text('secondary'), flexShrink: 0 }).children(label),
             h.box
                 .style({ flexGrow: 1, flexBasis: 0 })
-                .onMount(TuiOverlay.measure().pipe(Mount.map(({ width, ctx }) => Message.Measured({ metrics: { cells: width, widthMethod: ctx.widthMethod, frame: Option.map(terminal(ctx), ({ targetFps }) => Duration.seconds(1 / targetFps)) } }))))
+                .onMount(TuiScreen.measure().pipe(Mount.map(({ width, ctx }) => Message.Measured({ metrics: { cells: width, widthMethod: ctx.widthMethod, frame: Option.map(terminal(ctx), ({ targetFps }) => Duration.seconds(1 / targetFps)) } }))))
                 .children(h.text.style({ wrapMode: 'none' }).children(trough(before), h.span.style({ fg, bg }).children(fill), trough(cells - before - fill.length))),
             Option.toArray(text).map((shown) => h.text.style({ ...theme.text(ink), minWidth: measureEditText(percent(1), { widthMethod }), flexShrink: 0, textAlign: 'right' }).children(shown)),
         );

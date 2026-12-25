@@ -86,7 +86,7 @@ it('streams its items after each change to one of them, deaf to other items and 
             const changed = yield* Queue.take(reads);
             yield* Effect.promise(() => browser.storage.local.remove('seed'));
             return [changed, yield* Queue.take(reads)];
-        }).pipe(Effect.timeout('5 seconds'), Effect.runPromise);
+        }).pipe(Effect.runPromise);
     });
 
     expect(seen).toStrictEqual([{ seed: 'teal' }, {}]);
@@ -104,7 +104,6 @@ it('follows its items from those it holds, losing no change made as it starts', 
                     Stream.runCollect,
                 ),
             ),
-            Effect.timeout('5 seconds'),
             Effect.runPromise,
         );
     });

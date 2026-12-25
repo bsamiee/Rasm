@@ -4,7 +4,7 @@ import { Choice } from '@rasm/web-ui/form/choice';
 import { FormField } from '@rasm/web-ui/form/field';
 import type { OverlayConfirm } from '@rasm/web-ui/overlay/host';
 import { Schema, Struct } from 'effect';
-import type { Command } from 'effect/ui';
+import type { Command, Renderer } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
 import { ArrowDown, ArrowUp, Check, GripVertical } from 'lucide';
@@ -28,13 +28,14 @@ const Entries = {
         options: {
             readonly entries: readonly (typeof Portfolio.Entry)['Type'][];
             readonly last: (typeof Portfolio.Entry)['Type']['id'] | null;
+            readonly rowRef: Renderer.Ref<HTMLButtonElement>;
             readonly isLocked: (keys: ReadonlySet<string>) => boolean;
             readonly onSelect: (id: (typeof Portfolio.Entry)['Type']['id']) => Msg;
             readonly onReorder: (entries: readonly (typeof Portfolio.Entry)['Type'][]) => Msg;
             readonly onRemove: (prompt: Command.ArgsOf<typeof OverlayConfirm.args>, keys: readonly string[]) => Msg;
         },
     ) => {
-        const { entries, last, isLocked, onSelect, onReorder, onRemove } = options;
+        const { entries, last, rowRef, isLocked, onSelect, onReorder, onRemove } = options;
         return EntryList(h, {
             key: 'entries-sortable',
             props: { items: entries, role: 'list', label: 'Projects and studies' },
@@ -66,7 +67,7 @@ const Entries = {
                                         .class('entry-row')
                                         .attr('data-row', 'between')
                                         .children(
-                                            Button(h, { onPress: onSelect(item.id) })
+                                            Button(h, { element: h.button.ref(rowRef.at(item.id)), onPress: onSelect(item.id) })
                                                 .class('entry-open')
                                                 .attr('aria-pressed', `${last === item.id}`)
                                                 .children(Labels.entryTitle(item), h.span.class('meta', 'meta-line').children(Labels.format.count(item.compositions.length, { one: 'composition', other: 'compositions' }))),

@@ -1,134 +1,90 @@
 import process from 'node:process';
+import { layerNodeHttp } from '@effect/platform-node/NodeHttpClient';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
+import { LogFile } from '@rasm/telemetry/logs/log-file';
 import { runtimeMetrics } from '@rasm/telemetry/metrics/runtime.node';
 import { NodeTelemetry } from '@rasm/telemetry/telemetry.node';
-import { Array, Config, ConfigProvider, Effect, Exit, FileSystem, Layer, Logger, Metric, Queue, Record, Schema, Struct, Tracer } from 'effect';
-import { HttpClient, HttpClientRequest, HttpClientResponse, HttpTraceContext } from 'effect/http';
-import { TestConsole } from 'effect/testing';
-import { vi } from 'vitest';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-const Line = Schema.fromJsonString(Schema.Struct({ severity_text: Schema.String, body: Schema.String, attributes: Schema.Record(Schema.String, Schema.Unknown) }));
+import { Array, ConfigProvider, Effect, Fiber, FileSystem, Formatter, Latch, Layer, Logger, Metric, Queue, References, Schema, Stream, Struct, Tracer } from 'effect';
+import { HttpTraceContext } from 'effect/http';
+import { ChildProcess } from 'effect/process';
+import { collector } from '#/collector';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const printed = Effect.flatMap(
-    TestConsole.errorLines,
-    Effect.forEach((line) => Schema.decodeUnknownEffect(Line)(line)),
+const ingest = { resource: { serviceName: 'ingest' } } as const;
+
+const deployed = (env: Readonly<Record<string, string>>) => Layer.provide([layerNodeHttp, ConfigProvider.layer(ConfigProvider.fromEnv({ env }))]);
+
+const separately = Effect.provideServiceEffect(
+    Metric.MetricRegistry,
+    Effect.sync(() => new Map()),
 );
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-const environment = (variables: Readonly<Record<string, string | undefined>>) =>
-    Effect.sync(() => {
-        Record.toEntries({
-            OTEL_SDK_DISABLED: undefined,
-            OTEL_LOGS_EXPORTER: 'none',
-            OTEL_TRACES_EXPORTER: 'none',
-            OTEL_METRICS_EXPORTER: 'none',
-            OTEL_EXPORTER_OTLP_ENDPOINT: undefined,
-            OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: undefined,
-            OTEL_EXPORTER_OTLP_PROTOCOL: undefined,
-            OTEL_EXPORTER_OTLP_METRICS_PROTOCOL: undefined,
-            ...variables,
-        }).forEach(([name, value]) => {
-            vi.stubEnv(name, value);
-        });
-    });
-
-const captureRequests = Effect.gen(function* () {
-    const requests = yield* Queue.unbounded<Request>();
-    const client = HttpClient.make((request) =>
-        HttpClientRequest.toWeb(request).pipe(
-            Effect.orDie,
-            Effect.flatMap((sent) => Queue.offer(requests, sent)),
-            Effect.as(HttpClientResponse.fromWeb(request, new Response())),
-        ),
+const bodies = (path: string) =>
+    FileSystem.FileSystem.use((fs) => fs.readFileString(path)).pipe(
+        Effect.flatMap((text) => Effect.forEach(text.trim().split('\n'), (line) => Schema.decodeEffect(Schema.fromJsonString(LogFile.Line))(line))),
+        Effect.map(Array.map(({ severity_text, body }) => [severity_text, body])),
     );
-    return { requests, client };
-});
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
     'continues the trace and baggage of the environment',
     Effect.fnUntraced(function* () {
-        yield* environment({ TRACEPARENT: '00-0123456789abcdef0123456789abcdef-abcdef0123456789-00', BAGGAGE: 'tenant=acme%20corp;ttl=30' });
-        const [parent, baggage] = yield* Effect.all([Effect.serviceOption(Tracer.ParentSpan).pipe(Effect.flatMap(Effect.fromOption)), HttpTraceContext.CurrentBaggage]).pipe(Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'receiver' }, loggers: [] })));
+        const environment = { TRACEPARENT: '00-0123456789abcdef0123456789abcdef-abcdef0123456789-00', BAGGAGE: 'tenant=acme%20corp;ttl=30' };
+        const [parent, baggage] = yield* Effect.all([Effect.serviceOption(Tracer.ParentSpan).pipe(Effect.flatMap(Effect.fromOption)), HttpTraceContext.CurrentBaggage]).pipe(Effect.provide(NodeTelemetry.layerNoDeps({ ...ingest, loggers: [] }).pipe(deployed(environment))));
         assert.deepStrictEqual(Struct.pick(parent, ['traceId', 'spanId', 'sampled']), { traceId: '0123456789abcdef0123456789abcdef', spanId: 'abcdef0123456789', sampled: false });
         assert.deepStrictEqual(baggage.get('tenant'), { value: 'acme corp', properties: 'ttl=30' });
     }),
 );
 
 it.effect(
-    'sends a log and its span to the stated endpoint, both naming the process',
+    'sends a log, its span and the figures of its process, all naming one instance',
     Effect.fnUntraced(function* () {
-        yield* environment({ OTEL_LOGS_EXPORTER: undefined, OTEL_TRACES_EXPORTER: undefined, OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.test' });
-        const { requests, client } = yield* captureRequests;
-        yield* Effect.logInfo('stored').pipe(Effect.withSpan('store'), Effect.provide(NodeTelemetry.layerNoDeps({ resource: { serviceName: 'ingest' }, loggers: [] })), Effect.provideService(HttpClient.HttpClient, client), Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()));
-        const sent = yield* Effect.forEach(yield* Queue.clear(requests), (request) =>
-            Effect.map(
-                Effect.promise(() => request.bytes()),
-                (body) => [new URL(request.url).pathname, new TextDecoder('latin1').decode(body)] as const,
-            ),
+        const { address, received } = yield* collector;
+        yield* Effect.logInfo('stored').pipe(Effect.withSpan('store'), Effect.provide(NodeTelemetry.layerNoDeps({ ...ingest, loggers: [] }).pipe(deployed({ OTEL_EXPORTER_OTLP_ENDPOINT: address, OTEL_EXPORTER_OTLP_PROTOCOL: 'http/json' }))));
+        const { logs, spans, metrics, resources } = yield* received;
+        assert.deepStrictEqual(
+            { logs: logs.map(({ body }) => body.stringValue), spans: spans.map(Struct.get('name')), figures: metrics.map(Struct.get('name')).filter((name) => name.startsWith('v8js.')) },
+            { logs: ['stored'], spans: ['store'], figures: ['v8js.memory.heap.space.size', 'v8js.memory.heap.used', 'v8js.memory.heap.space.available_size', 'v8js.memory.heap.space.physical_size', 'v8js.resource.active'] },
         );
-        const [logs, traces] = ['/v1/logs', '/v1/traces'].map((path) => sent.find(([pathname]) => pathname === path)?.[1] ?? '');
-        assert.include(logs, 'stored');
-        assert.include(traces, 'store');
-        assert.isTrue([logs, traces].every((payload) => payload?.includes('service.instance.id')));
-    }),
+        const instances = resources.map((attributes) => attributes.get('service.instance.id')?.['stringValue']);
+        assert.lengthOf(instances, 3);
+        assert.deepStrictEqual(Array.dedupe(instances), [instances[0]]);
+        assert.isDefined(instances[0]);
+    }, separately),
 );
 
 it.effect(
     'sends logs through given exporters in place of the environment’s',
     Effect.fnUntraced(function* () {
-        yield* environment({ OTEL_LOGS_EXPORTER: undefined, OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.test' });
-        const { requests, client } = yield* captureRequests;
+        const { address, requests } = yield* collector;
         const messages = yield* Queue.unbounded<unknown>();
         const exporters = Logger.layer([Logger.make(({ message }) => Queue.offerUnsafe(messages, message))], { mergeWithExisting: true });
-        yield* Effect.logInfo('stored').pipe(Effect.provide(NodeTelemetry.layerNoDeps({ resource: { serviceName: 'ingest' }, loggers: [], exporters })), Effect.provideService(HttpClient.HttpClient, client));
+        yield* Effect.logInfo('stored').pipe(Effect.provide(NodeTelemetry.layerNoDeps({ ...ingest, loggers: [], exporters }).pipe(deployed({ OTEL_EXPORTER_OTLP_ENDPOINT: address }))));
         assert.deepStrictEqual(yield* Queue.clear(messages), [['stored']]);
         assert.deepStrictEqual(yield* Queue.clear(requests), []);
     }),
 );
 
-it.effect(
-    'collects v8js.memory.heap.used without export where a program asks for it',
-    Effect.fnUntraced(function* () {
-        yield* environment({});
-        const snapshot = yield* Metric.snapshot.pipe(Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, loggers: [], metrics: runtimeMetrics() })), Effect.provideService(Metric.MetricRegistry, new Map()));
-        assert.isTrue(snapshot.some(({ id }) => id === 'v8js.memory.heap.used'));
-    }),
-);
-
-it.effect(
-    'exports the scoped collector’s v8js.memory.heap.used on scope close',
-    Effect.fnUntraced(function* () {
-        yield* environment({ OTEL_METRICS_EXPORTER: 'otlp', OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://collector.test/v1/metrics' });
-        const { requests, client } = yield* captureRequests;
-        const registry: Metric.MetricRegistry = new Map();
-        yield* Effect.void.pipe(Effect.provide(NodeTelemetry.layerNoDeps({ resource: { serviceName: 'ingest' }, loggers: [] })), Effect.provideService(HttpClient.HttpClient, client), Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromEnv()), Effect.provideService(Metric.MetricRegistry, registry));
-        const sent = yield* Queue.take(requests);
-        const payload = new TextDecoder('latin1').decode(yield* Effect.promise(() => sent.bytes()));
-        assert.deepStrictEqual([sent.method, sent.url, sent.headers.get('content-type')], ['POST', 'https://collector.test/v1/metrics', 'application/x-protobuf']);
-        assert.isTrue(payload.includes('v8js.memory.heap.used'));
-        assert.isFalse(Array.fromIterable(registry.values()).some(({ id }) => id === 'v8js.memory.heap.used'));
-        assert.deepStrictEqual(yield* Queue.clear(requests), []);
-    }),
-);
-
-it.effect(
-    'collects no runtime metric where metrics are not exported',
-    Effect.fnUntraced(function* () {
-        yield* environment({ OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: 'https://collector.test/v1/metrics' });
-        assert.deepStrictEqual(yield* Metric.snapshot.pipe(Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, loggers: [] })), Effect.provideService(Metric.MetricRegistry, new Map())), []);
-    }),
+it.effect.each([
+    { program: 'states none', metrics: undefined, expected: [] },
+    {
+        program: 'asks for the event loop',
+        metrics: runtimeMetrics({ fibers: false, process: false, heap: false, resources: false, garbageCollection: false }),
+        expected: ['nodejs.eventloop.delay.max', 'nodejs.eventloop.delay.mean', 'nodejs.eventloop.delay.min', 'nodejs.eventloop.delay.p50', 'nodejs.eventloop.delay.p90', 'nodejs.eventloop.delay.p99', 'nodejs.eventloop.delay.stddev', 'nodejs.eventloop.time', 'nodejs.eventloop.utilization'],
+    },
+])(
+    'collects $expected without an export where a program $program',
+    Effect.fnUntraced(function* ({ metrics, expected }) {
+        const snapshot = yield* Metric.snapshot.pipe(Effect.provide(NodeTelemetry.layerNoDeps({ ...ingest, loggers: [], metrics }).pipe(deployed({}))));
+        assert.deepStrictEqual(Array.dedupe(snapshot.map(Struct.get('id'))).toSorted(), expected);
+    }, separately),
 );
 
 it.effect.each([
-    { when: 'records are exported', exporter: 'otlp', target: undefined, whileExported: false, expected: [] },
+    { when: 'records are exported', exporter: ' OTLP ', target: undefined, whileExported: false, expected: [] },
     { when: 'records stay on the machine', exporter: 'none', target: undefined, whileExported: false, expected: ['ingest.log'] },
     { when: 'the program keeps one beside its export', exporter: 'otlp', target: undefined, whileExported: true, expected: ['ingest.log'] },
     { when: 'the deployment asks for one', exporter: 'otlp', target: 'file', whileExported: false, expected: ['ingest.log'] },
@@ -136,80 +92,89 @@ it.effect.each([
 ])(
     'writes $expected when $when',
     Effect.fnUntraced(function* ({ exporter, target, whileExported, expected }) {
-        yield* environment({});
-        const { client } = yield* captureRequests;
+        const { address } = yield* collector;
         const fs = yield* FileSystem.FileSystem;
         const folder = yield* fs.makeTempDirectoryScoped();
-        const options = NodeTelemetry.environment({ resource: { serviceName: 'ingest' }, file: { path: `${folder}/ingest.log`, whileExported }, metrics: Layer.empty });
-        yield* Effect.logInfo('stored').pipe(
-            Effect.provide(options.pipe(Effect.map(NodeTelemetry.layerNoDeps), Layer.unwrap)),
-            Effect.provideService(HttpClient.HttpClient, client),
-            Effect.provide(ConfigProvider.layer(ConfigProvider.fromUnknown({ OTEL_EXPORTER_OTLP_ENDPOINT: 'https://collector.test', OTEL_LOGS_EXPORTER: exporter, ...(target !== undefined && { log: { target } }) }))),
-        );
+        const options = NodeTelemetry.environment({ ...ingest, file: { path: `${folder}/ingest.log`, whileExported }, metrics: Layer.empty });
+        const settings = ConfigProvider.layer(ConfigProvider.fromUnknown({ OTEL_EXPORTER_OTLP_ENDPOINT: address, OTEL_LOGS_EXPORTER: exporter, ...(target !== undefined && { log: { target } }) }));
+        yield* Effect.logInfo('stored').pipe(Effect.provide(NodeTelemetry.layerConfig(options).pipe(Layer.provide(settings))));
         assert.deepStrictEqual(yield* fs.readDirectory(folder), expected);
     }, Effect.provide(layer)),
 );
 
-it.effect(
-    'logs an uncaught exception as fatal while its scope is open',
-    Effect.fnUntraced(function* () {
-        yield* environment({});
-        const uncaught = (error: Error) => Effect.sync(() => process.emit('uncaughtExceptionMonitor', error, 'unhandledRejection'));
-        yield* uncaught(new RangeError('lost')).pipe(Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'ingest' } })));
-        yield* uncaught(new RangeError('late'));
-        assert.deepStrictEqual(
-            (yield* printed).map(({ severity_text, body, attributes }) => [severity_text, body, attributes['exception.type'], attributes['origin']]),
-            [['FATAL', 'lost', 'RangeError', 'unhandledRejection']],
-        );
-    }),
-);
-
-it.effect(
-    'writes crash reports to the error stream while its scope is open',
-    Effect.fnUntraced(function* () {
-        yield* environment({});
-        const settings = Effect.sync(() => [process.report.filename, process.report.reportOnUncaughtException]);
-        const before = yield* settings;
-        assert.deepStrictEqual(yield* settings.pipe(Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'ingest' } }))), ['stderr', true]);
-        assert.deepStrictEqual(yield* settings, before);
-    }),
-);
-
-it.effect.each([
-    { level: undefined, configured: 'warning', expected: ['WARN'] },
-    { level: 'Error', configured: 'info', expected: ['INFO', 'WARN'] },
-    { level: undefined, configured: 'loud', expected: ['WARN', 'INFO', 'WARN'] },
-] as const)(
-    'prints $expected where a program states the level $level and its deployment $configured',
-    Effect.fnUntraced(function* ({ level, configured, expected }) {
-        yield* environment({});
-        const configuration = ConfigProvider.layer(ConfigProvider.fromUnknown({ log: { level: configured } }));
-        yield* Effect.all([Effect.logInfo('started'), Effect.logWarning('slow')]).pipe(Effect.provide(NodeTelemetry.layerConfig(NodeTelemetry.environment({ resource: { serviceName: 'ingest' }, level })).pipe(Layer.provide(configuration))));
-        assert.deepStrictEqual((yield* printed).map(Struct.get('severity_text')), [...expected]);
-    }),
-);
-
-it.effect(
-    'reads a setting from its prefixed variable, then the given providers, then the plain variable',
-    Effect.fnUntraced(function* () {
-        yield* environment({ INGEST_HOST: 'prefixed', HOST: 'plain', PORT: '1', REGION: 'plain' });
-        const preferences = ConfigProvider.fromUnknown({ host: 'given', port: '2' });
-        const settings = yield* Config.all({ host: Config.String('host'), port: Config.String('port'), region: Config.String('region') }).pipe(Effect.provide(ConfigProvider.layer(NodeTelemetry.configProvider('ingest', preferences))));
-        assert.deepStrictEqual(settings, { host: 'prefixed', port: '2', region: 'plain' });
-    }),
-);
-
-it.effect.each([
-    { end: 'an interruption', exit: Exit.interrupt(1), code: 0 },
-    { end: 'a defect', exit: Exit.die(new Error('failed')), code: 1 },
+it.live.each([
+    {
+        ending: 'throw',
+        status: 1,
+        written: [
+            ['INFO', 'started'],
+            ['FATAL', 'lost'],
+        ],
+        reports: ['ingest.report.json'],
+    },
+    {
+        ending: 'reject',
+        status: 1,
+        written: [
+            ['INFO', 'started'],
+            ['FATAL', 'lost'],
+        ],
+        reports: ['ingest.report.json'],
+    },
+    { ending: 'exit', status: 3, written: [['INFO', 'started']], reports: [] },
 ])(
-    'exits with $code after $end',
-    Effect.fnUntraced(function* ({ exit, code }) {
-        const exited = yield* Effect.callback<number>((resume) => {
-            NodeTelemetry.teardown(exit, (status) => {
-                resume(Effect.succeed(status));
-            });
+    'keeps the last records of a process that ends by $ending, its crash reaching the collector',
+    Effect.fnUntraced(function* ({ ending, status, written, reports }) {
+        const { address, received } = yield* collector;
+        const fs = yield* FileSystem.FileSystem;
+        const folder = yield* fs.makeTempDirectoryScoped();
+        const env = { OTEL_EXPORTER_OTLP_ENDPOINT: address, OTEL_EXPORTER_OTLP_PROTOCOL: 'http/json', OTEL_BLRP_SCHEDULE_DELAY: '3600000', OTEL_METRICS_EXPORTER: 'none' };
+        const program = `
+            import { runMain } from '@effect/platform-node/NodeRuntime';
+            import { NodeTelemetry } from '@rasm/telemetry/telemetry.node';
+            import { Effect } from 'effect';
+            const [, path, ending] = process.argv;
+            const endings = { throw: () => { throw new RangeError('lost'); }, reject: () => Promise.reject(new RangeError('lost')), exit: () => process.exit(3) };
+            Effect.logInfo('started').pipe(
+                Effect.andThen(Effect.sync(() => setImmediate(endings[ending]))),
+                Effect.andThen(Effect.never),
+                Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, file: { path, whileExported: true, batchWindow: '1 hour' } })),
+                runMain({ teardown: NodeTelemetry.teardown }),
+            );
+        `;
+        const child = yield* ChildProcess.make(process.execPath, ['--input-type=module', '--eval', program, `${folder}/ingest.log`, ending], { cwd: import.meta.dirname, env, extendEnv: true });
+        const [printed, exitCode] = yield* Effect.all([child.stderr.pipe(Stream.decodeText(), Stream.mkString), child.exitCode], { concurrency: 'unbounded' });
+        assert.deepStrictEqual([exitCode, yield* bodies(`${folder}/ingest.log`)], [status, written]);
+        assert.sameMembers(yield* fs.readDirectory(folder), ['ingest.log', ...reports]);
+        assert.deepStrictEqual(
+            (yield* received).logs.map(({ severityText, body, attributes }) => [severityText.toUpperCase(), body.stringValue ?? attributes.find(({ key }) => key === 'exception.message')?.value['stringValue']]),
+            reports.flatMap(() => written),
+        );
+        assert.strictEqual(printed.includes('RangeError: lost'), status === 1);
+    }, Effect.provide(layer)),
+);
+
+it.live(
+    'names the fiber that stands still by its own span and what it waits for, and a defect nobody joined',
+    Effect.fnUntraced(function* () {
+        const logged = yield* Queue.unbounded<{ readonly message: string; readonly span: string | undefined; readonly waits: unknown }>();
+        const logger = Logger.make(({ message, fiber, cause }) => {
+            const parent = fiber.cache.span;
+            return Queue.offerUnsafe(logged, { message: Formatter.format(message), span: parent?._tag === 'Span' ? parent.name : undefined, waits: fiber.getRef(References.CurrentLogAnnotations)['fiber.waits_on'] ?? cause.reasons.map(Struct.get('_tag')) });
         });
-        assert.strictEqual(exited, code);
+        const held = yield* Latch.make();
+        const stalled = yield* Effect.gen(function* () {
+            yield* Effect.forkDetach(Effect.die(new Error('unseen')));
+            const importing = yield* Effect.forkChild(Effect.withSpan(held.await, 'import'));
+            const first = yield* Stream.fromQueue(logged).pipe(
+                Stream.filter(({ span }) => span === 'import'),
+                Stream.runHead,
+            );
+            yield* held.open;
+            yield* Fiber.await(importing);
+            return first;
+        }).pipe(Effect.provide(NodeTelemetry.layer({ ...ingest, loggers: [logger], quietFor: '20 millis', exporters: Layer.empty, metrics: Layer.empty })));
+        assert.deepStrictEqual(yield* Effect.fromOption(stalled), { message: '["fiber stands still"]', span: 'import', waits: 'Latch' });
+        assert.deepInclude(yield* Queue.clear(logged), { message: '["defect of a fiber nobody joined"]', span: undefined, waits: ['Die'] });
     }),
 );

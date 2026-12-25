@@ -5,7 +5,7 @@ import { SshClient } from '@rasm/ssh/client';
 import { Destination } from '@rasm/ssh/destination';
 import { SshKey } from '@rasm/ssh/key';
 import { fakeControlMaster } from '@rasm/testing/ssh/fake-control-master';
-import { Array, Effect, Equal, FileSystem, Order, Path, Record, Result, Schema, Struct } from 'effect';
+import { Array, Effect, Equal, FileSystem, Order, Path, Record, Result, Schema, SchemaIssue, Struct } from 'effect';
 import { ChildProcess } from 'effect/process';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -102,13 +102,13 @@ it.layer(layer, { excludeTestServices: true })('Destination', (methods) => {
             const ssh = yield* SshClient.make(yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped({ directory: '/tmp' })));
             const { stdout } = yield* runProcess(['ssh', '-G', target]);
             const resolved = yield* Effect.flatMap(ssh.connect(target), ({ configuration }) => configuration);
-            const stated = Array.filter(stdout.split('\n'), (line) => /^(?:hostname|port|user) /v.test(line));
+            const directiveLines = Array.filter(stdout.split('\n'), (line) => /^(?:hostname|port|user) /v.test(line));
             assert.deepStrictEqual(
                 Array.sort(
                     ['hostname', 'user', 'port'].map((name) => `${name} ${resolved[name]?.[0]}`),
                     Order.String,
                 ),
-                Array.sort(stated, Order.String),
+                Array.sort(directiveLines, Order.String),
             );
         }),
     );
@@ -172,12 +172,12 @@ it.layer(layer, { excludeTestServices: true })('Destination', (methods) => {
         { arbitrary: { runs: 15, concurrency: 8 } },
     );
 
-    methods.for(['#remuser', '=remuser', '~remuser', 'rem\uD800user'])('refuses %j, which the OpenSSH client reads as a comment, a separator, or a home folder, or no UTF-8 file can hold', (text) => {
-        assert.isTrue(Result.isFailure(Schema.decodeResult(Token)(text)));
-    });
-
-    methods.for(['../up', '-oProxyCommand=id', 'a b', 'a/b', '*'])('refuses %j as the name of a host, which would name another folder, an option, or a pattern', (name) => {
-        assert.isTrue(Result.isFailure(Schema.decodeResult(Destination)({ name })));
+    methods.for([
+        { field: 'user', accepted: ['remuser', 'rem#user', 'rem user'], refused: ['#remuser', '=remuser', '~remuser', 'rem\uD800user'] },
+        { field: 'name', accepted: ['up', 'a.b', 'a-b'], refused: ['../up', '-oProxyCommand=id', 'a b', 'a/b', '*'] },
+    ] as const)('refuses as $field, naming that field, what OpenSSH reads as a comment, separator, home, option, pattern or folder', ({ field, accepted, refused }) => {
+        const refusedAt = (text: string) => Result.match(Schema.decodeResult(Destination)({ ...base, [field]: text }), { onFailure: ({ issue }) => SchemaIssue.makeFormatterStandardSchemaV1()(issue).issues.map(({ path }) => path?.[0]), onSuccess: () => ['accepted'] });
+        assert.deepStrictEqual([accepted.map(refusedAt), refused.map(refusedAt)], [accepted.map(() => ['accepted']), refused.map(() => [field])]);
     });
 
     methods.effect.each([' padded ', '\tindented', 'rem user #1'])(

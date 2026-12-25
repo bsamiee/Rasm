@@ -4,6 +4,7 @@ import { runProcess } from '@rasm/process/run';
 import { SshCertificate } from '@rasm/ssh/certificate';
 import { SshKey } from '@rasm/ssh/key';
 import { Array, DateTime, Duration, Effect, FileSystem, Option, Path, Record, Redacted, Result, Schema, Stream, String, Struct } from 'effect';
+import { SecureRandom } from 'effect/crypto';
 import { ChildProcess } from 'effect/process';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -45,11 +46,11 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('SshKey', (keys
             const { authority, subject } = yield* pairs;
             const certificate = yield* SshCertificate.issue(subject.publicKey, { authority: authority.privateKey, keyId: 'fingerprinted', principals: ['root'] });
             const cases = [
-                { held: subject.publicKey, key: subject.publicKey, algorithm: 'sha256' },
-                { held: subject.publicKey, key: subject.publicKey, algorithm: 'sha512' },
-                { held: certificate, key: certificate.publicKey, algorithm: 'sha256' },
+                { subjectKey: subject.publicKey, key: subject.publicKey, algorithm: 'sha256' },
+                { subjectKey: subject.publicKey, key: subject.publicKey, algorithm: 'sha512' },
+                { subjectKey: certificate, key: certificate.publicKey, algorithm: 'sha256' },
             ] as const;
-            const theirs = yield* Effect.forEach(cases, ({ held, algorithm }) => Effect.flatMap(written(held), (file) => Effect.map(runProcess(['ssh-keygen', '-lf', file, '-E', algorithm]), ({ stdout }) => stdout.split(' ')[1])));
+            const theirs = yield* Effect.forEach(cases, ({ subjectKey, algorithm }) => Effect.flatMap(written(subjectKey), (file) => Effect.map(runProcess(['ssh-keygen', '-lf', file, '-E', algorithm]), ({ stdout }) => stdout.split(' ')[1])));
             assert.deepStrictEqual(yield* Effect.forEach(cases, ({ key, algorithm }) => key.fingerprint(algorithm)), theirs);
         }),
     );
@@ -81,17 +82,17 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('SshKey', (keys
         Effect.fnUntraced(function* ({ algorithm }) {
             const [fs, path, { privateKey, publicKey }] = yield* Effect.all([FileSystem.FileSystem, Path.Path, SshKey.generate(algorithm)]);
             const folder = yield* fs.makeTempDirectoryScoped();
-            const at = (name: string) => path.join(folder, name);
+            const pathOf = (name: string) => path.join(folder, name);
             const data = new TextEncoder().encode('release 1.0\n');
             yield* Effect.all([
-                fs.writeFileString(at('key'), Redacted.value(privateKey), { mode: 0o600 }),
-                fs.writeFileString(at('signers'), `dev@example ${publicKey.toString()}\n`),
-                fs.writeFile(at('data'), data),
-                Effect.flatMap(SshKey.sign(privateKey, data, { namespace: 'git' }), (signature) => fs.writeFileString(at('ours'), signature)),
+                fs.writeFileString(pathOf('key'), Redacted.value(privateKey), { mode: 0o600 }),
+                fs.writeFileString(pathOf('signers'), `dev@example ${publicKey.toString()}\n`),
+                fs.writeFile(pathOf('data'), data),
+                Effect.flatMap(SshKey.sign(privateKey, data, { namespace: 'git' }), (signature) => fs.writeFileString(pathOf('ours'), signature)),
             ]);
-            const read = yield* runProcess(ChildProcess.make('ssh-keygen', ['-Y', 'verify', '-f', at('signers'), '-I', 'dev@example', '-n', 'git', '-s', at('ours')], { stdin: Stream.make(data) }));
-            yield* runProcess(['ssh-keygen', '-q', '-Y', 'sign', '-f', at('key'), '-n', 'git', at('data')]);
-            const theirs = yield* fs.readFileString(at('data.sig'));
+            const read = yield* runProcess(ChildProcess.make('ssh-keygen', ['-Y', 'verify', '-f', pathOf('signers'), '-I', 'dev@example', '-n', 'git', '-s', pathOf('ours')], { stdin: Stream.make(data) }));
+            yield* runProcess(['ssh-keygen', '-q', '-Y', 'sign', '-f', pathOf('key'), '-n', 'git', pathOf('data')]);
+            const theirs = yield* fs.readFileString(pathOf('data.sig'));
             const other = yield* SshKey.generate(algorithm);
             const verified = yield* Effect.all([publicKey.verify(theirs, data, { namespace: 'git' }), publicKey.verify(theirs, data), publicKey.verify(theirs, data.subarray(1), { namespace: 'git' }), other.publicKey.verify(theirs, data, { namespace: 'git' })]);
             assert.include(read.stdout, 'Good "git" signature for dev@example');
@@ -146,7 +147,7 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('SshCertificate
     );
 
     certificates.effect(
-        'reads the certificate ssh-keygen signs for an RSA host key without an end, and verifies it under its RSA authority',
+        'reads the certificate ssh-keygen signs for an RSA host key without an end, verifies it under its RSA authority, and writes its line back with its comment',
         Effect.fnUntraced(function* () {
             const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
             const folder = yield* fs.makeTempDirectoryScoped();
@@ -156,7 +157,10 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('SshCertificate
             yield* runProcess(['ssh-keygen', '-q', '-s', authority, '-I', 'web', '-h', '-n', 'web.example', '-z', '7', `${host}.pub`]);
             const [line, signer] = yield* Effect.all([fs.readFileString(`${host}-cert.pub`), fs.readFileString(`${authority}.pub`)]);
             const [certificate, caKey] = yield* Effect.all([Schema.decodeEffect(SshCertificate.Line)(line), Schema.decodeEffect(SshKey.Line)(signer.trim())]);
-            assert.deepStrictEqual([Struct.pick(certificate, ['type', 'keyId', 'serial', 'principals', 'validBefore']), yield* certificate.verify(caKey, { principal: 'web.example' })], [{ type: 'host', keyId: 'web', serial: 7n, principals: ['web.example'], validBefore: Option.none() }, true]);
+            assert.deepStrictEqual(
+                [certificate.toString(), Struct.pick(certificate, ['type', 'keyId', 'serial', 'principals', 'validBefore']), yield* certificate.verify(caKey, { principal: 'web.example' })],
+                [line.trim(), { type: 'host', keyId: 'web', serial: 7n, principals: ['web.example'], validBefore: Option.none() }, true],
+            );
         }),
     );
 
@@ -183,15 +187,29 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('SshCertificate
         }),
     );
 
+    certificates.effect(
+        'takes the serial of a certificate from the random source its caller provides',
+        Effect.fnUntraced(function* () {
+            const { authority, subject } = yield* pairs;
+            const { serial } = yield* SshCertificate.issue(subject.publicKey, { authority: authority.privateKey, keyId: 'seeded', principals: ['root'] }).pipe(
+                Effect.provideService(
+                    SecureRandom.SecureRandom,
+                    SecureRandom.make((size) => new Uint8Array(size).fill(7)),
+                ),
+            );
+            assert.strictEqual(serial, 0x07_07_07_07_07_07_07_07n);
+        }),
+    );
+
     certificates.effect.each([
-        { label: 'a validity that ends as it starts', stated: { validBefore: issuedAt }, detail: 'validity must start after 1970 and end after it starts' },
-        { label: 'a serial past 64 bits', stated: { serial: 2n ** 64n }, detail: 'serial out of uint64 range' },
-        { label: 'a key id holding a line break', stated: { keyId: 'a\nb' }, detail: 'invalid keyId' },
+        { label: 'a validity that ends as it starts', issueOptions: { validBefore: issuedAt }, detail: 'validity must start after 1970 and end after it starts' },
+        { label: 'a serial past 64 bits', issueOptions: { serial: 2n ** 64n }, detail: 'serial out of uint64 range' },
+        { label: 'a key id holding a line break', issueOptions: { keyId: 'a\nb' }, detail: 'invalid keyId' },
     ])(
         'refuses to issue a certificate with $label',
-        Effect.fnUntraced(function* ({ stated, detail }) {
+        Effect.fnUntraced(function* ({ issueOptions, detail }) {
             const { authority, subject } = yield* pairs;
-            const refused = yield* Effect.flip(SshCertificate.issue(subject.publicKey, { authority: authority.privateKey, keyId: 'refused', principals: ['root'], validAfter: issuedAt, ...stated }));
+            const refused = yield* Effect.flip(SshCertificate.issue(subject.publicKey, { authority: authority.privateKey, keyId: 'refused', principals: ['root'], validAfter: issuedAt, ...issueOptions }));
             assert.deepStrictEqual(refused.reason, { _tag: 'Protocol', detail });
         }),
     );

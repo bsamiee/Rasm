@@ -1,15 +1,16 @@
 import { join } from 'node:path/posix';
 import process from 'node:process';
-import { Config, Duration, Effect, Formatter, Match, Record, Result, Schema, SemVer, String, Struct } from 'effect';
+import { Config, Effect, Formatter, Match, Record, Result, Schema, SemVer, String, Struct } from 'effect';
 import { HttpStatus } from 'effect/http';
 import { App } from '#/app';
-import { Reserved } from '#/app/reserved';
 import { HostingError } from '#/errors';
 import manifest from '#/package.json' with { type: 'json' };
+import { ReservedNames } from '#/reserved-names';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const MOUNT = '/data';
+const databaseFiles: ReadonlySet<App['env'][string]['_tag']> = new Set(['Sqlite', 'Kv', 'Queue', 'Workflow', 'DurableObject'] as const);
 const ARCH_MAP = { amd64: 'x64', arm64: 'arm64' } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -24,14 +25,14 @@ const containerSpec = Effect.fn('containerSpec')(function* ({
     environment,
     port = 8080,
     bundle,
-    storage,
+    bucketScope,
     runtime,
 }: {
     readonly app: App;
     readonly environment: keyof typeof App.environments;
     readonly port?: number;
     readonly bundle: string;
-    readonly storage?: string;
+    readonly bucketScope?: string;
     readonly runtime?: { readonly version?: string; readonly releaseUrl?: string; readonly checksums?: Readonly<Record<(typeof ARCH_MAP)[keyof typeof ARCH_MAP], `sha256:${string}`>> };
 }) {
     yield* decodePort(port).pipe(Effect.mapError(HostingError.from({ _tag: 'Invalid' }, 'port')));
@@ -45,27 +46,22 @@ const containerSpec = Effect.fn('containerSpec')(function* ({
             : yield* decodeUrl(runtime.releaseUrl).pipe(Effect.mapBoth({ onSuccess: (url) => (url.pathname.endsWith('/') ? url : new URL(`${url.pathname}/${url.search}${url.hash}`, url)), onFailure: HostingError.from({ _tag: 'Invalid' }, 'runtime.releaseUrl') }));
     const { protect } = App.environments[environment];
     const bucketEntries = Record.filter(app.env, App.Binding.$is('Bucket'));
-    const bucketNames = Record.map(bucketEntries, (_, variable) => app.storageName(environment, variable, storage));
+    const bucketNames = Record.map(bucketEntries, (_, variable) => app.bucketName(environment, variable, bucketScope));
     const secretVariables = yield* Effect.all(
         Record.filterMap(app.env, (binding, variable) =>
             Match.value(binding).pipe(
                 Match.tag('Postgres', 'Secret', 'Webhook', () => Result.succeed(Config.Redacted(variable))),
                 Match.tag('Images', () => HostingError.of({ _tag: 'Unsupported', fields: [binding._tag] }, `${app.name}.${variable}`).pipe(Result.succeed)),
-                Match.when({ _tag: 'Bucket', infrequentAccess: (ages) => !Record.isEmptyRecord(ages) }, () => HostingError.of({ _tag: 'Unsupported', fields: ['infrequentAccess'] }, `${app.name}.${variable}`).pipe(Result.succeed)),
+                Match.when({ _tag: 'Bucket', notify: Match.defined }, () => HostingError.of({ _tag: 'Unsupported', fields: ['notify'] }, `${app.name}.${variable}`).pipe(Result.succeed)),
                 Match.orElse(() => Result.failVoid),
             ),
         ),
         { concurrency: 'unbounded' },
     );
-    const mounts = Record.map(Record.filter(app.env, Reserved.isStored), (_, variable) => ({ name: app.resourceName(environment, variable), target: join(MOUNT, variable), protect }));
+    const mounts = Record.map(Record.filter(app.env, ({ _tag }) => databaseFiles.has(_tag)), (_, variable) => ({ name: app.resourceName(environment, variable), target: join(MOUNT, variable), protect }));
     const volumes = Record.values(mounts);
     const release = `node-${version}-linux`;
-    const readiness = [
-        'node',
-        '--input-type=module',
-        '--eval',
-        `const response = await fetch('http://127.0.0.1:${port}${App.probes.readiness}', { signal: AbortSignal.timeout(${Duration.toMillis(Duration.seconds(3))}) }); if (response.status !== ${HttpStatus.fromLiteral('NoContent')}) throw new Error('HTTP ' + response.status);`,
-    ] as const;
+    const readiness = ['bash', '-c', `exec 3<>/dev/tcp/127.0.0.1/${port} && printf 'GET ${App.probes.readiness} HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nConnection: close\\r\\n\\r\\n' >&3 && read -r _ status _ <&3 && [[ $status == ${HttpStatus.fromLiteral('NoContent')} ]]`] as const;
     const archives = Record.toEntries(ARCH_MAP).flatMap(([platform, arch]) => {
         const checksum = runtime?.checksums?.[arch];
         const add = ['ADD', ...(checksum === undefined ? [] : [`--checksum=${checksum}`]), '--unpack=true', new URL(`${release}-${arch}.tar.xz`, releaseUrl).href, '/'].join(' ');
@@ -87,7 +83,7 @@ const containerSpec = Effect.fn('containerSpec')(function* ({
                 'ENV NODE_ENV=production',
                 `EXPOSE ${port}`,
                 'STOPSIGNAL SIGTERM',
-                `HEALTHCHECK --start-period=1m CMD ${Formatter.formatJson(readiness)}`,
+                `HEALTHCHECK --start-period=1m --start-interval=1s --timeout=3s CMD ${Formatter.formatJson(readiness)}`,
                 'USER node',
                 'ENTRYPOINT ["node"]',
                 `CMD ["${App.bundle.entry}.js"]`,
@@ -96,9 +92,9 @@ const containerSpec = Effect.fn('containerSpec')(function* ({
             context: { location: bundle },
         },
         readiness: { path: App.probes.readiness, command: ['CMD', ...readiness] as const },
-        env: { ...Record.map(mounts, ({ target }) => join(target, 'database.sqlite')), ...bucketNames, ...secretVariables, PORT: `${port}`, [Reserved.variables.environment]: environment },
+        env: { ...Record.map(mounts, ({ target }) => join(target, 'database.sqlite')), ...bucketNames, ...secretVariables, PORT: `${port}`, [ReservedNames.variables.environment]: environment },
         volumes,
-        buckets: Record.mapEntries(bucketEntries, ({ abortMultipartUpload, expire = {}, cors = [] }, variable) => [app.storageName(environment, variable, storage), { protect, abortMultipartUpload, expire: expire[environment] ?? {}, cors }]),
+        buckets: Record.mapEntries(bucketEntries, (rules, variable) => [app.bucketName(environment, variable, bucketScope), { ...Struct.omit(rules, ['_tag', 'notify']), protect, expire: rules.expire?.[environment] ?? {} }]),
     };
 });
 

@@ -1,5 +1,8 @@
-import { Switcher } from '#/switcher/view';
+import { localize } from '@rasm/web-extension/localize';
+import { Effect } from 'effect';
+import { openSwitcher } from '#/switcher/view';
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-Switcher.run({ mode: globalThis.top === globalThis.window ? 'popup' : 'overlay', key: location.hash.slice(1) });
+localize(document.documentElement);
+openSwitcher.pipe(Effect.ignoreCause({ log: 'Warn' }), Effect.runFork);

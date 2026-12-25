@@ -4,7 +4,7 @@ import { Justification } from '#/composition/justification';
 import { Line } from '#/composition/line';
 import { Ruby } from '#/composition/ruby';
 import { Spacing } from '#/composition/spacing';
-import { TypographyError } from '#/errors';
+import { TypesettingError } from '#/errors';
 import type { FontInstance } from '#/font/instance';
 import { FontLayout } from '#/font/layout';
 import { FontStack } from '#/font/stack';
@@ -76,14 +76,14 @@ class Paragraph extends Data.Class<{
     readonly #initial = this.items.find(Item.$is('Initial'));
     readonly #used = this.style.used();
 
-    static readonly of: (content: Content, settings: Settings) => Effect.Effect<Paragraph, TypographyError | Schema.SchemaError> = Effect.fn('Paragraph.of')(function* (content: Content, { families, character: base, paragraph }: Settings) {
+    static readonly of: (content: Content, settings: Settings) => Effect.Effect<Paragraph, TypesettingError | Schema.SchemaError> = Effect.fn('Paragraph.of')(function* (content: Content, { families, character: base, paragraph }: Settings) {
         const style = yield* ParagraphStyle.decode(paragraph);
-        yield* VERTICAL.has(style.writingMode) ? TypographyError.of({ _tag: 'Unsupported' }, `writing mode ${style.writingMode}`) : Effect.void;
+        yield* VERTICAL.has(style.writingMode) ? TypesettingError.of({ _tag: 'Unsupported' }, `writing mode ${style.writingMode}`) : Effect.void;
         const outer = yield* CharacterStyle.decode(base);
         const stack = new FontStack({ families });
         const annotate = (character: CharacterStyle) => (held: Content) => Paragraph.of(held, { families, character });
         const listed: Array.NonEmptyReadonlyArray<string | Piece> = Predicate.isString(content) ? [content] : content;
-        const parts = yield* Effect.forEach(listed, (piece): Effect.Effect<{ readonly text: string; readonly character: CharacterStyle; readonly stack: FontStack } | { readonly text: string; readonly box: (bidi: BidiLevels, at: number) => Extent }, TypographyError | Schema.SchemaError> =>
+        const parts = yield* Effect.forEach(listed, (piece): Effect.Effect<{ readonly text: string; readonly character: CharacterStyle; readonly stack: FontStack } | { readonly text: string; readonly box: (bidi: BidiLevels, at: number) => Extent }, TypesettingError | Schema.SchemaError> =>
             Match.valueTags(Predicate.isString(piece) ? { _tag: 'Text' as const, text: piece } : piece, {
                 Text: ({ text, character, families: own }) => Effect.map(CharacterStyle.decode(character, outer), (decoded) => ({ text, character: decoded, stack: own === undefined ? stack : new FontStack({ families: own }) })),
                 Inline: ({ text = OBJECT, ...box }) => Effect.as(decodeInline({ ...box, text }), { text, box: () => box }),
@@ -335,8 +335,8 @@ const compile = ({ text, style, items, bidi, segmentation, spacing }: Pick<Parag
     };
     const filled = (item: Extract<Item, { readonly _tag: 'Text' }>) => {
         const { width, capacity, edges } = measured(item);
-        const flex = (side: 'stretch' | 'shrink') => Math.sumPrecise(Record.values(Struct.omit(capacity, ['glyph'])).map(Struct.get(side)));
-        return { box: { ...RIGID, width, text: item.span.slice(text), ...protrusions(item.shaped), expStretch: capacity.glyph.stretch, expShrink: capacity.glyph.shrink, trackStretch: flex('stretch'), trackShrink: flex('shrink') }, edges, tab: undefined, ...extents(item.shaped) };
+        const flex = (side: 'stretch' | 'shrink') => Number.sumAll(Record.values(Struct.omit(capacity[side], ['glyph'])));
+        return { box: { ...RIGID, width, text: item.span.slice(text), ...protrusions(item.shaped), expStretch: capacity.stretch.glyph, expShrink: capacity.shrink.glyph, trackStretch: flex('stretch'), trackShrink: flex('shrink') }, edges, tab: undefined, ...extents(item.shaped) };
     };
     const boxed = (piece: Item) => ({
         piece,
@@ -378,8 +378,8 @@ const compile = ({ text, style, items, bidi, segmentation, spacing }: Pick<Parag
         const opening = Array.headNonEmpty(boxes).edges.start(first);
         const trailing = () =>
             (content.end < span.end ? clip(items, Span.between(content.end, span.end)) : []).map((piece): Atom => {
-                const { width, capacity } = Item.$is('Text')(piece) ? measured(piece) : { width: 0, capacity: { word: { stretch: 0, shrink: 0 } } };
-                return { ...FLAT, item: { ...GLUE, width, ...capacity.word }, span: piece.span, tab: Item.$is('Tab')(piece) ? tabWidth(piece.shaped) : undefined };
+                const { width, capacity } = Item.$is('Text')(piece) ? measured(piece) : { width: 0, capacity: { stretch: { word: 0 }, shrink: { word: 0 } } };
+                return { ...FLAT, item: { ...GLUE, width, stretch: capacity.stretch.word, shrink: capacity.shrink.word }, span: piece.span, tab: Item.$is('Tab')(piece) ? tabWidth(piece.shaped) : undefined };
             });
         const closing = Segmentation.Break.$match(found, {
             Mandatory: () => ({ before: [penalty({ penalty: INF_PENALTY, width: 0, flagged: false, hyphen: false, rp: 0 }), { ...FLAT, item: { ...GLUE, stretchFil: 1 }, span: at }], fields: { penalty: -INF_PENALTY, width: 0, flagged: false, hyphen: false, rp: 0 }, after: [] }),

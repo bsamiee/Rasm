@@ -1,5 +1,5 @@
+import { CodePointMapData8, type DataProvider, LineBreak, LineBreakStrictness, LineBreakWordOption, LineSegmenter, Locale, LocaleFallbacker, LocaleFallbackPriority, WordSegmenter } from '@rasm/icu/icu4x';
 import { Array, Data, Effect, Equal, Function, Option, Order, Predicate, Record, Struct } from 'effect';
-import { CodePointMapData8, type DataProvider, LineBreak, LineBreakStrictness, LineBreakWordOption, LineSegmenter, Locale, LocaleFallbacker, LocaleFallbackPriority, WordSegmenter } from 'icu';
 import { createHyphenator } from 'justif/hyphenate/liang';
 import { languages } from '#/hyphenation/languages';
 import { ParagraphStyle } from '#/style/paragraph';
@@ -40,7 +40,7 @@ class Segmentation extends Data.Class<{ readonly text: string; readonly words: r
         const { lineBreak, hyphens, hyphenateLimitChars } = ParagraphStyle.of(style);
         const tagged = Predicate.isString(language) ? [{ span: Span.of(text), language: Option.some(language) }] : language.map((run) => ({ span: run.span, language: Option.fromUndefinedOr(run.language) }));
         const complex = Iterator.from(text).some((character) => COMPLEX.has(character.codePointAt(0) ?? 0));
-        const dictionaries = complex ? Option.some((yield* Effect.promise(() => import('icu/dictionaries'))).dictionaries) : Option.none();
+        const dictionaries = complex ? Option.some((yield* Effect.promise(() => import('@rasm/icu/dictionaries'))).dictionaries) : Option.none();
         const words = Segmentation.words(text, tagged, dictionaries);
         const options = { strictness: LineBreakStrictness[lineBreak.strictness], wordOption: LineBreakWordOption[lineBreak.words] };
         const divides = options.strictness !== LineBreakStrictness.Anywhere && options.wordOption !== LineBreakWordOption.BreakAll;

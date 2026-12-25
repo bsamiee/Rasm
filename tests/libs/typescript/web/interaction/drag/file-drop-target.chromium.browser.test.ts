@@ -15,7 +15,7 @@ it.live(
         yield* over;
         yield* reads('Over', /files$/v);
         yield* drop;
-        yield* reads('Taken', 'scrubbing/scale.test.ts scrubbing/scrub.browser.test.ts scrubbing/scrub.cases.ts');
+        yield* reads('Taken', 'scrubbing/numeric-scale.test.ts scrubbing/scrub.browser.test.ts scrubbing/scrub.cases.ts');
         yield* reads('Left out', 'package.json');
     }),
 );

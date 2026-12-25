@@ -2,9 +2,8 @@ import { Array, Context, Deferred, Effect, Exit, flow, Function, Layer, Number, 
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import { Command, type Component, UiAtom, UiSchema, Validation, type View } from 'effect/ui';
 import { BrowserHost, Html } from 'effect/ui/html';
-import { AlertDialog, Button, Dialog, Drawer, DrawerSwipeDirection, fieldValidationProps, Form, Input, Popover, PopoverProps, ToastProvider, ToasterRelay } from 'effect/ui/kit';
+import { AlertDialog, Button, Dialog, Drawer, DrawerSwipeDirection, fieldValidationProps, Form, Input, Popover, PopoverProps } from 'effect/ui/kit';
 import { FormField } from '#/form/field';
-import { Messages } from '#/messages';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -152,29 +151,10 @@ class Overlay extends Context.Service<Overlay, { readonly open: <A, P, E>(spec: 
         );
     });
 
-    static readonly #toast = (h: Html.H<(typeof Outcome)['Type']>, t: Component.Headless.Parts<typeof ToastProvider>, close: string) => (toast: Component.Headless.Parts<typeof ToastProvider>['toasts'][number]) =>
-        t
-            .root({ element: h.div.key(toast.id).attrs({ 'data-overlay-toast': '', 'data-presence': '', 'data-surface': 'elevated' }), toast })
-            .children(
-                t.content({ element: h.div.attr('data-overlay-toast-content', ''), toast }).children(t.title({ element: h.p.attr('data-overlay-toast-title', ''), toast }).children(toast.title), t.description({ element: h.p.attr('data-overlay-toast-description', ''), toast }).children(toast.description)),
-                t.close({ element: h.button.attr('data-overlay-close', ''), toast }).children(close),
-            );
-
-    static readonly Host = Html.component({ name: 'Overlay', model: Schema.Null, message: Outcome, reads: { layers: Overlay.atom, locale: { provider: Messages.Locale, optional: true } } }).make({
+    static readonly Host = Html.component({ name: 'Overlay', model: Schema.Null, message: Outcome, reads: { layers: Overlay.atom } }).make({
         init: () => null,
         update: ($, outcome) => $.run(OverlayComplete.make({ outcome })),
-        view: (h) =>
-            ToastProvider(h, {
-                view: (t) =>
-                    h.div.attr('data-overlay', '').children(
-                        ToasterRelay(h, {}),
-                        t
-                            .viewport(h.div.attr('data-overlay-toasts', ''))
-                            .attr('role', 'log')
-                            .children(t.toasts.map(Overlay.#toast(h, t, Messages.builtin(h.reads.locale).close))),
-                        h.reads.layers.map((e) => Overlay.#surface(h, e)),
-                    ),
-            }),
+        view: (h) => h.div.attr('data-overlay', '').children(h.reads.layers.map((e) => Overlay.#surface(h, e))),
     });
 
     static readonly page = Effect.fnUntraced(function* ({ tag, mode, styles, document }: { readonly tag: `${string}-${string}`; readonly mode: ShadowRootMode; readonly styles: readonly string[]; readonly document?: Document | undefined }) {

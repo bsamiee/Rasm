@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join, posix, relative, sep } from 'node:path';
 import process, { execPath } from 'node:process';
@@ -29,12 +28,14 @@ const Evaluated = Schema.fromJsonString(Schema.Struct({ properties: Properties, 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const evaluated = (workspace: Workspace, file: string, configuration: string) =>
-    Schema.decodeSync(Evaluated)(execFileSync(...workspace.spawned('dotnet', ['msbuild', file, `-p:Configuration=${configuration}`, `-getProperty:${Struct.keys(Properties.fields).join(',')}`, '-getItem:ProjectReference'], { encoding: 'utf-8' })));
+const evaluated = async (workspace: Workspace, file: string, configuration: string) => {
+    const { stdout } = await workspace.run('dotnet', ['msbuild', file, `-p:Configuration=${configuration}`, `-getProperty:${Struct.keys(Properties.fields).join(',')}`, '-getItem:ProjectReference']);
+    return Schema.decodeSync(Evaluated)(stdout);
+};
 
-const folders = (workspace: Workspace, configuration: string) => {
+const folders = async (workspace: Workspace, configuration: string) => {
     const file = 'apps/Tool/Tool.csproj';
-    const { properties } = evaluated(workspace, file, configuration);
+    const { properties } = await evaluated(workspace, file, configuration);
     return new Set([...Record.values(Struct.pick(properties, ['OutputPath', 'TargetRefPath', 'PublishDir'])), `${properties.IntermediateOutputPath}apphost`].map((path) => posix.normalize(relative(workspace.root, posix.resolve(workspace.root, posix.dirname(file), path.replaceAll('\\', '/')))).replace(/\/$/v, '')));
 };
 
@@ -67,9 +68,9 @@ const it = test
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe('MsbuildAnalyzer evaluation of a workspace', () => {
-    it.for(PROJECTS)('gives %s the name, projectType, targets, metadata.platforms, bare release tag, and edges MSBuild evaluates it to', (file, { analyzed: { workspace, graph } }) => {
-        const { properties, items } = evaluated(workspace, file, 'Debug');
+describe.concurrent('MsbuildAnalyzer evaluation of a workspace', () => {
+    it.for(PROJECTS)('gives %s the name, projectType, targets, metadata.platforms, bare release tag, and edges MSBuild evaluates it to', async (file, { analyzed: { workspace, graph } }) => {
+        const { properties, items } = await evaluated(workspace, file, 'Debug');
         const name = properties.IsPackable === 'true' ? properties.PackageId : properties.MSBuildProjectName;
         const targets = graph.nodes[name]?.data.targets ?? {};
         const platforms: unknown = graph.nodes[name]?.data.metadata?.['platforms'];
@@ -95,8 +96,8 @@ describe('MsbuildAnalyzer evaluation of a workspace', () => {
         });
     });
 
-    it('declares the output and publish folders, reference assembly and application host MSBuild evaluates per configuration', ({ analyzed: { workspace, graph } }) => {
-        const evaluations = [folders(workspace, 'Debug'), folders(workspace, 'Release')];
+    it('declares the output and publish folders, reference assembly and application host MSBuild evaluates per configuration', async ({ analyzed: { workspace, graph } }) => {
+        const evaluations = await Promise.all([folders(workspace, 'Debug'), folders(workspace, 'Release')]);
 
         expect([new Set(Workspace.outputs({ graph, project: 'Tool', target: 'build' })), new Set(Workspace.outputs({ graph, project: 'Tool', target: 'build', configuration: 'release' }))]).toStrictEqual(evaluations);
     });
@@ -122,7 +123,7 @@ describe('solution folders', () => {
     });
 });
 
-describe('project references', () => {
+describe.concurrent('project references', () => {
     it('preserves direct links, imported links, and imported compiler tools in the graph', async ({ workspace, projectFile }) => {
         const graph = await workspace
             .write({
@@ -158,7 +159,7 @@ describe('project references', () => {
     });
 });
 
-describe('analysis cache', () => {
+describe.concurrent('analysis cache', () => {
     it('honors missed files by evaluating only the modified project instead of unrelated cached projects', async ({ workspace, projectFile, batches }) => {
         workspace.write({ 'apps/App/App.csproj': projectFile(), 'libs/Other/Other.csproj': projectFile() });
         const before = await workspace.graph(plugin);

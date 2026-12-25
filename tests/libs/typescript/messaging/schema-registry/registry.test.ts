@@ -72,7 +72,7 @@ const respond = Effect.fnUntraced(function* (answer: (path: string, asked: numbe
         const body = yield* Effect.promise(() => text(request));
         const earlier = yield* Ref.getAndUpdate(requests, Array.append({ path: url, authorization: headers.authorization, headers, body }));
         const answered = answer(url, earlier.filter(({ path }) => path === url).length, body);
-        yield* answered === undefined ? Effect.promise(() => once(response, 'close')).pipe(Effect.andThen(Deferred.succeed(abandoned, url))) : Effect.sync(() => response.writeHead(answered.status ?? 200, { 'content-type': 'application/json' }).end(encodeBody(answered.body)));
+        yield* answered === undefined ? Effect.promise((signal) => once(response, 'close', { signal })).pipe(Effect.andThen(Deferred.succeed(abandoned, url))) : Effect.sync(() => response.writeHead(answered.status ?? 200, { 'content-type': 'application/json' }).end(encodeBody(answered.body)));
     });
     const server = yield* Effect.acquireDisposable(
         Effect.sync(() =>
@@ -81,7 +81,7 @@ const respond = Effect.fnUntraced(function* (answer: (path: string, asked: numbe
             }),
         ),
     );
-    yield* Effect.promise(() => once(server.listen(0, '127.0.0.1'), 'listening'));
+    yield* Effect.promise((signal) => once(server.listen(0, '127.0.0.1'), 'listening', { signal }));
     const { port } = yield* Schema.decodeUnknownEffect(Schema.Struct({ port: Schema.Port }))(server.address());
     return { requests: Ref.get(requests), abandoned: Deferred.await(abandoned), url: new URL(`http://127.0.0.1:${port}`) };
 });
@@ -182,7 +182,7 @@ const exchanges = (methods: Vitest.MethodsNonLive<SchemaRegistry>) => {
 
 layer(SchemaRegistry.layerMemory())('SchemaRegistry in memory', exchanges);
 
-layer(Redpanda.layer, { timeout: '5 minutes' })('Redpanda', (server) => {
+layer(Redpanda.layer)('Redpanda', (server) => {
     server.layer(overHttp)('SchemaRegistry over HTTP', (methods) => {
         exchanges(methods);
 

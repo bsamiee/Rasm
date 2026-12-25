@@ -2,8 +2,9 @@ import { isIdentifierName, isKeyword, isStrictBindReservedWord } from '@babel/he
 import type { ESTree, Fix, Scope, Variable } from '@oxlint/plugins';
 import { Edits } from '#/ast/edits';
 import { Exports } from '#/ast/exports';
-import { Nodes, type Site } from '#/ast/nodes';
+import { Node } from '#/ast/node';
 import type { Program } from '#/ast/program';
+import type { Selector } from '#/ast/selector';
 import { defineRules } from '#/define-rules';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -14,24 +15,24 @@ const PASCAL = /^(?:[A-Z]|[A-Z][\dA-Z]*[a-z][\dA-Za-z]*)$/v;
 const VALUES = { casing: 'camelCase or PascalCase', patterns: [CAMEL, PASCAL] };
 const KINDS: readonly { readonly kind: string; readonly casing: string; readonly patterns: readonly RegExp[]; readonly holds: (variable: Variable) => boolean }[] = [
     { kind: 'type', casing: 'PascalCase', patterns: [/^[A-Z][\dA-Za-z]*$/v], holds: ({ defs }) => defs.every(({ node }) => TYPES.has(node.type)) },
-    { kind: 'function', ...VALUES, holds: ({ defs }) => defs.some(({ node }) => node.type === 'FunctionDeclaration' || Nodes.isCallable(Nodes.constant(node)?.init)) },
+    { kind: 'function', ...VALUES, holds: ({ defs }) => defs.some(({ node }) => node.type === 'FunctionDeclaration' || Node.isCallable(Node.constant(node)?.init)) },
     { kind: 'module value', casing: 'camelCase, PascalCase, or UPPER_SNAKE_CASE', patterns: [CAMEL, PASCAL, /^[A-Z][\dA-Z]*(?:_[\dA-Z]+)*$/v], holds: ({ scope }) => scope.type === 'module' || scope.type === 'global' },
 ];
 const LOCAL = { kind: 'local', ...VALUES };
 const PRIMITIVES: ReadonlySet<ESTree.TSType['type']> = new Set(['TSBigIntKeyword', 'TSBooleanKeyword', 'TSNeverKeyword', 'TSNullKeyword', 'TSNumberKeyword', 'TSObjectKeyword', 'TSStringKeyword', 'TSSymbolKeyword', 'TSUndefinedKeyword', 'TSUnknownKeyword', 'TSVoidKeyword']);
-const SIMPLE_SCHEMAS = { Schema: ['Array', 'Literal', 'Literals', 'NonEmptyArray', 'NullOr', 'Option', 'UndefinedOr', 'optional', 'optionalKey'] };
+const SIMPLE_SCHEMAS = { Schema: ['Array', 'Literal', 'Literals', 'NonEmptyArray', 'NullOr', 'Option', 'UndefinedOr', 'optional', 'optionalKey'] } satisfies Selector;
 const TABLE_RUNNERS = new Set(['each', 'for']);
 const TESTS = new Set(['endsWith', 'every', 'has', 'includes', 'some', 'startsWith', 'test']);
 const COMPARISONS: ReadonlySet<ESTree.BinaryExpression['operator']> = new Set(['!=', '!==', '<', '<=', '==', '===', '>', '>=', 'in', 'instanceof']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isLoop = Nodes.is('DoWhileStatement', 'ForInStatement', 'ForOfStatement', 'ForStatement', 'WhileStatement');
+const isLoop = Node.is('DoWhileStatement', 'ForInStatement', 'ForOfStatement', 'ForStatement', 'WhileStatement');
 const isAmbient = (node: ESTree.Node | undefined): node is ESTree.Node & { readonly declare: true } => node !== undefined && 'declare' in node && node.declare;
-const isShape = Nodes.is('TSTypeLiteral', 'TSFunctionType', 'TSConstructorType', 'TSUnionType', 'TSIntersectionType', 'TSTupleType', 'TSArrayType', 'TSMappedType', 'TSTemplateLiteralType');
+const isShape = Node.is('TSTypeLiteral', 'TSFunctionType', 'TSConstructorType', 'TSUnionType', 'TSIntersectionType', 'TSTupleType', 'TSArrayType', 'TSMappedType', 'TSTemplateLiteralType');
 const isBindable = (name: string): boolean => isIdentifierName(name) && !isKeyword(name) && !isStrictBindReservedWord(name, true);
-const isShorthand = ({ parent }: ESTree.Node): boolean => Nodes.as(parent?.type === 'AssignmentPattern' ? parent.parent : parent, 'Property')?.shorthand === true;
-const isUntyped = (id: ESTree.BindingPattern): boolean => Nodes.annotation(id) === undefined;
+const isShorthand = ({ parent }: ESTree.Node): boolean => Node.as(parent?.type === 'AssignmentPattern' ? parent.parent : parent, 'Property')?.shorthand === true;
+const isUntyped = (id: ESTree.BindingPattern): boolean => Node.annotation(id) === undefined;
 
 // --- [NAMES]
 
@@ -52,7 +53,7 @@ const canRename = (program: Program, variable: Variable | undefined, name: strin
             declared === undefined ||
             declared.name === name ||
             declared.range[0] >= (variable.identifiers[0]?.range[0] ?? 0) ||
-            ((declared.parent.type !== 'ImportSpecifier' || Nodes.name(declared.parent.imported) !== name) && [declared.parent, declared.parent.parent].every((holder) => holder?.type !== 'Property' || Nodes.key(holder) !== name)),
+            ((declared.parent.type !== 'ImportSpecifier' || Node.name(declared.parent.imported) !== name) && [declared.parent, declared.parent.parent].every((holder) => holder?.type !== 'Property' || Node.key(holder) !== name)),
     );
 
 const miscased = (program: Program, variable: Variable) => {
@@ -64,7 +65,7 @@ const miscased = (program: Program, variable: Variable) => {
     const bare = name.replaceAll(/^_+|(?<!_)_+$/gv, '');
     const { kind, casing, patterns } = KINDS.find(({ holds }) => holds(variable)) ?? LOCAL;
     const isCased = bare === '' || name.includes('$') || patterns.some((pattern) => pattern.test(bare));
-    const isGiven = () => definition === undefined || definition.type === 'ImportBinding' || isAmbient(definition.node) || Nodes.closest(definition.node, isAmbient) !== undefined || [...variable.identifiers, ...program.reads(variable)].some(isShorthand);
+    const isGiven = () => definition === undefined || definition.type === 'ImportBinding' || isAmbient(definition.node) || Node.closest(definition.node, isAmbient) !== undefined || [...variable.identifiers, ...program.reads(variable)].some(isShorthand);
     const renamed = (declared: ESTree.Node): readonly Fix[] | undefined => {
         const words = bare.split('_').filter((word) => word !== '');
         const cased = words.map((word) => (word === word.toUpperCase() ? word.toLowerCase() : word)).map((word, position) => (position === 0 && kind !== 'type' ? word : `${word.charAt(0).toUpperCase()}${word.slice(1)}`));
@@ -98,13 +99,13 @@ const unparenthesized = (type: ESTree.TSType): ESTree.TSType => (type.type === '
 
 const unread = (program: Program, node: ESTree.Node, kind: 'expression' | 'type' | 'value', isHot = false) => {
     const [variable] = program.source.getDeclaredVariables(node);
-    const only = Nodes.sole(program.reads(variable));
+    const only = Node.sole(program.reads(variable));
     const exported = Exports.of(program);
-    const read = variable?.defs.length === 1 && only !== undefined && !Nodes.contains(node, only) && !exported.has(node) && !exported.values.has(only) ? only : undefined;
-    const isQueried = read !== undefined && kind === 'value' && Nodes.closest(read, Nodes.is('TSTypeQuery')) !== undefined;
-    const isTabled = (reader: ESTree.Node) => Nodes.enclosing(reader, (call) => TABLE_RUNNERS.has(Nodes.key(call.callee) ?? '') && call.arguments.some((argument) => Nodes.contains(argument, reader))) !== undefined;
-    const isRepeated = (reader: ESTree.Node) => isQueried || Nodes.closest(reader, Nodes.isCallable) !== undefined || Nodes.closest(reader, isLoop) !== undefined;
-    const stays = { expression: () => false, type: (reader: ESTree.Node) => Nodes.owner(reader, 'TSTypeReference', 'typeName') === undefined || !program.fits(node, reader), value: isTabled }[kind];
+    const read = variable?.defs.length === 1 && only !== undefined && !Node.contains(node, only) && !exported.has(node) && !exported.values.has(only) ? only : undefined;
+    const isQueried = read !== undefined && kind === 'value' && Node.closest(read, Node.is('TSTypeQuery')) !== undefined;
+    const isTabled = (reader: ESTree.Node) => Node.enclosing(reader, (call) => TABLE_RUNNERS.has(Node.key(call.callee) ?? '') && call.arguments.some((argument) => Node.contains(argument, reader))) !== undefined;
+    const isRepeated = (reader: ESTree.Node) => isQueried || Node.closest(reader, Node.isCallable) !== undefined || Node.closest(reader, isLoop) !== undefined;
+    const stays = { expression: () => false, type: (reader: ESTree.Node) => Node.owner(reader, 'TSTypeReference', 'typeName') === undefined || !program.fits(node, reader), value: isTabled }[kind];
     const isText = node.type === 'VariableDeclarator' && isUntyped(node.id) && (node.init?.type === 'Literal' || (node.init?.type === 'TemplateLiteral' && node.init.expressions.length === 0));
     return variable !== undefined && read !== undefined && !stays(read) && !(isHot && isRepeated(read)) && { node: variable.identifiers[0] ?? node, messageId: 'singleUse' as const, data: { name: variable.name, kind }, to: kind === 'value' && !isQueried && isText ? Edits.inline(program, node, read) : undefined };
 };
@@ -113,12 +114,12 @@ const isTest = (node: ESTree.Node): boolean =>
     (node.type === 'BinaryExpression' && COMPARISONS.has(node.operator)) ||
     (node.type === 'LogicalExpression' && [node.left, node.right].some(isTest)) ||
     (node.type === 'UnaryExpression' && node.operator === '!') ||
-    (node.type === 'CallExpression' && node.callee.type === 'MemberExpression' && TESTS.has(Nodes.key(node.callee) ?? ''));
+    (node.type === 'CallExpression' && node.callee.type === 'MemberExpression' && TESTS.has(Node.key(node.callee) ?? ''));
 
-const expression = (program: Program, node: ESTree.Node, held: Site) => {
-    const body = Nodes.isCallable(held) && !held.generator ? Nodes.returned(held) : undefined;
-    const isPredicate = Nodes.is('TSBooleanKeyword', 'TSTypePredicate')(Nodes.isCallable(held) ? held.returnType?.typeAnnotation : undefined);
-    return body !== undefined && !isPredicate && !isTest(body) && !program.has(body, Nodes.is('ArrowFunctionExpression', 'ConditionalExpression', 'FunctionExpression')) && unread(program, node, 'expression');
+const expression = (program: Program, node: ESTree.Node, value: Node) => {
+    const body = Node.isCallable(value) && !value.generator ? Node.returned(value) : undefined;
+    const isPredicate = Node.is('TSBooleanKeyword', 'TSTypePredicate')(Node.isCallable(value) ? value.returnType?.typeAnnotation : undefined);
+    return body !== undefined && !isPredicate && !isTest(body) && !program.has(body, Node.is('ArrowFunctionExpression', 'ConditionalExpression', 'FunctionExpression')) && unread(program, node, 'expression');
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -136,11 +137,11 @@ const declarations = defineRules(import.meta.url, {
         messages: { aliased: { fix: '`{{alias}}` is a second name for `{{name}}`, use `{{name}}` itself' }, collision: 'Rename the local declaration of `{{name}}` and import `{{name}}` without `{{alias}}`' },
         check: {
             ImportSpecifier: (node, program) => {
-                const name = Nodes.name(node.imported);
+                const name = Node.name(node.imported);
                 const alias = node.local.name;
                 const variable = name !== alias && isBindable(name) ? program.variable(node.local) : undefined;
                 const { type, node: holder } = program.definition(variable?.scope.set.get(name)) ?? {};
-                const declaration = Nodes.as(holder?.parent, 'VariableDeclaration') ?? holder;
+                const declaration = Node.as(holder?.parent, 'VariableDeclaration') ?? holder;
                 const isLocal = type !== undefined && type !== 'ImportBinding' && !isAmbient(declaration) && declaration?.parent?.type !== 'ExportNamedDeclaration' && !Exports.of(program).has(holder);
                 return [isLocal && { node, messageId: 'collision', data: { name, alias } }, !isLocal && canRename(program, variable, name) && aliased(node, name, alias, replaced(program, node, node.local, name, { range: [node.imported.range[0], node.range[1]], text: name }))];
             },
@@ -153,7 +154,7 @@ const declarations = defineRules(import.meta.url, {
             TSTypeAliasDeclaration: (node, program) => {
                 const { id, typeAnnotation, typeParameters } = node;
                 const type = unparenthesized(typeAnnotation);
-                const reference = Nodes.as(type, 'TSTypeReference', 'TSImportType');
+                const reference = Node.as(type, 'TSTypeReference', 'TSImportType');
                 const target = reference?.type === 'TSTypeReference' ? rootName(reference.typeName) : undefined;
                 const parameters = typeParameters?.params ?? [];
                 const isNamed = target !== undefined || PRIMITIVES.has(type.type) || (reference?.type === 'TSImportType' && reference.qualifier !== null);
@@ -163,15 +164,15 @@ const declarations = defineRules(import.meta.url, {
                 return variable?.defs.length === 1 && (target === undefined || canReplace(program, id, target)) && aliased(node, name, id.name, typeParameters === null ? replaced(program, node, id, name) : undefined);
             },
             ExportSpecifier: (node, program) => {
-                const name = Nodes.name(node.local);
-                const alias = Nodes.name(node.exported);
+                const name = Node.name(node.local);
+                const alias = Node.name(node.exported);
                 const isReexport = node.parent.type === 'ExportNamedDeclaration' && (node.parent.source !== null || program.definition(node.local)?.type === 'ImportBinding');
                 return name !== alias && isBindable(alias) && !isReexport && aliased(node, name, alias);
             },
             'ObjectPattern > Property[shorthand=false]': (node: ESTree.BindingProperty & { readonly parent: ESTree.ObjectPattern }, program) => {
-                const name = Nodes.key(node) ?? '';
-                const given = Nodes.as(node.value, 'AssignmentPattern');
-                const local = Nodes.as(given?.left ?? node.value, 'Identifier');
+                const name = Node.key(node) ?? '';
+                const given = Node.as(node.value, 'AssignmentPattern');
+                const local = Node.as(given?.left ?? node.value, 'Identifier');
                 const variable = local !== undefined && local.name !== name && (!CAMEL.test(local.name) || CAMEL.test(name)) ? program.variable(local) : undefined;
                 const isOmitted = variable?.references.every((reference) => !reference.isRead()) === true && node.parent.properties.at(-1)?.type === 'RestElement';
                 const text = given === undefined ? name : `${name} = ${program.text(given.right)}`;
@@ -198,7 +199,7 @@ const declarations = defineRules(import.meta.url, {
                     /^effect(?:\/|$)/v.test(program.member(init)?.source ?? '') &&
                     reads.length > 0 &&
                     canReplace(program, id, init) &&
-                    reads.every((read) => read.parent?.type !== 'ExportSpecifier' && Nodes.as(read.parent, 'Property')?.shorthand !== true) &&
+                    reads.every((read) => read.parent?.type !== 'ExportSpecifier' && Node.as(read.parent, 'Property')?.shorthand !== true) &&
                     aliased(node, program.text(init), id.name, inlined(program, node, program.text(init)))
                 );
             },
@@ -211,14 +212,14 @@ const declarations = defineRules(import.meta.url, {
         check: {
             'VariableDeclarator[id.type=/^(Array|Object)Pattern$/u]': (node: ESTree.VariableDeclarator, program) => {
                 const { id, init, parent } = node;
-                const literal = Nodes.literal(init);
-                const fields = (Nodes.as(literal, 'ObjectExpression')?.properties ?? []).map((property) => {
-                    const held = property.type === 'Property' && property.kind === 'init' && !property.method ? property : undefined;
-                    return [Nodes.key(held), held?.value ?? property] as const;
+                const literal = Node.literal(init);
+                const fields = (Node.as(literal, 'ObjectExpression')?.properties ?? []).map((property) => {
+                    const field = property.type === 'Property' && property.kind === 'init' && !property.method ? property : undefined;
+                    return [Node.key(field), field?.value ?? property] as const;
                 });
                 const values = new Map(fields);
-                const items = Nodes.as(literal, 'ArrayExpression')?.elements ?? [];
-                const targets = new Map(Nodes.as(id, 'ObjectPattern')?.properties.map((property) => [Nodes.key(property), property.type === 'Property' ? property.value : property]));
+                const items = Node.as(literal, 'ArrayExpression')?.elements ?? [];
+                const targets = new Map(Node.as(id, 'ObjectPattern')?.properties.map((property) => [Node.key(property), property.type === 'Property' ? property.value : property]));
                 const isTuple = id.type === 'ArrayPattern' && id.elements.length <= items.length && id.elements.every((element) => element === null || element.type === 'Identifier') && items.every((element) => element !== null && element.type !== 'SpreadElement');
                 const isRecord = values.size === fields.length && !values.has(undefined) && !values.has('__proto__') && targets.entries().every(([key, target]) => key !== undefined && target.type === 'Identifier' && values.has(key));
                 const pairs = [...(isTuple ? items.map((value, position) => [id.elements[position], value] as const) : []), ...(isRecord ? fields.map(([key, value]) => [targets.get(key), value] as const) : [])];
@@ -238,7 +239,7 @@ const declarations = defineRules(import.meta.url, {
         check: {
             FunctionDeclaration: (node, program) => expression(program, node, node),
             'VariableDeclaration[kind="const"] > VariableDeclarator[id.type="Identifier"]': (node: ESTree.VariableDeclarator, program) => {
-                const value = node.init === null ? undefined : Nodes.unwrap(node.init);
+                const value = node.init === null ? undefined : Node.unwrap(node.init);
                 const isPlain = (value?.type === 'Literal' && !('regex' in value) && typeof value.value !== 'number') || (value?.type === 'TemplateLiteral' && value.expressions.length === 0);
                 const isTable = value?.type === 'ArrayExpression' || value?.type === 'ObjectExpression' || (value?.type === 'NewExpression' && program.isGlobal(value.callee, 'Set')) || (value?.type === 'CallExpression' && program.is(value.callee, SIMPLE_SCHEMAS));
                 const isValue = node.parent.parent?.type === 'Program' && (isPlain || (isTable && isUntyped(node.id) && node.init?.type !== 'TSSatisfiesExpression'));
@@ -249,11 +250,11 @@ const declarations = defineRules(import.meta.url, {
                 const isWritten =
                     isShape(typeAnnotation) ||
                     (typeAnnotation.type === 'TSTypeReference' && typeAnnotation.typeArguments !== null && typeParameters === null) ||
-                    (typeAnnotation.type === 'TSIndexedAccessType' && !Nodes.isLiteral(Nodes.as(typeAnnotation.indexType, 'TSLiteralType')?.literal, 'Type')) ||
+                    (typeAnnotation.type === 'TSIndexedAccessType' && !Node.isLiteral(Node.as(typeAnnotation.indexType, 'TSLiteralType')?.literal, 'Type')) ||
                     (typeAnnotation.type === 'TSTypeOperator' && typeAnnotation.operator === 'keyof');
-                return !declare && (parent.type === 'Program' || parent.type === 'BlockStatement') && isWritten && (typeParameters === null || !program.has(typeAnnotation, Nodes.is('TSConditionalType'))) && unread(program, node, 'type');
+                return !declare && (parent.type === 'Program' || parent.type === 'BlockStatement') && isWritten && (typeParameters === null || !program.has(typeAnnotation, Node.is('TSConditionalType'))) && unread(program, node, 'type');
             },
-            TSInterfaceDeclaration: (node, program) => !node.declare && (node.parent.type === 'Program' || node.parent.type === 'BlockStatement') && node.extends.length === 0 && !program.has(node.body, Nodes.is('TSThisType')) && unread(program, node, 'type'),
+            TSInterfaceDeclaration: (node, program) => !node.declare && (node.parent.type === 'Program' || node.parent.type === 'BlockStatement') && node.extends.length === 0 && !program.has(node.body, Node.is('TSThisType')) && unread(program, node, 'type'),
         },
     },
 });

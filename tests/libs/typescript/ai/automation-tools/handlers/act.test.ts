@@ -128,7 +128,7 @@ it.effect('starts a plain press at the route remembered for its control, and lea
             read: (scope) => Effect.succeed({ sequence: 1, elements: scope._tag === 'application' ? [main] : [] }),
             client: { act: ({ steps }) => Ref.update(sent, Array.append(steps)).pipe(Effect.as(proved(steps, { proof: 'accepted', route: { _tag: 'window', number: window.number } }))) },
         });
-        const learned = run(InterfaceMaps.use(({ use }) => use(instance, Struct.get('present')))).pipe(Effect.map(({ value }) => value.route({ container: 'main', control: 'export' })));
+        const learned = run(InterfaceMaps.use(({ use }) => use(instance, Struct.get('get')))).pipe(Effect.map(({ value }) => value.route({ container: 'main', control: 'export' })));
         yield* call('applications', opening);
         yield* call('act', { steps: [{ at: 2 }] });
         yield* call('act', { steps: [{ at: 2, action: 'AXShowMenu' }] });
@@ -176,9 +176,9 @@ it.effect.each([
     Effect.gen(function* () {
         const operated = yield* Ref.make(0);
         const source = InterfaceSource.toolbar({
-            current: Effect.succeed({ id: 'brush', label: 'Brush' }),
-            listed: Effect.succeed([{ id: 'brush', label: 'Brush' }]),
-            select: () => Effect.void,
+            activeTool: Effect.succeed({ id: 'brush', label: 'Brush' }),
+            tools: Effect.succeed([{ id: 'brush', label: 'Brush' }]),
+            selectTool: () => Effect.void,
             canvas: { view: Effect.succeedSome({ frame: window.frame, transform: [1, 0, 0, 1, 0, 0] }), apply: () => operated.pipe(Ref.update(Number.increment), Effect.andThen(answer)) },
         });
         const { call } = yield* open({ toolkit: { source: () => Effect.succeedSome(source) }, read: () => Effect.succeed({ sequence: 1, elements: [] }), client: { intern: ({ locators }) => Effect.succeed(locators.map((_, index) => 50 + index)), capture: () => Effect.succeed({ frames: [Result.succeed(frame)] }) } });

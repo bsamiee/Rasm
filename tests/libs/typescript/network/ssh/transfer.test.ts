@@ -27,7 +27,7 @@ Sshd.describe('transfer', (it) => {
             yield* fs.makeDirectory(path.join(source, 'locked'), { recursive: true });
             yield* Effect.all([fs.writeFileString(path.join(source, 'root.txt'), 'root'), fs.writeFileString(path.join(source, 'locked', 'child.txt'), 'child'), fs.symlink('root.txt', path.join(source, 'link.txt'))]);
             yield* fs.utimes(path.join(source, 'root.txt'), 1_700_000_000, 1_700_000_000);
-            const lock = (at: string) => Effect.acquireRelease(fs.chmod(at, 0o555), () => Effect.ignore(fs.chmod(at, 0o755)));
+            const lock = (folderPath: string) => Effect.acquireRelease(fs.chmod(folderPath, 0o555), () => Effect.ignore(fs.chmod(folderPath, 0o755)));
             yield* lock(path.join(source, 'locked'));
             const options = { followSymlinks: false, preserveTimestamps: true };
             yield* Effect.acquireRelease(transfer({ fs, path: source }, { fs: sftp, path: `${folder}/tree` }, options), () => Effect.ignore(sftp.chmod(`${folder}/tree/locked`, 0o755)));
@@ -40,10 +40,19 @@ Sshd.describe('transfer', (it) => {
                     fs.readLink(path.join(copied, 'link.txt')),
                     fs.readFileString(path.join(copied, 'locked', 'child.txt')),
                     Effect.map(fs.stat(path.join(copied, 'locked')), ({ mode }) => mode & 0o777),
-                    Effect.map(fs.stat(path.join(copied, 'root.txt')), ({ mtime }) => Option.map(mtime, (at) => at.getTime())),
+                    Effect.map(fs.stat(path.join(copied, 'root.txt')), ({ mtime }) => Option.map(mtime, (modifiedAt) => modifiedAt.getTime())),
                 ]),
                 ['root.txt', 0o555, 'root.txt', 'child', 0o555, Option.some(1_700_000_000_000)],
             );
+        }),
+    );
+
+    it.effect(
+        'fails a copy within a file system whose every path is gone, in place of asking for a parent for ever',
+        Effect.fnUntraced(function* () {
+            const { fs, path, local } = yield* places;
+            const gone = { ...fs, realPath: () => fs.realPath(path.join(local, 'absent')) };
+            assert.strictEqual((yield* Effect.flip(transfer({ fs: gone, path: local }, { fs: gone, path: path.join(local, 'inside') }))).reason._tag, 'NotFound');
         }),
     );
 

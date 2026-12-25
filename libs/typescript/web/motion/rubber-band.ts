@@ -2,25 +2,22 @@ import { Effect, Number, Schema } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+const Limits = Schema.Struct({ minimum: Schema.optionalKey(Schema.Finite), maximum: Schema.optionalKey(Schema.Finite) });
+
 class RubberBand extends Schema.Class<RubberBand, { readonly brand: unique symbol }>('RubberBand')({ resistance: Schema.Finite.check(Schema.isGreaterThan(0)).pipe(Schema.withConstructorDefault(Effect.succeed(0.075))) }) {
-    offset(overscroll: number, extent: number): number {
-        const pulled = this.resistance * overscroll;
-        return extent > 0 ? pulled / (1 + Math.abs(pulled) / extent) : 0;
+    static readonly Limits = Limits;
+
+    clamp(pull: number, limits: typeof Limits.Type, extent: number): { readonly value: number; readonly derivative: number } {
+        const edge = Number.clamp(pull, { minimum: -Infinity, maximum: Infinity, ...limits });
+        const given = this.resistance * (pull - edge);
+        const tired = 1 + Math.abs(given) / extent;
+        return pull === edge ? { value: edge, derivative: 1 } : { value: edge + given / tired, derivative: this.resistance / tired ** 2 };
     }
 
-    overscroll(offset: number, extent: number): number {
-        const share = Math.min(Math.abs(offset) / extent, 1 - globalThis.Number.EPSILON);
-        return extent > 0 ? (Math.sign(offset) * share * extent) / (this.resistance * (1 - share)) : 0;
-    }
-
-    derivative(overscroll: number, extent: number): number {
-        return extent > 0 ? this.resistance / (1 + (this.resistance * Math.abs(overscroll)) / extent) ** 2 : 0;
-    }
-
-    within(proposed: number, { minimum = -Infinity, maximum = Infinity }: { readonly minimum?: number; readonly maximum?: number }, extent: number): { readonly value: number; readonly derivative: number } {
-        const inside = Number.clamp(proposed, { minimum, maximum });
-        const beyond = proposed - inside;
-        return beyond === 0 ? { value: inside, derivative: 1 } : { value: inside + this.offset(beyond, extent), derivative: this.derivative(beyond, extent) };
+    pull(value: number, limits: typeof Limits.Type, extent: number): number {
+        const edge = Number.clamp(value, { minimum: -Infinity, maximum: Infinity, ...limits });
+        const share = Math.min(Math.abs(value - edge) / extent, 1 - globalThis.Number.EPSILON);
+        return value === edge || extent === 0 ? edge : edge + (value - edge) / (this.resistance * (1 - share));
     }
 }
 

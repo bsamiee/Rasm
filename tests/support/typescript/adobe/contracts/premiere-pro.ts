@@ -27,6 +27,14 @@ const premiereProContract = new HostContract({
     cases: [
         { name: 'resolves a sequence of the active project by its guid as text', run: (_, { sequence }) => resolve(`/project/sequence[@guid="${sequence}"]`).guid.toString(), expected: ({ sequence }) => sequence },
         {
+            name: 'lists the sequences of every open project, the active one included',
+            run: async ({ Project }, { sequence }) => {
+                const listed = await Promise.all(Project.getOpenProjects().map((project) => project.getSequences()));
+                return listed.flat().some(({ guid }) => guid.toString() === sequence);
+            },
+            expected: () => true,
+        },
+        {
             name: 'answers the player position in seconds and a frame size above zero',
             run: async (_, { sequence }) => {
                 const held = resolve(`/project/sequence[@guid="${sequence}"]`);

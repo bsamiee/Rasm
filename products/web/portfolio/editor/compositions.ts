@@ -4,7 +4,6 @@ import { Icon } from '@rasm/web-ui/display/icon';
 import { Choice } from '@rasm/web-ui/form/choice';
 import type { OverlayConfirm } from '@rasm/web-ui/overlay/host';
 import { Array, Option, Schema, Struct } from 'effect';
-import { SecureRandom } from 'effect/crypto';
 import type { Command, Renderer } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
@@ -42,15 +41,16 @@ const Compositions = <Msg>(
         readonly onSelect: (id: PortfolioComposition['id']) => Msg;
         readonly onUpload: Msg;
         readonly onPlace: Msg;
+        readonly onUnpair: (id: PortfolioComposition['id']) => Msg;
         readonly onUpdateCompositions: (next: readonly PortfolioComposition[]) => Msg;
         readonly onRemove: (prompt: Command.ArgsOf<typeof OverlayConfirm.args>, next: readonly PortfolioComposition[]) => Msg;
         readonly onUseHero: (placement: typeof Placement.Type) => Msg;
         readonly onUseCover: (placement: typeof Placement.Type) => Msg;
     },
 ) => {
-    const { assets, entry, selected, choosing, editorRef, onToggleChoosing, onSelect, onUpload, onPlace, onUpdateCompositions, onRemove, onUseHero, onUseCover } = options;
+    const { assets, entry, selected, choosing, editorRef, onToggleChoosing, onSelect, onUpload, onPlace, onUnpair, onUpdateCompositions, onRemove, onUseHero, onUseCover } = options;
     const item = Array.findFirst(entry.compositions, (candidate) => selected !== null && candidate.id === selected).pipe(Option.orElse(() => Array.head(entry.compositions)));
-    const replaceItem = (targetId: PortfolioComposition['id'], ...values: readonly PortfolioComposition[]) => onUpdateCompositions(Array.flatMap(entry.compositions, (candidate) => (candidate.id === targetId ? values : [candidate])));
+    const replaceItem = (targetId: PortfolioComposition['id'], value: PortfolioComposition) => onUpdateCompositions(entry.compositions.map((candidate) => (candidate.id === targetId ? value : candidate)));
     const remaining = (removed: ReadonlySet<PortfolioComposition['id']>) => entry.compositions.filter((candidate) => !removed.has(candidate.id));
     return [
         h.div.attr('data-row', '').children(
@@ -153,7 +153,7 @@ const Compositions = <Msg>(
                                           Button(h, { onPress: replaceItem(current.id, { ...current, items: [second, first] }) })
                                               .class('button', 'button-outline')
                                               .children('Swap order'),
-                                          Button(h, { onPress: replaceItem(current.id, { ...current, items: [first] }, { ...current, id: PortfolioComposition.fields.id.make(SecureRandom.uuidV7Unsafe()), items: [second] }) })
+                                          Button(h, { onPress: onUnpair(current.id) })
                                               .class('button', 'button-outline')
                                               .children('Unpair'),
                                       ],

@@ -21,6 +21,7 @@ const Request = Schema.TaggedUnion({ ...uploads, GetObject: { key: Schema.String
 class PresignedUrl extends Schema.Opaque<PresignedUrl>()(Schema.Struct({ method: Schema.Literals(['GET', 'PUT', 'POST', 'DELETE']), url: Schema.String, headers: Schema.Record(Schema.String, Schema.String) })) {
     static readonly Upload = Schema.TaggedUnion(uploads);
     static readonly Request = Request;
+    static readonly multipartLimits = multipartLimits;
 
     static readonly methods = { GetObject: 'GET', PutObject: 'PUT', DeleteObject: 'DELETE', CreateMultipartUpload: 'POST', UploadPart: 'PUT', ListParts: 'GET', CompleteMultipartUpload: 'POST', AbortMultipartUpload: 'DELETE' } as const satisfies Record<(typeof Request)['Type']['_tag'], PresignedUrl['method']>;
 

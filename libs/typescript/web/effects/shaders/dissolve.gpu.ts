@@ -1,4 +1,6 @@
 import { d, std } from 'typegpu';
+import { Domain } from '#/shaders/domain.gpu';
+import { Front } from '#/shaders/front.gpu';
 import { Program } from '#/shaders/program.gpu';
 import { Random } from '#/shaders/random.gpu';
 import { Site } from '#/shaders/site.gpu';
@@ -6,18 +8,14 @@ import { Site } from '#/shaders/site.gpu';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Dissolve = Program.color({
-    params: { progress: 0, softness: 0.06, octaves: 4, sweep: [0, 0], burn: 0.7, burnWidth: 0.05 },
-    domain: { scale: 5 },
+    params: { progress: 0, softness: 0.06, frequency: 5, octaves: 4, scatter: 1, origin: [0.5, 0.5], along: [0, 0], burn: 0.7, burnWidth: 0.05 },
     draw: (p, params) => {
         'use gpu';
-        const uv = Site.uv(d.vec2f());
-        const course = std.dot(uv.sub(0.5), params.sweep) + 0.5;
-        const order = std.saturate(std.mix(Random.fractal(d.vec3f(p, 0), params.octaves, 0.5, 2, 0), course, std.saturate(std.length(params.sweep)) * 0.7));
-        const front = params.progress * (1 + params.softness);
-        const shown = std.smoothstep(order, order + params.softness, front);
-        const edge = params.burn * std.exp(-std.abs(front - order - params.softness * 0.5) / params.burnWidth) * std.saturate(params.progress * 8) * std.saturate((1 - params.progress) * 8);
+        const uv = Domain.share(p);
+        const order = Front.order(d.vec2f(uv.x, 1 - uv.y), params.origin, params.along, Random.fractal(d.vec3f(p.mul(params.frequency), 0), params.octaves, 0.5, 2, 0), params.scatter);
+        const shown = Front.crossed(order, params.progress, params.softness);
         const mixed = std.mix(Site.pictures[0](uv, 0), Site.pictures[1](uv, 0), shown);
-        const light = Site.shade(shown, 0).mul(edge);
+        const light = Site.linear(Site.shade(shown, 0)).mul(params.burn * Front.crest(order, params.progress, params.softness, params.burnWidth));
         return mixed.mul(1 - light.a).add(light);
     },
 });

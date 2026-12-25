@@ -34,7 +34,7 @@ const cutOff = (options: Omit<Parameters<typeof uploadObject>[0], 'sign'>) =>
         }),
     );
 const digest = (bytes: Uint8Array) => hash('sha256', bytes);
-const stored = (key: string) =>
+const storedDigest = (key: string) =>
     ObjectStorage.use((storage) => storage.get(key)).pipe(
         Effect.flatMap(({ bytes }) => bytes),
         Effect.map(digest),
@@ -57,7 +57,7 @@ layer(rustfs, { excludeTestServices: true })('uploadObject to S3', (suite) => {
                 { uploaded: ByteSize.zero, uploadId: Option.none() },
                 { uploaded: ByteSize.bytes(size), uploadId: Option.none() },
             ]);
-            assert.strictEqual(yield* stored(key), digest(yield* Effect.promise(() => file.bytes())));
+            assert.strictEqual(yield* storedDigest(key), digest(yield* Effect.promise(() => file.bytes())));
         }),
     );
 
@@ -66,7 +66,7 @@ layer(rustfs, { excludeTestServices: true })('uploadObject to S3', (suite) => {
         Effect.fnUntraced(function* () {
             const progress = yield* Stream.runCollect(upload({ key: 'parts', file: FILE, concurrency: 3 }));
             const uploaded = progress.map((step) => ByteSize.toNumberUnsafe(step.uploaded));
-            assert.strictEqual(yield* stored('parts'), digest(yield* Effect.promise(() => FILE.bytes())));
+            assert.strictEqual(yield* storedDigest('parts'), digest(yield* Effect.promise(() => FILE.bytes())));
             assert.deepStrictEqual([uploaded.at(0), uploaded.at(-1)], [0, 11 * MIB]);
             assert.deepStrictEqual(Array.zipWith(uploaded, uploaded.slice(1), (before, after) => after - before).toSorted(Number.Order), [MIB, 5 * MIB, 5 * MIB]);
             assert.lengthOf(Array.dedupe(progress.map(({ uploadId }) => Option.getOrThrow(uploadId))), 1);
@@ -82,7 +82,7 @@ layer(rustfs, { excludeTestServices: true })('uploadObject to S3', (suite) => {
                 progress.map(({ uploaded }) => ByteSize.toNumberUnsafe(uploaded)),
                 [5 * MIB, 10 * MIB, 11 * MIB],
             );
-            assert.strictEqual(yield* stored('resumed'), digest(yield* Effect.promise(() => FILE.bytes())));
+            assert.strictEqual(yield* storedDigest('resumed'), digest(yield* Effect.promise(() => FILE.bytes())));
         }),
     );
 
@@ -112,7 +112,7 @@ layer(rustfs, { excludeTestServices: true })('uploadObject to S3', (suite) => {
                 ),
             );
             yield* Stream.runDrain(upload({ key: 'retried', file: new Blob(['held']), retry: Schedule.recurs(1) })).pipe(Effect.provideService(HttpClient.HttpClient, client));
-            assert.strictEqual(yield* stored('retried'), digest(new TextEncoder().encode('held')));
+            assert.strictEqual(yield* storedDigest('retried'), digest(new TextEncoder().encode('held')));
         }),
     );
 
@@ -132,7 +132,7 @@ it.effect.each([
     { name: 'without an upload ID', body: '<InitiateMultipartUploadResult><Bucket>objects</Bucket></InitiateMultipartUploadResult>' },
     { name: 'with an empty upload ID', body: '<InitiateMultipartUploadResult><UploadId/></InitiateMultipartUploadResult>' },
     { name: 'cut short', body: '<InitiateMultipartUploadResult><UploadId>' },
-    { name: 'of another document', body: '<Error><Code>InternalError</Code></Error>' },
+    { name: 'of another document', body: '<ListPartsResult><UploadId>held</UploadId></ListPartsResult>' },
     { name: 'with no body', body: '' },
 ])(
     'fails on a create answer $name',
@@ -151,7 +151,9 @@ it.effect(
             `<ListPartsResult><IsTruncated>true</IsTruncated><NextPartNumberMarker>1</NextPartNumberMarker><Part><PartNumber>1</PartNumber><ETag>"a"</ETag><Size>${5 * MIB}</Size></Part></ListPartsResult>`,
             `<ListPartsResult><IsTruncated>false</IsTruncated><Part><PartNumber>2</PartNumber><ETag>"b"</ETag><Size>${5 * MIB}</Size></Part><Part><PartNumber>4</PartNumber><ETag>"d"</ETag><Size>10</Size></Part></ListPartsResult>`,
         ];
-        const client = HttpClient.make((request, url) => Effect.succeed(HttpClientResponse.fromWeb(request, new Response(request.method === 'GET' ? pages[globalThis.Number(url.searchParams.get('part-number-marker'))] : null, { headers: { etag: '"c"' } }))));
+        const client = HttpClient.make((request, url) =>
+            Effect.succeed(HttpClientResponse.fromWeb(request, new Response({ GET: pages[globalThis.Number(url.searchParams.get('part-number-marker'))], POST: '<CompleteMultipartUploadResult><Key>k</Key></CompleteMultipartUploadResult>' }[request.method === 'GET' ? 'GET' : 'POST'], { headers: { etag: '"c"' } }))),
+        );
         const progress = yield* Stream.runCollect(
             uploadObject({ key: 'k', file: FILE, resume: 'held', sign: (request) => Effect.succeed(PresignedUrl.make({ method: PresignedUrl.methods[request._tag], url: `https://s3.example.test/k?part-number-marker=${request._tag === 'ListParts' ? (request.partNumberMarker ?? 0) : 0}`, headers: {} })) }),
         ).pipe(Effect.provideService(HttpClient.HttpClient, client));

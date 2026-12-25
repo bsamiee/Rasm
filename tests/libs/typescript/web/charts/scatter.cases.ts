@@ -1,6 +1,6 @@
 import { cartesian } from '@rasm/web-charts/cartesian';
-import { Chart } from '@rasm/web-charts/chart';
-import { withSymbol } from '@rasm/web-charts/with-symbol';
+import { chart } from '@rasm/web-charts/chart';
+import { withDots } from '@rasm/web-charts/with-dots';
 import { dot } from '@tanstack/charts/dot';
 import { symbolDiamond } from 'd3-shape';
 import { Schema } from 'effect';
@@ -14,11 +14,11 @@ const Samples = Schema.Struct({ rows: Schema.Array(Schema.Struct({ load: Schema.
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const ScatterChart = Chart.of({
+const ScatterChart = chart({
     name: 'ScatterChart',
     data: Samples,
     definition: ({ rows, window }, { theme }) =>
-        cartesian([withSymbol(dot(rows, { x: 'load', y: 'latency', color: 'region', r: 4, stroke: theme.background }), (point) => (point?.datum.region === 'West' ? symbolDiamond : undefined))], {
+        cartesian([withDots(dot(rows, { x: 'load', y: 'latency', color: 'region', r: 4, stroke: theme.background }), { symbol: (point) => (point?.datum.region === 'West' ? symbolDiamond : undefined) })], {
             margin: { left: 56, right: 16 },
             scales: { x: { ...(window !== undefined && { viewport: { domain: window } }), axis: { label: 'Load' } }, y: { axis: { label: 'Latency' } } },
         }),
@@ -31,7 +31,7 @@ const ScatterCases = Case.make(
     {
         symbols: { props: { data: { rows: samples(60) }, label: 'Latency by load' } },
         canvas: { props: { data: { rows: samples(3000) }, label: 'Latency by load' } },
-        fewOnCanvas: { props: { data: { rows: samples(12) }, label: 'Latency by load', budget: 5 } },
+        fewOnCanvas: { props: { data: { rows: samples(12) }, label: 'Latency by load', markBudget: 5 } },
         few: { props: { data: { rows: samples(12) }, label: 'Latency by load' } },
         persian: { props: { data: { rows: samples(60) }, label: 'تأخیر بر حسب بار', locale: new Intl.Locale('fa') } },
     },

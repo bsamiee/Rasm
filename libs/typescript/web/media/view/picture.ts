@@ -1,4 +1,4 @@
-import { Messages } from '@rasm/web-ui/messages';
+import { LocaleProvider } from '@rasm/web-ui/localization';
 import { Array, Effect, Function, Option, Schema, Struct } from 'effect';
 import { Component, Mount } from 'effect/ui';
 import { Html, HtmlHead } from 'effect/ui/html';
@@ -66,7 +66,7 @@ const Settled = Mount.make('PictureSettled', {}, (node: HTMLImageElement) =>
 );
 
 const Picture = Object.assign(
-    Html.component({ name: 'MediaPicture', props: Schema.Struct({ ...Still.fields, sizes: Schema.NonEmptyString, priority: Priority, retained: Schema.optionalKey(Schema.Boolean) }), model: Load, message: Load.Message, events: Load.Message, reads: { locale: { provider: Messages.Locale, optional: true } } }).make({
+    Html.component({ name: 'MediaPicture', props: Schema.Struct({ ...Still.fields, sizes: Schema.NonEmptyString, priority: Priority, retained: Schema.optionalKey(Schema.Boolean) }), model: Load, message: Load.Message, events: Load.Message, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
         init: () => Load.initial,
         onPropsChange: Load.reload(Struct.get('src')),
         update: ($, message) => $.evolve(Load.next($.model, message, $.props)).emit(message),

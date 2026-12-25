@@ -41,34 +41,45 @@ const Resvg = Renderer.driver(
             Result.try({ try: () => parse(master.source, settings(master, rendition)), catch: IconographyError.from({ _tag: 'Render' }, master.subject) }).pipe(
                 Result.flatMap((document) => {
                     using tree = document.tree;
-                    return Result.flatMap(complete(document, master.subject), () => use(tree));
+                    return Result.flatMap(requireAssets(document, master.subject), () => use(tree));
                 }),
             );
-        const inkOf = Function.memoize((master: Master) => {
-            const marked = markPaints(master);
-            const roles = new Map(marked.map(({ paint, color }) => [color.toHex(), paint]));
-            const parts = Record.fromEntries(marked.flatMap(({ paint, color }) => (paint._tag === 'Part' ? [[paint.name, { color: AdaptiveColor.of(color) }] as const] : [])));
-            const theme = IconTheme.of(Array.headNonEmpty(marked).color, parts);
-            return read(master, { theme }, (tree) =>
-                inkFromUsvg(tree, master, ({ red, green, blue }) => {
-                    const color = colorOf(red, green, blue);
-                    return roles.get(color.toHex()) ?? Ink.Paint.cases.Fixed.make({ color });
-                }),
+        const readInk = (master: Master, theme: IconTheme, { nameOf, isExact }: { readonly nameOf: (part: string, index: number) => string; readonly isExact: boolean }) => {
+            const swatches = markColors(master, theme, nameOf);
+            const marked = theme.mapColors((color, property, part) => AdaptiveColor.of(swatches.find((swatch) => swatch.property === property && Option.getOrUndefined(swatch.part) === part)?.marker ?? color.light));
+            const paints = new Map(swatches.map(({ marker, name }) => [marker.toHex(), Option.match(name, { onNone: () => Ink.Paint.cases.Current.make({}), onSome: (part) => Ink.Paint.cases.Part.make({ name: part }) })]));
+            const paintOf = ({ red, green, blue }: usvg.Color) => {
+                const color = colorOf(red, green, blue);
+                return paints.get(color.toHex()) ?? Ink.Paint.cases.Fixed.make({ color });
+            };
+            const parts = Record.fromEntries(swatches.flatMap(({ name, color }) => Option.toArray(name).map((part) => [part, { color }] as const)));
+            return Result.map(
+                read(master, { theme: marked }, (tree) => inkFromUsvg(tree, master, { paintOf, isExact })),
+                (ink) => ({ ink, theme: IconTheme.of(theme.color, parts) }),
             );
-        });
-        const compose = Effect.fnUntraced(function* (icon: IconFamily, rendition: Rendition, styles: readonly string[] = []) {
-            const { frame = Frame.cases.Intrinsic.make({}), opacity = 1, dpi } = yield* Effect.mapError(decodeRendition(rendition), IconographyError.from({ _tag: 'Attribute', name: 'rendition' }, icon.select().subject));
+        };
+        const plainOf = Function.memoize((master: Master) => IconTheme.of(Color.black, Record.fromEntries(master.classes.filter(isPartName).map((name) => [name, { color: AdaptiveColor.of(Color.black) }]))));
+        const inkOf = Function.memoize((master: Master) => Result.map(readInk(master, plainOf(master), { nameOf: Function.identity, isExact: false }), Struct.get('ink')));
+        const fittedOf = Function.memoize((master: Master) => Function.memoize((theme: IconTheme) => readInk(master, theme, { nameOf: (part, index) => (theme === plainOf(master) ? part : `paint-${index}`), isExact: true })));
+        const compose = Effect.fnUntraced(function* (icon: IconFamily, rendition: Rendition, { isLive = false }: { readonly isLive?: boolean } = {}) {
+            const { theme, mode, frame = Frame.cases.Intrinsic.make({}), opacity = 1, dpi } = yield* Effect.mapError(decodeRendition(rendition), IconographyError.from({ _tag: 'Attribute', name: 'rendition' }, icon.select().subject));
             const { artwork, place } = Frame.layout(frame);
             const master = icon.select(artwork);
             const canvas = master.canvas(dpi);
             const { viewBox, size } = yield* Effect.fromResult(place(canvas, () => Result.map(inkOf(master), (ink) => ink.metrics())));
-            const art = yield* UndefinedOr.match(frame.snap, {
-                onUndefined: () => Effect.succeed(nested(master.root, canvas.viewBox)),
+            const asDrawn = { art: nestElement(master.root, canvas.viewBox), theme };
+            const { art, theme: painted } = yield* UndefinedOr.match(frame.snap, {
+                onUndefined: () => Effect.succeed(asDrawn),
                 onDefined: ({ minimum }) => {
                     const fit = PixelFit.make({ scale: size.width / viewBox.width, origin: Point.of(viewBox.x, viewBox.y), minimum });
-                    return Effect.fromResult(Result.map(inkOf(master), (ink) => nested(fit.apply(ink).toSvg(), ink.canvas)));
+                    return fittedOf(master)(theme ?? plainOf(master)).pipe(
+                        Result.map((fitted) => ({ art: nestElement(fit.apply(fitted.ink).toSvg(), fitted.ink.canvas), theme: theme && fitted.theme })),
+                        Result.orElse((error) => (error.reason._tag === 'Unsupported' ? Result.succeed(asDrawn) : Result.fail(error))),
+                        Effect.fromResult,
+                    );
                 },
             });
+            const styles = isLive ? Array.fromNullishOr(painted).map((liveTheme) => liveTheme.toCss(mode)) : [];
             const background = Array.fromNullishOr(frame.background).filter(({ alpha }) => (alpha ?? 0) > 0);
             const drawing: Xml.Element = opacity < 1 ? { name: 'g', attributes: { opacity: `${opacity}` }, children: [art] } : art;
             const document = yield* Master.serialize({
@@ -76,15 +87,15 @@ const Resvg = Renderer.driver(
                 attributes: { ...Record.map(size, String), viewBox: viewBox.toViewBox() },
                 children: [...background.map((color) => ({ name: 'rect', attributes: { ...attributesOf(viewBox), style: `fill:${IconTheme.toRgba(color)};stroke:none` }, children: [] })), ...styles.map((style) => ({ name: 'style', attributes: {}, children: [style] })), drawing],
             });
-            return { master, document };
+            return { master, document, rendition: { ...rendition, ...(painted !== undefined && { theme: painted }) } };
         });
-        const draw = Effect.fnUntraced(function* <A>({ master, document }: { readonly master: Master; readonly document: string }, rendition: Rendition, write: (tree: usvg.Tree, options: { readonly signal: AbortSignal }) => Promise<A>) {
+        const draw = Effect.fnUntraced(function* <A>({ master, document, rendition }: { readonly master: Master; readonly document: string; readonly rendition: Rendition }, write: (tree: usvg.Tree, options: { readonly signal: AbortSignal }) => Promise<A>) {
             const failed = IconographyError.from({ _tag: 'Render' }, master.subject);
             const parsed = yield* Effect.acquireRelease(Effect.tryPromise({ try: (signal) => parseAsync(document, { ...settings(master, rendition), signal }), catch: failed }), ({ tree }) => Effect.sync(() => tree.dispose()));
-            const tree = yield* Effect.fromResult(complete(parsed, master.subject));
+            const tree = yield* Effect.fromResult(requireAssets(parsed, master.subject));
             return yield* Effect.tryPromise({ try: (signal) => write(tree, { signal }), catch: failed });
         }, Effect.scoped);
-        const encode = <A>(icon: IconFamily, rendition: Rendition, write: (tree: usvg.Tree, options: { readonly signal: AbortSignal }) => Promise<A>) => Effect.flatMap(compose(icon, rendition), (drawing) => draw(drawing, rendition, write));
+        const encode = <A>(icon: IconFamily, rendition: Rendition, write: (tree: usvg.Tree, options: { readonly signal: AbortSignal }) => Promise<A>) => Effect.flatMap(compose(icon, rendition), (drawing) => draw(drawing, write));
         return {
             png: Effect.fn('Renderer.png')((icon: IconFamily, rendition: Rendition = {}) =>
                 Effect.map(
@@ -100,13 +111,9 @@ const Resvg = Renderer.driver(
             ),
             svg: Effect.fn('Renderer.svg')(function* (icon: IconFamily, rendition: Rendition = {}) {
                 const { theme, mode } = rendition;
-                const live = Array.fromNullishOr(theme).filter(({ isWide, modes }) => isWide || (mode === undefined && modes.length > 1));
-                const drawing = yield* compose(
-                    icon,
-                    rendition,
-                    live.map((stated) => stated.toCss(mode)),
-                );
-                const vector = theme === undefined || live.length > 0 ? drawing.document : yield* draw(drawing, rendition, (tree, { signal }) => tree.toStringAsync(undefined, signal));
+                const isLive = theme !== undefined && (theme.isWide || (mode === undefined && theme.modes.length > 1));
+                const drawing = yield* compose(icon, rendition, { isLive });
+                const vector = theme === undefined || isLive ? drawing.document : yield* draw(drawing, (tree, { signal }) => tree.toStringAsync(undefined, signal));
                 return yield* Effect.fromResult(Master.parse(vector, Struct.pick(drawing.master, ['sourcePath'])));
             }),
             ink: Effect.fn('Renderer.ink')((icon: IconFamily, targetWidth?: number) => Effect.fromResult(inkOf(icon.select(targetWidth)))),
@@ -139,28 +146,24 @@ const loadFont = (database: fontdb.Database, font: Exclude<Fonts, 'system'>[numb
     );
 };
 
-const complete = ({ tree, pendingImages, pendingFonts }: Parsed, subject: string): Result.Result<usvg.Tree, IconographyError> => Array.match([...pendingImages, ...pendingFonts], { onEmpty: () => Result.succeed(tree), onNonEmpty: (names) => Result.fail(IconographyError.of({ _tag: 'Missing', names }, subject)) });
+const requireAssets = ({ tree, pendingImages, pendingFonts }: Parsed, subject: string): Result.Result<usvg.Tree, IconographyError> => Array.match([...pendingImages, ...pendingFonts], { onEmpty: () => Result.succeed(tree), onNonEmpty: (names) => Result.fail(IconographyError.of({ _tag: 'Missing', names }, subject)) });
 
 const colorOf = (red: number, green: number, blue: number): Color => Color.of(Color.gamuts.sRGB.space, [red / 0xff, green / 0xff, blue / 0xff]);
 
-const markPaints = (master: Master) => {
-    const held = [Color.black, ...Array.filterMap(master.colors.fixed, Color.parse)];
+const markColors = (master: Master, theme: IconTheme, nameOf: (part: string, index: number) => string) => {
+    const fixedColors = [Color.black, ...Array.filterMap(master.colors.fixed, Color.parse)];
     const markerOf = (index: number) => colorOf(index % 0x1_00, Math.floor(index / 0x1_00), 0x80);
-    const vacant = (index: number): number => (held.some((color) => color.deltaE(markerOf(index), 'OK') < Color.jnd) ? vacant(index + 1) : index);
-    const paints = Array.prepend(
-        master.classes.filter(isPartName).map((name) => Ink.Paint.cases.Part.make({ name })),
-        Ink.Paint.cases.Current.make({}),
-    );
-    const [, marked] = Array.mapAccum(paints, 0, (from, paint) => {
-        const index = vacant(from);
-        return [index + 1, { paint, color: markerOf(index) }];
+    const findUnusedIndex = (index: number): number => (fixedColors.some((color) => color.deltaE(markerOf(index), 'OK') < Color.jnd) ? findUnusedIndex(index + 1) : index);
+    const [, marked] = Array.mapAccum(theme.colors(), 0, (from, swatch) => {
+        const index = findUnusedIndex(from);
+        return [index + 1, { ...swatch, marker: markerOf(index), name: Option.map(swatch.part, (part) => nameOf(part, index)) }];
     });
     return marked;
 };
 
 const attributesOf = (box: Box) => Record.map(Struct.pick(box, Struct.keys(Box.fields)), String);
 
-const nested = (root: Xml.Element, box: Box): Xml.Element => ({ ...root, attributes: { ...root.attributes, ...attributesOf(box), overflow: 'visible' } });
+const nestElement = (root: Xml.Element, box: Box): Xml.Element => ({ ...root, attributes: { ...root.attributes, ...attributesOf(box), overflow: 'visible' } });
 
 const bytesOf = (view: Uint8Array) => new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
 

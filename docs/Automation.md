@@ -17,7 +17,7 @@ Atelier claims the `com.adobe.` bundle prefix through `AutomationServerClaim` in
 
 Atelier adds Adobe behavior to the shared tools:
 - Scripting dictionaries come from Adobe's caches
-- `execute_script` type-checks scripts of applications with TypeScript declarations and refuses a failing body before it runs
+- `execute_script` type-checks UXP scripts of applications with TypeScript declarations and refuses a failing body before it runs
 - `view` renders a document object through the linked UXP plug-in without a window
 - `inspect` joins UXP interface descriptions and Adobe toolbars to the Accessibility tree
 - Tools of linked plug-ins and Adobe's own MCP servers appear beside the shared tools
@@ -159,7 +159,7 @@ Steps on a background application keep it there through the permitted front list
 
 Events pass from a running instance to each interested handle:
 1. `ApplicationSession` turns Accessibility, window server, process, and report folder changes into an `InstanceEvent`
-2. Swift pushes each event, and `client.ts` publishes it on `changes`
+2. Swift pushes each event, and `client.ts` publishes it on `events`
 3. `notices.ts` filters events per handle into notices without `sequence` or `at`, while `inspect` and `act` return each event's `change`
 4. `registry.ts` in `libs/typescript/ai/mcp` queues notices on the handle, and `run-tool-call.ts` drains them to the next shared-handle call that answers
 

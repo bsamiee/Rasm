@@ -1,6 +1,6 @@
+import { Script } from '@rasm/icu/icu4x';
 import { Point } from '@rasm/vector/primitives/point';
 import { Array, Data, Function, Number, Option, type Record, Struct } from 'effect';
-import { Script } from 'icu';
 import { Line } from '#/composition/line';
 import { Drawing } from '#/drawing';
 import type { Paragraph } from '#/paragraph';

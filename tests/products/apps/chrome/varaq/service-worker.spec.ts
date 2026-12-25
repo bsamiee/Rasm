@@ -41,22 +41,19 @@ it('selects the previous tab on the first press after its service worker stopped
         await extension.triggerAction(page);
 
         const panel = await switcher.panel();
-        await expect(panel.locator('.monolith')).toHaveAttribute('data-latched', 'true');
+        await expect(panel.locator('.panel')).toHaveAttribute('data-latched', 'true');
         await expect(SwitcherPage.selected(panel)).toHaveText('Wake');
     }),
 );
 
-it('keeps the open panel when a port the session never attached sends Cancel', async ({ switcher }) => {
+it('keeps the open panel when a page connects under a key no press gave out', async ({ switcher }) => {
     await switcher.openTab('https://atlas.test/', 'Atlas');
     await switcher.open();
     const panel = await switcher.triggerAction();
 
     await panel.evaluate(() => {
         const { promise, resolve } = Promise.withResolvers<void>();
-        const port = browser.runtime.connect({ name: 'varaq-switcher' });
-        port.onDisconnect.addListener(() => resolve());
-        port.postMessage({ _tag: 'Cancel' });
-        port.postMessage({ _tag: 'Ready', key: 'unattached' });
+        browser.runtime.connect({ name: 'unattached' }).onDisconnect.addListener(() => resolve());
         return promise;
     });
 
@@ -88,7 +85,12 @@ it('steps once per press in visit order when tab switches and presses arrive bac
 it('switches straight to the previous tab without revealing the panel when the modifier is released before it draws', async ({ page, extension, switcher }) => {
     await switcher.openTab('https://previous.test/', 'Previous');
     await switcher.open();
-    const messages = await switcher.hostMessages();
+    const messages = await switcher.contentScriptMessages();
+    await switcher.pressShortcut();
+    await switcher.dismiss();
+    const reveal = expect.objectContaining({ _tag: 'Reveal' });
+    expect(await messages()).toContainEqual(reveal);
+    const slow = await messages();
     await page.evaluate(() => {
         const mounted = new MutationObserver(() => {
             if (document.querySelector('varaq-switcher') !== null) {
@@ -102,26 +104,24 @@ it('switches straight to the previous tab without revealing the panel when the m
     await extension.dispatchCommand('cycle-forward', page);
 
     await expect.poll(() => switcher.activeUrl()).toBe('https://previous.test/');
-    const { sent } = await messages();
-    expect(sent).toStrictEqual([expect.objectContaining({ _tag: 'Open', reveal: false }), expect.objectContaining({ _tag: 'Close' })]);
+    const sent = await messages();
+    expect(sent.slice(slow.length)).not.toContainEqual(reveal);
 });
 
 // --- [FALLBACKS]
 
-it('switches to the next tab in recent order without drawing the panel when the page holding the shortcut lacks focus', async ({ page, context, switcher }) => {
+it('switches at once, without drawing the panel, when the page holding the shortcut lacks focus', async ({ page, context, switcher }) => {
     await switcher.open();
     const [held] = await switcher.tabs('https://origin.test/');
     const session = await context.newCDPSession(page);
     await session.send('Emulation.setFocusEmulationEnabled', { enabled: false });
-    await switcher.openTab('https://target.test/', 'Target');
+    await switcher.openTab('https://latest.test/', 'Latest');
     await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(false);
-    const messages = await switcher.hostMessages();
 
-    await switcher.dispatch((dispatch, tab) => dispatch('cycle-forward', tab), held);
+    await switcher.dispatch((dispatch, tab) => dispatch('cycle-backward', tab), held);
 
-    await expect.poll(() => messages().then(({ received }) => received)).toContainEqual(expect.objectContaining({ _tag: 'Blurred' }));
+    await expect.poll(() => switcher.activeUrl(), 'the tab Chromium started with, last in recent order').toBe('about:blank');
     await expect(switcher.host).toHaveCount(0);
-    await expect.poll(() => switcher.activeUrl()).toBe('https://target.test/');
 });
 
 (['image/svg+xml', 'application/xml'] as const).forEach((contentType) =>
@@ -151,8 +151,8 @@ it('switches to the next tab in recent order without drawing the panel when the 
 
         const popup = await switcher.openPopup(() => press(extension, page));
 
-        await expect(popup.locator('.monolith')).toHaveAttribute('data-mode', 'popup');
-        await expect(popup.locator('.monolith')).toHaveAttribute('data-latched', 'true');
+        await expect(popup.locator('.panel')).toHaveAttribute('data-mode', 'popup');
+        await expect(popup.locator('.panel')).toHaveAttribute('data-latched', 'true');
         await expect(popup.locator('.card-title', { hasText: 'Open' })).toBeVisible();
     }),
 );
@@ -173,7 +173,7 @@ it('opens the panel on the first press over a file: page after its service worke
 // --- [INCOGNITO]
 
 it('lists no recently closed tab under /c in a split Incognito window', async ({ switcher }) => {
-    const incognito = await switcher.incognito();
+    const incognito = await switcher.openIncognito();
     const panel = await incognito.triggerAction();
 
     await panel.getByRole('combobox').fill('/c');

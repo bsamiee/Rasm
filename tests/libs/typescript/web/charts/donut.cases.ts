@@ -1,4 +1,4 @@
-import { Chart } from '@rasm/web-charts/chart';
+import { chart } from '@rasm/web-charts/chart';
 import { pie, polar, radialArc } from '@tanstack/charts/polar';
 import { defineChart } from '@tanstack/charts/scene';
 import { Schema } from 'effect';
@@ -11,7 +11,7 @@ const Shares = Schema.Array(Schema.Struct({ browser: Schema.String, visits: Sche
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const DonutChart = Chart.of({
+const DonutChart = chart({
     name: 'DonutChart',
     data: Shares,
     definition: (rows, { theme }) =>

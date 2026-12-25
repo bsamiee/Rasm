@@ -1,4 +1,4 @@
-import { assert, describe, it } from '@effect/vitest';
+import { assert, describe, it, vi } from '@effect/vitest';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { SpatialIndex } from '@rasm/vector/queries/spatial-index';
@@ -36,6 +36,22 @@ describe(SpatialIndex, () => {
         },
         { arbitrary: { seed: 42 } },
     );
+
+    it('asks of few boxes beside those a search meets, however many there are', () => {
+        const side = 100;
+        const index = SpatialIndex.of(Array.makeBy(side ** 2, Function.identity), (cell) => Box.make({ x: cell % side, y: Math.floor(cell / side), width: 0.5, height: 0.5 }), { nodeSize: 16 });
+        const asked = vi.fn<(cell: number) => boolean>((cell) => cell >= 0);
+        const found = index.nearest(Point.of(50.2, 50.2), { maxResults: 1, filter: asked });
+        assert.deepStrictEqual(found, [50 * side + 50]);
+        assert.isBelow(asked.mock.calls.length, 16 * Math.log(side ** 2));
+    });
+
+    it('hands workers the one buffer it reads itself', () => {
+        const index = SpatialIndex.of([Box.zero], Function.identity, { shared: true });
+        const buffer = index.toBuffer();
+        assert.instanceOf(buffer, SharedArrayBuffer);
+        assert.strictEqual(Result.getOrThrow(SpatialIndex.fromBuffer(buffer, ['room'])).toBuffer(), buffer);
+    });
 
     it('answers as before from bytes inside a larger buffer', () => {
         const rooms = { hall: Box.make({ x: 0, y: 0, width: 4, height: 3 }), study: Box.make({ x: 10, y: 2, width: 5, height: 6 }), kitchen: Box.make({ x: 3, y: 2, width: 4, height: 4 }) };

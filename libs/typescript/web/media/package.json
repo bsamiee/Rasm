@@ -1,7 +1,7 @@
 {
     "name": "@rasm/web-media",
     "version": "0.1.0",
-    "description": "Image, video, audio, and 3D model assets for the browser: probing, renditions, placeholders, and metadata",
+    "description": "Image, video, audio, and 3D model assets for the browser: ingest, conversion, renditions, placeholders, metadata, and viewers",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
@@ -19,15 +19,19 @@
     "exports": {
         "./asset": "./asset.ts",
         "./errors": "./errors.ts",
-        "./ingest/conversion": "./ingest/conversion.ts",
         "./ingest/convert-file": "./ingest/convert-file.ts",
         "./ingest/decoded-image": "./ingest/decoded-image.ts",
         "./ingest/file": "./ingest/file.ts",
         "./ingest/file-metadata": "./ingest/file-metadata.ts",
+        "./ingest/interpreter-file": "./ingest/interpreter-file.ts",
+        "./ingest/media-conversion": "./ingest/media-conversion.ts",
         "./ingest/render-model.browser": "./ingest/render-model.browser.ts",
+        "./ingest/rpcs": "./ingest/rpcs.ts",
+        "./ingest/serve": "./ingest/serve.ts",
         "./ingest/vite.node": "./ingest/vite.node.ts",
         "./ingest/wasm-encoders": "./ingest/wasm-encoders.ts",
         "./ingest/worker": "./ingest/worker.ts",
+        "./ladder": "./ladder.ts",
         "./metadata": "./metadata.ts",
         "./placeholder": "./placeholder.ts",
         "./rendition": "./rendition.ts",
@@ -53,7 +57,7 @@
     },
     "dependencies": {
         "@rasm/errors": "workspace:*",
-        "@rasm/format": "workspace:*",
+        "@rasm/intl": "workspace:*",
         "@rolldown/pluginutils": "catalog:",
         "thumbhash": "catalog:"
     },
@@ -64,10 +68,12 @@
         "@jsquash/avif": "catalog:",
         "@jsquash/jxl": "catalog:",
         "@jsquash/webp": "catalog:",
+        "@mediabunny/aac-encoder": "catalog:",
+        "@mediabunny/flac-encoder": "catalog:",
+        "@mediabunny/mp3-encoder": "catalog:",
         "@rasm/web-motion": "workspace:*",
         "@rasm/web-ui": "workspace:*",
         "@types/node": "catalog:",
-        "@uswriting/exiftool": "catalog:",
         "@videojs/html": "catalog:",
         "effect": "catalog:",
         "hls.js": "catalog:",
@@ -83,9 +89,11 @@
         "@jsquash/avif": "catalog:peers",
         "@jsquash/jxl": "catalog:peers",
         "@jsquash/webp": "catalog:peers",
+        "@mediabunny/aac-encoder": "catalog:peers",
+        "@mediabunny/flac-encoder": "catalog:peers",
+        "@mediabunny/mp3-encoder": "catalog:peers",
         "@rasm/web-motion": "workspace:^",
         "@rasm/web-ui": "workspace:^",
-        "@uswriting/exiftool": "catalog:peers",
         "@videojs/html": "catalog:peers",
         "effect": "catalog:peers",
         "hls.js": "catalog:peers",
@@ -113,13 +121,19 @@
         "@jsquash/webp": {
             "optional": true
         },
+        "@mediabunny/aac-encoder": {
+            "optional": true
+        },
+        "@mediabunny/flac-encoder": {
+            "optional": true
+        },
+        "@mediabunny/mp3-encoder": {
+            "optional": true
+        },
         "@rasm/web-motion": {
             "optional": true
         },
         "@rasm/web-ui": {
-            "optional": true
-        },
-        "@uswriting/exiftool": {
             "optional": true
         },
         "@videojs/html": {

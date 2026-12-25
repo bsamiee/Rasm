@@ -1,6 +1,7 @@
-import { MapToL, OKLCH, gamutMapOKLCH } from '@texel/color';
+import { MapToL, OKLCH, convert, gamutMapOKLCH, isRGBInGamut } from '@texel/color';
 import { spaces } from 'colorjs.io/fn';
-import { Array, Effect, Number, Option, Record, Schema, flow } from 'effect';
+import { constrain } from 'colorjs.io/src/angles.js';
+import { Array, Effect, Number, Option, Predicate, Record, Schema, flow } from 'effect';
 import { Color } from '#/color';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -20,13 +21,13 @@ const REACH = Record.map(Color.gamuts, ({ space }) =>
     ),
 );
 
-const CANVASES = { srgb: Color.gamuts.sRGB.boundary, 'display-p3': Color.gamuts.P3.boundary } as const satisfies Record<PredefinedColorSpace, unknown>;
+const CANVASES = { srgb: Color.gamuts.sRGB.boundary, 'display-p3': Color.gamuts.P3.boundary };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Point = { readonly x: number; readonly y: number };
 
-type Oklch = readonly [lightness: number, chroma: number, hue: number];
+type Oklch = [lightness: number, chroma: number, hue: number];
 
 const OklchAxis = Schema.Literals(['lightness', 'chroma', 'hue']);
 
@@ -46,74 +47,84 @@ class ColorPlane extends Schema.Class<ColorPlane, { readonly brand: unique symbo
     }
 
     at({ x, y = 0 }: { readonly x: number; readonly y?: number | undefined }): Color {
-        return Color.of(spaces.OKLCH, this.#within()(this.#oklch()({ x: Color.clampUnit(x), y: Color.clampUnit(y) })));
+        return Color.of(spaces.OKLCH, within(this.gamut)(this.#oklch()({ x: Color.clampUnit(x), y: Color.clampUnit(y) })));
     }
 
     locate(color: Color): Point {
-        const { space, axes } = this.#model();
-        const { coords } = color.to(space);
-        const share = (along: 'across' | 'up') => Color.clampUnit(Number.sumAll(axes.map(({ [along]: span, held }, index) => Option.getOrElse(Number.divide(coords[index] ?? held, span), () => 0))));
-        return { x: share('across'), y: share('up') };
+        const { x, y } = this.axes;
+        const shares = this.#shares(color);
+        return { x: Color.clampUnit(shares[x]), y: y === undefined ? 0 : Color.clampUnit(shares[y]) };
     }
 
     edge(gamut: typeof Color.Gamut.Type, count: number): Option.Option<readonly Point[]> {
-        const { boundary } = Color.gamuts[gamut];
-        const { x, y } = this.axes;
+        const { space } = Color.gamuts[gamut].boundary;
         const oklch = this.#oklch();
-        const within = (point: Point) => {
-            const [lightness, , hue] = oklch(point);
-            return (gamutMapOKLCH([lightness, 1, hue], boundary, OKLCH, [0, 0, 0], MapToL)[1] ?? 0) / this.reach;
-        };
-        const steps = Array.makeBy(count, (step) => fraction(step, count));
-        return y !== undefined && (x === 'chroma' || y === 'chroma') ? Option.some(steps.map((along) => (x === 'chroma' ? { x: within({ x: 0, y: along }), y: along } : { x: along, y: within({ x: along, y: 0 }) }))) : Option.none();
+        const farthest = (point: (share: number) => Point) =>
+            Option.getOrElse(
+                Color.solve(point, (held) => isRGBInGamut(convert(oklch(held), OKLCH, space), 0), { start: 1, end: 0 }),
+                () => point(0),
+            );
+        const towards = [(along: number) => farthest((x) => ({ x, y: along })), (along: number) => farthest((y) => ({ x: along, y }))];
+        return Option.map(
+            Array.findFirst(Array.zip([this.axes.x, this.axes.y], towards), ([axis]) => axis === 'chroma' || axis === 'saturation'),
+            ([, reached]) => Array.makeBy(count, (step) => reached(fraction(step, count))),
+        );
     }
 
-    toImageData({ width, height = 1, colorSpace = 'srgb' }: { readonly width: number; readonly height?: number | undefined; readonly colorSpace?: PredefinedColorSpace | undefined }): {
-        readonly width: number;
-        readonly height: number;
-        readonly data: Uint8ClampedArray<ArrayBuffer>;
-        readonly colorSpace: PredefinedColorSpace;
-    } {
-        const { [colorSpace]: canvas } = CANVASES;
-        const oklch = canvas === Color.gamuts[this.gamut].boundary ? this.#oklch() : flow(this.#oklch(), this.#within());
+    toImageData({ width, height = 1, colorSpace = 'srgb' }: { readonly width: number; readonly height?: number | undefined; readonly colorSpace?: keyof typeof CANVASES | undefined }) {
+        const canvas = CANVASES[colorSpace];
+        const oklch = canvas === Color.gamuts[this.gamut].boundary ? this.#oklch() : flow(this.#oklch(), within(this.gamut));
         const data = Uint8ClampedArray.from(
             Array.makeBy(width * height, (pixel) => {
-                const [red = 0, green = 0, blue = 0] = gamutMapOKLCH([...oklch({ x: fraction(pixel % width, width), y: 1 - fraction(Math.floor(pixel / width), height) })], canvas, canvas.space, [0, 0, 0], MapToL);
+                const [red = 0, green = 0, blue = 0] = gamutMapOKLCH(oklch({ x: fraction(pixel % width, width), y: 1 - fraction(Math.floor(pixel / width), height) }), canvas, canvas.space, [0, 0, 0], MapToL);
                 return [red * 255, green * 255, blue * 255, 255];
             }).flat(),
         );
         return { width, height, data, colorSpace };
     }
 
-    #model() {
-        const { x, y } = this.axes;
-        const spans = { lightness: 1, chroma: this.reach, hue: 360, saturation: 1, value: 1 };
-        const { space, names } = Axes.match(this.axes, { Oklch: () => ({ space: spaces.OKLCH, names: OklchAxis.literals }), Okhsv: () => ({ space: Color.gamuts[this.gamut].okhsv, names: OkhsvAxis.literals }) });
-        const components = this.color.components(space);
-        return { space, hue: names.indexOf('hue'), axes: names.map((name, index) => ({ held: components[index] ?? 0, across: name === x ? spans[name] : 0, up: name === y ? spans[name] : 0 })) };
+    #shares(color: Color) {
+        const [lightness, chroma] = color.components(spaces.OKLCH);
+        const [, saturation, value] = color.components(Color.gamuts[this.gamut].okhsv);
+        const hue = Option.getOrElse(
+            Array.findFirst(
+                [color, this.color].map((held) => held.to(spaces.OKLCH).coords[2]),
+                Predicate.isNotNull,
+            ),
+            () => 0,
+        );
+        return { lightness, chroma: chroma / this.reach, saturation, value, hue: (Number.between(hue, { minimum: 0, maximum: 360 }) ? hue : constrain(hue)) / 360 };
     }
 
     #oklch(): (point: Point) => Oklch {
-        const { space, hue, axes } = this.#model();
-        return ({ x, y }) => {
-            const [first = 0, second = 0, third = 0] = axes.map(({ held, across, up }) => (across + up === 0 ? held : across * x + up * y));
-            const [lightness, chroma] = space.to(spaces.OKLCH, [first, second, third]);
-            return [lightness ?? 0, chroma ?? 0, hue === 0 ? first : third];
-        };
-    }
-
-    #within(): (oklch: Oklch) => Oklch {
-        const { boundary } = Color.gamuts[this.gamut];
-        return (oklch) => {
-            const [lightness = 0, chroma = 0, hue = 0] = gamutMapOKLCH([...oklch], boundary, OKLCH, [0, 0, 0], MapToL);
-            return [lightness, chroma, hue];
-        };
+        const { reach, axes } = this;
+        const { okhsv } = Color.gamuts[this.gamut];
+        const read = { ...Record.map(this.#shares(this.color), (held) => (_point: Point) => held), [axes.y ?? axes.x]: ({ y }: Point) => y, [axes.x]: ({ x }: Point) => x };
+        return Axes.match(axes, {
+            Oklch:
+                () =>
+                (point: Point): Oklch => [read.lightness(point), read.chroma(point) * reach, read.hue(point) * 360],
+            Okhsv:
+                () =>
+                (point: Point): Oklch => {
+                    const hue = read.hue(point) * 360;
+                    const [lightness, chroma] = okhsv.to(spaces.OKLCH, [hue, read.saturation(point), read.value(point)]);
+                    return [lightness ?? 0, chroma ?? 0, hue];
+                },
+        });
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const fraction = (step: number, count: number) => Option.getOrElse(Number.divide(step, count - 1), () => 0);
+
+const within =
+    (gamut: typeof Color.Gamut.Type) =>
+    ([lightness, chroma, hue]: Oklch): Oklch => {
+        const [, most = 0] = gamutMapOKLCH([lightness, chroma, hue], Color.gamuts[gamut].boundary, OKLCH, [0, 0, 0], MapToL);
+        return [lightness, Number.min(chroma, most), hue];
+    };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

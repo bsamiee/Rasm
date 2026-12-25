@@ -1,6 +1,6 @@
 import type { Label, Corpus as RuleCorpus, Scheme, SchemeSpan, Span, Tajweed, TajweedOptions } from '@quran.ws/tajweed';
 import { AYAH_MARK, ayahMark, type MarkKind, Mushaf } from '@quran.ws/text';
-import { Digits } from '@rasm/format/digits';
+import { Digits } from '@rasm/intl/digits';
 import { SearchError } from '@rasm/search/errors';
 import { lookup } from '@rasm/search/lookup';
 import { SearchMatcher } from '@rasm/search/matcher';
@@ -57,7 +57,7 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
         Schema.decodeTo(Corpus.Selection, {
             decode: SchemaGetter.transform((text) => {
                 const { part: typed = '', number, surah = text, from, open, last, to } = SELECTION.exec(Digits.fold(text))?.groups ?? {};
-                const part = PARTS.find((held) => held.toLowerCase() === typed.toLowerCase());
+                const part = PARTS.find((name) => name.toLowerCase() === typed.toLowerCase());
                 const bounds = { from: UndefinedOr.map(from, Number), to: UndefinedOr.map(open === undefined ? from : to, Number) };
                 const within = part === undefined ? { _tag: 'Surah' as const, surah: surah.trim(), ...bounds } : { _tag: 'Part' as const, part, number: Number(number), ...bounds };
                 return last === undefined ? within : { _tag: 'Range' as const, from: [Number(surah), Number(from)] as const, to: [Number(last), Number(to)] as const };
@@ -130,7 +130,7 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
                 const lines = Record.values(Array.groupBy(placed, ({ line }) => `${line}`)).map((line) => {
                     const { start } = Array.headNonEmpty(line);
                     const { end } = Array.lastNonEmpty(line);
-                    return { text: text.slice(start, end), start, end, ayahs: Array.getSomes(line.map(({ reference, start: from, end: to }) => Option.map(reference, (held) => ({ reference: held, start: from, end: to })))) };
+                    return { text: text.slice(start, end), start, end, ayahs: Array.getSomes(line.map(({ reference, start: from, end: to }) => Option.map(reference, (printed) => ({ reference: printed, start: from, end: to })))) };
                 });
                 return { text, lines };
             }),
@@ -166,18 +166,18 @@ class Corpus extends Schema.Class<Corpus, { readonly brand: unique symbol }>('Co
 
     select(selection: typeof Corpus.Selection.Type) {
         return Corpus.Selection.match(selection, {
-            Surah: ({ surah, from = 1, to }) => Effect.flatMap(this.surah(surah), ({ number }) => Effect.map(this.#referencesOf('surah', number), (held) => ({ held, from: [number, from] as const, to: to === undefined ? held.at(-1) : ([number, to] as const) }))),
-            Part: ({ part, number, from = 1, to }) => Effect.map(this.#referencesOf(part, number), (held) => ({ held, from: held[from - 1], to: held.at(to === undefined ? -1 : to - 1) })),
+            Surah: ({ surah, from = 1, to }) => Effect.flatMap(this.surah(surah), ({ number }) => Effect.map(this.#referencesOf('surah', number), (references) => ({ references, from: [number, from] as const, to: to === undefined ? references.at(-1) : ([number, to] as const) }))),
+            Part: ({ part, number, from = 1, to }) => Effect.map(this.#referencesOf(part, number), (references) => ({ references, from: references[from - 1], to: references.at(to === undefined ? -1 : to - 1) })),
             Range: ({ from, to }) =>
                 Effect.map(
                     Effect.forEach(Array.range(from[0], to[0]), (surah) => this.#referencesOf('surah', surah)),
-                    (held) => ({ held: held.flat(), from, to }),
+                    (references) => ({ references: references.flat(), from, to }),
                 ),
         }).pipe(
-            Effect.flatMap(({ held, from, to }) => {
-                const isCounted = [from, to].every((end) => held.some(([surah, number]) => surah === end?.[0] && number >= end[1]));
-                const chosen = from === undefined || to === undefined || !isCounted ? [] : held.filter(Order.isBetween(REFERENCE_ORDER)({ minimum: from, maximum: to }));
-                return Array.isReadonlyArrayEmpty(chosen) ? SearchError.of({ _tag: 'Missing' }, 'ayah', undefined, { query: Corpus.#format(selection), candidates: held.map((reference) => reference.join(':')) }) : Effect.succeed(chosen);
+            Effect.flatMap(({ references, from, to }) => {
+                const isCounted = [from, to].every((end) => references.some(([surah, number]) => surah === end?.[0] && number >= end[1]));
+                const chosen = from === undefined || to === undefined || !isCounted ? [] : references.filter(Order.isBetween(REFERENCE_ORDER)({ minimum: from, maximum: to }));
+                return Array.isReadonlyArrayEmpty(chosen) ? SearchError.of({ _tag: 'Missing' }, 'ayah', undefined, { query: Corpus.#format(selection), candidates: references.map((reference) => reference.join(':')) }) : Effect.succeed(chosen);
             }),
             Effect.flatMap(Effect.validate((reference) => this.ayah(reference))),
             Effect.mapError((missing) => (Array.isArray(missing) ? SearchError.of({ _tag: 'Missing' }, 'ayah text', undefined, { query: missing.map(Struct.get('query')).join(', ') }) : missing)),

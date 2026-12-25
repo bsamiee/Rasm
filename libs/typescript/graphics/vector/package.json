@@ -14,7 +14,6 @@
     "exports": {
         "./constructions/medial-axis": "./constructions/medial-axis.ts",
         "./constructions/minkowski": "./constructions/minkowski.ts",
-        "./constructions/parallel": "./constructions/parallel.ts",
         "./constructions/triangulation": "./constructions/triangulation.ts",
         "./errors": "./errors.ts",
         "./painting/hatch": "./painting/hatch.ts",

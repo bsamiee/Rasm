@@ -1,22 +1,31 @@
 import type { AdobeProduct } from '@rasm/adobe-installation/product';
-import { host } from '@rasm/extendscript/host-script';
-import { ScriptEngine } from '@rasm/extendscript/script-engine';
-import { dialogs } from '#/dist/dialogs';
+import { ScriptCompiler } from '@rasm/extendscript/script-compiler';
+import { scriptRuntime } from '@rasm/extendscript/script-runtime';
+import { suppressDialogsScript } from '#/dist/suppress-dialogs';
+import { suppressDialogs } from '#/suppress-dialogs.es5';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const GLOBALS = ['app', 'event', 'security', 'spell', 'util', 'Report'] as const;
+const { names } = suppressDialogs({});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const AcrobatProduct = {
-    code: 'APRO',
+    code: 'com.adobe.Acrobat.Pro',
     script: {
-        engine: new ScriptEngine({
+        compiler: new ScriptCompiler({
             targets: { firefox: '24' },
-            offset: 0,
-            program: (body) => `var body = function () { return (function (${GLOBALS.join(', ')}) { return ${body}; })(${GLOBALS.map((name) => `membrane.root.${name}`).join(', ')}).call(membrane.wrap(this)); };`,
-            wrap: (lowered) => ['(function (self) {', lowered, dialogs, 'var membrane = dialogs.suppressDialogs(function () { return this; }());', host, 'return encodeURIComponent(host.ExtendScriptHost.reply(function () { return { result: body.call(self) }; }, { replace: membrane.unwrap }));', '})(this)'].join('\n'),
+            program: (body) => `var program = function (${names.join(', ')}) { return ${body}; };`,
+            wrap: (lowered) =>
+                [
+                    '(function (self) { var origin = new Error();',
+                    lowered,
+                    suppressDialogsScript,
+                    scriptRuntime,
+                    'var membrane = suppression.suppressDialogs(function () { return this; }(), origin);',
+                    'return encodeURIComponent(runtime.ScriptRuntime.reply(function () { return { result: membrane.run(program, self) }; }, { replace: membrane.unwrap }));',
+                    '})(this)',
+                ].join('\n'),
         }),
         suite: 'CARO',
     },

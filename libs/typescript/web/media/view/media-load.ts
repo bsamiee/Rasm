@@ -1,4 +1,4 @@
-import { translate } from '@rasm/format/translate';
+import { translate } from '@rasm/intl/translate';
 import { Schema, Stream, UndefinedOr } from 'effect';
 import { Subscription, UiSchema } from 'effect/ui';
 import type { Html } from 'effect/ui/html';

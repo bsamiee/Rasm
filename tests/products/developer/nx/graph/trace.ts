@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import childProcess from 'node:child_process';
 import fs from 'node:fs';
 import { registerHooks, syncBuiltinESMExports } from 'node:module';
-import { delimiter } from 'node:path';
+import path from 'node:path';
 import process from 'node:process';
 import { pathToFileURL, URL } from 'node:url';
 import { getCallSites } from 'node:util';
@@ -52,7 +52,7 @@ const describe = Match.type<unknown>().pipe(
 const { GRAPH_TRACE, GRAPH_PLUGINS, GRAPH_NX } = process.env;
 assert.ok(GRAPH_TRACE !== undefined && GRAPH_PLUGINS !== undefined && GRAPH_NX !== undefined);
 const traced = fs.openSync(GRAPH_TRACE, 'a');
-const owners = GRAPH_PLUGINS.split(delimiter).flatMap(locations);
+const owners = GRAPH_PLUGINS.split(path.delimiter).flatMap(locations);
 const nx = locations(GRAPH_NX);
 
 const writeEvent = (event: typeof TraceEvent.Type) => {
@@ -100,12 +100,15 @@ Object.assign(workerThreads, {
     },
 });
 
-const separators = import.meta.resolve('#/separators');
+const SEPARATED = { url: 'separated:path', format: 'module', shortCircuit: true };
+const separated = `import { Separators } from '${import.meta.resolve('#/separators')}';
+export const { ${Object.keys(path).join(', ')} } = Separators.path;
+export default Separators.path;`;
 const pendingImports = new Map<string, { readonly specifier: string; readonly at: string }>();
 registerHooks({
     resolve: (specifier, context, nextResolve) => {
         const at = context.parentURL ?? '';
-        const resolved = specifier === 'node:path' && ownedBy(owners, at) ? nextResolve(separators, context) : nextResolve(specifier, context);
+        const resolved = specifier === 'node:path' && ownedBy(owners, at) ? SEPARATED : nextResolve(specifier, context);
         pendingImports.set(resolved.url, { specifier, at });
         return resolved;
     },
@@ -115,7 +118,7 @@ registerHooks({
             .filter(({ specifier, at }) => HEAVY.test(specifier) && ownedBy(owners, at))
             .forEach(({ specifier, at }) => writeEvent({ kind: 'import', what: specifier, at, owned: true }));
         pendingImports.delete(url);
-        return nextLoad(url, context);
+        return url === SEPARATED.url ? { ...SEPARATED, source: separated } : nextLoad(url, context);
     },
 });
 syncBuiltinESMExports();

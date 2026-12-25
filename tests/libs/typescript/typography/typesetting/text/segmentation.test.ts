@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
-import { Segmentation } from '@rasm/typography/text/segmentation';
-import { Span } from '@rasm/typography/text/span';
+import { Segmentation } from '@rasm/typesetting/text/segmentation';
+import { Span } from '@rasm/typesetting/text/span';
 import { Array, Effect, Option, Order, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------

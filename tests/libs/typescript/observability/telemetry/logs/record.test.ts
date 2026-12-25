@@ -1,26 +1,15 @@
 import { assert, it } from '@effect/vitest';
+import { LogFile } from '@rasm/telemetry/logs/log-file';
 import { SystemLog } from '@rasm/telemetry/logs/system';
 import { SystemStatistics } from '@rasm/telemetry/metrics/system-statistics.node';
 import { NodeTelemetry } from '@rasm/telemetry/telemetry.node';
-import { Cause, Context, Effect, ErrorReporter, Layer, PlatformError, Predicate, Queue, Redactable, References, Schema, Struct, Tracer } from 'effect';
+import { Cause, ConfigProvider, Context, Effect, ErrorReporter, Layer, PlatformError, Predicate, Queue, Redactable, References, Schema, Struct, Tracer } from 'effect';
 import { TestClock, TestConsole } from 'effect/testing';
+import { collector } from '#/collector';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Line = Schema.fromJsonString(
-    Schema.Struct({
-        timestamp: Schema.String,
-        severity_text: Schema.String,
-        severity_number: Schema.Int,
-        body: Schema.String,
-        scope: Schema.optionalKey(Schema.String),
-        trace_id: Schema.optionalKey(Schema.String),
-        span_id: Schema.optionalKey(Schema.String),
-        trace_flags: Schema.optionalKey(Schema.String),
-        attributes: Schema.Record(Schema.String, Schema.Unknown),
-        resource: Schema.Record(Schema.String, Schema.Unknown),
-    }),
-);
+const Line = Schema.fromJsonString(Schema.toEncoded(LogFile.Line));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -46,19 +35,18 @@ it.effect(
 );
 
 it.effect(
-    'numbers each level by the OpenTelemetry severity ranges',
+    'numbers each level as the exporter sends it',
     Effect.fnUntraced(function* () {
-        const records = yield* printed(Effect.forEach(['Trace', 'Debug', 'Info', 'Warn', 'Error', 'Fatal'] as const, (level) => Effect.logWithLevel(level)('event')));
+        const { address, received } = yield* collector;
+        const environment = ConfigProvider.fromEnv({ env: { OTEL_EXPORTER_OTLP_PROTOCOL: 'http/json' } });
+        const { exporters: _, ...exported } = quiet;
+        yield* Effect.forEach(['Trace', 'Debug', 'Info', 'Warn', 'Error', 'Fatal'] as const, (level) => Effect.logWithLevel(level)(level)).pipe(Effect.provide(NodeTelemetry.layer({ ...exported, level: 'Trace', baseUrl: address }).pipe(Layer.provide(ConfigProvider.layer(environment)))));
+        const lines = yield* TestConsole.errorLines.pipe(Effect.flatMap(Effect.forEach((line) => Schema.decodeUnknownEffect(Line)(line))));
+        const { logs } = yield* received;
+        assert.lengthOf(lines, 6);
         assert.deepStrictEqual(
-            records.map((record) => [record.severity_text, record.severity_number]),
-            [
-                ['TRACE', 1],
-                ['DEBUG', 5],
-                ['INFO', 9],
-                ['WARN', 13],
-                ['ERROR', 17],
-                ['FATAL', 21],
-            ],
+            lines.map((line) => [line.body, line.severity_number]),
+            logs.map((record) => [record.body.stringValue, record.severityNumber]),
         );
     }),
 );
@@ -92,7 +80,7 @@ it.effect(
         const stack = 'Error\n    at dispatch (/srv/ingest.ts:8:3)';
         const records = yield* printed(Effect.all([Effect.logInfo('quiet'), Effect.logWarning('loud')]).pipe(Effect.provideService(References.CurrentStackFrame, { name: 'dispatch', stack: () => stack, parent: undefined })));
         assert.deepStrictEqual(
-            records.map(({ body, attributes }) => [body, attributes['code.function.name'], attributes['code.stacktrace']]),
+            records.map(({ body, attributes }) => [body, attributes?.['code.function.name'], attributes?.['code.stacktrace']]),
             [
                 ['quiet', undefined, undefined],
                 ['loud', 'dispatch', stack],
@@ -106,10 +94,16 @@ it.effect(
     Effect.fnUntraced(function* () {
         const records = yield* printed(Cause.die(new TypeError('malformed message')).pipe(ErrorReporter.report));
         assert.deepStrictEqual(
-            records.map(({ body, attributes }) => [body, attributes['exception.type'], attributes['exception.message']]),
+            records.map(({ body, attributes }) => [body, attributes?.['exception.type'], attributes?.['exception.message']]),
             [['malformed message', 'TypeError', 'malformed message']],
         );
-        assert.isTrue(records.every(({ attributes }) => Predicate.isString(attributes['exception.stacktrace']) && attributes['exception.stacktrace'].startsWith('TypeError: malformed message\n    at ')));
+        assert.deepStrictEqual(
+            records
+                .map(({ attributes }) => attributes?.['exception.stacktrace'])
+                .filter(Predicate.isString)
+                .map((stack) => stack.split('\n    at ', 1)),
+            [['TypeError: malformed message']],
+        );
     }),
 );
 
@@ -150,13 +144,28 @@ it.effect(
 );
 
 it.effect(
+    'tells the system log of a setting its deployment states wrong',
+    Effect.fnUntraced(function* () {
+        const lines = yield* Queue.unbounded<string>();
+        const settings = ConfigProvider.fromUnknown({ log: { filter: 'worker=loud' } });
+        const options = yield* NodeTelemetry.environment({ ...quiet, loggers: [] }).pipe(Effect.provideService(ConfigProvider.ConfigProvider, settings));
+        const system = Layer.succeed(SystemLog, { open: () => Effect.succeed((_, severity, message) => Queue.offerUnsafe(lines, `${severity} ${message()}`)) });
+        yield* Effect.void.pipe(Effect.provide(NodeTelemetry.layerSystem(options).pipe(Layer.provide([system, SystemStatistics.layer]))));
+        assert.deepStrictEqual(
+            (yield* Queue.clear(lines)).map((line) => [line.startsWith('Warn setting value unrecognized'), line.includes('setting=log.filter'), line.includes('value="worker=loud"')]),
+            [[true, true, true]],
+        );
+    }),
+);
+
+it.effect(
     'keeps printing logs when the system log refuses to open',
     Effect.fnUntraced(function* () {
         const refused = Layer.mock(SystemLog)({ open: () => Effect.fail(PlatformError.systemError({ _tag: 'PermissionDenied', module: 'SystemLog', method: 'open' })) });
         const system = NodeTelemetry.layerSystem(quiet).pipe(Layer.provide([refused, SystemStatistics.layer]));
         const records = yield* Effect.logInfo('running').pipe(Effect.provide(system), Effect.andThen(TestConsole.errorLines), Effect.flatMap(Effect.forEach((line) => Schema.decodeUnknownEffect(Line)(line))));
         assert.deepStrictEqual(
-            records.map(({ severity_text, attributes }) => [severity_text, attributes['exception.message']]),
+            records.map(({ severity_text, attributes }) => [severity_text, attributes?.['exception.message']]),
             [
                 ['WARN', 'PermissionDenied: SystemLog.open'],
                 ['INFO', undefined],

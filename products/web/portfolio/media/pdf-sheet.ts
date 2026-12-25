@@ -15,7 +15,7 @@ const SheetState = Schema.TaggedUnion({ Loading: {}, Ready: {}, Failed: { reason
 
 const PdfSheetProps = Schema.Struct({ asset: Asset.cases.pdf, page: Asset.Sheet, expanded: Schema.Boolean });
 
-const PdfSheetModel = Schema.Struct({ state: SheetState, attempt: Schema.Int, page: Schema.Int });
+const PdfSheetModel = Schema.Struct({ state: SheetState, attempt: Schema.Int, start: Schema.Int, page: Schema.Int });
 
 const PdfSheetMessage = UiSchema.TaggedEnum({ Received: { event: Reader.Emitted }, ClickedRetry: {} });
 
@@ -29,7 +29,7 @@ const copy = Match.type<(typeof SheetState.cases.Failed.Type)['reason']>().pipe(
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const PdfSheet = Html.component({ name: 'PdfSheet', props: PdfSheetProps, model: PdfSheetModel, message: PdfSheetMessage }).make({
-    init: ($) => ({ state: SheetState.cases.Loading.make({}), attempt: 0, page: $.props.page.number }),
+    init: ($) => ({ state: SheetState.cases.Loading.make({}), attempt: 0, start: $.props.page.number, page: $.props.page.number }),
     update: {
         Received: ($, { event }) =>
             Match.value(event).pipe(
@@ -41,13 +41,13 @@ const PdfSheet = Html.component({ name: 'PdfSheet', props: PdfSheetProps, model:
                 }),
                 Match.orElse(() => $.model),
             ),
-        ClickedRetry: ($) => $.evolve({ state: SheetState.cases.Loading.make({}), attempt: $.model.attempt + 1 }),
+        ClickedRetry: ($) => $.evolve({ state: SheetState.cases.Loading.make({}), attempt: $.model.attempt + 1, start: $.model.page }),
     },
     view: (h, model) => {
-        const { asset, page, expanded } = h.props;
+        const { asset, expanded } = h.props;
         const reader = Reader(h, {
             key: `reader-${model.attempt}`,
-            props: { source: { url: asset.href }, page: page.number, mode: expanded ? Reader.Mode.cases.Full.make({ gestures: { drawingDelay: Duration.millis(400) } }) : Reader.Mode.cases.Preview.make({}) },
+            props: { source: { url: asset.href }, page: model.start, mode: expanded ? Reader.Mode.cases.Full.make({ gestures: { drawingDelay: Duration.millis(400) } }) : Reader.Mode.cases.Preview.make({}) },
             onEmit: (event) => PdfSheetMessage.Received({ event }),
             slots: {
                 actions: expanded
@@ -58,14 +58,9 @@ const PdfSheet = Html.component({ name: 'PdfSheet', props: PdfSheetProps, model:
                     : undefined,
             },
         });
-        return expanded
-            ? h.div.class('pdf-sheet').children(
-                  SheetState.matchOrElse(model.state, { Failed: ({ reason }) => h.p.attr('role', 'alert').children(copy(reason)) }, () => undefined),
-                  reader,
-              )
-            : h.div
-                  .class('sheet-preview-host')
-                  .children(SheetState.match(model.state, { Loading: () => MediaStatus.loading(h), Ready: () => undefined, Failed: ({ reason }) => MediaStatus.failure(h, { asset, message: copy(reason), onRetry: Predicate.isTagged(reason, 'Unavailable') ? PdfSheetMessage.ClickedRetry() : undefined }) }), reader);
+        return h.div
+            .class(expanded ? 'pdf-sheet' : 'sheet-preview-host')
+            .children(SheetState.match(model.state, { Loading: () => MediaStatus.loading(h), Ready: () => undefined, Failed: ({ reason }) => MediaStatus.failure(h, { asset, message: copy(reason), onRetry: Predicate.isTagged(reason, 'Unavailable') ? PdfSheetMessage.ClickedRetry() : undefined }) }), reader);
     },
 });
 

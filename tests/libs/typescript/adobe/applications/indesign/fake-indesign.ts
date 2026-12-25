@@ -25,7 +25,7 @@ class FakeInDesign extends Context.Service<FakeInDesign>()('@rasm/test-indesign/
         Option.liftPredicate(Object.assign(properties, { constructorName: kind, toSpecifier: () => specifier }, Predicate.hasProperty(properties, 'isValid') ? {} : { isValid: true }), (value): value is T & InDesignDOMObject<unknown> => InDesign.is.Object(value)).pipe(Option.getOrThrow);
     static readonly collection = <T>(items: readonly T[]) => ({ length: items.length, everyItem: () => ({ getElements: () => [...items] }), item: (index: number) => items[index], firstItem: () => items[0] });
     static readonly layer = Layer.effect(this, this.make);
-    static readonly suite = layer(Layer.effect(InDesign, InDesign.make.pipe(Effect.zipWith(this, (host, { app }) => Object.assign(host, { app })))).pipe(Layer.provideMerge(this.layer), Layer.provide(Layer.succeed(UxpPlugin, PLUGIN))), { buildPerTest: true });
+    static readonly suite = layer(Layer.effect(InDesign, InDesign.make.pipe(Effect.zipWith(this, (host, { app }) => Object.assign(host, { app })))).pipe(Layer.provideMerge(Layer.merge(this.layer, Layer.succeed(UxpPlugin, PLUGIN)))), { buildPerTest: true });
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -1,13 +1,19 @@
 import { assert, describe, it } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
 import { OptionalContent } from '@rasm/pdf/content/optional-content';
+import { TextLayout } from '@rasm/pdf/content/text-layout';
 import { Document } from '@rasm/pdf/document';
 import type { PdfError } from '@rasm/pdf/errors';
 import { Annotation } from '@rasm/pdf/interactive/annotation';
+import { Destination } from '@rasm/pdf/interactive/destination';
+import { FormField } from '@rasm/pdf/interactive/form-field';
+import { Link } from '@rasm/pdf/interactive/link';
+import { OutlineItem } from '@rasm/pdf/interactive/outline-item';
 import { Attachment } from '@rasm/pdf/interchange/attachment';
 import { Metadata } from '@rasm/pdf/interchange/metadata';
+import { StructureElement } from '@rasm/pdf/interchange/structure-element';
 import { Box } from '@rasm/vector/primitives/box';
-import { Arbitrary, Array, Bytes, Chunk, Effect, Formatter, Logger, MutableRef, Schema, type Scope, Struct } from 'effect';
+import { Arbitrary, Array, Bytes, Chunk, Effect, Formatter, Logger, MutableRef, Option, Schema, type Scope, Stream, Struct } from 'effect';
 import type { PDFObject } from 'mupdf';
 import { MIMEType } from 'whatwg-mimetype';
 import { pageTexts } from '#/page-texts';
@@ -84,6 +90,65 @@ const Step = Schema.TaggedUnion({
     Name: { title: Schema.Literals(['Plan', 'Schnitt', 'نقشه']) },
     Write: { member: Schema.Literals(['bytes', 'save']) },
     Reopen: {},
+});
+
+const reviewed = Effect.fnUntraced(function* (name: string) {
+    const document = yield* samplePdf(...['First', 'Second', 'Third'].map((line) => ({ lines: [`${name} ${line}`] })));
+    const at = Box.make({ x: 72, y: 300, width: 100, height: 24 });
+    const to = (page: number) => Destination.cases.Internal.make({ page, view: Destination.View.cases.Fit.make({}) });
+    yield* FormField.create(
+        document,
+        Array.map(Array.make('total', 'note', 'sum'), (field, page) => FormField.Definition.Text({ name: field, widgets: [{ page, bounds: at }] })),
+    );
+    yield* FormField.fill(document, { total: `${name} total`, note: `${name} note`, sum: `${name} sum` });
+    yield* Effect.forEach(document.indices, (index) =>
+        Effect.scoped(
+            Effect.flatMap(document.page(index), (page) =>
+                Effect.andThen(
+                    page.paint(() => `/${name}-drawing-${index} MP`).pipe(Effect.andThen(Annotation.add(page, Annotation.cases.Text.make({ rect: Box.make({ x: 20, y: 20, width: 20, height: 20 }), contents: `${name} comment ${index}` })))),
+                    Link.add(page, { bounds: Box.make({ x: 72, y: 400, width: 100, height: 20 }), destination: to(index) }),
+                ),
+            ),
+        ),
+    );
+    yield* OutlineItem.write(document, [
+        OutlineItem.make({ title: `${name} plans`, destination: to(0), open: true, children: [OutlineItem.make({ title: `${name} level 1`, destination: to(1), open: false, children: [] })] }),
+        OutlineItem.make({ title: `${name} details`, destination: to(2), open: false, children: [] }),
+    ]);
+    yield* document.setLabels([
+        { start: 0, style: 'RomanLower', first: 3 },
+        { start: 1, style: 'Decimal', prefix: 'A-', first: 5 },
+    ]);
+    const marked = (page: number) => StructureElement.Content.make({ page, mcid: 0, stream: Option.none() });
+    yield* StructureElement.write(document, [StructureElement.of('Document', [StructureElement.of('P', [marked(0)], { id: Option.some('lead') }), StructureElement.of('Sect', [StructureElement.of('P', [marked(1)]), StructureElement.of('P', [marked(2)])])])]);
+    yield* Attachment.add(document, { name: 'data.csv', media: new MIMEType('text/csv'), bytes: new TextEncoder().encode(name) });
+    yield* OptionalContent.create(document, { name: `${name} shown` });
+    yield* OptionalContent.create(document, { name: `${name} hidden`, visible: false });
+    return document;
+});
+
+const review = Effect.fnUntraced(function* (given: Document) {
+    const document = yield* Document.open(yield* given.save());
+    yield* qpdf(document);
+    const attachments = yield* Attachment.list(document);
+    const pages = yield* Stream.runCollect(
+        document.pages(
+            Effect.fnUntraced(function* (page) {
+                const { text } = yield* TextLayout.of(page);
+                const comments = yield* Annotation.list(page);
+                const links = yield* Link.list(page);
+                return { label: page.label, text: text.split(/\n+/v).filter(Boolean), comments: comments.filter(Annotation.guards.Text).map(({ contents }) => contents), links: links.map(({ destination }) => destination) };
+            }),
+        ),
+    );
+    return {
+        pages,
+        fields: (yield* FormField.list(document)).map((field) => (FormField.guards.Text(field) ? [field.name, field.value, ...field.widgets.map(({ page }) => page)] : field)),
+        outline: yield* OutlineItem.read(document),
+        tags: yield* StructureElement.read(document),
+        files: yield* Effect.forEach(attachments, ({ name }) => Effect.map(Attachment.read(document, name), (bytes) => [name, new TextDecoder().decode(bytes)])),
+        layers: (yield* OptionalContent.read(document)).groups.map(({ name, visible }) => [name, visible]),
+    };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -290,6 +355,90 @@ describe('assembling', () => {
             const assembled = yield* Document.assemble([{ document: source, pages: [2, 0] }, { document: yield* samplePdf({ lines: ['Fourth'] }) }]);
             yield* qpdf(assembled);
             assert.deepStrictEqual(yield* pageTexts(assembled), ['Third', 'First', 'Fourth']);
+        }),
+    );
+
+    it.effect.each([{ parts: [[0], [1, 2]] }, { parts: [[0, 1], [2]] }, { parts: [[0], [1], [2]] }] as const)(
+        'answers every reader alike once cut into $parts and put together',
+        Effect.fnUntraced(function* ({ parts }) {
+            const document = yield* reviewed('Plan');
+            const [first, ...rest] = parts;
+            const assembled = yield* Document.assemble([{ document, pages: first }, ...rest.map((pages) => ({ document, pages }))]);
+            assert.deepStrictEqual(yield* review(assembled), yield* review(document));
+        }),
+    );
+
+    it.effect(
+        'puts a number behind a name two sources share, and follows each reference to the page of its own source',
+        Effect.fnUntraced(function* () {
+            const { pages, fields, outline, tags, files, layers } = yield* review(
+                yield* Document.assemble([
+                    { document: yield* reviewed('Plan'), pages: [2, 0] },
+                    { document: yield* reviewed('Section'), pages: [0] },
+                ]),
+            );
+            const to = (page: number) => Option.some(Destination.cases.Internal.make({ page, view: Destination.View.cases.Fit.make({}) }));
+            assert.deepStrictEqual(pages, [
+                { label: 'A-6', text: ['Plan Third', 'Plan sum'], comments: ['Plan comment 2'], links: [to(0)] },
+                { label: 'iii', text: ['Plan First', 'Plan total'], comments: ['Plan comment 0'], links: [to(1)] },
+                { label: 'iii', text: ['Section First', 'Section total'], comments: ['Section comment 0'], links: [to(2)] },
+            ]);
+            assert.deepStrictEqual(fields, [
+                ['sum', 'Plan sum', 0],
+                ['total', 'Plan total', 1],
+                ['total 2', 'Section total', 2],
+            ]);
+            assert.deepStrictEqual(
+                outline.map(({ title, destination, children }) => [title, destination === undefined ? undefined : Option.some(destination), children.length]),
+                [
+                    ['Plan plans', to(1), 0],
+                    ['Plan details', to(0), 0],
+                    ['Section plans', to(2), 0],
+                ],
+            );
+            assert.deepStrictEqual(
+                Option.map(tags, (roots) => roots.map((root) => StructureElement.flatten([root]).map(({ name, id, kids }) => [name, Option.getOrNull(id), ...kids.filter((kid) => kid._tag === 'Content').map(({ page }) => page)]))),
+                Option.some([
+                    [
+                        ['Document', null],
+                        ['P', 'lead', 1],
+                        ['Sect', null],
+                        ['P', null, 0],
+                    ],
+                    [
+                        ['Document', null],
+                        ['P', 'lead 2', 2],
+                    ],
+                ]),
+            );
+            assert.deepStrictEqual(
+                [files, layers],
+                [
+                    [
+                        ['data 2.csv', 'Section'],
+                        ['data.csv', 'Plan'],
+                    ],
+                    [
+                        ['Plan shown', true],
+                        ['Plan hidden', false],
+                        ['Section shown', true],
+                        ['Section hidden', false],
+                    ],
+                ],
+            );
+        }),
+    );
+
+    it.effect(
+        'leaves nothing of a page left out in the file',
+        Effect.fnUntraced(function* () {
+            const document = yield* reviewed('Plan');
+            yield* document.arrange([2]);
+            const readable = new TextDecoder('latin1').decode(yield* document.save({ streams: 'decompressed' }));
+            assert.deepStrictEqual(
+                ['Plan-drawing-0', 'Plan comment 0', 'Plan total', 'Plan level 1', 'Plan-drawing-2', 'Plan comment 2', 'Plan sum', 'Plan details'].filter((text) => readable.includes(text)),
+                ['Plan-drawing-2', 'Plan comment 2', 'Plan sum', 'Plan details'],
+            );
         }),
     );
 

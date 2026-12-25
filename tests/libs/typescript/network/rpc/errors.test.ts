@@ -2,7 +2,7 @@ import { layerFetch } from '@effect/platform-node/NodeHttpClient';
 import { layerTest } from '@effect/platform-node/NodeHttpServer';
 import { assert, it } from '@effect/vitest';
 import { RpcError } from '@rasm/rpc/errors';
-import { Array, Context, Duration, Effect, ErrorReporter, Layer, MutableRef, Number, Schema, Struct } from 'effect';
+import { Array, Context, Duration, Effect, ErrorReporter, Layer, MutableRef, Number, Predicate, Schema, Struct } from 'effect';
 import { HttpBody, HttpClient, HttpIncomingMessage, HttpRouter, HttpServer } from 'effect/http';
 import { OpenRpc, Rpc, RpcClient, RpcGroup, RpcSerialization, RpcServer } from 'effect/rpc';
 
@@ -53,7 +53,7 @@ it.live.each([
 it('gives each reason its own code in the range JSON-RPC 2.0 reserves for servers, or its invalid params code', () => {
     const codes = OpenRpc.fromRpcGroup(Catalog, { info: { title: 'Catalog', version: '1.0.0' } }).methods.flatMap(({ errors = [] }) => errors.map(({ code }) => code));
     assert.lengthOf(new Set(codes), Struct.keys(RpcError.fields.reason.cases).length);
-    assert.isTrue(codes.filter((code) => code !== -32_602).every(Number.between({ minimum: -32_099, maximum: -32_000 })));
+    assert.deepStrictEqual(codes.filter(Predicate.not(Number.between({ minimum: -32_099, maximum: -32_000 }))), [-32_602]);
 });
 
 it.effect(

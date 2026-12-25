@@ -15,7 +15,7 @@ const { it } = Workspace;
 
 const FILES = { '.gitignore': '.artifacts/\ndist/\n', 'libs/lib/entry.ts': '' };
 
-const run = (target: TargetConfiguration = {}): TargetConfiguration => ({ executor: 'nx:run-commands', options: { command: 'true' }, ...target });
+const commandTarget = (target: TargetConfiguration = {}): TargetConfiguration => ({ executor: 'nx:run-commands', options: { command: 'true' }, ...target });
 const codegen = (inputs: NonNullable<TargetConfiguration['inputs']>, target: TargetConfiguration = {}): TargetConfiguration => ({ executor: '@example/tool:run', cache: true, inputs, outputs: ['{workspaceRoot}/.artifacts/tool/{projectName}'], ...target });
 const installTool = (workspace: Workspace) =>
     workspace
@@ -46,20 +46,20 @@ describe('tasks', () => {
             projects: {
                 lib: {
                     targets: {
-                        build: run({
+                        build: commandTarget({
                             cache: true,
                             inputs: ['{projectRoot}/**/*', '{projectRoot}/../shared/**', ...Object.keys(environment).map((env) => ({ env }))],
                             outputs: ['{workspaceRoot}/.artifacts/tsc/{projectName}'],
                             options: { cwd: '{projectRoot}', scratch: `.cache${tmpdir()}` },
                             configurations: { release: { command: 'echo 2001-01-01T00:00:00Z' } },
                         }),
-                        check: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/tsc/lib-types'] }),
-                        pack: run({ cache: true, outputs: ['{projectRoot}/{options.out}'], options: { out: 'dist' }, configurations: { preview: { out: 'dist/preview' } }, dependsOn: ['build'] }),
+                        check: commandTarget({ cache: true, outputs: ['{workspaceRoot}/.artifacts/tsc/lib-types'] }),
+                        pack: commandTarget({ cache: true, outputs: ['{projectRoot}/{options.out}'], options: { out: 'dist' }, configurations: { preview: { out: 'dist/preview' } }, dependsOn: ['build'] }),
                         codegen: codegen(['default', { input: 'default', projects: ['tool'] }]),
-                        serve: run({ inputs: [`${homedir()}/serve.js`] }),
+                        serve: commandTarget({ inputs: [`${homedir()}/serve.js`] }),
                     },
                 },
-                installer: { targets: { install: run({ outputs: ['{projectRoot}/dist'], options: { command: `cp -R dist ${homedir()}/Applications` } }) } },
+                installer: { targets: { install: commandTarget({ outputs: ['{projectRoot}/dist'], options: { command: `cp -R dist ${homedir()}/Applications` } }) } },
                 tool: {},
             },
         });
@@ -72,7 +72,7 @@ describe('tasks', () => {
         [{ outputs: ['{projectRoot}/{options.out}'], options: { out: 'dist' }, configurations: { inplace: { out: 'src' } } }, 'lib:bundle:inplace', 'libs/lib/src'],
         [{ outputs: ['{projectRoot}/generated'] }, 'lib:bundle', 'libs/lib/generated'],
     ])('refuses cached output %o that git does not ignore as %s writing %s', async ([target, task, folder], { workspace }) => {
-        await expect(runRule(workspace, tasksRule, undefined, { files: FILES, projects: { lib: { targets: { bundle: run({ cache: true, ...target }) } } } })).resolves.toStrictEqual([
+        await expect(runRule(workspace, tasksRule, undefined, { files: FILES, projects: { lib: { targets: { bundle: commandTarget({ cache: true, ...target }) } } } })).resolves.toStrictEqual([
             { sourceProject: 'lib', message: `${task} writes ${folder}, which git does not ignore, so a replay deletes workspace files there, write it under an ignored folder` },
         ]);
     });
@@ -83,12 +83,12 @@ describe('tasks', () => {
             projects: {
                 lib: {
                     targets: {
-                        check: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/shared'] }),
-                        lint: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/shared'] }),
-                        build: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/tsc/lib'], configurations: { release: {}, preview: {} } }),
-                        pack: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/tsc/lib/packed'], configurations: { release: {} } }),
-                        emit: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/emit/lib?/types'] }),
-                        types: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/emit/lib1/types'] }),
+                        check: commandTarget({ cache: true, outputs: ['{workspaceRoot}/.artifacts/shared'] }),
+                        lint: commandTarget({ cache: true, outputs: ['{workspaceRoot}/.artifacts/shared'] }),
+                        build: commandTarget({ cache: true, outputs: ['{workspaceRoot}/.artifacts/tsc/lib'], configurations: { release: {}, preview: {} } }),
+                        pack: commandTarget({ cache: true, outputs: ['{workspaceRoot}/.artifacts/tsc/lib/packed'], configurations: { release: {} } }),
+                        emit: commandTarget({ cache: true, outputs: ['{workspaceRoot}/.artifacts/emit/lib?/types'] }),
+                        types: commandTarget({ cache: true, outputs: ['{workspaceRoot}/.artifacts/emit/lib1/types'] }),
                     },
                 },
             },
@@ -107,11 +107,11 @@ describe('tasks', () => {
             projects: {
                 lib: {
                     targets: {
-                        escaped: run({ cache: true, outputs: ['{workspaceRoot}/../../escaped'] }),
-                        parent: run({ cache: true, outputs: ['{workspaceRoot}/../one'] }),
-                        absolute: run({ cache: true, options: { outputPath: '/*/external' } }),
-                        hashing: run({ cache: true, inputs: ['{workspaceRoot}/../shared/**', String.raw`{workspaceRoot}/D:\external\**`, String.raw`{workspaceRoot}/\\server\share\**`] }),
-                        running: run({ cache: true, options: { cwd: '{workspaceRoot}/../outside' }, configurations: { windows: { cwd: String.raw`C:\temp` } } }),
+                        escaped: commandTarget({ cache: true, outputs: ['{workspaceRoot}/../../escaped'] }),
+                        parent: commandTarget({ cache: true, outputs: ['{workspaceRoot}/../one'] }),
+                        absolute: commandTarget({ cache: true, options: { outputPath: '/*/external' } }),
+                        hashing: commandTarget({ cache: true, inputs: ['{workspaceRoot}/../shared/**', String.raw`{workspaceRoot}/D:\external\**`, String.raw`{workspaceRoot}/\\server\share\**`] }),
+                        running: commandTarget({ cache: true, options: { cwd: '{workspaceRoot}/../outside' }, configurations: { windows: { cwd: String.raw`C:\temp` } } }),
                     },
                 },
             },
@@ -138,9 +138,9 @@ describe('tasks', () => {
             projects: {
                 lib: {
                     targets: {
-                        bundle: run({ cache: true, inputs: [{ fileset: '{projectRoot}/**/*', includeIgnored: true }], dependsOn: ['pack'], outputs: ['{projectRoot}/{options.out}'], options: { out: '.artifacts/base' }, configurations: { release: { out: 'dist' } } }),
-                        pack: run({ cache: true, inputs: [{ fileset: '{projectRoot}/.artifacts/packed/stale.js', includeIgnored: true }], outputs: ['{projectRoot}/.artifacts/packed'] }),
-                        types: run({ cache: true, inputs: ['{projectRoot}/**/*', '{workspaceRoot}/.artifacts/types/**/*'], outputs: ['{workspaceRoot}/.artifacts/types'] }),
+                        bundle: commandTarget({ cache: true, inputs: [{ fileset: '{projectRoot}/**/*', includeIgnored: true }], dependsOn: ['pack'], outputs: ['{projectRoot}/{options.out}'], options: { out: '.artifacts/base' }, configurations: { release: { out: 'dist' } } }),
+                        pack: commandTarget({ cache: true, inputs: [{ fileset: '{projectRoot}/.artifacts/packed/stale.js', includeIgnored: true }], outputs: ['{projectRoot}/.artifacts/packed'] }),
+                        types: commandTarget({ cache: true, inputs: ['{projectRoot}/**/*', '{workspaceRoot}/.artifacts/types/**/*'], outputs: ['{workspaceRoot}/.artifacts/types'] }),
                     },
                 },
             },
@@ -157,7 +157,7 @@ describe('tasks', () => {
     it('refuses cached cleaners and cached tasks depending on a cleaner', async ({ workspace }) => {
         const violations = await runRule(workspace, tasksRule, undefined, {
             files: { ...FILES, 'libs/cached/entry.ts': '' },
-            projects: { lib: { targets: { clean: { executor: '@rasm/nx:clean' }, bundle: run({ cache: true, dependsOn: ['clean'] }), serve: run({ dependsOn: ['clean'] }) } }, cached: { targets: { clean: { executor: '@rasm/nx:clean', cache: true } } } },
+            projects: { lib: { targets: { clean: { executor: '@rasm/nx:clean' }, bundle: commandTarget({ cache: true, dependsOn: ['clean'] }), serve: commandTarget({ dependsOn: ['clean'] }) } }, cached: { targets: { clean: { executor: '@rasm/nx:clean', cache: true } } } },
         });
 
         assert.sameDeepMembers(violations, [
@@ -191,7 +191,7 @@ describe('tasks', () => {
     ])('refuses outputs sharing %s', async ([, first, second], { workspace }) => {
         mkdirSync(join(workspace.root, '.artifacts/out'), { recursive: true });
         symlinkSync('out', join(workspace.root, '.artifacts/linked'));
-        const violations = await runRule(workspace, tasksRule, undefined, { files: FILES, projects: { lib: { targets: { emit: run({ cache: true, outputs: [...first] }), types: run({ cache: true, outputs: [...second] }) } } } });
+        const violations = await runRule(workspace, tasksRule, undefined, { files: FILES, projects: { lib: { targets: { emit: commandTarget({ cache: true, outputs: [...first] }), types: commandTarget({ cache: true, outputs: [...second] }) } } } });
 
         expect(violations.map(({ message }) => /^lib:(?:emit|types) writes \.artifacts\/out\S*, which holds \.artifacts\/out\S* of lib:(?:emit|types)$/v.test(message))).toStrictEqual([true]);
     });
@@ -202,13 +202,16 @@ describe('tasks', () => {
         ['escaped names', [String.raw`{workspaceRoot}/.artifacts/out/\[id\]`], ['{workspaceRoot}/.artifacts/out/i']],
         ['depths', ['{workspaceRoot}/.artifacts/out/*/types'], ['{workspaceRoot}/.artifacts/out/lib/deep/*']],
     ])('accepts outputs dividing one folder by %s', async ([, first, second], { workspace }) => {
-        await expect(runRule(workspace, tasksRule, undefined, { files: FILES, projects: { lib: { targets: { emit: run({ cache: true, outputs: [...first] }), types: run({ cache: true, outputs: [...second] }) } } } })).resolves.toStrictEqual([]);
+        await expect(runRule(workspace, tasksRule, undefined, { files: FILES, projects: { lib: { targets: { emit: commandTarget({ cache: true, outputs: [...first] }), types: commandTarget({ cache: true, outputs: [...second] }) } } } })).resolves.toStrictEqual([]);
     });
 
     it('refuses an exclusion that drops a stated file and accepts one scoped to another folder', async ({ workspace }) => {
         const violations = await runRule(workspace, tasksRule, undefined, {
             files: { ...FILES, 'libs/lib/README.md': '', 'libs/tool/README.md': '' },
-            projects: { lib: { targets: { pack: run({ cache: true, inputs: ['{projectRoot}/README.md', '{projectRoot}/**/*', '!{projectRoot}/**/*.md'] }), check: run({ cache: true, inputs: ['{projectRoot}/README.md', '{workspaceRoot}/libs/tool/**/*', '!{workspaceRoot}/libs/tool/**/*.md'] }) } }, tool: {} },
+            projects: {
+                lib: { targets: { pack: commandTarget({ cache: true, inputs: ['{projectRoot}/README.md', '{projectRoot}/**/*', '!{projectRoot}/**/*.md'] }), check: commandTarget({ cache: true, inputs: ['{projectRoot}/README.md', '{workspaceRoot}/libs/tool/**/*', '!{workspaceRoot}/libs/tool/**/*.md'] }) } },
+                tool: {},
+            },
         });
 
         expect(violations).toStrictEqual([{ sourceProject: 'lib', message: 'lib:pack states libs/lib/README.md and an exclusion among its inputs drops it, scope that exclusion to the files it belongs to' }]);
@@ -218,7 +221,7 @@ describe('tasks', () => {
         await expect(
             runRule(workspace, tasksRule, undefined, {
                 files: { ...FILES, '.artifacts/types/lib/stale.d.ts': '' },
-                projects: { lib: { targets: { types: run({ cache: true, inputs: ['{workspaceRoot}/.artifacts/types/**/*', '!{workspaceRoot}/.artifacts/types/lib/**'], outputs: ['{workspaceRoot}/.artifacts/types/lib'] }) } } },
+                projects: { lib: { targets: { types: commandTarget({ cache: true, inputs: ['{workspaceRoot}/.artifacts/types/**/*', '!{workspaceRoot}/.artifacts/types/lib/**'], outputs: ['{workspaceRoot}/.artifacts/types/lib'] }) } } },
             }),
         ).resolves.toStrictEqual([]);
     });
@@ -227,7 +230,10 @@ describe('tasks', () => {
         const violations = await runRule(workspace, tasksRule, undefined, {
             files: { ...FILES, 'libs/lib/entry.ts': "import '../tool/api.ts';\n", 'libs/tool/api.ts': "import './dist/schema.js';\n", 'libs/tool/dist/schema.js': '' },
             imports: { 'libs/lib/entry.ts': ['tool'] },
-            projects: { lib: { targets: { load: run({ cache: true, inputs: ['default', '^default'] }), archive: run({ cache: true, inputs: ['default'] }), scan: run({ cache: true, inputs: ['{workspaceRoot}/libs/**/*.ts'] }) } }, tool: { targets: { emit: run({ outputs: ['{projectRoot}/dist'] }) } } },
+            projects: {
+                lib: { targets: { load: commandTarget({ cache: true, inputs: ['default', '^default'] }), archive: commandTarget({ cache: true, inputs: ['default'] }), scan: commandTarget({ cache: true, inputs: ['{workspaceRoot}/libs/**/*.ts'] }) } },
+                tool: { targets: { emit: commandTarget({ outputs: ['{projectRoot}/dist'] }) } },
+            },
         });
 
         expect(violations).toStrictEqual([{ sourceProject: 'lib', message: 'lib:load reads libs/tool/dist/schema.js through libs/lib/entry.ts, which tool:emit writes and no dependency of lib:load runs, depend on tool:emit' }]);
@@ -240,15 +246,15 @@ describe('tasks', () => {
             projects: {
                 lib: {
                     targets: {
-                        codegen: run({ outputs: ['{projectRoot}/dist'] }),
-                        bundle: run({ cache: true, inputs, dependsOn: ['tool:emit'] }),
-                        check: run({ cache: true, inputs: ['default'], dependsOn: ['codegen'] }),
-                        lint: run({ cache: true, inputs: ['{workspaceRoot}/libs/tool/**/*', { fileset: '{workspaceRoot}/.artifacts/notes.md', includeIgnored: true }] }),
-                        pack: run({ cache: true, inputs }),
-                        test: run({ cache: true, inputs: ['default'] }),
+                        codegen: commandTarget({ outputs: ['{projectRoot}/dist'] }),
+                        bundle: commandTarget({ cache: true, inputs, dependsOn: ['tool:emit'] }),
+                        check: commandTarget({ cache: true, inputs: ['default'], dependsOn: ['codegen'] }),
+                        lint: commandTarget({ cache: true, inputs: ['{workspaceRoot}/libs/tool/**/*', { fileset: '{workspaceRoot}/.artifacts/notes.md', includeIgnored: true }] }),
+                        pack: commandTarget({ cache: true, inputs }),
+                        test: commandTarget({ cache: true, inputs: ['default'] }),
                     },
                 },
-                tool: { targets: { emit: run({ outputs: ['{workspaceRoot}/.artifacts/api'] }) } },
+                tool: { targets: { emit: commandTarget({ outputs: ['{workspaceRoot}/.artifacts/api'] }) } },
             },
         });
 
@@ -267,7 +273,7 @@ describe('tasks', () => {
         const violations = await runRule(workspace, tasksRule, undefined, {
             files: { ...FILES, 'nx.json': { namedInputs: { compiler: [{ runtime: `${homedir()}/bin/cc --version` }] } }, 'libs/tool/executor.ts': '' },
             projects: {
-                lib: { targets: { bundle: run({ cache: true, inputs: [{ input: 'default', projects: ['tool'] }, { runtime: `${tmpdir()}/tool --version` }, ...[...Object.keys(variables), 'TASK_UNSET'].map((env) => ({ env }))], options: { home: homedir(), scratch: realpathSync(tmpdir()) } }) } },
+                lib: { targets: { bundle: commandTarget({ cache: true, inputs: [{ input: 'default', projects: ['tool'] }, { runtime: `${tmpdir()}/tool --version` }, ...[...Object.keys(variables), 'TASK_UNSET'].map((env) => ({ env }))], options: { home: homedir(), scratch: realpathSync(tmpdir()) } }) } },
                 tool: { namedInputs: { scratch: [`${tmpdir()}/**`] } },
             },
         });
@@ -280,8 +286,8 @@ describe('tasks', () => {
         ] as const;
 
         assert.sameDeepMembers(violations, [
-            ...folders.map(([owner, at, text]) => ({ ...owner, message: `${at} holds ${text}, which names a folder of this machine, state it relative to {workspaceRoot} or {projectRoot}` })),
-            ...Object.entries(variables).map(([variable, held]) => ({ sourceProject: 'lib', message: `lib:bundle hashes ${variable}=${held}, which names this machine or one of its folders, drop it from the inputs` })),
+            ...folders.map(([owner, path, text]) => ({ ...owner, message: `${path} holds ${text}, which names a folder of this machine, state it relative to {workspaceRoot} or {projectRoot}` })),
+            ...Object.entries(variables).map(([variable, value]) => ({ sourceProject: 'lib', message: `lib:bundle hashes ${variable}=${value}, which names this machine or one of its folders, drop it from the inputs` })),
         ]);
     });
 });

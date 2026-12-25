@@ -36,8 +36,8 @@ class ReasonError extends Schema.Error<ReasonError, { readonly brand: unique sym
 
     // --- [FORMATTING]
 
-    static format({ _tag, ...held }: ReasonError['reason'], subject: string, fields: object = {}): string {
-        const texts = Record.toEntries(plainFields({ ...held, ...fields }, this.describe))
+    static format({ _tag, ...reasonFields }: ReasonError['reason'], subject: string, fields: object = {}): string {
+        const texts = Record.toEntries(plainFields({ ...reasonFields, ...fields }, this.describe))
             .map(
                 ([field, value]) =>
                     [
@@ -78,10 +78,10 @@ const plain = (value: unknown, describe: typeof ReasonError.describe): Option.Op
         Match.when(Predicate.isNullish, Option.none<Attribute>),
         Match.when(
             Option.isOption,
-            Option.flatMap((held) => plain(held, describe)),
+            Option.flatMap((present) => plain(present, describe)),
         ),
         Match.when(
-            (held: unknown) => Array.isArray(held),
+            (candidate: unknown) => Array.isArray(candidate),
             (items) => Option.some(items.flatMap((item) => Option.toArray(plain(item, describe)).flat())),
         ),
         Match.when(Duration.isDuration, (span) => Option.some(Duration.format(span))),

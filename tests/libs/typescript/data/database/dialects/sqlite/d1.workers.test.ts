@@ -1,7 +1,7 @@
 import type { InferEnv, UnwrapConfig } from '@cloudflare/config/public';
 import { assert, layer } from '@effect/vitest';
 import { Database } from '@rasm/database/database';
-import { D1 } from '@rasm/database/dialects/sqlite/d1';
+import { D1 } from '@rasm/database/dialects/sqlite/d1.workerd';
 import { Table } from '@rasm/database/schema/table';
 import { SqlDialect } from '@rasm/database/sql-dialect';
 import { reset } from 'cloudflare:test';
@@ -9,6 +9,7 @@ import { env } from 'cloudflare:workers';
 import { Array, Effect, Function, Layer, Number, Predicate, Ref, Result, Schema, Struct } from 'effect';
 import { SqlClient, SqlError } from 'effect/sql';
 import type config from '#/cloudflare.config';
+import { reconciliationCases } from '#/reconciliation-cases';
 import { relationalCases } from '#/relational-cases';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -50,6 +51,8 @@ const seeded = Effect.andThen(Database.make({ tables: [people] }).reconcile(), p
 layer(D1.layer({ db: DB }).pipe(Layer.provide(Layer.effectDiscard(Effect.promise(reset)))), { buildPerTest: true, excludeTestServices: true })('D1', (it) => {
     relationalCases.register(it, { fault, unique: 'UNIQUE', reference: 'FOREIGN KEY', isolated: 1 });
 
+    it.effect.prop('keeps each value under its column and settles in one reconcile through any releases', reconciliationCases.releases.drawn, reconciliationCases.releases.run(Function.identity), { arbitrary: { runs: 12, concurrency: 1 } });
+
     it.effect(
         'renames a table and its column keeping rows',
         Effect.fnUntraced(function* () {
@@ -89,7 +92,7 @@ layer(D1.layer({ db: DB }).pipe(Layer.provide(Layer.effectDiscard(Effect.promise
     );
 
     it.effect.each([
-        { label: 'commits a strict subset before failing', completed: 1, attempts: 2, tables: ['entries', 'people'], result: Result.succeed({ tables: [], columns: [], indexes: [], references: [] }) },
+        { label: 'commits a strict subset before failing', completed: 1, attempts: 2, tables: ['entries', 'people'], result: Result.succeed({ tables: [], columns: [], indexes: [], policies: [], references: [] }) },
         { label: 'fails without committing anything', completed: 0, attempts: 1, tables: [], result: Result.fail(interrupted) },
     ] as const)(
         'retries only after a nontransactional execution $label',

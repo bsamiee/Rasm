@@ -16,11 +16,11 @@ class SigningKey extends Data.Class<{
     readonly check: (content: Uint8Array) => Effect.Effect<(signature: Uint8Array) => Effect.Effect<boolean, CryptoError.CryptoError>, CryptoError.CryptoError>;
     readonly answerChallenge?: (challenge: string) => Effect.Effect<string, CryptoError.CryptoError>;
 }> {
-    static readonly invalid = (description: string, cause?: unknown) => new CryptoError.CryptoError({ module: 'SigningKey', method: 'load', reason: new CryptoError.InvalidKey({ description, cause }) });
+    static readonly invalidKeyError = (description: string, cause?: unknown) => new CryptoError.CryptoError({ module: 'SigningKey', method: 'load', reason: new CryptoError.InvalidKey({ description, cause }) });
 
     static readonly macKey = Effect.fnUntraced(function* (algorithm: Mac.Algorithm, secret: Redacted.Redacted<string> | Mac.Key) {
         const key = Mac.isKey(secret) ? secret : yield* Mac.key(algorithm, encoder.encode(Redacted.value(secret)));
-        return key.algorithm.name === algorithm.name ? key : yield* SigningKey.invalid(`expected ${algorithm.name} key, received ${key.algorithm.name}`);
+        return key.algorithm.name === algorithm.name ? key : yield* SigningKey.invalidKeyError(`expected ${algorithm.name} key, received ${key.algorithm.name}`);
     });
 
     static readonly symmetric = (label: string, sign: Hash) => new SigningKey({ label, sign, check: (content) => Effect.map(sign(content), (expected) => (signature) => Effect.succeed(Mac.timingSafeEqual(signature, expected))) });
@@ -33,7 +33,7 @@ class SigningKey extends Data.Class<{
         return new SigningKey({ label, ...(Signature.isPrivateKey(key) && { sign: (content: Uint8Array) => Effect.flatMap(hash(content), (data) => signer.sign(key, data)) }), check: (content) => Effect.map(hash(content), (data) => (signature) => signer.verify(publicKey, signature, data)) });
     });
 
-    challengedBy(material: Effect.Effect<Uint8Array, CryptoError.CryptoError>): Effect.Effect<SigningKey, CryptoError.CryptoError, Mac.Mac> {
+    withEndpointKey(material: Effect.Effect<Uint8Array, CryptoError.CryptoError>): Effect.Effect<SigningKey, CryptoError.CryptoError, Mac.Mac> {
         return Effect.gen({ self: this }, function* () {
             const mac = yield* Mac.Mac;
             const signUnder = (secret: Uint8Array, text: string) => Effect.flatMap(Mac.key(Mac.hmacSha256, secret), (key) => mac.sign(key, encoder.encode(text)));
@@ -45,7 +45,7 @@ class SigningKey extends Data.Class<{
                         ...this,
                         answerChallenge: (challenge) =>
                             signUnder(secret, 'wev-v1').pipe(
-                                Effect.flatMap((derived) => signUnder(derived, challenge)),
+                                Effect.flatMap((verificationKey) => signUnder(verificationKey, challenge)),
                                 Effect.map((tag) => `${this.label},${Base64.encode(tag)}`),
                             ),
                     }),

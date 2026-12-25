@@ -4,6 +4,7 @@ import { BinTestOperator, type CmdSubst, createSourceIndex, type File, type Node
 // --- [VALUES] --------------------------------------------------------------------------
 
 const arithmetic: ReadonlySet<string | undefined> = new Set(['ArithmCmd', 'ArithmExp', 'BinaryArithm', 'CallArithm', 'CStyleLoop', 'FlagsArithm', 'LetClause', 'ParenArithm', 'UnaryArithm'] satisfies readonly Node['type'][]);
+const declaring: ReadonlySet<string> = new Set(['export', 'local', 'readonly']);
 const subscripts: ReadonlySet<string | null> = new Set(['index', 'offset', 'length', 'subscripts']);
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -112,9 +113,12 @@ class Tree extends Data.Class<{ readonly syntax: File; readonly sourceIndex: (of
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const roleIn = Match.type<Pick<Link, 'parent' | 'prop'> | undefined>().pipe(
+const isDeclaring = ([name]: readonly Word[]) => name?.parts[0]?.type === 'Lit' && declaring.has(name.parts[0].value);
+const isAssigning = (node: Node) => node.type === 'Word' && node.parts[0]?.type === 'Lit' && /^[A-Z_a-z]\w*=/v.test(node.parts[0].value);
+const roleIn = Match.type<Pick<Link, 'node' | 'parent' | 'prop'> | undefined>().pipe(
     Match.withReturnType<'Argument' | 'Assignment' | 'Declared' | 'Evaluated' | 'Operand' | 'Pattern' | 'Redirect' | 'Regex'>(),
     Match.when({ parent: { type: 'Assign' }, prop: 'value' }, ({ parent }) => (parent.naked ? 'Declared' : 'Assignment')),
+    Match.when({ parent: { type: 'CallExpr', args: isDeclaring }, node: isAssigning }, () => 'Assignment'),
     Match.whenOr({ parent: { type: 'ArrayElem' }, prop: 'value' }, { parent: { type: 'WordIter' }, prop: 'items' }, { parent: { type: 'CallExpr' } }, () => 'Argument'),
     Match.whenOr({ parent: { type: 'CaseItem' } }, { parent: { type: 'BinaryTest', op: Match.is(BinTestOperator.TsMatch, BinTestOperator.TsMatchShort, BinTestOperator.TsNoMatch) }, prop: 'y' }, () => 'Pattern'),
     Match.when({ parent: { type: 'BinaryTest', op: BinTestOperator.TsReMatch }, prop: 'y' }, () => 'Regex'),

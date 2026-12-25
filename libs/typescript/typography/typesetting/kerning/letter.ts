@@ -1,6 +1,6 @@
+import { Script, ScriptWithExtensions } from '@rasm/icu/icu4x';
 import { Array, Cache, Duration, Effect, Exit, Filter, Function, Number, Option, Order, Record, Result, Struct, UndefinedOr } from 'effect';
-import { Script, ScriptWithExtensions } from 'icu';
-import { TypographyError } from '#/errors';
+import { TypesettingError } from '#/errors';
 import { CharacterSets } from '#/font/character-sets';
 import type { FontFace } from '#/font/face';
 import type { FontInstance } from '#/font/instance';
@@ -54,9 +54,9 @@ const sweep = (sides: ReadonlyMap<number, readonly Record.ReadonlyRecord<'left' 
     new Map(sides.entries().map(([side, rows]) => [side, Math.sumPrecise(rows.map((row) => row.offset - (partners.get(row[partner]) ?? 0))) / rows.length] as const));
 const analyze = Effect.fnUntraced(function* (font: FontInstance, script: string) {
     const { face, character: style } = font;
-    yield* REFERENCES.every((letter) => face.covers(letter)) ? Effect.void : TypographyError.of({ _tag: 'Unsupported' }, `optical kerning references of ${face.name()}`);
+    yield* REFERENCES.every((letter) => face.covers(letter)) ? Effect.void : TypesettingError.of({ _tag: 'Unsupported' }, `optical kerning references of ${face.name()}`);
     const heights = Record.map(CASES, ({ metric, ink }) => Option.orElse(font.metrics[metric], () => font.height(ink)));
-    const xHeight = yield* Effect.fromOption(heights.lower, () => TypographyError.of({ _tag: 'Unsupported' }, `x-height of ${face.name()}`));
+    const xHeight = yield* Effect.fromOption(heights.lower, () => TypesettingError.of({ _tag: 'Unsupported' }, `x-height of ${face.name()}`));
     const extensions = Option.map(Option.fromNullishOr(Script.tryFromStr(script)), (decoded) => EXTENSIONS.getScriptExtensionsSet(decoded.toIntegerValue()));
     const mapped = Iterator.from(face.handle.collectUnicodes())
         .map((codePoint) => String.fromCodePoint(codePoint))
@@ -175,7 +175,7 @@ const solve = Effect.fnUntraced(function* ({ face, prior, ...subject }: Context 
     const stated = Option.map(prior, (given) => ({ ...given, depth: given.depth * xHeight }));
     const solved = yield* Effect.fromOption(
         Option.orElse(own, () => stated),
-        () => TypographyError.of({ _tag: 'Unsupported' }, `kerned pairs of ${face.name()}`),
+        () => TypesettingError.of({ _tag: 'Unsupported' }, `kerned pairs of ${face.name()}`),
     );
     return { fit: Option.some({ language, pairs, ...solved, depth: solved.depth / xHeight }), kern: kern(solved) };
 });

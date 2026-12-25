@@ -1,8 +1,7 @@
 import '@rasm/varaq/switcher/page.css';
 import { Workload } from '@rasm/bench/workload';
-import { Rank } from '@rasm/varaq/rank';
-import { Switcher } from '@rasm/varaq/switcher/view';
-import { Array, Effect, Function, Option } from 'effect';
+import { openSwitcher } from '@rasm/varaq/switcher/view';
+import { Array, Effect, Fiber, Function, MutableRef, Option, Record } from 'effect';
 import { assert, describe, it, vi } from 'vitest';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -14,10 +13,9 @@ const QUERY = 'design';
 
 const element = <E extends HTMLElement>(selector: string) => Option.getOrThrow(Option.fromNullishOr(document.querySelector<E>(selector)));
 
-const drawn = (count: number) =>
+const waitForCards = (count: number) =>
     Effect.callback<{ readonly count: number; readonly titles: readonly string[]; readonly height: number }>((resume) => {
-        const settle = () =>
-            document.querySelector('.telemetry-count')?.textContent.endsWith(`/${count}`) === true ? resume(Effect.sync(() => ({ count, titles: Array.fromIterable(document.querySelectorAll('.card-title')).map(({ textContent }) => textContent), height: element('.monolith').offsetHeight }))) : undefined;
+        const settle = () => (document.querySelector('.tab-position')?.textContent.endsWith(`/${count}`) === true ? resume(Effect.sync(() => ({ count, titles: Array.fromIterable(document.querySelectorAll('.card-title')).map(({ textContent }) => textContent), height: element('.panel').offsetHeight }))) : undefined);
         const observer = new MutationObserver(settle);
         observer.observe(document.body, { subtree: true, childList: true, characterData: true });
         settle();
@@ -27,64 +25,72 @@ const drawn = (count: number) =>
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const tabsOf = (count: number) =>
-    Array.makeBy(count, (index) => {
-        const url = index % 10 === 0 ? `https://system.rasm.dev/tokens/${index}` : `https://catalog-${index % 19}.example.org/item/${index}`;
-        return Rank.Tab.make({
-            id: index + 1,
-            index,
-            windowId: 1,
-            title: index % 10 === 0 ? `Design Tokens ${index}` : `Catalog Entry ${index}`,
-            url,
-            ...Rank.parseUrl(url),
-            pinned: false,
-            audible: index % 50 === 0,
-            muted: false,
-            asleep: index % 3 === 0,
-            active: index === 0,
-            groupId: Rank.TAB_GROUP_ID_NONE,
-            groupTitle: '',
-            splitViewId: Rank.SPLIT_VIEW_ID_NONE,
-            lastAccessed: EPOCH - index * 1000,
-        });
-    });
+    Array.makeBy(count, (index) => ({
+        id: index + 1,
+        index,
+        windowId: 1,
+        title: index % 10 === 0 ? `Design Tokens ${index}` : `Catalog Entry ${index}`,
+        url: index % 10 === 0 ? `https://system.rasm.dev/tokens/${index}` : `https://catalog-${index % 19}.example.org/item/${index}`,
+        pinned: false,
+        audible: index % 50 === 0,
+        discarded: index % 3 === 0,
+        frozen: false,
+        active: index === 0,
+        groupId: -1,
+        splitViewId: -1,
+        lastAccessed: EPOCH - index * 1000,
+    }));
 
-const openSwitcher = async () => {
-    const listeners = new Set<(message: unknown) => void>();
-    const silent = { addListener: Function.constVoid, removeListener: Function.constVoid };
+const installChrome = () => {
+    const open = MutableRef.make<readonly ReturnType<typeof tabsOf>[number][]>([]);
+    const event = { addListener: Function.constVoid, removeListener: Function.constVoid };
+    const events = Record.fromIterableWith(['onActivated', 'onAttached', 'onCreated', 'onDetached', 'onMoved', 'onRemoved', 'onReplaced', 'onUpdated'], (name) => [name, event]);
     vi.stubGlobal('browser', {
         extension: { inIncognitoContext: false },
-        i18n: { getMessage: (key: string) => (key === '@@bidi_dir' ? 'ltr' : key), getUILanguage: () => 'en' },
+        i18n: { getMessage: (key: string) => key },
+        tabs: { TAB_ID_NONE: -1, SPLIT_VIEW_ID_NONE: -1, query: () => Promise.resolve(MutableRef.get(open)), getCurrent: () => Promise.resolve({ id: 1 }), ...events },
+        tabGroups: { query: () => Promise.resolve([]), onUpdated: event },
         runtime: {
             getURL: () => 'data:image/gif;base64,R0lGODlhAQABAAAAACwAAAAAAQABAAA=',
             connect: ({ name }: { readonly name: string }) => ({
                 name,
-                onMessage: { addListener: (listener: (message: unknown) => void) => listeners.add(listener), removeListener: (listener: (message: unknown) => void) => listeners.delete(listener) },
-                onDisconnect: silent,
+                onMessage: {
+                    addListener: (listener: (message: unknown) => void) =>
+                        Effect.runFork(
+                            Effect.andThen(
+                                Effect.yieldNow,
+                                Effect.sync(() => listener({ _tag: 'Init', css: '', recent: { visited: [], active: {} }, held: false, delta: 1 })),
+                            ),
+                        ),
+                    removeListener: Function.constVoid,
+                },
+                onDisconnect: event,
                 postMessage: Function.constVoid,
                 disconnect: Function.constVoid,
             }),
         },
     });
-    Switcher.run({ mode: 'overlay', key: 'bench' });
-    await vi.waitUntil(() => listeners.size > 0);
-    return (message: { readonly _tag: string } & Record<string, unknown>) => listeners.forEach((listener) => listener(message));
+    return open;
 };
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/varaq', () => {
     it('opening the switcher and typing into it', async ({ bench }) => {
-        const post = await openSwitcher();
-        const show = (tabs: readonly (typeof Rank.Tab.Type)[]) => {
-            post({ _tag: 'Init', hostTabId: 1, hostWindowId: 1, by: 1, phase: 'Latched', css: '', tabs, closed: [] });
-            return drawn(tabs.length);
+        const open = installChrome();
+        const shown = MutableRef.make(Effect.runFork(Effect.void));
+        const close = () => shown.pipe(MutableRef.get, Fiber.interrupt, Effect.runPromise);
+        const show = (tabs: readonly ReturnType<typeof tabsOf>[number][]) => {
+            MutableRef.set(open, tabs);
+            MutableRef.set(shown, Effect.runFork(Effect.ignoreCause(openSwitcher, { log: 'Error' })));
+            return waitForCards(tabs.length);
         };
         await Workload.measure(
             bench,
             [100, 1000].map((count) => [count, { count, tabs: tabsOf(count) }] as const),
             (workload) => [
                 workload('switcher.open tabs', {
-                    beforeEach: () => show([]).then(Function.constVoid),
+                    beforeEach: close,
                     work: ({ tabs }) => show(tabs),
                     verify: ({ titles, height }) => {
                         assert.include(titles, 'Catalog Entry 1');
@@ -93,12 +99,15 @@ describe('@rasm/varaq', () => {
                     digest: ({ count, titles }) => [count, titles],
                 }),
                 workload('switcher.type tabs', {
-                    beforeEach: ({ tabs }) => show(tabs).then(Function.constVoid),
+                    beforeEach: ({ tabs }) =>
+                        close()
+                            .then(() => show(tabs))
+                            .then(Function.constVoid),
                     work: ({ count }) => {
                         const input = element<HTMLInputElement>('.query-input');
                         input.value = QUERY;
                         input.dispatchEvent(new InputEvent('input', { bubbles: true, data: QUERY }));
-                        return drawn(count / 10);
+                        return waitForCards(count / 10);
                     },
                     verify: ({ titles }) => assert.isTrue(Array.isReadonlyArrayNonEmpty(titles) && titles.every((title) => title.startsWith('Design Tokens'))),
                     digest: ({ count, titles }) => [count, titles],

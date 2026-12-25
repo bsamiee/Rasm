@@ -1,156 +1,197 @@
-import { Effect, MutableRef, Option, Queue, Schema, Stream } from 'effect';
+import { Duration, Effect, FiberHandle, MutableRef, Number, Option, Record, Schema } from 'effect';
 import { Mount } from 'effect/ui';
-import { addPinchListeners, motionValue, PanSession, type PinchInfo } from 'motion-dom';
-import { Axis } from '#/gestures/axis';
+import { addPinchListeners, cancelFrame, type FrameData, frame, motionValue, type PanInfo, type PinchInfo, type Process, time } from 'motion-dom';
+import { attach } from '#/attach';
+import { Pan } from '#/gestures/pan';
+import { Momentum } from '#/momentum';
+import { RubberBand } from '#/rubber-band';
+import { MotionToken } from '#/token';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const LINE_HEIGHT = 16;
-
-const WHEEL_DISTANCE = 100;
+const QUIET = Duration.millis(150);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Pointer = Schema.Literals(['mouse', 'pen', 'touch']);
-
-const Options = Schema.Struct({
+const Args = Schema.Struct({
+    ...Pan.fields,
     pan: Schema.optionalKey(Schema.Boolean),
+    scale: Schema.optionalKey(Schema.Boolean),
     rotate: Schema.optionalKey(Schema.Boolean),
-    scroll: Schema.optionalKey(Schema.Struct({ x: Axis.Limits, y: Axis.Limits })),
-    pointers: Pointer.pipe(Schema.Array, Schema.optionalKey),
-    except: Schema.optionalKey(Schema.String),
-    threshold: Schema.optionalKey(Schema.Finite),
-    wheel: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
-    disabled: Schema.optionalKey(Schema.Boolean),
+    scroll: Schema.optionalKey(Schema.Struct({ x: RubberBand.Limits, y: RubberBand.Limits })),
+    wheelSpeed: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
+    quiet: Schema.optionalKey(Schema.Duration),
+    momentum: Schema.optionalKey(Momentum.Options),
 });
 
-const Still = Axis.Point.pipe(Schema.withConstructorDefault(Effect.succeed(Axis.origin)));
+const Still = Pan.Point.pipe(Schema.withConstructorDefault(Effect.succeed({ x: 0, y: 0 })));
 
-const Change = Schema.Struct({ origin: Axis.Point, delta: Still, factor: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(1))), angle: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(0))), velocity: Still });
+const Change = Schema.Struct({ origin: Pan.Point, delta: Still, factor: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(1))), angle: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(0))), velocity: Still });
 
-const Event = Schema.TaggedUnion({ Previewed: { change: Change }, Committed: { change: Change }, Cancelled: {} });
+const Event = Schema.TaggedUnion({ Tapped: { point: Pan.Point, count: Schema.Int }, Previewed: { change: Change }, Committed: { change: Change }, Cancelled: {} });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const join = (first: typeof Change.Type, { origin, delta, factor }: typeof Change.Type) => Change.make({ origin: first.origin, factor: first.factor * factor, delta: Axis.both((axis) => origin[axis] + delta[axis] + factor * (first.origin[axis] + first.delta[axis] - origin[axis]) - first.origin[axis]) });
+const apply = ({ origin, delta, factor, angle }: typeof Change.Type, placed: { readonly x: number; readonly y: number; readonly scale: number; readonly angle?: number }): { readonly x: number; readonly y: number; readonly scale: number; readonly angle: number } => {
+    const across = factor * (placed.x - origin.x);
+    const down = factor * (placed.y - origin.y);
+    return { x: origin.x + delta.x + Math.cos(angle) * across - Math.sin(angle) * down, y: origin.y + delta.y + Math.sin(angle) * across + Math.cos(angle) * down, scale: placed.scale * factor, angle: (placed.angle ?? 0) + angle };
+};
 
-const hasRoom = (delta: number, { minimum = -Infinity, maximum = Infinity }: typeof Axis.Limits.Type) => (delta > 0 && maximum > 0) || (delta < 0 && minimum < 0);
+const inside = (limits: typeof RubberBand.Limits.Type) => Number.clamp({ minimum: -Infinity, maximum: Infinity, ...limits });
 
-const stream = (node: HTMLElement, args: typeof Options.Type, changes: Stream.Stream<typeof Options.Type> = Stream.succeed(args)): Stream.Stream<typeof Event.Type> =>
-    Stream.callback<typeof Event.Type>(
-        Effect.fnUntraced(function* (events) {
-            const signal = yield* Effect.abortSignal;
-            const latest = MutableRef.make(args);
-            const session = MutableRef.make<PanSession | undefined>(undefined);
-            const pending = MutableRef.make(Option.none<typeof Change.Type>());
-            const scrolling = MutableRef.make(Option.none<boolean>());
-            const { touchAction } = node.style;
-            const scrolls = touchAction === '' ? 'pan-x pan-y' : touchAction;
-            const local = (x: number, y: number) => {
-                const { left, top } = node.getBoundingClientRect();
-                return { x: x - left, y: y - top };
+const stream = attach<typeof Args.Type, typeof Event.Type>(
+    Effect.fnUntraced(function* ({ node, latest, emit }) {
+        const signal = yield* Effect.abortSignal;
+        const schedule = yield* FiberHandle.makeRuntime<never>();
+        const pending = MutableRef.make(Option.none<typeof Change.Type>());
+        const coasting = MutableRef.make(Option.none<Process>());
+        const scrolling = MutableRef.make(Option.none<boolean>());
+        const pinching = MutableRef.make<'idle' | 'running' | 'halted'>('idle');
+        const pinches = () => {
+            const { scale = true, rotate = false } = latest();
+            return scale || rotate;
+        };
+        const local = (x: number, y: number) => {
+            const { left, top } = node.getBoundingClientRect();
+            return { x: x - left, y: y - top };
+        };
+        const preview = (change: typeof Change.Type) => {
+            MutableRef.set(pending, Option.some(change));
+            emit(Event.cases.Previewed.make({ change }));
+        };
+        const settle = (isCancelled = false) => {
+            const last = MutableRef.getAndSet(pending, Option.none());
+            MutableRef.set(scrolling, Option.none());
+            coasting.pipe(MutableRef.getAndSet(Option.none()), Option.map(cancelFrame));
+            Option.map(last, (change) => emit(isCancelled ? Event.cases.Cancelled.make({}) : Event.cases.Committed.make({ change })));
+        };
+        const drop = () => coasting.pipe(MutableRef.get, Option.isNone, settle);
+        const coast = (from: typeof Change.Type, momentum: typeof Momentum.Options.Type) => {
+            const { scroll = { x: {}, y: {} } } = latest();
+            const since = time.now();
+            const throws = Record.map({ x: from.delta.x, y: from.delta.y }, (delta, axis) => {
+                const free = Momentum.make({ ...momentum, velocity: from.velocity[axis] });
+                return Momentum.make({ ...free, targetDistance: inside(scroll[axis])(delta + free.distance) - delta });
+            });
+            const glide = ({ timestamp }: FrameData) => {
+                const at = Record.map(throws, (thrown) => thrown.sample(timestamp - since));
+                preview(Change.make({ ...from, delta: Record.map(at, ({ offset }, axis) => from.delta[axis] + offset), velocity: Record.map(at, ({ velocity }) => velocity) }));
+                if (at.x.settled && at.y.settled) {
+                    settle();
+                }
             };
-            const preview = (change: typeof Change.Type) => {
-                MutableRef.set(pending, Option.some(change));
-                Queue.offerUnsafe(events, Event.cases.Previewed.make({ change }));
+            MutableRef.set(coasting, Option.some(frame.update(glide, true)));
+        };
+        const press = (down: PointerEvent) => {
+            const moved = ({ offset, velocity }: PanInfo) => preview(Change.make({ origin: local(down.clientX, down.clientY), delta: offset, velocity }));
+            settle();
+            return {
+                moved,
+                released: (pan: PanInfo) => {
+                    const momentum = MotionToken.hasTravel(node) ? latest().momentum : undefined;
+                    moved(pan);
+                    Option.match(Option.all([MutableRef.get(pending), Option.fromUndefinedOr(momentum)]), { onNone: () => settle(), onSome: ([from, thrown]) => coast(from, thrown) });
+                },
+                cancelled: drop,
             };
-            const end = (cancelled = false) => {
-                MutableRef.getAndSet(session, undefined)?.end();
-                MutableRef.set(scrolling, Option.none());
-                pending.pipe(
-                    MutableRef.getAndSet(Option.none()),
-                    Option.map((change) => Queue.offerUnsafe(events, cancelled ? Event.cases.Cancelled.make({}) : Event.cases.Committed.make({ change }))),
-                );
-            };
-            const pinch = ({ type }: globalThis.Event, { point, offset, scale, rotate }: PinchInfo) => {
-                const { wheel = 1, rotate: rotates = false } = MutableRef.get(latest);
-                const factor = type === 'wheel' ? scale ** wheel : scale;
-                preview(Change.make({ origin: local(point.x - offset.x, point.y - offset.y), delta: offset, factor, angle: rotates ? (rotate * Math.PI) / 180 : 0 }));
-            };
-            const press = (down: PointerEvent) => {
-                end();
-                const pan = new PanSession(
-                    down,
-                    {
-                        onMove: (_, { offset, velocity }) => preview(Change.make({ origin: local(down.clientX, down.clientY), delta: offset, velocity })),
-                        onEnd: (up, { velocity }) => {
-                            pending.pipe(MutableRef.update(Option.map((change) => ({ ...change, velocity: Axis.thrown(pan, up, velocity) }))));
-                            end(up.type === 'pointercancel');
-                        },
+        };
+        const pan = yield* Pan.listen({
+            node,
+            latest,
+            press,
+            pinches,
+            holds: () => Option.isSome(MutableRef.get(pending)) && Option.isNone(MutableRef.get(coasting)),
+            dropped: () => {
+                MutableRef.update(pinching, (held) => (held === 'running' ? 'halted' : held));
+                drop();
+            },
+        });
+        const pinch = ({ type }: globalThis.Event, { point, offset, scale, rotate }: PinchInfo) => {
+            const { wheelSpeed = 1, scale: scales = true, rotate: turns = false } = latest();
+            const factor = type === 'wheel' ? scale ** wheelSpeed : scale;
+            preview(Change.make({ origin: local(point.x - offset.x, point.y - offset.y), delta: offset, factor: scales ? factor : 1, angle: turns ? (rotate * Math.PI) / 180 : 0 }));
+        };
+        yield* Effect.acquireRelease(
+            Effect.sync(() =>
+                addPinchListeners(
+                    node,
+                    () => [motionValue(1), motionValue(0), motionValue(0), motionValue(0)],
+                    () => latest().disabled !== true && pinches() && MutableRef.get(pinching) !== 'halted' && { rotate: false, pan: false, elastic: 0 },
+                    () => {
+                        settle();
+                        pan.cancel();
+                        MutableRef.set(pinching, 'running');
+                        return {
+                            onPinch: pinch,
+                            onComplete: ({ type }) => {
+                                MutableRef.update(pinching, (held) => (held === 'running' ? 'idle' : held));
+                                settle(type === 'pointercancel');
+                            },
+                        };
                     },
-                    { element: node, distanceThreshold: MutableRef.get(latest).threshold ?? 3, contextWindow: node.ownerDocument.defaultView },
-                );
-                return pan;
-            };
-            const canPan = ({ target, isPrimary, button, pointerType }: PointerEvent) => {
-                const { pan = true, pointers = Pointer.literals, except, disabled = false } = MutableRef.get(latest);
-                return pan && !disabled && isPrimary && button === 0 && pointers.some((pointer) => pointer === pointerType) && !(except !== undefined && target instanceof Element && target.closest(except) !== null);
-            };
-            yield* Effect.acquireRelease(
-                Effect.sync(() =>
-                    addPinchListeners(
-                        node,
-                        () => [motionValue(1), motionValue(0), motionValue(0), motionValue(0)],
-                        () => MutableRef.get(latest).disabled !== true && { rotate: false, pan: false, elastic: 0 },
-                        () => {
-                            end();
-                            return { onPinch: pinch, onComplete: ({ type }) => end(type === 'pointercancel') };
-                        },
-                    ),
                 ),
-                (remove) =>
-                    Effect.sync(() => {
-                        remove();
-                        end(true);
-                        node.style.setProperty('touch-action', touchAction);
-                    }),
-            );
-            node.addEventListener(
-                'pointerdown',
-                (down) => {
-                    MutableRef.update(session, (held) => (canPan(down) ? press(down) : held));
-                },
-                { signal },
-            );
-            node.addEventListener(
-                'wheel',
-                (event) => {
-                    const { scroll, wheel = 1, disabled = false } = MutableRef.get(latest);
-                    const unit = [1, LINE_HEIGHT, node.clientHeight][event.deltaMode] ?? 1;
-                    const delta = { x: -event.deltaX * unit, y: -event.deltaY * unit };
-                    const starts = !disabled && pending.pipe(MutableRef.get, Option.isNone) && (event.metaKey || (scroll !== undefined && (hasRoom(delta.x, scroll.x) || hasRoom(delta.y, scroll.y))));
-                    const taken = !event.ctrlKey && scrolling.pipe(MutableRef.updateAndGet(Option.orElseSome(() => starts)), Option.contains(true));
-                    const change = Change.make({ origin: local(event.clientX, event.clientY), ...(event.metaKey ? { factor: Math.exp((delta.y * wheel) / WHEEL_DISTANCE) } : { delta }) });
-                    if (taken) {
-                        event.preventDefault();
-                        pending.pipe(MutableRef.get, Option.match({ onNone: () => change, onSome: (held) => join(held, change) }), preview);
-                    }
-                },
-                { signal, passive: false },
-            );
-            yield* Stream.fromEventListener(node, 'wheel', { passive: true }).pipe(
-                Stream.debounce('150 millis'),
-                Stream.filter(() => scrolling.pipe(MutableRef.getAndSet(Option.none()), Option.contains(true))),
-                Stream.runForEach(() => Effect.sync(end)),
-                Effect.forkScoped,
-            );
-            yield* changes.pipe(
-                Stream.runForEach((next) =>
-                    Effect.sync(() => {
-                        const { pan = true, disabled = false } = MutableRef.setAndGet(latest, next);
-                        const taken = pan ? 'none' : scrolls;
-                        node.style.setProperty('touch-action', disabled ? touchAction : taken);
-                        if (disabled) {
-                            end(true);
-                        }
-                    }),
-                ),
-                Effect.forkScoped,
-            );
-        }),
-    );
+            ),
+            (remove) => Effect.sync(remove),
+        );
+        const rest = () => {
+            MutableRef.update(pinching, (held) => (held === 'halted' ? 'idle' : held));
+        };
+        const zoom = (event: WheelEvent) => {
+            const { deltaX, deltaY, deltaMode, clientX, clientY, ctrlKey, metaKey } = event;
+            if (metaKey && !ctrlKey && pinches() && latest().disabled !== true) {
+                event.preventDefault();
+                node.dispatchEvent(new WheelEvent('wheel', { deltaX, deltaY, deltaMode, clientX, clientY, ctrlKey: true, cancelable: true }));
+            }
+        };
+        const roll = (event: WheelEvent) => {
+            Option.map(MutableRef.get(coasting), () => settle());
+            const { deltaX, deltaY, deltaMode, clientX, clientY, ctrlKey, metaKey } = event;
+            const { scroll = { x: { minimum: 0, maximum: 0 }, y: { minimum: 0, maximum: 0 } }, disabled = false } = latest();
+            const unit = deltaMode === WheelEvent.DOM_DELTA_PAGE ? node.clientHeight : 1;
+            const delta = { x: -deltaX * unit, y: -deltaY * unit };
+            const { origin, delta: before } = Option.getOrElse(MutableRef.get(pending), () => Change.make({ origin: local(clientX, clientY) }));
+            const starts = !disabled && Option.isNone(MutableRef.get(pending)) && (inside(scroll.x)(delta.x) !== 0 || inside(scroll.y)(delta.y) !== 0);
+            const taken = !ctrlKey && !metaKey && scrolling.pipe(MutableRef.updateAndGet(Option.orElseSome(() => starts)), Option.contains(true));
+            if (taken) {
+                event.preventDefault();
+                preview(Change.make({ origin, delta: { x: before.x + delta.x, y: before.y + delta.y } }));
+            }
+        };
+        const ended = Effect.sync(() => {
+            const taken = Option.contains(MutableRef.getAndSet(scrolling, Option.none()), true);
+            rest();
+            if (taken) {
+                settle();
+            }
+        });
+        const wait = () => {
+            schedule(Effect.delay(ended, latest().quiet ?? QUIET));
+        };
+        const refuse = (event: TouchEvent) => {
+            if (event.cancelable && event.touches.length > 1 && pinches() && latest().disabled !== true) {
+                event.preventDefault();
+            }
+        };
+        node.addEventListener('pointerdown', rest, { signal });
+        node.addEventListener('touchmove', refuse, { signal, passive: false });
+        node.addEventListener('wheel', zoom, { signal, passive: false });
+        node.addEventListener('wheel', roll, { signal, passive: false });
+        node.addEventListener('wheel', wait, { signal, passive: true });
+        node.addEventListener(
+            'click',
+            (event) => {
+                if (event.detail > 0 && Pan.lands(node, event, latest())) {
+                    emit(Event.cases.Tapped.make({ point: local(event.clientX, event.clientY), count: event.detail }));
+                }
+            },
+            { signal },
+        );
+        return pan.follow;
+    }),
+);
 
-const PanZoom = Object.assign(Mount.makeStream('PanZoom', { args: Options }, stream), { Options, Change, Event, stream });
+const PanZoom = Object.assign(Mount.makeStream('PanZoom', { args: Args }, stream), { Args, Change, Event, stream, apply });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

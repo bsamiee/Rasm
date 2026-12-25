@@ -1,4 +1,4 @@
-import { Nodes } from '#/ast/nodes';
+import { Node } from '#/ast/node';
 import { recurrence } from '#/ast/recurrence';
 import { defineRules } from '#/define-rules';
 
@@ -11,9 +11,9 @@ const errors = defineRules(import.meta.url, {
         messages: { error: 'Use a tagged domain error for a recoverable failure or retain the underlying error as the cause of an existing error type' },
         uses: { Effect: ['fail'] },
         member: (member, program) => {
-            const value = Nodes.call(member)?.arguments[0];
+            const value = Node.call(member)?.arguments[0];
             const creation = program.origin(value);
-            const callee = Nodes.as(creation, 'NewExpression', 'CallExpression')?.callee;
+            const callee = Node.as(creation, 'NewExpression', 'CallExpression')?.callee;
             const constructor = program.origin(callee);
             return value !== undefined && (creation !== value || constructor !== callee) && program.isGlobal(constructor, 'Error') && { node: value, messageId: 'error' };
         },
@@ -27,7 +27,7 @@ const errors = defineRules(import.meta.url, {
         },
         uses: { Effect: ['retry', 'retryOrElse'], HttpClient: ['retry', 'retryTransient'], Stream: ['retry'] },
         member: (member, program) => {
-            const args = Nodes.call(member)?.arguments ?? [];
+            const args = Node.call(member)?.arguments ?? [];
             const hasFallback = program.is(member, { Effect: ['retryOrElse'] });
             const node = args[args.length > (hasFallback ? 2 : 1) ? 1 : 0];
             const end = recurrence(program, node);

@@ -35,8 +35,8 @@ FakePhotoshop.suite('PhotoshopInterface', (it) => {
                 ],
                 input: { pointer: [110, 210, 0.5, 0.1, 0.4], path: [[120, 230, 0.5]], modifiers: ['shift', 'command'], hold: Duration.millis(33) },
             });
-            assert.deepStrictEqual(document.selection.selectRectangle.mock.calls, [[{ left: 15, top: 25, right: 35, bottom: 65 }, 'addTo']]);
-            assert.deepInclude(receipt, { member: 'Selection.selectRectangle', approximated: ['tilt', 'timing', 'modifiers'] });
+            assert.deepStrictEqual(document.selection.selectRectangle.mock.calls, [[{ left: 15, top: 25, right: 35, bottom: 65 }, 'addTo', undefined, undefined]]);
+            assert.deepInclude(receipt, { member: 'Selection.selectRectangle', approximated: ['feather of the tool', 'smoothing of the tool', 'tilt', 'timing', 'modifiers'] });
         }),
     );
 });

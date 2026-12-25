@@ -11,7 +11,7 @@ it.effect(
     'keeps its parts apart and its tooltip opaque on a page with no other stylesheet',
     Effect.fnUntraced(function* () {
         const { container, middle, point } = yield* drawChart(StackedBarCases.sales);
-        const others = [...document.styleSheets].filter(({ ownerNode }) => ownerNode?.textContent.includes('data-chart-plot') === false);
+        const others = [...document.styleSheets].filter(({ ownerNode }) => ownerNode?.textContent.includes('Chart-plot') === false);
         const switchTo = (disabled: boolean) =>
             Effect.sync(() => {
                 others.forEach((sheet) => {
@@ -22,7 +22,7 @@ it.effect(
         yield* point(middle('Mar'), 60);
         const caption = yield* Effect.fromNullishOr(container.querySelector('figcaption'));
         const legend = yield* Effect.fromNullishOr(container.querySelector('ul'));
-        const { backgroundColor, paddingInlineStart, borderTopLeftRadius } = getComputedStyle(yield* Effect.fromNullishOr(container.querySelector('[data-chart-tooltip]')));
+        const { backgroundColor, paddingInlineStart, borderTopLeftRadius } = getComputedStyle(yield* Effect.fromNullishOr(container.querySelector('[part~=Chart-tooltip]')));
 
         assert.isAbove(legend.getBoundingClientRect().top - caption.getBoundingClientRect().bottom, 2);
         assert.notInclude([paddingInlineStart, borderTopLeftRadius], '0px');
@@ -37,7 +37,7 @@ it.effect(
         const { container } = yield* drawChart(StackedBarCases.sales);
         const label = yield* Effect.fromNullishOr(container.querySelector<SVGTextElement>('svg text'));
         const fills = (series: string) => [...container.querySelectorAll(`[data-series=${series}]`)].map((mark) => getComputedStyle(mark).fill);
-        const entries = [...container.querySelectorAll('[data-chart-legend-item]')].map((entry) => ({ series: entry.textContent, color: getComputedStyle(entry, '::before').backgroundColor }));
+        const entries = [...container.querySelectorAll('[part~=Chart-legendItem]')].map((entry) => ({ series: entry.textContent, color: getComputedStyle(entry, '::before').backgroundColor }));
         container.style.color = 'CanvasText';
 
         assert.strictEqual(getComputedStyle(label).fill, getComputedStyle(container).color);

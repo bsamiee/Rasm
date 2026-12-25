@@ -3,7 +3,7 @@ import { attachElement } from '@rasm/testing/web/attach-element';
 import { openCase } from '@rasm/testing/web/open-case';
 import { Move } from '@rasm/web-interaction/pointer/move';
 import { Array, Effect, Fiber, Stream } from 'effect';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { MoveCases } from '#/pointer/move.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -77,6 +77,23 @@ it.live(
     }),
 );
 
+it.live.each([
+    { box: 'turned and scaled', transform: 'rotate(30deg) scale(2)', state: MoveCases.press, to: { x: 240, y: 90 }, by: '40,30' },
+    { box: 'turned upright, along its own axis', transform: 'rotate(90deg)', state: MoveCases.inline, to: { x: 240, y: 60 }, by: '40,0' },
+])('measures in the pixels of a box $box', ({ transform, state, to, by }) =>
+    Effect.gen(function* () {
+        const { point, reads } = yield* openCase(state, { style: `transform: ${transform}; transform-origin: 240px 140px` });
+        const { left, right, top, bottom } = board.element().getBoundingClientRect();
+        const at = ({ x, y }: { readonly x: number; readonly y: number }) => {
+            const turned = new DOMMatrix(transform).transformPoint({ x: x - 200, y: y - 100 });
+            return { coords: { x: (left + right) / 2 + turned.x, y: (top + bottom) / 2 + turned.y } };
+        };
+        yield* point({ ...at({ x: 200, y: 60 }), keys: '[MouseLeft>]' }, at(to), { keys: '[/MouseLeft]' });
+
+        yield* reads('Reports', new RegExp(`^from (?:199|200|201),(?:59|60|61) \\| by ${by} \\| to ${by}$`, 'v'));
+    }),
+);
+
 it.live(
     'ends with no speed once the pointer rested before the release',
     Effect.fnUntraced(function* () {
@@ -143,6 +160,36 @@ it.live(
         yield* point(at(200, 150));
 
         yield* reads('Reports', '');
+    }),
+);
+
+it.live(
+    'leaves a control in a shadow root inside to its own press',
+    Effect.fnUntraced(function* () {
+        const { point, reads } = yield* open(MoveCases.threshold);
+        const host = document.createElement('div');
+        const control = document.createElement('button');
+        yield* Effect.sync(() => {
+            control.textContent = 'Lock sheet';
+            host.attachShadow({ mode: 'open' }).append(control);
+            board.element().append(host);
+        });
+        const { left, top } = control.getBoundingClientRect();
+        yield* point({ coords: { x: left + 5, y: top + 5 }, keys: '[MouseLeft>]' }, { coords: { x: left + 45, y: top + 5 } }, { keys: '[/MouseLeft]' });
+        yield* point({ coords: { x: left + 150, y: top + 5 }, keys: '[MouseLeft>]' }, { coords: { x: left + 190, y: top + 5 } }, { keys: '[/MouseLeft]' });
+
+        yield* reads('Reports', /^from 150,\d+ \| by 40,0 \| to 40,0$/v);
+    }),
+);
+
+it.live(
+    'measures from the right edge where a stylesheet turns the text around',
+    Effect.fnUntraced(function* () {
+        const { at, point, reads } = yield* open(MoveCases.press);
+        yield* Effect.sync(() => board.element().setAttribute('style', `${board.element().getAttribute('style') ?? ''}; direction: rtl`));
+        yield* point({ ...at(100, 50), keys: '[MouseLeft>]' }, at(60, 50), { keys: '[/MouseLeft]' });
+
+        yield* reads('Reports', 'from 100,50 | by 40,0 | to 40,0');
     }),
 );
 
@@ -239,6 +286,22 @@ it.live(
         yield* keys('{Enter}');
 
         yield* clicked(1);
+    }),
+);
+
+it.live(
+    'leaves a list where it stands as a row of it is dragged out',
+    Effect.fnUntraced(function* () {
+        const list = yield* attachElement('div', { innerHTML: '<p style="margin: 0; block-size: 40px">Section</p>'.repeat(9) });
+        list.style.cssText = 'position: fixed; inset: 20px auto auto 20px; inline-size: 200px; block-size: 120px; overflow: auto';
+        yield* Effect.forkChild(Stream.runDrain(Move.stream(list, {})), { startImmediately: true });
+        yield* Effect.promise(() => userEvent.pointer([{ coords: { x: 60, y: 75 }, keys: '[MouseLeft>]' }, { coords: { x: 60, y: 240 } }]));
+        yield* Effect.sleep('300 millis');
+        const { scrollTop } = list;
+        yield* Effect.promise(() => userEvent.pointer([{ keys: '[/MouseLeft]' }]));
+
+        assert.strictEqual(scrollTop, 0);
+        assert.notInclude(list.getAttribute('style') ?? '', 'user-select');
     }),
 );
 

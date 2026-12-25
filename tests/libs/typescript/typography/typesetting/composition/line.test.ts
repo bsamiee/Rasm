@@ -1,9 +1,9 @@
 import { assert, it } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
-import type { Line } from '@rasm/typography/composition/line';
-import { Fonts } from '@rasm/typography/fonts';
-import { Paragraph } from '@rasm/typography/paragraph';
-import { Span } from '@rasm/typography/text/span';
+import type { Line } from '@rasm/typesetting/composition/line';
+import { Fonts } from '@rasm/typesetting/fonts';
+import { Paragraph } from '@rasm/typesetting/paragraph';
+import { Span } from '@rasm/typesetting/text/span';
 import { Path } from '@rasm/vector/path';
 import { Point } from '@rasm/vector/primitives/point';
 import { Transform } from '@rasm/vector/primitives/transform';
@@ -36,7 +36,7 @@ const FONT = sampleFont({ glyphs: [{ name: 'A', unicode: 0x41, advance: 500, rig
 const setOnPath = Effect.fnUntraced(function* (points: readonly Point[], options?: Parameters<Line['along']>[1]) {
     const face = yield* Fonts.use((fonts) => fonts.open(FONT));
     const paragraph = yield* Paragraph.of('AA', { families: [[face]], character: { size: 8 } });
-    return paragraph.compose(100)[0].along(Path.fromPolygons([points], false), options);
+    return paragraph.compose(100)[0].along(Path.fromPolygons([points], { closed: false }), options);
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------

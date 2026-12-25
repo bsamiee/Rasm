@@ -6,8 +6,10 @@ import { fromReadable } from '@effect/platform-node/NodeStream';
 import { assert, it as cases } from '@effect/vitest';
 import { ProcessError } from '@rasm/process/errors';
 import { runProcess } from '@rasm/process/run';
+import { SshCertificate } from '@rasm/ssh/certificate';
 import { SshConnection } from '@rasm/ssh/connection';
 import { Forward } from '@rasm/ssh/forward';
+import { SshKey } from '@rasm/ssh/key';
 import { Array, Bytes, Cause, Deferred, Effect, Exit, Fiber, FileSystem, Logger, Option, Path, PlatformError, Predicate, Queue, Redacted, Ref, Result, Schema, Scope, Sink, Stream, Struct, Tracer } from 'effect';
 import { HttpTraceContext } from 'effect/http';
 import { Host, NetAddress } from 'effect/net';
@@ -109,6 +111,43 @@ Sshd.describe('SshConnection', (it) => {
     );
 
     it.effect(
+        'ends by kill a command the server forces, to which it lets no signal through',
+        Effect.fnUntraced(function* () {
+            const [sshd, fs] = yield* Effect.all([Sshd, FileSystem.FileSystem]);
+            const [subject, authority] = yield* Effect.all([SshKey.generate(), fs.readFileString(sshd.files.authority)]);
+            const certificate = yield* SshCertificate.issue(subject.publicKey, { authority: Redacted.make(authority), keyId: 'forced', principals: ['root'], criticalOptions: { 'force-command': 'cat' } });
+            const { connection } = yield* sshd.client('forced', { identity: { _tag: 'PrivateKey', key: subject.privateKey, certificate: certificate.toString() } });
+            const session = yield* connection.session(ChildProcess.make('any'));
+            yield* session.kill();
+            assert.deepStrictEqual(yield* session.exitStatus, succeeded);
+        }),
+    );
+
+    it.effect(
+        'sends a signal alone, leaving the input of a command that handles it open',
+        Effect.fnUntraced(function* () {
+            const sshd = yield* Sshd;
+            const { connection } = yield* sshd.client('handled');
+            const session = yield* connection.session(ChildProcess.make('sh', ['-c', 'trap "t=1" INT; echo ready; until [ "$t" ]; do sleep 0.1; done; cat; exit 3']));
+            const lines = yield* Stream.toPull(session.stdout.pipe(Stream.decodeText, Stream.splitLines));
+            const ready = yield* lines;
+            yield* session.signal('SIGINT');
+            yield* Stream.run(Stream.make(new TextEncoder().encode('still read\n')), session.stdin);
+            assert.deepStrictEqual([[...ready, ...(yield* lines)], yield* session.exitStatus], [['ready', 'still read'], { _tag: 'Exited', code: ChildProcessSpawner.ExitCode(3) }]);
+        }),
+    );
+
+    it.effect(
+        'leaves the errors of an earlier stage of a pipeline in those of the command where that stage states them',
+        Effect.fnUntraced(function* () {
+            const sshd = yield* Sshd;
+            const { connection } = yield* sshd.client('staged');
+            const errors = yield* Effect.forEach([{}, { stderr: 'pipe' }] as const, (options) => Effect.flatMap(connection.session(ChildProcess.make('sh', ['-c', 'echo refused >&2'], options).pipe(ChildProcess.pipeTo(ChildProcess.make('cat')))), ({ stderr }) => stderr.pipe(Stream.decodeText, Stream.mkString)));
+            assert.deepStrictEqual(errors, ['', 'refused\n']);
+        }),
+    );
+
+    it.effect(
         'resizes an allocated terminal before the command reads its next dimensions',
         Effect.fnUntraced(function* () {
             const sshd = yield* Sshd;
@@ -191,6 +230,7 @@ Sshd.describe('SshConnection', (it) => {
 
     it.effect.each([
         { label: 'an extra descriptor', command: ChildProcess.make('true', [], { additionalFds: { fd3: { type: 'output' } } }) },
+        { label: 'a sink over the errors of an earlier stage', command: ChildProcess.make('true', [], { stderr: Sink.succeed(new Uint8Array()) }).pipe(ChildProcess.pipeTo(ChildProcess.make('cat'))) },
         { label: 'a descriptor of this process', command: ChildProcess.make('true', [], { stdout: 1 }) },
         { label: 'a variable whose name a shell reads as syntax', command: ChildProcess.make('true', [], { env: { 'A=$(id)': '' } }) },
         { label: 'a shell and arguments', command: ChildProcess.make('true', ['a'], { shell: true }) },
@@ -210,9 +250,9 @@ Sshd.describe('SshConnection', (it) => {
             const { connection } = yield* sshd.client('attached');
             const attached = SshConnection.attach(connection.control, { name: 'attached' });
             const words = Array.make('sh', '-c', 'echo "$SSH_CONNECTION"');
-            const mine = yield* sshd.over(connection)(words);
+            const mine = yield* sshd.runForStdout(connection)(words);
             const absent = yield* Effect.flip(SshConnection.attach(`${connection.control}.absent`, { name: 'absent' }).start);
-            assert.deepStrictEqual([yield* sshd.over(attached)(words), (yield* attached.info('connection')).length > 0, absent.reason._tag], [mine, true, 'Unreachable']);
+            assert.deepStrictEqual([yield* sshd.runForStdout(attached)(words), (yield* attached.info('connection')).length > 0, absent.reason._tag], [mine, true, 'Unreachable']);
         }),
     );
 
@@ -222,8 +262,8 @@ Sshd.describe('SshConnection', (it) => {
             const sshd = yield* Sshd;
             const [{ connection }, folder] = yield* Effect.all([sshd.client('dialed'), sshd.scratch]);
             const unix = NetAddress.unixPathAddress(`${folder}/sshd.sock`);
-            yield* connection.forward({ _tag: 'Remote', bind: unix, connect: Host.hostPortFromInputUnsafe(sshd.served.dial) });
-            const greetings = yield* Effect.forEach([`127.0.0.1:${sshd.served.inside}`, unix], (target) => Effect.flatMap(connection.dial(target), (socket) => Socket.toStream(socket).pipe(Stream.decodeText, Stream.runHead)));
+            yield* connection.forward({ _tag: 'Remote', bind: unix, connect: Host.hostPortFromInputUnsafe(sshd.sshEndpoint.dial) });
+            const greetings = yield* Effect.forEach([`127.0.0.1:${sshd.sshEndpoint.containerPort}`, unix], (target) => Effect.flatMap(connection.dial(target), (socket) => Socket.toStream(socket).pipe(Stream.decodeText, Stream.runHead)));
             assert.deepStrictEqual(greetings.map(hasBanner), [true, true]);
         }),
     );
@@ -235,12 +275,12 @@ Sshd.describe('SshConnection', (it) => {
         Effect.fnUntraced(function* () {
             const sshd = yield* Sshd;
             const { connection } = yield* sshd.client('local');
-            const [at, open] = yield* connection.tunnel(`127.0.0.1:${sshd.served.inside}`).pipe(
+            const [boundAddress, open] = yield* connection.tunnel(`127.0.0.1:${sshd.sshEndpoint.containerPort}`).pipe(
                 Effect.map(({ host, port }) => ({ host: Host.formatHost(host), port })),
                 Effect.flatMap((bound) => Effect.map(probe(bound), (banner) => [bound, banner] as const)),
                 Effect.scoped,
             );
-            assert.deepStrictEqual([hasBanner(open), yield* probe(at)], [true, Option.none()]);
+            assert.deepStrictEqual([hasBanner(open), yield* probe(boundAddress)], [true, Option.none()]);
         }),
     );
 
@@ -248,10 +288,10 @@ Sshd.describe('SshConnection', (it) => {
         'serves SOCKS on a dynamic forward, and stops serving with its scope',
         Effect.fnUntraced(function* () {
             const sshd = yield* Sshd;
-            const [{ connection }, port] = yield* Effect.all([sshd.client('dynamic'), sshd.vacant]);
-            const at = { host: '127.0.0.1', port };
-            const open = yield* connection.forward({ _tag: 'Dynamic', bind: `127.0.0.1:${port}` }).pipe(Effect.andThen(probe(at, socks.greeting)), Effect.scoped);
-            assert.deepStrictEqual([open, yield* probe(at, socks.greeting)], [Option.some(socks.accepted), Option.none()]);
+            const [{ connection }, port] = yield* Effect.all([sshd.client('dynamic'), sshd.vacantPort]);
+            const address = { host: '127.0.0.1', port };
+            const open = yield* connection.forward({ _tag: 'Dynamic', bind: `127.0.0.1:${port}` }).pipe(Effect.andThen(probe(address, socks.greeting)), Effect.scoped);
+            assert.deepStrictEqual([open, yield* probe(address, socks.greeting)], [Option.some(socks.accepted), Option.none()]);
         }),
     );
 
@@ -289,7 +329,7 @@ Sshd.describe('SshConnection', (it) => {
         Effect.fnUntraced(function* () {
             const sshd = yield* Sshd;
             const { connection } = yield* sshd.client('bound');
-            const bound = yield* connection.forward({ _tag: 'Local', connect: `127.0.0.1:${sshd.served.inside}` });
+            const bound = yield* connection.forward({ _tag: 'Local', connect: `127.0.0.1:${sshd.sshEndpoint.containerPort}` });
             assert.strictEqual(sshd.reasonOf(yield* Effect.flip(connection.forward(bound))), 'Refused');
         }),
     );
@@ -299,15 +339,15 @@ Sshd.describe('SshConnection', (it) => {
         Effect.fnUntraced(function* () {
             const [sshd, fs, path] = yield* Effect.all([Sshd, FileSystem.FileSystem, Path.Path]);
             const [{ folder }, made] = yield* Effect.all([sshd.client('owned'), fs.makeTempDirectoryScoped()]);
-            const at = { path: path.join(made, 'bound') };
-            const forward = Forward.cases.Local.make({ bind: NetAddress.unixPathAddress(at.path), connect: Host.hostPortUnsafe(NetAddress.ipv4Loopback, sshd.served.inside) });
-            const request = yield* Schema.encodeEffect(SecondClientRequest)({ folder, host: sshd.destination('owned'), forward: Option.some(forward), calls: 1, remote: ['true'] });
+            const socketAddress = { path: path.join(made, 'bound') };
+            const forward = Forward.cases.Local.make({ bind: NetAddress.unixPathAddress(socketAddress.path), connect: Host.hostPortUnsafe(NetAddress.ipv4Loopback, sshd.sshEndpoint.containerPort) });
+            const request = yield* Schema.encodeEffect(SecondClientRequest)({ folder, destination: sshd.destination('owned'), forward: Option.some(forward), calls: 1, command: ['true'] });
             const peer = yield* ChildProcess.make(process.execPath, [path.join(import.meta.dirname, 'second-client.ts'), request], { stdin: 'ignore', stderr: 'inherit' });
             yield* peer.stdout.pipe(Stream.runHead);
-            const open = yield* opened(at);
+            const open = yield* opened(socketAddress);
             yield* peer.kill({ killSignal: 'SIGKILL' });
             yield* open.closed;
-            assert.deepStrictEqual([hasBanner(open.first), yield* probe(at)], [true, Option.none()]);
+            assert.deepStrictEqual([hasBanner(open.first), yield* probe(socketAddress)], [true, Option.none()]);
         }),
     );
 });

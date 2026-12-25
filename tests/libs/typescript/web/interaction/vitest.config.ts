@@ -1,5 +1,5 @@
-import { vitestConfig } from '@rasm/testing/vitest';
+import { vitestConfig } from '@rasm/testing/vitest/config';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default vitestConfig(import.meta.dirname, { browser: {} });
+export default vitestConfig(import.meta.dirname, { projects: { browser: {} } });

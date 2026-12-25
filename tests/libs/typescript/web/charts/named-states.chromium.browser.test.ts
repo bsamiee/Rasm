@@ -1,5 +1,5 @@
 import 'virtual:@rasm/web-ui/theme.css';
-import '@rasm/web-ui/styles/index.css';
+import '@rasm/web-ui/styles/ui.css';
 import { assert, it } from '@effect/vitest';
 import { NamedStates } from '@rasm/testing/web/named-states';
 import { Effect } from 'effect';

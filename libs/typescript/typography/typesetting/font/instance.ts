@@ -1,9 +1,8 @@
+import { Direction } from '@rasm/harfbuzz/buffer';
+import type { Font } from '@rasm/harfbuzz/font';
+import { GlyphClass, type GlyphExtents } from '@rasm/harfbuzz/types';
 import { Path } from '@rasm/vector/path';
 import { Array, Data, Function, Number, Option, Order, Record, Schema, Struct } from 'effect';
-import type { GlyphExtents } from 'harfbuzzjs';
-import { Direction } from 'harfbuzzjs/engine/buffer';
-import { GlyphClass } from 'harfbuzzjs/engine/face';
-import type { Font } from 'harfbuzzjs/font';
 import type { FontFace } from '#/font/face';
 import { MathTable } from '#/font/math-table';
 import type { FontMetrics } from '#/font/metrics';

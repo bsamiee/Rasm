@@ -1,5 +1,5 @@
 import { Edits } from '#/ast/edits';
-import { Nodes } from '#/ast/nodes';
+import { Node } from '#/ast/node';
 import { defineRules } from '#/define-rules';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -24,20 +24,20 @@ const variants = defineRules(import.meta.url, {
         messages: { unwrapped: { fix: '`{{guard}}` tests `{{subject}}` and an arm reads `{{subject}}.{{field}}`, fold both arms with `{{module}}.match`' }, direct: { fix: 'Read the value or its fallback with `{{module}}.{{method}}({{subject}})`' } },
         uses: { Option: ['isNone', 'isSome'], Result: ['isFailure', 'isSuccess'], Exit: ['isFailure', 'isSuccess'] },
         member: (guard, program) => {
-            const call = Nodes.call(guard);
+            const call = Node.call(guard);
             const [subject] = call?.arguments ?? [];
             const { module = '', name = '' } = program.member(guard) ?? {};
             const variant = VARIANTS.get(module);
-            const negation = Nodes.owner(call, 'UnaryExpression', 'argument');
-            const ternary = Nodes.owner(negation?.operator === '!' ? negation : call, 'ConditionalExpression', 'test');
+            const negation = Node.owner(call, 'UnaryExpression', 'argument');
+            const ternary = Node.owner(negation?.operator === '!' ? negation : call, 'ConditionalExpression', 'test');
             const variable = program.variable(subject);
             const isPresent = (name === 'isSome' || name === 'isSuccess') === (negation === undefined);
             const folded = (ternary === undefined ? [] : [ternary.consequent, ternary.alternate]).map((arm, position) => {
                 const { field, handler } = variant?.[(position === 0) === isPresent ? 'present' : 'absent'] ?? { field: undefined, handler: '' };
-                const reads = program.reads(variable).filter((read) => Nodes.contains(arm, read));
+                const reads = program.reads(variable).filter((read) => Node.contains(arm, read));
                 const accesses = reads.flatMap((read) => {
-                    const access = Nodes.owner(read, 'MemberExpression', 'object');
-                    return access !== undefined && field !== undefined && Nodes.key(access) === field ? [{ access, range: access.range, text: field }] : [];
+                    const { member, name: accessed } = Node.access(read);
+                    return member !== undefined && accessed === field ? [{ member, range: member.range, text: field }] : [];
                 });
                 const isFree = accesses.length === 0 || field === undefined || (!program.binds(arm, field) && !program.references(arm).some(({ identifier }) => identifier.name === field));
                 return { arm, accesses, field, isFree, isWhole: accesses.length === reads.length, handler: `${handler}: (${accesses[0]?.text ?? ''}) => $${handler}`, piece: [`$${handler}`, Edits.apply(program, arm, accesses)] as const };
@@ -45,7 +45,7 @@ const variants = defineRules(import.meta.url, {
             const [present, absent] = isPresent ? folded : folded.toReversed();
             const read = folded.find(({ accesses }) => accesses.length > 0);
             const isUndefined = program.isGlobal(absent?.arm, 'undefined');
-            const isDirect = module !== 'Exit' && present?.accesses.some(({ access }) => access === present.arm) === true && (isUndefined || (absent?.arm.type === 'Literal' && absent.arm.value === null));
+            const isDirect = module !== 'Exit' && present?.accesses.some(({ member }) => member === present.arm) === true && (isUndefined || (absent?.arm.type === 'Literal' && absent.arm.value === null));
             const method = isUndefined ? 'getOrUndefined' : 'getOrNull';
             const match = folded.every(({ isFree }) => isFree) ? `${module}.match($subject, { ${absent?.handler ?? ''}, ${present?.handler ?? ''} })` : undefined;
             return (

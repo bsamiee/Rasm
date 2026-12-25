@@ -10,7 +10,7 @@ import { Page } from '#/page';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const SUBSET = /^[A-Z]{6}\+/v;
-const POINTS_PER_INCH = Length.to({ _tag: 'Absolute', value: 1, unit: 'in' }, 'pt');
+const POINTS_PER_INCH = Length.of(1, 'in').to('pt');
 const DEVICE = { Gray: ({ DeviceGray }) => DeviceGray, RGB: ({ DeviceRGB }) => DeviceRGB, CMYK: ({ DeviceCMYK }) => DeviceCMYK } satisfies Partial<Record<ColorSpaceType, (spaces: typeof ColorSpace) => ColorSpace>>;
 const MEDIA = { DCTDecode: 'image/jpeg', JPXDecode: 'image/jp2' } as const;
 const PROCESS: ReadonlySet<string> = new Set(['Cyan', 'Magenta', 'Yellow', 'Black', 'All', 'None']);

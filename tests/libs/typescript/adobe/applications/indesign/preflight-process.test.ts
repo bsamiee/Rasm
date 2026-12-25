@@ -6,9 +6,9 @@ import { FakeInDesign } from '#/fake-indesign';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-FakeInDesign.suite('preflight', (it) => {
+FakeInDesign.suite('PreflightProcess', (it) => {
     it.effect(
-        'nests each error under the nearest row above it one level shallower, and removes the process it added',
+        'nests each error under the nearest issue above it one level shallower, and removes the process it added',
         Effect.fnUntraced(function* () {
             const { app } = yield* FakeInDesign;
             const profile = FakeInDesign.domObject('PreflightProfile', '/preflightProfile[0]', { name: 'Press' });
@@ -39,12 +39,12 @@ FakeInDesign.suite('preflight', (it) => {
                         {
                             label: 'Text',
                             details: {},
-                            rows: [
-                                { label: 'Overset', page: '4', info: 'Story', details: { Characters: '12' }, rows: [{ label: 'Frame', page: '4', details: { Name: 'Lead' }, rows: [] }] },
-                                { label: 'Missing font', page: '9', details: {}, rows: [] },
+                            issues: [
+                                { label: 'Overset', page: '4', info: 'Story', details: { Characters: '12' }, issues: [{ label: 'Frame', page: '4', details: { Name: 'Lead' }, issues: [] }] },
+                                { label: 'Missing font', page: '9', details: {}, issues: [] },
                             ],
                         },
-                        { label: 'Images', details: {}, rows: [{ label: 'Low resolution', page: '11', info: 'Image', details: { DPI: '72' }, rows: [] }] },
+                        { label: 'Images', details: {}, issues: [{ label: 'Low resolution', page: '11', info: 'Image', details: { DPI: '72' }, issues: [] }] },
                     ],
                 },
             ]);

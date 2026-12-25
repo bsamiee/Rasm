@@ -1,8 +1,8 @@
 import { assert, it } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
-import { TypographyError } from '@rasm/typography/errors';
-import { Fonts } from '@rasm/typography/fonts';
-import { Span } from '@rasm/typography/text/span';
+import { TypesettingError } from '@rasm/typesetting/errors';
+import { Fonts } from '@rasm/typesetting/fonts';
+import { Span } from '@rasm/typesetting/text/span';
 import { Path } from '@rasm/vector/path';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
@@ -333,6 +333,33 @@ it.layer(Fonts.layer, { excludeTestServices: true })('ShapedText', (methods) => 
     );
 
     methods.effect.each([
+        { flags: [], glyphs: [1] },
+        { flags: ['BOT'], glyphs: [2, 1] },
+        { flags: ['BOT', 'BOT'], glyphs: [2, 1] },
+    ] as const)(
+        'sets a lone mark as glyphs $glyphs under the flags $flags, on a dotted circle where the text begins there',
+        Effect.fnUntraced(function* ({ flags, glyphs }) {
+            const face = yield* Fonts.use((fonts) =>
+                fonts.open(
+                    sampleFont({
+                        glyphs: [
+                            { name: 'acutecomb', unicode: 0x03_01, advance: 0, left: 125, bottom: 625, right: 375, top: 750 },
+                            { name: 'dottedcircle', unicode: 0x25_cc, advance: 500, right: 500, top: 500 },
+                        ],
+                    }),
+                ),
+            );
+            assert.deepStrictEqual(
+                face
+                    .at()
+                    .shape('\u{301}', { flags })
+                    .glyphs.map(({ glyph }) => glyph),
+                [...glyphs],
+            );
+        }),
+    );
+
+    methods.effect.each([
         { glyph: 1, bounds: [[0, 0, 0.5, 0.75]] },
         { glyph: 2, bounds: [[0.125, 0, 0.25, 0.5]] },
         { glyph: 8, bounds: [] },
@@ -407,7 +434,7 @@ it.layer(Fonts.layer, { excludeTestServices: true })('ShapedText', (methods) => 
             assert.strictEqual(font.shape('AB', { features: ['-kern'] }).advance(), font.shape('AB', { features: [{ tag: 'kern', value: 0 }] }).advance());
             assert.strictEqual(font.shape('ABAB', { features: ['kern[2:4]=0'] }).advance(), font.shape('AB').advance() + font.shape('AB', { features: ['-kern'] }).advance());
             const refused = Result.try(() => font.shape('AB', { features: ['kern=?'] }));
-            assert.isTrue(Result.isFailure(refused) && Schema.is(TypographyError)(refused.failure) && refused.failure.reason._tag === 'Unsupported');
+            assert.isTrue(Result.isFailure(refused) && Schema.is(TypesettingError)(refused.failure) && refused.failure.reason._tag === 'Unsupported');
         }),
     );
 });

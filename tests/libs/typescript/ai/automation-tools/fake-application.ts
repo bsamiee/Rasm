@@ -4,7 +4,7 @@ import { ApplicationInterface } from '@rasm/automation-tools/application-interfa
 import type { Target } from '@rasm/automation-tools/target';
 import { AutomationToolkit } from '@rasm/automation-tools/toolkit';
 import { AutomationTools } from '@rasm/automation-tools/tools';
-import { Host } from '@rasm/darwin/host';
+import { DarwinHost } from '@rasm/darwin/host';
 import { ApplicationCatalog } from '@rasm/macos-automation/application/catalog.node';
 import type { Installation } from '@rasm/macos-automation/application/installation';
 import { Instance } from '@rasm/macos-automation/application/instance';
@@ -89,7 +89,7 @@ const FakeApplication: {
         };
         readonly installed?: readonly Installation[];
         readonly session?: typeof AutomationRpcs.LoginSession.Type;
-        readonly pressure?: Host['Service']['pressure'];
+        readonly pressure?: DarwinHost['Service']['pressure'];
         readonly toolkit?: Parameters<typeof AutomationToolkit.layerNoDeps>[0];
         readonly limits?: Partial<(typeof AutomationTools.Limits)['Service']>;
         readonly store?: Layer.Layer<KeyValueStore.KeyValueStore>;
@@ -154,7 +154,7 @@ const FakeApplication: {
         });
         const { Event } = AutomationRpcs;
         yield* Queue.offerAll(pushes, [...(session === undefined ? [] : [Event.cases.session.make({ read: Result.succeed(session) })]), Event.cases.installations.make({ installations: installed, unreadable: [] }), Event.cases.instances.make({ read: Result.succeed(running) })]);
-        const application = yield* Layer.build(Layer.mergeAll(ApplicationCatalog.layer(), InterfaceMaps.layer({ folder }), Layer.mock(Host, { pressure })).pipe(Layer.provideMerge(AutomationClient.layerHandlers), Layer.provide(requests)));
+        const application = yield* Layer.build(Layer.mergeAll(ApplicationCatalog.layer(), InterfaceMaps.layer({ folder }), Layer.mock(DarwinHost, { pressure })).pipe(Layer.provideMerge(AutomationClient.layerHandlers), Layer.provide(requests)));
         const { instances } = Context.get(application, AutomationClient);
         const { use } = Context.get(application, InterfaceMaps);
         yield* map === undefined ? Effect.void : use(instance, ({ update }) => update(() => map));

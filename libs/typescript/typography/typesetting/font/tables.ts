@@ -1,9 +1,8 @@
-import { type Decoder, Endian, getArrayDecoder, getI16Decoder, getI32Decoder, getStructDecoder, getTupleDecoder, getU16Decoder, getU32Decoder, transformDecoder } from '@solana/codecs';
+import { Blob } from '@rasm/harfbuzz/blob';
+import { Face } from '@rasm/harfbuzz/face';
+import { type Decoder, Endian, fixDecoderSize, getArrayDecoder, getI16Decoder, getI32Decoder, getStructDecoder, getTupleDecoder, getU16Decoder, getU32Decoder, getUtf8Decoder, transformDecoder } from '@solana/codecs';
 import { Array, Effect, Number, Option, Record, String, Struct } from 'effect';
-import { Blob } from 'harfbuzzjs';
-import { hb_untag } from 'harfbuzzjs/engine/helpers';
-import { Face } from 'harfbuzzjs/face';
-import { TypographyError } from '#/errors';
+import { TypesettingError } from '#/errors';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -22,7 +21,7 @@ const STAT = getStructDecoder([
     ['values', getU32Decoder(BIG)],
 ]);
 const AXIS = getStructDecoder([
-    ['tag', transformDecoder(getU32Decoder(BIG), hb_untag)],
+    ['tag', fixDecoderSize(getUtf8Decoder(), 4)],
     ['nameId', uint16],
     ['ordering', uint16],
 ]);
@@ -116,7 +115,7 @@ const table =
     (handle: Face, subject: string) =>
     <A>(tag: string, decode: (bytes: Uint8Array, glyphs: number) => A) =>
         Option.fromUndefinedOr(handle.referenceTable(tag)).pipe(
-            Option.map((bytes) => Effect.try({ try: () => decode(bytes, handle.glyphCount()), catch: TypographyError.from({ _tag: 'Unreadable' }, `${tag} table of ${subject}`) })),
+            Option.map((bytes) => Effect.try({ try: () => decode(bytes, handle.glyphCount()), catch: TypesettingError.from({ _tag: 'Unreadable' }, `${tag} table of ${subject}`) })),
             Effect.transposeOption,
         );
 
@@ -124,7 +123,7 @@ const FontTables = {
     members: (data: Uint8Array, subject: string) => {
         const blob = new Blob(data);
         const members = along(Face.count(blob), 0, 1, (index) => new Face(blob, index));
-        return Effect.fromOption(Option.liftPredicate(members, Array.isReadonlyArrayNonEmpty), () => TypographyError.of({ _tag: 'Unreadable' }, subject));
+        return Effect.fromOption(Option.liftPredicate(members, Array.isReadonlyArrayNonEmpty), () => TypesettingError.of({ _tag: 'Unreadable' }, subject));
     },
     names: (handle: Face, subject: string) =>
         table(handle, subject)('name', (bytes) => {
@@ -135,7 +134,7 @@ const FontTables = {
         }),
     read: (handle: Face, subject: string) => {
         const stated = table(handle, subject);
-        const required = Effect.fromOption(() => TypographyError.of({ _tag: 'Unreadable' }, `required table of ${subject}`));
+        const required = Effect.fromOption(() => TypesettingError.of({ _tag: 'Unreadable' }, `required table of ${subject}`));
         return Effect.all({
             embedding: stated('OS/2', (bytes) => {
                 const fsType = uint16.decode(bytes, 8);

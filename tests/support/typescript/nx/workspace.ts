@@ -204,7 +204,7 @@ class Workspace {
 
     run(...call: Parameters<Workspace['spawned']>) {
         const [file, args, { cwd, env, timeout }] = this.spawned(...call);
-        return run([file, ...args], { cwd, env, extendEnv: false }).pipe(Effect.timeout(timeout), Runtime);
+        return Runtime(run([file, ...args], { cwd, env, extendEnv: false }).pipe(Effect.timeout(timeout)));
     }
 
     // --- [GRAPH]

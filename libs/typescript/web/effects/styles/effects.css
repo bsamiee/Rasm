@@ -28,12 +28,19 @@
 
     [data-effect='connector'] > * * { position: absolute; inset: 0; }
 
-    [data-effect='shader'] { content-visibility: visible; }
+    [data-effect='shader'] {
+        content-visibility: visible;
+
+        > * { inset: 0; }
+    }
+
+    [data-effect='shader'] > * > canvas + * { position: absolute; inset: 0; opacity: 0; }
+
+    :where([data-effect='shader'] > * > canvas + * > *) { position: absolute; inline-size: 100%; block-size: 100%; object-fit: cover; }
 
     [data-effect='shader'] > * > canvas {
         inline-size: 100%;
         block-size: 100%;
-        transition: --shader-ramp 1ms, --motion-ambient 1ms allow-discrete;
 
         &:not([data-drawn]) { background: var(--shader-fallback, none); }
     }

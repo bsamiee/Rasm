@@ -3,7 +3,8 @@ import { assertSome } from '@effect/vitest/utils';
 import { ConformanceReport } from '@rasm/pdf/conformance/report';
 import { Document } from '@rasm/pdf/document';
 import { Metadata } from '@rasm/pdf/interchange/metadata';
-import { DateTime, Effect, Schema } from 'effect';
+import { DateTime, Effect, Schema, Struct } from 'effect';
+import { vi } from 'vitest';
 import { qpdf } from '#/qpdf';
 import { samplePdf } from '#/sample-pdf';
 
@@ -29,16 +30,17 @@ const describedBy = Effect.fnUntraced(function* (xmp: string) {
 
 describe('document metadata', () => {
     it.effect.prop(
-        'writes dates to the second in the spelling of each store',
+        'writes dates to the second in the spelling of each store, in a runtime without Temporal as Cloudflare Workers are',
         { second: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 4_102_444_799 })) },
         Effect.fnUntraced(function* ({ second }) {
+            vi.stubGlobal('Temporal', undefined);
             const instant = DateTime.makeUnsafe(second * 1000);
             const spelled = DateTime.formatIso(instant).replace('.000', '');
             const document = yield* samplePdf({});
-            yield* Metadata.write(document, { info: { CreationDate: DateTime.add(instant, { milliseconds: 400 }) } });
+            yield* Metadata.write(document, { info: Struct.Record(['CreationDate', 'ModDate'], DateTime.add(instant, { milliseconds: 400 })), claims: ['vt1'] });
             assert.deepStrictEqual((yield* Metadata.read(document)).info.CreationDate, instant);
             assert.strictEqual(yield* document.use('date', (pdf) => pdf.getTrailer().get('Info', 'CreationDate').asString()), `D:${spelled.replaceAll(/[\-:T]/gv, '')}`);
-            assert.include(yield* packet(document), `<xmp:CreateDate>${spelled}</xmp:CreateDate>`);
+            assert.includeMembers((yield* packet(document)).match(/<(?<name>[\w:]+)>[^<]+<\/\k<name>>/gv) ?? [], [`<xmp:CreateDate>${spelled}</xmp:CreateDate>`, `<pdfvtid:GTS_PDFVTModDate>${spelled}</pdfvtid:GTS_PDFVTModDate>`]);
         }),
         { arbitrary: { runs: 8 } },
     );

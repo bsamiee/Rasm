@@ -71,12 +71,17 @@ const openServerState = Effect.fnUntraced(function* ({
     const last = Record.values(stored)
         .flatMap(({ notices }) => notices.map(Struct.get('sequence')))
         .reduce(Number.max, 0);
+    const isNewest = (id: string, { used }: HandleState) => Effect.map(readable(records.get(id), id), (record) => !Option.exists(record, (kept) => kept.used > used));
     const write = Effect.fnUntraced(
         function* (id: string, state: HandleState) {
             const values = yield* Effect.all(Record.map(yield* Ref.get(persisted), Function.apply(state.values)));
             yield* records.set(id, { ...Struct.pick(state, ['dropped', 'notices', 'calls', 'used']), state: { ...state.pending, ...values }, running: state.running.map(Struct.pick(['call', 'tool'])) });
         },
-        (writing, id) => Effect.catchCause(writing, (cause) => Effect.logWarning('handle not stored', cause).pipe(Effect.annotateLogs({ handle: id }))),
+        (writing, id, state) =>
+            writing.pipe(
+                Effect.when(isNewest(id, state)),
+                Effect.catchCause((cause) => Effect.logWarning('handle not stored', cause).pipe(Effect.annotateLogs({ handle: id }))),
+            ),
         Effect.uninterruptible,
     );
 
@@ -85,7 +90,7 @@ const openServerState = Effect.fnUntraced(function* ({
     const handles = yield* RcMap.make({
         lookup: Effect.fnUntraced(function* (id: string) {
             const [state, fibers] = yield* Effect.all([TxSubscriptionRef.make(HandleState.empty), FiberSet.make()]);
-            const settle = Effect.flatMap(Effect.all([Ref.get(closing), TxSubscriptionRef.get(state)]), ([ends, held]) => (ends ? write(id, held) : Effect.ignore(records.remove(id), { log: 'Warn' })));
+            const settle = Effect.flatMap(Effect.all([Ref.get(closing), TxSubscriptionRef.get(state)]), ([ends, held]) => (ends ? write(id, held) : records.remove(id).pipe(Effect.when(isNewest(id, held)), Effect.ignore({ log: 'Warn' }))));
             yield* Effect.acquireRelease(TxSubscriptionRef.update(live, Record.set(id, state)), () => Effect.andThen(TxSubscriptionRef.update(live, Record.remove(id)), settle));
             yield* TxSubscriptionRef.changesStream(state).pipe(
                 Stream.prepend([HandleState.empty]),
@@ -127,7 +132,7 @@ const openServerState = Effect.fnUntraced(function* ({
         attributes: { [ATTR_RPC_SYSTEM_NAME]: RPC_SYSTEM_NAME_VALUE_JSONRPC },
         cardinalityLimits: { target: targets },
         onSuccess: (value) => (isErrorResult(value) ? { [ATTR_ERROR_TYPE]: ERROR_TYPE_VALUE_OTHER } : {}),
-        onFailure: (error) => (isCodedError(error) ? Struct.Record([ATTR_ERROR_TYPE, ATTR_RPC_STATUS_CODE], String(error.code)) : undefined),
+        onFailure: Function.flow(Cause.squash, (error) => (isCodedError(error) ? Struct.Record([ATTR_ERROR_TYPE, ATTR_RPC_STATUS_CODE], String(error.code)) : undefined)),
     });
     yield* Layer.build(McpServer.middleware((effect, { method, target, payload }) => (payload === undefined ? effect : calls.measure(effect, { [ATTR_RPC_METHOD]: method, target })), { global: true }));
     const argument = Schema.Struct({ handle: Schema.optionalKey(Schema.String.annotate({ description: `Handle from a prior result; omit to start one (resets after ${Duration.format(Duration.fromInputUnsafe(retention))} idle)` })) });

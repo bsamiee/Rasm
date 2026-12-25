@@ -40,7 +40,7 @@ class ApplicationInterface extends Data.Class<{ readonly application: typeof App
 
     readRemainingRows() {
         return Effect.gen({ self: this }, function* () {
-            const collections = Option.toArray(yield* this.current()).flatMap((outline) => outline.unfilled());
+            const collections = Option.toArray(yield* this.current()).flatMap((outline) => outline.partialCollections());
             const reads = yield* Effect.forEach(
                 collections,
                 ({ ref, total = 0 }) =>
@@ -50,11 +50,11 @@ class ApplicationInterface extends Data.Class<{ readonly application: typeof App
                     ),
                 { concurrency: 'unbounded' },
             );
-            const filled = reads.filter(({ read }) => Result.isSuccess(read)).map(Struct.get('ref'));
+            const complete = reads.filter(({ read }) => Result.isSuccess(read)).map(Struct.get('ref'));
             yield* Handle.use((handle) =>
                 handle.update(
                     ApplicationInterface.Current,
-                    Option.map((outline) => outline.fill(filled)),
+                    Option.map((outline) => outline.markRowsRead(complete)),
                 ),
             );
             return reads;
@@ -76,14 +76,14 @@ class ApplicationInterface extends Data.Class<{ readonly application: typeof App
             const { watched, source } = this;
             const { instance } = watched;
             const [client, maps, handle] = yield* Effect.all([AutomationClient, InterfaceMaps, Handle]);
-            const [map, last, linkedSource] = yield* Effect.all([maps.use(watched, Struct.get('present')), this.current(), source], { concurrency: 'unbounded' });
+            const [map, last, linkedSource] = yield* Effect.all([maps.use(watched, Struct.get('get')), this.current(), source], { concurrency: 'unbounded' });
             const isWhole = scope._tag === 'application';
             const within = 'ref' in scope && scope._tag !== 'text' ? Option.flatMap(last, ({ sourcePaths }) => HashMap.get(sourcePaths, scope.ref)) : Option.none();
             const linked = isWhole || Option.isSome(within) ? linkedSource : Option.none();
             const scopes: readonly (typeof InterfaceTree.Scope.Type)[] = [...(isWhole || Option.isNone(linked) ? [scope] : []), ...(isWhole ? [{ _tag: 'menus' as const }] : [])];
             const [accessible = { sequence: Option.match(last, { onNone: () => 0, onSome: Struct.get('sequence') }), elements: [] }, ...menus] = yield* Effect.forEach(
                 scopes,
-                (each) => client.interface({ instance, scope: each, ...(each._tag === 'application' && map.known.pipe(Option.bindTo('known'), Option.getOrUndefined)) }),
+                (each) => client.interface({ instance, scope: each, ...(each._tag === 'application' && map.cachedContainers.pipe(Option.bindTo('known'), Option.getOrUndefined)) }),
                 { concurrency: 'unbounded' },
             );
             const description = yield* linked.pipe(
@@ -94,7 +94,7 @@ class ApplicationInterface extends Data.Class<{ readonly application: typeof App
                 onNone: () => Effect.succeed({ model: accessible, sourcePaths: HashMap.empty<Ref, typeof InterfaceDescription.LocatorPath.Type>() }),
                 onSome: (described) =>
                     Effect.flatMap(
-                        maps.use(watched, ({ modify }) => modify((known) => known.learn(described))),
+                        maps.use(watched, ({ modify }) => modify((known) => known.rememberOptions(described))),
                         (learned) => InterfaceDescription.compose(accessible, learned, (locators) => client.intern({ instance, locators })),
                     ),
             });
@@ -143,12 +143,12 @@ class ApplicationInterface extends Data.Class<{ readonly application: typeof App
     }
 
     #resolveRef(ref: Ref, last: Option.Option<InterfaceOutline>) {
-        const unvisited = Option.gen(function* () {
+        const stale = Option.gen(function* () {
             const outline = yield* last;
-            const { node } = yield* HashMap.get(outline.unvisited, ref);
+            const { node } = yield* HashMap.get(outline.staleNodes, ref);
             return { outline, container: Array.lastNonEmpty(node.containers).ref };
         });
-        return Option.match(unvisited, { onNone: () => this.read(), onSome: ({ outline, container }) => this.#open({ _tag: 'container', ref: container }, outline) }).pipe(Effect.flatMap((outline) => Effect.fromResult(outline.resolve(ref))));
+        return Option.match(stale, { onNone: () => this.read(), onSome: ({ outline, container }) => this.#open({ _tag: 'container', ref: container }, outline) }).pipe(Effect.flatMap((outline) => Effect.fromResult(outline.resolve(ref))));
     }
 
     #resolvePath(path: string) {
