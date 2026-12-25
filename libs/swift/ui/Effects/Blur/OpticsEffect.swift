@@ -4,6 +4,7 @@ internal import EffectsLayout
 internal import Foundation
 internal import ImagingLayout
 internal import Interface
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import ShadingLayout
@@ -53,7 +54,7 @@ public struct Aperture: Hashable, Sendable {
     }
 }
 
-public enum OpticsEffect: DrawnEffect {
+public enum OpticsEffect {
     public enum ChromaticMode: CaseIterable, Sendable {
         case radial
         case directional
@@ -64,108 +65,252 @@ public enum OpticsEffect: DrawnEffect {
         case drag
     }
 
-    case bokehDoF(
-        circleOfConfusion: Varying = 0.006, aperture: Aperture = Aperture(blades: 6, rotation: .degrees(60), roundness: 1), fringe: CGFloat = 0, highlightBoost: CGFloat = 0, catEye: CGFloat = 0,
-        swirl: Angle = .zero)
-    case velocityMotionBlur(source: Velocity = .authored(CGVector(dx: 0.04, dy: 0)), shutter: Double = 0.5, taper: CGFloat = 0.5)
-    case anisotropicKuwahara(radius: Varying = Varying(14.0 / 1080), uniformity: CGFloat = 10 / 1080, sharpness: CGFloat = 8, eccentricity: CGFloat = 1)
-    case adaptiveSharpen(strength: CGFloat = 0.5, radius: CGFloat = 1 / 1080, contrast: ClosedRange<Float>? = 0.2...0.85)
-    case bilateral(sigma: CGFloat = 0.14, stepPixels: CGFloat = 1.5)
-    case diffractionPSF(
-        radius: CGFloat = 32 / 1080, aperture: Aperture = Aperture(blades: 6, rotation: .degrees(60), roundness: 0), threshold: CGFloat = 0, intensity: CGFloat = 1, spectralSpread: Double = 1,
-        core: CGFloat = 2 / 1080)
-    case chromaticFringe(separation: CGFloat = 4, angle: Angle = .zero, mode: ChromaticMode = .radial, order: CGFloat = 2)
+    // --- [EFFECTS]
 
-    public var drivers: EffectDriver {
-        switch self {
-        case .velocityMotionBlur(.drag, _, _): .drag
-        case .bokehDoF(let radius, _, _, _, _, _), .anisotropicKuwahara(let radius, _, _, _): radius.follows?.drivers ?? []
-        case .velocityMotionBlur(.authored, _, _), .adaptiveSharpen, .bilateral, .diffractionPSF, .chromaticFringe: []
+    @MemberwiseInit(.public) public struct BokehDoF: DrawnEffect {
+        public var circleOfConfusion: Varying = 0.006
+        public var aperture: Aperture = Aperture(blades: 6, rotation: .degrees(60), roundness: 1)
+        public var fringe: CGFloat = 0
+        public var highlightBoost: CGFloat = 0
+        public var catEye: CGFloat = 0
+        public var swirl: Angle = .zero
+
+        public var drivers: EffectDriver { circleOfConfusion.follows?.drivers ?? [] }
+
+        public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
+            let iris = aperture.record
+            let record = BokehBlurRecord(
+                radius: circleOfConfusion.record(at: context.time, scale: size.shortSide), iris: iris, fringe: Float(min(max(fringe, -0.5), 0.5)), highlights: Float(max(0, highlightBoost)),
+                taps: Float(budget.maxBlurTaps + 5), catEye: Float(min(max(0, catEye), 1)), swirl: Float(swirl.radians))
+            return EffectDraw(
+                OpticsFunction.bokeh, record, images: [circleOfConfusion.follows?.picture(in: size)?.image], reach: .square(abs(record.radius.value) / min(1, iris.squeeze)))
+        }
+
+        public func encode(
+            source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+        ) throws(RenderingError) {
+            let (record, maximum) = try OpticsEffect.radius(circleOfConfusion, source: source, image: image, context: context)
+            let settings = BokehGatherParameters(
+                iris: aperture.record, fringe: Float(min(max(fringe, -0.5), 0.5)), cap: maximum, channelScale: SIMD4(repeating: 1), catEye: Float(min(max(0, catEye), 1)), swirl: Float(swirl.radians),
+                highlights: Float(max(0, highlightBoost)), border: .clamp, depth: .init())
+            try OpticsEffect.filter(Self.self, source: source, image: image, destination: destination, context: context, session: session, into: &graph) {
+                input, output, graph throws(RenderingError) in
+                let coverage = try OpticsEffect.radii(like: source, session: session, in: graph)
+                let encoding = context.destination.stored(in: source.pixelFormat).displayEncoding
+                let frame = EffectFrameRecord(pixel: Float(context.pixelLength), encoding: encoding, size: Int32(MemoryLayout<VaryingRecord>.size))
+                let radii = EffectLibrary.pass("bokeh_radius", textures: [coverage, source, image], buffers: [.value(frame), .value(record)])
+                let levels = try BokehLevels(settings, width: input.width, height: input.height, isUniform: record.coverage.kind == .constant) { descriptor throws(RenderingError) in
+                    try graph.texture(descriptor, label: "Bokeh.Level")
+                }
+                return try [radii] + ImageOptics.bokeh(input, radius: coverage, settings: settings, into: output, signedRadii: false, levels: levels)
+            }
+        }
+    }
+
+    @MemberwiseInit(.public) public struct VelocityMotionBlur: DrawnEffect {
+        public var source: Velocity = .authored(CGVector(dx: 0.04, dy: 0))
+        public var shutter: Double = 0.5
+        public var taper: CGFloat = 0.5
+
+        public var drivers: EffectDriver { source == .drag ? .drag : [] }
+
+        public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
+            let velocity: SIMD2<Float> =
+                switch source {
+                case .authored(let velocity): SIMD2(Float(velocity.dx), Float(velocity.dy)) * Float(size.shortSide)
+                case .drag: SIMD2(Float(context.interaction.velocity.dx), Float(context.interaction.velocity.dy))
+                }
+            let record = MotionBlurRecord(velocity: velocity, shutter: Float(min(max(shutter, 0), 2)), taper: Float(min(max(0, taper), 1)), taps: Float(max(1, budget.maxBlurTaps)))
+            let travel = record.velocity * (record.shutter * 0.5)
+            return EffectDraw(OpticsFunction.motion, record, reach: CGSize(width: CGFloat(abs(travel.x)), height: CGFloat(abs(travel.y))))
+        }
+    }
+
+    @MemberwiseInit(.public) public struct AnisotropicKuwahara: DrawnEffect {
+        public var radius: Varying = Varying(14.0 / 1080)
+        public var uniformity: CGFloat = 10 / 1080
+        public var sharpness: CGFloat = 8
+        public var eccentricity: CGFloat = 1
+
+        public var drivers: EffectDriver { radius.follows?.drivers ?? [] }
+
+        public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+            let record = KuwaharaRecord(
+                radius: radius.record(at: context.time, scale: size.shortSide), sharpness: Float(min(max(sharpness, 1), 16)), eccentricity: Float(min(max(0, eccentricity), 2)))
+            let support = abs(record.radius.value) * (1 + record.eccentricity)
+            return EffectDraw(OpticsFunction.kuwahara, record, images: [radius.follows?.picture(in: size)?.image], reach: .square(max(support, 1.5)))
+        }
+
+        public func encode(
+            source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+        ) throws(RenderingError) {
+            let (record, maximum) = try OpticsEffect.radius(radius, source: source, image: image, context: context)
+            try OpticsEffect.filter(Self.self, source: source, image: image, destination: destination, context: context, session: session, into: &graph) {
+                input, output, graph throws(RenderingError) in
+                let follows = record.coverage.kind == .constant ? nil : radius.follows
+                let field = try follows.map { authored throws(RenderingError) in
+                    let coverage = try OpticsEffect.radii(like: source, session: session, in: graph)
+                    let working = context.withTime(context.time, destination: context.destination.stored(in: source.pixelFormat))
+                    try authored.draw(in: working.size(of: coverage), context: working, budget: budget).encode(source: source, destination: coverage, context: working, into: &graph, image: image)
+                    return coverage
+                }
+                let constant = record.coverage.inverted != 0 ? 1 - record.coverage.shape.x : record.coverage.shape.x
+                let fixed = abs(record.least + (1 - record.least) * min(max(0, constant), 1))
+                return try ImageKuwahara.sectors(
+                    radius: field == nil ? maximum * fixed : maximum, uniformity: Float(max(0, uniformity) * Double(min(source.width, source.height)) / 3),
+                    sharpness: Float(min(max(sharpness, 1), 16)), eccentricity: Float(min(max(0, eccentricity), 2)), coverage: field, least: record.least
+                ).passes(from: input, into: output)
+            }
+        }
+    }
+
+    @MemberwiseInit(.public) public struct AdaptiveSharpen: DrawnEffect {
+        public var strength: CGFloat = 0.5
+        public var radius: CGFloat = 1 / 1080
+        public var contrast: ClosedRange<Float>? = 0.2...0.85
+
+        public func draw(in size: CGSize, context _: EffectContext, budget _: EffectBudget) -> EffectDraw {
+            let luminance = Gamut.sRGB.luminanceWeights
+            let record = AdaptiveSharpenParameters(
+                luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z), amount: Float(min(max(strength, 0), 2)), radius: Float(max(radius, 0) * size.shortSide),
+                onset: max(0, contrast?.lowerBound ?? .greatestFiniteMagnitude), ceiling: max(0, contrast?.upperBound ?? .greatestFiniteMagnitude))
+            return EffectDraw(OpticsFunction.sharpen, record, reach: .square(record.radius))
+        }
+    }
+
+    @MemberwiseInit(.public) public struct Bilateral: DrawnEffect {
+        public var sigma: CGFloat = 0.14
+        public var stepPixels: CGFloat = 1.5
+
+        public func draw(in _: CGSize, context _: EffectContext, budget _: EffectBudget) -> EffectDraw {
+            let record = BilateralRecord(sigma: Float(max(0.02, sigma)), step: Float(min(max(stepPixels, 0.5), 3)))
+            return EffectDraw(OpticsFunction.bilateral, record, reach: .square(record.step))
+        }
+    }
+
+    @MemberwiseInit(.public) public struct DiffractionPSF: DrawnEffect {
+        public var radius: CGFloat = 32 / 1080
+        public var aperture: Aperture = Aperture(blades: 6, rotation: .degrees(60), roundness: 0)
+        public var threshold: CGFloat = 0
+        public var intensity: CGFloat = 1
+        public var spectralSpread: Double = 1
+        public var core: CGFloat = 2 / 1080
+
+        public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
+            let shortSide = size.shortSide
+            let sides = min(max(aperture.blades, 3), 12)
+            let rays = sides.isMultiple(of: 2) ? sides : 2 * sides
+            let reach = Double(max(0, radius)) * shortSide
+            let count = Int(min(Double(budget.maxBlurTaps), ceil(reach / (2 * context.pixelLength))))
+            let step = reach / Double(max(1, count))
+            let width = max(Double(core) * shortSide, context.pixelLength)
+            let strength = Float(max(0, intensity)) / Float(rays)
+            let wedges = (0..<sides).map { edge in
+                let turn = Double(edge) * 2 * .pi / Double(sides)
+                return SIMD2(cos(turn), sin(turn) * tan(.pi / Double(sides)))
+            }
+            func power(_ frequency: Double) -> Float {
+                let amplitude = wedges.reduce(SIMD2<Double>.zero) { sum, edge in
+                    let phase = frequency * edge.x
+                    let sweep = frequency * edge.y
+                    let slit = sweep == 0 ? 1 : sin(sweep) / sweep
+                    return sum + SIMD2(cos(phase), sin(phase)) * (edge.x * slit)
+                }
+                let normalized = amplitude * (2 / (frequency * Double(sides)))
+                return Float((normalized * normalized).sum())
+            }
+            let spectrum = SIMD3(656.28, 546.07, 486.13)
+            let scale = SIMD3<Double>(repeating: 1) + (spectrum / spectrum.y - 1) * min(max(0, spectralSpread), 1)
+            let profile = (0..<count).map { index in
+                let distance = (Double(index) + 0.5) * step
+                let frequency = SIMD3(repeating: .pi * distance / width) / scale
+                return SIMD3(power(frequency.x), power(frequency.y), power(frequency.z))
+            }
+            let total = profile.reduce(SIMD3<Float>(repeating: .leastNormalMagnitude), +)
+            let samples = profile.enumerated().map { index, energy in SIMD4(energy / total * strength, Float((Double(index) + 0.5) * step)) }
+            let axes = (0..<rays).map { index in
+                let angle = aperture.rotation.radians + Double(index) * 2 * .pi / Double(rays)
+                return SIMD4(Float(cos(angle)), Float(sin(angle)), 0, 0)
+            }
+            let record = DiffractionRecord(rays: UInt32(rays), taps: UInt32(count), threshold: Float(max(0, threshold)))
+            return EffectDraw(OpticsFunction.diffraction, record, payload: Data(elements: samples + axes), reach: .square(Float(reach)))
+        }
+
+        public func encode(
+            source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
+        ) throws(RenderingError) {
+            try OpticsEffect.filter(Self.self, source: source, image: image, destination: destination, context: context, session: session, into: &graph) {
+                input, output, graph throws(RenderingError) in
+                let shortPixels = Double(min(source.width, source.height))
+                let isDisplayP3 = context.destination.stored(in: source.pixelFormat).linear.displayEncoding == .linearDisplayP3
+                return try OpticsEffect.diffract(
+                    input, into: output, radius: radius * CGFloat(shortPixels), aperture: aperture, threshold: Float(max(0, threshold)), intensity: Float(max(0, intensity)),
+                    spectralSpread: min(max(0, spectralSpread), 1), core: max(Double(core) * shortPixels, 1), displayP3: isDisplayP3, session: session, graph: &graph)
+            }
+        }
+    }
+
+    @MemberwiseInit(.public) public struct ChromaticFringe: DrawnEffect {
+        public var separation: CGFloat = 4
+        public var angle: Angle = .zero
+        public var mode: ChromaticMode = .radial
+        public var order: CGFloat = 2
+
+        public func draw(in _: CGSize, context _: EffectContext, budget: EffectBudget) -> EffectDraw {
+            let axis = SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians)))
+            let record = ChromaticFringeRecord(axis: mode == .radial ? .zero : axis, separation: Float(separation), order: Float(max(0, order)), taps: Float(max(1, budget.maxBlurTaps)))
+            let reach = abs(record.separation) * (mode == .radial ? SIMD2(repeating: 1) : SIMD2(abs(axis.x), abs(axis.y)))
+            return EffectDraw(OpticsFunction.fringe, record, reach: CGSize(width: CGFloat(reach.x), height: CGFloat(reach.y)))
         }
     }
 
     // --- [ENCODING]
 
-    public func encode(
-        source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(RenderingError) {
-        let radius: Varying?
-        switch self {
-        case .bokehDoF(let value, _, _, _, _, _) where isEnabled(context: context, budget: budget): radius = value
-        case .anisotropicKuwahara(let value, _, _, _) where isEnabled(context: context, budget: budget): radius = value
-        case .diffractionPSF where isEnabled(context: context, budget: budget): radius = nil
-        default:
-            let effect = isEnabled(context: context, budget: budget) ? draw(in: context.size(of: destination), context: context, budget: budget) : .unchanged
-            try effect.encode(source: source, destination: destination, context: context, into: &graph, image: image)
-            return
-        }
+    private static func radius(
+        _ radius: Varying, source: any MTLTexture, image: (any MTLTexture)?, context: EffectContext
+    ) throws(RenderingError) -> (record: VaryingRecord, maximum: Float) {
         let pixel = Float(context.pixelLength)
-        let device = graph.commandQueue.device
-        try destination.validateWrite(inputs: [source] + (image.map { [$0] } ?? []), device: device)
-        try RenderingError.require(pixel.isFinite && pixel > 0, .parameters)
-        try RenderingError.require(session.device === device, .sameDevice)
+        let record = radius.record(at: context.time, scale: Double(min(source.width, source.height)) * Double(pixel))
+        let maximum = abs(record.value) / pixel
+        try RenderingError.require(maximum.isFinite && maximum < Float(source.device.maximumTexture2DExtent), .parameters)
+        try RenderingError.require(radius.follows?.readsPicture != true || image != nil, .requiredInput)
+        return (record, maximum)
+    }
 
+    private static func radii(like source: any MTLTexture, session: ComputeEffectSession, in graph: borrowing PassGraph) throws(RenderingError) -> any MTLTexture {
+        try session.resources(of: VaryingRecord.self, for: (source.width, source.height), in: graph) { allocator throws(RenderingError) in
+            try allocator.texture(width: source.width, height: source.height, pixelFormat: .r32Float, label: "Optics.Radius")
+        }
+    }
+
+    private static func filter<Owner>(
+        _: Owner.Type, source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph,
+        _ passes: (_ input: any MTLTexture, _ output: any MTLTexture, inout PassGraph) throws(RenderingError) -> [Pass]
+    ) throws(RenderingError) {
+        let device = graph.commandQueue.device
+        try destination.validateWrite(inputs: [source, image].compactMap(\.self), device: device)
+        try RenderingError.require(session.device === device, .sameDevice)
         let color = context.destination.stored(in: source.pixelFormat)
         let target = context.destination.stored(in: destination.pixelFormat)
-        let encoding = color.displayEncoding
-        let targetEncoding = target.displayEncoding
-        let (width, height) = (source.width, source.height)
-        let importSource = color != color.linear
-        let resolve = target != color.linear
-        let textures = try session.resources(of: Self.self, for: (width, height, importSource, resolve, radius != nil), in: graph) { allocator throws(RenderingError) in
+        let (width, height, isEncoded, needsEncoding) = (source.width, source.height, color != color.linear, target != color.linear)
+        let linear = try session.resources(of: Owner.self, for: (width, height, isEncoded, needsEncoding), in: graph) { allocator throws(RenderingError) in
             let format = PixelContract.sdr.pixelFormat(for: .intermediate)
-            let input = importSource ? try allocator.texture(width: width, height: height, pixelFormat: format, label: "Optics.Source") : nil
-            let filtered = resolve ? try allocator.texture(width: width, height: height, pixelFormat: format, label: "Optics.Filtered") : nil
-            let coverage = radius == nil ? nil : try allocator.texture(width: width, height: height, pixelFormat: .r32Float, label: "Optics.Radius")
-            return (input: input, filtered: filtered, coverage: coverage)
+            return (
+                input: isEncoded ? try allocator.texture(width: width, height: height, pixelFormat: format, label: "Optics.Source") : nil,
+                output: needsEncoding ? try allocator.texture(width: width, height: height, pixelFormat: format, label: "Optics.Filtered") : nil
+            )
         }
-        let input = textures.input ?? source
-        let output = textures.filtered ?? destination
-        let imported = textures.input.map { texture in EffectLibrary.pass("blur_import_source", textures: [texture, source], buffers: [.value(BlurImportRecord(origin: .zero, encoding: encoding))]) }
-        let presented = textures.filtered.map { texture in EffectLibrary.pass("blur_resolve", textures: [destination, texture], buffers: [.value(color.linear.displayEncoding), .value(targetEncoding)])
+        let imported = linear.input.map { texture in
+            EffectLibrary.pass("blur_import_source", textures: [texture, source], buffers: [.value(BlurImportRecord(origin: .zero, encoding: color.displayEncoding))])
         }
-        let filtering: [Pass]
-        let shortPixels = Double(min(width, height))
-        let shortSide = shortPixels * Double(pixel)
-        switch (self, radius, textures.coverage) {
-        case (.bokehDoF(_, let aperture, let fringe, let highlights, let catEye, let swirl), let radius?, let coverage?):
-            let record = radius.record(at: context.time, scale: shortSide)
-            let maximum = abs(record.value) / pixel
-            try RenderingError.require(maximum.isFinite && maximum < Float(device.maximumTexture2DExtent), .parameters)
-            try RenderingError.require(radius.follows?.picture == nil || image != nil, .requiredInput)
-            let frame = EffectFrameRecord(pixel: pixel, encoding: encoding, size: Int32(MemoryLayout<VaryingRecord>.size))
-            let radii = EffectLibrary.pass("bokeh_radius", textures: [coverage, source, image], buffers: [.value(frame), .value(record)])
-            let settings = BokehGatherParameters(
-                iris: aperture.record, fringe: Float(min(max(fringe, -0.5), 0.5)), cap: maximum, channelScale: SIMD4(repeating: 1), catEye: Float(min(max(0, catEye), 1)), swirl: Float(swirl.radians),
-                highlights: Float(max(0, highlights)), border: .clamp, depth: .init())
-            filtering = [radii] + (try Self.defocus(input, radius: coverage, settings: settings, into: output, varying: record.coverage.kind != .constant, session: session, graph: &graph))
-        case (.anisotropicKuwahara(_, let uniformity, let sharpness, let eccentricity), let radius?, let coverage?):
-            let record = radius.record(at: context.time, scale: shortSide)
-            let maximum = abs(record.value) / pixel
-            try RenderingError.require(maximum.isFinite && maximum < Float(device.maximumTexture2DExtent), .parameters)
-            try RenderingError.require(radius.follows?.picture == nil || image != nil, .requiredInput)
-            let follows = record.coverage.kind == .constant ? nil : radius.follows
-            let field = try follows.map { authored throws(RenderingError) in
-                let working = context.withTime(context.time, destination: color)
-                try authored.draw(in: working.size(of: coverage), context: working, budget: budget).encode(source: source, destination: coverage, context: working, into: &graph, image: image)
-                return coverage
-            }
-            let constant = record.coverage.inverted != 0 ? 1 - record.coverage.shape.x : record.coverage.shape.x
-            let fixed = abs(record.least + (1 - record.least) * min(max(0, constant), 1))
-            filtering = try ImageKuwahara.sectors(
-                radius: field == nil ? maximum * fixed : maximum, uniformity: Float(max(0, uniformity) * shortPixels / 3), sharpness: Float(min(max(sharpness, 1), 16)),
-                eccentricity: Float(min(max(0, eccentricity), 2)), coverage: field, least: record.least
-            ).passes(from: input, into: output)
-        case (.diffractionPSF(let reach, let aperture, let threshold, let intensity, let spectralSpread, let core), nil, nil):
-            filtering = try Self.diffract(
-                input, into: output, radius: reach * CGFloat(shortPixels), aperture: aperture, threshold: Float(max(0, threshold)), intensity: Float(max(0, intensity)),
-                spectralSpread: min(max(0, spectralSpread), 1), core: max(Double(core) * shortPixels, 1), displayP3: color.linear.displayEncoding == .linearDisplayP3, session: session, graph: &graph)
-        default: throw .unmet(.effectCase)
+        let presented = linear.output.map { texture in
+            EffectLibrary.pass("blur_resolve", textures: [destination, texture], buffers: [.value(color.linear.displayEncoding), .value(target.displayEncoding)])
         }
+        let filtering = try passes(linear.input ?? source, linear.output ?? destination, &graph)
         try EffectLibrary.encode([imported].compactMap(\.self) + filtering + [presented].compactMap(\.self), into: &graph)
     }
 
-    private static func diffract(
+    fileprivate static func diffract(
         _ source: any MTLTexture, into destination: any MTLTexture, radius: CGFloat, aperture: Aperture, threshold: Float, intensity: Float, spectralSpread: Double, core: Double, displayP3: Bool,
         session: ComputeEffectSession, graph: inout PassGraph
     ) throws(RenderingError) -> [Pass] {
@@ -282,123 +427,16 @@ public enum OpticsEffect: DrawnEffect {
             }()
         }
     }
-
-    private static func defocus(
-        _ source: any MTLTexture, radius: any MTLTexture, settings: BokehGatherParameters, into destination: any MTLTexture, varying: Bool, session: ComputeEffectSession, graph: inout PassGraph
-    ) throws(RenderingError) -> [Pass] {
-        let (width, height) = (source.width, source.height)
-        let extent = settings.cap * settings.iris.maximumRadius
-        let levels = Int.bitWidth - min(width, height).leadingZeroBitCount - 1
-        let reduction = Int(min(Float(max(0, levels - 6)), ceil(log2(max(1, extent / 5)))))
-        switch reduction {
-        case ...0: return try ImageOptics.bokeh(source, radius: radius, settings: settings, into: destination, signedRadii: false)
-        default:
-            let finer = varying ? max(1, reduction - 1) : reduction
-            let workspace = try session.resources(of: BokehGatherParameters.self, for: (width, height, reduction, finer), in: graph) { allocator throws(RenderingError) in
-                let color = try allocator.pyramid(width: width / 2, height: height / 2, pixelFormat: .rgba16Float, levels: reduction)
-                let radii = try allocator.pyramid(width: width / 2, height: height / 2, pixelFormat: .r32Float, levels: reduction)
-                let filtered = try (finer...reduction).map { level throws(RenderingError) in
-                    try allocator.texture(width: width >> level, height: height >> level, pixelFormat: .rgba16Float, label: "Bokeh.Defocus")
-                }
-                return (color: color, radii: radii, filtered: filtered)
-            }
-            graph.residency.retain(workspace.color.texture)
-            graph.residency.retain(workspace.radii.texture)
-            let colors = [source] + workspace.color.levels
-            let radii = [radius] + workspace.radii.levels
-            let decimated = (0..<reduction).map { index in Pass("bokeh_reduce", bindings: Pass.bindings([colors[index + 1], radii[index + 1], colors[index], radii[index]]), library: .rendering) }
-            let gathered = try zip(finer...reduction, workspace.filtered).map { level, result throws(RenderingError) -> [Pass] in
-                let reducedColor = colors[level]
-                let reducedRadius = radii[level]
-                var scaled = settings
-                let cap = settings.cap * (Float(reducedColor.height) / Float(height))
-                scaled.cap = level < reduction ? min(cap, 5 / settings.iris.maximumRadius) : cap
-                return try ImageOptics.bokeh(reducedColor, radius: reducedRadius, settings: scaled, into: result, signedRadii: false)
-            }
-            let resolved = Pass(
-                "bokeh_resolve", bindings: Pass.bindings([destination, source, radius, workspace.filtered[0], workspace.filtered[reduction - finer]], buffers: [.value(settings.channelScale)]),
-                library: .rendering)
-            return decimated + gathered.flatMap(\.self) + [resolved]
-        }
-    }
-
-    // --- [DRAWING]
-
-    public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
-        let shortSide = Double(max(1, min(size.width, size.height)))
-        switch self {
-        case .bokehDoF(let circleOfConfusion, let aperture, let fringe, let highlightBoost, let catEye, let swirl):
-            let iris = aperture.record
-            let record = BokehBlurRecord(
-                radius: circleOfConfusion.record(at: context.time, scale: shortSide), iris: iris, fringe: Float(min(max(fringe, -0.5), 0.5)), highlights: Float(max(0, highlightBoost)),
-                taps: Float(budget.maxBlurTaps + 5), catEye: Float(min(max(0, catEye), 1)), swirl: Float(swirl.radians))
-            return EffectDraw(OpticsFunction.bokeh, record, images: [circleOfConfusion.follows?.picture?.image], reach: Self.square(abs(record.radius.value) / min(1, iris.squeeze)))
-        case .velocityMotionBlur(let source, let shutter, let taper):
-            let velocity: SIMD2<Float> =
-                switch source {
-                case .authored(let velocity): SIMD2(Float(velocity.dx), Float(velocity.dy)) * Float(shortSide)
-                case .drag: SIMD2(Float(context.interaction.velocity.dx), Float(context.interaction.velocity.dy))
-                }
-            let record = MotionBlurRecord(velocity: velocity, shutter: Float(min(max(shutter, 0), 2)), taper: Float(min(max(0, taper), 1)), taps: Float(max(1, budget.maxBlurTaps)))
-            let travel = record.velocity * (record.shutter * 0.5)
-            return EffectDraw(OpticsFunction.motion, record, reach: CGSize(width: CGFloat(abs(travel.x)), height: CGFloat(abs(travel.y))))
-        case .anisotropicKuwahara(let radius, _, let sharpness, let eccentricity):
-            let record = KuwaharaRecord(radius: radius.record(at: context.time, scale: shortSide), sharpness: Float(min(max(sharpness, 1), 16)), eccentricity: Float(min(max(0, eccentricity), 2)))
-            let support = abs(record.radius.value) * (1 + record.eccentricity)
-            return EffectDraw(OpticsFunction.kuwahara, record, images: [radius.follows?.picture?.image], reach: Self.square(max(support, 1.5)))
-        case .adaptiveSharpen(let strength, let radius, let contrast):
-            let luminance = Gamut.sRGB.luminanceWeights
-            let record = AdaptiveSharpenParameters(
-                luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z), amount: Float(min(max(strength, 0), 2)), radius: Float(max(radius, 0) * shortSide),
-                onset: max(0, contrast?.lowerBound ?? .greatestFiniteMagnitude), ceiling: max(0, contrast?.upperBound ?? .greatestFiniteMagnitude))
-            return EffectDraw(OpticsFunction.sharpen, record, reach: Self.square(record.radius))
-        case .bilateral(let sigma, let stepPixels):
-            let record = BilateralRecord(sigma: Float(max(0.02, sigma)), step: Float(min(max(stepPixels, 0.5), 3)))
-            return EffectDraw(OpticsFunction.bilateral, record, reach: Self.square(record.step))
-        case .diffractionPSF(let radius, let aperture, let threshold, let intensity, let spread, let core):
-            let sides = min(max(aperture.blades, 3), 12)
-            let rays = sides.isMultiple(of: 2) ? sides : 2 * sides
-            let reach = Double(max(0, radius)) * shortSide
-            let count = Int(min(Double(budget.maxBlurTaps), ceil(reach / (2 * context.pixelLength))))
-            let step = reach / Double(max(1, count))
-            let width = max(Double(core) * shortSide, context.pixelLength)
-            let strength = Float(max(0, intensity)) / Float(rays)
-            let wedges = (0..<sides).map { edge in
-                let turn = Double(edge) * 2 * .pi / Double(sides)
-                return SIMD2(cos(turn), sin(turn) * tan(.pi / Double(sides)))
-            }
-            func power(_ frequency: Double) -> Float {
-                let amplitude = wedges.reduce(SIMD2<Double>.zero) { sum, edge in
-                    let phase = frequency * edge.x
-                    let sweep = frequency * edge.y
-                    let slit = sweep == 0 ? 1 : sin(sweep) / sweep
-                    return sum + SIMD2(cos(phase), sin(phase)) * (edge.x * slit)
-                }
-                let normalized = amplitude * (2 / (frequency * Double(sides)))
-                return Float((normalized * normalized).sum())
-            }
-            let spectrum = SIMD3(656.28, 546.07, 486.13)
-            let scale = SIMD3<Double>(repeating: 1) + (spectrum / spectrum.y - 1) * min(max(0, spread), 1)
-            let profile = (0..<count).map { index in
-                let distance = (Double(index) + 0.5) * step
-                let frequency = SIMD3(repeating: .pi * distance / width) / scale
-                return SIMD3(power(frequency.x), power(frequency.y), power(frequency.z))
-            }
-            let total = profile.reduce(SIMD3<Float>(repeating: .leastNormalMagnitude), +)
-            let samples = profile.enumerated().map { index, energy in SIMD4(energy / total * strength, Float((Double(index) + 0.5) * step)) }
-            let axes = (0..<rays).map { index in
-                let angle = aperture.rotation.radians + Double(index) * 2 * .pi / Double(rays)
-                return SIMD4(Float(cos(angle)), Float(sin(angle)), 0, 0)
-            }
-            let record = DiffractionRecord(rays: UInt32(rays), taps: UInt32(count), threshold: Float(max(0, threshold)))
-            return EffectDraw(OpticsFunction.diffraction, record, payload: Data(elements: samples + axes), reach: Self.square(Float(reach)))
-        case .chromaticFringe(let separation, let angle, let mode, let order):
-            let axis = SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians)))
-            let record = ChromaticFringeRecord(axis: mode == .radial ? .zero : axis, separation: Float(separation), order: Float(max(0, order)), taps: Float(max(1, budget.maxBlurTaps)))
-            let reach = abs(record.separation) * (mode == .radial ? SIMD2(repeating: 1) : SIMD2(abs(axis.x), abs(axis.y)))
-            return EffectDraw(OpticsFunction.fringe, record, reach: CGSize(width: CGFloat(reach.x), height: CGFloat(reach.y)))
-        }
-    }
-
-    private static func square(_ side: Float) -> CGSize { CGSize(width: CGFloat(side), height: CGFloat(side)) }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension CGSize { fileprivate var shortSide: Double { max(1, min(width, height)) } }
+
+extension SurfaceEffect where Self == OpticsEffect.BokehDoF { public static var bokehDoF: Self { Self() } }
+extension SurfaceEffect where Self == OpticsEffect.VelocityMotionBlur { public static var velocityMotionBlur: Self { Self() } }
+extension SurfaceEffect where Self == OpticsEffect.AnisotropicKuwahara { public static var anisotropicKuwahara: Self { Self() } }
+extension SurfaceEffect where Self == OpticsEffect.AdaptiveSharpen { public static var adaptiveSharpen: Self { Self() } }
+extension SurfaceEffect where Self == OpticsEffect.Bilateral { public static var bilateral: Self { Self() } }
+extension SurfaceEffect where Self == OpticsEffect.DiffractionPSF { public static var diffractionPSF: Self { Self() } }
+extension SurfaceEffect where Self == OpticsEffect.ChromaticFringe { public static var chromaticFringe: Self { Self() } }

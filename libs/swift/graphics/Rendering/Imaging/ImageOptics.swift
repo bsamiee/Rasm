@@ -59,6 +59,43 @@ extension IrisParameters {
     fileprivate var isUsable: Bool { circumradius.isFinite && circumradius > 0 && squeeze.isFinite && squeeze > 0 }
 }
 
+public struct BokehLevels: Sendable {
+    private static let widestGather: Float = 5
+
+    fileprivate let colors: [any MTLTexture]
+    fileprivate let radii: [any MTLTexture]
+    fileprivate let depths: [any MTLTexture]
+    fileprivate let gathered: [any MTLTexture]
+
+    fileprivate var finest: Int { colors.count - gathered.count }
+
+    public init(
+        _ settings: BokehGatherParameters, width: Int, height: Int, isUniform: Bool = false, hasDepth: Bool = false, texture: (MTLTextureDescriptor) throws(RenderingError) -> any MTLTexture
+    ) throws(RenderingError) {
+        let widest = max(1, settings.reach / Self.widestGather)
+        let deepest = max(0, Int.bitWidth - min(width, height).leadingZeroBitCount - 7)
+        let count = widest.isFinite ? min(deepest, Int(log2(widest).rounded(.up))) : 0
+        func surface(_ level: Int, _ format: MTLPixelFormat) throws(RenderingError) -> any MTLTexture {
+            let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: max(1, width >> level), height: max(1, height >> level), mipmapped: false)
+            descriptor.storageMode = .private
+            descriptor.usage = [.shaderRead, .shaderWrite]
+            return try texture(descriptor)
+        }
+        let levels = (0..<count).map { index in index + 1 }
+        colors = try levels.map { level throws(RenderingError) in try surface(level, .rgba16Float) }
+        radii = try levels.map { level throws(RenderingError) in try surface(level, .r32Float) }
+        depths = try (hasDepth ? levels : []).map { level throws(RenderingError) in try surface(level, .r32Float) }
+        gathered = try levels.suffix(isUniform ? 1 : 2).map { level throws(RenderingError) in try surface(level, .rgba16Float) }
+    }
+
+    fileprivate func cap(at level: Int, height: Int, settings: BokehGatherParameters) -> Float {
+        let scaled = settings.cap * (Float(colors[level].height) / Float(height))
+        return level < colors.count - 1 ? min(scaled, Self.widestGather / (settings.reach / settings.cap)) : scaled
+    }
+}
+
+extension BokehGatherParameters { fileprivate var reach: Float { cap * iris.maximumRadius * channelScale.max() } }
+
 public enum ImageOptics: Sendable {
     public static func bloom(
         _ source: any MTLTexture, into target: any MTLTexture, levels: Int, core: Float = 1, falloff: Float = 0.25, tint: SIMD3<Float> = SIMD3(repeating: 1), outlierSuppressionLevels: Int = 1,
@@ -103,7 +140,7 @@ public enum ImageOptics: Sendable {
 
     public static func bokeh(
         _ source: any MTLTexture, radius: any MTLTexture, settings: BokehGatherParameters, into target: any MTLTexture, minimum: (any MTLTexture)? = nil, smoothedMagnitudes: (any MTLTexture)? = nil,
-        depth: (any MTLTexture)? = nil, signedRadii: Bool = true
+        depth: (any MTLTexture)? = nil, signedRadii: Bool = true, levels provided: BokehLevels? = nil
     ) throws(RenderingError) -> [Pass] {
         try ImageGPU.requireMatchingExtent([source, radius] + [smoothedMagnitudes, depth].compactMap(\.self), target)
         try RenderingError.require(
@@ -115,18 +152,48 @@ public enum ImageOptics: Sendable {
                 let signed = try ImageGPU.surface(target, format: .r32Float)
                 return ([ImageGPU.kernel("bokeh_radii", into: signed, reading: [radius, smoothed])], signed)
             } ?? ([], radius)
-        let nearest: (passes: [Pass], texture: any MTLTexture) =
-            switch (signedRadii, minimum) {
-            case (false, _): ([], adjusted.radius)
-            case (true, let provided?): ([], provided)
-            case (true, nil): try minimumValue(in: adjusted.radius)
+        func gather(
+            _ source: any MTLTexture, _ radius: any MTLTexture, _ depth: (any MTLTexture)?, _ settings: BokehGatherParameters, minimum: (any MTLTexture)?, into target: any MTLTexture
+        ) throws(RenderingError) -> [Pass] {
+            let nearest: (passes: [Pass], texture: any MTLTexture) =
+                switch (signedRadii, minimum) {
+                case (false, _): ([], radius)
+                case (true, let provided?): ([], provided)
+                case (true, nil): try minimumValue(in: radius)
+                }
+            let reads = [source, radius, nearest.texture]
+            let indirect = depth.map { [$0] } ?? []
+            try ImageGPU.requireDisjoint(reads + indirect, from: target)
+            let record = ImageGPU.attach(settings, [(\.depth, depth)])
+            return nearest.passes + [ImageGPU.kernel("bokeh_gather", into: target, reading: reads, buffers: [.value(record), ImageGPU.origin], indirectReads: indirect)]
+        }
+        let levels =
+            switch provided {
+            case let provided?: provided
+            case nil:
+                try BokehLevels(settings, width: target.width, height: target.height, hasDepth: depth != nil) { descriptor throws(RenderingError) in try target.device.texture(descriptor) }
             }
-        let reads = [source, adjusted.radius, nearest.texture]
-        let indirect = depth.map { [$0] } ?? []
-        try ImageGPU.requireDisjoint(reads + indirect, from: target)
-        let record = ImageGPU.attach(settings, [(\.depth, depth)])
-        let gather = ImageGPU.kernel("bokeh_gather", into: target, reading: reads, buffers: [.value(record), ImageGPU.origin], indirectReads: indirect)
-        return adjusted.passes + nearest.passes + [gather]
+        try RenderingError.require(levels.depths.count == (depth == nil ? 0 : levels.colors.count), .requiredInput)
+        switch (levels.gathered.first, levels.gathered.last) {
+        case (let fine?, let coarse?):
+            let colors = [source] + levels.colors
+            let radii = [adjusted.radius] + levels.radii
+            let depths = depth.map { [$0] + levels.depths } ?? []
+            let reduced = levels.colors.indices.map { index in
+                ImageGPU.kernel(
+                    depth == nil ? "bokeh_reduce" : "bokeh_reduce_guided", into: colors[index + 1], alsoWriting: [radii[index + 1]] + depths.dropFirst(index + 1).prefix(1),
+                    reading: [colors[index], radii[index]] + depths.dropFirst(index).prefix(1))
+            }
+            let gathered = try levels.gathered.enumerated().map { index, result throws(RenderingError) in
+                let level = levels.finest + index
+                var scaled = settings
+                scaled.cap = levels.cap(at: level, height: target.height, settings: settings)
+                return try gather(levels.colors[level], levels.radii[level], depth == nil ? nil : levels.depths[level], scaled, minimum: nil, into: result)
+            }
+            let resolved = ImageGPU.kernel("bokeh_resolve", into: target, reading: [source, adjusted.radius, fine, coarse], buffers: [.value(settings.channelScale)])
+            return adjusted.passes + reduced + gathered.flatMap(\.self) + [resolved]
+        default: return try adjusted.passes + gather(source, adjusted.radius, depth, settings, minimum: minimum, into: target)
+        }
     }
 
     static func minimumValue(in source: any MTLTexture) throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) {

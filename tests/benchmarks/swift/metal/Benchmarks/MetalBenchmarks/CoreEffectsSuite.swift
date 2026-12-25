@@ -55,9 +55,9 @@ private let lights: KeyValuePairs<String, any DrawnEffect> = [
     "ambientWash": LightingEffect.AmbientWash(), "radianceCascades": LightingEffect.RadianceCascades(), "indirectLighting": LightingEffect.IndirectLighting()
 ]
 
-private let opticsCatalog: KeyValuePairs<String, OpticsEffect> = [
-    "bokehDoF": .bokehDoF(), "velocityMotionBlur": .velocityMotionBlur(), "anisotropicKuwahara": .anisotropicKuwahara(), "adaptiveSharpen": .adaptiveSharpen(), "bilateral": .bilateral(),
-    "diffractionPSF": .diffractionPSF()
+private let opticsCatalog: KeyValuePairs<String, any DrawnEffect> = [
+    "bokehDoF": OpticsEffect.BokehDoF(), "velocityMotionBlur": OpticsEffect.VelocityMotionBlur(), "anisotropicKuwahara": OpticsEffect.AnisotropicKuwahara(),
+    "adaptiveSharpen": OpticsEffect.AdaptiveSharpen(), "bilateral": OpticsEffect.Bilateral(), "diffractionPSF": OpticsEffect.DiffractionPSF()
 ]
 
 private let fringes: KeyValuePairs<String, OpticsEffect.ChromaticMode> = ["radial": .radial, "directional": .directional]
@@ -125,7 +125,7 @@ internal enum CoreEffectsSuite {
 
         opticsCatalog.forEach { name, optics in registerEffect("OpticsEffect.encode", tags: ["variant": name]) { _ in optics } }
 
-        fringes.forEach { name, mode in registerEffect("OpticsEffect.encode", tags: ["variant": "chromaticFringe", "mode": name]) { _ in OpticsEffect.chromaticFringe(mode: mode) } }
+        fringes.forEach { name, mode in registerEffect("OpticsEffect.encode", tags: ["variant": "chromaticFringe", "mode": name]) { _ in OpticsEffect.ChromaticFringe(mode: mode) } }
 
         gradeCatalog.forEach { name, grade in registerEffect("ColorGradeEffect.encode", tags: ["variant": name]) { _ in grade } }
 
