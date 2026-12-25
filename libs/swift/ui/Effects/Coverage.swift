@@ -1,5 +1,6 @@
 public import CoreGraphics
 public import EffectsLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import ShadingLayout
@@ -156,37 +157,19 @@ public struct Varying: Equatable, Sendable, ExpressibleByFloatLiteral, Expressib
     }
 }
 
-public struct Scatter: Equatable, Sendable {
+@MemberwiseInit(.public) public struct Scatter: Equatable, Sendable {
     public var spacing: Double
     public var size: Varying
-    public var density: Varying
-    public var brightness: Varying
-    public var evenness: Double
-    public var levels: Int
-    public var growth: Double
-    public var rise: Double
-    public var life: Double
-    public var onset: Double
-    public var parallax: Double
-    public var seed: UInt32
-
-    public init(
-        spacing: Double, size: Varying, density: Varying = 0.35, brightness: Varying = 0, evenness: Double = 0, levels: Int = 1, growth: Double = 0, rise: Double = 0, life: Double = 0,
-        onset: Double = 0.5, parallax: Double = 0, seed: UInt32 = 0
-    ) {
-        self.spacing = spacing
-        self.size = size
-        self.density = density
-        self.brightness = brightness
-        self.evenness = evenness
-        self.levels = levels
-        self.growth = growth
-        self.rise = rise
-        self.life = life
-        self.onset = onset
-        self.parallax = parallax
-        self.seed = seed
-    }
+    public var density: Varying = 0.35
+    public var brightness: Varying = 0
+    public var evenness: Double = 0
+    public var levels: Int = 1
+    public var growth: Double = 0
+    public var rise: Double = 0
+    public var life: Double = 0
+    public var onset: Double = 0.5
+    public var parallax: Double = 0
+    public var seed: UInt32 = 0
 
     private var coverages: [Coverage] { [density, size, brightness].compactMap(\.follows) }
 

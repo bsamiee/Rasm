@@ -1,4 +1,5 @@
 public import EffectsLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import simd
@@ -93,16 +94,10 @@ public enum ChartVisualization: Sendable {
         }
     }
 
-    public struct TreemapNode: Sendable {
+    @MemberwiseInit(.public) public struct TreemapNode: Sendable {
         public let normalizedRegion: PlotRegion
         public let color: SIMD4<Float>
-        public let children: [Self]
-
-        public init(normalizedRegion: PlotRegion, color: SIMD4<Float>, children: [Self] = []) {
-            self.normalizedRegion = normalizedRegion
-            self.color = color
-            self.children = children
-        }
+        public var children: [Self] = []
 
         fileprivate static func vertices(of roots: [Self], height: Float, attenuation: Float, inset: Float, extent: SIMD2<Float>) -> [simd_float3x4] {
             let visible = { (nodes: [Self], curvature: SIMD4<Float>, height: Float) in

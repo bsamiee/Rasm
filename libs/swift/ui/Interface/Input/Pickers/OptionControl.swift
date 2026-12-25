@@ -1,6 +1,7 @@
 internal import AppKit
 internal import Color
 public import Foundation
+internal import MemberwiseInit
 internal import OrderedCollections
 internal import Search
 public import SwiftUI
@@ -124,25 +125,14 @@ public enum OptionPresentation: Hashable, Sendable {
     case comboBox(maxHeight: CGFloat? = nil)
 }
 
-public struct OptionItem<ID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
+@MemberwiseInit(.public) public struct OptionItem<ID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
     public let id: ID
     public let title: LocalizedStringResource
-    public let subtitle: LocalizedStringResource?
-    public let keywords: [String]
-    public let icon: SymbolSource?
-    public let isDisabled: Bool
-    public let children: [Self]?
-
-    public init(id: ID, title: LocalizedStringResource, subtitle: LocalizedStringResource? = nil, keywords: [String] = [], icon: SymbolSource? = nil, isDisabled: Bool = false, children: [Self]? = nil)
-    {
-        self.id = id
-        self.title = title
-        self.subtitle = subtitle
-        self.keywords = keywords
-        self.icon = icon
-        self.isDisabled = isDisabled
-        self.children = children
-    }
+    public var subtitle: LocalizedStringResource? = nil
+    public var keywords: [String] = []
+    public var icon: SymbolSource? = nil
+    public var isDisabled: Bool = false
+    public var children: [Self]? = nil
 
     @MainActor var label: Label<Text, Glyph?> {
         Label {

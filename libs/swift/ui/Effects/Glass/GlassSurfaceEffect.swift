@@ -2,6 +2,7 @@ public import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
 internal import Interface
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import ShadingLayout
@@ -21,16 +22,10 @@ internal enum GlassFunction: String, EffectFunction {
 }
 
 public enum GlassEffect: DrawnEffect {
-    public struct Transmission: Equatable, Sendable {
-        public var transmittance: SIMD3<Float>
-        public var recess: Color
-        public var recessOpacity: Float
-
-        public init(transmittance: SIMD3<Float> = SIMD3(0.86, 0.90, 0.95), recess: Color = .black, recessOpacity: Float = 1) {
-            self.transmittance = transmittance
-            self.recess = recess
-            self.recessOpacity = recessOpacity
-        }
+    @MemberwiseInit(.public) public struct Transmission: Equatable, Sendable {
+        public var transmittance: SIMD3<Float> = SIMD3(0.86, 0.90, 0.95)
+        public var recess: Color = .black
+        public var recessOpacity: Float = 1
 
         fileprivate var record: SIMD4<Float> { SIMD4(simd_clamp(transmittance, .zero, SIMD3(repeating: 1)), min(max(recessOpacity, 0), 1)) }
     }

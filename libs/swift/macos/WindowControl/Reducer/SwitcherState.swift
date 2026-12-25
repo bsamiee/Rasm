@@ -1,13 +1,14 @@
 internal import Algorithms
 internal import Desktop
 internal import Foundation
+internal import MemberwiseInit
 internal import OrderedCollections
 internal import Search
 internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct SwitcherFilter: Hashable, Codable, Sendable {
+@MemberwiseInit(.public) public struct SwitcherFilter: Hashable, Codable, Sendable {
     public enum Condition: String, Codable, Sendable, CaseIterable {
         case activeApp
         case activeSpace
@@ -23,17 +24,13 @@ public struct SwitcherFilter: Hashable, Codable, Sendable {
         case app
     }
 
-    public var conditions: Set<Condition>
-    public var grouping: Grouping
-    public var excludedBundleIDs: Set<String>
-    public var includeWindowlessApps: Bool
-
-    public init(conditions: Set<Condition> = [], grouping: Grouping = .window, excludedBundleIDs: Set<String> = [], includeWindowlessApps: Bool = false) {
-        (self.conditions, self.grouping, self.excludedBundleIDs, self.includeWindowlessApps) = (conditions, grouping, excludedBundleIDs, includeWindowlessApps)
-    }
+    public var conditions: Set<Condition> = []
+    public var grouping: Grouping = .window
+    public var excludedBundleIDs: Set<String> = []
+    public var includeWindowlessApps: Bool = false
 }
 
-public struct SwitcherProfile: Hashable, Codable, Sendable {
+@MemberwiseInit(.public) public struct SwitcherProfile: Hashable, Codable, Sendable {
     public enum Order: String, Codable, Sendable, CaseIterable {
         case recentlyUsed
         case spaceOrder
@@ -43,10 +40,8 @@ public struct SwitcherProfile: Hashable, Codable, Sendable {
 
     public var slot: Int
     public var title: String
-    public var filter: SwitcherFilter
-    public var order: Order
-
-    public init(slot: Int, title: String, filter: SwitcherFilter = SwitcherFilter(), order: Order = .recentlyUsed) { (self.slot, self.title, self.filter, self.order) = (slot, title, filter, order) }
+    public var filter: SwitcherFilter = SwitcherFilter()
+    public var order: Order = .recentlyUsed
 }
 
 struct SwitcherApplication: Equatable, Sendable {

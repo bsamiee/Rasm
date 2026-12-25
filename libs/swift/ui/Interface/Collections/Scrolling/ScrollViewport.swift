@@ -1,5 +1,6 @@
 internal import CoreGraphics
 public import Foundation
+internal import MemberwiseInit
 public import SwiftUI
 private import Synchronization
 
@@ -54,16 +55,10 @@ public final class ScrollToken: Sendable {
 }
 
 public struct ScrollPrefetchState<Generation: Equatable & Sendable, Cursor: Hashable & Sendable>: Equatable, Sendable {
-    public struct Request: Equatable, Sendable {
+    @MemberwiseInit(.public) public struct Request: Equatable, Sendable {
         public let attachment: UInt
         public let generation: Generation
         public let cursor: Cursor
-
-        public init(attachment: UInt, generation: Generation, cursor: Cursor) {
-            self.attachment = attachment
-            self.generation = generation
-            self.cursor = cursor
-        }
     }
 
     public private(set) var attachment: UInt = 0

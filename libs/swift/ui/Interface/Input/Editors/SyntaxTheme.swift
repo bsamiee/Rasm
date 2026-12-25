@@ -1,5 +1,6 @@
 internal import Color
 private import Containers
+internal import MemberwiseInit
 public import SwiftUI
 private import Synchronization
 
@@ -45,7 +46,7 @@ struct ResolvedSyntaxTheme: Equatable, Sendable {
     subscript(highlight: SyntaxHighlight) -> PerceptualColor { highlights[highlight] ?? .clear }
 }
 
-public struct SyntaxTheme: Hashable, Sendable {
+@MemberwiseInit(.public) public struct SyntaxTheme: Hashable, Sendable {
     private struct CacheKey: Hashable, Sendable {
         let paletteRevision: UInt64
         let colorScheme: ColorScheme
@@ -56,13 +57,8 @@ public struct SyntaxTheme: Hashable, Sendable {
 
     private static let cache = Mutex(BoundedCache<CacheKey, ResolvedSyntaxTheme>(capacity: 32))
 
-    public var roleOverrides: [SyntaxRole: AdaptiveColor]
-    public var highlightOverrides: [SyntaxHighlight: AdaptiveColor]
-
-    public init(roleOverrides: [SyntaxRole: AdaptiveColor] = [:], highlightOverrides: [SyntaxHighlight: AdaptiveColor] = [:]) {
-        self.roleOverrides = roleOverrides
-        self.highlightOverrides = highlightOverrides
-    }
+    public var roleOverrides: [SyntaxRole: AdaptiveColor] = [:]
+    public var highlightOverrides: [SyntaxHighlight: AdaptiveColor] = [:]
 
     func resolved(palette: Palette, colorScheme: ColorScheme, contrast: ColorSchemeContrast) -> ResolvedSyntaxTheme {
         let base = palette.resolved(for: colorScheme, contrast: contrast)

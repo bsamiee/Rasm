@@ -6,6 +6,7 @@ internal import CoreGraphics
 internal import Desktop
 internal import Encoding
 internal import Foundation
+internal import MemberwiseInit
 internal import Synchronization
 internal import Trackpad
 internal import WindowServer
@@ -17,7 +18,7 @@ public enum GestureActivationRegion: Codable, Hashable, Sendable {
     case titlebar(height: Double = MultitouchPolicy.Defaults.standard.titlebarHeight)
 }
 
-public struct HapticActuation: Hashable, Codable, Sendable {
+@MemberwiseInit(.public) public struct HapticActuation: Hashable, Codable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case actuationID
         case flags
@@ -30,19 +31,11 @@ public struct HapticActuation: Hashable, Codable, Sendable {
     public static let alignment = Self()
     public static let levelChange = Self(actuationID: 6, fallback: .levelChange)
 
-    public var actuationID: Int32
-    public var flags: UInt32
-    public var intensity: Float
-    public var duration: Float
-    public var fallback: NSHapticFeedbackManager.FeedbackPattern
-
-    public init(actuationID: Int32 = 1, flags: UInt32 = 0, intensity: Float = 1, duration: Float = 0.01, fallback: NSHapticFeedbackManager.FeedbackPattern = .alignment) {
-        self.actuationID = actuationID
-        self.flags = flags
-        self.intensity = intensity
-        self.duration = duration
-        self.fallback = fallback
-    }
+    public var actuationID: Int32 = 1
+    public var flags: UInt32 = 0
+    public var intensity: Float = 1
+    public var duration: Float = 0.01
+    public var fallback: NSHapticFeedbackManager.FeedbackPattern = .alignment
 
     public init(from decoder: any Decoder) throws(any Error) {
         let container = try decoder.container(keyedBy: CodingKeys.self)

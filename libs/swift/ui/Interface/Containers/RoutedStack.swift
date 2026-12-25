@@ -1,4 +1,5 @@
 public import Foundation
+internal import MemberwiseInit
 internal import Observation
 public import SwiftUI
 
@@ -9,14 +10,9 @@ public enum NavigationDirection: Sendable {
     case forward
 }
 
-public struct NavigationPlan<Route: Hashable & Sendable>: Equatable, Sendable {
-    public let path: [Route]
-    public let presentation: Route?
-
-    public init(path: [Route] = [], presentation: Route? = nil) {
-        self.path = path
-        self.presentation = presentation
-    }
+@MemberwiseInit(.public) public struct NavigationPlan<Route: Hashable & Sendable>: Equatable, Sendable {
+    public var path: [Route] = []
+    public var presentation: Route? = nil
 }
 
 extension NavigationPlan: Codable where Route: Codable {

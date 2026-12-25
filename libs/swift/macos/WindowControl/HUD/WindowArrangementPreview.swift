@@ -2,26 +2,18 @@ internal import Color
 internal import Desktop
 public import IdentifiedCollections
 public import Interface
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct WindowArrangementItem<WindowID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
+@MemberwiseInit(.public) public struct WindowArrangementItem<WindowID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
     public let id: WindowID
     public let title: String
     public let frame: CGRect
-    public let tint: AdaptiveColor?
-    public let isFocused: Bool
-    public let isMinimized: Bool
-
-    public init(id: WindowID, title: String, frame: CGRect, tint: AdaptiveColor? = nil, isFocused: Bool = false, isMinimized: Bool = false) {
-        self.id = id
-        self.title = title
-        self.frame = frame
-        self.tint = tint
-        self.isFocused = isFocused
-        self.isMinimized = isMinimized
-    }
+    public var tint: AdaptiveColor? = nil
+    public var isFocused: Bool = false
+    public var isMinimized: Bool = false
 
     public func normalizedRect(within displayFrame: CGRect) -> CGRect { frame.normalized(in: displayFrame) }
 

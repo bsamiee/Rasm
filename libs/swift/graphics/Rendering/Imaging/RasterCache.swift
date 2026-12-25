@@ -9,6 +9,7 @@ public import Host
 internal import IOSurface
 public import ImageIO
 internal import ImagingLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import Synchronization
 
@@ -97,16 +98,10 @@ public struct RasterRevision: Hashable, Sendable {
     func pixelBounds(in region: CGRect?) -> CGRect { region.map { $0.hasFinitePixels ? bounds.intersection($0.integral) : .null } ?? bounds }
 }
 
-public struct TileCoordinate: Hashable, Sendable {
+@MemberwiseInit(.public) public struct TileCoordinate: Hashable, Sendable {
     public let x: Int32
     public let y: Int32
-    public let level: UInt16
-
-    public init(x: Int32, y: Int32, level: UInt16 = 0) {
-        self.x = x
-        self.y = y
-        self.level = level
-    }
+    public var level: UInt16 = 0
 
     fileprivate var topLeftOrigin: (x: Int, y: Int) { (Int(x) * RasterSnapshot.tileDimension, Int(y) * RasterSnapshot.tileDimension) }
 }

@@ -2,6 +2,7 @@ internal import Color
 internal import EffectsLayout
 public import Foundation
 internal import Interface
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import SwiftUI
@@ -38,36 +39,20 @@ public enum BackgroundEffect: DrawnEffect, FiniteSurfaceEffect {
         }
     }
 
-    public struct ColorPoint: Equatable, Sendable {
+    @MemberwiseInit(.public) public struct ColorPoint: Equatable, Sendable {
         public var position: SIMD2<Float>
-        public var drift: SIMD2<Float>
         public var color: Color
-
-        public init(position: SIMD2<Float>, color: Color, drift: SIMD2<Float> = .zero) {
-            self.position = position
-            self.drift = drift
-            self.color = color
-        }
+        public var drift: SIMD2<Float> = .zero
     }
 
-    public struct Girih: Equatable, Sendable {
-        public var tiling: Tiling
-        public var size: Float
-        public var contactAngle: Angle
-        public var width: Float
-        public var gap: Float
-        public var weave: Float
-        public var relief: Float
-
-        public init(tiling: Tiling = .hexagonal, size: Float = 64, contactAngle: Angle = .degrees(30), width: Float = 0.085, gap: Float = 0.045, weave: Float = 0.8, relief: Float = 0.4) {
-            self.tiling = tiling
-            self.size = size
-            self.contactAngle = contactAngle
-            self.width = width
-            self.gap = gap
-            self.weave = weave
-            self.relief = relief
-        }
+    @MemberwiseInit(.public) public struct Girih: Equatable, Sendable {
+        public var tiling: Tiling = .hexagonal
+        public var size: Float = 64
+        public var contactAngle: Angle = .degrees(30)
+        public var width: Float = 0.085
+        public var gap: Float = 0.045
+        public var weave: Float = 0.8
+        public var relief: Float = 0.4
 
         fileprivate func record(ground: SIMD4<Float> = .zero, upper: SIMD4<Float> = .zero, lower: SIMD4<Float> = .zero) -> GirihRecord {
             GirihRecord(
@@ -82,16 +67,10 @@ public enum BackgroundEffect: DrawnEffect, FiniteSurfaceEffect {
         }
     }
 
-    public struct Pulse: Equatable, Sendable {
+    @MemberwiseInit(.public) public struct Pulse: Equatable, Sendable {
         public var origin: SIMD2<Float>
         public var time: Double
-        public var strength: Float
-
-        public init(origin: SIMD2<Float>, time: Double, strength: Float = 1) {
-            self.origin = origin
-            self.time = time
-            self.strength = strength
-        }
+        public var strength: Float = 1
 
         fileprivate func window(in extent: CGSize, cell: Float, speed: Float, decay: Float, attack: Float) -> Range<Double>? {
             let dx = max(abs(Double(origin.x)), abs(1 - Double(origin.x))) * Double(extent.width)

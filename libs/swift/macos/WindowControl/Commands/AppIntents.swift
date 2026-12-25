@@ -1,11 +1,12 @@
 public import AppIntents
 internal import Desktop
 internal import Foundation
+internal import MemberwiseInit
 internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct WindowCommandEntity: AppEntity, Hashable, Sendable {
+@MemberwiseInit(.public) public struct WindowCommandEntity: AppEntity, Hashable, Sendable {
     public static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Window Command")
     public static let defaultQuery = WindowCommandEntityQuery()
 
@@ -25,8 +26,6 @@ public struct WindowCommandEntity: AppEntity, Hashable, Sendable {
     public let id: String
     public let title: String
     public let command: WindowCommand
-
-    public init(id: String, title: String, command: WindowCommand) { (self.id, self.title, self.command) = (id, title, command) }
 
     public var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(title)") }
 }

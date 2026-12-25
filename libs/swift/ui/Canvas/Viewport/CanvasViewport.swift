@@ -3,6 +3,7 @@ public import CoreGraphics
 internal import Desktop
 internal import Foundation
 public import Interface
+internal import MemberwiseInit
 internal import Pointer
 public import SwiftUI
 
@@ -51,16 +52,10 @@ public enum CanvasZoomAction: CaseIterable, Hashable, Sendable {
     }
 }
 
-public struct CanvasFit: Equatable, Sendable {
-    public let margin: CGFloat
-    public let maximumScale: CGFloat
-    public let followsContent: Bool
-
-    public init(margin: CGFloat = 0, maximumScale: CGFloat = 1, followsContent: Bool = true) {
-        self.margin = margin
-        self.maximumScale = maximumScale
-        self.followsContent = followsContent
-    }
+@MemberwiseInit(.public) public struct CanvasFit: Equatable, Sendable {
+    public var margin: CGFloat = 0
+    public var maximumScale: CGFloat = 1
+    public var followsContent: Bool = true
 }
 
 public enum CanvasLimits: Equatable, Sendable {
@@ -77,20 +72,12 @@ public enum CanvasLimits: Equatable, Sendable {
     }
 }
 
-public struct CanvasZoomShortcuts: Sendable {
-    public let window: [CanvasZoomAction: KeyboardShortcut]
-    public let focused: [CanvasZoomAction: [KeyboardShortcut]]
-
-    public init(
-        window: [CanvasZoomAction: KeyboardShortcut] = [.zoomIn: KeyboardShortcut("="), .zoomOut: KeyboardShortcut("-"), .fit: KeyboardShortcut("0")],
-        focused: [CanvasZoomAction: [KeyboardShortcut]] = [
-            .zoomIn: [KeyboardShortcut("=", modifiers: []), KeyboardShortcut("+", modifiers: .shift), KeyboardShortcut("+", modifiers: [])], .zoomOut: [KeyboardShortcut("-", modifiers: [])],
-            .fit: [KeyboardShortcut("0", modifiers: [])], .resetRotation: [KeyboardShortcut("r", modifiers: .shift)]
-        ]
-    ) {
-        self.window = window
-        self.focused = focused
-    }
+@MemberwiseInit(.public) public struct CanvasZoomShortcuts: Sendable {
+    public var window: [CanvasZoomAction: KeyboardShortcut] = [.zoomIn: KeyboardShortcut("="), .zoomOut: KeyboardShortcut("-"), .fit: KeyboardShortcut("0")]
+    public var focused: [CanvasZoomAction: [KeyboardShortcut]] = [
+        .zoomIn: [KeyboardShortcut("=", modifiers: []), KeyboardShortcut("+", modifiers: .shift), KeyboardShortcut("+", modifiers: [])], .zoomOut: [KeyboardShortcut("-", modifiers: [])],
+        .fit: [KeyboardShortcut("0", modifiers: [])], .resetRotation: [KeyboardShortcut("r", modifiers: .shift)]
+    ]
 
     func action(for key: KeyEquivalent, _ modifiers: EventModifiers) -> CanvasZoomAction? {
         CanvasZoomAction.allCases.first { action in focused[action]?.contains { shortcut in shortcut.key == key && [modifiers, modifiers.chord].contains(shortcut.modifiers) } == true }

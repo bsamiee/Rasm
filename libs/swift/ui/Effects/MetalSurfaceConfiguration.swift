@@ -1,12 +1,13 @@
 public import Foundation
 internal import Interface
+internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 @unsafe @preconcurrency public import QuartzCore
 public import Rendering
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct MetalSurfaceConfiguration: Equatable, Sendable {
+@MemberwiseInit(.public) public struct MetalSurfaceConfiguration: Equatable, Sendable {
     public enum DrawableAccess: Equatable, Hashable, Sendable {
         case renderAttachment
         case shaderReadWrite
@@ -22,42 +23,20 @@ public struct MetalSurfaceConfiguration: Equatable, Sendable {
         case twoFrames = 2
     }
 
-    public var label: String
-    public var pixels: PixelContract
-    public var preferredFrameRateRange: CAFrameRateRange
-    public var minimumPresentationInterval: TimeInterval
-    public var presentsWithTransaction: Bool
-    public var ringDepth: RingDepth
-    public var pacing: FramePacing.Limits
-    public var drawableAccess: DrawableAccess
-    public var frameLatency: FrameLatency?
-    public var maximumFrameDelta: TimeInterval?
-    public var dynamicRangePreference: SurfaceDynamicRange?
-    public var contentsGravity: CALayerContentsGravity
-    public var emptyFrame: EmptyFrame
-    public var hiddenRetention: Duration?
-
-    public init(
-        label: String = "Effects.MetalSurface", pixels: PixelContract = .edr, preferredFrameRateRange: CAFrameRateRange = .default, minimumPresentationInterval: TimeInterval = 0,
-        presentsWithTransaction: Bool = false, ringDepth: RingDepth = .triple, pacing: FramePacing.Limits = .init(), drawableAccess: DrawableAccess = .shaderReadWrite,
-        frameLatency: FrameLatency? = nil, maximumFrameDelta: TimeInterval? = 0.1, dynamicRangePreference: SurfaceDynamicRange? = nil, contentsGravity: CALayerContentsGravity = .resize,
-        emptyFrame: EmptyFrame = .skip, hiddenRetention: Duration? = .seconds(10)
-    ) {
-        self.label = label
-        self.pixels = pixels
-        self.preferredFrameRateRange = preferredFrameRateRange
-        self.minimumPresentationInterval = minimumPresentationInterval
-        self.presentsWithTransaction = presentsWithTransaction
-        self.ringDepth = ringDepth
-        self.pacing = pacing
-        self.drawableAccess = drawableAccess
-        self.frameLatency = frameLatency
-        self.maximumFrameDelta = maximumFrameDelta
-        self.dynamicRangePreference = dynamicRangePreference
-        self.contentsGravity = contentsGravity
-        self.emptyFrame = emptyFrame
-        self.hiddenRetention = hiddenRetention
-    }
+    public var label: String = "Effects.MetalSurface"
+    public var pixels: PixelContract = .edr
+    public var preferredFrameRateRange: CAFrameRateRange = .default
+    public var minimumPresentationInterval: TimeInterval = 0
+    public var presentsWithTransaction: Bool = false
+    public var ringDepth: RingDepth = .triple
+    public var pacing: FramePacing.Limits = .init()
+    public var drawableAccess: DrawableAccess = .shaderReadWrite
+    public var frameLatency: FrameLatency? = nil
+    public var maximumFrameDelta: TimeInterval? = 0.1
+    public var dynamicRangePreference: SurfaceDynamicRange? = nil
+    public var contentsGravity: CALayerContentsGravity = .resize
+    public var emptyFrame: EmptyFrame = .skip
+    public var hiddenRetention: Duration? = .seconds(10)
 
     var attachmentColorSpace: PixelColorSpace { pixels.drawableColorSpace.stored(in: pixels.drawablePixelFormat) }
 

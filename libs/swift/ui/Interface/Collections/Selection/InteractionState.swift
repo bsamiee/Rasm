@@ -1,4 +1,5 @@
 public import CasePaths
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -37,27 +38,14 @@ public enum ValidationStatus: Hashable, CaseIterable, Sendable {
     case idle
 }
 
-public struct InteractionState<Failure: Sendable>: Sendable {
-    public var isEnabled: Bool
-    public var appearsActive: Bool
-    public var pointer: SurfaceInteraction.Phase
-    public var focus: FocusModality?
-    public var selection: SelectionState
-    public var execution: ExecutionState<Failure>
-    public var validation: ValidationStatus
-
-    public init(
-        isEnabled: Bool = true, appearsActive: Bool = true, pointer: SurfaceInteraction.Phase = .idle, focus: FocusModality? = nil, selection: SelectionState = .unselected,
-        execution: ExecutionState<Failure> = .idle, validation: ValidationStatus = .valid
-    ) {
-        self.isEnabled = isEnabled
-        self.appearsActive = appearsActive
-        self.pointer = pointer
-        self.focus = focus
-        self.selection = selection
-        self.execution = execution
-        self.validation = validation
-    }
+@MemberwiseInit(.public) public struct InteractionState<Failure: Sendable>: Sendable {
+    public var isEnabled: Bool = true
+    public var appearsActive: Bool = true
+    public var pointer: SurfaceInteraction.Phase = .idle
+    public var focus: FocusModality? = nil
+    public var selection: SelectionState = .unselected
+    public var execution: ExecutionState<Failure> = .idle
+    public var validation: ValidationStatus = .valid
 
     public var visualPhase: VisualPhase {
         switch (isEnabled, pointer, execution, focus, selection) {

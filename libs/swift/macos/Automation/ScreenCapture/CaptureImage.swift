@@ -2,22 +2,18 @@
 internal import CoreText
 internal import Desktop
 internal import Foundation
+internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 extension Capture {
-    public struct AnnotationStyle: Sendable {
+    @MemberwiseInit(.public) public struct AnnotationStyle: Sendable {
         public static let standard = Self()
 
-        public var fillColor: CGColor
-        public var textColor: CGColor
-        public var fontSize: CGFloat
-        public var fallbackFontName: String
-
-        public init(
-            fillColor: CGColor = CGColor(srgbRed: 1, green: 0.231, blue: 0.188, alpha: 1), textColor: CGColor = CGColor(gray: 1, alpha: 1), fontSize: CGFloat = 11,
-            fallbackFontName: String = "SFMono-Semibold"
-        ) { (self.fillColor, self.textColor, self.fontSize, self.fallbackFontName) = (fillColor, textColor, fontSize, fallbackFontName) }
+        public var fillColor: CGColor = CGColor(srgbRed: 1, green: 0.231, blue: 0.188, alpha: 1)
+        public var textColor: CGColor = CGColor(gray: 1, alpha: 1)
+        public var fontSize: CGFloat = 11
+        public var fallbackFontName: String = "SFMono-Semibold"
     }
 }
 

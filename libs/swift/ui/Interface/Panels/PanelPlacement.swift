@@ -1,5 +1,6 @@
 public import AppKit
 public import Desktop
+internal import MemberwiseInit
 public import SwiftUI
 internal import Tagged
 
@@ -91,16 +92,10 @@ public struct NotchGeometry: Equatable, Sendable {
 }
 
 public enum PanelPlacement: Equatable, Sendable {
-    public struct StatusAnchor: Equatable, Sendable {
+    @MemberwiseInit(.public) public struct StatusAnchor: Equatable, Sendable {
         public let displayID: CGDirectDisplayID
         public let centerX: CGFloat
         public let bottomY: CGFloat
-
-        public init(displayID: CGDirectDisplayID, centerX: CGFloat, bottomY: CGFloat) {
-            self.displayID = displayID
-            self.centerX = centerX
-            self.bottomY = bottomY
-        }
     }
 
     case screen(UnitPoint = .center, inset: CGSize = .zero, displayID: CGDirectDisplayID? = nil)

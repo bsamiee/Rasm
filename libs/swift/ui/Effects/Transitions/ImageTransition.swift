@@ -1,6 +1,7 @@
 public import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import ShadingLayout
@@ -74,18 +75,11 @@ public enum ImageTransition: Equatable, Sendable {
         case sampled(TransitionFieldGrid)
     }
 
-    public struct Edge: Equatable, Sendable {
+    @MemberwiseInit(.public) public struct Edge: Equatable, Sendable {
         public let width: CGFloat
         public let leading: Color
         public let trailing: Color
-        public let refraction: CGFloat
-
-        public init(width: CGFloat, leading: Color, trailing: Color, refraction: CGFloat = 0) {
-            self.width = width
-            self.leading = leading
-            self.trailing = trailing
-            self.refraction = refraction
-        }
+        public var refraction: CGFloat = 0
     }
 
     public enum Corner: Equatable, Sendable {

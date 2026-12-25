@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import AppKit
 public import Foundation
+internal import MemberwiseInit
 internal import Observation
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -14,16 +15,10 @@ public enum CodeEditingCommand: Hashable, Sendable {
     case unfoldAll
 }
 
-public struct EditorDocumentVersion: Hashable, Sendable {
+@MemberwiseInit(.public) public struct EditorDocumentVersion: Hashable, Sendable {
     public let documentID: UUID
     public let lineage: UInt64
     public let revision: Int
-
-    public init(documentID: UUID, lineage: UInt64, revision: Int) {
-        self.documentID = documentID
-        self.lineage = lineage
-        self.revision = revision
-    }
 
     public func isSameLineage(as other: Self) -> Bool { documentID == other.documentID && lineage == other.lineage }
 }

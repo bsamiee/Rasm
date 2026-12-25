@@ -1,31 +1,19 @@
 internal import Accessibility
 internal import Color
 public import Foundation
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct CommandPaletteConfiguration: Sendable {
-    public var shortcut: KeyboardShortcut?
-    public var placeholder: LocalizedStringResource?
-    public var maxWidth: CGFloat?
-    public var maxHeight: CGFloat?
-    public var recentLimit: Int
-    public var recentStorageKey: String?
-    public var onFailure: (@MainActor @Sendable (any Error) -> Void)?
-
-    public init(
-        shortcut: KeyboardShortcut? = nil, placeholder: LocalizedStringResource? = nil, maxWidth: CGFloat? = nil, maxHeight: CGFloat? = nil, recentLimit: Int = 12, recentStorageKey: String? = nil,
-        onFailure: (@MainActor @Sendable (any Error) -> Void)? = nil
-    ) {
-        self.shortcut = shortcut
-        self.placeholder = placeholder
-        self.maxWidth = maxWidth
-        self.maxHeight = maxHeight
-        self.recentLimit = recentLimit
-        self.recentStorageKey = recentStorageKey
-        self.onFailure = onFailure
-    }
+@MemberwiseInit(.public) public struct CommandPaletteConfiguration: Sendable {
+    public var shortcut: KeyboardShortcut? = nil
+    public var placeholder: LocalizedStringResource? = nil
+    public var maxWidth: CGFloat? = nil
+    public var maxHeight: CGFloat? = nil
+    public var recentLimit: Int = 12
+    public var recentStorageKey: String? = nil
+    public var onFailure: (@MainActor @Sendable (any Error) -> Void)? = nil
 }
 
 public struct PanelSections<Primary: View, Results: View>: View {

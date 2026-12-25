@@ -9,6 +9,7 @@ internal import CoreMedia
 internal import Desktop
 internal import Encoding
 public import Foundation
+internal import MemberwiseInit
 internal import Processes
 internal import Rendering
 @unsafe @preconcurrency internal import ScreenCaptureKit
@@ -54,15 +55,11 @@ public enum Recording: Sendable {
         }
     }
 
-    public struct Options: Decodable, Sendable {
+    @MemberwiseInit(.public) public struct Options: Decodable, Sendable {
         public let source: Capture.Source
-        public let longestSide: Capture.LongestSide?
         public let keyFrameLimit: KeyFrameLimit
-        public let movie: URL?
-
-        public init(source: Capture.Source, keyFrameLimit: KeyFrameLimit, longestSide: Capture.LongestSide? = nil, movie: URL? = nil) {
-            (self.source, self.keyFrameLimit, self.longestSide, self.movie) = (source, keyFrameLimit, longestSide, movie)
-        }
+        public var longestSide: Capture.LongestSide? = nil
+        public var movie: URL? = nil
     }
 
     public struct KeyFrame: Encodable, Sendable {

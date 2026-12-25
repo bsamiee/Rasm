@@ -1,9 +1,10 @@
 public import CoreGraphics
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct GraphStyle: Equatable, Hashable, Sendable {
+@MemberwiseInit(.public) public struct GraphStyle: Equatable, Hashable, Sendable {
     public struct Node: Equatable, Hashable, Sendable {
         public static let standard = Self()
 
@@ -116,15 +117,9 @@ public struct GraphStyle: Equatable, Hashable, Sendable {
 
     public static let standard = Self()
 
-    public var node: Node
-    public var edge: Edge
-    public var port: Port
-
-    public init(node: Node = .standard, edge: Edge = .standard, port: Port = .standard) {
-        self.node = node
-        self.edge = edge
-        self.port = port
-    }
+    public var node: Node = .standard
+    public var edge: Edge = .standard
+    public var port: Port = .standard
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

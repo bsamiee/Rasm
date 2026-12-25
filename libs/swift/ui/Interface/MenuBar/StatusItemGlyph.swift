@@ -4,6 +4,7 @@ internal import Containers
 internal import CoreText
 internal import Desktop
 public import DeveloperToolsSupport
+internal import MemberwiseInit
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -31,14 +32,9 @@ public enum StatusItemGlyphBadge: Hashable, Sendable {
     case pill(String)
 }
 
-public struct StatusItemStackedLines: Hashable, Sendable {
+@MemberwiseInit(.public) public struct StatusItemStackedLines: Hashable, Sendable {
     public let top: String
     public let bottom: String
-
-    public init(top: String, bottom: String) {
-        self.top = top
-        self.bottom = bottom
-    }
 }
 
 public struct StatusItemGlyphSpec: Hashable, Sendable {

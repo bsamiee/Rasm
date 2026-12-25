@@ -1,4 +1,5 @@
 internal import EffectsLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import simd
@@ -11,49 +12,25 @@ public enum WeatherLayer: Sendable {
         case snow
     }
 
-    public struct PrecipitationAppearance: Equatable, Sendable {
-        public var trailLengthInCells: Float
-        public var tailWidth: Float
-        public var tailOpacity: Float
-        public var headOpacity: Float
-        public var opacityFalloff: Float
-        public var edgeSoftness: Float
-
-        public init(trailLengthInCells: Float = 1, tailWidth: Float = 0.42, tailOpacity: Float = 0.18, headOpacity: Float = 0.92, opacityFalloff: Float = 1.25, edgeSoftness: Float = 0.65) {
-            self.trailLengthInCells = trailLengthInCells
-            self.tailWidth = tailWidth
-            self.tailOpacity = tailOpacity
-            self.headOpacity = headOpacity
-            self.opacityFalloff = opacityFalloff
-            self.edgeSoftness = edgeSoftness
-        }
+    @MemberwiseInit(.public) public struct PrecipitationAppearance: Equatable, Sendable {
+        public var trailLengthInCells: Float = 1
+        public var tailWidth: Float = 0.42
+        public var tailOpacity: Float = 0.18
+        public var headOpacity: Float = 0.92
+        public var opacityFalloff: Float = 1.25
+        public var edgeSoftness: Float = 0.65
     }
 
-    public struct SnowAppearance: Equatable, Sendable {
-        public var lightDirection: SIMD3<Float>
-        public var directLight: SIMD3<Float>
-        public var diffuseLight: SIMD3<Float>
-        public var skyFill: Float
-        public var relief: Float
-        public var sparkle: Float
-        public var sparkleDensity: Float
-        public var sparkleScale: Float
-        public var edgeOcclusion: Float
-
-        public init(
-            lightDirection: SIMD3<Float> = SIMD3(0.45, 0.78, 0.42), directLight: SIMD3<Float> = SIMD3(1.04, 1.01, 0.96), diffuseLight: SIMD3<Float> = SIMD3(0.74, 0.83, 0.96), skyFill: Float = 0.35,
-            relief: Float = 0.18, sparkle: Float = 0.55, sparkleDensity: Float = 0.015, sparkleScale: Float = 24, edgeOcclusion: Float = 0.18
-        ) {
-            self.lightDirection = lightDirection
-            self.directLight = directLight
-            self.diffuseLight = diffuseLight
-            self.skyFill = skyFill
-            self.relief = relief
-            self.sparkle = sparkle
-            self.sparkleDensity = sparkleDensity
-            self.sparkleScale = sparkleScale
-            self.edgeOcclusion = edgeOcclusion
-        }
+    @MemberwiseInit(.public) public struct SnowAppearance: Equatable, Sendable {
+        public var lightDirection: SIMD3<Float> = SIMD3(0.45, 0.78, 0.42)
+        public var directLight: SIMD3<Float> = SIMD3(1.04, 1.01, 0.96)
+        public var diffuseLight: SIMD3<Float> = SIMD3(0.74, 0.83, 0.96)
+        public var skyFill: Float = 0.35
+        public var relief: Float = 0.18
+        public var sparkle: Float = 0.55
+        public var sparkleDensity: Float = 0.015
+        public var sparkleScale: Float = 24
+        public var edgeOcclusion: Float = 0.18
     }
 
     public static func precipitation(

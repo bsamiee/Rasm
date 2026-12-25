@@ -1,5 +1,6 @@
 public import Foundation
 internal import IdentifiedCollections
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -9,22 +10,13 @@ public enum GuidedFlowOutcome: Sendable {
     case dismissed
 }
 
-public struct GuidedStep<ID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
+@MemberwiseInit(.public) public struct GuidedStep<ID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
     public let id: ID
     public let title: LocalizedStringResource
-    public let subtitle: LocalizedStringResource?
-    public let systemImage: String?
-    public let canAdvance: Bool
-    public let isOptional: Bool
-
-    public init(id: ID, title: LocalizedStringResource, subtitle: LocalizedStringResource? = nil, systemImage: String? = nil, canAdvance: Bool = true, isOptional: Bool = false) {
-        self.id = id
-        self.title = title
-        self.subtitle = subtitle
-        self.systemImage = systemImage
-        self.canAdvance = canAdvance
-        self.isOptional = isOptional
-    }
+    public var subtitle: LocalizedStringResource? = nil
+    public var systemImage: String? = nil
+    public var canAdvance: Bool = true
+    public var isOptional: Bool = false
 }
 
 public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {

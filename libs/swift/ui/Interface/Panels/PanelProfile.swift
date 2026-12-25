@@ -14,39 +14,20 @@ public enum PanelSizing: Equatable, Sendable {
     case tallest
 }
 
-public struct SurfaceCornerRadii: Equatable, Sendable {
-    public let topLeft: CGFloat?
-    public let topRight: CGFloat?
-    public let bottomLeft: CGFloat?
-    public let bottomRight: CGFloat?
-
-    public init(topLeft: CGFloat? = nil, topRight: CGFloat? = nil, bottomLeft: CGFloat? = nil, bottomRight: CGFloat? = nil) {
-        self.topLeft = topLeft
-        self.topRight = topRight
-        self.bottomLeft = bottomLeft
-        self.bottomRight = bottomRight
-    }
+@MemberwiseInit(.public) public struct SurfaceCornerRadii: Equatable, Sendable {
+    public var topLeft: CGFloat? = nil
+    public var topRight: CGFloat? = nil
+    public var bottomLeft: CGFloat? = nil
+    public var bottomRight: CGFloat? = nil
 }
 
-public struct PanelChromeConfiguration: Equatable, Sendable {
-    public var glassStyle: NSGlassEffectView.Style?
-    public var cornerPolicy: CornerRadii.Style
-    public var cornerRadii: SurfaceCornerRadii?
-    public var isInteractive: Bool?
-    public var hasShadow: Bool
-    public var tint: SwiftUI.Color?
-
-    public init(
-        glassStyle: NSGlassEffectView.Style? = .regular, cornerPolicy: CornerRadii.Style = .themed(.sheet), cornerRadii: SurfaceCornerRadii? = nil, isInteractive: Bool? = false,
-        hasShadow: Bool = true, tint: SwiftUI.Color? = nil
-    ) {
-        self.glassStyle = glassStyle
-        self.cornerPolicy = cornerPolicy
-        self.cornerRadii = cornerRadii
-        self.isInteractive = isInteractive
-        self.hasShadow = hasShadow
-        self.tint = tint
-    }
+@MemberwiseInit(.public) public struct PanelChromeConfiguration: Equatable, Sendable {
+    public var glassStyle: NSGlassEffectView.Style? = .regular
+    public var cornerPolicy: CornerRadii.Style = .themed(.sheet)
+    public var cornerRadii: SurfaceCornerRadii? = nil
+    public var isInteractive: Bool? = false
+    public var hasShadow: Bool = true
+    public var tint: SwiftUI.Color? = nil
 
     var layer: KeyPath<SurfaceStyle, SurfaceStyle.Layer> { glassStyle == .clear ? \.clearPanel : \.panel }
 
@@ -93,18 +74,12 @@ public struct PanelChromeConfiguration: Equatable, Sendable {
     }
 }
 
-public struct PanelDismissalPolicy: Equatable, Sendable {
+@MemberwiseInit(.public) public struct PanelDismissalPolicy: Equatable, Sendable {
     public static let manual = Self(dismissOnResignKey: false, dismissOnOutsideClick: false, dismissOnEscape: false)
 
-    public var dismissOnResignKey: Bool
-    public var dismissOnOutsideClick: Bool
-    public var dismissOnEscape: Bool
-
-    public init(dismissOnResignKey: Bool = true, dismissOnOutsideClick: Bool = true, dismissOnEscape: Bool = true) {
-        self.dismissOnResignKey = dismissOnResignKey
-        self.dismissOnOutsideClick = dismissOnOutsideClick
-        self.dismissOnEscape = dismissOnEscape
-    }
+    public var dismissOnResignKey: Bool = true
+    public var dismissOnOutsideClick: Bool = true
+    public var dismissOnEscape: Bool = true
 }
 
 @MemberwiseInit(.public, optionalsDefaultNil: true) public struct PanelProfile: Equatable, Sendable {

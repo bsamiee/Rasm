@@ -1,25 +1,18 @@
 internal import Concurrency
 public import EffectsLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ViewportDrawing: Sendable {
-    public struct Stroke: Sendable {
+    @MemberwiseInit(.public) public struct Stroke: Sendable {
         public let width: Float
         public let color: SIMD4<Float>
-        public let dash: [Float]
-        public let phase: Float
-        public let cap: DraftCap
-
-        public init(width: Float, color: SIMD4<Float>, dash: [Float] = [], phase: Float = 0, cap: DraftCap = .round) {
-            self.width = width
-            self.color = color
-            self.dash = dash
-            self.phase = phase
-            self.cap = cap
-        }
+        public var dash: [Float] = []
+        public var phase: Float = 0
+        public var cap: DraftCap = .round
 
         fileprivate var uniforms: DraftStrokeRecord {
             let pattern = Array(dash.prefix(8)).map { length in length.isFinite ? max(0, length) : 0 }
@@ -30,20 +23,12 @@ public struct ViewportDrawing: Sendable {
         }
     }
 
-    public struct HiddenStroke: Sendable {
+    @MemberwiseInit(.public) public struct HiddenStroke: Sendable {
         public let occlusion: any MTLTexture
         public let stroke: Stroke
         public let depthBias: Float
         public let fade: Float
         public let fadeDepth: Float
-
-        public init(occlusion: any MTLTexture, stroke: Stroke, depthBias: Float, fade: Float, fadeDepth: Float) {
-            self.occlusion = occlusion
-            self.stroke = stroke
-            self.depthBias = depthBias
-            self.fade = fade
-            self.fadeDepth = fadeDepth
-        }
     }
 
     public struct Pencil: Sendable {
@@ -72,22 +57,13 @@ public struct ViewportDrawing: Sendable {
         }
     }
 
-    public struct SectionMaterial: Sendable {
+    @MemberwiseInit(.public) public struct SectionMaterial: Sendable {
         public let color: SIMD4<Float>
         public let ink: SIMD4<Float>
         public let spacing: Float
         public let angle: Float
         public let hatchWidth: Float
         public let cutWidth: Int
-
-        public init(color: SIMD4<Float>, ink: SIMD4<Float>, spacing: Float, angle: Float, hatchWidth: Float, cutWidth: Int) {
-            self.color = color
-            self.ink = ink
-            self.spacing = spacing
-            self.angle = angle
-            self.hatchWidth = hatchWidth
-            self.cutWidth = cutWidth
-        }
     }
 
     private let format: MTLPixelFormat

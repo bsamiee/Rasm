@@ -1,6 +1,7 @@
 public import CoreGraphics
 internal import EffectsLayout
 internal import Interface
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import ShadingLayout
@@ -9,15 +10,15 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 extension FieldEffect {
-    public struct Starfield: Equatable, Sendable {
-        public var stars: Scatter
-        public var expectedCount: Int?
-        public var positionJitter: Double?
-        public var radiusVariationStops: Double
-        public var brightnessVariationStops: Double
-        public var drift: SIMD2<Float>
-        public var flight: Double
-        public var shutter: Double
+    @MemberwiseInit(.public) public struct Starfield: Equatable, Sendable {
+        public var stars: Scatter = Scatter(spacing: 1.0 / 130, size: 0.0009, brightness: -5.8, levels: 8, growth: 0.12, rise: 4.0 / 3)
+        public var expectedCount: Int? = nil
+        public var positionJitter: Double? = nil
+        public var radiusVariationStops: Double = 0
+        public var brightnessVariationStops: Double = 0
+        public var drift: SIMD2<Float> = .zero
+        public var flight: Double = 0
+        public var shutter: Double = 0
         public var twinkle: Double = 0
         public var rate: Double = 3
         public var halo: Double = 0.02
@@ -25,33 +26,17 @@ extension FieldEffect {
         public var points: Int = 4
         public var rotation: Angle = .zero
         public var rayWidth: Double = 1
-        public var palette: [Color]
+        public var palette: [Color] = [Color(red: 0.75, green: 0.86, blue: 1), Color(red: 1, green: 0.76, blue: 0.52)]
         public var warmShare: Double = 0.25
-        public var nebula: Double?
-        public var nebulaColor: Color?
+        public var nebula: Double? = nil
+        public var nebulaColor: Color? = nil
         public var cloudSize: CGFloat = 0.3
         public var cloudOctaves: Double = 5
         public var cloudCover: Double = 0.7
         public var dust: Double = 0
         public var dustRange: ClosedRange<Float> = 0.42...0.68
         public var extinction: SIMD3<Float> = SIMD3(0.8, 1, 1.3)
-        public var coverageScale: CGFloat?
-
-        public init(
-            stars: Scatter = Scatter(spacing: 1.0 / 130, size: 0.0009, brightness: -5.8, levels: 8, growth: 0.12, rise: 4.0 / 3), expectedCount: Int? = nil, positionJitter: Double? = nil,
-            radiusVariationStops: Double = 0, brightnessVariationStops: Double = 0, drift: SIMD2<Float> = .zero, flight: Double = 0, shutter: Double = 0,
-            palette: [Color] = [Color(red: 0.75, green: 0.86, blue: 1), Color(red: 1, green: 0.76, blue: 0.52)]
-        ) {
-            self.stars = stars
-            self.expectedCount = expectedCount
-            self.positionJitter = positionJitter
-            self.radiusVariationStops = radiusVariationStops
-            self.brightnessVariationStops = brightnessVariationStops
-            self.drift = drift
-            self.flight = flight
-            self.shutter = shutter
-            self.palette = palette
-        }
+        public var coverageScale: CGFloat? = nil
 
         var drivers: EffectDriver { stars.drivers.union(drift != .zero || flight != 0 || (twinkle != 0 && rate != 0) ? .clock : []) }
 

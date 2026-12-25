@@ -3,24 +3,18 @@ internal import Darwin
 internal import Denoising
 internal import Dispatch
 public import Foundation
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct Denoiser: Sendable {
-    public struct Configuration: Equatable, Sendable {
-        public let libraryURL: URL?
-        public let defaultQuality: Quality
-        public let memoryBudgetMiB: UInt32?
-        public let jobLimit: Duration
-
-        public init(libraryURL: URL? = nil, defaultQuality: Quality = .balanced, memoryBudgetMiB: UInt32? = nil, jobLimit: Duration = .seconds(20)) {
-            self.libraryURL = libraryURL
-            self.defaultQuality = defaultQuality
-            self.memoryBudgetMiB = memoryBudgetMiB
-            self.jobLimit = jobLimit
-        }
+    @MemberwiseInit(.public) public struct Configuration: Equatable, Sendable {
+        public var libraryURL: URL? = nil
+        public var defaultQuality: Quality = .balanced
+        public var memoryBudgetMiB: UInt32? = nil
+        public var jobLimit: Duration = .seconds(20)
     }
 
     public enum PixelFormat: Sendable {
@@ -85,18 +79,11 @@ public struct Denoiser: Sendable {
         }
     }
 
-    public struct Plane: Sendable {
+    @MemberwiseInit(.public) public struct Plane: Sendable {
         public let buffer: any MTLBuffer
-        public let format: PixelFormat
-        public let byteOffset: UInt64
-        public let rowBytes: UInt64?
-
-        public init(buffer: any MTLBuffer, format: PixelFormat = .float4, byteOffset: UInt64 = 0, rowBytes: UInt64? = nil) {
-            self.buffer = buffer
-            self.format = format
-            self.byteOffset = byteOffset
-            self.rowBytes = rowBytes
-        }
+        public var format: PixelFormat = .float4
+        public var byteOffset: UInt64 = 0
+        public var rowBytes: UInt64? = nil
 
         @unsafe fileprivate var native: DenoisePlane {
             unsafe .init(buffer: Unmanaged.passUnretained(buffer as AnyObject).toOpaque(), byteOffset: byteOffset, rowBytes: rowBytes ?? 0, format: format.native, reserved: 0)
@@ -110,22 +97,13 @@ public struct Denoiser: Sendable {
         case normal
     }
 
-    public struct Job: Sendable {
+    @MemberwiseInit(.public) public struct Job: Sendable {
         public let image: Plane
-        public let output: Plane?
         public let width: Int
         public let height: Int
-        public let target: Target
-        public let quality: Quality?
-
-        public init(image: Plane, width: Int, height: Int, output: Plane? = nil, target: Target = .beauty(), quality: Quality? = nil) {
-            self.image = image
-            self.output = output
-            self.width = width
-            self.height = height
-            self.target = target
-            self.quality = quality
-        }
+        public var output: Plane? = nil
+        public var target: Target = .beauty()
+        public var quality: Quality? = nil
     }
 
     public let device: any MTLDevice

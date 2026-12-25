@@ -7,6 +7,7 @@ internal import Encoding
 internal import Files
 public import Foundation
 internal import Logging
+internal import MemberwiseInit
 internal import Processes
 internal import Synchronization
 internal import System
@@ -14,16 +15,12 @@ internal import System
 // --- [TYPES] ---------------------------------------------------------------------------
 
 extension ScriptingDictionary {
-    public struct Discovery: Sendable {
+    @MemberwiseInit(.public) public struct Discovery: Sendable {
         public static let applicationCaches: URL? = Bundle.main.bundleIdentifier.map { identifier in URL.cachesDirectory.appending(component: identifier, directoryHint: .isDirectory) }
 
-        public var cacheDirectory: URL?
-        public var replyDeadline: Duration?
-        public var fallbackDefinition: @Sendable (Installation) -> URL?
-
-        public init(cacheDirectory: URL? = Self.applicationCaches, replyDeadline: Duration? = nil, fallbackDefinition: @escaping @Sendable (Installation) -> URL? = { _ in nil }) {
-            (self.cacheDirectory, self.replyDeadline, self.fallbackDefinition) = (cacheDirectory, replyDeadline, fallbackDefinition)
-        }
+        public var cacheDirectory: URL? = Self.applicationCaches
+        public var replyDeadline: Duration? = nil
+        public var fallbackDefinition: @Sendable (Installation) -> URL? = { _ in nil }
     }
 }
 

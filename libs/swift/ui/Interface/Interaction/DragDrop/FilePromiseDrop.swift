@@ -3,24 +3,18 @@ public import AppKit
 internal import CasePathsCore
 internal import Files
 public import Foundation
+internal import MemberwiseInit
 public import SwiftUI
 internal import Synchronization
 public import UniformTypeIdentifiers
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct FileCandidateMetadata: Equatable, Sendable {
+@MemberwiseInit(.public) public struct FileCandidateMetadata: Equatable, Sendable {
     public let isRegularFile: Bool
     public let isDirectory: Bool
     public let isPackage: Bool
     public let contentType: UTType?
-
-    public init(isRegularFile: Bool, isDirectory: Bool, isPackage: Bool, contentType: UTType?) {
-        self.isRegularFile = isRegularFile
-        self.isDirectory = isDirectory
-        self.isPackage = isPackage
-        self.contentType = contentType
-    }
 
     public init?(url: URL) {
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .isDirectoryKey, .isPackageKey, .contentTypeKey]
@@ -35,18 +29,11 @@ public struct FileCandidateMetadata: Equatable, Sendable {
     }
 }
 
-public struct FileDropPolicy: Equatable, Hashable, Sendable {
-    public let allowedContentTypes: [UTType]
-    public let allowsDirectories: Bool
-    public let allowsMultiple: Bool
-    public let promiseDestination: URL?
-
-    public init(allowedContentTypes: [UTType] = [], allowsDirectories: Bool = false, allowsMultiple: Bool = true, promiseDestination: URL? = nil) {
-        self.allowedContentTypes = allowedContentTypes
-        self.allowsDirectories = allowsDirectories
-        self.allowsMultiple = allowsMultiple
-        self.promiseDestination = promiseDestination
-    }
+@MemberwiseInit(.public) public struct FileDropPolicy: Equatable, Hashable, Sendable {
+    public var allowedContentTypes: [UTType] = []
+    public var allowsDirectories: Bool = false
+    public var allowsMultiple: Bool = true
+    public var promiseDestination: URL? = nil
 
     public var selectableTypes: [UTType] {
         let files = allowedContentTypes.isEmpty ? [.data, .package] : allowedContentTypes

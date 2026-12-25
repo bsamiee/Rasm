@@ -2,6 +2,7 @@ public import CoreGraphics
 internal import Desktop
 public import Foundation
 public import Interface
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -13,7 +14,7 @@ public enum CanvasPlacement: Equatable, Sendable {
 
 private enum CanvasPlacementKey: LayoutValueKey { static let defaultValue = CanvasPlacement.point(.zero) }
 
-public struct CanvasAlignmentGuide: Equatable, Hashable, Sendable {
+@MemberwiseInit(.public) public struct CanvasAlignmentGuide: Equatable, Hashable, Sendable {
     public enum AxisKind: Equatable, Hashable, Sendable {
         case horizontal
         case vertical
@@ -22,22 +23,11 @@ public struct CanvasAlignmentGuide: Equatable, Hashable, Sendable {
     public let axis: AxisKind
     public let coordinate: CGFloat
     public let span: ClosedRange<CGFloat>
-
-    public init(axis: AxisKind, coordinate: CGFloat, span: ClosedRange<CGFloat>) {
-        self.axis = axis
-        self.coordinate = coordinate
-        self.span = span
-    }
 }
 
-public struct CanvasAlignmentSnapResult: Equatable, Sendable {
+@MemberwiseInit(.public) public struct CanvasAlignmentSnapResult: Equatable, Sendable {
     public let origin: CGPoint
-    public let guides: [CanvasAlignmentGuide]
-
-    public init(origin: CGPoint, guides: [CanvasAlignmentGuide] = []) {
-        self.origin = origin
-        self.guides = guides
-    }
+    public var guides: [CanvasAlignmentGuide] = []
 }
 
 public struct CanvasAlignmentSnapping<ID: Hashable & Sendable>: Equatable, Sendable {

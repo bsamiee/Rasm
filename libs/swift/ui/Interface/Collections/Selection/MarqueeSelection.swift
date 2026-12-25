@@ -1,22 +1,16 @@
 internal import Color
 public import CoreGraphics
+internal import MemberwiseInit
 internal import Pointer
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct MarqueeState<ID: Hashable & Sendable>: Equatable, Sendable {
+@MemberwiseInit(.public) public struct MarqueeState<ID: Hashable & Sendable>: Equatable, Sendable {
     public let origin: CGPoint
     public let current: CGPoint
-    public let baselineSelection: Set<ID>
-    public let modifiers: EventModifiers
-
-    public init(origin: CGPoint, current: CGPoint, baselineSelection: Set<ID> = [], modifiers: EventModifiers = []) {
-        self.origin = origin
-        self.current = current
-        self.baselineSelection = baselineSelection
-        self.modifiers = modifiers
-    }
+    public var baselineSelection: Set<ID> = []
+    public var modifiers: EventModifiers = []
 
     public var rect: CGRect { CGRect(x: min(origin.x, current.x), y: min(origin.y, current.y), width: abs(current.x - origin.x), height: abs(current.y - origin.y)) }
 

@@ -12,6 +12,7 @@ internal import Host
 internal import Hosting
 public import JSONRPC
 internal import Logging
+internal import MemberwiseInit
 internal import Processes
 internal import ServiceLifecycle
 internal import System
@@ -270,7 +271,7 @@ private struct Scaled: Encodable, Sendable {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public enum AutomationServer: Sendable {
-    public struct Configuration: Sendable {
+    @MemberwiseInit(.public) public struct Configuration: Sendable {
         public static func defaultSessionPolicy() -> SessionPolicy {
             var policy = SessionPolicy()
             policy.accessibility = .allApplications
@@ -278,15 +279,10 @@ public enum AutomationServer: Sendable {
             return policy
         }
 
-        public var listeningPortLifetime: Duration
-        public var sessionPolicy: SessionPolicy
-        public var actionPolicy: ActionPolicy
-        public var server: JSONRPC::Server.Configuration
-
-        public init(
-            listeningPortLifetime: Duration = .seconds(2), sessionPolicy: SessionPolicy = defaultSessionPolicy(), actionPolicy: ActionPolicy = ActionPolicy(),
-            server: JSONRPC::Server.Configuration = JSONRPC::Server.Configuration()
-        ) { (self.listeningPortLifetime, self.sessionPolicy, self.actionPolicy, self.server) = (listeningPortLifetime, sessionPolicy, actionPolicy, server) }
+        public var listeningPortLifetime: Duration = .seconds(2)
+        public var sessionPolicy: SessionPolicy = defaultSessionPolicy()
+        public var actionPolicy: ActionPolicy = ActionPolicy()
+        public var server: JSONRPC::Server.Configuration = JSONRPC::Server.Configuration()
     }
 
     private static let recoveryArgument = "--recover-foreground"

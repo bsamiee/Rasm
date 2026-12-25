@@ -2,18 +2,14 @@ public import AppKit
 internal import Color
 public import Desktop
 internal import Interface
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct ZonePreviewHandle: Sendable {
+@MemberwiseInit(.public) public struct ZonePreviewHandle: Sendable {
     public let update: @MainActor @Sendable (CGRect, EdgeSnap) -> Void
     public let dismiss: @MainActor @Sendable () -> Void
-
-    public init(update: @escaping @MainActor @Sendable (CGRect, EdgeSnap) -> Void, dismiss: @escaping @MainActor @Sendable () -> Void) {
-        self.update = update
-        self.dismiss = dismiss
-    }
 }
 
 public final class WindowSnapHandle: NSView {

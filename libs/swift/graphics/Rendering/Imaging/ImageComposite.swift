@@ -1,30 +1,19 @@
 public import Color
 public import ImagingLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct ImageComposite: Sendable {
-    public struct Mask: Sendable {
-        public var matte: (any MTLTexture)?
-        public var operation: MaskOperation
-        public var inverted: Bool
-        public var key: MaskKey
-        public var levels: SIMD2<Float>
-        public var luminance: SIMD3<Float>
-
-        public init(
-            matte: (any MTLTexture)? = nil, operation: MaskOperation = .multiply, inverted: Bool = false, key: MaskKey = .alpha, levels: SIMD2<Float> = SIMD2(0, 1),
-            luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights
-        ) {
-            self.matte = matte
-            self.operation = operation
-            self.inverted = inverted
-            self.key = key
-            self.levels = levels
-            self.luminance = luminance
-        }
+@MemberwiseInit(.public) public struct ImageComposite: Sendable {
+    @MemberwiseInit(.public) public struct Mask: Sendable {
+        public var matte: (any MTLTexture)? = nil
+        public var operation: MaskOperation = .multiply
+        public var inverted: Bool = false
+        public var key: MaskKey = .alpha
+        public var levels: SIMD2<Float> = SIMD2(0, 1)
+        public var luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights
 
         fileprivate var record: ImageRecord {
             let value = MaskParameters(matte: .init(), operation: operation, inverted: inverted ? 1 : 0, key: key, levels: levels, luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z))
@@ -32,17 +21,10 @@ public struct ImageComposite: Sendable {
         }
     }
 
-    public var mode: ShaderBlendMode
-    public var opacity: Float
-    public var alpha: AlphaCompositionMode
-    public var masks: [Mask]
-
-    public init(mode: ShaderBlendMode = .normal, opacity: Float = 1, alpha: AlphaCompositionMode = .sourceOver, masks: [Mask] = []) {
-        self.mode = mode
-        self.opacity = opacity
-        self.alpha = alpha
-        self.masks = masks
-    }
+    public var mode: ShaderBlendMode = .normal
+    public var opacity: Float = 1
+    public var alpha: AlphaCompositionMode = .sourceOver
+    public var masks: [Mask] = []
 
     public func pass(backdrop: any MTLTexture, layer: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
         try ImageGPU.match([backdrop], target)

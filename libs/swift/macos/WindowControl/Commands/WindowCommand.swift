@@ -4,6 +4,7 @@ public import Desktop
 internal import Encoding
 public import Foundation
 internal import Keyboard
+internal import MemberwiseInit
 internal import Search
 public import Tagged
 
@@ -174,28 +175,22 @@ public enum SwitcherNavigation: String, Hashable, Codable, Sendable, CaseIterabl
 
 // --- [PLACEMENTS]
 
-public struct GridCell: Hashable, Codable, Sendable {
+@MemberwiseInit(.public) public struct GridCell: Hashable, Codable, Sendable {
     public let columns: Int
     public let rows: Int
-    public let column: Int
-    public let row: Int
-    public let columnSpan: Int
-    public let rowSpan: Int
-
-    public init(columns: Int, rows: Int, column: Int = 0, row: Int = 0, columnSpan: Int = 1, rowSpan: Int = 1) {
-        (self.columns, self.rows, self.column, self.row, self.columnSpan, self.rowSpan) = (columns, rows, column, row, columnSpan, rowSpan)
-    }
+    public var column: Int = 0
+    public var row: Int = 0
+    public var columnSpan: Int = 1
+    public var rowSpan: Int = 1
 
     public var region: CGRect { WindowPlacement.gridRegion(columns: columns, rows: rows, column: column, row: row, columnSpan: columnSpan, rowSpan: rowSpan) }
 }
 
 @TaggedCodable public enum PlacementPreset: Hashable, Sendable {
-    public struct CatalogEntry: Hashable, Sendable {
+    @MemberwiseInit(.public) public struct CatalogEntry: Hashable, Sendable {
         public let id: String
         public let title: String
         public let preset: PlacementPreset
-
-        public init(id: String, title: String, preset: PlacementPreset) { (self.id, self.title, self.preset) = (id, title, preset) }
     }
 
     case grid(cell: GridCell)
@@ -307,16 +302,12 @@ public struct GridCell: Hashable, Codable, Sendable {
 
 // --- [BINDINGS]
 
-public struct BindingLink<Trigger: Codable & Hashable & Sendable>: Identifiable, Codable, Hashable, Sendable {
-    public let id: UUID
+@MemberwiseInit(.public) public struct BindingLink<Trigger: Codable & Hashable & Sendable>: Identifiable, Codable, Hashable, Sendable {
     public let trigger: Trigger
     public let command: WindowCommand
-    public let sequenceOriginID: UUID?
-    public let allowsReservedShortcut: Bool
-
-    public init(trigger: Trigger, command: WindowCommand, id: UUID = UUID(), sequenceOriginID: UUID? = nil, allowsReservedShortcut: Bool = false) {
-        (self.id, self.trigger, self.command, self.sequenceOriginID, self.allowsReservedShortcut) = (id, trigger, command, sequenceOriginID, allowsReservedShortcut)
-    }
+    public var id: UUID = UUID()
+    public var sequenceOriginID: UUID? = nil
+    public var allowsReservedShortcut: Bool = false
 
     public init(from decoder: any Decoder) throws(any Error) {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -344,13 +335,11 @@ extension BindingStore<SystemShortcut> { func link(matching pressed: SystemShort
 
 // --- [RULES]
 
-public struct RuleTarget: Hashable, Codable, Sendable {
+@MemberwiseInit(.public) public struct RuleTarget: Hashable, Codable, Sendable {
     public let appBundleID: String
     public let title: String
-    public let role: String?
-    public let subrole: String?
-
-    public init(appBundleID: String, title: String, role: String? = nil, subrole: String? = nil) { (self.appBundleID, self.title, self.role, self.subrole) = (appBundleID, title, role, subrole) }
+    public var role: String? = nil
+    public var subrole: String? = nil
 }
 
 public final class RulePattern: RawRepresentable, Hashable, Codable, Sendable {
@@ -369,38 +358,25 @@ public final class RulePattern: RawRepresentable, Hashable, Codable, Sendable {
     }
 }
 
-public struct WindowRuleOutcome: Hashable, Codable, Sendable {
-    public let displayIndex: Int?
-    public let workspaceSlot: Tagged<VirtualWorkspace, Int>?
-    public let zoneIndex: Int?
-    public let manageFloating: Bool?
-    public let stickyAcrossSpaces: Bool?
-    public let opacity: Double?
-    public let scratchpadName: String?
-    public let command: WindowCommand?
-    public let isOneShot: Bool
-
-    public init(
-        displayIndex: Int? = nil, workspaceSlot: Tagged<VirtualWorkspace, Int>? = nil, zoneIndex: Int? = nil, manageFloating: Bool? = nil, stickyAcrossSpaces: Bool? = nil, opacity: Double? = nil,
-        scratchpadName: String? = nil, command: WindowCommand? = nil, isOneShot: Bool = false
-    ) {
-        (self.displayIndex, self.workspaceSlot, self.zoneIndex) = (displayIndex, workspaceSlot, zoneIndex)
-        (self.manageFloating, self.stickyAcrossSpaces, self.opacity) = (manageFloating, stickyAcrossSpaces, opacity)
-        (self.scratchpadName, self.command, self.isOneShot) = (scratchpadName, command, isOneShot)
-    }
+@MemberwiseInit(.public) public struct WindowRuleOutcome: Hashable, Codable, Sendable {
+    public var displayIndex: Int? = nil
+    public var workspaceSlot: Tagged<VirtualWorkspace, Int>? = nil
+    public var zoneIndex: Int? = nil
+    public var manageFloating: Bool? = nil
+    public var stickyAcrossSpaces: Bool? = nil
+    public var opacity: Double? = nil
+    public var scratchpadName: String? = nil
+    public var command: WindowCommand? = nil
+    public var isOneShot: Bool = false
 }
 
-public struct WindowRule: Identifiable, Hashable, Codable, Sendable {
-    public let id: UUID
+@MemberwiseInit(.public) public struct WindowRule: Identifiable, Hashable, Codable, Sendable {
     public let outcome: WindowRuleOutcome
-    public let appBundlePattern: RulePattern?
-    public let titlePattern: RulePattern?
-    public let rolePattern: RulePattern?
-    public let subrolePattern: RulePattern?
-
-    public init(
-        outcome: WindowRuleOutcome, id: UUID = UUID(), appBundlePattern: RulePattern? = nil, titlePattern: RulePattern? = nil, rolePattern: RulePattern? = nil, subrolePattern: RulePattern? = nil
-    ) { (self.id, self.outcome, self.appBundlePattern, self.titlePattern, self.rolePattern, self.subrolePattern) = (id, outcome, appBundlePattern, titlePattern, rolePattern, subrolePattern) }
+    public var id: UUID = UUID()
+    public var appBundlePattern: RulePattern? = nil
+    public var titlePattern: RulePattern? = nil
+    public var rolePattern: RulePattern? = nil
+    public var subrolePattern: RulePattern? = nil
 
     public func matches(_ target: RuleTarget, within limit: Duration = .milliseconds(50)) -> Bool {
         let tested: [(pattern: RulePattern?, text: String?)] = [(appBundlePattern, target.appBundleID), (titlePattern, target.title), (rolePattern, target.role), (subrolePattern, target.subrole)]
@@ -408,11 +384,9 @@ public struct WindowRule: Identifiable, Hashable, Codable, Sendable {
     }
 }
 
-public struct RuleMatcher: Hashable, Codable, Sendable {
-    public let rules: [WindowRule]
-    public let excludedApps: Set<String>
-
-    public init(rules: [WindowRule] = [], excludedApps: Set<String> = []) { (self.rules, self.excludedApps) = (rules, excludedApps) }
+@MemberwiseInit(.public) public struct RuleMatcher: Hashable, Codable, Sendable {
+    public var rules: [WindowRule] = []
+    public var excludedApps: Set<String> = []
 
     public func matching(_ target: RuleTarget, since previous: RuleTarget? = nil, within limit: Duration = .milliseconds(50)) -> [WindowRule] {
         excludedApps.contains(target.appBundleID) ? [] : rules.filter { rule in rule.matches(target, within: limit) && previous.map { previous in rule.matches(previous, within: limit) } != true }

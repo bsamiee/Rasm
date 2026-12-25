@@ -1,5 +1,6 @@
 internal import Algorithms
 internal import Encoding
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import MetalFX
 internal import Synchronization
@@ -241,20 +242,12 @@ public struct Pass: Sendable {
         }
     }
 
-    public struct Rasterization: Sendable {
-        public var viewport: MTLViewport?
-        public var scissor: MTLScissorRect?
-        public var cullMode: MTLCullMode?
-        public var frontFacing: MTLWinding?
-        public var triangleFill: MTLTriangleFillMode?
-
-        public init(viewport: MTLViewport? = nil, scissor: MTLScissorRect? = nil, cullMode: MTLCullMode? = nil, frontFacing: MTLWinding? = nil, triangleFill: MTLTriangleFillMode? = nil) {
-            self.viewport = viewport
-            self.scissor = scissor
-            self.cullMode = cullMode
-            self.frontFacing = frontFacing
-            self.triangleFill = triangleFill
-        }
+    @MemberwiseInit(.public) public struct Rasterization: Sendable {
+        public var viewport: MTLViewport? = nil
+        public var scissor: MTLScissorRect? = nil
+        public var cullMode: MTLCullMode? = nil
+        public var frontFacing: MTLWinding? = nil
+        public var triangleFill: MTLTriangleFillMode? = nil
     }
 
     final class Render: Sendable {

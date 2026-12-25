@@ -1,4 +1,5 @@
 internal import EffectsLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import ShadingLayout
@@ -6,7 +7,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct WorldTexture: Equatable, Sendable {
+@MemberwiseInit(.public) public struct WorldTexture: Equatable, Sendable {
     public enum Map: Sendable {
         case color
         case tangentNormal
@@ -14,29 +15,14 @@ public struct WorldTexture: Equatable, Sendable {
     }
 
     public var tileSize: Float
-    public var origin: SIMD3<Float>
-    public var seed: UInt32
-    public var rotation: Angle
-    public var sharpness: Float
-    public var variation: Float
-    public var rotationVariation: Float?
-    public var blendExponent: Float
-    public var normalStrength: Float
-
-    public init(
-        tileSize: Float, rotation: Angle = .zero, sharpness: Float = 4, variation: Float = 1, origin: SIMD3<Float> = .zero, seed: UInt32 = 0, rotationVariation: Float? = nil, blendExponent: Float = 2,
-        normalStrength: Float = 1
-    ) {
-        self.tileSize = tileSize
-        self.origin = origin
-        self.seed = seed
-        self.rotation = rotation
-        self.sharpness = sharpness
-        self.variation = variation
-        self.rotationVariation = rotationVariation
-        self.blendExponent = blendExponent
-        self.normalStrength = normalStrength
-    }
+    public var rotation: Angle = .zero
+    public var sharpness: Float = 4
+    public var variation: Float = 1
+    public var origin: SIMD3<Float> = .zero
+    public var seed: UInt32 = 0
+    public var rotationVariation: Float? = nil
+    public var blendExponent: Float = 2
+    public var normalStrength: Float = 1
 
     public func encode(
         image: any MTLTexture, as map: Map, positions: any MTLTexture, normals: any MTLTexture, objectIDs: any MTLTexture, to output: any MTLTexture, into graph: inout PassGraph,

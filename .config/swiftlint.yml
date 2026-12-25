@@ -165,6 +165,9 @@ modifier_order:
     preferred_modifier_order: [acl, setterACL, override, isolation, dynamic, mutators, lazy, final, required, convenience, typeMethods, owned]
 non_optional_string_data_conversion:
     include_variables: true
+redundant_type_annotation:
+    # `@MemberwiseInit` reads a property's type from its annotation and infers none from a call
+    ignore_properties: true
 shorthand_argument:
     always_disallow_more_than_one: true
 unneeded_override:

@@ -1,19 +1,15 @@
 internal import Algorithms
 public import AppKit
 public import Foundation
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct FocusRestoreHistory<Target: Equatable & Sendable>: Equatable, Sendable {
-    public struct Entry: Equatable, Sendable {
-        public let id: UUID
+    @MemberwiseInit(.public) public struct Entry: Equatable, Sendable {
         public let target: Target?
-
-        public init(target: Target?, id: UUID = UUID()) {
-            self.id = id
-            self.target = target
-        }
+        public var id: UUID = UUID()
     }
 
     public private(set) var entries: [Entry] = []

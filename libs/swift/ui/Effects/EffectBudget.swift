@@ -1,18 +1,14 @@
 public import Foundation
 public import Interface
+internal import MemberwiseInit
 public import Observation
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct EffectPowerSnapshot: Equatable, Hashable, Sendable {
-    public let thermalState: ProcessInfo.ThermalState
-    public let isLowPowerModeEnabled: Bool
-
-    public init(thermalState: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState, isLowPowerModeEnabled: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled) {
-        self.thermalState = thermalState
-        self.isLowPowerModeEnabled = isLowPowerModeEnabled
-    }
+@MemberwiseInit(.public) public struct EffectPowerSnapshot: Equatable, Hashable, Sendable {
+    public var thermalState: ProcessInfo.ThermalState = ProcessInfo.processInfo.thermalState
+    public var isLowPowerModeEnabled: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
 
     public static var current: Self { Self() }
 }

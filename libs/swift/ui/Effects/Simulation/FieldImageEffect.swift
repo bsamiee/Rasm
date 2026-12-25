@@ -2,6 +2,7 @@ internal import Algorithms
 public import CoreGraphics
 public import EffectsLayout
 internal import Interface
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import SwiftUI
@@ -79,7 +80,7 @@ public enum FieldImageEffect: ComputeEffect {
     }
 }
 
-public struct AlphaOutline: ComputeEffect, Equatable {
+@MemberwiseInit(.public) public struct AlphaOutline: ComputeEffect, Equatable {
     private struct Frame: DrawnEffect {
         let outline: AlphaOutline
         let distance: Image
@@ -96,19 +97,11 @@ public struct AlphaOutline: ComputeEffect, Equatable {
         }
     }
 
-    public let width: Varying
-    public let maxDistance: CGFloat
-    public let position: StrokePosition
-    public let alphaThreshold: Float
-    public let color: Color?
-
-    public init(width: Varying = 2, maxDistance: CGFloat = 8, position: StrokePosition = .outside, alphaThreshold: Float = 0.5, color: Color? = nil) {
-        self.width = width
-        self.maxDistance = maxDistance
-        self.position = position
-        self.alphaThreshold = alphaThreshold
-        self.color = color
-    }
+    public var width: Varying = 2
+    public var maxDistance: CGFloat = 8
+    public var position: StrokePosition = .outside
+    public var alphaThreshold: Float = 0.5
+    public var color: Color? = nil
 
     public var drivers: EffectDriver { width.follows?.drivers ?? [] }
     public var authoredColors: Set<Color> { Set([color].compactMap(\.self)) }

@@ -5,6 +5,7 @@ public import CoreGraphics
 internal import Desktop
 internal import Encoding
 public import Foundation
+internal import MemberwiseInit
 internal import Privacy
 internal import Rendering
 @unsafe @preconcurrency internal import ScreenCaptureKit
@@ -30,11 +31,9 @@ public struct Capture: Encodable, Sendable {
         }
     }
 
-    public struct Annotation: Decodable, Sendable {
+    @MemberwiseInit(.public) public struct Annotation: Decodable, Sendable {
         public let frame: CGRect
         public let label: String
-
-        public init(frame: CGRect, label: String) { (self.frame, self.label) = (frame, label) }
     }
 
     struct Milliseconds: Decodable, Sendable {

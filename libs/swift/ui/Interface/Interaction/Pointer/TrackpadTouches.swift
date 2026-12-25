@@ -3,62 +3,35 @@ internal import Concurrency
 public import CoreGraphics
 internal import Desktop
 internal import Foundation
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct TrackpadTouchInput: Equatable, Sendable {
+@MemberwiseInit(.public) public struct TrackpadTouchInput: Equatable, Sendable {
     public let id: Int
-    public let deviceID: Int?
     public let normalizedPosition: CGPoint
     public let deviceSize: CGSize
-    public let isBegan: Bool
-    public let isTouching: Bool
-    public let isResting: Bool
-    public let isEndedOrCancelled: Bool
-
-    public init(
-        id: Int, normalizedPosition: CGPoint, deviceSize: CGSize, deviceID: Int? = nil, isBegan: Bool = false, isTouching: Bool = true, isResting: Bool = false, isEndedOrCancelled: Bool = false
-    ) {
-        self.id = id
-        self.deviceID = deviceID
-        self.normalizedPosition = normalizedPosition
-        self.deviceSize = deviceSize
-        self.isBegan = isBegan
-        self.isTouching = isTouching
-        self.isResting = isResting
-        self.isEndedOrCancelled = isEndedOrCancelled
-    }
+    public var deviceID: Int? = nil
+    public var isBegan: Bool = false
+    public var isTouching: Bool = true
+    public var isResting: Bool = false
+    public var isEndedOrCancelled: Bool = false
 }
 
-public struct TrackpadContact: Equatable, Sendable {
+@MemberwiseInit(.public) public struct TrackpadContact: Equatable, Sendable {
     public let id: Int
     public let normalizedPosition: CGPoint
     public let position: CGPoint
     public let isBegan: Bool
-
-    public init(id: Int, normalizedPosition: CGPoint, position: CGPoint, isBegan: Bool) {
-        self.id = id
-        self.normalizedPosition = normalizedPosition
-        self.position = position
-        self.isBegan = isBegan
-    }
 }
 
-public struct TrackpadFrame: Equatable, Sendable {
-    public let deviceID: Int?
+@MemberwiseInit(.public) public struct TrackpadFrame: Equatable, Sendable {
     public let deviceSize: CGSize
     public let contacts: [TrackpadContact]
     public let centroid: CGPoint
     public let origin: CGPoint
-
-    public init(deviceSize: CGSize, contacts: [TrackpadContact], centroid: CGPoint, origin: CGPoint, deviceID: Int? = nil) {
-        self.deviceID = deviceID
-        self.deviceSize = deviceSize
-        self.contacts = contacts
-        self.centroid = centroid
-        self.origin = origin
-    }
+    public var deviceID: Int? = nil
 
     public var centroidDisplacement: CGFloat { hypot(centroid.x - origin.x, centroid.y - origin.y) }
 }

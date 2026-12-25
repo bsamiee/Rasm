@@ -1,6 +1,7 @@
 public import CoreImage
 internal import CoreImage.CIFilterBuiltins
 public import ImagingLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import ShadingLayout
 
@@ -88,20 +89,12 @@ public enum ImageContours: Sendable {
         }
     }
 
-    public struct Stroke: Sendable {
+    @MemberwiseInit(.public) public struct Stroke: Sendable {
         public var marks: [Mark]
         public var color: SIMD4<Float>
         public var width: OutlineParameters
-        public var taper: ImageColorTable?
-        public var widthCoverage: (any MTLTexture)?
-
-        public init(marks: [Mark], color: SIMD4<Float>, width: OutlineParameters, taper: ImageColorTable? = nil, widthCoverage: (any MTLTexture)? = nil) {
-            self.marks = marks
-            self.color = color
-            self.width = width
-            self.taper = taper
-            self.widthCoverage = widthCoverage
-        }
+        public var taper: ImageColorTable? = nil
+        public var widthCoverage: (any MTLTexture)? = nil
     }
 
     public static func layers(_ strokes: [Stroke], depth: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {

@@ -1,12 +1,13 @@
 public import AppKit
 private import Concurrency
 public import Desktop
+internal import MemberwiseInit
 internal import QuartzCore
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MainActor public struct SurfacePanelPresenter {
+@MemberwiseInit(.public) @MainActor public struct SurfacePanelPresenter {
     public static let live = Self(
         activateApplication: {
             let previous = NSWorkspace.shared.frontmostApplication
@@ -26,23 +27,11 @@ public import SwiftUI
 
     public static let headless = Self(offscreen: .detached)
 
-    public let offscreen: WindowState?
-    public var activateApplication: @MainActor () -> NSRunningApplication?
-    public var returnActivation: @MainActor (NSRunningApplication) -> Void
-    public var present: @MainActor (SurfacePanelWindow?, PanelProfile) -> Void
-    public var dismiss: @MainActor (SurfacePanelWindow?) -> Void
-
-    public init(
-        offscreen: WindowState? = nil, activateApplication: @escaping @MainActor () -> NSRunningApplication? = { nil },
-        returnActivation: @escaping @MainActor (NSRunningApplication) -> Void = { _ in }, present: @escaping @MainActor (SurfacePanelWindow?, PanelProfile) -> Void = { _, _ in },
-        dismiss: @escaping @MainActor (SurfacePanelWindow?) -> Void = { _ in }
-    ) {
-        self.offscreen = offscreen
-        self.activateApplication = activateApplication
-        self.returnActivation = returnActivation
-        self.present = present
-        self.dismiss = dismiss
-    }
+    public var offscreen: WindowState? = nil
+    public var activateApplication: @MainActor () -> NSRunningApplication? = { nil }
+    public var returnActivation: @MainActor (NSRunningApplication) -> Void = { _ in }
+    public var present: @MainActor (SurfacePanelWindow?, PanelProfile) -> Void = { _, _ in }
+    public var dismiss: @MainActor (SurfacePanelWindow?) -> Void = { _ in }
 }
 
 @MainActor @Observable private final class SurfacePanelContentBox<Content: View> {

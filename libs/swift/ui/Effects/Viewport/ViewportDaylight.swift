@@ -1,6 +1,7 @@
 internal import Concurrency
 internal import Darwin
 internal import EffectsLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import simd
@@ -35,16 +36,10 @@ public struct ViewportDaylight: Sendable {
         case fraction
     }
 
-    public struct RayOptions: Sendable {
+    @MemberwiseInit(.public) public struct RayOptions: Sendable {
         public let normalBias: Float
         public let maximumDistance: Float
-        public let mask: UInt8
-
-        public init(normalBias: Float, maximumDistance: Float, mask: UInt8 = .max) {
-            self.normalBias = normalBias
-            self.maximumDistance = maximumDistance
-            self.mask = mask
-        }
+        public var mask: UInt8 = .max
 
         fileprivate func uniforms(sequence: UInt32, scene: ViewportAcceleration) -> SIMD4<Float> {
             let rayMask = UInt32(mask) | (UInt32(scene.includesCurves ? 1 : 0) << UInt8.bitWidth)

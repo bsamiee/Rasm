@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import EffectsLayout
 internal import Foundation
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import simd
@@ -8,36 +9,20 @@ public import simd
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct GroundCover: Sendable {
-    public struct Gusts: Equatable, Sendable {
-        public var wavelength: Float?
-        public var advection: SIMD2<Float>?
-        public var evolution: Float
-
-        public init(wavelength: Float? = nil, advection: SIMD2<Float>? = nil, evolution: Float = 0) {
-            self.wavelength = wavelength
-            self.advection = advection
-            self.evolution = evolution
-        }
+    @MemberwiseInit(.public) public struct Gusts: Equatable, Sendable {
+        public var wavelength: Float? = nil
+        public var advection: SIMD2<Float>? = nil
+        public var evolution: Float = 0
     }
 
-    public struct Species: Equatable, Sendable {
+    @MemberwiseInit(.public) public struct Species: Equatable, Sendable {
         public let height: ClosedRange<Float>
         public let halfWidth: Float
         public let flexibility: Float
         public let color: SIMD3<Float>
-        public let weight: Float
-        public let rootColor: SIMD3<Float>?
-        public let tipColor: SIMD3<Float>?
-
-        public init(height: ClosedRange<Float>, halfWidth: Float, flexibility: Float, color: SIMD3<Float>, weight: Float = 1, rootColor: SIMD3<Float>? = nil, tipColor: SIMD3<Float>? = nil) {
-            self.height = height
-            self.halfWidth = halfWidth
-            self.flexibility = flexibility
-            self.color = color
-            self.weight = weight
-            self.rootColor = rootColor
-            self.tipColor = tipColor
-        }
+        public var weight: Float = 1
+        public var rootColor: SIMD3<Float>? = nil
+        public var tipColor: SIMD3<Float>? = nil
     }
 
     private let pipeline: any MTLRenderPipelineState

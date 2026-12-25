@@ -2,6 +2,7 @@ public import AppKit
 public import CoreGraphics
 internal import Desktop
 public import Foundation
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -33,21 +34,13 @@ public enum TabletPointingDevice: Hashable, CaseIterable, Sendable {
     public var isInkingCapable: Bool { self != .cursor }
 }
 
-public struct TabletProximity: Equatable, Sendable {
-    public struct Tool: Equatable, Sendable {
+@MemberwiseInit(.public) public struct TabletProximity: Equatable, Sendable {
+    @MemberwiseInit(.public) public struct Tool: Equatable, Sendable {
         public let deviceType: TabletPointingDevice
-        public let capabilityMask: Int
-        public let uniqueID: UInt64?
-        public let pointingDeviceID: Int?
-        public let systemTabletID: Int?
-
-        public init(deviceType: TabletPointingDevice, capabilityMask: Int = 0, uniqueID: UInt64? = nil, pointingDeviceID: Int? = nil, systemTabletID: Int? = nil) {
-            self.deviceType = deviceType
-            self.capabilityMask = capabilityMask
-            self.uniqueID = uniqueID
-            self.pointingDeviceID = pointingDeviceID
-            self.systemTabletID = systemTabletID
-        }
+        public var capabilityMask: Int = 0
+        public var uniqueID: UInt64? = nil
+        public var pointingDeviceID: Int? = nil
+        public var systemTabletID: Int? = nil
 
         fileprivate func matches(_ other: Self) -> Bool {
             (deviceType == other.deviceType || deviceType == .unknown || other.deviceType == .unknown) && (uniqueID == other.uniqueID || uniqueID == nil || other.uniqueID == nil)
@@ -59,14 +52,7 @@ public struct TabletProximity: Equatable, Sendable {
     public let deviceID: Int
     public let isEntering: Bool
     public let tool: Tool
-    public let timestamp: TimeInterval
-
-    public init(deviceID: Int, isEntering: Bool, tool: Tool, timestamp: TimeInterval = 0) {
-        self.deviceID = deviceID
-        self.isEntering = isEntering
-        self.tool = tool
-        self.timestamp = timestamp
-    }
+    public var timestamp: TimeInterval = 0
 
     public init?(event: NSEvent) {
         switch event.pointerSubtype {

@@ -4,59 +4,36 @@ internal import Desktop
 internal import Effects
 internal import Foundation
 internal import Interface
+internal import MemberwiseInit
 internal import OverlayLayout
 internal import QuartzCore
 internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct RadialMenuSlotDescriptor: Codable, Hashable, Sendable {
+@MemberwiseInit(.public) public struct RadialMenuSlotDescriptor: Codable, Hashable, Sendable {
     public var systemImage: String
     public var title: String
-
-    public init(systemImage: String, title: String) { (self.systemImage, self.title) = (systemImage, title) }
 }
 
-public struct RadialMenuConfiguration: Codable, Equatable, Sendable {
+@MemberwiseInit(.public) public struct RadialMenuConfiguration: Codable, Equatable, Sendable {
     static let minimumSegments: UInt32 = 3
 
-    public var size: CGSize
-    public var cornerRadius: CGFloat
-    public var thickness: CGFloat
-    public var borderWidth: CGFloat?
-    public var rimIntensity: Float
-    public var lighting: OverlayLighting?
-    public var rippleAmplitude: Float
-    public var hdrBoost: Float
-    public var entryScale: Float
-    public var segmentCount: UInt32
-    public var glyphScaleRatio: CGFloat
-    public var fillRing: Bool
-    public var slots: [Int: RadialMenuSlotDescriptor]
-    public var center: RadialMenuSlotDescriptor?
-    public var isHidden: Bool
-
-    public init(
-        size: CGSize = .zero, cornerRadius: CGFloat = 40, thickness: CGFloat = 22, borderWidth: CGFloat? = nil, rimIntensity: Float = 0.45, rippleAmplitude: Float = 0.35, hdrBoost: Float = 0.15,
-        entryScale: Float = 0.84, segmentCount: UInt32 = 48, glyphScaleRatio: CGFloat = 0.8, fillRing: Bool = false, slots: [Int: RadialMenuSlotDescriptor] = [:],
-        center: RadialMenuSlotDescriptor? = nil, isHidden: Bool = false, lighting: OverlayLighting? = nil
-    ) {
-        self.size = size
-        self.cornerRadius = cornerRadius
-        self.thickness = thickness
-        self.borderWidth = borderWidth
-        self.rimIntensity = rimIntensity
-        self.lighting = lighting
-        self.rippleAmplitude = rippleAmplitude
-        self.hdrBoost = hdrBoost
-        self.entryScale = entryScale
-        self.segmentCount = segmentCount
-        self.glyphScaleRatio = glyphScaleRatio
-        self.fillRing = fillRing
-        self.slots = slots
-        self.center = center
-        self.isHidden = isHidden
-    }
+    public var size: CGSize = .zero
+    public var cornerRadius: CGFloat = 40
+    public var thickness: CGFloat = 22
+    public var borderWidth: CGFloat? = nil
+    public var rimIntensity: Float = 0.45
+    public var rippleAmplitude: Float = 0.35
+    public var hdrBoost: Float = 0.15
+    public var entryScale: Float = 0.84
+    public var segmentCount: UInt32 = 48
+    public var glyphScaleRatio: CGFloat = 0.8
+    public var fillRing: Bool = false
+    public var slots: [Int: RadialMenuSlotDescriptor] = [:]
+    public var center: RadialMenuSlotDescriptor? = nil
+    public var isHidden: Bool = false
+    public var lighting: OverlayLighting? = nil
 
     var clamped: Self {
         var value = self

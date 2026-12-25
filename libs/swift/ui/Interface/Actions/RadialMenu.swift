@@ -1,22 +1,15 @@
 public import Foundation
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct RadialMenuItem<ID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
+@MemberwiseInit(.public) public struct RadialMenuItem<ID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
     public let id: ID
     public let title: LocalizedStringResource
-    public let systemImage: String?
-    public let role: ButtonRole?
-    public let isEnabled: Bool
-
-    public init(id: ID, title: LocalizedStringResource, systemImage: String? = nil, role: ButtonRole? = nil, isEnabled: Bool = true) {
-        self.id = id
-        self.title = title
-        self.systemImage = systemImage
-        self.role = role
-        self.isEnabled = isEnabled
-    }
+    public var systemImage: String? = nil
+    public var role: ButtonRole? = nil
+    public var isEnabled: Bool = true
 }
 
 public struct RadialMenuAppearance: Equatable, Hashable, Sendable {

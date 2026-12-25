@@ -1,6 +1,7 @@
 public import CoreGraphics
 internal import Encoding
 internal import Foundation
+internal import MemberwiseInit
 internal import Rendering
 internal import Vision
 internal import VisionRecognition
@@ -39,20 +40,14 @@ public struct RecognizedTable: Encodable, Sendable {
 }
 
 public struct Recognition: Sendable {
-    public struct Policy: Equatable, Sendable {
+    @MemberwiseInit(.public) public struct Policy: Equatable, Sendable {
         public static let standard = Self()
 
-        public var enabledContrastRatio: Float
-        public var minimumEnabledContrast: Float
-        public var labelCandidateCount: Int
-        public var captureCandidateCount: Int
-        public var minimumTextHeightFraction: Float?
-
-        public init(enabledContrastRatio: Float = 0.625, minimumEnabledContrast: Float = 0.08, labelCandidateCount: Int = 10, captureCandidateCount: Int = 1, minimumTextHeightFraction: Float? = 0) {
-            (self.enabledContrastRatio, self.minimumEnabledContrast, self.labelCandidateCount, self.captureCandidateCount, self.minimumTextHeightFraction) = (
-                enabledContrastRatio, minimumEnabledContrast, labelCandidateCount, captureCandidateCount, minimumTextHeightFraction
-            )
-        }
+        public var enabledContrastRatio: Float = 0.625
+        public var minimumEnabledContrast: Float = 0.08
+        public var labelCandidateCount: Int = 10
+        public var captureCandidateCount: Int = 1
+        public var minimumTextHeightFraction: Float? = 0
     }
 
     enum Purpose: Sendable {

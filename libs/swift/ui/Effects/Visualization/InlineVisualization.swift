@@ -1,6 +1,7 @@
 internal import Algorithms
 public import CoreGraphics
 internal import EffectsLayout
+internal import MemberwiseInit
 public import SwiftUI
 internal import simd
 
@@ -18,14 +19,9 @@ public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
         case vertical
     }
 
-    public struct Glyph: Equatable, Sendable {
+    @MemberwiseInit(.public) public struct Glyph: Equatable, Sendable {
         public let span: Range<Float>
         public let index: UInt32
-
-        public init(span: Range<Float>, index: UInt32) {
-            self.span = span
-            self.index = index
-        }
     }
 
     public struct Line: Equatable, Sendable {

@@ -8,6 +8,7 @@ public import Encoding
 public import Files
 public import Foundation
 public import Keyboard
+internal import MemberwiseInit
 public import Privacy
 public import Processes
 public import Rendering
@@ -18,11 +19,9 @@ public import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct NearestContainer: Codable, CustomStringConvertible, Hashable, Sendable {
+@MemberwiseInit(.public) public struct NearestContainer: Codable, CustomStringConvertible, Hashable, Sendable {
     public let kind: Container.Kind
-    public let title: String?
-
-    public init(kind: Container.Kind, title: String? = nil) { (self.kind, self.title) = (kind, title) }
+    public var title: String? = nil
 
     public var description: String { title ?? kind.rawValue }
 }

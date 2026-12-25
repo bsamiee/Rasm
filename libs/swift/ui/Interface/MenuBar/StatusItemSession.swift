@@ -3,6 +3,7 @@ internal import AsyncAlgorithms
 internal import Concurrency
 internal import CoreGraphics
 internal import Desktop
+internal import MemberwiseInit
 internal import Observation
 public import SwiftUI
 
@@ -17,43 +18,26 @@ public enum StatusItemVisibility: Hashable, Sendable {
     case unknown
 }
 
-public struct StatusItemPresentation: Equatable, Sendable {
+@MemberwiseInit(.public) public struct StatusItemPresentation: Equatable, Sendable {
     public enum Artwork: Equatable, Sendable {
         case image(NSImage)
         case glyph(StatusItemGlyphSpec)
     }
 
-    public var artwork: Artwork?
-    public var title: LocalizedStringResource?
-    public var accessibilityValue: LocalizedStringResource?
-
-    public init(artwork: Artwork? = nil, title: LocalizedStringResource? = nil, accessibilityValue: LocalizedStringResource? = nil) {
-        self.artwork = artwork
-        self.title = title
-        self.accessibilityValue = accessibilityValue
-    }
+    public var artwork: Artwork? = nil
+    public var title: LocalizedStringResource? = nil
+    public var accessibilityValue: LocalizedStringResource? = nil
 }
 
-package struct StatusLayerWindowSnapshot: Equatable, Sendable {
+@MemberwiseInit(.public) package struct StatusLayerWindowSnapshot: Equatable, Sendable {
     public let ownerPID: pid_t
     public let bounds: CGRect
     public let alpha: Double
-
-    public init(ownerPID: pid_t, bounds: CGRect, alpha: Double) {
-        self.ownerPID = ownerPID
-        self.bounds = bounds
-        self.alpha = alpha
-    }
 }
 
-package struct DisplayMenuBarStrip: Equatable, Sendable {
+@MemberwiseInit(.public) package struct DisplayMenuBarStrip: Equatable, Sendable {
     public let displayID: CGDirectDisplayID
     public let quartzRect: CGRect
-
-    public init(displayID: CGDirectDisplayID, quartzRect: CGRect) {
-        self.displayID = displayID
-        self.quartzRect = quartzRect
-    }
 }
 
 @objc private protocol ExpandedInterfaceSessionBeginning { @objc(_beginExpandedInterfaceSession:) optional func beginExpandedInterfaceSession(eventTimestamp: TimeInterval) }

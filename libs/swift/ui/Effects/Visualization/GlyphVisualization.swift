@@ -3,6 +3,7 @@ public import CoreGraphics
 public import CoreText
 internal import EffectsLayout
 internal import Foundation
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import simd
@@ -156,43 +157,22 @@ public struct GlyphAtlas: Sendable {
 }
 
 public enum GlyphFieldStyle: Sendable {
-    public struct NeonResponse: Equatable, Sendable {
-        public var coreGain: Float
-        public var gasGain: Float
-        public var bloomGain: Float
-        public var bloomAtBreak: Float
-        public var gasFalloff: Float
-        public var gasOpacity: Float
-        public var luminousOpacity: Float
-        public var haloShoulder: Float
-
-        public init(
-            coreGain: Float = 1.35, gasGain: Float = 1.15, bloomGain: Float = 0.72, bloomAtBreak: Float = 0.55, gasFalloff: Float = 2, gasOpacity: Float = 0.85, luminousOpacity: Float = 1.15,
-            haloShoulder: Float = 0.8
-        ) {
-            self.coreGain = coreGain
-            self.gasGain = gasGain
-            self.bloomGain = bloomGain
-            self.bloomAtBreak = bloomAtBreak
-            self.gasFalloff = gasFalloff
-            self.gasOpacity = gasOpacity
-            self.luminousOpacity = luminousOpacity
-            self.haloShoulder = haloShoulder
-        }
+    @MemberwiseInit(.public) public struct NeonResponse: Equatable, Sendable {
+        public var coreGain: Float = 1.35
+        public var gasGain: Float = 1.15
+        public var bloomGain: Float = 0.72
+        public var bloomAtBreak: Float = 0.55
+        public var gasFalloff: Float = 2
+        public var gasOpacity: Float = 0.85
+        public var luminousOpacity: Float = 1.15
+        public var haloShoulder: Float = 0.8
     }
 
-    public struct InkResponse: Equatable, Sendable {
-        public var settledDeposit: Float
-        public var paperGrain: Float
-        public var centerDepletion: Float
-        public var bleedShare: Float
-
-        public init(settledDeposit: Float = 0.65, paperGrain: Float = 0.35, centerDepletion: Float = 0.2, bleedShare: Float = 0.45) {
-            self.settledDeposit = settledDeposit
-            self.paperGrain = paperGrain
-            self.centerDepletion = centerDepletion
-            self.bleedShare = bleedShare
-        }
+    @MemberwiseInit(.public) public struct InkResponse: Equatable, Sendable {
+        public var settledDeposit: Float = 0.65
+        public var paperGrain: Float = 0.35
+        public var centerDepletion: Float = 0.2
+        public var bleedShare: Float = 0.45
     }
 
     public struct TubeBreak: Sendable {

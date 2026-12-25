@@ -1,5 +1,6 @@
 public import Color
 public import ImagingLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import ShadingLayout
 
@@ -165,15 +166,10 @@ public enum ImageMosaic: Sendable {
     }
 }
 
-public struct ImageHalftone: Sendable {
-    public struct Plate: Equatable, Sendable {
+@MemberwiseInit(.public) public struct ImageHalftone: Sendable {
+    @MemberwiseInit(.public) public struct Plate: Equatable, Sendable {
         public var radians: Float
-        public var phase: SIMD2<Float>
-
-        public init(radians: Float, phase: SIMD2<Float> = .zero) {
-            self.radians = radians
-            self.phase = phase
-        }
+        public var phase: SIMD2<Float> = .zero
 
         public func frame(pitch: Float) -> PackedFloat3x2 {
             let rotation = SIMD2<Float>(cos(radians), sin(radians)) / pitch
@@ -190,32 +186,15 @@ public struct ImageHalftone: Sendable {
 
     public let separation: Separation
     public let pitch: Float
-    public let shape: HalftoneSpot
-    public let crossOnset: Float
-    public let luminance: SIMD3<Float>
     public let inks: ImageColorTable
-    public let dotGain: Float
-    public let blackReplacement: Float
-    public let inkLimit: Float
-    public let inkGamma: Float
-    public let centerOffset: SIMD2<Float>
-
-    public init(
-        separation: Separation, pitch: Float, inks: ImageColorTable, shape: HalftoneSpot = .round, crossOnset: Float = 1, luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights, dotGain: Float = 0.06,
-        blackReplacement: Float = 1, inkLimit: Float = 3, inkGamma: Float = 1, centerOffset: SIMD2<Float> = .zero
-    ) {
-        self.separation = separation
-        self.pitch = pitch
-        self.shape = shape
-        self.crossOnset = crossOnset
-        self.luminance = luminance
-        self.inks = inks
-        self.dotGain = dotGain
-        self.blackReplacement = blackReplacement
-        self.inkLimit = inkLimit
-        self.inkGamma = inkGamma
-        self.centerOffset = centerOffset
-    }
+    public var shape: HalftoneSpot = .round
+    public var crossOnset: Float = 1
+    public var luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights
+    public var dotGain: Float = 0.06
+    public var blackReplacement: Float = 1
+    public var inkLimit: Float = 3
+    public var inkGamma: Float = 1
+    public var centerOffset: SIMD2<Float> = .zero
 
     public func pass(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
         try ImageGPU.match([source], target)

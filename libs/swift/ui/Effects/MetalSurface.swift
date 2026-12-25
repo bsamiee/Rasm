@@ -1,5 +1,6 @@
 public import Foundation
 internal import Interface
+internal import MemberwiseInit
 @unsafe @preconcurrency public import QuartzCore
 public import Rendering
 public import SwiftUI
@@ -80,18 +81,11 @@ public enum MetalSurfaceProgram<State: Equatable & Sendable>: Sendable {
     func isScheduled(like other: Self) -> Bool { form == other.form && execution == other.execution }
 }
 
-public struct MetalSurfaceContent<State: Equatable & Sendable>: Sendable {
+@MemberwiseInit(.public) public struct MetalSurfaceContent<State: Equatable & Sendable>: Sendable {
     public var state: State
-    public var cadence: EffectPass.Cadence
-    public var invalidation: MetalSurfaceInvalidation
     public var program: MetalSurfaceProgram<State>
-
-    public init(state: State, program: MetalSurfaceProgram<State>, cadence: EffectPass.Cadence = .display, invalidation: MetalSurfaceInvalidation = .change()) {
-        self.state = state
-        self.cadence = cadence
-        self.invalidation = invalidation
-        self.program = program
-    }
+    public var cadence: EffectPass.Cadence = .display
+    public var invalidation: MetalSurfaceInvalidation = .change()
 
     func redraws(after previous: Self) -> Bool { invalidation == .update || invalidation != previous.invalidation || program.bundle != previous.program.bundle || state != previous.state }
 }

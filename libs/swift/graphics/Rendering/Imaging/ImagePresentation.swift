@@ -1,10 +1,11 @@
 public import ImagingLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct ImagePresentation: Sendable {
+@MemberwiseInit(.public) public struct ImagePresentation: Sendable {
     public struct ColorMapping: Sendable {
         public var source: PixelEncoding
         public var destination: PixelEncoding
@@ -32,24 +33,12 @@ public struct ImagePresentation: Sendable {
         }
     }
 
-    public var opacity: Float
-    public var flipped: Bool
-    public var softwareInterpolation: Bool
-    public var blend: PipelineBlendMode
-    public var halfPlane: HalfPlane?
-    public var clip: SIMD4<Float>
-
-    public init(
-        opacity: Float = 1, flipped: Bool = false, softwareInterpolation: Bool = false, blend: PipelineBlendMode = .premultipliedAlpha, halfPlane: HalfPlane? = nil,
-        clip: SIMD4<Float> = SIMD4(0, 0, 1, 1)
-    ) {
-        self.opacity = opacity
-        self.flipped = flipped
-        self.softwareInterpolation = softwareInterpolation
-        self.blend = blend
-        self.halfPlane = halfPlane
-        self.clip = clip
-    }
+    public var opacity: Float = 1
+    public var flipped: Bool = false
+    public var softwareInterpolation: Bool = false
+    public var blend: PipelineBlendMode = .premultipliedAlpha
+    public var halfPlane: HalfPlane? = nil
+    public var clip: SIMD4<Float> = SIMD4(0, 0, 1, 1)
 
     public func pass(_ source: any MTLTexture, into target: any MTLTexture, color: ColorMapping? = nil, load: MTLLoadAction = .clear) throws(RenderingError) -> Pass {
         let conversion = try colorRecord(color, from: source, to: target)
@@ -131,28 +120,16 @@ public enum ImageGuide: Sendable {
     }
 }
 
-public struct ImageStudioLight: Sendable {
-    public struct Highlight: Sendable {
+@MemberwiseInit(.public) public struct ImageStudioLight: Sendable {
+    @MemberwiseInit(.public) public struct Highlight: Sendable {
         public var center: SIMD2<Float>
         public var sharpness: Float
         public var intensity: Float
         public var color: SIMD3<Float>
-
-        public init(center: SIMD2<Float>, sharpness: Float, intensity: Float, color: SIMD3<Float>) {
-            self.center = center
-            self.sharpness = sharpness
-            self.intensity = intensity
-            self.color = color
-        }
     }
 
     public var ambient: ReferenceScene
-    public var highlights: [Highlight]
-
-    public init(ambient: ReferenceScene, highlights: [Highlight] = []) {
-        self.ambient = ambient
-        self.highlights = highlights
-    }
+    public var highlights: [Highlight] = []
 
     public func pass(into target: any MTLTexture) throws(RenderingError) -> Pass {
         let samples = highlights.flatMap { light in [SIMD4(light.center.x, light.center.y, light.sharpness, light.intensity), SIMD4(light.color.x, light.color.y, light.color.z, 0)] } + [.zero]

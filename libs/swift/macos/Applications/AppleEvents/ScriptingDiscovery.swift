@@ -1,0 +1,133 @@
+internal import CasePathsCore
+internal import Concurrency
+internal import Containers
+internal import CoreServices.AE
+internal import CryptoKit
+internal import Encoding
+internal import Files
+public import Foundation
+internal import Logging
+internal import MemberwiseInit
+internal import Processes
+internal import System
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+extension ScriptingDictionary {
+    @MemberwiseInit(.public) public struct Discovery: Sendable {
+        public var cacheDirectory: URL? = nil
+        public var replyDeadline: Duration? = nil
+        public var fallbackDefinition: @Sendable (Installation) -> URL? = { _ in nil }
+    }
+}
+
+private struct DefinitionSources: Hashable, Sendable {
+    private enum Source {
+        case running(ProcessInstance, within: Duration?, cache: URL?)
+        case file(URL)
+        case bundle(URL)
+
+        func read() async throws(ApplicationError) -> ScriptingDictionary? {
+            switch self {
+            case .running(let process, _, _) where process.hasExited: return nil
+            case .running(let process, let deadline, let cache):
+                let data = try await ScriptingDictionary.definition(of: NSAppleEventDescriptor(processIdentifier: process.pid), within: deadline)
+                let dictionary = try ScriptingDictionary(definition: data)
+                do throws(FileError) { try cache?.writeAtomically(data, durability: .atomic) } catch {
+                    Logger(label: String(reflecting: ScriptingDictionary.Discovery.self)).error("cache write failed", error: error)
+                }
+                return dictionary
+            case .file(let file): return try ScriptingDictionary(ifPresent: file)
+            case .bundle(let bundle): return try await ScriptingDictionary.definition(terminology: bundle).map(ScriptingDictionary.init(definition:))
+            }
+        }
+    }
+
+    let installation: Installation
+    private let resources: [URL]
+    private let cache: URL?
+    private let fallback: URL?
+    private let modified: [Duration?]
+    private let running: ProcessInstance?
+    private let deadline: Duration?
+
+    init(of installation: Installation, _ discovery: ScriptingDictionary.Discovery) throws(ApplicationError) {
+        let bundle = Bundle(url: installation.url)
+        self.installation = installation
+        resources = [
+            installation.scriptingDefinitionFile.flatMap { name in bundle?.url(forResource: name, withExtension: URL(filePath: name).pathExtension.isEmpty ? "sdef" : nil) },
+            installation.executableName.flatMap { name in bundle?.url(forResource: name, withExtension: "sdef") }
+        ].compactMap(\.self)
+        cache = discovery.cacheDirectory.flatMap { directory in
+            installation.build.map { build in
+                let fingerprint = SHA256.hash(bytes: "\(installation.url.absoluteString)\n\(build)".utf8Span.span.bytes)
+                return directory.appending(component: fingerprint.hexEncodedString()).appendingPathExtension("sdef")
+            }
+        }
+        fallback = discovery.fallbackDefinition(installation)
+        modified = try (resources + [cache, fallback].compactMap(\.self)).map { file throws(ApplicationError) -> Duration? in
+            try ApplicationError.catching { try file.ifPresent { try Duration(file.filePath.stat().st_mtim) } }
+        }
+        running = try installation.runningInstances.map(\.process).max { first, second in (first.started, first.pid) < (second.started, second.pid) }
+        deadline = discovery.replyDeadline
+    }
+
+    func read() async throws(ApplicationError) -> ScriptingDictionary {
+        let declared = [Source.bundle(installation.url)] + resources.map(Source.file)
+        let live = [running.map { process in Source.running(process, within: deadline, cache: cache) }, cache.map(Source.file), fallback.map(Source.file)].compactMap(\.self)
+        let sources = installation.scriptingDefinitionIsDynamic ? live + declared : declared + live
+        return try await Self.read(sources[...])
+    }
+
+    private static func read(_ sources: ArraySlice<Source>, refused: ApplicationError? = nil) async throws(ApplicationError) -> ScriptingDictionary {
+        switch sources.first {
+        case nil: throw refused ?? ApplicationError.undeclared
+        case let source?:
+            switch await Result(catching: source.read) {
+            case .success(let dictionary?): dictionary
+            case .success(nil): try await read(sources.dropFirst(), refused: refused)
+            case .failure(let failure) where failure.is(\.cancelled): throw failure
+            case .failure(let failure) where failure[case: \.osa] == AppleEventStatus(OSStatus(resNotFound)): try await read(sources.dropFirst(), refused: refused)
+            case .failure(let failure): try await read(sources.dropFirst(), refused: refused ?? failure)
+            }
+        }
+    }
+}
+
+package actor DictionaryCache {
+    private let discovery: ScriptingDictionary.Discovery
+    private let readings = SharedTasks<DefinitionSources, ScriptingDictionary, ApplicationError>()
+    private var entries: BoundedCache<URL, (sources: DefinitionSources, dictionary: ScriptingDictionary)>
+
+    package init(_ discovery: ScriptingDictionary.Discovery, capacity: Int) {
+        self.discovery = discovery
+        entries = BoundedCache(capacity: capacity)
+    }
+
+    @concurrent package nonisolated func dictionary(of installation: Installation) async throws(ApplicationError) -> ScriptingDictionary {
+        let sources = try DefinitionSources(of: installation, discovery)
+        return switch await dictionary(from: sources) {
+        case let known?: known
+        case nil:
+            try await readings.value(for: sources) { [self] () async throws(ApplicationError) in
+                let dictionary = try await sources.read()
+                await keep(dictionary, from: sources)
+                return dictionary
+            }
+        }
+    }
+
+    private func dictionary(from sources: DefinitionSources) -> ScriptingDictionary? { entries[sources.installation.url].flatMap { entry in entry.sources == sources ? entry.dictionary : nil } }
+
+    private func keep(_ dictionary: ScriptingDictionary, from sources: DefinitionSources) {
+        entries[sources.installation.url] = sources.installation.scriptingDefinitionIsDynamic ? nil : (sources, dictionary)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Installation {
+    @concurrent public func scriptingDictionary(_ discovery: ScriptingDictionary.Discovery = .init()) async throws(ApplicationError) -> ScriptingDictionary {
+        try await DefinitionSources(of: self, discovery).read()
+    }
+}

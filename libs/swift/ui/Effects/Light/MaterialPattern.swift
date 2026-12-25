@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import EffectsLayout
 internal import Foundation
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -47,14 +48,9 @@ internal struct MaterialShader {
 
 extension MaterialEffect {
     public enum MasonryBond: Equatable, Sendable {
-        public struct Course: Equatable, Sendable {
+        @MemberwiseInit(.public) public struct Course: Equatable, Sendable {
             public var offset: Float
             public var brickWidth: Float
-
-            public init(offset: Float, brickWidth: Float) {
-                self.offset = offset
-                self.brickWidth = brickWidth
-            }
         }
 
         case running
@@ -79,7 +75,7 @@ extension MaterialEffect {
         case roundedBox(center: SIMD2<Float>, halfExtent: SIMD2<Float>)
     }
 
-    public struct TimberSpecies: Equatable, Sendable {
+    @MemberwiseInit(.public) public struct TimberSpecies: Equatable, Sendable {
         public static let oak = Self(ringSpacing: 0.0028, latewoodFraction: 0.34, fiberDistortion: 0.9, poreDepth: 0.7, rayVisibility: 0.84)
         public static let walnut = Self(ringSpacing: 0.0032, latewoodFraction: 0.42, fiberDistortion: 1.4, poreDepth: 0.35, rayVisibility: 0.19)
         public static let maple = Self(ringSpacing: 0.0019, latewoodFraction: 0.27, fiberDistortion: 0.7, poreDepth: 0.15, rayVisibility: 0.29)
@@ -89,41 +85,18 @@ extension MaterialEffect {
         public var fiberDistortion: Float
         public var poreDepth: Float
         public var rayVisibility: Float
-        public var rayCount: UInt32
-        public var rayWidth: Float
-        public var plateShare: Float
-        public var plateRise: Float
-        public var bendFrequency: Float
-        public var tissueRelief: Float
-
-        public init(
-            ringSpacing: Float, latewoodFraction: Float, fiberDistortion: Float, poreDepth: Float, rayVisibility: Float, rayCount: UInt32 = 96, rayWidth: Float = 0.055, plateShare: Float = 0.16,
-            plateRise: Float = 0.42, bendFrequency: Float = 0.08, tissueRelief: Float = 0.009
-        ) {
-            self.ringSpacing = ringSpacing
-            self.latewoodFraction = latewoodFraction
-            self.fiberDistortion = fiberDistortion
-            self.poreDepth = poreDepth
-            self.rayVisibility = rayVisibility
-            self.rayCount = rayCount
-            self.rayWidth = rayWidth
-            self.plateShare = plateShare
-            self.plateRise = plateRise
-            self.bendFrequency = bendFrequency
-            self.tissueRelief = tissueRelief
-        }
+        public var rayCount: UInt32 = 96
+        public var rayWidth: Float = 0.055
+        public var plateShare: Float = 0.16
+        public var plateRise: Float = 0.42
+        public var bendFrequency: Float = 0.08
+        public var tissueRelief: Float = 0.009
     }
 
-    public struct PaperFold: Equatable, Sendable {
+    @MemberwiseInit(.public) public struct PaperFold: Equatable, Sendable {
         public var center: SIMD2<Float>
         public var angle: Angle
         public var relief: Float
-
-        public init(center: SIMD2<Float>, angle: Angle, relief: Float) {
-            self.center = center
-            self.angle = angle
-            self.relief = relief
-        }
     }
 
     public struct Weave: Equatable, Sendable {

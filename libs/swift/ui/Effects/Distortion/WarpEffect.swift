@@ -3,6 +3,7 @@ public import EffectsLayout
 public import Foundation
 internal import ImagingLayout
 internal import Interface
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import ShadingLayout
@@ -68,21 +69,15 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
         }
     }
 
-    public struct Octaves: Hashable, Sendable {
-        public var detail: Float
-        public var roughness: Float
-        public var lacunarity: Float
-
-        public init(detail: Float = 2, roughness: Float = 0.5, lacunarity: Float = 2) {
-            self.detail = detail
-            self.roughness = roughness
-            self.lacunarity = lacunarity
-        }
+    @MemberwiseInit(.public) public struct Octaves: Hashable, Sendable {
+        public var detail: Float = 2
+        public var roughness: Float = 0.5
+        public var lacunarity: Float = 2
 
         fileprivate var layout: NoiseOctaves { NoiseOctaves(detail: min(max(0, detail), 15), roughness: min(max(0, roughness), 1), lacunarity: max(1, lacunarity)) }
     }
 
-    public struct Noise: Equatable, Sendable {
+    @MemberwiseInit(.public) public struct Noise: Equatable, Sendable {
         public enum Basis: Equatable, Sendable {
             case perlin(fractal: FractalKind = .fbm, offset: Float = 0, gain: Float = 1)
             case voronoi(feature: VoronoiFeature = .f1, exponent: Float = 2, randomness: Float = 1, smoothness: Float = 0)
@@ -92,21 +87,12 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
             case white
         }
 
-        public var basis: Basis
-        public var octaves: Octaves
-        public var distortion: Float
-        public var dimensions: Int32
-        public var drift: CGSize
-        public var evolution: CGFloat
-
-        public init(basis: Basis = .perlin(), octaves: Octaves = Octaves(), distortion: Float = 0, dimensions: Int32 = 3, drift: CGSize = .zero, evolution: CGFloat = 0) {
-            self.basis = basis
-            self.octaves = octaves
-            self.distortion = distortion
-            self.dimensions = dimensions
-            self.drift = drift
-            self.evolution = evolution
-        }
+        public var basis: Basis = .perlin()
+        public var octaves: Octaves = Octaves()
+        public var distortion: Float = 0
+        public var dimensions: Int32 = 3
+        public var drift: CGSize = .zero
+        public var evolution: CGFloat = 0
 
         internal func layout(cell: CGSize, rise: CGFloat, evolution extra: CGFloat, time: Double) -> NoiseSourceParameters {
             let elapsed = Float(time)
@@ -141,37 +127,19 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
         }
     }
 
-    public struct Wave: Equatable, Sendable {
-        public var profile: WaveProfile
-        public var count: Int32
-        public var wavelength: ClosedRange<Float>
-        public var amplitude: ClosedRange<Float>
-        public var amount: SIMD2<Float>
-        public var direction: Angle
-        public var spread: Angle
-        public var phase: Float
-        public var decay: Float
-        public var turn: Angle
-        public var radius: Float
-        public var seed: Int32
-
-        public init(
-            profile: WaveProfile = .sine, count: Int32 = 3, wavelength: ClosedRange<Float> = 0.12...0.25, amplitude: ClosedRange<Float> = 0.5...1, amount: SIMD2<Float> = SIMD2(repeating: 0.006),
-            direction: Angle = .zero, spread: Angle = .zero, phase: Float = 0, decay: Float = 1.8, turn: Angle = .zero, radius: Float = 0.75, seed: Int32 = 0
-        ) {
-            self.profile = profile
-            self.count = count
-            self.wavelength = wavelength
-            self.amplitude = amplitude
-            self.amount = amount
-            self.direction = direction
-            self.spread = spread
-            self.phase = phase
-            self.decay = decay
-            self.turn = turn
-            self.radius = radius
-            self.seed = seed
-        }
+    @MemberwiseInit(.public) public struct Wave: Equatable, Sendable {
+        public var profile: WaveProfile = .sine
+        public var count: Int32 = 3
+        public var wavelength: ClosedRange<Float> = 0.12...0.25
+        public var amplitude: ClosedRange<Float> = 0.5...1
+        public var amount: SIMD2<Float> = SIMD2(repeating: 0.006)
+        public var direction: Angle = .zero
+        public var spread: Angle = .zero
+        public var phase: Float = 0
+        public var decay: Float = 1.8
+        public var turn: Angle = .zero
+        public var radius: Float = 0.75
+        public var seed: Int32 = 0
 
         public static let counts: ClosedRange<Int32> = 1...64
 

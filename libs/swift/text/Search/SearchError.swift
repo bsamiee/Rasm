@@ -1,10 +1,11 @@
 public import CasePaths
 public import Encoding
 public import Foundation
+internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct SearchError: CustomNSError, Equatable, LocalizedError, RepresentativeError {
+@MemberwiseInit(.public) public struct SearchError: CustomNSError, Equatable, LocalizedError, RepresentativeError {
     @CasePathable @TaggedEncodable(cases: .capitalized) public enum Reason: Equatable, Sendable {
         case missing
         case ambiguous
@@ -19,16 +20,12 @@ public struct SearchError: CustomNSError, Equatable, LocalizedError, Representat
         case message
     }
 
-    public let reason: Reason
     public let subject: String
-    public let query: String?
-    public let candidates: [String]
+    public var reason: Reason = .missing
+    public var query: String? = nil
+    public var candidates: [String] = []
     public var nearestLimit = 8
     public var candidateLimit = 100
-
-    public init(subject: String, reason: Reason = .missing, query: String? = nil, candidates: [String] = []) {
-        (self.subject, self.reason, self.query, self.candidates) = (subject, reason, query, candidates)
-    }
 
     public static var errorDomain: String { "SearchError" }
 

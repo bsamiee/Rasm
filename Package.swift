@@ -174,7 +174,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             "Rendering", "libs/swift/graphics/Rendering",
             [
                 "Color", "Concurrency", "Containers", "Denoising", "Encoding", "Host", "ImagingLayout", "ShadingLayout", "VectorLayout", "Algorithms", "AsyncAlgorithms", "CasePaths", "DequeModule",
-                "OrderedCollections", "Tagged"
+                "MemberwiseInit", "OrderedCollections", "Tagged"
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["InterfaceDigestPlugin", "MetalShaderPlugin"]),
         Suite(["Concurrency", "ImagingLayout", "VectorLayout", "Tagged"], metal: ["Encoding", "Host", "ImagingLayout", "ShadingLayout", "VectorLayout", "Tagged"])
     ),
@@ -234,7 +234,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             "WindowControl", "libs/swift/macos/WindowControl",
             [
                 "Applications", "Color", "Concurrency", "Containers", "Desktop", "Effects", "Encoding", "Files", "Interface", "JSONRPC", "Keyboard", "OverlayLayout", "Pointer", "Privacy", "Processes",
-                "Rendering", "Search", "ShadingLayout", "Trackpad", "WindowServer", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "IdentifiedCollections", "Logging",
+                "Rendering", "Search", "ShadingLayout", "Trackpad", "WindowServer", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "IdentifiedCollections", "Logging", "MemberwiseInit",
                 "OrderedCollections", "ServiceLifecycle", "Tagged"
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]),
         Suite(
@@ -304,8 +304,8 @@ let exported: [(target: Target, suite: Suite?)] = [
     (
         library(
             "Canvas", "libs/swift/ui/Canvas",
-            ["Color", "Concurrency", "Containers", "Desktop", "Effects", "Host", "Interface", "Pointer", "Rendering", "Algorithms", "HeapModule", "OrderedCollections"], swift: resourceSwiftSettings),
-        Suite(["Pointer"], metal: [])
+            ["Color", "Concurrency", "Containers", "Desktop", "Effects", "Host", "Interface", "Pointer", "Rendering", "Algorithms", "HeapModule", "MemberwiseInit", "OrderedCollections"],
+            swift: resourceSwiftSettings), Suite(["Pointer"], metal: [])
     ),
     (
         library(

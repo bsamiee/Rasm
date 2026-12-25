@@ -1,17 +1,13 @@
 internal import Algorithms
 public import Foundation
+internal import MemberwiseInit
 internal import _RopeModule
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct CodeSyntaxSpan: Hashable, Sendable {
+@MemberwiseInit(.public) public struct CodeSyntaxSpan: Hashable, Sendable {
     public let range: NSRange
     public let role: SyntaxRole
-
-    public init(range: NSRange, role: SyntaxRole) {
-        self.range = range
-        self.role = role
-    }
 }
 
 public struct CodeSyntaxSnapshot: Equatable, Sendable {

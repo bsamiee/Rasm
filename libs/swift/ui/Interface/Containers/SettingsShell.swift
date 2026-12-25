@@ -2,6 +2,7 @@ internal import Accessibility
 private import AppKit
 internal import ConcurrencyExtras
 public import Foundation
+internal import MemberwiseInit
 internal import Observation
 internal import OrderedCollections
 internal import Search
@@ -9,16 +10,10 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct SettingsSearchEntry: Identifiable, Sendable {
+@MemberwiseInit(.public) public struct SettingsSearchEntry: Identifiable, Sendable {
     public let id: String
     public let title: LocalizedStringResource
-    public let keywords: [String]
-
-    public init(id: String, title: LocalizedStringResource, keywords: [String] = []) {
-        self.id = id
-        self.title = title
-        self.keywords = keywords
-    }
+    public var keywords: [String] = []
 }
 
 private struct SettingsPane: Identifiable, Sendable {

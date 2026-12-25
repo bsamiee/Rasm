@@ -3,6 +3,7 @@ public import CoreGraphics
 internal import Desktop
 public import Foundation
 public import Interface
+internal import MemberwiseInit
 internal import OrderedCollections
 public import SwiftUI
 
@@ -32,20 +33,11 @@ public enum GraphConnectionRejection: Error, Equatable, Hashable, Sendable {
     }
 }
 
-public struct GraphConnectionPolicy<PortKind: Hashable & Sendable>: Sendable {
-    public let allowsSelfLinks: Bool
-    public let allowsCycles: Bool
-    public let allowsParallelEdges: Bool
-    public let areKindsCompatible: @Sendable (PortKind, PortKind) -> Bool
-
-    public init(
-        allowsSelfLinks: Bool = false, allowsCycles: Bool = false, allowsParallelEdges: Bool = false, areKindsCompatible: @escaping @Sendable (PortKind, PortKind) -> Bool = { lhs, rhs in lhs == rhs }
-    ) {
-        self.allowsSelfLinks = allowsSelfLinks
-        self.allowsCycles = allowsCycles
-        self.allowsParallelEdges = allowsParallelEdges
-        self.areKindsCompatible = areKindsCompatible
-    }
+@MemberwiseInit(.public) public struct GraphConnectionPolicy<PortKind: Hashable & Sendable>: Sendable {
+    public var allowsSelfLinks: Bool = false
+    public var allowsCycles: Bool = false
+    public var allowsParallelEdges: Bool = false
+    public var areKindsCompatible: @Sendable (PortKind, PortKind) -> Bool = { lhs, rhs in lhs == rhs }
 
     public static var standard: Self { Self() }
 }

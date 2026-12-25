@@ -1,6 +1,7 @@
 internal import Concurrency
 internal import Encoding
 public import Foundation
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import QuartzCore
 internal import Synchronization
@@ -19,20 +20,12 @@ public enum DrawablePresentation: Sendable {
     case manual
 }
 
-public struct GPUCommitMetrics: Identifiable, Sendable {
+@MemberwiseInit(.public) public struct GPUCommitMetrics: Identifiable, Sendable {
     public let id: Tagged<Self, UInt64>
     public let gpuStartTime: CFTimeInterval
     public let gpuEndTime: CFTimeInterval
-    public let error: NSError?
-    public let passTimings: [PassTiming]
-
-    public init(id: ID, gpuStartTime: CFTimeInterval, gpuEndTime: CFTimeInterval, error: NSError? = nil, passTimings: [PassTiming] = []) {
-        self.id = id
-        self.gpuStartTime = gpuStartTime
-        self.gpuEndTime = gpuEndTime
-        self.error = error
-        self.passTimings = passTimings
-    }
+    public var error: NSError? = nil
+    public var passTimings: [PassTiming] = []
 }
 
 public struct GPUSubmission: Sendable {
@@ -117,25 +110,14 @@ struct FrameSlot: ~Copyable, Sendable {
 }
 
 public final class FrameRing: Sendable {
-    public struct Configuration: Equatable, Sendable {
-        public var depth: RingDepth
-        public var label: String
-        public var commandLimit: Duration
-        public var scratch: ScratchArena.Configuration
-        public var residency: ResidencyLedger.Configuration
+    @MemberwiseInit(.public) public struct Configuration: Equatable, Sendable {
+        public var depth: RingDepth = .triple
+        public var label: String = "MetalPipeline.FrameRing"
+        public var commandLimit: Duration = .seconds(3)
+        public var scratch: ScratchArena.Configuration = .standard
+        public var residency: ResidencyLedger.Configuration = .standard
 
         public static let standard = Self()
-
-        public init(
-            depth: RingDepth = .triple, label: String = "MetalPipeline.FrameRing", commandLimit: Duration = .seconds(3), scratch: ScratchArena.Configuration = .standard,
-            residency: ResidencyLedger.Configuration = .standard
-        ) {
-            self.depth = depth
-            self.label = label
-            self.commandLimit = commandLimit
-            self.scratch = scratch
-            self.residency = residency
-        }
     }
 
     public let device: any MTLDevice

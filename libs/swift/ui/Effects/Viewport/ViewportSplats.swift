@@ -1,5 +1,6 @@
 internal import Concurrency
 internal import EffectsLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 
@@ -15,14 +16,9 @@ public struct ViewportSplats: Sendable {
         var coefficients: Int { Int((rawValue + 1) * (rawValue + 1)) }
     }
 
-    public struct Crop: Sendable {
+    @MemberwiseInit(.public) public struct Crop: Sendable {
         public let minimum: SIMD3<Float>
         public let maximum: SIMD3<Float>
-
-        public init(minimum: SIMD3<Float>, maximum: SIMD3<Float>) {
-            self.minimum = minimum
-            self.maximum = maximum
-        }
     }
 
     private let keyGeneration: any MTLComputePipelineState

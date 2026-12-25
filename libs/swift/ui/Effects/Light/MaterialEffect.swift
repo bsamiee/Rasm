@@ -1,5 +1,6 @@
 public import EffectsLayout
 internal import Foundation
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import SwiftUI
@@ -7,7 +8,7 @@ public import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct MaterialEffect: DrawnEffect {
+@MemberwiseInit(.public) public struct MaterialEffect: DrawnEffect {
     private enum Placement {
         case planar((any MTLTexture)?)
         case projected(any MTLTexture, charts: (any MTLTexture)?, source: (any MTLTexture)?)
@@ -15,29 +16,14 @@ public struct MaterialEffect: DrawnEffect {
     }
 
     public var pattern: Pattern
-    public var lighting: MaterialLighting
-    public var origin: SIMD3<Float>
-    public var metersPerPoint: Float
-    public var projection: simd_quatf
-    public var projectedScale: Float
-    public var reliefStrength: Float
-    public var opacity: Float
-    public var seed: UInt32
-
-    public init(
-        pattern: Pattern, lighting: MaterialLighting = .init(), origin: SIMD3<Float> = .zero, metersPerPoint: Float = 0.001, opacity: Float = 1, seed: UInt32 = 0, projectedScale: Float = 1,
-        reliefStrength: Float = 1, projection: simd_quatf = simd_quatf()
-    ) {
-        self.pattern = pattern
-        self.lighting = lighting
-        self.origin = origin
-        self.metersPerPoint = metersPerPoint
-        self.projection = projection
-        self.projectedScale = projectedScale
-        self.reliefStrength = reliefStrength
-        self.opacity = opacity
-        self.seed = seed
-    }
+    public var lighting: MaterialLighting = .init()
+    public var origin: SIMD3<Float> = .zero
+    public var metersPerPoint: Float = 0.001
+    public var opacity: Float = 1
+    public var seed: UInt32 = 0
+    public var projectedScale: Float = 1
+    public var reliefStrength: Float = 1
+    public var projection: simd_quatf = simd_quatf()
 
     public var drivers: EffectDriver {
         switch pattern {

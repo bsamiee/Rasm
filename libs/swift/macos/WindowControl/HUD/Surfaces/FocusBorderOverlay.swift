@@ -4,6 +4,7 @@ public import CoreGraphics
 public import Desktop
 internal import Effects
 internal import Interface
+internal import MemberwiseInit
 internal import OverlayLayout
 internal import QuartzCore
 internal import SwiftUI
@@ -14,14 +15,9 @@ internal import os
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
-    public struct DashPattern: Codable, Equatable, Sendable {
-        public var periodInStrokeWidths: Float
-        public var duty: Float
-
-        public init(periodInStrokeWidths: Float = 6, duty: Float = 0.6) {
-            self.periodInStrokeWidths = periodInStrokeWidths
-            self.duty = duty
-        }
+    @MemberwiseInit(.public) public struct DashPattern: Codable, Equatable, Sendable {
+        public var periodInStrokeWidths: Float = 6
+        public var duty: Float = 0.6
 
         var resolved: SIMD2<Float> {
             let defaults = Self()

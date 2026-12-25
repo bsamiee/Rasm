@@ -5,6 +5,7 @@ internal import Encoding
 internal import Files
 public import Foundation
 internal import IdentifiedCollections
+internal import MemberwiseInit
 internal import OrderedCollections
 internal import Processes
 internal import System
@@ -15,11 +16,9 @@ internal import WindowServer
 
 // --- [LOGICAL_WORKSPACES]
 
-public struct LogicalWorkspaceKey: Hashable, Codable, Sendable {
+@MemberwiseInit(.public) public struct LogicalWorkspaceKey: Hashable, Codable, Sendable {
     public let surface: ZoneSurfaceKey
     public let slot: Tagged<VirtualWorkspace, Int>
-
-    public init(surface: ZoneSurfaceKey, slot: Tagged<VirtualWorkspace, Int>) { (self.surface, self.slot) = (surface, slot) }
 }
 
 public struct WorkspaceSnapshot: Identifiable, Equatable, Codable, Sendable {
@@ -131,7 +130,7 @@ private struct NativeTabGroup: Hashable {
     case executable(url: URL, arguments: [String])
 }
 
-public struct WorkspaceAppSnapshot: Hashable, Codable, Sendable {
+@MemberwiseInit(.public) public struct WorkspaceAppSnapshot: Hashable, Codable, Sendable {
     fileprivate enum Evidence: Comparable {
         case bundle
         case title
@@ -142,16 +141,10 @@ public struct WorkspaceAppSnapshot: Hashable, Codable, Sendable {
     public let bundleID: String
     public let displayUUID: UUID
     public let normalizedFrame: CGRect
-    public let zoneIndices: [Int]
-    public let launchTarget: WorkspaceLaunchTarget?
-    public let windowTitle: String?
-    public let documentURL: URL?
-
-    public init(bundleID: String, displayUUID: UUID, normalizedFrame: CGRect, zoneIndices: [Int] = [], launchTarget: WorkspaceLaunchTarget? = nil, windowTitle: String? = nil, documentURL: URL? = nil)
-    {
-        (self.bundleID, self.displayUUID, self.normalizedFrame) = (bundleID, displayUUID, normalizedFrame)
-        (self.zoneIndices, self.launchTarget, self.windowTitle, self.documentURL) = (zoneIndices, launchTarget, windowTitle, documentURL)
-    }
+    public var zoneIndices: [Int] = []
+    public var launchTarget: WorkspaceLaunchTarget? = nil
+    public var windowTitle: String? = nil
+    public var documentURL: URL? = nil
 
     fileprivate func evidence(for window: WindowSnapshot) -> Evidence? {
         switch (documentURL, windowTitle) {
@@ -163,13 +156,11 @@ public struct WorkspaceAppSnapshot: Hashable, Codable, Sendable {
     }
 }
 
-public struct WorkspaceLayoutSnapshot: Identifiable, Hashable, Codable, Sendable {
+@MemberwiseInit(.public) public struct WorkspaceLayoutSnapshot: Identifiable, Hashable, Codable, Sendable {
     public let id: Tagged<Self, UUID>
     public let name: String
     public let displays: [Display]
     public let apps: [WorkspaceAppSnapshot]
-
-    public init(id: ID, name: String, displays: [Display], apps: [WorkspaceAppSnapshot]) { (self.id, self.name, self.displays, self.apps) = (id, name, displays, apps) }
 }
 
 struct LayoutPersistence: Sendable {

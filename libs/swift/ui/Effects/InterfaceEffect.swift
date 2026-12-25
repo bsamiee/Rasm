@@ -3,6 +3,7 @@ public import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
 internal import Interface
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import SwiftUI
@@ -88,25 +89,17 @@ public struct SurfaceRegion: Equatable, Sendable {
     }
 }
 
-public struct SelectionAnts: Equatable, Sendable {
+@MemberwiseInit(.public) public struct SelectionAnts: Equatable, Sendable {
     public enum Distance: Equatable, Sendable {
         case signed
         case normalized(range: CGFloat)
     }
 
-    public let first: Color
-    public let second: Color
-    public let dash: CGFloat
-    public let width: CGFloat
-    public let speed: CGFloat
-
-    public init(first: Color = .white, second: Color = .black, dash: CGFloat = 5, width: CGFloat = 1, speed: CGFloat = 18) {
-        self.first = first
-        self.second = second
-        self.dash = dash
-        self.width = width
-        self.speed = speed
-    }
+    public var first: Color = .white
+    public var second: Color = .black
+    public var dash: CGFloat = 5
+    public var width: CGFloat = 1
+    public var speed: CGFloat = 18
 
     fileprivate func record(phase: CGFloat, pixel: CGFloat, distance: Distance, context: EffectContext) -> SelectionAntsRecord {
         let range: CGFloat =
@@ -180,29 +173,15 @@ extension VoiceOrbActivity.State {
     }
 }
 
-public struct VoiceOrbAppearance: Equatable, Sendable {
-    public var ribbon: Color
-    public var highlight: Color
-    public var highlightPosition: UnitPoint
-    public var opacity: ClosedRange<Float>
-    public var gloss: Float
-    public var highlightGain: Float
-    public var ribbonGain: Float
-    public var haloGain: Float
-
-    public init(
-        ribbon: Color = Color(.sRGBLinear, red: 0.75, green: 0.90, blue: 1), highlight: Color = .white, highlightPosition: UnitPoint = UnitPoint(x: 0.26, y: 0.22),
-        opacity: ClosedRange<Float> = 0.68...0.96, gloss: Float = 28, highlightGain: Float = 0.85, ribbonGain: Float = 1, haloGain: Float = 1
-    ) {
-        self.ribbon = ribbon
-        self.highlight = highlight
-        self.highlightPosition = highlightPosition
-        self.opacity = opacity
-        self.gloss = gloss
-        self.highlightGain = highlightGain
-        self.ribbonGain = ribbonGain
-        self.haloGain = haloGain
-    }
+@MemberwiseInit(.public) public struct VoiceOrbAppearance: Equatable, Sendable {
+    public var ribbon: Color = Color(.sRGBLinear, red: 0.75, green: 0.90, blue: 1)
+    public var highlight: Color = .white
+    public var highlightPosition: UnitPoint = UnitPoint(x: 0.26, y: 0.22)
+    public var opacity: ClosedRange<Float> = 0.68...0.96
+    public var gloss: Float = 28
+    public var highlightGain: Float = 0.85
+    public var ribbonGain: Float = 1
+    public var haloGain: Float = 1
 }
 
 public enum InterfaceEffect: DrawnEffect {

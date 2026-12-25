@@ -3,6 +3,7 @@ internal import CoreGraphics
 internal import Desktop
 internal import Effects
 internal import Interface
+internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 internal import OverlayLayout
 internal import QuartzCore
@@ -109,11 +110,9 @@ public enum WindowProxyMode: String, CaseIterable, Codable, Sendable {
     }
 }
 
-public struct OverlayLighting: Codable, Equatable, Sendable {
-    public var angleDegrees: Float
-    public var ambient: Float?
-
-    public init(angleDegrees: Float = 45, ambient: Float? = nil) { (self.angleDegrees, self.ambient) = (angleDegrees, ambient) }
+@MemberwiseInit(.public) public struct OverlayLighting: Codable, Equatable, Sendable {
+    public var angleDegrees: Float = 45
+    public var ambient: Float? = nil
 
     func abi(ambient defaultAmbient: Float) -> OverlayLightingUniforms {
         let angle = (angleDegrees.isFinite ? angleDegrees : Self().angleDegrees).truncatingRemainder(dividingBy: 360) * (.pi / 180)
@@ -123,19 +122,15 @@ public struct OverlayLighting: Codable, Equatable, Sendable {
 }
 
 public struct WindowProxyStyle: Codable, Equatable, Sendable {
-    public struct GenieTiming: Codable, Equatable, Sendable {
-        public var near: ClosedRange<Float>
-        public var far: ClosedRange<Float>
-        public var fadeStart: Float
-
-        public init(near: ClosedRange<Float> = 0...0.55, far: ClosedRange<Float> = 0.35...1, fadeStart: Float = 0.85) { (self.near, self.far, self.fadeStart) = (near, far, fadeStart) }
+    @MemberwiseInit(.public) public struct GenieTiming: Codable, Equatable, Sendable {
+        public var near: ClosedRange<Float> = 0...0.55
+        public var far: ClosedRange<Float> = 0.35...1
+        public var fadeStart: Float = 0.85
     }
 
-    public struct RevealPattern: Codable, Equatable, Sendable {
-        public var grainSize: Float
-        public var burnDirectionalShare: Float
-
-        public init(grainSize: Float = 0, burnDirectionalShare: Float = 0.35) { (self.grainSize, self.burnDirectionalShare) = (grainSize, burnDirectionalShare) }
+    @MemberwiseInit(.public) public struct RevealPattern: Codable, Equatable, Sendable {
+        public var grainSize: Float = 0
+        public var burnDirectionalShare: Float = 0.35
     }
 
     public static let standard = Self()

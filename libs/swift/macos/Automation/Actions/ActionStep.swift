@@ -6,6 +6,7 @@ public import Desktop
 internal import Encoding
 internal import Foundation
 public import Keyboard
+internal import MemberwiseInit
 public import Pointer
 public import WindowServer
 
@@ -37,24 +38,15 @@ public struct ActionPolicy: Sendable {
         case independent
     }
 
-    public struct InputTiming: Equatable, Sendable {
+    @MemberwiseInit(.public) public struct InputTiming: Equatable, Sendable {
         public static let standard = Self()
 
-        public var replyLimit: Duration
-        public var maximumCadence: Duration
-        public var textStrokeSpacing: Duration
-        public var dragStepPoints: Double
-        public var dragStepRange: ClosedRange<Int>
-        public var settle: Duration
-
-        public init(
-            replyLimit: Duration = .seconds(120), maximumCadence: Duration = .milliseconds(80), textStrokeSpacing: Duration = .milliseconds(1), dragStepPoints: Double = 24,
-            dragStepRange: ClosedRange<Int> = 3...12, settle: Duration = .milliseconds(250)
-        ) {
-            (self.replyLimit, self.maximumCadence, self.textStrokeSpacing, self.dragStepPoints, self.dragStepRange, self.settle) = (
-                replyLimit, maximumCadence, textStrokeSpacing, dragStepPoints, dragStepRange, settle
-            )
-        }
+        public var replyLimit: Duration = .seconds(120)
+        public var maximumCadence: Duration = .milliseconds(80)
+        public var textStrokeSpacing: Duration = .milliseconds(1)
+        public var dragStepPoints: Double = 24
+        public var dragStepRange: ClosedRange<Int> = 3...12
+        public var settle: Duration = .milliseconds(250)
     }
 
     public var stepLimit = 256
@@ -96,12 +88,10 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         case up
     }
 
-    public struct Sample: Hashable, Sendable, CustomStringConvertible {
+    @MemberwiseInit(.public) public struct Sample: Hashable, Sendable, CustomStringConvertible {
         public let at: SIMD2<Double>
-        public let pressure: Double?
-        public let tilt: SIMD2<Double>?
-
-        public init(at: SIMD2<Double>, pressure: Double? = nil, tilt: SIMD2<Double>? = nil) { (self.at, self.pressure, self.tilt) = (at, pressure, tilt) }
+        public var pressure: Double? = nil
+        public var tilt: SIMD2<Double>? = nil
 
         static func aimed(within frame: CGRect?, at activation: CGPoint?) -> Self? {
             let point: CGPoint? =
@@ -267,14 +257,9 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
             public let processReceipt: Bool
         }
 
-        public struct Attempt: CustomStringConvertible, Encodable, Equatable, Sendable {
+        @MemberwiseInit(.public) public struct Attempt: CustomStringConvertible, Encodable, Equatable, Sendable {
             public let route: InputRoute.Kind
             public let failure: AutomationError
-
-            public init(route: InputRoute.Kind, failure: AutomationError) {
-                self.route = route
-                self.failure = failure
-            }
 
             public var description: String { "\(route.rawValue) \(failure.reason)" }
         }

@@ -53,14 +53,9 @@ private struct LogRecord: Encodable {
     let resource: [String: Attribute]
 }
 
-public struct UnifiedLogSink: Sendable {
+@MemberwiseInit(.public) public struct UnifiedLogSink: Sendable {
     public let isEnabled: @Sendable (OSLogType) -> Bool
     public let write: @Sendable (_ level: OSLogType, _ message: String, _ publicFields: String, _ privateFields: String) -> Void
-
-    public init(isEnabled: @escaping @Sendable (OSLogType) -> Bool, write: @escaping @Sendable (_ level: OSLogType, _ message: String, _ publicFields: String, _ privateFields: String) -> Void) {
-        self.isEnabled = isEnabled
-        self.write = write
-    }
 
     public static func system(subsystem: String?, category: String) -> Self {
         let logger = subsystem.map { value in os.Logger(subsystem: value, category: category) } ?? os.Logger()

@@ -1,49 +1,27 @@
 public import CoreGraphics
 public import EffectsLayout
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct FlutedGlassEffect: DrawnEffect {
-    public var profile: RibProfile
-    public var pitch: CGFloat
-    public var angle: Angle
-    public var depth: CGFloat
-    public var blur: CGFloat
-    public var highlight: Float
-    public var refractiveIndex: Float
-    public var preservesText: Float
-    public var strength: Float
-    public var phase: Double
-    public var lighting: MaterialLighting
-    public var crossBlur: Float
-    public var valleyTransmittance: Float
-    public var flatShoulder: Float
-    public var textContrast: ClosedRange<Float>
-    public var reflectance: SIMD2<Float>
-
-    public init(
-        pitch: CGFloat = 14, depth: CGFloat = 8, profile: RibProfile = .rounded, angle: Angle = .zero, blur: CGFloat = 1.5, highlight: Float = 0.48, refractiveIndex: Float = 1.52,
-        preservesText: Float = 0.7, strength: Float = 1, phase: Double = 0, lighting: MaterialLighting = MaterialLighting(roughness: 0.24), crossBlur: Float = 0.25, valleyTransmittance: Float = 0.86,
-        flatShoulder: Float = 0.28, textContrast: ClosedRange<Float> = 0.06...0.44, reflectance: SIMD2<Float> = SIMD2(0.28, 1.45)
-    ) {
-        self.profile = profile
-        self.pitch = pitch
-        self.angle = angle
-        self.depth = depth
-        self.blur = blur
-        self.highlight = highlight
-        self.refractiveIndex = refractiveIndex
-        self.preservesText = preservesText
-        self.strength = strength
-        self.phase = phase
-        self.lighting = lighting
-        self.crossBlur = crossBlur
-        self.valleyTransmittance = valleyTransmittance
-        self.flatShoulder = flatShoulder
-        self.textContrast = textContrast
-        self.reflectance = reflectance
-    }
+@MemberwiseInit(.public) public struct FlutedGlassEffect: DrawnEffect {
+    public var pitch: CGFloat = 14
+    public var depth: CGFloat = 8
+    public var profile: RibProfile = .rounded
+    public var angle: Angle = .zero
+    public var blur: CGFloat = 1.5
+    public var highlight: Float = 0.48
+    public var refractiveIndex: Float = 1.52
+    public var preservesText: Float = 0.7
+    public var strength: Float = 1
+    public var phase: Double = 0
+    public var lighting: MaterialLighting = MaterialLighting(roughness: 0.24)
+    public var crossBlur: Float = 0.25
+    public var valleyTransmittance: Float = 0.86
+    public var flatShoulder: Float = 0.28
+    public var textContrast: ClosedRange<Float> = 0.06...0.44
+    public var reflectance: SIMD2<Float> = SIMD2(0.28, 1.45)
 
     public var authoredColors: Set<Color> { Set(lighting.glassLightColors) }
 

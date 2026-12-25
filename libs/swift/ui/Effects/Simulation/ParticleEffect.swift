@@ -3,6 +3,7 @@ public import CoreGraphics
 internal import Darwin
 internal import EffectsLayout
 internal import Interface
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import ShadingLayout
@@ -11,7 +12,7 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum ParticleEffect: DrawnEffect {
-    public struct Dynamics: Equatable, Sendable {
+    @MemberwiseInit(.public) public struct Dynamics: Equatable, Sendable {
         public enum Emitter: UInt32, CaseIterable, Sendable {
             case box
             case ellipse
@@ -42,64 +43,31 @@ public enum ParticleEffect: DrawnEffect {
             }
         }
 
-        public struct Flocking: Equatable, Sendable {
+        @MemberwiseInit(.public) public struct Flocking: Equatable, Sendable {
             public var radius: Float
             public var separation: Float
             public var alignment: Float
             public var cohesion: Float
-
-            public init(radius: Float, separation: Float, alignment: Float, cohesion: Float) {
-                self.radius = radius
-                self.separation = separation
-                self.alignment = alignment
-                self.cohesion = cohesion
-            }
         }
 
-        public var emitter: Emitter
-        public var region: CGRect
-        public var emissionRate: Float?
-        public var lifetime: ClosedRange<Float>
-        public var launchSpeed: ClosedRange<Float>
-        public var launchAngle: Angle
-        public var spread: Angle
-        public var boundary: Boundary
-        public var radius: ClosedRange<Float>?
-        public var opacity: Float
-        public var softness: Float
-        public var children: UInt32
-        public var curlStrength: Float
-        public var curlScale: Float?
-        public var vortex: Float
-        public var flocking: Flocking?
-        public var velocityStretch: Float
-        public var tumble: Float
-
-        public init(
-            emitter: Emitter = .box, region: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1), emissionRate: Float? = nil, lifetime: ClosedRange<Float> = 1...3,
-            launchSpeed: ClosedRange<Float> = 0...0.02, launchAngle: Angle = .degrees(-90), spread: Angle = .degrees(360), boundary: Boundary = .open, radius: ClosedRange<Float>? = nil,
-            opacity: Float = 0.75, softness: Float = 0.8, children: UInt32 = 0, curlStrength: Float = 0, curlScale: Float? = nil, vortex: Float = 0, flocking: Flocking? = nil,
-            velocityStretch: Float = 0, tumble: Float = 0
-        ) {
-            self.emitter = emitter
-            self.region = region
-            self.emissionRate = emissionRate
-            self.lifetime = lifetime
-            self.launchSpeed = launchSpeed
-            self.launchAngle = launchAngle
-            self.spread = spread
-            self.boundary = boundary
-            self.radius = radius
-            self.opacity = opacity
-            self.softness = softness
-            self.children = children
-            self.curlStrength = curlStrength
-            self.curlScale = curlScale
-            self.vortex = vortex
-            self.flocking = flocking
-            self.velocityStretch = velocityStretch
-            self.tumble = tumble
-        }
+        public var emitter: Emitter = .box
+        public var region: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)
+        public var emissionRate: Float? = nil
+        public var lifetime: ClosedRange<Float> = 1...3
+        public var launchSpeed: ClosedRange<Float> = 0...0.02
+        public var launchAngle: Angle = .degrees(-90)
+        public var spread: Angle = .degrees(360)
+        public var boundary: Boundary = .open
+        public var radius: ClosedRange<Float>? = nil
+        public var opacity: Float = 0.75
+        public var softness: Float = 0.8
+        public var children: UInt32 = 0
+        public var curlStrength: Float = 0
+        public var curlScale: Float? = nil
+        public var vortex: Float = 0
+        public var flocking: Flocking? = nil
+        public var velocityStretch: Float = 0
+        public var tumble: Float = 0
 
         fileprivate var flocks: Flocking? { flocking.flatMap { flock in flock.radius > 0 && (flock.separation != 0 || flock.alignment != 0 || flock.cohesion != 0) ? flock : nil } }
 

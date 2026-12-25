@@ -1,4 +1,5 @@
 internal import EffectsLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import SwiftUI
@@ -10,14 +11,9 @@ private let terrestrialRadius: Float = 6360
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct BackgroundCamera: Equatable, Sendable {
-    public var direction: SIMD3<Float>
-    public var verticalFieldOfView: Angle
-
-    public init(direction: SIMD3<Float> = SIMD3(0, 0, 1), verticalFieldOfView: Angle = .degrees(50)) {
-        self.direction = direction
-        self.verticalFieldOfView = verticalFieldOfView
-    }
+@MemberwiseInit(.public) public struct BackgroundCamera: Equatable, Sendable {
+    public var direction: SIMD3<Float> = SIMD3(0, 0, 1)
+    public var verticalFieldOfView: Angle = .degrees(50)
 
     internal var record: SkyCameraRecord {
         let length = simd_length(direction)
@@ -27,7 +23,7 @@ public struct BackgroundCamera: Equatable, Sendable {
     }
 }
 
-public struct ClearSky: Equatable, Sendable {
+@MemberwiseInit(.public) public struct ClearSky: Equatable, Sendable {
     public struct Air: Equatable, Sendable {
         public var observerAltitude: Float
         public var turbidity: Float
@@ -113,30 +109,15 @@ public struct ClearSky: Equatable, Sendable {
         let scattering: any MTLTexture
     }
 
-    public var air: Air
     public var sun: SIMD3<Float>
-    public var exposure: Float
-    public var camera: BackgroundCamera
-    public var samples: Int
-    public var solarAngularRadius: Angle
-    public var solarIrradiance: SIMD3<Float>
-    public var solarLimbDarkening: Float
-    public var showSolarDisc: Bool
-
-    public init(
-        sun: SIMD3<Float>, air: Air = .init(), exposure: Float = 1, camera: BackgroundCamera = .init(), samples: Int = 24, solarAngularRadius: Angle = .radians(0.00465),
-        solarIrradiance: SIMD3<Float> = SIMD3(repeating: 14), solarLimbDarkening: Float = 0.6, showSolarDisc: Bool = true
-    ) {
-        self.air = air
-        self.sun = sun
-        self.exposure = exposure
-        self.camera = camera
-        self.samples = samples
-        self.solarAngularRadius = solarAngularRadius
-        self.solarIrradiance = solarIrradiance
-        self.solarLimbDarkening = solarLimbDarkening
-        self.showSolarDisc = showSolarDisc
-    }
+    public var air: Air = .init()
+    public var exposure: Float = 1
+    public var camera: BackgroundCamera = .init()
+    public var samples: Int = 24
+    public var solarAngularRadius: Angle = .radians(0.00465)
+    public var solarIrradiance: SIMD3<Float> = SIMD3(repeating: 14)
+    public var solarLimbDarkening: Float = 0.6
+    public var showSolarDisc: Bool = true
 
     fileprivate var record: SkyAirRecord {
         SkyAirRecord(

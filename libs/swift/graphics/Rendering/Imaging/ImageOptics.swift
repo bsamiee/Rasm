@@ -1,5 +1,6 @@
 internal import Darwin
 public import ImagingLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import ShadingLayout
 
@@ -102,14 +103,9 @@ public enum ImagePointSpread: Sendable {
     }
 }
 
-public struct ImageDiffraction: Sendable {
+@MemberwiseInit(.public) public struct ImageDiffraction: Sendable {
     public var matching: ImageColorTable
     public var spread: SpreadBlock
-
-    public init(matching: ImageColorTable, spread: SpreadBlock) {
-        self.matching = matching
-        self.spread = spread
-    }
 
     public func passes(spectrum: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.requireDisjoint([spectrum], from: target)

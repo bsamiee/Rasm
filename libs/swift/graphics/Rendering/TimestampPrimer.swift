@@ -1,18 +1,14 @@
 internal import Algorithms
 public import Foundation
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct TimestampSample: Equatable, Sendable {
+@MemberwiseInit(.public) public struct TimestampSample: Equatable, Sendable {
     public let startTicks: UInt64
     public let endTicks: UInt64
-
-    public init(startTicks: UInt64, endTicks: UInt64) {
-        self.startTicks = startTicks
-        self.endTicks = endTicks
-    }
 
     public var elapsedTicks: UInt64 { endTicks >= startTicks ? endTicks - startTicks : 0 }
 

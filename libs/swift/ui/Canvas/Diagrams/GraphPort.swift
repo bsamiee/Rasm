@@ -2,6 +2,7 @@ internal import Algorithms
 public import CoreGraphics
 public import Foundation
 public import Interface
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -44,20 +45,12 @@ public enum GraphPortCardinality: Equatable, Hashable, Sendable {
 
 public struct EmptyPortKind: Equatable, Hashable, Sendable { public init() {} }
 
-public struct GraphPort<ID: Hashable & Sendable>: Equatable, Identifiable, Sendable {
+@MemberwiseInit(.public) public struct GraphPort<ID: Hashable & Sendable>: Equatable, Identifiable, Sendable {
     public let id: ID
     public let edge: Edge
-    public let direction: GraphPortDirection
-    public let title: LocalizedStringResource?
-    public let isConnected: Bool
-
-    public init(id: ID, edge: Edge, direction: GraphPortDirection = .bidirectional, title: LocalizedStringResource? = nil, isConnected: Bool = false) {
-        self.id = id
-        self.edge = edge
-        self.direction = direction
-        self.title = title
-        self.isConnected = isConnected
-    }
+    public var direction: GraphPortDirection = .bidirectional
+    public var title: LocalizedStringResource? = nil
+    public var isConnected: Bool = false
 
     public func connection(to other: Self) -> (source: ID, destination: ID)? {
         switch (id != other.id, direction.oriented(with: other.direction)) {
@@ -105,14 +98,9 @@ extension GraphPortDescriptor where Kind == EmptyPortKind {
     ) { self.init(id: id, edge: edge, kind: EmptyPortKind(), direction: direction, cardinality: cardinality, offsetFraction: offsetFraction, tangent: tangent, title: title) }
 }
 
-public struct GraphPortPlacement: Equatable, Hashable, Sendable {
+@MemberwiseInit(.public) public struct GraphPortPlacement: Equatable, Hashable, Sendable {
     public let center: CGPoint
     public let edge: Edge
-
-    public init(center: CGPoint, edge: Edge) {
-        self.center = center
-        self.edge = edge
-    }
 
     func offset(by delta: CGVector) -> Self { Self(center: CGPoint(x: center.x + delta.dx, y: center.y + delta.dy), edge: edge) }
 }

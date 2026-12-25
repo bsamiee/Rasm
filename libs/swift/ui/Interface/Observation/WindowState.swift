@@ -1,46 +1,26 @@
 public import AppKit
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct WindowState: Equatable, Sendable {
+@MemberwiseInit(.public) public struct WindowState: Equatable, Sendable {
     public static let detached = Self()
 
-    public let windowNumber: Int
-    public let frame: CGRect
-    public let contentLayoutRect: CGRect
-    public let screenFrame: CGRect
-    public let screenVisibleFrame: CGRect
-    public let backingScaleFactor: CGFloat
-    public let isKey: Bool
-    public let isMain: Bool
-    public let isVisible: Bool
-    public let isMiniaturized: Bool
-    public let isFullScreen: Bool
-    public let isLiveResizing: Bool
-    public let isOccluded: Bool
-    public let isActiveApplication: Bool
-
-    public init(
-        windowNumber: Int = 0, frame: CGRect = .zero, contentLayoutRect: CGRect = .zero, screenFrame: CGRect = .zero, screenVisibleFrame: CGRect = .zero, backingScaleFactor: CGFloat = 1,
-        isKey: Bool = false, isMain: Bool = false, isVisible: Bool = false, isMiniaturized: Bool = false, isFullScreen: Bool = false, isLiveResizing: Bool = false, isOccluded: Bool = true,
-        isActiveApplication: Bool = false
-    ) {
-        self.windowNumber = windowNumber
-        self.frame = frame
-        self.contentLayoutRect = contentLayoutRect
-        self.screenFrame = screenFrame
-        self.screenVisibleFrame = screenVisibleFrame
-        self.backingScaleFactor = backingScaleFactor
-        self.isKey = isKey
-        self.isMain = isMain
-        self.isVisible = isVisible
-        self.isMiniaturized = isMiniaturized
-        self.isFullScreen = isFullScreen
-        self.isLiveResizing = isLiveResizing
-        self.isOccluded = isOccluded
-        self.isActiveApplication = isActiveApplication
-    }
+    public var windowNumber: Int = 0
+    public var frame: CGRect = .zero
+    public var contentLayoutRect: CGRect = .zero
+    public var screenFrame: CGRect = .zero
+    public var screenVisibleFrame: CGRect = .zero
+    public var backingScaleFactor: CGFloat = 1
+    public var isKey: Bool = false
+    public var isMain: Bool = false
+    public var isVisible: Bool = false
+    public var isMiniaturized: Bool = false
+    public var isFullScreen: Bool = false
+    public var isLiveResizing: Bool = false
+    public var isOccluded: Bool = true
+    public var isActiveApplication: Bool = false
 
     @MainActor public init(window: NSWindow, application: NSApplication = .shared) {
         let resolvedScreen = window.screen ?? NSScreen.main
@@ -65,20 +45,13 @@ public struct WindowState: Equatable, Sendable {
     public var availableScreenHeight: CGFloat { max(0, screenVisibleFrame.height - chromeHeight) }
 }
 
-public struct WindowVisibility: Equatable, Hashable, Sendable {
+@MemberwiseInit(.public) public struct WindowVisibility: Equatable, Hashable, Sendable {
     public static let detached = Self(windowNumber: 0, isVisible: false, isOccluded: true, isMiniaturized: false)
 
-    public let windowNumber: Int
-    public let isVisible: Bool
-    public let isOccluded: Bool
-    public let isMiniaturized: Bool
-
-    public init(windowNumber: Int = 0, isVisible: Bool = false, isOccluded: Bool = true, isMiniaturized: Bool = false) {
-        self.windowNumber = windowNumber
-        self.isVisible = isVisible
-        self.isOccluded = isOccluded
-        self.isMiniaturized = isMiniaturized
-    }
+    public var windowNumber: Int = 0
+    public var isVisible: Bool = false
+    public var isOccluded: Bool = true
+    public var isMiniaturized: Bool = false
 
     public init(_ state: WindowState) { self.init(windowNumber: state.windowNumber, isVisible: state.isVisible, isOccluded: state.isOccluded, isMiniaturized: state.isMiniaturized) }
 

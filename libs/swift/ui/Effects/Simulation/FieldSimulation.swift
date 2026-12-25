@@ -1,26 +1,18 @@
 internal import EffectsLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct LiquifyStroke: BitwiseCopyable, Equatable, Sendable {
+@MemberwiseInit(.public) public struct LiquifyStroke: BitwiseCopyable, Equatable, Sendable {
     public let center: SIMD2<Float>
-    public let translation: SIMD2<Float>
     public let radius: Float
-    public let radialStrength: Float
-    public let rotation: Float
-    public let falloff: Float
-
-    public init(center: SIMD2<Float>, radius: Float, translation: SIMD2<Float> = .zero, radialStrength: Float = 0, rotation: Float = 0, falloff: Float = 2) {
-        self.center = center
-        self.translation = translation
-        self.radius = radius
-        self.radialStrength = radialStrength
-        self.rotation = rotation
-        self.falloff = falloff
-    }
+    public var translation: SIMD2<Float> = .zero
+    public var radialStrength: Float = 0
+    public var rotation: Float = 0
+    public var falloff: Float = 2
 
     fileprivate var record: LiquifyRecord { LiquifyRecord(center: center, travel: translation, radius: radius, pressure: radialStrength, turn: rotation, falloff: falloff) }
 
@@ -33,49 +25,25 @@ public struct LiquifyStroke: BitwiseCopyable, Equatable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum FieldSimulation: Sendable {
-    public struct Fluid: Equatable, Sendable {
-        public var damping: Float
-        public var dissipation: Float
-        public var buoyancy: Float
-        public var swirl: Float
-        public var pressureIterations: Int
-        public var lightDirection: SIMD2<Float>
-        public var lightReach: Float
-        public var shadowDepth: Float
-        public var sourceHeight: Float
-        public var injectionRate: Float
-        public var advectionCorrection: Float
-
-        public init(
-            damping: Float = 0.3, dissipation: Float = 0.4, buoyancy: Float = 0, swirl: Float = 0, pressureIterations: Int = 16, lightDirection: SIMD2<Float> = SIMD2(-0.5, -1),
-            lightReach: Float = 0.025, shadowDepth: Float = 0.5, sourceHeight: Float = 1, injectionRate: Float = 1, advectionCorrection: Float = 1
-        ) {
-            self.damping = damping
-            self.dissipation = dissipation
-            self.buoyancy = buoyancy
-            self.swirl = swirl
-            self.pressureIterations = pressureIterations
-            self.lightDirection = lightDirection
-            self.lightReach = lightReach
-            self.shadowDepth = shadowDepth
-            self.sourceHeight = sourceHeight
-            self.injectionRate = injectionRate
-            self.advectionCorrection = advectionCorrection
-        }
+    @MemberwiseInit(.public) public struct Fluid: Equatable, Sendable {
+        public var damping: Float = 0.3
+        public var dissipation: Float = 0.4
+        public var buoyancy: Float = 0
+        public var swirl: Float = 0
+        public var pressureIterations: Int = 16
+        public var lightDirection: SIMD2<Float> = SIMD2(-0.5, -1)
+        public var lightReach: Float = 0.025
+        public var shadowDepth: Float = 0.5
+        public var sourceHeight: Float = 1
+        public var injectionRate: Float = 1
+        public var advectionCorrection: Float = 1
     }
 
-    public struct Wave: Equatable, Sendable {
+    @MemberwiseInit(.public) public struct Wave: Equatable, Sendable {
         public var speed: Float
-        public var damping: Float
-        public var gradientStrength: Float
-        public var maximumSubsteps: Int
-
-        public init(speed: Float, damping: Float = 0.2, gradientStrength: Float = 1, maximumSubsteps: Int = 32) {
-            self.speed = speed
-            self.damping = damping
-            self.gradientStrength = gradientStrength
-            self.maximumSubsteps = maximumSubsteps
-        }
+        public var damping: Float = 0.2
+        public var gradientStrength: Float = 1
+        public var maximumSubsteps: Int = 32
 
         func pace(over side: Int, deltaTime: Float) -> (speed: Double, stableStep: Double, steps: Int) {
             let (courantLimit, minimumStep) = (0.7, Double(Float.leastNormalMagnitude))

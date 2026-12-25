@@ -1,6 +1,7 @@
 public import Color
 public import ConcurrencyExtras
 public import Foundation
+internal import MemberwiseInit
 internal import Observation
 public import SwiftUI
 
@@ -22,52 +23,28 @@ public enum ControlShape: Hashable, CaseIterable, Sendable {
     case circle
 }
 
-public struct ControlFeedback: Hashable, Sendable {
-    public var hovered: SurfaceStyle.Tier?
-    public var pressed: SurfaceStyle.Tier?
-    public var release: Motion.Timing
-
-    public init(hovered: SurfaceStyle.Tier? = .wash(.hover), pressed: SurfaceStyle.Tier? = .wash(.pressed), release: Motion.Timing = .micro) {
-        self.hovered = hovered
-        self.pressed = pressed
-        self.release = release
-    }
+@MemberwiseInit(.public) public struct ControlFeedback: Hashable, Sendable {
+    public var hovered: SurfaceStyle.Tier? = .wash(.hover)
+    public var pressed: SurfaceStyle.Tier? = .wash(.pressed)
+    public var release: Motion.Timing = .micro
 }
 
-public struct ActionPresentation: Equatable, Hashable, Sendable {
+@MemberwiseInit(.public) public struct ActionPresentation: Equatable, Hashable, Sendable {
     public static let standard = Self()
     public static let icon = Self(prominence: .subtle, shape: .circle)
 
-    public var prominence: ControlProminence
-    public var shape: ControlShape
-    public var surface: SurfaceStyle.Tier?
-    public var feedback: ControlFeedback
-    public var preservesWidthWhileLoading: Bool
-    public var showsProgress: Bool
-
-    public init(
-        prominence: ControlProminence = .standard, shape: ControlShape = .automatic, surface: SurfaceStyle.Tier? = nil, feedback: ControlFeedback = ControlFeedback(),
-        preservesWidthWhileLoading: Bool = true, showsProgress: Bool = true
-    ) {
-        self.prominence = prominence
-        self.shape = shape
-        self.surface = surface
-        self.feedback = feedback
-        self.preservesWidthWhileLoading = preservesWidthWhileLoading
-        self.showsProgress = showsProgress
-    }
+    public var prominence: ControlProminence = .standard
+    public var shape: ControlShape = .automatic
+    public var surface: SurfaceStyle.Tier? = nil
+    public var feedback: ControlFeedback = ControlFeedback()
+    public var preservesWidthWhileLoading: Bool = true
+    public var showsProgress: Bool = true
 }
 
-public struct ButtonMetrics: Equatable, Sendable {
+@MemberwiseInit(.public) public struct ButtonMetrics: Equatable, Sendable {
     public let font: Font
     public let padding: CGSize
     public let minimumDimension: CGFloat
-
-    public init(font: Font, padding: CGSize, minimumDimension: CGFloat) {
-        self.font = font
-        self.padding = padding
-        self.minimumDimension = minimumDimension
-    }
 }
 
 public struct SurfaceButtonStyle: ButtonStyle {

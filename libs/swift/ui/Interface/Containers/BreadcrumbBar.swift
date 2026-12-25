@@ -1,33 +1,21 @@
 internal import Algorithms
 public import Foundation
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct BreadcrumbItem<ID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
+@MemberwiseInit(.public) public struct BreadcrumbItem<ID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
     public let id: ID
     public let title: LocalizedStringResource
-    public let systemImage: String?
-    public let siblings: [BreadcrumbOption<ID>]
-
-    public init(id: ID, title: LocalizedStringResource, systemImage: String? = nil, siblings: [BreadcrumbOption<ID>] = []) {
-        self.id = id
-        self.title = title
-        self.systemImage = systemImage
-        self.siblings = siblings
-    }
+    public var systemImage: String? = nil
+    public var siblings: [BreadcrumbOption<ID>] = []
 }
 
-public struct BreadcrumbOption<ID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
+@MemberwiseInit(.public) public struct BreadcrumbOption<ID: Hashable & Sendable>: Identifiable, Equatable, Sendable {
     public let id: ID
     public let title: LocalizedStringResource
-    public let systemImage: String?
-
-    public init(id: ID, title: LocalizedStringResource, systemImage: String? = nil) {
-        self.id = id
-        self.title = title
-        self.systemImage = systemImage
-    }
+    public var systemImage: String? = nil
 }
 
 public struct BreadcrumbMetrics: Equatable, Hashable, Sendable {

@@ -2,12 +2,13 @@ public import Color
 public import CoreTransferable
 internal import Encoding
 public import Foundation
+internal import MemberwiseInit
 public import SwiftUI
 internal import UniformTypeIdentifiers
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
+@MemberwiseInit(.public) public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
     public enum Appearance: String, Codable, CodingKeyRepresentable, Hashable, Sendable {
         case all
         case light
@@ -121,28 +122,14 @@ public struct ThemeDocument: Codable, Equatable, Identifiable, Sendable {
     public static let currentVersion = 1
     public static let maximumDocumentBytes = 1 << 20
 
-    public let id: UUID
     public var name: String
-    public var parent: UUID?
-    public var colors: [Appearance: [SolvedColorScheme.Role: PerceptualColor]]
-    public var seeds: [Seed: PerceptualColor]
-    public var variant: SolvedColorScheme.Variant?
-    public var metrics: MetricsOverride?
-    public var typography: Typography?
-
-    public init(
-        name: String, id: UUID = UUID(), parent: UUID? = nil, colors: [Appearance: [SolvedColorScheme.Role: PerceptualColor]] = [:], seeds: [Seed: PerceptualColor] = [:],
-        variant: SolvedColorScheme.Variant? = nil, metrics: MetricsOverride? = nil, typography: Typography? = nil
-    ) {
-        self.id = id
-        self.name = name
-        self.parent = parent
-        self.colors = colors
-        self.seeds = seeds
-        self.variant = variant
-        self.metrics = metrics
-        self.typography = typography
-    }
+    public var id: UUID = UUID()
+    public var parent: UUID? = nil
+    public var colors: [Appearance: [SolvedColorScheme.Role: PerceptualColor]] = [:]
+    public var seeds: [Seed: PerceptualColor] = [:]
+    public var variant: SolvedColorScheme.Variant? = nil
+    public var metrics: MetricsOverride? = nil
+    public var typography: Typography? = nil
 
     public func duplicate(name: String) -> Self { Self(name: name, parent: parent, colors: colors, seeds: seeds, variant: variant, metrics: metrics, typography: typography) }
 

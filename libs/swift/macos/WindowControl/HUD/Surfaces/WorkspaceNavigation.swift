@@ -5,32 +5,20 @@ public import CoreGraphics
 internal import Desktop
 internal import Foundation
 internal import Interface
+internal import MemberwiseInit
 internal import SwiftUI
 internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct WorkspaceNavigationConfiguration: Codable, Equatable, Sendable {
-    public var tabHeight: CGFloat?
-    public var peekSize: CGFloat
-    public var marginRatio: CGFloat
-    public var hitOutset: CGFloat
-    public var indicatorColor: PerceptualColor?
-    public var rimColor: PerceptualColor?
-    public var hdrBoost: Float
-
-    public init(
-        tabHeight: CGFloat? = nil, peekSize: CGFloat = 1, marginRatio: CGFloat = 0.08, hitOutset: CGFloat = 6, indicatorColor: PerceptualColor? = nil, rimColor: PerceptualColor? = nil,
-        hdrBoost: Float = 0.15
-    ) {
-        self.tabHeight = tabHeight
-        self.peekSize = peekSize
-        self.marginRatio = marginRatio
-        self.hitOutset = hitOutset
-        self.indicatorColor = indicatorColor
-        self.rimColor = rimColor
-        self.hdrBoost = hdrBoost
-    }
+@MemberwiseInit(.public) public struct WorkspaceNavigationConfiguration: Codable, Equatable, Sendable {
+    public var tabHeight: CGFloat? = nil
+    public var peekSize: CGFloat = 1
+    public var marginRatio: CGFloat = 0.08
+    public var hitOutset: CGFloat = 6
+    public var indicatorColor: PerceptualColor? = nil
+    public var rimColor: PerceptualColor? = nil
+    public var hdrBoost: Float = 0.15
 
     var clamped: Self {
         Self(

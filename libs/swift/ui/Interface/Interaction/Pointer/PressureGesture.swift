@@ -1,24 +1,16 @@
 public import AppKit
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct PressureSample: Equatable, Sendable {
+@MemberwiseInit(.public) public struct PressureSample: Equatable, Sendable {
     public let location: CGPoint
     public let pressure: Float
     public let stage: Int
     public let stageTransition: CGFloat
     public let behavior: NSEvent.PressureBehavior
-    public let modifiers: EventModifiers
-
-    public init(location: CGPoint, pressure: Float, stage: Int, stageTransition: CGFloat, behavior: NSEvent.PressureBehavior, modifiers: EventModifiers = []) {
-        self.location = location
-        self.pressure = pressure
-        self.stage = stage
-        self.stageTransition = stageTransition
-        self.behavior = behavior
-        self.modifiers = modifiers
-    }
+    public var modifiers: EventModifiers = []
 }
 
 public struct PressureStageMachine: Equatable, Sendable {

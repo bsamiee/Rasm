@@ -6,12 +6,13 @@ internal import Encoding
 internal import Files
 public import Foundation
 internal import MachO.dyld.utils
+internal import MemberwiseInit
 public import Subprocess
 public import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct ProcessInstance: Codable, Hashable, Sendable {
+@MemberwiseInit(.public) public struct ProcessInstance: Codable, Hashable, Sendable {
     public struct Invocation: Equatable, Sendable {
         public let arguments: [String]
         public let environment: [Environment.Key: String]?
@@ -40,8 +41,6 @@ public struct ProcessInstance: Codable, Hashable, Sendable {
 
     public let pid: pid_t
     public let started: UInt64
-
-    public init(pid: pid_t, started: UInt64) { (self.pid, self.started) = (pid, started) }
 
     public var startDate: Date { Date(timeIntervalSince1970: Duration.microseconds(started) / .seconds(1)) }
 }

@@ -1,16 +1,12 @@
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import Rendering
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct ViewportSurfaces: Sendable {
+@MemberwiseInit(.public) public struct ViewportSurfaces: Sendable {
     public let worldPosition: any MTLTexture
     public let worldNormal: any MTLTexture
-
-    public init(worldPosition: any MTLTexture, worldNormal: any MTLTexture) {
-        self.worldPosition = worldPosition
-        self.worldNormal = worldNormal
-    }
 
     var textures: [any MTLTexture] { [worldPosition, worldNormal] }
 }

@@ -5,20 +5,16 @@ public import CoreGraphics
 @unsafe @preconcurrency public import CoreImage
 internal import CoreImage.CIFilterBuiltins
 internal import Foundation
+internal import MemberwiseInit
 internal import OrderedCollections
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ImagePalette: Equatable, Sendable {
-    public struct Swatch: Equatable, Sendable {
+    @MemberwiseInit(.public) public struct Swatch: Equatable, Sendable {
         public let linearRGB: SIMD3<Float>
         public let weight: Float
-
-        public init(linearRGB: SIMD3<Float>, weight: Float) {
-            self.linearRGB = linearRGB
-            self.weight = weight
-        }
 
         fileprivate var color: PerceptualColor { PerceptualColor(gamut: .sRGB, linear: SIMD3(linearRGB)) }
 

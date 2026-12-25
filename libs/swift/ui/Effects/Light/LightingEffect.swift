@@ -4,6 +4,7 @@ public import CoreGraphics
 public import EffectsLayout
 internal import ImagingLayout
 internal import Interface
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import SwiftUI
@@ -33,7 +34,7 @@ internal enum LightFunction: String, EffectFunction {
 }
 
 public enum LightingEffect: DrawnEffect {
-    public struct FlareAppearance: Equatable, Sendable {
+    @MemberwiseInit(.public) public struct FlareAppearance: Equatable, Sendable {
         public struct Stage: Equatable, Sendable {
             public static let hotspot = Self(spectrum: linear([SIMD3(1, 0.96, 0.88), SIMD3(1, 0.72, 0.38)]), gain: exp2(1.4))
             public static let starburst = Self(spectrum: linear([SIMD3(1, 0.94, 0.84), SIMD3(0.78, 0.88, 1)]), gain: exp2(0.3))
@@ -57,45 +58,22 @@ public enum LightingEffect: DrawnEffect {
             }
         }
 
-        public var hotspot: Stage
-        public var starburst: Stage
-        public var bar: Stage
-        public var ring: Stage
-        public var ghosts: Stage
-        public var hotspotSoftness: Float
-        public var starburstLength: Float
-        public var starburstDensity: Float
-        public var starburstSharpness: Float
-        public var shimmerRate: Float
-        public var barDirection: Angle
-        public var ringMagnification: Float
-        public var ghostSpan: SIMD2<Float>
-        public var ghostVariation: Float
-        public var fringe: Float
-        public var followsPointer: Bool
-
-        public init(
-            hotspot: Stage = .hotspot, starburst: Stage = .starburst, bar: Stage = .bar, ring: Stage = .ring, ghosts: Stage = .ghosts, hotspotSoftness: Float = 1.0 / 3, starburstLength: Float = 0.5,
-            starburstDensity: Float = 30, starburstSharpness: Float = 3, shimmerRate: Float = 0, barDirection: Angle = .degrees(90), ringMagnification: Float = 0,
-            ghostSpan: SIMD2<Float> = SIMD2(0.6, -1.4), ghostVariation: Float = 0.72, fringe: Float = 0.055, followsPointer: Bool = true
-        ) {
-            self.hotspot = hotspot
-            self.starburst = starburst
-            self.bar = bar
-            self.ring = ring
-            self.ghosts = ghosts
-            self.hotspotSoftness = hotspotSoftness
-            self.starburstLength = starburstLength
-            self.starburstDensity = starburstDensity
-            self.starburstSharpness = starburstSharpness
-            self.shimmerRate = shimmerRate
-            self.barDirection = barDirection
-            self.ringMagnification = ringMagnification
-            self.ghostSpan = ghostSpan
-            self.ghostVariation = ghostVariation
-            self.fringe = fringe
-            self.followsPointer = followsPointer
-        }
+        public var hotspot: Stage = .hotspot
+        public var starburst: Stage = .starburst
+        public var bar: Stage = .bar
+        public var ring: Stage = .ring
+        public var ghosts: Stage = .ghosts
+        public var hotspotSoftness: Float = 1.0 / 3
+        public var starburstLength: Float = 0.5
+        public var starburstDensity: Float = 30
+        public var starburstSharpness: Float = 3
+        public var shimmerRate: Float = 0
+        public var barDirection: Angle = .degrees(90)
+        public var ringMagnification: Float = 0
+        public var ghostSpan: SIMD2<Float> = SIMD2(0.6, -1.4)
+        public var ghostVariation: Float = 0.72
+        public var fringe: Float = 0.055
+        public var followsPointer: Bool = true
 
         fileprivate var sampled: (spectra: FlareSpectra, colors: [SIMD4<Float>]) {
             let ramps = [hotspot, starburst, bar, ring, ghosts].map(\.samples)
@@ -106,57 +84,31 @@ public enum LightingEffect: DrawnEffect {
         }
     }
 
-    public struct LayerStyles: Equatable, Sendable {
-        public struct Glow: Equatable, Sendable {
+    @MemberwiseInit(.public) public struct LayerStyles: Equatable, Sendable {
+        @MemberwiseInit(.public) public struct Glow: Equatable, Sendable {
             public var radius: CGFloat
-            public var opacity: CGFloat
-            public var color: Color?
-            public var falloff: Float
-
-            public init(radius: CGFloat, opacity: CGFloat = 1, color: Color? = nil, falloff: Float = 1) {
-                self.radius = radius
-                self.opacity = opacity
-                self.color = color
-                self.falloff = falloff
-            }
+            public var opacity: CGFloat = 1
+            public var color: Color? = nil
+            public var falloff: Float = 1
         }
 
-        public struct Shadow: Equatable, Sendable {
+        @MemberwiseInit(.public) public struct Shadow: Equatable, Sendable {
             public var blur: Glow
             public var offset: CGSize
-
-            public init(blur: Glow, offset: CGSize) {
-                self.blur = blur
-                self.offset = offset
-            }
         }
 
-        public struct Stroke: Equatable, Sendable {
+        @MemberwiseInit(.public) public struct Stroke: Equatable, Sendable {
             public var width: CGFloat
-            public var position: StrokePosition
-            public var color: Color?
-
-            public init(width: CGFloat, position: StrokePosition = .center, color: Color? = nil) {
-                self.width = width
-                self.position = position
-                self.color = color
-            }
+            public var position: StrokePosition = .center
+            public var color: Color? = nil
         }
 
-        public struct Bevel: Equatable, Sendable {
+        @MemberwiseInit(.public) public struct Bevel: Equatable, Sendable {
             public var depth: CGFloat
-            public var highlight: Color?
-            public var shade: Color?
-            public var opacity: CGFloat
-            public var falloff: Float
-
-            public init(depth: CGFloat, highlight: Color? = nil, shade: Color? = nil, opacity: CGFloat = 1, falloff: Float = 1) {
-                self.depth = depth
-                self.highlight = highlight
-                self.shade = shade
-                self.opacity = opacity
-                self.falloff = falloff
-            }
+            public var highlight: Color? = nil
+            public var shade: Color? = nil
+            public var opacity: CGFloat = 1
+            public var falloff: Float = 1
         }
 
         public enum InsetMode: Equatable, Sendable {
@@ -167,28 +119,14 @@ public enum LightingEffect: DrawnEffect {
 
         public static let glowing = Self(outerGlow: Glow(radius: 6, opacity: 0.65), innerGlow: Glow(radius: 6, opacity: 0.25))
 
-        public var shadow: Shadow?
-        public var inset: Shadow?
-        public var insetMode: InsetMode
-        public var outerGlow: Glow?
-        public var innerGlow: Glow?
-        public var stroke: Stroke?
-        public var bevel: Bevel?
-        public var lighting: MaterialLighting
-
-        public init(
-            shadow: Shadow? = nil, inset: Shadow? = nil, insetMode: InsetMode = .shadow, outerGlow: Glow? = nil, innerGlow: Glow? = nil, stroke: Stroke? = nil, bevel: Bevel? = nil,
-            lighting: MaterialLighting = .init()
-        ) {
-            self.shadow = shadow
-            self.inset = inset
-            self.insetMode = insetMode
-            self.outerGlow = outerGlow
-            self.innerGlow = innerGlow
-            self.stroke = stroke
-            self.bevel = bevel
-            self.lighting = lighting
-        }
+        public var shadow: Shadow? = nil
+        public var inset: Shadow? = nil
+        public var insetMode: InsetMode = .shadow
+        public var outerGlow: Glow? = nil
+        public var innerGlow: Glow? = nil
+        public var stroke: Stroke? = nil
+        public var bevel: Bevel? = nil
+        public var lighting: MaterialLighting = .init()
 
         fileprivate var authoredColors: [Color?] { [shadow?.blur.color, inset?.blur.color, outerGlow?.color, innerGlow?.color, stroke?.color, bevel?.highlight, bevel?.shade] }
 

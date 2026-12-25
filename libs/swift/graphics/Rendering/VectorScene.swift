@@ -1,5 +1,6 @@
 internal import Algorithms
 internal import Containers
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import ShadingLayout
 internal import Synchronization
@@ -17,14 +18,9 @@ public struct VectorPaint: Sendable {
     }
 }
 
-public struct VectorCoverage: Sendable {
-    public let samplesPerAxis: UInt32
-    public let errorPixels: Float?
-
-    public init(samplesPerAxis: UInt32 = UInt32(VectorTileUniforms.defaultCoverageSamplesPerAxis), errorPixels: Float? = nil) {
-        self.samplesPerAxis = samplesPerAxis
-        self.errorPixels = errorPixels
-    }
+@MemberwiseInit(.public) public struct VectorCoverage: Sendable {
+    public var samplesPerAxis: UInt32 = UInt32(VectorTileUniforms.defaultCoverageSamplesPerAxis)
+    public var errorPixels: Float? = nil
 
     var functionConstants: FunctionConstants {
         var constants = FunctionConstants()

@@ -1,30 +1,20 @@
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct QueueEventWait: Sendable {
+@MemberwiseInit(.public) public struct QueueEventWait: Sendable {
     public let event: any MTLSharedEvent
     public let value: UInt64
-    public let timeout: Duration
-
-    public init(event: any MTLSharedEvent, value: UInt64, timeout: Duration = .seconds(4)) {
-        self.event = event
-        self.value = value
-        self.timeout = timeout
-    }
+    public var timeout: Duration = .seconds(4)
 
     var isSatisfied: Bool { event.signaledValue >= value }
 }
 
-public struct QueueEventSignal: Sendable {
+@MemberwiseInit(.public) public struct QueueEventSignal: Sendable {
     public let event: any MTLSharedEvent
     public let value: UInt64
-
-    public init(event: any MTLSharedEvent, value: UInt64) {
-        self.event = event
-        self.value = value
-    }
 }
 
 public struct PassGraph: ~Copyable, ~Sendable {

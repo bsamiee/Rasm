@@ -1,38 +1,23 @@
 internal import EffectsLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct OceanSurface: Equatable, Sendable {
-    public struct SeaState: Equatable, Sendable {
+@MemberwiseInit(.public) public struct OceanSurface: Equatable, Sendable {
+    @MemberwiseInit(.public) public struct SeaState: Equatable, Sendable {
         public var wind: SIMD2<Float>
-        public var minimumWindSpeed: Float
         public var fetch: Float
         public var depth: Float
-        public var sizes: SIMD3<Float>
-        public var resolution: Int
-        public var seed: UInt32
-        public var peakEnhancement: Float
-        public var directionalSpread: Float
-        public var isotropicShare: Float
-
-        public init(
-            wind: SIMD2<Float>, fetch: Float, depth: Float, sizes: SIMD3<Float> = SIMD3(28, 99, 361), resolution: Int = 128, seed: UInt32 = 0, minimumWindSpeed: Float = 0.3,
-            peakEnhancement: Float = 3.3, directionalSpread: Float = 3, isotropicShare: Float = 0.05
-        ) {
-            self.wind = wind
-            self.minimumWindSpeed = minimumWindSpeed
-            self.fetch = fetch
-            self.depth = depth
-            self.sizes = sizes
-            self.resolution = resolution
-            self.seed = seed
-            self.peakEnhancement = peakEnhancement
-            self.directionalSpread = directionalSpread
-            self.isotropicShare = isotropicShare
-        }
+        public var sizes: SIMD3<Float> = SIMD3(28, 99, 361)
+        public var resolution: Int = 128
+        public var seed: UInt32 = 0
+        public var minimumWindSpeed: Float = 0.3
+        public var peakEnhancement: Float = 3.3
+        public var directionalSpread: Float = 3
+        public var isotropicShare: Float = 0.05
     }
 
     public struct Spectrum: Sendable {
@@ -48,45 +33,21 @@ public struct OceanSurface: Equatable, Sendable {
     }
 
     public var sea: SeaState
-    public var choppiness: Float
-    public var foam: Float
-    public var foamHalfLife: Float
-    public var breakingCompression: ClosedRange<Float>
-    public var foamDrift: SIMD2<Float>
-    public var waterRoughness: Float
-    public var refractiveIndex: Float
-    public var waterAbsorption: SIMD3<Float>
-    public var horizonSoftness: Angle
-    public var waterColor: Color
-    public var foamColor: Color
-    public var camera: BackgroundCamera
-    public var observer: SIMD3<Float>
     public var sun: SIMD3<Float>
-    public var sunlight: Float
-
-    public init(
-        sea: SeaState, sun: SIMD3<Float>, choppiness: Float = 0.85, foam: Float = 0.52, waterRoughness: Float = 0.05, waterColor: Color = Color(red: 0.015, green: 0.16, blue: 0.19),
-        foamColor: Color = .white, camera: BackgroundCamera = .init(direction: SIMD3(0, -0.22, 1)), observer: SIMD3<Float> = SIMD3(0, 0, 3), sunlight: Float = 4, foamHalfLife: Float = 0,
-        breakingCompression: ClosedRange<Float> = 0.26...0.92, foamDrift: SIMD2<Float> = .zero, refractiveIndex: Float = 1.333, waterAbsorption: SIMD3<Float> = .zero,
-        horizonSoftness: Angle = .radians(0.025)
-    ) {
-        self.sea = sea
-        self.choppiness = choppiness
-        self.foam = foam
-        self.foamHalfLife = foamHalfLife
-        self.breakingCompression = breakingCompression
-        self.foamDrift = foamDrift
-        self.waterRoughness = waterRoughness
-        self.refractiveIndex = refractiveIndex
-        self.waterAbsorption = waterAbsorption
-        self.horizonSoftness = horizonSoftness
-        self.waterColor = waterColor
-        self.foamColor = foamColor
-        self.camera = camera
-        self.observer = observer
-        self.sun = sun
-        self.sunlight = sunlight
-    }
+    public var choppiness: Float = 0.85
+    public var foam: Float = 0.52
+    public var waterRoughness: Float = 0.05
+    public var waterColor: Color = Color(red: 0.015, green: 0.16, blue: 0.19)
+    public var foamColor: Color = .white
+    public var camera: BackgroundCamera = .init(direction: SIMD3(0, -0.22, 1))
+    public var observer: SIMD3<Float> = SIMD3(0, 0, 3)
+    public var sunlight: Float = 4
+    public var foamHalfLife: Float = 0
+    public var breakingCompression: ClosedRange<Float> = 0.26...0.92
+    public var foamDrift: SIMD2<Float> = .zero
+    public var refractiveIndex: Float = 1.333
+    public var waterAbsorption: SIMD3<Float> = .zero
+    public var horizonSoftness: Angle = .radians(0.025)
 
     public func prepare(into graph: inout PassGraph) throws(RenderingError) -> Spectrum {
         let texture = try texture(layers: OceanSpectrumRecord.bandCount, on: graph.commandQueue.device, label: "Ocean spectrum")

@@ -1,23 +1,16 @@
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct CubicTube: Equatable, Sendable {
+@MemberwiseInit(.public) public struct CubicTube: Equatable, Sendable {
     public var start: SIMD4<Float>
     public var startHandle: SIMD4<Float>
     public var endHandle: SIMD4<Float>
     public var end: SIMD4<Float>
     public var color: SIMD4<Float>
-
-    public init(start: SIMD4<Float>, startHandle: SIMD4<Float>, endHandle: SIMD4<Float>, end: SIMD4<Float>, color: SIMD4<Float>) {
-        self.start = start
-        self.startHandle = startHandle
-        self.endHandle = endHandle
-        self.end = end
-        self.color = color
-    }
 
     fileprivate var controls: [SIMD4<Float>] { [start, startHandle, endHandle, end] }
 }

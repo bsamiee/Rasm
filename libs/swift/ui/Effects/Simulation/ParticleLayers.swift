@@ -1,54 +1,32 @@
 internal import EffectsLayout
 internal import Interface
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import QuartzCore
 public import Rendering
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct CelebrationBurst: SurfaceEffect, FiniteSurfaceEffect {
+@MemberwiseInit(.public) public struct CelebrationBurst: SurfaceEffect, FiniteSurfaceEffect {
     private static let functions = (vertex: "celebration_burst", fragment: "celebration_paper")
     private static let pipeline = EffectLibrary.Pipeline.render(vertex: functions.vertex, fragment: functions.fragment, blend: .additive)
 
     public let startTime: Double
-    public let origin: SIMD2<Float>
-    public let duration: Float
-    public let colors: [SIMD4<Float>]
-    public let count: Int
-    public let size: Float
-    public let speed: Float
-    public let speedSpread: Float
-    public let aspect: Float
-    public let sizeSpread: Float
-    public let sway: Float
-    public let fadeStart: Float
-    public let gravity: Float
-    public let drag: Float
-    public let spread: Float
-    public let seed: UInt32
-
-    public init(
-        startTime: Double, origin: SIMD2<Float> = SIMD2(0.5, 0.7), duration: Float = 1.2, colors: [SIMD4<Float>] = [], count: Int = 96, size: Float = 0.007, speed: Float = 0.49,
-        gravity: Float = 0.625, drag: Float = 1.4, spread: Float = .pi, seed: UInt32 = 42, speedSpread: Float = 0.6, aspect: Float = 0.65, sizeSpread: Float = 0.7, sway: Float = 0.007,
-        fadeStart: Float = 0.64
-    ) {
-        self.startTime = startTime
-        self.origin = origin
-        self.duration = duration
-        self.colors = colors
-        self.count = count
-        self.size = size
-        self.speed = speed
-        self.speedSpread = speedSpread
-        self.aspect = aspect
-        self.sizeSpread = sizeSpread
-        self.sway = sway
-        self.fadeStart = fadeStart
-        self.gravity = gravity
-        self.drag = drag
-        self.spread = spread
-        self.seed = seed
-    }
+    public var origin: SIMD2<Float> = SIMD2(0.5, 0.7)
+    public var duration: Float = 1.2
+    public var colors: [SIMD4<Float>] = []
+    public var count: Int = 96
+    public var size: Float = 0.007
+    public var speed: Float = 0.49
+    public var gravity: Float = 0.625
+    public var drag: Float = 1.4
+    public var spread: Float = .pi
+    public var seed: UInt32 = 42
+    public var speedSpread: Float = 0.6
+    public var aspect: Float = 0.65
+    public var sizeSpread: Float = 0.7
+    public var sway: Float = 0.007
+    public var fadeStart: Float = 0.64
 
     public var drivers: EffectDriver { .clock }
 
@@ -102,14 +80,9 @@ public enum ParticleLayers: Sendable {
         case luminance
     }
 
-    public struct ImagePointPair: Sendable {
+    @MemberwiseInit(.public) public struct ImagePointPair: Sendable {
         public let sourceUV: SIMD2<Float>?
         public let targetUV: SIMD2<Float>?
-
-        public init(sourceUV: SIMD2<Float>?, targetUV: SIMD2<Float>?) {
-            self.sourceUV = sourceUV
-            self.targetUV = targetUV
-        }
     }
 
     public enum ImageCorrespondence: Sendable {

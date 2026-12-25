@@ -1,12 +1,13 @@
 internal import EffectsLayout
 internal import Foundation
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct TrailAgents: Equatable, Sendable {
+@MemberwiseInit(.public) public struct TrailAgents: Equatable, Sendable {
     private struct State: Sendable {
         let agents: any MTLBuffer
         let deposits: any MTLBuffer
@@ -16,38 +17,18 @@ public struct TrailAgents: Equatable, Sendable {
     }
 
     public var count: Int
-    public var seed: UInt32
-    public var sensorDistance: Float
-    public var sensorAngle: Float
-    public var turnRate: Float
-    public var angularDiffusion: Float
-    public var speed: Float
-    public var foodWeight: Float
-    public var depositRate: Float
-    public var decay: Float
-    public var diffusion: Float
-    public var diffusionRadius: Float
-    public var starts: Scatter?
-
-    public init(
-        count: Int, seed: UInt32 = 0, sensorDistance: Float = 8.0 / 1080, sensorAngle: Float = .pi / 4, turnRate: Float = 12, speed: Float = 48.0 / 1080, foodWeight: Float = 1,
-        depositRate: Float = 10, decay: Float = 0.6, diffusion: Float = 7, diffusionRadius: Float = 1.0 / 1080,
-        starts: Scatter? = Scatter(spacing: 0.24, size: 0.018, density: 0.6, evenness: 0.2, levels: 2, growth: 0.65), angularDiffusion: Float = 0
-    ) {
-        self.count = count
-        self.seed = seed
-        self.sensorDistance = sensorDistance
-        self.sensorAngle = sensorAngle
-        self.turnRate = turnRate
-        self.angularDiffusion = angularDiffusion
-        self.speed = speed
-        self.foodWeight = foodWeight
-        self.depositRate = depositRate
-        self.decay = decay
-        self.diffusion = diffusion
-        self.diffusionRadius = diffusionRadius
-        self.starts = starts
-    }
+    public var seed: UInt32 = 0
+    public var sensorDistance: Float = 8.0 / 1080
+    public var sensorAngle: Float = .pi / 4
+    public var turnRate: Float = 12
+    public var speed: Float = 48.0 / 1080
+    public var foodWeight: Float = 1
+    public var depositRate: Float = 10
+    public var decay: Float = 0.6
+    public var diffusion: Float = 7
+    public var diffusionRadius: Float = 1.0 / 1080
+    public var starts: Scatter? = Scatter(spacing: 0.24, size: 0.018, density: 0.6, evenness: 0.2, levels: 2, growth: 0.65)
+    public var angularDiffusion: Float = 0
 
     public func encode(
         food: any MTLTexture, destination: any MTLTexture, ink: SIMD4<Float>, frame: UInt32, deltaTime: Float, session: ComputeEffectSession, into graph: inout PassGraph,
@@ -92,7 +73,7 @@ public struct TrailAgents: Equatable, Sendable {
     }
 }
 
-public struct LiquidParticles: Equatable, Sendable {
+@MemberwiseInit(.public) public struct LiquidParticles: Equatable, Sendable {
     private struct State: Sendable {
         let particles: any MTLBuffer
         let masses: any MTLBuffer
@@ -101,36 +82,17 @@ public struct LiquidParticles: Equatable, Sendable {
     }
 
     public var count: Int
-    public var seed: UInt32
-    public var cellSize: Float
     public var spawn: SIMD4<Float>
-    public var gravity: SIMD2<Float>
-    public var restDensity: Float
-    public var pressure: Float
-    public var viscosity: Float
-    public var restitution: Float
-    public var maximumSpeed: Float
-    public var lightDirection: SIMD3<Float>
-    public var roughness: Float
-
-    public init(
-        count: Int, spawn: SIMD4<Float>, cellSize: Float = 8.0 / 1080, gravity: SIMD2<Float> = SIMD2(0, 500.0 / 1080), restDensity: Float = 3, pressure: Float = 36.0 / (1080 * 1080),
-        viscosity: Float = 0.14, restitution: Float = 0.24, maximumSpeed: Float = 320.0 / 1080, seed: UInt32 = 0, lightDirection: SIMD3<Float> = SIMD3(0.25, -0.25, 1),
-        roughness: Float = Float(1.0 / 13).squareRoot()
-    ) {
-        self.count = count
-        self.spawn = spawn
-        self.cellSize = cellSize
-        self.gravity = gravity
-        self.restDensity = restDensity
-        self.pressure = pressure
-        self.viscosity = viscosity
-        self.restitution = restitution
-        self.maximumSpeed = maximumSpeed
-        self.seed = seed
-        self.lightDirection = lightDirection
-        self.roughness = roughness
-    }
+    public var cellSize: Float = 8.0 / 1080
+    public var gravity: SIMD2<Float> = SIMD2(0, 500.0 / 1080)
+    public var restDensity: Float = 3
+    public var pressure: Float = 36.0 / (1080 * 1080)
+    public var viscosity: Float = 0.14
+    public var restitution: Float = 0.24
+    public var maximumSpeed: Float = 320.0 / 1080
+    public var seed: UInt32 = 0
+    public var lightDirection: SIMD3<Float> = SIMD3(0.25, -0.25, 1)
+    public var roughness: Float = Float(1.0 / 13).squareRoot()
 
     public func encode(
         source: any MTLTexture, container: any MTLTexture, destination: any MTLTexture, deltaTime: Float, tint: SIMD4<Float>, refraction: Float, session: ComputeEffectSession,
