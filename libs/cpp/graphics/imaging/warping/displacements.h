@@ -112,11 +112,11 @@ typedef struct Edge_curl {
     float pinch MEANING("Share by which the edges narrow");
 } Edge_curl;
 
-static_assert(sizeof(Pose_shake_parameters) == 56U && alignof(Pose_shake_parameters) == 4U);
+static_assert(sizeof(Pose_shake_parameters) == 68U && alignof(Pose_shake_parameters) == 4U);
 static_assert(sizeof(Twirl_parameters) == 20U && alignof(Twirl_parameters) == 4U);
 static_assert(sizeof(Bulge_parameters) == 16U && alignof(Bulge_parameters) == 4U);
 static_assert(sizeof(Wave_parameters) == 68U && alignof(Wave_parameters) == 4U);
-static_assert(sizeof(Turbulence_parameters) == 124U && alignof(Turbulence_parameters) == 4U);
+static_assert(sizeof(Turbulence_parameters) == 148U && alignof(Turbulence_parameters) == 4U);
 static_assert(sizeof(Kaleidoscope_parameters) == 12U && alignof(Kaleidoscope_parameters) == 4U);
 static_assert(sizeof(Pole) == 24U && sizeof(Poles) == 196U && alignof(Poles) == 4U);
 static_assert(sizeof(Brush_stroke) == 32U && alignof(Brush_stroke) == 4U);

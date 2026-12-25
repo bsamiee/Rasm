@@ -1,0 +1,497 @@
+{
+    "material_fracture_walls": {
+        "grain": {"amplitude": 0.0005, "reach": 0.006, "hurst": 0.7, "ductility": 1.0},
+        "fold": {"amplitude": 0.004, "reach": 0.03, "hurst": 0.8, "ductility": 1.0}
+    },
+    "material_creases": {
+        "pebble": {
+            "lines": {
+                "walls": "grain",
+                "across": 0.03,
+                "along": 0.045,
+                "turn": 0.45,
+                "spread": 0.4,
+                "bend": 0.4,
+                "share": 1.0,
+                "aperture": 0.0008,
+                "aperture_spread": 0.25,
+                "scaling": 0.16,
+                "zone": 0.08,
+                "divisions": 8,
+                "division": 1.0,
+                "seed": 1
+            },
+            "steepness": 0.75,
+            "fullness": 1.0,
+            "ending": 0.3,
+            "shortest": 0.7,
+            "strain": 0.25,
+            "coarsening": 1.1
+        },
+        "fine": {
+            "lines": {
+                "walls": "grain",
+                "across": 0.02,
+                "along": 0.035,
+                "turn": 0.6,
+                "spread": 0.5,
+                "bend": 0.3,
+                "share": 1.0,
+                "aperture": 0.00024,
+                "aperture_spread": 0.4,
+                "scaling": 0.12,
+                "zone": 0.05,
+                "divisions": 11,
+                "division": 1.0,
+                "seed": 2
+            },
+            "steepness": 0.55,
+            "fullness": 1.0,
+            "ending": 0.15,
+            "shortest": 0.7,
+            "strain": 0.1,
+            "coarsening": 1.2
+        },
+        "long": {
+            "lines": {
+                "walls": "grain",
+                "across": 0.012,
+                "along": 0.04,
+                "turn": 0.3,
+                "spread": 0.6,
+                "bend": 0.4,
+                "share": 1.0,
+                "aperture": 0.0006,
+                "aperture_spread": 0.4,
+                "scaling": 0.2,
+                "bias": 0.4,
+                "zone": 0.05,
+                "divisions": 8,
+                "division": 1.0,
+                "seed": 3
+            },
+            "steepness": 0.5,
+            "fullness": 1.1,
+            "ending": 0.12,
+            "shortest": 0.7,
+            "strain": 0.3,
+            "coarsening": 1.0
+        },
+        "crossed": {
+            "lines": {
+                "walls": "grain",
+                "attitude": {"strike": 0.8},
+                "across": 0.006,
+                "along": 0.02,
+                "turn": 0.7,
+                "spread": 0.8,
+                "bend": 0.3,
+                "share": 0.8,
+                "aperture": 0.0004,
+                "aperture_spread": 0.5,
+                "scaling": 0.2,
+                "divisions": 6,
+                "division": 1.0,
+                "sheets": 2,
+                "ratio": 0.6,
+                "taper": 0.7,
+                "seed": 6
+            },
+            "steepness": 0.4,
+            "fullness": 1.0,
+            "ending": 0.1,
+            "shortest": 0.7,
+            "strain": 0.2
+        },
+        "folded": {
+            "lines": {
+                "walls": "fold",
+                "attitude": {"strike": 1.3},
+                "across": 0.024,
+                "along": 0.04,
+                "turn": 0.45,
+                "spread": 0.6,
+                "bend": 0.5,
+                "share": 0.95,
+                "aperture": 0.0006,
+                "aperture_spread": 0.45,
+                "scaling": 0.2,
+                "divisions": 8,
+                "division": 1.0,
+                "seed": 4
+            },
+            "steepness": 0.45,
+            "fullness": 0.9,
+            "ending": 0.05,
+            "shortest": 0.7,
+            "strain": 1.0,
+            "gathered": 0.33,
+            "band": [0.12, 0.032],
+            "fraying": 0.4
+        },
+        "horn": {
+            "lines": {
+                "walls": "grain",
+                "across": 0.003,
+                "along": 0.012,
+                "turn": 0.2,
+                "spread": 0.8,
+                "bend": 0.5,
+                "share": 0.4,
+                "aperture": 0.0002,
+                "aperture_spread": 0.5,
+                "scaling": 0.4,
+                "zone": 0.01,
+                "zoning": 1.0,
+                "divisions": 4,
+                "division": 0.8,
+                "seed": 5
+            },
+            "steepness": 0.12,
+            "fullness": 1.0,
+            "ending": 0.03,
+            "shortest": 0.7
+        }
+    },
+    "material_follicles": {
+        "cattle": {
+            "groups": {"pitch": [0.00023, 0.00019], "stagger": 0.5, "irregularity": 0.5},
+            "members": 1,
+            "closed": 0.05,
+            "radius": 2e-05,
+            "radius_spread": 0.3,
+            "slant": 0.6,
+            "depth": 1.2
+        },
+        "goat_coarse": {
+            "groups": {"pitch": [0.00074, 0.00062], "stagger": 0.5, "irregularity": 0.35},
+            "members": 3,
+            "spacing": 0.00014,
+            "arch": 0.35,
+            "scatter": 0.0875,
+            "radius": 2e-05,
+            "radius_spread": 0.2,
+            "slant": 0.8,
+            "depth": 1.5
+        },
+        "goat_fine": {"base": "goat_coarse", "members": 7, "spacing": 6e-05, "radius": 1.1e-05, "slant": 0.6, "depth": 1.2},
+        "pig": {
+            "groups": {"pitch": [0.0042, 0.0036], "stagger": 0.5, "irregularity": 0.4},
+            "members": 3,
+            "spacing": 0.0011,
+            "gathering": 1.0,
+            "scatter": 0.1,
+            "closed": 0.07,
+            "radius": 0.00017,
+            "radius_spread": 0.3,
+            "slant": 0.5,
+            "depth": 0.9,
+            "nodule": 0.0004,
+            "rise": 0.05
+        },
+        "ostrich": {
+            "groups": {"pitch": [0.014, 0.0078], "stagger": 0.5, "irregularity": 0.3, "division": 1.0},
+            "members": 1,
+            "bald": 0.15,
+            "thinning": 0.5,
+            "closed": 0.03,
+            "radius": 0.0011,
+            "radius_spread": 0.12,
+            "depth": 0.35,
+            "lid": 0.55,
+            "nodule": 0.0025,
+            "rise": 0.11,
+            "oval": 0.18,
+            "lean": 0.4,
+            "stain": 0.45
+        }
+    },
+    "material_sueding": {
+        "suede": {
+            "nap": "suede",
+            "fibers": {
+                "length": 0.0005,
+                "length_spread": 0.7,
+                "width": 5e-05,
+                "width_spread": 0.6,
+                "depth": 3e-05,
+                "depth_spread": 0.6,
+                "curvature_spread": 700.0,
+                "orientation_spread": 0.7,
+                "density": 1.3,
+                "density_spread": 0.8,
+                "taper": 0.8,
+                "seed": 4
+            },
+            "matting": 0.0002,
+            "gap": 0.45,
+            "sanding": 1.0
+        },
+        "nubuck": {
+            "nap": {
+                "direction": 0.4,
+                "lean": 0.8,
+                "disorder": 0.3,
+                "strokes": 0.5,
+                "stroke_length": 0.07,
+                "stroke_width": 0.03,
+                "length": 8e-05,
+                "clump": 0.0003,
+                "hollow": 0.35,
+                "cover": 0.35,
+                "seed": 2
+            },
+            "sanding": 0.35
+        }
+    },
+    "material_constituent": {
+        "crust": {"color": [0.42, 0.27, 0.16], "free_path": [0.0006, 0.0003, 0.00015], "scattering": 0.25, "roughness": 0.45, "ior": 1.5},
+        "horn": {"color": [0.3, 0.16, 0.07], "roughness": 0.22, "ior": 1.55},
+        "hinge": {"color": [0.5, 0.34, 0.2], "roughness": 0.55, "ior": 1.5}
+    },
+    "material_pelt": {
+        "side": {"heading": 0.2, "softness": 0.7, "drift": 0.012, "region": 0.12},
+        "crocodile_belly": {
+            "heading": 0.06,
+            "spine": 0.1,
+            "breadth": 0.07,
+            "transition": 0.09,
+            "flank": -0.57,
+            "bow": 3.0,
+            "softness": 0.7,
+            "drift": 0.005,
+            "region": 0.12
+        }
+    },
+    "material_strands": {
+        "scars": {
+            "length": 0.05,
+            "length_spread": 1.0,
+            "width": 0.0011,
+            "width_spread": 0.8,
+            "depth": 5e-05,
+            "depth_spread": 0.7,
+            "curvature_spread": 14.0,
+            "orientation_spread": 3.0,
+            "density": 0.012,
+            "density_spread": 1.0,
+            "taper": 0.7,
+            "seed": 8
+        }
+    },
+    "material_hide": {
+        "calf": {
+            "body": "crust",
+            "anatomy": "side",
+            "folds": "folded",
+            "grain": "fine",
+            "follicles": [{"name": "cattle", "base": "cattle"}],
+            "scars": "scars",
+            "uptake": 0.6,
+            "matting": 0.5,
+            "diffuse_roughness": 0.4,
+            "seed": 1
+        },
+        "cow": {
+            "body": "crust",
+            "anatomy": "side",
+            "grain": "pebble",
+            "follicles": [{"name": "cattle", "base": "cattle"}],
+            "uptake": 0.6,
+            "matting": 0.55,
+            "diffuse_roughness": 0.4,
+            "seed": 2
+        },
+        "goat": {
+            "body": "crust",
+            "anatomy": "side",
+            "grain": "long",
+            "follicles": [{"name": "goat_coarse", "base": "goat_coarse"}, {"name": "goat_fine", "base": "goat_fine"}],
+            "uptake": 0.6,
+            "matting": 0.5,
+            "diffuse_roughness": 0.4,
+            "seed": 3
+        },
+        "pig": {
+            "body": "crust",
+            "anatomy": "side",
+            "grain": "fine",
+            "follicles": [{"name": "pig", "base": "pig"}],
+            "uptake": 0.6,
+            "matting": 0.5,
+            "diffuse_roughness": 0.4,
+            "seed": 4
+        },
+        "lamb": {
+            "body": "crust",
+            "anatomy": {"heading": 0.2, "stretch": 0.25, "softness": 0.7, "drift": 0.012, "region": 0.12},
+            "folds": "folded",
+            "grain": "fine",
+            "uptake": 0.5,
+            "matting": 0.3,
+            "diffuse_roughness": 0.4,
+            "seed": 5
+        },
+        "ostrich": {
+            "body": "crust",
+            "anatomy": {"heading": 0.2, "breadth": 0.05, "transition": 0.18, "flank": 1.1, "softness": 0.7, "drift": 0.012, "region": 0.15},
+            "grain": "crossed",
+            "follicles": [{"name": "ostrich", "base": "ostrich"}],
+            "uptake": 0.6,
+            "matting": 0.4,
+            "diffuse_roughness": 0.4,
+            "seed": 6
+        },
+        "suede": {"body": "crust", "sueding": "suede", "diffuse_roughness": 1.0, "seed": 7},
+        "nubuck": {
+            "body": "crust",
+            "anatomy": "side",
+            "folds": "folded",
+            "grain": "fine",
+            "follicles": [{"name": "cattle", "base": "cattle"}],
+            "sueding": "nubuck",
+            "uptake": 0.4,
+            "diffuse_roughness": 0.8,
+            "seed": 8
+        }
+    },
+    "material_scales": {
+        "crocodile_belly": {
+            "rows": {"pitch": [0.019, 0.014], "shuffle": 1.0, "irregularity": 0.2, "division": 1.15, "squareness": 0.75},
+            "valley": 0.0013,
+            "depth": 0.0005,
+            "fullness": 1.3,
+            "corner": 0.6,
+            "skin": 0.00018,
+            "tilt": 0.015
+        }
+    },
+    "material_reptile": {
+        "crocodile_belly": {
+            "plate": "horn",
+            "hinge": "hinge",
+            "anatomy": "crocodile_belly",
+            "scales": "crocodile_belly",
+            "wrinkles": "horn",
+            "organ": 0.0005,
+            "organ_place": [0.72, 0.25],
+            "organ_share": 0.85,
+            "shading": 0.25,
+            "rim": 0.25,
+            "variety": 0.06,
+            "seed": 1
+        },
+        "crocodile_back": {
+            "plate": "horn",
+            "hinge": "hinge",
+            "anatomy": {
+                "heading": 0.06,
+                "spine": 0.1,
+                "breadth": 0.04,
+                "transition": 0.07,
+                "flank": -0.68,
+                "bow": 1.5,
+                "softness": 0.7,
+                "drift": 0.004,
+                "region": 0.12
+            },
+            "scales": {
+                "rows": {"pitch": [0.028, 0.022], "shuffle": 0.15, "irregularity": 0.12, "division": 1.8, "squareness": 0.6},
+                "valley": 0.0028,
+                "depth": 0.0016,
+                "fullness": 1.2,
+                "corner": 0.6,
+                "skin": 0.0004,
+                "tilt": 0.03
+            },
+            "wrinkles": "horn",
+            "keel": 0.0028,
+            "keel_width": 0.0035,
+            "slit": 0.0007,
+            "stain": 0.85,
+            "shading": 0.35,
+            "rim": 0.25,
+            "variety": 0.08,
+            "seed": 2
+        },
+        "python": {
+            "plate": {"color": [0.5, 0.42, 0.3], "roughness": 0.3, "ior": 1.55},
+            "hinge": "hinge",
+            "anatomy": {"heading": 0.1, "spine": 0.1, "breadth": 0.02, "transition": 0.13, "flank": 0.7, "softness": 0.7, "drift": 0.01, "region": 0.3},
+            "scales": {
+                "rows": {"pitch": [0.0029, 0.0045], "nesting": 0.5, "stagger": 0.5, "irregularity": 0.12},
+                "valley": 0.0009,
+                "depth": 0.0003,
+                "fullness": 1.4,
+                "corner": 0.6,
+                "lap": 0.9,
+                "skin": 0.0003,
+                "tilt": 0.02
+            },
+            "wrinkles": "horn",
+            "marking": {
+                "figure": {
+                    "lines": {
+                        "walls": "fold",
+                        "across": 0.12,
+                        "along": 0.17,
+                        "turn": 0.7,
+                        "spread": 0.5,
+                        "bend": 0.6,
+                        "share": 1.0,
+                        "aperture": 0.001,
+                        "divisions": 2,
+                        "division": 0.8,
+                        "seed": 5
+                    },
+                    "shortest": 0.7
+                },
+                "color": [0.035, 0.025, 0.018],
+                "strength": 0.92,
+                "rim": [0.5, 0.3, 0.09],
+                "rim_strength": 0.75,
+                "band": 0.018,
+                "rim_width": 0.0045,
+                "scatter": 0.0018
+            },
+            "shading": 0.35,
+            "rim": 0.25,
+            "variety": 0.12,
+            "seed": 3
+        },
+        "lizard": {
+            "plate": "horn",
+            "hinge": "hinge",
+            "anatomy": {"heading": 0.08, "spine": 0.1, "breadth": 0.04, "transition": 0.1, "flank": -0.3, "softness": 0.7, "drift": 0.01, "region": 0.2},
+            "scales": {
+                "rows": {"pitch": [0.0025, 0.0017], "stagger": 0.5, "irregularity": 0.12, "squareness": 0.5},
+                "valley": 0.0006,
+                "depth": 0.0002,
+                "fullness": 1.1,
+                "corner": 0.6,
+                "skin": 8e-05,
+                "tilt": 0.03
+            },
+            "shading": 0.3,
+            "rim": 0.25,
+            "variety": 0.1,
+            "seed": 4
+        }
+    },
+    "material_emboss": {
+        "haircell": {"creases": "fine", "flattening": 0.6, "seed": 1},
+        "saffiano": {
+            "anatomy": {"heading": 0.7854},
+            "scales": {
+                "rows": {"pitch": [0.0011, 0.0011], "irregularity": 0.05, "squareness": 0.8},
+                "valley": 0.00022,
+                "depth": 8e-05,
+                "fullness": 1.4,
+                "tilt": 0.02
+            },
+            "flattening": 0.9,
+            "seed": 2
+        },
+        "crocodile": {"anatomy": "crocodile_belly", "scales": "crocodile_belly", "flattening": 0.8, "seed": 3}
+    }
+}

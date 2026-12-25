@@ -22,7 +22,8 @@ public struct FilmStock: Equatable, Sendable {
 
     public static func developed(_ process: FilmProcess, measured stocks: [MeasuredFilm] = [], into table: any MTLTexture) throws(RenderingError) -> Pass {
         try requireTable(table)
-        try RenderingError.require([process.camera, process.print].count { $0 == .measured } == stocks.count, .parameters)
+        let measured: [FilmStockCode] = [process.camera, process.print].filter { $0 == .measured }
+        try RenderingError.require(measured.count == stocks.count, .parameters)
         let record: [UInt8] = withUnsafeBytes(of: process) { unsafe Array($0) }
         let layers: [UInt8] = stocks.withUnsafeBytes { unsafe Array($0) }
         return ImageGPU.kernel("film_tables", into: table, reading: [], buffers: [.bytes(record + layers)])

@@ -1,7 +1,9 @@
 """Lights surface rows and reference maps in one scene and lays them out on a sheet."""
 
+import functools
 import hashlib
 import json
+import math
 from pathlib import Path
 import sys
 
@@ -10,9 +12,11 @@ import numpy
 from mathutils import Vector
 
 work = Path(sys.argv[-1]).parent
-PIXELS, SAMPLES = 480, 24
+PIXELS, SAMPLES = 960, 64
+CARD = 0.18
 TRUSTED = 0.5
 KEPT = Path.home() / ".local/share/plates/references"
+VIEWS = {"arm": ("whole", (0, 0, 3), (0, 0, 0)), "hand": ("close", (0, 0, 3), (0, 0, 0)), "grazing": ("whole", (-0.16, -0.50, 0.34), (0, -0.06, 0), 50.0)}
 EMPTY = numpy.array((0.055, 0.055, 0.06, 1.0), numpy.float32)
 
 
@@ -26,7 +30,7 @@ def picture(name, values):
 
 def surface(rows, relief_only=False):
     side = rows.shape[1]
-    lanes = rows.transpose(0, 3, 1, 2).reshape(100, side, side)
+    lanes = rows.transpose(0, 3, 1, 2).reshape(-1, side, side)
     metal = lanes[7]
     moment = lanes[18:20]
     stretch = numpy.clip(numpy.hypot(*moment), 0.0, 0.9999)
@@ -184,10 +188,11 @@ def photographed(folder, extent):
     return material
 
 
-def staged(size):
+def staged(size, exposure=None):
+    exposure = exposed() if exposure is None else exposure
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
-    bpy.ops.mesh.primitive_grid_add(x_subdivisions=720, y_subdivisions=720, size=size, calc_uvs=True)
+    bpy.ops.mesh.primitive_grid_add(x_subdivisions=PIXELS, y_subdivisions=PIXELS, size=size, calc_uvs=True)
     panel = bpy.context.object
     panel.data.shade_smooth()
     world = bpy.data.worlds.new("room")
@@ -205,12 +210,26 @@ def staged(size):
         held.rotation_euler = (-held.location).to_track_quat("-Z", "Y").to_euler()
         scene.collection.objects.link(held)
     render = scene.render
-    render.engine, scene.cycles.device, scene.cycles.samples, scene.cycles.use_denoising = "CYCLES", "CPU", SAMPLES, True
+    render.engine, scene.cycles.device, scene.cycles.samples, scene.cycles.use_denoising = "CYCLES", "CPU", SAMPLES, False
     render.resolution_x = render.resolution_y = PIXELS
-    scene.view_settings.view_transform = "AgX"
+    scene.view_settings.view_transform = "Standard"
+    scene.view_settings.exposure = exposure
     render.image_settings.file_format = "PNG"
     render.use_persistent_data = True
     return panel
+
+
+@functools.cache
+def exposed():
+    """Exposure at which a gray card lying in place of the material reads its own reflectance"""
+    panel = staged(1.0, 0.0)
+    card = bpy.data.materials.new("card")
+    shader = next(node for node in card.node_tree.nodes if node.type == "BSDF_PRINCIPLED")
+    shader.inputs["Base Color"].default_value, shader.inputs["Specular IOR Level"].default_value = (CARD, CARD, CARD, 1.0), 0.0
+    panel.data.materials.append(card)
+    seen = float(shot(1.0, *VIEWS["arm"][1:])[..., :3].mean())
+    light = seen / 12.92 if seen <= 0.04045 else ((seen + 0.055) / 1.055) ** 2.4
+    return math.log2(CARD / light)
 
 
 def shot(size, at, target, lens=None):
@@ -239,13 +258,6 @@ def loaded(path):
     return held
 
 
-def lit(size, make, grazing):
-    panel = staged(size)
-    panel.data.materials.append(make())
-    top = shot(size, (0, 0, 3), (0, 0, 0))
-    return (top, shot(size, (-0.16, -0.50, 0.34), (0, -0.06, 0), 50.0)) if grazing else (top,)
-
-
 def fitted(values):
     side = values.shape[0]
     at = (numpy.arange(PIXELS) * side) // PIXELS
@@ -265,7 +277,7 @@ def leveled(height):
 
 
 def flat_maps(rows):
-    lanes = rows.transpose(0, 3, 1, 2).reshape(100, rows.shape[1], rows.shape[1])
+    lanes = rows.transpose(0, 3, 1, 2).reshape(-1, rows.shape[1], rows.shape[1])
     color = (1 - lanes[7]) * lanes[0:3] * lanes[3] + lanes[7] * lanes[4:7]
     return fitted(encoded(color.transpose(1, 2, 0))), fitted(numpy.clip(lanes[16], 0, 1)), fitted(leveled(lanes[72]))
 
@@ -277,48 +289,71 @@ def reference_maps(folder):
     return of("base", lambda held: held), of("rough", lambda held: held[..., 0]), of("height", lambda held: leveled(held[..., 0]))
 
 
-def compared(folder, subject):
-    """The reference in the same light, kept between jobs under its files, its sizes and this scene."""
-    held = hashlib.sha256(Path(__file__).read_bytes() + f"{subject['size']} {subject['close']}".encode())
+def lit(size, make, view):
+    panel = staged(size)
+    panel.data.materials.append(make())
+    return shot(size, *VIEWS[view][1:])
+
+
+def compared(folder, size, view):
+    """The reference in the same light, kept between jobs under its files, its size and this scene"""
+    held = hashlib.sha256(Path(__file__).read_bytes() + f"{size} {view}".encode())
     for file in sorted(folder.rglob("*.*")):
         held.update(file.relative_to(folder).as_posix().encode() + file.read_bytes())
     stored = KEPT / f"{held.hexdigest()[:24]}.npy"
     if not stored.exists():
-        views = [*lit(subject["size"], lambda: photographed(folder / "whole", subject["size"]), True), *lit(subject["close"], lambda: photographed(folder / "close", subject["close"]), False), *reference_maps(folder / "whole")]
         KEPT.mkdir(parents=True, exist_ok=True)
-        numpy.save(stored, numpy.concatenate(views, 1).astype(numpy.float16))
+        numpy.save(stored, lit(size, lambda: photographed(folder, size), view).astype(numpy.float16))
     return numpy.load(stored).astype(numpy.float32)
 
 
-def shown(photograph):
-    seen = loaded(photograph)
-    side = min(seen.shape[:2])
-    return numpy.concatenate([fitted(seen[:side, :side, :3]), fitted(seen[side // 4 : side // 2, side // 4 : side // 2, :3])] + 4 * [numpy.broadcast_to(EMPTY, (PIXELS, PIXELS, 4))], 1)
-
-
-def sheet(subject):
-    name = subject["name"]
-    whole, close = (numpy.load(work / f"{name}-{view}.npy") for view in ("whole", "close"))
-    reference = work / f"{name}-reference"
-    ours = numpy.concatenate([*lit(subject["size"], lambda: surface(whole), True), *lit(subject["close"], lambda: surface(close), False), *flat_maps(whole)], 1)
-    rows = [ours, *([compared(reference, subject)] if (reference / "whole").is_dir() else []), *(shown(photograph) for photograph in sorted(reference.glob("photograph.*")))]
-    values = numpy.concatenate(rows, 0)
-    image = bpy.data.images.new("sheet", values.shape[1], values.shape[0])
+def written(name, *cells):
+    values = numpy.concatenate(cells, 1)
+    image = bpy.data.images.new("pair", values.shape[1], values.shape[0])
     image.pixels.foreach_set(values[::-1].ravel())
     image.filepath_raw, image.file_format = str(work / f"{name}.png"), "PNG"
     image.save()
+    print("DRAWN", name, flush=True)
+
+
+def pairs(subject):
+    """Ours on the left, the reference on the right, one image a view"""
+    name = subject["name"]
+    rows = {part: numpy.load(work / f"{name}-{part}.npy") for part in ("whole", "close")}
+    reference, sizes = work / f"{name}-reference", {"whole": subject["size"], "close": subject["close"]}
+    photograph = next(iter(reference.glob("photograph.*")), None)
+    color, roughness, height = flat_maps(rows["whole"])
+    theirs = reference_maps(reference / "whole") if (reference / "whole").is_dir() else ()
+    written(f"{name}-color", color, *theirs[:1])
+    written(f"{name}-roughness-height", roughness, height)
+    for part in sizes:
+        texels = min((min(loaded(file).shape[:2]) for file in (reference / part).glob("*.*")), default=PIXELS)
+        if texels < PIXELS:
+            print(f"REFERENCE {name} {part}: {texels} texels for {PIXELS} pixels, blur there is the scan's own", flush=True)
+
+    def seen(view, part):
+        if theirs:
+            return (compared(reference / part, sizes[part], view),)
+        if photograph is None or view == "grazing":
+            return ()
+        held = loaded(photograph)
+        side = min(held.shape[:2])
+        return (fitted(held[:side, :side, :3] if view == "arm" else held[side // 4 : side // 2, side // 4 : side // 2, :3]),)
+
+    for view, (part, *_) in VIEWS.items():
+        written(f"{name}-{view}", lit(sizes[part], lambda: surface(rows[part]), view), *seen(view, part))
 
 
 failed = []
 for subject in json.loads(Path(sys.argv[-1]).read_text()):
     try:
-        sheet(subject)
-        print("DRAWN", subject["name"], flush=True)
+        pairs(subject)
+        print("ENDED", subject["name"], flush=True)
     except Exception as error:
         failed.append(subject["name"])
         print("FAILED", subject["name"], f"{type(error).__name__}: {error}", flush=True)
-    for view in ("whole", "close"):
-        (work / f"{subject['name']}-{view}.npy").unlink(missing_ok=True)
+    for part in ("whole", "close"):
+        (work / f"{subject['name']}-{part}.npy").unlink(missing_ok=True)
 (work / ".view.png").unlink(missing_ok=True)
 if failed:
     raise SystemExit(1)

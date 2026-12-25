@@ -35,8 +35,17 @@ template <typename Store, uint... At>
 
 template <int L>
 static inline auto cell_at(const uint index, const metal::vec<uint, L> extent) -> metal::vec<int, L> {
-    const auto stride = [&](const int axis) { return unrolled<0, L>(1U, [&](const int before, const uint held) { return before < axis ? held * extent[before] : held; }); };
-    return lanes_of<L, int>([&](const int axis) { return int(index / stride(axis) % extent[axis]); });
+    struct Walk {
+        metal::vec<uint, L> place;
+        uint left;
+    };
+
+    const Walk ended = unrolled<0, L - 1>(Walk{metal::vec<uint, L>(0U), index}, [&](const int axis, const Walk held) {
+        const uint whole = held.left / extent[axis];
+        const uint own = held.left - whole * extent[axis];
+        return Walk{lanes_of<L, uint>([&](const int lane) { return lane == axis ? own : held.place[lane]; }), whole};
+    });
+    return metal::vec<int, L>(lanes_of<L, uint>([&](const int lane) { return lane == L - 1 ? ended.left : ended.place[lane]; }));
 }
 
 template <int L>

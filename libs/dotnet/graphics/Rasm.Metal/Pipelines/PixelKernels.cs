@@ -66,12 +66,12 @@ internal static class PixelKernels {
                 PullField.Illumination illumination => Parameters.Of(bind => new Lens_vignette {
                     color = bind(ColorKernels.Lit(pull.Color)), lens = new Lens { projection = illumination.Lens.Parameters() },
                     opacity = pull.Color.Linear.W, strength = illumination.Reach, highlights = pull.Highlights,
-                }).Called("lens_vignette"),
+                }).Called(PixelKernel.DefaultEntry<Lens_vignette>()),
                 PullField.Coverage coverage =>
                     from encoded in DistanceProgram.Encode(coverage.Field, Matrix3x2.Identity, program => Parameters.Of(bind => new Shape_vignette {
                         color = bind(ColorKernels.Lit(pull.Color)), program = program, opacity = pull.Color.Linear.W, falloff = coverage.Band, highlights = pull.Highlights,
                     }))
-                    select encoded.Record.Called("shape_vignette", encoded.Instructions),
+                    select encoded.Record.Called(PixelKernel.DefaultEntry<Shape_vignette>(), encoded.Instructions),
             },
             PositionalOperation.Matte matte => Parameters.Of(bind => new Matte_parameters { table = bind(matte.Table) }).Called(matte),
             PositionalOperation.ChromaKey key => Parameters.Of(new Chroma_key {
@@ -118,7 +118,7 @@ internal static class PixelKernels {
                     focus = new Lens_focus { distance = focus, residual = (float)(depth.FocusDistance - focus) },
                     scale = depth.Scale.Parameters(plane => bind(plane)), limit = (float)depth.Cap,
                 };
-            }).Called("defocus_radius"),
+            }).Called(PixelKernel.DefaultEntry<Defocus_radius>()),
             PositionalOperation.Halftone halftone =>
                 from tables in Impressions.Tables(halftone.Process, halftone.Rounds)
                 select Parameters.Of(bind => new Halftone {

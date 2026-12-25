@@ -1,0 +1,449 @@
+{
+    "material_strands": {
+        "floated_sand": {
+            "length": 0.012,
+            "length_spread": 1.2,
+            "width": 0.0018,
+            "width_spread": 1.0,
+            "depth": -0.0004,
+            "depth_spread": 1.0,
+            "curvature_spread": 60.0,
+            "orientation_spread": 1.2,
+            "density": 0.28,
+            "density_spread": 1.0,
+            "taper": 0.8,
+            "displaced": 0.4,
+            "seed": 4
+        },
+        "burnisher": {
+            "length": 0.06,
+            "length_spread": 1.5,
+            "width": 0.0006,
+            "width_spread": 1.0,
+            "depth": -1e-05,
+            "depth_spread": 1.0,
+            "orientation_spread": 0.1,
+            "density": 0.15,
+            "density_spread": 1.0,
+            "taper": 0.9,
+            "displaced": 0.3,
+            "seed": 6
+        }
+    },
+    "material_plaster_coat": {
+        "floated": {
+            "mix": {
+                "sand": {
+                    "color": [0.567, 0.4995, 0.40500003],
+                    "dark": [0.21, 0.185, 0.165],
+                    "opacity": 0.4,
+                    "size": 0.0026,
+                    "share": 0.6,
+                    "relief": 0.5,
+                    "raggedness": 0.2,
+                    "roughness": 0.85,
+                    "halvings": 2,
+                    "seed": 30
+                },
+                "color": [0.42, 0.37, 0.3],
+                "porosity": 0.28,
+                "relief": 0.0003,
+                "pitch": 0.06,
+                "persistence": 0.6,
+                "mottle": 0.06,
+                "patch": 0.2,
+                "marbling": 0.7,
+                "roughness": 0.86,
+                "seed": 21
+            },
+            "tool": {"marks": "floated_sand", "pass": [0.18, 0.09], "overlap": 0.3, "swing": 3.1416, "bow": 8.0, "feather": 0.03, "load": 0.05, "seed": 22},
+            "thickness": 0.008,
+            "struck": 0.0012,
+            "burnish": 0.05
+        },
+        "skimmed": {
+            "mix": {
+                "grit": {
+                    "color": [0.2, 0.19, 0.17],
+                    "dark": [0.1, 0.095, 0.085],
+                    "opacity": 0.7,
+                    "size": 0.003,
+                    "share": 0.004,
+                    "relief": -0.5,
+                    "raggedness": 0.25,
+                    "roughness": 0.9,
+                    "halvings": 1,
+                    "seed": 32
+                },
+                "color": [0.47, 0.464, 0.442],
+                "porosity": 0.3,
+                "relief": 0.00025,
+                "pitch": 0.3,
+                "persistence": 0.6,
+                "mottle": 0.03,
+                "patch": 0.25,
+                "marbling": 0.7,
+                "roughness": 0.86,
+                "seed": 31
+            },
+            "tool": {
+                "marks": "trowel_edge",
+                "pass": [0.45, 0.225],
+                "overlap": 0.3,
+                "swing": 3.1416,
+                "bow": 4.0,
+                "feather": 0.02,
+                "bead": 0.00015,
+                "load": 0.15,
+                "seed": 33
+            },
+            "thickness": 0.002,
+            "struck": 0.0012,
+            "burnish": 0.35
+        }
+    },
+    "material_plaster": {
+        "gypsum_skim": {"undercoat": "skimmed"},
+        "sand_float": {"undercoat": "floated"},
+        "skip_trowel": {
+            "undercoat": {
+                "mix": {
+                    "sand": {
+                        "color": [0.62100005, 0.5535, 0.45900002],
+                        "dark": [0.23, 0.205, 0.187],
+                        "opacity": 0.4,
+                        "size": 0.0015,
+                        "share": 0.6,
+                        "relief": 0.5,
+                        "raggedness": 0.2,
+                        "roughness": 0.85,
+                        "halvings": 2,
+                        "seed": 30
+                    },
+                    "color": [0.46, 0.41, 0.34],
+                    "porosity": 0.28,
+                    "relief": 0.0003,
+                    "pitch": 0.06,
+                    "persistence": 0.6,
+                    "mottle": 0.06,
+                    "patch": 0.2,
+                    "marbling": 0.7,
+                    "roughness": 0.86,
+                    "seed": 21
+                },
+                "tool": {
+                    "marks": "floated_sand",
+                    "pass": [0.18, 0.09],
+                    "overlap": 0.3,
+                    "swing": 3.1416,
+                    "bow": 8.0,
+                    "feather": 0.03,
+                    "load": 0.05,
+                    "seed": 22
+                },
+                "thickness": 0.008,
+                "struck": 0.0012,
+                "burnish": 0.05
+            },
+            "top": {
+                "mix": {
+                    "sand": {
+                        "color": [0.648, 0.5805, 0.47924998],
+                        "dark": [0.24, 0.215, 0.19525],
+                        "opacity": 0.4,
+                        "size": 0.0006,
+                        "share": 0.5,
+                        "relief": 0.35,
+                        "raggedness": 0.2,
+                        "roughness": 0.85,
+                        "halvings": 2,
+                        "seed": 50
+                    },
+                    "color": [0.48, 0.43, 0.355],
+                    "porosity": 0.25,
+                    "relief": 0.0009,
+                    "pitch": 0.3,
+                    "persistence": 0.55,
+                    "mottle": 0.03,
+                    "patch": 0.3,
+                    "marbling": 0.7,
+                    "roughness": 0.86,
+                    "seed": 41
+                },
+                "tool": {
+                    "marks": "trowel_edge",
+                    "pass": [0.34, 0.17],
+                    "overlap": 0.3,
+                    "missed": 0.18,
+                    "swing": 3.1416,
+                    "bow": 4.0,
+                    "feather": 0.014,
+                    "bead": 0.0018,
+                    "load": 0.45,
+                    "stipple": [0.004, 0.0025],
+                    "relief": 8e-05,
+                    "seed": 42
+                },
+                "thickness": 0.004,
+                "struck": 0.0044,
+                "tear": 0.004,
+                "burnish": 0.1
+            }
+        },
+        "knockdown": {
+            "undercoat": "skimmed",
+            "top": {
+                "mix": {
+                    "grit": {"size": 0.012, "share": 0.35, "relief": 0.35, "raggedness": 0.3, "running": 0.4, "fall": 1.5708, "halvings": 1, "seed": 7},
+                    "color": [0.47, 0.464, 0.442],
+                    "porosity": 0.3,
+                    "relief": 0.0016,
+                    "pitch": 0.045,
+                    "persistence": 0.5,
+                    "mottle": 0.03,
+                    "patch": 0.25,
+                    "marbling": 0.7,
+                    "roughness": 0.86,
+                    "seed": 51
+                },
+                "tool": {"marks": "trowel_edge", "pass": [0.45, 0.225], "overlap": 0.3, "swing": 0.3, "feather": 0.02, "seed": 52},
+                "thickness": 0.0003,
+                "struck": 0.0067,
+                "burnish": 0.25
+            }
+        },
+        "dragged_stucco": {
+            "undercoat": "floated",
+            "top": {
+                "mix": {
+                    "sand": {
+                        "color": [0.6939, 0.6129, 0.49545002],
+                        "dark": [0.257, 0.227, 0.20185001],
+                        "opacity": 0.4,
+                        "size": 0.002,
+                        "share": 0.5,
+                        "relief": 0.4,
+                        "raggedness": 0.2,
+                        "roughness": 0.85,
+                        "halvings": 2,
+                        "seed": 70
+                    },
+                    "color": [0.514, 0.454, 0.367],
+                    "porosity": 0.28,
+                    "relief": 0.0005,
+                    "pitch": 0.02,
+                    "persistence": 0.6,
+                    "mottle": 0.05,
+                    "patch": 0.2,
+                    "marbling": 0.7,
+                    "roughness": 0.86,
+                    "seed": 61
+                },
+                "tool": {
+                    "marks": "dragged_stones",
+                    "pass": [1.2, 0.6],
+                    "overlap": 0.3,
+                    "direction": 1.5708,
+                    "swing": 0.06,
+                    "feather": 0.03,
+                    "load": 0.1,
+                    "seed": 62
+                },
+                "thickness": 0.0035,
+                "struck": 0.002,
+                "tear": 0.003
+            }
+        },
+        "rough_cast": {
+            "undercoat": "floated",
+            "top": {
+                "mix": {
+                    "sand": {
+                        "color": [0.6264, 0.5913, 0.56295],
+                        "dark": [0.232, 0.219, 0.22935],
+                        "opacity": 0.4,
+                        "size": 0.003,
+                        "share": 0.6,
+                        "relief": 0.4,
+                        "raggedness": 0.2,
+                        "roughness": 0.85,
+                        "halvings": 2,
+                        "seed": 80
+                    },
+                    "grit": {"size": 0.015, "share": 0.85, "relief": 0.34, "raggedness": 0.3, "running": 0.4, "fall": 1.5708, "halvings": 2, "seed": 7},
+                    "color": [0.464, 0.438, 0.417],
+                    "porosity": 0.3,
+                    "relief": 0.0006,
+                    "pitch": 0.15,
+                    "persistence": 0.7,
+                    "mottle": 0.12,
+                    "patch": 0.02,
+                    "marbling": 0.7,
+                    "roughness": 0.86,
+                    "seed": 71
+                },
+                "thickness": 0.004
+            }
+        },
+        "stucco_coarse": {
+            "undercoat": {
+                "mix": {
+                    "sand": {
+                        "color": [0.56025, 0.5292, 0.4914],
+                        "dark": [0.2075, 0.196, 0.2002],
+                        "opacity": 0.4,
+                        "size": 0.0015,
+                        "share": 0.6,
+                        "relief": 0.5,
+                        "raggedness": 0.2,
+                        "roughness": 0.85,
+                        "halvings": 2,
+                        "seed": 30
+                    },
+                    "color": [0.415, 0.392, 0.364],
+                    "porosity": 0.28,
+                    "relief": 0.0003,
+                    "pitch": 0.06,
+                    "persistence": 0.6,
+                    "mottle": 0.06,
+                    "patch": 0.2,
+                    "marbling": 0.7,
+                    "roughness": 0.86,
+                    "seed": 21
+                },
+                "tool": {
+                    "marks": "floated_sand",
+                    "pass": [0.18, 0.09],
+                    "overlap": 0.3,
+                    "swing": 3.1416,
+                    "bow": 8.0,
+                    "feather": 0.03,
+                    "load": 0.05,
+                    "seed": 22
+                },
+                "thickness": 0.008,
+                "struck": 0.0012,
+                "burnish": 0.05
+            },
+            "top": {
+                "mix": {
+                    "grit": {"size": 0.03, "share": 0.8, "relief": 0.42, "raggedness": 0.3, "running": 0.4, "fall": 1.5708, "halvings": 2, "seed": 7},
+                    "color": [0.428, 0.405, 0.377],
+                    "porosity": 0.25,
+                    "relief": 0.0014,
+                    "pitch": 0.4,
+                    "persistence": 0.65,
+                    "mottle": 0.02,
+                    "patch": 0.3,
+                    "marbling": 0.7,
+                    "roughness": 0.86,
+                    "seed": 81
+                },
+                "tool": {"pass": [0.4, 0.2], "overlap": 0.3, "direction": 0.5, "swing": 0.5, "bow": 1.0, "feather": 0.02, "seed": 82},
+                "thickness": 0.004,
+                "struck": 0.0102,
+                "burnish": 0.15
+            }
+        },
+        "stucco_fine": {
+            "base": "stucco_coarse",
+            "undercoat": {"mix": {"sand": {"color": [0.56025, 0.5346, 0.50625], "dark": [0.2075, 0.198, 0.20625001]}, "color": [0.415, 0.396, 0.375]}},
+            "top": {
+                "mix": {"grit": {"size": 0.014, "share": 0.7, "halvings": 1}, "color": [0.425, 0.407, 0.386], "relief": 0.0006, "pitch": 0.16, "seed": 91},
+                "tool": {"seed": 92},
+                "thickness": 0.0002,
+                "struck": 0.0042
+            }
+        },
+        "venetian": {
+            "undercoat": {
+                "mix": {
+                    "color": [0.47, 0.42, 0.34],
+                    "porosity": 0.25,
+                    "relief": 4e-05,
+                    "pitch": 0.1,
+                    "persistence": 0.5,
+                    "mottle": 0.04,
+                    "patch": 0.08,
+                    "marbling": 0.7,
+                    "roughness": 0.86,
+                    "seed": 101
+                },
+                "tool": {
+                    "marks": "burnisher",
+                    "pass": [0.16, 0.08],
+                    "overlap": 0.3,
+                    "swing": 3.1416,
+                    "bow": 6.0,
+                    "feather": 0.004,
+                    "bead": 1e-05,
+                    "load": 0.3,
+                    "seed": 101
+                },
+                "thickness": 0.001,
+                "struck": 0.0003,
+                "burnish": 0.7
+            },
+            "top": {
+                "mix": {
+                    "color": [0.66, 0.62, 0.54],
+                    "porosity": 0.25,
+                    "relief": 4e-05,
+                    "pitch": 0.1,
+                    "persistence": 0.5,
+                    "mottle": 0.04,
+                    "patch": 0.08,
+                    "marbling": 0.7,
+                    "roughness": 0.86,
+                    "seed": 111
+                },
+                "tool": {
+                    "marks": "burnisher",
+                    "pass": [0.16, 0.08],
+                    "overlap": 0.3,
+                    "swing": 3.1416,
+                    "bow": 6.0,
+                    "feather": 0.004,
+                    "bead": 1e-05,
+                    "load": 0.3,
+                    "seed": 111
+                },
+                "thickness": 0.0004,
+                "struck": 0.0003,
+                "hiding": 0.0003,
+                "burnish": 0.7
+            }
+        },
+        "tadelakt": {
+            "undercoat": {
+                "mix": {
+                    "sand": {
+                        "color": [0.45764998, 0.3537, 0.2538],
+                        "dark": [0.1695, 0.131, 0.1034],
+                        "opacity": 0.4,
+                        "size": 0.0008,
+                        "share": 0.12,
+                        "raggedness": 0.2,
+                        "roughness": 0.85,
+                        "halvings": 2,
+                        "seed": 130
+                    },
+                    "color": [0.339, 0.262, 0.188],
+                    "porosity": 0.25,
+                    "relief": 0.0004,
+                    "pitch": 0.05,
+                    "persistence": 0.5,
+                    "mottle": 0.12,
+                    "patch": 0.08,
+                    "marbling": 0.7,
+                    "roughness": 0.86,
+                    "seed": 121
+                },
+                "tool": {"marks": "burnisher", "pass": [0.14, 0.07], "overlap": 0.3, "swing": 3.1416, "bow": 5.0, "feather": 0.03, "load": 0.08, "seed": 122},
+                "thickness": 0.006,
+                "struck": 0.002,
+                "burnish": 0.75
+            }
+        }
+    }
+}

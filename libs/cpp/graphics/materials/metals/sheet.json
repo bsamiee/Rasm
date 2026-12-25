@@ -1,0 +1,351 @@
+{
+    "material_section": {
+        "wire": {"corners": [{"height": 1.9319, "radius": 0.5}, {"place": 0.5, "height": 0.0658}], "count": 2, "mirrored": 1},
+        "crimp": {"corners": [{"height": 0.0528, "radius": 0.2}, {"place": 0.5, "height": -0.0528, "radius": 0.2}], "count": 2},
+        "offset": {"corners": [{"height": 0.03}, {"place": 0.5, "height": 0.03}], "count": 2},
+        "slit_strand": {"corners": [{"place": -0.5, "height": -0.39}, {"place": 0.5, "height": 0.39}], "count": 2},
+        "rolled_strand": {"corners": [{"place": 0.42, "radius": 0.1}, {"place": 0.5, "height": -0.06}], "count": 2, "mirrored": 1},
+        "drawn_strand": {"corners": [{"place": 0.1, "height": 0.0779, "radius": 0.07}, {"place": 0.4, "height": -0.0779, "radius": 0.07}], "count": 2, "mirrored": 1},
+        "rollover": {"corners": [{"height": -0.12}, {"place": 0.3, "radius": 0.8}], "count": 2},
+        "burr": {"corners": [{"height": 0.03}, {"place": 0.03, "height": 0.06, "radius": 0.02}, {"place": 0.1, "radius": 0.08}], "count": 3},
+        "lug": {"corners": [{"place": -1.0, "height": 1.0, "radius": 1.2}, {"radius": 0.35}], "count": 2},
+        "washer_head": {
+            "corners": [
+                {"place": 0.5, "height": 0.62, "radius": 0.06},
+                {"place": 0.53, "height": 0.17, "radius": 0.04},
+                {"place": 0.9, "height": 0.13, "radius": 0.08},
+                {"place": 1.0, "height": -0.04, "radius": 0.05},
+                {"place": 1.7, "radius": 1.0}
+            ],
+            "count": 5
+        },
+        "crown": {
+            "corners": [{"height": 0.42, "radius": 0.64}, {"place": 0.5, "height": -0.03, "radius": 0.04}, {"place": 0.56, "radius": 0.05}],
+            "count": 3,
+            "mirrored": 1
+        },
+        "flat_crown": {
+            "corners": [{"height": 0.26, "radius": 0.95}, {"place": 0.5, "height": -0.008, "radius": 0.04}, {"place": 0.54, "radius": 0.05}],
+            "count": 3,
+            "mirrored": 1
+        },
+        "scallop": {"corners": [{}, {"place": 0.5, "height": 0.3, "radius": 1.5}], "count": 2},
+        "low_scallop": {"corners": [{}, {"place": 0.5, "height": 0.16, "radius": 3.0}], "count": 2},
+        "rivet": {
+            "corners": [{"height": 0.62, "radius": 1.1}, {"place": 0.92, "height": 0.05, "radius": 0.12}, {"place": 1.0}, {"place": 1.4}],
+            "count": 4,
+            "mirrored": 1
+        },
+        "bar": {"corners": [{"place": -0.35, "height": 1.0, "radius": 0.25}, {"radius": 0.2}], "count": 2}
+    },
+    "material_fasteners": {
+        "rivets": {"head": "rivet", "radius": 0.022, "spacing": 0.31, "stride": 2.0, "place": 0.5, "wander": 0.012},
+        "crest_screws": {"head": "washer_head", "radius": 0.0075, "spacing": 1.2192, "stride": 3.0, "place": 0.5, "wander": 0.003},
+        "pan_screws": {"head": "washer_head", "radius": 0.0075, "spacing": 1.524, "stride": 1.0, "place": 0.22, "wander": 0.004}
+    },
+    "material_profile": {
+        "corrugated": {
+            "section": {"corners": [{"height": -0.006, "radius": 0.0143}, {"place": 0.0338667, "height": 0.0282, "radius": 0.0143}], "count": 2},
+            "fasteners": "crest_screws",
+            "sheet_length": 3.6576,
+            "sheet_width": 0.8128,
+            "end_lap": 0.1524,
+            "side_lap": 0.06,
+            "pitch": 0.0677333,
+            "gauge": 0.0006,
+            "tolerance": 0.001,
+            "coil": 8.0
+        },
+        "shallow_corrugated": {
+            "base": "corrugated",
+            "section": {"corners": [{"height": -0.00202, "radius": 0.0175}, {"place": 0.0338667, "height": 0.01472, "radius": 0.0175}]},
+            "gauge": 0.00046
+        },
+        "trapezoidal": {
+            "section": {
+                "corners": [
+                    {"place": 0.01257, "height": 0.03175, "radius": 0.003},
+                    {"place": 0.04194, "radius": 0.003},
+                    {"place": 0.09215, "radius": 0.003},
+                    {"place": 0.0971, "height": 0.00476, "radius": 0.003},
+                    {"place": 0.1061, "height": 0.00476, "radius": 0.003},
+                    {"place": 0.11105, "radius": 0.003}
+                ],
+                "count": 6,
+                "mirrored": 1
+            },
+            "fasteners": "pan_screws",
+            "sheet_length": 6.096,
+            "sheet_width": 0.9144,
+            "end_lap": 0.1524,
+            "side_lap": 0.0381,
+            "pitch": 0.3048,
+            "gauge": 0.00046,
+            "tolerance": 0.0015,
+            "canning": 0.006,
+            "buckle": 1.2,
+            "coil": 8.0
+        },
+        "standing_seam": {
+            "section": {"corners": [{"place": 0.0024, "height": 0.025, "radius": 0.0008}, {"place": 0.003, "radius": 0.0015}], "count": 2, "mirrored": 1},
+            "sheet_width": 0.43,
+            "pitch": 0.43,
+            "gauge": 0.0007,
+            "tolerance": 0.0015,
+            "canning": 0.007,
+            "buckle": 0.9,
+            "coil": 8.0
+        },
+        "tall_seam": {
+            "section": {"corners": [{"place": 0.0065, "height": 0.0508, "radius": 0.0008}, {"place": 0.0075, "radius": 0.0025}], "count": 2, "mirrored": 1},
+            "sheet_width": 0.4064,
+            "pitch": 0.4064,
+            "gauge": 0.0006,
+            "tolerance": 0.0015,
+            "canning": 0.005,
+            "buckle": 1.1,
+            "coil": 8.0
+        },
+        "lapped_plates": {
+            "section": {"corners": [{"place": 0.2}, {"place": 0.6}], "count": 2},
+            "sheet_length": 3.1,
+            "sheet_width": 1.2,
+            "end_lap": 0.05,
+            "side_lap": 0.06,
+            "pitch": 1.2,
+            "gauge": 0.004,
+            "tolerance": 0.003,
+            "canning": 0.002,
+            "buckle": 1.4,
+            "coil": 8.0
+        },
+        "riveted_bands": {
+            "section": {
+                "corners": [
+                    {"place": 0.012, "height": 0.014, "radius": 0.003},
+                    {"place": 0.122, "height": 0.014, "radius": 0.003},
+                    {"place": 0.128, "radius": 0.003},
+                    {"place": 0.26, "radius": 0.003},
+                    {"place": 0.266, "height": 0.014, "radius": 0.003}
+                ],
+                "count": 5
+            },
+            "fasteners": "rivets",
+            "sheet_width": 1.12,
+            "pitch": 0.28,
+            "gauge": 0.006,
+            "angle": 1.5708,
+            "tolerance": 0.003,
+            "coil": 8.0
+        }
+    },
+    "material_stamping": {
+        "five_bar": {
+            "section": "lug",
+            "gauge": 0.001,
+            "pitch": [0.0565685, 0.0282843],
+            "extent": [0.034, 0.0045],
+            "taper": 0.35,
+            "stagger": 0.5,
+            "turn": 0.785398,
+            "alternate": [0.0, 1.570796],
+            "gap": 0.0075,
+            "worn": 0.00015,
+            "traffic": 0.6,
+            "bars": 5
+        },
+        "diamond": {
+            "section": "lug",
+            "gauge": 0.0014,
+            "pitch": [0.0254, 0.0254],
+            "extent": [0.0286, 0.0075],
+            "taper": 0.85,
+            "turn": 0.785398,
+            "alternate": [1.570796, 1.570796],
+            "worn": 0.00015,
+            "traffic": 0.6
+        },
+        "round_holes": {
+            "section": "rollover",
+            "gauge": 0.0015,
+            "pitch": [0.009525, 0.0082489],
+            "extent": [0.00635, 0.00635],
+            "stagger": 0.5,
+            "open": 1.0,
+            "tolerance": 3e-05
+        },
+        "slots": {
+            "section": "rollover",
+            "gauge": 0.0015,
+            "pitch": [0.022225, 0.009525],
+            "extent": [0.01905, 0.00635],
+            "stagger": 0.5,
+            "open": 1.0,
+            "tolerance": 3e-05
+        },
+        "hexagons": {
+            "section": "burr",
+            "gauge": 0.0015,
+            "pitch": [0.01031875, 0.0089363],
+            "extent": [0.00714375, 0.00714375],
+            "corner": 0.0002,
+            "stagger": 0.5,
+            "turn": 1.570796,
+            "open": 1.0,
+            "tolerance": 3e-05,
+            "sides": 6
+        },
+        "tread_grate": {
+            "section": "bar",
+            "gauge": 0.0028,
+            "pitch": [0.0417, 0.0417],
+            "extent": [0.034, 0.0085],
+            "corner": 0.0012,
+            "alternate": [1.570796, 1.570796],
+            "worn": 0.0002,
+            "traffic": 0.6,
+            "sides": 4
+        },
+        "engraved_lozenges": {"section": {"base": "lug", "corners": [{"place": -0.55, "height": -0.55}, {}], "count": 2}, "gauge": 0.0003, "pitch": [0.006, 0.0052], "extent": [0.0056, 0.0011], "taper": 1.0, "stagger": 0.5, "turn": 0.785398, "alternate": [1.570796, 1.570796]},
+        "teardrop": {
+            "section": "lug",
+            "gauge": 0.0024,
+            "pitch": [0.0385, 0.0385],
+            "extent": [0.031, 0.0085],
+            "taper": 0.95,
+            "turn": 0.785398,
+            "alternate": [1.570796, 1.570796],
+            "worn": 0.0003,
+            "traffic": 0.5
+        }
+    },
+    "material_mesh": {
+        "woven": {
+            "directions": [
+                {
+                    "section": "wire",
+                    "path": "crimp",
+                    "gauge": 0.003048,
+                    "pitch": 0.015748,
+                    "wavelength": 0.031496,
+                    "advance": 0.5,
+                    "crimp": 1.0,
+                    "tolerance": 0.0002
+                },
+                {
+                    "section": "wire",
+                    "path": "crimp",
+                    "gauge": 0.003048,
+                    "pitch": 0.015748,
+                    "angle": 1.5708,
+                    "wavelength": 0.031496,
+                    "advance": 0.5,
+                    "crimp": -1.0,
+                    "tolerance": 0.0002
+                }
+            ],
+            "coil": 4.0
+        },
+        "welded": {
+            "directions": [
+                {"section": "wire", "path": "offset", "gauge": 0.003, "pitch": 0.05, "wavelength": 0.05, "crimp": 1.0, "tolerance": 0.0003},
+                {
+                    "section": "wire",
+                    "path": "offset",
+                    "gauge": 0.003,
+                    "pitch": 0.05,
+                    "angle": 1.5708,
+                    "wavelength": 0.05,
+                    "crimp": -1.0,
+                    "tolerance": 0.0003
+                }
+            ],
+            "coil": 4.0
+        },
+        "expanded": {
+            "directions": [
+                {
+                    "name": "slit_strand",
+                    "section": "slit_strand",
+                    "path": "drawn_strand",
+                    "gauge": 0.00381,
+                    "pitch": 0.0117221,
+                    "wavelength": 0.0508,
+                    "advance": 0.5,
+                    "sway": 1.0,
+                    "crimp": -0.3756
+                }
+            ]
+        },
+        "flattened": {
+            "directions": [
+                {
+                    "name": "rolled_strand",
+                    "section": "rolled_strand",
+                    "path": "drawn_strand",
+                    "gauge": 0.004191,
+                    "pitch": 0.0117221,
+                    "wavelength": 0.05334,
+                    "advance": 0.5,
+                    "sway": 0.9063
+                }
+            ]
+        }
+    },
+    "material_dents": {
+        "hail": {"share": 0.012, "size": 0.028, "least": 0.35, "depth": 0.03, "spread": 0.7},
+        "footfall": {"share": 0.02, "size": 0.12, "least": 0.5, "depth": 0.011, "spread": 0.7, "seed": 2},
+        "battered": {"share": 0.6, "size": 0.03, "least": 0.3, "depth": 0.006, "spread": 0.8, "seed": 3}
+    },
+    "material_weld": {
+        "gas_metal_arc": {
+            "crown": "crown",
+            "ripple": "scallop",
+            "tint": {"thickness": 0.1, "reach": 0.0045, "ior": 2.5},
+            "spatter": {"share": 0.008, "size": 0.0016, "least": 0.2, "height": 0.6, "reach": 0.02},
+            "width": 0.008,
+            "origin": 0.05,
+            "pitch": 0.0013,
+            "hand": 0.35,
+            "bow": 0.7,
+            "wander": 0.0006,
+            "swelling": 0.12,
+            "reach": 0.06
+        },
+        "gas_tungsten_arc": {
+            "crown": "flat_crown",
+            "ripple": "low_scallop",
+            "tint": {"thickness": 0.095, "reach": 0.0035, "shield": 0.0022, "ior": 2.5},
+            "width": 0.005,
+            "origin": 0.05,
+            "pitch": 0.001,
+            "hand": 0.15,
+            "bow": 0.55,
+            "wander": 0.0002,
+            "swelling": 0.05,
+            "reach": 0.05
+        },
+        "stick": {
+            "crown": "crown",
+            "ripple": "scallop",
+            "tint": {"thickness": 0.12, "reach": 0.005, "ior": 2.5},
+            "spatter": {"share": 0.02, "size": 0.0026, "least": 0.15, "height": 0.65, "reach": 0.03},
+            "width": 0.011,
+            "origin": 0.05,
+            "pitch": 0.0024,
+            "hand": 0.8,
+            "bow": 1.0,
+            "wander": 0.0014,
+            "swelling": 0.25,
+            "reach": 0.04,
+            "stop": 0.18
+        }
+    },
+    "material_sheet_metal": {
+        "corrugated_roof": {"profile": "corrugated", "dents": [{"name": "hail", "base": "hail"}]},
+        "trapezoidal_roof": {"profile": "trapezoidal", "dents": [{"name": "hail", "base": "hail"}, {"name": "footfall", "base": "footfall"}]},
+        "seamed_roof": {"profile": "standing_seam", "dents": [{"name": "hail", "base": "hail"}, {"name": "footfall", "base": "footfall"}]},
+        "perforated_cladding": {"profile": "shallow_corrugated", "stamping": "round_holes"},
+        "welded_floor": {"stamping": "five_bar", "weld": "gas_metal_arc"}
+    }
+}

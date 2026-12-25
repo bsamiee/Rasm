@@ -42,7 +42,7 @@ typedef enum parameter_unit : uint32_t {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifndef __METAL_VERSION__
+#if !defined(__METAL_VERSION__) && __STDC_HOSTED__
 static inline const char* parameter_unit_code(const parameter_unit unit) {
     switch (unit) {
     case parameter_unit_one:

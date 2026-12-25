@@ -64,7 +64,7 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
         const float2 lean = bearing(angle);
         const auto ridged = [&](const Dual<2> across, const float spacing, const float left) {
             const Dual<2> fall = across * (1.0F / metal::max(0.5F * breadth * spacing * metal::saturate(left), FLT_MIN));
-            return max(1.0F - fall * fall, 0.0F) * noise_visibility(pixel / spacing);
+            return max(1.0F - squared(fall), 0.0F) * noise_visibility(pixel / spacing);
         };
         const auto hidden = [&](const float spacing, const float gap, const float level) {
             const float seen = noise_visibility(pixel / spacing);
@@ -105,9 +105,3 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
 }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET material_frost material_frost_window = {.growth = {.sites = {.spacing = 0.11F, .delay = 1.5F, .speed = 0.03F, .speed_spread = 0.6F, .raggedness = 0.1F, .generations = 1U}, .grain = 0.05F, .seed = 15U}, .hours = 12.0F, .stems = 7.0F, .curl = 9.0F, .pitch = 0.0034F, .angle = 0.85F, .reach = 0.42F, .ratio = 0.27F, .breadth = 0.75F, .variety = 0.65F, .disorder = 0.3F, .slimming = 0.7F, .lowering = 0.6F, .orders = 3U, .rime = 0.17F, .height = 0.0004F, .color = {0.90F, 0.94F, 0.97F}, .turned = 0.92F, .thinning = 0.45F, .ior = 1.3098F, .roughness = 0.55F};
-
-PRESET material_frost material_frost_hoar = {.growth = {.sites = {.spacing = 0.012F, .delay = 2.0F, .speed = 0.0012F, .speed_spread = 1.0F, .raggedness = 0.15F, .generations = 2U}, .grain = 0.006F, .seed = 16U}, .hours = 9.0F, .stems = 6.0F, .pitch = 0.0009F, .angle = 1.0472F, .reach = 0.5F, .ratio = 0.35F, .breadth = 0.6F, .variety = 0.65F, .disorder = 0.3F, .slimming = 0.7F, .lowering = 0.6F, .orders = 2U, .rime = 0.09F, .height = 0.0006F, .color = {0.90F, 0.94F, 0.97F}, .turned = 0.8F, .thinning = 0.3F, .ior = 1.3098F, .roughness = 0.4F};

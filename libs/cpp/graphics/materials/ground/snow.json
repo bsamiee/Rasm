@@ -1,0 +1,209 @@
+{
+    "material_snow": {
+        "fresh": {
+            "bed": {
+                "body": {
+                    "color": [
+                        1.0,
+                        1.0,
+                        1.0
+                    ],
+                    "roughness": 0.8,
+                    "ior": 1.31
+                },
+                "swell": {
+                    "amplitude": 0.014,
+                    "reach": 0.9,
+                    "hurst": 0.85,
+                    "ductility": 1.0
+                },
+                "grain": 0.004,
+                "relief": 0.0004,
+                "persistence": 0.62,
+                "porosity": 0.9,
+                "seed": 1
+            },
+            "cover": {
+                "share": 1.0,
+                "thickness": 0.12,
+                "leveling": 0.85,
+                "blend": 0.002
+            },
+            "ice": "ice",
+            "density": 0.1,
+            "compaction": 0.3,
+            "radius": 0.0001
+        },
+        "drifted": {
+            "bed": {
+                "body": {
+                    "color": [
+                        1.0,
+                        1.0,
+                        1.0
+                    ],
+                    "roughness": 0.72,
+                    "ior": 1.31
+                },
+                "swell": {
+                    "amplitude": 0.04,
+                    "reach": 0.5,
+                    "hurst": 0.85,
+                    "ductility": 1.0
+                },
+                "ripples": {
+                    "wavelength": 0.16,
+                    "index": 14.0,
+                    "repose": 0.8,
+                    "wind": 0.6,
+                    "run": 3.0,
+                    "spread": 0.35,
+                    "seed": 2
+                },
+                "grain": 0.003,
+                "relief": 0.00025,
+                "persistence": 0.6,
+                "mottle": 0.3,
+                "patch": 0.5,
+                "porosity": 0.8,
+                "seed": 3
+            },
+            "cover": {
+                "share": 1.0,
+                "thickness": 0.15,
+                "leveling": 0.85,
+                "blend": 0.002
+            },
+            "ice": "ice",
+            "density": 0.35,
+            "compaction": 0.45,
+            "radius": 0.00015,
+            "dirt": [
+                0.05,
+                0.055,
+                0.07
+            ]
+        },
+        "trodden": {
+            "bed": {
+                "body": {
+                    "color": [
+                        1.0,
+                        1.0,
+                        1.0
+                    ],
+                    "roughness": 0.7,
+                    "ior": 1.31
+                },
+                "swell": {
+                    "amplitude": 0.012,
+                    "reach": 0.45,
+                    "hurst": 0.85,
+                    "ductility": 1.0
+                },
+                "treads": {
+                    "width": 0.11,
+                    "size": 0.3,
+                    "pitch": 0.015,
+                    "tread": 0.005,
+                    "spacing": 0.42,
+                    "share": 0.9,
+                    "depth": 0.05,
+                    "steepness": 4.5,
+                    "crumbling": 0.006,
+                    "disorder": 3.1416,
+                    "seed": 4
+                },
+                "grain": 0.012,
+                "relief": 0.0014,
+                "persistence": 0.6,
+                "mottle": 0.5,
+                "patch": 0.3,
+                "porosity": 0.8,
+                "seed": 5
+            },
+            "cover": {
+                "share": 1.0,
+                "thickness": 0.1,
+                "leveling": 0.85,
+                "blend": 0.002
+            },
+            "ice": "ice",
+            "density": 0.2,
+            "compaction": 0.5,
+            "radius": 0.00025,
+            "dirt": [
+                0.12,
+                0.14,
+                0.19
+            ]
+        },
+        "melting": {
+            "bed": {
+                "body": {
+                    "color": [
+                        1.0,
+                        1.0,
+                        1.0
+                    ],
+                    "roughness": 0.55,
+                    "ior": 1.31
+                },
+                "swell": {
+                    "amplitude": 0.012,
+                    "reach": 0.4,
+                    "hurst": 0.85,
+                    "ductility": 1.0
+                },
+                "treads": {
+                    "width": 0.11,
+                    "size": 0.3,
+                    "pitch": 0.015,
+                    "tread": 0.003,
+                    "spacing": 0.8,
+                    "share": 0.5,
+                    "depth": 0.02,
+                    "steepness": 2.0,
+                    "crumbling": 0.004,
+                    "disorder": 3.1416,
+                    "seed": 6
+                },
+                "grain": 0.008,
+                "relief": 0.0008,
+                "persistence": 0.6,
+                "mottle": 1.0,
+                "patch": 0.16,
+                "moisture": 0.35,
+                "porosity": 0.5,
+                "seed": 7
+            },
+            "cover": {
+                "share": 1.0,
+                "thickness": 0.018,
+                "leveling": 0.85,
+                "blend": 0.002
+            },
+            "ice": "ice",
+            "density": 0.5,
+            "compaction": 0.65,
+            "radius": 0.0007,
+            "dirt": [
+                5.0,
+                10.0,
+                26.0
+            ]
+        },
+        "driven": {
+            "base": "fresh",
+            "bed": {
+                "ruts": "tires",
+                "grain": 0.03,
+                "relief": 0.0045,
+                "persistence": 0.6,
+                "seed": 8
+            },
+            "density": 0.2,
+            "compaction": 0.5
+        }
+    }
+}

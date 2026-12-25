@@ -5,6 +5,7 @@ using MathNet.Numerics.Distributions;
 using MathNet.Numerics.Integration;
 using MathNet.Numerics.Random;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Effects.Atmosphere;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Media;
@@ -70,6 +71,18 @@ public closed record ProceduralField {
     public sealed record DepthMeters(PixelPass Distances, float Meters) : ProceduralField;
 
     public sealed record UnitNormals(PixelPass Sums) : ProceduralField;
+
+    // --- [ATMOSPHERE]
+
+    public sealed record AirTable(shader_sky_air Air, AirTableKind Kind) : ProceduralField;
+
+    public sealed record ClearSky(shader_sky_air Air, Camera Camera, float Limb) : ProceduralField;
+
+    public sealed record CloudDeck(metal_cloud_layer Clouds, shader_sky_air Air, Camera Camera, PixelPass Depth, int Cells) : ProceduralField;
+
+    public sealed record AirLayer(shader_sky_air Air, Option<metal_cloud_layer> Clouds, Camera Camera, PixelPass Depth, int Cells) : ProceduralField;
+
+    public sealed record Slice(PixelPass Table, int Index) : ProceduralField;
 
     public sealed record SkyProfile(PixelPass Input, float Band = 0.14f) : ProceduralField;
 
@@ -334,4 +347,14 @@ public closed record ProceduralField {
     public sealed record DisplayResponse(PixelPass Picture, Display_response Response = default, Option<PixelPass> Prior = default) : ProceduralField;
 
     public sealed record DisplayFace(PixelPass Picture, DisplayMachine Machine, Display_view View, Option<PixelPass> Prior = default) : ProceduralField;
+}
+
+[SmartEnum]
+public sealed partial class AirTableKind {
+    public static readonly AirTableKind Depths = new(256, 96);
+    public static readonly AirTableKind Scattering = new(48, 32);
+    public static readonly AirTableKind Radiance = new(192, 160);
+
+    public int Width { get; }
+    public int Height { get; }
 }

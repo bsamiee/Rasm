@@ -79,7 +79,7 @@ static_assert(sizeof(shading_cell_sample) == 16U && alignof(shading_cell_sample)
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto cascade(const metal_fractal_code code, const float offset, const float gain, const float damping) -> Cascade { return {{3.0F, 0.5F, 2.0F}, {code, offset, gain}, damping, 0.0F, 0.6F}; }
+static inline auto cascade(const metal_fractal_code code, const float offset, const float gain, const float damping) -> Cascade { return {{.detail = 3.0F, .roughness = 0.5F, .lacunarity = 2.0F, .damping = damping, .turn = 0.6F}, {code, offset, gain}}; }
 
 template <typename Then>
 static inline auto with_pattern(const shading_pattern_case pattern, const Then then) -> shading_pattern_sample {

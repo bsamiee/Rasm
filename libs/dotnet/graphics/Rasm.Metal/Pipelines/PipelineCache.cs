@@ -69,7 +69,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
         => WithLibrary(source, library =>
             from archive in _archive.Value
             from function in Specialized(library, entry, constants)
-            from linked in steps.IsEmpty ? Seq<MTL4FunctionDescriptor>() : steps.Distinct().Add(StepFunction).Traverse(name => Described(library, name)).As()
+            from linked in steps.IsEmpty ? Seq<MTL4FunctionDescriptor>() : steps.Distinct().Add(StepFunction).Traverse(name => Specialized(library, name, constants)).As()
             from compiled in compile(library, archive, function, linked.IsEmpty ? None : Some(new MTL4StaticLinkingDescriptor {
                 PrivateFunctionDescriptors = [new MTL4StitchedFunctionDescriptor { FunctionGraph = Stitched(steps), FunctionDescriptors = [.. linked] }],
             }))
@@ -136,10 +136,14 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
         return Refused(device.CreateLibrary(data, out NSError error), error, name);
     }
 
-    internal Fin<T> WithFunction<T>(Assembly source, string name, Func<IMTLFunction, Fin<T>> compile)
-        => WithLibrary(source, library => Optional(library.CreateFunction(name)).ToFin(Fault.Of(MetalReason.Missing, name)).Bind(function => {
-            using (function)
-                return compile(function);
+    internal Fin<T> WithFunction<T>(Assembly source, string name, Seq<(int Index, uint Value)> constants, Func<IMTLFunction, Fin<T>> compile)
+        => WithLibrary(source, library => Optional(library.CreateFunction(name)).ToFin(Fault.Of(MetalReason.Missing, name)).Bind(declared => {
+            using (declared)
+            using (MTLFunctionConstantValues values = Values(toSeq(declared.FunctionConstants.Values), constants))
+                return Refused(library.CreateFunction(name, values, out NSError error), error, name).Bind(function => {
+                    using (function)
+                        return compile(function);
+                });
         }));
 
     internal static Fin<T> Refused<T>(T? made, NSError? error, object subject) where T : class

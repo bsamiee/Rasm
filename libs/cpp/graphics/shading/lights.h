@@ -5,6 +5,7 @@
 #ifdef __METAL_VERSION__
 #include "color.h"
 #include "geometry.h"
+#include "microfacet.h"
 #include "sampling.h"
 #endif
 
@@ -109,11 +110,6 @@ static inline auto filtered_radiance(const metal_filtered_texture map, const flo
     return map.sample(smooth, at, metal::level(level)).rgb;
 }
 
-static inline auto mirrored_slope(const float roughness) -> float {
-    const float alpha = roughness * roughness;
-    return 2.0F * alpha / (1.0F + alpha * alpha);
-}
-
 // --- [OCTAHEDRAL_MAP]
 
 static inline auto octahedral_position(const float3 direction) -> float2 {
@@ -187,6 +183,8 @@ struct Environment {
         return metal::mix(filtered(direction, sharper), filtered(direction, metal::min(sharper + 1U, roughest)), level - float(sharper));
     }
 
+    auto reflected(const Mirror_lobe lobe) const -> float3 { return reflected(lobe.axis, metal::sqrt(lobe.alpha())); }
+
     auto irradiance(const float3 normal) const -> float3 { return M_PI_F * filtered(normal, held.filtered.get_num_mip_levels() - 1U); }
 
     // --- [SAMPLED]
@@ -229,7 +227,6 @@ struct Light {
     metal_light held;
 
     static constexpr constant uint disc_sides = 24U;
-    static constexpr constant float sharpest_slope = 0x1p-8F;
 
     struct Face {
         float3 middle;
@@ -320,7 +317,7 @@ struct Light {
         return distance > 0.0F && covered ? shone(face, at) : Light_sample::absent(direction);
     }
 
-    auto filled(const Face face, const float3 axis, const float width) const -> float {
+    auto filled(const Face face, const metal::float3x3 to_cosine) const -> float {
         struct Outline {
             float flux;
             float3 leaving;
@@ -329,21 +326,17 @@ struct Light {
         const Steps<disc_sides> corners(round() ? disc_sides : 4U);
         const float turn = math_tau / float(corners.count);
         const float reach = round() ? metal::sqrt(turn / metal::sin(turn)) : M_SQRT2_F;
-        const auto corner = [&](const uint index) {
-            const float3 at = face.at(reach * bearing((float(index) + 0.5F) * turn));
-            return at + (width - 1.0F) * metal::dot(at, axis) * axis;
-        };
+        const auto corner = [&](const uint index) { return to_cosine * face.at(reach * bearing((float(index) + 0.5F) * turn)); };
         const auto edge = [&](const float3 from, const float3 to) {
             const float3 swept = metal::cross(from, to);
             const float sine = metal::length(swept);
-            return sine > 0.0F ? metal::dot(axis, swept) / sine * metal::precise::atan2(sine, metal::dot(from, to)) : 0.0F;
+            return sine > 0.0F ? swept.z / sine * metal::precise::atan2(sine, metal::dot(from, to)) : 0.0F;
         };
         const Outline outline = fold(corners, Outline{0.0F, float3(0.0F), float3(0.0F)}, [&](const uint index, const Outline sum) {
             const float3 from = corner(index);
             const float3 to = corner(index + 1U);
-            const float2 rise(metal::dot(from, axis), metal::dot(to, axis));
-            const float3 crossing = metal::mix(from, to, metal::saturate(safe_div(rise.x, rise.x - rise.y)));
-            const bool2 above = rise > 0.0F;
+            const float3 crossing = metal::mix(from, to, metal::saturate(safe_div(from.z, from.z - to.z)));
+            const bool2 above = float2(from.z, to.z) > 0.0F;
             return Outline{sum.flux + (metal::any(above) ? edge(above.x ? from : crossing, above.y ? to : crossing) : 0.0F),
                 above.x && !above.y ? crossing : sum.leaving,
                 !above.x && above.y ? crossing : sum.entering};
@@ -351,15 +344,20 @@ struct Light {
         return metal::saturate(-(outline.flux + edge(outline.leaving, outline.entering)) / math_tau);
     }
 
-    auto gathered(const float3 point, const float3 axis, const float width) const -> float3 {
+    auto gathered(const float3 point, const metal::float3x3 to_cosine) const -> float3 {
         const Face face = seen_from(point);
-        const float share = filled(face, axis, width);
+        const float share = filled(face, to_cosine);
         return share > 0.0F ? share * emitted(face, float2(0.0F), 1.0F) : float3(0.0F);
     }
 
-    auto reflected(const float3 point, const float3 direction, const float roughness) const -> float3 { return gathered(point, direction, metal::max(mirrored_slope(roughness), sharpest_slope)); }
+    template <typename Sparkle>
+    auto reflected(const float3 point, const Mirror_lobe lobe, const Sparkle sparkle) const -> float3 {
+        const Face face = seen_from(point);
+        const float distance = metal::length(face.middle);
+        return sparkle(face.middle / distance, metal::sqrt(metal::length(face.normal())) / distance) * gathered(point, lobe.to_cosine());
+    }
 
-    auto irradiance(const float3 point, const float3 normal) const -> float3 { return M_PI_F * gathered(point, normal, 1.0F); }
+    auto irradiance(const float3 point, const float3 normal) const -> float3 { return M_PI_F * gathered(point, metal::transpose(basis(normal))); }
 };
 
 template <uint Most = metal_most_lamps>
@@ -417,8 +415,9 @@ struct Lamps {
 
     // --- [GATHERED]
 
-    auto reflected(const float3 point, const float3 direction, const float roughness) const -> float3 {
-        return fold(Steps<Most>(count), float3(0.0F), [&](const uint lamp, const float3 sum) { return sum + Light{held[lamp]}.reflected(point, direction, roughness); });
+    template <typename Sparkle>
+    auto reflected(const float3 point, const Mirror_lobe lobe, const Sparkle sparkle) const -> float3 {
+        return fold(Steps<Most>(count), float3(0.0F), [&](const uint lamp, const float3 sum) { return sum + Light{held[lamp]}.reflected(point, lobe, sparkle); });
     }
 
     auto irradiance(const float3 point, const float3 normal) const -> float3 {

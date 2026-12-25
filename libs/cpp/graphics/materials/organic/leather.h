@@ -2,7 +2,6 @@
 
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
-#include "../../shading/substances.h"
 #include "../coatings/dye.h"
 #include "../coatings/films.h"
 #include "../stage.h"
@@ -90,34 +89,3 @@ inline auto material_leather::operator()(const Surface_state held) const -> Surf
 }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET material_leather_finish material_leather_finish_wax = {.load = 0.75F, .ior = 1.45F, .pull = 0.95F, .rubbing = 0.35F, .burnish = 0.7F, .haze = 0.35F, .haze_spread = 0.35F};
-PRESET material_leather_finish material_leather_finish_fatliquor = {.load = 0.12F, .ior = 1.46F, .pull = 0.2F, .burnish = 0.6F};
-PRESET material_leather_finish material_leather_finish_worn = {.load = 0.35F, .ior = 1.46F, .pull = 0.9F, .rubbing = 0.7F, .burnish = 0.75F};
-
-PRESET material_perforation material_perforation_car_seat = {.rows = {.pitch = {0.0031F, 0.0062F}, .stagger = 0.5F}, .radius = 0.0005F, .lip = 0.0002F, .thickness = 0.0011F, .backing = 1.0F, .lining = {0.02F, 0.02F, 0.021F}, .lining_roughness = 0.9F};
-
-
-PRESET material_dye material_dye_cognac = {.color = {0.2F, 0.055F, 0.014F, 1.0F}, .depth = 0.9F, .absorption = 0.6F, .mottling = 0.3F, .reach = 0.03F, .seed = 2U};
-PRESET material_dye material_dye_logwood = {.color = {0.013F, 0.013F, 0.014F, 1.0F}, .depth = 2.2F, .absorption = 0.3F, .mottling = 0.05F, .reach = 0.05F, .seed = 2U};
-
-PRESET material_film material_film_pigment = {.colorants = {{pigment_ivory_black, 0.2F}}, .thickness = 0.000022F, .leveling = 0.0001F, .cling = 0.35F, .unevenness = 0.08F, .reach = 0.15F, .roughness = 0.45F, .ior = 1.5F};
-PRESET material_film material_film_patent = {.thickness = 0.00012F, .leveling = 0.006F, .cling = 0.5F, .unevenness = 0.05F, .reach = 0.05F, .roughness = 0.05F, .ior = 1.5F};
-
-PRESET material_leather material_leather_aniline = {.hide = material_hide_calf, .dye = material_dye_cognac, .dressing = material_leather_finish_fatliquor};
-PRESET material_leather material_leather_pigmented = {.hide = material_hide_cow, .dye = material_dye_logwood, .finish = {.film = material_film_pigment, .seed = 1U}};
-PRESET material_leather material_leather_waxed = {.hide = material_hide_calf, .dye = material_dye_walnut, .dressing = material_leather_finish_wax};
-PRESET material_leather material_leather_distressed = {.hide = material_hide_calf, .dye = material_dye_cognac, .dressing = material_leather_finish_worn};
-PRESET material_leather material_leather_patent = {.hide = material_hide_calf, .dye = material_dye_logwood, .finish = {.film = material_film_patent, .seed = 2U}};
-PRESET material_leather material_leather_saffiano = {.hide = material_hide_calf, .emboss = material_emboss_saffiano, .dye = material_dye_logwood, .finish = {.film = material_film_pigment, .seed = 3U}};
-PRESET material_leather material_leather_mock_crocodile = {.hide = material_hide_calf, .emboss = material_emboss_crocodile, .dye = material_dye_cognac, .finish = {.film = material_film_patent, .seed = 6U}};
-PRESET material_leather material_leather_perforated = {.hide = material_hide_calf, .emboss = material_emboss_haircell, .dye = material_dye_logwood, .finish = {.film = material_film_pigment, .seed = 4U}, .perforation = material_perforation_car_seat};
-PRESET material_leather material_leather_quilted = {.hide = material_hide_lamb, .dye = material_dye_logwood, .dressing = material_leather_finish_fatliquor, .quilting = material_quilting_diamond};
-PRESET material_leather material_leather_cracked = {
-    .hide = material_hide_calf, .dye = material_dye_cognac,
-    .finish = {.film = {.colorants = {{pigment_iron_oxide_red, 0.2F}, {pigment_ivory_black, 0.02F}}, .thickness = 0.00006F, .leveling = 0.0003F, .cling = 0.35F, .unevenness = 0.15F, .reach = 0.05F, .roughness = 0.42F, .ior = 1.5F},
-        .cracks = {.walls = material_fracture_walls_grain, .across = 0.02F, .along = 0.035F, .turn = 0.5F, .spread = 0.7F, .bend = 0.3F, .share = 0.9F, .aperture = 0.00035F, .aperture_spread = 0.6F, .scaling = 0.8F, .bias = 0.4F, .zone = 0.05F, .zoning = 1.2F, .divisions = 8U, .division = 0.85F, .curl = 0.00006F, .curl_reach = 0.0008F, .seed = 21U},
-        .loss = {.fronts = {.preference = {.reach = 0.002F, .clustering = 1.4F, .cluster = 0.05F}, .sites = {.spacing = 0.02F, .delay = 5.0F, .speed = 0.0015F, .speed_spread = 1.5F, .raggedness = 0.5F}, .grain = 0.01F, .seed = 22U}, .dose = 1.2F, .breakage = 0.8F, .scatter = 0.0015F}, .seed = 5U}
-};

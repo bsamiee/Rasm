@@ -106,25 +106,25 @@ static inline auto normal_survival(const float standard) -> float {
 
 // --- [QUANTILES]
 
+constexpr constant metal::array<float2, 9> erfinv_coefficients{
+    {{2.81022636e-08F, -0.000200214257F},
+        {3.43273939e-07F, 0.000100950558F},
+        {-3.5233877e-06F, 0.00134934322F},
+        {-4.39150654e-06F, -0.00367342844F},
+        {0.00021858087F, 0.00573950773F},
+        {-0.00125372503F, -0.0076224613F},
+        {-0.00417768164F, 0.00943887047F},
+        {0.246640727F, 1.00167406F},
+        {1.50140941F, 2.83297682F}}
+};
+
 template <typename T>
 [[gnu::always_inline]] static inline auto erfinv(const T x, const T w) -> T {
 #pragma METAL fp math_mode(safe)
-    constexpr uint terms = 8U;
-    constexpr metal::array<float2, terms + 1U> coefficients{
-        {{2.81022636e-08F, -0.000200214257F},
-            {3.43273939e-07F, 0.000100950558F},
-            {-3.5233877e-06F, 0.00134934322F},
-            {-4.39150654e-06F, -0.00367342844F},
-            {0.00021858087F, 0.00573950773F},
-            {-0.00125372503F, -0.0076224613F},
-            {-0.00417768164F, 0.00943887047F},
-            {0.246640727F, 1.00167406F},
-            {1.50140941F, 2.83297682F}}
-    };
     const auto central = w < 5.0F;
     const T argument = metal::select(metal::fast::sqrt(metal::select(w, T(0.0F), w == INFINITY)) - 3.0F, w - 2.5F, central);
     const auto coefficient = [&](const float2 row) { return metal::select(T(row.y), T(row.x), central); };
-    const T value = fold(Steps<terms>(), coefficient(coefficients[0]), [&](const uint term, const T total) { return metal::fma(total, argument, coefficient(coefficients[term + 1U])); });
+    const T value = fold(Steps<uint(erfinv_coefficients.size()) - 1U>(), coefficient(erfinv_coefficients[0]), [&](const uint term, const T total) { return metal::fma(total, argument, coefficient(erfinv_coefficients[term + 1U])); });
     return x * metal::select(value, w, w == INFINITY);
 }
 

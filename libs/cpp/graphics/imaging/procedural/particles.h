@@ -55,9 +55,9 @@ typedef struct Dust_field {
     uint32_t height;
 } Dust_field;
 
-static_assert(sizeof(Particle_layer) == 680U && alignof(Particle_layer) == 8U);
-static_assert(sizeof(Dust_field) == 688U && alignof(Dust_field) == 8U);
-static_assert(__builtin_offsetof(Particle_layer, elements) == 208U && __builtin_offsetof(Particle_layer, scene) == 512U);
-static_assert(__builtin_offsetof(Particle_layer, disc) == 520U && __builtin_offsetof(Particle_layer, velocity) == 544U);
-static_assert(__builtin_offsetof(Particle_layer, emitter) == 640U && __builtin_offsetof(Particle_layer, gravity) == 672U);
+static_assert(sizeof(Particle_layer) == 728U && alignof(Particle_layer) == 8U);
+static_assert(sizeof(Dust_field) == 736U && alignof(Dust_field) == 8U);
+static_assert(__builtin_offsetof(Particle_layer, elements) == 256U && __builtin_offsetof(Particle_layer, scene) == 560U);
+static_assert(__builtin_offsetof(Particle_layer, disc) == 568U && __builtin_offsetof(Particle_layer, velocity) == 592U);
+static_assert(__builtin_offsetof(Particle_layer, emitter) == 688U && __builtin_offsetof(Particle_layer, gravity) == 720U);
 static_assert(__builtin_offsetof(Dust_field, width) == sizeof(Particle_layer));

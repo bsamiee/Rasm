@@ -554,11 +554,11 @@ auto bolt_workload(const Compute_harness& harness, const benchmark::State& state
         plane_of(harness, extent, MTLPixelFormatRGBA32Float));
 }
 
-auto cloud_layer_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
+auto cloud_picture_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
     return ramp_of(harness, 32U, 0U).and_then([&](id<MTLTexture> colors) {
         const auto layer = [&](std::uint32_t frame) {
-            return Cloud_layer{
+            return Cloud_picture{
                 .colors = table_handle(colors),
                 .glow = {},
                 .cover = {.coverage = {}, .value = 1.0F, .least = 1.0F},
@@ -582,7 +582,7 @@ auto cloud_layer_workload(const Compute_harness& harness, const benchmark::State
                 .bank = 0.0F
             };
         };
-        return generator_of(harness, extent, {.entry = "cloud_layer", .indirect_resources = {colors}}, harness.upload(std::views::single(layer(0U))), harness.upload(std::views::single(layer(1U))));
+        return generator_of(harness, extent, {.entry = "cloud_picture", .indirect_resources = {colors}}, harness.upload(std::views::single(layer(0U))), harness.upload(std::views::single(layer(1U))));
     });
 }
 
@@ -609,7 +609,7 @@ auto register_procedural(const std::expected<std::shared_ptr<Bench_context>, std
     register_workload(context, "imaging/procedural/particle_layer", particle_layer_workload, Parameter{.name = "samples", .values = shutter_samples});
     register_workload(context, "imaging/procedural/ramp_gradient", ramp_gradient_workload);
     register_workload(context, "imaging/procedural/bolt", bolt_workload);
-    register_workload(context, "imaging/procedural/cloud_layer", cloud_layer_workload);
+    register_workload(context, "imaging/procedural/cloud_picture", cloud_picture_workload);
 }
 
 }

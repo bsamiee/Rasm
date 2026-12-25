@@ -46,7 +46,7 @@ typedef struct Screen_mark {
 } Screen_mark;
 
 typedef struct Screen_lattice {
-    uint32_t columns PARAMETER(parameter_unit_one, 1.0F, 256.0F, "Marks along a side of the threshold tile, after which the screen repeats") USUAL(4.0F, 32.0F);
+    uint32_t columns PARAMETER(parameter_unit_one, 1.0F, 256.0F, "Marks along a side of the threshold tile, after which the screen repeats. For grain the tile's side over the distance between grains") USUAL(4.0F, 32.0F);
     float aspect PARAMETER(parameter_unit_one, 0.1F, 10.0F, "Distance between rows in pitches, 0.866 with half a pitch of stagger for a hexagonal screen");
     float stagger PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Shift of each row along the last, in pitches");
 } Screen_lattice;
@@ -264,7 +264,11 @@ static inline auto mark_growth(const Screen_mark mark, const float2 at) -> float
         const float middle = 0.5F * (held.x + held.y);
         return mark_distance(mark, full * metal::powr(float2(middle), float2(mark.growth)), at) > 0.0F ? float2(middle, held.y) : float2(held.x, middle);
     };
-    return mark.ring > 0.0F ? 2.0F * metal::abs(mark_distance(mark, full * mark.ring, at)) : fold(Steps<halvings>(), float2(0.0F, largest), halved).y;
+    const auto grown = [&] {
+        const float beyond = mark_distance(mark, full * metal::powr(float2(largest), float2(mark.growth)), at);
+        return beyond > 0.0F ? largest + beyond : fold(Steps<halvings>(), float2(0.0F, largest), halved).y;
+    };
+    return mark.ring > 0.0F ? 2.0F * metal::abs(mark_distance(mark, full * mark.ring, at)) : grown();
 }
 
 template <typename Growth>
@@ -290,7 +294,7 @@ static inline auto marks_order(const Print_screen screen, const float2 cell, con
         const float place = metal::mix(dispersed_threshold(uint2(own), doublings), drawn.z, sequence.disorder);
         const float mark = sized(cell - at - 0.5F - sequence.jitter * (2.0F * drawn.xy - 1.0F));
         const float hole = screen.mark.joining > 0.0F ? sized(cell - at) : 0.0F;
-        return metal::min(held, float2(sequence.dispersion * place + grown * mark, hole));
+        return metal::min(held, float2(sequence.dispersion * (place + float(mark > 1.0F)) + grown * mark, hole));
     });
     return nearest.x - screen.mark.joining * grown * nearest.y;
 }
@@ -328,25 +332,42 @@ static inline auto held_tone(const Print_screen screen, const float2 cell, const
     return share < screen.least_dot ? thinned() : tone;
 }
 
+static inline auto mark_edge(const Print_screen screen, const float order, const float held, const float slope, const float pitch) -> float {
+    const bool dark = held > 0.5F;
+    const float share = dark ? 1.0F - held : held;
+    const float depth = dark ? 1.0F - order : order;
+    const float axes = screen.grain.dot > 0.0F ? 2.0F : metal::clamp(screen.mark.growth.x + screen.mark.growth.y, 1.0F, 2.0F);
+    const auto radius = [&](const float area) { return pitch * (axes > 1.0F ? metal::sqrt(metal::max(area, 0.0F) * M_1_PI_F) : 0.5F * area); };
+    const float half_width = radius(share);
+    const float out = safe_div(axes * depth, slope, INFINITY);
+    const float away = metal::min(out, radius(depth));
+    const float covered = metal::saturate(metal::min(away + 0.5F, half_width) - metal::max(away - 0.5F, -half_width)) * (axes > 1.0F ? 2.0F * half_width : 1.0F);
+    const float distance = depth > 0.0F && metal::isfinite(out) ? metal::clamp(out * (1.0F - metal::powr(share / depth, 1.0F / axes)), -pitch, pitch) : metal::copysign(pitch, depth - share);
+    const float outside = half_width >= 0.5F ? distance : covered > 0.0F ? 0.5F - covered : metal::max(0.5F, away - half_width);
+    return dark ? -outside : outside;
+}
+
 template <typename Threshold>
 static inline auto screened_edge(const Print_screen screen, const Threshold threshold, const float2 point, const Plate_tone tone, const float texel, const uint field, const Screen_bend bend) -> float {
-    const float cells = screen.ruling / meters_per_inch * texel;
-    const float resolved = screen_resolved(cells);
     const float mean = 0.5F - tone.level;
-    const auto edge = [&] {
+    const auto screened = [&] {
         const Screen_place place = screen_place(screen, point, tone, field, bend);
-        const float pitch = 1.0F / cells;
-        const float held = held_tone(screen, place.cell, tone.level, field);
-        const float3 order = threshold(place);
-        const float slope = metal::length(order.y * place.along + order.z * place.across) * texel;
-        const float distance = metal::clamp(safe_div(order.x - held, slope, metal::copysign(pitch, order.x - held)), -pitch, pitch);
-        return held <= 0.0F ? pitch : held >= 1.0F ? -pitch : distance;
+        const float cells = metal::max(metal::length(place.along), metal::length(place.across)) * texel;
+        const float resolved = screen_resolved(cells);
+        const auto edge = [&] {
+            const float pitch = 1.0F / cells;
+            const float held = held_tone(screen, place.cell, tone.level, field);
+            const float3 order = threshold(place);
+            const float slope = metal::length(order.y * place.along + order.z * place.across) * texel;
+            return held <= 0.0F ? pitch : held >= 1.0F ? -pitch : mark_edge(screen, order.x, held, slope, pitch);
+        };
+        return resolved > 0.0F ? metal::mix(mean, edge(), resolved) : mean;
     };
     const auto cut = [&] {
         const float reach = metal::max(screen.tool / texel, 0.5F);
         return mean / metal::max(metal::length(tone.slope) * texel, metal::max(metal::abs(mean) / reach, FLT_MIN));
     };
-    return cells <= 0.0F ? cut() : resolved > 0.0F ? metal::mix(mean, edge(), resolved) : mean;
+    return screen.ruling > 0.0F ? screened() : cut();
 }
 
 static inline auto screened_coverage(const Print_screen screen, const float edge, const float inside, const float gained, const float texel, const float band) -> float {

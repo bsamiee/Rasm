@@ -1,0 +1,97 @@
+{
+    "material_leather_finish": {
+        "wax": {"load": 0.75, "ior": 1.45, "pull": 0.95, "rubbing": 0.35, "burnish": 0.7, "haze": 0.35, "haze_spread": 0.35},
+        "fatliquor": {"load": 0.12, "ior": 1.46, "pull": 0.2, "burnish": 0.6},
+        "worn": {"load": 0.35, "ior": 1.46, "pull": 0.9, "rubbing": 0.7, "burnish": 0.75}
+    },
+    "material_perforation": {
+        "car_seat": {
+            "rows": {"pitch": [0.0031, 0.0062], "stagger": 0.5},
+            "radius": 0.0005,
+            "lip": 0.0002,
+            "thickness": 0.0011,
+            "backing": 1.0,
+            "lining": [0.02, 0.02, 0.021],
+            "lining_roughness": 0.9
+        }
+    },
+    "material_dye": {
+        "cognac": {"color": [0.2, 0.055, 0.014], "depth": 0.9, "absorption": 0.6, "mottling": 0.3, "reach": 0.03, "seed": 2},
+        "logwood": {"color": [0.013, 0.013, 0.014], "depth": 2.2, "absorption": 0.3, "mottling": 0.05, "reach": 0.05, "seed": 2}
+    },
+    "material_film": {
+        "pigment": {
+            "colorants": [{"name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.2}],
+            "thickness": 2.2e-05,
+            "leveling": 0.0001,
+            "cling": 0.35,
+            "unevenness": 0.08,
+            "reach": 0.15,
+            "roughness": 0.45,
+            "ior": 1.5
+        },
+        "patent": {"thickness": 0.00012, "leveling": 0.006, "cling": 0.5, "unevenness": 0.05, "reach": 0.05, "roughness": 0.05, "ior": 1.5}
+    },
+    "material_leather": {
+        "aniline": {"hide": "calf", "dye": "cognac", "dressing": "fatliquor"},
+        "pigmented": {"hide": "cow", "dye": "logwood", "finish": {"film": "pigment", "seed": 1}},
+        "waxed": {"hide": "calf", "dye": "walnut", "dressing": "wax"},
+        "distressed": {"hide": "calf", "dye": "cognac", "dressing": "worn"},
+        "patent": {"hide": "calf", "dye": "logwood", "finish": {"film": "patent", "seed": 2}},
+        "saffiano": {"hide": "calf", "emboss": "saffiano", "dye": "logwood", "finish": {"film": "pigment", "seed": 3}},
+        "mock_crocodile": {"hide": "calf", "emboss": "crocodile", "dye": "cognac", "finish": {"film": "patent", "seed": 6}},
+        "perforated": {"hide": "calf", "emboss": "haircell", "dye": "logwood", "finish": {"film": "pigment", "seed": 4}, "perforation": "car_seat"},
+        "quilted": {"hide": "lamb", "dye": "logwood", "dressing": "fatliquor", "quilting": "diamond"},
+        "cracked": {
+            "hide": "calf",
+            "dye": "cognac",
+            "finish": {
+                "film": {
+                    "colorants": [
+                        {"name": "iron_oxide_red", "pigment": "pigment_iron_oxide_red", "share": 0.2},
+                        {"name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.02}
+                    ],
+                    "thickness": 6e-05,
+                    "leveling": 0.0003,
+                    "cling": 0.35,
+                    "unevenness": 0.15,
+                    "reach": 0.05,
+                    "roughness": 0.42,
+                    "ior": 1.5
+                },
+                "cracks": {
+                    "walls": "grain",
+                    "across": 0.02,
+                    "along": 0.035,
+                    "turn": 0.5,
+                    "spread": 0.7,
+                    "bend": 0.3,
+                    "share": 0.9,
+                    "aperture": 0.00035,
+                    "aperture_spread": 0.6,
+                    "scaling": 0.8,
+                    "bias": 0.4,
+                    "zone": 0.05,
+                    "zoning": 1.2,
+                    "divisions": 8,
+                    "division": 0.85,
+                    "curl": 6e-05,
+                    "curl_reach": 0.0008,
+                    "seed": 21
+                },
+                "loss": {
+                    "fronts": {
+                        "preference": {"reach": 0.002, "clustering": 1.4, "cluster": 0.05},
+                        "sites": {"spacing": 0.02, "delay": 5.0, "speed": 0.0015, "speed_spread": 1.5, "raggedness": 0.5},
+                        "grain": 0.01,
+                        "seed": 22
+                    },
+                    "dose": 1.2,
+                    "breakage": 0.8,
+                    "scatter": 0.0015
+                },
+                "seed": 5
+            }
+        }
+    }
+}

@@ -73,10 +73,9 @@ public protocol BackgroundEffect: DrawnEffect {}
         let field = field(in: context)
         let space = context.destination.stored(in: output.pixelFormat).linear
         try RenderingError.require(context.destination.stored(in: output.pixelFormat) == space, .pixelFormat(output.pixelFormat))
-        let colors = field.colors.map { color in EffectContext.convertLinearDisplayP3(color, to: space) }
-        let pass = try field.record.layer.pass(
-            into: output, points: ImageColorTable(field.points.map { point in SIMD4(point.position, 0, 0) }, on: graph.commandQueue.device), colors: ImageColorTable(colors, on: graph.commandQueue.device))
-        try EffectLibrary.encode([pass], into: &graph, label: "Effects.ColorField")
+        let entries = zip(field.points, field.colors).flatMap { point, color in [SIMD4(point.position, 0, 0), EffectContext.convertLinearDisplayP3(color, to: space)] }
+        let passes = try field.record.layer.passes(through: ImageColorTable(entries, on: graph.commandQueue.device), into: output)
+        try EffectLibrary.encode(passes, into: &graph, label: "Effects.ColorField")
     }
 }
 

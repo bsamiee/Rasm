@@ -21,3 +21,5 @@ extern "C" [[gnu::visibility("default")]] void plate_row(const Step* const steps
 }
 
 extern "C" [[gnu::visibility("default")]] const uint plate_state_size = sizeof(Surface_state);
+
+extern "C" [[gnu::visibility("default")]] const uint plate_texel_rows = sizeof(material_texel) / sizeof(float4);

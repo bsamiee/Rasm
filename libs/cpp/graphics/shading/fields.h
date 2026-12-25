@@ -115,10 +115,7 @@ static inline auto chained(const Dual<2> level, const float, const float) -> flo
 
 template <int N>
 static inline auto chained(const Dual<2> level, const Dual<N> x, const Dual<N> y) -> Dual<N> {
-    const Dual<N> across = x - x.value;
-    const Dual<N> up = y - y.value;
-    const metal::float2x2 bend = level.curvature * 0.5F;
-    return level.value + across * (level.slope.x + across * bend[0].x + up * (2.0F * bend[0].y)) + up * (level.slope.y + up * bend[1].y);
+    return composed<2>(level, Dual_vector<2, N>{{{x, y}}});
 }
 
 // --- [GEOMETRY]
@@ -310,66 +307,6 @@ static inline auto heart(const float2 extent) {
             return Shape_sample{primal(sum) > 1.0F ? length(across - lobe.x, up - lobe.y) - radius : pointed(), 2.0F * radius};
         },
         field_extent(extent) / (lobe.x + radius));
-}
-
-// --- [FIELDS]
-
-template <typename Shape>
-static inline auto shape_field(const Shape shape) {
-    return field_of([shape](const auto at) { return shape(at.at[0], at.at[1]).distance; });
-}
-
-template <typename First, typename Second>
-static inline auto united(const Field<First> first, const Field<Second> second, const float smoothing = 0.0F) {
-    return first.then([=](const auto level, const auto at) { return smooth_minimum(level, second(at), smoothing); });
-}
-
-template <typename First, typename Second>
-static inline auto intersected(const Field<First> first, const Field<Second> second, const float smoothing = 0.0F) {
-    return first.then([=](const auto level, const auto at) { return smooth_maximum(level, second(at), smoothing); });
-}
-
-template <typename First, typename Second>
-static inline auto subtracted(const Field<First> first, const Field<Second> second, const float smoothing = 0.0F) {
-    return intersected(first, second * -1.0F, smoothing);
-}
-
-template <typename Body>
-static inline auto onion(const Field<Body> outline, const float thickness) {
-    return outline.then([=](const auto level, const auto) { return onion(level, thickness); });
-}
-
-template <typename Body>
-static inline auto elongated(const Field<Body> outline, const float2 extent) {
-    return field_of([=](const auto at) {
-        const auto beyond = [&](const int axis) { return abs(at.at[axis]) - extent[axis]; };
-        const auto drawn = [&](const int axis) { return axis < 2 ? max(beyond(axis), 0.0F) * metal::copysign(1.0F, at.at[axis].value) : at.at[axis]; };
-        return outline(at.moved(decltype(at.at)::made(drawn))) + min(max(beyond(0), beyond(1)), 0.0F);
-    });
-}
-
-template <typename Body>
-static inline auto repeated(const Field<Body> outline, const float2 pitch, const float2 copies = float2(INFINITY)) {
-    return outline.over([=](const auto at) {
-        const float2 cell = metal::clamp(metal::rint(float2(at.at[0].value, at.at[1].value) / pitch), -copies, copies);
-        const auto drawn = [&](const int axis) { return axis < 2 ? at.at[axis] - cell[axis] * pitch[axis] : at.at[axis]; };
-        return at.moved(decltype(at.at)::made(drawn)).branched(hashed(as_type<int2>(wrap_hash_cell<uint2>(cell)), 0U).x);
-    });
-}
-
-template <int Rank, int N, bool Filtered, bool Tiled>
-static inline auto cross_section(const Place<Rank, N, Filtered, Tiled> at, const Dual<N> x, const Dual<N> y) -> Place<2, N, Filtered, Tiled> {
-    return {Dual_vector<2, N>{{{x, y}}}, at.pixel, at.period.xy, at.stream, at.phase};
-}
-
-template <typename Body>
-static inline auto extruded(const Field<Body> outline, const float half_height) {
-    return field_of([=](const auto at) { return corner_distance(outline(cross_section(at, at.at[0], at.at[1])), abs(at.at[2]) - half_height); });
-}
-
-template <typename Body>
-static inline auto revolved(const Field<Body> outline, const float radius) {
-    return outline.over([=](const auto at) { return cross_section(at, length(at.at[0], at.at[2]) - radius, at.at[1]); });
 }
 
 // --- [RECTANGLES]

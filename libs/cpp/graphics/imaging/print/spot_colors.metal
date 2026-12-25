@@ -45,6 +45,7 @@ inline auto unfilmed(const Plate_films films, const uint count) -> Plate_films {
         held[plate] = solved_ink(inks, plate);
         return held;
     });
+    const Plate_films contrasts = films_of([&](const uint plate) { return dot_contrast(process.plates[plate].screen, process.stock); });
     const auto followed = [&](const Plate_films tones, const uint plate) {
         const uint follows = process.plates[plate].follows;
         return plate < count && follows > 0U && follows <= plate ? curved(process.plates[plate].curve, tones[plate - follows]) : tones[plate];
@@ -52,7 +53,7 @@ inline auto unfilmed(const Plate_films films, const uint count) -> Plate_films {
     const auto seen = [&](const Plate_films tones) {
         const float allowed = settings.gain_compensation * process.press.spread;
         const Plate_films films = films_of([&](const uint plate) { return spread_tone(process.plates[plate].screen, followed(tones, plate), allowed); });
-        return printed_reflectance(paper, count, [&](const uint plate) { return plates[plate]; }, films).color() / white;
+        return printed_reflectance(paper, count, [&](const uint plate) { return plates[plate]; }, [&](const uint plate) { return contrasts[plate]; }, films, films).color() / white;
     };
     const auto full = [&](const uint plate) { return Plate_films{float4(plate == uint4(0U, 1U, 2U, 3U)), float4(plate == uint4(4U, 5U, 6U, 7U))}; };
     const float darkest = key < count ? rec709_luma(seen(full(key))) : fold(Steps<print_limit_plates>(count), 1.0F, [&](const uint plate, const float held) { return metal::min(held, rec709_luma(seen(full(plate)))); });

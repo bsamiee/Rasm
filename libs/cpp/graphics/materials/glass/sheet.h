@@ -100,7 +100,7 @@ inline auto material_spin::operator()(const Surface_location at) const -> Dual<2
         const Dual<2> strayed = radius + (wobble > 0.0F ? unit_fields(at, bullion_radius + ring_pitch, 1.0F, branch(seed, 1U))[0] * wobble : Dual<2>(0.0F));
         const Dual<2> waved = gradient_noise(seed)(Place<1, 2, true>{{{{strayed * (1.0F / ring_pitch), 0.0F}}}, metal::float2x2(1.0F), int2(0), 0U, 0U});
         const Dual<2> fall = radius * safe_div(1.0F, bullion_radius);
-        return waved * ring + exp(-(fall * fall)) * bullion + coverage(strayed - punty_radius) * punty;
+        return waved * ring + exp(-squared(fall)) * bullion + coverage(strayed - punty_radius) * punty;
     };
     return ring_pitch > 0.0F ? turned() : Dual<2>(0.0F);
 }
@@ -156,7 +156,7 @@ inline auto material_glass_coating::operator()(const Surface_state held) const -
             const Dual<2> beside = across - pitch.x * (0.5F + stagger * (row - 2.0F * metal::floor(0.5F * row)));
             return min(nearest, length(beside - pitch.x * metal::rint(beside.value / pitch.x), down - pitch.y * (row + 0.5F)));
         });
-        const Dual<2> mean = saturate(breadth * breadth * (M_PI_4_F / (pitch.x * pitch.y)));
+        const Dual<2> mean = saturate(squared(breadth) * (M_PI_4_F / (pitch.x * pitch.y)));
         return mix(mean, coverage(center - breadth * 0.5F), noise_visibility(held.site.footprint() / metal::min(pitch.x, pitch.y)));
     };
     const auto laid = [&] {
@@ -192,42 +192,3 @@ inline auto material_glass::operator()(const Surface_state held) const -> Surfac
 }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET material_wires material_wires_georgian = {.color = {0.56F, 0.54F, 0.52F}, .roughness = 0.32F, .spacing = {0.0127F, 0.0127F}, .diameter = 4.8e-4F, .anisotropy = 0.6F, .depth = 0.5F, .stray = 0.0012F};
-
-PRESET material_glass_coating material_glass_coating_silver = {.color = {0.955F, 0.945F, 0.91F}, .opacity = 1.0F, .metalness = 1.0F, .roughness = 0.02F, .behind = 1.0F};
-PRESET material_glass_coating material_glass_coating_two_way = {.color = {0.93F, 0.93F, 0.92F}, .opacity = 0.6F, .metalness = 1.0F, .roughness = 0.02F, .behind = 1.0F};
-PRESET material_glass_coating material_glass_coating_old_silver = {
-    .color = {0.90F, 0.87F, 0.80F}, .opacity = 1.0F, .spoiled = {0.35F, 0.24F, 0.13F}, .spoiled_roughness = 0.32F, .backing = {0.045F, 0.035F, 0.03F}, .metalness = 1.0F, .roughness = 0.03F, .behind = 1.0F, .age = 110.0F, .halo = 0.004F,
-    .losses = {.preference = {.seam = 4.0F, .reach = 0.02F, .clustering = 1.4F, .cluster = 0.12F}, .sites = {.spacing = 0.02F, .delay = 260.0F, .speed = 9.0e-5F, .speed_spread = 2.0F, .raggedness = 0.7F, .generations = 2U}, .grain = 0.012F}
-};
-PRESET material_glass_coating material_glass_coating_frit = {.color = {0.82F, 0.83F, 0.81F}, .opacity = 0.96F, .roughness = 0.45F, .thickness = 30.0F, .pitch = {0.008F, 0.0069282F}, .diameter = {0.0095F, 0.0012F}, .grade = {0.03F, 0.28F}, .stagger = 0.5F};
-PRESET material_glass_coating material_glass_coating_windshield_band = {.color = {0.012F, 0.012F, 0.013F}, .opacity = 1.0F, .roughness = 0.4F, .behind = 1.0F, .thickness = 20.0F, .pitch = {0.003F, 0.0025981F}, .diameter = {0.0036F, 4.0e-4F}, .grade = {0.02F, 0.06F}, .stagger = 0.5F};
-PRESET material_glass_coating material_glass_coating_dichroic = {.thickness = 0.34F, .ior = 2.35F};
-
-PRESET material_glass material_glass_float = {.sheet = {.matrix = material_medium_clear_glass, .faces = {material_face_floated, material_face_floated}, .thickness = 0.006F}};
-PRESET material_glass material_glass_low_iron = {.sheet = {.matrix = material_medium_low_iron_glass, .faces = {material_face_floated, material_face_floated}, .thickness = 0.01F}};
-PRESET material_glass material_glass_bronze = {.sheet = {.matrix = material_medium_bronze_glass, .faces = {material_face_floated, material_face_floated}, .thickness = 0.006F}};
-PRESET material_glass material_glass_reeded = {.sheet = {.matrix = material_medium_clear_glass, .faces = {material_face_reeded, material_face_rolled}, .thickness = 0.004F}};
-PRESET material_glass material_glass_fluted = {.sheet = {.matrix = material_medium_low_iron_glass, .faces = {material_face_fluted, material_face_rolled}, .thickness = 0.008F}};
-PRESET material_glass material_glass_hammered = {.sheet = {.matrix = material_medium_clear_glass, .faces = {material_face_hammered, material_face_rolled}, .thickness = 0.004F}};
-PRESET material_glass material_glass_rain = {.sheet = {.matrix = material_medium_clear_glass, .faces = {material_face_rain, material_face_rolled}, .thickness = 0.004F}};
-PRESET material_glass material_glass_cathedral = {.sheet = {.matrix = {.absorption = {95.0F, 22.0F, 48.0F}, .ior = 1.5234F, .dispersion = 0.0156F}, .inclusions = {material_inclusions_drawn_seeds}, .faces = {material_face_wavy, material_face_rolled}, .cords = {.height = 3.0e-5F, .width = 0.004F}, .thickness = 0.003F}};
-PRESET material_glass material_glass_bubbled = {.sheet = {.matrix = material_medium_low_iron_glass, .inclusions = {material_inclusions_seeds}, .faces = {material_face_wavy, material_face_wavy}, .thickness = 0.008F}};
-PRESET material_glass material_glass_crackle = {.sheet = {.matrix = material_medium_clear_glass, .clefts = {material_clefts_quenched}, .faces = {material_face_wavy, material_face_wavy}, .thickness = 0.006F}};
-PRESET material_glass material_glass_wired = {.sheet = {.matrix = material_medium_clear_glass, .faces = {material_face_rolled, material_face_rolled}, .thickness = 0.006F}, .wires = material_wires_georgian};
-PRESET material_glass material_glass_laminated = {.sheet = {.matrix = material_medium_clear_glass, .zoning = {.second = {.absorption = {2.0F, 2.0F, 4.0F}, .scattering = {3.3F, 3.3F, 3.3F}, .ior = 1.485F, .dispersion = 0.0156F}, .share = 0.119F}, .faces = {material_face_floated, material_face_floated}, .thickness = 0.0135F}};
-PRESET material_glass material_glass_laminated_opal = {.sheet = {.matrix = material_medium_clear_glass, .zoning = {.second = {.absorption = {2.0F, 2.0F, 4.0F}, .scattering = {380.0F, 380.0F, 380.0F}, .ior = 1.485F, .dispersion = 0.0156F}, .share = 0.119F}, .faces = {material_face_floated, material_face_floated}, .thickness = 0.0135F}};
-PRESET material_glass material_glass_acid_etched = {.sheet = {.matrix = material_medium_low_iron_glass, .faces = {material_face_acid_etched, material_face_floated}, .thickness = 0.006F}};
-PRESET material_glass material_glass_sandblasted = {.sheet = {.matrix = material_medium_clear_glass, .faces = {material_face_sandblasted, material_face_floated}, .thickness = 0.006F}};
-PRESET material_glass material_glass_frit = {.sheet = {.matrix = material_medium_low_iron_glass, .faces = {material_face_floated, material_face_floated}, .thickness = 0.008F}, .coating = material_glass_coating_frit};
-PRESET material_glass material_glass_dichroic = {.sheet = {.matrix = material_medium_low_iron_glass, .faces = {material_face_floated, material_face_floated}, .thickness = 0.006F}, .coating = material_glass_coating_dichroic};
-PRESET material_glass material_glass_mirror = {.sheet = {.matrix = material_medium_low_iron_glass, .faces = {material_face_floated, material_face_floated}, .thickness = 0.004F}, .coating = material_glass_coating_silver};
-PRESET material_glass material_glass_mirror_aged = {.sheet = {.matrix = material_medium_clear_glass, .faces = {material_face_floated, material_face_rolled}, .thickness = 0.004F}, .coating = material_glass_coating_old_silver};
-PRESET material_glass material_glass_crown = {
-    .sheet = {.matrix = {.absorption = {48.0F, 16.0F, 26.0F}, .ior = 1.5234F, .dispersion = 0.0156F}, .inclusions = {material_inclusions_drawn_seeds}, .faces = {material_face_rolled, material_face_rolled}, .thickness = 0.0025F},
-    .spin = {.center = {0.15F, 0.15F}, .ring = 3.0e-4F, .ring_pitch = 0.014F, .wobble = 0.0014F, .bullion = 0.009F, .bullion_radius = 0.045F, .punty = 0.0025F, .punty_radius = 0.014F}
-};
-PRESET material_glass material_glass_cast = {.sheet = {.matrix = {.absorption = {32.0F, 9.0F, 13.0F}, .ior = 1.5234F, .dispersion = 0.0156F}, .inclusions = {material_inclusions_seeds, material_inclusions_stones}, .faces = {material_face_cast, material_face_wavy}, .cords = {.height = 1.0e-4F, .width = 0.012F}, .thickness = 0.022F}};

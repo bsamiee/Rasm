@@ -1,0 +1,30 @@
+{
+    "material_nap": {
+        "suede": {
+            "direction": -1.2,
+            "lean": 0.7,
+            "disorder": 0.5,
+            "strokes": 0.7,
+            "stroke_length": 0.08,
+            "stroke_width": 0.03,
+            "length": 0.0004,
+            "clump": 0.0008,
+            "hollow": 0.5,
+            "cover": 0.6,
+            "seed": 1
+        },
+        "flannel": {
+            "direction": -1.57,
+            "lean": 0.9,
+            "disorder": 0.4,
+            "strokes": 0.2,
+            "stroke_length": 0.12,
+            "stroke_width": 0.04,
+            "length": 0.0006,
+            "clump": 0.0006,
+            "hollow": 0.3,
+            "cover": 0.35,
+            "seed": 2
+        }
+    }
+}

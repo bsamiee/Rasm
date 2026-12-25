@@ -1,3 +1,5 @@
+public import ImagingLayout
+@unsafe @preconcurrency public import Metal
 public import ShadingLayout
 public import simd
 
@@ -38,4 +40,47 @@ extension DepthView {
     }
 
     private static var largestSkew: Double { 1e-3 }
+}
+
+extension OcclusionRenderingParameters: ImageKernel {
+    public static let function = "render_occlusion"
+
+    public func validate(into _: any MTLTexture) throws(RenderingError) {
+        let lengths: [Float] = [occlusion.radius, occlusion.thickness, occlusion.power]
+        try RenderingError.require(lengths.allSatisfy { $0.isFinite && $0 >= 0 } && occlusion.slices > 0 && occlusion.steps > 0, .parameters)
+    }
+
+    public func passes(
+        from source: any MTLTexture, positions: any MTLTexture, normals: (any MTLTexture)? = nil, filter: OcclusionFilter, into target: any MTLTexture
+    ) throws(RenderingError) -> [Pass] {
+        try validate(into: target)
+        try ImageGPU.match([source, positions] + [normals].compactMap(\.self), target)
+        try ImageGPU.requireWork(2 * Int(occlusion.slices) * Int(occlusion.steps), into: target)
+        let measured = try ImageGPU.surface(target)
+        var record = self
+        record.hasNormals = normals == nil ? 0 : 1
+        return [
+            ImageGPU.kernel(Self.function, into: measured, reading: [positions, normals ?? positions], buffers: [.value(record)]),
+            ImageGPU.kernel("filter_occlusion", into: target, reading: [measured, positions, source], buffers: [.value(filter)])
+        ]
+    }
+}
+
+extension ShadowRenderingParameters: ImageKernel {
+    public static let function = "render_shadow"
+
+    public func validate(into _: any MTLTexture) throws(RenderingError) {
+        let most = UInt32(render_shadow_most_samples)
+        try RenderingError.require((1...most).contains(samples), .capacity(Int(samples), limit: Int(most)))
+        try RenderingError.require(reach.isFinite && reach >= 0 && strength.isFinite && contact.steps > 0, .parameters)
+    }
+
+    public func passes(from source: any MTLTexture, positions: any MTLTexture, normals: (any MTLTexture)? = nil, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        try validate(into: target)
+        try ImageGPU.match([source, positions] + [normals].compactMap(\.self), target)
+        try ImageGPU.requireWork(Int(samples) * Int(contact.steps), into: target)
+        var record = self
+        record.hasNormals = normals == nil ? 0 : 1
+        return [ImageGPU.kernel(Self.function, into: target, reading: [positions, normals ?? positions, source], buffers: [.value(record)])]
+    }
 }

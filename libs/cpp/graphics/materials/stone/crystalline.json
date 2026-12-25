@@ -1,0 +1,1342 @@
+{
+    "material_rock_mineral": {
+        "mica": {
+            "luster": {"rim": [0.35, 0.3, 0.24]},
+            "grain": {"mottle": 0.35, "pitch": 0.0005, "hurst": 0.6, "length": 3.0},
+            "cleavage": {"pitch": 0.0004, "variation": 0.8, "width": 3e-05, "tone": 1.2},
+            "spread": 0.35,
+            "free_path": [5e-05, 5e-05, 5e-05],
+            "glance": 0.3,
+            "luster_roughness": 0.25,
+            "ior": 1.6,
+            "gloss": 0.16,
+            "softness": 1.0
+        },
+        "plagioclase": {
+            "luster": {"rim": [0.8, 0.8, 0.78]},
+            "grain": {"mottle": 0.35, "pitch": 0.0009, "hurst": 0.6, "length": 1.5, "strings": -0.18, "width": 0.12},
+            "cleavage": {"pitch": 0.0012, "variation": 0.8, "width": 5e-05, "tone": -0.15},
+            "crossing": {"pitch": 0.0004, "variation": 0.8, "turn": 0.12},
+            "spread": 0.14,
+            "free_path": [0.0009, 0.0008, 0.0007],
+            "scattering": 0.5,
+            "glance": 0.1,
+            "luster_roughness": 0.25,
+            "ior": 1.54,
+            "gloss": 0.05,
+            "softness": 0.15,
+            "rim": -0.18,
+            "rim_width": 8e-05
+        },
+        "orthoclase": {
+            "luster": {"rim": [0.8, 0.75, 0.7]},
+            "grain": {"mottle": 0.45, "pitch": 0.0012, "hurst": 0.6, "length": 6.0, "strings": 0.25, "width": 0.25},
+            "cleavage": {"pitch": 0.0011, "variation": 0.8, "width": 5e-05, "tone": 0.4, "bend": 0.1},
+            "crossing": {"pitch": 0.008, "variation": 0.8, "width": 0.0001, "tone": 0.8, "bend": 0.3, "turn": 0.2},
+            "spread": 0.16,
+            "free_path": [0.0011, 0.0008, 0.0006],
+            "scattering": 0.5,
+            "glance": 0.1,
+            "luster_roughness": 0.25,
+            "ior": 1.522,
+            "gloss": 0.05,
+            "softness": 0.15,
+            "rim": -0.18,
+            "rim_width": 8e-05
+        },
+        "quartz": {
+            "grain": {"mottle": 0.45, "pitch": 0.0022, "hurst": 0.6, "length": 1.0},
+            "cleavage": {"pitch": 0.0016, "variation": 0.8, "width": 5e-05, "tone": 1.3, "bend": 0.55},
+            "crossing": {"pitch": 0.0021, "variation": 0.8, "width": 4e-05, "tone": 1.1, "bend": 0.55},
+            "free_path": [0.005, 0.005, 0.0047],
+            "scattering": 0.5,
+            "ior": 1.544,
+            "gloss": 0.03,
+            "rim": 0.35,
+            "rim_width": 8e-05
+        },
+        "ore": {
+            "body": {"rim": [0.022, 0.022, 0.024]},
+            "luster": {"rim": [0.45, 0.44, 0.42]},
+            "spread": 0.2,
+            "free_path": [2e-05, 2e-05, 2e-05],
+            "glance": 0.5,
+            "luster_roughness": 0.2,
+            "ior": 2.4,
+            "gloss": 0.06
+        },
+        "pyroxene": {
+            "luster": {"rim": [0.3, 0.28, 0.25]},
+            "grain": {"mottle": 0.25, "pitch": 0.0005, "hurst": 0.6, "length": 2.0},
+            "cleavage": {"pitch": 0.0005, "variation": 0.8, "width": 2e-05, "tone": 0.5},
+            "spread": 0.35,
+            "free_path": [5e-05, 5e-05, 5e-05],
+            "glance": 0.08,
+            "luster_roughness": 0.25,
+            "ior": 1.69,
+            "gloss": 0.06,
+            "softness": 0.4
+        },
+        "larvikite": {
+            "grain": {"mottle": 0.9, "pitch": 0.0013, "hurst": 0.6, "length": 7.0, "strings": -0.4, "width": 0.22},
+            "cleavage": {"pitch": 0.0008, "variation": 0.8, "width": 0.0001, "tone": -0.55, "bend": 0.15},
+            "crossing": {"pitch": 0.006, "variation": 0.8, "turn": 0.1},
+            "spread": 0.28,
+            "free_path": [0.0012, 0.0012, 0.0014],
+            "scattering": 0.4,
+            "luster_roughness": 0.38,
+            "ior": 1.53,
+            "gloss": 0.05,
+            "softness": 0.15,
+            "rim": -0.45,
+            "rim_width": 0.00012
+        },
+        "garnet": {
+            "grain": {"mottle": 0.6, "pitch": 0.0009, "hurst": 0.6, "length": 1.0, "strings": -0.6, "width": 0.12},
+            "spread": 0.35,
+            "free_path": [0.0004, 0.0001, 0.0001],
+            "scattering": 0.4,
+            "ior": 1.8,
+            "gloss": 0.05,
+            "rim": -0.5,
+            "rim_width": 0.00025
+        },
+        "groundmass": {"spread": 0.35, "free_path": [0.00015, 6e-05, 6e-05], "scattering": 0.3, "ior": 1.56, "gloss": 0.05, "softness": 0.1}
+    },
+    "material_crystalline": {
+        "bianco_sardo": {
+            "phases": [
+                {
+                    "name": "mica",
+                    "habit": {
+                        "share": 0.09,
+                        "size": 0.0006,
+                        "spread": 0.75,
+                        "nucleation": 0.4,
+                        "width": 0.8,
+                        "thickness": 0.35,
+                        "faceting": 0.5,
+                        "raggedness": 0.4,
+                        "affinity": 2.0
+                    },
+                    "mineral": {"base": "mica", "body": {"rim": [0.012, 0.013, 0.013]}}
+                },
+                {
+                    "name": "plagioclase",
+                    "habit": {
+                        "share": 0.32,
+                        "size": 0.0027,
+                        "spread": 0.6,
+                        "nucleation": 0.6,
+                        "width": 0.65,
+                        "thickness": 0.5,
+                        "faceting": 0.7,
+                        "raggedness": 0.25,
+                        "affinity": -0.3,
+                        "generation": 1
+                    },
+                    "mineral": {"base": "plagioclase", "body": {"rim": [0.6, 0.585, 0.605], "core": [0.49, 0.48, 0.48], "zoning": 0.6}}
+                },
+                {
+                    "name": "orthoclase",
+                    "habit": {
+                        "share": 0.23,
+                        "size": 0.0054,
+                        "spread": 0.55,
+                        "nucleation": 0.6,
+                        "width": 0.65,
+                        "thickness": 0.5,
+                        "faceting": 0.7,
+                        "raggedness": 0.25,
+                        "affinity": -0.3,
+                        "generation": 1
+                    },
+                    "mineral": {"base": "orthoclase", "body": {"rim": [0.52, 0.49, 0.43], "core": [0.57, 0.55, 0.51], "zoning": 0.4}}
+                },
+                {
+                    "name": "quartz",
+                    "habit": {
+                        "share": 0.35,
+                        "size": 0.0031,
+                        "spread": 0.55,
+                        "nucleation": 0.7,
+                        "width": 0.9,
+                        "thickness": 0.8,
+                        "faceting": 0.2,
+                        "raggedness": 0.3,
+                        "affinity": 0.7,
+                        "generation": 1
+                    },
+                    "mineral": {"base": "quartz", "body": {"rim": [0.2, 0.19, 0.19], "core": [0.29000002, 0.2755, 0.2755], "zoning": 0.4}, "spread": 0.38}
+                }
+            ],
+            "growth": {"domain": 0.007, "clustering": 0.7, "merging": 0.00015, "confluent": 1, "seed": 11},
+            "finish": {"roughness": 0.03, "swell_pitch": 0.02, "easing": 0.0002, "chip": 0.00015, "chipping": 0.12}
+        },
+        "rosa_porrino": {
+            "phases": [
+                {
+                    "name": "mica",
+                    "habit": {
+                        "share": 0.055,
+                        "size": 0.0014,
+                        "spread": 0.7,
+                        "nucleation": 0.4,
+                        "width": 0.8,
+                        "thickness": 0.35,
+                        "faceting": 0.5,
+                        "raggedness": 0.4,
+                        "affinity": 1.6
+                    },
+                    "mineral": {"base": "mica", "body": {"rim": [0.012, 0.012, 0.012]}}
+                },
+                {
+                    "name": "orthoclase",
+                    "habit": {
+                        "share": 0.24,
+                        "size": 0.015,
+                        "spread": 0.45,
+                        "nucleation": 0.4,
+                        "width": 0.6,
+                        "thickness": 0.45,
+                        "faceting": 0.9,
+                        "raggedness": 0.1,
+                        "affinity": -0.3,
+                        "generation": 1
+                    },
+                    "mineral": {"base": "orthoclase", "body": {"rim": [0.62, 0.44, 0.36], "core": [0.5, 0.28, 0.205], "zoning": 0.4}}
+                },
+                {
+                    "name": "plagioclase",
+                    "habit": {
+                        "share": 0.18,
+                        "size": 0.0036,
+                        "spread": 0.55,
+                        "nucleation": 0.6,
+                        "width": 0.65,
+                        "thickness": 0.5,
+                        "faceting": 0.7,
+                        "raggedness": 0.25,
+                        "affinity": -0.2,
+                        "generation": 2
+                    },
+                    "mineral": {"base": "plagioclase", "body": {"rim": [0.63, 0.575, 0.49], "core": [0.46, 0.44, 0.33], "zoning": 0.6}}
+                },
+                {
+                    "name": "orthoclase_2",
+                    "habit": {
+                        "share": 0.17,
+                        "size": 0.0056,
+                        "spread": 0.5,
+                        "nucleation": 0.6,
+                        "width": 0.65,
+                        "thickness": 0.5,
+                        "faceting": 0.7,
+                        "raggedness": 0.25,
+                        "affinity": -0.4,
+                        "generation": 2
+                    },
+                    "mineral": {"base": "orthoclase", "body": {"rim": [0.59, 0.41, 0.33], "core": [0.48, 0.265, 0.195], "zoning": 0.4}}
+                },
+                {
+                    "name": "quartz",
+                    "habit": {
+                        "share": 0.355,
+                        "size": 0.0052,
+                        "spread": 0.5,
+                        "nucleation": 0.7,
+                        "width": 0.9,
+                        "thickness": 0.8,
+                        "faceting": 0.2,
+                        "raggedness": 0.3,
+                        "affinity": 0.7,
+                        "generation": 2
+                    },
+                    "mineral": {"base": "quartz", "body": {"rim": [0.14, 0.13, 0.13], "core": [0.20300001, 0.1885, 0.1885], "zoning": 0.4}, "spread": 0.4}
+                }
+            ],
+            "growth": {"domain": 0.013, "clustering": 0.7, "merging": 0.0003, "confluent": 1, "seed": 5},
+            "finish": {"roughness": 0.03, "swell_pitch": 0.02, "easing": 0.0002, "chip": 0.00015, "chipping": 0.12}
+        },
+        "baltic_brown": {
+            "phases": [
+                {
+                    "name": "mica",
+                    "habit": {
+                        "share": 0.08,
+                        "size": 0.0006,
+                        "spread": 0.7,
+                        "nucleation": 0.4,
+                        "width": 0.8,
+                        "thickness": 0.35,
+                        "faceting": 0.5,
+                        "raggedness": 0.4,
+                        "affinity": 1.4
+                    },
+                    "mineral": {"base": "mica", "body": {"rim": [0.016, 0.012, 0.009]}}
+                },
+                {
+                    "name": "orthoclase",
+                    "habit": {
+                        "share": 0.5,
+                        "size": 0.026,
+                        "spread": 0.3,
+                        "nucleation": 0.4,
+                        "width": 0.95,
+                        "thickness": 0.88,
+                        "faceting": 0.05,
+                        "raggedness": 0.08,
+                        "affinity": -0.2,
+                        "mantle": 0.1,
+                        "overgrowth": 2,
+                        "generation": 1
+                    },
+                    "mineral": {"base": "orthoclase", "body": {"rim": [0.24, 0.14, 0.06], "core": [0.44, 0.29, 0.135], "zoning": 0.4}}
+                },
+                {
+                    "name": "plagioclase",
+                    "habit": {
+                        "share": 0.07,
+                        "size": 0.0018,
+                        "spread": 0.6,
+                        "nucleation": 0.6,
+                        "width": 0.65,
+                        "thickness": 0.5,
+                        "faceting": 0.7,
+                        "raggedness": 0.25,
+                        "generation": 2
+                    },
+                    "mineral": {"base": "plagioclase", "body": {"rim": [0.36, 0.34, 0.255], "core": [0.31, 0.28, 0.195], "zoning": 0.6}}
+                },
+                {
+                    "name": "orthoclase_2",
+                    "habit": {
+                        "share": 0.12,
+                        "size": 0.0017,
+                        "spread": 0.7,
+                        "nucleation": 0.6,
+                        "width": 0.65,
+                        "thickness": 0.5,
+                        "faceting": 0.7,
+                        "raggedness": 0.25,
+                        "affinity": -1.0,
+                        "generation": 2
+                    },
+                    "mineral": {"base": "orthoclase", "body": {"rim": [0.23, 0.135, 0.06], "core": [0.42, 0.28, 0.13], "zoning": 0.4}}
+                },
+                {
+                    "name": "quartz",
+                    "habit": {
+                        "share": 0.11,
+                        "size": 0.003,
+                        "spread": 0.5,
+                        "nucleation": 0.6,
+                        "width": 0.95,
+                        "thickness": 0.85,
+                        "faceting": 0.1,
+                        "raggedness": 0.15,
+                        "affinity": 0.6,
+                        "generation": 2
+                    },
+                    "mineral": {"base": "quartz", "body": {"rim": [0.024, 0.015, 0.012], "core": [0.0348, 0.02175, 0.0174], "zoning": 0.4}, "spread": 0.5}
+                },
+                {
+                    "name": "mica_2",
+                    "habit": {
+                        "share": 0.12,
+                        "size": 0.0012,
+                        "spread": 0.7,
+                        "nucleation": 0.4,
+                        "width": 0.8,
+                        "thickness": 0.35,
+                        "faceting": 0.5,
+                        "raggedness": 0.4,
+                        "affinity": 1.2,
+                        "generation": 2
+                    },
+                    "mineral": {"base": "mica", "body": {"rim": [0.01, 0.01, 0.008]}}
+                }
+            ],
+            "growth": {"domain": 0.009, "clustering": 0.8, "merging": 0.00012, "confluent": 1, "seed": 3},
+            "finish": {"roughness": 0.03, "swell_pitch": 0.02, "easing": 0.0002, "chip": 0.00015, "chipping": 0.12}
+        },
+        "blue_pearl": {
+            "phases": [
+                {
+                    "name": "ore",
+                    "habit": {
+                        "share": 0.03,
+                        "size": 0.001,
+                        "spread": 0.8,
+                        "nucleation": 0.2,
+                        "width": 0.8,
+                        "thickness": 0.6,
+                        "faceting": 1.0,
+                        "raggedness": 0.12,
+                        "affinity": 1.2
+                    },
+                    "mineral": "ore"
+                },
+                {
+                    "name": "pyroxene",
+                    "habit": {
+                        "share": 0.05,
+                        "size": 0.0022,
+                        "spread": 0.8,
+                        "nucleation": 0.7,
+                        "width": 0.7,
+                        "thickness": 0.45,
+                        "faceting": 0.6,
+                        "raggedness": 0.7,
+                        "affinity": 1.2
+                    },
+                    "mineral": {"base": "pyroxene", "body": {"rim": [0.006, 0.006, 0.007]}}
+                },
+                {
+                    "name": "larvikite",
+                    "habit": {
+                        "share": 0.72,
+                        "size": 0.02,
+                        "spread": 0.4,
+                        "nucleation": 0.6,
+                        "width": 0.65,
+                        "thickness": 0.5,
+                        "faceting": 0.7,
+                        "raggedness": 0.25,
+                        "alignment": 0.75,
+                        "affinity": 0.2,
+                        "generation": 1
+                    },
+                    "mineral": {
+                        "base": "larvikite",
+                        "body": {"rim": [0.017, 0.026, 0.027], "core": [0.027200002, 0.0416, 0.0432], "zoning": 0.4},
+                        "luster": {"rim": [0.08, 0.24, 0.68], "core": [0.72, 0.84, 0.86], "zoning": 0.6},
+                        "glance": 0.95
+                    }
+                },
+                {
+                    "name": "larvikite_2",
+                    "habit": {
+                        "share": 0.15,
+                        "size": 0.009,
+                        "spread": 0.6,
+                        "nucleation": 0.6,
+                        "width": 0.65,
+                        "thickness": 0.5,
+                        "faceting": 0.7,
+                        "raggedness": 0.25,
+                        "alignment": 0.7,
+                        "affinity": 0.2,
+                        "generation": 1
+                    },
+                    "mineral": {
+                        "base": "larvikite",
+                        "body": {"rim": [0.024, 0.033, 0.036], "core": [0.043199997, 0.0594, 0.064799994], "zoning": 0.4},
+                        "luster": {"rim": [0.18, 0.38, 0.74], "core": [0.72, 0.84, 0.86], "zoning": 0.6},
+                        "glance": 0.9
+                    }
+                },
+                {
+                    "name": "larvikite_3",
+                    "habit": {
+                        "share": 0.05,
+                        "size": 0.004,
+                        "spread": 0.6,
+                        "nucleation": 0.6,
+                        "width": 0.65,
+                        "thickness": 0.5,
+                        "faceting": 0.7,
+                        "raggedness": 0.25,
+                        "alignment": 0.3,
+                        "affinity": -0.6,
+                        "generation": 1
+                    },
+                    "mineral": {
+                        "base": "larvikite",
+                        "body": {"rim": [0.032, 0.025, 0.021], "core": [0.051200002, 0.040000003, 0.0336], "zoning": 0.4},
+                        "luster": {"rim": [0.42, 0.34, 0.26], "core": [0.72, 0.84, 0.86], "zoning": 0.6},
+                        "glance": 0.35
+                    }
+                }
+            ],
+            "growth": {"domain": 0.04, "clustering": 0.7, "swing": 1.4, "merging": 0.0001, "confluent": 1, "seed": 7},
+            "finish": {"roughness": 0.03, "swell_pitch": 0.02, "easing": 0.0002, "chip": 0.00015, "chipping": 0.12}
+        },
+        "kashmir_white": {
+            "phases": [
+                {
+                    "name": "garnet",
+                    "habit": {
+                        "share": 0.02,
+                        "size": 0.0022,
+                        "spread": 0.7,
+                        "nucleation": 0.8,
+                        "width": 0.85,
+                        "thickness": 0.7,
+                        "faceting": 0.5,
+                        "raggedness": 0.9,
+                        "affinity": 2.2,
+                        "mantle": 0.12,
+                        "overgrowth": 1
+                    },
+                    "mineral": {"base": "garnet", "body": {"rim": [0.115, 0.022, 0.024]}}
+                },
+                {
+                    "name": "mica",
+                    "habit": {
+                        "share": 0.025,
+                        "size": 0.0005,
+                        "spread": 0.7,
+                        "nucleation": 0.4,
+                        "width": 0.8,
+                        "thickness": 0.35,
+                        "faceting": 0.5,
+                        "raggedness": 0.4,
+                        "alignment": 0.85,
+                        "affinity": 2.4
+                    },
+                    "mineral": {"base": "mica", "body": {"rim": [0.055, 0.06, 0.066]}}
+                },
+                {
+                    "name": "orthoclase",
+                    "habit": {
+                        "share": 0.42,
+                        "size": 0.0014,
+                        "spread": 0.6,
+                        "nucleation": 0.6,
+                        "width": 0.65,
+                        "thickness": 0.5,
+                        "faceting": 0.7,
+                        "raggedness": 0.25,
+                        "alignment": 0.4,
+                        "affinity": -0.3,
+                        "generation": 1
+                    },
+                    "mineral": {"base": "orthoclase", "body": {"rim": [0.66, 0.65, 0.62], "core": [0.52, 0.505, 0.46], "zoning": 0.4}}
+                },
+                {
+                    "name": "plagioclase",
+                    "habit": {
+                        "share": 0.25,
+                        "size": 0.0014,
+                        "spread": 0.6,
+                        "nucleation": 0.6,
+                        "width": 0.65,
+                        "thickness": 0.5,
+                        "faceting": 0.7,
+                        "raggedness": 0.25,
+                        "affinity": -0.3,
+                        "generation": 1
+                    },
+                    "mineral": {"base": "plagioclase", "body": {"rim": [0.71, 0.7, 0.67], "core": [0.61, 0.595, 0.55], "zoning": 0.6}}
+                },
+                {
+                    "name": "quartz",
+                    "habit": {
+                        "share": 0.285,
+                        "size": 0.0014,
+                        "spread": 0.6,
+                        "nucleation": 0.7,
+                        "width": 0.9,
+                        "thickness": 0.8,
+                        "faceting": 0.2,
+                        "raggedness": 0.3,
+                        "alignment": 0.7,
+                        "affinity": 0.6,
+                        "generation": 1
+                    },
+                    "mineral": {"base": "quartz", "body": {"rim": [0.55, 0.54, 0.52], "core": [0.7975, 0.78300005, 0.754], "zoning": 0.4}, "spread": 0.08}
+                }
+            ],
+            "growth": {"domain": 0.005, "clustering": 0.9, "merging": 0.00025, "confluent": 1, "seed": 9},
+            "layering": {
+                "folds": [
+                    {
+                        "name": "major",
+                        "amplitude": 0.0042,
+                        "wavelength": 0.11,
+                        "hinge": 0.35,
+                        "persistence": 0.08,
+                        "vergence": 0.8,
+                        "roughness": 0.45,
+                        "octaves": 3
+                    },
+                    {
+                        "name": "minor",
+                        "amplitude": 0.0175,
+                        "wavelength": 0.55,
+                        "hinge": 1.2,
+                        "persistence": 0.5,
+                        "bearing": 0.4,
+                        "vergence": 0.6,
+                        "roughness": 0.4,
+                        "octaves": 2
+                    }
+                ],
+                "beds": {"thickness": 1.0, "extent": 1.0},
+                "laminae": {
+                    "thickness": 0.003,
+                    "variation": 1.0,
+                    "correlation": 0.3,
+                    "extent": 24.0,
+                    "pinching": 1.0,
+                    "gradation": 0.35,
+                    "doublings": 6,
+                    "seed": 1
+                },
+                "inclination": 1.5,
+                "azimuth": 1.5708,
+                "seed": 6
+            },
+            "foliation": {"contrast": 0.7, "coherence": 0.3},
+            "finish": {"roughness": 0.03, "swell_pitch": 0.02, "easing": 0.0002, "chip": 0.00015, "chipping": 0.12},
+            "banding": 0.8
+        },
+        "absolute_black": {
+            "phases": [
+                {
+                    "name": "ore",
+                    "habit": {
+                        "share": 0.05,
+                        "size": 0.00035,
+                        "spread": 0.4,
+                        "nucleation": 0.6,
+                        "width": 0.95,
+                        "thickness": 0.85,
+                        "faceting": 0.1,
+                        "raggedness": 0.15
+                    },
+                    "mineral": "ore"
+                },
+                {
+                    "name": "plagioclase",
+                    "habit": {
+                        "share": 0.5,
+                        "size": 0.001,
+                        "spread": 0.45,
+                        "nucleation": 0.6,
+                        "width": 0.35,
+                        "thickness": 0.2,
+                        "faceting": 0.9,
+                        "raggedness": 0.15,
+                        "generation": 1
+                    },
+                    "mineral": {"base": "plagioclase", "body": {"rim": [0.0125, 0.013, 0.0135], "core": [0.022, 0.023, 0.024], "zoning": 0.6}}
+                },
+                {
+                    "name": "pyroxene",
+                    "habit": {
+                        "share": 0.45,
+                        "size": 0.001,
+                        "spread": 0.35,
+                        "nucleation": 0.7,
+                        "width": 0.9,
+                        "thickness": 0.8,
+                        "faceting": 0.2,
+                        "raggedness": 0.3,
+                        "generation": 2
+                    },
+                    "mineral": {"base": "pyroxene", "body": {"rim": [0.0055, 0.0058, 0.006]}}
+                }
+            ],
+            "growth": {"confluent": 1, "seed": 13},
+            "finish": {"roughness": 0.03, "swell_pitch": 0.02, "easing": 0.0002, "chip": 0.00015, "chipping": 0.12}
+        },
+        "black_galaxy": {
+            "phases": [
+                {
+                    "habit": {
+                        "share": 0.02,
+                        "size": 0.0011,
+                        "spread": 0.75,
+                        "nucleation": 0.4,
+                        "width": 0.8,
+                        "thickness": 0.35,
+                        "faceting": 0.5,
+                        "raggedness": 0.4
+                    },
+                    "mineral": {
+                        "body": {"rim": [0.1, 0.055, 0.02]},
+                        "luster": {"rim": [0.85, 0.62, 0.3]},
+                        "grain": {"mottle": 0.6, "pitch": 0.0004, "hurst": 0.6, "length": 5.0},
+                        "cleavage": {"pitch": 0.00025, "variation": 0.8, "width": 3e-05, "tone": -0.4},
+                        "spread": 0.4,
+                        "free_path": [0.0001, 8e-05, 5e-05],
+                        "glance": 0.85,
+                        "luster_roughness": 0.3,
+                        "ior": 1.68,
+                        "gloss": 0.05,
+                        "softness": 0.4
+                    }
+                },
+                {
+                    "habit": {
+                        "share": 0.03,
+                        "size": 0.0004,
+                        "spread": 0.4,
+                        "nucleation": 0.6,
+                        "width": 0.95,
+                        "thickness": 0.85,
+                        "faceting": 0.1,
+                        "raggedness": 0.15
+                    },
+                    "mineral": "ore"
+                },
+                {
+                    "habit": {
+                        "share": 0.55,
+                        "size": 0.0017,
+                        "spread": 0.45,
+                        "nucleation": 0.6,
+                        "width": 0.35,
+                        "thickness": 0.2,
+                        "faceting": 0.9,
+                        "raggedness": 0.15,
+                        "generation": 1
+                    },
+                    "mineral": {"base": "plagioclase", "body": {"rim": [0.0115, 0.011, 0.0105], "core": [0.021, 0.02, 0.019], "zoning": 0.6}}
+                },
+                {
+                    "habit": {
+                        "share": 0.4,
+                        "size": 0.0015,
+                        "spread": 0.4,
+                        "nucleation": 0.7,
+                        "width": 0.9,
+                        "thickness": 0.8,
+                        "faceting": 0.2,
+                        "raggedness": 0.3,
+                        "generation": 2
+                    },
+                    "mineral": {"base": "pyroxene", "body": {"rim": [0.005, 0.0048, 0.0045]}}
+                }
+            ],
+            "growth": {"confluent": 1, "seed": 17},
+            "finish": {"roughness": 0.03, "swell_pitch": 0.02, "easing": 0.0002, "chip": 0.00015, "chipping": 0.12}
+        },
+        "imperial_porphyry": {
+            "phases": [
+                {
+                    "name": "pyroxene",
+                    "habit": {
+                        "share": 0.03,
+                        "size": 0.001,
+                        "spread": 0.5,
+                        "nucleation": 0.6,
+                        "width": 0.35,
+                        "thickness": 0.2,
+                        "faceting": 0.9,
+                        "raggedness": 0.15
+                    },
+                    "mineral": {"base": "pyroxene", "body": {"rim": [0.012, 0.01, 0.01]}}
+                },
+                {
+                    "name": "plagioclase",
+                    "habit": {
+                        "share": 0.22,
+                        "size": 0.0021,
+                        "spread": 0.8,
+                        "nucleation": 0.4,
+                        "width": 0.6,
+                        "thickness": 0.45,
+                        "faceting": 0.9,
+                        "raggedness": 0.1,
+                        "generation": 1
+                    },
+                    "mineral": {"base": "plagioclase", "body": {"rim": [0.56, 0.4, 0.35], "core": [0.46, 0.28, 0.24], "zoning": 0.6}}
+                },
+                {
+                    "name": "groundmass",
+                    "habit": {
+                        "share": 0.75,
+                        "size": 0.00022,
+                        "spread": 0.35,
+                        "nucleation": 0.7,
+                        "width": 0.9,
+                        "thickness": 0.8,
+                        "faceting": 0.2,
+                        "raggedness": 0.3,
+                        "generation": 2
+                    },
+                    "mineral": {"base": "groundmass", "body": {"rim": [0.1, 0.022, 0.024]}}
+                }
+            ],
+            "growth": {"confluent": 1, "seed": 19},
+            "finish": {"roughness": 0.03, "swell_pitch": 0.02, "easing": 0.0002, "chip": 0.00015, "chipping": 0.12}
+        },
+        "quartz_porphyry": {
+            "phases": [
+                {
+                    "name": "mica",
+                    "habit": {
+                        "share": 0.05,
+                        "size": 0.0014,
+                        "spread": 0.5,
+                        "nucleation": 0.4,
+                        "width": 0.8,
+                        "thickness": 0.35,
+                        "faceting": 0.5,
+                        "raggedness": 0.4
+                    },
+                    "mineral": {"base": "mica", "body": {"rim": [0.012, 0.01, 0.009]}}
+                },
+                {
+                    "name": "orthoclase",
+                    "habit": {
+                        "share": 0.16,
+                        "size": 0.0065,
+                        "spread": 0.6,
+                        "nucleation": 0.4,
+                        "width": 0.6,
+                        "thickness": 0.45,
+                        "faceting": 0.9,
+                        "raggedness": 0.1,
+                        "generation": 1
+                    },
+                    "mineral": {"base": "orthoclase", "body": {"rim": [0.46, 0.16, 0.075], "core": [0.52, 0.24, 0.13], "zoning": 0.4}}
+                },
+                {
+                    "name": "plagioclase",
+                    "habit": {
+                        "share": 0.07,
+                        "size": 0.0034,
+                        "spread": 0.5,
+                        "nucleation": 0.4,
+                        "width": 0.6,
+                        "thickness": 0.45,
+                        "faceting": 0.9,
+                        "raggedness": 0.1,
+                        "generation": 1
+                    },
+                    "mineral": {"base": "plagioclase", "body": {"rim": [0.4, 0.36, 0.24], "core": [0.34, 0.28, 0.17], "zoning": 0.6}}
+                },
+                {
+                    "name": "quartz",
+                    "habit": {
+                        "share": 0.1,
+                        "size": 0.0028,
+                        "spread": 0.5,
+                        "nucleation": 0.6,
+                        "width": 0.95,
+                        "thickness": 0.85,
+                        "faceting": 0.1,
+                        "raggedness": 0.15,
+                        "generation": 1
+                    },
+                    "mineral": {"base": "quartz", "body": {"rim": [0.055, 0.045, 0.042], "core": [0.07975, 0.06525, 0.060900003], "zoning": 0.4}, "spread": 0.4}
+                },
+                {
+                    "name": "groundmass",
+                    "habit": {
+                        "share": 0.62,
+                        "size": 0.00025,
+                        "spread": 0.35,
+                        "nucleation": 0.7,
+                        "width": 0.9,
+                        "thickness": 0.8,
+                        "faceting": 0.2,
+                        "raggedness": 0.3,
+                        "generation": 2
+                    },
+                    "mineral": {"base": "groundmass", "body": {"rim": [0.125, 0.066, 0.046]}}
+                }
+            ],
+            "growth": {"confluent": 1, "seed": 21},
+            "finish": {"roughness": 0.03, "swell_pitch": 0.02, "easing": 0.0002, "chip": 0.00015, "chipping": 0.12}
+        },
+        "charcoal_gneiss": {
+            "phases": [
+                {
+                    "name": "garnet",
+                    "habit": {
+                        "share": 0.03,
+                        "size": 0.0013,
+                        "spread": 0.5,
+                        "nucleation": 0.6,
+                        "width": 0.95,
+                        "thickness": 0.85,
+                        "faceting": 0.1,
+                        "raggedness": 0.15,
+                        "affinity": 0.6
+                    },
+                    "mineral": {"base": "garnet", "body": {"rim": [0.055, 0.018, 0.017]}}
+                },
+                {
+                    "name": "mica",
+                    "habit": {
+                        "share": 0.27,
+                        "size": 0.001,
+                        "spread": 0.45,
+                        "nucleation": 0.4,
+                        "width": 0.8,
+                        "thickness": 0.35,
+                        "faceting": 0.5,
+                        "raggedness": 0.4,
+                        "alignment": 0.9,
+                        "affinity": 1.5,
+                        "generation": 1
+                    },
+                    "mineral": {"base": "mica", "body": {"rim": [0.014, 0.012, 0.012]}}
+                },
+                {
+                    "name": "orthoclase",
+                    "habit": {
+                        "share": 0.22,
+                        "size": 0.0012,
+                        "spread": 0.35,
+                        "nucleation": 0.6,
+                        "width": 0.65,
+                        "thickness": 0.5,
+                        "faceting": 0.7,
+                        "raggedness": 0.25,
+                        "alignment": 0.5,
+                        "affinity": -0.2,
+                        "generation": 1
+                    },
+                    "mineral": {"base": "orthoclase", "body": {"rim": [0.08, 0.052, 0.05], "core": [0.12, 0.085, 0.082], "zoning": 0.4}}
+                },
+                {
+                    "name": "plagioclase",
+                    "habit": {
+                        "share": 0.24,
+                        "size": 0.0014,
+                        "spread": 0.35,
+                        "nucleation": 0.6,
+                        "width": 0.65,
+                        "thickness": 0.5,
+                        "faceting": 0.7,
+                        "raggedness": 0.25,
+                        "alignment": 0.6,
+                        "affinity": -1.0,
+                        "generation": 1
+                    },
+                    "mineral": {"base": "plagioclase", "body": {"rim": [0.12, 0.132, 0.155], "core": [0.18, 0.19, 0.21], "zoning": 0.6}}
+                },
+                {
+                    "name": "quartz",
+                    "habit": {
+                        "share": 0.24,
+                        "size": 0.0014,
+                        "spread": 0.35,
+                        "nucleation": 0.7,
+                        "width": 0.9,
+                        "thickness": 0.8,
+                        "faceting": 0.2,
+                        "raggedness": 0.3,
+                        "alignment": 0.8,
+                        "affinity": -0.6,
+                        "generation": 1
+                    },
+                    "mineral": {"base": "quartz", "body": {"rim": [0.072, 0.077, 0.088], "core": [0.1044, 0.111650005, 0.1276], "zoning": 0.4}, "spread": 0.2}
+                }
+            ],
+            "growth": {"domain": 0.02, "clustering": 0.3, "confluent": 1, "seed": 23},
+            "layering": {
+                "folds": [
+                    {
+                        "name": "major",
+                        "amplitude": 0.012,
+                        "wavelength": 0.11,
+                        "hinge": 0.35,
+                        "persistence": 0.08,
+                        "vergence": 0.8,
+                        "roughness": 0.45,
+                        "octaves": 3
+                    },
+                    {
+                        "name": "minor",
+                        "amplitude": 0.05,
+                        "wavelength": 0.55,
+                        "hinge": 1.2,
+                        "persistence": 0.5,
+                        "bearing": 0.4,
+                        "vergence": 0.6,
+                        "roughness": 0.4,
+                        "octaves": 2
+                    }
+                ],
+                "beds": {"thickness": 1.0, "extent": 1.0},
+                "laminae": {
+                    "thickness": 0.0035,
+                    "variation": 1.0,
+                    "correlation": 0.3,
+                    "extent": 24.0,
+                    "pinching": 1.0,
+                    "gradation": 0.35,
+                    "doublings": 6,
+                    "seed": 1
+                },
+                "inclination": 1.45,
+                "azimuth": 1.32,
+                "seed": 6
+            },
+            "foliation": {"contrast": 0.95, "coherence": 0.3},
+            "finish": {"roughness": 0.03, "swell_pitch": 0.02, "easing": 0.0002, "chip": 0.00015, "chipping": 0.12},
+            "banding": 1.0
+        },
+        "migmatite": {
+            "phases": [
+                {
+                    "name": "garnet",
+                    "habit": {
+                        "share": 0.03,
+                        "size": 0.003,
+                        "spread": 0.5,
+                        "nucleation": 0.6,
+                        "width": 0.95,
+                        "thickness": 0.85,
+                        "faceting": 0.1,
+                        "raggedness": 0.15,
+                        "affinity": 0.8
+                    },
+                    "mineral": {"base": "garnet", "body": {"rim": [0.085, 0.02, 0.018]}}
+                },
+                {
+                    "name": "mica",
+                    "habit": {
+                        "share": 0.24,
+                        "size": 0.0013,
+                        "spread": 0.5,
+                        "nucleation": 0.4,
+                        "width": 0.8,
+                        "thickness": 0.35,
+                        "faceting": 0.5,
+                        "raggedness": 0.4,
+                        "alignment": 0.85,
+                        "affinity": 2.4,
+                        "generation": 1
+                    },
+                    "mineral": {"base": "mica", "body": {"rim": [0.018, 0.016, 0.015]}}
+                },
+                {
+                    "name": "orthoclase",
+                    "habit": {
+                        "share": 0.3,
+                        "size": 0.0045,
+                        "spread": 0.6,
+                        "nucleation": 0.6,
+                        "width": 0.65,
+                        "thickness": 0.5,
+                        "faceting": 0.7,
+                        "raggedness": 0.25,
+                        "alignment": 0.2,
+                        "affinity": -1.2,
+                        "generation": 1
+                    },
+                    "mineral": {"base": "orthoclase", "body": {"rim": [0.52, 0.36, 0.27], "core": [0.6, 0.47, 0.38], "zoning": 0.4}}
+                },
+                {
+                    "name": "plagioclase",
+                    "habit": {
+                        "share": 0.2,
+                        "size": 0.0025,
+                        "spread": 0.5,
+                        "nucleation": 0.6,
+                        "width": 0.65,
+                        "thickness": 0.5,
+                        "faceting": 0.7,
+                        "raggedness": 0.25,
+                        "alignment": 0.4,
+                        "affinity": -0.4,
+                        "generation": 1
+                    },
+                    "mineral": {"base": "plagioclase", "body": {"rim": [0.5, 0.48, 0.44], "core": [0.4, 0.38, 0.34], "zoning": 0.6}}
+                },
+                {
+                    "name": "quartz",
+                    "habit": {
+                        "share": 0.23,
+                        "size": 0.003,
+                        "spread": 0.5,
+                        "nucleation": 0.7,
+                        "width": 0.9,
+                        "thickness": 0.8,
+                        "faceting": 0.2,
+                        "raggedness": 0.3,
+                        "alignment": 0.5,
+                        "affinity": -0.8,
+                        "generation": 1
+                    },
+                    "mineral": {"base": "quartz", "body": {"rim": [0.3, 0.29, 0.28], "core": [0.43500003, 0.4205, 0.40600002], "zoning": 0.4}, "spread": 0.25}
+                }
+            ],
+            "growth": {"domain": 0.03, "clustering": 0.4, "confluent": 1, "seed": 29},
+            "layering": {
+                "folds": [
+                    {
+                        "name": "major",
+                        "amplitude": 0.026400002,
+                        "wavelength": 0.11,
+                        "hinge": 0.35,
+                        "persistence": 0.08,
+                        "vergence": 0.8,
+                        "roughness": 0.45,
+                        "octaves": 3
+                    },
+                    {
+                        "name": "minor",
+                        "amplitude": 0.11000001,
+                        "wavelength": 0.55,
+                        "hinge": 1.2,
+                        "persistence": 0.5,
+                        "bearing": 0.4,
+                        "vergence": 0.6,
+                        "roughness": 0.4,
+                        "octaves": 2
+                    }
+                ],
+                "beds": {"thickness": 1.0, "extent": 1.0},
+                "laminae": {
+                    "thickness": 0.012,
+                    "variation": 1.0,
+                    "correlation": 0.3,
+                    "extent": 24.0,
+                    "pinching": 1.0,
+                    "gradation": 0.35,
+                    "doublings": 6,
+                    "seed": 1
+                },
+                "inclination": 1.4,
+                "azimuth": 1.2,
+                "seed": 8
+            },
+            "foliation": {"contrast": 1.2, "coherence": 0.3},
+            "finish": {"roughness": 0.03, "swell_pitch": 0.02, "easing": 0.0002, "chip": 0.00015, "chipping": 0.12},
+            "banding": 1.2
+        },
+        "pegmatite": {
+            "phases": [
+                {
+                    "name": "mica",
+                    "habit": {
+                        "share": 0.04,
+                        "size": 0.012,
+                        "spread": 0.7,
+                        "nucleation": 0.4,
+                        "width": 0.8,
+                        "thickness": 0.35,
+                        "faceting": 0.5,
+                        "raggedness": 0.4,
+                        "affinity": 0.8
+                    },
+                    "mineral": {"base": "mica", "body": {"rim": [0.03, 0.026, 0.02]}}
+                },
+                {
+                    "name": "orthoclase",
+                    "habit": {
+                        "share": 0.4,
+                        "size": 0.07,
+                        "spread": 0.5,
+                        "nucleation": 0.4,
+                        "width": 0.6,
+                        "thickness": 0.45,
+                        "faceting": 0.9,
+                        "raggedness": 0.1,
+                        "affinity": -0.3,
+                        "generation": 1
+                    },
+                    "mineral": {"base": "orthoclase", "body": {"rim": [0.56, 0.34, 0.23], "core": [0.62, 0.46, 0.36], "zoning": 0.4}}
+                },
+                {
+                    "name": "plagioclase",
+                    "habit": {
+                        "share": 0.22,
+                        "size": 0.018,
+                        "spread": 0.6,
+                        "nucleation": 0.6,
+                        "width": 0.65,
+                        "thickness": 0.5,
+                        "faceting": 0.7,
+                        "raggedness": 0.25,
+                        "generation": 2
+                    },
+                    "mineral": {"base": "plagioclase", "body": {"rim": [0.68, 0.66, 0.61], "core": [0.6, 0.58, 0.52], "zoning": 0.6}}
+                },
+                {
+                    "name": "quartz",
+                    "habit": {
+                        "share": 0.34,
+                        "size": 0.022,
+                        "spread": 0.6,
+                        "nucleation": 0.7,
+                        "width": 0.9,
+                        "thickness": 0.8,
+                        "faceting": 0.2,
+                        "raggedness": 0.3,
+                        "affinity": 0.4,
+                        "generation": 2
+                    },
+                    "mineral": {"base": "quartz", "body": {"rim": [0.2, 0.19, 0.185], "core": [0.29000002, 0.2755, 0.26825002], "zoning": 0.4}, "spread": 0.3}
+                }
+            ],
+            "growth": {"domain": 0.12, "clustering": 0.6, "confluent": 1, "seed": 31},
+            "finish": {"roughness": 0.03, "swell_pitch": 0.02, "easing": 0.0002, "chip": 0.00015, "chipping": 0.12}
+        },
+        "quartzite": {
+            "phases": [
+                {
+                    "name": "mica",
+                    "habit": {
+                        "share": 0.015,
+                        "size": 0.0003,
+                        "spread": 0.5,
+                        "nucleation": 0.4,
+                        "width": 0.8,
+                        "thickness": 0.35,
+                        "faceting": 0.5,
+                        "raggedness": 0.4,
+                        "alignment": 0.8,
+                        "affinity": 1.6
+                    },
+                    "mineral": {"base": "mica", "body": {"rim": [0.16, 0.14, 0.11]}}
+                },
+                {
+                    "name": "quartz",
+                    "habit": {
+                        "share": 0.8,
+                        "size": 0.0009,
+                        "spread": 0.45,
+                        "nucleation": 0.7,
+                        "width": 0.9,
+                        "thickness": 0.8,
+                        "faceting": 0.2,
+                        "raggedness": 0.3,
+                        "alignment": 0.6,
+                        "affinity": -0.1,
+                        "generation": 1
+                    },
+                    "mineral": {"base": "quartz", "body": {"rim": [0.58, 0.56, 0.53], "core": [0.841, 0.81200004, 0.7685], "zoning": 0.4}, "spread": 0.08}
+                },
+                {
+                    "name": "quartz_2",
+                    "habit": {
+                        "share": 0.185,
+                        "size": 0.0009,
+                        "spread": 0.45,
+                        "nucleation": 0.7,
+                        "width": 0.9,
+                        "thickness": 0.8,
+                        "faceting": 0.2,
+                        "raggedness": 0.3,
+                        "alignment": 0.6,
+                        "affinity": 1.0,
+                        "generation": 1
+                    },
+                    "mineral": {"base": "quartz", "body": {"rim": [0.42, 0.33, 0.25], "core": [0.609, 0.47850004, 0.3625], "zoning": 0.4}, "spread": 0.12}
+                }
+            ],
+            "growth": {"domain": 0.05, "clustering": 0.4, "confluent": 1, "seed": 37},
+            "layering": {
+                "folds": [
+                    {
+                        "name": "major",
+                        "amplitude": 0.0192,
+                        "wavelength": 0.11,
+                        "hinge": 0.35,
+                        "persistence": 0.08,
+                        "vergence": 0.8,
+                        "roughness": 0.45,
+                        "octaves": 3
+                    },
+                    {
+                        "name": "minor",
+                        "amplitude": 0.080000006,
+                        "wavelength": 0.55,
+                        "hinge": 1.2,
+                        "persistence": 0.5,
+                        "bearing": 0.4,
+                        "vergence": 0.6,
+                        "roughness": 0.4,
+                        "octaves": 2
+                    }
+                ],
+                "beds": {"thickness": 1.0, "extent": 1.0},
+                "laminae": {
+                    "thickness": 0.008,
+                    "variation": 1.0,
+                    "correlation": 0.3,
+                    "extent": 24.0,
+                    "pinching": 1.0,
+                    "gradation": 0.35,
+                    "doublings": 6,
+                    "seed": 1
+                },
+                "inclination": 1.4,
+                "azimuth": 0.9,
+                "seed": 10
+            },
+            "foliation": {"contrast": 0.9, "coherence": 0.3},
+            "finish": {"roughness": 0.03, "swell_pitch": 0.02, "easing": 0.0002, "chip": 0.00015, "chipping": 0.12},
+            "banding": 1.0
+        },
+        "engineered_quartz": {
+            "phases": [
+                {
+                    "name": "quartz",
+                    "habit": {
+                        "share": 0.22,
+                        "size": 0.0028,
+                        "spread": 0.45,
+                        "nucleation": 0.2,
+                        "width": 0.8,
+                        "thickness": 0.6,
+                        "faceting": 1.0,
+                        "raggedness": 0.12
+                    },
+                    "mineral": {
+                        "base": "quartz",
+                        "body": {"rim": [0.46, 0.45, 0.43], "core": [0.66700006, 0.65250003, 0.62350005], "zoning": 0.4},
+                        "spread": 0.2
+                    }
+                },
+                {
+                    "name": "quartz_2",
+                    "habit": {
+                        "share": 0.28,
+                        "size": 0.0012,
+                        "spread": 0.4,
+                        "nucleation": 0.2,
+                        "width": 0.8,
+                        "thickness": 0.6,
+                        "faceting": 1.0,
+                        "raggedness": 0.12,
+                        "generation": 1
+                    },
+                    "mineral": {"base": "quartz", "body": {"rim": [0.6, 0.59, 0.57], "core": [0.87000006, 0.8555, 0.8265], "zoning": 0.4}, "spread": 0.12}
+                },
+                {
+                    "name": "pyroxene",
+                    "habit": {
+                        "share": 0.02,
+                        "size": 0.0009,
+                        "spread": 0.4,
+                        "nucleation": 0.2,
+                        "width": 0.8,
+                        "thickness": 0.6,
+                        "faceting": 1.0,
+                        "raggedness": 0.12,
+                        "generation": 1
+                    },
+                    "mineral": {"base": "pyroxene", "body": {"rim": [0.03, 0.03, 0.03]}}
+                },
+                {
+                    "name": "groundmass",
+                    "habit": {
+                        "share": 0.48,
+                        "size": 0.0001,
+                        "spread": 0.3,
+                        "nucleation": 0.7,
+                        "width": 0.9,
+                        "thickness": 0.8,
+                        "faceting": 0.2,
+                        "raggedness": 0.3,
+                        "generation": 2
+                    },
+                    "mineral": {"base": "groundmass", "body": {"rim": [0.7, 0.69, 0.66]}}
+                }
+            ],
+            "growth": {"confluent": 1, "seed": 41},
+            "finish": {"roughness": 0.03, "swell_pitch": 0.02, "easing": 0.0002, "chip": 0.00015, "chipping": 0.12}
+        }
+    }
+}

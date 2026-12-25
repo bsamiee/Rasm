@@ -21,7 +21,7 @@ auto rounds(const std::uint32_t wanted) -> std::uint32_t { return fold(Steps<mos
 auto rounds(const float wanted) -> std::uint32_t { return fold(Steps<most_rounds>(wanted), 0U, counted); }
 
 auto octaves(const Octaves spectrum) -> std::uint32_t {
-    return octave_fold(0U, metal_octaves_parameters{spectrum.detail, spectrum.roughness, spectrum.lacunarity}, [](const uint held, const auto) { return held + 1U; });
+    return octave_fold(0U, metal_octaves_parameters{.detail = spectrum.detail, .roughness = spectrum.roughness, .lacunarity = spectrum.lacunarity}, [](const uint held, const auto) { return held + 1U; });
 }
 
 auto octave_limit() -> std::uint32_t { return metal_octaves_limit_count; }

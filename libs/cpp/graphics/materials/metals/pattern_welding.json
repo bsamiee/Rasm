@@ -1,0 +1,35 @@
+{
+    "material_pattern_weld": {
+        "random": {
+            "billet": {
+                "folds": [{"name": "major", "amplitude": 0.004, "wavelength": 0.03, "hinge": 0.035, "persistence": 0.02, "roughness": 0.45, "octaves": 3}],
+                "beds": {"thickness": 0.0005, "variation": 0.35, "correlation": 0.2, "extent": 60.0, "pinching": 0.4, "doublings": 4, "seed": 1},
+                "laminae": {"thickness": 1.0, "extent": 1.0},
+                "seed": 1
+            },
+            "darkened": [0.13, 0.13, 0.14, 1.0],
+            "etch": 1.5e-05,
+            "undercut": 3e-05,
+            "roughness": 0.45
+        },
+        "raindrop": {
+            "billet": {
+                "folds": [
+                    {"name": "major", "amplitude": 0.005, "wavelength": 0.011, "hinge": 0.011, "persistence": 0.05, "cuspation": 0.5, "octaves": 1},
+                    {"name": "minor", "amplitude": 0.0015, "wavelength": 0.03, "hinge": 0.03, "persistence": 0.02, "roughness": 0.5, "octaves": 2}
+                ],
+                "beds": {"thickness": 0.00035, "variation": 0.25, "correlation": 0.2, "extent": 80.0, "pinching": 0.3, "doublings": 4, "seed": 2},
+                "laminae": {"thickness": 1.0, "extent": 1.0},
+                "seed": 2
+            },
+            "darkened": [0.13, 0.13, 0.14, 1.0],
+            "etch": 1.5e-05,
+            "undercut": 3e-05,
+            "roughness": 0.45
+        }
+    },
+    "material_pattern_welded_steel": {
+        "blade": {"steel": {"alloy": "nickel", "finish": "satin"}, "pattern": "random"},
+        "dial": {"steel": {"alloy": "stainless_steel", "finish": "mirror"}, "pattern": "raindrop"}
+    }
+}

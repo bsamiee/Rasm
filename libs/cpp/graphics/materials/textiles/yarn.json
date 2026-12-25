@@ -1,0 +1,62 @@
+{
+    "material_fiber": {
+        "cotton": { "diameter": 1.79e-5, "roughness": 0.42, "ior": 1.549, "passing": 0.1, "disorder": 0.22, "mottle": 0.06, "relief": 0.1, "clumping": 0.55, "tuft": 4.0, "run": 60.0, "roundness": 0.45 },
+        "flax": { "diameter": 1.8e-5, "roughness": 0.54, "ior": 1.551, "passing": 0.1, "disorder": 0.08, "mottle": 0.07, "relief": 0.08, "clumping": 0.6, "tuft": 4.0, "run": 140.0, "roundness": 0.4 },
+        "jute": { "diameter": 4.5e-5, "roughness": 0.6, "ior": 1.55, "passing": 0.06, "disorder": 0.26, "mottle": 0.16, "relief": 0.1, "clumping": 0.6, "tuft": 4.0, "run": 120.0, "roundness": 0.35 },
+        "wool": { "diameter": 2.5e-5, "roughness": 0.38, "ior": 1.55, "passing": 0.08, "disorder": 0.32, "mottle": 0.14, "relief": 0.12, "clumping": 0.5, "tuft": 4.0, "run": 40.0, "roundness": 0.5 },
+        "silk": { "diameter": 1.21e-5, "roughness": 0.11, "ior": 1.556, "passing": 0.15, "disorder": 0.015, "mottle": 0.03, "relief": 0.05, "clumping": 0.4, "tuft": 4.0, "run": 400.0, "roundness": 0.35 },
+        "polyester": { "diameter": 1.25e-5, "roughness": 0.22, "ior": 1.593, "passing": 0.2, "disorder": 0.03, "mottle": 0.03, "relief": 0.06, "clumping": 0.4, "tuft": 4.0, "run": 300.0, "roundness": 0.6 },
+        "pile": { "diameter": 1.85e-5, "roughness": 0.14, "ior": 1.593, "disorder": 0.12, "mottle": 0.08, "relief": 0.12, "clumping": 0.6, "tuft": 4.0, "run": 80.0, "roundness": 0.8 },
+        "carbon": { "diameter": 7e-6, "roughness": 0.2, "ior": 2.3, "disorder": 0.012, "mottle": 0.03, "relief": 0.05, "clumping": 0.4, "tuft": 4.0, "run": 800.0, "roundness": 0.4 }
+    },
+    "material_hairs": {
+        "lint": {
+            "strands": { "length": 0.005, "length_spread": 1.2, "width": 2e-5, "width_spread": 0.5, "depth": 1e-5, "curvature_spread": 900.0, "orientation_spread": 3.1416, "density": 0.004, "density_spread": 2.5, "taper": 0.3, "seed": 9 },
+            "fiber": "cotton",
+            "color": [0.7, 0.69, 0.66],
+            "paling": 0.8,
+            "lift": 0.0004,
+            "fuzz": 0.04,
+            "lie": 0.6,
+            "curl": 700.0
+        },
+        "cotton": {
+            "strands": { "length": 0.0016, "length_spread": 1.2, "width": 1.8e-5, "width_spread": 0.5, "depth": 9e-6, "curvature_spread": 1800.0, "orientation_spread": 3.1416, "density": 0.012, "density_spread": 2.5, "taper": 0.3, "seed": 9 },
+            "fiber": "cotton",
+            "color": [0.6, 0.6, 0.58],
+            "paling": 0.18,
+            "lift": 0.0003,
+            "fuzz": 0.12,
+            "lie": 0.5,
+            "curl": 1100.0
+        },
+        "wool": {
+            "strands": { "length": 0.0026, "length_spread": 1.2, "width": 2.5e-5, "width_spread": 0.5, "depth": 1.25e-5, "curvature_spread": 1500.0, "orientation_spread": 3.1416, "density": 0.05, "density_spread": 2.5, "taper": 0.3, "seed": 9 },
+            "fiber": "wool",
+            "color": [0.6, 0.57, 0.52],
+            "paling": 0.15,
+            "lift": 0.0008,
+            "fuzz": 0.32,
+            "lie": 0.4,
+            "curl": 900.0
+        },
+        "jute": {
+            "strands": { "length": 0.0035, "length_spread": 1.2, "width": 2.8e-5, "width_spread": 0.5, "depth": 1.75e-5, "curvature_spread": 900.0, "orientation_spread": 3.1416, "density": 0.03, "density_spread": 2.5, "taper": 0.3, "seed": 9 },
+            "fiber": "jute",
+            "color": [0.72, 0.58, 0.4],
+            "paling": 0.75,
+            "lift": 0.0006,
+            "fuzz": 0.2,
+            "lie": 0.5,
+            "curl": 350.0
+        }
+    },
+    "material_yarn": {
+        "jute": { "fiber": "jute", "color": [0.45, 0.295, 0.155], "blend": [0.5, 0.36, 0.2], "blend_share": 0.35, "diameter": 0.00098, "twist": 150.0, "unevenness": 0.1, "reach": 0.02, "drift": 5.3, "slubs": 2.0, "slub_length": 0.012, "slub_swell": 0.3, "looseness": 0.45, "shade": 0.05, "wander": 0.05 },
+        "linen": { "fiber": "flax", "color": [0.25, 0.4, 0.68], "diameter": 0.00031, "twist": 560.0, "unevenness": 0.2, "reach": 0.015, "drift": 5.3, "slubs": 5.0, "slub_length": 0.012, "slub_swell": 0.8, "looseness": 0.28, "shade": 0.05, "wander": 0.06 },
+        "tweed": { "fiber": "wool", "color": [0.62, 0.59, 0.52], "blend": [0.35, 0.25, 0.2], "blend_share": 0.06, "diameter": 0.00082, "plies": 2, "ply_press": 0.35, "ply_twist": -120.0, "twist": 180.0, "unevenness": 0.16, "reach": 0.012, "drift": 5.3, "looseness": 0.6, "shade": 0.05, "wander": 0.06 },
+        "worsted": { "fiber": "wool", "color": [0.3, 0.012, 0.015], "diameter": 0.00041, "plies": 2, "ply_press": 0.35, "ply_twist": -300.0, "twist": 440.0, "unevenness": 0.1, "reach": 0.012, "drift": 5.3, "looseness": 0.4, "shade": 0.05, "wander": 0.06 },
+        "cable_cotton": { "fiber": "cotton", "color": [0.7, 0.66, 0.57], "diameter": 0.00042, "plies": 2, "ply_press": 0.35, "ply_twist": -370.0, "twist": 550.0, "unevenness": 0.08, "reach": 0.012, "drift": 5.3, "looseness": 0.22, "shade": 0.03, "wander": 0.06 },
+        "aran": { "fiber": "wool", "color": [0.62, 0.57, 0.47], "diameter": 0.0021, "plies": 4, "ply_press": 0.35, "ply_twist": -90.0, "twist": 135.0, "unevenness": 0.07, "reach": 0.03, "drift": 5.3, "looseness": 0.3, "shade": 0.05, "wander": 0.06 }
+    }
+}

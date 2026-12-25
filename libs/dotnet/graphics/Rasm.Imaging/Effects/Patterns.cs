@@ -108,7 +108,7 @@ public sealed record ShapeStyle(Unicolour Outline, bool Inverted) {
     public float RoughnessFrequency { get; init; } = 2.5f;
 
     public NoiseBasis EdgeNoise { get; init; } =
-        new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, Octaves.Create(15f, 0.9f, 2f), 1.9f, Fractal.RidgedMultifractal, 0f, 74.5f));
+        new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Four, Octaves.Create(15f, 0.9f, 2f, default), 1.9f, Fractal.RidgedMultifractal, 0f, 74.5f));
 
     internal float Band(PixelExtent extent) => Feather.Map(feather => DistanceField.Band(feather, extent)).IfNone(1f) / extent.ShortSide;
 

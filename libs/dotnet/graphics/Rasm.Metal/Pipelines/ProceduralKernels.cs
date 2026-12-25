@@ -32,6 +32,11 @@ internal static class ProceduralKernels {
             Reprojection projected => Reprojections.Encode(projected, generated.Extent),
             Finishing finishing => EffectKernels.Encode(finishing, generated.Extent),
             Drafting drawing => EffectKernels.Encode(drawing),
+            ProceduralField.AirTable table => Atmospheres.Encode(table),
+            ProceduralField.ClearSky sky => Atmospheres.Encode(sky, generated.Extent),
+            ProceduralField.CloudDeck clouds => Atmospheres.Encode(clouds, generated.Extent),
+            ProceduralField.AirLayer air => Atmospheres.Encode(air, generated.Extent),
+            ProceduralField.Slice slice => Atmospheres.Encode(slice, generated.Extent),
             Shading shade => EffectKernels.Encode(shade, generated.Extent),
             Matching match => ColorMatching.Encode(match, generated.Extent),
             Printing print => Impressions.Encode(print, generated.Extent),
@@ -46,6 +51,7 @@ internal static class ProceduralKernels {
             ProceduralField.Starfield { Settings: var sky, Stars: var stars } starfield =>
                 from nebula in sky.UsesNebulaNoise ? sky.Nebula.Parameters(stars.Elements.Time) : default(metal_noise_source_parameters)
                 from dust in (sky.Dust > 0f ? sky.DustNoise : default).Traverse(source => source.Parameters(stars.Elements.Time)).As()
+                from visits in Populations.Visits(starfield)
                 let shutter = (float)sky.Shutter.TotalSeconds
                 select (Work)Dispatch(bind => new Starfield_layer {
                     stars = new metal_star_parameters {
@@ -62,7 +68,7 @@ internal static class ProceduralKernels {
                     dust_mask = starfield.DustMask.Map(bind).IfNone(default(metal_table_texture)), dust_band = sky.DustBand,
                     extinction = sky.Extinction, nebula_power = sky.NebulaPower, nebula_alignment = sky.NebulaAlignment, dust_alignment = sky.DustAlignment,
                 }, [ColorKernels.Table([.. starfield.StarColors.Samples, .. starfield.NebulaColors.Samples], starfield.Encoding.Transfer)],
-                    taps: stars.Cells + nebula.Units + dust.Map(static held => held.Units).IfNone(0L)),
+                    taps: visits + nebula.Units + dust.Map(static held => held.Units).IfNone(0L)),
             ProceduralField.InstrumentSpread { Instrument: var pupil } => new Work.Kernel(Parameters.Of(new star_instrument {
                 wavelength = pupil.Bands * 1e-9f, bandwidth = pupil.Bandwidth, aperture = (float)pupil.Aperture.Meters, obstruction = pupil.Obstruction,
                 edge_angle = (float)pupil.EdgeAngle.Radians, edges = (uint)pupil.Edges, vanes = (uint)pupil.Vanes, vane_width = (float)pupil.VaneWidth.Meters,
@@ -74,11 +80,13 @@ internal static class ProceduralKernels {
                 depth = lamp.Depth, position = lamp.Position, octaves = lamp.Flutter.Parameters(), seed = lamp.Seed.Parameters(),
             }, [], taps: 2L * lamp.Flutter.Parameters().Folds),
             ProceduralField.ScatterSites sites => Work.Draw((sites, generated.Extent), new TensorImage(generated.Extent), Populations.Relaxed),
-            ProceduralField.PopulationLayer population => population.Outline.Match(
-                Some: outline => Interpreted(population, outline, Matrix3x2.Identity, program => Parameters.Of(bind => Populations.Layer(population, plane => bind(plane), program)),
-                    population.Points.Cells, [ColorKernels.Table(population.Colors.Samples.AsSpan(), population.Encoding.Transfer)]),
-                None: () => Dispatch(bind => Populations.Layer(population, bind, default), [ColorKernels.Table(population.Colors.Samples.AsSpan(), population.Encoding.Transfer)],
-                    taps: population.Points.Cells)),
+            ProceduralField.PopulationLayer population =>
+                from visits in Populations.Visits(population)
+                let colors = ColorKernels.Table([.. population.Colors.Samples, Vector4.Zero], population.Encoding.Transfer)
+                from work in population.Outline.Match(
+                    Some: outline => Interpreted(population, outline, Matrix3x2.Identity, program => Parameters.Of(bind => Populations.Layer(population, plane => bind(plane), program)), visits, [colors]),
+                    None: () => Dispatch(bind => Populations.Layer(population, bind, default), [colors], taps: visits))
+                select work,
             ProceduralField.SkyProfile profile => Skies.Encode(profile, generated.Extent),
             ProceduralField.SkyKey sky => Skies.Encode(sky, generated.Extent),
             ProceduralField.LevelKey level => Fault.Unless(level.Softness is >= 0f and < float.PositiveInfinity, ImagingReason.Range, level.Softness)
@@ -227,7 +235,7 @@ internal static class ProceduralKernels {
                 from bend in layer.Warp is 0f ? default(metal_noise_source_parameters) : (layer.Source with { Basis = layer.WarpBasis }).Parameters(layer.Time)
                 let vortex = layer.Vortex.IfNone(static () => VortexField.Default with { Radius = ShortSideLength.Create(0f) })
                 select (Work)Dispatch(
-                    bind => new Cloud_layer {
+                    bind => new Cloud_picture {
                         colors = bind(ColorKernels.Table(layer.Colors.Samples.AsSpan(), layer.Encoding.Transfer)),
                         glow = layer.Glow.Map(ramp => bind(ColorKernels.Table(ramp.Samples.AsSpan(), layer.Encoding.Transfer))).IfNone(default(metal_table_texture)),
                         noise = noise, bend = bend, frame = layer.Frame, seed = layer.Seed.Parameters(), bend_reach = layer.Warp,
@@ -350,7 +358,7 @@ internal static class ProceduralKernels {
         return (mosaic.Sites switch {
             NoiseBasis.Voronoi { Noise: { Smoothness: 0f, Octaves.Detail: 0f } sites }
                 when mosaic.Pitch >= 1f && sites.Dimensions == NoiseDimensions.Two && sites.Feature == VoronoiFeature.F1 => SiteMeans(sites),
-            NoiseBasis.Perlin or NoiseBasis.Voronoi or NoiseBasis.Gabor or NoiseBasis.Magic or NoiseBasis.Wave or NoiseBasis.White =>
+            NoiseBasis.Perlin or NoiseBasis.Voronoi or NoiseBasis.Gabor or NoiseBasis.Magic or NoiseBasis.Wave or NoiseBasis.White or NoiseBasis.Shard =>
                 ProceduralField.CellMeans.Fit(mosaic.Input, extent, mosaic.Pitch, mosaic.Pitch).Map(static mean => (Mean: (PixelPass)mean, Search: 1L)),
         }).Map<Work>(averages => Dispatch(parameters, [mosaic.Input, averages.Mean, ColorKernels.Table(mosaic.Encoding, mosaic.GroutColor)], averages.Search));
 

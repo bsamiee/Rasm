@@ -1,0 +1,24 @@
+{
+    "material_dye": {
+        "indigo": {"color": [0.016, 0.026, 0.075], "depth": 0.6, "mottling": 0.15, "reach": 0.2, "seed": 1},
+        "madder": {"color": [0.35, 0.03, 0.018], "depth": 0.8, "mottling": 0.12, "reach": 0.25, "seed": 2},
+        "weld": {"color": [0.72, 0.47, 0.03], "depth": 0.8, "mottling": 0.12, "reach": 0.25, "seed": 3},
+        "walnut": {"color": [0.075, 0.03, 0.011], "depth": 0.45, "absorption": 0.7, "mottling": 0.2, "reach": 0.12, "seed": 4}
+    },
+    "material_fading": {
+        "washed": {"undyed": [0.62, 0.6, 0.54], "exposure": 0.7, "rubbing": 1.4, "crest": 0.00012, "unevenness": 0.3, "reach": 0.05, "seed": 1},
+        "sunlit": {"undyed": [0.62, 0.58, 0.48], "exposure": 1.5, "rubbing": 0.1, "crest": 0.0002, "unevenness": 0.35, "reach": 0.6, "seed": 2}
+    },
+    "material_stain": {
+        "coffee": {
+            "color": [0.34, 0.17, 0.06],
+            "spacing": 0.12,
+            "size": 0.035,
+            "strength": 0.25,
+            "tide": 0.7,
+            "rim": 0.0012,
+            "raggedness": 0.18,
+            "seed": 6
+        }
+    }
+}

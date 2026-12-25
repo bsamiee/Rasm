@@ -589,7 +589,7 @@ extension NoiseSourceParameters {
 
 extension FogLayer {
     public init(
-        lens: ProjectionParameters, visibilityMeters: Float = 300, startsAtMeters: Float = 10, endsAtMeters: Float = .infinity, density: Float = 1, least: Float = 0, scaleHeightMeters: Float? = nil,
+        view: DepthView, visibilityMeters: Float = 300, startsAtMeters: Float = 10, endsAtMeters: Float = .infinity, density: Float = 1, least: Float = 0, scaleHeightMeters: Float? = nil,
         up: SIMD3<Float> = SIMD3(0, 1, 0), sun: SIMD3<Float> = SIMD3(0, 1, 0), sunGlow: Float = 0, forward: Float = 0.76, variation: Float = 0, noise: NoiseSourceParameters? = nil, seed: UInt32 = 0
     ) throws(RenderingError) {
         let height = scaleHeightMeters ?? .infinity
@@ -598,14 +598,14 @@ extension FogLayer {
         try RenderingError.require(
             visibilityMeters.isFinite && visibilityMeters > 0 && height > 0 && vertical.isFinite && vertical > 0 && sunGlow.isFinite && sunGlow >= 0 && (sunGlow == 0 || (solar.isFinite && solar > 0))
                 && forward > -1 && forward < 1 && density >= 0 && (-1...1).contains(least), .parameters)
-        let extent = SIMD2(Float(lens.width), Float(lens.height))
+        let extent = SIMD2(Float(view.camera.lens.width), Float(view.camera.lens.height))
         let side = max(1, extent.min())
         let frame = PackedFloat3x2(rows: (SIMD2(1 / side, 0), SIMD2(0, -1 / side), SIMD2(-extent.x, extent.y) / (2 * side)))
         let normal = up / vertical
         let light = sunGlow > 0 ? sun / solar : .zero
         self.init(
-            density: .init(coverage: .init(), value: density, least: least), lens: lens, noise: noise ?? .field(octaves: 4, roughness: 0.2), frame: frame,
-            seed: .init(seed: Int32(bitPattern: seed), period: 0, stream: SeedStream.fog.rawValue), start: startsAtMeters, extinction: log(20) / visibilityMeters, cutoff: endsAtMeters,
+            density: .init(coverage: .init(), value: density, least: least), view: view, noise: noise ?? .field(octaves: 4, roughness: 0.2), frame: frame,
+            seed: SeedParameters(seed: Int32(bitPattern: seed), period: 0, stream: FogLayer.self), start: startsAtMeters, extinction: log(20) / visibilityMeters, cutoff: endsAtMeters,
             variation: variation, falloff: 1 / height, up: .init(x: normal.x, y: normal.y, z: normal.z), sun: .init(x: light.x, y: light.y, z: light.z), glow: sunGlow, forward: forward)
     }
 }

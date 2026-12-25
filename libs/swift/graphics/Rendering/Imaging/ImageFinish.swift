@@ -90,6 +90,30 @@ extension JPEGColorSpace {
     public var minimumCodedUnit: SIMD2<Int> { SIMD2(8 << Int(rawValue >> 8 & 3), 8 << Int(rawValue >> 12 & 3)) }
 }
 
+// --- [THRESHOLDS] ----------------------------------------------------------------------
+
+extension NoiseMaskParameters: ImageKernel {
+    public static let function = "noise_mask_values"
+
+    public func passes(into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        let (texels, most) = (target.width * target.height, Int(NoiseMaskLimit.texels.rawValue))
+        try RenderingError.require(texels <= most, .capacity(texels, limit: most))
+        try RenderingError.require(frames > 0 && target.height % Int(max(frames, 1)) == 0 && spread.isFinite && spread > 0 && persistence.isFinite && persistence > 0, .parameters)
+        let steps = min(max(Int(NoiseMaskLimit.visits.rawValue) / texels, 1), Int(NoiseMaskLimit.steps.rawValue))
+        let ranks = try ImageGPU.surface(target)
+        func round(from first: Int) -> Self {
+            var record = self
+            (record.first, record.steps) = (UInt32(first), UInt32(steps))
+            return record
+        }
+        let ranked = stride(from: 0, to: texels, by: steps).map { first in
+            ImageGPU.kernel(
+                "noise_mask_ranks", into: ranks, buffers: [.value(round(from: first))], grid: .cooperative(MTLSize(width: 1, height: 1, depth: 1), simdgroups: 8))
+        }
+        return ranked + [ImageGPU.kernel(Self.function, into: target, reading: [ranks], buffers: [.value(round(from: 0))])]
+    }
+}
+
 // --- [DAMAGE] --------------------------------------------------------------------------
 
 extension GlitchParameters: ImageKernel {

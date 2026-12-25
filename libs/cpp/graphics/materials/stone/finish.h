@@ -42,21 +42,6 @@ typedef struct ROLE(finish, 0.1F) material_stone_finish {
     STAGE
 } material_stone_finish;
 
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET material_slabs material_slabs_single = {.kerf = 0.024F};
-PRESET material_slabs material_slabs_bookmatched = {.extent = {1.6F, 3.2F}, .mirrored = {1.0F, 0.0F}, .kerf = 0.024F};
-PRESET material_slabs material_slabs_quadmatched = {.extent = {1.5F, 1.5F}, .mirrored = {1.0F, 1.0F}, .kerf = 0.024F};
-PRESET material_slabs material_slabs_running = {.extent = {1.6F, 3.2F}, .kerf = 0.024F};
-PRESET material_slabs material_slabs_tiles = {.extent = {0.6F, 0.6F}, .kerf = 0.3F};
-
-PRESET material_stone_finish material_stone_finish_polished = {.roughness = 0.03F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F};
-PRESET material_stone_finish material_stone_finish_honed = {.roughness = 0.42F, .relief = 0.05F, .swell_pitch = 0.02F, .bruising = 0.25F, .easing = 0.0002F};
-PRESET material_stone_finish material_stone_finish_sawn = {.roughness = 0.62F, .relief = 0.1F, .swell_pitch = 0.05F, .saw = {.pitch = 0.004F, .depth = 8.0e-5F, .radius = 0.6F}, .bruising = 1.0F, .easing = 0.0002F};
-PRESET material_stone_finish material_stone_finish_leathered = {.roughness = 0.30F, .relief = 1.0F, .wear = 0.0005F, .swell = 0.0004F, .swell_pitch = 0.012F, .bruising = 0.1F, .easing = 0.0006F};
-PRESET material_stone_finish material_stone_finish_flamed = {.roughness = 0.62F, .relief = 0.6F, .wear = 0.0003F, .swell = 0.0005F, .swell_pitch = 0.008F, .bruising = 1.2F, .easing = 0.0003F, .fracture = 0.45F};
-PRESET material_stone_finish material_stone_finish_bush_hammered = {.roughness = 0.75F, .relief = 1.0F, .wear = 0.0003F, .swell = 0.0012F, .swell_pitch = 0.006F, .blows = 2.0F, .bruising = 2.0F, .easing = 0.0004F, .fracture = 0.9F};
-
 #ifdef __METAL_VERSION__
 
 #include "../structure/fractures.h"

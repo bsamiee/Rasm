@@ -1,0 +1,171 @@
+{
+    "material_lava": {
+        "ropy": {
+            "crust": {
+                "sand": {
+                    "color": [
+                        0.035,
+                        0.032,
+                        0.032
+                    ],
+                    "dark": [
+                        0.012,
+                        0.011,
+                        0.012
+                    ],
+                    "opacity": 0.6,
+                    "size": 0.003,
+                    "share": 0.22,
+                    "relief": -0.5,
+                    "raggedness": 0.15,
+                    "roughness": 0.7,
+                    "halvings": 3,
+                    "seed": 11
+                },
+                "color": [
+                    0.028,
+                    0.026,
+                    0.027
+                ],
+                "porosity": 0.25,
+                "relief": 0.0006,
+                "pitch": 0.012,
+                "persistence": 0.55,
+                "mottle": 0.12,
+                "patch": 0.08,
+                "marbling": 0.6,
+                "roughness": 0.42,
+                "seed": 12
+            },
+            "swell": {
+                "amplitude": 0.05,
+                "reach": 0.9,
+                "hurst": 0.8,
+                "ductility": 1.0
+            },
+            "folds": {
+                "wavelength": 0.075,
+                "index": 4.5,
+                "repose": 0.95,
+                "wind": 1.2,
+                "run": 5.0,
+                "spread": 0.12,
+                "seed": 13
+            },
+            "drag": 0.14,
+            "lobe": 0.7,
+            "core": 293.0,
+            "skin": 293.0,
+            "seed": 14
+        },
+        "glowing": {
+            "crust": {
+                "sand": {
+                    "color": [
+                        0.03,
+                        0.027,
+                        0.026
+                    ],
+                    "dark": [
+                        0.01,
+                        0.009,
+                        0.009
+                    ],
+                    "opacity": 0.6,
+                    "size": 0.006,
+                    "share": 0.3,
+                    "relief": -0.5,
+                    "raggedness": 0.2,
+                    "roughness": 0.8,
+                    "halvings": 3,
+                    "seed": 21
+                },
+                "color": [
+                    0.022,
+                    0.02,
+                    0.02
+                ],
+                "porosity": 0.3,
+                "relief": 0.0025,
+                "pitch": 0.04,
+                "persistence": 0.58,
+                "mottle": 0.15,
+                "patch": 0.15,
+                "marbling": 0.6,
+                "roughness": 0.75,
+                "seed": 22
+            },
+            "swell": {
+                "amplitude": 0.035,
+                "reach": 0.5,
+                "hurst": 0.75,
+                "ductility": 0.7
+            },
+            "cracks": {
+                "filling": {
+                    "body": {
+                        "color": [
+                            0.05,
+                            0.03,
+                            0.025
+                        ],
+                        "roughness": 0.5,
+                        "ior": 1.6,
+                        "relief": -0.02
+                    },
+                    "opacity": 1.0,
+                    "batter": 0.5
+                },
+                "walls": {
+                    "amplitude": 0.02,
+                    "reach": 0.15,
+                    "hurst": 0.7,
+                    "ductility": 0.35
+                },
+                "across": 0.35,
+                "along": 0.35,
+                "turn": 0.4,
+                "spread": 0.7,
+                "bend": 0.4,
+                "share": 1.0,
+                "aperture": 0.009,
+                "aperture_spread": 0.7,
+                "scaling": 0.8,
+                "divisions": 6,
+                "division": 0.88,
+                "rounding": 0.05,
+                "seed": 23
+            },
+            "core": 1380.0,
+            "skin": 480.0,
+            "cooling": 0.006,
+            "seed": 24
+        },
+        "crusting": {
+            "base": "ropy",
+            "folds": {
+                "wavelength": 0.05,
+                "index": 7.0,
+                "run": 12.0,
+                "spread": 0.06,
+                "wind": 1.5708
+            },
+            "drag": 0.09,
+            "lobe": 0.45,
+            "skin": 700.0,
+            "core": 1250.0,
+            "stretching": 0.5,
+            "seed": 34,
+            "crust": {
+                "pitch": 0.02
+            }
+        },
+        "molten": {
+            "base": "crusting",
+            "skin": 1000.0,
+            "core": 1400.0,
+            "stretching": 0.75,
+            "seed": 35
+        }
+    }
+}

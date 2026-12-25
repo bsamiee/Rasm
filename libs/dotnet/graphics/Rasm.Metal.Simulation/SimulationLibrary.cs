@@ -1,9 +1,11 @@
 using System.Resources;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
+using System.Text;
 using Metal;
 using Microsoft.Win32.SafeHandles;
 using ObjCRuntime;
+using Rasm.Imaging.Shading;
 using Rasm.Metal.Commands;
 
 namespace Rasm.Metal.Simulation;
@@ -95,6 +97,49 @@ public sealed unsafe class SimulationLibrary : SafeHandleZeroOrMinusOneIsInvalid
                 }, picture);
         });
 
+    public IO<Unit> Draw(AtmospherePicture picture)
+        => IO.lift(() => {
+            lock (Gate)
+                return Called(error => {
+                    simulation_atmosphere stated = new() {
+                        scene = picture.Scene,
+                        sky = Pointer(picture.Sky),
+                        clouds = Pointer(picture.Clouds),
+                        radiance = Pointer(picture.Radiance),
+                        transmission = Pointer(picture.Transmission),
+                        sunlight = Pointer(picture.Sunlight),
+                        panorama = Pointer(picture.Panorama),
+                        depth = Pointer(picture.Depth),
+                    };
+                    simulation_status status = NativeMethods.simulation_atmosphere_draw(Native, &stated, error);
+                    GC.KeepAlive(picture);
+                    return status;
+                }, picture);
+        });
+
+    public IO<Unit> Draw(FogPicture picture)
+        => IO.lift(() => {
+            metal_local_light[] lamps = picture.Lamps.ToArray();
+            lock (Gate)
+                return Called(error => {
+                    fixed (metal_local_light* first = lamps) {
+                        simulation_fog stated = new() {
+                            fog = picture.Fog,
+                            lamps = first,
+                            lamp_count = (nuint)lamps.Length,
+                            density = Pointer(picture.Density),
+                            depth = Pointer(picture.Depth),
+                            sunward = Pointer(picture.Sunward),
+                            radiance = Pointer(picture.Radiance),
+                            transmission = Pointer(picture.Transmission),
+                        };
+                        simulation_status status = NativeMethods.simulation_fog_draw(Native, &stated, error);
+                        GC.KeepAlive(picture);
+                        return status;
+                    }
+                }, picture);
+        });
+
     // --- [POTENTIAL]
 
     public IO<Unit> Solve(PotentialPicture picture)
@@ -147,7 +192,7 @@ public sealed unsafe class SimulationLibrary : SafeHandleZeroOrMinusOneIsInvalid
     }
 
     private static Option<Error> Cause(simulation_error* error)
-        => error is null ? None : Some(Error.New(Marshal.PtrToStringUTF8((nint)NativeMethods.simulation_error_message_read(error)) ?? ""));
+        => error is null ? None : Some(Error.New(Encoding.UTF8.GetString(MemoryMarshal.CreateReadOnlySpanFromNullTerminated((byte*)NativeMethods.simulation_error_message_read(error)))));
 
     internal static void* Pointer(INativeObject held) => (void*)(nint)held.Handle;
 
@@ -157,8 +202,6 @@ public sealed unsafe class SimulationLibrary : SafeHandleZeroOrMinusOneIsInvalid
 // --- [SOLVERS]
 
 public abstract unsafe class SolverState : SafeHandleZeroOrMinusOneIsInvalid {
-    private protected delegate T Reading<out T>(nint state);
-
     private readonly SimulationLibrary _library;
 
     private protected SolverState(SimulationLibrary library, nint state) : base(ownsHandle: true) {
@@ -176,7 +219,7 @@ public abstract unsafe class SolverState : SafeHandleZeroOrMinusOneIsInvalid {
         return true;
     }
 
-    private protected T Read<T>(Reading<T> read) {
+    private protected T Read<T>(Func<nint, T> read) {
         bool held = false;
         try {
             DangerousAddRef(ref held);
@@ -188,5 +231,5 @@ public abstract unsafe class SolverState : SafeHandleZeroOrMinusOneIsInvalid {
         }
     }
 
-    private protected Option<T> Shared<T>(Reading<nint> read) where T : class, INativeObject => Read(state => Optional(Runtime.GetINativeObject<T>(read(state), owns: false)));
+    private protected Option<T> Shared<T>(Func<nint, nint> read) where T : class, INativeObject => Read(state => Optional(Runtime.GetINativeObject<T>(read(state), owns: false)));
 }

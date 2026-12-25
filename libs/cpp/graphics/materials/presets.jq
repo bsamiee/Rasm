@@ -9,7 +9,7 @@ def number($field; $place): if type != "number" then refused($place; "is \(tojso
 def constant($book; $kind): type == "string" and $book.constants[$kind][.] == true;
 
 def formed($book; $record; $place; $node): . as $held
-    | ($node | if type == "string" then {base: .} else . end) as $node
+    | ($node | if type == "string" then {base: .} elif type == "object" then . else refused($place; "is \(tojson), neither a preset of \($record) nor its values") end) as $node
     | reduce ($node | del(.base, .source) | to_entries[]) as $stated (
         if $node.base == null and $held.constant? != null then refused($place; "changes \($held.constant), a measured constant")
         elif $node.base == null then $held // {}
@@ -26,7 +26,7 @@ def formed($book; $record; $place; $node): . as $held
             elif $field.lanes != null then $value | if constant($book; $field.type) then {constant: .} elif type == "array" and (length == $field.lanes or ($field.count != null and length < $field.lanes)) then map(number($field; $at)) else refused($at; "needs \($field.lanes) numbers, not \($value | tojson)") end
             elif $field.count == null then formed($book; $field.type; $at; $value)
             elif $value | type == "array" then (. // []) as $before | $value | if length > $field.count then refused($at; "has \(length) entries, \($field.count) fit") else . end
-                | to_entries | map(.key as $index | .value as $entry | first($before[] | select(.name != null and .name == $entry.name)) // null | formed($book; $field.type; "\($at).\($entry.name // $index)"; $entry))
+                | to_entries | map(.key as $index | (.value | if type == "string" then {base: .} else . end) as $entry | first($before[] | select(.name != null and .name == $entry.name?)) // null | formed($book; $field.type; "\($at).\($entry.name? // $index)"; $entry))
             else reduce ($value | to_entries[]) as $entry (.; (map(.name) | index([$entry.key])) as $index | if $index == null then refused($at; "has no entry \($entry.key)") else .[$index] |= formed($book; $field.type; "\($at).\($entry.key)"; $entry.value) end)
             end);
 

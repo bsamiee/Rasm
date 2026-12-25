@@ -12,7 +12,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum { population_batch = 32, population_visits = 4096 };
+enum { population_batch = 32 };
 
 typedef struct population_element {
     uint32_t draw MEANING("Four uniform draws of 16 bits. The first two follow rank as far as the population ties tint and phase to it")[2];
@@ -95,8 +95,8 @@ static_assert(sizeof(population_emission) == 688U && alignof(population_emission
 static_assert(sizeof(population_draw) == 20U && alignof(population_draw) == 4U);
 static_assert(sizeof(population_relaxation) == 16U && alignof(population_relaxation) == 4U);
 static_assert(sizeof(population_lens) == 52U && alignof(population_lens) == 4U);
-static_assert(sizeof(population_sprite) == 320U && alignof(population_sprite) == 4U);
-static_assert(sizeof(Population_layer) == 960U && alignof(Population_layer) == 8U);
+static_assert(sizeof(population_sprite) == 344U && alignof(population_sprite) == 4U);
+static_assert(sizeof(Population_layer) == 984U && alignof(Population_layer) == 8U);
 
 #ifdef __METAL_VERSION__
 

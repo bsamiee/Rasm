@@ -1,0 +1,10 @@
+{
+    "material_mixture": {
+        "even": {"share": 0.5},
+        "patches": {"share": 0.5, "contrast": 0.9, "relief": 200.0}
+    },
+    "material_layer": {
+        "film": {"share": 1.0, "thickness": 0.0001},
+        "fill": {"share": 1.0, "thickness": -0.003, "leveling": 1.0, "blend": 0.0005}
+    }
+}

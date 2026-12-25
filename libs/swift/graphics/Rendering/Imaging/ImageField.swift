@@ -209,7 +209,7 @@ extension CloudLayer {
             .parameters)
         return [
             try ImageGPU.pass(
-                self, function: "cloud_layer", into: target, attaching: [(\.colors, colors.texture), (\.glow, glow?.texture), (\.cover.coverage, cover)])
+                self, function: "cloud_picture", into: target, attaching: [(\.colors, colors.texture), (\.glow, glow?.texture), (\.cover.coverage, cover)])
         ]
     }
 }

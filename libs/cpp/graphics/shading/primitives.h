@@ -45,6 +45,11 @@ typedef struct simd_float2 {
     float y;
 } simd_float2;
 
+typedef struct simd_uint2 {
+    alignas(2U * sizeof(uint32_t)) uint32_t x;
+    uint32_t y;
+} simd_uint2;
+
 typedef struct simd_float3 {
     alignas(4U * sizeof(float)) float x;
     float y;
@@ -270,7 +275,7 @@ struct Steps {
     uint count = Most;
 
     constexpr Steps() = default;
-    explicit constexpr Steps(const uint wanted) : count(wanted < Most ? wanted : Most) {}
+    explicit constexpr Steps(const uint wanted) : count(wanted < Most ? wanted : wanted <= 0x7FFFFFFFU ? Most : 0U) {}
     explicit constexpr Steps(const float wanted) : Steps(wanted >= 1.0F ? wanted < float(Most) ? uint(wanted) : Most : 0U) {}
 };
 

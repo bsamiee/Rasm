@@ -76,7 +76,7 @@ static inline auto ruggedness(const Surface_location at, const float3 pitch, con
     const float finer = safe_div(metal::powr(growth, drawable + 1.0F) - metal::powr(growth, octaves + 1.0F), growth - 1.0F, drawable - octaves);
     const float kept = 1.0F - metal::powr(persistence, octaves + 1.0F);
     const float whole = kept * metal::sqrt((1.0F + persistence) / (1.0F - persistence)) / noise_deviation;
-    const Dual<2> drawn = along(fbm(seed, {octaves, persistence, 2.0F}).scaled(1.0F / pitch)(at), at) * whole;
+    const Dual<2> drawn = along(fbm(seed, {.detail = octaves, .roughness = persistence, .lacunarity = 2.0F}).scaled(1.0F / pitch)(at), at) * whole;
     return drawn + scaled.hidden(2.0F * steepness * (1.0F - lasting) * finer);
 }
 

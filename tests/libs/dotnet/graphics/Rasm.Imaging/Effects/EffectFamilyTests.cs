@@ -25,7 +25,7 @@ namespace Rasm.Imaging.Tests.Effects;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class EffectFamilyTests(Fixtures fixtures) {
-    private static readonly JsonSerializerOptions s_fields = new() { IncludeFields = true };
+    private static readonly JsonSerializerOptions s_fields = new(JsonSerializerOptions.Strict) { IncludeFields = true };
 
     // --- [SIGNALS]
 

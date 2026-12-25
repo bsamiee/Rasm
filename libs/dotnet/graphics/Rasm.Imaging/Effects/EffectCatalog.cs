@@ -29,6 +29,8 @@ public sealed class EffectCatalog {
             ["stars", "night sky", "nebula", "cosmos"], static (Starfield state) => state.StarExposure) with { Exposure = 0f, Where = Coverage.Sky },
         Registered("a65107ea-d4f1-4b61-ac09-b74d67ba8935", EffectStage.SceneLight, EffectFamily.Atmosphere,
             ["haze", "mist", "atmosphere", "aerial"], static (Fog state) => state.Amount) with { Exposure = 0f },
+        Registered("02b3f7af-ac4c-4df2-a65c-9ace3c5e2af8", EffectStage.SceneLight, EffectFamily.Atmosphere,
+            ["sun", "clouds", "horizon", "daylight", "aerial perspective"], static (Sky state) => state.Haze),
         Registered("77743df8-86ad-48bc-b60a-a08a5dc51818", EffectStage.SceneLight, EffectFamily.Atmosphere,
             ["clouds", "smoke", "perlin", "voronoi"], static (NoiseTexture state) => state.Warp) with { Exposure = 0f },
         Registered("36ac0f92-c557-4d37-a728-cb2249510efe", EffectStage.SceneLight, EffectFamily.Atmosphere,

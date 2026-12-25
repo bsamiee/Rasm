@@ -20,23 +20,30 @@ public readonly record struct HashSeed(int Seed, uint Period, uint Stream) {
     public float Swing => 2f * XxHash32.HashToUInt32(MemoryMarshal.AsBytes<HashSeed>([this])) / uint.MaxValue - 1f;
 }
 
+public readonly record struct OctaveSlope(
+    [property: Description("How far steep ground below flattens an octave, which leaves ridges crisp and valleys smooth")] float Damping,
+    [property: Description("How far an octave slides along the slope below it")] float Advection,
+    [property: Description("Turn of an octave against the one below it")] Angle Turn);
+
 [ComplexValueObject]
 [ValidationError<Fault<ImagingReason>>]
 public sealed partial class Octaves {
     public float Detail { get; }
     public float Roughness { get; }
     public float Lacunarity { get; }
+    public OctaveSlope Slope { get; }
 
     internal int Count => Roughness is 0f ? 1 : (int)float.Ceiling(Detail) + 1;
 
     internal Seq<(double Weight, double Amplitude)> Spectrum
         => toSeq(Range(0, Count)).Map(octave => (double.Min(1d, Detail - octave + 1d), double.Pow(Roughness, octave)));
 
-    static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref float detail, ref float roughness, ref float lacunarity)
+    static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref float detail, ref float roughness, ref float lacunarity, ref OctaveSlope slope)
         => validationError = detail is >= 0f and <= 15f && roughness is >= 0f and <= 1f && lacunarity is > 0f and <= 1000f
+            && slope.Damping is >= 0f and <= 100f && slope.Advection is >= -10f and <= 10f && double.Abs(slope.Turn.Radians.ToDouble()) <= double.Tau
             && (roughness is 0f || float.IsFinite(float.Pow(lacunarity, float.Ceiling(detail))))
             ? null
-            : Fault.Of(ImagingReason.Range, (detail, roughness, lacunarity));
+            : Fault.Of(ImagingReason.Range, (detail, roughness, lacunarity, slope));
 }
 
 [SmartEnum<int>]
@@ -147,7 +154,7 @@ public sealed partial class PerlinNoise {
     public float Gain { get; }
 
     public Fin<PerlinNoise> WithRoughness(float roughness)
-        => Octaves.TryCreate(Octaves.Detail, roughness, Octaves.Lacunarity, out Octaves? octaves, out Fault<ImagingReason>? error)
+        => Octaves.TryCreate(Octaves.Detail, roughness, Octaves.Lacunarity, Octaves.Slope, out Octaves? octaves, out Fault<ImagingReason>? error)
             && TryCreate(Dimensions, octaves, Distortion, Fractal, Offset, Gain, out PerlinNoise? changed, out error) ? changed : error;
 
     static partial void ValidateFactoryArguments(
@@ -191,16 +198,33 @@ public sealed partial class WaveNoise {
             : Fault.Of(ImagingReason.Range, (distortion, phase, detailScale));
 }
 
+[ComplexValueObject]
+[ValidationError<Fault<ImagingReason>>]
+public sealed partial class ShardNoise {
+    public NoiseDimensions Dimensions { get; }
+    public Octaves Octaves { get; }
+    public float Distortion { get; }
+    public float Sharpness { get; }
+    public int Count { get; }
+
+    static partial void ValidateFactoryArguments(
+        ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref float distortion, ref float sharpness, ref int count)
+        => validationError = float.IsFinite(distortion) && sharpness is >= 0.015625f and <= 1000f && count is >= 1 and <= (int)metal_noise_limit.shards
+            ? null
+            : Fault.Of(ImagingReason.Range, (dimensions, octaves, distortion, sharpness, count));
+}
+
 [JsonDerivedType(typeof(Perlin), nameof(Perlin))]
 [JsonDerivedType(typeof(Voronoi), nameof(Voronoi))]
 [JsonDerivedType(typeof(Gabor), nameof(Gabor))]
 [JsonDerivedType(typeof(Magic), nameof(Magic))]
 [JsonDerivedType(typeof(Wave), nameof(Wave))]
 [JsonDerivedType(typeof(White), nameof(White))]
+[JsonDerivedType(typeof(Shard), nameof(Shard))]
 public closed record NoiseBasis {
     public sealed record Perlin(PerlinNoise Noise) : NoiseBasis {
-        public static Perlin Default { get; } = Fbm(Octaves.Create(2f, 0.5f, 2f)).ThrowIfFail();
-        public static Perlin Plain { get; } = Fbm(Octaves.Create(0f, Default.Noise.Octaves.Roughness, Default.Noise.Octaves.Lacunarity)).ThrowIfFail();
+        public static Perlin Default { get; } = Fbm(Octaves.Create(2f, 0.5f, 2f, default)).ThrowIfFail();
+        public static Perlin Plain { get; } = Fbm(Octaves.Create(0f, Default.Noise.Octaves.Roughness, Default.Noise.Octaves.Lacunarity, default)).ThrowIfFail();
 
         public static Fin<Perlin> Fbm(Octaves octaves, float distortion = 0f, Option<NoiseDimensions> dimensions = default)
             => PerlinNoise.TryCreate(dimensions.IfNone(NoiseDimensions.Three), octaves, distortion, Fractal.Fbm, 0f, 1f, out PerlinNoise? noise, out Fault<ImagingReason>? error)
@@ -222,6 +246,8 @@ public closed record NoiseBasis {
     public sealed record White(NoiseDimensions Dimensions) : NoiseBasis {
         public static White Default { get; } = new(NoiseDimensions.Three);
     }
+
+    public sealed record Shard(ShardNoise Noise) : NoiseBasis;
 }
 
 public sealed record VortexField(int Arms, Angle Twist, ShortSideLength Radius, float Tunnel, float Spin) {
@@ -245,7 +271,7 @@ public sealed record FlameShape(
     [Description("Share of the height over which the flame rounds in under itself")] public Fraction Root { get; init; } = Fraction.Clamped(0.18f);
     [Description("Width of a fold")] public ShortSideLength Fold { get; init; } = ShortSideLength.Create(0.12f);
     [Description("Height of a fold over its width")] public float Stretch { get; init; } = 2.2f;
-    [Description("Folds within folds")] public Octaves Folds { get; init; } = Octaves.Create(2f, 0.45f, 2.1f);
+    [Description("Folds within folds")] public Octaves Folds { get; init; } = Octaves.Create(2f, 0.45f, 2.1f, default);
     [Description("Swing of the fuel around its mean, with zero for a still flame")] public float Turbulence { get; init; } = 1.2f;
     [Description("Widths the tip is carried to the side")] public float Sway { get; init; } = 0.6f;
     [Description("Share of the fuel burning at once, which sets the thickness of the glowing sheet")] public Fraction Sheet { get; init; } = Fraction.Clamped(0.11f);
@@ -272,10 +298,12 @@ public sealed record EmberStyle {
 public sealed record NoiseSource(NoiseBasis Basis, ShortSideLength ScaleX, ShortSideLength ScaleY, float DriftX, float DriftY, float Evolution) {
     public static NoiseSource Default { get; } = new(NoiseBasis.Perlin.Default, ShortSideLength.Create(1f), ShortSideLength.Create(1f), 0f, 0f, 0f);
 
+    [Description("Times the distortion of the basis bends itself")] public int Stages { get; init; }
+
     internal bool Animated => this is not { DriftX: 0f, DriftY: 0f, Evolution: 0f };
 
     internal Fin<NoiseSource> Validated()
-        => Fault.Unless(float.IsNormal(ScaleX) && float.IsNormal(ScaleY) && TensorPrimitives.IsFiniteAll([DriftX, DriftY, Evolution]), ImagingReason.Range, this).Map(_ => this);
+        => Fault.Unless(float.IsNormal(ScaleX) && float.IsNormal(ScaleY) && TensorPrimitives.IsFiniteAll([DriftX, DriftY, Evolution]) && Stages is >= 0 and <= (int)metal_noise_limit.stages, ImagingReason.Range, this).Map(_ => this);
 
     public Fin<NoiseSource> Rescaled(ShortSideLength width)
         => from current in Validated()

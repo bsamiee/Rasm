@@ -44,7 +44,7 @@ internal static class Defocus {
                 from gathered in target.Dispatch(
                     Parameters.Of(bind => aperture with {
                         depth = depth.Map(plane => bind(plane)).IfNone(default(metal_table_texture)),
-                    }).Called("defocus_gather") with { WorkUnits = (long)(across - 2) * (down - 2) },
+                    }).Called(PixelKernel.DefaultEntry<Defocus_gather>()) with { WorkUnits = (long)(across - 2) * (down - 2) },
                     [target.Source, radii, extremes])
                 select gathered).Bracket();
     }

@@ -72,7 +72,7 @@ inline auto material_scrim::operator()(const Surface_location at) const -> Dual<
         const auto ribbon = [&](const Dual<2> place, const float gap) {
             const Dual<2> from = (place - metal::floor(place.value) - 0.5F) * gap;
             const Dual<2> fall = from * (2.0F / (width * gap));
-            return sqrt(max(1.0F - fall * fall, 0.0F) + FLT_EPSILON);
+            return sqrt(max(1.0F - squared(fall), 0.0F) + FLT_EPSILON);
         };
         const Dual<2> upright = ribbon(across, pitch.x) * (1.0F - crossing * over);
         const Dual<2> level = ribbon(along, pitch.y) * (1.0F - crossing * (1.0F - over));
@@ -123,22 +123,3 @@ inline auto material_laminate::operator()(const Surface_state held) const -> Sur
 }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET material_medium material_medium_clear_plastic = {.absorption = {2.0F, 2.0F, 3.0F}, .scattering = {40.0F, 40.0F, 45.0F}, .ior = 1.5F, .dispersion = 0.018F};
-PRESET material_medium material_medium_brown_tape = {.absorption = {2600.0F, 9000.0F, 26000.0F}, .scattering = {2200.0F, 2300.0F, 2400.0F}, .ior = 1.49F};
-PRESET material_medium material_medium_silver_tape = {.absorption = {9000.0F, 8800.0F, 8500.0F}, .scattering = {60000.0F, 60000.0F, 60000.0F}, .ior = 1.51F};
-PRESET material_medium material_medium_blue_tarpaulin = {.absorption = {30000.0F, 9000.0F, 1500.0F}, .scattering = {14000.0F, 14500.0F, 15000.0F}, .ior = 1.51F};
-PRESET material_medium material_medium_melamine = {.absorption = {8.0F, 10.0F, 16.0F}, .scattering = {300.0F, 310.0F, 330.0F}, .ior = 1.6F};
-
-PRESET material_strands material_strands_pulls = {.length = 0.03F, .length_spread = 1.5F, .width = 0.0012F, .width_spread = 1.2F, .depth = 0.00003F, .depth_spread = 1.0F, .curvature_spread = 4.0F, .orientation_spread = 0.12F, .density = 0.5F, .density_spread = 2.0F, .taper = 1.0F, .seed = 33U};
-
-PRESET material_sheeting material_sheeting_wrap = {.body = material_medium_clear_plastic, .pulls = material_strands_pulls, .crumpling = {.size = 0.09F, .ratio = 0.7F, .generations = 8U, .tilt = 0.18F, .spread = 0.8F, .radius = 0.0002F, .ridge = 0.00001F, .seed = 31U}, .thickness = 0.000012F, .roughness = 0.04F, .loose = 1U, .seed = 1U};
-PRESET material_sheeting material_sheeting_clear_tape = {.body = material_medium_clear_plastic, .strip = {.place = {0.05F, 0.05F}, .width = 0.048F}, .pulls = material_strands_pulls, .thickness = 0.00005F, .roughness = 0.06F, .following = 0.6F, .air = 0.12F, .pocket = 0.006F, .raggedness = 0.45F, .seed = 2U};
-PRESET material_sheeting material_sheeting_brown_tape = {.body = material_medium_brown_tape, .strip = {.place = {0.05F, 0.05F}, .width = 0.048F}, .pulls = material_strands_pulls, .thickness = 0.00005F, .roughness = 0.12F, .following = 0.6F, .air = 0.1F, .pocket = 0.008F, .raggedness = 0.45F, .seed = 3U};
-PRESET material_sheeting material_sheeting_duct_tape = {.body = material_medium_silver_tape, .strip = {.place = {0.05F, 0.05F}, .width = 0.048F, .length = 0.08F, .tear = 0.0006F, .raggedness = 0.5F}, .scrim = {.pitch = {0.0013F, 0.0032F}, .width = 0.3F, .relief = 0.00003F, .crossing = 0.3F}, .thickness = 0.00023F, .roughness = 0.42F, .following = 0.35F, .pocket = 0.008F, .seed = 4U};
-PRESET material_sheeting material_sheeting_tarpaulin = {.body = material_medium_blue_tarpaulin, .scrim = {.pitch = {0.0025F, 0.0025F}, .width = 0.92F, .relief = 0.00006F, .crossing = 0.6F}, .crumpling = {.size = 0.32F, .ratio = 0.7F, .generations = 6U, .tilt = 0.1F, .spread = 0.8F, .radius = 0.0012F, .ridge = 0.0001F, .cracking = 0.25F, .seed = 32U}, .thickness = 0.00018F, .roughness = 0.33F, .loose = 1U, .seed = 5U};
-
-PRESET material_laminate material_laminate_melamine = {.wear = material_medium_melamine, .thickness = 0.0001F, .embossing = 0.35F, .roughness = 0.35F, .matting = 0.4F};
-PRESET material_laminate material_laminate_vinyl_plank = {.wear = material_medium_clear_plastic, .thickness = 0.0005F, .embossing = 0.8F, .roughness = 0.28F, .matting = 0.5F};

@@ -229,6 +229,7 @@ Tags:
     - { Name: metal_perlin_parameters, SwiftName: PerlinParameters }
     - { Name: metal_voronoi_parameters, SwiftName: VoronoiParameters }
     - { Name: metal_gabor_parameters, SwiftName: GaborParameters }
+    - { Name: metal_shard_parameters, SwiftName: ShardParameters }
     - { Name: metal_magic_parameters, SwiftName: MagicParameters }
     - Name: metal_wave_noise_parameters
       SwiftName: WaveNoiseParameters

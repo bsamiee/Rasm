@@ -20,7 +20,7 @@ typedef struct ROLE(finish, 0.5F) material_strokes {
     material_strands marks MEANING("Grooves and ridges bristles, stones or an edge draw along a pass");
     packed_float2 stipple PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Length along the pass and width of the lumps nap, droplets or a sponge leave, 0 for none") USUAL(0.0F, 0.03F);
     float relief PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Standard deviation of the lumps") USUAL(0.0F, 0.005F);
-    float smoothness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Self-affine exponent of the lumps, ragged at 0 and round at 1") USUAL(0.5F, 0.9F);
+    float persistence PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Height each halving of their size keeps, round lumps at 0 and ragged ones above") USUAL(0.45F, 0.75F);
     float peaking PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Lumps stand up as peaks above 0 and sink as pits below it");
     uint32_t seed MEANING("Draw of the hand");
 #ifdef __METAL_VERSION__
@@ -71,7 +71,7 @@ static inline auto tooled(const material_strokes tool, const Strand_guide path, 
         const Surface_location run{float3(path.along.value, path.across.value, 0.0F), float3(path.along.slope.x, path.across.slope.x, 0.0F), float3(path.along.slope.y, path.across.slope.y, 0.0F)};
         const float scale = metal::max(leveling / run.footprint(), 1.0F);
         const float3 pitch(tool.stipple[0], tool.stipple[1], metal::min(tool.stipple[0], tool.stipple[1]));
-        const Dual<2> lumps = ruggedness({run.point, run.dx * scale, run.dy * scale}, pitch, metal::exp2(-tool.smoothness), branch(tool.seed, key));
+        const Dual<2> lumps = ruggedness({run.point, run.dx * scale, run.dy * scale}, pitch, tool.persistence, branch(tool.seed, key));
         return peaked(Dual<2>(lumps.value, lumps.slope / scale, lumps.curvature * (1.0F / (scale * scale)), 0.0F, scale > 1.0F ? 0.0F : lumps.slope_variance), tool.peaking) * tool.relief;
     };
     const Strand_sample grooves = tool.marks.density > 0.0F ? drawn() : empty_strands();
@@ -94,7 +94,7 @@ inline auto material_strokes::laid(const Surface_location at, const float leveli
             const float2 aside(-heading.y, heading.x);
             const float2 center = (float2(cell) + 0.5F + straying * (draws.xy - 0.5F)) * pitch;
             const Dual<2> along = plane_axis(at, heading) - metal::dot(center, heading);
-            const Dual<2> across = plane_axis(at, aside) - metal::dot(center, aside) + along * along * (0.5F * bow);
+            const Dual<2> across = plane_axis(at, aside) - metal::dot(center, aside) + squared(along) * (0.5F * bow);
             return {{along, across, false}, 0.5F * size.x - max(abs(along), abs(across)) + fray, own < missed ? -1.0F : draws.w, words.y};
         };
         struct Ranked {
@@ -130,18 +130,3 @@ inline auto material_strokes::operator()(const Surface_state held) const -> Surf
 }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-// --- [MARKS]
-
-PRESET material_strands material_strands_bristles = {.length = 0.09F, .length_spread = 1.0F, .width = 0.0012F, .width_spread = 1.0F, .depth = 0.00005F, .depth_spread = 1.0F, .orientation_spread = 0.03F, .density = 1.6F, .density_spread = 1.5F, .taper = 0.8F, .displaced = 0.5F, .seed = 1U};
-PRESET material_strands material_strands_trowel_edge = {.length = 0.12F, .length_spread = 1.5F, .width = 0.002F, .width_spread = 1.5F, .depth = -0.00005F, .depth_spread = 1.0F, .orientation_spread = 0.05F, .density = 0.25F, .density_spread = 1.0F, .taper = 0.9F, .displaced = 0.4F, .seed = 2U};
-PRESET material_strands material_strands_dragged_stones = {.length = 0.09F, .length_spread = 0.8F, .width = 0.009F, .width_spread = 0.6F, .depth = -0.005F, .depth_spread = 0.8F, .orientation_spread = 0.12F, .density = 0.55F, .density_spread = 0.8F, .taper = 0.6F, .displaced = 0.3F, .seed = 3U};
-
-// --- [TOOLS]
-
-PRESET material_strokes material_strokes_brush = {.pass = {0.22F, 0.075F}, .overlap = 0.2F, .direction = 1.5708F, .swing = 0.6F, .bow = 0.4F, .feather = 0.008F, .bead = 0.00004F, .load = 0.25F, .spending = 0.5F, .marks = material_strands_bristles, .seed = 1U};
-PRESET material_strokes material_strokes_roller = {.pass = {1.0F, 0.23F}, .overlap = 0.1F, .direction = 1.5708F, .swing = 0.03F, .feather = 0.02F, .bead = 0.00005F, .load = 0.15F, .spending = 0.15F, .stipple = {0.005F, 0.01F}, .relief = 0.0003F, .smoothness = 0.8F, .peaking = 0.3F, .seed = 2U};
-PRESET material_strokes material_strokes_spray = {.stipple = {0.0025F, 0.0025F}, .relief = 0.00004F, .smoothness = 0.8F, .peaking = 0.4F, .seed = 3U};
-PRESET material_strokes material_strokes_trowel = {.pass = {0.3F, 0.3F}, .overlap = 0.3F, .swing = 3.1416F, .bow = 3.0F, .feather = 0.03F, .bead = 0.0002F, .load = 0.2F, .marks = material_strands_trowel_edge, .seed = 4U};

@@ -62,10 +62,10 @@ typedef struct Shape_copies {
 
 static_assert(sizeof(Bolt_path) == 52U && alignof(Bolt_path) == 4U);
 static_assert(sizeof(Bolt_field) == 32U && alignof(Bolt_field) == 4U);
-static_assert(sizeof(Shape_layer) == 164U && alignof(Shape_layer) == 4U);
-static_assert(sizeof(Shape_copies) == 496U && alignof(Shape_copies) == 8U);
+static_assert(sizeof(Shape_layer) == 188U && alignof(Shape_layer) == 4U);
+static_assert(sizeof(Shape_copies) == 520U && alignof(Shape_copies) == 8U);
 static_assert(__builtin_offsetof(Bolt_path, depth) == 28U && __builtin_offsetof(Bolt_path, seed) == 32U);
-static_assert(__builtin_offsetof(Shape_layer, gate) == 24U && __builtin_offsetof(Shape_layer, band) == 140U);
+static_assert(__builtin_offsetof(Shape_layer, gate) == 24U && __builtin_offsetof(Shape_layer, band) == 164U);
 
 #ifdef __METAL_VERSION__
 constexpr constant float bolt_unevenness = 0.22F;

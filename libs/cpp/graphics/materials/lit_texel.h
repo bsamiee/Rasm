@@ -29,7 +29,10 @@ struct Surroundings {
     Lamps<Most> lamps;
     float3 point;
 
-    auto reflected(const float3 direction, const float roughness) const -> float3 { return environment.reflected(direction, roughness) + lamps.reflected(point, direction, roughness); }
+    template <typename Sparkle>
+    auto reflected(const Mirror_lobe lobe, const Sparkle sparkle) const -> float3 {
+        return environment.reflected(lobe) + lamps.reflected(point, lobe, sparkle);
+    }
 
     auto irradiance(const float3 normal) const -> float3 { return environment.irradiance(normal) + lamps.irradiance(point, normal); }
 };
@@ -41,22 +44,30 @@ struct Sheltered_surroundings {
     float3 open;
     float seen;
     float3 returned;
+    float3 softened;
+    float3 spreading;
 
     auto sheltered(const float3 direction) const -> bool { return seen < 1.0F && metal::dot(direction, outward) > 0.0F; }
 
-    auto reflected(const float3 direction, const float roughness) const -> float3 {
+    template <typename Sparkle>
+    auto reflected(const Mirror_lobe lobe, const Sparkle sparkle) const -> float3 {
         const auto shared = [&] {
             const float rim = metal::acos(metal::sqrt(1.0F - seen));
-            const float away = metal::acos(metal::clamp(metal::dot(direction, open), -1.0F, 1.0F));
-            const float spread = metal::atan(metal::max(mirrored_slope(roughness), FLT_EPSILON));
+            const float away = metal::acos(metal::clamp(metal::dot(lobe.axis, open), -1.0F, 1.0F));
+            const float spread = metal::atan(metal::max(lobe.slope(), Mirror_lobe::narrowest));
             return metal::smoothstep(-spread, spread, rim - away);
         };
-        const float share = sheltered(direction) ? shared() : 1.0F;
-        return mixed(share, [&] { return M_1_PI_F * returned * irradiance(outward); }, [&] { return around.reflected(direction, roughness); });
+        const float share = sheltered(lobe.axis) ? shared() : 1.0F;
+        return mixed(share, [&] { return M_1_PI_F * returned * irradiance(outward); }, [&] { return around.reflected(lobe, sparkle); });
+    }
+
+    auto arriving(const float3 normal) const -> float3 {
+        return sheltered(normal) ? seen / (1.0F - returned * (1.0F - seen)) * around.irradiance(safe_normalize(metal::mix(open, normal, seen))) : around.irradiance(normal);
     }
 
     auto irradiance(const float3 normal) const -> float3 {
-        return sheltered(normal) ? seen / (1.0F - returned * (1.0F - seen)) * around.irradiance(safe_normalize(metal::mix(open, normal, seen))) : around.irradiance(normal);
+        const bool spreads = metal::any(spreading > 0.0F) && metal::dot(normal, outward) > 0.0F;
+        return spreads ? metal::mix(arriving(normal), arriving(softened), spreading) : arriving(normal);
     }
 };
 
@@ -66,6 +77,8 @@ struct Lit_texel {
     metal::float3x3 coat_frame;
     float3 outward;
     float3 open;
+    float3 softened;
+    Glints glints;
     float seen;
     float variance;
     bool front;
@@ -73,7 +86,7 @@ struct Lit_texel {
     static constexpr constant float grazing_cosine = 0x1p-7F;
     static constexpr constant float clearest_variance = 0x1p-13F;
 
-    static auto facing(const material_texel texel, const Tangent_plane plane, const float3 toward) -> Lit_texel {
+    static auto facing(const material_texel texel, const Tangent_plane plane, const float3 toward, const float2 place = float2(0.0F), const float footprint = 0.0F) -> Lit_texel {
         const float side = 1.0F - 2.0F * float(metal::dot(plane.outward, toward) < 0.0F);
         const float2 upward(1.0F, -side);
         const float3 outward = side * plane.outward;
@@ -92,6 +105,8 @@ struct Lit_texel {
             .coat_frame = framed(float2(texel.coat_slope)),
             .outward = outward,
             .open = safe_normalize(metal::float3x3(plane.across, plane.down, plane.outward) * float3(texel.sky)),
+            .softened = side * plane.tilted(float2(texel.spread_slope)),
+            .glints = {place, footprint, texel.glint_density, texel.glint_roughness},
             .seen = side > 0.0F && metal::any(float3(texel.sky) != 0.0F) ? metal::saturate(texel.visibility) : 1.0F,
             .variance = texel.coat_slope_variance,
             .front = side > 0.0F,
@@ -118,7 +133,7 @@ struct Lit_texel {
     auto agrees(const float3 direction) const -> bool { return metal::dot(direction, frame[2]) * metal::dot(direction, outward) > 0.0F; }
 
     auto passage(const float3 toward, const float exterior_ior) const -> Passage {
-        return {.view = toward, .ior = exterior_ior, .variance = variance, .within = !front && surface.thin_wall < 0.5F, .walked = front};
+        return {.view = toward, .ior = exterior_ior, .variance = variance, .within = !front && surface.thin_wall < 0.5F, .walked = front, .glints = glints};
     }
 
     auto pane() const -> bool {
@@ -126,11 +141,18 @@ struct Lit_texel {
         return covered <= 0.0F && metal::min(surface.thin_wall, surface.transmission.a) >= 1.0F && metal::powr(surface.roughness, 4.0F) + variance <= clearest_variance;
     }
 
+    auto spreading() const -> float3 {
+        const float3 beneath = surface.subsurface.rgb * surface.subsurface.a;
+        const float3 opaque = surface.base.rgb * surface.base.a * (1.0F - surface.subsurface.a);
+        const float3 radius = surface.subsurface_radius.rgb;
+        return (1.0F - surface.thin_wall) * safe_div(beneath, beneath + opaque) * safe_div(radius, float3(metal::max3(radius.x, radius.y, radius.z)));
+    }
+
     template <typename Around>
     auto lit(const Around around, const float3 toward, const float exterior_ior, const float white_luminance) const -> float3 {
         const auto response = viewed(layered(surface, frame, coat_frame), with<&Passage::walked>(passage(toward, exterior_ior), false));
         const metal::float2x3 colors = reflectances();
-        return response.lit(Sheltered_surroundings<Around>{around, outward, open, seen, metal::saturate(colors[0] + colors[1])}) + safe_div(response.emitted(), float3(white_luminance));
+        return response.lit(Sheltered_surroundings<Around>{around, outward, open, seen, metal::saturate(colors[0] + colors[1]), softened, spreading()}) + safe_div(response.emitted(), float3(white_luminance));
     }
 
     auto reflectances() const -> metal::float2x3 {

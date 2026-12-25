@@ -265,8 +265,6 @@ extension ImageColorStep {
             calling: "picture_damage", ImageRecord(counted, followedBy: [ImageRecord(packing: marks)]), alpha: (.premultiplied, .premultiplied))
     }
 
-    public static func burn(_ record: FilmBurn) -> Self { Self(record) }
-
     public static func flicker(stops: any MTLTexture) throws(RenderingError) -> Self {
         try RenderingError.require(stops.pixelFormat == .r32Float, .pixelFormat(stops.pixelFormat))
         try RenderingError.require(stops.width == 1 && stops.height == 1, .matchingExtent)
@@ -422,10 +420,5 @@ extension PhotonNoiseParameters: ColorRecord {
 
 extension PictureGrain: ColorRecord {
     public static let function = "picture_grain"
-    public static let alpha = ImageColorProgram.Alpha.premultiplied
-}
-
-extension FilmBurn: ColorRecord {
-    public static let function = "picture_burn"
     public static let alpha = ImageColorProgram.Alpha.premultiplied
 }

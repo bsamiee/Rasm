@@ -1,4 +1,3 @@
-#include <metal_simdgroup>
 #include <metal_stdlib>
 
 #include "graphics/shading/grid.h"
@@ -72,7 +71,7 @@ inline auto row_rank(const Source orders, const uint2 position, const float leve
     const auto pictured = [&](const float2 at) {
         const float2 place = at / float2(screen.mark.size) + 0.5F;
         const bool inside = metal::all(place >= 0.0F && place <= 1.0F);
-        return inside ? 1.0F - straight_luma(sampled(picture, place * float2(texture_extent(picture)), {metal_sampling_code_linear, 1, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp})) : 1.0F + metal::length(at);
+        return inside ? straight_luma(sampled(picture, place * float2(texture_extent(picture)), {metal_sampling_code_linear, 1, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp})) : 1.0F + metal::length(at);
     };
     const float order = metal::is_null_texture(picture) ? marks_order(screen, cell, [&](const float2 at) { return mark_growth(screen.mark, at); }) : marks_order(screen, cell, pictured);
     output.write(float4(order), position);
@@ -111,17 +110,15 @@ inline auto row_rank(const Source orders, const uint2 position, const float leve
     const uint2 position = grid_position();
     const uint2 extent = texture_extent(orders);
     const float level = orders.read(position).x;
-    const uint rank = fold(Steps<screen_tile_side>(extent.y), 0U, [&](const uint row, const uint held) {
-        const auto below = [&] {
-            return fold(Steps<halvings + 1U>(), 0U, [&](const uint halving, const uint found) {
-                const uint next = found + (uint(screen_tile_side) >> halving);
-                const float other = next <= extent.x ? sorted.read(uint2(next - 1U, row)).x : INFINITY;
-                return other < level || (other == level && row < position.y) ? next : found;
-            });
-        };
-        return held + (row == position.y ? row_rank(orders, position, level) : below());
-    });
-    output.write(float4((float(rank) + 0.5F) / float(extent.x * extent.y)), position);
+    const auto below = [&](const uint row, const bool with_equals) {
+        return fold(Steps<halvings + 1U>(), 0U, [&](const uint halving, const uint found) {
+            const uint next = found + (uint(screen_tile_side) >> halving);
+            const float other = next <= extent.x ? sorted.read(uint2(next - 1U, row)).x : INFINITY;
+            return other < level || (with_equals && other == level) ? next : found;
+        });
+    };
+    const uint twice = fold(Steps<screen_tile_side>(extent.y), 0U, [&](const uint row, const uint held) { return held + below(row, false) + below(row, true); });
+    output.write(float4(0.5F * float(twice) / float(extent.x * extent.y)), position);
 }
 
 // --- [PLATES]

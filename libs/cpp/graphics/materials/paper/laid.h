@@ -127,31 +127,3 @@ inline auto material_folded::operator()(const Surface_state held) const -> Surfa
 }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET material_strands material_strands_pulp = {
-    .length = 0.0012F, .length_spread = 1.0F, .width = 0.00003F, .width_spread = 0.6F, .depth = 0.000006F, .depth_spread = 0.8F, .curvature_spread = 900.0F, .orientation_spread = 3.1416F, .density = 1.5F, .density_spread = 0.6F, .taper = 0.3F
-};
-
-PRESET material_mold material_mold_laid = {.laid = 0.0011F, .chain = 0.025F, .mark = 0.00002F, .wire = 0.0008F};
-
-PRESET material_paper material_paper_copy = {
-    .color = {0.86F, 0.88F, 0.90F, 1.0F}, .fibers = material_strands_pulp, .thickness = 0.0001F, .translucency = 0.08F, .formation = 0.05F, .floc = 0.003F, .tooth = 0.000004F, .felt = 0.0004F, .roughness = 0.6F, .diffuse_roughness = 0.4F, .mottle = 0.01F
-};
-PRESET material_paper material_paper_laid = {
-    .color = {0.80F, 0.75F, 0.63F, 1.0F}, .fibers = material_strands_pulp, .mold = material_mold_laid, .thickness = 0.00018F, .translucency = 0.12F, .formation = 0.1F, .floc = 0.005F, .tooth = 0.00001F, .felt = 0.0008F, .roughness = 0.7F, .diffuse_roughness = 0.6F, .mottle = 0.05F, .seed = 1U
-};
-PRESET material_paper material_paper_watercolor = {
-    .color = {0.85F, 0.83F, 0.77F, 1.0F}, .fibers = material_strands_pulp, .thickness = 0.0005F, .translucency = 0.02F, .formation = 0.06F, .floc = 0.006F, .tooth = 0.00011F, .felt = 0.0016F, .roughness = 0.8F, .diffuse_roughness = 0.7F, .mottle = 0.02F, .seed = 2U
-};
-PRESET material_paper material_paper_kraft = {
-    .color = {0.38F, 0.24F, 0.13F, 1.0F}, .fibers = material_strands_pulp, .thickness = 0.00012F, .translucency = 0.05F, .formation = 0.18F, .floc = 0.006F, .tooth = 0.000006F, .felt = 0.0005F, .roughness = 0.55F, .diffuse_roughness = 0.5F, .mottle = 0.12F, .seed = 3U
-};
-PRESET material_paper material_paper_tissue = {
-    .color = {0.88F, 0.87F, 0.84F, 1.0F}, .fibers = material_strands_pulp, .thickness = 0.00004F, .translucency = 0.45F, .formation = 0.25F, .floc = 0.004F, .tooth = 0.00001F, .felt = 0.0006F, .roughness = 0.7F, .diffuse_roughness = 0.6F, .mottle = 0.01F, .seed = 4U
-};
-
-PRESET material_folded material_folded_letter = {
-    .folds = {{.center = {0.0F, 0.099F}, .angle = 1.5708F, .rise = 0.00025F, .width = 0.0012F}, {.center = {0.0F, 0.198F}, .angle = 1.5708F, .rise = -0.00025F, .width = 0.0012F}}, .count = 2U, .pressing = 0.6F, .cracking = 0.08F
-};

@@ -1,0 +1,57 @@
+{
+    "material_frost": {
+        "window": {
+            "growth": {
+                "sites": {"spacing": 0.11, "delay": 1.5, "speed": 0.03, "speed_spread": 0.6, "raggedness": 0.1, "generations": 1},
+                "grain": 0.05,
+                "seed": 15
+            },
+            "hours": 12.0,
+            "stems": 7.0,
+            "curl": 9.0,
+            "pitch": 0.0034,
+            "angle": 0.85,
+            "reach": 0.42,
+            "ratio": 0.27,
+            "breadth": 0.75,
+            "variety": 0.65,
+            "disorder": 0.3,
+            "slimming": 0.7,
+            "lowering": 0.6,
+            "orders": 3,
+            "rime": 0.17,
+            "height": 0.0004,
+            "color": [0.9, 0.94, 0.97],
+            "turned": 0.92,
+            "thinning": 0.45,
+            "ior": 1.3098,
+            "roughness": 0.55
+        },
+        "hoar": {
+            "growth": {
+                "sites": {"spacing": 0.012, "delay": 2.0, "speed": 0.0012, "speed_spread": 1.0, "raggedness": 0.15, "generations": 2},
+                "grain": 0.006,
+                "seed": 16
+            },
+            "hours": 9.0,
+            "stems": 6.0,
+            "pitch": 0.0009,
+            "angle": 1.0472,
+            "reach": 0.5,
+            "ratio": 0.35,
+            "breadth": 0.6,
+            "variety": 0.65,
+            "disorder": 0.3,
+            "slimming": 0.7,
+            "lowering": 0.6,
+            "orders": 2,
+            "rime": 0.09,
+            "height": 0.0006,
+            "color": [0.9, 0.94, 0.97],
+            "turned": 0.8,
+            "thinning": 0.3,
+            "ior": 1.3098,
+            "roughness": 0.4
+        }
+    }
+}

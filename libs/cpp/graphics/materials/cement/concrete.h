@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../aggregates/minerals.h"
+#include "../../shading/parameter.h"
 #include "../coatings/strokes.h"
 #include "../layouts/joints.h"
 #include "../layouts/units.h"
@@ -133,8 +133,7 @@ static inline auto line_noise(const Dual<2> place, const uint field) -> Dual<2> 
 
 static inline auto patched(const Unevenness field, const float share, const float contrast) -> float {
     const auto bordered = [&] {
-        constexpr float softest = 0.2F;
-        const float blend = softest * (1.0F - contrast) * (1.0F - contrast);
+        const float blend = (1.0F - contrast) * (1.0F - contrast);
         return normal_survival(-(normal_quantile(share) * metal::sqrt(1.0F + blend) + field.standard) * metal::rsqrt(blend + 1.0F - field.seen + FLT_EPSILON));
     };
     return share > 0.0F && share < 1.0F ? bordered() : share;
@@ -326,63 +325,3 @@ inline auto material_dressing::operator()(const Surface_state held) const -> Sur
 inline auto material_concrete::operator()(const Surface_state held) const -> Surface_state { return held >> paste >> lifts >> form >> ties >> trowel >> dressing; }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-#define PASTE(red, green, blue) {.color = {red, green, blue}, .roughness = 0.86F, .ior = 1.52F}
-#define SHEETS(shape, across, up, line, stand) {.size = {(across) - (line), (up) - (line)}, .joint = {line, line}, .depth = 0.0006F, .cell = shape, .cut = {20.0F, 20.0F, 1.0F}, .tolerance = {.thickness = stand, .wander = 0.0002F, .reach = 0.05F, .span = 1.0F}, .edge = material_edge_square, .turns = 1U, .seed = 4U}
-#define FIN {.recess = -0.0006F, .fullness = 2.0F, .feather = 1.0F}
-#define AIR(amount) {.grading = material_grading_trapped_air, .shape = material_particle_shape_bubble, .volume = amount, .patch = 0.25F, .segregation = 0.8F, .seed = 8U}
-#define SKIN .flour = 0.04F, .grain = 0.0006F, .relief = 0.00002F
-
-PRESET material_ties material_ties_plugged = {.spacing = {0.6F, 0.6F}, .origin = {0.3F, 0.3F}, .radius = 0.014F, .taper = 0.85F, .depth = 0.02F, .halo = 0.01F, .tone = -0.12F, .tolerance = 0.001F, .plug = {.color = {0.42F, 0.41F, 0.39F}, .roughness = 0.8F, .ior = 1.52F, .relief = -0.004F}, .plugged = 0.95F, .seed = 7U};
-
-PRESET material_concrete material_concrete_steel_formed = {
-    .paste = {.cement = PASTE(0.545F, 0.535F, 0.512F), .shade = {0.40F, 0.365F, 0.325F}, .shaded = 0.33F, .cloud = 0.7F, .stretch = 1.8F, .contrast = 0.35F, SKIN, .laitance = 0.25F, .seed = 1U},
-    .lifts = {.height = 0.8F, .variation = 0.3F, .slump = 0.05F, .reach = 0.7F, .tone = 0.025F, .bleed = -0.05F, .depth = 0.05F, .seed = 2U},
-    .form = {.panels = SHEETS(material_cell_stack, 2.4F, 1.2F, 0.0012F, 0.0003F), .joint = FIN, .fin = {.color = {0.5F, 0.49F, 0.47F}, .roughness = 0.9F, .ior = 1.52F}, .fin_share = 0.5F, .ring = 0.005F, .batch = 0.02F, .leakage = 0.008F, .leak = -0.08F, .release = 0.05F},
-    .dressing = {.air = AIR(0.004F)}
-};
-PRESET material_concrete material_concrete_plywood_formed = {
-    .paste = {.cement = PASTE(0.49F, 0.094F, 0.041F), .shade = {0.35F, 0.058F, 0.025F}, .shaded = 0.3F, .cloud = 0.9F, .stretch = 1.6F, .contrast = 0.3F, SKIN, .laitance = 0.08F, .seed = 5U},
-    .lifts = {.height = 0.9F, .variation = 0.3F, .slump = 0.06F, .reach = 0.8F, .tone = 0.02F, .bleed = -0.06F, .depth = 0.05F, .seed = 6U},
-    .form = {.panels = SHEETS(material_cell_stack, 0.9F, 1.8F, 0.0015F, 0.0005F), .joint = FIN, .fin = {.color = {0.36F, 0.06F, 0.027F}, .roughness = 0.9F, .ior = 1.52F}, .fin_share = 0.6F, .ring = 0.012F, .thirst = 0.03F, .batch = 0.05F, .leakage = 0.012F, .leak = -0.15F, .release = 0.18F},
-    .ties = {.spacing = {0.45F, 0.6F}, .origin = {0.225F, 0.3F}, .radius = 0.0125F, .taper = 0.8F, .depth = 0.012F, .halo = 0.012F, .tone = -0.2F, .tolerance = 0.001F, .sleeve = 0.65F, .sleeve_depth = 0.02F, .breaks = {.share = 0.2F, .size = 0.006F, .slope = 0.3F, .jag = 0.2F, .raggedness = 0.6F, .halvings = 1U}, .seed = 7U},
-    .dressing = {.air = AIR(0.002F)}
-};
-PRESET material_concrete material_concrete_board_marked = {
-    .paste = {.cement = PASTE(0.212F, 0.203F, 0.186F), .shade = {0.142F, 0.13F, 0.118F}, .shaded = 0.32F, .cloud = 0.4F, .stretch = 0.55F, .contrast = 0.3F, SKIN, .laitance = 0.12F, .seed = 9U},
-    .lifts = {.height = 0.5F, .variation = 0.4F, .slump = 0.03F, .reach = 0.8F, .tone = 0.04F, .bleed = -0.08F, .depth = 0.04F, .seed = 10U},
-    .form = {.panels = SHEETS(material_cell_running, 3.6F, 0.2F, 0.0025F, 0.0011F), .joint = FIN, .fin = {.color = {0.17F, 0.16F, 0.145F}, .roughness = 0.95F, .ior = 1.52F}, .fin_share = 0.6F, .grain = 0.00022F, .ring = 0.006F, .knot_spacing = 1.6F, .knot = 0.022F, .saw = 0.00006F, .saw_spacing = 0.0036F, .thirst = -0.07F, .batch = 0.07F, .leakage = 0.012F, .leak = -0.16F},
-    .dressing = {.air = AIR(0.004F)}
-};
-PRESET material_concrete material_concrete_trowelled = {
-    .paste = {.cement = PASTE(0.097F, 0.1F, 0.094F), .shade = {0.075F, 0.077F, 0.069F}, .shaded = 0.4F, .cloud = 0.8F, .stretch = 1.0F, .contrast = 0.2F, SKIN, .laitance = 0.05F, .seed = 11U},
-    .trowel = {.passes = {.pass = {0.42F, 0.21F}, .overlap = 0.35F, .missed = 0.12F, .swing = 3.1416F, .bow = 2.2F, .feather = 0.05F, .bead = 0.00002F, .load = 0.7F, .spending = 0.6F,
-                       .marks = {.length = 0.16F, .length_spread = 1.5F, .width = 0.0015F, .width_spread = 1.5F, .depth = -0.00002F, .depth_spread = 1.5F, .orientation_spread = 0.04F, .density = 0.2F, .density_spread = 1.5F, .taper = 0.9F, .displaced = 0.4F, .seed = 12U}, .seed = 13U},
-        .burnish = -0.16F, .gloss = 0.35F},
-    .dressing = {.air = AIR(0.0012F), .share = 1.0F, .polish = 0.35F}
-};
-PRESET material_concrete material_concrete_ground = {
-    .paste = {.cement = PASTE(0.33F, 0.262F, 0.198F), .shade = {0.27F, 0.21F, 0.158F}, .shaded = 0.35F, .cloud = 0.5F, .stretch = 1.0F, .contrast = 0.1F, SKIN, .seed = 13U},
-    .dressing = {.aggregate = material_aggregate_sand, .air = AIR(0.006F), .depth = 0.0015F, .relief = 0.00004F, .pitch = 0.004F, .persistence = 0.6F, .share = 1.0F, .roughness = 0.6F, .polish = 0.1F, .seed = 14U}
-};
-PRESET material_concrete material_concrete_worn = {
-    .paste = {.cement = PASTE(0.176F, 0.138F, 0.102F), .shade = {0.14F, 0.107F, 0.077F}, .shaded = 0.35F, .cloud = 0.4F, .stretch = 1.0F, .contrast = 0.1F, SKIN, .seed = 15U},
-    .dressing = {.aggregate = material_aggregate_concrete, .exposure = {.recess = 0.0003F, .fillet = 0.0002F, .hold = 0.02F, .hold_spread = 0.06F}, .air = AIR(0.008F), .depth = 0.004F, .relief = 0.00012F, .pitch = 0.01F, .persistence = 0.65F, .share = 1.0F, .roughness = 0.72F, .seed = 18U}
-};
-PRESET material_concrete material_concrete_washed = {
-    .paste = {.cement = PASTE(0.27F, 0.235F, 0.168F), .shade = {0.2F, 0.17F, 0.12F}, .shaded = 0.4F, .cloud = 0.3F, .stretch = 1.0F, .contrast = 0.1F, .flour = 0.22F, .grain = 0.0009F, .relief = 0.00022F, .seed = 19U},
-    .dressing = {.aggregate = {.packing = {.grading = {.sieves = {{.opening = 0.0159F, .passing = 1.0F}, {.opening = 0.0095F, .passing = 0.5F}, {.opening = 0.0048F, .passing = 0.08F}, {.opening = 0.002F}}, .finest = 0.0012F}, .shape = material_particle_shape_weathered, .volume = 0.56F, .film = 0.0003F, .patch = 0.2F, .segregation = 0.2F, .seed = 20U}, .parts = {{.kind = material_particle_kind_limestone, .share = 0.64F}, {.kind = material_particle_kind_breccia, .share = 0.22F}, {.kind = material_particle_kind_granite, .share = 0.12F}, {.kind = material_particle_kind_basalt, .share = 0.02F}}},
-        .exposure = {.recess = 0.0028F, .fillet = 0.0009F, .gap = 0.0002F, .hold = 0.3F, .hold_spread = 0.08F, .loosening = 0.1F}, .share = 1.0F, .roughness = 0.62F, .seed = 21U}
-};
-PRESET material_concrete material_concrete_bush_hammered = {
-    .paste = {.cement = PASTE(0.33F, 0.31F, 0.27F), .shade = {0.26F, 0.24F, 0.205F}, .shaded = 0.35F, .cloud = 0.4F, .stretch = 1.0F, .contrast = 0.1F, .flour = 0.12F, .grain = 0.0008F, .relief = 0.0001F, .seed = 22U},
-    .dressing = {.aggregate = material_aggregate_concrete, .exposure = {.recess = 0.0004F, .fillet = 0.0002F, .hold = 0.12F, .hold_spread = 0.1F}, .depth = 0.004F, .relief = 0.0011F, .pitch = 0.012F, .persistence = 0.6F, .bruise = 0.22F, .share = 1.0F, .roughness = 0.82F, .seed = 24U}
-};
-
-#undef PASTE
-#undef SHEETS
-#undef FIN
-#undef AIR
-#undef SKIN

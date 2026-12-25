@@ -1,0 +1,7 @@
+{
+    "material_crumpling": {
+        "crushed_paper": {"size": 0.11, "ratio": 0.72, "generations": 8, "tilt": 0.24, "spread": 0.75, "radius": 0.0004, "ridge": 4e-05, "cracking": 0.08, "seed": 1},
+        "smoothed_paper": {"base": "crushed_paper", "opening": 0.75, "radius": 0.0003, "ridge": 5e-05, "cracking": 0.12},
+        "foil": {"size": 0.05, "ratio": 0.68, "generations": 10, "tilt": 0.16, "spread": 0.8, "radius": 0.00012, "ridge": 1e-05, "seed": 2}
+    }
+}

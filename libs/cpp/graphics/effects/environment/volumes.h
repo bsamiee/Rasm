@@ -47,11 +47,11 @@ typedef struct Volume_layer {
 } Volume_layer;
 
 static_assert(5 * metal_march_most_samples * metal_octaves_limit_count <= metal_march_most_noise && 4 * volume_most_shadow_samples * metal_octaves_limit_count <= metal_march_most_noise);
-static_assert(sizeof(Volume_density) == 176U && alignof(Volume_density) == 8U);
-static_assert(__builtin_offsetof(Volume_density, noise) == 56U && __builtin_offsetof(Volume_density, variation) == 172U);
-static_assert(sizeof(Volume_layer) == 648U && alignof(Volume_layer) == 8U);
-static_assert(__builtin_offsetof(Volume_layer, march) == 176U && __builtin_offsetof(Volume_layer, view) == 240U && __builtin_offsetof(Volume_layer, reach) == 416U);
-static_assert(__builtin_offsetof(Volume_layer, screen) == 436U && __builtin_offsetof(Volume_layer, sunward) == 472U);
+static_assert(sizeof(Volume_density) == 200U && alignof(Volume_density) == 8U);
+static_assert(__builtin_offsetof(Volume_density, noise) == 56U && __builtin_offsetof(Volume_density, variation) == 196U);
+static_assert(sizeof(Volume_layer) == 672U && alignof(Volume_layer) == 8U);
+static_assert(__builtin_offsetof(Volume_layer, march) == 200U && __builtin_offsetof(Volume_layer, view) == 264U && __builtin_offsetof(Volume_layer, reach) == 440U);
+static_assert(__builtin_offsetof(Volume_layer, screen) == 460U && __builtin_offsetof(Volume_layer, sunward) == 496U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

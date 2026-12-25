@@ -1,0 +1,162 @@
+{
+    "material_wires": {
+        "georgian": {
+            "color": [0.56, 0.54, 0.52],
+            "roughness": 0.32,
+            "spacing": [0.0127, 0.0127],
+            "diameter": 0.00048,
+            "anisotropy": 0.6,
+            "depth": 0.5,
+            "stray": 0.0012
+        }
+    },
+    "material_glass_coating": {
+        "silver": {"color": [0.955, 0.945, 0.91], "opacity": 1.0, "metalness": 1.0, "roughness": 0.02, "behind": 1.0},
+        "two_way": {"color": [0.93, 0.93, 0.92], "opacity": 0.6, "metalness": 1.0, "roughness": 0.02, "behind": 1.0},
+        "old_silver": {
+            "losses": {
+                "preference": {"seam": 4.0, "reach": 0.02, "clustering": 1.4, "cluster": 0.12},
+                "sites": {"spacing": 0.02, "delay": 260.0, "speed": 9e-05, "speed_spread": 2.0, "raggedness": 0.7, "generations": 2},
+                "grain": 0.012
+            },
+            "color": [0.9, 0.87, 0.8],
+            "opacity": 1.0,
+            "spoiled": [0.35, 0.24, 0.13],
+            "spoiled_roughness": 0.32,
+            "backing": [0.045, 0.035, 0.03],
+            "metalness": 1.0,
+            "roughness": 0.03,
+            "behind": 1.0,
+            "age": 110.0,
+            "halo": 0.004
+        },
+        "frit": {
+            "color": [0.82, 0.83, 0.81],
+            "opacity": 0.96,
+            "roughness": 0.45,
+            "thickness": 30.0,
+            "pitch": [0.008, 0.0069282],
+            "diameter": [0.0095, 0.0012],
+            "grade": [0.03, 0.28],
+            "stagger": 0.5
+        },
+        "windshield_band": {
+            "color": [0.012, 0.012, 0.013],
+            "opacity": 1.0,
+            "roughness": 0.4,
+            "behind": 1.0,
+            "thickness": 20.0,
+            "pitch": [0.003, 0.0025981],
+            "diameter": [0.0036, 0.0004],
+            "grade": [0.02, 0.06],
+            "stagger": 0.5
+        },
+        "dichroic": {"thickness": 0.34, "ior": 2.35}
+    },
+    "material_glass": {
+        "float": {"sheet": {"matrix": "clear_glass", "faces": [{"base": "floated"}, {"base": "floated"}], "thickness": 0.006}},
+        "low_iron": {"sheet": {"matrix": "low_iron_glass", "faces": [{"base": "floated"}, {"base": "floated"}], "thickness": 0.01}},
+        "bronze": {"sheet": {"matrix": "bronze_glass", "faces": [{"base": "floated"}, {"base": "floated"}], "thickness": 0.006}},
+        "reeded": {
+            "sheet": {"matrix": "clear_glass", "faces": [{"name": "reeded", "base": "reeded"}, {"name": "rolled", "base": "rolled"}], "thickness": 0.004}
+        },
+        "fluted": {
+            "sheet": {"matrix": "low_iron_glass", "faces": [{"name": "fluted", "base": "fluted"}, {"name": "rolled", "base": "rolled"}], "thickness": 0.008}
+        },
+        "hammered": {
+            "sheet": {"matrix": "clear_glass", "faces": [{"name": "hammered", "base": "hammered"}, {"name": "rolled", "base": "rolled"}], "thickness": 0.004}
+        },
+        "rain": {"sheet": {"matrix": "clear_glass", "faces": [{"name": "rain", "base": "rain"}, {"name": "rolled", "base": "rolled"}], "thickness": 0.004}},
+        "cathedral": {
+            "sheet": {
+                "matrix": {"absorption": [95.0, 22.0, 48.0], "ior": 1.5234, "dispersion": 0.0156},
+                "inclusions": [{"name": "drawn_seeds", "base": "drawn_seeds"}],
+                "faces": [{"name": "wavy", "base": "wavy"}, {"name": "rolled", "base": "rolled"}],
+                "cords": {"height": 3e-05, "width": 0.004},
+                "thickness": 0.003
+            }
+        },
+        "bubbled": {
+            "sheet": {
+                "matrix": "low_iron_glass",
+                "inclusions": [{"name": "seeds", "base": "seeds"}],
+                "faces": [{"base": "wavy"}, {"base": "wavy"}],
+                "thickness": 0.008
+            }
+        },
+        "tempered_broken": {
+            "sheet": {
+                "matrix": "clear_glass",
+                "clefts": [{"name": "dice", "base": "quenched", "cracks": {"across": 0.05, "along": 0.055, "down": 0.0, "turn": 0.9, "healing": 1.0, "divisions": 6, "aperture": 0.00018, "aperture_spread": 0.3, "scaling": 0.05}}],
+                "faces": [{"base": "floated"}, {"base": "floated"}],
+                "thickness": 0.006
+            }
+        },
+        "crackle": {
+            "sheet": {
+                "matrix": "clear_glass",
+                "clefts": [{"name": "quenched", "base": "quenched"}],
+                "faces": [{"base": "wavy"}, {"base": "wavy"}],
+                "thickness": 0.006
+            }
+        },
+        "wired": {"sheet": {"matrix": "clear_glass", "faces": [{"base": "rolled"}, {"base": "rolled"}], "thickness": 0.006}, "wires": "georgian"},
+        "laminated": {
+            "sheet": {
+                "matrix": "clear_glass",
+                "zoning": {"second": {"absorption": [2.0, 2.0, 4.0], "scattering": [3.3, 3.3, 3.3], "ior": 1.485, "dispersion": 0.0156}, "share": 0.119},
+                "faces": [{"base": "floated"}, {"base": "floated"}],
+                "thickness": 0.0135
+            }
+        },
+        "laminated_opal": {"base": "laminated", "sheet": {"zoning": {"second": {"scattering": [380.0, 380.0, 380.0]}}}},
+        "acid_etched": {
+            "sheet": {
+                "matrix": "low_iron_glass",
+                "faces": [{"name": "acid_etched", "base": "acid_etched"}, {"name": "floated", "base": "floated"}],
+                "thickness": 0.006
+            }
+        },
+        "sandblasted": {
+            "sheet": {
+                "matrix": "clear_glass",
+                "faces": [{"name": "sandblasted", "base": "sandblasted"}, {"name": "floated", "base": "floated"}],
+                "thickness": 0.006
+            }
+        },
+        "frit": {"sheet": {"matrix": "low_iron_glass", "faces": [{"base": "floated"}, {"base": "floated"}], "thickness": 0.008}, "coating": "frit"},
+        "dichroic": {"sheet": {"matrix": "low_iron_glass", "faces": [{"base": "floated"}, {"base": "floated"}], "thickness": 0.006}, "coating": "dichroic"},
+        "mirror": {"sheet": {"matrix": "low_iron_glass", "faces": [{"base": "floated"}, {"base": "floated"}], "thickness": 0.004}, "coating": "silver"},
+        "mirror_aged": {
+            "sheet": {"matrix": "clear_glass", "faces": [{"name": "floated", "base": "floated"}, {"name": "rolled", "base": "rolled"}], "thickness": 0.004},
+            "coating": "old_silver"
+        },
+        "crown": {
+            "sheet": {
+                "matrix": {"absorption": [48.0, 16.0, 26.0], "ior": 1.5234, "dispersion": 0.0156},
+                "inclusions": [{"name": "drawn_seeds", "base": "drawn_seeds"}],
+                "faces": [{"base": "rolled"}, {"base": "rolled"}],
+                "thickness": 0.0025
+            },
+            "spin": {
+                "center": [0.15, 0.15],
+                "ring": 0.0003,
+                "ring_pitch": 0.014,
+                "wobble": 0.0014,
+                "bullion": 0.009,
+                "bullion_radius": 0.045,
+                "punty": 0.0025,
+                "punty_radius": 0.014
+            }
+        },
+        "cast": {
+            "sheet": {
+                "matrix": {"absorption": [32.0, 9.0, 13.0], "ior": 1.5234, "dispersion": 0.0156},
+                "inclusions": [{"name": "seeds", "base": "seeds"}, {"name": "stones", "base": "stones"}],
+                "faces": [{"name": "cast", "base": "cast"}, {"name": "wavy", "base": "wavy"}],
+                "cords": {"height": 0.0001, "width": 0.012},
+                "thickness": 0.022
+            }
+        }
+    }
+}

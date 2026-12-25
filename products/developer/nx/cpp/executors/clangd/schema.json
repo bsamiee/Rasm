@@ -1,0 +1,8 @@
+{
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "version": 2,
+    "type": "object",
+    "properties": { "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } } },
+    "additionalProperties": true,
+    "description": "Prints every finding clangd shows in an editor, hints included, for C, C++ and Objective-C files whose content or includes changed, and refuses any. Workspace-relative files or folders after the target select the files below them"
+}

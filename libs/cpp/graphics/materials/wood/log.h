@@ -358,7 +358,7 @@ static inline auto budded(const material_buds buds, const Stem_point stem, const
         const auto dimpled = [&]() -> Stem_point {
             const Dual<3> u = offset(along, cell.x, draw.x);
             const Dual<3> v = offset(around, cell.y, draw.y);
-            const Dual<3> apart = u * u + v * v;
+            const Dual<3> apart = squared(u) + squared(v);
             const float rim = (buds.core * (1.0F + lobed) - metal::sqrt(apart.value)) * 0.5F * buds.size * size;
             const float pin = buds.core > 0.0F ? metal::saturate(0.5F + rim / pixel) : 0.0F;
             return {held.growth + exp(-apart) * (buds.depth * size), held.along, held.across, held.through, held.knot, held.bark, metal::max(held.resin, pin)};
@@ -402,7 +402,7 @@ static inline auto branched(const material_branches set, const Stem_point stem, 
                 const Dual<3> flow = reach * set.collar;
                 const bool live = run.value < life;
                 const Dual<3> scar = max(run - shed, 0.0F) / reach.value;
-                const Dual<3> healed = exp(-scar * scar);
+                const Dual<3> healed = exp(-squared(scar));
                 const Dual<3> beyond = radius - reach;
                 const Dual<3> lift = flow * exp(-max(beyond, 0.0F) / flow) * healed * 0.5F;
                 const Dual<2> rim = along(length(radius, max(run - (shed - reach.value), 0.0F)) - reach, stock);
@@ -410,7 +410,7 @@ static inline auto branched(const material_branches set, const Stem_point stem, 
                 const float knot = run.value < shed ? coverage(rim).value : 0.0F;
                 const float bark = run.value < shed && !live ? coverage(abs(rim - 0.5F * set.bark) - 0.5F * set.bark).value : 0.0F;
                 const float ripening = metal::min(radius.value / reach.value, 1.0F);
-                const Dual<3> aside = side * reach * reach / max(side * side + rise * rise * (climb.x * climb.x), reach * reach) * healed;
+                const Dual<3> aside = side * squared(reach) / max(squared(side) + squared(rise) * (climb.x * climb.x), squared(reach)) * healed;
                 return {
                     !within ? held.growth - lift
                     : live  ? held.growth - lift + beyond / size
@@ -519,15 +519,21 @@ static inline auto rays_cut(const material_rays set, const Grain_point at, const
     constexpr float golden = 0.618034F;
     const float tallest = metal::exp2(set.spread);
     const float pitch = set.pitch / tallest;
-    const auto near = [&] {
+    const auto cut = [&] {
         const Dual<2> around = turn(at.across, at.through);
         const float radius = metal::length(at.section());
+        const float crowded = metal::max(metal::length(around.slope) * math_tau * radius / pitch, metal::length(at.along.slope) / set.height);
+        const float seen = noise_visibility(0.5F * crowded);
+        const Opening mean{metal::min(2.0F / 3.0F * set.width * bounded_moment(2.0F * set.spread) / set.pitch, 1.0F), 0.0F};
         const float doublings = metal::log2(metal::max(radius / pitch, 1.0F));
-        return fold(Steps<8U>(), Opening{}, [&](const uint index, const Opening held) {
-            const float shift = 0.5F * float(index & 1U);
-            const float band = metal::floor(doublings + shift);
-            const float born = band - shift + 0.5F;
-            const float count = metal::rint(math_tau * metal::exp2(born));
+        constexpr float2 shift(0.0F, 0.5F);
+        const float2 bands = metal::floor(doublings + shift);
+        const float2 births = bands - shift + 0.5F;
+        const float2 counts = metal::rint(math_tau * metal::exp2(births));
+        const float2 kept = metal::abs(2.0F * (doublings - births));
+        const auto near = [&] { return fold(Steps<8U>(), Opening{}, [&](const uint index, const Opening held) {
+            const uint lane = index & 1U;
+            const float count = counts[lane];
             const Dual<2> column = around * count;
             const float arc = math_tau * radius / count;
             const float width = metal::max(metal::length(column.slope) * arc, FLT_EPSILON * pitch);
@@ -535,7 +541,7 @@ static inline auto rays_cut(const material_rays set, const Grain_point at, const
             const float wrapped = place - count * metal::floor(place / count);
             const float level = at.along.value / (tallest * set.height) + golden * wrapped;
             const float row = metal::floor(level - 0.5F) + float(index >> 2U);
-            const float4 draw = unit_draws(int4(int(wrapped), int(2.0F * band) + int(index & 1U), int(row), 0), field);
+            const float4 draw = unit_draws(int4(int(wrapped), int(2.0F * bands[lane]) + int(lane), int(row), 0), field);
             const float size = metal::exp2(set.spread * triangular_quantile(draw.z));
             const float rise = (level - row - 0.25F - 0.5F * draw.y) * 2.0F * tallest / size;
             const float reach = 0.5F * set.width * size * metal::max(1.0F - rise * rise, 0.0F);
@@ -543,12 +549,8 @@ static inline auto rays_cut(const material_rays set, const Grain_point at, const
             const float2 ends = metal::clamp(edges, -reach, reach);
             const float share = (ends.y - ends.x) / width;
             const float2 walls = metal::max(reach - metal::abs(edges), 0.0F);
-            return share > 0.0F && draw.w > metal::abs(2.0F * (doublings - born)) ? held + Opening{share, Dual<2>(0.5F * share * reach, column.slope * (arc * (walls.y - walls.x) / width))} : held;
-        });
-    };
-    const auto cut = [&] {
-        const float seen = noise_visibility(0.5F * at.pixel() / pitch);
-        const Opening mean{metal::min(2.0F / 3.0F * set.width * bounded_moment(2.0F * set.spread) / set.pitch, 1.0F), 0.0F};
+            return share > 0.0F && draw.w > kept[lane] ? held + Opening{share, Dual<2>(0.5F * share * reach, column.slope * (arc * (walls.y - walls.x) / width))} : held;
+        }); };
         return seen > 0.0F ? near() * seen + mean * (1.0F - seen) : mean;
     };
     return set.pitch * set.height * set.width > 0.0F ? cut() : Opening{};
@@ -646,7 +648,7 @@ inline auto material_log::grown(const Surface_state held) const -> Grown {
     const float ripe = coverage(straight.growth - (stem.radius - wood.living) + cloud * wood.ring, wood.ring).value;
     const float taken = metal::saturate(ripe * wood.extractive_share * year.grade.y * metal::exp(board.y) * metal::mix(1.0F, year.late.value / metal::max(year.share, FLT_EPSILON), wood.affinity))
                         * (1.0F - point.resin);
-    const float3 clear = metal::mix(wood.tissue(ripe) * wood.thickening(gravity), absorption_ratio(float3(stem.branches.color)), point.resin) * (1.0F + point.bark);
+    const float3 clear = metal::mix(wood.tissue(ripe), absorption_ratio(float3(stem.branches.color)), point.resin) * wood.thickening(gravity) * (1.0F + point.bark);
     const float shade = metal::exp(board.x + cloud + fibers.contrast * strand.bundle.value);
     const float3 tint = metal::mix(deep_reflectance(clear * shade, float3(1.0F)), deep_reflectance(absorption_ratio(float3(wood.extractive)) * shade, float3(1.0F)), taken);
 

@@ -74,7 +74,8 @@ static inline auto tap_level(const float radius, const uint taps) -> float { ret
     const float fiber = scan.debris.hair_spacing > 0.0F ? drift * hairs(threads, point, texel, branch(field, 10U), scan.debris.hair_width) : 0.0F;
     const auto smeared = [&] {
         const float2 arc = 0.25F * scan.wipes.length * swell(point, float2(scan.wipes.length), 0.0F, branch(field, 14U)).slope * scan.wipes.length;
-        return scan.wipes.amount * metal::max(0.0F, varied(scan.wipes, point + arc, texel, branch(field, 15U)));
+        const float patch = metal::saturate(swell(point, float2(0.5F * scan.wipes.length), 0.0F, branch(field, 16U)).value);
+        return scan.wipes.amount * patch * metal::max(0.0F, varied(scan.wipes, point + arc, texel, branch(field, 15U)));
     };
     const float smear = scan.wipes.amount > 0.0F ? smeared() : 0.0F;
     const float3 light = metal::mix(surface * gain + smear, float3(scan.debris.color), metal::max(dust, fiber));

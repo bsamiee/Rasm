@@ -1,0 +1,62 @@
+{
+    "material_weave": {
+        "carbon": {
+            "warp": {
+                "yarn": {
+                    "fiber": "carbon",
+                    "color": [0.035, 0.036, 0.038],
+                    "diameter": 0.000374,
+                    "unevenness": 0.02,
+                    "reach": 0.05,
+                    "drift": 5.3,
+                    "shade": 0.03,
+                    "wander": 0.01
+                },
+                "pitch": 0.002,
+                "crimp": 0.5,
+                "compression": 0.963
+            },
+            "weft": {
+                "yarn": {
+                    "fiber": "carbon",
+                    "color": [0.035, 0.036, 0.038],
+                    "diameter": 0.000374,
+                    "unevenness": 0.02,
+                    "reach": 0.05,
+                    "drift": 5.3,
+                    "shade": 0.03,
+                    "wander": 0.01
+                },
+                "pitch": 0.002,
+                "crimp": 0.5,
+                "compression": 0.963
+            },
+            "ground": {"crossings": [40035], "ends": 4, "picks": 4},
+            "seed": 1
+        }
+    },
+    "material_chips": {
+        "forged": {
+            "chips": {
+                "length": 0.05,
+                "length_spread": 0.3,
+                "width": 0.008,
+                "width_spread": 0.3,
+                "depth": 4e-05,
+                "curvature_spread": 4.0,
+                "orientation_spread": 3.1416,
+                "density": 3.0,
+                "taper": 0.02,
+                "seed": 3
+            },
+            "fiber": "carbon",
+            "color": [0.035, 0.036, 0.038],
+            "tilt": 0.05,
+            "shade": 0.25
+        }
+    },
+    "material_composite": {
+        "twill_carbon": {"cloth": "carbon", "finish": "lacquer", "matrix": [0.008, 0.008, 0.009], "matrix_roughness": 0.3},
+        "forged_carbon": {"chopped": "forged", "finish": "lacquer", "matrix": [0.008, 0.008, 0.009], "matrix_roughness": 0.3}
+    }
+}

@@ -19,7 +19,7 @@ template <typename Store>
         const bool inside = metal::all(-offset >= -across && -offset < across);
         return inside ? (store(held, element, lattice), held + 1U) : held;
     };
-    return population_fold<population_visits>(emission.population, view, [&](const float, const float, const Scatter_lattice) { return M_SQRT2_F * across; }, read, 0U, owned);
+    return population_fold(emission.population, view, [&](const float, const float, const Scatter_lattice) { return M_SQRT2_F * across; }, read, 0U, owned);
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

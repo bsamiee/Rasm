@@ -25,8 +25,6 @@ public closed record Printing : ProceduralField {
 
     public sealed record SeparationTable(Print_process Process) : Printing;
 
-    public sealed record SeparationSlice(PixelPass Table, int Slice) : Printing;
-
     public sealed record SheetRelief(Print_process Process, Paper_sheet Paper) : Printing;
 
     public sealed record Sheet(PixelPass Picture, Print_process Process, Paper_sheet Paper, int Rounds) : Printing {

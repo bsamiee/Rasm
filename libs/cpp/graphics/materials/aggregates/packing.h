@@ -134,6 +134,7 @@ constexpr constant float particle_blocking = 0.98F;
 constexpr constant float particle_parting = 3.0F;
 constexpr constant float particle_coating = 6.0F;
 constexpr constant float particle_displaced = 1.2F;
+constexpr constant float particle_squeezed = 2.0F;
 constexpr constant float particle_least = 0.01F;
 constexpr constant float particle_slenderest = 0.2F;
 constexpr constant float particle_thinnest = 0.05F;
@@ -330,7 +331,7 @@ static inline auto particle_loads(const material_packing stock) -> float4 {
             const float filled = metal::min(wanted + parted * load * load, particle_crowding);
             return metal::min(safe_div(-metal::log(1.0F - filled * filled), filled), fullest);
         });
-        const float blocked = metal::exp((shell * metal::dot(coarser, across) + particle_displaced * metal::dot(held.displaced, float4(1.0F))) / open);
+        const float blocked = metal::exp(metal::min((shell * metal::dot(coarser, across) + particle_displaced * metal::dot(held.displaced, float4(1.0F))) / open, particle_squeezed));
         return Filled{held.loads + own * crowded * blocked, held.displaced + own * shares[index] * (blocked - 1.0F)};
     }).loads;
 }
@@ -607,7 +608,7 @@ inline auto material_packing::operator()(const Surface_location at, const materi
         const float rounding = 4.0F * seating(body);
         const Dual<3> wall = max(body.film - obstacle(touch), bounds - rounding);
         const Dual<3> meeting = max(1.0F - abs(bounds - wall) * (1.0F / rounding), 0.0F);
-        const Dual<2> edge = along(max(bounds, wall) + meeting * meeting * (0.25F * rounding), cut) + crack;
+        const Dual<2> edge = along(max(bounds, wall) + squared(meeting) * (0.25F * rounding), cut) + crack;
         const float bottom = metal::max(column.depth, metal::dot(cut.point - body.center, normal) + body.height);
         const float floor = lost ? metal::clamp(column.crossing(body, bottom), column.depth, bottom) : seen.first.top;
         const auto surface = [&]() -> Dual<2> {
@@ -620,7 +621,7 @@ inline auto material_packing::operator()(const Surface_location at, const materi
         const Dual<2> top = floor > 0.0F ? surface() : Dual<2>();
         const float fillet = fillets[body.grade];
         const Dual<2> climb = saturate(1.0F - max(edge, 0.0F) * safe_div(1.0F, fillet));
-        const Dual<2> climbed = fillet > 0.0F ? min(climb * climb * (fillet * (1.0F - seen.first.loosened)) - depth, max(-depth, 0.0F)) : -depth;
+        const Dual<2> climbed = fillet > 0.0F ? min(squared(climb) * (fillet * (1.0F - seen.first.loosened)) - depth, max(-depth, 0.0F)) : -depth;
         const Dual<2> groove = crack > 0.0F ? max(min(edge, crack - edge), 0.0F) * 2.0F : Dual<2>();
         const Dual<2> share = coverage(edge) * resolved[body.grade];
         const float3 apart = (unit_draws(pcg(uint3(body.key, 2U, 0U))) - 0.5F) * (body.radius * float(1U << 10U));
@@ -732,22 +733,3 @@ inline auto material_aggregate::operator()(const Surface_state binder, const Sur
 }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-// --- [GRADINGS]
-
-PRESET material_grading material_grading_terrazzo_standard = {.sieves = {{.opening = 0.0095F, .passing = 1.0F}, {.opening = 0.00635F, .passing = 0.62F}, {.opening = 0.0032F, .passing = 0.22F}, {.opening = 0.0016F, .passing = 0.08F}}, .finest = 0.0008F};
-PRESET material_grading material_grading_terrazzo_venetian = {.sieves = {{.opening = 0.0286F, .passing = 1.0F}, {.opening = 0.0159F, .passing = 0.42F}, {.opening = 0.0064F, .passing = 0.12F}, {.opening = 0.0016F, .passing = 0.06F}}, .finest = 0.0008F};
-PRESET material_grading material_grading_concrete = {.sieves = {{.opening = 0.019F, .passing = 1.0F}, {.opening = 0.0095F, .passing = 0.72F}, {.opening = 0.0024F, .passing = 0.42F}, {.opening = 0.0012F, .passing = 0.24F}}, .finest = 0.0006F};
-PRESET material_grading material_grading_dense_asphalt = {.sieves = {{.opening = 0.0125F, .passing = 1.0F}, {.opening = 0.0063F, .passing = 0.68F}, {.opening = 0.0024F, .passing = 0.42F}, {.opening = 0.0012F, .passing = 0.24F}}, .finest = 0.0006F};
-PRESET material_grading material_grading_gravel = {.sieves = {{.opening = 0.0375F, .passing = 1.0F}, {.opening = 0.019F, .passing = 0.55F}, {.opening = 0.0095F, .passing = 0.2F}, {.opening = 0.0048F, .passing = 0.06F}}, .finest = 0.0024F};
-PRESET material_grading material_grading_sand = {.sieves = {{.opening = 0.0024F, .passing = 1.0F}, {.opening = 0.0012F, .passing = 0.86F}, {.opening = 0.0006F, .passing = 0.52F}, {.opening = 0.0003F, .passing = 0.17F}}, .finest = 0.00015F};
-PRESET material_grading material_grading_trapped_air = {.sieves = {{.opening = 0.008F, .passing = 1.0F}, {.opening = 0.004F, .passing = 0.75F}, {.opening = 0.002F, .passing = 0.45F}, {.opening = 0.001F, .passing = 0.2F}}, .finest = 0.0005F};
-
-// --- [SHAPES]
-
-PRESET material_particle_shape material_particle_shape_crushed = {.flatness = 0.64F, .flatness_spread = 0.2F, .elongation = 0.77F, .elongation_spread = 0.17F, .roundness = 0.13F, .roundness_spread = 0.07F, .facets = 0.3F, .facets_spread = 0.2F, .breakage = 0.62F};
-PRESET material_particle_shape material_particle_shape_weathered = {.flatness = 0.66F, .flatness_spread = 0.2F, .elongation = 0.76F, .elongation_spread = 0.17F, .roundness = 0.4F, .roundness_spread = 0.25F, .facets = 0.22F, .facets_spread = 0.16F, .breakage = 0.45F};
-PRESET material_particle_shape material_particle_shape_river = {.flatness = 0.62F, .flatness_spread = 0.2F, .elongation = 0.74F, .elongation_spread = 0.17F, .roundness = 0.8F, .roundness_spread = 0.15F, .facets = 0.18F, .facets_spread = 0.1F, .breakage = 0.12F};
-PRESET material_particle_shape material_particle_shape_bubble = {.flatness = 0.85F, .flatness_spread = 0.12F, .elongation = 0.85F, .elongation_spread = 0.12F, .roundness = 0.8F, .roundness_spread = 0.18F, .facets = 0.15F, .facets_spread = 0.1F, .breakage = 0.2F};

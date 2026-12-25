@@ -150,3 +150,11 @@ extension FilmGate: SingleImageKernel {
         try RenderingError.require(format.pixel.isFinite && format.pixel > 0 && focalLength.isFinite && focalLength > 0 && (0...1).contains(opening), .parameters)
     }
 }
+
+extension FilmBurn: SingleImageKernel {
+    public static let function = "film_burn"
+
+    public func validate(into _: any MTLTexture) throws(RenderingError) {
+        try RenderingError.require(format.pixel.isFinite && format.pixel > 0 && seconds.isFinite && seconds >= 0 && beam.isFinite && beam > 0, .parameters)
+    }
+}

@@ -64,7 +64,7 @@ static inline auto wrapped_index(const metal_wrap_mode_code wrap, const Index in
         const Index positive = metal::select(remainder, remainder + period, remainder < 0);
         return wrap == metal_wrap_mode_code_mirror ? metal::min(positive, period - 1 - positive) : positive;
     };
-    return metal::all(inside) ? index : period > 0 ? cycled() : metal::select(metal::clamp(index, Index(0), Index(extent - 1)), Index(-1), wrap == metal_wrap_mode_code_black && !inside);
+    return metal::all(inside) ? index : period > 0 ? cycled() : metal::select(metal::min(metal::max(index, Index(0)), Index(extent - 1)), Index(-1), wrap == metal_wrap_mode_code_black && !inside);
 }
 
 // --- [READS]
@@ -323,12 +323,13 @@ static inline auto ramp_sample(const Texture table, const uint first, const uint
 }
 
 template <typename Read>
-[[gnu::always_inline]] static inline auto tetrahedral(const float3 share, const Read corner) -> decltype(corner(uint3(0U))) {
+[[gnu::always_inline]] static inline auto tetrahedral(const float3 share, const Read corner) {
+    using Value = decltype(corner(uint3(0U)));
     const float3 rank = float3(share.yzx < share) + float3(share.zxy <= share);
     const float most = metal::max3(share.x, share.y, share.z);
     const float least = metal::min3(share.x, share.y, share.z);
     const float middle = share.x + share.y + share.z - most - least;
-    const auto weighted = [&](const float weight, const uint3 at) { return weight > 0.0F ? weight * corner(at) : decltype(corner(at))(0.0F); };
+    const auto weighted = [&](const float weight, const uint3 at) { return weight > 0.0F ? weight * corner(at) : Value(0.0F); };
     return weighted(1.0F - most, uint3(0U)) + weighted(most - middle, uint3(rank > 1.5F)) + weighted(middle - least, uint3(rank > 0.5F)) + weighted(least, uint3(1U));
 }
 

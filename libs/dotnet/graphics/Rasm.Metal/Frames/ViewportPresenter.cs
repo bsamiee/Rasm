@@ -182,8 +182,8 @@ public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
         color.DestinationAlphaBlendFactor = MTLBlendFactor.OneMinusSourceAlpha;
         descriptor.ColorAttachments[1].PixelFormat = target.Color1;
         descriptor.ColorAttachments[1].WriteMask = MTLColorWriteMask.None;
-        return _functions.WithFunction(typeof(ViewportPresenter).Assembly, vertexName, vertex =>
-            _functions.WithFunction(typeof(ViewportPresenter).Assembly, fragmentName, fragment => {
+        return _functions.WithFunction(typeof(ViewportPresenter).Assembly, vertexName, [], vertex =>
+            _functions.WithFunction(typeof(ViewportPresenter).Assembly, fragmentName, key.Output.ToSeq().Map(static alpha => ((int)InternalMetalTypes.present_constant_alpha, (uint)alpha)), fragment => {
                 (descriptor.VertexFunction, descriptor.FragmentFunction) = (vertex, fragment);
                 return PipelineCache.Refused(device.CreateRenderPipelineState(descriptor, out NSError error), error, target);
             }));

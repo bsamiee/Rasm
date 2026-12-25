@@ -1,7 +1,6 @@
 #pragma once
 
 #include "../../shading/primitives.h"
-#include "../coatings/dye.h"
 #include "../stage.h"
 #include "../structure/strands.h"
 
@@ -29,6 +28,7 @@ typedef struct ROLE(finish, 0.5F) material_folds {
 
 #include "../../shading/gradient_noise.h"
 #include "../../shading/strewing.h"
+#include "../coatings/dye.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -46,7 +46,7 @@ inline auto material_pilling::operator()(const Surface_state held) const -> Surf
     const auto rolled = [&](const Pills over, const Strewn<2> pill) -> Pills {
         const float2 center(pill.local[0].value, pill.local[1].value);
         const float lump = 1.0F + raggedness * (gradient_noise(branch(seed, 3U))(center + 9.0F * pill.draw.xy).value - 0.5F);
-        const Dual<2> inside = 1.0F - (pill.local[0] * pill.local[0] + pill.local[1] * pill.local[1]) * (1.0F / (lump * lump));
+        const Dual<2> inside = 1.0F - (squared(pill.local[0]) + squared(pill.local[1])) * (1.0F / (lump * lump));
         const auto ball = [&] { return max(over.rise, sqrt(inside) * (1.0F + wound * height) * (2.0F * height * pill.radius)); };
         const float cover = coverage(-inside).value;
         return {inside.value > 0.0F ? ball() : over.rise, metal::max(over.cover, cover), cover > over.cover ? noise.value : over.tone};
@@ -69,9 +69,3 @@ inline auto material_folds::operator()(const Surface_state held) const -> Surfac
 }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET material_pilling material_pilling_worn = {.share = 0.025F, .size = 0.0022F, .least = 0.25F, .raggedness = 0.35F, .height = 0.4F, .fiber = 0.00002F, .pale = 0.15F, .seed = 1U};
-PRESET material_folds material_folds_crumpled = {.lines = {.length = 0.05F, .length_spread = 1.0F, .width = 0.004F, .width_spread = 1.0F, .depth = 0.0006F, .depth_spread = 1.0F, .curvature_spread = 6.0F, .orientation_spread = 3.1416F, .density = 0.35F, .density_spread = 1.0F, .taper = 1.0F, .seed = 4U}, .wear = 0.12F};
-PRESET material_folds material_folds_curtain = {.lines = {.length = 3.0F, .length_spread = 0.5F, .width = 0.16F, .width_spread = 0.6F, .depth = 0.02F, .depth_spread = 0.5F, .curvature_spread = 0.05F, .orientation = 1.5708F, .orientation_spread = 0.03F, .density = 1.6F, .density_spread = 0.4F, .taper = 0.6F, .seed = 5U}};

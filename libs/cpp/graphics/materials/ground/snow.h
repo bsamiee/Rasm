@@ -33,31 +33,8 @@ inline auto material_snow::operator()(const Surface_state held) const -> Surface
     const float depth = metal::max(cover.thickness + fallen.height.value, 0.0F);
     const auto body = filled(fallen.surface, material_medium{absorption, float3(scattering), asymmetry, ice.ior, ice.dispersion}, depth);
     const auto packed = with<&metal_surface_properties::base, &metal_surface_properties::transmission>(body, float4(body.subsurface.rgb, 1.0F), float4(body.transmission.rgb, 0.0F));
-    return cover(held, fallen.with<&Surface_state::surface>(phase_mixed(packed, held.surface, body.transmission.a)), cover.share);
+    const auto beneath = with<&metal_surface_properties::roughness, &metal_surface_properties::ior, &metal_surface_properties::haze>(held.surface, packed.roughness, packed.ior, packed.haze);
+    return cover(held, fallen.with<&Surface_state::surface>(phase_mixed(packed, beneath, body.transmission.a)), cover.share);
 }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET material_snow material_snow_fresh = {
-    .bed = {.body = {.color = {1.0F, 1.0F, 1.0F}, .roughness = 0.5F, .ior = 1.31F}, .swell = {.amplitude = 0.014F, .reach = 0.9F, .hurst = 0.85F, .ductility = 1.0F}, .grain = 0.004F, .relief = 0.0004F, .persistence = 0.62F, .porosity = 0.9F, .seed = 1U},
-    .ice = material_medium_ice,
-    .cover = {.share = 1.0F, .thickness = 0.12F, .leveling = 0.85F, .blend = 0.002F}, .density = 0.1F, .compaction = 0.3F, .radius = 0.0001F
-};
-PRESET material_snow material_snow_drifted = {
-    .bed = {.body = {.color = {1.0F, 1.0F, 1.0F}, .roughness = 0.42F, .ior = 1.31F}, .swell = {.amplitude = 0.03F, .reach = 1.2F, .hurst = 0.85F, .ductility = 1.0F}, .ripples = {.wavelength = 0.16F, .index = 14.0F, .repose = 0.8F, .wind = 0.6F, .run = 3.0F, .spread = 0.35F, .seed = 2U}, .grain = 0.003F, .relief = 0.00025F, .persistence = 0.6F, .mottle = 0.3F, .patch = 0.5F, .porosity = 0.8F, .seed = 3U},
-    .ice = material_medium_ice,
-    .cover = {.share = 1.0F, .thickness = 0.15F, .leveling = 0.85F, .blend = 0.002F}, .density = 0.35F, .compaction = 0.45F, .radius = 0.00015F, .dirt = {0.05F, 0.055F, 0.07F}
-};
-PRESET material_snow material_snow_trodden = {
-    .bed = {.body = {.color = {1.0F, 1.0F, 1.0F}, .roughness = 0.4F, .ior = 1.31F}, .swell = {.amplitude = 0.012F, .reach = 0.45F, .hurst = 0.85F, .ductility = 1.0F}, .treads = {.width = 0.11F, .size = 0.3F, .pitch = 0.015F, .tread = 0.005F, .spacing = 0.42F, .share = 0.9F, .depth = 0.05F, .steepness = 4.5F, .crumbling = 0.006F, .disorder = 3.1416F, .seed = 4U}, .grain = 0.012F, .relief = 0.0014F, .persistence = 0.6F, .mottle = 0.5F, .patch = 0.3F, .porosity = 0.8F, .seed = 5U},
-    .ice = material_medium_ice,
-    .cover = {.share = 1.0F, .thickness = 0.1F, .leveling = 0.85F, .blend = 0.002F}, .density = 0.2F, .compaction = 0.5F, .radius = 0.00025F, .dirt = {0.12F, 0.14F, 0.19F}
-};
-PRESET material_snow material_snow_melting = {
-    .bed = {.body = {.color = {1.0F, 1.0F, 1.0F}, .roughness = 0.3F, .ior = 1.31F}, .swell = {.amplitude = 0.012F, .reach = 0.4F, .hurst = 0.85F, .ductility = 1.0F}, .treads = {.width = 0.11F, .size = 0.3F, .pitch = 0.015F, .tread = 0.003F, .spacing = 0.8F, .share = 0.5F, .depth = 0.02F, .steepness = 2.0F, .crumbling = 0.004F, .disorder = 3.1416F, .seed = 6U}, .grain = 0.008F, .relief = 0.0008F, .persistence = 0.6F, .mottle = 1.4F, .patch = 0.35F, .moisture = 0.35F, .porosity = 0.5F, .seed = 7U},
-    .ice = material_medium_ice,
-    .cover = {.share = 1.0F, .thickness = 0.018F, .leveling = 0.85F, .blend = 0.002F}, .density = 0.5F, .compaction = 0.65F, .radius = 0.0007F, .dirt = {7.0F, 9.5F, 15.0F}
-};
-

@@ -117,7 +117,7 @@ static inline auto veined(const material_venation veins, const Surface_location 
     const Dual<2> lean = place.beside * veins.curl + 1.0F / metal::tan(veins.angle);
     const Dual<2> climbed = place.beside * (place.beside * (0.5F * veins.curl) + 1.0F / metal::tan(veins.angle));
     const Dual<2> order = (place.along - climbed) * (1.0F / veins.spacing) + 0.5F * veins.alternation * place.hand;
-    const Dual<2> upright = 1.0F / sqrt(lean * lean + 1.0F);
+    const Dual<2> upright = 1.0F / sqrt(squared(lean) + 1.0F);
     const Ranked sides = Ranked::among(order, veins.disorder, branch(veins.seed, uint(place.hand)));
     const Dual<2> strayed = undulation(at, float3(veins.rung), branch(veins.seed, 2U)) * (veins.disorder / farthest_deviation);
     const Dual<2> followed = (place.beside + lean * (sides.below * veins.spacing + climbed)) * upright;
@@ -188,21 +188,3 @@ inline auto material_leaf::operator()(const Surface_state held) const -> Surface
 }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET material_medium material_medium_leaf_wood = {.absorption = {700.0F, 520.0F, 2200.0F}, .scattering = {2600.0F, 2700.0F, 2000.0F}, .ior = 1.45F};
-PRESET material_medium material_medium_chestnut_leaf = {.absorption = {5421.0F, 4199.0F, 12132.0F}, .scattering = {1601.0F, 2535.0F, 644.0F}, .ior = 1.45F};
-PRESET material_medium material_medium_laurel_leaf = {.absorption = {3307.0F, 2344.0F, 8903.0F}, .scattering = {2002.0F, 2931.0F, 342.0F}, .ior = 1.45F};
-PRESET material_medium material_medium_yellowed_leaf = {.absorption = {1102.0F, 1400.0F, 5568.0F}, .scattering = {3691.0F, 3610.0F, 642.0F}, .ior = 1.45F};
-
-PRESET material_leaf_outline material_leaf_outline_chestnut = {.foot = {0.125F, 0.225F}, .direction = -1.5708F, .length = 0.2F, .width = 0.068F, .widest = 0.52F, .slimness = 0.75F, .bow = 0.004F, .stalk = 0.02F, .tooth = 0.0035F};
-PRESET material_leaf_outline material_leaf_outline_laurel = {.foot = {0.125F, 0.2F}, .direction = -1.5708F, .length = 0.15F, .width = 0.052F, .widest = 0.55F, .slimness = 0.7F, .bow = -0.002F, .stalk = 0.012F, .tooth = 4.0e-4F};
-
-PRESET material_venation material_venation_chestnut = {.midrib = 0.0018F, .spacing = 0.0095F, .side = 6.0e-4F, .angle = 0.9F, .curl = 12.0F, .alternation = 0.8F, .rung = 0.0024F, .cross = 1.4e-4F, .mesh = 0.0011F, .net = 6.0e-5F, .meshes = 2U, .ratio = 0.45F, .disorder = 0.25F, .seed = 3U};
-PRESET material_venation material_venation_laurel = {.midrib = 0.0021F, .spacing = 0.0125F, .side = 4.0e-4F, .angle = 1.05F, .curl = 38.0F, .alternation = 0.6F, .rung = 0.004F, .cross = 1.2e-4F, .mesh = 0.0019F, .net = 8.0e-5F, .meshes = 2U, .ratio = 0.45F, .disorder = 0.45F, .seed = 5U};
-
-PRESET material_leaf material_leaf_chestnut = {.outline = material_leaf_outline_chestnut, .veins = material_venation_chestnut, .blade = material_medium_chestnut_leaf, .withered = material_medium_yellowed_leaf, .wood = material_medium_leaf_wood, .thickness = 2.0e-4F, .grading = 0.3F, .cushion = 5.0e-4F, .relief = -0.12F, .relief_beneath = 0.75F, .roughness = 0.38F, .roughness_beneath = 0.62F};
-PRESET material_leaf material_leaf_chestnut_beneath = {.outline = material_leaf_outline_chestnut, .veins = material_venation_chestnut, .blade = material_medium_chestnut_leaf, .withered = material_medium_yellowed_leaf, .wood = material_medium_leaf_wood, .thickness = 2.0e-4F, .grading = 0.3F, .cushion = 5.0e-4F, .relief = -0.12F, .relief_beneath = 0.75F, .roughness = 0.38F, .roughness_beneath = 0.62F, .beneath = 1U};
-PRESET material_leaf material_leaf_chestnut_autumn = {.outline = material_leaf_outline_chestnut, .veins = material_venation_chestnut, .blade = material_medium_chestnut_leaf, .withered = material_medium_yellowed_leaf, .wood = material_medium_leaf_wood, .thickness = 2.0e-4F, .grading = 0.3F, .fading = 0.8F, .guard = 0.0012F, .mottling = 0.5F, .mottle = 0.03F, .cushion = 6.0e-4F, .relief = -0.12F, .relief_beneath = 0.75F, .roughness = 0.45F, .roughness_beneath = 0.65F};
-PRESET material_leaf material_leaf_laurel = {.outline = material_leaf_outline_laurel, .veins = material_venation_laurel, .blade = material_medium_laurel_leaf, .withered = material_medium_yellowed_leaf, .wood = material_medium_leaf_wood, .thickness = 3.4e-4F, .grading = 0.3F, .cushion = 3.0e-4F, .relief = -0.1F, .relief_beneath = 0.5F, .roughness = 0.16F, .roughness_beneath = 0.5F};

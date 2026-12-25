@@ -1,0 +1,69 @@
+{
+    "material_spangle": {
+        "large": {
+            "habit": {
+                "share": 1.0,
+                "size": 0.02,
+                "spread": 0.4,
+                "nucleation": 0.8,
+                "width": 1.0,
+                "thickness": 1.0,
+                "raggedness": 0.1,
+                "arms": 6.0,
+                "lag": 1.1
+            },
+            "growth": {"confluent": 1, "seed": 3},
+            "dendrite": {"ridge": 0.00035, "relief": 0.03, "terrace": 0.16, "groove": 8e-06, "groove_width": 0.00012, "wander": 0.5},
+            "conductor": [0.8078, 0.8441, 0.8647],
+            "toning": 0.1,
+            "edge": [0.7625, 0.8334, 0.8964],
+            "dulled": 0.55,
+            "oxide": [0.4, 0.43, 0.45],
+            "flat_roughness": 0.16,
+            "upright_roughness": 0.46,
+            "anisotropy": 0.6,
+            "ripple": 1.2e-05,
+            "ripple_pitch": 0.03
+        },
+        "regular": {
+            "habit": {
+                "share": 1.0,
+                "size": 0.0075,
+                "spread": 0.45,
+                "nucleation": 0.8,
+                "width": 1.0,
+                "thickness": 1.0,
+                "raggedness": 0.16,
+                "arms": 6.0,
+                "lag": 0.9
+            },
+            "growth": {"confluent": 1, "seed": 5},
+            "dendrite": {"ridge": 0.0002, "relief": 0.03, "terrace": 0.16, "groove": 6e-06, "groove_width": 8e-05, "wander": 0.5},
+            "conductor": [0.8078, 0.8441, 0.8647],
+            "toning": 0.1,
+            "edge": [0.7625, 0.8334, 0.8964],
+            "dulled": 0.55,
+            "oxide": [0.4, 0.43, 0.45],
+            "flat_roughness": 0.2,
+            "upright_roughness": 0.48,
+            "anisotropy": 0.55,
+            "ripple": 1e-05,
+            "ripple_pitch": 0.025
+        },
+        "minimized": {
+            "habit": {"share": 1.0, "size": 0.0006, "spread": 0.35, "nucleation": 0.5, "width": 1.0, "thickness": 1.0, "raggedness": 0.15},
+            "growth": {"confluent": 1, "seed": 7},
+            "dendrite": {"ridge": 4e-05, "relief": 0.02, "terrace": 0.1, "groove": 2e-06, "groove_width": 4e-05},
+            "conductor": [0.8078, 0.8441, 0.8647],
+            "toning": 0.07,
+            "edge": [0.7625, 0.8334, 0.8964],
+            "dulled": 0.4,
+            "oxide": [0.4, 0.43, 0.45],
+            "flat_roughness": 0.32,
+            "upright_roughness": 0.46,
+            "anisotropy": 0.3,
+            "ripple": 6e-06,
+            "ripple_pitch": 0.02
+        }
+    }
+}

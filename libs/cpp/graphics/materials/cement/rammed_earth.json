@@ -1,0 +1,71 @@
+{
+    "material_rammed_earth": {
+        "ochre": {
+            "soil": {
+                "body": {"color": [0.42, 0.265, 0.145], "roughness": 0.94, "ior": 1.5},
+                "swell": {"amplitude": 0.0015, "reach": 0.5, "hurst": 0.7, "ductility": 1.0},
+                "grain": 0.004,
+                "relief": 0.0004,
+                "persistence": 0.6,
+                "speckle": 0.14,
+                "mottle": 0.08,
+                "patch": 0.25,
+                "porosity": 0.9,
+                "seed": 1
+            },
+            "stones": {
+                "aggregate": {
+                    "packing": {
+                        "grading": {
+                            "sieves": [
+                                {"opening": 0.016, "passing": 1.0},
+                                {"opening": 0.008, "passing": 0.7},
+                                {"opening": 0.004, "passing": 0.45},
+                                {"opening": 0.002, "passing": 0.22}
+                            ],
+                            "finest": 0.001
+                        },
+                        "shape": "weathered",
+                        "volume": 0.38,
+                        "film": 0.0002,
+                        "patch": 0.25,
+                        "segregation": 0.4,
+                        "seed": 2
+                    },
+                    "parts": [
+                        {"name": "sandstone", "kind": "sandstone", "share": 0.5},
+                        {"name": "limestone", "kind": "limestone", "share": 0.25},
+                        {"name": "ironstone", "kind": "ironstone", "share": 0.15},
+                        {"name": "quartz", "kind": "quartz", "share": 0.1, "fining": 0.2}
+                    ]
+                },
+                "exposure": {"recess": 0.0035, "fillet": 0.0008, "hold": 0.2, "hold_spread": 0.12},
+                "face": {"amplitude": 0.0004, "reach": 0.006, "hurst": 0.7, "ductility": 0.5},
+                "roughness": 0.9,
+                "dusting": 0.4
+            },
+            "lifts": {
+                "height": 0.125,
+                "variation": 0.35,
+                "slump": 0.008,
+                "reach": 0.35,
+                "tone": 0.12,
+                "bleed": 0.14,
+                "depth": 0.03,
+                "seam": 0.0012,
+                "seed": 3
+            },
+            "ties": {
+                "breaks": {"share": 0.35, "size": 0.014, "slope": 0.4, "jag": 0.25, "raggedness": 0.6, "halvings": 2},
+                "spacing": [1.2, 0.75],
+                "origin": [0.6, 0.4],
+                "radius": 0.013,
+                "taper": 0.9,
+                "depth": 0.05,
+                "tolerance": 0.006,
+                "seed": 4
+            },
+            "sorting": 0.8
+        }
+    }
+}

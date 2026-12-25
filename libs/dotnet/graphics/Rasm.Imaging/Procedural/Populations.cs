@@ -226,9 +226,6 @@ public sealed record PointClusters(PointScatter Places, ClusterShape Shape);
 public sealed record PointPopulation(PointScatter Elements, Option<PointClusters> Clusters = default) {
     public bool Uniform => Elements.Uniform && Clusters.ForAll(static held => held.Places.Uniform);
 
-    [Description("Places one pixel looks at, each cluster it lies in counted with every knot and level")]
-    public long Cells => Elements.Cells + Clusters.Map(held => held.Places.Cells + ((1L + (held.Shape.Knots > 0f ? held.Shape.KnotCount : 0)) * Elements.Cells)).IfNone(0L);
-
     [Description("Distance between places where elements stand closest")]
     public double Pitch
         => Clusters.Map(held => double.Min(Elements.Places.Spacing,

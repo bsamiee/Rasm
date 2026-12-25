@@ -5,8 +5,6 @@
 #include "../stage.h"
 #include "../structure/solids.h"
 
-// --- [VALUES] --------------------------------------------------------------------------
-
 #ifdef __METAL_VERSION__
 constexpr constant float wind_waves = 1.0F;
 #endif
@@ -74,7 +72,7 @@ inline auto material_foam::operator()(const Surface_state wet, const float depth
         const float lace = hole > 0.0F ? laced() : dense;
         const float packed = -metal::log(1.0F - 0.5F * M_PI_F * metal::rsqrt(3.0F));
         const auto domed = [&](const Dual<2> over, const Strewn<2> place) {
-            const Dual<2> inside = 1.0F - dot(place.local, place.local);
+            const Dual<2> inside = 1.0F - length_squared(place.local);
             return inside.value > 0.0F ? max(over, sqrt(max(inside * (place.radius * place.radius), pixel * pixel))) : over;
         };
         const Dual<2> domes = strewn<2>(Strewing{.share = packed * float(bubble > 0.0F), .size = bubble, .least = 0.0F}, wet.site, branch(seed, 3U), Dual<2>(0.0F), domed, [](const Dual<2> over, const Dual<2> drawn_domes, const Strewn_level sieve) { return over + drawn_domes * sieve.seen; });
@@ -108,13 +106,3 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
 }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET material_foam material_foam_surf = {.color = {0.86F, 0.88F, 0.88F}, .returned = 0.95F, .amount = 0.95F, .parting = 0.8F, .reach = 0.02F, .raft = 0.35F, .hole = 0.05F, .bubble = 0.004F, .roughness = 0.5F};
-
-PRESET material_liquid material_liquid_puddle = {.body = material_medium_water, .level = 0.002F, .film = 2.0e-5F, .wave = 2.0e-5F, .wavelength = 0.03F, .contact = 0.35F, .capillary = 0.0027F, .rise = 0.012F, .porosity = 0.35F};
-PRESET material_liquid material_liquid_pool = {.body = material_medium_water, .level = 1.2F, .wave = 0.012F, .wavelength = 0.4F, .contact = 0.35F, .capillary = 0.0027F, .rise = 0.05F, .porosity = 0.1F};
-PRESET material_liquid material_liquid_pond = {.body = {.absorption = {0.55F, 0.28F, 0.9F}, .scattering = {1.6F, 2.0F, 1.4F}, .ior = 1.3334F, .dispersion = 0.0179F}, .level = 0.3F, .wave = 0.004F, .wavelength = 0.25F, .contact = 0.35F, .capillary = 0.0027F, .rise = 0.04F, .porosity = 0.35F};
-PRESET material_liquid material_liquid_shore = {.body = {.absorption = {0.35F, 0.07F, 0.05F}, .scattering = {1.2F, 1.3F, 1.3F}, .ior = 1.34F, .dispersion = 0.0179F}, .foam = material_foam_surf, .level = 0.01F, .film = 1.0e-4F, .wave = 0.002F, .wavelength = 0.15F, .contact = 0.35F, .capillary = 0.0027F, .rise = 0.03F, .porosity = 0.4F};
-PRESET material_liquid material_liquid_epoxy = {.body = {.absorption = {95.0F, 20.0F, 6.0F}, .scattering = {25.0F, 25.0F, 25.0F}, .ior = 1.55F, .dispersion = 0.028F}, .level = 0.002F, .wave = 4.0e-5F, .wavelength = 0.09F, .contact = 0.7F, .capillary = 0.0019F, .porosity = 0.25F, .roughness = 0.03F};

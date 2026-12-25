@@ -201,10 +201,23 @@ inline auto material_attitude::operator()() const -> metal::float3x3 {
     return turned(face[2], strike) * turned(face[0], lean) * turned(face[1], rake) * metal::float3x3(face[1], face[0], -face[2]);
 }
 
+template <uint Most>
+static inline auto patches(const Surface_location at, const float3 pitch, const uint seed) -> Unevenness {
+    constexpr float lasting = brownian * brownian;
+    const float whole = summed_octaves(lasting, float(Most));
+    const float reached = metal::clamp(1.0F - metal::log2(metal::max((at * (1.0F / pitch)).footprint(), FLT_MIN)), 0.0F, float(Most));
+    const float level = fold(Steps<Most>(metal::ceil(reached)), 0.0F, [&](const uint octave, const float held) {
+        const float size = metal::exp2(-float(octave));
+        return held + size * metal::saturate(reached - float(octave)) * undulation(at, size * pitch, branch(seed, octave)).value;
+    });
+    return {level / metal::sqrt(whole), summed_octaves(lasting, reached) / whole};
+}
+
 static inline auto widest_margin(const material_fracture_filling& filling) -> float { return filling.margin_width * metal::exp(filling.margin_spread); }
 
 static inline auto framed(const material_fractures& set, const Surface_location stock) -> Fracture_frame {
-    enum Stream : uint { walls = 1U, zones = 2U, beads = 6U };
+    enum Stream : uint { walls = 1U, zones = 2U, textures = 3U, beads = 6U };
+    constexpr float swing = 0.53F;
     constexpr float mean_gap = 0.31F;
     constexpr float widest_standard = 3.0F;
     const material_fracture_filling& filling = set.filling;
@@ -212,7 +225,8 @@ static inline auto framed(const material_fractures& set, const Surface_location 
     const auto axes = set.attitude();
     const auto across = metal::transpose(axes);
     const Wander strayed = wander(stock.point, set.walls.reach, set.walls.hurst, set.walls.ductility, blur, branch(set.seed, walls));
-    const Wander slow = wander<3U>(stock.point, set.zone, brownian, 1.0F, blur, branch(set.seed, zones));
+    const auto drawn_over = [&](const uint stream) { return set.zone > 0.0F ? patches<2U>(stock, float3(set.zone), branch(set.seed, stream)) : Unevenness{}; };
+    const Unevenness textured = drawn_over(textures);
     const auto bent = [&](const uint axis) { return float3(uint3(0U, 1U, 2U) == axis) + set.walls.amplitude * strayed.rate[int(axis)].xyz; };
     const auto strung = [&] {
         const Dual<2> swell = saturate(undulation(stock, float3(filling.bead), branch(set.seed, beads)) + 1.0F);
@@ -224,11 +238,11 @@ static inline auto framed(const material_fractures& set, const Surface_location 
         .rate = across * metal::float3x3(bent(0U), bent(1U), bent(2U)),
         .axes = axes,
         .stock = stock,
-        .texture = slow.standard().y,
-        .textured = slow.seen,
+        .texture = textured.standard,
+        .textured = textured.seen,
         .gathering = strayed.uneven(3),
         .density = safe_div(float3(1.0F), set.size()),
-        .likely = set.share * metal::exp(set.zoning * slow.shift.x),
+        .likely = set.share * metal::exp(set.zoning * swing * drawn_over(zones).standard),
         .widest = metal::exp(widest_standard * set.aperture_spread) * (1.0F + filling.feathering),
         .blur = blur,
         .influence = -metal::log(least_share) * faded + widest_margin(filling) + filling.asymmetry * filling.fade + blur,

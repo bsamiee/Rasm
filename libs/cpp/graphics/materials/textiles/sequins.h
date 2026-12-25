@@ -92,10 +92,3 @@ inline auto material_sequins::operator()(const Surface_state held) const -> Surf
 }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET material_sequins material_sequins_gold = {.color = {0.94F, 0.66F, 0.28F}, .metallic = 1.0F, .roughness = 0.16F, .film_ior = 1.5F, .radius = 0.0025F, .pitch = {0.0046F, 0.0026F}, .hole = 0.16F, .seat = 0.6F, .lean = 0.09F, .shade = 0.06F, .thickness = 0.0001F, .seed = 1U};
-PRESET material_sequins material_sequins_cupped = {.color = {0.78F, 0.8F, 0.82F}, .metallic = 1.0F, .roughness = 0.12F, .film_ior = 1.5F, .radius = 0.003F, .pitch = {0.0062F, 0.0054F}, .hole = 0.18F, .cup = 0.32F, .facets = 12U, .lean = 0.07F, .shade = 0.05F, .thickness = 0.0001F, .seed = 2U};
-PRESET material_sequins material_sequins_iridescent = {.color = {0.9F, 0.9F, 0.92F}, .metallic = 0.35F, .roughness = 0.1F, .film = 0.00000038F, .film_ior = 1.6F, .radius = 0.0025F, .pitch = {0.0046F, 0.0026F}, .hole = 0.16F, .seat = 0.6F, .lean = 0.12F, .thickness = 0.0001F, .seed = 3U};
-PRESET material_sequins material_sequins_paillette = {.color = {0.02F, 0.02F, 0.022F}, .roughness = 0.08F, .film_ior = 1.5F, .radius = 0.009F, .pitch = {0.0165F, 0.0105F}, .hole = 0.1F, .seat = 0.82F, .lean = 0.12F, .thickness = 0.00018F, .seed = 4U};

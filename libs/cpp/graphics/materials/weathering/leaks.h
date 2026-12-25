@@ -80,25 +80,9 @@ inline auto material_leaks::over(const Surface_state held, const Surface_state s
         const Deposit layer{max(depth - held.surroundings.worn, 0.0F), age * load.value, {}, 0.0F};
         return held.replaced(laid(held.surface, matter, layer), 1.0F, held.constituent).raised(depth).with<&Surface_state::deposit>(metal::max(held.deposit, 1.0F - metal::exp(-layer.depth.value * matter.scattering)));
     };
-    return metal::min(age, sources.sites.spacing) > 0.0F ? left() : held;
+    return metal::min(metal::min(age, sources.sites.spacing), metal::min(thickness, run.length)) > 0.0F ? left() : held;
 }
 
 inline auto material_leaks::operator()(const Surface_state held) const -> Surface_state { return over(held, held); }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET material_leaks material_leaks_rust = {
-    .matter = {.fresh = {.color = {0.42F, 0.24F, 0.07F}, .roughness = 0.75F}, .aged = {.color = {0.3F, 0.13F, 0.035F}, .roughness = 0.8F}, .turning = 8.0F, .scattering = 60000.0F, .porosity = 0.4F, .ior = 1.9F},
-    .sources = {.preference = {.seam = 2.0F, .runoff = 1.0F, .reach = 0.006F, .clustering = 1.0F, .cluster = 0.3F}, .sites = {.spacing = 0.2F, .delay = 6.0F, .speed = 0.004F, .speed_spread = 1.0F, .generations = 4U}, .wander = 0.0008F, .seed = 12U},
-    .age = 5.0F, .run = {.length = 0.12F, .width = 0.004F, .spreading = 0.02F, .fall = 1.5708F, .filling = 3.0F}, .thickness = 0.00001F};
-
-PRESET material_leaks material_leaks_lime = {
-    .matter = {.fresh = {.color = {0.78F, 0.77F, 0.72F}, .roughness = 0.6F}, .aged = {.color = {0.5F, 0.48F, 0.42F}, .roughness = 0.7F}, .turning = 12.0F, .scattering = 25000.0F, .porosity = 0.2F, .ior = 1.59F},
-    .sources = {.preference = {.seam = 2.5F, .runoff = 2.0F, .reach = 0.006F, .clustering = 1.0F, .cluster = 0.5F}, .sites = {.spacing = 0.25F, .delay = 12.0F, .speed = 0.002F, .speed_spread = 1.5F, .generations = 3U}, .wander = 0.0015F, .seed = 7U},
-    .age = 8.0F, .run = {.length = 0.3F, .width = 0.006F, .spreading = 0.015F, .fall = 1.5708F, .filling = 4.0F}, .thickness = 0.0004F};
-
-PRESET material_leaks material_leaks_copper = {.matter = material_matter_brochantite,
-    .sources = {.preference = {.seam = 3.0F, .runoff = 2.0F, .reach = 0.006F, .clustering = 0.8F, .cluster = 0.4F}, .sites = {.spacing = 0.3F, .delay = 15.0F, .speed = 0.002F, .speed_spread = 1.0F, .generations = 3U}, .wander = 0.001F, .seed = 8U},
-    .age = 12.0F, .run = {.length = 0.35F, .width = 0.008F, .spreading = 0.03F, .fall = 1.5708F, .filling = 10.0F}, .thickness = 0.00002F};

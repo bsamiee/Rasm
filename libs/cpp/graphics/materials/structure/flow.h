@@ -30,15 +30,6 @@ typedef struct ROLE(finish, 1.0F) material_flow {
     STAGE
 } material_flow;
 
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET material_flow material_flow_folded_marble = {
-    .folds = {{.amplitude = 0.05F, .wavelength = 1.3F, .hinge = 1.9F, .persistence = 1.2F, .roughness = 0.35F, .octaves = 2U}},
-    .shear = {.spacing = 0.8F, .width = 0.2F, .spread = 0.35F, .strain = 3.6F, .scatter = 0.8F},
-    .attitude = {.strike = 0.5F, .lean = 0.3F},
-    .seed = 1U,
-};
-
 #ifdef __METAL_VERSION__
 
 struct Flowed {

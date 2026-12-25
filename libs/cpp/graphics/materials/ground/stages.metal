@@ -15,6 +15,7 @@ MATERIAL_STAGE(material_treads);
 MATERIAL_STAGE(material_bed);
 MATERIAL_STAGE(material_stones);
 MATERIAL_STAGE(material_rind);
+MATERIAL_STAGE(material_ruts);
 MATERIAL_STAGE(material_granular);
 MATERIAL_STAGE(material_snow);
 MATERIAL_STAGE(material_soil);

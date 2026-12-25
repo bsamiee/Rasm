@@ -39,7 +39,7 @@ def described: . as $name | [controls($name; $name; "")] as $controls | {
     size: ("sizeof(\($name))" | measured),
     parameters: $controls,
     parts: [members($name; $name; "")],
-    presets: [$presets[] | select(.type == $name) | .name as $preset | ({source, names} | with_entries(select(.value != null))) + {name: ($preset | ltrimstr("\($name)_") | ltrimstr("material_")), values: ($controls | map(. as $control | {key: .path, value: ($control | lanes_of("\($preset).\($control.path)"))}) | from_entries)}]
+    presets: [$presets[] | select(.type == $name) | .name as $preset | ({source, names} | with_entries(select(.value != null and .value != {}))) + {name: ($preset | ltrimstr("\($name)_") | ltrimstr("material_")), values: ($controls | map(. as $control | {key: .path, value: ($control | lanes_of("\($preset).\($control.path)"))}) | from_entries)}]
 };
 [declared("TypedefDecl")[].name | capture("^material_(?<form>formed|joined)_(?<name>\\w+)$")] as $published
 | [$published[] | .form as $form | .name | ($roles[.] // error("\(.) states no ROLE")) as $role | described + {surfaces: (if $form == "joined" then 2 else 1 end), role: ($role[0] | constant | $enumerations.material_role[.].name | ltrimstr("material_role_")), width: ($role[1] | constant)}] as $stages

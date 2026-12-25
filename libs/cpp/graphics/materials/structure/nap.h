@@ -101,8 +101,3 @@ inline auto material_nap::operator()(const Surface_state held) const -> Surface_
 }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET material_nap material_nap_suede = {.direction = -1.2F, .lean = 0.7F, .disorder = 0.5F, .strokes = 0.7F, .stroke_length = 0.08F, .stroke_width = 0.03F, .length = 0.0004F, .clump = 0.0008F, .hollow = 0.5F, .cover = 0.6F, .seed = 1U};
-PRESET material_nap material_nap_flannel = {.direction = -1.57F, .lean = 0.9F, .disorder = 0.4F, .strokes = 0.2F, .stroke_length = 0.12F, .stroke_width = 0.04F, .length = 0.0006F, .clump = 0.0006F, .hollow = 0.3F, .cover = 0.35F, .seed = 2U};

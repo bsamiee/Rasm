@@ -1,0 +1,141 @@
+{
+    "material_medium": {
+        "clear_glass": {"absorption": [14.0, 4.5, 5.3], "ior": 1.5234, "dispersion": 0.0156},
+        "low_iron_glass": {"absorption": [3.1, 1.0, 1.2], "ior": 1.5234, "dispersion": 0.0156},
+        "bronze_glass": {"absorption": [73.4, 95.5, 121.1], "ior": 1.5234, "dispersion": 0.0156},
+        "green_glass": {"absorption": [66.6, 25.6, 27.1], "ior": 1.5234, "dispersion": 0.0156},
+        "ice": {"absorption": [0.209, 0.042, 0.001], "ior": 1.3098, "dispersion": 0.0188},
+        "white_ice": {"absorption": [0.209, 0.042, 0.001], "scattering": [130.0, 130.0, 130.0], "ior": 1.3098, "dispersion": 0.0188},
+        "water": {"absorption": [0.312, 0.042, 0.023], "ior": 1.3334, "dispersion": 0.0179}
+    },
+    "material_face": {
+        "floated": {"swell": {"height": 8e-07, "width": 0.06}, "draw": 5.0},
+        "rolled": {"swell": {"height": 2e-05, "width": 0.03}, "draw": 1.0},
+        "reeded": {"figures": [{"pitch": [0.0127, 0.0], "depth": 0.0016, "rounding": 0.1, "spread": 0.01}], "swell": {"height": 2e-05, "width": 0.03}},
+        "fluted": {"figures": [{"pitch": [0.025, 0.0], "depth": -0.0022, "rounding": 0.15, "spread": 0.01}], "swell": {"height": 2e-05, "width": 0.03}},
+        "hammered": {
+            "figures": [{"pitch": [0.0085, 0.0085], "depth": -0.00045, "rounding": 0.35, "scatter": 0.85, "spread": 0.35}],
+            "swell": {"height": 4e-05, "width": 0.03}
+        },
+        "rain": {
+            "figures": [
+                {"pitch": [0.0042, 0.024], "depth": 0.00042, "stagger": 0.5, "rounding": 0.45, "scatter": 0.95, "spread": 0.5},
+                {"pitch": [0.0021, 0.0036], "depth": 6e-05, "rounding": 0.6, "scatter": 1.0, "spread": 0.8}
+            ],
+            "swell": {"height": 5e-05, "width": 0.03}
+        },
+        "wavy": {"swell": {"height": 0.00022, "width": 0.024}, "draw": 0.6},
+        "acid_etched": {
+            "figures": [
+                {"pitch": [4e-05, 4e-05], "depth": -2.2e-06, "rounding": 0.2, "scatter": 1.0, "spread": 0.4},
+                {"pitch": [0.0006, 0.0006], "depth": -4e-06, "rounding": 0.5, "scatter": 1.0, "spread": 0.6}
+            ],
+            "roughness": 0.1
+        },
+        "sandblasted": {
+            "figures": [
+                {"pitch": [0.00013, 0.00013], "depth": -1.4e-05, "flattening": -0.5, "scatter": 1.0, "spread": 0.6},
+                {"pitch": [0.0009, 0.0009], "depth": -4e-05, "flattening": -0.6, "scatter": 1.0, "spread": 0.9}
+            ],
+            "roughness": 0.2
+        },
+        "cast": {
+            "figures": [
+                {"pitch": [0.03, 0.045], "depth": -0.0009, "rounding": 0.6, "scatter": 1.0, "spread": 0.8},
+                {"pitch": [0.004, 0.0055], "depth": -6e-05, "rounding": 0.6, "scatter": 1.0, "spread": 0.9}
+            ],
+            "swell": {"height": 0.0008, "width": 0.07}
+        },
+        "scalloped": {
+            "figures": [
+                {"pitch": [0.16, 0.13], "depth": -0.022, "rounding": 0.12, "scatter": 0.8, "spread": 0.35},
+                {"pitch": [0.011, 0.011], "depth": -0.00025, "rounding": 0.4, "scatter": 1.0, "spread": 0.8}
+            ],
+            "swell": {"height": 0.02, "width": 0.7},
+            "roughness": 0.09
+        }
+    },
+    "material_inclusions": {
+        "seeds": {
+            "content": 0.015,
+            "diameter": 0.0016,
+            "spread": 1.3,
+            "elongation": 0.15,
+            "disorder": 3.1416,
+            "shallowest": 0.15,
+            "deepest": 0.85,
+            "clustering": 0.6,
+            "cluster": 0.05
+        },
+        "drawn_seeds": {
+            "content": 0.00026,
+            "diameter": 0.0004,
+            "spread": 0.8,
+            "elongation": 1.2,
+            "direction": 1.5708,
+            "disorder": 0.1,
+            "shallowest": 0.1,
+            "deepest": 0.9,
+            "clustering": 1.0,
+            "cluster": 0.06
+        },
+        "stones": {
+            "color": [0.75, 0.72, 0.66],
+            "matter": 1.0,
+            "content": 3e-05,
+            "diameter": 0.001,
+            "spread": 0.8,
+            "elongation": 0.2,
+            "disorder": 3.1416,
+            "shallowest": 0.1,
+            "deepest": 0.9,
+            "raggedness": 0.25,
+            "seed": 1
+        }
+    },
+    "material_clefts": {
+        "quenched": {
+            "cracks": {
+                "walls": {"amplitude": 0.002, "reach": 0.03, "hurst": 0.8, "ductility": 0.4},
+                "across": 0.05,
+                "along": 0.05,
+                "down": 0.03,
+                "turn": 0.7,
+                "spread": 0.8,
+                "bend": 0.5,
+                "share": 1.0,
+                "aperture": 0.0004,
+                "aperture_spread": 0.5,
+                "scaling": 0.7,
+                "divisions": 8,
+                "division": 0.85
+            },
+            "depth": 0.0045,
+            "air": 0.35,
+            "hackle": 0.0048,
+            "stretch": 6.0,
+            "fraying": 0.65,
+            "contrast": 1.0,
+            "groove": 0.0004
+        }
+    },
+    "material_zoning": {
+        "agate": {
+            "layers": {
+                "beds": {"thickness": 0.0012, "variation": 0.9, "correlation": 0.3, "extent": 60.0, "pinching": 0.6, "gradation": 0.2, "doublings": 5},
+                "inclination": 1.5708,
+                "curvature": 9.0
+            },
+            "grading": {"contrast": 1.8, "coherence": 0.4},
+            "second": {"absorption": [60.0, 190.0, 420.0], "scattering": [500.0, 540.0, 600.0], "ior": 1.54},
+            "share": 0.6,
+            "clouding": 0.8,
+            "cloud": 0.004,
+            "stretch": 5.0,
+            "hurst": 0.6
+        }
+    },
+    "material_solid": {
+        "agate": {"matrix": {"absorption": [9.0, 14.0, 24.0], "scattering": [180.0, 200.0, 230.0], "ior": 1.54}, "zoning": "agate", "thickness": 0.01}
+    }
+}

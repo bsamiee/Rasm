@@ -27,11 +27,6 @@ typedef struct ROLE(finish, 0.1F) material_displacement {
 #endif
 } material_displacement;
 
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET material_texture material_texture_photograph = {.color = {1.0F, 1.0F, 1.0F, 1.0F}, .roughness = 0.5F, .ior = 1.5F, .film_ior = 1.4F};
-PRESET material_texture material_texture_soap_film = {.color = {0.02F, 0.02F, 0.02F, 1.0F}, .roughness = 0.02F, .ior = 1.0F, .film = 0.42F, .film_ior = 1.33F};
-
 #ifdef __METAL_VERSION__
 
 // --- [VALUES] --------------------------------------------------------------------------

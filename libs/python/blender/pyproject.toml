@@ -88,6 +88,7 @@ members = [
     "rendering/*",
     "scenes/*",
     "../../../products/apps/blender/*",
+    "../../../products/cli/mahak",
     "../../../tests/benchmarks/python/blender/*",
     "../../../tests/libs/python/blender/extension",
     "../../../tests/libs/python/blender/imaging/*",
@@ -109,6 +110,7 @@ rasm-datablocks      = { workspace = true }
 rasm-editors         = { workspace = true }
 rasm-image-data      = { workspace = true }
 rasm-lighting        = { workspace = true }
+rasm-mahak           = { workspace = true }
 rasm-materials       = { workspace = true }
 rasm-nodes           = { workspace = true }
 rasm-rasters         = { workspace = true }

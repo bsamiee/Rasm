@@ -1,0 +1,20 @@
+id: no-unbounded-loop
+snapshots:
+  "static inline float total(const uint count) { float held = 0.0F; for (uint index = 0U; index < count; ++index) { held += 1.0F; } return held; }":
+    labels:
+    - source: for (uint index = 0U; index < count; ++index) { held += 1.0F; }
+      style: primary
+      start: 65
+      end: 128
+  "static inline uint walked(device const uint* links, uint at) { do { at = links[at]; } while (at != 0U); return at; }":
+    labels:
+    - source: do { at = links[at]; } while (at != 0U);
+      style: primary
+      start: 63
+      end: 103
+  "static inline uint walked(device const uint* links, uint at) { while (at != 0U) { at = links[at]; } return at; }":
+    labels:
+    - source: while (at != 0U) { at = links[at]; }
+      style: primary
+      start: 63
+      end: 99

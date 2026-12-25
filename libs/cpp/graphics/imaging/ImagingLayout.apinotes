@@ -5,6 +5,122 @@ Name: ImagingLayout
 
 Tags:
 
+    # --- [PRINT]
+
+    - { Name: Screen_mark, SwiftName: ScreenMark }
+    - { Name: Screen_lattice, SwiftName: ScreenLattice }
+    - { Name: Screen_sequence, SwiftName: ScreenSequence }
+    - { Name: Screen_grain, SwiftName: ScreenGrain }
+    - { Name: Screen_wave, SwiftName: ScreenWave }
+    - { Name: Screen_wander, SwiftName: ScreenWander }
+    - Name: Print_screen
+      SwiftName: PrintScreen
+      Fields:
+          - { Name: least_dot, SwiftName: leastDot }
+    - Name: Plate_diffusion
+      SwiftName: PlateDiffusion
+      Fields:
+          - { Name: first_column, SwiftName: firstColumn }
+          - { Name: first_row, SwiftName: firstRow }
+    - Name: Print_raster
+      SwiftName: PrintRaster
+      Fields:
+          - { Name: texel_size, SwiftName: texelSize }
+          - { Name: first_column, SwiftName: firstColumn }
+          - { Name: first_row, SwiftName: firstRow }
+    - { Name: Print_limit, SwiftName: PrintLimit, EnumKind: CFClosedEnum }
+    - { Name: Diffusion_tile, SwiftName: DiffusionTile, EnumKind: CFClosedEnum }
+    - { Name: Screen_tile, SwiftName: ScreenTile, EnumKind: CFClosedEnum }
+    - { Name: Mark_outline, SwiftName: MarkOutline, EnumKind: CFClosedEnum }
+    - { Name: Screen_layout, SwiftName: ScreenLayout, EnumKind: CFClosedEnum }
+    - { Name: Print_ink, SwiftName: PrintInk }
+    - { Name: Plate_curve, SwiftName: PlateCurve }
+    - { Name: Print_plate, SwiftName: PrintPlate }
+    - Name: Print_separation
+      SwiftName: PrintSeparation
+      Fields:
+          - { Name: black_replacement, SwiftName: blackReplacement }
+          - { Name: ink_limit, SwiftName: inkLimit }
+          - { Name: gain_compensation, SwiftName: gainCompensation }
+    - { Name: Film_variation, SwiftName: FilmVariation }
+    - Name: Ink_wash
+      SwiftName: InkWash
+      Fields:
+          - { Name: tide_width, SwiftName: tideWidth }
+    - { Name: Ink_splatter, SwiftName: InkSplatter }
+    - Name: Print_press
+      SwiftName: PrintPress
+      Fields:
+          - { Name: rim_gain, SwiftName: rimGain }
+          - { Name: ghost_offset, SwiftName: ghostOffset }
+    - Name: Paper_stock
+      SwiftName: PaperStock
+      Fields:
+          - { Name: tooth_size, SwiftName: toothSize }
+          - { Name: fiber_aspect, SwiftName: fiberAspect }
+          - { Name: formation_size, SwiftName: formationSize }
+          - { Name: fleck_spacing, SwiftName: fleckSpacing }
+          - { Name: fleck_length, SwiftName: fleckLength }
+          - { Name: fleck_depth, SwiftName: fleckDepth }
+          - { Name: show_through, SwiftName: showThrough }
+    - Name: Print_process
+      SwiftName: PrintProcess
+      Fields:
+          - { Name: texel_size, SwiftName: texelSize }
+    - { Name: Halftone, SwiftName: Halftone }
+    - { Name: Separation_table, SwiftName: SeparationTable, EnumKind: CFClosedEnum }
+    - { Name: Ink_table, SwiftName: InkTable, EnumKind: CFClosedEnum }
+    - { Name: Paper_fold, SwiftName: PaperFold }
+    - { Name: Paper_crumple, SwiftName: PaperCrumple }
+    - { Name: Paper_waves, SwiftName: PaperWaves }
+    - { Name: Paper_flutes, SwiftName: PaperFlutes }
+    - { Name: Paper_tear, SwiftName: PaperTear }
+    - Name: Paper_burn
+      SwiftName: PaperBurn
+      Fields:
+          - { Name: char_width, SwiftName: charWidth }
+    - Name: Paper_age
+      SwiftName: PaperAge
+      Fields:
+          - { Name: edge_reach, SwiftName: edgeReach }
+          - { Name: foxing_spacing, SwiftName: foxingSpacing }
+          - { Name: foxing_size, SwiftName: foxingSize }
+          - { Name: foxing_depth, SwiftName: foxingDepth }
+          - { Name: stain_size, SwiftName: stainSize }
+          - { Name: stain_depth, SwiftName: stainDepth }
+          - { Name: tide_width, SwiftName: tideWidth }
+    - { Name: Paper_punches, SwiftName: PaperPunches }
+    - { Name: Sheet_light, SwiftName: SheetLight }
+    - Name: Paper_sheet
+      SwiftName: PaperSheet
+      Fields:
+          - { Name: fold_count, SwiftName: foldCount }
+    - { Name: Paper_limit, SwiftName: PaperLimit, EnumKind: CFClosedEnum }
+    - Name: Scan_debris
+      SwiftName: ScanDebris
+      Fields:
+          - { Name: hair_spacing, SwiftName: hairSpacing }
+          - { Name: hair_length, SwiftName: hairLength }
+          - { Name: hair_width, SwiftName: hairWidth }
+    - Name: Scanned_sheet
+      SwiftName: ScannedSheet
+      Fields:
+          - { Name: texel_size, SwiftName: texelSize }
+          - { Name: gutter_reach, SwiftName: gutterReach }
+          - { Name: drag_length, SwiftName: dragLength }
+          - { Name: streak_width, SwiftName: streakWidth }
+    - Name: Photocopier
+      SwiftName: Photocopier
+      Fields:
+          - { Name: texel_size, SwiftName: texelSize }
+          - { Name: starvation_reach, SwiftName: starvationReach }
+          - { Name: grain_size, SwiftName: grainSize }
+          - { Name: stray_spacing, SwiftName: straySpacing }
+          - { Name: scar_spacing, SwiftName: scarSpacing }
+          - { Name: scar_size, SwiftName: scarSize }
+          - { Name: drum_length, SwiftName: drumLength }
+          - { Name: open_lid, SwiftName: openLid }
+
     # --- [ANALYSIS]
 
     - { Name: Level_channel_code, SwiftName: LevelChannel, EnumKind: CFClosedEnum }
@@ -330,7 +446,10 @@ Tags:
       SwiftName: FilmGate
       Fields:
           - { Name: focal_length, SwiftName: focalLength }
-    - { Name: Film_burn, SwiftName: FilmBurn }
+    - Name: Film_burn
+      SwiftName: FilmBurn
+      Fields:
+          - { Name: blister_spread, SwiftName: blisterSpread }
     - { Name: Flicker_gain, SwiftName: FlickerGain }
     - { Name: Flicker_stops, SwiftName: FlickerStops }
     - { Name: Glitch, SwiftName: GlitchParameters }
@@ -750,7 +869,7 @@ Tags:
       SwiftName: ShapeCopies
       Fields:
           - { Name: size_spread, SwiftName: sizeSpread }
-    - Name: Cloud_layer
+    - Name: Cloud_picture
       SwiftName: CloudLayer
       Fields:
           - { Name: bend_reach, SwiftName: bendReach }
@@ -800,6 +919,32 @@ Tags:
 # --- [ENUMERATORS] ----------------------------------------------------------------------
 
 Enumerators:
+
+    # --- [PRINT]
+
+    - { Name: print_limit_plates, SwiftName: plates }
+    - { Name: print_limit_reach, SwiftName: reach }
+    - { Name: print_limit_footprint, SwiftName: footprint }
+    - { Name: diffusion_tile_rows, SwiftName: rows }
+    - { Name: diffusion_tile_apron, SwiftName: apron }
+    - { Name: diffusion_tile_height, SwiftName: height }
+    - { Name: diffusion_tile_width, SwiftName: width }
+    - { Name: diffusion_tile_span, SwiftName: span }
+    - { Name: screen_tile_side, SwiftName: side }
+    - { Name: mark_outline_ellipse, SwiftName: ellipse }
+    - { Name: mark_outline_box, SwiftName: box }
+    - { Name: mark_outline_star, SwiftName: star }
+    - { Name: mark_outline_cross, SwiftName: cross }
+    - { Name: mark_outline_heart, SwiftName: heart }
+    - { Name: screen_layout_rows, SwiftName: rows }
+    - { Name: screen_layout_rings, SwiftName: rings }
+    - { Name: screen_layout_rays, SwiftName: rays }
+    - { Name: separation_table_side, SwiftName: side }
+    - { Name: separation_table_rounds, SwiftName: rounds }
+    - { Name: ink_table_bands, SwiftName: bands }
+    - { Name: ink_table_width, SwiftName: width }
+    - { Name: paper_limit_folds, SwiftName: folds }
+    - { Name: paper_limit_creases, SwiftName: creases }
 
     # --- [ANALYSIS]
 
@@ -979,6 +1124,85 @@ Enumerators:
     - { Name: film_place_code_frame, SwiftName: frame }
 
 Globals:
+
+    # --- [PRINT]
+
+    - { Name: ink_newsprint_black, SwiftName: PrintInk.newsprintBlack }
+    - { Name: ink_newsprint_cyan, SwiftName: PrintInk.newsprintCyan }
+    - { Name: ink_newsprint_magenta, SwiftName: PrintInk.newsprintMagenta }
+    - { Name: ink_newsprint_yellow, SwiftName: PrintInk.newsprintYellow }
+    - { Name: ink_risograph_yellow, SwiftName: PrintInk.risographYellow }
+    - { Name: ink_risograph_fluorescent_pink, SwiftName: PrintInk.risographFluorescentPink }
+    - { Name: ink_risograph_blue, SwiftName: PrintInk.risographBlue }
+    - { Name: ink_risograph_black, SwiftName: PrintInk.risographBlack }
+    - { Name: ink_hansa_yellow, SwiftName: PrintInk.hansaYellow }
+    - { Name: ink_pyrrole_red, SwiftName: PrintInk.pyrroleRed }
+    - { Name: ink_phthalo_blue, SwiftName: PrintInk.phthaloBlue }
+    - { Name: ink_phthalo_green, SwiftName: PrintInk.phthaloGreen }
+    - { Name: ink_yellow_ochre, SwiftName: PrintInk.yellowOchre }
+    - { Name: ink_carbon_black, SwiftName: PrintInk.carbonBlack }
+    - { Name: ink_bone_black, SwiftName: PrintInk.boneBlack }
+    - { Name: ink_vine_black, SwiftName: PrintInk.vineBlack }
+    - { Name: ink_gamboge, SwiftName: PrintInk.gamboge }
+    - { Name: ink_indigo, SwiftName: PrintInk.indigo }
+    - { Name: ink_prussian_blue, SwiftName: PrintInk.prussianBlue }
+    - { Name: ink_lampblack, SwiftName: PrintInk.lampblack }
+    - { Name: ink_thermal_black, SwiftName: PrintInk.thermalBlack }
+    - { Name: ink_toner_black, SwiftName: PrintInk.tonerBlack }
+    - { Name: ink_ribbon_black, SwiftName: PrintInk.ribbonBlack }
+    - { Name: screen_lattice_square, SwiftName: ScreenLattice.square }
+    - { Name: screen_lattice_hexagonal, SwiftName: ScreenLattice.hexagonal }
+    - { Name: screen_lattice_matrix, SwiftName: ScreenLattice.matrix }
+    - { Name: screen_mark_round, SwiftName: ScreenMark.round }
+    - { Name: screen_mark_euclidean, SwiftName: ScreenMark.euclidean }
+    - { Name: screen_mark_chain, SwiftName: ScreenMark.chain }
+    - { Name: screen_mark_square, SwiftName: ScreenMark.square }
+    - { Name: screen_mark_diamond, SwiftName: ScreenMark.diamond }
+    - { Name: screen_mark_triangle, SwiftName: ScreenMark.triangle }
+    - { Name: screen_mark_star, SwiftName: ScreenMark.star }
+    - { Name: screen_mark_cross, SwiftName: ScreenMark.cross }
+    - { Name: screen_mark_ring, SwiftName: ScreenMark.ring }
+    - { Name: screen_mark_line, SwiftName: ScreenMark.line }
+    - { Name: screen_mark_crossed_lines, SwiftName: ScreenMark.crossedLines }
+    - { Name: screen_mark_dash, SwiftName: ScreenMark.dash }
+    - { Name: screen_grain_stochastic, SwiftName: ScreenGrain.stochastic }
+    - { Name: screen_grain_mezzotint, SwiftName: ScreenGrain.mezzotint }
+    - { Name: screen_grain_aquatint, SwiftName: ScreenGrain.aquatint }
+    - { Name: screen_grain_reticulation, SwiftName: ScreenGrain.reticulation }
+    - { Name: screen_grain_fibers, SwiftName: ScreenGrain.fibers }
+    - { Name: print_raster_risograph, SwiftName: PrintRaster.risograph }
+    - { Name: print_raster_thermal, SwiftName: PrintRaster.thermal }
+    - { Name: print_raster_facsimile, SwiftName: PrintRaster.facsimile }
+    - { Name: print_raster_dot_matrix, SwiftName: PrintRaster.dotMatrix }
+    - { Name: ink_offset_black, SwiftName: PrintInk.offsetBlack }
+    - { Name: ink_offset_cyan, SwiftName: PrintInk.offsetCyan }
+    - { Name: ink_offset_magenta, SwiftName: PrintInk.offsetMagenta }
+    - { Name: ink_offset_yellow, SwiftName: PrintInk.offsetYellow }
+    - { Name: print_process_offset, SwiftName: PrintProcess.offset }
+    - { Name: print_process_newsprint, SwiftName: PrintProcess.newsprint }
+    - { Name: print_process_risograph, SwiftName: PrintProcess.risograph }
+    - { Name: print_process_screen_print, SwiftName: PrintProcess.screenPrint }
+    - { Name: print_process_letterpress, SwiftName: PrintProcess.letterpress }
+    - { Name: print_process_engraving, SwiftName: PrintProcess.engraving }
+    - { Name: print_process_mezzotint, SwiftName: PrintProcess.mezzotint }
+    - { Name: print_process_linocut, SwiftName: PrintProcess.linocut }
+    - { Name: print_process_woodblock, SwiftName: PrintProcess.woodblock }
+    - { Name: print_process_thermal, SwiftName: PrintProcess.thermal }
+    - { Name: print_process_photocopy, SwiftName: PrintProcess.photocopy }
+    - { Name: print_process_dot_matrix, SwiftName: PrintProcess.dotMatrix }
+    - { Name: paper_sheet_flat, SwiftName: PaperSheet.flat }
+    - { Name: paper_sheet_folded, SwiftName: PaperSheet.folded }
+    - { Name: paper_sheet_crumpled, SwiftName: PaperSheet.crumpled }
+    - { Name: paper_sheet_torn, SwiftName: PaperSheet.torn }
+    - { Name: paper_sheet_burned, SwiftName: PaperSheet.burned }
+    - { Name: paper_sheet_aged, SwiftName: PaperSheet.aged }
+    - { Name: paper_sheet_pasted, SwiftName: PaperSheet.pasted }
+    - { Name: paper_sheet_corrugated, SwiftName: PaperSheet.corrugated }
+    - { Name: scanned_sheet_flatbed, SwiftName: ScannedSheet.flatbed }
+    - { Name: scanned_sheet_book, SwiftName: ScannedSheet.book }
+    - { Name: scanned_sheet_dragged, SwiftName: ScannedSheet.dragged }
+    - { Name: photocopier_office, SwiftName: Photocopier.office }
+    - { Name: photocopier_worn, SwiftName: Photocopier.worn }
 
     # --- [MEDIA]
 

@@ -1,13 +1,10 @@
 #pragma once
 
 #include "../../shading/primitives.h"
-#include "../../shading/substances.h"
 #include "../coatings/films.h"
-#include "../coatings/strokes.h"
 #include "../stage.h"
 #include "../structure/strands.h"
 #include "alloys.h"
-#include "finishes.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -65,68 +62,5 @@ inline auto material_treated_metal::operator()(const Surface_state held) const -
     };
     return (scores.density > 0.0F ? scored() : coated) >> glow;
 }
-
-#endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-#if __STDC_HOSTED__ || defined(__METAL_VERSION__)
-
-// --- [COATINGS]
-
-PRESET material_coating material_coating_anodic_black = {.film = {.colorants = {{.pigment = {.color = {0.003F, 0.003F, 0.0034F}, .scattering = 3500.0F}, .share = 0.15F}}, .thickness = 0.00002F, .leveling = 0.000005F, .cling = 1.0F, .roughness = 0.3F, .ior = 1.65F}, .seed = 81U};
-PRESET material_coating material_coating_anodic_red = {.film = {.colorants = {{.pigment = {.color = {0.24F, 0.004F, 0.008F}, .scattering = 4000.0F}, .share = 0.15F}}, .thickness = 0.000015F, .leveling = 0.000005F, .cling = 1.0F, .roughness = 0.28F, .ior = 1.65F}, .seed = 82U};
-PRESET material_coating material_coating_anodic_gold = {.film = {.colorants = {{.pigment = {.color = {0.55F, 0.26F, 0.025F}, .scattering = 7000.0F}, .share = 0.15F}}, .thickness = 0.000012F, .leveling = 0.000005F, .cling = 1.0F, .roughness = 0.24F, .ior = 1.65F}, .seed = 83U};
-PRESET material_coating material_coating_white_enamel = {
-    .film = {.colorants = {{pigment_titanium_white, 0.2F}, {pigment_ivory_black, 0.0008F}}, .thickness = 0.00025F, .leveling = 0.006F, .cling = 0.55F, .unevenness = 0.1F, .reach = 0.05F, .roughness = 0.05F, .haze = 0.12F, .haze_spread = 0.3F, .ior = 1.55F},
-    .strokes = {.stipple = {0.004F, 0.004F}, .relief = 0.000004F, .smoothness = 0.8F, .seed = 84U},
-    .seed = 84U};
-PRESET material_coating material_coating_ground_enamel = {
-    .film = {.colorants = {{pigment_ivory_black, 0.2F}, {pigment_phthalo_blue, 0.02F}}, .thickness = 0.00012F, .leveling = 0.004F, .cling = 0.55F, .unevenness = 0.12F, .reach = 0.04F, .roughness = 0.1F, .haze = 0.12F, .haze_spread = 0.3F, .ior = 1.55F}, .seed = 85U};
-PRESET material_coating material_coating_mill_scale = {
-    .film = {.colorants = {{.pigment = {.color = {0.075F, 0.082F, 0.094F}, .scattering = 500000.0F}, .share = 1.0F}}, .thickness = 0.000014F, .leveling = 0.00002F, .cling = 0.8F, .unevenness = 0.3F, .reach = 0.06F, .roughness = 0.42F, .haze = 0.2F, .haze_spread = 0.35F, .ior = 2.4F},
-    .cracks = {.walls = {.amplitude = 0.0004F, .reach = 0.006F, .hurst = 0.7F}, .across = 0.007F, .along = 0.016F, .turn = 0.5F, .spread = 0.8F, .bend = 0.4F, .share = 0.7F, .aperture = 0.00004F, .aperture_spread = 0.6F, .scaling = 0.7F, .zone = 0.12F, .zoning = 1.0F, .divisions = 8U, .division = 0.85F, .curl = 0.00006F, .curl_reach = 0.0015F, .seed = 86U},
-    .loss = {.fronts = {.preference = {.edge = 1.5F, .reach = 0.004F, .clustering = 1.3F, .cluster = 0.2F}, .sites = {.spacing = 0.09F, .delay = 5.0F, .speed = 0.009F, .speed_spread = 1.5F, .raggedness = 0.6F, .generations = 5U}, .seed = 87U}, .dose = 1.6F, .breakage = 0.85F, .scatter = 0.003F, .crazing = 0.02F},
-    .seed = 86U};
-PRESET material_coating material_coating_forge_scale = {
-    .film = {.colorants = {{.pigment = {.color = {0.06F, 0.06F, 0.064F}, .scattering = 400000.0F}, .share = 1.0F}}, .thickness = 0.00009F, .leveling = 0.0001F, .cling = 0.7F, .unevenness = 0.45F, .reach = 0.03F, .roughness = 0.6F, .ior = 2.4F},
-    .cracks = {.walls = {.amplitude = 0.0008F, .reach = 0.008F, .hurst = 0.7F}, .across = 0.012F, .along = 0.02F, .turn = 0.8F, .spread = 0.8F, .bend = 0.4F, .share = 0.9F, .aperture = 0.0002F, .aperture_spread = 0.7F, .scaling = 0.7F, .divisions = 8U, .division = 0.85F, .curl = 0.0004F, .curl_reach = 0.003F, .seed = 88U},
-    .loss = {.fronts = {.preference = {.edge = 1.5F, .reach = 0.005F, .clustering = 1.0F, .cluster = 0.15F}, .sites = {.spacing = 0.05F, .delay = 3.0F, .speed = 0.012F, .speed_spread = 1.5F, .raggedness = 0.6F, .generations = 4U}, .seed = 89U}, .dose = 1.8F, .breakage = 0.9F, .scatter = 0.005F},
-    .seed = 88U};
-
-PRESET material_coating material_coating_chipped_red = {
-    .film = {.colorants = {{.pigment = {.color = {0.92F, 0.022F, 0.02F}, .scattering = 90000.0F}, .share = 0.4F}}, .thickness = 0.00009F, .leveling = 0.003F, .cling = 0.4F, .unevenness = 0.05F, .reach = 0.1F, .roughness = 0.13F, .haze = 0.2F, .haze_spread = 0.3F, .ior = 1.5F},
-    .strokes = material_strokes_spray,
-    .cracks = {.walls = {.amplitude = 0.0006F, .reach = 0.006F, .hurst = 0.6F}, .across = 0.006F, .along = 0.012F, .turn = 0.6F, .spread = 0.9F, .bend = 0.3F, .share = 0.0F, .scaling = 0.7F, .divisions = 8U, .division = 0.8F, .seed = 101U},
-    .loss = {.fronts = {.preference = {.edge = 2.0F, .reach = 0.004F, .clustering = 1.2F, .cluster = 0.15F}, .sites = {.spacing = 0.09F, .delay = 6.0F, .speed = 0.008F, .speed_spread = 1.5F, .raggedness = 0.8F, .generations = 5U}, .drift = {0.004F, 0.008F}, .seed = 102U}, .dose = 1.5F, .breakage = 0.5F, .scatter = 0.004F},
-    .seed = 101U};
-PRESET material_coating material_coating_plate_blue = {
-    .film = {.colorants = {{pigment_ivory_black, 0.12F}, {pigment_phthalo_blue, 0.05F}, {pigment_titanium_white, 0.012F}}, .thickness = 0.00012F, .leveling = 0.004F, .cling = 0.3F, .unevenness = 0.25F, .reach = 0.8F, .roughness = 0.26F, .haze = 0.4F, .haze_spread = 0.35F, .ior = 1.5F, .chalking = 0.12F},
-    .strokes = material_strokes_roller,
-    .loss = {.fronts = {.preference = {.edge = 4.0F, .seam = 3.0F, .reach = 0.004F, .clustering = 1.0F, .cluster = 0.6F}, .sites = {.spacing = 0.3F, .delay = 40.0F, .speed = 0.004F, .speed_spread = 1.5F, .raggedness = 0.7F, .generations = 5U}, .seed = 103U}, .dose = 2.0F},
-    .seed = 103U};
-
-// --- [SCORES]
-
-PRESET material_strands material_strands_scores = {.length = 0.05F, .length_spread = 1.5F, .width = 0.00025F, .width_spread = 1.5F, .depth = -0.00006F, .depth_spread = 1.0F, .curvature_spread = 12.0F, .orientation_spread = 3.1416F, .density = 0.012F, .density_spread = 2.0F, .taper = 0.6F, .displaced = 0.3F, .effaced = 0.8F, .seed = 104U};
-PRESET material_strands material_strands_scuffs = {.length = 0.08F, .length_spread = 1.5F, .width = 0.0002F, .width_spread = 1.0F, .depth = -0.00004F, .depth_spread = 1.0F, .curvature_spread = 4.0F, .orientation_spread = 3.1416F, .density = 0.0015F, .density_spread = 2.0F, .taper = 0.7F, .displaced = 0.3F, .effaced = 0.8F, .seed = 105U};
-
-// --- [HEAT]
-
-PRESET material_glow material_glow_forging = {.temperature = 1330.0F, .ambient = 700.0F, .origin = 0.12F, .reach = 0.18F, .chill = 170.0F, .unevenness = 0.05F, .patch = 0.05F, .seed = 91U};
-PRESET material_glow material_glow_cherry = {.temperature = 1050.0F, .ambient = 293.0F, .origin = 0.1F, .reach = 0.25F, .chill = 60.0F, .unevenness = 0.04F, .patch = 0.08F, .seed = 92U};
-
-// --- [METALS]
-
-PRESET material_treated_metal material_treated_metal_anodized_black = {.metal = {.alloy = material_alloy_aluminum, .finish = material_finish_bead_blasted}, .coating = material_coating_anodic_black};
-PRESET material_treated_metal material_treated_metal_anodized_red = {.metal = {.alloy = material_alloy_aluminum, .finish = material_finish_satin}, .coating = material_coating_anodic_red};
-PRESET material_treated_metal material_treated_metal_anodized_gold = {.metal = {.alloy = material_alloy_aluminum, .finish = material_finish_hairline}, .coating = material_coating_anodic_gold};
-PRESET material_treated_metal material_treated_metal_enameled_steel = {.metal = {.alloy = material_alloy_carbon_steel, .finish = material_finish_rolled}, .coating = material_coating_white_enamel};
-PRESET material_treated_metal material_treated_metal_hot_rolled_steel = {.metal = {.alloy = material_alloy_carbon_steel, .finish = material_finish_rolled}, .coating = material_coating_mill_scale};
-PRESET material_treated_metal material_treated_metal_forged_steel = {.metal = {.alloy = material_alloy_carbon_steel, .finish = material_finish_hammered}, .coating = material_coating_forge_scale};
-PRESET material_treated_metal material_treated_metal_forging = {.metal = {.alloy = material_alloy_carbon_steel, .finish = material_finish_hammered}, .coating = material_coating_forge_scale, .glow = material_glow_forging};
-PRESET material_treated_metal material_treated_metal_cherry_steel = {.metal = {.alloy = material_alloy_carbon_steel, .finish = material_finish_rolled}, .coating = material_coating_mill_scale, .glow = material_glow_cherry};
-PRESET material_treated_metal material_treated_metal_scratched_red = {.metal = {.alloy = material_alloy_carbon_steel, .finish = material_finish_grit_blasted}, .coating = material_coating_chipped_red, .scores = material_strands_scores};
-PRESET material_treated_metal material_treated_metal_painted_plate = {.metal = {.alloy = material_alloy_carbon_steel, .finish = material_finish_rolled}, .coating = material_coating_plate_blue, .scores = material_strands_scuffs};
 
 #endif

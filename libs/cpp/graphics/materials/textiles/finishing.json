@@ -1,0 +1,7 @@
+{
+    "material_pilling": { "worn": { "share": 0.025, "size": 0.0022, "least": 0.25, "raggedness": 0.35, "height": 0.4, "fiber": 2e-5, "pale": 0.15, "seed": 1 } },
+    "material_folds": {
+        "crumpled": { "lines": { "length": 0.05, "length_spread": 1.0, "width": 0.004, "width_spread": 1.0, "depth": 0.0006, "depth_spread": 1.0, "curvature_spread": 6.0, "orientation_spread": 3.1416, "density": 0.35, "density_spread": 1.0, "taper": 1.0, "seed": 4 }, "wear": 0.12 },
+        "curtain": { "lines": { "length": 3.0, "length_spread": 0.5, "width": 0.16, "width_spread": 0.6, "depth": 0.02, "depth_spread": 0.5, "curvature_spread": 0.05, "orientation": 1.5708, "orientation_spread": 0.03, "density": 1.6, "density_spread": 0.4, "taper": 0.6, "seed": 5 } }
+    }
+}

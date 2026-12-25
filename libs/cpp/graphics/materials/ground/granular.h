@@ -3,7 +3,7 @@
 #include "../../shading/primitives.h"
 #include "../../shading/substances.h"
 #include "../aggregates/matrix.h"
-#include "../aggregates/minerals.h"
+#include "../../shading/parameter.h"
 #include "../aggregates/packing.h"
 #include "../structure/relief.h"
 #include "../structure/solids.h"
@@ -46,11 +46,32 @@ typedef struct ROLE(wear, 1.0F) material_treads {
     STAGE
 } material_treads;
 
+typedef struct ROLE(wear, 2.0F) material_ruts {
+    float width PARAMETER(parameter_unit_meter, 0.0F, 5.0F, "Width of a wheel") USUAL(0.03F, 0.35F);
+    float spacing PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between places a wheel could run, 0 for ground nobody drove over") USUAL(0.2F, 1.6F);
+    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of those places where one ran");
+    float depth PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth the heaviest wheel sinks") USUAL(0.003F, 0.1F);
+    float rim PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Height of the matter it pushes up beside it") USUAL(0.0F, 0.03F);
+    float steepness PARAMETER(parameter_unit_one, 0.0F, 50.0F, "Slope its walls stand at") USUAL(0.65F, 4.0F);
+    float pitch PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Distance between the bars of its tread, 0 for a plain one") USUAL(0.0F, 0.06F);
+    float tread PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Height those bars leave") USUAL(0.0F, 0.01F);
+    float wander PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Standard deviation of the way from a straight line") USUAL(0.0F, 0.1F);
+    float reach PARAMETER(parameter_unit_meter, 0.01F, 100.0F, "Distance between its bends") USUAL(1.0F, 10.0F);
+    float crumbling PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of an edge as it breaks away") USUAL(0.0F, 0.01F);
+    float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction driven in");
+    uint32_t seed MEANING("Draw of the wheels");
+#ifdef __METAL_VERSION__
+    auto operator()(const Surface_location at) const -> struct Trodden;
+#endif
+    STAGE
+} material_ruts;
+
 typedef struct ROLE(substance, 1.0F) material_bed {
     material_constituent body MEANING("Fine matter of the bed while dry");
     material_fracture_walls swell MEANING("Rise and fall of the bed before wind and feet reached it");
     material_ripples ripples;
     material_treads treads;
+    material_ruts ruts;
     float grain PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Distance between its coarsest grains, clods or crystals, 0 for a smooth bed") USUAL(0.0003F, 0.03F);
     float relief PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of its height over them") USUAL(0.00005F, 0.005F);
     float persistence PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Relief each halving of that distance keeps") USUAL(0.4F, 0.7F);
@@ -60,6 +81,11 @@ typedef struct ROLE(substance, 1.0F) material_bed {
     float moisture PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pores water fills, which darkens the bed and levels its grains");
     float porosity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light that passes through those pores") USUAL(0.4F, 0.95F);
     uint32_t seed MEANING("Draw of the bed");
+#ifdef __METAL_VERSION__
+    auto grained(const Surface_location at) const -> Dual<2>;
+
+    auto formed(const Surface_state held, const Dual<2> rough) const -> Surface_state;
+#endif
     STAGE
 } material_bed;
 
@@ -71,7 +97,9 @@ typedef struct ROLE(substance, 1.0F) material_stones {
     float dusting PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a stone's face the matter around it clings to") USUAL(0.0F, 0.6F);
 #ifdef __METAL_VERSION__
     template <typename Recess>
-    auto settled(const Surface_state held, const Recess recess) const -> Surface_state;
+    auto settled(const Surface_state held, const Recess recess, const Dual<2> beneath = Dual<2>()) const -> Surface_state;
+
+    auto over(const Surface_state held, const material_bed bed) const -> Surface_state;
 #endif
     STAGE
 } material_stones;
@@ -100,6 +128,15 @@ typedef struct ROLE(substance, 1.0F) material_granular {
 struct Trodden {
     Dual<2> rise;
     Dual<2> pressed;
+
+    auto sunk(const Dual<2> edge, const Dual<2> floor, const float depth, const float steepness, const float rim) const -> Trodden {
+        constexpr float settled = 0.25F;
+        const Dual<2> wall = edge * steepness + rim;
+        const Dual<2> hole = (wall + floor + sqrt(squared(wall - floor) + settled * settled * depth * depth)) * 0.5F;
+        const Dual<2> pushed = rim > 0.0F ? exp(max(edge, 0.0F) * (-steepness / rim)) * rim : Dual<2>();
+        const bool trodden = pressed.value > 0.5F;
+        return {edge.value < 0.0F ? (trodden ? min(rise, hole) : hole) : trodden ? rise : max(rise, pushed), max(pressed, coverage(edge))};
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -119,9 +156,9 @@ inline auto material_ripples::operator()(const Surface_location at) const -> Dua
     const Dual<2> climb = place.averaged(wave_form(1.0F - lee, 0.0F, lee), phase);
     const float cycles = waves * metal::length(downwind.slope);
     const float seen = noise_visibility(cycles);
-    const float steepness = 4.0F / 3.0F * (1.0F / (1.0F - lee) + 1.0F / lee) * cycles * cycles;
+    const float steepness = 13.0F / 12.0F * (1.0F / (1.0F - lee) + 1.0F / lee) * cycles * cycles;
     const float eased = metal::min(crowding * cycles / metal::max(metal::length(phase.slope), FLT_MIN), 1.0F);
-    return climb * climb * eased + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, (1.0F - seen * seen) * steepness);
+    return (climb + squared(climb)) * (0.5F * eased) + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, (1.0F - seen * seen) * steepness);
 }
 
 // --- [FEET]
@@ -136,7 +173,6 @@ inline auto material_treads::operator()(const Surface_location at) const -> Trod
     constexpr float chevron = 0.35F;
     constexpr float flank = 0.2F;
     constexpr float arch = 1.6F;
-    constexpr float settled = 0.25F;
     constexpr float printed = 0.7F;
     const float heel = heel_width * width - 0.5F * size;
     const float stretch = size - (heel_width + ball_width) * width;
@@ -155,12 +191,7 @@ inline auto material_treads::operator()(const Surface_location at) const -> Trod
         const Dual<2> edge = length(foot[1] - middle * (hand * inward * width), foot[0] - heel - forward * stretch) - radius + strayed;
         const float sunk = depth * metal::mix(lightest, 1.0F, step.draw.w);
         const Dual<2> floor = (pitch > 0.0F ? barred((foot[0] + abs(foot[1]) * chevron) * (1.0F / pitch)) : Dual<2>()) - (1.0F - middle * arch) * sunk;
-        const Dual<2> wall = edge * steepness + rim;
-        const Dual<2> apart = wall - floor;
-        const Dual<2> hole = (wall + floor + sqrt(apart * apart + settled * settled * sunk * sunk)) * 0.5F;
-        const Dual<2> pushed = rim > 0.0F ? exp(max(edge, 0.0F) * (-steepness / rim)) * rim : Dual<2>();
-        const bool trodden = over.pressed.value > 0.5F;
-        return Trodden{edge.value < 0.0F ? (trodden ? min(over.rise, hole) : hole) : trodden ? over.rise : max(over.rise, pushed), max(over.pressed, coverage(edge))};
+        return over.sunk(edge, floor, sunk, steepness, rim);
     };
     const float walked = 1.0F - metal::exp(-share * safe_div(printed * width * size, spacing * spacing));
     const auto worn = [&](const Trodden, const Trodden drawn, const Strewn_level level) {
@@ -176,14 +207,49 @@ inline auto material_treads::operator()(const Surface_state held) const -> Surfa
     return held.with<&Surface_state::wear>(metal::max(held.wear, found.pressed.value)).raised(found.rise);
 }
 
+// --- [WHEELS]
+
+inline auto material_ruts::operator()(const Surface_location at) const -> Trodden {
+    const auto driven = [&] {
+        constexpr float lightest = 0.6F;
+        constexpr float strayed = 0.5F;
+        const float2 heading = bearing(direction);
+        const Dual<2> broken = crumbling > 0.0F ? ruggedness(at, width, 0.5F, branch(seed, 1U)) * crumbling : Dual<2>();
+        const Dual<2> across = plane_axis(at, float2(-heading.y, heading.x)) + (wander > 0.0F ? undulation(at, float3(reach), branch(seed, 2U)) * wander : Dual<2>());
+        const float place = metal::rint(across.value / spacing);
+        const float seen = noise_visibility(at.footprint() / spacing);
+        const float lost = share * metal::min(width / spacing, 1.0F) * (1.0F - seen);
+        const Trodden ground = fold(Steps<3U>(), Trodden{}, [&](const uint index, const Trodden so) {
+            const float lane = place + float(index) - 1.0F;
+            const float4 draw = unit_draws(int4(int(lane), 0, 0, 0), seed);
+            const float sunk = depth * metal::mix(lightest, 1.0F, draw.y);
+            const Dual<2> edge = abs(across - (lane + strayed * (draw.x - 0.5F)) * spacing) - 0.5F * width + broken;
+            const Dual<2> bars = pitch > 0.0F ? cospi(plane_axis(at, heading) * (2.0F / pitch) + edge * (2.0F / width)) * (0.5F * tread * noise_visibility(2.0F * at.footprint() / pitch)) : Dual<2>();
+            return draw.z < share ? so.sunk(edge, bars - sunk, sunk, steepness, rim) : so;
+        });
+        return Trodden{ground.rise * seen - lost * depth, ground.pressed * seen + lost};
+    };
+    return spacing * width * share > 0.0F ? driven() : Trodden{};
+}
+
+inline auto material_ruts::operator()(const Surface_state held) const -> Surface_state {
+    const Trodden found = (*this)(held.stock);
+    return held.with<&Surface_state::wear>(metal::max(held.wear, found.pressed.value)).raised(found.rise);
+}
+
 // --- [BED]
 
-inline auto material_bed::operator()(const Surface_state held) const -> Surface_state {
+inline auto material_bed::grained(const Surface_location at) const -> Dual<2> { return (relief + speckle) * grain > 0.0F ? ruggedness(at, grain, persistence, branch(seed, 1U)) : Dual<2>(); }
+
+inline auto material_bed::operator()(const Surface_state held) const -> Surface_state { return formed(held, grained(held.stock)); }
+
+inline auto material_bed::formed(const Surface_state held, const Dual<2> rough) const -> Surface_state {
     const Surface_location at = held.stock;
-    const Trodden trodden = treads(at);
+    const Trodden walked = treads(at);
+    const Trodden driven = ruts(at);
+    const Trodden trodden{min(walked.rise, driven.rise) + max(max(walked.rise, driven.rise), 0.0F), max(walked.pressed, driven.pressed)};
     const Dual<2> untouched = 1.0F - trodden.pressed;
     const Dual<2> blown = ripples.wavelength > 0.0F ? ripples(at) * untouched : Dual<2>();
-    const Dual<2> rough = (relief + speckle) * grain > 0.0F ? ruggedness(at, grain, persistence, branch(seed, 1U)) : Dual<2>();
     const Dual<2> swells = swell.amplitude > 0.0F ? along(broken_face(swell, at, branch(seed, 2U)), at) : Dual<2>();
     const float tone = uneven(at.point, patch, brownian, mottle, at.footprint(), branch(seed, 3U)) * uneven(rough)(speckle) * metal::exp(ripples.sorting * blown.value);
     const auto dry = with<&metal_surface_properties::diffuse_roughness>(retoned(surfaced(body), tone), body.roughness);
@@ -200,14 +266,19 @@ inline auto material_bed::operator()(const Surface_state held) const -> Surface_
 // --- [STONES]
 
 template <typename Recess>
-inline auto material_stones::settled(const Surface_state held, const Recess recess) const -> Surface_state {
+inline auto material_stones::settled(const Surface_state held, const Recess recess, const Dual<2> beneath) const -> Surface_state {
     const auto laid_out = [&] {
         const auto weathered = [&](const metal_surface_properties fresh) { return phase_mixed(with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(fresh, roughness, roughness), held.surface, dusting); };
         const Surface_state laid = aggregate(held, held.stock, exposure, recess, unobstructed, weathered);
-        const auto faced = [&] { return laid.raised(along(broken_face(face, held.stock, laid.element), held.stock) * coverage(laid.edge)); };
-        return laid.element != held.element && face.amplitude > 0.0F ? faced() : laid;
+        const auto faced = [&] { return laid.raised(((face.amplitude > 0.0F ? along(broken_face(face, held.stock, laid.element), held.stock) : Dual<2>()) - beneath) * coverage(laid.edge)); };
+        return laid.element != held.element ? faced() : laid;
     };
     return aggregate.packing.volume > 0.0F ? laid_out() : held;
+}
+
+inline auto material_stones::over(const Surface_state held, const material_bed bed) const -> Surface_state {
+    const Dual<2> rough = bed.grained(held.stock);
+    return settled(bed.formed(held, rough), level_recess(exposure.recess), rough * (bed.relief * (1.0F - bed.moisture)));
 }
 
 inline auto material_stones::operator()(const Surface_state held) const -> Surface_state { return settled(held, level_recess(exposure.recess)); }
@@ -220,61 +291,6 @@ inline auto material_rind::operator()(const Surface_state held) const -> Surface
     return share * reach > 0.0F ? broken_away() : held;
 }
 
-inline auto material_granular::operator()(const Surface_state held) const -> Surface_state { return held >> bed >> stones; }
+inline auto material_granular::operator()(const Surface_state held) const -> Surface_state { return stones.over(held, bed); }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-// --- [FEET]
-
-PRESET material_treads material_treads_boots = {.width = 0.105F, .size = 0.3F, .pitch = 0.013F, .tread = 0.004F, .spacing = 0.65F, .share = 0.6F, .depth = 0.02F, .rim = 0.002F, .steepness = 3.0F, .crumbling = 0.0015F, .direction = 1.2F, .disorder = 0.35F, .seed = 1U};
-
-// --- [PARTS]
-
-PRESET material_bed material_bed_rippled_sand = {
-    .body = {.color = {0.285F, 0.212F, 0.155F}, .roughness = 0.92F, .ior = 1.5F}, .swell = {.amplitude = 0.006F, .reach = 0.9F, .hurst = 0.8F, .ductility = 1.0F},
-    .ripples = {.wavelength = 0.09F, .index = 18.0F, .repose = 0.576F, .wind = 1.5708F, .run = 6.0F, .spread = 0.3F, .sorting = 0.14F, .seed = 7U}, .grain = 0.0009F, .relief = 0.00008F, .persistence = 0.6F, .speckle = 0.12F, .mottle = 0.03F, .patch = 0.5F, .porosity = 0.8F, .seed = 8U
-};
-PRESET material_stones material_stones_sand = {.aggregate = material_aggregate_sand, .exposure = {.recess = 0.0005F}, .roughness = 0.55F};
-PRESET material_rind material_rind_silt = {.tint = {1.2F, 1.22F, 1.24F}, .share = 0.6F, .thickness = 0.0007F, .reach = 0.11F, .raggedness = 0.7F, .seed = 6U};
-
-// --- [GRAVEL]
-
-PRESET material_granular material_granular_river_pebbles = {
-    .bed = {.body = {.color = {0.24F, 0.185F, 0.125F}, .roughness = 0.92F, .ior = 1.5F}, .swell = {.amplitude = 0.012F, .reach = 0.6F, .hurst = 0.7F, .ductility = 1.0F}, .grain = 0.003F, .relief = 0.0005F, .persistence = 0.6F, .speckle = 0.2F, .mottle = 0.1F, .patch = 0.3F, .porosity = 0.8F, .seed = 1U},
-    .stones = {.aggregate = {.packing = {.grading = {.sieves = {{.opening = 0.14F, .passing = 1.0F}, {.opening = 0.075F, .passing = 0.78F}, {.opening = 0.038F, .passing = 0.42F}, {.opening = 0.018F, .passing = 0.16F}}, .finest = 0.008F}, .shape = material_particle_shape_river, .volume = 0.62F, .film = 0.0002F, .alignment = 0.35F, .patch = 0.5F, .segregation = 0.3F, .seed = 2U},
-            .parts = {{.kind = material_particle_kind_limestone, .share = 0.18F, .fining = -0.1F}, {.kind = material_particle_kind_sandstone, .share = 0.36F, .fining = 0.1F}, {.kind = material_particle_kind_granite, .share = 0.12F}, {.kind = material_particle_kind_verona, .share = 0.16F, .fining = 0.1F}, {.kind = material_particle_kind_basalt, .share = 0.18F}}},
-        .exposure = {.recess = 0.055F}, .face = {.amplitude = 0.0006F, .reach = 0.02F, .hurst = 0.7F, .ductility = 0.7F}, .roughness = 0.62F, .dusting = 0.08F}
-};
-PRESET material_granular material_granular_crushed_stone = {
-    .bed = {.body = {.color = {0.17F, 0.145F, 0.125F}, .roughness = 0.92F, .ior = 1.5F}, .swell = {.amplitude = 0.006F, .reach = 0.35F, .hurst = 0.6F, .ductility = 0.8F}, .grain = 0.002F, .relief = 0.0004F, .persistence = 0.6F, .speckle = 0.2F, .porosity = 0.8F, .seed = 3U},
-    .stones = {.aggregate = {.packing = {.grading = {.sieves = {{.opening = 0.016F, .passing = 1.0F}, {.opening = 0.0125F, .passing = 0.72F}, {.opening = 0.008F, .passing = 0.14F}, {.opening = 0.004F, .passing = 0.03F}}, .finest = 0.002F}, .shape = material_particle_shape_crushed, .volume = 0.6F, .film = 0.0001F, .alignment = 0.2F, .seed = 4U},
-            .parts = {{.kind = material_particle_kind_granite, .share = 0.58F}, {.kind = material_particle_kind_sandstone, .share = 0.08F}, {.kind = material_particle_kind_limestone, .share = 0.03F}, {.kind = material_particle_kind_basalt, .share = 0.29F}, {.kind = material_particle_kind_ironstone, .share = 0.02F}}},
-        .exposure = {.recess = 0.016F}, .face = {.amplitude = 0.0004F, .reach = 0.006F, .hurst = 0.8F, .ductility = 0.15F}, .roughness = 0.78F, .dusting = 0.15F}
-};
-PRESET material_granular material_granular_scree = {
-    .bed = {.body = {.color = {0.31F, 0.15F, 0.08F}, .roughness = 0.92F, .ior = 1.5F}, .swell = {.amplitude = 0.02F, .reach = 0.7F, .hurst = 0.7F, .ductility = 0.9F}, .grain = 0.006F, .relief = 0.0012F, .persistence = 0.62F, .speckle = 0.12F, .mottle = 0.1F, .patch = 0.3F, .porosity = 0.8F, .seed = 5U},
-    .stones = {.aggregate = {.packing = {.grading = {.sieves = {{.opening = 0.1F, .passing = 1.0F}, {.opening = 0.045F, .passing = 0.75F}, {.opening = 0.02F, .passing = 0.4F}, {.opening = 0.009F, .passing = 0.15F}}, .finest = 0.004F}, .shape = material_particle_shape_weathered, .volume = 0.42F, .film = 0.0002F, .alignment = 0.3F, .patch = 0.6F, .segregation = 0.8F, .seed = 6U},
-            .parts = {{.kind = {.body = {.color = {0.55F, 0.47F, 0.38F}, .roughness = 0.85F, .ior = 1.55F}, .figure = {.color = {0.4F, 0.31F, 0.22F}, .roughness = 0.85F, .ior = 1.55F}, .variety = 0.14F, .clouding = 0.3F, .veining = 0.03F, .pitch = 0.012F, .stretch = 1.6F}, .share = 0.8F}, {.kind = material_particle_kind_limestone, .share = 0.2F}}},
-        .exposure = {.recess = 0.022F, .fillet = 0.0015F}, .face = {.amplitude = 0.002F, .reach = 0.03F, .hurst = 0.75F, .ductility = 0.35F}, .roughness = 0.88F, .dusting = 0.12F}
-};
-
-// --- [MULCH]
-
-PRESET material_granular material_granular_wood_chips = {
-    .bed = {.body = {.color = {0.075F, 0.045F, 0.026F}, .roughness = 0.95F, .ior = 1.5F}, .swell = {.amplitude = 0.012F, .reach = 0.4F, .hurst = 0.7F, .ductility = 1.0F}, .grain = 0.005F, .relief = 0.001F, .persistence = 0.6F, .speckle = 0.25F, .mottle = 0.1F, .patch = 0.3F, .porosity = 0.9F, .seed = 21U},
-    .stones = {.aggregate = {.packing = {.grading = {.sieves = {{.opening = 0.03F, .passing = 1.0F}, {.opening = 0.018F, .passing = 0.6F}, {.opening = 0.01F, .passing = 0.28F}, {.opening = 0.005F, .passing = 0.1F}}, .finest = 0.0025F}, .shape = {.flatness = 0.25F, .flatness_spread = 0.1F, .elongation = 0.4F, .elongation_spread = 0.1F, .roundness = 0.1F, .roundness_spread = 0.05F, .facets = 0.25F, .facets_spread = 0.15F, .breakage = 0.45F}, .volume = 0.5F, .film = 0.0001F, .alignment = 0.75F, .seed = 22U},
-            .parts = {{.kind = {.body = {.color = {0.33F, 0.19F, 0.1F}, .roughness = 0.85F, .ior = 1.53F}, .figure = {.color = {0.2F, 0.1F, 0.05F}, .roughness = 0.88F, .ior = 1.53F}, .variety = 0.35F, .clouding = 0.35F, .veining = 0.12F, .pitch = 0.0012F, .stretch = 24.0F}, .share = 0.75F}, {.kind = {.body = {.color = {0.07F, 0.042F, 0.028F}, .roughness = 0.95F, .ior = 1.53F}, .figure = {.color = {0.13F, 0.085F, 0.058F}, .roughness = 0.95F, .ior = 1.53F}, .variety = 0.3F, .clouding = 0.4F, .veining = 0.08F, .pitch = 0.003F, .stretch = 6.0F}, .share = 0.25F}}},
-        .exposure = {.recess = 0.02F}, .face = {.amplitude = 0.0005F, .reach = 0.006F, .hurst = 0.7F, .ductility = 0.3F}, .roughness = 0.88F, .dusting = 0.05F}
-};
-
-// --- [SAND]
-
-PRESET material_granular material_granular_rippled_sand = {.bed = material_bed_rippled_sand, .stones = material_stones_sand};
-PRESET material_granular material_granular_trodden_sand = {
-    .bed = {.body = {.color = {0.32F, 0.205F, 0.115F}, .roughness = 0.92F, .ior = 1.5F}, .swell = {.amplitude = 0.012F, .reach = 0.5F, .hurst = 0.8F, .ductility = 1.0F},
-        .ripples = {.wavelength = 0.075F, .index = 22.0F, .repose = 0.576F, .wind = 1.2F, .run = 5.0F, .spread = 0.34F, .sorting = 0.06F, .seed = 9U},
-        .treads = {.width = 0.1F, .size = 0.29F, .spacing = 0.7F, .share = 0.55F, .depth = 0.017F, .rim = 0.004F, .steepness = 0.65F, .crumbling = 0.003F, .direction = 0.4F, .disorder = 0.5F, .seed = 10U}, .grain = 0.0009F, .relief = 0.00008F, .persistence = 0.6F, .speckle = 0.12F, .mottle = 0.03F, .patch = 0.5F, .porosity = 0.8F, .seed = 11U},
-    .stones = material_stones_sand
-};

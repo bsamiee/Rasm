@@ -54,26 +54,3 @@ inline auto material_spangle::operator()(const Surface_state held) const -> Surf
 }
 
 #endif
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-PRESET material_spangle material_spangle_large = {
-    .habit = {.share = 1.0F, .size = 0.020F, .spread = 0.40F, .nucleation = 0.8F, .width = 1.0F, .thickness = 1.0F, .arms = 6.0F, .lag = 1.1F, .raggedness = 0.10F}, .growth = {.confluent = 1U, .seed = 3U},
-    .dendrite = {.ridge = 0.00035F, .relief = 0.03F, .terrace = 0.16F, .groove = 0.000008F, .groove_width = 0.00012F, .wander = 0.5F},
-    .conductor = {0.8078F, 0.8441F, 0.8647F}, .toning = 0.10F, .edge = {0.7625F, 0.8334F, 0.8964F}, .dulled = 0.55F, .oxide = {0.40F, 0.43F, 0.45F},
-    .flat_roughness = 0.16F, .upright_roughness = 0.46F, .anisotropy = 0.6F, .ripple = 0.000012F, .ripple_pitch = 0.03F,
-};
-
-PRESET material_spangle material_spangle_regular = {
-    .habit = {.share = 1.0F, .size = 0.0075F, .spread = 0.45F, .nucleation = 0.8F, .width = 1.0F, .thickness = 1.0F, .arms = 6.0F, .lag = 0.9F, .raggedness = 0.16F}, .growth = {.confluent = 1U, .seed = 5U},
-    .dendrite = {.ridge = 0.00020F, .relief = 0.03F, .terrace = 0.16F, .groove = 0.000006F, .groove_width = 0.00008F, .wander = 0.5F},
-    .conductor = {0.8078F, 0.8441F, 0.8647F}, .toning = 0.10F, .edge = {0.7625F, 0.8334F, 0.8964F}, .dulled = 0.55F, .oxide = {0.40F, 0.43F, 0.45F},
-    .flat_roughness = 0.20F, .upright_roughness = 0.48F, .anisotropy = 0.55F, .ripple = 0.00001F, .ripple_pitch = 0.025F,
-};
-
-PRESET material_spangle material_spangle_minimized = {
-    .habit = {.share = 1.0F, .size = 0.0006F, .spread = 0.35F, .nucleation = 0.5F, .width = 1.0F, .thickness = 1.0F, .raggedness = 0.15F}, .growth = {.confluent = 1U, .seed = 7U},
-    .dendrite = {.ridge = 0.00004F, .relief = 0.02F, .terrace = 0.10F, .groove = 0.000002F, .groove_width = 0.00004F},
-    .conductor = {0.8078F, 0.8441F, 0.8647F}, .toning = 0.07F, .edge = {0.7625F, 0.8334F, 0.8964F}, .dulled = 0.40F, .oxide = {0.40F, 0.43F, 0.45F},
-    .flat_roughness = 0.32F, .upright_roughness = 0.46F, .anisotropy = 0.3F, .ripple = 0.000006F, .ripple_pitch = 0.02F,
-};

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../shading/primitives.h"
+#include "../stage.h"
 #include "figure.h"
 #include "yarn.h"
 
@@ -159,80 +161,3 @@ inline auto material_quilting::operator()(const Surface_state held) const -> Sur
 }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET material_embroidery material_embroidery_satin_stitch = {
-    .yarn = {.color = {0.62F, 0.05F, 0.04F}, .fiber = material_fiber_polyester, .diameter = 0.00023F, .plies = 2U, .ply_press = 0.35F, .ply_twist = -300.0F, .reach = 0.012F, .drift = 5.3F, .shade = 0.02F, .wander = 0.02F, .twist = 450.0F, .unevenness = 0.02F},
-    .figure = {.rows = {0xE0000FF0U, 0x70000FF0U, 0x3C0007F8U, 0xE0001FCU, 0x78001FFU, 0x1C003FFU, 0xE003FFU, 0x7003FFU, 0x3801FFU, 0x1C00E7U, 0xE0007U, 0xF0003U, 0x70000U, 0x78000U, 0x40038000U, 0xE003C000U, 0xF003C000U, 0xF001C000U, 0xF8E1E000U, 0xFBF0E000U, 0xFFE8F000U, 0xFFDC7000U, 0xFFBC3800U, 0xFF7C1C00U, 0xFEF80E00U, 0x1DF80700U, 0x3F00380U, 0xE3FC01E0U, 0xE3FF0070U, 0xD9FF803CU, 0xB9FFC00EU, 0x79FF8007U}, .extent = {0.05F, 0.05F}},
-    .heading = 0.7854F,
-    .spacing = 0.0004F,
-    .loft = 0.0006F,
-    .compression = 0.45F,
-    .unevenness = 0.3F,
-    .seed = 2U
-};
-
-PRESET material_embroidery material_embroidery_lace MEANING("Solid figures of lace, over material_knit_net") = {
-    .yarn = {.color = {0.76F, 0.73F, 0.66F}, .fiber = material_fiber_cotton, .diameter = 0.0002F, .plies = 2U, .ply_press = 0.35F, .ply_twist = -300.0F, .reach = 0.012F, .drift = 5.3F, .shade = 0.02F, .wander = 0.05F, .twist = 450.0F, .unevenness = 0.05F, .looseness = 0.1F},
-    .figure = {.rows = {0xE0000FF0U, 0x70000FF0U, 0x3C0007F8U, 0xE0001FCU, 0x78001FFU, 0x1C003FFU, 0xE003FFU, 0x7003FFU, 0x3801FFU, 0x1C00E7U, 0xE0007U, 0xF0003U, 0x70000U, 0x78000U, 0x40038000U, 0xE003C000U, 0xF003C000U, 0xF001C000U, 0xF8E1E000U, 0xFBF0E000U, 0xFFE8F000U, 0xFFDC7000U, 0xFFBC3800U, 0xFF7C1C00U, 0xFEF80E00U, 0x1DF80700U, 0x3F00380U, 0xE3FC01E0U, 0xE3FF0070U, 0xD9FF803CU, 0xB9FFC00EU, 0x79FF8007U}, .extent = {0.06F, 0.06F}},
-    .spacing = 0.00024F,
-    .stitch = 0.002F,
-    .stagger = 0.5F,
-    .loft = 0.0001F,
-    .compression = 0.2F,
-    .unevenness = 0.4F,
-    .seed = 4U
-};
-
-PRESET material_embroidery material_embroidery_eyelet MEANING("Eyelets cut through a plain cloth and overcast, over material_weave_poplin") = {
-    .yarn = {.color = {0.8F, 0.79F, 0.79F}, .fiber = material_fiber_cotton, .diameter = 0.0002F, .plies = 2U, .ply_press = 0.35F, .ply_twist = -300.0F, .reach = 0.012F, .drift = 5.3F, .shade = 0.02F, .wander = 0.05F, .twist = 450.0F, .unevenness = 0.05F, .looseness = 0.1F},
-    .figure = {.rows = {0x1CU, 0x1EU, 0xFU, 0xFU, 0x3U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0xE0000000U, 0xF0000000U, 0x78000000U, 0x38000000U, 0x1DF00000U, 0x1FFC0000U, 0x1F1C0000U, 0x3E0E0000U, 0x7C060000U, 0xFC060000U, 0xEE060000U, 0xE0E0000U, 0x879C0000U, 0xF3FE0000U, 0xF9FF8000U, 0xFC7FC000U, 0x3CF1E000U, 0x1CE0E000U, 0x1EC06000U}, .extent = {0.03F, 0.03F}},
-    .cut = {.rows = {0x3U, 0x1U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x80000000U, 0xC0000000U, 0xE0000000U, 0xE0000000U, 0xE0E00000U, 0xC1F00000U, 0x83F80000U, 0x3F80000U, 0x1F80000U, 0x1F00000U, 0x600000U, 0x0U, 0x0U, 0x0U, 0xC00E0000U, 0xE01F0000U, 0xE03F8000U}, .extent = {0.03F, 0.03F}},
-    .heading = 0.7854F,
-    .spacing = 0.0002F,
-    .loft = 0.0003F,
-    .compression = 0.3F,
-    .unevenness = 0.4F,
-    .seed = 6U
-};
-
-PRESET material_embroidery material_embroidery_fill_stitch = {
-    .yarn = {.color = {0.03F, 0.09F, 0.35F}, .fiber = material_fiber_polyester, .diameter = 0.00023F, .plies = 2U, .ply_press = 0.35F, .ply_twist = -300.0F, .reach = 0.012F, .drift = 5.3F, .shade = 0.02F, .wander = 0.02F, .twist = 450.0F, .unevenness = 0.02F},
-    .figure = {.rows = {0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0xC0000000U, 0xFE000000U, 0xFFC00000U, 0xFFF00000U, 0xFFFC0000U, 0xFFFE0000U, 0xFFFF8000U, 0xFFFFC000U, 0xFFFFE000U, 0xFFFFF000U, 0xFFFFF000U, 0xFFFFF800U, 0xFFFFFC00U, 0xFFFFFC00U, 0xFFFFFE00U, 0xFFFFFE00U, 0xFFFFFF00U, 0xFFFFFF00U, 0xFFFFFF00U, 0xFFFFFF80U, 0xFFFFFF80U, 0xFFFFFF80U, 0xFFFFFF80U, 0xFFFFFF80U, 0xFFFFFFC0U, 0xFFFFFFC0U}, .extent = {0.05F, 0.05F}},
-    .spacing = 0.0002F,
-    .stitch = 0.0035F,
-    .stagger = 0.333F,
-    .loft = 0.0002F,
-    .compression = 0.3F,
-    .unevenness = 0.3F,
-    .seed = 2U
-};
-
-PRESET material_quilting material_quilting_diamond = {
-    .yarn = {.color = {0.02F, 0.018F, 0.016F}, .fiber = material_fiber_polyester, .diameter = 0.00055F, .plies = 3U, .ply_press = 0.35F, .ply_twist = -260.0F, .reach = 0.012F, .drift = 5.3F, .shade = 0.02F, .twist = 400.0F, .unevenness = 0.02F},
-    .pitch = {0.036F, 0.036F},
-    .heading = {0.96F, -0.96F},
-    .loft = 0.0042F,
-    .fullness = 2.4F,
-    .stitch = 0.0036F,
-    .covering = 0.78F,
-    .compression = 0.2F,
-    .pucker = 0.00012F,
-    .gather = 0.0025F,
-    .seed = 3U
-};
-
-PRESET material_quilting material_quilting_channel = {
-    .yarn = {.color = {0.55F, 0.42F, 0.26F}, .fiber = material_fiber_polyester, .diameter = 0.0007F, .plies = 3U, .ply_press = 0.35F, .ply_twist = -260.0F, .reach = 0.012F, .drift = 5.3F, .shade = 0.02F, .twist = 400.0F, .unevenness = 0.02F},
-    .pitch = {0.045F, 0.0F},
-    .heading = {1.5708F, 0.0F},
-    .loft = 0.006F,
-    .fullness = 2.8F,
-    .stitch = 0.004F,
-    .covering = 0.78F,
-    .compression = 0.2F,
-    .pucker = 0.00015F,
-    .gather = 0.003F,
-    .seed = 3U
-};

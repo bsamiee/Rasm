@@ -155,7 +155,7 @@ inline auto material_condensation::operator()(const Surface_state held) const ->
     const float pixel = at.footprint();
     const float2 cap(1.0F / metal::tan(contact), 1.0F / metal::sin(contact));
     const auto resting = [&](const Dual<2> radius, const float base) {
-        return radius.value < 1.0F ? Drops{(sqrt(cap.y * cap.y - radius * radius) - cap.x) * base, ::coverage(radius - 1.0F).value} : Drops{};
+        return radius.value < 1.0F ? Drops{(sqrt(cap.y * cap.y - squared(radius)) - cap.x) * base, ::coverage(radius - 1.0F).value} : Drops{};
     };
     const auto trailed = [&] {
         const float2 downward = bearing(fall);
@@ -220,41 +220,3 @@ inline auto material_dust::operator()(const Surface_state held) const -> Surface
 }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET material_scratches material_scratches_keys = {
-    .strokes = {.length = 0.03F, .length_spread = 2.0F, .width = 0.00004F, .width_spread = 1.6F, .depth = -0.000004F, .depth_spread = 1.6F, .curvature_spread = 6.0F, .orientation_spread = 1.1F, .density = 0.05F, .density_spread = 2.0F, .taper = 0.8F, .displaced = 0.3F, .seed = 1U},
-    .splinters = {0.9F, 0.9F, 0.9F}, .filling = 0.55F
-};
-
-PRESET material_scratches material_scratches_wiping = {
-    .strokes = {.length = 0.05F, .length_spread = 1.5F, .width = 0.000012F, .width_spread = 1.0F, .depth = -0.0000006F, .depth_spread = 1.0F, .curvature_spread = 1.0F, .orientation_spread = 0.12F, .density = 0.12F, .density_spread = 2.0F, .taper = 1.0F, .displaced = 0.2F, .seed = 2U},
-    .direction = 0.4F,
-    .sweep = 0.3F,
-    .splinters = {0.9F, 0.9F, 0.9F}, .filling = 0.15F
-};
-
-PRESET material_fingerprints material_fingerprints_hand = {.extent = {0.015F, 0.021F}, .ridge = 0.00048F, .spacing = 0.034F, .share = 0.55F, .direction = 1.5708F, .disorder = 0.5F, .slide = 0.3F, .core = 0.12F, .stem = 0.005F, .slant = 0.245F, .arch = 0.35F, .arched = -0.75F, .looped = -0.35F, .margin = 0.24F, .strain = 0.0002F, .unevenness = 0.25F, .roughness = 0.42F, .color = {0.75F, 0.72F, 0.66F}, .hiding = 0.1F, .seed = 3U};
-
-PRESET material_condensation material_condensation_cold_bottle = {.largest = 0.0042F, .grades = 6U, .coverage = 0.55F, .contact = 1.15F, .unevenness = 0.11F, .ior = 1.333F, .fall = 1.5708F, .runs = 0.045F, .run_share = 0.45F, .run_length = 0.12F, .tail = 1.7F, .meander = 0.2F, .seed = 4U};
-
-PRESET material_condensation material_condensation_breath = {.largest = 0.0003F, .grades = 4U, .coverage = 0.55F, .contact = 0.8F, .unevenness = 0.08F, .ior = 1.333F, .fall = 1.5708F, .tail = 1.0F, .seed = 5U};
-
-PRESET material_condensation material_condensation_rain = {.largest = 0.007F, .grades = 4U, .coverage = 0.2F, .contact = 0.95F, .unevenness = 0.15F, .ior = 1.333F, .fall = 1.5708F, .runs = 0.06F, .run_share = 0.35F, .run_length = 0.25F, .tail = 1.7F, .meander = 0.2F, .seed = 6U};
-
-PRESET material_condensation material_condensation_water_spots = {.largest = 0.005F, .grades = 5U, .coverage = 0.3F, .contact = 0.7F, .unevenness = 0.16F, .ior = 1.333F, .fall = 1.5708F, .runs = 0.07F, .run_share = 0.3F, .run_length = 0.2F, .tail = 1.7F, .meander = 0.2F, .lime = {0.72F, 0.71F, 0.68F}, .dried = 1.0F, .tide = 0.00012F, .crust = 0.000006F, .seed = 9U};
-
-PRESET material_dust material_dust_household = {
-    .color = {0.33F, 0.29F, 0.25F}, .hiding = 0.14F,
-    .up = {0.0F, 0.0F, 1.0F},
-    .settling = 0.8F,
-    .gathering = 1.6F,
-    .reach = 0.004F,
-    .grain = 0.00022F,
-    .specks = 0.35F,
-    .clouding = 0.7F,
-    .cloud = 0.12F,
-    .lint = {.length = 0.006F, .length_spread = 1.5F, .width = 0.00002F, .width_spread = 0.6F, .depth = 0.00001F, .curvature_spread = 300.0F, .orientation_spread = 3.1416F, .density = 0.005F, .density_spread = 2.0F, .seed = 7U},
-    .seed = 8U
-};

@@ -84,16 +84,7 @@ inline auto material_molten::operator()(const Surface_state held) const -> Surfa
     const auto metal_skin = with<&metal_surface_properties::conductor, &metal_surface_properties::edge, &metal_surface_properties::roughness>(dielectric_surface(), float4(float3(conductor), 1.0F), edge, roughness);
     const Dual<2> covered = coverage(shore);
     const Surface_state poured = held.replaced(metal_skin, covered, held.constituent + 1U);
-    return poured.raised(bead * depth + bead * bead * running - held.height * covered).with<&Surface_state::edge>(rimmed ? max(-abs(shore), held.edge) : held.edge);
+    return poured.raised(bead * depth + squared(bead) * running - held.height * covered).with<&Surface_state::edge>(rimmed ? max(-abs(shore), held.edge) : held.edge);
 }
 
 #endif
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET material_molten material_molten_mercury = {
-    .conductor = {0.781F, 0.780F, 0.778F}, .edge = {0.813F, 0.852F, 0.902F}, .depth = 0.0035F, .capillary = 0.0019F, .wavelength = 0.06F, .steepness = 0.03F, .turning = 3.1416F, .waves = 6.0F, .shortening = 1.5F, .roughness = 0.01F
-};
-PRESET material_molten material_molten_chrome = {
-    .conductor = {0.550F, 0.556F, 0.554F}, .edge = {0.741F, 0.749F, 0.814F}, .depth = 0.008F, .capillary = 0.004F, .wavelength = 0.18F, .steepness = 0.16F, .turning = 1.2F, .waves = 8.0F, .shortening = 1.4F, .roughness = 0.02F, .seed = 1U
-};

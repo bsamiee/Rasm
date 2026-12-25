@@ -111,17 +111,19 @@ internal sealed class CommandStream : MPSCommandBuffer {
                 destination = new metal_pixel_encoding { encoding = metal_display_encoding.linear_srgb, alpha = metal_pixel_alpha.premultiplied },
             })),
             _ => color.Match(
-                Some: parameters => Dispatched(Parameters.Of(parameters), "present_convert"),
-                None: () => Dispatched(Parameters.NoArguments, "present_copy")),
+                Some: conversion => Dispatched(Parameters.Of(conversion), "present_convert", Alpha(conversion)),
+                None: () => Dispatched(Parameters.NoArguments, "present_copy", [])),
         };
 
         IO<Unit> Drawn(Present_color conversion) {
-            KernelDispatch step = KernelPrograms.Stitched([Parameters.Of(conversion).Called("pixel_conversion")]);
+            KernelDispatch step = KernelPrograms.Stitched([Parameters.Of(conversion).Called("pixel_conversion")]) with { Constants = Alpha(conversion) };
             return KernelDispatch.Draw(this, target, [(step, source, [])], coverage: Some(new MTLRegion(origin, size)));
         }
 
-        IO<Unit> Dispatched(Parameters parameters, string function) {
-            KernelDispatch transfer = parameters.Called(source.TextureType is MTLTextureType.k2DArray ? $"{function}_array" : function);
+        static Seq<(int Index, uint Value)> Alpha(Present_color conversion) => [((int)InternalMetalTypes.present_constant_alpha, (uint)conversion.destination.alpha)];
+
+        IO<Unit> Dispatched(Parameters parameters, string function, Seq<(int Index, uint Value)> constants) {
+            KernelDispatch transfer = parameters.Called(source.TextureType is MTLTextureType.k2DArray ? $"{function}_array" : function) with { Constants = constants };
             return transfer.Encode(this, target, [Some(source)],
                 coverage: Some(new MTLRegion(origin, new MTLSize(size.Width, size.Height, (nint)slices))));
         }

@@ -1,0 +1,155 @@
+{
+    "material_grains": {
+        "annealed": {
+            "crystal": {"share": 1.0, "size": 5e-05, "spread": 0.35, "nucleation": 0.3, "width": 1.0, "thickness": 1.0, "raggedness": 0.15},
+            "slope": 0.1,
+            "twinning": 0.6,
+            "twin": 0.4,
+            "seed": 1
+        },
+        "wrought": {
+            "crystal": {"share": 1.0, "size": 8e-05, "spread": 0.35, "nucleation": 0.3, "width": 1.0, "thickness": 1.0, "raggedness": 0.15},
+            "slope": 0.1,
+            "seed": 2
+        },
+        "cast": {
+            "crystal": {"share": 1.0, "size": 0.0012, "spread": 0.45, "nucleation": 0.3, "width": 1.0, "thickness": 1.0, "raggedness": 0.3},
+            "slope": 0.1,
+            "seed": 3
+        },
+        "plated": {"crystal": {"share": 1.0, "size": 1e-06, "spread": 0.3, "width": 1.0, "thickness": 1.0}, "slope": 0.02, "seed": 4},
+        "coarse": {
+            "crystal": {"share": 1.0, "size": 0.008, "spread": 0.45, "nucleation": 0.3, "width": 1.0, "thickness": 1.0, "raggedness": 0.2},
+            "slope": 0.05,
+            "seed": 5
+        }
+    },
+    "material_tarnish": {
+        "fresh": {"matter": "cuprite", "thickness": 1.2e-09, "spread": 0.24, "size": 0.12, "rubbed": 0.0008, "seed": 1},
+        "handled": {"dulling": 0.2, "matter": "cuprite", "thickness": 2.2e-08, "spread": 0.5, "size": 0.09, "rubbed": 0.0002, "seed": 2},
+        "brass": {"matter": "brass_oxide", "thickness": 1.6e-09, "spread": 0.24, "size": 0.12, "rubbed": 0.0008, "seed": 3},
+        "aged_brass": {"dulling": 0.22, "matter": "brass_oxide", "thickness": 2.6e-08, "spread": 0.5, "size": 0.09, "rubbed": 0.0002, "seed": 4},
+        "anodic_blue": {
+            "matter": {
+                "fresh": {"color": [0.8, 0.8, 0.8], "roughness": 0.3},
+                "aged": {"color": [0.8, 0.8, 0.8], "roughness": 0.3},
+                "scattering": 100.0,
+                "ior": 2.35
+            },
+            "thickness": 4.6e-08,
+            "spread": 0.05,
+            "size": 0.08,
+            "seed": 6
+        },
+        "silver": {"dulling": 0.22, "matter": "acanthite", "thickness": 1.4e-08, "spread": 0.7, "size": 0.07, "rubbed": 0.00015, "seed": 5},
+        "blued": {
+            "matter": {
+                "fresh": {"color": [0.07, 0.07, 0.075], "roughness": 0.4},
+                "aged": {"color": [0.07, 0.07, 0.075], "roughness": 0.4},
+                "scattering": 200000.0,
+                "ior": 2.42
+            },
+            "thickness": 6.4e-08,
+            "spread": 0.07,
+            "size": 0.12,
+            "seed": 7
+        },
+        "straw": {
+            "matter": {
+                "fresh": {"color": [0.07, 0.07, 0.075], "roughness": 0.4},
+                "aged": {"color": [0.07, 0.07, 0.075], "roughness": 0.4},
+                "scattering": 200000.0,
+                "ior": 2.42
+            },
+            "thickness": 2.6e-08,
+            "spread": 0.4,
+            "size": 0.06,
+            "seed": 8
+        }
+    },
+    "material_alloy": {
+        "aluminum": {"metal": "conductor_aluminium", "grains": "wrought"},
+        "brass": {"metal": "conductor_brass_70_30", "grains": "annealed", "tarnish": "brass"},
+        "aged_brass": {"metal": "conductor_brass_70_30", "grains": "annealed", "tarnish": "aged_brass"},
+        "bronze": {"metal": "conductor_brass_90_10", "grains": "cast", "tarnish": "handled"},
+        "carbon_steel": {"metal": "conductor_iron", "grains": "wrought"},
+        "chromium": {"metal": "conductor_chromium", "grains": "plated"},
+        "copper": {"metal": "conductor_copper", "grains": "annealed", "tarnish": "fresh"},
+        "aged_copper": {"metal": "conductor_copper", "grains": "annealed", "tarnish": "handled"},
+        "gold": {"metal": "conductor_gold", "grains": "annealed"},
+        "iron": {"metal": "conductor_iron", "grains": "cast"},
+        "nickel": {"metal": "conductor_nickel", "grains": "annealed"},
+        "silver": {"metal": "conductor_silver", "grains": "annealed"},
+        "aged_silver": {"metal": "conductor_silver", "grains": "annealed", "tarnish": "silver"},
+        "stainless_steel": {"metal": "conductor_austenitic_steel", "grains": "annealed"},
+        "ferritic_steel": {"metal": "conductor_ferritic_steel", "grains": "wrought"},
+        "titanium": {"metal": "conductor_titanium_evaporated", "grains": "wrought"},
+        "anodized_titanium": {"metal": "conductor_titanium_evaporated", "grains": "wrought", "tarnish": "anodic_blue"},
+        "zinc": {"metal": "conductor_zinc", "grains": "coarse"}
+    },
+    "material_scratches": {
+        "ticks": {
+            "strokes": {
+                "length": 0.005,
+                "length_spread": 1.0,
+                "width": 6e-05,
+                "width_spread": 1.2,
+                "depth": -2e-06,
+                "depth_spread": 1.2,
+                "curvature_spread": 60.0,
+                "orientation_spread": 3.1416,
+                "density": 0.0004,
+                "density_spread": 1.5,
+                "taper": 0.6,
+                "displaced": 0.6,
+                "seed": 1
+            }
+        }
+    },
+    "material_fingerprints": {
+        "carried": {
+            "extent": [0.015, 0.02],
+            "ridge": 0.00048,
+            "spacing": 0.12,
+            "share": 0.2,
+            "direction": 1.5708,
+            "disorder": 0.6,
+            "slide": 0.4,
+            "roughness": 0.34,
+            "seed": 4
+        }
+    },
+    "material_metal": {
+        "polished_copper": {"alloy": "copper", "finish": "mirror", "marks": "ticks", "prints": "carried"},
+        "satin_copper": {"alloy": "copper", "finish": "satin", "marks": "ticks", "prints": "carried"},
+        "crosshatched_copper": {"alloy": "copper", "finish": "crosshatched", "marks": "ticks", "prints": "carried"},
+        "hammered_copper": {"alloy": "aged_copper", "finish": "hammered"},
+        "polished_brass": {"alloy": "brass", "finish": "mirror", "marks": "ticks", "prints": "carried"},
+        "radial_brass": {"alloy": "brass", "finish": "radial", "marks": "ticks", "prints": "carried"},
+        "hammered_brass": {"alloy": "aged_brass", "finish": "hammered"},
+        "satin_bronze": {"alloy": "bronze", "finish": "satin", "marks": "ticks", "prints": "carried"},
+        "cast_bronze": {"alloy": "bronze", "finish": "cast"},
+        "hairline_steel": {"alloy": "stainless_steel", "finish": "hairline", "marks": "ticks", "prints": "carried"},
+        "engraved_silver": {"alloy": "aged_silver", "finish": "guilloche"},
+        "satin_steel": {"alloy": "stainless_steel", "finish": "satin", "marks": "ticks", "prints": "carried"},
+        "angel_hair_steel": {"alloy": "stainless_steel", "finish": "angel_hair", "marks": "ticks", "prints": "carried"},
+        "bead_blasted_steel": {"alloy": "stainless_steel", "finish": "bead_blasted", "marks": "ticks", "prints": "carried"},
+        "grit_blasted_steel": {"alloy": "carbon_steel", "finish": "grit_blasted"},
+        "radial_steel": {"alloy": "stainless_steel", "finish": "radial", "marks": "ticks", "prints": "carried"},
+        "engine_turned_steel": {"alloy": "stainless_steel", "finish": "engine_turned"},
+        "knurled_steel": {"alloy": "carbon_steel", "finish": "knurled"},
+        "rolled_steel": {"alloy": "ferritic_steel", "finish": "rolled", "marks": "ticks", "prints": "carried"},
+        "cast_iron": {"alloy": "iron", "finish": "cast"},
+        "milled_aluminum": {"alloy": "aluminum", "finish": "milled"},
+        "turned_aluminum": {"alloy": "aluminum", "finish": "turned"},
+        "rolled_aluminum": {"alloy": "aluminum", "finish": "rolled", "marks": "ticks", "prints": "carried"},
+        "plated_chromium": {"alloy": "chromium", "finish": "mirror", "marks": "ticks", "prints": "carried"},
+        "satin_nickel": {"alloy": "nickel", "finish": "satin", "marks": "ticks", "prints": "carried"},
+        "angel_hair_titanium": {"alloy": "titanium", "finish": "angel_hair", "marks": "ticks", "prints": "carried"},
+        "anodized_titanium": {"alloy": "anodized_titanium", "finish": "satin", "marks": "ticks", "prints": "carried"},
+        "polished_gold": {"alloy": "gold", "finish": "mirror"},
+        "satin_silver": {"alloy": "silver", "finish": "satin"},
+        "antique_silver": {"alloy": "aged_silver", "finish": "hammered"},
+        "rolled_zinc": {"alloy": "zinc", "finish": "rolled", "marks": "ticks", "prints": "carried"}
+    }
+}

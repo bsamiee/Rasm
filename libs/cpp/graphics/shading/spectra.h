@@ -175,8 +175,8 @@ typedef struct metal_dielectric {
 typedef struct metal_conductor {
     metal_sampled_spectrum index;
     metal_sampled_spectrum extinction;
-    packed_float3 reflectance PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Color of the bare metal seen head-on, linear Rec.709, where gold and copper pass 1 in red");
-    packed_float3 edge PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Factor on Schlick's reflectance at 82 degrees, linear Rec.709");
+    packed_float3 reflectance PARAMETER(parameter_unit_one, 0.0F, 1.1F, "Color of the bare metal seen head-on, linear Rec.709, where gold and copper pass 1 in red");
+    packed_float3 edge PARAMETER(parameter_unit_one, 0.0F, 1.1F, "Factor on Schlick's reflectance at 82 degrees, linear Rec.709");
 } metal_conductor;
 
 // --- [INTERFERENCE]

@@ -1,0 +1,88 @@
+{
+    "material_strands": {
+        "bristles": {
+            "length": 0.09,
+            "length_spread": 1.0,
+            "width": 0.0012,
+            "width_spread": 1.0,
+            "depth": 5e-05,
+            "depth_spread": 1.0,
+            "orientation_spread": 0.03,
+            "density": 1.6,
+            "density_spread": 1.5,
+            "taper": 0.8,
+            "displaced": 0.5,
+            "seed": 1
+        },
+        "trowel_edge": {
+            "length": 0.12,
+            "length_spread": 1.5,
+            "width": 0.002,
+            "width_spread": 1.5,
+            "depth": -5e-05,
+            "depth_spread": 1.0,
+            "orientation_spread": 0.05,
+            "density": 0.25,
+            "density_spread": 1.0,
+            "taper": 0.9,
+            "displaced": 0.4,
+            "seed": 2
+        },
+        "dragged_stones": {
+            "length": 0.09,
+            "length_spread": 0.8,
+            "width": 0.009,
+            "width_spread": 0.6,
+            "depth": -0.005,
+            "depth_spread": 0.8,
+            "orientation_spread": 0.12,
+            "density": 0.55,
+            "density_spread": 0.8,
+            "taper": 0.6,
+            "displaced": 0.3,
+            "seed": 3
+        }
+    },
+    "material_strokes": {
+        "brush": {
+            "marks": "bristles",
+            "pass": [0.22, 0.075],
+            "overlap": 0.2,
+            "direction": 1.5708,
+            "swing": 0.6,
+            "bow": 0.4,
+            "feather": 0.008,
+            "bead": 4e-05,
+            "load": 0.25,
+            "spending": 0.5,
+            "seed": 1
+        },
+        "roller": {
+            "pass": [1.0, 0.23],
+            "overlap": 0.1,
+            "direction": 1.5708,
+            "swing": 0.03,
+            "feather": 0.02,
+            "bead": 5e-05,
+            "load": 0.15,
+            "spending": 0.15,
+            "stipple": [0.005, 0.01],
+            "relief": 0.0003,
+            "persistence": 0.574,
+            "peaking": 0.3,
+            "seed": 2
+        },
+        "spray": {"stipple": [0.0025, 0.0025], "relief": 4e-05, "persistence": 0.574, "peaking": 0.4, "seed": 3},
+        "trowel": {
+            "marks": "trowel_edge",
+            "pass": [0.3, 0.3],
+            "overlap": 0.3,
+            "swing": 3.1416,
+            "bow": 3.0,
+            "feather": 0.03,
+            "bead": 0.0002,
+            "load": 0.2,
+            "seed": 4
+        }
+    }
+}

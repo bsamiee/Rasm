@@ -1,0 +1,340 @@
+{
+    "material_joint": {
+        "fin": {"recess": -0.0006, "fullness": 2.0, "feather": 1.0}
+    },
+    "material_packing": {
+        "air": {"grading": "trapped_air", "shape": "bubble", "patch": 0.25, "segregation": 0.8}
+    },
+    "material_ties": {
+        "plugged": {
+            "plug": {"color": [0.42, 0.41, 0.39], "roughness": 0.8, "ior": 1.52, "relief": -0.004},
+            "spacing": [0.6, 0.6],
+            "origin": [0.3, 0.3],
+            "radius": 0.014,
+            "taper": 0.85,
+            "depth": 0.02,
+            "halo": 0.01,
+            "tone": -0.12,
+            "tolerance": 0.001,
+            "plugged": 0.95,
+            "seed": 7
+        }
+    },
+    "material_concrete": {
+        "steel_formed": {
+            "paste": {
+                "cement": {"color": [0.545, 0.535, 0.512], "roughness": 0.86, "ior": 1.52},
+                "shade": [0.4, 0.365, 0.325],
+                "shaded": 0.33,
+                "cloud": 0.7,
+                "stretch": 1.8,
+                "contrast": 0.35,
+                "flour": 0.04,
+                "grain": 0.0006,
+                "relief": 2e-05,
+                "laitance": 0.25,
+                "seed": 1
+            },
+            "lifts": {"height": 0.8, "variation": 0.3, "slump": 0.05, "reach": 0.7, "tone": 0.025, "bleed": -0.05, "depth": 0.05, "seed": 2},
+            "form": {
+                "panels": {
+                    "cell": "stack",
+                    "tolerance": {"thickness": 0.0003, "wander": 0.0002, "reach": 0.05, "span": 1.0},
+                    "edge": "square",
+                    "size": [2.3988001, 1.1988001],
+                    "joint": [0.0012, 0.0012],
+                    "depth": 0.0006,
+                    "cut": [20.0, 20.0, 1.0],
+                    "turns": 1,
+                    "seed": 4
+                },
+                "joint": "fin",
+                "fin": {"color": [0.5, 0.49, 0.47], "roughness": 0.9, "ior": 1.52},
+                "fin_share": 0.5,
+                "ring": 0.005,
+                "batch": 0.02,
+                "leakage": 0.008,
+                "leak": -0.08,
+                "release": 0.05
+            },
+            "dressing": {"air": {"base": "air", "volume": 0.004, "seed": 8}}
+        },
+        "plywood_formed": {
+            "paste": {
+                "cement": {"color": [0.49, 0.094, 0.041], "roughness": 0.86, "ior": 1.52},
+                "shade": [0.35, 0.058, 0.025],
+                "shaded": 0.3,
+                "cloud": 0.9,
+                "stretch": 1.6,
+                "contrast": 0.3,
+                "flour": 0.04,
+                "grain": 0.0006,
+                "relief": 2e-05,
+                "laitance": 0.08,
+                "seed": 5
+            },
+            "lifts": {"height": 0.9, "variation": 0.3, "slump": 0.06, "reach": 0.8, "tone": 0.02, "bleed": -0.06, "depth": 0.05, "seed": 6},
+            "form": {
+                "panels": {
+                    "cell": "stack",
+                    "tolerance": {"thickness": 0.0005, "wander": 0.0002, "reach": 0.05, "span": 1.0},
+                    "edge": "square",
+                    "size": [0.89849997, 1.7985],
+                    "joint": [0.0015, 0.0015],
+                    "depth": 0.0006,
+                    "cut": [20.0, 20.0, 1.0],
+                    "turns": 1,
+                    "seed": 4
+                },
+                "joint": "fin",
+                "fin": {"color": [0.36, 0.06, 0.027], "roughness": 0.9, "ior": 1.52},
+                "fin_share": 0.6,
+                "ring": 0.012,
+                "thirst": 0.03,
+                "batch": 0.05,
+                "leakage": 0.012,
+                "leak": -0.15,
+                "release": 0.18
+            },
+            "ties": {
+                "breaks": {"share": 0.2, "size": 0.006, "slope": 0.3, "jag": 0.2, "raggedness": 0.6, "halvings": 1},
+                "spacing": [0.45, 0.6],
+                "origin": [0.225, 0.3],
+                "radius": 0.0125,
+                "taper": 0.8,
+                "depth": 0.012,
+                "halo": 0.012,
+                "tone": -0.2,
+                "tolerance": 0.001,
+                "sleeve": 0.65,
+                "sleeve_depth": 0.02,
+                "seed": 7
+            },
+            "dressing": {"air": {"base": "air", "volume": 0.002, "seed": 8}}
+        },
+        "board_marked": {
+            "paste": {
+                "cement": {"color": [0.212, 0.203, 0.186], "roughness": 0.86, "ior": 1.52},
+                "shade": [0.142, 0.13, 0.118],
+                "shaded": 0.32,
+                "cloud": 0.4,
+                "stretch": 0.55,
+                "contrast": 0.3,
+                "flour": 0.04,
+                "grain": 0.0006,
+                "relief": 2e-05,
+                "laitance": 0.12,
+                "seed": 9
+            },
+            "lifts": {"height": 0.5, "variation": 0.4, "slump": 0.03, "reach": 0.8, "tone": 0.04, "bleed": -0.08, "depth": 0.04, "seed": 10},
+            "form": {
+                "panels": {
+                    "cell": "running",
+                    "tolerance": {"thickness": 0.0011, "wander": 0.0002, "reach": 0.05, "span": 1.0},
+                    "edge": {"base": "square", "breaks": {"share": 0.16, "size": 0.018, "slope": 0.35, "jag": 0.35, "raggedness": 0.62, "halvings": 3}},
+                    "size": [3.5974998, 0.1975],
+                    "joint": [0.0025, 0.0025],
+                    "depth": 0.0006,
+                    "cut": [20.0, 20.0, 1.0],
+                    "turns": 1,
+                    "seed": 4
+                },
+                "joint": "fin",
+                "fin": {"color": [0.17, 0.16, 0.145], "roughness": 0.95, "ior": 1.52},
+                "fin_share": 0.6,
+                "grain": 0.0004,
+                "ring": 0.006,
+                "knot_spacing": 1.6,
+                "knot": 0.022,
+                "saw": 6e-05,
+                "saw_spacing": 0.0036,
+                "thirst": -0.07,
+                "batch": 0.07,
+                "leakage": 0.012,
+                "leak": -0.16
+            },
+            "dressing": {
+                "aggregate": "concrete",
+                "exposure": {"recess": 0.0008, "fillet": 0.0002},
+                "air": {"base": "air", "volume": 0.007, "seed": 8},
+                "depth": 0.003,
+                "relief": 0.003,
+                "pitch": 0.025,
+                "persistence": 0.6,
+                "share": 0.05,
+                "patch": 0.12,
+                "roughness": 0.8,
+                "seed": 25
+            }
+        },
+        "trowelled": {
+            "paste": {
+                "cement": {"color": [0.097, 0.1, 0.094], "roughness": 0.86, "ior": 1.52},
+                "shade": [0.075, 0.077, 0.069],
+                "shaded": 0.4,
+                "cloud": 0.8,
+                "stretch": 1.0,
+                "contrast": 0.2,
+                "flour": 0.04,
+                "grain": 0.0006,
+                "relief": 2e-05,
+                "laitance": 0.05,
+                "seed": 11
+            },
+            "trowel": {
+                "passes": {
+                    "marks": {
+                        "length": 0.16,
+                        "length_spread": 1.5,
+                        "width": 0.0015,
+                        "width_spread": 1.5,
+                        "depth": -2e-05,
+                        "depth_spread": 1.5,
+                        "orientation_spread": 0.04,
+                        "density": 0.2,
+                        "density_spread": 1.5,
+                        "taper": 0.9,
+                        "displaced": 0.4,
+                        "seed": 12
+                    },
+                    "pass": [0.42, 0.21],
+                    "overlap": 0.35,
+                    "missed": 0.12,
+                    "swing": 3.1416,
+                    "bow": 2.2,
+                    "feather": 0.05,
+                    "bead": 2e-05,
+                    "load": 0.7,
+                    "spending": 0.6,
+                    "seed": 13
+                },
+                "burnish": -0.16,
+                "gloss": 0.35
+            },
+            "dressing": {"air": {"base": "air", "volume": 0.0012, "seed": 8}, "share": 1.0, "polish": 0.35}
+        },
+        "ground": {
+            "paste": {
+                "cement": {"color": [0.33, 0.262, 0.198], "roughness": 0.86, "ior": 1.52},
+                "shade": [0.27, 0.21, 0.158],
+                "shaded": 0.35,
+                "cloud": 0.5,
+                "stretch": 1.0,
+                "contrast": 0.1,
+                "flour": 0.04,
+                "grain": 0.0006,
+                "relief": 2e-05,
+                "seed": 13
+            },
+            "dressing": {
+                "aggregate": "sand",
+                "air": {"base": "air", "volume": 0.006, "seed": 8},
+                "depth": 0.0015,
+                "relief": 4e-05,
+                "pitch": 0.004,
+                "persistence": 0.6,
+                "share": 1.0,
+                "roughness": 0.6,
+                "polish": 0.1,
+                "seed": 14
+            }
+        },
+        "worn": {
+            "paste": {
+                "cement": {"color": [0.176, 0.138, 0.102], "roughness": 0.86, "ior": 1.52},
+                "shade": [0.14, 0.107, 0.077],
+                "shaded": 0.35,
+                "cloud": 0.4,
+                "stretch": 1.0,
+                "contrast": 0.1,
+                "flour": 0.04,
+                "grain": 0.0006,
+                "relief": 2e-05,
+                "seed": 15
+            },
+            "dressing": {
+                "aggregate": "concrete",
+                "exposure": {"recess": 0.0003, "fillet": 0.0002, "hold": 0.02, "hold_spread": 0.06},
+                "air": {"base": "air", "volume": 0.008, "seed": 8},
+                "depth": 0.004,
+                "relief": 0.00012,
+                "pitch": 0.01,
+                "persistence": 0.65,
+                "share": 1.0,
+                "roughness": 0.72,
+                "seed": 18
+            }
+        },
+        "washed": {
+            "paste": {
+                "cement": {"color": [0.27, 0.235, 0.168], "roughness": 0.86, "ior": 1.52},
+                "shade": [0.2, 0.17, 0.12],
+                "shaded": 0.4,
+                "cloud": 0.3,
+                "stretch": 1.0,
+                "contrast": 0.1,
+                "flour": 0.22,
+                "grain": 0.0009,
+                "relief": 0.00022,
+                "seed": 19
+            },
+            "dressing": {
+                "aggregate": {
+                    "packing": {
+                        "grading": {
+                            "sieves": [
+                                {"opening": 0.0159, "passing": 1.0},
+                                {"opening": 0.0095, "passing": 0.5},
+                                {"opening": 0.0048, "passing": 0.08},
+                                {"opening": 0.002}
+                            ],
+                            "finest": 0.0012
+                        },
+                        "shape": "weathered",
+                        "volume": 0.56,
+                        "film": 0.0003,
+                        "patch": 0.2,
+                        "segregation": 0.2,
+                        "seed": 20
+                    },
+                    "parts": [
+                        {"name": "limestone", "kind": "limestone", "share": 0.64},
+                        {"name": "breccia", "kind": "breccia", "share": 0.22},
+                        {"name": "granite", "kind": "granite", "share": 0.12},
+                        {"name": "basalt", "kind": "basalt", "share": 0.02}
+                    ]
+                },
+                "exposure": {"recess": 0.0028, "fillet": 0.0009, "gap": 0.0002, "hold": 0.3, "hold_spread": 0.08, "loosening": 0.1},
+                "share": 1.0,
+                "roughness": 0.62,
+                "seed": 21
+            }
+        },
+        "bush_hammered": {
+            "paste": {
+                "cement": {"color": [0.33, 0.31, 0.27], "roughness": 0.86, "ior": 1.52},
+                "shade": [0.26, 0.24, 0.205],
+                "shaded": 0.35,
+                "cloud": 0.4,
+                "stretch": 1.0,
+                "contrast": 0.1,
+                "flour": 0.12,
+                "grain": 0.0008,
+                "relief": 0.0001,
+                "seed": 22
+            },
+            "dressing": {
+                "aggregate": "concrete",
+                "exposure": {"recess": 0.0004, "fillet": 0.0002, "hold": 0.12, "hold_spread": 0.1},
+                "depth": 0.004,
+                "relief": 0.0011,
+                "pitch": 0.012,
+                "persistence": 0.6,
+                "bruise": 0.22,
+                "share": 1.0,
+                "roughness": 0.82,
+                "seed": 24
+            }
+        }
+    }
+}

@@ -36,20 +36,20 @@ public import SwiftUI
         let usesFloat32 = [.r32Float, .rg32Float, .rgba32Float].contains(image.pixelFormat)
         try RenderingError.require(device.supports32BitFloatFiltering || !usesFloat32, .pixelFormat(image.pixelFormat))
         try RenderingError.require(map == .color || output.pixelFormat.storesSignedNormal, .pixelFormat(output.pixelFormat))
-        let (kernel, tile): (String, any MTLTexture) =
+        let (code, tile): (UInt32, any MTLTexture) =
             switch (map, colorAlpha) {
-            case (.color, .straight): ("world_texture_color", try Self.colorPyramid(image, format: usesFloat32 ? .rgba32Float : .rgba16Float, into: &graph))
-            case (.color, .opaque): ("world_texture_opaque", image)
-            case (.color, _): ("world_texture_color", image)
-            case (.tangentNormal, _) where !image.pixelFormat.appliesSRGBTransfer: ("world_texture_normal", image)
-            case (.signedTangentNormal, _) where image.pixelFormat.storesSignedNormal: ("world_texture_signed_normal", image)
+            case (.color, .straight): (0, try Self.colorPyramid(image, format: usesFloat32 ? .rgba32Float : .rgba16Float, into: &graph))
+            case (.color, .opaque): (1, image)
+            case (.color, _): (0, image)
+            case (.tangentNormal, _) where !image.pixelFormat.appliesSRGBTransfer: (2, image)
+            case (.signedTangentNormal, _) where image.pixelFormat.storesSignedNormal: (3, image)
             case (.tangentNormal, _), (.signedTangentNormal, _): throw RenderingError.unmet(.pixelFormat(image.pixelFormat))
             }
         let record = WorldTextureUniforms(
             origin: SIMD4(origin, 0), tile: tileSize.isFinite && tileSize > 0 ? tileSize : 0.000001, sharpness: min(max(sharpness, 1), 32), rotation: Float(rotation.radians),
             variation: min(max(variation, 0), 1), seed: seed, rotationVariation: min(max(rotationVariation ?? variation, 0), 1), blendExponent: min(max(blendExponent, 0.25), 16),
             normalStrength: max(normalStrength, 0))
-        try EffectLibrary.encode([EffectLibrary.pass(kernel, textures: [output, positions, normals, objectIDs, tile, charts], buffers: [.value(record)])], into: &graph)
+        try EffectLibrary.encode([EffectLibrary.pass("world_texture", textures: [output, positions, normals, objectIDs, tile, charts], buffers: [.value(record)], constants: [0: .uint32(code)])], into: &graph)
     }
 
     private static func colorPyramid(_ source: any MTLTexture, format: MTLPixelFormat, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {

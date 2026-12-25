@@ -315,7 +315,7 @@ typedef struct material_bake {
 
 [[gnu::nothrow]] MEANING(
     "Makes the design with one place changed, keeping the textures of images whose path stays. value is JSON in the grammar of the design, null to return the place to its base") material_status
-    material_design_edit(const material_design* design, const char* place, const char* _Nullable value, material_design* _Nullable* _Nonnull edited, const material_error* _Nullable* _Nullable error);
+    material_design_edit(const material_design* design, const char* place, const char* _Nullable value, material_design* _Nullable* _Nonnull changed, const material_error* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] MEANING("Graph of the design, which lives as long as it") const material_graph* material_design_graph_read(const material_design* design);
 
