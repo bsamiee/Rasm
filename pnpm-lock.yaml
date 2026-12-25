@@ -6139,7 +6139,7 @@ importers:
         version: 5.2.0-beta.3(playwright@1.67.0-alpha-2026-12-24)(vite@8.4.6)(vitest@5.2.0-beta.3)
       axe-core:
         specifier: 'catalog:'
-        version: 4.14.1
+        version: 4.14.1(patch_hash=f7e0be3a6ebc8ca75576ebb078625937a5a364fe00be8d3e65a71e836d6ce49c)
       d3-scale:
         specifier: 'catalog:'
         version: 4.0.3
