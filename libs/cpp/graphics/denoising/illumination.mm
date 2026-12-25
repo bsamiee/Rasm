@@ -150,7 +150,7 @@ struct metal_illumination_filter {
             svgf.depthWeight = request.depth_tolerance * depth_unit;
             svgf.normalWeight = request.normal_exponent;
             svgf.luminanceWeight = request.luminance_tolerance;
-            combine(sum, depth, normal, guides[0], {.left = depth_unit, .most = most_half});
+            combine(sum, normal, depth, guides[0], {.right = depth_unit, .most = most_half});
             const auto lent = [](const Layer& lit) static { return lit.albedo != nil ? std::optional{lit.reflectance} : std::nullopt; };
             std::ranges::for_each(layers | std::views::join, [&](const Layer& lit) {
                 std::ranges::for_each(filled(lit.albedo), [&](id<MTLTexture> albedo) { combine(sum, albedo, albedo, lit.reflectance, {.right = 0.0F, .least = least_reflectance}); });

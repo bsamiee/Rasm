@@ -54,6 +54,7 @@ auto accumulated(const Image& image, metal_accumulation settings, const std::vec
                 {.index = 3, .texture = image.solid(frame.color, side, side)},
                 {.index = 4, .texture = motion},
                 {.index = 5, .texture = image.solid({frame.depth, 0, 0, 1}, side, side)},
+                {.index = 6, .texture = image.solid({0, 0, 1, 0}, side, side)},
                 {.index = 7, .texture = held[0]},
                 {.index = 8, .texture = held[1]},
                 {.index = 9, .texture = held[2]}

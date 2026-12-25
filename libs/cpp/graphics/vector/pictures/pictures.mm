@@ -542,7 +542,7 @@ auto sorted(vector_picture& picture, const vector_viewport& viewport, Outlines o
             Schedule schedule{*library.machine, library.queue, library.pace};
             return schedule.run(needed).and_then([&] { return schedule.finish(); });
         };
-        const auto there = [&] {
+        const auto there = [&, status] {
             [commands addCompletedHandler:^(id<MTLCommandBuffer> done) {
                 status->store(done.status);
             }];
