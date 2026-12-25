@@ -32,7 +32,7 @@ const classify = ObjectStorageError.classify(
     (cause) => (isRestError(cause) ? { status: cause.statusCode, code: cause.code ?? cause.response?.headers.get('x-ms-error-code'), headers: cause.response?.headers } : { code: Predicate.isError(cause) ? cause.name : undefined }),
 );
 const request = <A>(run: (options: { readonly abortSignal: AbortSignal }) => Promise<A>) => Effect.tryPromise({ try: (abortSignal) => run({ abortSignal }), catch: classify });
-const describe = (key: string, properties: Pick<BlobGetPropertiesResponse, keyof typeof uploadNames | 'contentLength' | 'etag' | 'lastModified' | 'metadata'>, size = properties.contentLength ?? 0) => ({
+const toObjectInfo = (key: string, properties: Pick<BlobGetPropertiesResponse, keyof typeof uploadNames | 'contentLength' | 'etag' | 'lastModified' | 'metadata'>, size = properties.contentLength ?? 0) => ({
     ...Record.map(uploadNames, (_, name) => properties[name]),
     key,
     size,
@@ -52,7 +52,7 @@ const Azure = ObjectStorage.driver(
         const head = (key: string) =>
             Effect.map(
                 request((options) => blobClient(key).getProperties(options)),
-                (properties) => describe(key, properties),
+                (properties) => toObjectInfo(key, properties),
             );
         const signedUrl = (client: BlobClient, permissions: string, expiresAt: DateTime.Utc, response: BlobGenerateSasUrlOptions = {}) => request(() => client.generateSasUrl({ ...response, permissions: BlobSASPermissions.parse(permissions), expiresOn: DateTime.toDateUtc(expiresAt) }));
         return {
@@ -70,7 +70,7 @@ const Azure = ObjectStorage.driver(
                         const partial = UndefinedOr.map(properties.contentRange, resolveServedRange);
                         const stream = UndefinedOr.match(properties.readableStreamBody, { onUndefined: () => Stream.empty, onDefined: (body) => fromReadable<Uint8Array, ReturnType<typeof classify>>({ evaluate: () => body, onError: classify }) });
                         return range === undefined || partial?.served !== undefined
-                            ? Effect.succeed({ info: describe(key, properties, partial?.totalSize), range: partial?.served, stream })
+                            ? Effect.succeed({ info: toObjectInfo(key, properties, partial?.totalSize), range: partial?.served, stream })
                             : Effect.failSync(() => {
                                   properties.readableStreamBody?.destroy();
                                   return { _tag: 'RangeNotSatisfiable' as const };
@@ -88,7 +88,7 @@ const Azure = ObjectStorage.driver(
                     }).pipe(
                         Stream.unwrap,
                         Stream.flattenIterable,
-                        Stream.map((item) => (Predicate.isString(item) ? item : describe(item.name, { ...item.properties, etag: `"${item.properties.etag}"`, ...(item.metadata !== undefined && { metadata: item.metadata }) }))),
+                        Stream.map((item) => (Predicate.isString(item) ? item : toObjectInfo(item.name, { ...item.properties, etag: `"${item.properties.etag}"`, ...(item.metadata !== undefined && { metadata: item.metadata }) }))),
                     ),
             },
             put: Effect.fnUntraced(function* (key, stream, { attributes, size, partSize, concurrency, condition }) {

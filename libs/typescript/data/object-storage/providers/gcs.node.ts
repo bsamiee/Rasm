@@ -30,7 +30,7 @@ const Gcs = ObjectStorage.driver(({ storage: opened, options, digestMetadataKey,
     Effect.sync(() => {
         const storage = opened ?? new Storage(options);
         const bucket = storage.bucket(config.bucket);
-        const describe = (key: string, { size = 0, updated, metadata, ...stored }: FileMetadata) => {
+        const toObjectInfo = (key: string, { size = 0, updated, metadata, ...stored }: FileMetadata) => {
             const custom = UndefinedOr.map(metadata, Record.filter(Predicate.isString));
             return { ...stored, key, size: Number(size), lastModified: updated, metadata: custom, digest: UndefinedOr.map(digestMetadataKey, (name) => custom?.[name]) };
         };
@@ -49,8 +49,8 @@ const Gcs = ObjectStorage.driver(({ storage: opened, options, digestMetadataKey,
             });
         const read = Effect.fnUntraced(function* (key: string, conditions: Parameters<Provider['get']>[1], gone?: FileMetadata['generation']): Effect.fn.Return<Effect.Success<ReturnType<Provider['get']>>, Effect.Error<ReturnType<Provider['get']>>> {
             const metadata = yield* stat(key);
-            const info = describe(key, metadata);
-            const range = yield* ObjectInfo.resolveRead(info, conditions);
+            const info = toObjectInfo(key, metadata);
+            const range = yield* ObjectInfo.resolveRange(info, conditions);
             return yield* open(bucket.file(key, Struct.pick(metadata, ['generation'])), range).pipe(
                 Effect.map((stream) => ({ info, range, stream })),
                 Effect.catchIf(
@@ -61,7 +61,7 @@ const Gcs = ObjectStorage.driver(({ storage: opened, options, digestMetadataKey,
         });
         return {
             isKey: (key) => key !== '.' && key !== '..',
-            head: (key) => Effect.map(stat(key), (metadata) => describe(key, metadata)),
+            head: (key) => Effect.map(stat(key), (metadata) => toObjectInfo(key, metadata)),
             get: (key, conditions) => read(key, conditions),
             list: {
                 entries: (scope, pageSize) =>
@@ -70,13 +70,13 @@ const Gcs = ObjectStorage.driver(({ storage: opened, options, digestMetadataKey,
                         Effect.fnUntraced(function* (pageToken: string | undefined) {
                             const [files, , response] = yield* request(() => bucket.getFiles({ ...scope, autoPaginate: false, maxResults: Math.min(pageSize, MAX_RESULTS), ...(pageToken !== undefined && { pageToken }) }));
                             const { data } = yield* Effect.mapError(decodeList(response), classify);
-                            return [[...files.map(({ name, metadata }) => describe(name, metadata)), ...data.prefixes], Option.fromUndefinedOr(data.nextPageToken)] as const;
+                            return [[...files.map(({ name, metadata }) => toObjectInfo(name, metadata)), ...data.prefixes], Option.fromUndefinedOr(data.nextPageToken)] as const;
                         }),
                     ),
             },
             put: Effect.fnUntraced(function* (key, stream, { attributes, size = Number.POSITIVE_INFINITY, partSize, condition }) {
                 const file = bucket.file(key);
-                const stored = yield* condition.ifMatch === undefined ? Effect.undefined : Effect.tap(stat(key), (metadata) => ObjectInfo.rejectChanged(Effect.succeed(metadata), condition));
+                const stored = yield* condition.ifMatch === undefined ? Effect.undefined : Effect.tap(stat(key), (metadata) => ObjectInfo.checkPreconditions(Effect.succeed(metadata), condition));
                 yield* Stream.run(
                     stream,
                     fromWritable({
@@ -89,13 +89,13 @@ const Gcs = ObjectStorage.driver(({ storage: opened, options, digestMetadataKey,
                         onError: classify,
                     }),
                 );
-                return describe(key, file.metadata);
+                return toObjectInfo(key, file.metadata);
             }),
             copy: Effect.fnUntraced(function* (source, key, { attributes, replaces, condition }) {
-                const stored = yield* Effect.tap(stat(source.key), (metadata) => ObjectInfo.rejectChanged(Effect.succeed(metadata), { ...(source.etag !== undefined && { ifMatch: source.etag }) }));
+                const stored = yield* Effect.tap(stat(source.key), (metadata) => ObjectInfo.checkPreconditions(Effect.succeed(metadata), { ...(source.etag !== undefined && { ifMatch: source.etag }) }));
                 const [, response] = yield* request(() => bucket.file(source.key, Struct.pick(stored, ['generation'])).copy(bucket.file(key), { ...(replaces && attributes), ...(condition.ifNoneMatch !== undefined && { preconditionOpts: { ifGenerationMatch: 0 } }) }));
                 const { data } = yield* Effect.mapError(decodeRewrite(response), classify);
-                return describe(key, { ...attributes, ...data.resource });
+                return toObjectInfo(key, { ...attributes, ...data.resource });
             }),
             delete: { limit: 1, run: ([key]) => request(() => bucket.file(key).delete({ ignoreNotFound: true })) },
             endpoint: Effect.sync(() => new URL(`${storage.apiEndpoint}/${config.bucket}`)),

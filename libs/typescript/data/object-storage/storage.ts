@@ -29,7 +29,7 @@ const ByteRange = Schema.Struct({ start: Schema.Natural, end: Schema.optional(Sc
 
 class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-storage/storage/ObjectStorage', {
     make: (provider: Provider) => {
-        const fail =
+        const toError =
             (operation: string, key?: string) =>
             ({ cause, key: refused = key, ...reason }: Failure) =>
                 ObjectStorageError.of(reason, operation, cause, { key: refused });
@@ -38,9 +38,9 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
         const named = (operation: string, keys: readonly string[], isNamed = isKey) =>
             Option.match(
                 Array.findFirst(keys, (key) => key === '' || !isNamed(key)),
-                { onNone: () => Effect.void, onSome: (key) => fail(operation, key)({ _tag: 'InvalidKey' }) },
+                { onNone: () => Effect.void, onSome: (key) => toError(operation, key)({ _tag: 'InvalidKey' }) },
             );
-        const attempt = <A>(operation: string, key: string, run: Effect.Effect<A, Failure>) => Effect.andThen(named(operation, [key]), Effect.mapError(run, fail(operation, key)));
+        const attempt = <A>(operation: string, key: string, run: Effect.Effect<A, Failure>) => Effect.andThen(named(operation, [key]), Effect.mapError(run, toError(operation, key)));
         const stat = (operation: string, key: string) => attempt(operation, key, Effect.flatMap(provider.head(key), decodeInfo));
         const find = (operation: string, key: string) =>
             stat(operation, key).pipe(
@@ -49,7 +49,7 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
             );
 
         const get = Effect.fn('ObjectStorage.get')(function* (key: string, { range, ifMatch }: { readonly range?: typeof ByteRange.Type | undefined; readonly ifMatch?: string | undefined } = {}) {
-            const refuse = fail('get', key);
+            const refuse = toError('get', key);
             yield* range === undefined || isByteRange(range) ? Effect.void : refuse({ _tag: 'RangeNotSatisfiable' });
             const object = yield* attempt('get', key, provider.get(key, { ...(range !== undefined && { range }), ...(ifMatch !== undefined && { ifMatch }) }));
             const info = yield* Effect.mapError(decodeInfo(object.info), refuse);
@@ -98,13 +98,13 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
             const lifetime = yield* Duration.fromInputUnsafe(expiresIn).pipe(Duration.max(Duration.seconds(1)), Option.liftPredicate(Predicate.and(Duration.isFinite, Duration.isLessThanOrEqualTo(maxExpiry))), Effect.fromOption(ObjectStorageError.from({ _tag: 'ExpiryOutOfRange' }, 'sign', { key: target.key })));
             const contentDisposition = target._tag === 'GetObject' && target.filename !== undefined ? buildContentDisposition(target.filename, { type: 'attachment' }) : undefined;
             const [signedAt, attributes] = yield* Effect.all([DateTime.now, decodeAttributes({ contentDisposition, ...options })]);
-            const signed = yield* Effect.mapError(run(target, { attributes, size: UndefinedOr.map(size, ByteSize.toNumberUnsafe), overwrite, signedAt, expiresAt: DateTime.addDuration(signedAt, lifetime) }), fail('sign', target.key));
+            const signed = yield* Effect.mapError(run(target, { attributes, size: UndefinedOr.map(size, ByteSize.toNumberUnsafe), overwrite, signedAt, expiresAt: DateTime.addDuration(signedAt, lifetime) }), toError('sign', target.key));
             return PresignedUrl.make({ ...signed, method: PresignedUrl.methods[target._tag] });
         });
 
-        const browse = (operation: string, { prefix = '', limit = globalThis.Number.POSITIVE_INFINITY, pageSize = limit, concurrency = 16 }: ListOptions = {}, delimiter = '') => {
-            const refuse = fail(operation, prefix);
-            const group = (key: string) => (delimiter === '' ? Option.none<string>() : Option.map(String.indexOf(delimiter, prefix.length)(key), (at) => key.slice(0, at + delimiter.length)));
+        const listEntries = (operation: string, { prefix = '', limit = globalThis.Number.POSITIVE_INFINITY, pageSize = limit, concurrency = 16 }: ListOptions = {}, delimiter = '') => {
+            const refuse = toError(operation, prefix);
+            const folderOf = (key: string) => (delimiter === '' ? Option.none<string>() : Option.map(String.indexOf(delimiter, prefix.length)(key), (at) => key.slice(0, at + delimiter.length)));
             const entries: Stream.Stream<typeof Entry.Type, ObjectStorageError> =
                 'entries' in provider.list
                     ? provider.list.entries(Record.filter({ prefix, delimiter }, String.isNonEmpty), Math.min(limit, pageSize)).pipe(Stream.mapEffect(toEntry), Stream.mapError(refuse))
@@ -115,12 +115,12 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
                                   keys
                                       .filter((key) => key.startsWith(prefix))
                                       .toSorted(Order.String)
-                                      .map((key) => Option.getOrElse(group(key), () => key)),
+                                      .map((key) => Option.getOrElse(folderOf(key), () => key)),
                           }),
                           Effect.map(Array.dedupeAdjacent),
                           Stream.fromIterableEffect,
                           Stream.mapEffect(
-                              (key): Effect.Effect<Option.Option<typeof Entry.Type>, ObjectStorageError> => (Option.isSome(group(key)) ? Effect.succeedSome(Entry.cases.Folder.make({ prefix: key })) : Effect.map(find(operation, key), (found) => Option.map(found, (info) => Entry.cases.Object.make({ info })))),
+                              (key): Effect.Effect<Option.Option<typeof Entry.Type>, ObjectStorageError> => (Option.isSome(folderOf(key)) ? Effect.succeedSome(Entry.cases.Folder.make({ prefix: key })) : Effect.map(find(operation, key), (found) => Option.map(found, (info) => Entry.cases.Object.make({ info })))),
                               { concurrency },
                           ),
                           Stream.filterMap(Result.fromOption(Function.constVoid)),
@@ -133,15 +133,15 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
             put,
             sign,
             head: Effect.fn('ObjectStorage.head')((key: string) => find('head', key)),
-            list: (options?: ListOptions) => browse('list', options).pipe(Stream.filterMap(Filter.tagged('Object')), Stream.map(Struct.get('info'))),
-            folder: ({ delimiter = '/', ...options }: ListOptions & { readonly delimiter?: string | undefined } = {}) => browse('folder', options, delimiter),
+            list: (options?: ListOptions) => listEntries('list', options).pipe(Stream.filterMap(Filter.tagged('Object')), Stream.map(Struct.get('info'))),
+            listFolder: ({ delimiter = '/', ...options }: ListOptions & { readonly delimiter?: string | undefined } = {}) => listEntries('listFolder', options, delimiter),
             copy: Effect.fn('ObjectStorage.copy')(
                 function* (sourceKey: string, destinationKey: string, { ifNoneMatch, ...options }: Attributes & { readonly ifNoneMatch?: '*' | undefined } = {}) {
                     yield* named('copy', [sourceKey, destinationKey]);
-                    const source = yield* Effect.mapError(provider.head(sourceKey), fail('copy', sourceKey));
+                    const source = yield* Effect.mapError(provider.head(sourceKey), toError('copy', sourceKey));
                     const [kept, overrides] = yield* Effect.all([decodeAttributes(source), decodeAttributes(options)]);
                     const attributes = { ...kept, ...overrides };
-                    const refuse = (failure: Failure) => fail('copy', failure._tag === 'NotFound' || (failure._tag === 'PreconditionFailed' && ifNoneMatch === undefined) ? sourceKey : destinationKey)(failure);
+                    const refuse = (failure: Failure) => toError('copy', failure._tag === 'NotFound' || (failure._tag === 'PreconditionFailed' && ifNoneMatch === undefined) ? sourceKey : destinationKey)(failure);
                     return yield* provider.copy === undefined
                         ? Effect.flatMap(get(sourceKey, { ifMatch: source.etag }), ({ info, stream }) => put(destinationKey, stream, { ...attributes, ifNoneMatch, size: info.size }))
                         : provider.copy(source, destinationKey, { attributes, replaces: Array.isReadonlyArrayNonEmpty(Struct.keys(overrides)), condition: { ...(ifNoneMatch !== undefined && { ifNoneMatch }) } }).pipe(
@@ -154,18 +154,18 @@ class ObjectStorage extends Context.Service<ObjectStorage>()('@rasm/object-stora
             delete: Effect.fn('ObjectStorage.delete')((keys: string | readonly string[], { concurrency = 16 }: { readonly concurrency?: number | undefined } = {}) =>
                 Effect.andThen(
                     named('delete', Array.ensure(keys)),
-                    Effect.forEach(Array.chunksOf(Array.ensure(keys), provider.delete.limit), (chunk) => Effect.mapError(provider.delete.run(chunk), fail('delete', chunk.length === 1 ? chunk[0] : undefined)), { concurrency, discard: true }),
+                    Effect.forEach(Array.chunksOf(Array.ensure(keys), provider.delete.limit), (chunk) => Effect.mapError(provider.delete.run(chunk), toError('delete', chunk.length === 1 ? chunk[0] : undefined)), { concurrency, discard: true }),
                 ),
             ),
             abortUpload: Effect.fn('ObjectStorage.abortUpload')((key: string, uploadId: string) =>
-                named('abort', [key]).pipe(
-                    Effect.andThen(requireSupport(provider.abortUpload, 'abort', key)),
-                    Effect.flatMap((abort) => Effect.mapError(abort(key, uploadId), fail('abort', key))),
+                named('abortUpload', [key]).pipe(
+                    Effect.andThen(requireSupport(provider.abortUpload, 'abortUpload', key)),
+                    Effect.flatMap((abort) => Effect.mapError(abort(key, uploadId), toError('abortUpload', key))),
                     Effect.catchReason('ObjectStorageError', 'NotFound', () => Effect.void),
                     Effect.asVoid,
                 ),
             ),
-            endpoint: Effect.flatMap(requireSupport(provider.endpoint, 'endpoint'), Effect.mapError(fail('endpoint'))),
+            endpoint: Effect.flatMap(requireSupport(provider.endpoint, 'endpoint'), Effect.mapError(toError('endpoint'))),
 
             serve: Effect.fn('ObjectStorage.serve')(function* (object: ServeContext, options: Omit<ServeObjectOptions, 'onError'> = {}) {
                 const [request, context] = yield* Effect.all([HttpServerRequest.HttpServerRequest, Effect.context<never>()]);
