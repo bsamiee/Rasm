@@ -97,7 +97,7 @@ const plugin = Plugin({
                           return yield* Effect.forEach(
                               packages,
                               Effect.fnUntraced(function* ({ owner, configuration, destination }) {
-                                  const ports = (yield* presets.ports(configuration)).sources.filter(NxWorkspace.isContained);
+                                  const ports = (yield* presets.vcpkg(configuration)).sources.filter(NxWorkspace.isContained);
                                   const folder = posix.join(outputOf(root, name), 'prefix', configuration);
                                   const inputs = [input(root), `^${input(root)}`, platformInput, ...presets.inputs, ...unique(ports).map((at) => NxWorkspace.fileset(at))];
                                   return loadersOf(owner).flatMap((loader) =>

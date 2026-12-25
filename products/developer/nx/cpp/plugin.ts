@@ -48,20 +48,20 @@ const inferProjects = Effect.fnUntraced(function* (file: string, context: Plugin
     // --- [PRESETS]
 
     const buildTrees = yield* Effect.forEach(
-        Array.dedupe(presets.platforms.flatMap((system) => presets.plans(system).map(Struct.get('configure')))),
-        (configure) => Effect.map(Effect.all({ vcpkg: presets.ports(configure), compileJobs: presets.compileJobs(configure) }, UNBOUNDED), (held) => ({ ...held, configure, folder: NxWorkspace.relativize(workspaceRoot, presets.binaryDir(configure)), tidy: presets.tidy(configure) })),
+        Array.dedupe(presets.platforms.flatMap((system) => presets.workflows(system).map(Struct.get('configure')))),
+        (configure) => Effect.map(Effect.all({ vcpkg: presets.vcpkg(configure), compileJobs: presets.compileJobs(configure) }, UNBOUNDED), (held) => ({ ...held, configure, folder: NxWorkspace.relativize(workspaceRoot, presets.binaryDir(configure)), tidy: presets.tidy(configure) })),
         UNBOUNDED,
     );
-    const planned = (system: NodeJS.Platform) => presets.platforms.filter((held) => held === system).flatMap((held) => presets.plans(held));
-    const plansOf = (system: NodeJS.Platform) =>
-        planned(system)
+    const visibleWorkflows = (system: NodeJS.Platform) => presets.platforms.filter((held) => held === system).flatMap((held) => presets.workflows(held));
+    const workflowsOf = (system: NodeJS.Platform) =>
+        visibleWorkflows(system)
             .flatMap((plan) => buildTrees.filter(({ configure, folder }) => configure === plan.configure && NxWorkspace.isContained(folder)).map((layout) => ({ ...plan, ...layout })))
             .map((plan) => ({ ...plan, step: { configure: plan.configure, build: plan.build === undefined ? [relativeFrom(tree, plan.folder)] : ['--preset', plan.build] }, jobs: Math.min(plan.compileJobs ?? parallel, presets.buildJobs(plan.build) ?? parallel) }));
 
     // --- [MEMBERS]
 
     const ports = Array.dedupeWith(
-        buildTrees.flatMap(({ vcpkg }) => vcpkg.ports),
+        buildTrees.flatMap(({ vcpkg }) => vcpkg.vcpkg),
         (one, other) => one.root === other.root,
     );
     const lists = `**/${CMakeLists.filename}`;
@@ -84,7 +84,7 @@ const inferProjects = Effect.fnUntraced(function* (file: string, context: Plugin
             .map((at) => NxWorkspace.fileset(at));
     const shared = stated.files.filter((at) => owner(at) === tree);
     const treeInputs = [...presets.inputs, ...filesets(shared), ...stated.modulePath.filter(NxWorkspace.isContained).map((folder) => NxWorkspace.fileset(folder, '*.cmake')), context.platformInput];
-    const toolchains = (selected: readonly ReturnType<typeof plansOf>[number][]) => filesets(selected.flatMap(({ vcpkg }) => vcpkg.sources));
+    const toolchains = (selected: readonly ReturnType<typeof workflowsOf>[number][]) => filesets(selected.flatMap(({ vcpkg }) => vcpkg.sources));
     const matches = Record.collect(options.hostLinks, (pattern, name) => ({ name, regex: new RegExp(pattern, 'u') }));
     const packaged = Record.collect({ ...DEFAULT_HOST_PACKAGES, ...options.hostPackages }, (namespace, name) => ({ name, test: (word: string) => word.startsWith(`${namespace}::`) }));
     const hosts = [...matches.map(({ name, regex }) => ({ name, test: (word: string) => regex.test(word) })), ...packaged];
@@ -97,7 +97,7 @@ const inferProjects = Effect.fnUntraced(function* (file: string, context: Plugin
 
     const views = new Map<NodeJS.Platform, ReturnType<typeof inferPlatform>>();
     const inferPlatform = (system: NodeJS.Platform) => {
-        const plans = plansOf(system);
+        const plans = workflowsOf(system);
         const compiling = plans.filter(({ tidy }) => tidy.length === 0);
         const applying = plans.filter(({ tidy }) => tidy.some(({ fixes }) => fixes));
         const linting = Array.difference(plans, [...compiling, ...applying]);
@@ -108,7 +108,7 @@ const inferProjects = Effect.fnUntraced(function* (file: string, context: Plugin
             return { ...call, first, references, root: owner(call.folder) };
         });
         const calls = Array.groupBy(declarations, Struct.get('root'));
-        const included = stated.included.filter(active);
+        const included = stated.projectIncludeCalls.filter(active);
         const versioned = new Set(declarations.filter(({ name, words }) => name === 'project' && words.includes('VERSION')).map(Struct.get('root')));
         const keyed = ({ root, first }: (typeof declarations)[number]) => (first.includes('$') ? `${root} ${first}` : first);
         const callsByTarget = Array.groupBy(declarations, keyed);
@@ -137,7 +137,7 @@ const inferProjects = Effect.fnUntraced(function* (file: string, context: Plugin
             declarations.flatMap(({ words, folder, root }) =>
                 words
                     .filter((word) => word.includes('/') && !word.includes('$'))
-                    .map((word) => CMakeLists.locate(word, folder))
+                    .map((word) => CMakeLists.resolveFolder(word, folder))
                     .filter((at) => NxWorkspace.isWorkspacePath(at) && !roots.has(at) && !ancestors.has(at) && owner(at) !== root)
                     .map((at) => ({ root, filesets: statSync(join(workspaceRoot, at), { throwIfNoEntry: false })?.isDirectory() === true ? NxWorkspace.filesIn(at) : [NxWorkspace.fileset(at)] })),
             ),
@@ -302,7 +302,7 @@ const inferProjects = Effect.fnUntraced(function* (file: string, context: Plugin
                             metadata: describe(`Installs vcpkg port ${name} by configuring a CMake tree with cmake --preset`, 'cmake --help'),
                         }),
                 ),
-            configure: when(planned(system), (held) =>
+            configure: when(visibleWorkflows(system), (held) =>
                 rowOf('configure', { weight: cores, inputs: ['default', ...treeInputs, ...toolchains(plans)], ...configurationsOf(held, ({ configure }) => ({ tree, presets: [{ configure }] })), metadata: describe(`Configures one CMake preset tree of ${title}, as each task does for its own`, 'cmake --help') }),
             ),
         };
