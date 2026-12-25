@@ -345,11 +345,17 @@ struct ActionIconLabel: View {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+private struct ActionFailureKey: EnvironmentKey { static var defaultValue: (@MainActor (any Error) -> Void)? { nil } }
+
 extension EnvironmentValues {
     @Entry public var actionExecution: ExecutionState<any Error> = .idle
     @Entry public var actionStatusMessage: String?
     @Entry public var actionPresentation: ActionPresentation = .standard
-    @Entry var reportActionFailure: (@MainActor (any Error) -> Void)?
+
+    var reportActionFailure: (@MainActor (any Error) -> Void)? {
+        get { self[ActionFailureKey.self] }
+        set { self[ActionFailureKey.self] = newValue }
+    }
 
     public var buttonMetrics: ButtonMetrics {
         let spacing = configuredTheme.spacing

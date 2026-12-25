@@ -77,7 +77,14 @@ private struct TileButtonStyle: ButtonStyle {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension ContainerValues { @Entry var unavailableOption: (@MainActor () -> Void)? }
+private struct UnavailableOptionKey: ContainerValueKey { static var defaultValue: (@MainActor () -> Void)? { nil } }
+
+extension ContainerValues {
+    var unavailableOption: (@MainActor () -> Void)? {
+        get { self[UnavailableOptionKey.self] }
+        set { self[UnavailableOptionKey.self] = newValue }
+    }
+}
 
 extension View { public func unavailableOption(_ explain: @escaping @MainActor () -> Void) -> some View { containerValue(\.unavailableOption, explain) } }
 
