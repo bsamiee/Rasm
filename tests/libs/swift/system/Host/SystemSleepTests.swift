@@ -8,6 +8,33 @@ internal import Testing
 
 @testable internal import Host
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private final class PowerSystem: Sendable {
+    private let received = Mutex<[HostQuery]>([])
+
+    var answers: [HostQuery] { received.withLock(\.self) }
+
+    func replies(_ status: IOReturn = kIOReturnSuccess) -> [HostQuery: @Sendable () -> IOReturn] {
+        let reply = { @Sendable (answer: HostQuery) in
+            self.received.withLock { received in received.append(answer) }
+            return status
+        }
+        return [.allowPowerChange: { reply(.allowPowerChange) }, .cancelPowerChange: { reply(.cancelPowerChange) }]
+    }
+
+    func changes(
+        _ acknowledgment: SystemSleep.Acknowledgment, of messages: [SystemSleep.PowerChange.Message] = [.canSleep, .willPowerOn, .willSleep], stop: @escaping @Sendable () -> Void = {}
+    ) throws -> AsyncStream<SystemSleep.PowerChange> {
+        try SystemSleep.powerChanges(
+            acknowledgment: acknowledgment, bufferingPolicy: .bufferingNewest(16), answers: { _ in self.replies() },
+            register: { receive in
+                messages.enumerated().forEach { id, message in receive(message, id) }
+                return stop
+            })
+    }
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.timeLimit(.minutes(1))) struct SystemSleepTests {
@@ -32,60 +59,46 @@ internal import Testing
         #expect(try !holds(.preventUserIdleDisplaySleep, reason))
     }
 
-    @Test func allowsAPowerChangeOnceAndWhenItIsDropped() throws {
-        let calls = Atomic(0)
-        let allow: [HostQuery: @Sendable () -> IOReturn] = [
-            .allowPowerChange: {
-                calls.add(1, ordering: .relaxed)
-                return kIOReturnSuccess
-            }
-        ]
-        do {
-            let change = SystemSleep.PowerChange(message: .canSleep, answers: allow)
-            try change.allow()
-            try change.allow()
-            let refusal = #expect(throws: HostError.self) { try change.vetoIdleSleep() }
-            expectNoDifference(refusal, .unsupported(.cancelPowerChange))
-        }
-        expectNoDifference(calls.load(ordering: .relaxed), 1)
-        do { _ = SystemSleep.PowerChange(message: .willSleep, answers: allow) }
-        expectNoDifference(calls.load(ordering: .relaxed), 2)
-        let failure = #expect(throws: HostError.self) { try SystemSleep.PowerChange(message: .canSleep, answers: [.allowPowerChange: { kIOReturnNotPrivileged }]).allow() }
-        expectNoDifference(failure, .mach(.allowPowerChange, MachStatus(kIOReturnNotPrivileged)))
+    @Test func aPowerChangeIsAnsweredOnceAndKeepsItsAnswer() throws {
+        let system = PowerSystem()
+        let change = SystemSleep.PowerChange(message: .canSleep, answers: system.replies())
+        try change.allow()
+        try change.allow()
+        let refusal = #expect(throws: HostError.self) { try change.vetoIdleSleep() }
+        expectNoDifference(refusal, .unsupported(.cancelPowerChange))
+        expectNoDifference(system.answers, [.allowPowerChange])
     }
 
-    @Test(
-        arguments: [
-            (.automatic, [.allowPowerChange, .allowPowerChange], [.allowPowerChange, .allowPowerChange], .unsupported(.cancelPowerChange)), (.manual, [], [.cancelPowerChange, .allowPowerChange], nil)
-        ] as [(SystemSleep.Acknowledgment, [HostQuery], [HostQuery], HostError?)]) func answersEachPowerChangeOnceAndStopsWithItsReader(
-            acknowledgment: SystemSleep.Acknowledgment, unread: [HostQuery], answers: [HostQuery], refusal: HostError?
-        ) async throws
-    {
-        let sent = Mutex<[HostQuery]>([])
-        let (stops, stopped) = AsyncStream<Void>.makeStream()
-        do {
-            let answer: @Sendable (HostQuery) -> @Sendable () -> IOReturn = { answer in
-                {
-                    sent.withLock { sent in sent.append(answer) }
-                    return kIOReturnSuccess
-                }
-            }
-            let changes = try SystemSleep.powerChanges(
-                acknowledgment: acknowledgment, bufferingPolicy: .bufferingNewest(16), answers: { _ in [.allowPowerChange: answer(.allowPowerChange), .cancelPowerChange: answer(.cancelPowerChange)] },
-                register: { receive in
-                    [.canSleep, .willPowerOn, .willSleep].enumerated().forEach { id, message in receive(message, id) }
-                    return { stopped.yield() }
-                })
-            expectNoDifference(sent.withLock(\.self), unread)
-            var reader = changes.makeAsyncIterator()
-            let change = try #require(await reader.next(isolation: #isolation))
-            do throws(HostError) {
-                try change.vetoIdleSleep()
-                expectNoDifference(refusal, nil)
-            } catch { expectNoDifference(error, refusal) }
-        }
-        _ = await stops.first { _ in true }
-        expectNoDifference(sent.withLock(\.self), answers)
+    @Test func anAnswerTheSystemRefusesIsAFailure() {
+        let refusal = #expect(throws: HostError.self) { try SystemSleep.PowerChange(message: .canSleep, answers: PowerSystem().replies(kIOReturnNotPrivileged)).allow() }
+        expectNoDifference(refusal, .mach(.allowPowerChange, MachStatus(kIOReturnNotPrivileged)))
+    }
+
+    @Test(arguments: [(.automatic, [.allowPowerChange, .allowPowerChange]), (.manual, [])] as [(SystemSleep.Acknowledgment, [HostQuery])]) func sleepWaitsForAManualReaderAlone(
+        acknowledgment: SystemSleep.Acknowledgment, answers: [HostQuery]
+    ) throws {
+        let system = PowerSystem()
+        try withExtendedLifetime(system.changes(acknowledgment)) { expectNoDifference(system.answers, answers) }
+    }
+
+    @Test func aManualReaderKeepsTheMachineAwake() async throws {
+        let system = PowerSystem()
+        var changes = try system.changes(.manual, of: [.canSleep]).makeAsyncIterator()
+        let change = try #require(await changes.next(isolation: #isolation))
+        try change.vetoIdleSleep()
+        expectNoDifference(system.answers, [.cancelPowerChange])
+    }
+
+    @Test func changesItsReaderNeverTookHoldUpNoSleep() throws {
+        let system = PowerSystem()
+        do { _ = try system.changes(.manual) }
+        expectNoDifference(system.answers, [.allowPowerChange, .allowPowerChange])
+    }
+
+    @Test func aReaderThatLeavesHearsNoMore() throws {
+        let stops = Atomic(0)
+        do { _ = try PowerSystem().changes(.automatic, stop: { stops.add(1, ordering: .relaxed) }) }
+        expectNoDifference(stops.load(ordering: .relaxed), 1)
     }
 
     @Test func codesAssertionsAsAnObjectKeyedByTheirType() throws {
