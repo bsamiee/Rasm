@@ -43,7 +43,7 @@ public struct TransitionFieldGrid: Equatable, Sendable {
     }
 }
 
-public enum ImageTransition {
+public enum ImageTransition: Sendable {
     public enum WipeWidth: Equatable, Sendable {
         case fraction(CGFloat)
         case points(CGFloat)

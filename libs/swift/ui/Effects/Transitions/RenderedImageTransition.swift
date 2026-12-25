@@ -9,7 +9,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct TransitionPair {
+public struct TransitionPair: Sendable {
     public let source: any MTLTexture
     public let destination: (any MTLTexture)?
     public let output: any MTLTexture
@@ -22,7 +22,7 @@ public struct TransitionPair {
 
 public protocol RenderedTransition: Sendable { func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) }
 
-public enum RenderedImageTransition {
+public enum RenderedImageTransition: Sendable {
     @MemberwiseInit(.public) public struct BokehDissolve: RenderedTransition {
         public var aperture: Aperture = Aperture()
         public var radius: CGFloat = 33

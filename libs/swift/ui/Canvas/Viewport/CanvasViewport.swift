@@ -6,6 +6,7 @@ public import Interface
 internal import MemberwiseInit
 internal import Pointer
 public import SwiftUI
+internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

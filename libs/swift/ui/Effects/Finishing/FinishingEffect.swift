@@ -29,7 +29,7 @@ internal enum FinishingFunction: String, EffectFunction {
     }
 }
 
-public enum FinishingEffect {
+public enum FinishingEffect: Sendable {
     @MemberwiseInit(.public) public struct GainMap: DrawnEffect {
         public enum Channels: Equatable, Sendable {
             case rgb

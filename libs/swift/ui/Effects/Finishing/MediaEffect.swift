@@ -36,7 +36,7 @@ internal enum MediaFunction: String, EffectFunction {
     }
 }
 
-public enum MediaEffect {
+public enum MediaEffect: Sendable {
     public struct FilmWindow: Equatable, Sendable {
         public let extent: SIMD2<Int>
         public let origin: SIMD2<Int>
@@ -258,7 +258,11 @@ public enum MediaEffect {
         public var generations: Int32 = 1
 
         private var rounds: Int32 { min(max(0, generations), 32) }
-        private var percent: Int32 { Int32((min(max(quality.isNaN ? 0.05 : quality, 0.01), 1) * 100).rounded()) }
+        private var percent: Int32 {
+            let given: CGFloat = quality.isNaN ? 0.05 : quality
+            let share: CGFloat = min(max(given, 0.01), 1)
+            return Int32((share * 100).rounded())
+        }
 
         public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let block = color.minimumCodedUnit &- 1

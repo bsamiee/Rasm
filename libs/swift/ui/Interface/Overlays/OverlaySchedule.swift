@@ -615,12 +615,13 @@ extension OverlaySchedule {
         let modal = modal?.id
         let live = entries.filter(\.isLive).map { ($0, exposure(of: $0, blockedBy: modal)) }
         live.forEach { entry, exposure in entries[id: entry.id]?.presence?.isHovered = entry.presence?.isHovered == true && exposure.acceptsInput }
-        let held = Set(entries.lazy.filter { $0.presence?.isHovered == true || $0.presence?.isReadingHeld == true }.map { group(of: $0) })
+        let held = Set(entries.filter { $0.presence?.isHovered == true || $0.presence?.isReadingHeld == true }.map { group(of: $0) })
         let decks = Dictionary(grouping: ordered.filter { $0.isLive && lane($0.overlay.lane).arrangement.deck != nil }) { group(of: $0) }
         let covered = Set(decks.values.lazy.flatMap { $0.dropLast() }.map(\.id))
         return live.flatMap { entry, exposure -> [Effect] in
             let isReadable = exposure.isReadable && (exposure.acceptsInput || !entry.overlay.interaction.acceptsInput) && !host.isSuspended && entry.phase == .presented
-            entries[id: entry.id]?.presence?.budget = entry.presence?.budget?.switched(on: isReadable && !held.contains(group(of: entry)) && !covered.contains(entry.id), at: time)
+            let budget = entry.presence?.budget?.switched(on: isReadable && !held.contains(group(of: entry)) && !covered.contains(entry.id), at: time)
+            entries[id: entry.id]?.presence?.budget = budget
             let announcement = isReadable ? entries[id: entry.id]?.presence?.announcement.take() : nil
             return announcement.map { [.announce($0)] } ?? []
         }

@@ -24,7 +24,8 @@ public import SwiftUI
         let stops = beam.map { stop in Stop(location: min(max(0, stop.location), 1), strength: min(max(0, stop.strength), 1)) }.sorted { left, right in left.location < right.location }
         let peak = stops.indices.max { left, right in stops[left].strength < stops[right].strength }
         let count = min(max(bands, 1), 64)
-        let levels = peak.map { peak in (0...count).map { step in stops[peak].strength * Double(step) / Double(count) } } ?? []
+        let crest: Double = peak.map { index in stops[index].strength } ?? 0
+        let levels: [Double] = (0...count).map { (step: Int) -> Double in crest * Double(step) / Double(count) }
         func crossing(_ level: Double, from peak: Int, through path: some Sequence<Int>) -> Double {
             let slopes = zip([peak] + path, path)
             let edge = slopes.first { _, outer in stops[outer].strength < level }
@@ -81,7 +82,7 @@ private final class OutlineLightView: NSView {
         wantsLayer = true
     }
 
-    @available(*, unavailable) required init?(coder _: NSCoder) { nil }
+    required init?(coder _: NSCoder) { nil }
 
     override func hitTest(_: NSPoint) -> NSView? { nil }
 

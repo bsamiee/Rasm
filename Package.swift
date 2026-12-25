@@ -319,13 +319,13 @@ let exported: [(target: Target, suite: Suite?)] = [
     (
         library(
             "Canvas", "libs/swift/ui/Canvas",
-            ["Color", "Concurrency", "Containers", "Desktop", "Effects", "Host", "Interface", "Pointer", "Rendering", "Algorithms", "CasePaths", "HeapModule", "MemberwiseInit", "OrderedCollections"],
+            ["Color", "Concurrency", "Containers", "Desktop", "Effects", "Host", "Interface", "Pointer", "Rendering", "Algorithms", "CasePaths", "HeapModule", "MemberwiseInit", "OrderedCollections", "Tagged"],
             swift: resourceSwiftSettings), Suite(["Effects", "Interface", "Pointer", "Algorithms", "OrderedCollections"], metal: [])
     ),
     (
         library(
             "Effects", "libs/swift/ui/Effects",
-            ["Color", "Concurrency", "EffectsLayout", "Host", "ImagingLayout", "Interface", "OpenPBR", "Rendering", "ShadingLayout", "Algorithms", "CasePaths", "ConcurrencyExtras", "MemberwiseInit"],
+            ["Color", "Concurrency", "EffectsLayout", "Host", "ImagingLayout", "Interface", "OpenPBR", "Rendering", "ShadingLayout", "Algorithms", "CasePaths", "CasePathsCore", "ConcurrencyExtras", "MemberwiseInit"],
             exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]),
         Suite(["EffectsLayout", "ImagingLayout", "Interface", "Rendering", "Tagged"], metal: ["EffectsLayout", "Rendering"])
     ),

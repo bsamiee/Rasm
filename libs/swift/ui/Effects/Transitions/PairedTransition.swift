@@ -1,3 +1,4 @@
+internal import CasePathsCore
 public import CoreGraphics
 internal import EffectsLayout
 internal import Foundation

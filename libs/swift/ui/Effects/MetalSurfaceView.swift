@@ -632,7 +632,8 @@ private struct SurfaceHostState: Sendable {
             let renderer = SurfaceRenderer(
                 id: id, snapshot: snapshot, ring: ring, session: activeSession(for: ring), requests: requests, scheduler: loop.scheduler, resuming: progress,
                 statusChanged: { [presentationContinuation] in _ = presentationContinuation?.yield(.statusChanged(runner: id)) })
-            let wake = loop.register(id: id, layer: layer, delegate: renderer, playback: playback) { [weak renderer] in renderer?.needsDisplayTick() == true }
+            let isEligible: @Sendable () -> Bool = { [weak renderer] in renderer?.needsDisplayTick() ?? false }
+            let wake = loop.register(id: id, layer: layer, delegate: renderer, playback: playback, isEligible: isEligible)
             renderer.setWakeAction(wake)
             wake()
             runner = (id, renderer, loop)

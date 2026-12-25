@@ -5,6 +5,7 @@ public import Foundation
 internal import MemberwiseInit
 internal import Search
 public import SwiftUI
+internal import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

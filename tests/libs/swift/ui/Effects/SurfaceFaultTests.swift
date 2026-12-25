@@ -94,9 +94,11 @@ struct SurfaceFaultTests {
 
     @Test func aSurfaceWithAFullRingDrawsAgainOnceAFrameCompletes() {
         var schedule = SurfaceSchedule()
-        #expect(!schedule.hasRoom(for: true, inFlight: 3, of: 3))
+        let hasRoomWhenFull = schedule.hasRoom(for: true, inFlight: 3, of: 3)
+        #expect(!hasRoomWhenFull)
         #expect(schedule.wakesOnCompletion(isContinuous: true))
-        #expect(schedule.hasRoom(for: true, inFlight: 2, of: 3))
+        let hasRoomAfterOne = schedule.hasRoom(for: true, inFlight: 2, of: 3)
+        #expect(hasRoomAfterOne)
         #expect(!schedule.wakesOnCompletion(isContinuous: true))
     }
 
