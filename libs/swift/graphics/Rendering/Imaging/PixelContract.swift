@@ -48,7 +48,7 @@ public enum PixelColorSpace: CaseIterable, Hashable, Sendable {
 
     public var cgColorSpace: CGColorSpace? { CGColorSpace(name: name) }
 
-    package var displayEncoding: DisplayEncoding {
+    public var displayEncoding: DisplayEncoding {
         switch self {
         case .extendedLinearSRGB: .linearSRGB
         case .extendedLinearDisplayP3: .linearDisplayP3
@@ -57,9 +57,9 @@ public enum PixelColorSpace: CaseIterable, Hashable, Sendable {
         }
     }
 
-    package var linear: Self { displayEncoding.linear == .linearDisplayP3 ? .extendedLinearDisplayP3 : .extendedLinearSRGB }
+    public var linear: Self { displayEncoding.linear == .linearDisplayP3 ? .extendedLinearDisplayP3 : .extendedLinearSRGB }
 
-    package func stored(in format: MTLPixelFormat) -> Self { format.appliesSRGBTransfer ? linear : self }
+    public func stored(in format: MTLPixelFormat) -> Self { format.appliesSRGBTransfer ? linear : self }
 }
 
 public enum DynamicRangeMode: Hashable, Sendable {
@@ -229,11 +229,11 @@ extension PixelEncoding {
         }
     }
 
-    package func stored(in format: MTLPixelFormat) -> Self { format.appliesSRGBTransfer ? Self(encoding: encoding.linear, alpha: alpha) : self }
+    public func stored(in format: MTLPixelFormat) -> Self { format.appliesSRGBTransfer ? Self(encoding: encoding.linear, alpha: alpha) : self }
 }
 
 extension DisplayEncoding {
-    package var linear: Self {
+    public var linear: Self {
         switch self {
         case .linearSRGB, .srgb: .linearSRGB
         case .linearDisplayP3, .displayP3: .linearDisplayP3
@@ -242,7 +242,7 @@ extension DisplayEncoding {
 }
 
 extension MTLPixelFormat {
-    package var appliesSRGBTransfer: Bool { PixelLayout(format: self, options: []).srgb }
+    public var appliesSRGBTransfer: Bool { PixelLayout(format: self, options: []).srgb }
 
     var bitmapFormat: CIFormat? {
         switch self {
