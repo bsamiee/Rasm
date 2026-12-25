@@ -60,7 +60,7 @@ enum WindowCommandAdmission: Equatable {
     @ObservationIgnored fileprivate weak var windowProbe: NSView?
     @ObservationIgnored fileprivate weak var parent: CommandCenter?
     @ObservationIgnored private weak var parentContext: Overlay.Presentation?
-    private var runners: [ExecutionKey: AsyncActionRunner<any Error>] = [:]
+    private var runners: [ExecutionKey: ActionRun] = [:]
     fileprivate private(set) var routes: [CommandID: Route] = [:]
     @ObservationIgnored private var registrations: OrderedDictionary<Namespace.ID, CommandContribution> = [:]
     @ObservationIgnored private weak var overlays: OverlayController?
@@ -76,7 +76,6 @@ enum WindowCommandAdmission: Equatable {
     var ownsWindowInput: Bool { windowCommands?.selected === self }
     var mayRestoreWindowFocus: Bool { windowCommands?.allowsFocusRestoration(from: self) == true }
     var windowFocusStack: FocusRestoreStack? { windowCommands?.focusStack }
-    var windowActionTriggers: ActionTriggerCenter? { windowCommands?.actionTriggers }
     fileprivate var hasModal: Bool { overlays?.modal != nil }
 
     // --- [REGISTRATION]
@@ -192,10 +191,10 @@ enum WindowCommandAdmission: Equatable {
 
     func canSubmit(_ id: CommandID) -> Bool {
         let enabled = windowCommands != nil && inventory[id]?.presentation.isEnabled == true
-        return runner(for: id)?.canStart(isEnabled: enabled) ?? enabled
+        return enabled && runner(for: id)?.isRunning != true
     }
 
-    fileprivate func execution(for id: CommandID) -> ExecutionState<any Error> { runner(for: id)?.presentation.execution ?? .idle }
+    fileprivate func execution(for id: CommandID) -> ExecutionState<any Error> { runner(for: id)?.execution ?? .idle }
 
     fileprivate func submitFromWindow(_ id: CommandID) -> Bool { allowsWindowRoute(id) && submit(id) }
 
@@ -203,11 +202,10 @@ enum WindowCommandAdmission: Equatable {
         switch (canSubmit(id), routes[id]) {
         case (true, let route?):
             let key = ExecutionKey(source: route.source, id: id)
-            let runner = runners[key] ?? AsyncActionRunner()
+            let runner = runners[key] ?? ActionRun()
             runners[key] = runner
             let accepted = runner.start(
-                isEnabled: true,
-                action: { [weak self] _ in
+                action: { [weak self] _ async throws(any Error) in
                     try await ready?()
                     try Task.checkCancellation()
                     switch self?.activeCommand(id, route: route) {
@@ -224,7 +222,7 @@ enum WindowCommandAdmission: Equatable {
         windowCommands != nil && routes[id] == route && allowsWindowRoute(overlay: route.overlayID) ? inventory[id].flatMap { $0.presentation.isEnabled ? $0 : nil } : nil
     }
 
-    private func runner(for id: CommandID) -> AsyncActionRunner<any Error>? { routes[id].flatMap { runners[ExecutionKey(source: $0.source, id: id)] } }
+    private func runner(for id: CommandID) -> ActionRun? { routes[id].flatMap { runners[ExecutionKey(source: $0.source, id: id)] } }
 
     private func complete(_ key: ExecutionKey, outcome: Result<Void, any Error>?) {
         runners[key] = nil
@@ -276,7 +274,6 @@ enum WindowCommandAdmission: Equatable {
 
     private(set) weak var selected: CommandCenter?
     let focusStack = FocusRestoreStack()
-    let actionTriggers = ActionTriggerCenter()
 
     @ObservationIgnored private weak var window: NSWindow?
     @ObservationIgnored private weak var observedResponder: NSView?
