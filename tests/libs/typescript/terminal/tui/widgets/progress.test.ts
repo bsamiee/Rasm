@@ -2,31 +2,31 @@ import { OpenTuiPlay } from '@effect/ui-opentui/testing';
 import { assert, describe, it } from '@effect/vitest';
 import { createTestRenderer } from '@opentui/core/testing';
 import { TuiHost } from '@rasm/tui/host';
-import { playTui } from '@rasm/tui/testing/play-tui';
 import { TuiTheme } from '@rasm/tui/theme';
-import { Progress } from '@rasm/tui/widgets/progress';
-import { Deferred, Duration, Effect, Layer, Option, Stream } from 'effect';
+import { TuiProgress } from '@rasm/tui/widgets/progress';
+import { Deferred, Duration, Effect, Layer, Option, Result, Stream } from 'effect';
 import { TestClock } from 'effect/testing';
 import { Renderer } from 'effect/ui';
 import { Locator } from 'effect/ui/testing';
 import { vi } from 'vitest';
+import { headlessApp } from '#/headless-app';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const STAGE = { width: 30, height: 3 };
 
-const sampled = (sample: Parameters<typeof Progress.Sample.cases.Determinate.make>[0]) => Stream.concat(Stream.succeed(Progress.Sample.cases.Determinate.make(sample)), Stream.never);
+const sampled = (sample: { readonly value: number; readonly max: number; readonly valueText?: string }) => Stream.concat(Stream.succeed({ _tag: 'Determinate', ...sample } as const), Stream.never);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe('Progress', () => {
+describe('TuiProgress', () => {
     it.live.each([
         { label: 'successful completion', finish: (done: Deferred.Deferred<void, Error>) => Deferred.succeed(done, undefined), frameMatch: '100%', finalRecord: { id: 'build', app: 'Studio', title: 'Building', message: '100%', state: 'done' } },
         { label: 'stream failure', finish: (done: Deferred.Deferred<void, Error>) => Deferred.fail(done, new Error('disk full')), frameMatch: 'disk full', finalRecord: { id: 'build', app: 'Studio', title: 'Building', message: 'disk full', state: 'error' } },
     ] as const)(
         'reports $label to the terminal, then clears its record once unmounted',
         Effect.fnUntraced(function* ({ finish, frameMatch, finalRecord }) {
-            const working = yield* Deferred.make<(typeof Progress.Sample)['Type']>();
+            const working = yield* Deferred.make<{ readonly _tag: 'Determinate'; readonly value: number; readonly max: number }>();
             const done = yield* Deferred.make<void, Error>();
             const samples = Stream.concat(working.pipe(Deferred.await, Stream.fromEffect), done.pipe(Deferred.await, Stream.fromEffect, Stream.drain));
             const session = yield* Effect.acquireRelease(
@@ -34,12 +34,12 @@ describe('Progress', () => {
                 (opened) => Effect.promise(() => opened.dispose()),
             );
             using status = vi.spyOn(session.renderer, 'setProgramStatus');
-            const context = yield* Layer.build(TuiHost.layerFromRenderer(session.renderer, { theme: Effect.fromResult(TuiTheme.of()) }));
+            const context = yield* Layer.build(TuiHost.layerRenderer(session.renderer, { theme: Result.getOrThrow(TuiTheme.of()) }));
             yield* Effect.scoped(
                 Effect.gen(function* () {
-                    yield* Renderer.mount(Progress, { samples, label: 'Building', program: { id: 'build', app: 'Studio' } }, session.renderer.root).pipe(Effect.provideContext(context));
+                    yield* Renderer.mount(TuiProgress, { samples, label: 'Building', programStatus: { id: 'build', app: 'Studio' } }, session.renderer.root).pipe(Effect.provideContext(context));
                     yield* Effect.promise(() => session.flush());
-                    yield* Deferred.succeed(working, Progress.Sample.cases.Determinate.make({ value: 2, max: 8 }));
+                    yield* Deferred.succeed(working, { _tag: 'Determinate' as const, value: 2, max: 8 });
                     yield* Effect.promise(() => session.waitForFrame((frame) => frame.includes('25%')));
                     yield* finish(done);
                     yield* Effect.promise(() => session.waitForFrame((frame) => frame.includes(frameMatch)));
@@ -64,8 +64,8 @@ describe('Progress', () => {
     ])(
         'draws $name',
         Effect.fnUntraced(function* ({ samples, cells, bar, text }) {
-            const { root } = yield* playTui(OpenTuiPlay.make(Progress, { samples }), STAGE);
-            root.root.send({ _tag: 'Measured', metrics: { cells, frame: Option.none(), reserve: 4 } });
+            const { root } = yield* headlessApp(OpenTuiPlay.make(TuiProgress, { samples }), STAGE);
+            root.root.send({ _tag: 'Measured', metrics: { cells, frame: Option.none(), widthMethod: 'unicode' } });
             yield* root.expect(Locator.text(text)).toExist();
             assert.strictEqual(root.root.all(Locator.tag('span')).map(Locator.textOf).join(''), bar);
         }),
@@ -74,9 +74,9 @@ describe('Progress', () => {
     it.effect(
         'moves an indeterminate pulse a cell per frame and back from the end, claiming no percentage',
         Effect.fnUntraced(function* () {
-            const samples = Stream.concat(Stream.succeed(Progress.Sample.cases.Indeterminate.make({ valueText: 'Scanning' })), Stream.never);
-            const { root } = yield* playTui(OpenTuiPlay.make(Progress, { samples }), STAGE);
-            root.root.send({ _tag: 'Measured', metrics: { cells: 8, frame: Option.some(Duration.millis(100)), reserve: 4 } });
+            const samples = Stream.concat(Stream.succeed({ _tag: 'Indeterminate' as const, valueText: 'Scanning' }), Stream.never);
+            const { root } = yield* headlessApp(OpenTuiPlay.make(TuiProgress, { samples }), STAGE);
+            root.root.send({ _tag: 'Measured', metrics: { cells: 8, frame: Option.some(Duration.millis(100)), widthMethod: 'unicode' } });
             yield* root.expect(Locator.text('Scanning')).toExist();
             const frames = yield* Effect.forEach([0, 99, 1, 100, 100, 100], (millis) => TestClock.adjust(Duration.millis(millis)).pipe(Effect.map(() => root.root.text())));
             assert.deepStrictEqual(

@@ -1,23 +1,18 @@
 import { OpenTui } from '@effect/ui-opentui';
-import { Format } from '@rasm/format/format';
 import { SearchMatcher } from '@rasm/search/matcher';
-import { Array, Cause, Effect, Number, Option, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Number, Option, Schema, Struct, UndefinedOr } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
-import { type Component, Mount, UiSchema, Virtualizer } from 'effect/ui';
+import { Mount, UiSchema, Virtualizer } from 'effect/ui';
 import { TuiKeymap } from '#/keymap';
 import { TuiOverlay } from '#/overlay';
 import { TuiTheme } from '#/theme';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const format = new Format({});
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Item = Schema.Struct({ id: Schema.String, label: Schema.String, detail: Schema.optional(Schema.String), cells: Schema.String.pipe(Schema.Array, Schema.optional), disabled: Schema.optional(Schema.Boolean) });
+const Item = Schema.Struct({ id: Schema.String, label: Schema.String, detail: Schema.optional(Schema.String), cells: Schema.String.pipe(Schema.Array, Schema.optional), keywords: Schema.String.pipe(Schema.Array, Schema.optional), disabled: Schema.optional(Schema.Boolean) });
 
 const Props = Schema.Struct({
-    items: AsyncResult.Schema({ success: Schema.Array(Item), error: Schema.String }),
+    items: Schema.Union([Schema.Array(Item), AsyncResult.Schema({ success: Schema.Array(Item), error: Schema.String })]),
     title: Schema.optional(Schema.String),
     empty: Schema.optional(Schema.String),
     focused: Schema.optional(Schema.Boolean),
@@ -37,9 +32,11 @@ const Event = UiSchema.TaggedEnum({ Highlighted: { item: Item, index: Schema.Int
 
 const enabled = ({ disabled }: typeof Item.Type) => disabled !== true;
 
-const rank = SearchMatcher.default.rank({ fields: { label: { value: Struct.get('label'), weight: 3 }, detail: { value: ({ detail = '' }: typeof Item.Type) => detail, weight: 1.5 }, cells: { value: ({ cells = [] }) => cells } }, grammar: {} });
+const rank = SearchMatcher.default.rank({ fields: { label: { value: Struct.get('label'), weight: 3 }, detail: { value: ({ detail = '' }: typeof Item.Type) => detail, weight: 1.5 }, cells: { value: ({ cells = [] }) => cells }, keywords: { value: ({ keywords = [] }) => keywords } }, grammar: {} });
 
-const results = ({ items }: Pick<typeof Props.Type, 'items'>, { query }: Pick<typeof State.Type, 'query'>) => items.pipe(AsyncResult.value, Option.match({ onNone: Array.empty, onSome: (all) => rank(all, query) }));
+const loaded = (items: (typeof Props.Type)['items']) => (AsyncResult.isAsyncResult(items) ? items : AsyncResult.success(items));
+
+const results = ({ items }: Pick<typeof Props.Type, 'items'>, { query }: Pick<typeof State.Type, 'query'>) => loaded(items).pipe(AsyncResult.value, Option.match({ onNone: Array.empty, onSome: (all) => rank(all, query) }));
 
 const itemAt = (shown: ReturnType<typeof results>, index: number) => Array.get(shown, index).pipe(Option.map(Struct.get('item')));
 
@@ -50,7 +47,7 @@ const reveal = (state: typeof State.Type, length: number) => {
     return { ...state, highlighted, offset: scroll({ height: state.height, offset: Virtualizer.alignedStart(highlighted, highlighted + 1, state.offset, state.height, 'nearest') }, length) };
 };
 
-const component = OpenTui.component({ name: 'List', props: Props, model: State, message: Message, events: Event, reads: TuiTheme.reads }).make({
+const TuiList = OpenTui.component({ name: 'List', props: Props, model: State, message: Message, events: Event, reads: TuiTheme.reads }).make({
     init: () => ({ highlighted: 0, offset: 0, height: 0, query: '', selected: [] }),
     update: ($, message) => {
         const { model, props } = $;
@@ -101,7 +98,7 @@ const component = OpenTui.component({ name: 'List', props: Props, model: State, 
         const selected = new Set(model.selected);
         const line = { ...theme.stack('row', 'item'), paddingX: theme.space('inset').x, flexShrink: 0 };
         const bold = theme.text('secondary', { bold: true });
-        const position = shown.length === 0 ? undefined : `${format.number(model.highlighted + 1)}/${format.number(shown.length)}`;
+        const position = shown.length === 0 ? undefined : `${theme.format.number(model.highlighted + 1)}/${theme.format.number(shown.length)}`;
         const withMatches = (content: string, ranges: readonly (readonly [number, number])[], style: OpenTui.TagStyleMap['text']) =>
             h.text.style({ ...style, wrapMode: 'none', truncate: true }).children(SearchMatcher.segments(content, ranges).map(({ matched, text }) => (matched ? h.span.style(theme.text('accent-text', { bold: true, underline: true })).children(text) : text)));
         const cell = (key: string, grow = 1) => h.box.key(key).style({ flexGrow: grow, flexBasis: 0 });
@@ -131,7 +128,9 @@ const component = OpenTui.component({ name: 'List', props: Props, model: State, 
                     .focused(focused)
                     .on('input', ({ value }) => Message.Queried({ query: value })),
             columns !== undefined && h.box.style(line).children(columns.map((heading) => cell(heading.title, heading.grow).children(h.text.style(bold).children(heading.title)))),
-            items.pipe(AsyncResult.cause, Option.toArray).map((cause) => h.text.style({ ...theme.text('danger-text', { bold: true }), flexShrink: 0 }).children(Cause.pretty(cause))),
+            loaded(items)
+                .pipe(AsyncResult.cause, Option.toArray)
+                .map((cause) => h.text.style({ ...theme.text('danger-text', { bold: true }), flexShrink: 0 }).children(Cause.pretty(cause))),
             shown.length === 0 && empty !== undefined && h.text.style({ ...theme.text('muted'), flexShrink: 0 }).children(empty),
             shown.length > 0 &&
                 h.box.style({ flexDirection: 'row', height: shown.length, flexShrink: 1 }).children(
@@ -151,13 +150,6 @@ const component = OpenTui.component({ name: 'List', props: Props, model: State, 
     },
 });
 
-const List = Object.assign(component, {
-    Item,
-    Event,
-    open: ({ title, kind, placement, ...props }: Omit<Component.Props<typeof component>, 'focused' | 'framed' | 'multiple'> & typeof TuiOverlay.Presentation.Type): Effect.Effect<Option.Option<typeof Item.Type>, never, TuiOverlay> =>
-        TuiOverlay.use((overlay) => overlay.open({ kind, placement, box: { title, wide: true }, content: component, props: { ...props, framed: false }, resolve: (event) => (event._tag === 'Activated' ? Option.some(Option.some(event.item)) : Option.none()), close: Effect.succeedSome(Option.none()) })),
-});
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { List };
+export { TuiList };

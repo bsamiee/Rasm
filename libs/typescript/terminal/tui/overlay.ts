@@ -28,6 +28,8 @@ const Placement = Schema.TaggedUnion({
 
 const Presentation = Schema.Struct({ kind: Schema.optional(Schema.Literals(['dialog', 'popover', 'toast'])), placement: Schema.optional(Placement) });
 
+const Reason = Schema.Literals(['escape-key', 'outside-press']);
+
 const Answer = Schema.declare((value): value is Effect.Effect<unknown> => Effect.isEffect(value));
 
 const Message = UiSchema.TaggedEnum({ Answered: { answer: Answer }, Measured: { size: Size } });
@@ -37,7 +39,7 @@ interface Entry {
     readonly placement: (typeof Placement)['Type'];
     readonly id: number;
     readonly box?: (Omit<NonNullable<Parameters<TuiTheme['box']>[0]>, 'focused'> & { readonly wide?: boolean | undefined }) | undefined;
-    readonly close: (typeof Answer)['Type'] | undefined;
+    readonly close: ((reason: (typeof Reason)['Type']) => (typeof Answer)['Type']) | undefined;
     readonly draw: (h: OpenTui.H<(typeof Message)['Type']>) => View.Child<(typeof Message)['Type'], Services>;
 }
 
@@ -45,7 +47,7 @@ interface Request<A, P, E, R> extends Schema.Struct.Type<typeof Presentation.fie
     readonly content: Component.Mountable<P, E, Services>;
     readonly props: P;
     readonly resolve: (event: E) => Option.Option<A>;
-    readonly close?: Effect.Effect<Option.Option<A>, never, R> | undefined;
+    readonly close?: ((reason: (typeof Reason)['Type']) => Effect.Effect<Option.Option<A>, never, R>) | undefined;
 }
 
 interface Reservation {
@@ -85,7 +87,7 @@ const make = Effect.fnUntraced(function* ({ size, focused }: { readonly size: (t
                 kind,
                 placement,
                 box,
-                close: UndefinedOr.map(close, (request) => request.pipe(Effect.flatMap(Option.match({ onNone: () => Effect.succeed(false), onSome: (value) => Deferred.succeed(done, value) })), Effect.provideContext(context))),
+                close: UndefinedOr.map(close, (request) => (reason) => request(reason).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: (value) => Deferred.succeed(done, value) })), Effect.provideContext(context))),
                 draw: (h) =>
                     content(h, {
                         props,
@@ -196,7 +198,7 @@ class TuiOverlay extends Context.Service<TuiOverlay>()('@rasm/tui/overlay/TuiOve
         }).make({
             init: () => ({ width: 0, height: 0 }),
             update: ($, message) => Message.match(message, { Measured: ({ size }) => size, Answered: ({ answer }) => $.run(answerOverlay.make({ answer })) }),
-            subscriptions: ({ props }) => [props.entry.close !== undefined && TuiKeymap.subscribe([{ on: 'dismiss', message: Message.Answered({ answer: props.entry.close }) }], 'fallback')],
+            subscriptions: ({ props }) => UndefinedOr.match(props.entry.close, { onUndefined: () => [], onDefined: (close) => [TuiKeymap.subscribe([{ on: 'dismiss', message: Message.Answered({ answer: close('escape-key') }) }], 'fallback')] }),
             view: (h, size) => {
                 const { viewport, area } = h.reads;
                 const { entry, ground, dimmed } = h.props;
@@ -231,7 +233,7 @@ class TuiOverlay extends Context.Service<TuiOverlay>()('@rasm/tui/overlay/TuiOve
                     },
                 });
                 const cover = { position: 'absolute', top: 0, left: 0, ...viewport } as const;
-                const backdrop = h.box.style({ ...cover, backgroundColor: dimmed ? Option.getOrUndefined(theme.scrim()) : undefined }).on('mousedown', () => UndefinedOr.map(close, (answer) => Message.Answered({ answer })), { preventDefault: 'always' });
+                const backdrop = h.box.style({ ...cover, backgroundColor: dimmed ? Option.getOrUndefined(theme.scrim()) : undefined }).on('mousedown', () => UndefinedOr.map(close, (request) => Message.Answered({ answer: request('outside-press') })), { preventDefault: 'always' });
                 const layer = h.box.style(cover).children(backdrop, placed);
                 return { dialog: layer.onMount(TuiOverlay.#trap({ id: entry.id })), popover: layer, toast: placed }[kind];
             },
@@ -239,14 +241,23 @@ class TuiOverlay extends Context.Service<TuiOverlay>()('@rasm/tui/overlay/TuiOve
         ({ entry }) => Layer.succeed(TuiKeymap.Scope, entry.kind === 'toast' ? Infinity : entry.id),
     );
 
-    static readonly Host = OpenTui.component({ name: 'Overlay', model: Schema.Null, message: Schema.Never, reads: { stack: TuiOverlay.shared.stack } }).make({
+    static readonly #Keyboard = Component.define({ name: 'Keyboard', props: Schema.Struct({ press: Schema.declare((value): value is (key: OpenTui.KeyPayload) => boolean => Predicate.isFunction(value)) }), model: Schema.Null, message: Schema.Literal('pressed') }).logic({
+        init: () => null,
+        update: ($) => $.model,
+        subscriptions: ({ props }) => [OpenTuiSubscription.onKeyPress((key) => (props.press(key) ? ('pressed' as const) : undefined), { preventDefault: true })],
+    });
+
+    static readonly Root = OpenTui.component({ name: 'Overlay', model: Schema.Null, message: Schema.Never, reads: { stack: TuiOverlay.shared.stack, keyboard: TuiKeymap.shared.keyboard } }).make({
         init: () => null,
         update: ($) => $.model,
         view: (h) => {
-            const { stack } = h.reads;
+            const { stack, keyboard } = h.reads;
             const { literals } = ColorScheme.Raised;
             const first = stack.findIndex(({ kind }) => kind === 'dialog');
-            return h.box.style({ position: 'absolute', top: 0, left: 0, zIndex: 2 ** 31 - 1 }).children(stack.map((entry, index) => TuiOverlay.#Panel(h, { key: String(entry.id), props: { entry, ground: Array.getUnsafe(literals, Math.min(index, literals.length - 1)), dimmed: index === first } })));
+            return h.box.style({ position: 'absolute', top: 0, left: 0, zIndex: 2 ** 31 - 1 }).children(
+                keyboard !== undefined && TuiOverlay.#Keyboard(h, { props: { press: keyboard } }),
+                stack.map((entry, index) => TuiOverlay.#Panel(h, { key: String(entry.id), props: { entry, ground: Array.getUnsafe(literals, Math.min(index, literals.length - 1)), dimmed: index === first } })),
+            );
         },
     });
 }

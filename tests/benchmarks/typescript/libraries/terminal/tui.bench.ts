@@ -1,10 +1,9 @@
-import { OpenTuiPlay } from '@effect/ui-opentui/testing';
+import { OpenTuiPlay, TestOpenTuiEvents } from '@effect/ui-opentui/testing';
 import { Workload } from '@rasm/bench/workload';
-import { playTui } from '@rasm/tui/testing/play-tui';
-import { List } from '@rasm/tui/widgets/list';
-import { Array, Effect } from 'effect';
-import { AsyncResult } from 'effect/reactivity';
-import { Locator } from 'effect/ui/testing';
+import { TuiHost } from '@rasm/tui/host';
+import { TuiList } from '@rasm/tui/widgets/list';
+import { Array, Effect, Layer } from 'effect';
+import { Locator, TestHost } from 'effect/ui/testing';
 import { assert, describe, it } from 'vitest';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -27,7 +26,7 @@ describe('@rasm/tui', () => {
                 Effect.gen(function* () {
                     const source = random.fork(`items ${count}`);
                     const items = Array.makeBy(count, (index) => ({ id: `item-${index}`, label: `${source.pick(MATERIALS)} ${source.pick(FINISHES)} ${index}`, detail: `bay ${source.int(1, 40)}` }));
-                    const { root } = yield* playTui(OpenTuiPlay.make(List, { items: AsyncResult.success(items), filter: { placeholder: 'Filter stock' } }), { width: 100, height: ROWS + 6, theme: { depth: 24 } });
+                    const root = yield* OpenTuiPlay.make(TuiList, { items, filter: { placeholder: 'Filter stock' } });
                     const show = (message: Parameters<typeof root.root.send>[0], label: string, rows = 1) =>
                         Effect.suspend(() => {
                             root.root.send(message);
@@ -39,5 +38,5 @@ describe('@rasm/tui', () => {
                 }),
             );
             yield* Effect.promise(() => Workload.measure(bench, inputs, (workload) => [workload('list.Queried+cleared items', { work: ({ search }) => run(search), verify: (model) => assert.deepStrictEqual([model?.query, model?.highlighted, model?.offset], [queryMessage.query, 0, 0]) })]));
-        }).pipe(Effect.scoped, Effect.runPromise));
+        }).pipe(Effect.provide(TuiHost.layerHeadless({ width: 100, height: ROWS + 6, theme: { depth: 24 } }).pipe(Layer.provideMerge(TestOpenTuiEvents.layer), Layer.provideMerge(TestHost.layer()))), Effect.scoped, Effect.runPromise));
 });

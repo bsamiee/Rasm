@@ -1,8 +1,9 @@
-import type { Keymap, KeymapEvent, KeySequencePart, ReactiveMatcher } from '@opentui/keymap';
-import { registerBackspacePopsPendingSequence, registerEmacsBindings, registerEnabledFields, registerEscapeClearsPendingSequence, registerModBindings, registerNeovimDisambiguation, registerTimedLeader, type TimedLeaderOptions } from '@opentui/keymap/addons';
+import type { OpenTui } from '@effect/ui-opentui';
+import type { Keymap, KeymapEvent, KeySequencePart } from '@opentui/keymap';
+import { registerBackspacePopsPendingSequence, registerEmacsBindings, registerEscapeClearsPendingSequence, registerModBindings, registerNeovimDisambiguation, registerTimedLeader, type TimedLeaderOptions } from '@opentui/keymap/addons';
 import { type BindingConfig, createBindingLookup, formatCommandBindings, formatKeySequence } from '@opentui/keymap/extras';
 import { getGraphSnapshot } from '@opentui/keymap/extras/graph';
-import { Array, Chunk, Context, Effect, Formatter, HashMap, Layer, MutableRef, Option, Order, pipe, Predicate, Queue, Record, Schema, Stream, Struct } from 'effect';
+import { Array, Chunk, Context, Effect, Formatter, HashMap, Layer, Option, Order, pipe, Predicate, Queue, Record, Schema, Stream, Struct } from 'effect';
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import { Subscription, UiAtom } from 'effect/ui';
 import { ListNavigation } from 'effect/ui/kit';
@@ -17,17 +18,22 @@ const PRIORITIES = ['fallback', 'default', 'override'] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+const Command = Schema.Struct({ id: Schema.String, title: Schema.String, ...Struct.Record(['description', 'group', 'keys'], Schema.optional(Schema.String)), keywords: Schema.optional(Schema.Array(Schema.String)), ...Struct.Record(['enabled', 'checked', 'recorded', 'searchable', 'reachable'], Schema.Boolean) });
+
+const Hints = Schema.Struct({ active: Schema.Array(Schema.Struct({ keys: Schema.String, title: Schema.String, continues: Schema.Boolean })), pending: Schema.String });
+
 interface Shortcut {
-    readonly on?: keyof typeof ACTIONS | { readonly key: string } | undefined;
+    readonly on: keyof typeof ACTIONS | { readonly key: string };
     readonly title?: string | undefined;
-    readonly id?: string | undefined;
-    readonly group?: string | undefined;
     readonly enabled?: boolean | undefined;
 }
 
-const Command = Schema.Struct({ id: Schema.String, title: Schema.String, group: Schema.optional(Schema.String), keys: Schema.optional(Schema.String), enabled: Schema.Boolean });
-
-const Hints = Schema.Struct({ active: Schema.Array(Schema.Struct({ keys: Schema.String, title: Schema.String, continues: Schema.Boolean })), pending: Schema.String });
+interface Registration {
+    readonly scope?: number | undefined;
+    readonly priority?: (typeof PRIORITIES)[number] | undefined;
+    readonly shortcuts?: readonly (Shortcut & { readonly run: () => boolean })[] | undefined;
+    readonly commands?: readonly (Omit<typeof Command.Type, 'keys' | 'reachable'> & { readonly shortcuts: readonly string[]; readonly run: () => boolean })[] | undefined;
+}
 
 declare module 'effect/ui/Command' {
     interface FrameworkServices {
@@ -35,23 +41,23 @@ declare module 'effect/ui/Command' {
     }
 }
 
-const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEvent>({ keymap, typing, bindings = {}, leader }: { readonly keymap: Keymap<T, E>; readonly typing: ReactiveMatcher; readonly bindings?: BindingConfig | undefined; readonly leader?: TimedLeaderOptions | undefined }) {
+const registered = Atom.make<readonly (typeof Command.Type)[]>([]).pipe(Atom.keepAlive);
+
+const recent = Atom.make<readonly string[]>([]).pipe(Atom.keepAlive);
+
+const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEvent>({ keymap, bindings = {}, leader }: { readonly keymap: Keymap<T, E>; readonly bindings?: BindingConfig | undefined; readonly leader?: TimedLeaderOptions | undefined }) {
     const registry = yield* AtomRegistry.AtomRegistry;
     const lookup = createBindingLookup<T, E>({ ...ACTIONS, ...bindings });
     const display = { tokenDisplay: (_: string, { stroke }: Pick<KeySequencePart, 'stroke'>) => keymap.formatKey(stroke) };
-    const recent = MutableRef.make<readonly string[]>([]);
-    const keysOf = ({ on, id }: Shortcut) => {
-        const name = id !== undefined && Record.has(bindings, id) ? id : on;
-        return Predicate.isString(name) ? lookup.get(name) : Array.fromNullishOr(name).map(({ key }) => ({ key }));
-    };
-    const live = (scope: unknown): boolean => Predicate.isNumber(scope) && scope >= registry.get(TuiKeymap.floor);
+    const keysOf = (on: Shortcut['on']) => (Predicate.isString(on) ? lookup.get(on) : [on]);
+    const reachable = (scope: unknown): boolean => Predicate.isNumber(scope) && scope >= registry.get(TuiKeymap.floor);
     const publish = () => {
         const { activeKeys, bindings: bound, pendingSequence } = getGraphSnapshot(keymap, { includeTargets: false });
         const depth = pendingSequence.length;
-        const titles = bound.reduce((index, { reachable, sequence, attrs }) => {
+        const titles = bound.reduce((index, { reachable: runs, sequence, attrs }) => {
             const stroke = sequence[depth]?.stroke;
             const title = attrs?.['title'];
-            return reachable && stroke !== undefined && Predicate.isString(title) && pendingSequence.every(({ match }, at) => sequence[at]?.match === match) ? HashMap.modifyAt(index, [stroke, sequence.length > depth + 1], (prior) => prior.pipe(Option.getOrElse(Chunk.empty), Chunk.append(title), Option.some)) : index;
+            return runs && stroke !== undefined && Predicate.isString(title) && pendingSequence.every(({ match }, at) => sequence[at]?.match === match) ? HashMap.modifyAt(index, [stroke, sequence.length > depth + 1], (prior) => prior.pipe(Option.getOrElse(Chunk.empty), Chunk.append(title), Option.some)) : index;
         }, HashMap.empty<readonly [stroke: (typeof activeKeys)[number]['stroke'], continues: boolean], Chunk.Chunk<string>>());
         registry.set(TuiKeymap.hints, {
             active: activeKeys.flatMap(({ continues, ...key }) =>
@@ -63,6 +69,15 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
             ),
             pending: formatKeySequence(pendingSequence, display),
         });
+        registry.set(
+            registered,
+            pipe(
+                keymap.getCommandEntries({ visibility: 'registered' }),
+                Array.flatMap(({ command, bindings: held }) => Option.toArray(decodeCommand({ ...command, id: command.name, reachable: reachable(command['scope']), keys: formatCommandBindings(held, display) }))),
+                Array.sortWith((command) => !command.reachable, Order.Boolean),
+                Array.dedupeWith((held, other) => held.id === other.id),
+            ),
+        );
     };
     const space = new Set(Array.map(keymap.parseKeySequence(' '), ({ stroke }) => stroke.name));
     yield* Effect.acquireRelease(
@@ -73,16 +88,15 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
             registerNeovimDisambiguation(keymap),
             registerEscapeClearsPendingSequence(keymap),
             registerBackspacePopsPendingSequence(keymap),
-            registerEnabledFields(keymap),
-            keymap.registerLayerFields({ scope: (value, context) => context.activeWhen({ get: () => live(value), subscribe: (onChange) => registry.subscribe(TuiKeymap.floor, onChange) }) }),
-            keymap.registerBindingFields({ title: (value, context) => context.attr('title', value), printable: (_, context) => context.activeWhen({ get: () => !typing.get(), subscribe: typing.subscribe }) }),
+            keymap.registerLayerFields({ scope: (value, context) => context.activeWhen({ get: () => reachable(value), subscribe: (onChange) => registry.subscribe(TuiKeymap.floor, onChange) }) }),
+            keymap.registerBindingFields({ title: (value, context) => context.attr('title', value), printable: (_, context) => context.activeWhen({ get: () => !registry.get(TuiKeymap.typing), subscribe: (onChange) => registry.subscribe(TuiKeymap.typing, onChange) }) }),
             keymap.appendBindingTransformer((binding, context) =>
                 Array.filter([binding], ({ sequence }) => sequence.every(({ stroke }) => !stroke.ctrl && !stroke.meta && !stroke.super && ([...stroke.name].length === 1 || space.has(stroke.name)))).forEach((held) => {
                     context.skipOriginal();
                     context.add({ ...held, printable: true });
                 }),
             ),
-            keymap.intercept('key:after', ({ handled, focused, consume }) => (handled || focused !== null || live(0) ? undefined : consume({ preventDefault: true, stopPropagation: true }))),
+            keymap.intercept('key:after', ({ handled, focused, consume }) => (handled || focused !== null || registry.get(TuiKeymap.typing) || reachable(0) ? undefined : consume({ preventDefault: true, stopPropagation: true }))),
             keymap.on('state', publish),
             keymap.on('pendingSequence', publish),
         ]),
@@ -102,79 +116,67 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
     );
     publish();
     return {
-        register: ({ scope, priority, shortcuts }: { readonly scope: number; readonly priority: (typeof PRIORITIES)[number]; readonly shortcuts: readonly (Shortcut & { readonly run: () => boolean })[] }) =>
+        register: ({ scope = 0, priority = 'default', shortcuts = [], commands = [] }: Registration) =>
             keymap.registerLayer({
                 scope,
                 priority: (Number.isFinite(scope) ? scope : 0) * PRIORITIES.length + PRIORITIES.indexOf(priority),
-                commands: shortcuts.flatMap(({ id, title = id, group, enabled = true, run }) =>
-                    Array.fromNullishOr(id).map((name) => ({
-                        name,
-                        title,
-                        group,
-                        enabled,
-                        scope,
-                        run: () => {
-                            MutableRef.update(recent, (held) => Array.dedupe([name, ...held]));
-                            return run();
-                        },
-                    })),
-                ),
-                bindings: shortcuts.filter(({ id, enabled }) => id !== undefined || enabled !== false).flatMap((shortcut) => keysOf(shortcut).map((binding) => ({ ...binding, title: shortcut.title, cmd: shortcut.id ?? shortcut.run }))),
+                commands: commands.map(({ id, shortcuts: _, run, ...command }) => ({
+                    ...command,
+                    name: id,
+                    scope,
+                    run: () => {
+                        registry.update(recent, (held) => (command.recorded ? Array.dedupe([id, ...held]) : held));
+                        return !command.enabled || run();
+                    },
+                })),
+                bindings: [
+                    ...shortcuts.filter(({ enabled }) => enabled !== false).flatMap(({ on, title, run }) => keysOf(on).map((binding) => ({ ...binding, title, cmd: run }))),
+                    ...commands.flatMap(({ id, title, enabled, shortcuts: keys }) => (Record.has(bindings, id) ? lookup.get(id) : keys.map((key) => ({ key }))).map((binding) => ({ ...binding, title: enabled ? title : undefined, cmd: id }))),
+                ],
             }),
-        format: (on: NonNullable<Shortcut['on']>) =>
+        format: (on: Shortcut['on']) =>
             formatCommandBindings(
-                keysOf({ on }).map(({ key }) => ({ sequence: keymap.parseKeySequence(key) })),
+                keysOf(on).map(({ key }) => ({ sequence: keymap.parseKeySequence(key) })),
                 display,
             ),
-        commands: () => {
-            const runnable = new Set(keymap.getCommands({ visibility: 'reachable' }).map(({ name }) => name));
-            const order = MutableRef.get(recent);
-            return pipe(
-                keymap.getCommandEntries({ visibility: 'registered', filter: { scope: live } }),
-                Array.flatMap(({ command, bindings: held }) => Option.toArray(decodeCommand({ ...command, id: command.name, enabled: runnable.has(command.name), keys: formatCommandBindings(held, display) }))),
-                Array.dedupeWith((held, other) => held.id === other.id),
-                Array.sortWith(
-                    ({ id }) =>
-                        Option.getOrElse(
-                            Array.findFirstIndex(order, (ran) => ran === id),
-                            () => order.length,
-                        ),
-                    Order.Number,
-                ),
-            );
-        },
-        run: (id: (typeof Command.Type)['id']) => keymap.dispatchCommand(id).ok,
+        run: (id: (typeof Command.Type)['id']): boolean => registry.get(TuiKeymap.commands).some((command) => command.id === id && command.enabled && command.reachable) && keymap.dispatchCommand(id).ok,
     };
 });
 
 class TuiKeymap extends Context.Service<TuiKeymap>()('@rasm/tui/keymap/TuiKeymap', { make }) {
     static readonly layer = <T extends object, E extends KeymapEvent>(options: Parameters<typeof make<T, E>>[0]) => Layer.effect(TuiKeymap, make(options));
 
-    static readonly Command = Command;
-
     static readonly Scope = Context.Reference<number>('@rasm/tui/Keymap/Scope', { defaultValue: () => 0 });
 
     static readonly floor = Atom.make(0).pipe(Atom.keepAlive);
 
+    static readonly typing = Atom.make(false).pipe(Atom.keepAlive);
+
+    static readonly keyboard = Atom.make<((key: OpenTui.KeyPayload) => boolean) | undefined>(undefined).pipe(Atom.keepAlive);
+
+    static readonly commands = Atom.make((get) => {
+        const order = get(recent);
+        return Array.sortWith(get(registered), ({ id }) => (order.includes(id) ? order.indexOf(id) : order.length), Order.Number);
+    });
+
     static readonly hints = Atom.make<(typeof Hints)['Type']>({ active: [], pending: '' }).pipe(Atom.keepAlive);
 
-    static readonly shared = UiAtom.share(TuiKeymap.hints, { name: 'Keymap', schema: Hints });
+    static readonly shared = { hints: UiAtom.share(TuiKeymap.hints, { name: 'Hints', schema: Hints }), commands: UiAtom.share(TuiKeymap.commands, { name: 'Commands', schema: Schema.Array(Command) }), keyboard: UiAtom.share(TuiKeymap.keyboard, { name: 'Keyboard' }) };
 
-    static readonly subscribe = <const Shortcuts extends readonly (Shortcut & { readonly message: unknown })[]>(shortcuts: Shortcuts, priority: (typeof PRIORITIES)[number] = 'default'): Subscription.Subscription<Shortcuts[number]['message'], TuiKeymap> =>
-        Subscription.direct('@rasm/tui/Keymap', [priority, ...shortcuts.map((shortcut) => Formatter.format(Struct.omit(shortcut, ['message'])))], shortcuts, (context, { drawn, emit, enter }) =>
+    static readonly attach = <Bound extends Record.ReadonlyRecord<string, { readonly message: unknown }>>(name: string, bound: Bound, registration: (run: (key: string) => () => boolean) => Omit<Registration, 'scope'>): Subscription.Subscription<Bound[string]['message'], TuiKeymap> =>
+        Subscription.direct(name, Formatter.format(Record.map(bound, Struct.omit(['message']))), bound, (context, { drawn, emit, enter }) =>
             Context.get(context, TuiKeymap).register({
                 scope: Context.get(context, TuiKeymap.Scope),
-                priority,
-                shortcuts: shortcuts.map((shortcut, index) => ({
-                    ...shortcut,
-                    run: () => {
-                        const shown = drawn();
-                        enter((latest) => Array.fromNullishOr(latest[index]).forEach(({ message }) => (shown ? emit(message) : undefined)));
-                        return shown;
-                    },
-                })),
+                ...registration((key) => () => {
+                    const shown = drawn();
+                    enter((latest) => Array.fromNullishOr(latest[key]).forEach(({ message }) => (shown ? emit(message) : undefined)));
+                    return shown;
+                }),
             }),
         );
+
+    static readonly subscribe = <const Shortcuts extends readonly (Shortcut & { readonly message: unknown })[]>(shortcuts: Shortcuts, priority: (typeof PRIORITIES)[number] = 'default'): Subscription.Subscription<Shortcuts[number]['message'], TuiKeymap> =>
+        TuiKeymap.attach(`@rasm/tui/Keymap/${priority}`, Record.fromEntries(shortcuts.map((shortcut: Shortcuts[number], index) => [String(index), shortcut])), (run) => ({ priority, shortcuts: shortcuts.map((shortcut, index) => ({ ...shortcut, run: run(String(index)) })) }));
 
     static readonly traverse = <A, Msg>(
         order: Array.NonEmptyReadonlyArray<A>,

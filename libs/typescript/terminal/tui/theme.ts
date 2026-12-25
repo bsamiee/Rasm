@@ -2,12 +2,15 @@ import type { OpenTui } from '@effect/ui-opentui';
 import { type CliRenderer, CliRenderEvents, createTextAttributes, measureEditText, RGBA, rgbToHex, SyntaxStyle, type TerminalColors, type ThemeMode, type ThemeTokenStyle, type WidthMethod } from '@opentui/core';
 import { Color } from '@rasm/color/color';
 import type { ColorError } from '@rasm/color/errors';
+import type { AdaptiveColor } from '@rasm/color/theme/adaptive';
 import { ColorScheme } from '@rasm/color/theme/scheme';
 import { Terminal } from '@rasm/color/theme/terminal';
-import { Array, Data, Effect, Layer, Match, Number, Option, Predicate, Record, Result, Schema, type Scope, ScopedRef, Stream, Struct, UndefinedOr } from 'effect';
+import { Format } from '@rasm/format/format';
+import { Array, Data, Effect, Match, Number, Option, Predicate, Record, Ref, Result, Schema, ScopedRef, Stream, Struct, UndefinedOr } from 'effect';
 import { TerminalCapabilities } from 'effect/cli';
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import { Component, UiAtom } from 'effect/ui';
+import { TuiError } from '#/errors';
 import { eventTarget } from '#/event-target';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -19,6 +22,7 @@ const TITLE = { flank: 2 } as const;
 const DEFAULTS = {
     measure: 75,
     border: 'single',
+    format: new Format({}),
     spacing: { inset: 1, item: 2, group: 4 },
     syntax: [
         { scope: ['default', 'variable', 'constant', 'module', 'label'], foreground: 'neutral-text' },
@@ -48,6 +52,7 @@ type Ground = (typeof ColorScheme.Ground)['Type'];
 interface Style {
     readonly measure: number;
     readonly border: NonNullable<OpenTui.TagStyleMap['box']['borderStyle']>;
+    readonly format: Format;
     readonly spacing: Record.ReadonlyRecord<'inset' | 'item' | 'group', number>;
     readonly syntax: readonly (Omit<ThemeTokenStyle['style'], 'foreground'> & { readonly scope: readonly string[]; readonly foreground: Role | number })[];
 }
@@ -55,7 +60,7 @@ interface Style {
 type Settings = Pick<NonNullable<Parameters<typeof ColorScheme.derive>[0]>, 'canvas' | 'tones' | 'variant' | 'contrast' | 'levels' | 'steps' | 'distinction'> & { readonly [Name in keyof Style]?: Style[Name] | undefined } & { readonly mode?: ThemeMode | undefined };
 
 class TuiTheme extends Data.Class<Style & { readonly scheme: ColorScheme; readonly mode: ThemeMode; readonly background: Color; readonly terminal: Option.Option<Terminal>; readonly aspect: number; readonly ground: Ground; readonly widthMethod: WidthMethod; readonly syntaxStyle: Option.Option<SyntaxStyle> }> {
-    readonly #painted = new Map<Role, RGBA>();
+    readonly #painted = new Map<string, RGBA>();
 
     readonly #grounds = new Map<Ground, TuiTheme>();
 
@@ -67,6 +72,7 @@ class TuiTheme extends Data.Class<Style & { readonly scheme: ColorScheme; readon
         canvas,
         measure = DEFAULTS.measure,
         border = DEFAULTS.border,
+        format = DEFAULTS.format,
         spacing = DEFAULTS.spacing,
         syntax = DEFAULTS.syntax,
         ...scheme
@@ -76,21 +82,21 @@ class TuiTheme extends Data.Class<Style & { readonly scheme: ColorScheme; readon
         const terminal = Option.map(Option.fromUndefinedOr(depth), (bits) => Terminal.make({ depth: decodeDepth(bits), reported: Array.map(colors?.palette ?? [], (color) => TuiTheme.#reported(color)) }));
         return Result.map(
             ColorScheme.solve(resolved, { ...scheme, canvas: { [resolved]: background, ...canvas } }),
-            (derived) => new TuiTheme({ scheme: derived, mode: resolved, background, terminal, aspect, measure, border, spacing, syntax, ground: Array.headNonEmpty(ColorScheme.Ground.literals), widthMethod: 'unicode', syntaxStyle: Option.none() }),
+            (derived) => new TuiTheme({ scheme: derived, mode: resolved, background, terminal, aspect, measure, border, format, spacing, syntax, ground: Array.headNonEmpty(ColorScheme.Ground.literals), widthMethod: 'unicode', syntaxStyle: Option.none() }),
         );
     };
 
-    static readonly detect = Effect.fnUntraced(function* (renderer: CliRenderer, settings: Settings = {}) {
+    static readonly detect = Effect.fnUntraced(function* (renderer: CliRenderer) {
         const bits = Match.value(renderer.capabilities).pipe(
             Match.withReturnType<(typeof Terminal.Encoded)['depth']>(),
             Match.when({ rgb: true }, () => 24),
             Match.when({ ansi256: true }, () => 8),
             Match.orElse(() => 4),
         );
-        const colors = yield* Effect.promise(() => renderer.getPalette({ size: bits === 24 ? 1 : 2 ** bits }));
         const { canColor } = yield* TerminalCapabilities.TerminalCapabilities;
+        const colors = yield* Effect.tryPromise({ try: () => renderer.getPalette({ size: bits === 24 ? 1 : 2 ** bits }), catch: TuiError.from({ _tag: 'Unavailable' }, 'terminal palette') });
         const aspect = UndefinedOr.map(renderer.resolution ?? undefined, ({ width, height }) => height / renderer.height / (width / renderer.width));
-        return yield* Effect.fromResult(TuiTheme.of({ ...settings, mode: settings.mode ?? renderer.themeMode ?? undefined, colors, depth: canColor ? bits : undefined, aspect }));
+        return { colors, depth: canColor ? bits : undefined, mode: renderer.themeMode ?? undefined, aspect };
     });
 
     static readonly #reported = Schema.decodeUnknownOption(Color.Css);
@@ -113,36 +119,42 @@ class TuiTheme extends Data.Class<Style & { readonly scheme: ColorScheme; readon
 
     static readonly from = ({ theme, surface = theme }: Component.SharedValues<typeof TuiTheme.reads>): TuiTheme => surface;
 
-    static readonly layer = <E, R>(renderer: CliRenderer, source: Effect.Effect<TuiTheme, E, R>): Layer.Layer<never, E, Exclude<R, Scope.Scope> | AtomRegistry.AtomRegistry> =>
-        Layer.effectDiscard(
-            Effect.gen(function* () {
-                const registry = yield* AtomRegistry.AtomRegistry;
-                const bound = Effect.flatMap(source, (theme) =>
-                    Effect.acquireRelease(
-                        Effect.sync(() => SyntaxStyle.fromTheme(theme.#tokens(), renderer.nativeScene)),
-                        (style) => Effect.sync(() => style.destroy()),
-                    ).pipe(Effect.map((style) => new TuiTheme({ ...theme, syntaxStyle: Option.some(style), widthMethod: renderer.widthMethod }))),
-                );
-                const current = yield* ScopedRef.fromAcquire(bound);
-                const publish = Effect.sync(() => {
-                    const theme = ScopedRef.getUnsafe(current);
-                    registry.set(TuiTheme.atom, theme);
-                    renderer.setBackgroundColor(theme.color('canvas'));
-                    const { selectionBg, selectionFg } = Option.isSome(theme.terminal) ? theme.paint({ selectionBg: 'accent-tint-pressed', selectionFg: 'neutral-text' }) : { selectionBg: undefined, selectionFg: undefined };
-                    renderer.setSelectionColors(selectionBg, selectionFg);
-                });
-                yield* publish;
-                yield* Effect.forEach(
-                    [CliRenderEvents.THEME_MODE, CliRenderEvents.PALETTE, CliRenderEvents.CAPABILITIES],
-                    (event) =>
-                        Stream.fromEventListener(eventTarget(renderer), event).pipe(
-                            Stream.runForEach(() => current.pipe(ScopedRef.set(bound), Effect.andThen(publish))),
-                            Effect.forkScoped,
-                        ),
-                    { discard: true },
-                );
-            }),
+    static readonly attach = Effect.fnUntraced(function* (renderer: CliRenderer, initial: Settings | TuiTheme = {}) {
+        const registry = yield* AtomRegistry.AtomRegistry;
+        const chosen = yield* Ref.make(initial);
+        const detected = yield* Ref.make<Parameters<typeof TuiTheme.of>[0]>({});
+        const detect = Ref.get(chosen).pipe(Effect.flatMap((theme) => (theme instanceof TuiTheme ? Effect.void : Effect.flatMap(TuiTheme.detect(renderer), (terminal) => Ref.set(detected, terminal)))));
+        const styled = Effect.gen(function* () {
+            const [settings, terminal] = yield* Effect.all([Ref.get(chosen), Ref.get(detected)]);
+            const theme = settings instanceof TuiTheme ? settings : yield* Effect.fromResult(TuiTheme.of({ ...terminal, ...settings, mode: settings.mode ?? terminal?.mode }));
+            const syntaxStyle = yield* Effect.acquireRelease(
+                Effect.sync(() => SyntaxStyle.fromTheme(theme.#tokens(), renderer.nativeScene)),
+                (style) => Effect.sync(() => style.destroy()),
+            );
+            return new TuiTheme({ ...theme, syntaxStyle: Option.some(syntaxStyle), widthMethod: renderer.widthMethod });
+        });
+        yield* Effect.ignore(detect, { log: true });
+        const current = yield* ScopedRef.fromAcquire(styled);
+        const publish = Effect.sync(() => {
+            const theme = ScopedRef.getUnsafe(current);
+            registry.set(TuiTheme.atom, theme);
+            renderer.setBackgroundColor(theme.color('canvas'));
+            const { selectionBg, selectionFg } = Option.isSome(theme.terminal) ? theme.paint({ selectionBg: 'accent-tint-pressed', selectionFg: 'neutral-text' }) : { selectionBg: undefined, selectionFg: undefined };
+            renderer.setSelectionColors(selectionBg, selectionFg);
+        });
+        const refresh = current.pipe(ScopedRef.set(styled), Effect.andThen(publish));
+        yield* publish;
+        yield* Effect.forEach(
+            [CliRenderEvents.THEME_MODE, CliRenderEvents.PALETTE, CliRenderEvents.CAPABILITIES],
+            (event) =>
+                Stream.fromEventListener(eventTarget(renderer), event).pipe(
+                    Stream.runForEach(() => detect.pipe(Effect.andThen(refresh), Effect.ignore({ log: true }))),
+                    Effect.forkScoped({ startImmediately: true }),
+                ),
+            { discard: true },
         );
+        return (theme: Settings | TuiTheme) => Effect.flatMap(Ref.getAndSet(chosen, theme), (previous) => Effect.onError(refresh, () => Ref.set(chosen, previous)));
+    });
 
     // --- [PAINT]
 
@@ -157,17 +169,25 @@ class TuiTheme extends Data.Class<Style & { readonly scheme: ColorScheme; readon
         return this.on(literals[literals.indexOf(this.ground) + 1] ?? this.ground);
     }
 
-    color(role: Role): RGBA {
-        const { colors } = this.scheme;
-        return this.#painted.getOrInsertComputed(role, () =>
+    #solved(token: string, pair: AdaptiveColor): RGBA {
+        return this.#painted.getOrInsertComputed(token, () =>
             Option.match(this.terminal, {
-                onNone: () => (Option.isSome(this.scheme.level(role)) ? RGBA.defaultForeground() : RGBA.defaultBackground()),
-                onSome: (terminal) => TuiTheme.#rgba(terminal.quantize(colors[role][this.mode], { background: terminal.quantize(colors[this.ground][this.mode]).color, level: Option.getOrUndefined(this.scheme.level(role)), separation: Option.getOrUndefined(this.scheme.separation(role, this.ground)) })),
+                onNone: () => (Option.isSome(this.scheme.level(token)) ? RGBA.defaultForeground() : RGBA.defaultBackground()),
+                onSome: (terminal) => TuiTheme.#rgba(terminal.quantize(pair[this.mode], { background: terminal.quantize(this.scheme.colors[this.ground][this.mode]).color, level: Option.getOrUndefined(this.scheme.level(token)), separation: Option.getOrUndefined(this.scheme.separation(token, this.ground)) })),
             }),
         );
     }
 
-    paint<const Name extends string>(roles: Record.ReadonlyRecord<Name, Role>): Record.ReadonlyRecord<Name, RGBA> {
+    color(paint: Role | RGBA): RGBA {
+        return paint instanceof RGBA ? paint : this.#solved(paint, this.scheme.colors[paint]);
+    }
+
+    tone(name: string, channel: (typeof ColorScheme.Channel)['Type']): Option.Option<RGBA> {
+        const token = `${name}-${channel}`;
+        return Option.map(Record.get(this.scheme.tokens(), token), (pair) => this.#solved(token, pair));
+    }
+
+    paint<const Name extends string>(roles: Record.ReadonlyRecord<Name, Role | RGBA>): Record.ReadonlyRecord<Name, RGBA> {
         return Record.map(roles, (role) => this.color(role));
     }
 
@@ -189,7 +209,7 @@ class TuiTheme extends Data.Class<Style & { readonly scheme: ColorScheme; readon
         return Option.map(this.terminal, () => RGBA.fromHex(this.scheme.colors.scrim[this.mode].toHex()));
     }
 
-    #distinct(role: Role, reference: Role): boolean {
+    #distinct(role: Role | RGBA, reference: Role | RGBA): boolean {
         return Option.isSome(this.terminal) && !this.color(role).equals(this.color(reference));
     }
 
@@ -211,11 +231,11 @@ class TuiTheme extends Data.Class<Style & { readonly scheme: ColorScheme; readon
 
     // --- [ELEMENTS]
 
-    text(role: Role = 'neutral-text', emphasis?: Parameters<typeof createTextAttributes>[0]): OpenTui.TagStyleMap['text'] {
+    text(role: Role | RGBA = 'neutral-text', emphasis?: Parameters<typeof createTextAttributes>[0]): OpenTui.TagStyleMap['text'] {
         return { fg: this.color(role), attributes: createTextAttributes(emphasis) };
     }
 
-    box({ focused = false, border = 'separator-strong', title, bottomTitle }: Pick<OpenTui.TagStyleMap['box'], 'title' | 'bottomTitle'> & { readonly focused?: boolean | undefined; readonly border?: Role | undefined } = {}): OpenTui.TagStyleMap['box'] {
+    box({ focused = false, border = 'separator-strong', title, bottomTitle }: Pick<OpenTui.TagStyleMap['box'], 'title' | 'bottomTitle'> & { readonly focused?: boolean | undefined; readonly border?: Role | RGBA | undefined } = {}): OpenTui.TagStyleMap['box'] {
         const { cue, rest, caption } = focused ? ({ cue: 'accent-border', rest: border, caption: 'neutral-text' } as const) : ({ cue: border, rest: 'separator-strong', caption: 'secondary' } as const);
         return {
             ...this.paint({ backgroundColor: this.ground, borderColor: cue, focusedBorderColor: 'accent-border', titleColor: caption }),

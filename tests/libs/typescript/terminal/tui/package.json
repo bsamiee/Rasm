@@ -3,6 +3,9 @@
     "private": true,
     "description": "@rasm/tui suites for terminal themes, scoped key maps, overlays, and widget interaction",
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "devDependencies": {
         "@effect/ui-opentui": "catalog:",
         "@effect/vitest": "catalog:",

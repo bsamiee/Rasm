@@ -1,10 +1,11 @@
 import { OpenTui } from '@effect/ui-opentui';
 import { assert, describe, it } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
+import type { TestRendererSetup } from '@opentui/core/testing';
 import { TuiKeymap } from '@rasm/tui/keymap';
 import { TuiOverlay } from '@rasm/tui/overlay';
-import { mountTui } from '@rasm/tui/testing/mount-tui';
 import { Effect, Fiber, Option, Schema } from 'effect';
+import { renderedApp } from '#/rendered-app';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -48,7 +49,7 @@ const App = OpenTui.component({ name: 'App', props: Schema.Struct({ sidebars: Sc
 
 const panel = (title: string) => ({ content: Panel, props: { title }, resolve: Option.some<string> });
 
-const editor = { content: Editor, props: {}, resolve: Option.none<string>, close: Effect.succeedSome('closed') };
+const editor = { content: Editor, props: {}, resolve: Option.none<string>, close: () => Effect.succeedSome('closed') };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -62,7 +63,7 @@ describe('Overlay', () => {
     it.live(
         'gives a key to the top overlay, keeps it from everything beneath a modal, and leaves it to the content beneath a popover',
         Effect.fnUntraced(function* () {
-            const { provide, press, frame } = yield* mountTui(App, {}, STAGE);
+            const { provide, press, frame } = yield* renderedApp(App, {}, STAGE);
             const { open } = yield* provide(TuiOverlay);
             const popover = yield* opening(open({ ...panel('Popover'), kind: 'popover' }));
             const locked = yield* opening(open({ ...editor, close: undefined }));
@@ -87,10 +88,10 @@ describe('Overlay', () => {
     it.live(
         'draws a notification above a modal opened after it, and leaves the content beneath it clickable',
         Effect.fnUntraced(function* () {
-            const { provide, click, frame } = yield* mountTui(App, {}, STAGE);
+            const { provide, act, setup, frame } = yield* renderedApp(App, {}, STAGE);
             const { open } = yield* provide(TuiOverlay);
             const notice = yield* opening(open({ ...panel('Notice'), kind: 'toast' }));
-            yield* click(1, 0);
+            yield* act(() => setup.mockMouse.click(1, 0));
             assert.include(yield* frame, 'count:1');
             const modal = yield* opening(open(panel('Modal')));
             const drawn = yield* frame;
@@ -98,7 +99,7 @@ describe('Overlay', () => {
             assert.notInclude(drawn, 'Modal');
             const [origin] = origins(drawn, 'Notice');
             assertTrue(origin !== undefined);
-            yield* click(origin.left, origin.top);
+            yield* act(() => setup.mockMouse.click(origin.left, origin.top));
             assert.strictEqual(yield* Fiber.join(notice), 'Notice');
             assert.include(yield* frame, 'Modal');
             yield* Fiber.interrupt(modal);
@@ -106,26 +107,26 @@ describe('Overlay', () => {
     );
 
     it.live.each([
-        { name: 'Escape', act: ({ press }: { readonly press: (key: string) => Effect.Effect<void>; readonly click: (x: number, y: number) => Effect.Effect<void> }) => press('escape') },
-        { name: 'a click on the backdrop', act: ({ click }: { readonly press: (key: string) => Effect.Effect<void>; readonly click: (x: number, y: number) => Effect.Effect<void> }) => click(0, 0) },
+        { name: 'Escape', reason: 'escape-key', leave: ({ press }: { readonly press: (key: string) => Effect.Effect<void> }) => press('escape') },
+        { name: 'a press on the backdrop', reason: 'outside-press', leave: ({ act, setup }: { readonly act: (step: () => unknown) => Effect.Effect<void>; readonly setup: Pick<TestRendererSetup, 'mockMouse'> }) => act(() => setup.mockMouse.click(0, 0)) },
     ])(
-        'closes the top overlay alone on $name, and neither one that vetoes nor one with no way to close',
-        Effect.fnUntraced(function* ({ act }) {
-            const harness = yield* mountTui(App, {}, STAGE);
-            const { open } = yield* harness.provide(TuiOverlay);
+        'closes the top overlay alone on $name, telling it why, and neither one that vetoes nor one with no way to close',
+        Effect.fnUntraced(function* ({ reason, leave }) {
+            const app = yield* renderedApp(App, {}, STAGE);
+            const { open } = yield* app.provide(TuiOverlay);
             const locked = yield* opening(open(panel('Locked')));
-            yield* harness.frame;
-            yield* act(harness);
-            assert.include(yield* harness.frame, 'Locked');
+            yield* app.frame;
+            yield* leave(app);
+            assert.include(yield* app.frame, 'Locked');
             yield* Fiber.interrupt(locked);
-            const vetoing = yield* opening(open({ ...panel('Vetoing'), close: Effect.succeedNone }));
-            const closing = yield* opening(open({ ...panel('Closing'), close: Effect.succeedSome('closed') }));
-            yield* harness.frame;
-            yield* act(harness);
-            assert.strictEqual(yield* Fiber.join(closing), 'closed');
-            yield* harness.frame;
-            yield* act(harness);
-            assert.include(yield* harness.frame, 'Vetoing');
+            const vetoing = yield* opening(open({ ...panel('Vetoing'), close: () => Effect.succeedNone }));
+            const closing = yield* opening(open({ ...panel('Closing'), close: Effect.succeedSome<string> }));
+            yield* app.frame;
+            yield* leave(app);
+            assert.strictEqual(yield* Fiber.join(closing), reason);
+            yield* app.frame;
+            yield* leave(app);
+            assert.include(yield* app.frame, 'Vetoing');
             yield* Fiber.interrupt(vetoing);
         }),
     );
@@ -142,12 +143,12 @@ describe('Overlay', () => {
     ])(
         'places a popover $name and takes its click there',
         Effect.fnUntraced(function* ({ placement, expected }) {
-            const { provide, click, frame } = yield* mountTui(App, {}, STAGE);
+            const { provide, act, setup, frame } = yield* renderedApp(App, {}, STAGE);
             const { open } = yield* provide(TuiOverlay);
             const answer = yield* opening(open({ ...panel('Popover'), placement, kind: 'popover' }));
             yield* frame;
             assert.deepStrictEqual(origins(yield* frame, 'Popover'), [expected]);
-            yield* click(expected.left + 1, expected.top);
+            yield* act(() => setup.mockMouse.click(expected.left + 1, expected.top));
             assert.strictEqual(yield* Fiber.join(answer), 'Popover');
             assert.notInclude(yield* frame, 'Popover');
         }),
@@ -156,7 +157,7 @@ describe('Overlay', () => {
     it.live(
         'keeps an overlay centered in what the sidebars leave free as they and the terminal change size',
         Effect.fnUntraced(function* () {
-            const { root, provide, setup, resize } = yield* mountTui(App, { sidebars: [5, 4] }, STAGE);
+            const { root, provide, setup, act } = yield* renderedApp(App, { sidebars: [5, 4] }, STAGE);
             const { open } = yield* provide(TuiOverlay);
             yield* opening(open(panel('Panel')));
             const drawnAt = (left: number) => Effect.promise(() => setup.waitForFrame((frame) => origins(frame, 'Panel')[0]?.left === left));
@@ -165,7 +166,7 @@ describe('Overlay', () => {
             yield* drawnAt(17);
             root.setProps({ sidebars: [] });
             yield* drawnAt(14);
-            yield* resize(60, STAGE.height);
+            yield* act(() => setup.resize(60, STAGE.height));
             yield* drawnAt(24);
         }),
     );
@@ -173,7 +174,7 @@ describe('Overlay', () => {
     it.live(
         'leaves focus with the opener of a popover, holds it inside a modal, and returns it on close',
         Effect.fnUntraced(function* () {
-            const { provide, setup, press, frame } = yield* mountTui(App, { editing: true }, STAGE);
+            const { provide, setup, press, frame } = yield* renderedApp(App, { editing: true }, STAGE);
             const { open } = yield* provide(TuiOverlay);
             yield* frame;
             const focused = () => setup.renderer.currentFocusedRenderable;
@@ -200,7 +201,7 @@ describe('Overlay', () => {
     it.live(
         'closes a modal whose opener is gone',
         Effect.fnUntraced(function* () {
-            const { root, provide, press, frame } = yield* mountTui(App, { editing: true }, STAGE);
+            const { root, provide, press, frame } = yield* renderedApp(App, { editing: true }, STAGE);
             const { open } = yield* provide(TuiOverlay);
             yield* frame;
             const answer = yield* opening(open(editor));
@@ -209,6 +210,19 @@ describe('Overlay', () => {
             yield* frame;
             yield* press('escape');
             assert.strictEqual(yield* Fiber.join(answer), 'closed');
+        }),
+    );
+
+    it.live(
+        'keeps a focused draft through a resize, and leaves presses to the content while nothing is open',
+        Effect.fnUntraced(function* () {
+            const { setup, act, frame } = yield* renderedApp(App, { editing: true }, STAGE);
+            yield* act(() => setup.mockInput.typeText('ab'));
+            yield* act(() => setup.mockInput.pasteBracketedText('cd'));
+            yield* act(() => setup.resize(50, 6));
+            assert.include(yield* frame, 'abcd');
+            yield* act(() => setup.mockMouse.click(13, 0));
+            assert.include(yield* frame, 'count:1');
         }),
     );
 });

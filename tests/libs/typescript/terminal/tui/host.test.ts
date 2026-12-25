@@ -5,11 +5,11 @@ import { createTestRenderer } from '@opentui/core/testing';
 import { TuiError } from '@rasm/tui/errors';
 import { TuiHost } from '@rasm/tui/host';
 import { TuiKeymap } from '@rasm/tui/keymap';
-import { mountTui } from '@rasm/tui/testing/mount-tui';
 import { TuiTheme } from '@rasm/tui/theme';
-import { Effect, ErrorReporter, Layer, Schema, String } from 'effect';
+import { Effect, ErrorReporter, Layer, Result, Schema, String } from 'effect';
 import { TerminalCapabilities } from 'effect/cli';
 import { Renderer, UiSchema } from 'effect/ui';
+import { renderedApp } from '#/rendered-app';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -64,7 +64,7 @@ describe('TuiHost', () => {
         Effect.fnUntraced(
             function* () {
                 const { renderer } = yield* session;
-                const failure = yield* Layer.build(TuiHost.layer({ stdin: renderer.stdin, bufferedOutput: 'memory' })).pipe(Effect.flip);
+                const failure = yield* Layer.build(TuiHost.layer({ renderer: { stdin: renderer.stdin, bufferedOutput: 'memory' } })).pipe(Effect.flip);
                 assert.deepStrictEqual({ reason: failure.reason, subject: failure.subject }, { reason: { _tag: 'Unavailable' }, subject: 'terminal' });
                 assert.instanceOf(failure.cause, Error);
             },
@@ -75,13 +75,13 @@ describe('TuiHost', () => {
     it.live(
         'gives printable keys to a focused input and back to key bindings once it blurs',
         Effect.fnUntraced(function* () {
-            const { root, frame, press, type } = yield* mountTui(Input, { focused: true }, { width: 30, height: 2, bindings: { next: 'ctrl+n' } });
-            yield* type('a');
+            const { root, setup, act, frame, press } = yield* renderedApp(Input, { focused: true }, { width: 30, height: 2, bindings: { next: 'ctrl+n' } });
+            yield* act(() => setup.mockInput.typeText('a'));
             yield* press('ctrl+n');
             assert.deepStrictEqual(rows(yield* frame), ['a', 'actions:next']);
             root.setProps({ focused: false });
             yield* frame;
-            yield* type('a');
+            yield* act(() => setup.mockInput.typeText('a'));
             assert.deepStrictEqual(rows(yield* frame), ['a', 'actions:next,printable']);
         }),
     );
@@ -93,7 +93,7 @@ describe('TuiHost', () => {
             const settle = Effect.promise(() => flush());
             const listeners = () => renderer.listenerCount(CliRenderEvents.FOCUSED_EDITOR);
             const before = listeners();
-            const attached = yield* Renderer.mount(Input, {}, renderer.root).pipe(Effect.andThen(settle), Effect.map(listeners), Effect.scoped, Effect.provide(TuiHost.layerFromRenderer(renderer, { theme: Effect.fromResult(TuiTheme.of()) })));
+            const attached = yield* Renderer.mount(Input, {}, renderer.root).pipe(Effect.andThen(settle), Effect.map(listeners), Effect.scoped, Effect.provide(TuiHost.layerRenderer(renderer, { theme: Result.getOrThrow(TuiTheme.of()) })));
             assert.deepStrictEqual([attached, listeners()], [before + 1, before]);
         }),
     );
