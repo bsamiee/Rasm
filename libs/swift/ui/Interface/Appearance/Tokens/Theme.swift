@@ -28,6 +28,7 @@ public import SwiftUI
     public var glyphSize: CGFloat? = nil
     public var board: BoardMetrics = .init()
     public var carousel: CarouselMetrics = .init()
+    public var grid: GridMetrics = .init()
     public var field: FieldMetrics = .init()
     public var filterBar: FilterBarMetrics = .init()
     public var symbolToggle: SymbolToggleMetrics = .init()
