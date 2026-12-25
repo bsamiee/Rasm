@@ -13,10 +13,10 @@
             "grit": "grog",
             "color": [0.42, 0.262, 0.165],
             "porosity": 0.22,
-            "relief": 0.0006,
-            "pitch": 0.012,
+            "relief": 0.0003,
+            "pitch": 0.006,
             "persistence": 0.55,
-            "skin": 0.72,
+            "skin": 0.68,
             "mottle": 0.045,
             "patch": 0.04,
             "marbling": 0.75,
@@ -39,7 +39,7 @@
             "seed": 1
         },
         "clay_red": { "base": "clay_buff", "sand": { "base": "clay", "color": [0.213, 0.09900001, 0.0648], "dark": [0.056800004, 0.024, 0.01584], "share": 0.2, "seed": 3 }, "color": [0.142, 0.06, 0.036], "skin": 0.5, "mottle": 0.16, "roughness": 0.8 },
-        "clay_shale": { "base": "clay_buff", "sand": { "base": "clay", "color": [0.435, 0.21120003, 0.14220001], "dark": [0.116, 0.051200002, 0.034760002], "share": 0.2, "seed": 3 }, "color": [0.29, 0.128, 0.079], "mottle": 0.035, "roughness": 0.68 },
+        "clay_shale": { "base": "clay_buff", "sand": { "base": "clay", "color": [0.435, 0.21120003, 0.14220001], "dark": [0.116, 0.051200002, 0.034760002], "share": 0.2, "seed": 3 }, "color": [0.29, 0.128, 0.079], "mottle": 0.035, "roughness": 0.68, "relief": 0.00028, "pitch": 0.005, "skin": 0.7 },
         "clay_terracotta": {
             "sand": { "base": "clay", "color": [0.4275, 0.1815, 0.12060001], "dark": [0.114, 0.044, 0.029480003], "share": 0.2, "seed": 3 },
             "grit": "grog",
@@ -135,7 +135,7 @@
         "pressed": {
             "marks": { "length": 0.05, "length_spread": 1.5, "width": 0.0004, "width_spread": 1.0, "depth": -3e-5, "depth_spread": 1.0, "orientation_spread": 1.4, "density": 0.04, "taper": 0.9, "seed": 11 },
             "pores": { "size": 0.0018, "share": 0.006, "relief": -0.35, "raggedness": 0.25, "halvings": 1, "seed": 5 },
-            "swell": 0.00025,
+            "swell": 0.00012,
             "reach": 0.07,
             "raggedness": 0.5,
             "seed": 2
@@ -210,11 +210,11 @@
             "mortar": {
                 "base": "pointing",
                 "sand": { "color": [0.37800002, 0.37421998, 0.33936003], "dark": [0.108, 0.0972, 0.08888001], "opacity": 0.7, "size": 0.0014, "share": 0.5, "relief": 0.3, "raggedness": 0.2, "roughness": 0.87, "halvings": 2, "seed": 13 },
-                "color": [0.205, 0.182, 0.146],
+                "color": [0.29, 0.262, 0.215],
                 "relief": 0.00025,
                 "seed": 4
             },
-            "joint": { "recess": 0.0055, "hollow": 0.002, "fullness": 2.0, "shed": 1.5708, "feather": 3.0 },
+            "joint": { "recess": 0.004, "hollow": 0.002, "fullness": 2.0, "shed": 1.5708, "feather": 3.0 },
             "smear": 0.03,
             "reach": 0.005,
             "raggedness": 0.6,

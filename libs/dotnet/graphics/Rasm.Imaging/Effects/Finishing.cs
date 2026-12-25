@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Tone;
@@ -21,7 +22,7 @@ public closed record Finishing : ProceduralField {
     public sealed record DecodeGain(PixelPass Standard, PixelPass Gain, GainMap Map, float Weight) : Finishing;
     public sealed record Leak(LightLeak Settings, Vector3 Color, float Time, float Exposure) : Finishing;
     public sealed record Engraving(PixelPass Picture, PixelPass Palette, Option<(EngravingRelief Kind, PixelPass Picture)> Relief,
-        Vector2 Angles, float Spacing, float Bend) : Finishing;
+        Engraved_lines First, Engraved_lines Crossing, float Spacing, float Bend) : Finishing;
 }
 
 public sealed record Deband(
@@ -173,8 +174,8 @@ public sealed record LineEngraving : IEffect<LineEngraving>, IDomains<LineEngrav
     ];
 
     public ShortSideLength Spacing { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(6d));
-    public Angle PrimaryAngle { get; init; } = Angle.FromDegrees(35d);
-    public Angle CrossAngle { get; init; } = Angle.FromDegrees(115d);
+    public Engraved_lines First { get; init; } = MediaTypes.engraved_lines_first;
+    public Engraved_lines Crossing { get; init; } = MediaTypes.engraved_lines_crossing;
     public Unicolour Ink { get; init; } = new(ColourSpace.Rgb, 0d, 0d, 0d);
     public Unicolour Paper { get; init; } = new(ColourSpace.Rgb, 1d, 1d, 1d);
     public float Bend { get; init; } = 1f;
@@ -188,6 +189,5 @@ public sealed record LineEngraving : IEffect<LineEngraving>, IDomains<LineEngrav
            from map in Map.Traverse(context.Image).As()
            from palette in context.Table([Ink, Paper])
            select Some(context.Picture(new Finishing.Engraving(
-               input, palette, map.Map(frame => (Relief, PixelPass.Of(frame))), new Vector2((float)PrimaryAngle.Radians, (float)CrossAngle.Radians),
-               (float)Spacing.Pixels(context.Extent), Bend)));
+               input, palette, map.Map(frame => (Relief, PixelPass.Of(frame))), First, Crossing, (float)Spacing.Pixels(context.Extent), Bend)));
 }

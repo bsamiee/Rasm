@@ -20,6 +20,10 @@ listed "$out/presets.h" "${folders[@]}" & listed "$out/channels.json" "$tree/lib
 printf '%s\n' "$here/plate.cpp" "${folders[@]}" | xargs -P "$(nproc)" -I{} bash -c 'one {}'
 wait
 echo "stages and documents after ${SECONDS}s"
+one "$here/presets.cpp" | tee "$out/presets.said"
+refused=$(sed -nE 's/.*presets\.h:([0-9]+):[0-9]+: error.*/\1/p' "$out/presets.said" | sort -u)
+[[ -z $refused ]] || for line in $refused; do echo "REFUSED PRESET $(sed -n "${line}p" "$out/presets.h" | cut -d' ' -f3)"; done
+[[ -z $refused ]] || sed -i "$(sed 's/$/d;/' <<<"$refused" | tr -d '\n')" "$out/presets.h"
 printf '%s\n' "$here/presets.cpp" "${values[@]}" | xargs -P "$(nproc)" -I{} bash -c 'one {}'
 echo "presets after ${SECONDS}s"
 clang++ -shared -nostdlib++ -Wl,-z,defs,-z,muldefs "$out"/*.o -o "$out/libplates.so" -lm
