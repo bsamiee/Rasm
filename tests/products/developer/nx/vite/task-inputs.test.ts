@@ -31,7 +31,7 @@ const FILES = {
     'apps/web/vite.config.ts': "import { named } from 'plugin';\nimport { outDir } from '../../tools/vite/base.ts';\n\nexport default { build: { outDir }, plugins: [{ name: named }] };\n",
 };
 
-const it = Workspace.it.extend('built', { scope: 'file' }, async ({ fileWorkspace }) => {
+const it = Workspace.it.extend('hashedBuild', { scope: 'file' }, async ({ fileWorkspace }) => {
     fileWorkspace.install(import.meta.resolve('vite/package.json')).write(FILES);
     symlinkSync(join(fileWorkspace.root, 'libs/plugin'), join(fileWorkspace.root, 'node_modules/plugin'), 'dir');
     const graph = await fileWorkspace.graph(plugin);
@@ -47,7 +47,7 @@ it.for<{ readonly file: keyof typeof FILES | 'apps/web/.env.production.local'; r
     { file: 'tsconfig.shared.json', role: 'the compilerOptions of a tsconfig its extends chain reaches outside the project', text: '{ "extends": "./tsconfig.base.json", "compilerOptions": { "jsx": "preserve" } }', changes: true },
     { file: 'tsconfig.shared.json', role: 'the include list of that tsconfig, which vite build never reads', text: '{ "extends": "./tsconfig.base.json", "compilerOptions": { "jsx": "react-jsx" }, "include": ["src"] }', changes: false },
     { file: 'apps/web/.env.production.local', role: 'a gitignored dotenv file of envDir', text: 'VITE_API=https://two.test\n', changes: true },
-])('hashes the build apart after an edit to $role: $changes', async ({ file, text, changes }, { built: { workspace, before } }) => {
+])('hashes the build apart after an edit to $role: $changes', async ({ file, text, changes }, { hashedBuild: { workspace, before } }) => {
     const after = await hashed(workspace, await workspace.write({ [file]: text }).graph(plugin));
     workspace.write({ [file]: Record.get<string, string>(FILES, file).pipe(Option.getOrNull) });
 
@@ -75,11 +75,11 @@ it('hashes the build of a root project apart after an edit to a module its confi
 });
 
 it.for([
-    { moved: 'vite', changes: true },
-    { moved: 'forwarded', changes: true },
-    { moved: 'unread', changes: false },
-])('hashes the build apart after a release of the installed package $moved: $changes', async ({ moved, changes }, { built: { workspace, graph, before } }) => {
-    const after = await hashed(workspace, Workspace.released(graph, { [moved]: '0.0.1' }));
+    { packageName: 'vite', changes: true },
+    { packageName: 'forwarded', changes: true },
+    { packageName: 'unread', changes: false },
+])('hashes the build apart after a release of the installed package $packageName: $changes', async ({ packageName, changes }, { hashedBuild: { workspace, graph, before } }) => {
+    const after = await hashed(workspace, Workspace.released(graph, { [packageName]: '0.0.1' }));
 
     expect(before !== after).toBe(changes);
 });

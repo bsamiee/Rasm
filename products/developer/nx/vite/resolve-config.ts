@@ -58,19 +58,19 @@ const resolveViteConfig = Effect.fnUntraced(function* ({ entry, environment, out
             catch: errorFor(`vite.resolveConfig(${command}) failed`),
         });
     };
-    const inherited = { ...process.env };
+    const initialEnvironment = { ...process.env };
     yield* replaceEnv('production', environment);
     const config = yield* resolveFor('build');
-    const readPluginApis = (resolved: typeof config) =>
+    const readPluginApis = (viteConfig: typeof config) =>
         Effect.forEach(
-            resolved.plugins.flatMap(({ api }: Plugin<unknown>) => (Predicate.hasProperty(api, 'nx') ? [api.nx] : [])),
+            viteConfig.plugins.flatMap(({ api }: Plugin<unknown>) => (Predicate.hasProperty(api, 'nx') ? [api.nx] : [])),
             (input) => decodePluginApi(input),
         );
     const pluginApis = yield* readPluginApis(config);
     const builtEnvironments = config.builder === undefined ? Array.fromNullishOr(config.environments[Predicate.isTruthy(config.build.ssr) ? 'ssr' : 'client']) : Record.values(config.environments);
-    const envOf = (resolved: typeof config) => {
-        const { envDir, mode, env } = resolved;
-        const prefixes = vite.resolveEnvPrefix(Struct.pick(resolved, ['envPrefix']));
+    const envOf = (viteConfig: typeof config) => {
+        const { envDir, mode, env } = viteConfig;
+        const prefixes = vite.resolveEnvPrefix(Struct.pick(viteConfig, ['envPrefix']));
         return { files: envDir === false ? [] : ['.env', '.env.local', `.env.${mode}`, `.env.${mode}.local`].map((name) => join(envDir, name)), prefixes, keys: Record.keys(env).filter((key) => prefixes.some((prefix) => key.startsWith(prefix))) };
     };
     const library = config.build.lib !== false;
@@ -79,7 +79,7 @@ const resolveViteConfig = Effect.fnUntraced(function* ({ entry, environment, out
     const buildable = library || hasIndexHtml || config.builder !== undefined || builtEnvironments.some(({ input, build }) => input !== undefined || Predicate.isString(build.ssr) || build.rolldownOptions.input !== undefined);
     const reportsReadiness = pluginApis.some((api) => api.readySignal === true);
     const buildServed = MutableRef.get(serves) || (!library && (hasIndexHtml || reportsReadiness));
-    const serveConfig = buildable && !buildServed ? yield* Effect.sync(() => MutableRef.set(serves, false)).pipe(Effect.andThen(replaceEnv('development', inherited)), Effect.andThen(resolveFor('serve')), Effect.option, Effect.map(Option.getOrUndefined)) : undefined;
+    const serveConfig = buildable && !buildServed ? yield* Effect.sync(() => MutableRef.set(serves, false)).pipe(Effect.andThen(replaceEnv('development', initialEnvironment)), Effect.andThen(resolveFor('serve')), Effect.option, Effect.map(Option.getOrUndefined)) : undefined;
     const active = serveConfig ?? config;
     const servePluginApis = serveConfig === undefined ? [] : yield* readPluginApis(serveConfig);
     return {
@@ -91,7 +91,7 @@ const resolveViteConfig = Effect.fnUntraced(function* ({ entry, environment, out
         hasServer: buildServed || MutableRef.get(serves),
         servers: Record.map({ serve: active.server, preview: active.preview }, ({ port, host }) => ({ port, ...(Predicate.isString(host) && { host }) })),
         inputs: pluginApis.flatMap(({ inputs = [] }) => inputs),
-        outputs: [...builtEnvironments.filter(({ build }) => build.write).map(({ build }) => build.outDir), ...pluginApis.flatMap(({ outputs = [] }) => outputs)].map((at) => resolve(config.root, at)),
+        outputs: [...builtEnvironments.filter(({ build }) => build.write).map(({ build }) => build.outDir), ...pluginApis.flatMap(({ outputs = [] }) => outputs)].map((output) => resolve(config.root, output)),
         buildEnv: envOf(config),
         serveEnvs: Array.fromNullishOr(serveConfig).map(envOf),
     };

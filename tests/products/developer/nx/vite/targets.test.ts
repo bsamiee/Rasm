@@ -5,8 +5,8 @@ import { dirname, join } from 'node:path';
 import process from 'node:process';
 import { type ProjectGraph, readProjectsConfigurationFromProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-vite';
-import { clean } from '@rasm/nx/executors/clean/executor';
-import { runCommands } from '@rasm/nx/executors/run/executor';
+import { cleanExecutor } from '@rasm/nx/executors/clean/executor';
+import { runExecutor } from '@rasm/nx/executors/run/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
 import { ReadinessProbe } from 'nx/src/native';
@@ -107,19 +107,19 @@ it.for([
 ])('caches every file vite build writes in $folder', async ({ options, files, config }, { workspace }) => {
     const graph = await workspace.write({ ...files, 'apps/web/vite.config.ts': config }).graph(plugin, options);
     const task = { graph, project: 'web', target: 'build' };
-    const held = workspace.files('node_modules', 'tmp');
+    const filesBefore = workspace.files('node_modules', 'tmp');
 
-    await expect(workspace.execute(runCommands, task)).resolves.toMatchObject({ success: true });
+    await expect(workspace.execute(runExecutor, task)).resolves.toMatchObject({ success: true });
 
-    const written = workspace.files('node_modules', 'tmp').difference(held);
+    const outputs = workspace.files('node_modules', 'tmp').difference(filesBefore);
 
-    expect([written.size > 0, [...written.difference(workspace.cached(task))]]).toStrictEqual([true, []]);
+    expect([outputs.size > 0, [...outputs.difference(workspace.cached(task))]]).toStrictEqual([true, []]);
 });
 
 it('empties the outputPath folder of files an earlier build left', async ({ workspace }) => {
     const graph = await workspace.write({ 'apps/web/vite.config.ts': `export default { build: ${library()} };\n`, '.artifacts/vite/web/stale.js': 'export {};\n' }).graph(plugin, { outputPath: '.artifacts/vite/{projectName}' });
 
-    await expect(workspace.execute(runCommands, { graph, project: 'web', target: 'build' })).resolves.toMatchObject({ success: true });
+    await expect(workspace.execute(runExecutor, { graph, project: 'web', target: 'build' })).resolves.toMatchObject({ success: true });
     expect(existsSync(join(workspace.root, '.artifacts/vite/web/stale.js'))).toBe(false);
 });
 
@@ -139,9 +139,9 @@ it('removes the Vite cacheDir under clean -c cache alone', async ({ workspace })
     const graph = await workspace.write({ 'apps/web/.vite-cache/deps/_metadata.json': '{}' }).graph(plugin);
     const cached = () => existsSync(join(workspace.root, 'apps/web/.vite-cache/deps/_metadata.json'));
 
-    await workspace.execute(clean, { graph, project: 'web', target: 'clean' });
+    await workspace.execute(cleanExecutor, { graph, project: 'web', target: 'clean' });
     const plain = cached();
-    await workspace.execute(clean, { graph, project: 'web', target: 'clean', configuration: 'cache' });
+    await workspace.execute(cleanExecutor, { graph, project: 'web', target: 'clean', configuration: 'cache' });
 
     expect([plain, cached()]).toStrictEqual([true, false]);
 });
@@ -159,17 +159,17 @@ it.for([
     using server = new BoundSocket({ host: '127.0.0.1' });
     using preview = new BoundSocket({ host: '127.0.0.1' });
     const graph = await workspace.write({ ...PAGE, 'apps/web/vite.config.ts': `export default { server: { port: ${server.address().port}, strictPort: true }, preview: { port: ${preview.address().port}, strictPort: true } };\n` }).graph(plugin);
-    const stated = ready(workspace, graph, target);
-    assert(stated?.kind === 'port');
-    const settled = (timeout: number) => new ReadinessProbe({ ...stated, timeout }, workspace.root).wait();
+    const readiness = ready(workspace, graph, target);
+    assert(readiness?.kind === 'port');
+    const probe = (timeout: number) => new ReadinessProbe({ ...readiness, timeout }, workspace.root).wait();
 
     await using other = createServer().listen(block === 'server' ? preview : server);
     await once(other, 'listening');
-    const early = await settled(200);
+    const early = await probe(200);
     await using listening = createServer().listen(block === 'server' ? server : preview);
     await once(listening, 'listening');
 
-    expect([early, await settled(20_000)]).toStrictEqual([false, true]);
+    expect([early, await probe(20_000)]).toStrictEqual([false, true]);
 });
 
 it('probes the port and host the config states or the run overrides, and none when the server picks its port', async ({ workspace }) => {
