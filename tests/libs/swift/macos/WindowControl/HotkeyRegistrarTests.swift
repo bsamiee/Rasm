@@ -228,23 +228,28 @@ private func taking(_ codes: CGKeyCode...) -> BindingStore<KeyChord> {
         expectNoDifference(written != nil, !gaveBack)
     }
 
-    @Test(.temporaryFolder) func aStartAfterACrashTurnsSystemShortcutsOnThatWereOn() throws {
+    @Test(.temporaryFolder) func aStartAfterACrashGivesSystemShortcutsTheirFormerState() throws {
         let double = TestHotKeyState()
         double.enabledSymbolic = [79, 80]
         let journal = try FilePath(TemporaryFolder.current.url.appending(component: "overrides.json").path(percentEncoded: false))
         let crashed = HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient(), journal: journal)
-        _ = try crashed.configure(bindings: taking(79, 81), input: input())
+        _ = try crashed.configure(bindings: taking(79), input: input())
         _ = try crashed.configure(bindings: taking(79, 80, 81), input: input())
-        expectNoDifference(double.enabledSymbolic, [])
-        double.failingSymbolic = [80]
-        let relaunched = HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient(), journal: journal)
-        let recovered = relaunched.restoreSymbolicHotKeys()
-        expectNoDifference(recovered.restored, [79, 81])
-        expectNoDifference(recovered.failures.count, 1)
-        expectNoDifference(double.enabledSymbolic, [79])
-        double.failingSymbolic = []
-        expectNoDifference(relaunched.restoreSymbolicHotKeys().restored, [80])
+        try #require(double.enabledSymbolic == [])
+        HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient(), journal: journal).restoreSymbolicHotKeys()
         expectNoDifference(double.enabledSymbolic, [79, 80])
         withExtendedLifetime(crashed) {}
+    }
+
+    @Test func aSystemShortcutThatRefusesWaitsForTheNextTry() throws {
+        let double = TestHotKeyState()
+        double.enabledSymbolic = [79, 80]
+        let registrar = HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient())
+        _ = try registrar.configure(bindings: taking(79, 80), input: input())
+        let restored = ([[80], []] as [Set<UInt32>]).map { failing in
+            double.failingSymbolic = failing
+            return registrar.restoreSymbolicHotKeys().restored
+        }
+        expectNoDifference(restored, [[79], [80]])
     }
 }
