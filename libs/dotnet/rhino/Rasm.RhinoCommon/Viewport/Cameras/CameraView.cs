@@ -156,13 +156,13 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
 
     // --- [TRANSFORMS]
 
-    public Fin<Transform> Map(CoordinateSystem source, CoordinateSystem destination, bool normalizeScreen = false)
+    public Fin<Transform> Map(CoordinateSystem source, CoordinateSystem destination, bool normalizeScreen = false, Option<BoundingBox> depth = default)
         => (source, destination) switch {
             (CoordinateSystem.Camera, CoordinateSystem.World) when Pose.Frame.IsValid
                 => Transform.PlaneToPlane(Plane.WorldXY, Pose.Frame),
             (CoordinateSystem.World, CoordinateSystem.Camera) when Pose.Frame.IsValid
                 => Transform.PlaneToPlane(Pose.Frame, Plane.WorldXY),
-            _ => Read<Transform>(camera => (!normalizeScreen || camera.SetScreenPort(0, 1, 1, 0, 0, 1))
+            _ => Read<Transform>(camera => (!normalizeScreen || camera.SetScreenPort(0, 1, 1, 0, 0, 1)) && depth.ForAll(box => camera.SetFrustumNearFar(box))
                 && camera.GetXform(source, destination) is { IsValid: true } transform ? transform : Fault.Of(RhinoReason.Declined, (source, destination))),
         };
 

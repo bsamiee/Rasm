@@ -96,20 +96,21 @@ public closed record RenderRegion {
 
     public static Option<Share> Around(CameraView camera, Seq<BoundingBox> bounds, int padPixels, int minimumPixels)
         => camera.Pixels is { Width: > 0, Height: > 0 } size && padPixels >= 0 && minimumPixels >= 0
-            ? camera.Map(CoordinateSystem.World, CoordinateSystem.Clip).ToOption().Bind(toClip => {
-                BoundingBox cube = new(new Point3d(-1d, -1d, -1d), new Point3d(1d, 1d, 1d));
-                Seq<Line> frustum = toClip.TryGetInverse(out Transform inverse)
-                    ? toSeq(cube.GetEdges()).Map(edge => new Line(inverse * edge.From, inverse * edge.To)).Strict()
-                    : [];
-                BoundingBox projected = new(bounds.Filter(static box => box.IsValid).Bind(box =>
-                    toSeq(box.GetEdges()).Bind(edge => Clipped(edge, toClip))
-                    + frustum.Bind(edge => Clipped(edge, box))).Map(point => toClip * point));
-                return Conversions.Present(projected).Map(box => {
-                    (Fraction left, Fraction right) = Padded(box.Min.X, box.Max.X, size.Width, padPixels, minimumPixels);
-                    (Fraction top, Fraction bottom) = Padded(-box.Max.Y, -box.Min.Y, size.Height, padPixels, minimumPixels);
-                    return new Share(new UnitRect(new UnitPoint(left, top), new UnitPoint(right, bottom)));
-                });
-            })
+            ? camera.Map(CoordinateSystem.World, CoordinateSystem.Clip,
+                depth: Some(bounds.Filter(static box => box.IsValid).Fold(BoundingBox.Empty, BoundingBox.Union))).ToOption().Bind(toClip => {
+                    BoundingBox cube = new(new Point3d(-1d, -1d, -1d), new Point3d(1d, 1d, 1d));
+                    Seq<Line> frustum = toClip.TryGetInverse(out Transform inverse)
+                        ? toSeq(cube.GetEdges()).Map(edge => new Line(inverse * edge.From, inverse * edge.To)).Strict()
+                        : [];
+                    BoundingBox projected = new(bounds.Filter(static box => box.IsValid).Bind(box =>
+                        toSeq(box.GetEdges()).Bind(edge => Clipped(edge, toClip))
+                        + frustum.Bind(edge => Clipped(edge, box))).Map(point => toClip * point));
+                    return Conversions.Present(projected).Map(box => {
+                        (Fraction left, Fraction right) = Padded(box.Min.X, box.Max.X, size.Width, padPixels, minimumPixels);
+                        (Fraction top, Fraction bottom) = Padded(-box.Max.Y, -box.Min.Y, size.Height, padPixels, minimumPixels);
+                        return new Share(new UnitRect(new UnitPoint(left, top), new UnitPoint(right, bottom)));
+                    });
+                })
             : None;
 
     private static (Fraction Low, Fraction High) Padded(double low, double high, int pixels, int padPixels, int minimumPixels) {
