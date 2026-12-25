@@ -1,0 +1,12 @@
+diff --git a/legacy/build/pdf.mjs b/legacy/build/pdf.mjs
+index 443668f..b6ed26a 100644
+--- a/legacy/build/pdf.mjs
++++ b/legacy/build/pdf.mjs
+@@ -19473,6 +19473,7 @@ class BasePDFStreamReader {
+   _stream = null;
+   constructor(stream) {
+     this._stream = stream;
++    this._headersCapability.promise.catch(() => {});
+   }
+   _callOnProgress() {
+     this.onProgress?.({

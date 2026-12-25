@@ -1201,6 +1201,7 @@ patchedDependencies:
   mediabunny@1.66.8: c89cd87238e89d9d41386caa6f55541bb3bc871c14712ef1ea4fd170c3ce2f7c
   nx@24.2.1: b2d0b0917f57e9e125b63a7ecdd31d71695940d1b8f523cabe8ed285369ad871
   paper@1.0.0-rc.8: 3b499f663adae1d7e8d85c921aa69db7db7483448e3b8594cacd038d964d4afd
+  pdfjs-dist@6.5.438: 15f2e9fabb51841e252077ba718b934878d5e0c9bbc7c4039d82bf13d5c7015a
   playwright-core@1.67.0-alpha-2026-12-24: af129b26cbcaad0ec7ecc313d65d2c7c1e6f0a02b19dc1a8d5260ef61f1bb9e7
   ppu-paddle-ocr@6.12.0: 27e07ee1282954ca459980e2e013fc8276c80dc3ac8eaf34cda58bd1c156b26d
   spectral.js@3.0.0: c8d88cbcee1e2f7b015f144bf5502ff10702fee09a311d27db0a34189501286b
@@ -3244,7 +3245,7 @@ importers:
         version: 1.66.8(patch_hash=c89cd87238e89d9d41386caa6f55541bb3bc871c14712ef1ea4fd170c3ce2f7c)
       pdfjs-dist:
         specifier: 'catalog:'
-        version: 6.5.438
+        version: 6.5.438(patch_hash=15f2e9fabb51841e252077ba718b934878d5e0c9bbc7c4039d82bf13d5c7015a)
       three:
         specifier: 'catalog:'
         version: 0.188.0
@@ -4596,7 +4597,7 @@ importers:
         version: 1.66.8(patch_hash=c89cd87238e89d9d41386caa6f55541bb3bc871c14712ef1ea4fd170c3ce2f7c)
       pdfjs-dist:
         specifier: 'catalog:'
-        version: 6.5.438
+        version: 6.5.438(patch_hash=15f2e9fabb51841e252077ba718b934878d5e0c9bbc7c4039d82bf13d5c7015a)
       validator:
         specifier: 'catalog:'
         version: 13.15.35
@@ -6850,7 +6851,7 @@ importers:
         version: 1.66.8(patch_hash=c89cd87238e89d9d41386caa6f55541bb3bc871c14712ef1ea4fd170c3ce2f7c)
       pdfjs-dist:
         specifier: 'catalog:'
-        version: 6.5.438
+        version: 6.5.438(patch_hash=15f2e9fabb51841e252077ba718b934878d5e0c9bbc7c4039d82bf13d5c7015a)
       three:
         specifier: 'catalog:'
         version: 0.188.0
@@ -25707,7 +25708,7 @@ snapshots:
 
   pathe@2.0.3: {}
 
-  pdfjs-dist@6.5.438:
+  pdfjs-dist@6.5.438(patch_hash=15f2e9fabb51841e252077ba718b934878d5e0c9bbc7c4039d82bf13d5c7015a):
     optionalDependencies:
       '@napi-rs/canvas': 1.2.1
 
