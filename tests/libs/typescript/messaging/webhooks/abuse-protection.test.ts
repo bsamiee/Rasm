@@ -62,16 +62,16 @@ it.effect.each([
 // --- [SENDING]
 
 it.effect.each([
-    { requestedRate: 60, protection: { allowedOrigins: [origin], allowedRate: 120 } as const, granted: { allowedOrigin: origin, allowedRate: Option.some(60) } },
-    { requestedRate: 200, protection: { allowedOrigins: [origin], allowedRate: 120 } as const, granted: { allowedOrigin: origin, allowedRate: Option.some(120) } },
-    { requestedRate: 60, protection: { allowedOrigins: '*', allowedRate: '*' } as const, granted: { allowedOrigin: '*', allowedRate: Option.none() } },
+    { requestedRate: 60, protection: { allowedOrigins: [origin], allowedRate: 120 } as const, agreement: { allowedOrigin: origin, allowedRate: Option.some(60) } },
+    { requestedRate: 200, protection: { allowedOrigins: [origin], allowedRate: 120 } as const, agreement: { allowedOrigin: origin, allowedRate: Option.some(120) } },
+    { requestedRate: 60, protection: { allowedOrigins: '*', allowedRate: '*' } as const, agreement: { allowedOrigin: '*', allowedRate: Option.none() } },
 ])(
-    'agrees on $granted for a sender asking for $requestedRate requests per minute',
-    Effect.fnUntraced(function* ({ requestedRate, protection, granted }) {
+    'agrees on $agreement for a sender asking for $requestedRate requests per minute',
+    Effect.fnUntraced(function* ({ requestedRate, protection, agreement }) {
         const base = yield* serve(CloudEvents.layerReceiver({ path: '/in', secrets, abuseProtection: { ...protection, callbacks: EgressPolicy.make({ hosts: ['callbacks.example'] }) }, handle: () => Effect.die('validation request reached the handler') }));
         const sender = yield* CloudEvents.sender({ secrets, egress: EgressPolicy.permissive, origin });
         const ask = (callback: string) => sender.requestValidation({ url: new URL('/in', base) }, { rate: requestedRate, callback: new URL('/confirm', callback) });
-        assert.deepStrictEqual(yield* ask('https://callbacks.example'), { ...granted, allow: Option.some(['POST', 'OPTIONS'] as const) });
+        assert.deepStrictEqual(yield* ask('https://callbacks.example'), { ...agreement, allow: Option.some(['POST', 'OPTIONS'] as const) });
         assert.strictEqual(yield* outcome(ask('https://unlisted.example')), 'StatusCodeError');
     }, Effect.provide(services)),
 );

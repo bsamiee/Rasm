@@ -45,8 +45,8 @@ class AbuseProtection extends Data.Class<{ readonly allowedOrigins: '*' | Array.
                 const target = Result.flatMap(Url.fromString(callback), (url): Result.Result<URL, unknown> => this.callbacks?.check(url) ?? Result.failVoid);
                 return Result.mapError(target, () => WebhookError.of({ _tag: 'DisallowedCallback', callback }, 'webhook-request-callback'));
             });
-            const ceilings = this.allowedRate === '*' ? [] : [...Option.toArray(Option.flatMap(Headers.get(headers, 'webhook-request-rate'), parseRate)), ...Array.fromNullishOr(this.allowedRate)];
-            return { allow: methods.join(', '), 'webhook-allowed-origin': this.allowedOrigins === '*' ? '*' : origin, 'webhook-allowed-rate': Array.match(ceilings, { onEmpty: () => '*', onNonEmpty: (rates) => `${Array.min(rates, Order.Number)}` }) };
+            const rates = this.allowedRate === '*' ? [] : [...Option.toArray(Option.flatMap(Headers.get(headers, 'webhook-request-rate'), parseRate)), ...Array.fromNullishOr(this.allowedRate)];
+            return { allow: methods.join(', '), 'webhook-allowed-origin': this.allowedOrigins === '*' ? '*' : origin, 'webhook-allowed-rate': Array.match(rates, { onEmpty: () => '*', onNonEmpty: (limits) => `${Array.min(limits, Order.Number)}` }) };
         });
     }
 
@@ -63,8 +63,8 @@ class AbuseProtection extends Data.Class<{ readonly allowedOrigins: '*' | Array.
             );
             const allowedRateHeader = Headers.get(headers, 'webhook-allowed-rate');
             const allowedRate = Option.flatMap(allowedRateHeader, parseRate);
-            const isAnswered = Option.match(allowedRateHeader, { onNone: () => rate === undefined, onSome: (text) => text === '*' || Option.isSome(allowedRate) });
-            return yield* isAnswered ? Result.succeed({ allowedOrigin: allowedOrigin === '*' ? '*' : origin, allowedRate, allow }) : Result.fail(WebhookError.of({ _tag: 'DisallowedRate' }, 'webhook-allowed-rate'));
+            const isRateAnswered = Option.match(allowedRateHeader, { onNone: () => rate === undefined, onSome: (text) => text === '*' || Option.isSome(allowedRate) });
+            return yield* isRateAnswered ? Result.succeed({ allowedOrigin: allowedOrigin === '*' ? '*' : origin, allowedRate, allow }) : Result.fail(WebhookError.of({ _tag: 'DisallowedRate' }, 'webhook-allowed-rate'));
         });
 }
 

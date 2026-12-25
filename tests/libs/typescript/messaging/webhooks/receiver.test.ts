@@ -38,8 +38,8 @@ it.effect.each([HeaderScheme.standard, Tailscale.scheme])(
     Effect.fnUntraced(function* (scheme) {
         const [{ sign }, receiver] = yield* Effect.all([scheme.loadSigner([first]), Endpoint.make({ scheme, payload: Schema.Json }).receiver({ secrets: [first] })]);
         yield* TestClock.setTime(signedAtMillis);
-        const signed = HttpServerRequest.fromClientRequest(yield* sign(post(), { nonce: 'msg_edge' }));
-        const results = yield* Effect.forEach([-301, -300, 300, 301], (seconds) => Effect.andThen(TestClock.setTime(signedAtMillis + seconds * 1000), outcome(receiver.verify(signed))));
+        const signedRequest = HttpServerRequest.fromClientRequest(yield* sign(post(), { nonce: 'msg_edge' }));
+        const results = yield* Effect.forEach([-301, -300, 300, 301], (seconds) => Effect.andThen(TestClock.setTime(signedAtMillis + seconds * 1000), outcome(receiver.verify(signedRequest))));
         assert.deepStrictEqual(results, ['Stale', 'accepted', 'accepted', 'Stale']);
     }, Effect.provide(services)),
 );
@@ -74,9 +74,11 @@ it.effect.each([
     'keys a delivery and its retry by $label',
     Effect.fnUntraced(function* ({ endpoint, header, ids }) {
         const [{ sign }, receiver] = yield* Effect.all([endpoint.scheme.loadSigner([first]), endpoint.receiver({ secrets: [first] })]);
-        const signed = yield* sign(post(), { nonce: 'msg_key' });
-        const retried = yield* Effect.andThen(TestClock.adjust('1 minute'), sign(post(), { nonce: 'msg_key' }));
-        const keys = yield* Effect.forEach([signed, retried, HttpClientRequest.setHeader(signed, header, 'replayed')], (request) => receiver.verify(HttpServerRequest.fromClientRequest(request)).pipe(Effect.matchEffect({ onSuccess: ({ id }) => Effect.succeed(id), onFailure: (error) => outcome(Effect.fail(error)) })));
+        const signedRequest = yield* sign(post(), { nonce: 'msg_key' });
+        const retryRequest = yield* Effect.andThen(TestClock.adjust('1 minute'), sign(post(), { nonce: 'msg_key' }));
+        const keys = yield* Effect.forEach([signedRequest, retryRequest, HttpClientRequest.setHeader(signedRequest, header, 'replayed')], (request) =>
+            receiver.verify(HttpServerRequest.fromClientRequest(request)).pipe(Effect.matchEffect({ onSuccess: ({ id }) => Effect.succeed(id), onFailure: (error) => outcome(Effect.fail(error)) })),
+        );
         assert.deepStrictEqual(keys, ids);
     }, Effect.provide(services)),
 );
@@ -89,10 +91,10 @@ it.effect.each([
     'keys a $provider delivery sent again under another $header by the same id, and hands on the one sent',
     Effect.fnUntraced(function* ({ header, endpoint }) {
         const [{ sign }, receiver] = yield* Effect.all([endpoint.scheme.loadSigner([first]), endpoint.receiver({ secrets: [first] })]);
-        const signed = yield* sign(post(), { nonce: 'sent' });
-        const read = yield* Effect.forEach(['sent', 'replayed', ''], (id) => receiver.verify(HttpServerRequest.fromClientRequest(HttpClientRequest.setHeader(signed, header, id))));
+        const signedRequest = yield* sign(post(), { nonce: 'sent' });
+        const deliveries = yield* Effect.forEach(['sent', 'replayed', ''], (id) => receiver.verify(HttpServerRequest.fromClientRequest(HttpClientRequest.setHeader(signedRequest, header, id))));
         assert.deepStrictEqual<unknown>(
-            read.map(({ id, providerId }) => [id, Option.getOrUndefined(providerId)]),
+            deliveries.map(({ id, providerId }) => [id, Option.getOrUndefined(providerId)]),
             [
                 [bodySha256, 'sent'],
                 [bodySha256, 'replayed'],
@@ -111,14 +113,14 @@ it.effect(
             const { id, providerId } = yield* receiver.verify(HttpServerRequest.fromClientRequest(request));
             return { id, token: Option.getOrUndefined(providerId) };
         });
-        const signed = Effect.fnUntraced(function* (path: string, form: string) {
+        const signatureFor = Effect.fnUntraced(function* (path: string, form: string) {
             const { headers } = yield* sign(post(new URL(path, 'https://hooks.test'), form, Twilio.contentType), { nonce: '' });
             return Headers.fromInput(Struct.pick(headers, ['x-twilio-signature']));
         });
-        const [gathered, other] = yield* Effect.all([signed('/gather', 'CallSid=CA1&Digits=1'), signed('/menu', 'CallSid=CA1&Digits=1')]);
-        const [sent, replayed, elsewhere] = yield* Effect.all([read(gathered, '/gather', 'CallSid=CA1&Digits=1', 't1'), read(gathered, '/gather', 'Digits=1&CallSid=CA1&Digits=1', 't2'), read(other, '/menu', 'CallSid=CA1&Digits=1', 't3')]);
-        assert.deepStrictEqual([sent.token, replayed.token, elsewhere.token], ['t1', 't2', 't3']);
-        assert.deepStrictEqual([sent.id, replayed.id === sent.id, elsewhere.id === sent.id], [hash('sha256', 'https://hooks.test/gatherCallSidCA1Digits1'), true, false]);
+        const [gatherSignature, menuSignature] = yield* Effect.all([signatureFor('/gather', 'CallSid=CA1&Digits=1'), signatureFor('/menu', 'CallSid=CA1&Digits=1')]);
+        const [original, replay, menuDelivery] = yield* Effect.all([read(gatherSignature, '/gather', 'CallSid=CA1&Digits=1', 't1'), read(gatherSignature, '/gather', 'Digits=1&CallSid=CA1&Digits=1', 't2'), read(menuSignature, '/menu', 'CallSid=CA1&Digits=1', 't3')]);
+        assert.deepStrictEqual([original.token, replay.token, menuDelivery.token], ['t1', 't2', 't3']);
+        assert.deepStrictEqual([original.id, replay.id === original.id, menuDelivery.id === original.id], [hash('sha256', 'https://hooks.test/gatherCallSidCA1Digits1'), true, false]);
     }, Effect.provide(services)),
 );
 
@@ -135,18 +137,18 @@ it.effect(
 );
 
 it.effect.each([
-    { label: 'no signature', body: jsonBody, contentType: 'application/json', signed: false, status: 401 },
-    { label: 'a body that is no JSON', body: 'not JSON', contentType: 'application/json', signed: true, status: 400 },
-    { label: 'a body over its limit', body: `"${'a'.repeat(64)}"`, contentType: 'application/json', signed: true, status: 413 },
-    { label: 'another media type', body: jsonBody, contentType: 'text/plain', signed: true, status: 415 },
+    { label: 'no signature', body: jsonBody, contentType: 'application/json', isSigned: false, status: 401 },
+    { label: 'a body that is no JSON', body: 'not JSON', contentType: 'application/json', isSigned: true, status: 400 },
+    { label: 'a body over its limit', body: `"${'a'.repeat(64)}"`, contentType: 'application/json', isSigned: true, status: 413 },
+    { label: 'another media type', body: jsonBody, contentType: 'text/plain', isSigned: true, status: 415 },
 ])(
     'answers a delivery with $label by $status before its handler runs',
-    Effect.fnUntraced(function* ({ body, contentType, signed, status }) {
+    Effect.fnUntraced(function* ({ body, contentType, isSigned, status }) {
         const endpoint = Endpoint.make({ scheme: HeaderScheme.standard, payload: Schema.Json, maxBodySize: '64 B' });
         const base = yield* serve(endpoint.layerReceiver({ path: '/in', secrets: [first], handle: () => Effect.die('refused delivery reached its handler') }));
         const { sign } = yield* HeaderScheme.standard.loadSigner([first]);
         const request = post(new URL('/in', base), body, contentType);
-        const response = yield* HttpClient.execute(signed ? yield* sign(request, { nonce: 'msg_refused' }) : request);
+        const response = yield* HttpClient.execute(isSigned ? yield* sign(request, { nonce: 'msg_refused' }) : request);
         assert.strictEqual(response.status, status);
     }, Effect.provide(services)),
 );
@@ -182,7 +184,7 @@ it.effect.each([
 it.effect(
     'verifies each delivery with the secrets its own request selects',
     Effect.fnUntraced(function* () {
-        const seen = yield* Ref.make<readonly string[]>([]);
+        const deliveryIds = yield* Ref.make<readonly string[]>([]);
         const endpoint = Endpoint.make({ scheme: HeaderScheme.standard, payload: Schema.Json });
         const tenants = Record.fromEntries([
             ['t1', first],
@@ -196,7 +198,7 @@ it.effect(
                         Effect.flatMap(({ tenant = '' }) => Effect.fromOption(Record.get(tenants, tenant))),
                         Effect.map((secret) => [secret] as const),
                     ),
-                handle: ({ id }) => Ref.update(seen, Array.append(id)),
+                handle: ({ id }) => Ref.update(deliveryIds, Array.append(id)),
             }),
         );
         const statuses = yield* Effect.forEach([['t1', first] as const, ['t2', second] as const, ['t2', first] as const, ['t3', first] as const], ([tenant, secret]) =>
@@ -206,7 +208,7 @@ it.effect(
             }),
         );
         assert.deepStrictEqual(
-            [statuses, yield* Ref.get(seen)],
+            [statuses, yield* Ref.get(deliveryIds)],
             [
                 [204, 204, 401, 404],
                 ['t1', 't2'],

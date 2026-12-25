@@ -1,7 +1,7 @@
 import { EgressPolicy } from '@rasm/http/policy/egress';
 import { type Array, ByteSize, Cause, Data, type DateTime, Duration, Effect, Function, Option, Predicate, Result, Schema, SchemaGetter, SchemaIssue, SchemaTransformation } from 'effect';
 import { type CryptoError, Digest, SecureRandom } from 'effect/crypto';
-import { Headers, HttpClient, type HttpClientError, HttpRouter, type HttpServerRequest, type HttpServerResponse, UrlParams } from 'effect/http';
+import { Headers, HttpBody, HttpClient, type HttpClientError, HttpRouter, type HttpServerRequest, type HttpServerResponse, UrlParams } from 'effect/http';
 import { MIMEType } from 'whatwg-mimetype';
 import { AbuseProtection } from '#/abuse-protection';
 import { Receiver } from '#/receiver';
@@ -68,7 +68,7 @@ class Endpoint<S extends Schema.Top = Schema.Top, K = never, out R = unknown> ex
     readonly #mediaType = new MIMEType(this.contentType).essence;
 
     readonly #codec: Schema.Codec<S['Type'], Uint8Array, S['DecodingServices'], S['EncodingServices']> =
-        this.#mediaType === 'application/x-www-form-urlencoded' ? Form.pipe(Schema.decodeTo(Schema.toCodecStringTree(this.payload))) : Text.pipe(Schema.decodeTo(this.payload.pipe(Schema.toCodecJson, Schema.fromJsonString)));
+        this.#mediaType === HttpBody.urlParams(UrlParams.empty).contentType ? Form.pipe(Schema.decodeTo(Schema.toCodecStringTree(this.payload))) : Text.pipe(Schema.decodeTo(this.payload.pipe(Schema.toCodecJson, Schema.fromJsonString)));
 
     readonly #decode = Schema.decodeEffect(this.#codec);
     readonly #encode = Schema.encodeEffect(this.#codec);
@@ -78,7 +78,7 @@ class Endpoint<S extends Schema.Top = Schema.Top, K = never, out R = unknown> ex
     }
 
     accepts(headers: Headers.Headers): boolean {
-        return this.binding?.accepts(headers) ?? Option.exists(Headers.get(headers, 'content-type'), (sent) => MIMEType.parse(sent)?.essence === this.#mediaType);
+        return this.binding?.accepts(headers) ?? Option.exists(Headers.get(headers, 'content-type'), (contentType) => MIMEType.parse(contentType)?.essence === this.#mediaType);
     }
 
     decode(headers: Headers.Headers, body: Uint8Array): Effect.Effect<S['Type'], Schema.SchemaError, S['DecodingServices']> {
@@ -98,9 +98,9 @@ class Endpoint<S extends Schema.Top = Schema.Top, K = never, out R = unknown> ex
     }: ReceiverOptions<K, E, RSecrets, EOpen, ROpen>): Effect.Effect<Receiver<S, E, RSecrets>, NoInfer<EOpen> | CryptoError.CryptoError | Cause.IllegalArgumentError, NoInfer<ROpen> | R | Digest.Digest> {
         return Effect.gen({ self: this }, function* () {
             const [context, digest] = yield* Effect.all([Effect.context<R>(), Digest.Digest]);
-            const load = (keys: Array.NonEmptyReadonlyArray<K>) => Effect.provideContext(this.scheme.loadVerifier(keys), context);
-            const opened = Effect.isEffect(secrets) ? yield* secrets : secrets;
-            const verifier = Predicate.isFunction(opened) ? (request: HttpServerRequest.HttpServerRequest) => Effect.flatMap(opened(request), load) : Function.constant(Effect.succeed(yield* load(opened)));
+            const loadVerifier = (keys: Array.NonEmptyReadonlyArray<K>) => Effect.provideContext(this.scheme.loadVerifier(keys), context);
+            const keySource = Effect.isEffect(secrets) ? yield* secrets : secrets;
+            const verifier = Predicate.isFunction(keySource) ? (request: HttpServerRequest.HttpServerRequest) => Effect.flatMap(keySource(request), loadVerifier) : Function.constant(Effect.succeed(yield* loadVerifier(keySource)));
             const protection = abuseProtection && (yield* Effect.fromResult(AbuseProtection.make(abuseProtection)));
             return new Receiver<S, E, RSecrets>({ endpoint: this, verifier, digest, requireContentType, abuseProtection: protection });
         });

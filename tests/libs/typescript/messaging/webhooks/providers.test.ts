@@ -36,22 +36,28 @@ const wireOf = (text: string) => Option.getOrElse(parseJson(text), () => text);
 
 const rewrite = Effect.fnUntraced(function* <S extends Schema.Top, K, R>(endpoint: Endpoint<S, K, R>, wire: string) {
     const event = yield* Schema.decodeEffect(endpoint.codec())(encoder.encode(wire));
-    const written = decoder.decode(yield* Schema.encodeEffect(endpoint.codec())(event));
-    return { endpointValues: [endpoint.eventType?.(event, Headers.empty), endpoint.deliveryId?.(event, Headers.empty), endpoint.handshake?.(event)], written: wireOf(written) };
+    const wireOutput = decoder.decode(yield* Schema.encodeEffect(endpoint.codec())(event));
+    return { endpointValues: [endpoint.eventType?.(event, Headers.empty), endpoint.deliveryId?.(event, Headers.empty), endpoint.handshake?.(event)], wireOutput: wireOf(wireOutput) };
 });
 
-const exchange = Effect.fnUntraced(function* <S extends Schema.Top, K, R>(endpoint: Endpoint<S, K, R>, secret: K, sent: Record.ReadonlyRecord<string, string>, wire: string, { url = 'https://hooks.test/in', headers = {} }: { readonly url?: string; readonly headers?: Record.ReadonlyRecord<string, string> } = {}) {
+const exchange = Effect.fnUntraced(function* <S extends Schema.Top, K, R>(
+    endpoint: Endpoint<S, K, R>,
+    secret: K,
+    signatureHeaders: Record.ReadonlyRecord<string, string>,
+    wire: string,
+    { url = 'https://hooks.test/in', headers = {} }: { readonly url?: string; readonly headers?: Record.ReadonlyRecord<string, string> } = {},
+) {
     const [receiver, { sign }] = yield* Effect.all([endpoint.receiver({ secrets: [secret] }), endpoint.scheme.loadSigner([secret])]);
     const request = HttpClientRequest.post(url, { headers }).pipe(HttpClientRequest.bodyText(wire, endpoint.contentType));
-    const delivery = yield* receiver.verify(HttpServerRequest.fromClientRequest(HttpClientRequest.setHeaders(request, sent)));
-    const signed = yield* sign(request, { nonce: 'delivery-1' });
-    const { written } = yield* rewrite(endpoint, wire);
-    return { delivery, resent: { signature: Struct.pick(signed.headers, Struct.keys(sent)), wire: written }, sent: { signature: sent, wire: wireOf(wire) } };
+    const delivery = yield* receiver.verify(HttpServerRequest.fromClientRequest(HttpClientRequest.setHeaders(request, signatureHeaders)));
+    const signedRequest = yield* sign(request, { nonce: 'delivery-1' });
+    const { wireOutput } = yield* rewrite(endpoint, wire);
+    return { delivery, outgoing: { signature: Struct.pick(signedRequest.headers, Struct.keys(signatureHeaders)), wire: wireOutput }, incoming: { signature: signatureHeaders, wire: wireOf(wire) } };
 });
 
-const staleness = Effect.fnUntraced(function* <S extends Schema.Top, K, R>(endpoint: Endpoint<S, K, R>, secret: K, sent: Record.ReadonlyRecord<string, string>, wire: string, offsets: readonly number[]) {
+const staleness = Effect.fnUntraced(function* <S extends Schema.Top, K, R>(endpoint: Endpoint<S, K, R>, secret: K, signatureHeaders: Record.ReadonlyRecord<string, string>, wire: string, offsets: readonly number[]) {
     const receiver = yield* endpoint.receiver({ secrets: [secret] });
-    const request = HttpServerRequest.fromClientRequest(HttpClientRequest.post('https://hooks.test/in', { headers: sent }).pipe(HttpClientRequest.bodyText(wire, endpoint.contentType)));
+    const request = HttpServerRequest.fromClientRequest(HttpClientRequest.post('https://hooks.test/in', { headers: signatureHeaders }).pipe(HttpClientRequest.bodyText(wire, endpoint.contentType)));
     return yield* Effect.forEach(offsets, (seconds) => Effect.andThen(TestClock.setTime(DateTime.toEpochMillis(signedAt) + seconds * 1000), outcome(receiver.verify(request))));
 });
 
@@ -144,9 +150,9 @@ it.effect.each([
     'reads a delivery of $provider, and writes the same event under the same signature',
     Effect.fnUntraced(function* ({ exchanged, expected }) {
         yield* TestClock.setTime(DateTime.toEpochMillis(signedAt));
-        const { delivery, resent, sent } = yield* exchanged;
+        const { delivery, outgoing, incoming } = yield* exchanged;
         assert.deepInclude<object>(delivery, expected);
-        assert.deepStrictEqual<unknown>(resent, sent);
+        assert.deepStrictEqual<unknown>(outgoing, incoming);
     }, Effect.provide(services)),
 );
 
@@ -208,7 +214,7 @@ it.effect.each([
 ])(
     'names $event, its id and no handshake, and writes it back as it came',
     Effect.fnUntraced(function* ({ event, id, wire, read }) {
-        assert.deepStrictEqual<unknown>(yield* read(wire), { endpointValues: [event, id, undefined], written: wireOf(wire) });
+        assert.deepStrictEqual<unknown>(yield* read(wire), { endpointValues: [event, id, undefined], wireOutput: wireOf(wire) });
     }),
 );
 
@@ -227,17 +233,19 @@ it.effect.each([
 ])(
     'reads $mode of CloudEvents under its token, and what it writes itself (https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/bindings/http-protocol-binding.md)',
     Effect.fnUntraced(function* ({ headers, wire, id, type, ids, requireContentType }) {
-        const seen = yield* Ref.make<readonly object[]>([]);
+        const deliveries = yield* Ref.make<readonly object[]>([]);
         const secrets = [Redacted.make('token')] as const;
-        const base = yield* serve(CloudEvents.layerReceiver({ path: '/in', secrets, requireContentType, handle: (delivery) => Ref.update(seen, Array.append<object>({ id: delivery.id, type: Option.getOrUndefined(delivery.type), events: delivery.event.map((event) => [event.id, Option.getOrUndefined(event.data)]) })) }));
+        const base = yield* serve(
+            CloudEvents.layerReceiver({ path: '/in', secrets, requireContentType, handle: (delivery) => Ref.update(deliveries, Array.append<object>({ id: delivery.id, type: Option.getOrUndefined(delivery.type), events: delivery.event.map((event) => [event.id, Option.getOrUndefined(event.data)]) })) }),
+        );
         const send = (token: string) => HttpClient.execute(HttpClientRequest.post(new URL('/in', base), { headers: { authorization: `Bearer ${token}` } }).pipe(HttpClientRequest.bodyText(wire), HttpClientRequest.setHeaders(headers)));
         assert.deepStrictEqual([(yield* send('token')).status, (yield* send('stranger')).status], [204, 401]);
         const events = yield* CloudEvents.decode(Headers.fromInput(headers), encoder.encode(wire));
         yield* (yield* CloudEvents.sender({ secrets, egress: EgressPolicy.permissive })).deliver({ url: new URL('/in', base) }, { event: events });
-        const read = { type, events: ids.map((name) => [name, { tracking: 'TRK-1' }]) };
-        const [received, resent] = yield* Ref.get(seen);
-        assert.deepStrictEqual<unknown>(received, { id: id ?? hash('sha256', wire), ...read });
-        assert.deepInclude<object>(resent ?? {}, read);
+        const expectedDelivery = { type, events: ids.map((name) => [name, { tracking: 'TRK-1' }]) };
+        const [incoming, outgoing] = yield* Ref.get(deliveries);
+        assert.deepStrictEqual<unknown>(incoming, { id: id ?? hash('sha256', wire), ...expectedDelivery });
+        assert.deepInclude<object>(outgoing ?? {}, expectedDelivery);
     }, Effect.provide(services)),
 );
 
@@ -253,17 +261,17 @@ it.effect(
 );
 
 it.effect.each([
-    { sent: 'its secret token alone', token: 'gitlab-secret-token', signature: undefined, held: 'both', answer: 'accepted' },
-    { sent: 'another secret token', token: 'another-token', signature: undefined, held: 'both', answer: 'Mismatch' },
-    { sent: 'its secret token beside a forged signature', token: 'gitlab-secret-token', signature: 'v1,AAAA', held: 'both', answer: 'Mismatch' },
-    { sent: 'a secret token to a receiver that holds a signing token alone', token: 'gitlab-secret-token', signature: undefined, held: 'signing', answer: 'Unsigned' },
-    { sent: 'both to a receiver that holds the secret token alone', token: 'gitlab-secret-token', signature: 'v1,AAAA', held: 'token', answer: 'accepted' },
+    { credentials: 'its secret token alone', token: 'gitlab-secret-token', signature: undefined, secretSet: 'both', answer: 'accepted' },
+    { credentials: 'another secret token', token: 'another-token', signature: undefined, secretSet: 'both', answer: 'Mismatch' },
+    { credentials: 'its secret token beside a forged signature', token: 'gitlab-secret-token', signature: 'v1,AAAA', secretSet: 'both', answer: 'Mismatch' },
+    { credentials: 'a secret token to a receiver that holds a signing token alone', token: 'gitlab-secret-token', signature: undefined, secretSet: 'signing', answer: 'Unsigned' },
+    { credentials: 'both to a receiver that holds the secret token alone', token: 'gitlab-secret-token', signature: 'v1,AAAA', secretSet: 'token', answer: 'accepted' },
 ] as const)(
-    'answers $answer to a GitLab delivery with $sent',
-    Effect.fnUntraced(function* ({ token, signature, held, answer }) {
+    'answers $answer to a GitLab delivery with $credentials',
+    Effect.fnUntraced(function* ({ token, signature, secretSet, answer }) {
         const signing = Redacted.make('whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw');
         const secret = Redacted.make('gitlab-secret-token');
-        const receiver = yield* GitLab.receiver({ secrets: ({ both: [signing, secret], signing: [signing], token: [secret] } as const)[held] });
+        const receiver = yield* GitLab.receiver({ secrets: ({ both: [signing, secret], signing: [signing], token: [secret] } as const)[secretSet] });
         yield* TestClock.setTime(DateTime.toEpochMillis(signedAt));
         const request = HttpClientRequest.post('https://hooks.test/in', { headers: { 'x-gitlab-event': 'Push Hook', 'x-gitlab-token': token, 'webhook-id': 'gl-1', 'webhook-timestamp': '1700000000', 'webhook-signature': signature } });
         assert.strictEqual(yield* outcome(receiver.verify(HttpServerRequest.fromClientRequest(HttpClientRequest.bodyText(request, '{"object_kind":"push"}', 'application/json')))), answer);

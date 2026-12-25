@@ -25,7 +25,7 @@ interface SignatureScheme<K = never, out R = unknown> {
                 request: HttpServerRequest.HttpServerRequest,
                 options?: { readonly tolerance?: Duration.Duration | undefined },
             ) => Effect.Effect<
-                { readonly parameters: { readonly nonce?: string | undefined }; readonly covered?: Uint8Array | undefined; readonly unsignedId?: string | undefined; readonly credentialInUrl?: boolean | undefined },
+                { readonly parameters: { readonly nonce?: string | undefined }; readonly signedContent?: Uint8Array | undefined; readonly unsignedId?: string | undefined; readonly credentialInUrl?: boolean | undefined },
                 HttpError | CryptoError.CryptoError | HttpServerError.HttpServerError | JoseError.JoseError
             >;
             readonly answerChallenge?: ((challenge: string) => Effect.Effect<string, CryptoError.CryptoError>) | undefined;

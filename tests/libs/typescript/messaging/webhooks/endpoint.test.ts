@@ -14,24 +14,24 @@ const orders = Endpoint.make({ scheme: HeaderScheme.standard, payload });
 const secrets = [Redacted.make('whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw')] as const;
 const services = Layer.merge(layer, FetchHttpClient.layer);
 
-const opened = <A, E>(open: Effect.Effect<A, E, Layer.Success<typeof services>>) => Effect.provide(outcome(open), services);
-const bounded = (timeout: Duration.Input) => opened(orders.sender({ secrets, timeout }));
-const named = (origin: string) => opened(orders.sender({ secrets, origin }));
-const admitting = (origin: string) => opened(orders.receiver({ secrets, abuseProtection: { allowedOrigins: [origin] } }));
-const rated = (allowedRate: number) => opened(orders.receiver({ secrets, abuseProtection: { allowedOrigins: '*', allowedRate } }));
+const openingOutcome = <A, E>(open: Effect.Effect<A, E, Layer.Success<typeof services>>) => Effect.provide(outcome(open), services);
+const openWithTimeout = (timeout: Duration.Input) => openingOutcome(orders.sender({ secrets, timeout }));
+const openWithOrigin = (origin: string) => openingOutcome(orders.sender({ secrets, origin }));
+const openForOrigin = (origin: string) => openingOutcome(orders.receiver({ secrets, abuseProtection: { allowedOrigins: [origin] } }));
+const openWithRate = (allowedRate: number) => openingOutcome(orders.receiver({ secrets, abuseProtection: { allowedOrigins: '*', allowedRate } }));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
-    { contentType: 'application/json; charset=utf-8', received: '\uFEFF{"at":"2024-03-01T09:08:07Z", "attempts":2}', written: '{"at":"2024-03-01T09:08:07.000Z","attempts":2}' },
-    { contentType: 'application/x-www-form-urlencoded', received: 'at=2024-03-01T09%3A08%3A07Z&attempts=2', written: 'at=2024-03-01T09%3A08%3A07.000Z&attempts=2' },
+    { contentType: 'application/json; charset=utf-8', incomingBody: '\uFEFF{"at":"2024-03-01T09:08:07Z", "attempts":2}', outgoingBody: '{"at":"2024-03-01T09:08:07.000Z","attempts":2}' },
+    { contentType: 'application/x-www-form-urlencoded', incomingBody: 'at=2024-03-01T09%3A08%3A07Z&attempts=2', outgoingBody: 'at=2024-03-01T09%3A08%3A07.000Z&attempts=2' },
 ])(
     'reads one typed event from $contentType and writes it back',
-    Effect.fnUntraced(function* ({ contentType, received, written }) {
+    Effect.fnUntraced(function* ({ contentType, incomingBody, outgoingBody }) {
         const codec = Endpoint.make({ scheme: HeaderScheme.standard, payload, contentType }).codec();
-        const event = yield* Schema.decodeEffect(codec)(encoder.encode(received));
+        const event = yield* Schema.decodeEffect(codec)(encoder.encode(incomingBody));
         assert.deepStrictEqual(event, { at: DateTime.makeUnsafe('2024-03-01T09:08:07Z'), attempts: 2 });
-        assert.deepStrictEqual(yield* Schema.encodeEffect(codec)(event), encoder.encode(written));
+        assert.deepStrictEqual(yield* Schema.encodeEffect(codec)(event), encoder.encode(outgoingBody));
     }),
 );
 
@@ -45,14 +45,14 @@ it.each([
 });
 
 it.effect.each([
-    { setting: 'timeout', refused: ['0 millis' as const].map(bounded), taken: bounded('1 millis') },
-    { setting: 'origin', refused: ['.', 'https://a.example'].map(named), taken: named('a.example') },
-    { setting: 'allowed origin', refused: ['.', 'https://a.example'].map(admitting), taken: admitting('a.example') },
-    { setting: 'allowed rate', refused: [-1, 0, 1.5, Infinity].map(rated), taken: rated(1) },
+    { setting: 'timeout', refusals: ['0 millis' as const].map(openWithTimeout), acceptance: openWithTimeout('1 millis') },
+    { setting: 'origin', refusals: ['.', 'https://a.example'].map(openWithOrigin), acceptance: openWithOrigin('a.example') },
+    { setting: 'allowed origin', refusals: ['.', 'https://a.example'].map(openForOrigin), acceptance: openForOrigin('a.example') },
+    { setting: 'allowed rate', refusals: [-1, 0, 1.5, Infinity].map(openWithRate), acceptance: openWithRate(1) },
 ])(
     'refuses a $setting that could never work, and takes the nearest that does',
-    Effect.fnUntraced(function* ({ refused, taken }) {
-        assert.deepStrictEqual([...(yield* Effect.all(refused)), yield* taken], [...refused.map(() => 'IllegalArgumentError'), 'accepted']);
+    Effect.fnUntraced(function* ({ refusals, acceptance }) {
+        assert.deepStrictEqual([...(yield* Effect.all(refusals)), yield* acceptance], [...refusals.map(() => 'IllegalArgumentError'), 'accepted']);
     }),
 );
 
@@ -62,8 +62,8 @@ it.effect(
         const reads = yield* Ref.make(0);
         const receiver = yield* orders.receiver({ secrets: Effect.as(Ref.update(reads, Number.increment), secrets) });
         const { sign } = yield* orders.scheme.loadSigner(secrets);
-        const signed = yield* sign(HttpClientRequest.post('https://hooks.test/in').pipe(HttpClientRequest.bodyText('{"at":"2024-03-01T09:08:07Z","attempts":2}', 'application/json')), { nonce: 'msg_1' });
-        const answers = yield* Effect.replicateEffect(outcome(receiver.verify(HttpServerRequest.fromClientRequest(signed))), 2);
+        const signedRequest = yield* sign(HttpClientRequest.post('https://hooks.test/in').pipe(HttpClientRequest.bodyText('{"at":"2024-03-01T09:08:07Z","attempts":2}', 'application/json')), { nonce: 'msg_1' });
+        const answers = yield* Effect.replicateEffect(outcome(receiver.verify(HttpServerRequest.fromClientRequest(signedRequest))), 2);
         assert.deepStrictEqual([answers, yield* Ref.get(reads)], [['accepted', 'accepted'], 1]);
     }, Effect.provide(services)),
 );

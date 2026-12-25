@@ -3,7 +3,7 @@ import { bodyBytes } from '@rasm/http/message/body-bytes';
 import { Array, Cause, Effect, Equivalence, Order, Predicate, Record, type Redacted, Result, String } from 'effect';
 import { Digest, Mac } from 'effect/crypto';
 import { Base64, Hex } from 'effect/encoding';
-import { Headers, HttpClientRequest, HttpServerRequest } from 'effect/http';
+import { Headers, HttpBody, HttpClientRequest, HttpMethod, HttpServerRequest, UrlParams } from 'effect/http';
 import { MIMEType } from 'whatwg-mimetype';
 import { SigningKey } from '#/signing/key';
 import type { SignatureScheme } from '#/signing/signature-scheme';
@@ -13,6 +13,8 @@ import type { SignatureScheme } from '#/signing/signature-scheme';
 const SIGNATURE_HEADER = 'x-twilio-signature';
 const SETTINGS_HEADER = 'x-twilio-webhooks-signature-settings';
 const algorithms = { HMAC_SHA1: Mac.hmacSha1, HMAC_SHA256: Mac.hmacSha256 } as const;
+const defaultPorts: Record.ReadonlyRecord<string, string> = { 'http:': '80', 'https:': '443' };
+const { contentType } = HttpBody.urlParams(UrlParams.empty);
 const encoder = new TextEncoder();
 const decoder = new TextDecoder(undefined, { fatal: true, ignoreBOM: true });
 
@@ -55,16 +57,16 @@ const TwilioScheme: SignatureScheme<NamedSecret, Mac.Mac | Digest.Digest> = {
                         .map((entry) => entry.split('=', 2).map(String.trim))
                         .filter(Predicate.isTupleOf(2)),
                 );
-                const named = (settings['algorithm'] ?? 'HMAC_SHA1').toUpperCase();
+                const algorithmName = (settings['algorithm'] ?? 'HMAC_SHA1').toUpperCase();
                 const url = yield* Effect.fromOption(HttpServerRequest.toURL(request.modify({ url: request.originalUrl })), () => HttpError.of({ _tag: 'Unsigned' }, 'url'));
                 const parameters = yield* signedParameters(digest, { method: request.method, url, headers: request.headers, body: new Uint8Array(yield* request.arrayBuffer) });
-                const own = keys.filter(({ keyid, algorithm }) => algorithm === named && (keyid === undefined || keyid === settings['key']));
+                const candidateKeys = keys.filter(({ keyid, algorithm }) => algorithm === algorithmName && (keyid === undefined || keyid === settings['key']));
                 const contents = signedAddresses(url, request.originalUrl).map((address) => encoder.encode(`${address}${parameters}`));
-                const [, covered] = yield* Effect.flatMap(
-                    Effect.findFirst(Array.cartesian(own, contents), ([{ key }, content]) => mac.verify(key, signature, content)),
+                const [, signedContent] = yield* Effect.flatMap(
+                    Effect.findFirst(Array.cartesian(candidateKeys, contents), ([{ key }, content]) => mac.verify(key, signature, content)),
                     Effect.fromOption(mismatch),
                 );
-                return { parameters: {}, covered, unsignedId: request.headers['i-twilio-idempotency-token'] };
+                return { parameters: {}, signedContent, unsignedId: request.headers['i-twilio-idempotency-token'] };
             }),
         })),
 };
@@ -72,25 +74,24 @@ const TwilioScheme: SignatureScheme<NamedSecret, Mac.Mac | Digest.Digest> = {
 const loadKeys = (secrets: Array.NonEmptyReadonlyArray<NamedSecret>) =>
     Effect.forEach(secrets, (secret) => {
         const { keyid, algorithm, key } = Predicate.hasProperty(secret, 'key') ? secret : { keyid: undefined, algorithm: undefined, key: secret };
-        const own = Record.keys(algorithms).filter((name) => (algorithm ?? name) === name && (!Mac.isKey(key) || key.algorithm.name === algorithms[name].name));
-        return Array.match(own, { onEmpty: () => Effect.fail(SigningKey.invalidKeyError(`expected ${algorithm ?? Record.keys(algorithms).join(' or ')} key`)), onNonEmpty: Effect.forEach((name) => Effect.map(SigningKey.macKey(algorithms[name], key), (held) => ({ keyid, algorithm: name, key: held }))) });
+        const names = Record.keys(algorithms).filter((name) => (algorithm ?? name) === name && (!Mac.isKey(key) || key.algorithm.name === algorithms[name].name));
+        return Array.match(names, { onEmpty: () => Effect.fail(SigningKey.invalidKeyError(`expected ${algorithm ?? Record.keys(algorithms).join(' or ')} key`)), onNonEmpty: Effect.forEach((name) => Effect.map(SigningKey.macKey(algorithms[name], key), (macKey) => ({ keyid, algorithm: name, key: macKey }))) });
     }).pipe(Effect.map(Array.flatten));
 
-const signedAddresses = (url: URL, sent: string): readonly string[] => {
+const signedAddresses = (url: URL, originalUrl: string): readonly string[] => {
     const { protocol, hostname, port, pathname, search, searchParams } = url;
-    const standard = protocol === 'https:' ? '443' : '80';
-    const received = sent.replace(/^[a-z][\d+\-.a-z]*:\/\/[^#\/?]*/iv, '');
-    const encoded = Array.fromIterable(searchParams)
+    const requestTarget = originalUrl.replace(/^[a-z][\d+\-.a-z]*:\/\/[^#\/?]*/iv, '');
+    const encodedQuery = Array.fromIterable(searchParams)
         .map((pair) => pair.map(encodeURIComponent).join('='))
         .join('&');
-    const targets = Array.dedupe([received, `${pathname}${search}`, `${pathname}${search.replaceAll('%27', "'")}`, `${pathname}${search === '' ? '' : `?${encoded}`}`]);
-    return targets.flatMap((target) => ['', `:${port || standard}`].map((suffix) => `${protocol}//${hostname}${suffix}${target}`));
+    const targets = Array.dedupe([requestTarget, `${pathname}${search}`, `${pathname}${search.replaceAll('%27', "'")}`, `${pathname}${search === '' ? '' : `?${encodedQuery}`}`]);
+    return targets.flatMap((target) => ['', `:${port || defaultPorts[protocol]}`].map((suffix) => `${protocol}//${hostname}${suffix}${target}`));
 };
 
 const signedParameters = (digest: Digest.Digest['Service'], { method, url, headers, body }: { readonly method: string; readonly url: URL; readonly headers: Headers.Headers; readonly body: Uint8Array }) => {
-    const isForm = MIMEType.parse(headers['content-type'] ?? '')?.essence === 'application/x-www-form-urlencoded';
-    const isBare = method === 'GET' && body.length === 0 && !url.searchParams.has('bodySHA256');
-    return isForm ? formParameters(body) : Effect.as(isBare ? Effect.void : checkBodyDigest(digest, url, body), '');
+    const isForm = MIMEType.parse(headers['content-type'] ?? '')?.essence === contentType;
+    const isBodyless = !HttpMethod.hasBody(method) && body.length === 0 && !url.searchParams.has('bodySHA256');
+    return isForm ? formParameters(body) : Effect.as(isBodyless ? Effect.void : checkBodyDigest(digest, url, body), '');
 };
 
 const formParameters = (body: Uint8Array) =>

@@ -33,15 +33,15 @@ class JwtScheme extends Data.Class<{
     readonly digest?: { readonly claim: string; readonly encoding: Pick<typeof Hex, 'encode' | 'decode'> } | undefined;
 }> {
     loadSigner([secret]: Array.NonEmptyReadonlyArray<KeySource>) {
-        const { header = 'authorization', issuer, audience, subject, claims, digest: covered } = this;
+        const { header = 'authorization', issuer, audience, subject, claims, digest: digestClaim } = this;
         return Effect.gen(function* () {
             const [context, { digest }, key] = yield* Effect.all([Effect.context<Mac.Mac | Signature.Signature>(), Digest.Digest, loadSigningKey(secret)]);
-            const stated = { ...claims, ...Record.getSomes(Record.map({ iss: issuer, aud: audience, sub: subject }, Option.fromUndefinedOr)) };
+            const fixedClaims = { ...claims, ...Record.getSomes(Record.map({ iss: issuer, aud: audience, sub: subject }, Option.fromUndefinedOr)) };
             return {
                 sign: Effect.fnUntraced(
                     function* (request: HttpClientRequest.HttpClientRequest, { nonce }: { readonly nonce: string }) {
                         const [now, body] = yield* Effect.all([DateTime.now, Effect.flatMap(bodyBytes(request.body), (bytes) => digest(Digest.sha256, bytes))]);
-                        const token = yield* Jwt.sign(Schema.JsonObject, { ...stated, ...(covered && { [covered.claim]: covered.encoding.encode(body) }), iat: DateTime.toEpochSeconds(now), jti: nonce }, key).pipe(Effect.provideContext(context));
+                        const token = yield* Jwt.sign(Schema.JsonObject, { ...fixedClaims, ...(digestClaim && { [digestClaim.claim]: digestClaim.encoding.encode(body) }), iat: DateTime.toEpochSeconds(now), jti: nonce }, key).pipe(Effect.provideContext(context));
                         return HttpClientRequest.setHeader(request, header, `${header === 'authorization' ? 'Bearer ' : ''}${Redacted.value(token)}`);
                     },
                     Effect.catchTags({ JoseError: ({ reason }) => new Cause.IllegalArgumentError(reason._tag), SchemaError: ({ message }) => new Cause.IllegalArgumentError(message) }),
@@ -51,22 +51,22 @@ class JwtScheme extends Data.Class<{
     }
 
     loadVerifier(secrets: Array.NonEmptyReadonlyArray<KeySource>) {
-        const { header = 'authorization', algorithms = Jwk.AsymmetricAlgorithm.literals, issuer, audience, subject, claims: expected = {}, digest: covered } = this;
+        const { header = 'authorization', algorithms = Jwk.AsymmetricAlgorithm.literals, issuer, audience, subject, claims: requiredClaims = {}, digest: digestClaim } = this;
         return Effect.gen(function* () {
             const [context, { digest }, checks] = yield* Effect.all([Effect.context<Mac.Mac | Signature.Signature>(), Digest.Digest, Effect.forEach(secrets, loadCheck)]);
             const mismatch = (cause?: unknown) => HttpError.of({ _tag: 'Mismatch' }, header, cause);
-            const isCovered = (body: ArrayBuffer, claim: Schema.Json | undefined, { decode }: Pick<typeof Hex, 'decode'>) =>
-                Effect.map(digest(Digest.sha256, new Uint8Array(body)), (actual) => Predicate.isString(claim) && Result.match(decode(claim), { onFailure: () => false, onSuccess: (stated) => Mac.timingSafeEqual(actual, stated) }));
+            const matchesDigest = (body: ArrayBuffer, claim: Schema.Json | undefined, { decode }: Pick<typeof Hex, 'decode'>) =>
+                Effect.map(digest(Digest.sha256, new Uint8Array(body)), (actual) => Predicate.isString(claim) && Result.match(decode(claim), { onFailure: () => false, onSuccess: (expected) => Mac.timingSafeEqual(actual, expected) }));
             return {
                 verify: Effect.fnUntraced(function* (request: HttpServerRequest.HttpServerRequest, { tolerance = Duration.minutes(5) }: { readonly tolerance?: Duration.Duration | undefined } = {}) {
-                    const sent = yield* Effect.fromOption(Headers.get(request.headers, header), () => HttpError.of({ _tag: 'Unsigned' }, header));
-                    const token = sent.replace(/^bearer\s+/iv, '');
+                    const credentials = yield* Effect.fromOption(Headers.get(request.headers, header), () => HttpError.of({ _tag: 'Unsigned' }, header));
+                    const token = credentials.replace(/^bearer\s+/iv, '');
                     const { claims, registeredClaims } = yield* Effect.firstSuccessOf(checks.map((check) => check(token, { algorithms, issuer, audience, subject }))).pipe(
                         Effect.provideContext(context),
                         Effect.catchTags({ JoseError: (error) => UndefinedOr.match(refusals[error.reason._tag], { onUndefined: () => Effect.fail(error), onDefined: (reason) => Effect.fail(HttpError.of(reason, header, error)) }), SchemaError: (error) => mismatch(error) }),
                     );
-                    const isExpected = Record.every(expected, (value, name) => Equal.equals(claims[name], value));
-                    yield* isExpected && (covered === undefined || (yield* isCovered(yield* request.arrayBuffer, claims[covered.claim], covered.encoding))) ? Effect.void : mismatch();
+                    const hasRequiredClaims = Record.every(requiredClaims, (value, name) => Equal.equals(claims[name], value));
+                    yield* hasRequiredClaims && (digestClaim === undefined || (yield* matchesDigest(yield* request.arrayBuffer, claims[digestClaim.claim], digestClaim.encoding))) ? Effect.void : mismatch();
                     const issued = yield* registeredClaims.exp === undefined ? Effect.fromOption(Option.fromUndefinedOr(registeredClaims.iat), () => mismatch()).pipe(Effect.map(DateTime.fromEpochSeconds), Effect.asSome) : Effect.succeedNone;
                     yield* HttpError.rejectStale(header, tolerance, { issued });
                     return { parameters: {} };
