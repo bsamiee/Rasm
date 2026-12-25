@@ -142,7 +142,7 @@ Each check compiles the files one project owns under each runtime listing them:
 
 ```ts
 export default vitestConfig(import.meta.dirname, {
-    projects: { browser: { plugins: [ThemePlugin(Theme.default)] }, workers: { plugins: [cloudflareTest({ config: true })] } },
+    projects: { browser: { plugins: [uiVite(Theme.of({}))] }, workers: { plugins: [cloudflareTest({ config: true })] } },
 });
 ```
 
