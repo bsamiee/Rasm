@@ -21,7 +21,6 @@ internal import SwiftUI
 
     let store: AccountStore
     private(set) var isPresented = false
-    private(set) var signInObservedAt = Date.now
     private(set) var opensAtLogin: Bool
     private let limitAlert: Double
 
@@ -29,7 +28,7 @@ internal import SwiftUI
 
     var requiresAttention: Bool {
         store.phase.is(\.unavailable) || store.signIn?.phase.is(\.refused) == true
-            || store.accounts.contains { model in model.signInPresentation(at: signInObservedAt).cause != nil || model.isActive && model.usedFraction(at: signInObservedAt) >= limitAlert }
+            || store.accounts.contains { model in model.signInPresentation(at: store.signInsCheckedAt).cause != nil || model.isActive && model.usedFraction(at: store.signInsCheckedAt) >= limitAlert }
     }
 
     // --- [LIFECYCLE]
@@ -45,7 +44,8 @@ internal import SwiftUI
         session.install(accessibilityLabel: "Relay")
         defer { session.tearDownSession() }
         await withDiscardingTaskGroup { group in
-            group.addTask(name: "Sign-in expiry") { await self.observeSignInExpiry() }
+            let clockChanges = NotificationCenter.default.stream { center, changed in [center.addObserver(of: Date.self, for: .systemClockDidChange) { _ in changed.yield() }] }
+            group.addTask(name: "Clock changes") { await clockChanges.cancelOnGracefulShutdown().forEach { _ in await self.store.reschedule() } }
             let accounts = Task(name: "Accounts") { await store.run(clients: Self.clients, conditions: RefreshSchedule.Conditions.changes()) }
             await Observations { session.isPresented }.removeDuplicates().cancelOnGracefulShutdown().forEach { isPresented in
                 self.isPresented = isPresented
@@ -63,16 +63,6 @@ internal import SwiftUI
             ClaudeClient(locations: locations, environment: environment), CodexClient(locations: locations, environment: environment),
             AntigravityClient(locations: locations, environment: environment), ColabClient(locations: locations, environment: environment)
         ]
-    }
-
-    private func observeSignInExpiry() async {
-        let clockChanges = NotificationCenter.default.stream { center, changed in [center.addObserver(of: Date.self, for: .systemClockDidChange) { _ in changed.yield() }] }
-        let expiries = Observations { self.store.accounts.compactMap(\.knownSignInExpiry).sorted() }.removeDuplicates()
-        await combineLatest(expiries, chain([()].async, clockChanges)).flatMapLatest { expiries, _ in
-            let now = ContinuousClock.now
-            let ends = expiries.map { expiry in now + .seconds(expiry.timeIntervalSinceNow) }.filter { end in end > now }
-            return ([now] + ends).async.compactMap { end in try? await ContinuousClock().sleep(until: end) }
-        }.cancelOnGracefulShutdown().forEach { _ in signInObservedAt = .now }
     }
 
     // --- [LOGIN_ITEM]
@@ -99,7 +89,7 @@ nonisolated extension RefreshSchedule.Conditions {
             workspace.notificationCenter.messages(of: workspace, for: .screensDidSleep).map { _ in false }, workspace.notificationCenter.messages(of: workspace, for: .screensDidWake).map { _ in true }
         )
         let power = NotificationCenter.default.messages(of: ProcessInfo.self, for: .powerStateDidChange).map { _ in () }
-        return combineLatest(chain([CGDisplayIsAsleep(CGMainDisplayID()) == 0].async, displays), NWPathMonitor(), chain([()].async, power)).map { isAwake, path, _ in
+        return combineLatest(chain([()].async.map { _ in CGDisplayIsAsleep(CGMainDisplayID()) == 0 }, displays), NWPathMonitor(), chain([()].async, power)).map { isAwake, path, _ in
             Self(displayIsAwake: isAwake, networkIsReachable: path.status != .unsatisfied, savesEnergy: path.isConstrained || path.isExpensive || ProcessInfo.processInfo.isLowPowerModeEnabled)
         }.removeDuplicates()
     }

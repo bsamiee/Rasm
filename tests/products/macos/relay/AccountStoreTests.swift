@@ -27,16 +27,27 @@ private actor InMemoryClient: ProviderClient {
     private var logins: [LoginStore: SignedIn]
     private let signsInAs: AccountIdentity?
     private let refusesWrites: Bool
+    private let unreleasable: UUID?
+    private let changes = AsyncStream<Void>.makeStream()
+    private var stuck: Deferred<Void, Never>?
     private let readUsage: @Sendable (UUID) async throws -> AccountUsage
 
     init(
-        _ logins: [LoginStore: SignedIn], signsInAs: AccountIdentity? = nil, refusesWrites: Bool = false,
+        _ logins: [LoginStore: SignedIn], signsInAs: AccountIdentity? = nil, refusesWrites: Bool = false, unreleasable: UUID? = nil,
         readUsage: @escaping @Sendable (UUID) async throws -> AccountUsage = { _ in AccountUsage(observedAt: .testEpoch) }
-    ) { (self.logins, self.signsInAs, self.refusesWrites, self.readUsage) = (logins, signsInAs, refusesWrites, readUsage) }
+    ) { (self.logins, self.signsInAs, self.refusesWrites, self.unreleasable, self.readUsage) = (logins, signsInAs, refusesWrites, unreleasable, readUsage) }
 
     func login(in store: LoginStore) -> SignedIn? { logins[store] }
 
-    func read(_ store: LoginStore) -> StoredLogin<SignedIn> { logins[store].map(StoredLogin.held) ?? .ended(.missing, of: nil) }
+    func read(_ store: LoginStore) async -> StoredLogin<SignedIn> {
+        _ = await withTaskCancellationShield { await stuck?.outcome() }
+        return logins[store].map(StoredLogin.held) ?? .ended(.missing, of: nil)
+    }
+
+    func reportChange(answeringAfter release: Deferred<Void, Never>) {
+        stuck = release
+        changes.continuation.yield()
+    }
 
     func write(_ login: SignedIn, to store: LoginStore) throws(AccountError) {
         switch refusesWrites && store == .active {
@@ -45,8 +56,14 @@ private actor InMemoryClient: ProviderClient {
         }
     }
 
-    func releaseStore(id: UUID) { logins[.saved(id)] = nil }
-    func activeLoginChanges() -> [any AsyncSequence<Void, any Error> & Sendable] { [] }
+    func releaseStore(id: UUID) throws(AccountError) {
+        switch id {
+        case unreleasable: throw .keyringStorage
+        default: logins[.saved(id)] = nil
+        }
+    }
+
+    func activeLoginChanges() -> [any AsyncSequence<Void, any Error> & Sendable] { [changes.stream.mapError { failure -> any Error in failure }] }
 
     func authenticate(id: UUID, as _: AccountIdentity?) throws(AccountError) {
         switch signsInAs {
@@ -131,8 +148,9 @@ private actor InMemoryClient: ProviderClient {
     // --- [USAGE]
 
     @Test func readingThatArrivesAfterItsOperationWasReplacedIsDropped() async throws {
-        let (calls, readUsage) = Call<UUID, AccountUsage>.held()
-        try await Running.store(["ada", "bo"], active: "ada", folder: TemporaryFolder.current.url, readUsage: { id in try await withTaskCancellationShield { try await readUsage(id) } }) { running in
+        let (calls, reply) = Call<UUID, AccountUsage>.held()
+        @Sendable func readUsage(_ id: UUID) async throws -> AccountUsage { try await withTaskCancellationShield { try await reply(id) } }
+        try await Running.store(["ada", "bo"], active: "ada", folder: TemporaryFolder.current.url, readUsage: readUsage) { running in
             let bo = try running.account("bo")
             var arrivals = calls.makeAsyncIterator()
             running.store.checkUsage(bo)
@@ -149,15 +167,13 @@ private actor InMemoryClient: ProviderClient {
     @Test func dueAccountsReadUsageTwoAtATime() async throws {
         let overlap = Mutex<(running: Int, most: Int)>((0, 0))
         let emails = (0..<8).map { index in "account-\(index)" }
-        try await Running.store(
-            emails, folder: TemporaryFolder.current.url,
-            readUsage: { _ in
-                overlap.withLock { held in held = (held.running + 1, max(held.most, held.running + 1)) }
-                try await Task.sleep(for: .milliseconds(5))
-                overlap.withLock { held in held.running -= 1 }
-                return AccountUsage(observedAt: .testEpoch)
-            }
-        ) { running in
+        @Sendable func readUsage(_: UUID) async throws -> AccountUsage {
+            overlap.withLock { held in held = (held.running + 1, max(held.most, held.running + 1)) }
+            try await Task.sleep(for: .milliseconds(5))
+            overlap.withLock { held in held.running -= 1 }
+            return AccountUsage(observedAt: .testEpoch)
+        }
+        try await Running.store(emails, folder: TemporaryFolder.current.url, readUsage: readUsage) { running in
             running.store.accounts.forEach(running.store.checkUsage)
             await Running.until { running.store.accounts.allSatisfy { model in model.running == nil } }
         }
@@ -168,22 +184,36 @@ private actor InMemoryClient: ProviderClient {
         let (pauses, pause) = Call<Duration, Void>.held()
         let reads = Mutex(0)
         let passed = AccountUsage(windows: [try RateLimitWindow(kind: .weekly, percent: 40, resetsAt: .now.addingTimeInterval(-50))], observedAt: .now.addingTimeInterval(-100))
-        try await Running.store(
-            ["ada"], active: "ada", usage: passed, clock: HeldClock(pause: pause), folder: TemporaryFolder.current.url,
-            readUsage: { _ in
-                reads.withLock { count in count += 1 }
-                throw AccountError.usageUnavailable(.claude)
-            }
-        ) { running in
+        @Sendable func readUsage(_: UUID) async throws -> AccountUsage {
+            reads.withLock { count in count += 1 }
+            throw AccountError.usageUnavailable(.claude)
+        }
+        try await Running.store(["ada"], active: "ada", usage: passed, clock: HeldClock(pause: pause), folder: TemporaryFolder.current.url, readUsage: readUsage) { running in
             running.conditions.yield(.init(displayIsAwake: true, networkIsReachable: true, savesEnergy: false))
-            let rests = await Array(
-                pauses.prefix(6).map { @Sendable pause in
-                    pause.answer()
-                    return pause.input
-                })
-            expectNoDifference(rests.filter { rest in rest < RefreshSchedule.spacing.active }, [.zero])
+            let rests = await Task.withDeadline(in: .seconds(3)) {
+                await Array(
+                    pauses.prefix(6).map { @Sendable pause in
+                        pause.answer()
+                        return pause.input
+                    })
+            }
+            expectNoDifference(rests?.filter { rest in rest < .seconds(1_700) }, [])
         }
         expectNoDifference(reads.withLock(\.self), 1)
+    }
+
+    @Test func openedMenuMovesTheNextReadForward() async throws {
+        let (pauses, pause) = Call<Duration, Void>.held()
+        try await Running.store(["ada"], active: "ada", clock: HeldClock(pause: pause), folder: TemporaryFolder.current.url) { running in
+            running.conditions.yield(.init(displayIsAwake: true, networkIsReachable: true, savesEnergy: false))
+            let rest = try #require(await pauses.first { @Sendable _ in true }?.input)
+            #expect(rest > .seconds(1_700))
+            try await Task.sleep(for: .milliseconds(50))
+            running.store.menuOpened()
+            let next = await Task.withDeadline(in: .seconds(3)) { await pauses.first { @Sendable _ in true }?.input } ?? nil
+            let rested = try #require(next)
+            #expect(rested > .seconds(170) && rested <= RefreshSchedule.spacing.active)
+        }
     }
 
     // --- [SIGN_IN]
@@ -219,6 +249,42 @@ private actor InMemoryClient: ProviderClient {
             running.store.remove(bo)
             await Running.until { running.store.accounts.count == 1 }
         }
+        expectNoDifference(AccountStore(state: folder).accounts.map(\.account.identity.email), ["ada"])
+    }
+
+    @Test func storeThatCannotBeReleasedLeavesNoOtherOneOnDisk() async throws {
+        let folder = try TemporaryFolder.current.url
+        let kept = try #require(UUID(uuidString: "00000000-0000-0000-0000-000000000001"))
+        let orphans = [kept, UUID(), UUID()]
+        let stores = orphans.map { id in folder.appending(components: "Accounts", id.uuidString, directoryHint: .isDirectory) }
+        try stores.forEach { store in try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true) }
+        let store = AccountStore(state: folder)
+        let work = Task { await store.run(clients: { [InMemoryClient([:], unreleasable: kept)] }, conditions: AsyncStream.makeStream().stream) }
+        await Running.until { store.phase.is(\.ready) }
+        expectNoDifference(stores.map { store in FileManager.default.fileExists(atPath: store.path(percentEncoded: false)) }, [true, false, false])
+        work.cancel()
+        await work.value
+    }
+
+    // --- [LIFECYCLE]
+
+    @Test func quittingSavesAccountsWhileOneWatcherStillRuns() async throws {
+        let folder = try TemporaryFolder.current.url
+        let (release, ended) = (Deferred<Void, Never>(), Deferred<Void, Never>())
+        let client = InMemoryClient([.active: SignedIn(identity: try Running.identity("ada"))])
+        let store = AccountStore(state: folder)
+        let work = Task { await store.run(clients: { [client] }, conditions: AsyncStream.makeStream().stream, shutDownWithin: .milliseconds(50)) }
+        await Running.until { store.phase.is(\.ready) }
+        await client.reportChange(answeringAfter: release)
+        try await Task.sleep(for: .milliseconds(20))
+        work.cancel()
+        Task {
+            await work.value
+            ended.resolve()
+        }
+        let quit = await Task.withDeadline(in: .seconds(3)) { await ended.outcome() } ?? nil
+        release.resolve()
+        #expect(quit != nil)
         expectNoDifference(AccountStore(state: folder).accounts.map(\.account.identity.email), ["ada"])
     }
 

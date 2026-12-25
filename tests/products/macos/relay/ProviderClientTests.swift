@@ -1,5 +1,6 @@
 internal import AsyncAlgorithms
 internal import CasePathsCore
+internal import CustomDump
 internal import Foundation
 internal import Subprocess
 internal import System
@@ -38,5 +39,17 @@ private func appears(_ file: URL) async -> Bool {
         reading.cancel()
         #expect(await reading.value[case: \.failure]?.isCancellation == true)
         #expect(await appears(home.appending(path: "ended")))
+    }
+
+    @Test func damagedActiveCodexLoginLeavesOtherAccountsWritable() async throws {
+        let home = try TemporaryFolder.current.url
+        let locations = FileLocations(state: home, environment: ["HOME": home.path(percentEncoded: false)])
+        let claims = Data(#"{"email":"ada","https://api.openai.com/auth":{"chatgpt_user_id":"ada"}}"#.utf8).base64EncodedString().replacing("=", with: "")
+        let (signedIn, saved) = (UUID(), UUID())
+        try await CodexLogin.file(in: locations.codexHome(signedIn)).write(Data(#"{"auth_mode":"chatgpt","tokens":{"id_token":"a.\#(claims).c","account_id":"org"}}"#.utf8))
+        try await CodexLogin.file(in: home.appending(path: ".codex")).write(Data(#"{"auth_mode":"chatgpt","tokens":{"account_id":"org"}}"#.utf8))
+        let login = try #require(try CodexLogin.stored(in: locations.codexHome(signedIn)).login)
+        try await CodexClient(locations: locations, environment: [:]).write(login, to: .saved(saved))
+        expectNoDifference(try CodexLogin.stored(in: locations.codexHome(saved)).login?.identity.accountID, "ada")
     }
 }

@@ -35,16 +35,17 @@ internal import Tracing
     private(set) var accounts: IdentifiedArrayOf<AccountModel> = []
     private(set) var signIn: SignInAttempt?
     private(set) var phase = Phase.restored
+    private(set) var signInsCheckedAt = Date.now
     @ObservationIgnored private var clients: [Provider: any ProviderClient] = [:]
     @ObservationIgnored private var unreadProviders = Set(Provider.allCases)
     @ObservationIgnored private var schedule = RefreshSchedule()
+    @ObservationIgnored private var wake: AsyncStream<Void>.Continuation?
     @ObservationIgnored private var saved: (records: Data?, directory: URL?) = (nil, nil)
 
     private let turns = AsyncLock(keyedBy: Provider.self)
     private let readers: AsyncLock<Never>
     private let writes = AsyncLock()
     private let saves = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-    private let delays = AsyncStream<Duration?>.makeStream(bufferingPolicy: .bufferingNewest(1))
     private let locations: FileLocations
     private let logger = Logger(label: String(reflecting: AccountStore.self))
 
@@ -80,38 +81,49 @@ internal import Tracing
     // --- [LIFECYCLE]
 
     func run(
-        clients connect: () async throws(AccountError) -> [any ProviderClient], conditions: some AsyncSequence<RefreshSchedule.Conditions, Never> & Sendable,
-        clock: any Clock<Duration> = SuspendingClock()
+        clients connect: @escaping () async throws(AccountError) -> [any ProviderClient], conditions: some AsyncSequence<RefreshSchedule.Conditions, Never> & Sendable,
+        clock: any Clock<Duration> = SuspendingClock(), shutDownWithin limit: Duration = .seconds(5)
     ) async {
         switch phase {
         case .unavailable, .connecting, .ready, .stopping: ()
         case .restored:
             phase = .connecting
-            do throws(AccountError) { clients = Dictionary(uniqueKeysWithValues: try await connect().map { client in (client.provider, client) }) } catch {
-                phase = .unavailable(error)
-                logger.error("provider clients not started", error: error)
-                return
+            let ended = Deferred<Void, Never>()
+            let work = Task(name: "Account work") {
+                await self.work(clients: connect, conditions: conditions, clock: clock)
+                ended.resolve()
             }
-            await reconcile()
-            await readActiveAccounts()
-            phase = .ready
-            await withDiscardingTaskGroup { group in
-                group.addTask(name: "Save accounts") { await self.saves.stream.forEach { _ in await self.save() } }
-                group.addTask(name: "Refresh schedule") {
-                    let due = self.delays.stream.flatMapLatest { delay in [delay].compactMap(\.self).async.compactMap { delay in try? await clock.sleep(for: delay) } }
-                    await due.forEach { _ in await self.readAccounts() }
-                }
-                group.addTask(name: "Refresh conditions") { await conditions.forEach { conditions in await self.apply(conditions) } }
-                clients.values.forEach { client in
-                    group.addTask(name: "\(client.provider) active store") {
-                        await self.observe("active store", of: client, { () async throws(AccountError) in try await client.activeLoginChanges() }, self.readActiveLocked)
-                    }
-                    group.addTask(name: "\(client.provider) switch conditions") {
-                        await self.observe("switch conditions", of: client, { await client.switchConditionChanges() }, self.checkSwitchLocked)
-                    }
-                }
+            switch await ended.outcome() {
+            case .success?: ()
+            case nil: await withTaskCancellationShield { await stop(work, within: limit) }
             }
-            await withTaskCancellationShield { await stop() }
+        }
+    }
+
+    private func work(
+        clients connect: () async throws(AccountError) -> [any ProviderClient], conditions: some AsyncSequence<RefreshSchedule.Conditions, Never> & Sendable, clock: any Clock<Duration>
+    ) async {
+        do throws(AccountError) { clients = Dictionary(uniqueKeysWithValues: try await connect().map { client in (client.provider, client) }) } catch {
+            phase = .unavailable(error)
+            logger.error("provider clients not started", error: error)
+            return
+        }
+        await reconcile()
+        await readActiveAccounts()
+        switch phase {
+        case .connecting: phase = .ready
+        case .restored, .unavailable, .ready, .stopping: return
+        }
+        await withDiscardingTaskGroup { group in
+            group.addTask(name: "Save accounts") { await self.saves.stream.forEach { _ in await self.save() } }
+            group.addTask(name: "Refresh schedule") { await AsyncStream(unfolding: { await self.nextTurn(on: clock) }).filter { @Sendable isDue in isDue }.forEach { _ in await self.readAccounts() } }
+            group.addTask(name: "Refresh conditions") { await conditions.forEach { conditions in await self.apply(conditions) } }
+            clients.values.forEach { client in
+                group.addTask(name: "\(client.provider) active store") {
+                    await self.observe("active store", of: client, { () async throws(AccountError) in try await client.activeLoginChanges() }, self.readActiveLocked)
+                }
+                group.addTask(name: "\(client.provider) switch conditions") { await self.observe("switch conditions", of: client, { await client.switchConditionChanges() }, self.checkSwitchLocked) }
+            }
         }
     }
 
@@ -140,22 +152,26 @@ internal import Tracing
             let directory = locations.accountsDirectory
             let entries = try AccountError.catching { try FileError.ifPresent(directory) { try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: []) } ?? [] }
             let orphans = Set(entries.compactMap { entry in UUID(uuidString: entry.lastPathComponent) }).subtracting(accounts.ids)
-            try await orphans.async.forEach { id async throws(AccountError) in
-                let released = await Provider.allCases.concurrentMap { provider in
-                    await self.withTurn(provider) { client in await Result { () async throws(AccountError) in try await client.releaseStore(id: id) } } ?? .failure(.cancelled)
-                }
-                _ = try released.mapCollectingErrors { result throws(AccountError) in try result.get() }
-                try locations.accountDirectory(id).remove()
-            }
-        } catch { logger.error("orphan account reconciliation failed", error: error) }
+            await orphans.sorted { first, second in first.uuidString < second.uuidString }.async.forEach { id in await deleteOrphan(id) }
+        } catch { logger.error("accounts directory read failed", error: error) }
     }
 
-    private func stop() async {
+    private func deleteOrphan(_ id: UUID) async {
+        do throws(AccountError) {
+            let released = await clients.keys.concurrentMap { provider in
+                await self.withTurn(provider) { client in await Result { () async throws(AccountError) in try await client.releaseStore(id: id) } } ?? .failure(.cancelled)
+            }
+            _ = try released.mapCollectingErrors { result throws(AccountError) in try result.get() }
+            try locations.accountDirectory(id).remove()
+        } catch { logger.error("orphan private store delete failed", error: error, metadata: ["account": "\(id, privacy: .public)"]) }
+    }
+
+    private func stop(_ work: Task<Void, Never>, within limit: Duration) async {
         phase = .stopping
         logger.notice("stopping account work")
         let connected = clients.values.map(\.self)
         clients = [:]
-        let tasks = [signIn?.task].compactMap(\.self) + accounts.compactMap(\.running?.task)
+        let tasks = [work, signIn?.task].compactMap(\.self) + accounts.compactMap(\.running?.task)
         tasks.forEach { task in task.cancel() }
         let ended = Deferred<Void, Never>()
         Task(name: "Accounts shutdown") {
@@ -163,7 +179,7 @@ internal import Tracing
             _ = await connected.concurrentMap { client in await client.shutdown() }
             ended.resolve()
         }
-        switch await Task.withDeadline(in: .seconds(5), { await ended.outcome() }) {
+        switch await Task.withDeadline(in: limit, { await ended.outcome() }) {
         case .some(.some): logger.notice("stopped account work")
         case .some(nil), nil: logger.error("account work stop exceeded deadline", error: Errno.timedOut)
         }
@@ -474,9 +490,7 @@ internal import Tracing
         switch phase {
         case .ready where accounts[id: model.id] === model && model.acceptsOperation && !unreadProviders.contains(model.provider):
             launch(.refresh, of: model, id: model.id, provider: model.provider) { [self] token in
-                _ = await Result { () async throws(AccountError) in
-                    try await readers.withLock { () async throws(AccountError) in await readUsage(of: model, token: token) }
-                }
+                _ = await Result { () async throws(AccountError) in try await readers.withLock { () async throws(AccountError) in await readUsage(of: model, token: token) } }
                 return []
             }
         default: ()
@@ -567,13 +581,24 @@ internal import Tracing
         schedule.beginRead()
         await readActiveAccounts()
         refresh(accounts)
-        reschedule()
+        schedule.endRead(at: .now)
     }
 
-    private func reschedule() {
+    func reschedule() { wake?.yield() }
+
+    private func nextTurn(on clock: any Clock<Duration>) async -> Bool? {
+        let (wakes, wake) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        self.wake = wake
         let now = Date.now
-        let reset = accounts.lazy.compactMap(\.usage?.nextReset).filter { reset in reset > now }.min()
-        delays.continuation.yield(accounts.isEmpty && !schedule.isOverdue ? nil : schedule.delay(until: reset, now: (now, .now)))
+        signInsCheckedAt = now
+        let hasReader = !accounts.isEmpty || schedule.isOverdue
+        let next = hasReader ? schedule.next(resets: accounts.compactMap(\.usage?.nextReset), signInEnds: accounts.compactMap(\.knownSignInExpiry), now: (now, .now)) : nil
+        let wakesEarly: Bool? =
+            switch next {
+            case let next?: await Task.withDeadline(in: next.wait, clock: clock) { await wakes.contains { @Sendable _ in true } }
+            case nil: await wakes.contains { @Sendable _ in true }
+            }
+        return Task.isCancelled ? nil : wakesEarly == nil && next?.reads == true
     }
 
     // --- [ARRANGEMENT]

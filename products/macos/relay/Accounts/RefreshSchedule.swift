@@ -14,6 +14,7 @@ nonisolated struct RefreshSchedule: Sendable {
     private(set) var isOverdue = false
     private var conditions = Conditions(displayIsAwake: false, networkIsReachable: false, savesEnergy: false)
     private var menu: (isVisible: Bool, openedAt: ContinuousClock.Instant?) = (false, nil)
+    private var readAt: ContinuousClock.Instant?
 
     var canRefresh: Bool { conditions.displayIsAwake && conditions.networkIsReachable }
 
@@ -29,9 +30,13 @@ nonisolated struct RefreshSchedule: Sendable {
 
     mutating func beginRead() { isOverdue = false }
 
-    func delay(until reset: Date?, now: (date: Date, instant: ContinuousClock.Instant)) -> Duration? {
-        let untilReset = reset.map { reset in Duration.seconds(reset.timeIntervalSince(now.date) + 1) }
-        return isOverdue ? .zero : canRefresh ? min(spacing(at: now.instant), untilReset ?? Self.spacing.inactive) : nil
+    mutating func endRead(at now: ContinuousClock.Instant) { readAt = now }
+
+    func next(resets: [Date], signInEnds: [Date], now: (date: Date, instant: ContinuousClock.Instant)) -> (wait: Duration, reads: Bool)? {
+        func wait(for dates: [Date]) -> Duration? { dates.filter { date in date > now.date }.min().map { date in .seconds(date.timeIntervalSince(now.date) + 1) } }
+        let rest = max(.zero, spacing(at: now.instant) - (readAt ?? now.instant).duration(to: now.instant))
+        let read = isOverdue ? .zero : canRefresh ? [rest, wait(for: resets)].compactMap(\.self).min() : nil
+        return [read.map { wait in (wait, true) }, wait(for: signInEnds).map { wait in (wait, false) }].compactMap(\.self).min { lhs, rhs in lhs.wait < rhs.wait }
     }
 
     private func spacing(at now: ContinuousClock.Instant) -> Duration {

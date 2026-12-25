@@ -35,7 +35,7 @@ private struct AccountMenuItems: View {
 
     var body: some View {
         let store = menuBar.store
-        switch model.signInPresentation(at: menuBar.signInObservedAt).cause {
+        switch model.signInPresentation(at: menuBar.store.signInsCheckedAt).cause {
         case .some: Button("Sign In") { store.signIn(model) }.disabled(!store.canSignIn(model))
         case nil: Toggle(model.isActive ? "Active Account" : "Switch to This Account", isOn: Binding(get: { model.isActive }, set: { _ in store.activate(model) })).disabled(!store.canActivate(model))
         }
@@ -173,10 +173,9 @@ struct AccountCards: View {
 
     private func confirmRemoval() async {
         switch removing {
-        case let (model, wasActive)?:
+        case (let model, let wasActive)?:
             let name = model.account.identifyingName
-            let message: LocalizedStringResource =
-                wasActive ? "Relay deletes the credential for \(name) and signs \(model.provider.tool) out." : "Relay deletes the credential for \(name)."
+            let message: LocalizedStringResource = wasActive ? "Relay deletes the credential for \(name) and signs \(model.provider.tool) out." : "Relay deletes the credential for \(name)."
             switch await overlays?.confirm("Remove Account", message: message, action: "Remove Account", role: .destructive) {
             case true? where model.isActive == wasActive && !Task.isCancelled: menuBar.store.remove(model)
             case true?, false?, nil: ()
@@ -203,7 +202,7 @@ struct AccountCard: View {
 
     var body: some View {
         let role = MeterStyle.labelRole(for: controlSize)
-        let signIn = model.signInPresentation(at: menuBar.signInObservedAt)
+        let signIn = model.signInPresentation(at: menuBar.store.signInsCheckedAt)
         VStack(alignment: .leading, spacing: theme.spacing.item) {
             header(signIn)
             HStack(alignment: .firstTextMidline, spacing: theme.spacing.md) {

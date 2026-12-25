@@ -41,6 +41,9 @@ One store owns every trigger and account state change, views call it and provide
 - Refresh checks run on menu open and every 3 minutes while visible, then every 5 minutes within 15 minutes of opening
 - Hidden menu checks run every 15 minutes until an hour after opening, then every 30 minutes, with earlier checks at scheduled resets
 - Low Power Mode, Low Data Mode and expensive networks keep hidden menu checks at 30 minutes
+- One loop waits for the next read or the next sign-in to end, and each turn listens on a wake of its own, so no request is lost between turns
+- `flatMapLatest` of `AsyncAlgorithms` 1.1.7 stays out, as it traps, hangs and ignores a sooner wait asked for behind a busy reader
+- Quitting waits five seconds at most for account work, then saves the accounts
 - Log metadata marks account ids public and emails and paths private, errors pass as `error:`, failures hold no token
 - `accounts.json` loads at launch, so the menu shows saved readings before the login shell answers
 - Failed `accounts.json` loads start no trigger and leave the file unwritten
