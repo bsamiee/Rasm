@@ -773,13 +773,7 @@ public sealed class RasterPaneHost : IPaneHost {
             ? Some(new Stylus(Fraction.Clamped(args.Pressure), Vector2.Zero, stylus.Inverted))
             : None;
 
-    private Option<Key> KeyboardPane(Option<Key> window)
-        => window.Match(
-            Some: key => Some(key).Filter(pane => _panes.Find(pane).Exists(static held => held.Window.IsSome && held.Seat.Visible)),
-            None: () => DockedKey(_changes.Ledger.KeyboardOwner) || DockedKey(_hovered));
-
-    private Option<Key> DockedKey(Option<Key> key)
-        => key.Filter(pane => _panes.Find(pane).Exists(static held => held.Window.IsNone && held.Seat.Visible));
+    private Option<Key> KeyboardPane(Option<Key> window) => window || _changes.Ledger.KeyboardOwner || _hovered;
 
     private bool Keyed(Option<Key> window, KeyEventArgs args) {
         Option<(PaneTicket Ticket, KeyName Name)> prior = _down.Find(args.Key);
