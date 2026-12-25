@@ -66,7 +66,7 @@ const follow = Effect.fnUntraced(function* (input: typeof Run.Type, agentId: str
     });
     const elapsed = Effect.map(DateTime.now, (now) => DateTime.distance(child.start, now));
     const outcome = yield* Effect.raceAll([
-        Effect.mapBoth(detached.wait(child), { onSuccess: ended, onFailure: () => `${command.label} runs on as pid ${child.pid}: this plugin copy stopped watching it, and the next one takes it over` }),
+        Effect.match(detached.wait(child), { onSuccess: ended, onFailure: () => Effect.fail(`${command.label} runs on as pid ${child.pid}: this plugin copy stopped watching it, and the next one takes it over`) }),
         Effect.flatMap(elapsed, (spent) => input.limit.pipe(Duration.subtract(spent), Duration.max(Duration.zero), Effect.sleep)).pipe(Effect.as(stopped('ended at its limit'))),
         Effect.map(OutsideCommand.quieted(child.supervisor), (lines) => stopped('ended quiet', lines)),
     ]);

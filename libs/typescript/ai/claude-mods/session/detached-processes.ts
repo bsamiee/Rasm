@@ -18,7 +18,9 @@ cat <&4 >/dev/null`;
 type Ending = Data.TaggedEnum<{ Exited: { readonly code: number; readonly end: DateTime.Utc }; Lost: object }>;
 
 const Ending = Data.taggedEnum<Ending>();
-const Child = Schema.Struct({ key: Schema.String, name: Schema.String, session: Schema.String, owner: Schema.Struct({ pid: Schema.Int, start: Schema.DateTimeUtcFromMillis }), loadId: Schema.String, pid: Schema.Int, supervisor: Schema.Int, start: Schema.DateTimeUtcFromMillis, folder: Schema.String });
+const Child = Schema.Struct({ key: Schema.String, name: Schema.String, session: Schema.String, owner: Schema.Struct({ pid: Schema.Int, start: Schema.DateTimeUtcFromMillis }), loadId: Schema.String, pid: Schema.Int, supervisor: Schema.Int, start: Schema.DateTimeUtcFromMillis, folder: Schema.String }).pipe(
+    Schema.encodeKeys({ loadId: 'copy' }),
+);
 
 class DetachedProcesses extends Context.Service<DetachedProcesses>()('@rasm/claude-mods/session/detached-processes/DetachedProcesses', {
     make: Effect.gen(function* () {
@@ -29,7 +31,8 @@ class DetachedProcesses extends Context.Service<DetachedProcesses>()('@rasm/clau
         const stored = (prefix: string) => Effect.flatMap(store.keys, (keys) => Effect.forEach(keys.filter(String.startsWith(prefix)), (held) => Effect.option(store.get(held, Child)), { concurrency: 'unbounded' })).pipe(Effect.map((held) => Array.getSomes(held.map(Option.flatten))));
         const list = Effect.flatMap(engine.session.id, (session) => stored(entry({ session, key: '' })));
         const kill = ({ pid }: Pick<typeof Child.Type, 'pid'>, signal: ChildProcess.Signal) => Effect.ignore(engine.process.run(['kill', '-s', Signal.shortName(signal), '--', `-${pid}`]), { log: 'Warn', message: `signal ${signal} to process group ${pid} failed` });
-        const stop = (child: typeof Child.Type) => kill(child, 'SIGTERM').pipe(Effect.andThen(engine.process.run(['bash', '-c', `${WAIT_FOR_EXIT}\nexec rm -rf -- "$1"`, 'bash', child.folder])), Effect.andThen(store.remove(entry(child))));
+        const release = (child: typeof Child.Type) => Effect.andThen(engine.process.run(['bash', '-c', `${WAIT_FOR_EXIT}\nexec rm -rf -- "$1"`, 'bash', child.folder]), store.remove(entry(child)));
+        const stop = (child: typeof Child.Type) => Effect.andThen(kill(child, 'SIGTERM'), release(child));
         const stopAll = Effect.forEach(stop, { concurrency: 'unbounded', discard: true });
         return {
             loadId,
@@ -100,12 +103,14 @@ printf '%s %s\\n' "$child" "$!"`,
                     spawning,
                 ),
             kill,
+            release,
             stop,
             stopSession: Effect.flatMap(list, stopAll),
             reconcile: Effect.flatMap(stored('detached/'), Array.match({ onEmpty: () => Effect.void, onNonEmpty: (held) => Effect.flatMap(ProcessTree.read, (tree) => stopAll(held.filter(({ owner }) => !Option.exists(tree.get(owner.pid), ({ started }) => DateTime.Equivalence(started, owner.start))))) })).pipe(spawning),
         };
     }),
 }) {
+    static readonly Child = Child;
     static readonly Ending = Ending;
     static readonly layer = Layer.effect(this, this.make);
 }

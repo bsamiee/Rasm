@@ -1,6 +1,6 @@
 import { Ui } from '@rasm/claude-mods/session/ui';
 import type { On, PromptPainted, RenderSurface, ToolCallResult } from 'claude-code';
-import { expect, mock, type Plugin } from 'claude-code/testing';
+import { type Engine, expect, mock, type Mounted, type Plugin } from 'claude-code/testing';
 import type { Schema } from 'effect';
 import { evaluate } from '#/sample-plugin/tests/evaluate';
 import { it } from '#/sample-plugin/tests/it';
@@ -182,12 +182,18 @@ it('draws a band of buttons that run their row, and leaves the place to a survey
 
 // --- [PANES] ---------------------------------------------------------------------------
 
+const mountInspector = async ($: Engine, surface: RenderSurface, settle: () => Promise<void>): Promise<Mounted<RenderSurface, 'Pane'>> => {
+    const drawn = await $.ui.mount(pane(surface, 'inspector'));
+    const button = await drawn.find({ key: 'mark' });
+    await (button === undefined ? drawn.unmount().then(settle) : undefined);
+    return button === undefined ? mountInspector($, surface, settle) : drawn;
+};
+
 it("draws a pane from the mod's state on every surface, redrawn as a handler changes it", async ($, on) => {
     const { settle } = mock.clock(on);
     const outcomes = await Array.fromAsync(['terminal', 'desktop', 'vscode', 'mobile'] as const, async (surface) => {
         await evaluate($, 'Label.write', 'blank');
-        await settle();
-        const drawn = await $.ui.mount(pane(surface, 'inspector'));
+        const drawn = await mountInspector($, surface, settle);
         const label = () => drawn.find({ type: 'Text' });
         const first = await label();
         await drawn.press({ key: 'mark' });
@@ -216,9 +222,8 @@ it('draws the engine in place of a row that fails, and logs a failed row or hand
     });
     const { settle } = mock.clock(on);
     await evaluate($, 'Label.read');
-    await settle();
+    const shown = await mountInspector($, 'terminal', settle);
     const broken = await $.ui.mount(pane('terminal', 'broken'));
-    const shown = await $.ui.mount(pane('terminal', 'inspector'));
     await shown.press({ key: 'break' });
 
     expect(await broken.findAll({ type: 'Text' })).toStrictEqual([]);

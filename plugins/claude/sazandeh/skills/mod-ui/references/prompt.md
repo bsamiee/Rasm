@@ -18,11 +18,11 @@ Rows and cells around the prompt draw from `render` rows over the one state valu
 `Ui.band` holds rows of labels any hook sets, for a mod with no drawing of its own:
 
 ```ts
-const render = { state: Stream.make(true), AbovePrompt: (e, state, next) => Ui.use(({ band }) => band.row(e, state, next)) } satisfies Render<boolean, Ui>;
-const ask = (id: string) => Ui.use(({ band }) => band.set('approvals', { [id]: { label: `approve ${id}`, onPress: approve(id) } }));
+const ask = (id: string) => Ui.use(({ band }) => band('approvals', { [id]: { label: `approve ${id}`, onPress: approve(id) } }));
 ```
 
-- `band.set(group, rows)` replaces a group whole, `{}` clears it, and `band.row` draws every group as Buttons, yielding to a survey
+- `band(group, rows)` replaces a group whole, `{}` clears it, and every group draws as Buttons with nothing else declared, yielding to a survey
+- An `AbovePrompt` row of the mod draws around them, as its `next()` answers those Buttons
 - Each new row key raises an OS notification and takes it back when the row goes, so it suits asks the person returns to
 - `onPress` keeps the services of the hook that set the row, and its failure logs `message="element handler failed"`
 - Standing rows of state are render rows, which draw any element and raise no notification

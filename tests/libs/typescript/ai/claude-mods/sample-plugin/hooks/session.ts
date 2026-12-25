@@ -83,7 +83,7 @@ const session = {
         open: panes.open,
         embolden: draft.paint(({ text }) => [{ start: 0, end: text.length, bold: true }]),
         band: (rows: Record.ReadonlyRecord<string, string>) =>
-            band.set(
+            band(
                 'colors',
                 Record.map(rows, (label) => ({ label, onPress: Label.write(`pressed ${label}`) })),
             ),

@@ -16,23 +16,22 @@ import { ToolCalls } from '#/session/tool-calls';
 
 const COLLATOR = new Intl.Collator(undefined, { numeric: true });
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const parser = Layer.unwrap(
+    Effect.gen(function* () {
+        const [engine, fs, path] = yield* Effect.all([Engine, FileSystem.FileSystem, Path.Path]);
+        const module = yield* Effect.flatMap(fs.readFile(path.join(engine.plugin.root, ModLayout.parser)), engine.wasm.compile);
+        return Shell.layer({ processor: getProcessor(module) });
+    }),
+);
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class Bash extends Context.Service<Bash>()('@rasm/claude-mods/session/bash', {
     make: Effect.gen(function* () {
         const [engine, fs, processes, path, random] = yield* Effect.all([Engine, FileSystem.FileSystem, ChildProcessSpawner.ChildProcessSpawner, Path.Path, SecureRandom.SecureRandom]);
-        const [{ stdout }, plugin, sessionId, shell] = yield* Effect.all(
-            [
-                run(['env', '-0'], { extendEnv: false }),
-                Config.all({ data: Config.String('CLAUDE_PLUGIN_DATA'), pid: Config.String('CLAUDE_PID') }),
-                engine.session.id,
-                fs.readFile(path.join(engine.plugin.root, ModLayout.parser)).pipe(
-                    Effect.flatMap(engine.wasm.compile),
-                    Effect.flatMap((module) => Shell.make({ processor: getProcessor(module) })),
-                ),
-            ],
-            { concurrency: 'unbounded' },
-        );
+        const [{ stdout }, plugin, sessionId, shell] = yield* Effect.all([run(['env', '-0'], { extendEnv: false }), Config.all({ data: Config.String('CLAUDE_PLUGIN_DATA'), pid: Config.String('CLAUDE_PID') }), engine.session.id, Shell], { concurrency: 'unbounded' });
         const variables = Record.fromEntries(
             Array.filterMap(
                 stdout.split('\0'),
@@ -127,7 +126,7 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-mods/session/bash', {
         };
     }),
 }) {
-    static readonly layer = Layer.effect(
+    static readonly layerNoDeps = Layer.effect(
         ToolCalls.Commands,
         Bash.useSync(
             ({ effects }) =>
@@ -135,6 +134,7 @@ class Bash extends Context.Service<Bash>()('@rasm/claude-mods/session/bash', {
                     Effect.catchCause(effects(command, agentId), (cause) => Effect.as(Effect.logWarning('command unread', cause), { programs: [], changes: [] })),
         ),
     ).pipe(Layer.provideMerge(Layer.effect(this, this.make)));
+    static readonly layer = this.layerNoDeps.pipe(Layer.provide(parser));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

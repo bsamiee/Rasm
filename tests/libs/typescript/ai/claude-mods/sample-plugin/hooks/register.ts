@@ -50,7 +50,6 @@ function register(on: On, options: PluginOptions) {
         agents: { colors: { description: 'Names colors', prompt: 'Name a color.', tools: ['Read', 'double'], isOffered: false } },
         render: {
             state: Stream.unwrap(Label.useSync(SubscriptionRef.changes)),
-            AbovePrompt: (e, state, next) => Ui.use(({ band }) => band.row(e, state, next)),
             Placed: (_, state) => Effect.succeed(ModElement.Text({ children: state })),
             Pane: {
                 broken: { title: 'Broken', draw: () => broken('drawing') },

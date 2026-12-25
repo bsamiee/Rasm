@@ -29,7 +29,7 @@ Each call sends one message, picked by who reads it, how long it lasts, and whet
 | :-----: | :------------------------------ | :------- | :--------------------------------------- | :-------------------------------------------- |
 |  [01]   | `Ui.toast(text, options)`       | Person   | 4 s, hover holds, click removes          | Outcome nobody acts on                        |
 |  [02]   | `Ui.notify(key, text, options)` | Person   | OS banner until `Option.none()` for key  | Ask or alarm for a person who may be away     |
-|  [03]   | `Ui.band.set(group, rows)`      | Person   | Until the group's rows go                | Row the person presses, one notification each |
+|  [03]   | `Ui.band(group, rows)`          | Person   | Until the group's rows go                | Row the person presses, one notification each |
 |  [04]   | `ui.log(text)`            | Person   | Transcript row, debug log with no screen | Outcome worth scrolling back to               |
 |  [05]   | `Engine.session.append(text, agentId)`  | Model    | Next request of its loop                 | Fact for an agent, busy or idle               |
 |  [06]   | `Engine.session.send(text, agentId)`    | Model    | Starts a turn, queued behind a busy one  | Work an agent must start now                  |

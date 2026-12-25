@@ -214,16 +214,7 @@ function makeUi<S, R>($: EngineInterface, { render, theme }: { readonly render: 
                     );
                 },
             },
-            band: {
-                set: setBand,
-                row: (e: Frozen<RenderInput<'AbovePrompt'>>, _state: unknown, next: () => Effect.Effect<RenderElement, ModError>): Effect.Effect<ModElement | RenderElement, ModError> =>
-                    Effect.flatMap(Ref.get(bandRows), (groups): Effect.Effect<ModElement | RenderElement, ModError> =>
-                        Array.match(e.props.hasSurvey ? [] : Record.toEntries(Record.fromEntries(Record.values(groups).flatMap(Record.toEntries))), {
-                            onEmpty: next,
-                            onNonEmpty: (rows) => Effect.succeed(ModElement.Box({ flexDirection: 'column', children: rows.map(([key, { label, onPress }]) => ModElement.Button({ key, label, onPress: () => onPress })) })),
-                        }),
-                    ),
-            },
+            band: setBand,
             toast: (text: Option.Option<string>, options?: ToastOptions) =>
                 Effect.sync(() => {
                     $.ui.toast(Option.getOrUndefined(text), options);
@@ -282,6 +273,13 @@ function makeUi<S, R>($: EngineInterface, { render, theme }: { readonly render: 
                 Effect.catchCause((cause) => Effect.logWarning('render state stream failed', cause)),
                 Effect.forkScoped,
             );
+            const drawBand = (e: Frozen<RenderInput<'AbovePrompt'>>, proceed: Effect.Effect<RenderElement, ModError>) =>
+                Effect.flatMap(Ref.get(bandRows), (groups) =>
+                    Array.match(e.props.hasSurvey ? [] : Record.toEntries(Record.fromEntries(Record.values(groups).flatMap(Record.toEntries))), {
+                        onEmpty: () => proceed,
+                        onNonEmpty: (rows) => Effect.succeed(lowerElement<R>($.ui.resolve(e), run, ModElement.Box({ flexDirection: 'column', children: rows.map(([key, { label, onPress }]) => ModElement.Button({ key, label, onPress: () => onPress })) }))),
+                    }),
+                );
             const drawRow = <C extends RenderComponent>(row: { readonly [K in C]?: Row<K, S, R> }[C], e: Frozen<RenderInput<C>>, proceed: (input: Frozen<RenderInput<C>>) => Effect.Effect<RenderElement, ModError>) =>
                 Effect.flatMap(Ref.get(latest), (held) => {
                     const onward: Parameters<Row<C, S, R>>[2] = (rewrite) => proceed(rewrite === undefined ? e : { ...e, props: { ...e.props, ...rewrite } });
@@ -298,6 +296,7 @@ function makeUi<S, R>($: EngineInterface, { render, theme }: { readonly render: 
                 draw: (e: Frozen<RenderInput>, proceed: (input: Frozen<RenderInput>) => Effect.Effect<RenderElement, ModError>) =>
                     Match.value(e).pipe(
                         Match.discriminators('component')({
+                            AbovePrompt: (above) => drawRow(render?.AbovePrompt, above, (input) => drawBand(input, proceed(input))),
                             Backdrop: (scene) => drawRow(scene.props.plugin === plugin ? render?.Backdrop?.[scene.props.scene]?.draw : undefined, scene, proceed),
                             Pane: (pane) => Effect.ensuring(drawRow(render?.Pane?.[pane.requestId]?.draw, pane, proceed), PubSub.publish(drawn, pane.requestId)),
                             Placed: (placed) => {

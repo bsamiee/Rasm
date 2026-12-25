@@ -54,7 +54,7 @@ function registerMod<A, S>(on: On, options: PluginOptions, mod: Mod<A, S>): void
     on('agent.offer', { agent: named(String.raw`[A-Za-z0-9_\-]+:`, Record.keys(agents)) }, ($, e, next) => runHook($, mod, next, (proceed) => Dispatch.use(({ isPrivateAgent }) => (isPrivateAgent(e.agent) && next.origin.plugin !== $.plugin.name ? Effect.succeed({ isOffered: false }) : proceed(e))))).catch(() => ({
         isOffered: false,
     }));
-    on('ui.render', { component: render === undefined ? [] : Struct.keys(Struct.omit(render, ['state'])) }, ($, e, next) => runHook($, mod, next, (proceed) => Dispatch.use(({ draw }) => draw(e, proceed))));
+    on('ui.render', { component: [...(render === undefined ? [] : Struct.keys(Struct.omit(render, ['state']))), 'AbovePrompt'] }, ($, e, next) => runHook($, mod, next, (proceed) => Dispatch.use(({ draw }) => draw(e, proceed))));
     on('ui.pointer', { scene: Record.keys(render?.Backdrop ?? {}) }, ($, e, next) =>
         runHook($, mod, next, (proceed) =>
             Effect.andThen(

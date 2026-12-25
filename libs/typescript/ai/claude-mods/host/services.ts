@@ -16,7 +16,6 @@ const CHUNK_LIMIT = ByteSize.toNumberUnsafe(ModLayout.limits.transfer);
 const EMPTY_FILE_INFO = { ...Struct.Record(['atime', 'birthtime', 'ino', 'nlink', 'uid', 'gid', 'rdev', 'blksize', 'blocks'], Option.none()), dev: 0n, mode: 0 };
 const ENCODER = new TextEncoder();
 const KINDS = { file: 'File', dir: 'Directory', other: 'Unknown' } as const satisfies Record<FsStat['kind'], FileSystem.File.Type>;
-const NULL_BODY_STATUSES: ReadonlySet<number> = new Set([204, 205, 304]);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -131,6 +130,10 @@ function hostServices($: EngineInterface, pluginOptions: PluginOptions) {
                 FormData: ({ formData }) =>
                     isFormData(formData)
                         ? Effect.try({ try: () => new FormDataEncoder(formData), catch: encodeError }).pipe(
+                              Effect.filterOrFail(
+                                  ({ contentLength = 0 }) => globalThis.Number(contentLength) <= CHUNK_LIMIT,
+                                  ({ contentLength }) => encodeError(new RangeError(`form of ${contentLength} bytes, over the ${ByteSize.format(ModLayout.limits.transfer)} a request holds`)),
+                              ),
                               Effect.flatMap((encoder) =>
                                   Stream.fromAsyncIterable(encoder.encode(), encodeError).pipe(
                                       Stream.mkUint8Array,
@@ -151,7 +154,7 @@ function hostServices($: EngineInterface, pluginOptions: PluginOptions) {
             const pieces = yield* Stream.runCollect(Stream.map(Stream.fromAsyncIterable(feed, transportError), decodeBytesPiece));
             const { status, headers } = yield* Effect.tryPromise({ try: () => feed.result, catch: transportError });
             const options = { status, headers, cookies: Cookies.fromSetCookie(headers['set-cookie'] ?? []) };
-            return HttpServerResponse.toClientResponse(NULL_BODY_STATUSES.has(status) ? HttpServerResponse.empty(options) : HttpServerResponse.stream(Stream.fromIterable(pieces), options), { request });
+            return HttpServerResponse.toClientResponse(HttpServerResponse.stream(Stream.fromIterable(pieces), options), { request });
         }),
     );
     const spawner = ChildProcessSpawner.make(

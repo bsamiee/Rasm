@@ -101,3 +101,10 @@ it('leaves a lock a later owner took over as its first owner releases it', async
     expect(await evaluate($, 'Lease.take', 'first', true)).toStrictEqual({ value: true });
     expect(await evaluate($, 'Lease.read')).toStrictEqual(some(later));
 });
+
+it('finds a detached program an earlier version of the mod stored', async ($, on) => {
+    on('session.id', () => ({ value: 's1' }));
+    mock.store(on, { 'detached/s1/worker': { key: 'worker', name: 'build', session: 's1', owner: { pid: 1, start: 0 }, copy: 'earlier', pid: 2, supervisor: 3, start: 0, folder: '/runs/worker' } });
+
+    expect(await evaluate($, 'DetachedProcesses.find', 'worker')).toMatchObject({ value: { _tag: 'Some', value: { key: 'worker', loadId: 'earlier', pid: 2 } } });
+});

@@ -1,10 +1,12 @@
 import { expect, layer } from '@effect/vitest';
-import { DateTime, Effect, FileSystem, Path, Schema } from 'effect';
+import { ProcessTree } from '@rasm/process/tree';
+import { Boolean, DateTime, Effect, FileSystem, Option, Path, Schedule, Schema } from 'effect';
 import { HeadlessSession } from '#/headless-session';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const evaluate = (operation: string, ...args: readonly Schema.Json[]) => HeadlessSession.use((session) => session.evaluate(operation, ...args));
+const decodeFailed = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.Struct({ message: Schema.String, pid: Schema.Int }) }));
 const decodeId = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.String }));
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -21,10 +23,13 @@ layer(HeadlessSession.layer({ plugin: 'shell-plugin' }), { excludeTestServices: 
     );
 
     it.effect(
-        "sources the session's newest shell snapshot, then its hooks by number, before a command",
+        "sources the session's newest shell snapshot, its launch file, then its hooks by number before a command, and probes them once",
         Effect.fnUntraced(function* () {
-            const [fs, path, { folder }] = yield* Effect.all([FileSystem.FileSystem, Path.Path, HeadlessSession]);
-            const { value } = yield* evaluate('Engine.id').pipe(Effect.flatMap(decodeId));
+            const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+            const folder = yield* fs.makeTempDirectoryScoped();
+            const launch = path.join(folder, 'launch.sh');
+            const session = yield* HeadlessSession.make({ plugin: 'shell-plugin', home: folder, env: { CLAUDE_ENV_FILE: launch } });
+            const { value } = yield* session.evaluate('Engine.id').pipe(Effect.flatMap(decodeId));
             const snapshots = path.join(folder, 'config', 'shell-snapshots');
             const hooks = path.join(folder, 'config', 'session-env', value);
             const tomorrow = yield* Effect.map(DateTime.now, DateTime.add({ days: 1 }));
@@ -34,6 +39,7 @@ layer(HeadlessSession.layer({ plugin: 'shell-plugin' }), { excludeTestServices: 
                 [
                     [path.join(snapshots, 'snapshot-sh-2.sh'), 'newest'],
                     [path.join(snapshots, 'snapshot-sh-9.sh'), 'older'],
+                    [launch, 'launch'],
                     [path.join(hooks, '3-hook-10.sh'), 'tenth'],
                     [path.join(hooks, '3-hook-2.sh'), 'second'],
                 ] as const,
@@ -41,7 +47,8 @@ layer(HeadlessSession.layer({ plugin: 'shell-plugin' }), { excludeTestServices: 
             );
             yield* fs.utimes(path.join(snapshots, 'snapshot-sh-2.sh'), later, later);
 
-            expect(yield* evaluate('Bash.run', 'printenv ORDER')).toStrictEqual({ value: { code: 0, stdout: ' newest second tenth\n' } });
+            expect(yield* session.evaluate('Bash.run', 'printenv ORDER')).toStrictEqual({ value: { code: 0, stdout: ' newest launch second tenth\n' } });
+            expect(yield* session.evaluate('Bash.spawnsOfSecond', 'true')).toStrictEqual({ value: 1 });
         }),
     );
 
@@ -88,14 +95,11 @@ layer(HeadlessSession.layer({ plugin: 'shell-plugin' }), { excludeTestServices: 
     it.effect(
         'fails a command whose child the host names no process id for, leaving no child behind',
         Effect.fnUntraced(function* () {
-            const [fs, path, { folder }] = yield* Effect.all([FileSystem.FileSystem, Path.Path, HeadlessSession]);
-            const late = path.join(folder, 'late');
+            const { value } = yield* evaluate('Bash.runUnnamed', 'sleep 30').pipe(Effect.flatMap(decodeFailed));
+            const isRunning = Effect.map(ProcessTree.read, (tree) => Option.isSome(tree.get(value.pid)));
 
-            expect(yield* evaluate('Bash.runUnnamed', `sh -c 'sleep 0.3; echo late > ${late}'`)).toMatchObject({ failure: { _tag: 'Unknown', description: 'missing child process id' } });
-
-            yield* Effect.sleep('600 millis');
-
-            expect(yield* fs.exists(late)).toBe(false);
+            expect(value.message).toContain('missing child process id');
+            expect(yield* isRunning.pipe(Effect.repeat({ until: Boolean.not, schedule: Schedule.spaced('20 millis') }), Effect.timeout('10 seconds'))).toBe(false);
         }),
     );
 });

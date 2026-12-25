@@ -136,10 +136,9 @@ it('names detached work to the host, and prints why it failed', async ($, on) =>
     expect(events.entries).toStrictEqual([{ label: 'sync' }, { text: 'sync failed: colors unread' }]);
 });
 
-it('takes a label the model answers only where it was offered', async ($, on) => {
-    const answers = ['warm', 'WARM'].values();
-    on('model.classify', () => ({ value: answers.next().value }));
-    const classify = () => evaluate($, 'Engine.classify', 'orange', ['cool', 'warm']);
+it('takes a label the model asked for answers only where it was offered', async ($, on) => {
+    on('model.classify', (_, { options }) => ({ value: options?.model === 'haiku' ? 'warm' : 'WARM' }));
+    const classify = (options: { readonly model?: string }) => evaluate($, 'Engine.classify', 'orange', ['cool', 'warm'], options);
 
-    expect([await classify(), await classify()]).toStrictEqual([{ value: { _id: 'Option', _tag: 'Some', value: 'warm' } }, { value: UNSET }]);
+    expect([await classify({ model: 'haiku' }), await classify({})]).toStrictEqual([{ value: { _id: 'Option', _tag: 'Some', value: 'warm' } }, { value: UNSET }]);
 });

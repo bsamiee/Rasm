@@ -1,4 +1,4 @@
-import type { AgentCallArgs, AgentInfo, AgentSpawnArgs, Args, CommandSpec, EngineInterface, EventName, FsAncestorsRequest, FsBytes, FsStatOptions, Frozen, ModelCompleteRequest, ModelForkRequest, ProcessRunInit, SessionUsageArgs, SettingsSource, ToolSpec } from 'claude-code';
+import type { AgentCallArgs, AgentInfo, AgentSpawnArgs, Args, ClassifyOptions, CommandSpec, EngineInterface, EventName, FsAncestorsRequest, FsBytes, FsStatOptions, Frozen, ModelCompleteRequest, ModelForkRequest, ProcessRunInit, SessionUsageArgs, SettingsSource, ToolSpec } from 'claude-code';
 import { Array, Boolean, ByteSize, Cause, Channel, Config, ConfigProvider, Effect, FiberSet, Formatter, flow, HashSet, Option, Predicate, PubSub, Record, Ref, Schema, Struct, SubscriptionRef } from 'effect';
 import { ModError } from '#/errors';
 import { call } from '#/host/call';
@@ -82,8 +82,7 @@ function makeEngine(
         const registeredAgents = yield* registerAll<AgentSpec, Awaited<ReturnType<typeof $.agent.register>>, string>('agent.register', agents, (name, spec) => $.agent.register({ ...spec, name, ...(spec.tools !== undefined && { tools: spec.tools.map((tool) => registeredTools[tool] ?? tool) }) }), Struct.get('agent'));
         const spawn = (args: AgentSpawnArgs) => {
             const { subagentType, name = 'agent' } = args;
-            const spawned = call('agent.spawn', subagentType ?? name, () => $.agent.spawn({ ...args, ...(subagentType !== undefined && { subagentType: registeredAgents[subagentType] ?? subagentType }) }));
-            return Effect.flatMap(spawned, ({ agentId, model }) => (agentId === undefined ? ModError.of({ _tag: 'InvalidReply', detail: 'no agent id' }, subagentType ?? name) : Effect.succeed({ agentId, model })));
+            return call('agent.spawn', subagentType ?? name, () => $.agent.spawn({ ...args, ...(subagentType !== undefined && { subagentType: registeredAgents[subagentType] ?? subagentType }) }));
         };
         return {
             completions,
@@ -133,6 +132,7 @@ function makeEngine(
                     run: Effect.fnUntraced(function* (args: AgentSpawnArgs) {
                         const ended = yield* PubSub.subscribe(completions);
                         const { agentId, model } = yield* spawn(args);
+                        yield* agentId === undefined ? ModError.of({ _tag: 'InvalidReply', detail: 'no agent id' }, args.subagentType ?? 'agent') : Effect.void;
                         const { answer, reason } = yield* PubSub.take(ended).pipe(Effect.repeat({ until: (turn) => turn.agentId === agentId }));
                         return { agentId, model, answer, reason };
                     }, Effect.scoped),
@@ -170,9 +170,9 @@ function makeEngine(
                     complete: (request: ModelRequest) => call('model.complete', request.model ?? 'main', (signal) => $.model.complete(request, { signal })),
                     stream: (request: ModelRequest) => Channel.unwrap(Effect.map(Effect.abortSignal, (signal) => Channel.fromAsyncIterable($.model.stream(request, { signal }), ModError.from({ _tag: 'Failed', event: 'model.complete' }, request.model ?? 'main')))),
                     fork: (request: ModelForkRequest) => call('model.fork', 'main', (signal) => $.model.fork(request, { signal })),
-                    classify: <const L extends readonly [string, string, ...string[]]>(text: string, labels: L) =>
+                    classify: <const L extends readonly [string, string, ...string[]]>(text: string, labels: L, options?: ClassifyOptions) =>
                         Effect.map(
-                            call('model.classify', labels.join(', '), () => $.model.classify(text, labels)),
+                            call('model.classify', labels.join(', '), () => $.model.classify(text, labels, options)),
                             (picked) => Array.findFirst<L[number]>(labels, (label) => label === picked),
                         ),
                 },
