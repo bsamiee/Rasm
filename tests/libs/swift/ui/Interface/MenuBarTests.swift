@@ -10,6 +10,13 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct MenuBarTests {
+    @Test(arguments: [
+        (true, Duration?.some(.seconds(2)), SessionAnswer.close), (false, .seconds(2), .open), (false, nil, .open), (true, nil, .close), (false, .milliseconds(20), .keep), (true, .milliseconds(20), .keep),
+        (false, .milliseconds(500), .open)
+    ]) func onePressOfAStatusItemGetsOneAnswer(isPresented: Bool, sinceChange: Duration?, answer: SessionAnswer) {
+        #expect(SessionAnswer(isPresented: isPresented, sinceChange: sinceChange, pressLength: .milliseconds(500)) == answer)
+    }
+
     @Test func statusItemVisibilityProbeClassifiesAllStatesAndNegativeXDisplays() {
         let pid: pid_t = 9001
         let leftDisplayStrip = DisplayMenuBarStrip(displayID: 2, quartzRect: CGRect(x: -1920, y: 0, width: 1920, height: 24))

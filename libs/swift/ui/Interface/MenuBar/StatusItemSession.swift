@@ -56,6 +56,21 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
     }
 }
 
+enum SessionAnswer: Equatable {
+    case open
+    case close
+    case keep
+
+    init(isPresented: Bool, sinceChange elapsed: Duration?, pressLength: Duration) {
+        self =
+            switch (isPresented, elapsed) {
+            case (_, let elapsed?) where elapsed < pressLength: .keep
+            case (true, _): .close
+            case (false, _): .open
+            }
+    }
+}
+
 @MainActor @Observable public final class StatusItemSession<Content: View>: NSObject, @MainActor NSStatusItemExpandedInterfaceDelegate {
     private enum PrimaryAction {
         case panel(SurfacePanel<Content>)
@@ -87,6 +102,7 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
     @ObservationIgnored private var closingClickMonitor: EventMonitor?
     @ObservationIgnored private var observers: [NotificationCenter.ObservationToken] = []
     @ObservationIgnored private var activeContextMenu: NSMenu?
+    @ObservationIgnored private var changedAt: ContinuousClock.Instant?
     private var trackingMenus: Set<NSMenu> = []
     @ObservationIgnored private var presentationTask: Task<Void, Never>?
 
@@ -318,9 +334,11 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
     }
 
     public func statusItem(_ statusItem: NSStatusItem, didBegin _: NSStatusItemExpandedInterfaceSession) {
-        switch self.statusItem {
-        case let installed? where installed === statusItem: togglePanel()
-        default: break
+        let answer = SessionAnswer(isPresented: isPresented, sinceChange: changedAt.map { $0.duration(to: .now) }, pressLength: .seconds(NSEvent.doubleClickInterval))
+        switch self.statusItem === statusItem ? answer : .keep {
+        case .open: showPanel()
+        case .close: dismissPanel()
+        case .keep: break
         }
         (isPresented ? nil : statusItem.expandedInterfaceSession)?.cancel()
     }
@@ -333,6 +351,7 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
     }
 
     private func panelPresentationChanged(_ showing: Bool) {
+        changedAt = .now
         setHighlight(showing)
         closingClickMonitor.take()?.cancel()
         closingClickMonitor = showing ? .global(matching: .leftMouseDown) { [weak self] event in self?.closePanel(for: event) } : nil
