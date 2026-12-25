@@ -4,7 +4,7 @@ import { Gradient } from '@rasm/color/gradient';
 import { Pigment } from '@rasm/color/spectral/pigment';
 import { spaces } from 'colorjs.io/fn';
 import { constrain } from 'colorjs.io/src/angles.js';
-import { Array, Option } from 'effect';
+import { Array, Option, Schema } from 'effect';
 import { deviations } from '#/deviations';
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -71,5 +71,18 @@ describe(Gradient, () => {
     ])('spaces $name from black to white a quarter of OKLab lightness apart, however its positions are eased', ({ sampled }) => {
         const lightness = [Gradient.linear([Color.black, Color.white]), Gradient.linear([Color.black, Color.white]).eased((position) => position ** 2)].map((gradient) => sampled(gradient).map((color) => color.to(spaces.OKLab).coords[0]));
         lightness.forEach((levels) => assert.deepStrictEqual(deviations(levels, [0, 0.25, 0.5, 0.75, 1], 1e-3), []));
+    });
+
+    it.prop('gives each color of a gradient with hard stops once, whatever number it has and wherever they lie', { stops: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 9 })), lead: Schema.Finite.check(Schema.isBetween({ minimum: 0.1, maximum: 0.9 })) }, ({ stops, lead }) => {
+        const banded = Gradient.linear([Color.black, Color.white]).eased((position) => Math.floor(position * stops + lead) / stops);
+        const levels = banded.samples(stops + 1).map((color) => color.to(spaces.OKLab).coords[0]);
+        assert.deepStrictEqual(
+            deviations(
+                levels,
+                Array.makeBy(stops + 1, (stop) => stop / stops),
+                1e-3,
+            ),
+            [],
+        );
     });
 });
