@@ -6828,6 +6828,9 @@ importers:
       '@rasm/testing':
         specifier: workspace:*
         version: link:../../../../support/typescript/testing
+      '@rasm/web-effects':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/web/effects
       '@rasm/web-media':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/web/media

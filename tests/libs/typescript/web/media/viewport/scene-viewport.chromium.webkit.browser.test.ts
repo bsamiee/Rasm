@@ -6,7 +6,8 @@ import { nextFrame } from '@rasm/testing/web/next-frame';
 import { openCase } from '@rasm/testing/web/open-case';
 import { pixelsOf } from '@rasm/testing/web/pixels-of';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
-import { Array, Effect, Equal, Order } from 'effect';
+import { Pacing } from '@rasm/web-effects/pacing';
+import { Array, Effect, Equal, Order, Record } from 'effect';
 import { expect, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { SceneViewportCases } from '#/viewport/scene-viewport.cases';
@@ -37,7 +38,9 @@ const heldClock = Effect.gen(function* () {
 });
 
 const open = Effect.fnUntraced(function* (state: Exclude<keyof typeof SceneViewportCases, 'failing'>, style = '') {
-    const driver = yield* openCase(SceneViewportCases[state], { width: SIDE, height: SIDE, style: `display: grid; block-size: ${SIDE}px; ${style}` });
+    const tiers = yield* Pacing.Tiers;
+    const sharpAtAnyPressure = Record.map(tiers, () => tiers.nominal);
+    const driver = yield* openCase(SceneViewportCases[state], { width: SIDE, height: SIDE, style: `display: grid; block-size: ${SIDE}px; ${style}` }).pipe(Effect.provideService(Pacing.Tiers, sharpAtAnyPressure));
     const canvas = () => page.getByRole('img').element();
     const loaded = Effect.promise(() => vi.waitUntil(() => driver.container.querySelector("[data-status='loaded']"), { timeout: 20_000 }));
     const center = Effect.suspend(() => pixelsOf(canvas())).pipe(Effect.map(({ at }) => at(SIDE / 2, SIDE / 3)));
