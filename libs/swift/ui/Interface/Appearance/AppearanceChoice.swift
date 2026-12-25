@@ -1,4 +1,5 @@
 internal import AppKit
+public import Foundation
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
