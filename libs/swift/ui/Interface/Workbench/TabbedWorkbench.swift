@@ -346,7 +346,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
                     switch next {
                     case let target?:
                         focusedTabControl = .tab(target)
-                        select(target, in: pane)
+                        $layout.commit(layout.selecting(target, in: pane))
                         return true
                     case nil: return false
                     }
