@@ -35,7 +35,7 @@ actor CodexClient: ProviderClient {
     private let locations: FileLocations
     private let environment: [Environment.Key: String]
     private let logger = Logger(label: String(reflecting: CodexClient.self))
-    private var servers: [URL: (connection: Connection<CodexProtocol.Method, AccountError>, task: Task<Void, Never>, login: Data?, executable: Inode)] = [:]
+    private var servers: [URL: (connection: Connection<AccountError>, task: Task<Void, Never>, login: Data?, executable: Inode)] = [:]
     private var storesLoginInFile = false
 
     init(locations: FileLocations, environment: [Environment.Key: String]) {
@@ -98,7 +98,7 @@ actor CodexClient: ProviderClient {
 
     func checkSwitch() async throws(AccountError) {
         storesLoginInFile = false
-        let response = try await connection(for: activeHome).request(.configRead, params: CodexProtocol.ConfigReadParams(includeLayers: false), returning: CodexProtocol.EffectiveConfig.self)
+        let response = try await connection(for: activeHome).request(.configRead, .init(includeLayers: false))
         let store = response.config.cliAuthCredentialsStore ?? .known(.file)
         switch (store, response.config.forcedChatgptWorkspaceId) {
         case (.known(.file), nil): storesLoginInFile = true
@@ -125,7 +125,7 @@ actor CodexClient: ProviderClient {
             value = try await AccountError.withCleanup(work) { () async throws(AccountError) in try await daemon("start", executable: executable, within: Self.daemonLimit, overrides: overrides) }
         }
         let expected = try read(.active).login?.identity
-        let held = try await connection(for: activeHome).request(.accountRead, params: CodexProtocol.AccountReadParams(refreshToken: false), returning: CodexProtocol.AccountRead.self)
+        let held = try await connection(for: activeHome).request(.accountRead, .init(refreshToken: false))
         return switch expected.map(held.holds) {
         case false?: throw AccountError.otherAccountActive(Self.provider, held: held.account?.email)
         case true?, nil: value
@@ -165,8 +165,8 @@ actor CodexClient: ProviderClient {
         let connection = try await connection(for: home)
         defer { await withTaskCancellationShield { await stopServer(home) } }
         let signedIn: Void? = try await Task.withDeadline(in: Self.signInLimit) { () async throws(AccountError) in
-            let completions = connection.subscribe(.accountLoginCompleted, to: CodexProtocol.LoginCompleted.self)
-            let started = try await connection.request(.accountLoginStart, params: CodexProtocol.LoginStartParams(), returning: CodexProtocol.LoginStarted.self)
+            let completions = connection.subscribe(to: .accountLoginCompleted)
+            let started = try await connection.request(.accountLoginStart, .init())
             do throws(AccountError) {
                 let page: URL =
                     switch started.authUrl {
@@ -185,7 +185,7 @@ actor CodexClient: ProviderClient {
             } catch {
                 let refusal = await withTaskCancellationShield { () async -> AccountError? in
                     do throws(AccountError) {
-                        _ = try await connection.request(.accountLoginCancel, params: CodexProtocol.LoginCancelParams(loginId: started.loginId))
+                        _ = try await connection.request(.accountLoginCancel, .init(loginId: started.loginId))
                         return nil
                     } catch { return error }
                 }
@@ -212,16 +212,12 @@ actor CodexClient: ProviderClient {
         _ = try read(store).login(of: account, in: store)
         let connection = try await connection(for: home(of: store))
         let state: @Sendable (Bool) async -> CodexProtocol.AccountRead? = { refreshToken in
-            await Result { () async throws(AccountError) in
-                try await connection.request(.accountRead, params: CodexProtocol.AccountReadParams(refreshToken: refreshToken), returning: CodexProtocol.AccountRead.self)
-            }[case: \.success]
+            await Result { () async throws(AccountError) in try await connection.request(.accountRead, .init(refreshToken: refreshToken)) }[case: \.success]
         }
         return { () async throws(AccountError) in
             async let profile = state(false)
             let report =
-                switch await Result(catching: { () async throws(AccountError) in
-                    try await connection.request(.accountRateLimitsRead, params: CodexProtocol.RateLimitsReadParams(excludeResetCreditDetails: true), returning: CodexProtocol.AccountRateLimits.self)
-                }) {
+                switch await Result(catching: { () async throws(AccountError) in try await connection.request(.accountRateLimitsRead, .init(excludeResetCreditDetails: true)) }) {
                 case .success(let report): report
                 case .failure(let error) where error.isInternalRefusal: throw await state(true)?.signIn.map { cause in AccountError.signInRequired(.openAI, cause) } ?? error
                 case .failure(let error): throw error
@@ -258,7 +254,7 @@ actor CodexClient: ProviderClient {
             platformOptions: .session(shutDownWithin: .seconds(2)))
     }
 
-    private func connection(for home: URL) async throws(AccountError) -> Connection<CodexProtocol.Method, AccountError> {
+    private func connection(for home: URL) async throws(AccountError) -> Connection<AccountError> {
         let login = try CodexLogin.file(in: home).contents()
         let executable = try await resolveExecutable()
         let inode = try AccountError.catching(executable.stat().inode) { (code: Errno) in .file(FileError.system(code, at: executable)) }
@@ -268,47 +264,23 @@ actor CodexClient: ProviderClient {
         }
         try home.createDirectory()
         let invocation = invocation(["-c", "model_provider=\"openai\"", "app-server"], executable: executable, home: home)
-        let ready = Deferred<Connection<CodexProtocol.Method, AccountError>, AccountError>()
+        let fields: Logger.Metadata = ["home": "\(home.path(percentEncoded: false), privacy: .private)", "executable": "\(executable.string, privacy: .private)"]
+        let transport = Transport.process(invocation) { [logger] line in logger.debug("codex app-server wrote standard error", metadata: ["line": "\(line, privacy: .private)"]) }
+        let connection = Connection(to: transport, dialect: .standard) { failure in AccountError(.openAI, connectedTo: invocation.executable, failure) }
         let task = Task(name: "codex app-server \(home.lastPathComponent)") { [logger] in
-            let fields: Logger.Metadata = ["home": "\(home.path(percentEncoded: false), privacy: .private)", "executable": "\(executable.string, privacy: .private)"]
-            do throws(ProcessError) {
-                let status = try await invocation.run(input: .inputWriter, output: .sequence, error: .sequence, accepting: { _ in true }) { execution async throws(ProcessError) in
-                    logger.info("started codex app-server", metadata: fields.merging(["pid": "\(execution.processIdentifier, privacy: .public)"]) { _, stated in stated })
-                    async let standardError: Void = {
-                        do {
-                            try await execution.standardError.strings(separatedBy: .unicodeScalarSequence(["\n"]), bufferingPolicy: .unbounded).forEach { line in
-                                logger.debug("codex app-server wrote standard error", metadata: ["line": "\(line, privacy: .private)"])
-                            }
-                        } catch { logger.error("codex app-server standard error read failed", error: error) }
-                    }()
-                    await Connection<CodexProtocol.Method, AccountError>.run(
-                        reading: execution.standardOutput.strings(separatedBy: .unicodeScalarSequence(["\n"]), bufferingPolicy: .unbounded).map { line in Data(line.utf8) },
-                        writing: { line in _ = try await execution.standardInputWriter.write(line) }, timeout: .seconds(60),
-                        handler: { _, _ throws(JSONRPCError) in throw JSONRPCError.refused(.init(code: -32601, message: "Relay provides no agent tools")) },
-                        failure: { failure in AccountError(failure) },
-                        { connection in
-                            ready.resolve(
-                                with: await Result { () async throws(AccountError) in
-                                    try await connection.request(.initialize, params: CodexProtocol.InitializeParams())
-                                    try await connection.notify(.initialized)
-                                    return connection
-                                })
-                            _ = await connection.waitUntilClosed()
-                        })
-                    try await ProcessError.catching { try await execution.standardInputWriter.finish() }
-                    await standardError
-                }.terminationStatus
-                ready.resolve(with: .failure(AccountError(.openAI, child: ProcessError.exit(invocation.executable, status, standardError: ""))))
-                logger.log(
-                    level: Task.isCancelled ? .info : .notice, "codex app-server ended",
-                    metadata: fields.merging(["status": "\(status, privacy: .public)", "stoppedByRelay": .stringConvertible(Task.isCancelled)]) { _, stated in stated })
-            } catch { ready.resolve(with: .failure(AccountError(.openAI, child: error))) }
+            let ended = await Result { () async throws(AccountError) in try await connection.run() }
+            logger.log(
+                level: Task.isCancelled ? .info : .notice, "codex app-server ended",
+                metadata: fields.merging(["ending": "\(ended, privacy: .public)", "stoppedByRelay": .stringConvertible(Task.isCancelled)]) { _, stated in stated })
         }
-        switch await ready.outcome() ?? .failure(AccountError.cancelled) {
-        case .success(let connection):
+        do throws(AccountError) {
+            let pid = try await connection.processIdentifier
+            logger.info("started codex app-server", metadata: fields.merging(["pid": "\(pid.map(String.init(describing:)) ?? "", privacy: .public)"]) { _, stated in stated })
+            try await connection.request(.initialize, .init())
+            try await connection.notify(.initialized)
             servers[home] = (connection, task, login, inode)
             return connection
-        case .failure(let error):
+        } catch {
             task.cancel()
             await task.value
             throw error

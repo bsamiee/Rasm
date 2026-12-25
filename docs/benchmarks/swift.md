@@ -70,7 +70,6 @@ Each case group names the production change that turns it red and the metric tha
 - `Appearance` `SolvedColorScheme.init`: `corrected(_:)` rebuilding the scheme per bisection probe (`instructions`)
 - `Appearance` `PerceptualColor.tones`: `tones` finding the cusp per tone, or more `Contrast.Evaluation` samples (`instructions`)
 - `ConcurrencyRPC` `Broadcast.yield`: `Broadcast.yield` copies its continuations into a new array per message (`alloc_count`)
-- `ConcurrencyRPC` `JSONLines.chunks`: `Chunks.Frames.frame` copies the remainder per frame in place of keeping its slice (`alloc_bytes`)
 - `ConcurrencyRPC` `JSONRPCError.encode`: `EncodedError.encode` bridges errors conforming to `DomainError` through `NSError` (`alloc_count`)
 - `ConcurrencyRPC` `JSONRPCError.init(classifying:)`: `JSONRPCError.init(classifying:)` tests its casts before the cheap cases (`instructions`)
 - `Data` `JSONEncoder.encodeLine`: `encodeLine` copies the line again to append its newline (`alloc_count`)

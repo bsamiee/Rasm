@@ -1,10 +1,8 @@
 internal import CasePathsCore
 internal import CoreGraphics
 internal import CustomDump
-internal import Darwin
 internal import Desktop
 internal import Foundation
-internal import JSONRPC
 internal import Network
 internal import Synchronization
 internal import System
@@ -175,29 +173,13 @@ private struct SocketReply<Result: Decodable>: Decodable {
         expectNoDifference(snapshot.mode, .idle)
     }
 
-    @Test(.socketFolder) func controlServerRejectsPeersOutsideConfiguredUID() async throws {
-        let socketPath = try TemporaryFolder.current.path.appending("denied.sock")
-        let controller = WindowController(effects: { _ in })
-        let dropped = Mutex<[WindowControlError]>([])
-        try await withService { ready in
-            try await controller.serve(
-                at: socketPath, requestTimeout: .seconds(2), allowedUser: UserID(rawValue: Darwin.geteuid() &+ 1), onReady: { ready(()) }, onDrop: { error in dropped.withLock { $0.append(error) } })
-        } _: {
-            try await LinePeer.connected(to: .unix(path: socketPath.string)) { peer in
-                let reply = try await peer.next()
-                expectNoDifference(reply, nil)
-            }
-        }
-        let failures: [WindowControlError] = dropped.withLock { $0 }
-        expectNoDifference(failures.count, 1)
-        expectNoDifference(try #require(failures.first)[case: \.rpc]?[case: \.peer], UserID(rawValue: Darwin.geteuid()))
-    }
-
     @Test(.socketFolder) func controlServerPreservesExecuteAndQuerySocketMethods() async throws {
         let socketPath = try TemporaryFolder.current.path.appending("allowed.sock")
         let controller = WindowController(effects: { _ in })
-        try await withService { ready in
-            try await controller.serve(at: socketPath, requestTimeout: .zero, onReady: { ready(()) }, onDrop: { Issue.record($0) })
+        var settings = WindowSettings.Socket()
+        settings.requestTimeout = .zero
+        try await withService { [settings] ready in
+            try await controller.serve(at: socketPath, settings, onReady: { ready(()) }, onDrop: { Issue.record($0) })
         } _: {
             try await LinePeer.connected(to: .unix(path: socketPath.string)) { peer in
                 let decoder = JSONDecoder()

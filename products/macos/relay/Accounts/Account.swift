@@ -240,6 +240,15 @@ nonisolated extension AccountError {
             }
     }
 
+    init(_ provider: Provider, connectedTo executable: Executable, _ failure: JSONRPCError) {
+        self =
+            switch failure {
+            case .process(let error): Self(provider, child: ProcessError.subprocess(error))
+            case .exited(let status, let standardError): Self(provider, child: ProcessError.exit(executable, status, standardError: standardError))
+            default: Self(failure)
+            }
+    }
+
     var cause: Self { errors.first ?? self }
 
     var signIn: SignInCause? { cause[case: \.signInRequired]?.1 }

@@ -7,6 +7,7 @@ internal import CustomDump
 internal import Encoding
 internal import Foundation
 internal import Host
+internal import JSONRPC
 internal import Keyboard
 internal import Processes
 internal import Search
@@ -20,7 +21,6 @@ internal import WindowServer
 @testable internal import Applications
 @testable internal import Automation
 @testable internal import Desktop
-@testable internal import JSONRPC
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -62,6 +62,8 @@ private func assertDecodedRequest(_ method: String, _ request: AutomationRequest
 }
 
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+private struct Named: Decodable { let method: String }
 
 private enum WireFixture {
     static let requests: [String] = [
@@ -182,15 +184,14 @@ struct ProtocolTests {
         #expect(throws: DecodingError.self) { try read(ActionStep.self, #"{"_tag":"hold","modifiers":[],"hold":100}"#) }
     }
 
-    @Test func decodesRPCRequestsIncludingOmittedAndNullSubscriptionParameters() throws {
-        let decoder = JSONDecoder()
-        try WireFixture.requests.forEach { raw in
-            let incoming = try decoder.decode(Incoming<AutomationRequest>.self, from: Data(raw.utf8))
-            switch incoming {
-            case .call(_, let method, _, .success(let request)): assertDecodedRequest(method, request)
-            default: Issue.record("Expected valid Incoming.call for \(raw)")
-            }
-        }
+    @Test(arguments: WireFixture.requests) func decodesRPCRequestsIncludingOmittedAndNullSubscriptionParameters(raw: String) async throws {
+        let (decoded, request) = AsyncStream<AutomationRequest>.makeStream()
+        try await Server(on: .messages([Data(raw.utf8)].async, write: { _ in }), onDrop: { failure in Issue.record(failure) }) { (received: AutomationRequest) in
+            request.yield(received)
+            return .value(nil)
+        }.run()
+        request.finish()
+        assertDecodedRequest(try JSONDecoder().decode(Named.self, from: Data(raw.utf8)).method, try #require(await decoded.first { _ in true }, "\(raw) did not decode"))
     }
 
     // --- [RESPONSES]
@@ -270,31 +271,32 @@ struct ProtocolTests {
         let (replies, reply) = AsyncStream<Data>.makeStream()
         async let serving: Void = { () async throws in
             defer { reply.finish() }
-            try await Server.serve(
-                reading: requests, writing: { line in reply.yield(line) }, onDrop: { failure in Issue.record(failure) },
+            try await Server(
+                on: .messages(requests, write: { message in reply.yield(message) }), onDrop: { failure in Issue.record(failure) },
                 { (request: AutomationRequest) in
                     switch request {
                     case .subscribe:
-                        return .chunks(
-                            [[LoginSession(onConsole: true, locked: false, asleep: false, secureInput: true), LoginSession(onConsole: false, locked: true, asleep: false, secureInput: false)]].async)
+                        return .stream(
+                            batches: ([
+                                [LoginSession(onConsole: true, locked: false, asleep: false, secureInput: true), LoginSession(onConsole: false, locked: true, asleep: false, secureInput: false)]
+                            ] as [[any Encodable & Sendable]]).async)
                     default:
                         Issue.record("Expected a subscription, received \(request)")
                         return .value(nil)
                     }
-                })
+                }
+            ).run()
         }()
         defer { request.finish() }
         let subscribe = #"{"jsonrpc":"2.0","id":"sub-1","method":"subscribe"}"#
         let acknowledge = #"{"jsonrpc":"2.0","method":"@effect/rpc/Ack","params":{"requestId":"sub-1"}}"#
-        request.yield(Data((subscribe + "\n").utf8))
+        request.yield(Data(subscribe.utf8))
         let chunkFrame = try #require(await replies.first { _ in true }, "Expected a subscription chunk")
-        request.yield(Data((acknowledge + "\n").utf8))
+        request.yield(Data(acknowledge.utf8))
         let completionFrame = try #require(await replies.first { _ in true }, "Expected the subscription to complete after acknowledgement")
         request.finish()
         try await serving
-        let newline = UInt8(ascii: "\n")
         let frames = [chunkFrame, completionFrame] + (await Array(replies))
-        frames.forEach { frame in #expect(frame.last == newline && !frame.dropLast().contains(newline)) }
         let expected = [
             #"""
             {"jsonrpc":"2.0","id":"sub-1","chunk":true,"result":[

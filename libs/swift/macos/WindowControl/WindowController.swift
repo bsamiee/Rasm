@@ -197,9 +197,7 @@ public actor WindowController: Service {
             case let directory?:
                 group.addTask { [logger] in
                     await WindowControlError.failure { () async throws(WindowControlError) in
-                        try await self.serve(
-                            at: directory.appending("window-control.sock"), requestTimeout: socket.requestTimeout, maxConcurrentCalls: socket.maxConcurrentCalls, maxLineBytes: socket.maxLineBytes,
-                            allowedUser: socket.allowedUser, onDrop: { [logger] error in logger.warning("\(error)") })
+                        try await self.serve(at: directory.appending("window-control.sock"), socket, onDrop: { [logger] error in logger.warning("\(error)") })
                     }
                 }
             case nil: ()

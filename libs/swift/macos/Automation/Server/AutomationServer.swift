@@ -10,7 +10,7 @@ internal import Files
 internal import Foundation
 internal import Host
 internal import Hosting
-internal import JSONRPC
+public import JSONRPC
 internal import Logging
 internal import Processes
 internal import ServiceLifecycle
@@ -216,7 +216,7 @@ extension AutomationRequest {
             batch.events.filter { event in event[case: \.success]?.isPushed ?? true }.map { event in Pushed.changed(read: EncodedResult(event)) } + batch.observations.map(Pushed.observed)
         }
         let logins = LoginSession.changes(from: sessions).map { session in [Pushed.session(read: EncodedResult(session))] }
-        return .chunks(merge(listings, instances, merge(reports, logins)).map { batch in batch as [any Encodable & Sendable] })
+        return .stream(batches: merge(listings, instances, merge(reports, logins)).map { batch in batch as [any Encodable & Sendable] })
     }
 }
 
@@ -281,10 +281,12 @@ public enum AutomationServer: Sendable {
         public var listeningPortLifetime: Duration
         public var sessionPolicy: SessionPolicy
         public var actionPolicy: ActionPolicy
+        public var server: JSONRPC::Server.Configuration
 
-        public init(listeningPortLifetime: Duration = .seconds(2), sessionPolicy: SessionPolicy = defaultSessionPolicy(), actionPolicy: ActionPolicy = ActionPolicy()) {
-            (self.listeningPortLifetime, self.sessionPolicy, self.actionPolicy) = (listeningPortLifetime, sessionPolicy, actionPolicy)
-        }
+        public init(
+            listeningPortLifetime: Duration = .seconds(2), sessionPolicy: SessionPolicy = defaultSessionPolicy(), actionPolicy: ActionPolicy = ActionPolicy(),
+            server: JSONRPC::Server.Configuration = JSONRPC::Server.Configuration()
+        ) { (self.listeningPortLifetime, self.sessionPolicy, self.actionPolicy, self.server) = (listeningPortLifetime, sessionPolicy, actionPolicy, server) }
     }
 
     private static let recoveryArgument = "--recover-foreground"
@@ -304,7 +306,7 @@ public enum AutomationServer: Sendable {
             let onDrop: @Sendable (JSONRPCError) -> Void = { failure in logger.debug("dropped", error: failure) }
             do throws(JSONRPCError) {
                 try await SessionRegistry.withSessions(policy: configuration.sessionPolicy) { sessions throws(JSONRPCError) in
-                    try await JSONRPC::Server(on: .standardStreams, onDrop: onDrop) { (request: AutomationRequest) in
+                    try await JSONRPC::Server(on: .standardStreams, configuration: configuration.server, onDrop: onDrop) { (request: AutomationRequest) in
                         try await request.perform(claim: claim, sessions: sessions, watching: watching, configuration: configuration)
                     }.run()
                 }

@@ -1,3 +1,4 @@
+internal import Concurrency
 internal import Encoding
 internal import Files
 internal import Foundation
@@ -103,12 +104,7 @@ nonisolated struct AntigravityUsageReport: Decodable, Sendable {
 }
 
 @MemberwiseInit actor AntigravityClient: ProviderClient {
-    private enum ACPMethod: String, Sendable {
-        case initialize
-        case authenticate
-    }
-
-    private struct ACPInitializeParams: Encodable, Sendable {
+    fileprivate struct ACPInitializeParams: Encodable, Sendable {
         struct ClientInfo: Encodable, Sendable {
             let name = AppIdentity.current.identifier
             let version: String
@@ -119,7 +115,7 @@ nonisolated struct AntigravityUsageReport: Decodable, Sendable {
         let clientInfo = AppIdentity.current.version.map { ClientInfo(version: $0) }
     }
 
-    private struct ACPAuthenticateParams: Encodable, Sendable { let methodId = "oauth-personal" }
+    fileprivate struct ACPAuthenticateParams: Encodable, Sendable { let methodId = "oauth-personal" }
 
     nonisolated static let provider: Provider = .antigravity
     private static let usageLimit: Duration = .seconds(30)
@@ -178,16 +174,20 @@ nonisolated struct AntigravityUsageReport: Decodable, Sendable {
             AccountError(.antigravity, child: ProcessError.subprocess(failure))
         }.get()
         let invocation = try invocation(["acp"], in: home, executable: .path(executable))
-        let response = try await Connection<ACPMethod, AccountError>.open(
-            to: .process(invocation), timeout: Self.signInLimit, handler: { _, _ throws(JSONRPCError) in throw JSONRPCError.refused(.init(code: -32601, message: "Unsupported client method")) },
-            failure: { failure in AccountError(failure) },
-            { connection in
-                await Result { () async throws(AccountError) in
-                    try await connection.request(.initialize, params: ACPInitializeParams())
-                    try await connection.request(.authenticate, params: ACPAuthenticateParams())
+        let connection = Connection(to: .process(invocation), dialect: .standard, options: .init(timeout: Self.signInLimit)) { failure in
+            AccountError(.antigravity, connectedTo: invocation.executable, failure)
+        }
+        try await Task.race(
+            { () async throws(AccountError) in
+                try await connection.request(.initialize, ACPInitializeParams())
+                try await connection.request(.authenticate, ACPAuthenticateParams())
+            },
+            against: {
+                switch await Result(catching: { () async throws(AccountError) in try await connection.run() }) {
+                case .success: nil
+                case .failure(let failure): .failure(failure)
                 }
             })
-        try response.value.get()
     }
 
     func endLogin(of _: Account, in store: LoginStore) async throws(AccountError) {
@@ -231,3 +231,9 @@ nonisolated struct AntigravityUsageReport: Decodable, Sendable {
         do throws(ProcessError) { return try await invocation.output(.data(limit: Configuration.outputByteLimit), within: limit) } catch { throw AccountError(.antigravity, child: error) }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+nonisolated extension RemoteMethod<AntigravityClient.ACPInitializeParams, JSONValue> { fileprivate static var initialize: Self { "initialize" } }
+
+nonisolated extension RemoteMethod<AntigravityClient.ACPAuthenticateParams, JSONValue> { fileprivate static var authenticate: Self { "authenticate" } }

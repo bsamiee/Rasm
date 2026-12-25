@@ -4,8 +4,9 @@ public import Desktop
 internal import Encoding
 internal import Files
 internal import Foundation
+public import JSONRPC
 public import Keyboard
-public import System
+internal import System
 public import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -43,16 +44,9 @@ public struct WindowSettings: Codable, Equatable, Sendable {
     public struct Socket: Codable, Equatable, Sendable {
         public var enabled = true
         public var requestTimeout: Duration?
-        public var maxConcurrentCalls: Int?
-        public var maxLineBytes = Int.max
-        public var allowedUID: UInt32?
+        public var server = JSONRPC::Server.Configuration()
 
         public init() {}
-
-        public var allowedUser: UserID? {
-            get { allowedUID.map(UserID.init(rawValue:)) }
-            set { allowedUID = newValue?.rawValue }
-        }
     }
 
     public static let `default` = Self()
@@ -95,8 +89,6 @@ public struct WindowSettings: Codable, Equatable, Sendable {
         overlays.switcher.clamp()
         overlays.proxy.clamp()
         socket.requestTimeout = socket.requestTimeout.map { duration in max(.zero, duration) }
-        socket.maxConcurrentCalls = socket.maxConcurrentCalls.map { count in max(1, count) }
-        socket.maxLineBytes = max(1, socket.maxLineBytes)
     }
 }
 

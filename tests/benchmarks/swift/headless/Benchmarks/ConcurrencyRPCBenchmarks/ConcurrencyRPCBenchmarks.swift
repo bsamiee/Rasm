@@ -7,28 +7,10 @@ internal import JSONRPC
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-private func envelope(_ index: Int) -> JSONValue {
-    switch index % 3 {
-    case 0: .object(["jsonrpc": .string("2.0"), "id": .integer(Int128(index)), "method": .string("window.focus"), "params": .object(["windowId": .integer(Int128(index * 17)), "raise": .bool(true)])])
-    case 1: .object(["jsonrpc": .string("2.0"), "id": .integer(Int128(index)), "result": .object(["ok": .bool(true), "frame": .array([.integer(0), .integer(0), .integer(1_280), .integer(800)])])])
-    default:
-        .object([
-            "jsonrpc": .string("2.0"), "id": .integer(Int128(index)),
-            "error": .object(["code": .integer(Int128(JSONRPCError.ErrorObject.Code.invalidParams)), "message": .string("invalid params \(index)")])
-        ])
-    }
-}
-
-private func transportChunks(frames: Int, chunkBytes: Int) throws(CodingError) -> [Data] {
-    let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
-    let stream = try (0..<frames).map { index throws(CodingError) in try encoder.encodeLine(envelope(index)) }.reduce(into: Data()) { stream, line in stream.append(line) }
-    return stride(from: 0, to: stream.count, by: chunkBytes).map { start in Data(stream[start..<min(start + chunkBytes, stream.count)]) }
-}
-
 private func faults(_ count: Int) -> [JSONRPCError] {
     (0..<count).map { index in
         switch index % 6 {
-        case 0: .refused(.init(code: -32_000 - index % 100, message: "refused-\(index)", data: .integer(Int128(index))))
+        case 0: .refused(.init(code: .init(rawValue: -32_000 - index % 100), message: "refused-\(index)", data: .integer(Int128(index))))
         case 1: .timedOut(.milliseconds(100 + index))
         case 2: .overflow(limit: 16_384)
         case 3: .atCapacity
@@ -73,22 +55,6 @@ let benchmarks: @Sendable () -> Void = {
             }
         } setup: {
             (0..<UInt64(load)).map { index in index &* 0x9E37_79B9_7F4A_7C15 }
-        }
-    }
-    [64, 4_096].forEach { chunkBytes in
-        Benchmark("JSONLines.chunks", configuration: .init(tags: ["frames": "\(load)", "chunkBytes": "\(chunkBytes)"])) { benchmark, chunks in
-            let (source, feed) = AsyncStream<Data>.makeStream()
-            chunks.forEach { chunk in feed.yield(chunk) }
-            feed.finish()
-            benchmark.startMeasurement()
-            let frames = try await JSONLines.chunks(source, maxBytes: 16_384).reduce(0) { framed, _ in framed + 1 }
-            benchmark.stopMeasurement()
-            switch frames {
-            case load: blackHole(frames)
-            default: benchmark.error("JSONLines framed \(frames) of \(load) messages")
-            }
-        } setup: {
-            try transportChunks(frames: load, chunkBytes: chunkBytes)
         }
     }
     Benchmark("JSONRPCError.encode", configuration: .init(tags: ["faults": "\(load)"])) { _, fixture in

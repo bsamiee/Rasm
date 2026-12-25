@@ -69,13 +69,17 @@ let catalog: [(dependency: Package.Dependency, products: [String])] = [
     (.package(url: "https://github.com/gohanlon/swift-memberwise-init-macro", from: "1.0.0"), ["MemberwiseInit"]),
     (.package(url: "https://github.com/pointfreeco/swift-tagged", from: "0.10.0"), ["Tagged"]),
 
+    // --- [NETWORK]
+
+    (.package(url: "https://github.com/apple/swift-nio", from: "2.106.1"), ["NIOCore", "NIOFoundationCompat", "NIOPosix", "NIOTestUtils"]),
+
     // --- [OBSERVABILITY]
 
     (.package(url: "https://github.com/apple/swift-distributed-tracing", from: "1.8.0"), ["InMemoryTracing", "Instrumentation", "Tracing"]),
-    (.package(url: "https://github.com/apple/swift-log", from: "1.18.0"), ["InMemoryLogging", "Logging"]), (.package(url: "https://github.com/apple/swift-metrics", from: "2.13.1"), ["CoreMetrics"]),
+    (.package(url: "https://github.com/apple/swift-log", from: "1.18.0"), ["InMemoryLogging", "Logging"]),
+    (.package(url: "https://github.com/apple/swift-metrics", from: "2.13.1"), ["CoreMetrics", "Metrics"]),
     (.package(url: "https://github.com/swift-otel/swift-otel", from: "1.6.1", traits: ["OTLPHTTP"]), ["OTel"]),
     (.package(url: "https://github.com/swift-otel/swift-otel-semantic-conventions", .upToNextMinor(from: "1.44.0"), traits: [.defaults, "Experimental"]), ["OTelSemanticConventions"]),
-    (.package(url: "https://github.com/swift-otel/swift-w3c-trace-context", from: "1.0.0"), ["W3CTraceContext"]),
 
     // --- [PROCESS_LIFECYCLE]
 
@@ -249,8 +253,10 @@ let exported: [(target: Target, suite: Suite?)] = [
     (
         library(
             "JSONRPC", "libs/swift/network/JSONRPC",
-            ["Concurrency", "Encoding", "Files", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "Clocks", "OTelSemanticConventions", "ServiceLifecycle", "Subprocess", "Tracing", "W3CTraceContext"]),
-        ["Encoding", "Files", "Search", "AsyncAlgorithms", "CasePathsCore"]
+            [
+                "Concurrency", "Encoding", "Files", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "MemberwiseInit", "Metrics", "NIOCore", "NIOFoundationCompat", "NIOPosix",
+                "OTelSemanticConventions", "ServiceLifecycle", "Subprocess", "Tracing"
+            ]), ["Concurrency", "Encoding", "Files", "AsyncAlgorithms", "CasePathsCore", "Clocks", "NIOCore", "NIOPosix", "NIOTestUtils", "Subprocess"]
     ),
 
     // --- [SERIALIZATION]

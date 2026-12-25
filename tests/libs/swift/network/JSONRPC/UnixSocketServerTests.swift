@@ -1,10 +1,14 @@
+internal import AsyncAlgorithms
 internal import CasePathsCore
+internal import Concurrency
 internal import CustomDump
-internal import Darwin
 internal import Encoding
 internal import Files
 internal import Foundation
 internal import JSONRPC
+internal import NIOCore
+internal import NIOPosix
+internal import Network
 internal import Synchronization
 internal import System
 internal import TestSupport
@@ -24,156 +28,113 @@ private enum SocketRequest: Decodable, Sendable {
     }
 }
 
+private func serving(
+    at url: URL, configuration: Server.Configuration = .init(), onDrop: @escaping @Sendable (JSONRPCError) -> Void = { _ in }, _ client: @escaping @Sendable (inout LinePeer) async throws -> Void
+) async throws {
+    try await withService { ready in
+        try await Server(on: .socket(url), configuration: configuration, onReady: { ready(()) }, onDrop: onDrop) { (request: SocketRequest) in request.response }.run()
+    } _: { _ in
+        try await LinePeer.connected(to: .unix(path: url.path(percentEncoded: false)), client)
+    }
+}
+
+private func occupying(_ url: URL, _ body: () async throws -> Void) async throws {
+    let path = url.path(percentEncoded: false)
+    let group = MultiThreadedEventLoopGroup.singleton
+    let claim = OwnedFileDescriptor(try FileDescriptor.open(FilePath(path + ".lock"), .readWrite, options: .create, permissions: .ownerReadWrite))
+    try #require(try claim.descriptor.tryLock(.exclusive))
+    let owner = try await ServerBootstrap(group: group).serverChannelOption(.backlog, value: 1).serverChannelOption(.autoRead, value: false).bind(unixDomainSocketPath: path).get()
+    var waiting: [any Channel] = []
+    while waiting.count < 64, case .success(let client) = await Result(catching: { try await ClientBootstrap(group: group).connect(unixDomainSocketPath: path).get() }) { waiting.append(client) }
+    try #require(waiting.count < 64, "The queue of the owner never filled")
+    let outcome = await Result { try await body() }
+    await (waiting + [owner]).async.forEach { channel in _ = await Result { try await channel.close() } }
+    try outcome.get()
+}
+
+private func ping(_ value: String = "hi") -> String { #"{"jsonrpc":"2.0","id":1,"method":"ping","params":{"value":"\#(value)"}}"# }
+
+private func pong(_ value: String = "hi") -> String { #"{"id":1,"jsonrpc":"2.0","result":"\#(value)"}"# }
+
+private func sorted(_ line: String?) throws -> String? {
+    try line.map { line in String(decoding: try JSONEncoder(outputFormatting: .sortedKeys).encode(try JSONDecoder().decode(JSONValue.self, from: Data(line.utf8))), as: UTF8.self) }
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.socketFolder, .timeLimit(.minutes(1))) struct UnixSocketServerTests {
-    @Test func acceptsSameUIDClientWithMode0600AndUnlinksOnCancel() async throws {
-        let directory = try TemporaryFolder.current.url
-        let socketPath = FilePath(directory.appending(component: "rpc.sock").path(percentEncoded: false))
-        try await UnixSocket.withClient(at: socketPath) { ready in
-            try await Server(on: .socket(URL(filePath: socketPath.string)), onReady: ready) { (request: SocketRequest) in request.response }.run()
-        } client: { client in
-            var info = stat()
-            let statResult = unsafe socketPath.withPlatformString { path in unsafe Darwin.lstat(path, &info) }
-            expectNoDifference(statResult, 0)
-            expectNoDifference(info.st_mode & 0o777, 0o600)
-            let request = #"{"jsonrpc":"2.0","id":1,"method":"add","params":{"left":19,"right":23}}"# + "\n"
-            try await client.write(Data(request.utf8))
-            let line = try #require(try await client.readLine())
-            #expect(line.last == UInt8(ascii: "\n"))
-            let reply = try JSONDecoder().decode(JSONValue.self, from: line)
-            expectNoDifference(reply, .object(["jsonrpc": .string("2.0"), "id": .integer(1), "result": .integer(42)]))
+    @Test func answersFromAFileOfItsUserAloneAndRemovesItAtTheEnd() async throws {
+        let url = try TemporaryFolder.current.url.appending(component: "rpc.sock")
+        try await serving(at: url) { peer in
+            expectNoDifference(try FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false))[.posixPermissions] as? Int, 0o600)
+            try await peer.send(#"{"jsonrpc":"2.0","id":1,"method":"add","params":{"left":19,"right":23}}"#)
+            expectNoDifference(try sorted(try await peer.next()), #"{"id":1,"jsonrpc":"2.0","result":42}"#)
         }
-        var info = stat()
-        let (afterCancel, removalError) = unsafe socketPath.withPlatformString { path in
-            let status = unsafe Darwin.lstat(path, &info)
-            return (status, errno)
-        }
-        expectNoDifference(afterCancel, -1)
-        expectNoDifference(removalError, ENOENT)
+        #expect(!FileManager.default.fileExists(atPath: url.path(percentEncoded: false)))
     }
 
-    @Test func refusesPeersOutsideTheConfiguredUID() async throws {
-        let directory = try TemporaryFolder.current.url
-        let socketPath = FilePath(directory.appending(component: "restricted.sock").path(percentEncoded: false))
+    @Test(arguments: [(0, true), (-1, false)]) func answersALineAtTheLimitAndClosesPastIt(slack: Int, isAnswered: Bool) async throws {
+        let limit = ping().utf8.count + slack
         let dropped = Mutex<[JSONRPCError]>([])
-        try await UnixSocket.withClient(at: socketPath, timeout: .seconds(2)) { ready in
-            try await Server(
-                on: .socket(URL(filePath: socketPath.string)), configuration: .init(allowedUser: UserID(rawValue: Darwin.geteuid() &+ 1)), onReady: ready,
-                onDrop: { error in dropped.withLock { $0.append(error) } },
-                { (_: SocketRequest) in
-                    Issue.record("Unauthorized peer reached the request handler")
-                    return .value(nil)
-                }
-            ).run()
-        } client: { client in
-            let closed = try await client.readLine()
-            expectNoDifference(closed, nil)
+        try await serving(
+            at: try TemporaryFolder.current.url.appending(component: "limit.sock"), configuration: .init(maxMessageBytes: limit), onDrop: { error in dropped.withLock { $0.append(error) } }
+        ) { peer in
+            try await peer.send(ping())
+            expectNoDifference(try sorted(try await peer.next()), isAnswered ? pong() : nil)
         }
-        let failures = dropped.withLock { $0 }
-        expectNoDifference(failures.map(\.[case: \.peer]), [UserID(rawValue: Darwin.geteuid())])
+        expectNoDifference(dropped.withLock { held in held.map(\.[case: \.overflow]) }, isAnswered ? [] : [limit])
     }
 
-    @Test func dropsLineOverflowAndClosesConnectionWhenLineExceedsMaxBytes() async throws {
-        let directory = try TemporaryFolder.current.url
-        let socketPath = FilePath(directory.appending(component: "overflow.sock").path(percentEncoded: false))
+    @Test func refusesAConnectionPastTheLimitAndServesTheOneOpen() async throws {
+        let url = try TemporaryFolder.current.url.appending(component: "full.sock")
         let dropped = Mutex<[JSONRPCError]>([])
-        try await UnixSocket.withClient(at: socketPath) { ready in
-            try await Server(
-                on: .socket(URL(filePath: socketPath.string)), configuration: .init(maxLineBytes: 32), onReady: ready, onDrop: { error in dropped.withLock { $0.append(error) } },
-                { (request: SocketRequest) in request.response }
-            ).run()
-        } client: { client in
-            let oversized = String(repeating: "x", count: 64) + "\n"
-            try await client.write(Data(oversized.utf8))
-            let closed = try await client.readLine()
-            expectNoDifference(closed, nil)
+        try await serving(at: url, configuration: .init(maxConnections: 1), onDrop: { error in dropped.withLock { $0.append(error) } }) { peer in
+            try await peer.send(ping())
+            expectNoDifference(try sorted(try await peer.next()), pong())
+            try await LinePeer.connected(to: .unix(path: url.path(percentEncoded: false))) { second in expectNoDifference(try await second.next(), nil) }
+            try await peer.send(ping())
+            expectNoDifference(try sorted(try await peer.next()), pong())
         }
-        let failures = dropped.withLock { $0 }
-        expectNoDifference(failures.map(\.[case: \.overflow]), [32])
+        expectNoDifference(dropped.withLock { held in held.map(\.reason) }, [JSONRPCError.atCapacity.reason])
     }
 
-    @Test func refusesSymlinkAtSocketPathWithoutUnlinkingTarget() async throws {
-        let directory = try TemporaryFolder.current.url
-        let targetURL = directory.appending(component: "target.txt")
-        try Data("keep".utf8).write(to: targetURL)
-        let linkURL = directory.appending(component: "link.sock")
-        try FileManager.default.createSymbolicLink(at: linkURL, withDestinationURL: targetURL)
-        let socketPath = FilePath(linkURL.path(percentEncoded: false))
-
-        let error = try await #require(throws: JSONRPCError.self) {
-            try await UnixSocket.withClient(at: socketPath) { ready in
-                try await Server(on: .socket(linkURL), onReady: ready) { (_: SocketRequest) in .value(nil) }.run()
-            } client: { _ in
-                Issue.record("Client ran after the server refused the socket path")
-            }
-        }
-        let refused = try #require(error[case: \.socket])
-        #expect(refused.0 == linkURL)
-        expectNoDifference(refused.1, .notSocket)
-        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: socketPath.string) == targetURL.path(percentEncoded: false))
-        #expect(try String(contentsOf: targetURL, encoding: .utf8) == "keep")
+    @Test func refusesALinkInPlaceOfTheSocketAndLeavesItsTarget() async throws {
+        let folder = try TemporaryFolder.current.url
+        let (target, link) = (folder.appending(component: "target.txt"), folder.appending(component: "link.sock"))
+        try Data("keep".utf8).write(to: target)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        let refused = try await #require(throws: JSONRPCError.self) { try await Server(on: .socket(link)) { (_: SocketRequest) in .value(nil) }.run() }
+        #expect(try #require(refused[case: \.socket]) == (link, .notSocket))
+        expectNoDifference(try String(contentsOf: link, encoding: .utf8), "keep")
     }
 
-    @Test func replacesStaleSocketAndRefusesActiveSocket() async throws {
-        let directory = try TemporaryFolder.current.url
-        let socketURL = directory.appending(component: "stale.sock")
-        let socketPath = FilePath(socketURL.path(percentEncoded: false))
-
-        try UnixSocket.bind(to: socketPath).close()
-
-        try await UnixSocket.withClient(at: socketPath) { ready in
-            try await Server(on: .socket(socketURL), onReady: ready) { (_: SocketRequest) in .value("ok") }.run()
-        } client: { client in
-            let conflict = try await #require(throws: JSONRPCError.self) { try await Server(on: .socket(socketURL)) { (_: SocketRequest) in .value("conflict") }.run() }
-            let refused = try #require(conflict[case: \.socket])
-            #expect(refused.0 == socketURL)
-            expectNoDifference(refused.1, .addressInUse)
-            try await client.write(Data((#"{"jsonrpc":"2.0","id":2,"method":"ping","params":{"value":"hi"}}"# + "\n").utf8))
-            let reply = try JSONDecoder().decode(JSONValue.self, from: #require(try await client.readLine()))
-            expectNoDifference(reply, .object(["jsonrpc": .string("2.0"), "id": .integer(2), "result": .string("ok")]))
+    @Test func replacesTheFileOfAServerThatEndedAndRefusesOneThatRuns() async throws {
+        let folder = try TemporaryFolder.current.url
+        let (ended, stale) = (folder.appending(component: "ended.sock"), folder.appending(component: "stale.sock"))
+        try await serving(at: ended) { _ in try FileManager.default.linkItem(at: ended, to: stale) }
+        #expect(FileManager.default.fileExists(atPath: stale.path(percentEncoded: false)))
+        try await serving(at: stale) { peer in
+            let refused = try await #require(throws: JSONRPCError.self) { try await Server(on: .socket(stale)) { (_: SocketRequest) in .value(nil) }.run() }
+            #expect(try #require(refused[case: \.socket]) == (stale, .addressInUse))
+            try await peer.send(ping())
+            expectNoDifference(try sorted(try await peer.next()), pong())
         }
     }
 
-    @Test func reportsClientFailureWhenServerTeardownAlsoFails() async throws {
-        let socketURL = try TemporaryFolder.current.url.appending(component: "teardown.sock")
-        let socketPath = FilePath(socketURL.path(percentEncoded: false))
-        await #expect(throws: Errno.badMessage) {
-            try await UnixSocket.withClient(at: socketPath) { ready in
-                try await Server(on: .socket(socketURL), onReady: ready) { (_: SocketRequest) in .value(nil) }.run()
-                throw Errno.ioError
-            } client: { _ in
-                throw Errno.badMessage
-            }
+    @Test func refusesTheNameOfAServerTooBusyToAnswer() async throws {
+        let url = try TemporaryFolder.current.url.appending(component: "busy.sock")
+        try await occupying(url) {
+            let refused = try await #require(throws: JSONRPCError.self) { try await Server(on: .socket(url)) { (_: SocketRequest) in .value(nil) }.run() }
+            #expect(try #require(refused[case: \.socket]) == (url, .addressInUse))
+            #expect(FileManager.default.fileExists(atPath: url.path(percentEncoded: false)))
         }
     }
 
     @Test func readsAReplyLargerThanOneSocketRead() async throws {
-        let socketURL = try TemporaryFolder.current.url.appending(component: "echo.sock")
-        let socketPath = FilePath(socketURL.path(percentEncoded: false))
-        let value = String(repeating: "λ", count: Int(Darwin.getpagesize()))
-        try await UnixSocket.withClient(at: socketPath) { ready in
-            try await Server(on: .socket(socketURL), onReady: ready) { (request: SocketRequest) in request.response }.run()
-        } client: { client in
-            let request = #"{"jsonrpc":"2.0","id":1,"method":"ping","params":{"value":"\#(value)"}}"# + "\n"
-            try await client.write(Data(request.utf8))
-            let line = try #require(try await client.readLine())
-            #expect(line.last == UInt8(ascii: "\n"))
-            let reply = try JSONDecoder().decode(JSONValue.self, from: line)
-            expectNoDifference(reply, .object(["jsonrpc": .string("2.0"), "id": .integer(1), "result": .string(value)]))
-        }
-    }
-
-    @Test func timesOutWhenServerDoesNotSignalReadiness() async throws {
-        let socketPath = FilePath(try TemporaryFolder.current.url.appending(component: "unready.sock").path(percentEncoded: false))
-        let (wait, stop) = AsyncStream<Void>.makeStream()
-        defer { stop.finish() }
-        await #expect(throws: Errno.timedOut) {
-            try await UnixSocket.withClient(at: socketPath, timeout: .milliseconds(50)) { _ in
-                _ = await wait.first { _ in true }
-            } client: { _ in
-                Issue.record("Client ran before readiness")
-            }
+        let value = String(repeating: "λ", count: 1 << 18)
+        try await serving(at: try TemporaryFolder.current.url.appending(component: "echo.sock")) { peer in
+            try await peer.send(ping(value))
+            expectNoDifference(try sorted(try await peer.next()), pong(value))
         }
     }
 }

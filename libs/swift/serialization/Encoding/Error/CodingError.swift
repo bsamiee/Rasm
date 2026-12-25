@@ -9,7 +9,6 @@ public import CasePaths
     case unexpectedByte(UInt8, offset: Int)
     case oddLength(Int)
     case prettyPrinted
-    case lineOverflow(limit: Int)
 
     public init(classifying error: any Error) {
         self =

@@ -120,16 +120,14 @@ extension WindowController {
     }
 
     public nonisolated func serve(
-        at socketPath: FilePath, requestTimeout: Duration? = nil, maxConcurrentCalls: Int? = nil, maxLineBytes: Int = .max, allowedUser: UserID? = nil, onReady: @escaping @Sendable () -> Void = {},
-        onDrop: @escaping @Sendable (WindowControlError) -> Void = { _ in }
+        at socketPath: FilePath, _ settings: WindowSettings.Socket = .init(), onReady: @escaping @Sendable () -> Void = {}, onDrop: @escaping @Sendable (WindowControlError) -> Void = { _ in }
     ) async throws(WindowControlError) {
-        let configuration = JSONRPC.Server.Configuration(allowedUser: allowedUser, maxConcurrentCalls: maxConcurrentCalls, maxLineBytes: max(1, maxLineBytes))
         let drop: @Sendable (JSONRPCError) -> Void = { error in onDrop(WindowControlError.rpc(error)) }
-        let server = JSONRPC.Server(on: .socket(socketPath.url), configuration: configuration, onReady: onReady, onDrop: drop) {
+        let server = JSONRPC.Server(on: .socket(socketPath.url), configuration: settings.server, onReady: onReady, onDrop: drop) {
             (request: WindowControlRequest) async throws(WindowControlError) -> JSONRPC.Server.Response in
             switch request {
             case .observe(let kind): .stream(await self.snapshots().map { snapshot in kind.reply(for: snapshot) }.removeDuplicates())
-            case .execute, .query: .value(try await self.handle(request, timeout: requestTimeout))
+            case .execute, .query: .value(try await self.handle(request, timeout: settings.requestTimeout))
             }
         }
         do throws(JSONRPCError) { try await server.run() } catch { throw .rpc(error) }

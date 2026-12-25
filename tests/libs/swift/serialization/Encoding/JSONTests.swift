@@ -135,7 +135,7 @@ struct JSONValueTests {
 }
 
 struct JSONLineTests {
-    @Test func writesOneLineAndReadsIt() throws {
+    @Test func writesOneLine() throws {
         let line = try JSONEncoder(outputFormatting: .withoutEscapingSlashes).encodeLine(["a/b\n"])
         expectNoDifference(String(decoding: line, as: UTF8.self), "[\"a/b\\n\"]\n")
         expectNoDifference(try JSONDecoder().decode([String].self, from: line), ["a/b\n"])
@@ -149,27 +149,5 @@ struct JSONLineTests {
     @Test func refusesAnEncoderThatSplitsLines() {
         let failure = #expect(throws: CodingError.self) { try JSONEncoder(outputFormatting: .prettyPrinted).encodeLine([1]) }
         #expect(failure?.prettyPrinted != nil)
-    }
-}
-
-struct JSONLinesTests {
-    @Test func splitsEveryCutOfAStreamIntoTheSameLines() async {
-        await propertyCheck(
-            input: Gen.element(of: [UInt8](arrayLiteral: 0x0A, 0x61, 0x62)).array(of: 0...24), Gen.int(in: 1...6),
-            perform: { bytes, size in
-                let stream = Data(bytes.compactMap(\.self))
-                let chunks = stride(from: 0, to: stream.count, by: size).map { start in stream[start..<min(start + size, stream.count)] }
-                let lines = try await JSONLines.chunks(chunks.async, maxBytes: 24).reduce(into: []) { collected, line in collected.append(line) }
-                let whole = stream.split(separator: 0x0A, omittingEmptySubsequences: false)
-                expectNoDifference(lines, whole.last?.isEmpty == true ? whole.dropLast() : whole)
-            }, sourceLocation: #Testing::sourceLocation)
-    }
-
-    @Test(arguments: [["1234\n"], ["12", "34\n"], ["1234"]]) func acceptsALineOfTheLimitAndRefusesOneByteMore(chunks: [String]) async throws {
-        let source = chunks.map { text in Data(text.utf8) }.async
-        let count = try await JSONLines.chunks(source, maxBytes: 4).reduce(0) { count, _ in count + 1 }
-        expectNoDifference(count, 1)
-        let failure = await #expect(throws: CodingError.self) { _ = try await JSONLines.chunks(source, maxBytes: 3).reduce(0) { count, _ in count + 1 } }
-        expectNoDifference(failure?.lineOverflow, 3)
     }
 }

@@ -3,23 +3,12 @@ internal import Encoding
 internal import Foundation
 internal import Hosting
 internal import IdentifiedCollections
+internal import JSONRPC
 internal import OrderedCollections
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 nonisolated enum CodexProtocol {
-    enum Method: String, Sendable {
-        case initialize
-        case initialized
-        case configRead = "config/read"
-        case accountRead = "account/read"
-        case accountRateLimitsRead = "account/rateLimits/read"
-        case accountLoginStart = "account/login/start"
-        case accountLoginCompleted = "account/login/completed"
-        case accountLoginCancel = "account/login/cancel"
-        case accountLogout = "account/logout"
-    }
-
     // --- [REQUESTS]
 
     struct InitializeParams: Encodable, Sendable {
@@ -322,3 +311,21 @@ nonisolated extension RateLimitWindow {
         }
     }
 }
+
+nonisolated extension RemoteMethod<CodexProtocol.InitializeParams, JSONValue> { static var initialize: Self { "initialize" } }
+
+nonisolated extension RemoteMethod<Never, Never> { static var initialized: Self { "initialized" } }
+
+nonisolated extension RemoteMethod<CodexProtocol.ConfigReadParams, CodexProtocol.EffectiveConfig> { static var configRead: Self { "config/read" } }
+
+nonisolated extension RemoteMethod<CodexProtocol.AccountReadParams, CodexProtocol.AccountRead> { static var accountRead: Self { "account/read" } }
+
+nonisolated extension RemoteMethod<CodexProtocol.RateLimitsReadParams, CodexProtocol.AccountRateLimits> { static var accountRateLimitsRead: Self { "account/rateLimits/read" } }
+
+nonisolated extension RemoteMethod<CodexProtocol.LoginStartParams, CodexProtocol.LoginStarted> { static var accountLoginStart: Self { "account/login/start" } }
+
+nonisolated extension RemoteMethod<CodexProtocol.LoginCompleted, Never> { static var accountLoginCompleted: Self { "account/login/completed" } }
+
+nonisolated extension RemoteMethod<CodexProtocol.LoginCancelParams, JSONValue> { static var accountLoginCancel: Self { "account/login/cancel" } }
+
+nonisolated extension RemoteMethod<Never, JSONValue> { static var accountLogout: Self { "account/logout" } }
