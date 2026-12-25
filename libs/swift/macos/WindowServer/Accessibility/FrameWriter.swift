@@ -104,7 +104,7 @@ public enum FrameWriteMode: Sendable {
 
     package func write(
         _ requests: some Sequence<FrameWriteRequest>, from frames: [CGWindowID: CGRect] = [:], motion: FrameMotion = .instant, policy: FrameWritePolicy = .init(),
-        through accessor: AXWindowAccess? = nil, displays: [Display]? = nil, clock: some Clock<Duration> = ContinuousClock()
+        through accessor: AXWindowAccess? = nil, displays: [Display]? = nil, clock: some Clock<Duration> = ContinuousClock(), onSettled: (FrameWriteReport) async -> Void = { _ in }
     ) async -> FrameWriteReport {
         let ordered = OrderedDictionary(requests.map { request in (request.windowID, request) }) { _, last in last }.values.elements
         let own = ordered.filter { request in request.pid == getpid() }.map(\.windowID)
@@ -133,6 +133,7 @@ public enum FrameWriteMode: Sendable {
             return await group.reduce(into: FrameWriteReport()) { all, settled in
                 all.outcomes.merge(settled.outcomes) { _, latest in latest }
                 all.restorationFailures.merge(settled.restorationFailures) { _, latest in latest }
+                await onSettled(settled)
             }
         }
     }

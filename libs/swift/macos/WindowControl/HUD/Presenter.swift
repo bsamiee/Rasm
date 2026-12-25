@@ -221,7 +221,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
 
     func animateProxy(
         _ items: [ProxyAnimationItem], motion: FrameMotion, rendering: WindowMotion.ProxyRendering, on connection: ServerConnection,
-        apply: @Sendable () async -> (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError])
+        apply: @Sendable (_ onSettled: (FrameWriteReport) async -> Void) async -> (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError])
     ) async -> (writes: [CGWindowID: FrameWriteOutcome], failures: [WindowServerError]) {
         let captures = rendering == .native ? [:] : await ProxyAnimatorController.capture(items, on: connection, pixelBudget: settings.proxyPixelBudget)
         let strategy: ProxyAnimatorStrategy =
@@ -254,20 +254,11 @@ final class ActiveGlassPanel: GlassVariantPanel {
             }
         }
         defer { animation.dismiss() }
-        let written = await apply()
-        let restoration = Result { () throws(WindowServerError) in try animation.restore(items) }
-        let animationFailure: WindowServerError? =
-            switch animationResult {
-            case .success: nil
-            case .failure(let error): error
-            }
-        let restorationFailure: WindowServerError? =
-            switch restoration {
-            case .success: nil
-            case .failure(let error): error
-            }
-        let failures = [animationFailure].compactMap(\.self) + written.failures + [restorationFailure].compactMap(\.self)
-        return (written.writes, failures)
+        var restorations: [Result<Void, WindowServerError>] = []
+        let restore = { (windows: [ProxyAnimationItem]) in restorations.append(Result { () throws(WindowServerError) in try animation.restore(windows) }) }
+        let written = await apply { report in restore(items.filter { item in report.outcomes[item.id] != nil }) }
+        restore(items.filter { item in written.writes[item.id] == nil })
+        return (written.writes, [animationResult].compactMap(\.[case: \.failure]) + written.failures + restorations.compactMap(\.[case: \.failure]))
     }
 
     private func proxyPaintOrder(_ items: [ProxyAnimationItem], on connection: ServerConnection) -> [ProxyAnimationItem] {

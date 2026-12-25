@@ -443,6 +443,25 @@ struct AccessibilityTests {
         expectNoDifference(double.state.withLock(\.enhancedToggleCalls).map(\.enabled), [false, true])
     }
 
+    @Test func anAppThatAnswersIsReportedWhileAnotherStillHangs() async {
+        let released = DispatchSemaphore(value: 0)
+        let hung = ProcessAXWorker(
+            pid: 50, connectionID: 1,
+            stall: {
+                defer { released.signal() }
+                return released.wait(timeout: .now() + 1) == .success ? nil : .seconds(2)
+            })
+        let ready = ProcessAXWorker(pid: 99, connectionID: 1, stall: { nil })
+        var access = TestAXWindowState().makeAccess()
+        access.workers = { pid in pid == hung.pid ? hung : ready }
+        let writer = FrameWriter(accessor: access, isAssistiveTechnologyActive: { false })
+        let target = CGRect(x: 20, y: 40, width: 900, height: 700)
+        let report = await writer.write([FrameWriteRequest(windowID: 1, pid: hung.pid, targetFrame: target), FrameWriteRequest(windowID: 2, pid: ready.pid, targetFrame: target)], displays: []) {
+            settled in settled.outcomes[2].map { _ in _ = released.signal() }
+        }
+        expectNoDifference(report.outcomes, [1: .applied(target), 2: .applied(target)])
+    }
+
     @Test func aLaterWriteTakesTheWindowFromAnAnimationInProgress() async throws {
         let double = TestAXWindowState()
         let writer = FrameWriter(accessor: double.makeAccess(), isAssistiveTechnologyActive: { false })
