@@ -42,6 +42,18 @@
         > :is(svg, [part~='Chart-raster'], [part~='Chart-marks']), > [part~='Chart-marks'] > div, > [part~='Chart-marks'] > div > svg { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; }
     }
 
+    [part~='Chart-plot'][dir='rtl'] { letter-spacing: normal; }
+
+    [part~='Chart-plot'] :is(.ts-chart__grid, .ts-chart__axes) line { shape-rendering: crispedges; }
+
+    [part~='Chart-plot'] .ts-chart__text text { stroke: var(--color-canvas); stroke-width: 3px; stroke-linejoin: round; paint-order: stroke; }
+
+    [data-live] .ts-chart__axes text {
+        transition: opacity var(--motion-effects);
+
+        @starting-style { opacity: 0; }
+    }
+
     [part~='Chart-marks'] {
         svg { overflow: visible; isolation: isolate; }
 

@@ -24,10 +24,11 @@ const frame = Effect.callback<void>((resume) => {
 
 const settled = Effect.forEach(['input', 'gesture', 'page'], () => frame, { discard: true });
 
-const drawChart = Effect.fnUntraced(function* <Data extends object>(state: Case.Case<ReturnType<typeof examplePage<Data, unknown, ChartValue, ChartValue>>>, properties: Partial<HTMLElement> = {}) {
+const drawChart = Effect.fnUntraced(function* <Data extends object>(state: Case.Case<ReturnType<typeof examplePage<Data, unknown, ChartValue, ChartValue>>>, properties: Partial<HTMLElement> = {}, inlineSize?: number) {
     yield* Effect.promise(() => page.viewport(800, 720));
     yield* Effect.promise(() => userEvent.unhover(document.body));
     const container = yield* attachElement('div', properties);
+    container.style.inlineSize = inlineSize === undefined ? '' : `${inlineSize}px`;
     const root = yield* Effect.provideService(BrowserCase.mount(state, container), Scheduler.Scheduler, new Scheduler.MixedScheduler('sync'));
     const surface = yield* Effect.fromNullishOr(container.querySelector<HTMLElement>('[role=slider]'));
     const picture = yield* Effect.fromNullishOr(container.querySelector<SVGSVGElement>('[part~=Chart-plot] > svg'));
@@ -57,7 +58,7 @@ const drawChart = Effect.fnUntraced(function* <Data extends object>(state: Case.
             [...container.querySelectorAll<SVGGraphicsElement>('[data-series]')].map((node) => {
                 const { x, y, width, height } = node.getBBox();
                 const { e, f } = node.getCTM() ?? new DOMMatrix();
-                return { tag: node.tagName, series: node.dataset['series'], opacity: node.getAttribute('opacity'), x: x + e + width / 2, y: y + f + height / 2, width, left: x + e, right: x + e + width, top: y + f, bottom: y + f + height };
+                return { tag: node.tagName, series: node.dataset['series'], opacity: node.getAttribute('opacity'), x: x + e + width / 2, y: y + f + height / 2, left: x + e, right: x + e + width, width, top: y + f, bottom: y + f + height };
             }),
         hold: (data: Data) =>
             Effect.callback<void>((resume) => {

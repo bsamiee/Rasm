@@ -249,7 +249,10 @@ it.effect.each([
         const half = Number.ReducerMax.combineAll([0, ...marks().flatMap(({ tag, width }) => (tag === 'rect' ? [width / 2] : []))]);
         const { x: from, width } = rest.getBBox();
 
-        assert.deepStrictEqual([from - start, from + width - start].map(Math.round), later({ x, half, end: plot.x2.baseVal.value - start }).map(Math.round));
+        assert.deepStrictEqual(
+            [from, from + width].map(Math.round),
+            later({ x, half, end: plot.x2.baseVal.value - start }).map((at) => Math.round(start + at)),
+        );
     }),
 );
 
@@ -321,7 +324,10 @@ it.effect(
         const { keys, surface, told } = yield* drawChart(ScatterCases.stepped);
         const press = (names: string) =>
             Effect.map(keys(`{Escape}${names}`), () => {
-                const [low = 0, high = 0] = told()?.match(/-?[\d.]+/gv)?.map(globalThis.Number) ?? [];
+                const [low = 0, high = 0] =
+                    told()
+                        ?.match(/-?[\d.]+/gv)
+                        ?.map(globalThis.Number) ?? [];
                 return { middle: (low + high) / 2, length: high - low };
             });
         surface.focus();

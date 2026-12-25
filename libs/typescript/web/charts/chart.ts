@@ -11,10 +11,8 @@ import { LiveWindow } from '#/live-window';
 import { ChartProvider } from '#/provider';
 import { compileScene } from '#/scene/compile';
 import { Drawing } from '#/scene/draw';
-import { measureText } from '#/scene/measure';
 import { SceneRaster } from '#/scene/raster';
 import { SceneSeries } from '#/scene/series';
-import { textOf } from '#/scene/text';
 import { ChartSound } from '#/sound';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -46,7 +44,7 @@ type Environment = (typeof ChartProvider.Environment)['Type'];
 
 const Size = Schema.Struct({ width: Schema.Finite, height: Schema.Finite });
 
-const Layout = Schema.Struct({ ...Size.fields, font: Schema.optionalKey(Schema.String) });
+const Layout = Schema.Struct({ ...Size.fields, font: Schema.optionalKey(ChartControl.messages.Measured.font) });
 
 const Options = {
     label: Schema.String,
@@ -179,9 +177,8 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
 
     const compile = Function.memoize((environment: Environment) =>
         Function.memoize((rows: Data) =>
-            Function.memoize(({ width, height, font }: typeof Layout.Type) => {
-                const layout = { width, height, ...(font !== undefined && { measureText: measureText(font) }) };
-                return Function.memoize((live: Option.Option<typeof LiveWindow.State.Type>) => {
+            Function.memoize((layout: typeof Layout.Type) =>
+                Function.memoize((live: Option.Option<typeof LiveWindow.State.Type>) => {
                     const frame = Option.getOrElse(
                         Option.zipWith(liveOf(rows), live, (window, state) => window.frame(state)),
                         () => STILL,
@@ -192,8 +189,8 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
                     };
                     const drawings = new Map<string, ReturnType<typeof draw>>();
                     return (hidden: readonly string[] = []) => drawings.getOrInsertComputed(hidden.join('\n'), () => draw(hidden));
-                });
-            }),
+                }),
+            ),
         ),
     );
     const unbounded = Function.memoize((environment: Environment) => ({ ...environment, markBudget: Number.Number.POSITIVE_INFINITY }));
@@ -314,13 +311,12 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
         parts: (p, model) => {
             const { environment } = p.reads;
             const { brush, description, label, paused = model.paused, pending = false, selection, zoom } = p.props;
-            const { definition: shape, scene, series, legend: entries, samples, raster, below, marks, above, latest: heads, inspection, leaving, reading } = compiledFor({ props: p.props, model, reads: p.reads });
+            const { definition: shape, scene, series, text, legend: entries, samples, raster, below, marks, above, latest: heads, inspection, leaving, reading } = compiledFor({ props: p.props, model, reads: p.reads });
             const { direction, format, locale, theme } = environment;
             const words = localize(locale);
             const { axis, stops } = inspection;
             const across = axis === 'x' ? 'y' : 'x';
             const nothing = pending ? words.loading : words.missing;
-            const text = textOf(format);
             const scope = `${p.id('scene')}-`;
             const captionOf = (key: string) => nameOf(key, environment);
             const swatch =

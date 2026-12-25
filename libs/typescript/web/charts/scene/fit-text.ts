@@ -17,7 +17,11 @@ const piecesOf = (text: string): readonly string[] =>
         return Array.zipWith([0, ...cuts], [...cuts, piece.length], (start, end) => piece.slice(start, end));
     });
 
-const drawn = (line: string) => line.trimEnd().replace(/\u{AD}$/v, '-').replaceAll('\u{AD}', '');
+const drawn = (line: string) =>
+    line
+        .trimEnd()
+        .replace(/\u{AD}$/v, '-')
+        .replaceAll('\u{AD}', '');
 
 const wrap = (pieces: readonly string[], fits: (line: string) => boolean) =>
     Array.reduce(pieces, Array.empty<string>(), (lines, piece) => {
@@ -34,9 +38,12 @@ const balance = (pieces: readonly string[], wrapped: readonly string[], measure:
     }).at(-1) ?? wrapped;
 
 const cut = (wrapped: readonly string[], last: number, fits: (line: string) => boolean) => {
-    const rest = wrapped.slice(last).join('').replaceAll(/\s+/gv, ' ');
-    const endings = Array.fromIterable(LETTERS.segment(rest)).flatMap(({ index, segment }) => (/[\s\p{Cf}\p{P}]/v.test(segment) ? [] : [`${rest.slice(0, index + segment.length)}…`]));
-    return [...wrapped.slice(0, last), Array.takeWhile(endings, fits).at(-1) ?? ''];
+    const endingOf = (from: number) => {
+        const rest = wrapped.slice(from).join('').replaceAll(/\s+/gv, ' ');
+        const endings = Array.fromIterable(LETTERS.segment(rest)).flatMap(({ index, segment }) => (/[\s\p{Cf}\p{P}]/v.test(segment) ? [] : [`${rest.slice(0, index + segment.length)}…`]));
+        return Option.map(Array.last(Array.takeWhile(endings, fits)), (ending) => [...wrapped.slice(0, from), ending]);
+    };
+    return Option.getOrElse(Array.findFirst(Array.range(0, last).toReversed(), endingOf), () => ['']);
 };
 
 const fitText = (text: string, { width, lines = 1, measure }: { readonly width: number; readonly lines?: number; readonly measure: (line: string) => number }) => {
