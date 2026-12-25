@@ -6,7 +6,7 @@ import type { Provider } from '#/provider';
 type Failure = Effect.Error<ReturnType<Provider['head']>>;
 
 const present = <S extends Schema.Top>(schema: S) =>
-    schema.pipe(Schema.optional, Schema.decodeTo(schema.pipe(Schema.toType, Schema.optionalKey), { decode: SchemaGetter.transformOptional((held: Option.Option<S['Type'] | undefined>) => Option.filter(held, Predicate.isNotUndefined)), encode: SchemaGetter.passthroughSubtype<S['Type'] | undefined, S['Type']>() }));
+    schema.pipe(Schema.optional, Schema.decodeTo(schema.pipe(Schema.toType, Schema.optionalKey), { decode: SchemaGetter.transformOptional((value: Option.Option<S['Type'] | undefined>) => Option.filter(value, Predicate.isNotUndefined)), encode: SchemaGetter.passthroughSubtype<S['Type'] | undefined, S['Type']>() }));
 
 const Attributes = Schema.Struct({ ...Struct.Record(['contentType', 'contentEncoding', 'contentLanguage', 'contentDisposition', 'cacheControl'], present(Schema.String)), metadata: present(Schema.Record(Schema.String, Schema.String)) });
 
@@ -18,8 +18,8 @@ class ObjectInfo extends Schema.Opaque<ObjectInfo>()(Attributes.pipe(Schema.fiel
         ...Record.mapKeys(metadata, (name) => `${prefix.metadata}${name}`),
     });
 
-    static readonly rejectChanged = <R>(held: Effect.Effect<Pick<typeof ObjectInfo.Encoded, 'etag'>, Failure, R>, { ifMatch, ifNoneMatch }: Partial<Parameters<Provider['put']>[2]['condition']>): Effect.Effect<void, Failure, R> =>
-        held.pipe(
+    static readonly rejectChanged = <R>(info: Effect.Effect<Pick<typeof ObjectInfo.Encoded, 'etag'>, Failure, R>, { ifMatch, ifNoneMatch }: Partial<Parameters<Provider['put']>[2]['condition']>): Effect.Effect<void, Failure, R> =>
+        info.pipe(
             Effect.asSome,
             Effect.catchTag('NotFound', () => Effect.succeedNone),
             Effect.filterOrFail(

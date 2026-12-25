@@ -1,4 +1,4 @@
-import { Array, Effect, Exit, Option, Predicate, Record, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Exit, Function, Option, Predicate, Record, Stream, Struct, UndefinedOr } from 'effect';
 import { ObjectStorageError } from '#/errors';
 import type { SignatureV4 } from '#/signature-v4';
 import { ObjectStorage } from '#/storage';
@@ -9,10 +9,12 @@ const MAX_KEYS = 1000;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const fail = ObjectStorageError.classify({ '10007': 'NotFound', '10020': 'InvalidKey', '10024': 'NotFound', '10031': 'PreconditionFailed', '10039': 'RangeNotSatisfiable', '10058': 'Throttled' }, (cause) => ({ code: Predicate.isError(cause) ? /\((?<code>\d+)\)$/v.exec(cause.message)?.groups?.['code'] : undefined }));
-const request = <A>(run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: fail });
+const classify = ObjectStorageError.classify({ '10007': 'NotFound', '10020': 'InvalidKey', '10024': 'NotFound', '10031': 'PreconditionFailed', '10039': 'RangeNotSatisfiable', '10058': 'Throttled' }, (cause) => ({
+    code: Predicate.isError(cause) ? /\((?<code>\d+)\)$/v.exec(cause.message)?.groups?.['code'] : undefined,
+}));
+const request = <A>(run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: classify });
 const describe = ({ key, size, httpMetadata, httpEtag, uploaded, checksums, customMetadata }: R2Object) => ({ ...httpMetadata, key, size, etag: httpEtag, digest: UndefinedOr.map(checksums.sha256, (sha256) => new Uint8Array(sha256).toBase64()), lastModified: uploaded, metadata: customMetadata });
-const required =
+const requireObject =
     (reason: 'NotFound' | 'PreconditionFailed') =>
     <A>(found: A | null) =>
         Effect.fromOption(Option.fromNullOr(found), () => ({ _tag: reason }));
@@ -22,15 +24,16 @@ const onlyIf = (conditions: Record.ReadonlyRecord<string, string | undefined>) =
 
 const R2 = ObjectStorage.driver(({ bucket, signature }: { readonly bucket: R2Bucket; readonly signature?: SignatureV4 | undefined }) =>
     Effect.succeed({
-        head: (key) => request(() => bucket.head(key)).pipe(Effect.flatMap(required('NotFound')), Effect.map(describe)),
+        isKey: Function.constTrue,
+        head: (key) => request(() => bucket.head(key)).pipe(Effect.flatMap(requireObject('NotFound')), Effect.map(describe)),
         get: (key, { range, ifMatch }) =>
             request(() => bucket.get(key, { onlyIf: onlyIf({ 'if-match': ifMatch }), ...(range !== undefined && { range: { offset: range.start, ...(range.end !== undefined && { length: range.end - range.start + 1 }) } }) })).pipe(
-                Effect.flatMap(required('NotFound')),
+                Effect.flatMap(requireObject('NotFound')),
                 Effect.filterOrFail(
                     (found) => 'body' in found,
                     () => ({ _tag: 'PreconditionFailed' as const }),
                 ),
-                Effect.map((object) => ({ info: describe(object), range: UndefinedOr.map(range, ({ start, end = object.size - 1 }) => ({ start, end: Math.min(end, object.size - 1) })), stream: Stream.fromReadableStream<Uint8Array, ReturnType<typeof fail>>({ evaluate: () => object.body, onError: fail }) })),
+                Effect.map((object) => ({ info: describe(object), range: UndefinedOr.map(range, ({ start, end = object.size - 1 }) => ({ start, end: Math.min(end, object.size - 1) })), stream: Stream.fromReadableStream<Uint8Array, ReturnType<typeof classify>>({ evaluate: () => object.body, onError: classify }) })),
             ),
         list: {
             entries: (scope, pageSize) =>
@@ -42,19 +45,19 @@ const R2 = ObjectStorage.driver(({ bucket, signature }: { readonly bucket: R2Buc
                 ),
         },
         put: Effect.fnUntraced(function* (key, stream, { attributes: { metadata, ...httpMetadata }, size, partSize, concurrency, condition }) {
-            const described = { httpMetadata, customMetadata: { ...metadata } };
+            const objectMetadata = { httpMetadata, customMetadata: { ...metadata } };
             const context = yield* Effect.context<never>();
             return yield* UndefinedOr.match(size, {
                 onDefined: (length) =>
-                    Effect.tryPromise({ try: (signal) => bucket.put(key, Stream.toReadableStreamWith(stream, context, { signal }).pipeThrough(new FixedLengthStream(length)), { ...described, onlyIf: onlyIf({ 'if-match': condition.ifMatch, 'if-none-match': condition.ifNoneMatch }) }), catch: fail }).pipe(
-                        Effect.flatMap(required('PreconditionFailed')),
+                    Effect.tryPromise({ try: (signal) => bucket.put(key, Stream.toReadableStreamWith(stream, context, { signal }).pipeThrough(new FixedLengthStream(length)), { ...objectMetadata, onlyIf: onlyIf({ 'if-match': condition.ifMatch, 'if-none-match': condition.ifNoneMatch }) }), catch: classify }).pipe(
+                        Effect.flatMap(requireObject('PreconditionFailed')),
                         Effect.map(describe),
                     ),
                 onUndefined: () =>
                     Array.isReadonlyArrayEmpty(Struct.keys(condition))
                         ? Effect.gen(function* () {
                               const upload = yield* Effect.acquireRelease(
-                                  request(() => bucket.createMultipartUpload(key, described)),
+                                  request(() => bucket.createMultipartUpload(key, objectMetadata)),
                                   (opened, exit) => (Exit.isFailure(exit) ? Effect.ignore(request(() => opened.abort())) : Effect.void),
                               );
                               const reader = yield* Effect.acquireRelease(

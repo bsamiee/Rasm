@@ -1,9 +1,8 @@
 import { Readable } from 'node:stream';
-import { type BlobGenerateSasUrlOptions, type BlobGetPropertiesResponse, BlobSASPermissions, BlobServiceClient, type ContainerClient, isRestError, StorageOAuthScopes, type StoragePipelineOptions, StorageSharedKeyCredential } from '@azure/storage-blob';
+import { type BlobClient, type BlobGenerateSasUrlOptions, type BlobGetPropertiesResponse, BlobSASPermissions, BlobServiceClient, type ContainerClient, isRestError, StorageOAuthScopes, type StoragePipelineOptions, StorageSharedKeyCredential } from '@azure/storage-blob';
 import { fromReadable } from '@effect/platform-node/NodeStream';
-import { DateTime, Duration, Effect, Predicate, Redacted, Stream, Struct, UndefinedOr } from 'effect';
+import { DateTime, Duration, Effect, Predicate, Record, Redacted, Stream, Struct, UndefinedOr } from 'effect';
 import { resolveServedRange } from 'partial-content';
-import { encodeKeyPath } from 'partial-content/http';
 import { ObjectStorageError } from '#/errors';
 import { ObjectInfo } from '#/object-info';
 import { PresignedUrl } from '#/presigned-url';
@@ -12,6 +11,7 @@ import { ObjectStorage } from '#/storage';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const MAX_RESULTS = 5000;
+const uploadNames = { contentType: 'blobContentType', contentEncoding: 'blobContentEncoding', contentLanguage: 'blobContentLanguage', contentDisposition: 'blobContentDisposition', cacheControl: 'blobCacheControl' } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -21,33 +21,26 @@ const classify = ObjectStorageError.classify(
         ContainerNotFound: 'Unavailable',
         ConditionNotMet: 'PreconditionFailed',
         BlobAlreadyExists: 'PreconditionFailed',
+        InvalidBlockList: 'PreconditionFailed',
         InvalidRange: 'RangeNotSatisfiable',
         AuthorizationFailure: 'AccessDenied',
         AuthorizationPermissionMismatch: 'AccessDenied',
         ServerBusy: 'Throttled',
         OperationTimedOut: 'Throttled',
-        ObjectNotFoundError: 'InvalidKey',
         RangeError: 'Unsupported',
     },
     (cause) => (isRestError(cause) ? { status: cause.statusCode, code: cause.code ?? cause.response?.headers.get('x-ms-error-code'), headers: cause.response?.headers } : { code: Predicate.isError(cause) ? cause.name : undefined }),
 );
 const request = <A>(run: (options: { readonly abortSignal: AbortSignal }) => Promise<A>) => Effect.tryPromise({ try: (abortSignal) => run({ abortSignal }), catch: classify });
-const describe = (key: string, held: Pick<BlobGetPropertiesResponse, 'contentLength' | 'contentType' | 'contentEncoding' | 'contentLanguage' | 'contentDisposition' | 'cacheControl' | 'etag' | 'lastModified' | 'metadata'>, size = held.contentLength ?? 0) => ({
+const describe = (key: string, properties: Pick<BlobGetPropertiesResponse, keyof typeof uploadNames | 'contentLength' | 'etag' | 'lastModified' | 'metadata'>, size = properties.contentLength ?? 0) => ({
+    ...Record.map(uploadNames, (_, name) => properties[name]),
     key,
     size,
-    contentType: held.contentType,
-    contentEncoding: held.contentEncoding,
-    contentLanguage: held.contentLanguage,
-    contentDisposition: held.contentDisposition,
-    cacheControl: held.cacheControl,
-    etag: held.etag,
-    lastModified: held.lastModified,
-    metadata: held.metadata,
+    etag: properties.etag,
+    lastModified: properties.lastModified,
+    metadata: properties.metadata,
 });
-const toUploadOptions = ({ metadata, ...attributes }: typeof ObjectInfo.Attributes.Type) => ({
-    ...UndefinedOr.map(metadata, (held) => ({ metadata: { ...held } })),
-    blobHTTPHeaders: Struct.renameKeys(attributes, { contentType: 'blobContentType', contentEncoding: 'blobContentEncoding', contentLanguage: 'blobContentLanguage', contentDisposition: 'blobContentDisposition', cacheControl: 'blobCacheControl' }),
-});
+const toUploadOptions = ({ metadata, ...attributes }: typeof ObjectInfo.Attributes.Type) => ({ ...UndefinedOr.map(metadata, (properties) => ({ metadata: { ...properties } })), blobHTTPHeaders: Struct.renameKeys(attributes, uploadNames) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -55,16 +48,13 @@ const Azure = ObjectStorage.driver(
     Effect.fnUntraced(function* (config: { readonly containerClient: ContainerClient } | { readonly container: string; readonly connectionString: Redacted.Redacted; readonly options?: StoragePipelineOptions }) {
         const containerClient =
             'containerClient' in config ? config.containerClient : yield* Effect.try({ try: () => BlobServiceClient.fromConnectionString(Redacted.value(config.connectionString), config.options).getContainerClient(config.container), catch: ObjectStorageError.from({ _tag: 'Unavailable' }, 'endpoint') });
-        const blobClient = (key: string) => {
-            encodeKeyPath(`${containerClient.containerName}/${key}`, { keys: 'verbatim' });
-            return containerClient.getBlobClient(key);
-        };
+        const blobClient = (key: string) => containerClient.getBlobClient(key);
         const head = (key: string) =>
             Effect.map(
                 request((options) => blobClient(key).getProperties(options)),
-                (held) => describe(key, held),
+                (properties) => describe(key, properties),
             );
-        const signedUrl = (key: string, permissions: string, expiresAt: DateTime.Utc, response: BlobGenerateSasUrlOptions = {}) => request(() => blobClient(key).generateSasUrl({ ...response, permissions: BlobSASPermissions.parse(permissions), expiresOn: DateTime.toDateUtc(expiresAt) }));
+        const signedUrl = (client: BlobClient, permissions: string, expiresAt: DateTime.Utc, response: BlobGenerateSasUrlOptions = {}) => request(() => client.generateSasUrl({ ...response, permissions: BlobSASPermissions.parse(permissions), expiresOn: DateTime.toDateUtc(expiresAt) }));
         return {
             head,
             get: (key, { range, ifMatch }) =>
@@ -76,13 +66,13 @@ const Azure = ObjectStorage.driver(
                             { ...options, conditions: { ...(ifMatch !== undefined && { ifMatch }) } },
                         ),
                     ),
-                    (held) => {
-                        const partial = UndefinedOr.map(held.contentRange, resolveServedRange);
-                        const stream = UndefinedOr.match(held.readableStreamBody, { onUndefined: () => Stream.empty, onDefined: (body) => fromReadable<Uint8Array, ReturnType<typeof classify>>({ evaluate: () => body, onError: classify }) });
+                    (properties) => {
+                        const partial = UndefinedOr.map(properties.contentRange, resolveServedRange);
+                        const stream = UndefinedOr.match(properties.readableStreamBody, { onUndefined: () => Stream.empty, onDefined: (body) => fromReadable<Uint8Array, ReturnType<typeof classify>>({ evaluate: () => body, onError: classify }) });
                         return range === undefined || partial?.served !== undefined
-                            ? Effect.succeed({ info: describe(key, held, partial?.totalSize), range: partial?.served, stream })
+                            ? Effect.succeed({ info: describe(key, properties, partial?.totalSize), range: partial?.served, stream })
                             : Effect.failSync(() => {
-                                  held.readableStreamBody?.destroy();
+                                  properties.readableStreamBody?.destroy();
                                   return { _tag: 'RangeNotSatisfiable' as const };
                               });
                     },
@@ -101,29 +91,31 @@ const Azure = ObjectStorage.driver(
                         Stream.map((item) => (Predicate.isString(item) ? item : describe(item.name, { ...item.properties, etag: `"${item.properties.etag}"`, ...(item.metadata !== undefined && { metadata: item.metadata }) }))),
                     ),
             },
-            put: Effect.fnUntraced(function* (key, stream, { attributes, partSize, concurrency, condition }) {
+            put: Effect.fnUntraced(function* (key, stream, { attributes, size, partSize, concurrency, condition }) {
                 const context = yield* Effect.context<never>();
-                yield* request((options) =>
-                    blobClient(key)
-                        .getBlockBlobClient()
-                        .uploadStream(Readable.fromWeb(Stream.toReadableStreamWith(stream, context, { signal: options.abortSignal })), partSize, concurrency, { ...options, ...toUploadOptions(attributes), conditions: condition }),
-                );
-                return yield* head(key);
+                const client = containerClient.getBlockBlobClient(key);
+                const described = { ...toUploadOptions(attributes), conditions: condition };
+                const { etag, lastModified } = yield* size !== undefined && size <= partSize
+                    ? Effect.flatMap(Stream.mkUint8Array(stream), (body) => request((options) => client.upload(body, body.byteLength, { ...options, ...described })))
+                    : request((options) => client.uploadStream(Readable.fromWeb(Stream.toReadableStreamWith(stream, context, { signal: options.abortSignal })), partSize, concurrency, { ...options, ...described }));
+                return { ...attributes, etag, lastModified };
             }),
-            copy: Effect.fnUntraced(function* (sourceKey, destinationKey, { attributes = {}, condition }) {
-                const { credential, url } = yield* Effect.try({ try: () => blobClient(sourceKey), catch: classify });
-                const source = yield* credential instanceof StorageSharedKeyCredential
+            copy: Effect.fnUntraced(function* (source, key, { attributes, replaces, condition }) {
+                const client = blobClient(source.key);
+                const { credential, url } = client;
+                const readable = yield* credential instanceof StorageSharedKeyCredential
                     ? DateTime.now.pipe(
                           Effect.map(DateTime.add({ hours: 1 })),
-                          Effect.flatMap((expiresAt) => signedUrl(sourceKey, 'r', expiresAt)),
+                          Effect.flatMap((expiresAt) => signedUrl(client, 'r', expiresAt)),
                       )
                     : Effect.succeed(url);
                 const token = yield* 'getToken' in credential ? request((options) => credential.getToken(StorageOAuthScopes, options)) : Effect.succeed(null);
-                yield* request((options) =>
-                    blobClient(destinationKey)
-                        .getBlockBlobClient()
-                        .syncUploadFromURL(source, { ...options, ...toUploadOptions(attributes), conditions: condition, ...(token !== null && { sourceAuthorization: { scheme: 'Bearer', value: token.token } }) }),
+                const { etag, lastModified } = yield* request((options) =>
+                    containerClient
+                        .getBlockBlobClient(key)
+                        .syncUploadFromURL(readable, { ...options, ...toUploadOptions(replaces ? attributes : {}), conditions: condition, sourceConditions: { ...(source.etag !== undefined && { ifMatch: source.etag }) }, ...(token !== null && { sourceAuthorization: { scheme: 'Bearer', value: token.token } }) }),
                 );
+                return { ...attributes, etag, lastModified };
             }),
             delete: { limit: 1, run: ([key]) => request((options) => blobClient(key).deleteIfExists(options)) },
             endpoint: Effect.sync(() => new URL(containerClient.url)),
@@ -139,7 +131,7 @@ const Azure = ObjectStorage.driver(
                         },
                         () => Effect.fail({ _tag: 'Unsupported' as const }),
                     );
-                    return { url: yield* signedUrl(target.key, permissions, expiresAt, response), headers };
+                    return { url: yield* signedUrl(blobClient(target.key), permissions, expiresAt, response), headers };
                 }),
             },
         };

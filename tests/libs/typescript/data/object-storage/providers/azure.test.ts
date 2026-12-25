@@ -4,7 +4,7 @@ import { PresignedUrl } from '@rasm/object-storage/presigned-url';
 import { Azure } from '@rasm/object-storage/providers/azure.node';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { AzuriteContainer } from '@testcontainers/azurite';
-import { Context, Effect, Layer } from 'effect';
+import { Array, Context, Effect, Layer, Record, Stream } from 'effect';
 import { FetchHttpClient } from 'effect/http';
 import manifest from '#/package.json' with { type: 'json' };
 import { signingCases } from '#/signing-cases';
@@ -32,12 +32,37 @@ const azure = Layer.unwrap(
     ),
 );
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const observe = Effect.fnUntraced(function* (prefix: string) {
+    const container = (yield* BlobService).getContainerClient('objects');
+    const names = yield* Effect.promise(() => globalThis.Array.fromAsync(container.listBlobsFlat({ prefix }), ({ name }) => name));
+    const held = yield* Effect.forEach(names, (name) =>
+        Effect.promise(async () => {
+            const { etag } = await container.getBlobClient(name).getProperties();
+            return [name, { body: new Uint8Array(await container.getBlobClient(name).downloadToBuffer()), etag }] as const;
+        }),
+    );
+    return Record.fromEntries(held);
+});
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 layer(azure.pipe(Layer.provideMerge(azurite), Layer.merge(FetchHttpClient.layer)), { excludeTestServices: true })('Azure Blob Storage', (it) => {
-    storageCases(it);
+    storageCases(it, { refused: ['', '.', '..', 'x/../a', 'x/./a'], observe });
 
     signingCases(it);
+
+    it.effect(
+        'lets every writer of a large object through, or says that another overtook it',
+        Effect.fnUntraced(function* () {
+            const storage = yield* ObjectStorage;
+            const pieces = Array.makeBy(2, () => new Uint8Array(6 * 1024 * 1024));
+            const [stored, refused] = yield* Effect.partition([1, 2, 3], (writer) => storage.put('overtaken', Stream.fromIterable(pieces.map((piece) => piece.fill(writer)))), { concurrency: 'unbounded' });
+            assert.isNotEmpty(stored);
+            assert.deepStrictEqual(Array.dedupe(refused.map(({ reason }) => reason._tag)), Array.isReadonlyArrayEmpty(refused) ? [] : ['PreconditionFailed']);
+        }),
+    );
 
     it.effect(
         'refuses to sign a multipart request, which Azure has no form of',

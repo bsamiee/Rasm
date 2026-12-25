@@ -3,7 +3,7 @@ import { assert, expect, layer } from '@effect/vitest';
 import { R2 } from '@rasm/object-storage/providers/r2';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { env } from 'cloudflare:workers';
-import { Effect, Stream } from 'effect';
+import { Effect, Record, Stream } from 'effect';
 import type config from '#/cloudflare.config';
 import { storageCases } from '#/storage-cases';
 
@@ -21,10 +21,24 @@ declare global {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const observe = Effect.fnUntraced(function* (prefix: string) {
+    const { objects } = yield* Effect.promise(() => BUCKET.list({ prefix }));
+    const held = yield* Effect.forEach(objects, ({ key, httpEtag }) =>
+        Effect.promise(async () => {
+            const object = await BUCKET.get(key);
+            const body = await object?.arrayBuffer();
+            return [key, { body: new Uint8Array(body ?? new ArrayBuffer()), etag: httpEtag }] as const;
+        }),
+    );
+    return Record.fromEntries(held);
+});
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 layer(R2.layer({ bucket: BUCKET }), { excludeTestServices: true })('R2', (it) => {
-    storageCases(it, { deleteLimit: 1000 });
+    storageCases(it, { deleteLimit: 1000, refused: [''], apart: ['x/../a', 'x/./a'], observe });
 
     it.effect.each([0, 5 * 1024 * 1024])(
         'stores a stream of unstated size ending on a multipart part boundary, at %i bytes',
