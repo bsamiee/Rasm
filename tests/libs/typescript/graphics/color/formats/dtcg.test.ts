@@ -3,7 +3,7 @@ import { Color } from '@rasm/color/color';
 import { Dtcg } from '@rasm/color/formats/dtcg';
 import { Palette } from '@rasm/color/theme/palette';
 import { spaces } from 'colorjs.io/fn';
-import { Equal, Formatter, Result, Schema } from 'effect';
+import { Array, Equal, Formatter, Order, Result, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -71,7 +71,7 @@ describe(Dtcg, () => {
         );
         assert.deepStrictEqual(
             palette.groups.map((group) => group.swatches.map(({ name }) => name).toSorted()),
-            groups.map((names) => names.toSorted()),
+            groups.map((names) => Array.sort(names, Order.String)),
         );
         assert.deepStrictEqual(
             palette.allSwatches.filter(({ value }) => !Equal.equals(value, BLUE)),
