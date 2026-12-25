@@ -5,7 +5,7 @@ import { Case } from 'effect/ui/testing';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const Tile = Html.component({ name: 'Tile', props: PointerPosition.Options, model: Schema.Null, message: Schema.Never }).make({
+const Tile = Html.component({ name: 'Tile', props: PointerPosition.Args, model: Schema.Null, message: Schema.Never }).make({
     init: () => null,
     update: ($) => $.model,
     view: (h) =>
@@ -14,7 +14,7 @@ const Tile = Html.component({ name: 'Tile', props: PointerPosition.Options, mode
             .style({ display: 'grid', placeItems: 'center', inlineSize: '400px', blockSize: '300px' })
             .children(
                 h.div
-                    .attrs({ role: 'img', 'aria-label': 'Tile' })
+                    .attrs({ role: 'img', 'aria-label': 'Tile', tabindex: '0' })
                     .style({ inlineSize: '200px', blockSize: '100px', perspective: '600px' })
                     .onMount(PointerPosition(h.props))
                     .children(
@@ -30,7 +30,7 @@ const Tile = Html.component({ name: 'Tile', props: PointerPosition.Options, mode
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const PointerPositionCases = Case.make(Tile, { own: { props: {} }, within: { props: { within: '[data-area]', range: 100 } } });
+const PointerPositionCases = Case.make(Tile, { own: { props: {} }, within: { props: { area: '[data-area]', range: 100 } }, wandering: { props: { wander: {} } } });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

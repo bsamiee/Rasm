@@ -274,7 +274,7 @@ const Host = Html.component({
         const text = texts(h.reads.locale);
         const direction = h.reads.direction?.direction === 'rtl' ? -1 : 1;
         const outward = { true: { minimum: 0 }, false: { maximum: 0 } };
-        const rest = Snap.cases.Detents.make({ at: [0], within: FINGER });
+        const rest = Snap.cases.Detents.make({ at: [0], tolerance: FINGER });
         const swipe = { axis: inline === 'center' ? ('y' as const) : ('dominant' as const), handle: `[part~='Toasts-grip']`, bounds: { _tag: 'Box' as const, x: outward[`${(inline === 'end') === (direction === 1)}`], y: outward[`${block === 'end'}`] }, snap: { x: rest, y: rest } };
         const posted = new Map(h.reads.entries.map((entry) => [`${entry.key}`, entry]));
         const timed = h.reads.entries

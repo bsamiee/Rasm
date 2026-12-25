@@ -8,7 +8,7 @@ import { MotionToken } from '#/token';
 
 const Args = Schema.Struct({
     trigger: Schema.Union([Schema.String, Schema.Finite, Schema.Boolean]),
-    offset: Schema.optionalKey(Presence.Offset),
+    offset: Schema.optionalKey(Presence.Keyframe),
     cycles: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
     duration: Schema.optionalKey(Schema.Duration),
     delay: Schema.optionalKey(Schema.Duration),
@@ -19,7 +19,7 @@ const Args = Schema.Struct({
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const framesOf = (offset: typeof Presence.Offset.Type): Keyframe[] => {
+const framesOf = (offset: typeof Presence.Keyframe.Type): Keyframe[] => {
     const { x = '0px', y = '0px', scale = 1, rotate = '0deg', ...fades } = offset;
     return [
         { offset: 1, composite: 'add', translate: `calc(${x} * var(--inline-direction, 1) * var(--motion-travel, 1)) calc(${y} * var(--motion-travel, 1))`, scale: `calc(1 + ${scale - 1} * var(--motion-travel, 1))`, rotate: `calc(${rotate} * var(--motion-travel, 1))` },

@@ -24,8 +24,8 @@ const Args = Schema.Struct({
     numerals: Schema.optionalKey(Schema.Literals(['roll', 'text'])),
     trend: Schema.optionalKey(Schema.Literals(['value', 'up', 'down', 'nearest'])),
     turns: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
-    enter: Schema.optionalKey(Presence.Offset),
-    exit: Schema.optionalKey(Presence.Offset),
+    enter: Schema.optionalKey(Presence.Keyframe),
+    exit: Schema.optionalKey(Presence.Keyframe),
 });
 
 type Span = { readonly start: number; readonly text: string };
@@ -420,7 +420,7 @@ const draw = ({ session, next, home, pace: { now, slide, fade, leave, travels },
         const piece = span(...(isWheel ? assemble(next.passage.slicesOf(placed).map(({ path }) => ({ path, node: wheelOf(placed, slide) }))) : [cutOut(rect, crowd, copy)]));
         const center = middle(rect);
         Object.assign(piece.style, { color, transformOrigin: `${center.x - corner.left}px ${center.y - corner.top}px` });
-        const poses = ({ opacity = 0, filter = 'none', x = '0px', y = '0px', scale = 1, rotate = '0deg' }: typeof Presence.Offset.Type) => [
+        const poses = ({ opacity = 0, filter = 'none', x = '0px', y = '0px', scale = 1, rotate = '0deg' }: typeof Presence.Keyframe.Type) => [
             { frames: { opacity, filter }, timing: drift === undefined ? fade : leave },
             ...(travels && !isWheel ? [{ frames: { translate: `calc(${x} * ${direction}) ${y}`, scale, rotate }, timing: slide }] : []),
         ];

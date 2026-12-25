@@ -40,7 +40,7 @@ const ScaleValue = Schema.Union([Schema.Literals(['auto', 'page-actual', 'page-f
 const Editor = Schema.Literals(Struct.keys(EDITORS).map((key) => AnnotationEditorType[key])).transform(Struct.keys(EDITORS).map((key) => EDITORS[key]));
 const MatchesCount = Schema.Struct({ current: Schema.Int, total: Schema.Int });
 const Snapshot = Schema.Struct({ currentPageNumber: Schema.Int, currentScaleValue: ScaleValue, annotationEditorMode: Editor });
-const Gestures = Schema.Struct({ wheel: Schema.optionalKey(Schema.Finite), bounds: Schema.optionalKey(Schema.Struct({ minimum: Schema.Finite, maximum: Schema.Finite })), drawingDelay: Schema.optionalKey(Schema.Duration) });
+const Gestures = Schema.Struct({ wheelSpeed: Schema.optionalKey(Schema.Finite), bounds: Schema.optionalKey(Schema.Struct({ minimum: Schema.Finite, maximum: Schema.Finite })), drawingDelay: Schema.optionalKey(Schema.Duration) });
 const Action = Schema.TaggedUnion({
     StepScale: { delta: Schema.Literals([-1, 1]) },
     SetScale: { value: ScaleValue },
@@ -174,6 +174,7 @@ const Pdfjs = {
                                 (state, event) =>
                                     Effect.sync(() =>
                                         PanZoom.Event.match(event, {
+                                            Tapped: () => state,
                                             Previewed: ({ change }) => ({ ...state, start: Option.some(scroll(state.start, change.delta)) }),
                                             Cancelled: () => {
                                                 scroll(state.start, { x: 0, y: 0 });

@@ -1,6 +1,7 @@
 @import './signal.css';
 @import './formation.css';
 @import './stagger.css';
+@import './layout-transition.css';
 @import './presence.css';
 @import './view-transition.css';
 @import './scroll.css';

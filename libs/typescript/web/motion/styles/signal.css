@@ -1,11 +1,5 @@
 @property --arrival { inherits: true; initial-value: 1; syntax: '<number>'; }
 
-@property --clip-bottom { inherits: true; initial-value: 0; syntax: '<length>'; }
-
-@property --clip-left { inherits: true; initial-value: 0; syntax: '<length>'; }
-
-@property --clip-right { inherits: true; initial-value: 0; syntax: '<length>'; }
-
 @property --drag-x { inherits: true; initial-value: 0; syntax: '<length>'; }
 
 @property --drag-y { inherits: true; initial-value: 0; syntax: '<length>'; }
@@ -17,6 +11,10 @@
 @property --pointer-y { inherits: true; initial-value: 0; syntax: '<number>'; }
 
 @property --pointer-near { inherits: true; initial-value: 0; syntax: '<number>'; }
+
+@property --pointer-velocity-x { inherits: true; initial-value: 0; syntax: '<number>'; }
+
+@property --pointer-velocity-y { inherits: true; initial-value: 0; syntax: '<number>'; }
 
 @property --pointer-present { inherits: true; initial-value: 0; syntax: '<number>'; }
 

@@ -15,14 +15,16 @@ const open = Effect.fnUntraced(function* (state: (typeof DragCases)[keyof typeof
     yield* attachElement('style', { textContent: MotionScheme.default.toCss() });
     const container = yield* attachElement('main');
     yield* BrowserCase.mount(state, container);
-    const card = page.getByRole('img', { name: 'Card' }).element();
+    const card = page.getByRole('group', { name: 'Card' }).element();
     yield* Effect.promise(() => vi.waitUntil(() => card.matches('[style*="--drag-x"]')));
     const home = card.getBoundingClientRect();
     const touch = (type: string, x: number, y: number, target: Element = card) => {
-        target.dispatchEvent(new PointerEvent(type, { clientX: home.left + 10 + x, clientY: home.top + 10 + y, pointerId: 1, pointerType: 'touch', isPrimary: true, bubbles: true, cancelable: true }));
+        target.dispatchEvent(new PointerEvent(type, { clientX: home.left + 10 + x, clientY: home.top + 10 + y, pointerId: 11, pointerType: 'touch', isPrimary: true, bubbles: true, cancelable: true }));
     };
+    const mouse = (...actions: readonly ({ readonly x: number; readonly y: number } | string)[]) => Effect.promise(() => userEvent.pointer(actions.map((action) => (typeof action === 'string' ? { keys: action } : { coords: { x: home.left + 10 + action.x, y: home.top + 10 + action.y } }))));
     return {
         touch,
+        mouse,
         flight: animationsOf(card),
         at: () => {
             const { left, top } = card.getBoundingClientRect();
@@ -32,6 +34,10 @@ const open = Effect.fnUntraced(function* (state: (typeof DragCases)[keyof typeof
 });
 
 const settles = (read: () => unknown, value: unknown) => Effect.promise(() => expect.poll(read).toStrictEqual(value));
+
+const press = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name })));
+
+const flying = () => page.getByRole('group', { name: 'Card' }).element().getAnimations().length;
 
 const heard = () => page.getByRole('status').element().textContent;
 
@@ -97,7 +103,8 @@ it.effect(
         yield* flight.finish;
         yield* settles(at, [300, 0]);
         yield* settles(heard, 'Started Released Settled');
-        yield* Effect.promise(() => userEvent.click(page.getByRole('button', { name: 'Return the card' })));
+        yield* press('Return the card');
+        yield* settles(flying, 1);
         yield* flight.seek({ elapsed: 0 });
         assert.deepStrictEqual(at(), [300, 0]);
         yield* flight.finish;
@@ -155,5 +162,59 @@ it.effect(
         yield* settles(at, [20, 10]);
 
         assert.strictEqual(heard(), 'Started');
+    }),
+);
+
+it.effect(
+    'moves a linked picture by the mouse, and opens the link by a press alone',
+    Effect.fnUntraced(function* () {
+        const { mouse, flight, at } = yield* open(DragCases.free);
+        yield* mouse({ x: 0, y: 0 }, '[MouseLeft>]', { x: 30, y: 20 }, { x: 60, y: 40 });
+        yield* settles(at, [60, 40]);
+        yield* mouse('[/MouseLeft]');
+        yield* flight.finish;
+        yield* settles(heard, 'Started Released Settled');
+        assert.strictEqual(location.hash, '');
+        yield* Effect.acquireRelease(
+            Effect.promise(() => userEvent.click(page.getByRole('link', { name: 'Plan' }))),
+            () => Effect.sync(() => history.replaceState(null, '', location.pathname + location.search)),
+        );
+
+        yield* settles(() => location.hash, '#opened');
+    }),
+);
+
+it.effect(
+    'stays under the hand while it is given another place, and goes there once the hand gives up',
+    Effect.fnUntraced(function* () {
+        const { touch, flight, at } = yield* open(DragCases.free);
+        touch('pointerdown', 0, 0);
+        touch('pointermove', 60, 40);
+        yield* settles(at, [60, 40]);
+        page.getByRole('button', { name: 'Lower the card' })
+            .element()
+            .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        touch('pointermove', 70, 40);
+        yield* settles(at, [70, 40]);
+        assert.strictEqual(flying(), 0);
+        globalThis.dispatchEvent(new FocusEvent('blur'));
+        yield* flight.finish;
+
+        yield* settles(heard, 'Started Cancelled Settled');
+        assert.deepStrictEqual(at(), [0, 80]);
+    }),
+);
+
+it.effect(
+    'lands in the slot nearest to where it would have come to rest',
+    Effect.fnUntraced(function* () {
+        const { touch, flight, at } = yield* open(DragCases.slotted);
+        touch('pointerdown', 0, 0);
+        touch('pointermove', 150, 90);
+        yield* settles(at, [150, 90]);
+        touch('pointerup', 150, 90);
+        yield* flight.finish;
+
+        yield* settles(at, [200, 30]);
     }),
 );

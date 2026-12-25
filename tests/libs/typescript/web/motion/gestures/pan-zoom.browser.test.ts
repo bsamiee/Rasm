@@ -1,6 +1,7 @@
 import { assert, expect, it } from '@effect/vitest';
 import { attachElement } from '@rasm/testing/web/attach-element';
-import { Array, Effect, Number } from 'effect';
+import { MotionScheme } from '@rasm/web-motion/scheme';
+import { Array, Effect, MutableRef, Number } from 'effect';
 import { TestClock } from 'effect/testing';
 import { BrowserCase } from 'effect/ui/html/testing';
 import { vi } from 'vitest';
@@ -10,6 +11,7 @@ import { PanZoomCases } from '#/gestures/pan-zoom.cases';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const open = Effect.fnUntraced(function* (state: (typeof PanZoomCases)[keyof typeof PanZoomCases]) {
+    yield* attachElement('style', { textContent: MotionScheme.default.toCss() });
     const container = yield* attachElement('main');
     yield* BrowserCase.mount(state, container);
     const sheet = page.getByRole('application', { name: 'Sheet' }).element();
@@ -26,9 +28,11 @@ const open = Effect.fnUntraced(function* (state: (typeof PanZoomCases)[keyof typ
     };
 });
 
-const touch = (sheet: Element, type: string, pointerId: number, at: { readonly clientX: number; readonly clientY: number }) => sheet.dispatchEvent(new PointerEvent(type, { ...at, pointerId, pointerType: 'touch', isPrimary: pointerId === 1, bubbles: true, cancelable: true }));
+const touch = (sheet: Element, type: string, finger: number, at: { readonly clientX: number; readonly clientY: number }) => sheet.dispatchEvent(new PointerEvent(type, { ...at, pointerId: finger + 10, pointerType: 'touch', isPrimary: finger === 1, bubbles: true, cancelable: true }));
 
 const settles = (read: () => unknown, value: unknown) => Effect.promise(() => expect.poll(read).toStrictEqual(value));
+
+const tapped = () => page.getByRole('note').element().textContent;
 
 const committed = () => page.getByRole('status').element().textContent;
 
@@ -49,6 +53,7 @@ it.effect(
 
         yield* settles(committed, '1');
         assert.deepStrictEqual(shown(), [60, -40, 1]);
+        assert.strictEqual(tapped(), '0');
     }),
 );
 
@@ -152,5 +157,72 @@ it.effect(
 
         yield* settles(committed, '1');
         assert.deepStrictEqual(shown(), [0, -30, 1]);
+    }),
+);
+
+it.effect(
+    'puts its sheet back on Escape, which the page around it never hears, and lets a second Escape through',
+    Effect.fnUntraced(function* () {
+        const { sheet, shown, at } = yield* open(PanZoomCases.moving);
+        const heard = MutableRef.make(0);
+        const signal = yield* Effect.abortSignal;
+        document.addEventListener(
+            'keydown',
+            () => {
+                MutableRef.increment(heard);
+            },
+            { signal },
+        );
+        touch(sheet, 'pointerdown', 1, at([100, 100]));
+        touch(sheet, 'pointermove', 1, at([150, 100]));
+        yield* settles(shown, [50, 0, 1]);
+        yield* Effect.promise(() => userEvent.keyboard('{Escape}'));
+        yield* settles(shown, [0, 0, 1]);
+        touch(sheet, 'pointermove', 1, at([180, 100]));
+        touch(sheet, 'pointerup', 1, at([180, 100]));
+        assert.strictEqual(MutableRef.get(heard), 0);
+        yield* Effect.promise(() => userEvent.keyboard('{Escape}'));
+
+        assert.strictEqual(MutableRef.get(heard), 1);
+        assert.deepStrictEqual([committed(), shown()], ['0', [0, 0, 1]]);
+    }),
+);
+
+it.effect.each([{ key: 'ctrlKey' }, { key: 'metaKey' }])(
+    'zooms by one step for a notch of the wheel under $key',
+    Effect.fnUntraced(function* ({ key }) {
+        const { sheet, shown, at } = yield* open(PanZoomCases.moving);
+        sheet.dispatchEvent(new WheelEvent('wheel', { ...at([0, 0]), [key]: true, deltaY: -120, bubbles: true, cancelable: true }));
+
+        yield* settles(shown, [0, 0, Number.round(Math.sqrt(Math.E), 2)]);
+        yield* settles(committed, '1');
+    }),
+);
+
+it.effect(
+    'counts taps on a sheet that does not pan',
+    Effect.fnUntraced(function* () {
+        const { sheet } = yield* open(PanZoomCases.zooming);
+        yield* Effect.promise(() => userEvent.dblClick(sheet));
+
+        yield* settles(tapped, '2');
+        assert.strictEqual(committed(), '0');
+    }),
+);
+
+it.effect(
+    'runs on after a throw, and commits once where it comes to rest',
+    Effect.fnUntraced(function* () {
+        const { sheet, shown, at } = yield* open(PanZoomCases.coasting);
+        touch(sheet, 'pointerdown', 1, at([100, 100]));
+        yield* Effect.forEach([20, 40, 60, 80], (x) => {
+            touch(sheet, 'pointermove', 1, at([100 + x, 100]));
+            return settles(shown, [x, 0, 1]);
+        });
+        touch(sheet, 'pointerup', 1, at([200, 100]));
+        assert.strictEqual(committed(), '0');
+
+        yield* settles(committed, '1');
+        assert.isAbove(shown()[0] ?? 0, 100);
     }),
 );

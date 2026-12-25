@@ -1,8 +1,9 @@
 import '@rasm/web-motion/styles/motion.css';
-import { expect, it } from '@effect/vitest';
+import { assert, expect, it } from '@effect/vitest';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { MotionScheme } from '@rasm/web-motion/scheme';
 import { Effect, Number } from 'effect';
+import { TestClock } from 'effect/testing';
 import { BrowserCase } from 'effect/ui/html/testing';
 import { vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
@@ -18,7 +19,12 @@ const open = Effect.fnUntraced(function* (state: (typeof PointerPositionCases)[k
     const tile = page.getByRole('img', { name: 'Tile' }).element();
     yield* Effect.promise(() => vi.waitUntil(() => tile.matches('[style*="--pointer-x"]')));
     const { left, top } = tile.getBoundingClientRect();
-    return { move: (x: number, y: number) => Effect.promise(() => userEvent.pointer([{ coords: { x: left + x, y: top + y } }])), read: () => ['x', 'y', 'near', 'present'].map((name) => Number.round(globalThis.Number.parseFloat(getComputedStyle(tile).getPropertyValue(`--pointer-${name}`)), 2)) };
+    return {
+        tile,
+        touch: (type: string, x: number, y: number) => tile.dispatchEvent(new PointerEvent(type, { clientX: left + x, clientY: top + y, pointerId: 7, pointerType: 'touch', isPrimary: true, buttons: type === 'pointerleave' ? 0 : 1, bubbles: type !== 'pointerleave' })),
+        move: (x: number, y: number) => Effect.promise(() => userEvent.pointer([{ coords: { x: left + x, y: top + y } }])),
+        read: () => ['x', 'y', 'near', 'present', 'velocity-x'].map((name) => Number.round(globalThis.Number.parseFloat(getComputedStyle(tile).getPropertyValue(`--pointer-${name}`)), 2)),
+    };
 });
 
 const settles = (read: () => unknown, value: unknown) => Effect.promise(() => expect.poll(read, { timeout: 5000 }).toStrictEqual(value));
@@ -30,12 +36,12 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { move, read } = yield* open(PointerPositionCases.own, 'system');
         yield* move(150, 50);
-        yield* settles(read, [0.5, 0, 0.55, 1]);
+        yield* settles(read, [0.5, 0, 0.55, 1, 0]);
         yield* move(150, 25);
-        yield* settles(read, [0.5, -0.5, 0.5, 1]);
+        yield* settles(read, [0.5, -0.5, 0.5, 1, 0]);
         yield* move(150, 400);
 
-        yield* settles(read, [0.5, -0.5, 0, 0]);
+        yield* settles(read, [0.5, -0.5, 0, 0, 0]);
     }),
 );
 
@@ -44,10 +50,10 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { move, read } = yield* open(PointerPositionCases.within, 'system');
         yield* move(-50, 50);
-        yield* settles(read, [-1.5, 0, 0, 1]);
+        yield* settles(read, [-1.5, 0, 0, 1, 0]);
         yield* move(100, 50);
 
-        yield* settles(read, [0, 0, 1, 1]);
+        yield* settles(read, [0, 0, 1, 1, 0]);
     }),
 );
 
@@ -58,6 +64,50 @@ it.effect(
         yield* move(150, 25);
         yield* move(160, 30);
 
-        yield* settles(read, [0, 0, 0, 0]);
+        yield* settles(read, [0, 0, 0, 0, 0]);
+    }),
+);
+
+it.effect(
+    'follows a finger from its contact until the browser takes it or it lifts',
+    Effect.fnUntraced(function* () {
+        const { touch, read } = yield* open(PointerPositionCases.own, 'system');
+        touch('pointerdown', 150, 50);
+        yield* settles(read, [0.5, 0, 0.55, 1, 0]);
+        touch('pointermove', 50, 50);
+        yield* Effect.promise(() => expect.poll(() => read()[4]).toBeLessThan(0));
+        yield* settles(read, [-0.5, 0, 0.55, 1, 0]);
+        touch('pointerleave', 50, 50);
+
+        yield* settles(read, [-0.5, 0, 0, 0, 0]);
+    }),
+);
+
+it.effect(
+    'comes to the middle of an element the keyboard reaches, and fades as the focus goes on',
+    Effect.fnUntraced(function* () {
+        const { tile, move, read } = yield* open(PointerPositionCases.own, 'system');
+        yield* move(-90, -40);
+        yield* Effect.promise(() => userEvent.tab());
+        yield* Effect.promise(() => expect.element(tile).toHaveFocus());
+        yield* settles(read, [0, 0, 1, 1, 0]);
+        yield* Effect.promise(() => userEvent.tab());
+
+        yield* settles(read, [0, 0, 0, 0, 0]);
+    }),
+);
+
+it.effect(
+    'wanders once nobody has pointed for a while, without claiming a visitor, and glides to a pointer that comes back',
+    Effect.fnUntraced(function* () {
+        const { move, read } = yield* open(PointerPositionCases.wandering, 'system');
+        yield* TestClock.adjust('1199 millis');
+        assert.deepStrictEqual(read(), [0, 0, 0, 0, 0]);
+        yield* TestClock.adjust('1 millis');
+        yield* Effect.promise(() => expect.poll(() => read()[0]).toBeGreaterThan(0.05));
+        assert.deepStrictEqual(read().slice(2, 4), [0, 0]);
+        yield* move(150, 50);
+
+        yield* settles(() => read().slice(0, 4), [0.5, 0, 0.55, 1]);
     }),
 );

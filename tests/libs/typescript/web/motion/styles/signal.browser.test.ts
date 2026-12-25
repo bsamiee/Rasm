@@ -11,7 +11,7 @@ import { SignalCases } from '#/styles/signal.cases';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const open = Effect.fnUntraced(function* (state: (typeof SignalCases)[keyof typeof SignalCases], policy: string) {
-    yield* attachElement('style', { textContent: MotionScheme.scaled({ visualDuration: '200 millis', ratio: 2, bounce: 0, cycle: Duration.seconds(10) }).toCss() });
+    yield* attachElement('style', { textContent: MotionScheme.of({ visualDuration: '200 millis', ratio: 2, bounce: 0, cycle: Duration.seconds(10) }).toCss() });
     const container = yield* attachElement('main');
     container.dataset['motion'] = policy;
     yield* BrowserCase.mount(state, container);

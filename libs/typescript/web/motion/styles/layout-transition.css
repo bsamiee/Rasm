@@ -1,0 +1,37 @@
+@property --layout-clip-bottom { inherits: false; initial-value: 0; syntax: '<length>'; }
+
+@property --layout-clip-left { inherits: false; initial-value: 0; syntax: '<length>'; }
+
+@property --layout-clip-right { inherits: false; initial-value: 0; syntax: '<length>'; }
+
+@property --layout-grow-x { inherits: false; initial-value: 0; syntax: '<number>'; }
+
+@property --layout-grow-y { inherits: false; initial-value: 0; syntax: '<number>'; }
+
+/* --- [MOTION] ----------------------------------------------------------------------- */
+
+@layer motion {
+    [data-collapse][data-layout-pinned] { --layout-clip-bottom: var(--layout-cut, 0px); }
+
+    [data-layout-size~='clip'] { clip-path: inset(0 var(--layout-clip-right) var(--layout-clip-bottom) var(--layout-clip-left) round var(--layout-radius, 0)); }
+
+    [data-layout-size~='soft'] {
+        mask-image:
+            linear-gradient(to top, transparent var(--layout-clip-bottom), currentcolor calc(var(--layout-clip-bottom) + min(var(--layout-soft, 0px), var(--layout-clip-bottom)))),
+            linear-gradient(to left, transparent var(--layout-clip-right), currentcolor calc(var(--layout-clip-right) + min(var(--layout-soft, 0px), var(--layout-clip-right)))),
+            linear-gradient(to right, transparent var(--layout-clip-left), currentcolor calc(var(--layout-clip-left) + min(var(--layout-soft, 0px), var(--layout-clip-left))));
+        mask-composite: intersect;
+    }
+
+    [data-layout-size='surface'] {
+        --layout-scale-x: calc(1 + var(--layout-grow-x) / var(--layout-width, 1));
+        --layout-scale-y: calc(1 + var(--layout-grow-y) / var(--layout-height, 1));
+
+        overflow: clip;
+        border-radius: calc(var(--layout-radius, 0px) / var(--layout-scale-x)) / calc(var(--layout-radius, 0px) / var(--layout-scale-y));
+        transform: scale(var(--layout-scale-x), var(--layout-scale-y));
+        transform-origin: var(--layout-origin, 0 0);
+
+        > [data-layout-content] { transform: scale(calc(1 / var(--layout-scale-x)), calc(1 / var(--layout-scale-y))); transform-origin: var(--layout-origin, 0 0); }
+    }
+}

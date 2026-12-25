@@ -1,4 +1,5 @@
 import { Schema, Struct } from 'effect';
+import { Transition } from '#/transition';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -18,6 +19,10 @@ const MotionToken = Object.assign(Token, {
         const style = getComputedStyle(node);
         const duration = style.getPropertyValue(`--motion-${token}-duration`);
         return { duration: advances(node) ? Number.parseFloat(duration || '0') * (duration.endsWith('ms') ? 1 : 1000) : 0, easing: style.getPropertyValue(`--motion-${token}-easing`) || 'linear' };
+    },
+    transition: (node: Element, token: typeof Token.Type): Transition => {
+        const { duration } = MotionToken.timing(node, token);
+        return duration > 0 ? Transition.spring((1000 * duration) / Transition.spring('1 second').timing().duration) : Transition.instant;
     },
     hasTravel: (node: Element): boolean => advances(node) && Number.parseFloat(getComputedStyle(node).getPropertyValue('--motion-travel')) > 0,
 });

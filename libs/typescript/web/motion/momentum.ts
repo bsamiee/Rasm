@@ -1,35 +1,39 @@
 import { Array, Duration, Effect, Number, Option, Schema } from 'effect';
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-const FRAMES_PER_SECOND = 60;
-
 // --- [TYPES] ---------------------------------------------------------------------------
+
+const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
 
 class Momentum extends Schema.Class<Momentum, { readonly brand: unique symbol }>('Momentum')({
     velocity: Schema.Finite,
-    deceleration: Schema.Finite.check(Schema.isGreaterThan(0)).pipe(Schema.withConstructorDefault(Effect.succeed(1000))),
-    longest: Schema.Duration.pipe(Schema.withConstructorDefault(Effect.succeed(Duration.seconds(2)))),
-    shortest: Schema.Duration.pipe(Schema.withConstructorDefault(Effect.succeed(Duration.zero))),
-    landing: Schema.optionalKey(Schema.Finite),
+    deceleration: Positive.pipe(Schema.withConstructorDefault(Effect.succeed(1000))),
+    maximumDuration: Schema.Duration.pipe(Schema.withConstructorDefault(Effect.succeed(Duration.seconds(2)))),
+    minimumDuration: Schema.Duration.pipe(Schema.withConstructorDefault(Effect.succeed(Duration.zero))),
+    targetDistance: Schema.optionalKey(Schema.Finite),
 }) {
+    static readonly Options = Schema.Struct({ deceleration: Schema.optionalKey(Positive), maximumDuration: Schema.optionalKey(Schema.Duration) });
+
     get duration(): Duration.Duration {
-        const { velocity, deceleration, landing = velocity } = this;
-        const natural = this.landing === undefined ? Math.abs(velocity) / deceleration : (4 * landing) / velocity;
-        const ahead = landing * velocity > 0 ? natural : 0;
-        return Duration.max(this.shortest, Duration.min(this.longest, Duration.seconds(ahead)));
+        const { velocity, deceleration, targetDistance = velocity } = this;
+        const natural = this.targetDistance === undefined ? Math.abs(velocity) / deceleration : (4 * targetDistance) / velocity;
+        const ahead = targetDistance * velocity > 0 ? natural : 0;
+        return Duration.max(this.minimumDuration, Duration.min(this.maximumDuration, Duration.seconds(ahead)));
     }
 
     get distance(): number {
-        return this.landing ?? (this.velocity * Duration.toSeconds(this.duration)) / 4;
+        return this.targetDistance ?? (this.velocity * Duration.toSeconds(this.duration)) / 4;
     }
 
-    get offsets(): readonly number[] {
-        const steps = Math.ceil(Duration.toSeconds(this.duration) * FRAMES_PER_SECOND);
-        return Array.makeBy(steps + 1, (step) => this.at(Duration.times(this.duration, step / Math.max(1, steps))).offset);
+    offsets(over: Duration.Input = this.duration, precision = 0.5): readonly number[] {
+        const { distance } = this;
+        const total = Duration.toSeconds(this.duration);
+        const span = Duration.toSeconds(over);
+        const bend = 12 * Math.abs(distance) + 8 * Math.abs(this.velocity * total - 4 * distance);
+        const steps = Math.max(1, total === 0 ? 0 : Math.ceil((Math.sqrt(bend / (8 * precision)) * span) / total));
+        return Array.makeBy(steps + 1, (step) => this.sample(Duration.seconds((span * step) / steps)).offset);
     }
 
-    at(elapsed: Duration.Input): { readonly offset: number; readonly velocity: number; readonly settled: boolean } {
+    sample(elapsed: Duration.Input): { readonly offset: number; readonly velocity: number; readonly settled: boolean } {
         const { distance } = this;
         const total = Duration.toSeconds(this.duration);
         const progress = Number.divide(Duration.toSeconds(elapsed), total).pipe(Option.match({ onNone: () => 1, onSome: Number.clamp({ minimum: 0, maximum: 1 }) }));

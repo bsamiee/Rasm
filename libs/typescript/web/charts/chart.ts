@@ -59,7 +59,7 @@ const Options = {
     inspected: ChartInspection.Target.pipe(Schema.NullOr, Schema.optionalKey),
     selection: Schema.optionalKey(ChartInspection.Interval),
     brush: Schema.optionalKey(ChartInspection.Axes),
-    zoom: Schema.optionalKey(Schema.Struct({ axes: ChartInspection.Axes, wheel: Schema.optionalKey(Schema.Finite) })),
+    zoom: Schema.optionalKey(Schema.Struct({ axes: ChartInspection.Axes, wheelSpeed: Schema.optionalKey(Schema.Finite) })),
     paused: Schema.optionalKey(Schema.Boolean),
     pending: Schema.optionalKey(Schema.Boolean),
 };

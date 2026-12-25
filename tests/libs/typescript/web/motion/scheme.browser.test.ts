@@ -9,7 +9,7 @@ import { vi } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const scheme = MotionScheme.scaled({ visualDuration: '200 millis', ratio: 3, bounce: 0.4 });
+const scheme = MotionScheme.of({ visualDuration: '200 millis', ratio: 3, bounce: 0.4 });
 
 const read = (node: Element) => ({ ...Record.map(MotionToken.scale, (_, token) => MotionToken.timing(node, token).duration), travels: MotionToken.hasTravel(node) });
 
@@ -60,7 +60,7 @@ it.effect(
     'applies the policy of the nearest region to the pairs a stylesheet names',
     Effect.fnUntraced(function* () {
         yield* attachElement('style', { textContent: `${scheme.toCss()} [data-probe] { transition: translate var(--motion-spatial), opacity var(--motion-effects); }` });
-        const durations = ['', 'reduced', 'none'].map((policy) => {
+        const durations = ['', 'reduced', 'disabled'].map((policy) => {
             const region = document.createElement('div');
             region.innerHTML = '<div data-probe=""></div>';
             region.dataset['motion'] = policy;

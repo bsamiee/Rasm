@@ -9,11 +9,11 @@ class MotionScheme extends Schema.Class<MotionScheme, { readonly brand: unique s
     stagger: Schema.Duration.pipe(Schema.withConstructorDefault(Effect.succeed(Duration.millis(40)))),
     cycle: Schema.Duration.pipe(Schema.withConstructorDefault(Effect.succeed(Duration.seconds(4)))),
 }) {
-    static readonly scaled = ({ visualDuration, ratio, bounce, ...rest }: { readonly visualDuration: Duration.Input; readonly ratio: number; readonly bounce: number; readonly stagger?: Duration.Duration; readonly cycle?: Duration.Duration }): MotionScheme =>
+    static readonly of = ({ visualDuration, ratio, bounce, ...rest }: { readonly visualDuration: Duration.Input; readonly ratio: number; readonly bounce: number; readonly stagger?: Duration.Duration; readonly cycle?: Duration.Duration }): MotionScheme =>
         MotionScheme.make({ ...rest, transitions: Record.map(MotionToken.scale, ({ travels, step }) => Transition.spring(Duration.times(Duration.fromInputUnsafe(visualDuration), ratio ** step), travels ? bounce : 0)) });
 
     static get default(): MotionScheme {
-        return MotionScheme.scaled({ visualDuration: '150 millis', ratio: 1.5, bounce: 0.2 });
+        return MotionScheme.of({ visualDuration: '150 millis', ratio: 1.5, bounce: 0.2 });
     }
 
     toCss({ selector = ':root', declarations = 'registered', layer = 'tokens' }: { readonly selector?: string | undefined; readonly declarations?: 'registered' | 'unregistered' | undefined; readonly layer?: string | null | undefined } = {}): string {
@@ -31,7 +31,7 @@ class MotionScheme extends Schema.Class<MotionScheme, { readonly brand: unique s
             ]),
             `@media (prefers-reduced-motion: reduce) { ${block(selector, still)} }`,
             block("[data-motion='reduced']", still),
-            block("[data-motion='none']", [...still, ...stopped(tokens)]),
+            block("[data-motion='disabled']", [...still, ...stopped(tokens)]),
             block(
                 `${selector}, [data-motion]`,
                 tokens.map(({ name }) => [name, `var(${name}-duration) var(${name}-easing)`]),

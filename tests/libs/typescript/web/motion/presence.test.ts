@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { Presence } from '@rasm/web-motion/presence';
-import { Function, Schema } from 'effect';
+import { Array, Function, Schema } from 'effect';
 import { HtmlCommand } from 'effect/ui/html';
 import { Story } from 'effect/ui/testing';
 
@@ -10,9 +10,14 @@ const Letters = Presence.of({ item: Schema.String, key: Function.identity });
 
 type Shown = ReturnType<typeof Story.start<typeof Letters>>;
 
-const show = (story: Shown, items: string) => story.props({ ...story.current.props, items: [...items] }).keepPending(HtmlCommand.WaitForAnimations);
+const show = (story: Shown, items: string) => {
+    const changed = story.props({ ...story.current.props, items: [...items] });
+    return changed.current.pending.length === 0 ? changed : changed.keepPending(HtmlCommand.WaitForAnimations);
+};
 
 const exit = (story: Shown) => story.resolve(HtmlCommand.WaitForAnimations, { found: true });
+
+const acknowledge = (story: Shown) => (story.current.emitted.length === 0 ? story : story.emitted({ _tag: 'Settled' }));
 
 const shown = (story: Shown) =>
     Story.parts(Letters, { props: story.current.props, model: story.current.model })
@@ -41,13 +46,36 @@ it('drops an item once its exit ends, unless it returned, and settles with the l
     assert.deepStrictEqual(story.current.emitted, [{ _tag: 'Settled' }]);
 });
 
-it('shows leaving items alone while its list waits', () => {
-    const story = show(Story.start(Letters, { items: ['a', 'b'], wait: true }), 'bc');
+it('shows leaving items alone while its list waits, and nothing of a list that came and went meanwhile', () => {
+    const story = show(show(Story.start(Letters, { items: ['a', 'b'], wait: true }), 'bc'), 'de');
 
     assert.strictEqual(shown(story), '(a)');
-    exit(story);
-    assert.strictEqual(shown(story), 'bc');
+    const ended = exit(story);
+    assert.strictEqual(shown(ended), 'de');
+    assert.deepStrictEqual(story.current.model.entered, ['d', 'e']);
 });
+
+it.prop(
+    'draws each item once, in the order given, and holds one that left until its exit ends, through any order of changes and ends',
+    { steps: Schema.Array(Schema.Union([Schema.Literal('end'), Schema.Array(Schema.Literals(['a', 'b', 'c', 'd'])).check(Schema.isUnique())])).check(Schema.isMaxLength(12)), wait: Schema.Boolean },
+    ({ steps, wait }) => {
+        const opened: { readonly story: Shown; readonly given: readonly string[]; readonly held: readonly string[]; readonly exits: readonly string[] } = { story: Story.start(Letters, { items: ['a', 'b', 'c'], wait }), given: ['a', 'b', 'c'], held: [], exits: [] };
+        steps.reduce((before, step) => {
+            const { story, given, held, exits } = before;
+            const drawn = wait && held.length > 0 ? held : Array.dedupe([...given, ...held]);
+            const left = Array.difference(drawn, step === 'end' ? drawn : step);
+            const [ended, ...running] = exits;
+            const changed = step === 'end' ? { story: ended === undefined ? story : exit(story), given, held: held.filter((letter) => letter !== ended), exits: running } : { story: show(story, step.join('')), given: step, held: left, exits: [...exits, ...Array.difference(left, held)] };
+            const entries = Story.parts(Letters, { props: changed.story.current.props, model: changed.story.current.model }).items;
+            const [staying, leaving] = [false, true].map((isLeaving) => entries.filter((entry) => entry.leaving === isLeaving).map(({ key }) => key));
+
+            assert.lengthOf(changed.story.current.emitted, held.length > 0 && changed.held.length === 0 && step === 'end' ? 1 : 0);
+            assert.sameMembers(leaving ?? [], [...changed.held]);
+            assert.deepStrictEqual(staying, wait && changed.held.length > 0 ? [] : [...changed.given]);
+            return { ...changed, story: acknowledge(changed.story) };
+        }, opened);
+    },
+);
 
 it('lets an item enter once, and no more as its list changes around it', () => {
     const entering = (story: Shown) =>

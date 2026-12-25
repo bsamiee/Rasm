@@ -15,7 +15,7 @@ const messages = { Measured: { width: Schema.Finite, height: Schema.Finite, font
 
 const Message = UiSchema.TaggedEnum(messages);
 
-const Args = Schema.Struct({ axes: ChartInspection.Axes, zoom: Schema.NullOr(Schema.Struct({ pan: Schema.Boolean, wheel: Schema.optionalKey(Schema.Finite) })) });
+const Args = Schema.Struct({ axes: ChartInspection.Axes, zoom: Schema.NullOr(Schema.Struct({ pan: Schema.Boolean, wheelSpeed: Schema.optionalKey(Schema.Finite) })) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -24,7 +24,7 @@ const affine = ({ origin, delta, factor }: typeof PanZoom.Change.Type) => ({ fac
 const zooms = (node: HTMLElement, options: NonNullable<(typeof Args.Type)['zoom']>) =>
     PanZoom.stream(node, options).pipe(
         Stream.mapAccum(Function.constant(REST), (last, event) => {
-            const next = PanZoom.Event.match(event, { Previewed: ({ change }) => affine(change), Committed: ({ change }) => affine(change), Cancelled: () => REST });
+            const next = PanZoom.Event.match(event, { Tapped: () => last, Previewed: ({ change }) => affine(change), Committed: ({ change }) => affine(change), Cancelled: () => REST });
             const factor = next.factor / last.factor;
             const step = Message.Zoomed({ factor, offset: { x: next.x - factor * last.x, y: next.y - factor * last.y } });
             return [event._tag === 'Previewed' ? next : REST, Equal.equals(next, last) ? [] : [step]] as const;
