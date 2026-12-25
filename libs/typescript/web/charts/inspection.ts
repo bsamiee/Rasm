@@ -155,7 +155,7 @@ class ChartInspection<D, X extends ChartValue, Y extends ChartValue> {
         return Record.getSomes({ x: range('x'), y: range('y') });
     }
 
-    brush(axes: typeof Axes.Type, committed: typeof Interval.Type, drag: { readonly from: typeof Position.Type; readonly to: typeof Position.Type } | null, grip = 8): Record.ReadonlyRecord<'x' | 'y', readonly [number, number]> {
+    brush(axes: typeof Axes.Type, committed: typeof Interval.Type, drag: { readonly from: typeof Position.Type; readonly to: typeof Position.Type; readonly grip: number } | null): Record.ReadonlyRecord<'x' | 'y', readonly [number, number]> {
         const { chart, scales } = this.scene;
         const rangeOf = (axis: 'x' | 'y', length: number): readonly [number, number] => {
             const whole = [chart[axis], chart[axis] + length] as const;
@@ -164,7 +164,7 @@ class ChartInspection<D, X extends ChartValue, Y extends ChartValue> {
             const half = (scale?.bandwidth ?? 0) / 2;
             const [first, last] = committed[axis]?.map((value) => clamp(scale?.map(value) ?? 0)).toSorted(Number.Order) ?? [];
             const selected = first === undefined || last === undefined ? undefined : ([first - half, last + half] as const);
-            const [start = whole[0], end = whole[1]] = drag === null ? [] : resizeInterval(selected, drag.from[axis], drag.to[axis], grip).map(clamp).toSorted(Number.Order);
+            const [start = whole[0], end = whole[1]] = drag === null ? [] : resizeInterval(selected, drag.from[axis], drag.to[axis], drag.grip).map(clamp).toSorted(Number.Order);
             return drag === null || !axes.includes(axis) ? (selected ?? whole) : [start, end];
         };
         return { x: rangeOf('x', chart.width), y: rangeOf('y', chart.height) };
@@ -203,23 +203,23 @@ const least = <A>(items: readonly A[], order: Order.Order<A>): Option.Option<A> 
 
 const keyOf = (value: ChartValue) => (Predicate.isDate(value) ? value.getTime() : value);
 
-const resizeInterval = (selected: readonly [number, number] | undefined, from: number, to: number, grip: number): readonly number[] =>
-    Match.value(selected).pipe(
+const resizeInterval = (selected: readonly [number, number] | undefined, from: number, to: number, grip: number): readonly number[] => {
+    const isInside = ([low, high]: readonly [number, number]) => from > low && from < high;
+    const isHeld = (edge: number, range: readonly [number, number]) => Math.abs(from - edge) <= (isInside(range) ? Math.min(grip, (range[1] - range[0]) / 3) : grip);
+    return Match.value(selected).pipe(
         Match.when(Match.undefined, () => [from, to]),
         Match.when(
-            ([low]) => Math.abs(from - low) <= grip,
+            (range) => isHeld(range[0], range),
             ([, high]) => [to, high],
         ),
         Match.when(
-            ([, high]) => Math.abs(from - high) <= grip,
+            (range) => isHeld(range[1], range),
             ([low]) => [low, to],
         ),
-        Match.when(
-            ([low, high]) => from > low && from < high,
-            ([low, high]) => [low + to - from, high + to - from],
-        ),
+        Match.when(isInside, ([low, high]) => [low + to - from, high + to - from]),
         Match.orElse(() => [from, to]),
     );
+};
 
 const valueAt = (scale: ResolvedScale, position: number): Option.Option<ChartValue> =>
     scale.invert === undefined

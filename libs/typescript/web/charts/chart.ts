@@ -30,6 +30,8 @@ const STEPS = { '+': 1, '=': 1, '-': -1, _: -1 } as const;
 
 const STEP = 1.25;
 
+const GRIP = { fine: 8, finger: 22 } as const;
+
 const WHOLE: typeof ChartInspection.Interval.Type = {};
 
 const Marks = Renderer.ref<HTMLDivElement>('ChartMarks');
@@ -74,7 +76,7 @@ const State = Schema.Struct({
     source: Schema.Literals(['pointer', 'keyboard']),
     pinned: Schema.Boolean,
     emphasis: Schema.NullOr(Schema.String),
-    drag: Schema.NullOr(Schema.Struct({ from: ChartInspection.Position, to: ChartInspection.Position, pans: Schema.Boolean })),
+    drag: Schema.NullOr(Schema.Struct({ from: ChartInspection.Position, to: ChartInspection.Position, grip: Schema.Finite, pans: Schema.Boolean })),
     window: ChartInspection.Interval,
     before: Schema.NullOr(ChartInspection.Interval),
     live: Schema.Option(LiveWindow.State),
@@ -263,7 +265,7 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
             };
             const point = (position: typeof ChartInspection.Position.Type) => ($.model.pinned ? $.model : show(inspection.probe(position)).evolve({ pointer: position }));
             const leave = () => ($.model.pinned ? $.evolve({ drag: null }) : show(Option.none()).evolve({ pointer: null, drag: null }));
-            const applyBrush = (drag: { readonly from: typeof ChartInspection.Position.Type; readonly to: typeof ChartInspection.Position.Type }, settled: boolean) => {
+            const applyBrush = (drag: Omit<NonNullable<(typeof Model.Type)['drag']>, 'pans'>, settled: boolean) => {
                 const interval = inspection.interval(brush ?? 'x', inspection.brush(brush ?? 'x', $.model.before ?? selection, drag));
                 return $.evolve({ drag: settled ? null : { ...drag, pans: false }, before: settled ? null : ($.model.before ?? selection) }).emit(...(settled || !Equal.equals(interval, selection) ? [Events.Brushed({ interval, settled })] : []));
             };
@@ -278,7 +280,7 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
             const applyDrag = (to: typeof ChartInspection.Position.Type, settled: boolean) =>
                 Option.match(Option.fromNullOr($.model.drag), {
                     onNone: () => (settled ? $ : point(to)),
-                    onSome: ({ from, pans }) => (pans ? changeWindow(moveWindow(start, { origin: from, delta: { x: to.x - from.x, y: to.y - from.y } }), settled).evolve({ drag: settled ? null : { from, to, pans } }) : applyBrush({ from, to }, settled)),
+                    onSome: ({ from, grip, pans }) => (pans ? changeWindow(moveWindow(start, { origin: from, delta: { x: to.x - from.x, y: to.y - from.y } }), settled).evolve({ drag: settled ? null : { from, to, grip, pans } }) : applyBrush({ from, to, grip }, settled)),
                 });
             const cancelDrag = () => ($.model.drag?.pans === true ? changeWindow(start) : $.evolve({ before: null }).emit(Events.Brushed({ interval: $.model.before ?? selection, settled: true }))).evolve({ drag: null });
             const walk = (key: string, selects: boolean) => {
@@ -291,9 +293,9 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
                         const visibleStop = next === window && whole.scene === scene ? Option.some(stop) : drawWindow(next).inspection.locate({ value: stop.value, ...Record.getSomes({ key: Option.map(Array.head(stop.points), (own) => own.key) }) });
                         const { x, y } = Option.getOrElse(visibleStop, () => stop);
                         const origin = Option.getOrElse(reading, () => stop);
-                        const from = $.model.drag?.from ?? { x: origin.x, y: origin.y };
+                        const { from, grip } = $.model.drag ?? { from: { x: origin.x, y: origin.y }, grip: GRIP.fine };
                         return show(visibleStop, { source: 'keyboard' })
-                            .evolve({ window: next, pointer: null, drag: selects ? { from, to: { x, y }, pans: false } : null })
+                            .evolve({ window: next, pointer: null, drag: selects ? { from, to: { x, y }, grip, pans: false } : null })
                             .emit(...(next === window ? [] : [Events.Zoomed({ interval: next, settled: true })]));
                     },
                 });
@@ -319,7 +321,7 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
                         Exited: leave,
                         Started: ({ local, pointerType, shift }) => {
                             const pans = zoom !== undefined && pointerType !== 'touch' && (brush === undefined || !shift);
-                            return pans || brush !== undefined ? $.evolve({ drag: { from: local, to: local, pans }, before: pans ? window : selection }) : point(local);
+                            return pans || brush !== undefined ? $.evolve({ drag: { from: local, to: local, grip: pointerType === 'touch' ? GRIP.finger : GRIP.fine, pans }, before: pans ? window : selection }) : point(local);
                         },
                         Moved: ({ local }) => applyDrag(local, false),
                         Ended: ({ local }) => applyDrag(local, true),
