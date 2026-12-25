@@ -29,8 +29,6 @@
                 "pipeableMinArgCount": 3,
                 "noExternal": true,
                 "topLevelNamedReexports": "follow",
-                "allowedUnstableApis": ["effect", "@effect"],
-                "allowedExperimentalApis": ["effect", "@effect"],
                 "barrelImportPackages": ["effect"],
                 "effectFn": ["span", "untraced"],
                 "brandedSchemaClasses": ["Class", "TaggedClass", "Error", "TaggedError"],
