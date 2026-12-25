@@ -341,7 +341,7 @@ const inferProjects = Effect.fnUntraced(function* (file: string, context: Plugin
         (one, other) => one.manifest === other.manifest,
     ).filter(({ manifest }) => NxWorkspace.isContained(manifest) && basename(manifest) === 'vcpkg.json');
     const workspaceRows = [
-        ...presets.platforms.flatMap((system) => [...inferenceOf(system).configure, ...seen(system).clangd].map((row) => ({ ...row, platforms: [system] }))),
+        ...presets.platforms.flatMap((system) => [...inferenceOf(system).configure, ...inferenceOf(system).clangd].map((row) => ({ ...row, platforms: [system] }))),
         ...when(manifests, (held) =>
             context.upgrade({
                 options: {
