@@ -119,7 +119,7 @@ extension DesktopState {
         let unstashed = restoreDeferredStash()
         let repositioned =
             (policy.repositionOnDisplayChange ? activeDisplay : nil).map { (fallback: Display) -> [DesktopEffect] in
-                let moved: [FrameWriteRequest?] = projectedWindows { window in managed[window.id]?.isParked != true }.sorted { lhs, rhs in lhs.id < rhs.id }.map { window in
+                let moved: [FrameWriteRequest?] = projectedWindows { window in self.managed[window.id]?.isParked != true }.sorted { lhs, rhs in lhs.id < rhs.id }.map { window in
                     switch stash[id: window.id] {
                     case let stashed?: reanchor(stashed, display: successorDisplay(of: stashed.displayID, after: previous) ?? fallback)
                     case nil: relocate(window, to: successorDisplay(of: window.displayID, after: previous) ?? fallback, after: previous)

@@ -166,7 +166,7 @@ private func notice() throws -> CGEvent { try #require(CGEvent(source: CGEventSo
         let events = Broadcast<InputEvent>()
         let router = double.makeRouter(policy, broadcast: events)
         try router.start()
-        var received = events.stream().makeAsyncIterator()
+        let received = events.stream()
         double.wakes.resolve()
         var pauses: [Duration] = []
         try await (1...3).async.forEach { round in
@@ -175,9 +175,9 @@ private func notice() throws -> CGEvent { try #require(CGEvent(source: CGEventSo
             try double.deliver(keyboard(.keyDown, code: 0))
             double.callbackDuration.withLock { duration in duration = .zero }
             try #require(double.switches.withLock { switches in switches.count { isEnabled in !isEnabled } } == round)
-            let cutOff = await received.next()
+            let cutOff = await received.first { _ in true }
             pauses.append(try #require(cutOff?[case: \.eventTapCutOff]) - start)
-            let restored = await received.next()
+            let restored = await received.first { _ in true }
             expectNoDifference(restored, .eventTapRestored)
         }
         expectNoDifference(pauses.map { pause in (pause / .seconds(1)).rounded() }, [5, 10, 20])
