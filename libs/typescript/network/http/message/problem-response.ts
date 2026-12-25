@@ -4,9 +4,9 @@ import { message } from 'statuses';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const problemResponse = (literal: HttpStatus.Literal, members?: Omit<ProblemDetails.ProblemDetails, 'type' | 'status' | 'title'>): HttpServerResponse.HttpServerResponse => {
-    const status = HttpStatus.fromLiteral(literal);
-    return ProblemDetails.toResponse({ ...members, type: ProblemDetails.blankType, status, ...UndefinedOr.map(message[status], (title) => ({ title })) });
+const problemResponse = (status: HttpStatus.Literal, members?: Omit<ProblemDetails.ProblemDetails, 'type' | 'status' | 'title'>): HttpServerResponse.HttpServerResponse => {
+    const code = HttpStatus.fromLiteral(status);
+    return ProblemDetails.toResponse({ ...members, type: ProblemDetails.blankType, status: code, ...UndefinedOr.map(message[code], (title) => ({ title })) });
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

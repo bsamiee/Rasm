@@ -34,7 +34,7 @@ class ResponsePolicy extends Schema.Class<ResponsePolicy, { readonly brand: uniq
 
     static readonly clearSiteData = (kinds: readonly ('cache' | 'clientHints' | 'cookies' | 'executionContexts' | 'prefetchCache' | 'prerenderCache' | 'storage' | '*')[] = ['cookies', 'storage', 'cache']) => HttpServerResponse.setHeader('Clear-Site-Data', serializeList(kinds.map((kind) => [kind, new Map()])));
 
-    readonly #fixed = {
+    readonly #constantHeaders = {
         'X-Content-Type-Options': 'nosniff',
         'Referrer-Policy': this.referrerPolicy,
         'Origin-Agent-Cluster': serializeBoolean(this.originAgentCluster),
@@ -46,13 +46,13 @@ class ResponsePolicy extends Schema.Class<ResponsePolicy, { readonly brand: uniq
         'Reporting-Endpoints': serializeDictionary(Record.map(this.reportingEndpoints, ({ href }) => href)),
     };
 
-    readonly #transport = Option.liftPredicate(this.strictTransportSecurity, (stated) => stated !== false).pipe(Option.map((stated) => [`max-age=${secondsOf(stated.maxAge)}`, ...(['includeSubDomains', 'preload'] as const).filter((directive) => stated[directive] === true)].join('; ')));
+    readonly #strictTransport = Option.liftPredicate(this.strictTransportSecurity, (policy) => policy !== false).pipe(Option.map((policy) => [`max-age=${secondsOf(policy.maxAge)}`, ...(['includeSubDomains', 'preload'] as const).filter((directive) => policy[directive] === true)].join('; ')));
 
     headers(scheme: NonNullable<HttpServerRequest.HttpServerRequest['protocol']>, nonces: Nonces = {}): Record.ReadonlyRecord<string, string> {
         return Record.filter(
             {
-                ...this.#fixed,
-                'Strict-Transport-Security': scheme === 'https' && Option.getOrUndefined(this.#transport),
+                ...this.#constantHeaders,
+                'Strict-Transport-Security': scheme === 'https' && Option.getOrUndefined(this.#strictTransport),
                 'Content-Security-Policy': this.contentSecurityPolicy && ContentSecurityPolicy.format(this.contentSecurityPolicy, nonces),
                 'Content-Security-Policy-Report-Only': this.contentSecurityPolicyReportOnly && ContentSecurityPolicy.format(this.contentSecurityPolicyReportOnly, nonces),
             },
@@ -63,7 +63,7 @@ class ResponsePolicy extends Schema.Class<ResponsePolicy, { readonly brand: uniq
     issue(): Effect.Effect<{ readonly headers: Record.ReadonlyRecord<string, string>; readonly nonces: Nonces }, never, SecureRandom.SecureRandom> {
         return Effect.gen({ self: this }, function* () {
             const request = yield* Effect.serviceOption(HttpServerRequest.HttpServerRequest);
-            const script = yield* this.contentSecurityPolicy === undefined && this.contentSecurityPolicyReportOnly === undefined ? Effect.undefined : freshNonce;
+            const script = yield* this.contentSecurityPolicy === undefined && this.contentSecurityPolicyReportOnly === undefined ? Effect.undefined : generateNonce;
             const nonces = { script, style: this.nonceStyles ? script : undefined };
             return { headers: this.headers(Option.match(request, { onNone: () => 'http', onSome: schemeOf }), nonces), nonces };
         });
@@ -80,7 +80,7 @@ const secondsOf = Schema.encodeSync(DeltaSeconds);
 
 const schemeOf = (request: HttpServerRequest.HttpServerRequest) => (Option.exists(HttpServerRequest.toURL(request), ({ protocol }) => protocol === 'https:') ? 'https' : 'http');
 
-const freshNonce = SecureRandom.SecureRandom.use(({ randomBytes }) => randomBytes(16)).pipe(Effect.map((bytes) => ContentSecurityPolicy.Nonce.make(Base64.encode(bytes))));
+const generateNonce = SecureRandom.SecureRandom.use(({ randomBytes }) => randomBytes(16)).pipe(Effect.map((bytes) => ContentSecurityPolicy.Nonce.make(Base64.encode(bytes))));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
