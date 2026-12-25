@@ -1612,6 +1612,9 @@ importers:
       '@rasm/object-model':
         specifier: workspace:*
         version: link:../../platform/object-model
+      '@rasm/search':
+        specifier: workspace:*
+        version: link:../../../text/search
       '@rasm/uxp':
         specifier: workspace:*
         version: link:../../platform/uxp
