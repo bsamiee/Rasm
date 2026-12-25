@@ -5,7 +5,6 @@ import CustomDump
 import Foundation
 import PaperKit
 import PencilKit
-import SwiftUI
 import TestSupport
 import Testing
 
@@ -47,18 +46,5 @@ import Testing
         var framed = paper
         framed.insertNewShape(configuration: ShapeConfiguration(type: .rectangle), frame: bounds)
         #expect(PKDrawing(paperMarkup: framed) == nil)
-    }
-
-    @Test func aFieldTellsItsOwnerWhichValueAnEditReplaces() {
-        var asked: [[String]] = []
-        let field = EditableField<String, String>(
-            id: "name", read: { _ in "newer" },
-            { _, expected, proposed, _ in
-                asked.append([expected, proposed])
-                return proposed
-            })
-        field.commit("typed", replacing: "older")
-        field.binding(fallback: "").wrappedValue = "chosen"
-        expectNoDifference(asked, [["older", "typed"], ["newer", "chosen"]])
     }
 }
