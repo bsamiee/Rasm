@@ -20,7 +20,7 @@ extension DomainError {
         }
     }
 
-    public var underlyingRecoverySuggestion: String? { underlyingErrors.lazy.compactMap { error in (error as NSError).localizedRecoverySuggestion }.first }
+    public var underlyingRecoverySuggestion: String? { underlyingErrors.lazy.compactMap { error in (error as NSError).localizedRecoverySuggestion }.first { _ in true } }
 
     public func encode(to encoder: any Encoder) throws(any Error) { try EncodedError(self, causes: .nested).encodeFields(to: encoder) }
 

@@ -17,6 +17,17 @@ private struct OtherFailure: LocalizedError { let errorDescription: String? }
 
 private struct Advice: LocalizedError { let recoverySuggestion: String? }
 
+private final class CountedAdvice: LocalizedError, Sendable {
+    private let count = Mutex(0)
+
+    var reads: Int { count.withLock { reads in reads } }
+
+    var recoverySuggestion: String? {
+        count.withLock { reads in reads += 1 }
+        return "Sign in again"
+    }
+}
+
 private struct Opaque: Sendable { let value: Int }
 
 private struct Refusal: StatusCode {
@@ -205,6 +216,13 @@ struct DomainErrorTests {
     @Test func suggestsWhatTheErrorBehindItSuggests() {
         let suggested = SampleError.failed(["a": PlainFailure(errorDescription: "offline")]).recoverySuggestion ?? SampleError.caused(Advice(recoverySuggestion: "Sign in again")).recoverySuggestion
         expectNoDifference(suggested, "Sign in again")
+    }
+
+    @Test func readsTheSuggestionOfACauseOnceHoweverDeepItLies() {
+        let (direct, nested) = (CountedAdvice(), CountedAdvice())
+        expectNoDifference((direct as NSError).localizedRecoverySuggestion, "Sign in again")
+        expectNoDifference((0..<4).reduce(SampleError.caused(nested)) { error, _ in .caused(error) }.underlyingRecoverySuggestion, "Sign in again")
+        expectNoDifference(nested.reads, direct.reads)
     }
 
     @Test func statesTheNameAndCodeOfAStatus() {
