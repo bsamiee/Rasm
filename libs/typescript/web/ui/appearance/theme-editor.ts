@@ -1,12 +1,13 @@
+import type { Format } from '@rasm/intl/format';
 import { translate } from '@rasm/intl/translate';
 import { UndoHistory } from '@rasm/web-interaction/undo-history';
-import { Array, Effect, Equal, Option, Record, Result, Schema, Stream } from 'effect';
-import { Mount, UiSchema, type View } from 'effect/ui';
+import { Array, Cause, Effect, Equal, Function, Option, Record, Result, Schema, Stream } from 'effect';
+import { Command, Mount, UiSchema, type View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { ThemeDocument } from '#/appearance/theme-document';
 import { decorate } from '#/decorate';
 import { LocaleProvider } from '#/localization';
-import type { Theme } from '#/theme';
+import { Theme } from '#/theme';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -28,6 +29,9 @@ const texts = translate(
         body: 'Text',
         heading: 'Headings',
         code: 'Code',
+        listFonts: 'List installed fonts',
+        fontsRefused: 'The browser did not share the installed fonts. Type the name of a font instead.',
+        missing: (families: readonly string[], format: Format) => `Not found on this device: ${format.list(families)}. The next font of the list is shown instead.`,
         reset: ({ field }: { readonly field: string }) => `Reset ${field}`,
         undo: 'Undo',
         redo: 'Redo',
@@ -53,6 +57,9 @@ const texts = translate(
             body: 'النص',
             heading: 'العناوين',
             code: 'الشفرة',
+            listFonts: 'عرض الخطوط المثبتة',
+            fontsRefused: 'لم يشارك المتصفح الخطوط المثبتة. اكتب اسم الخط بدلًا من ذلك.',
+            missing: (families, format) => `غير موجود على هذا الجهاز: ${format.list(families)}. يظهر الخط التالي في القائمة بدلًا منه.`,
             reset: ({ field }) => `إعادة ضبط ${field}`,
             undo: 'تراجع',
             redo: 'إعادة',
@@ -77,6 +84,9 @@ const texts = translate(
             body: 'متن',
             heading: 'عنوان‌ها',
             code: 'کد',
+            listFonts: 'فهرست قلم‌های نصب‌شده',
+            fontsRefused: 'مرورگر قلم‌های نصب‌شده را در اختیار نگذاشت. نام قلم را بنویسید.',
+            missing: (families, format) => `روی این دستگاه پیدا نشد: ${format.list(families)}. به‌جای آن قلم بعدی فهرست نشان داده می‌شود.`,
             reset: ({ field }) => `بازنشانی ${field}`,
             undo: 'واگرد',
             redo: 'ازنو',
@@ -96,7 +106,27 @@ const fonts = { body: ['fonts', 'body', 'families'], heading: ['fonts', 'heading
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Message = UiSchema.TaggedEnum({ Edited: { path: Schema.Array(Schema.String), value: Schema.optionalKey(Schema.Json) }, Renamed: { name: Schema.String }, ParentSelected: { parent: Schema.String }, EditCommitted: {}, Undone: {}, Redone: {}, Discarded: {}, SaveRequested: {} });
+declare global {
+    var queryLocalFonts: (() => Promise<readonly { readonly family: string }[]>) | undefined;
+}
+
+const Families = Schema.Array(Schema.String);
+
+const Message = UiSchema.TaggedEnum({
+    Edited: { path: Schema.Array(Schema.String), value: Schema.optionalKey(Schema.Json) },
+    FamiliesTyped: { field: Schema.String, text: Schema.String },
+    Renamed: { name: Schema.String },
+    ParentSelected: { parent: Schema.String },
+    EditCommitted: {},
+    Undone: {},
+    Redone: {},
+    Discarded: {},
+    SaveRequested: {},
+    FontsMeasured: { missing: Families, canList: Schema.Boolean },
+    FontsRequested: {},
+    FontsListed: { families: Families },
+    FontsRefused: {},
+});
 
 const Events = UiSchema.TaggedEnum({ Submitted: { document: ThemeDocument } });
 
@@ -119,6 +149,22 @@ const setRule = (rules: Schema.JsonObject, [key = '', ...rest]: readonly string[
     const next = rest.length === 0 ? value : setRule(isObject(current) ? current : {}, rest, value);
     return next === undefined || (isObject(next) && Object.keys(next).length === 0) ? Object.fromEntries(Object.entries(rules).filter(([name]) => name !== key)) : { ...rules, [key]: next };
 };
+
+const ListFonts = Command.make('ThemeEditor.ListFonts', {}, () =>
+    Effect.tryPromise({ try: () => globalThis.queryLocalFonts?.() ?? Promise.resolve([]), catch: () => Message.FontsRefused() }).pipe(Effect.match({ onFailure: Function.identity, onSuccess: (faces) => Message.FontsListed({ families: Array.dedupe(faces.map(({ family }) => family)) }) })),
+);
+
+const measureFonts = Effect.fnUntraced(function* ({ ownerDocument }: HTMLElement, theme: Option.Option<Theme>) {
+    const families = theme.pipe(
+        Option.map(({ fonts: roles }) => Array.dedupe(Record.values(roles).flatMap((stack) => stack.families)).filter((family) => !Theme.genericFamilies.has(family))),
+        Option.getOrElse((): readonly string[] => []),
+    );
+    yield* Effect.forEach(families, (family) => Effect.ignore(Effect.tryPromise({ try: () => ownerDocument.fonts.load(`1em ${CSS.escape(family)}`), catch: (cause) => new Cause.UnknownError(cause) })), { concurrency: 'unbounded', discard: true });
+    const canvas = ownerDocument.createElement('canvas').getContext('2d');
+    const widthOf = (stack: string) => (canvas === null ? Number.NaN : Object.assign(canvas, { font: `72px ${stack}` }).measureText('mmwwiill 0123 سلام').width);
+    const missing = families.filter((family) => ['monospace', 'serif'].every((base) => widthOf(`${CSS.escape(family)}, ${base}`) === widthOf(base)));
+    return Message.FontsMeasured({ missing, canList: 'queryLocalFonts' in globalThis });
+});
 
 const updateSheet = (node: HTMLElement, theme: Option.Option<Theme>, sheet: CSSStyleSheet) =>
     Effect.sync(() => {
@@ -143,8 +189,10 @@ const Preview = Mount.makeStream('ThemeEditor.Preview', { args: { documents: Sch
             (sheet) =>
                 Stream.concat(Stream.make(initial), changes).pipe(
                     Stream.buffer({ capacity: 1, strategy: 'sliding' }),
-                    Stream.tap(({ documents, id, site }) => updateSheet(node, resolveTheme(documents, id, site), sheet)),
-                    Stream.drain,
+                    Stream.map(({ documents, id, site }) => resolveTheme(documents, id, site)),
+                    Stream.tap((theme) => updateSheet(node, theme, sheet)),
+                    Stream.mapEffect((theme) => measureFonts(node, theme)),
+                    Stream.changes,
                 ),
         ),
     ),
@@ -157,28 +205,33 @@ const resolveTheme = (documents: readonly ThemeDocument[], id: string, site: Sch
 const ThemeEditor = Html.component({
     name: 'ThemeEditor',
     props: Schema.Struct({ value: ThemeDocument, documents: Schema.Array(ThemeDocument), site: Schema.optionalKey(Schema.JsonObject), fonts: Schema.optionalKey(Schema.Array(Schema.String)) }),
-    model: UndoHistory.of(ThemeDocument),
+    model: Schema.Struct({ history: UndoHistory.of(ThemeDocument), typed: Schema.Option(Schema.Struct({ field: Schema.String, text: Schema.String })), missing: Families, installed: Families, listing: Schema.Literals(['unavailable', 'offered', 'listed', 'refused']) }),
     message: Message,
     events: Events,
     reads: { locale: { provider: LocaleProvider, optional: true } },
     slots: ['preview'],
 }).make({
-    init: ({ props }) => UndoHistory.start(props.value),
+    init: ({ props }) => ({ history: UndoHistory.start(props.value), typed: Option.none(), missing: [], installed: [], listing: 'unavailable' }),
     update: {
-        Edited: ($, { path, value }) => $.set(UndoHistory.commit($.model, ThemeDocument.make({ ...$.model.present, rules: setRule($.model.present.rules, path, value) }), { step: { kind: path.join('.'), time: 0 } })),
-        Renamed: ($, { name }) => $.set(name.trim() === '' ? $.model : UndoHistory.commit($.model, ThemeDocument.make({ ...$.model.present, name }), { step: { kind: 'name', time: 0 } })),
+        Edited: ($, { path, value }) => $.evolve({ typed: Option.none(), history: (history) => UndoHistory.commit(history, ThemeDocument.make({ ...history.present, rules: setRule(history.present.rules, path, value) }), { step: { kind: path.join('.'), time: 0 } }) }),
+        FamiliesTyped: ($, { field, text }) => $.evolve({ typed: Option.some({ field, text }) }),
+        Renamed: ($, { name }) => (name.trim() === '' ? $.model : $.evolve({ history: (history) => UndoHistory.commit(history, ThemeDocument.make({ ...history.present, name }), { step: { kind: 'name', time: 0 } }) })),
         ParentSelected: ($, { parent }) => {
-            const { parent: _, ...document } = $.model.present;
-            return $.set(UndoHistory.commit($.model, ThemeDocument.make({ ...document, ...(parent !== '' && { parent }) })));
+            const { parent: _, ...document } = $.model.history.present;
+            return $.evolve({ history: (history) => UndoHistory.commit(history, ThemeDocument.make({ ...document, ...(parent !== '' && { parent }) })) });
         },
-        EditCommitted: ($) => $.set(UndoHistory.replace($.model, $.model.present)),
-        Undone: ($) => $.set(UndoHistory.undo($.model)),
-        Redone: ($) => $.set(UndoHistory.redo($.model)),
-        Discarded: ($) => $.set(UndoHistory.commit($.model, $.props.value)),
-        SaveRequested: ($) => $.set($.model).emit(Events.Submitted({ document: $.model.present })),
+        EditCommitted: ($) => $.evolve({ typed: Option.none(), history: (history) => UndoHistory.replace(history, history.present) }),
+        Undone: ($) => $.evolve({ history: (history) => UndoHistory.undo(history) }),
+        Redone: ($) => $.evolve({ history: (history) => UndoHistory.redo(history) }),
+        Discarded: ($) => $.evolve({ history: (history) => UndoHistory.commit(history, $.props.value) }),
+        SaveRequested: ($) => $.set($.model).emit(Events.Submitted({ document: $.model.history.present })),
+        FontsMeasured: ($, { missing, canList }) => $.evolve({ missing, listing: (listing) => (canList && listing === 'unavailable' ? 'offered' : listing) }),
+        FontsRequested: ($) => $.set($.model).run(ListFonts.make({})),
+        FontsListed: ($, { families }) => $.evolve({ installed: families, listing: 'listed' }),
+        FontsRefused: ($) => $.evolve({ listing: 'refused' }),
     },
-    view: (h, { past, present, future }) => {
-        const { value, site = {}, fonts: installed = [] } = h.props;
+    view: (h, { history: { past, present, future }, typed, missing, installed, listing }) => {
+        const { value, site = {}, fonts: offered = [] } = h.props;
         const text = texts(h.reads.locale);
         const documents = [...h.props.documents.filter(({ id }) => id !== present.id), present];
         const theme = resolveTheme(documents, present.id, site);
@@ -253,20 +306,28 @@ const ThemeEditor = Html.component({
                     ...Record.collect(fonts, (key, path) =>
                         field(path, text[key], (id) =>
                             h.input
-                                .attrs({ id, list })
-                                .value(valueOf(key))
-                                .on('change', ({ value: families }) =>
-                                    Message.Edited({
-                                        path,
-                                        value: families
-                                            .split(',')
-                                            .map((family) => family.trim())
-                                            .filter((family) => family !== ''),
-                                    }),
-                                ),
+                                .attrs({ id, list, ...(missing.length > 0 && { 'aria-describedby': h.id('missing') }) })
+                                .value(
+                                    typed.pipe(
+                                        Option.filter((entry) => entry.field === key),
+                                        Option.match({ onNone: () => valueOf(key), onSome: (entry) => entry.text }),
+                                    ),
+                                )
+                                .on('input', ({ value: entered }) => Message.FamiliesTyped({ field: key, text: entered }))
+                                .on('blur', Message.EditCommitted())
+                                .on('change', ({ value: entered }) => {
+                                    const families = entered
+                                        .split(',')
+                                        .map((family) => family.trim())
+                                        .filter((family) => family !== '');
+                                    return Message.Edited({ path, ...(families.length > 0 && { value: families }) });
+                                }),
                         ),
                     ),
-                    h.div.key('installed').children(h.datalist.attr('id', list).children(installed.map((family) => h.option.key(family).attr('value', family)))),
+                    h.div.key('installed').children(h.datalist.attr('id', list).children(Array.union(offered, installed).map((family) => h.option.key(family).attr('value', family)))),
+                    missing.length > 0 ? h.p.key('missing').attr('id', h.id('missing')).children(text.missing(missing)) : undefined,
+                    listing === 'offered' ? decorate(h.button.key('list').attr('type', 'button').on('click', Message.FontsRequested()), 'button', { variant: 'ghost' }).children(text.listFonts) : undefined,
+                    listing === 'refused' ? h.p.key('refused').attr('role', 'status').children(text.fontsRefused) : undefined,
                 ]),
                 Option.isNone(theme) ? h.p.attr('role', 'alert').children(text.unresolvable) : undefined,
                 h.section
