@@ -1,12 +1,13 @@
 import type { Format } from '@rasm/intl/format';
 import { translate } from '@rasm/intl/translate';
 import { RovingFocus } from '@rasm/web-interaction/focus/roving';
-import { Array, Function, HashSet, Iterable, Option, Predicate, Record, Schema, TextDiff, UndefinedOr } from 'effect';
+import { Array, Equal, Function, HashSet, Iterable, Option, Predicate, Record, Schema, TextDiff, UndefinedOr } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
-import { Command, Mount, UiSchema, type View } from 'effect/ui';
+import { Command, Component, Mount, UiSchema, type View } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
 import { CodeBlock } from '#/code/block';
 import { CodeLine } from '#/code/line';
+import { decorate } from '#/decorate';
 import { LocaleProvider } from '#/localization';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -26,6 +27,8 @@ const PIECES = /[\p{L}\p{N}_]+|\s+|[^\s\p{L}\p{N}_]/gv;
 const escapeBytes: Readonly<Record<string, number>> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 };
 
 const rowKinds = { Equal: { before: 1, after: 1, element: 'div', change: undefined, label: undefined }, Delete: { before: 1, after: 0, element: 'del', change: 'delete', label: 'deleted' }, Insert: { before: 0, after: 1, element: 'ins', change: 'insert', label: 'inserted' } } as const;
+
+const decisionKeys: Readonly<Record<string, boolean>> = { Enter: true, Backspace: false };
 
 const tagsBySign: Readonly<Record<string, Tag>> = { '-': 'Delete', '+': 'Insert' };
 
@@ -47,6 +50,9 @@ const messages = translate(
         Delete: (line: number, format: Format) => `Deleted line ${format.number(line)}`,
         Insert: (line: number, format: Format) => `Added line ${format.number(line)}`,
         unchanged: (count: number, format: Format) => format.count(count, { one: 'unchanged line', other: 'unchanged lines' }),
+        change: ({ position, count }: { readonly position: number; readonly count: number }, format: Format) => `Change ${format.number(position)} of ${format.number(count)}`,
+        keep: 'Keep',
+        undo: 'Undo',
     },
     {
         ar: {
@@ -56,8 +62,21 @@ const messages = translate(
             Delete: (line, format) => `السطر المحذوف ${format.number(line)}`,
             Insert: (line, format) => `السطر المضاف ${format.number(line)}`,
             unchanged: (count, format) => format.plural(count, { zero: 'لا أسطر دون تغيير', one: 'سطر واحد دون تغيير', two: 'سطران دون تغيير', few: `${format.number(count)} أسطر دون تغيير`, many: `${format.number(count)} سطرًا دون تغيير`, other: `${format.number(count)} سطر دون تغيير` }),
+            change: ({ position, count }, format) => `التغيير ${format.number(position)} من ${format.number(count)}`,
+            keep: 'إبقاء',
+            undo: 'تراجع',
         },
-        fa: { inserted: 'افزوده', deleted: 'حذف‌شده', Equal: (line, format) => `خط ${format.number(line)}`, Delete: (line, format) => `خط حذف‌شده ${format.number(line)}`, Insert: (line, format) => `خط افزوده ${format.number(line)}`, unchanged: (count, format) => format.count(count, { other: 'خط بدون تغییر' }) },
+        fa: {
+            inserted: 'افزوده',
+            deleted: 'حذف‌شده',
+            Equal: (line, format) => `خط ${format.number(line)}`,
+            Delete: (line, format) => `خط حذف‌شده ${format.number(line)}`,
+            Insert: (line, format) => `خط افزوده ${format.number(line)}`,
+            unchanged: (count, format) => format.count(count, { other: 'خط بدون تغییر' }),
+            change: ({ position, count }, format) => `تغییر ${format.number(position)} از ${format.number(count)}`,
+            keep: 'نگه داشتن',
+            undo: 'برگرداندن',
+        },
     },
 );
 
@@ -82,13 +101,17 @@ const PatchFile = Schema.Struct({
 
 const Address = Schema.Struct({ side: Schema.Literals(['before', 'after']), line: Schema.Natural });
 
-const Source = Schema.Union([Schema.Struct({ file: PatchFile }), Schema.Struct({ before: Schema.String, after: Schema.String, context: Schema.optionalKey(Schema.Natural) })]);
+const Texts = Schema.Struct({ before: Schema.String, after: Schema.String });
 
-const Props = Schema.Struct({ source: Source, language: Schema.String, label: Schema.String, layout: Schema.optionalKey(Schema.Literals(['unified', 'split'])), lineWrapping: Schema.optionalKey(Schema.Boolean), hasLineButtons: Schema.Boolean });
+const Decision = Schema.Struct({ ...Texts.fields, isKept: Schema.Boolean, remainingCount: Schema.Natural });
 
-const Message = UiSchema.TaggedEnum({ GapExpanded: { from: Schema.Natural }, LinePressed: { address: Address }, FocusMoved: {} });
+const Source = Schema.Union([Schema.Struct({ file: PatchFile }), Schema.Struct({ ...Texts.fields, context: Schema.optionalKey(Schema.Natural) })]);
 
-const Events = UiSchema.TaggedEnum({ LinePressed: { address: Address } });
+const Props = Schema.Struct({ source: Source, language: Schema.String, label: Schema.String, layout: Schema.optionalKey(Schema.Literals(['unified', 'split'])), lineWrapping: Schema.optionalKey(Schema.Boolean), hasLineButtons: Schema.Boolean, hasDecisions: Schema.Boolean });
+
+const Message = UiSchema.TaggedEnum({ GapExpanded: { from: Schema.Natural }, LinePressed: { address: Address }, FocusMoved: {}, ChangeDecided: { index: Schema.Natural, isKept: Schema.Boolean }, SourceChanged: {} });
+
+const Events = UiSchema.TaggedEnum({ LinePressed: { address: Address }, ChangeDecided: Decision.fields });
 
 type Tag = typeof Tag.Type;
 
@@ -97,6 +120,8 @@ type Row = typeof Row.Type;
 type Hunk = typeof Hunk.Type;
 
 type Count = { readonly before: number; readonly after: number };
+
+type Change = Array.NonEmptyReadonlyArray<Row>;
 
 type Line = typeof CodeLine.Type;
 
@@ -253,8 +278,27 @@ const getSideTexts = Function.memoize((source: typeof Source.Type) => {
         : (['before', 'after'] as const).map((side) => ({ side, first: 1, code: source[side] }));
 });
 
+const groupRuns = (rows: readonly Row[]): readonly Change[] => Array.fromIterable(Iterable.groupWith(rows, (row, next) => (row._tag === 'Equal') === (next._tag === 'Equal')));
+
+const getChanges = Function.memoize((source: typeof Source.Type): readonly Change[] => getHunks(source).flatMap(({ rows }) => groupRuns(rows).filter(([{ _tag }]) => _tag !== 'Equal')));
+
+const countSides = (change: Change): Count => ({ before: change.filter(({ _tag }) => _tag !== 'Insert').length, after: change.filter(({ _tag }) => _tag !== 'Delete').length });
+
+const decideChange = ({ before, after }: typeof Texts.Type, change: Change, isKept: boolean): typeof Texts.Type => {
+    const [first] = change;
+    const count = countSides(change);
+    const splitSide = (text: string, start: number, length: number) => {
+        const lines = text.split(/(?<=\n)/v);
+        const end = start - 1 + length;
+        return { head: lines.slice(0, start - 1), part: lines.slice(start - 1, end), tail: lines.slice(end) };
+    };
+    const sides = { before: splitSide(before, first.before, count.before), after: splitSide(after, first.after, count.after) };
+    const join = (side: 'before' | 'after', source: 'before' | 'after') => [...sides[side].head, ...sides[source].part, ...sides[side].tail].join('');
+    return isKept ? { before: join('before', 'after'), after } : { before, after: join('after', 'before') };
+};
+
 const pairRows = (rows: readonly Row[]): readonly (readonly [before: Row | undefined, after: Row | undefined])[] =>
-    Array.fromIterable(Iterable.groupWith(rows, (row, next) => (row._tag === 'Equal') === (next._tag === 'Equal'))).flatMap((run) => {
+    groupRuns(rows).flatMap((run) => {
         const before = run.filter(({ _tag }) => _tag !== 'Insert');
         const after = run.filter(({ _tag }) => _tag !== 'Delete');
         return Array.makeBy(Math.max(before.length, after.length), (index) => [before[index], after[index]] as const);
@@ -285,24 +329,49 @@ const createSections = (source: typeof Source.Type, expandedGaps: HashSet.HashSe
 
 const RootRef = Html.ref('CodeDiffRoot', 'section');
 
+const ChangeRef = Html.ref('CodeDiffChange', 'div');
+
 const Diff = Html.component({
     name: 'CodeDiff',
     props: Props,
-    model: Schema.Struct({ expandedGaps: Schema.HashSet(Schema.Natural) }),
+    model: Schema.Struct({ expandedGaps: Schema.HashSet(Schema.Natural), decided: Schema.NullOr(Schema.Struct({ index: Schema.Natural, line: Schema.Natural, offset: Schema.Int })) }),
     message: Message,
     events: Events,
     reads: { locale: { provider: LocaleProvider, optional: true } },
     queries: { sides: { queryMany: CodeBlock.HighlightCode, args: ({ props: { source, language } }) => Array.fromIterable(new Set(getSideTexts(source).map(({ code }) => code))).map((code) => ({ language, code })), restore: false } },
 }).make({
-    init: () => ({ expandedGaps: HashSet.empty<number>() }),
-    update: { GapExpanded: ($, { from }) => $.evolve({ expandedGaps: HashSet.add(from) }).run(Command.asNoop(HtmlCommand.Focus.make({ ref: RootRef, options: { preventScroll: true } }))), LinePressed: ($, { address }) => $.emit(Events.LinePressed({ address })), FocusMoved: ($) => $.model },
+    init: () => ({ expandedGaps: HashSet.empty<number>(), decided: null }),
+    onPropsChange: ({ source }, previous) => (Equal.equals(source, previous.source) ? undefined : Message.SourceChanged()),
+    update: {
+        GapExpanded: ($, { from }) => $.evolve({ expandedGaps: HashSet.add(from) }).run(Command.asNoop(HtmlCommand.Focus.make({ ref: RootRef, options: { preventScroll: true } }))),
+        LinePressed: ($, { address }) => $.emit(Events.LinePressed({ address })),
+        FocusMoved: ($) => $.model,
+        ChangeDecided: ($, { index, isKept }) => {
+            const { source } = $.props;
+            const changes = getChanges(source);
+            const change = changes[index];
+            const count = change === undefined ? { before: 0, after: 0 } : countSides(change);
+            return 'file' in source || change === undefined ? $.model : $.evolve({ decided: { index, line: change[0].after, offset: isKept ? 0 : count.before - count.after } }).emit(Events.ChangeDecided({ ...decideChange(source, change, isKept), isKept, remainingCount: changes.length - 1 }));
+        },
+        SourceChanged: ($) => {
+            const { decided, expandedGaps } = $.model;
+            const last = getChanges($.props.source).length - 1;
+            return decided === null
+                ? $.model
+                : $.evolve({ decided: null, expandedGaps: HashSet.map(expandedGaps, (from) => (from > decided.line ? from + decided.offset : from)) }).run(
+                      last < 0 ? HtmlCommand.focus(RootRef, () => Component.noop, { preventScroll: true }) : HtmlCommand.focus(ChangeRef.at(`${Math.min(decided.index, last)}`), () => Component.noop),
+                  );
+        },
+    },
     parts: (p, { expandedGaps }) => {
-        const { source, layout = 'unified', lineWrapping = layout === 'split', label, hasLineButtons } = p.props;
+        const { source, layout = 'unified', lineWrapping = layout === 'split', label, hasLineButtons, hasDecisions } = p.props;
         const text = messages(p.reads.locale);
         const linesByCode = new Map(p.queries.sides.map(({ args, result }) => [args.code, Option.getOrElse(AsyncResult.value(result), (): readonly Line[] => [])] as const));
         const sections = createSections(source, expandedGaps);
+        const changes = hasDecisions ? getChanges(source) : [];
         const digits = `${sections.reduce((most, { rows }) => rows.reduce((last, { before, after }) => Math.max(last, before, after), most), 1)}`.length;
         return {
+            changeIndexes: new Map(changes.map(([row], index) => [row, index] as const)),
             sections,
             layout,
             text,
@@ -312,10 +381,17 @@ const Diff = Html.component({
                 return highlightedLine?.map(([segment]) => segment).join('') === rowText ? highlightedLine : CodeLine.fromText(rowText);
             },
             root: p.part('section', (b) => {
-                const section = b.ref(RootRef).attrs({ part: 'CodeDiff', role: hasLineButtons ? 'group' : 'region', tabindex: '0', translate: 'no', dir: 'ltr', 'aria-label': label, 'data-layout': layout, 'data-line-wrapping': lineWrapping ? '' : undefined, style: `--digits:${digits}` });
+                const section = b.ref(RootRef).attrs({ part: 'CodeDiff', role: hasLineButtons || hasDecisions ? 'group' : 'region', tabindex: '0', translate: 'no', dir: 'ltr', 'aria-label': label, 'data-layout': layout, 'data-line-wrapping': lineWrapping ? '' : undefined, style: `--digits:${digits}` });
                 return hasLineButtons ? section.onMount(RovingFocus({}).pipe(Mount.map(() => Message.FocusMoved()))) : section;
             }),
             gap: 'file' in source ? undefined : p.part('button', (b, { from }: { readonly from: number }) => b.attrs({ part: 'CodeDiff-expand', type: 'button' }).on('click', Message.GapExpanded({ from }))),
+            changeGroup: p.part('div', (b, index: number) =>
+                b
+                    .ref(ChangeRef.at(`${index}`))
+                    .attrs({ part: 'CodeDiff-change', role: 'group', tabindex: '-1', translate: 'yes', dir: 'auto', 'aria-label': words.change({ position: index + 1, count: changes.length }) })
+                    .on('keydown', ({ key, ctrl, meta }) => (ctrl || meta ? Option.getOrUndefined(Option.map(Record.get(decisionKeys, key), (isKept) => Message.ChangeDecided({ index, isKept }))) : undefined), { preventDefault: true }),
+            ),
+            decisionButton: p.part('button', (b, { index, isKept }: { readonly index: number; readonly isKept: boolean }) => b.attr('type', 'button').on('click', Message.ChangeDecided({ index, isKept }))),
             lineButton: hasLineButtons
                 ? p.part('button', (b, { address, tag }: { readonly address: typeof Address.Type; readonly tag: Tag }) => b.attrs({ part: 'CodeDiff-lineButton', type: 'button', 'aria-label': text[tag](address.line), [RovingFocus.item]: `${address.side}-${address.line}` }).on('click', Message.LinePressed({ address })))
                 : undefined,
@@ -323,7 +399,11 @@ const Diff = Html.component({
     },
 });
 
-const renderDiff = <Msg>(h: Html.H<Msg>, { layout, sections, text, getHighlightedLine, root, gap, lineButton }: Parameters<NonNullable<Parameters<typeof Diff>[1]['view']>>[0], renderAnnotation: ((address: typeof Address.Type) => View.Content<Msg> | undefined) | undefined) => {
+const renderDiff = <Msg>(
+    h: Html.H<Msg>,
+    { layout, sections, changeIndexes, text, getHighlightedLine, root, gap, changeGroup, decisionButton, lineButton }: Parameters<NonNullable<Parameters<typeof Diff>[1]['view']>>[0],
+    renderAnnotation: ((address: typeof Address.Type) => View.Content<Msg> | undefined) | undefined,
+) => {
     const renderRow = (row: Row, address: typeof Address.Type, marks: MarksByRow, sides: readonly ('before' | 'after')[]) => {
         const { element, change, label } = rowKinds[row._tag];
         const numbers = sides.map((side) => h.span.attrs({ part: 'CodeDiff-number', 'data-line': change === undefined || address.side === side ? `${row[side]}` : undefined }));
@@ -335,15 +415,23 @@ const renderDiff = <Msg>(h: Html.H<Msg>, { layout, sections, text, getHighlighte
                 h.code.attrs({ part: 'CodeDiff-content' }).children(CodeLine.render(h, getHighlightedLine(address, row.text), marks.get(row) ?? []).segments),
             ]);
     };
+    const renderDecision = (row: Row | undefined) =>
+        UndefinedOr.map(row === undefined ? undefined : changeIndexes.get(row), (index) =>
+            changeGroup(h.div, index).children(
+                h.span.attr('aria-hidden', 'true').children(words.change({ position: index + 1, count: changeIndexes.size })),
+                decisionButton(decorate(h.button.attr('aria-keyshortcuts', 'Control+Enter Meta+Enter'), 'button', { size: 'xs', variant: 'outline' }), { index, isKept: true }).children(words.keep),
+                decisionButton(decorate(h.button.attr('aria-keyshortcuts', 'Control+Backspace Meta+Backspace'), 'button', { size: 'xs', variant: 'ghost' }), { index, isKept: false }).children(words.undo),
+            ),
+        );
     const renderPair = ([before, after]: readonly [Row | undefined, Row | undefined], marks: MarksByRow) => {
         const renderCell = (row: Row | undefined, side: 'before' | 'after') => (row === undefined ? h.div.attrs({ part: 'CodeDiff-row', 'data-change': 'none' }) : renderRow(row, { side, line: row[side] }, marks, [side]));
         const annotatedRows = Array.dedupeWith([before, after].filter(Predicate.isNotUndefined), (one, other) => one === other);
-        return [renderCell(before, 'before'), renderCell(after, 'after'), ...annotatedRows.map((row) => renderAnnotation?.(getAddress(row)))];
+        return [...annotatedRows.map(renderDecision), renderCell(before, 'before'), renderCell(after, 'after'), ...annotatedRows.map((row) => renderAnnotation?.(getAddress(row)))];
     };
     return root(h.section).children(
         sections.flatMap(({ gap: hiddenRange, rows, marks }) => [
             hiddenRange === undefined ? undefined : (gap?.(h.button, hiddenRange) ?? h.div.attrs({ part: 'CodeDiff-expand' })).children(text.unchanged(hiddenRange.count)),
-            ...(layout === 'split' ? pairRows(rows).flatMap((pair) => renderPair(pair, marks)) : rows.flatMap((row) => [renderRow(row, getAddress(row), marks, ['before', 'after']), renderAnnotation?.(getAddress(row))])),
+            ...(layout === 'split' ? pairRows(rows).flatMap((pair) => renderPair(pair, marks)) : rows.flatMap((row) => [renderDecision(row), renderRow(row, getAddress(row), marks, ['before', 'after']), renderAnnotation?.(getAddress(row))])),
         ]),
     );
 };
@@ -351,15 +439,20 @@ const renderDiff = <Msg>(h: Html.H<Msg>, { layout, sections, text, getHighlighte
 const CodeDiff = Object.assign(
     <Msg>(
         h: Html.H<Msg>,
-        options: Omit<typeof Props.Type, 'source' | 'hasLineButtons'> &
-            (Extract<typeof Source.Type, { readonly file: unknown }> | Extract<typeof Source.Type, { readonly before: string }>) & { readonly key?: string; readonly onLinePress?: (address: typeof Address.Type) => Msg; readonly renderAnnotation?: (address: typeof Address.Type) => View.Content<Msg> | undefined },
+        options: Omit<typeof Props.Type, 'source' | 'hasLineButtons' | 'hasDecisions'> &
+            (Extract<typeof Source.Type, { readonly file: unknown }> | (Extract<typeof Source.Type, { readonly before: string }> & { readonly onDecide?: (decision: typeof Decision.Type) => Msg })) & {
+                readonly key?: string;
+                readonly onLinePress?: (address: typeof Address.Type) => Msg;
+                readonly renderAnnotation?: (address: typeof Address.Type) => View.Content<Msg> | undefined;
+            },
     ) => {
         const { key, label, language, layout, lineWrapping, onLinePress, renderAnnotation } = options;
+        const onDecide = 'file' in options ? undefined : options.onDecide;
         const source = 'file' in options ? { file: options.file } : { before: options.before, after: options.after, ...(options.context !== undefined && { context: options.context }) };
         return Diff(h, {
             ...(key !== undefined && { key }),
-            props: { source, label, language, hasLineButtons: onLinePress !== undefined, ...(layout !== undefined && { layout }), ...(lineWrapping !== undefined && { lineWrapping }) },
-            onEmit: { LinePressed: ({ address }) => onLinePress?.(address) },
+            props: { source, label, language, hasLineButtons: onLinePress !== undefined, hasDecisions: onDecide !== undefined, ...(layout !== undefined && { layout }), ...(lineWrapping !== undefined && { lineWrapping }) },
+            onEmit: { LinePressed: ({ address }) => onLinePress?.(address), ChangeDecided: ({ before, after, isKept, remainingCount }) => onDecide?.({ before, after, isKept, remainingCount }) },
             view: (parts) => renderDiff(h, parts, renderAnnotation),
         });
     },

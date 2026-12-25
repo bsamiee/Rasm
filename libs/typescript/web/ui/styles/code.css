@@ -183,6 +183,8 @@
 
     [part~='CodeDiff-number'] { min-inline-size: calc(var(--digits, 1) * 1ch); padding-inline: var(--space-2xs); text-align: end; user-select: none; &::before { content: attr(data-line) / ''; } }
 
+    [part~='CodeDiff-change'] { position: sticky; inset-inline-start: 0; display: flex; gap: var(--space-2xs); align-items: center; justify-self: start; padding-block: var(--space-3xs); padding-inline: var(--space-xs); font-family: var(--font-body); color: var(--color-secondary); white-space: nowrap; }
+
     [part~='CodeDiff-content'] { min-inline-size: 0; padding-inline: var(--space-xs); font: inherit; }
 
     [data-syntax] { color: var(--syntax-color); }
