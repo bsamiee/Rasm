@@ -2,6 +2,7 @@ internal import Algorithms
 internal import Clocks
 internal import Foundation
 internal import MemberwiseInit
+public import Observation
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -22,24 +23,83 @@ public import SwiftUI
     public let rawValue: Int
 }
 
+@MainActor @Observable public final class PagePosition {
+    public internal(set) var value = 0.0
+
+    public init() {}
+
+    nonisolated static func value(at distance: CGFloat, in length: CGFloat, spacing: CGFloat, count: Int, laps: Int) -> Double {
+        let stride = Double(length + spacing) / Double(max(1, count * laps))
+        let position = stride > 0 ? (Double(distance) / stride * 1_024).rounded() / 1_024 : 0
+        return laps > 1 ? position.truncatingRemainder(dividingBy: Double(count)) : position
+    }
+}
+
+struct PageStrip<Item: Identifiable> where Item.ID: Sendable {
+    struct Stop: Hashable, Sendable {
+        let lap: Int
+        let id: Item.ID
+    }
+
+    struct Page: Identifiable {
+        let id: Stop
+        let item: Item
+    }
+
+    let items: [Item]
+    let laps: Int
+
+    init(_ items: [Item], wraps: Bool, reach: Int = 12) {
+        self.items = items
+        laps = wraps && items.count > 1 ? 2 * max(1, (reach + items.count - 1) / items.count) + 1 : 1
+    }
+
+    var pages: [Page] { (0..<laps).flatMap { lap in items.map { item in Page(id: Stop(lap: lap, id: item.id), item: item) } } }
+
+    func resting(_ stop: Stop) -> Stop { Stop(lap: laps / 2, id: stop.id) }
+
+    func stop(for id: Item.ID?, nearest held: Stop?) -> Stop? {
+        let origin = held.flatMap { held in items.firstIndex { $0.id == held.id }.map { min(held.lap, laps - 1) * items.count + $0 } }
+        let target = items.firstIndex { $0.id == id } ?? origin.map { $0 % items.count } ?? items.indices.first
+        return target.flatMap { target in
+            let start = origin ?? laps / 2 * items.count + target
+            let ways = (0..<laps).map { lap in (pages: abs(lap * items.count + target - start), offCenter: abs(lap - laps / 2), lap: lap) }
+            return ways.min { $0 < $1 }.map { way in Stop(lap: way.lap, id: items[target].id) }
+        }
+    }
+
+    func stop(_ offset: Int, from stop: Stop) -> Stop? {
+        items.firstIndex { $0.id == stop.id }.flatMap { index in
+            let next = stop.lap * items.count + index + offset
+            let id = items[(next % items.count + items.count) % items.count].id
+            return switch ((0..<laps * items.count).contains(next), laps > 1) {
+            case (true, _): Stop(lap: next / items.count, id: id)
+            case (false, true): Stop(lap: laps / 2, id: id)
+            case (false, false): nil
+            }
+        }
+    }
+}
+
 public struct Carousel<Item: Identifiable, Content: View>: View where Item.ID: Sendable {
     private struct Advance: Equatable {
         let from: Item.ID
         let interval: Duration
     }
 
-    private let items: [Item]
+    private let strip: PageStrip<Item>
     private let axis: Axis
-    private let boundary: RovingBoundary
     private let interval: Duration?
     private let content: (Item) -> Content
     private let controls: CarouselControls
     private let given: Binding<Item.ID?>?
+    private let position: PagePosition?
 
     @Environment(\.theme) private var theme
     @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.renderActivity) private var renderActivity
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.layoutDirection) private var direction
     @Environment(\.accessibilityVoiceOverEnabled) private var isSpoken
     @Environment(\.accessibilityPlayAnimatedImages) private var playsMotion
     @Environment(\.continuousClock) private var clock
@@ -48,56 +108,79 @@ public struct Carousel<Item: Identifiable, Content: View>: View where Item.ID: S
     @State private var isScrolling = false
     @State private var isPlaying = true
     @State private var chosen: Item.ID?
+    @State private var held: PageStrip<Item>.Stop?
 
     public init(
-        _ items: some RandomAccessCollection<Item>, selection: Binding<Item.ID?>? = nil, axis: Axis = .horizontal, boundary: RovingBoundary = .clamp, advancingEvery interval: Duration? = nil,
-        controls: CarouselControls = .all, @ContentBuilder content: @escaping (Item) -> Content
+        _ items: some RandomAccessCollection<Item>, selection: Binding<Item.ID?>? = nil, position: PagePosition? = nil, axis: Axis = .horizontal, boundary: RovingBoundary = .clamp,
+        advancingEvery interval: Duration? = nil, controls: CarouselControls = .all, @ContentBuilder content: @escaping (Item) -> Content
     ) {
-        self.items = items.uniqued(on: \.id)
-        self.axis = axis
-        self.boundary = boundary
         self.interval = interval.flatMap { interval in interval > .zero ? interval : nil }
+        strip = PageStrip(items.uniqued(on: \.id), wraps: boundary == .wrap || self.interval != nil)
+        self.axis = axis
         self.controls = controls
         self.content = content
+        self.position = position
         given = selection
     }
 
     private var selection: Binding<Item.ID?> { given ?? $chosen }
 
+    private var current: PageStrip<Item>.Stop? { strip.stop(for: selection.wrappedValue, nearest: held) }
+
     public var body: some View {
-        let metrics = theme.carousel
-        let paging = axis.paging
-        let index = items.firstIndex { $0.id == selection.wrappedValue } ?? 0
-        AnyLayout(along: paging.cross, spacing: theme.spacing.sm) {
-            ScrollView(paging.axes) {
-                switch axis {
-                case .horizontal: LazyHStack(spacing: metrics.spacing) { pages }.scrollTargetLayout()
-                case .vertical: LazyVStack(spacing: metrics.spacing) { pages }.scrollTargetLayout()
-                }
-            }.contentMargins(paging.margins, metrics.peek, for: .scrollContent).scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne)).scrollPosition(id: selection).scrollIndicators(.hidden)
-                .scrollBounceBehavior(.basedOnSize, axes: paging.axes).focusable(isEnabled && items.count > 1).focused($isFocused).onRovingMoveCommand(axes: paging.axes, perform: move)
-                .onScrollPhaseChange { _, phase in isScrolling = phase.isScrolling }.onHoverIntent { isHovered = $0 }.overlay { controls.contains(.arrows) ? arrows : nil }.accessibilityScrollAction {
-                    edge in turn(by: edge == .top || edge == .leading ? -1 : 1)
-                }.accessibilityScrollStatus(Text("Page \(index + 1) of \(items.count)", bundle: .module), isEnabled: items.count > 1)
+        let stop = current
+        let count = strip.items.count
+        let index = strip.items.firstIndex { $0.id == stop?.id } ?? 0
+        let next = advance(from: stop?.id)
+        AnyLayout(along: axis.paging.cross, spacing: theme.spacing.sm) {
+            scroller(at: stop).accessibilityScrollAction { edge in turn(to: page(edge == .top || edge == .leading ? -1 : 1)) }.accessibilityScrollStatus(
+                Text("Page \(index + 1) of \(count)", bundle: .module), isEnabled: count > 1)
             HStack(spacing: theme.spacing.xs) {
-                controls.contains(.indicator) ? PageIndicator(page: Binding(get: { index + 1 }, set: { page in select(items[page - 1].id) }), count: items.count, axis: axis) : nil
+                controls.contains(.indicator)
+                    ? PageIndicator(page: Binding(get: { index + 1 }, set: { page in turn(to: strip.stop(for: strip.items[page - 1].id, nearest: current)) }), count: count, axis: axis) : nil
                 interval == nil || !controls.contains(.playback) ? nil : playback
             }
-        }.task(id: advance(from: items.isEmpty ? nil : items[index].id)) {
-            switch advance(from: items.isEmpty ? nil : items[index].id) {
-            case let next? where (try? await clock.sleep(for: next.interval)) != nil: turn(by: 1, wrapping: true)
+        }.task(id: next) {
+            switch next {
+            case let next? where (try? await clock.sleep(for: next.interval)) != nil: turn(to: page(1))
             case .some, nil: break
             }
         }.accessibilityElement(children: .contain)
     }
 
-    private var pages: some View {
+    private func scroller(at stop: PageStrip<Item>.Stop?) -> some View {
         let metrics = theme.carousel
-        return ForEach(items) { item in
-            content(item).containerRelativeFrame(axis.paging.axes).scrollTransition(axis: axis) { page, phase in
-                let (scale, opacity) = phase.isIdentity ? (1, 1) : (metrics.neighborScale, metrics.neighborOpacity)
-                return page.scaleEffect(scale).opacity(opacity)
+        let paging = axis.paging
+        let (count, laps) = (strip.items.count, strip.laps)
+        return ScrollView(paging.axes) {
+            switch axis {
+            case .horizontal: LazyHStack(spacing: metrics.spacing) { pages(in: stop?.lap) }.scrollTargetLayout()
+            case .vertical: LazyVStack(spacing: metrics.spacing) { pages(in: stop?.lap) }.scrollTargetLayout()
             }
+        }.contentMargins(paging.margins, metrics.peek, for: .scrollContent).scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne)).scrollPosition(
+            id: Binding(get: { stop }, set: { shown in show(shown) })
+        ).scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize, axes: paging.axes).focusable(isEnabled && count > 1).focused($isFocused).onRovingMoveCommand(axes: paging.axes, perform: move)
+            .onScrollGeometryChange(for: Double.self) { [axis, direction, spacing = metrics.spacing] geometry in
+                let (start, length): (Edge, CGFloat) = axis == .horizontal ? (.leading, geometry.contentSize.width) : (.top, geometry.contentSize.height)
+                return PagePosition.value(at: geometry.distance(to: start, layoutDirection: direction), in: length, spacing: spacing, count: count, laps: laps)
+            } action: { _, value in
+                position?.value = value
+            }.onScrollPhaseChange { _, phase in
+                isScrolling = phase.isScrolling
+                switch phase {
+                case .idle: withTransaction(\.disablesAnimations, true) { held = current.map(strip.resting) }
+                default: ()
+                }
+            }.onHoverIntent { isHovered = $0 }.overlay { controls.contains(.arrows) ? arrows : nil }
+    }
+
+    private func pages(in lap: Int?) -> some View {
+        let metrics = theme.carousel
+        return ForEach(strip.pages) { page in
+            content(page.item).containerRelativeFrame(axis.paging.axes).scrollTransition(axis: axis) { view, phase in
+                let (scale, opacity) = phase.isIdentity ? (1, 1) : (metrics.neighborScale, metrics.neighborOpacity)
+                return view.scaleEffect(scale).opacity(opacity)
+            }.accessibilityHidden(page.id.lap != lap)
         }
     }
 
@@ -107,12 +190,12 @@ public struct Carousel<Item: Identifiable, Content: View>: View where Item.ID: S
     }
 
     private var arrows: some View {
-        let isVisible = isEnabled && items.count > 1 && (isHovered || isFocused)
+        let isVisible = isEnabled && strip.items.count > 1 && (isHovered || isFocused)
         return AnyLayout(along: axis, spacing: theme.spacing.sm) {
-            Button(LocalizedStringResource("Previous page", bundle: .module), systemImage: axis.paging.previous) { turn(by: -1) }.disabled(target(by: -1) == nil).help(
+            Button(LocalizedStringResource("Previous page", bundle: .module), systemImage: axis.paging.previous) { turn(to: page(-1)) }.disabled(page(-1) == nil).help(
                 Text("Previous page", bundle: .module))
             Spacer(minLength: 0)
-            Button(LocalizedStringResource("Next page", bundle: .module), systemImage: axis.paging.next) { turn(by: 1) }.disabled(target(by: 1) == nil).help(Text("Next page", bundle: .module))
+            Button(LocalizedStringResource("Next page", bundle: .module), systemImage: axis.paging.next) { turn(to: page(1)) }.disabled(page(1) == nil).help(Text("Next page", bundle: .module))
         }.labelStyle(.iconOnly).buttonStyle(.bordered).padding(theme.spacing.sm).opacity(isVisible ? 1 : 0).allowsHitTesting(isVisible).motionAnimation(.snappy, value: isVisible)
     }
 
@@ -120,30 +203,29 @@ public struct Carousel<Item: Identifiable, Content: View>: View where Item.ID: S
 
     private func advance(from current: Item.ID?) -> Advance? {
         let isHeld = !isPlaying || isHovered || isFocused || isScrolling || isSpoken || !playsMotion || renderActivity.isPaused || !motionPolicy.permitsMotion
-        return isEnabled && !isHeld && items.count > 1 ? current.flatMap { current in interval.map { Advance(from: current, interval: $0) } } : nil
+        return isEnabled && !isHeld && strip.items.count > 1 ? current.flatMap { current in interval.map { Advance(from: current, interval: $0) } } : nil
     }
 
-    private func target(by offset: Int, wrapping: Bool = false) -> Item.ID? {
-        let ids = items.map(\.id)
-        let current = selection.wrappedValue ?? ids.first
-        return RovingFocus.step(in: ids, current: current, offset: offset, boundary: wrapping ? .wrap : boundary).flatMap { $0 == current ? nil : $0 }
+    private func page(_ offset: Int) -> PageStrip<Item>.Stop? { current.flatMap { stop in strip.stop(offset, from: stop) } }
+
+    private func show(_ stop: PageStrip<Item>.Stop?) {
+        held = stop ?? held
+        selection.wrappedValue = stop?.id ?? selection.wrappedValue
     }
 
-    private func turn(by offset: Int, wrapping: Bool = false) { select(target(by: offset, wrapping: wrapping)) }
-
-    private func select(_ id: Item.ID?) { withAnimation(theme.motion.animation(.snappy, policy: motionPolicy)) { selection.wrappedValue = id ?? selection.wrappedValue } }
+    @discardableResult private func turn(to stop: PageStrip<Item>.Stop?) -> Bool {
+        withAnimation(theme.motion.animation(.snappy, policy: motionPolicy)) { show(stop) }
+        return stop != nil
+    }
 
     private func move(_ delta: RovingDelta) -> Bool {
-        let next: Item.ID? =
-            switch delta {
-            case .left, .up: target(by: -1)
-            case .right, .down: target(by: 1)
-            case .home: items.first?.id
-            case .end: items.last?.id
-            case .pageUp, .pageDown: nil
-            }
-        select(next)
-        return next != nil
+        switch delta {
+        case .left, .up: turn(to: page(-1))
+        case .right, .down: turn(to: page(1))
+        case .home: turn(to: strip.stop(for: strip.items.first?.id, nearest: current))
+        case .end: turn(to: strip.stop(for: strip.items.last?.id, nearest: current))
+        case .pageUp, .pageDown: false
+        }
     }
 }
 

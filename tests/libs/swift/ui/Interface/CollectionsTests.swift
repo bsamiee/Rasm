@@ -173,6 +173,48 @@ struct PageTests {
     }
 }
 
+struct PageStripTests {
+    @Test(arguments: [2, 3, 5, 40], [-1, 1]) func aStripThatWrapsGoesOnForGood(count: Int, offset: Int) throws {
+        let strip = PageStrip((0..<count).map(Card.init), wraps: true)
+        let order = strip.pages.map(\.id)
+        let start = try #require(strip.stop(for: 0, nearest: nil))
+        let end = try (1...100).reduce(start) { stop, _ in
+            let next = try #require(strip.stop(offset, from: stop))
+            #expect(order.firstIndex(of: next) == order.firstIndex(of: stop).map { $0 + offset })
+            return strip.resting(next)
+        }
+        #expect(end.id == (offset * 100 % count + count) % count)
+    }
+
+    @Test(arguments: [(true, 4, 0, 1), (true, 0, 4, -1), (true, 1, 3, 2), (true, 3, 3, 0), (false, 4, 0, -4), (false, 0, 4, 4)]) func aChosenPageIsReachedTheShortWay(
+        wraps: Bool, from: Int, to: Int, distance: Int
+    ) throws {
+        let strip = PageStrip((0..<5).map(Card.init), wraps: wraps)
+        let order = strip.pages.map(\.id)
+        let start = try #require(strip.stop(for: from, nearest: nil))
+        let end = try #require(strip.stop(for: to, nearest: start))
+        #expect(end.id == to)
+        #expect(order.firstIndex(of: end) == order.firstIndex(of: start).map { $0 + distance })
+    }
+
+    @Test func aStripWithEndsStopsAtThem() throws {
+        let strip = PageStrip((0..<3).map(Card.init), wraps: false)
+        let ends = try [0, 2].map { id in try #require(strip.stop(for: id, nearest: nil)) }
+        #expect(strip.stop(-1, from: ends[0]) == nil)
+        #expect(strip.stop(1, from: ends[1]) == nil)
+    }
+
+    @Test func aPageThatIsGoneLeavesTheStripOnOneItHas() {
+        let held = PageStrip((0..<5).map(Card.init), wraps: true).stop(for: 4, nearest: nil)
+        #expect(PageStrip((0..<3).map(Card.init), wraps: true).stop(for: 4, nearest: held)?.id == 0)
+        #expect(PageStrip([Card](), wraps: true).stop(for: 4, nearest: held) == nil)
+    }
+
+    @Test(arguments: [(3, 550, 0), (3, 577.5, 0.25), (3, 1_045, 4.5), (3, 1_100, 0), (1, -11, -0.1), (1, 0, 0)] as [(Int, CGFloat, Double)]) func thePlaceBetweenTwoPagesCountsFromTheFirst(
+        laps: Int, distance: CGFloat, expected: Double
+    ) { #expect(abs(PagePosition.value(at: distance, in: CGFloat(laps) * 550 - 10, spacing: 10, count: 5, laps: laps) - expected) < 0.001) }
+}
+
 struct LogOutputTests {
     private func line(_ id: Int) -> LogLine<Int> { LogLine(id: id, text: id.isMultiple(of: 3) ? "Café \(id)" : "tea \(id)") }
 
