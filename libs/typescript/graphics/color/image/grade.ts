@@ -1,7 +1,9 @@
+import { transform } from '@texel/color';
 import { type ColorSpace, RGBColorSpace, spaces } from 'colorjs.io/fn';
 import { constrain } from 'colorjs.io/src/angles.js';
+import { adapt } from 'colorjs.io/src/CATs.js';
 import { bisector } from 'd3-array';
-import { Array, Effect, Function, Number, Schema } from 'effect';
+import { Array, Effect, Function, Number, Schema, flow } from 'effect';
 import { Color } from '#/color';
 import { Gradient } from '#/gradient';
 
@@ -22,19 +24,13 @@ const ACES = {
         [-0.10208, 1.10813, -0.00605],
         [-0.00327, -0.07276, 1.07602],
     ],
-} as const;
-
-const IDENTITY = [
-    [1, 0, 0],
-    [0, 1, 0],
-    [0, 0, 1],
-] as const;
+};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Triple = readonly [first: number, second: number, third: number];
 
-type Compiled = { readonly space: ColorSpace; readonly amount: number; readonly run: (coords: Triple) => Triple };
+type Compiled = { readonly space: ColorSpace; readonly run: (coords: Triple) => Triple };
 
 const initial =
     <S extends Schema.Top & Schema.WithoutConstructorDefault>(value: NoInfer<S['Type']>) =>
@@ -43,9 +39,13 @@ const initial =
         return schema.pipe(Schema.withDecodingDefaultTypeKey<S>(held), Schema.withConstructorDefault<Schema.withDecodingDefaultTypeKey<S>>(held));
     };
 
-const amount = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
+const Share = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 
-const Channels = Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite]);
+const Positive = Schema.Finite.check(Schema.isGreaterThan(0));
+
+const perChannel = <S extends Schema.Top>(channel: S) => Schema.Tuple([channel, channel, channel]);
+
+const Channels = perChannel(Schema.Finite);
 
 const Knot = Schema.Struct({ x: Schema.Finite, y: Schema.Finite });
 
@@ -55,38 +55,48 @@ const Curve = Schema.Array(Knot).check(Schema.isMinLength(2), ascending);
 
 const HueCurve = Schema.NonEmptyArray(Schema.Struct({ ...Knot.fields, x: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 360, exclusiveMaximum: true })) })).check(ascending);
 
-const share = amount.pipe(initial(1));
-
 const Rgb = Color.fields.space.check(Schema.makeFilter((space) => space instanceof RGBColorSpace, { expected: 'RGB color space' }));
 
 const Rectangular = Color.fields.space.check(Schema.makeFilter((space) => !space.isPolar, { expected: 'color space without a hue' }));
 
-const preservesHue = amount.pipe(initial(0));
+const amount = Share.pipe(initial(1));
+
+const preservesHue = Share.pipe(initial(0));
 
 const ToneCurve = Schema.TaggedUnion({
-    Neutral: { compression: Schema.Finite.pipe(initial(0.76)), desaturation: Schema.Finite.pipe(initial(0.15)) },
+    Neutral: { compression: Share.pipe(initial(0.76)), desaturation: Schema.Finite.pipe(initial(0.15)) },
     Aces: {},
-    Reinhard: { white: Schema.optionalKey(Schema.Finite) },
-    Filmic: {
-        white: Schema.Finite.pipe(initial(11.2)),
-        exposure: Schema.Finite.pipe(initial(2)),
-        shoulder: Schema.Finite.pipe(initial(0.15)),
-        linear: Schema.Finite.pipe(initial(0.5)),
-        angle: Schema.Finite.pipe(initial(0.1)),
-        toe: Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite]).pipe(initial([0.2, 0.02, 0.3])),
-    },
-    Display: { source: Schema.Finite.pipe(initial(1000)), peak: Schema.Finite.pipe(initial(MEDIA_WHITE)), black: Schema.Finite.pipe(initial(0)) },
+    Reinhard: { white: Schema.optionalKey(Positive) },
+    Filmic: { white: Positive.pipe(initial(11.2)), exposure: Schema.Finite.pipe(initial(2)), shoulder: Schema.Finite.pipe(initial(0.15)), linear: Schema.Finite.pipe(initial(0.5)), angle: Schema.Finite.pipe(initial(0.1)), toe: Channels.pipe(initial([0.2, 0.02, 0.3])) },
+    Display: { source: Positive.pipe(initial(1000)), peak: Schema.Finite.pipe(initial(MEDIA_WHITE)), black: Schema.Finite.pipe(initial(0)) },
 });
 
 const Step = Schema.TaggedUnion({
-    Matrix: { amount: share, space: Rectangular.pipe(initial(spaces.sRGB_Linear)), rows: Schema.Tuple([Channels, Channels, Channels]).pipe(initial(IDENTITY)), offset: Channels.pipe(initial([0, 0, 0])) },
-    WhiteBalance: { amount: share, neutral: Color, white: Color.pipe(initial(Color.white)), method: Schema.optionalKey(Color.Adaptation) },
-    Decision: { amount: share, space: Rgb.pipe(initial(spaces.sRGB)), slope: Channels.pipe(initial([1, 1, 1])), offset: Channels.pipe(initial([0, 0, 0])), power: Channels.pipe(initial([1, 1, 1])), saturation: Schema.Finite.pipe(initial(1)), clamps: Schema.Boolean.pipe(initial(false)) },
-    Curves: { amount: share, space: Rectangular.pipe(initial(spaces.sRGB)), master: Schema.optionalKey(Curve), channels: Schema.Tuple([Schema.NullOr(Curve), Schema.NullOr(Curve), Schema.NullOr(Curve)]).pipe(initial([null, null, null])), preservesHue },
-    HueCurves: { amount: share, hue: Schema.optionalKey(HueCurve), chroma: Schema.optionalKey(HueCurve), lightness: Schema.optionalKey(HueCurve) },
-    GamutCompression: { amount: share, space: Rgb.pipe(initial(spaces.ACEScg)), limit: Channels.pipe(initial([1.147, 1.264, 1.312])), threshold: Channels.pipe(initial([0.815, 0.803, 0.88])), power: Schema.Finite.pipe(initial(1.2)) },
-    ToneMap: { amount: share, space: Rgb.pipe(initial(spaces.sRGB_Linear)), curve: ToneCurve, preservesHue },
-    GradientMap: { amount: share, colors: Schema.NonEmptyArray(Color), interpolation: Color.Interpolation.pipe(initial({})) },
+    Matrix: {
+        amount,
+        space: Rectangular.pipe(initial(spaces.sRGB_Linear)),
+        rows: perChannel(Channels).pipe(
+            initial([
+                [1, 0, 0],
+                [0, 1, 0],
+                [0, 0, 1],
+            ]),
+        ),
+        offset: Channels.pipe(initial([0, 0, 0])),
+    },
+    WhiteBalance: { amount, neutral: Color, white: Color.pipe(initial(Color.white)), method: Schema.optionalKey(Color.Adaptation) },
+    Decision: { amount, space: Rgb.pipe(initial(spaces.sRGB)), slope: Channels.pipe(initial([1, 1, 1])), offset: Channels.pipe(initial([0, 0, 0])), power: perChannel(Positive).pipe(initial([1, 1, 1])), saturation: Schema.Finite.pipe(initial(1)), clamps: Schema.Boolean.pipe(initial(false)) },
+    Curves: { amount, space: Rectangular.pipe(initial(spaces.sRGB)), master: Schema.optionalKey(Curve), channels: perChannel(Schema.NullOr(Curve)).pipe(initial([null, null, null])), preservesHue },
+    HueCurves: { amount, hue: Schema.optionalKey(HueCurve), chroma: Schema.optionalKey(HueCurve), lightness: Schema.optionalKey(HueCurve) },
+    GamutCompression: {
+        amount,
+        space: Rgb.pipe(initial(spaces.ACEScg)),
+        limit: perChannel(Schema.Finite.check(Schema.isGreaterThan(1))).pipe(initial([1.147, 1.264, 1.312])),
+        threshold: perChannel(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1, exclusiveMaximum: true }))).pipe(initial([0.815, 0.803, 0.88])),
+        power: Positive.pipe(initial(1.2)),
+    },
+    ToneMap: { amount, space: Rgb.pipe(initial(spaces.sRGB_Linear)), curve: ToneCurve, preservesHue },
+    GradientMap: { amount, colors: Schema.NonEmptyArray(Color), interpolation: Color.Interpolation.pipe(initial({})) },
 });
 
 class Grade extends Schema.Class<Grade, { readonly brand: unique symbol }>('Grade')({ name: Schema.optionalKey(Schema.NonEmptyString), steps: Schema.Array(Step) }) {
@@ -95,16 +105,13 @@ class Grade extends Schema.Class<Grade, { readonly brand: unique symbol }>('Grad
     static readonly ToneCurve = ToneCurve;
 
     transform(): (color: Color) => Color {
-        const steps = this.steps.map(compiled);
+        const steps = this.steps.map((step) => ({ ratio: step.amount, ...compiled(step) }));
         return (color) => {
-            const { space, coords } = steps.reduce<{ readonly space: ColorSpace; readonly coords: Triple }>(
-                (held, { space: into, amount: ratio, run }) => {
-                    const [first, second, third] = held.space.to(into, [...held.coords]);
-                    const from: Triple = [first ?? 0, second ?? 0, third ?? 0];
-                    return { space: into, coords: mixed(from, run(from), ratio) };
-                },
-                { space: color.space, coords: color.components() },
-            );
+            const { space, coords } = steps.reduce<Pick<Color, 'space' | 'coords'>>((held, { space: into, ratio, run }) => {
+                const [first, second, third] = held.space.to(into, [...held.coords]);
+                const from: Triple = [first ?? 0, second ?? 0, third ?? 0];
+                return { space: into, coords: mixed(from, run(from), ratio) };
+            }, color);
             return Color.fromPlain({ space: color.space, coords: space.to(color.space, [...coords]), alpha: color.alpha });
         };
     }
@@ -122,9 +129,13 @@ const mixed = (from: Triple, to: Triple, ratio: number): Triple => (ratio === 1 
 
 const largest = ([first, second, third]: Triple) => Math.max(first, second, third);
 
-const dot = ([a, b, c]: Triple, [x, y, z]: Triple) => a * x + b * y + c * z;
-
-const turned = ([first, second, third]: readonly [Triple, Triple, Triple], coords: Triple): Triple => [dot(first, coords), dot(second, coords), dot(third, coords)];
+const turned = (rows: readonly (readonly number[])[]): Compiled['run'] => {
+    const matrix = rows.map((row) => [...row]);
+    return (coords) => {
+        const [first = 0, second = 0, third = 0] = transform([...coords], matrix);
+        return [first, second, third];
+    };
+};
 
 const proportional = (from: Triple, to: Triple, keeps: number): Triple => {
     const peak = largest(from);
@@ -171,7 +182,7 @@ const neutral =
         const lowered = each(light, (value) => value - offset);
         const peak = largest(lowered);
         const pressed = 1 - (1 - compression) ** 2 / (peak + 1 - 2 * compression);
-        return peak < compression
+        return peak <= compression
             ? lowered
             : mixed(
                   each(lowered, (value) => (value * pressed) / peak),
@@ -180,14 +191,19 @@ const neutral =
               );
     };
 
-const aces = (light: Triple): Triple =>
-    each(
-        turned(
-            ACES.from,
-            each(turned(ACES.into, light), (value) => (value * (value + 0.0245786) - 0.000090537) / (value * (0.983729 * value + 0.432951) + 0.238081)),
-        ),
-        Color.clampUnit,
-    );
+const aces = (): Compiled['run'] => {
+    const into = turned(ACES.into);
+    const from = turned(ACES.from);
+    return (light) => {
+        const toned = each(into(light), (value) => (value * (value + 0.0245786) - 0.000090537) / (value * (0.983729 * value + 0.432951) + 0.238081));
+        return each(from(toned), Color.clampUnit);
+    };
+};
+
+const reinhard =
+    ({ white }: (typeof ToneCurve.cases.Reinhard)['Type']) =>
+    (light: number) =>
+        (light * (white === undefined ? 1 : 1 + light / white ** 2)) / (1 + light);
 
 const filmic = ({ white, exposure, shoulder, linear, angle, toe: [strength, numerator, denominator] }: (typeof ToneCurve.cases.Filmic)['Type']) => {
     const film = (light: number) => (light * (shoulder * light + angle * linear) + strength * numerator) / (light * (shoulder * light + linear) + strength * denominator) - numerator / denominator;
@@ -210,67 +226,55 @@ const displayed = ({ source, peak, black }: (typeof ToneCurve.cases.Display)['Ty
     };
 };
 
-const toned = (curve: typeof ToneCurve.Type, keeps: number): Compiled['run'] => {
-    const channelwise =
-        (change: (light: number) => number) =>
-        (light: Triple): Triple =>
-            proportional(light, each(light, change), keeps);
-    return ToneCurve.match(curve, { Neutral: neutral, Aces: () => aces, Reinhard: ({ white }) => channelwise((light) => (light * (white === undefined ? 1 : 1 + light / white ** 2)) / (1 + light)), Filmic: (film) => channelwise(filmic(film)), Display: (display) => channelwise(displayed(display)) });
-};
+const channelwise =
+    (change: (light: number) => number): Compiled['run'] =>
+    (light) =>
+        each(light, change);
+
+const toneMapped = ToneCurve.match({ Neutral: neutral, Aces: aces, Reinhard: flow(reinhard, channelwise), Filmic: flow(filmic, channelwise), Display: flow(displayed, channelwise) });
 
 // --- [STEPS]
 
-const chromatic = (color: Color): Color => {
+const chromaticity = (color: Color): [x: number, y: number, z: number] => {
     const [x, y, z] = color.components(spaces.XYZ_D65);
-    return y > 0 ? Color.of(spaces.XYZ_D65, [x / y, 1, z / y]) : Color.white;
+    return y > 0 ? [x / y, 1, z / y] : Color.white.components(spaces.XYZ_D65);
 };
 
 const compiled = Step.match({
-    Matrix: ({ space, amount: ratio, rows, offset }): Compiled => ({ space, amount: ratio, run: (coords) => zipped(turned(rows, coords), offset, Number.sum) }),
-    WhiteBalance: ({ amount: ratio, neutral: picked, white, method }): Compiled => {
-        const adapted = (axis: Triple) => Color.of(spaces.XYZ_D65, axis).adapt(chromatic(picked), chromatic(white), method).components();
-        const x = adapted(IDENTITY[0]);
-        const y = adapted(IDENTITY[1]);
-        const z = adapted(IDENTITY[2]);
-        const rows = [
-            [x[0], y[0], z[0]],
-            [x[1], y[1], z[1]],
-            [x[2], y[2], z[2]],
-        ] as const;
-        return { space: spaces.XYZ_D65, amount: ratio, run: (xyz) => turned(rows, xyz) };
+    Matrix: ({ space, rows, offset }): Compiled => {
+        const turn = turned(rows);
+        return { space, run: (coords) => zipped(turn(coords), offset, Number.sum) };
     },
-    Decision: ({ space, amount: ratio, slope, offset, power, saturation, clamps }): Compiled => {
+    WhiteBalance: ({ neutral: picked, white, method }): Compiled => ({ space: spaces.XYZ_D65, run: turned(adapt(chromaticity(picked), chromaticity(white), method)) }),
+    Decision: ({ space, slope, offset, power, saturation, clamps }): Compiled => {
         const bound = clamps ? Color.clampUnit : Function.identity<number>;
         return {
             space,
-            amount: ratio,
             run: (rgb) => {
                 const moved = each(zipped(zipped(rgb, slope, Number.multiply), offset, Number.sum), bound);
                 const raised = zipped(moved, power, (value, exponent) => (value < 0 ? value : value ** exponent));
-                const luma = dot(LUMA, raised);
+                const luma = Number.sumAll(zipped(LUMA, raised, Number.multiply));
                 return each(raised, (value) => bound(luma + saturation * (value - luma)));
             },
         };
     },
-    Curves: ({ space, amount: ratio, master, channels, preservesHue: keeps }): Compiled => {
+    Curves: ({ space, master, channels, preservesHue: keeps }): Compiled => {
         const [first, second, third] = channels.map((knots) => (knots === null ? Function.identity<number> : interpolated(knots)));
         const all = master === undefined ? Function.identity<number> : interpolated(master);
         return {
             space,
-            amount: ratio,
             run: (coords) => {
                 const own: Triple = [first?.(coords[0]) ?? 0, second?.(coords[1]) ?? 0, third?.(coords[2]) ?? 0];
                 return proportional(own, each(own, all), keeps);
             },
         };
     },
-    HueCurves: ({ amount: ratio, hue, chroma, lightness }): Compiled => {
+    HueCurves: ({ hue, chroma, lightness }): Compiled => {
         const shift = byHue(hue, 0);
         const gain = byHue(chroma, 1);
         const lift = byHue(lightness, 0);
         return {
             space: spaces.OKLab,
-            amount: ratio,
             run: ([level, a, b]) => {
                 const colorfulness = Math.hypot(a, b);
                 const angle = constrain((Math.atan2(b, a) * 180) / Math.PI);
@@ -280,43 +284,33 @@ const compiled = Step.match({
             },
         };
     },
-    GamutCompression: ({ space, amount: ratio, limit, threshold, power }): Compiled => {
+    GamutCompression: ({ space, limit, threshold, power }): Compiled => {
         const scale = zipped(limit, threshold, (most, start) => (most - start) / (((1 - start) / (most - start)) ** -power - 1) ** (1 / power));
         return {
             space,
-            amount: ratio,
             run: (rgb) => {
                 const peak = largest(rgb);
                 const size = Math.abs(peak);
-                const excess = zipped(
-                    zipped(
-                        each(rgb, (value) => (peak - value) / size),
-                        threshold,
-                        Number.subtract,
-                    ),
-                    scale,
-                    (past, reach) => past / reach,
-                );
-                const pressed = zipped(
-                    zipped(
-                        each(excess, (past) => past / (1 + Number.max(past, 0) ** power) ** (1 / power)),
-                        scale,
-                        Number.multiply,
-                    ),
-                    threshold,
-                    Number.sum,
-                );
-                return size === 0 ? rgb : each(pressed, (distance) => peak - distance * size);
+                const distance = each(rgb, (value) => (peak - value) / size);
+                const past = zipped(zipped(distance, threshold, Number.subtract), scale, (excess, reach) => excess / reach);
+                const bent = each(past, (excess) => excess / (1 + Number.max(excess, 0) ** power) ** (1 / power));
+                return size === 0 ? rgb : zipped(zipped(bent, scale, Number.multiply), threshold, (excess, start) => peak - (start + excess) * size);
             },
         };
     },
-    ToneMap: ({ space, amount: ratio, curve, preservesHue: keeps }): Compiled => {
-        const run = toned(curve, keeps);
-        return { space, amount: ratio, run: (rgb) => run(each(rgb, (value) => Number.max(value, 0))) };
+    ToneMap: ({ space, curve, preservesHue: keeps }): Compiled => {
+        const run = toneMapped(curve);
+        return {
+            space,
+            run: (rgb) => {
+                const light = each(rgb, (value) => Number.max(value, 0));
+                return proportional(light, run(light), keeps);
+            },
+        };
     },
-    GradientMap: ({ amount: ratio, colors, interpolation }): Compiled => {
+    GradientMap: ({ colors, interpolation }): Compiled => {
         const { at } = Gradient.linear(colors, interpolation);
-        return { space: spaces.OKLab, amount: ratio, run: ([lightness]) => at(lightness).components(spaces.OKLab) };
+        return { space: spaces.OKLab, run: ([lightness]) => at(lightness).components(spaces.OKLab) };
     },
 });
 

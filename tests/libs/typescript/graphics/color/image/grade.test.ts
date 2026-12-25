@@ -45,9 +45,16 @@ describe(Grade, () => {
         assert.deepStrictEqual(deviations(graded([ToneMap.make({ curve })], spaces.sRGB_Linear, from), to, 2e-6), []);
     });
 
-    it('keeps the ratio of the channels of a bright color where asked, in place of paling it', () => {
-        const [red, green, blue] = graded([ToneMap.make({ curve: Reinhard.make({}), preservesHue: 1 })], spaces.sRGB_Linear, [4, 2, 1]);
-        assert.deepStrictEqual(deviations([red, green, blue], [0.8, 0.4, 0.2], 1e-9), []);
+    it.each([Neutral.make({}), Aces.make({}), Reinhard.make({}), Filmic.make({}), Display.make({})])('keeps the ratio of the channels of a bright color under $_tag where asked, in place of paling it', (curve) => {
+        const [brightest] = Grade.make({ steps: [ToneMap.make({ curve })] })
+            .transform()(Color.of(spaces.sRGB_Linear, [4, 2, 1]))
+            .components();
+        assert.deepStrictEqual(deviations(graded([ToneMap.make({ curve, preservesHue: 1 })], spaces.sRGB_Linear, [4, 2, 1]), [brightest, brightest / 2, brightest / 4], 1e-9), []);
+    });
+
+    it('leaves black and the light below its shoulder alone at either end of the compression of Khronos Neutral', () => {
+        const mapped = [0, 1].map((compression) => graded([ToneMap.make({ curve: Neutral.make({ compression }) })], spaces.sRGB_Linear, [0, 0, 0]));
+        assert.deepStrictEqual(deviations(mapped.flat(), [0, 0, 0, 0, 0, 0], 1e-9), []);
     });
 
     it('turns the picked neutral gray, and leaves its luminance', () => {
@@ -152,6 +159,9 @@ describe(Grade, () => {
                 ],
             },
         },
+        { name: 'a gamut limit no color lies past', step: { _tag: 'GamutCompression', limit: [1.147, 1, 1.312] } },
+        { name: 'a threshold at the edge of its gamut', step: { _tag: 'GamutCompression', threshold: [1, 0.803, 0.88] } },
+        { name: 'a power of zero', step: { _tag: 'Decision', power: [1, 0, 1] } },
         { name: 'a decision list over hue and chroma', step: { _tag: 'Decision', space: 'oklch' } },
         { name: 'a matrix over hue and chroma', step: { _tag: 'Matrix', space: 'oklch' } },
     ])('refuses a stored grade with $name, and reads the step without it', ({ step }) => {
