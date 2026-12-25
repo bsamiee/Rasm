@@ -17,6 +17,7 @@
         "@rasm/web-motion": "workspace:*",
         "@rasm/web-ui": "workspace:*",
         "@types/node": "catalog:",
+        "@types/three": "catalog:",
         "@uswriting/exiftool": "catalog:",
         "@vitest/browser-playwright": "catalog:",
         "axe-core": "catalog:",
@@ -24,6 +25,7 @@
         "fast-png": "catalog:",
         "html-validate": "catalog:",
         "mediabunny": "catalog:",
+        "three": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:"
     }

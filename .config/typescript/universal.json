@@ -1,7 +1,13 @@
 {
     "extends": "./base.json",
     "compilerOptions": { "lib": ["esnext", "webworker"] },
-    "files": ["../../libs/typescript/adobe/applications/indesign/protocol.d.ts", "../../libs/typescript/adobe/applications/indesign/script-preferences.ts", "../../libs/typescript/adobe/applications/indesign/undo-step.ts", "../../libs/typescript/adobe/platform/uxp/manifest.ts", "../../libs/typescript/adobe/platform/uxp/peer.ts"],
+    "files": [
+        "../../libs/typescript/adobe/applications/indesign/protocol.d.ts",
+        "../../libs/typescript/adobe/applications/indesign/script-preferences.ts",
+        "../../libs/typescript/adobe/applications/indesign/undo-step.ts",
+        "../../libs/typescript/adobe/platform/uxp/manifest.ts",
+        "../../libs/typescript/adobe/platform/uxp/peer.ts"
+    ],
     "include": ["../../libs/typescript"],
     "exclude": [
         "../../libs/typescript/adobe/applications",
@@ -22,6 +28,7 @@
         "../../libs/typescript/web/hosting/cloudflare",
         "../../libs/typescript/web/interaction",
         "../../libs/typescript/web/media/view",
+        "../../libs/typescript/web/media/viewport",
         "../../libs/typescript/web/motion",
         "../../libs/typescript/web/ui",
         "../../**/*.browser.*",

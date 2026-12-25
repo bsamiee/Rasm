@@ -178,6 +178,7 @@ catalog:
     '@typegpu/color': 0.12.2 # Conversions between RGB and OKLab as shader functions
     '@typegpu/gl': 0.12.11 # GLSL ES 3.0 generator for shader functions written in TypeGPU
     '@typegpu/sdf': 0.12.2 # Distance fields of lines, boxes and smooth unions as shader functions
+    '@types/three': 0.188.0 # Its node language and addons, which `three` ships without declarations
     three: 0.188.0
     twgl.js: 7.0.6 # WebGL 2 programs linked in the background, nested uniforms, textures and framebuffers
     typegpu: 0.12.12 # Typed shader functions in TypeScript, resolved to WGSL or GLSL
@@ -514,6 +515,7 @@ catalogs:
         '@types/chrome': ^0.3.10
         '@types/node': ^26.6.12
         '@types/photoshop': ^27.11.0
+        '@types/three': ^0.188.0
         '@typescript/native': npm:typescript@^7.2.0-0
         '@videojs/html': ^10.10.0
         '@vitest/browser-playwright': ^5.2.0-0
