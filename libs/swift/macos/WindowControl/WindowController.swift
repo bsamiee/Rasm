@@ -846,7 +846,16 @@ public actor WindowController: Service {
         default: event = received
         }
         var next = state
-        let planned = next.reduce(event) + workspaces.flatMap { key in next.reconcile(key) }
+        var reduced = next.reduce(event)
+        switch (layoutPersistence, next.pendingWorkspacePlacement?.layout) {
+        case (let persistence?, let layout?) where next.workspacePlacementRevision != state.workspacePlacementRevision:
+            let located = await persistence.located(layout)
+            next = state
+            next.workspaceLayouts[layout.id] = located
+            reduced = next.reduce(event)
+        case (_, _): ()
+        }
+        let planned = reduced + workspaces.flatMap { key in next.reconcile(key) }
         let actions: [DesktopEffect]
         var failures: [WindowControlError] = []
         var frames: [WindowFrameChange] = []

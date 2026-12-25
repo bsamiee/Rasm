@@ -348,4 +348,25 @@ struct TilingZoneStashWorkspaceTests {
         let afterDelete = try await store.loadAll()
         expectNoDifference(afterDelete, [])
     }
+
+    @Test(.temporaryFolder) func aSavedLayoutFollowsADocumentThatWasRenamed() async throws {
+        let folder = try TemporaryFolder.current.url
+        let (draft, final) = (folder.appending(component: "draft.txt"), folder.appending(component: "final.txt"))
+        try Data("text".utf8).write(to: draft)
+        let store = LayoutPersistence.file(directory: FilePath(folder.appending(component: "layouts").path(percentEncoded: false)))
+        let app = WorkspaceAppSnapshot(
+            bundleID: "com.example.Editor", displayUUID: DesktopFixtures.primaryUUID, normalizedFrame: CGRect(x: 0, y: 0, width: 1, height: 1), launchTarget: .file(url: draft), documentURL: draft)
+        let layout = WorkspaceLayoutSnapshot(id: WorkspaceLayoutSnapshot.ID(UUID()), name: "Draft", displays: [], apps: [app])
+        try await store.save(layout)
+        let unmoved = await store.located(layout)
+        expectNoDifference(unmoved, layout)
+
+        try FileManager.default.moveItem(at: draft, to: final)
+        let expected = final.resolvingSymlinksInPath()
+        let (located, loaded) = (await store.located(layout), try await store.loadAll())
+        let documents = [located, loaded.first].compactMap { layout in layout?.apps.first?.documentURL }
+        expectNoDifference(documents.map { url in url.resolvingSymlinksInPath() }, [expected, expected])
+        let target = try #require(located.apps.first?.launchTarget)
+        expectNoDifference(target, .file(url: try #require(documents.first)))
+    }
 }
