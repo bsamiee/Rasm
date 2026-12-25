@@ -3,16 +3,16 @@ import { join, posix, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DependencyType, detectPackageManager, escapeGlob, hashArray, readJsonFile, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, getCatalogManager, getLockFileName, type PackageJson } from '@nx/devkit/internal';
-import { evaluate } from '@rasm/nx/evaluate';
 import { CodegenModule } from '@rasm/nx/codegen-module';
+import { evaluate } from '@rasm/nx/evaluate';
 import { Plugin } from '@rasm/nx/plugin';
 import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cause, Effect, Function, Match, Option, Order, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { matchGlobPaths } from 'nx/src/native';
-import { openSolution } from '#/programs';
-import { Supported } from '#/supported';
-import { handle } from '#/worker';
+import { openSolution } from '#/open-solution';
+import { resolveConfig } from '#/resolve-config';
+import { SupportedVersions } from '#/supported-versions';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -34,7 +34,7 @@ const Options = Schema.Struct({
     ...Struct.Record(['outputPath', 'oxlintConfig', 'stylelintConfig', 'knipConfig', 'jscpdConfig'], Schema.optionalKey(Schema.NonEmptyString)),
     compiler: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('typescript'))),
     outDir: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('dist'))),
-    supported: Schema.optionalKey(Supported.Source),
+    supported: Schema.optionalKey(SupportedVersions.Source),
     aligned: Schema.optionalKey(Schema.Record(Schema.String, Schema.String.pipe(Schema.Array))),
     benchHarness: Schema.optionalKey(Schema.Struct({ package: Schema.NonEmptyString, entry: Schema.NonEmptyString })),
 });
@@ -62,7 +62,7 @@ const plugin = Plugin({
     options: Options,
     nodes: Effect.fnUntraced(function* (missed, context) {
         const { workspaceRoot, isProject, relativize, glob, executor, targetName, resolveOutput } = context;
-        const evaluateConfig = <K extends keyof typeof handle.replies>(kind: K, file: string) => evaluate({ module: import.meta.resolve('#/worker'), reply: handle.replies[kind], source: { workspaceRoot, file }, task: { kind } });
+        const evaluateConfig = <K extends keyof typeof resolveConfig.replies>(kind: K, file: string) => evaluate({ module: import.meta.resolve('#/resolve-config'), reply: resolveConfig.replies[kind], source: { workspaceRoot, file }, task: { kind } });
         const manager = detectPackageManager(workspaceRoot);
         const managerCommands = context.commands();
         const publishBin = managerCommands.publishArgv('{args.file}', undefined, 'registry', '{args.distTag}').command;
@@ -78,7 +78,7 @@ const plugin = Plugin({
         const present = (config: string) => existsSync(join(workspaceRoot, config));
         const sourcesOf = Map.groupBy(present(SOLUTION) ? (yield* glob(['**/*.{ts,tsx,mts,cts}'])).flat() : [], owner);
         const compiles = missed.some((file) => sourcesOf.has(posix.dirname(file)));
-        const programs = compiles ? yield* openSolution(workspaceRoot, context.options.compiler, SOLUTION).pipe(Effect.map(Struct.get('programs')), Effect.scoped) : [];
+        const programs = compiles ? yield* openSolution(workspaceRoot, context.options.compiler, SOLUTION).pipe(Effect.map(Struct.get('parsedConfigs')), Effect.scoped) : [];
         const runtimes = programs.map(({ files, options, path, references }) => {
             const extended = Plugin.extendedConfigs(path);
             return {
@@ -345,7 +345,7 @@ const plugin = Plugin({
                 const own = sourcesOf.has('.') ? typedRows('.') : { rows: [], externalNodes: {}, edges: [], folders: [], listings: [], sources: [], installed: [] };
                 const tracked = trackFolders(own.folders);
                 const replacements = yield* Effect.forEach(Array.fromNullishOr(context.options.supported), (source) =>
-                    Effect.map(Supported.replaced(source, [...(members.get('.')?.names ?? [])], base), ({ version, files }) =>
+                    Effect.map(SupportedVersions.patched(source, [...(members.get('.')?.names ?? [])], base), ({ version, files }) =>
                         Record.collect(Array.groupBy(files, Struct.get('dependency')), (tool, entries) => {
                             const packageName = posix.join(source.package, 'replacements', tool);
                             const name = `npm:${packageName}` as const;

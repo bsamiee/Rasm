@@ -13,7 +13,7 @@ const openSolution = Effect.fnUntraced(function* (root: string, compiler: string
     });
     const api = yield* Effect.acquireDisposable(Effect.sync(() => new library.API({ cwd: root })));
     const entry = resolve(root, solution);
-    const programs = yield* Stream.runCollect(
+    const parsedConfigs = yield* Stream.runCollect(
         Stream.paginate({ paths: [entry], seen: new Set([entry]) }, ({ paths, seen }) =>
             Effect.map(
                 Effect.forEach(
@@ -35,7 +35,7 @@ const openSolution = Effect.fnUntraced(function* (root: string, compiler: string
             ),
         ),
     );
-    return { api, library, programs };
+    return { api, library, parsedConfigs };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

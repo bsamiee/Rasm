@@ -33,10 +33,10 @@ const read = ({ package: name, file, path }: typeof Source.Type, base: string) =
         ),
     );
 
-const Supported = {
+const SupportedVersions = {
     Source,
     read,
-    replaced: (source: typeof Source.Type, dependencies: readonly string[], base: string) =>
+    patched: (source: typeof Source.Type, dependencies: readonly string[], base: string) =>
         Effect.map(read(source, base), ({ version, folder, versions }) => ({
             version,
             files: dependencies.flatMap((dependency) =>
@@ -52,4 +52,4 @@ const Supported = {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Supported };
+export { SupportedVersions };

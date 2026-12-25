@@ -42,8 +42,8 @@ const readers = {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const handle = Object.assign(({ entry, kind }: { readonly entry: string; readonly kind: keyof typeof readers }) => Effect.flatMap(load(entry), (module): Effect.Effect<object, Schema.SchemaError | Cause.UnknownError> => readers[kind](module, entry)), { replies });
+const resolveConfig = Object.assign(({ entry, kind }: { readonly entry: string; readonly kind: keyof typeof readers }) => Effect.flatMap(load(entry), (module): Effect.Effect<object, Schema.SchemaError | Cause.UnknownError> => readers[kind](module, entry)), { replies });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { handle };
+export { resolveConfig };

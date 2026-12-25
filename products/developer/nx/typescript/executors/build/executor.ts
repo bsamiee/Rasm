@@ -1,13 +1,13 @@
 import { dirname, join, relative, resolve } from 'node:path';
 import { normalizePath } from '@nx/devkit';
 import { type BatchExecutorTaskResult, createProjectRootMappings, findProjectForPath } from '@nx/devkit/internal';
+import { CodegenModule } from '@rasm/nx/codegen-module';
 import { install } from '@rasm/nx/delivery/install';
 import { executor } from '@rasm/nx/executor';
-import { CodegenModule } from '@rasm/nx/codegen-module';
 import { Traversal } from '@rasm/nx/traversal';
 import { Array, Cause, Clock, Deferred, Effect, FileSystem, Formatter, Function, Option, Order, Record, Result, Schema, Semaphore, Stream, Struct } from 'effect';
 
-import { openSolution } from '#/programs';
+import { openSolution } from '#/open-solution';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -40,8 +40,8 @@ const build = executor.batch(
                         const fs = yield* FileSystem.FileSystem;
                         const first = yield* Effect.fromOption(Array.head(tasks));
                         const { compiler, solution } = first.options;
-                        const { api, library, programs } = yield* openSolution(root, compiler, solution);
-                        const programAt = Record.fromIterableBy(programs, Struct.get('path'));
+                        const { api, library, parsedConfigs } = yield* openSolution(root, compiler, solution);
+                        const programAt = Record.fromIterableBy(parsedConfigs, Struct.get('path'));
                         const reached = Record.map(programAt, (_, path) => new Set(Traversal.from([path], (from) => programAt[from]?.references ?? [])));
                         const typed = Record.filter(projectGraph.nodes, ({ data }) => data.metadata?.technologies?.includes('typescript') === true);
                         const roots = createProjectRootMappings(typed);
@@ -51,7 +51,7 @@ const build = executor.batch(
                                 (name) => (projectGraph.dependencies[name] ?? []).map(Struct.get('target')),
                             ),
                         );
-                        const runtimes = programs.map(({ path, files, options, references }) => ({
+                        const runtimes = parsedConfigs.map(({ path, files, options, references }) => ({
                             path,
                             depth: reached[path]?.size ?? 0,
                             references: new Set<string>(references),
