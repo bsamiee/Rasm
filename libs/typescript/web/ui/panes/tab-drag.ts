@@ -34,9 +34,9 @@ const TabDrag = Object.assign(
             const type = p.id('tab');
             const getBodyId = (pane: string) => p.id('body', pane);
             const zones = Record.fromEntries(
-                Record.toEntries(panes).flatMap(([pane, { sides: open }]) => [
+                Record.toEntries(panes).flatMap(([pane, { tabs, sides: openSides }]) => [
                     [pane, { accept: [type, ...accept] }],
-                    [getBodyId(pane), { accept: [type, ...accept], sides: Struct.keys(sides).filter((side) => side === 'center' || open.some((name) => name === sides[side])) }],
+                    [getBodyId(pane), { accept: [type, ...accept], sides: Struct.keys(sides).filter((side) => side === 'center' || (openSides.some((name) => name === sides[side]) && !(ids.length > 0 && tabs.every((tab) => ids.includes(tab))))) }],
                 ]),
             );
             const toDestination = DragPlacement.Place.match({

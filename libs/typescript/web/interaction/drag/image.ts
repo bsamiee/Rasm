@@ -1,8 +1,8 @@
 import { Array, Effect, FiberMap, Function, MutableRef, Option } from 'effect';
 import { Renderer } from 'effect/ui';
 import { HtmlSubscription } from 'effect/ui/html';
-import { readFinalLayout } from '#/final-layout';
 import { CoordinateSpace } from '#/coordinate-space';
+import { readFinalLayout } from '#/final-layout';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -196,7 +196,10 @@ const make = Effect.fnUntraced(function* (node: Element) {
             MutableRef.update(pictures, Array.appendAll(added));
         },
         follow: (point: Point, by: 'pointer' | 'keyboard'): void => {
-            MutableRef.update(pictures, Array.map((picture) => (picture.getTarget === undefined ? { ...picture, position: point } : picture)));
+            MutableRef.update(
+                pictures,
+                Array.map((picture) => (picture.getTarget === undefined ? { ...picture, position: point } : picture)),
+            );
             MutableRef.get(pictures)
                 .filter(({ getTarget }) => getTarget === undefined)
                 .forEach((picture) => {

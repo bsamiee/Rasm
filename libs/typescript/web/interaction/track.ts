@@ -36,20 +36,7 @@ interface Tracking<Args, State, Out> {
 
 const microtask = Effect.promise(() => Promise.resolve());
 
-const reports = <Args, State, Out>(
-    {
-        initial,
-        listeners,
-        onElapsed,
-        onFlush,
-        onTaken,
-        onAnswer,
-        draw,
-        clear,
-    }: Tracking<Args, State, Out>,
-    args: Args,
-    changes: Stream.Stream<Args> = Stream.succeed(args),
-): Stream.Stream<() => Out> =>
+const reports = <Args, State, Out>({ initial, listeners, onElapsed, onFlush, onTaken, onAnswer, draw, clear }: Tracking<Args, State, Out>, args: Args, changes: Stream.Stream<Args> = Stream.succeed(args)): Stream.Stream<() => Out> =>
     Stream.callback<() => Out>((queue) =>
         Effect.gen(function* () {
             const current = MutableRef.make<{ readonly state: State; readonly args: Args }>({ state: initial, args });
@@ -91,7 +78,7 @@ const reports = <Args, State, Out>(
             const refresh = (next: { readonly args?: Args }): void => {
                 set(next);
                 UndefinedOr.map(next.args, () => run('onAnswer'));
-                later('onFlush', Effect.yieldNow);
+                UndefinedOr.map(onFlush, () => later('onFlush', Effect.yieldNow));
             };
             listeners.forEach(([target, steps, options]) => {
                 const inside = target instanceof Element && options?.capture === true ? target : undefined;

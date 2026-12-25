@@ -122,6 +122,7 @@ it.live(
         const tab = (name: string) => page.getByRole('tab', { name }).element();
         const body = (name: string) => page.getByRole('tabpanel', { name }).element();
         const release = { keys: '[/MouseLeft]' };
+        yield* pointer({ ...inside(tab('plan'), 0.3), keys: '[MouseLeft>]' }, inside(body('detail'), 0.5), inside(body('detail'), 0.55), release);
         yield* pointer({ ...inside(tab('detail'), 0.3), keys: '[MouseLeft>]' }, inside(tab('plan'), 0.2), inside(tab('plan'), 0.1), release);
         yield* expectStatus('Tabs', 'editor: detail plan section');
         yield* pointer({ ...inside(tab('plan'), 0.3), keys: '[MouseLeft>]' }, inside(body('detail'), 0.8), inside(body('detail'), 0.9), release);

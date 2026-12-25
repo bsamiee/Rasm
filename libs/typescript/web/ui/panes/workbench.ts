@@ -165,8 +165,9 @@ const dropTabs = (layout: WorkbenchLayout, { ids, isTab, destination }: typeof T
         const { pane } = destination;
         const openedLayout = isTab ? previous : previous.open(id, { pane });
         const tab = isTab ? id : (openedLayout.selected()?.id ?? id);
-        const strip = { pane: index === 0 ? pane : (previous.active ?? pane) };
-        return TabDrag.Destination.match(destination, { Strip: ({ before }) => openedLayout.moveTab(tab, { pane, ...(before !== null && { before }) }), Pane: ({ side }) => openedLayout.moveTab(tab, side === 'center' || index > 0 ? strip : { referencePane: pane, side }) });
+        const target = index === 0 ? pane : (previous.active ?? pane);
+        const moveInto = () => (openedLayout.owner(tab) === target ? openedLayout : openedLayout.moveTab(tab, { pane: target }));
+        return TabDrag.Destination.match(destination, { Strip: ({ before }) => openedLayout.moveTab(tab, { pane, ...(before !== null && { before }) }), Pane: ({ side }) => (side === 'center' || index > 0 ? moveInto() : openedLayout.moveTab(tab, { referencePane: pane, side })) });
     }, layout);
 
 const listActions = <Msg, R>(h: Localized<Msg>, { layout, onLayout, tab, onClose, panes = {}, canDrop = () => true, defaultLayout }: Options<Msg, R>) => {
