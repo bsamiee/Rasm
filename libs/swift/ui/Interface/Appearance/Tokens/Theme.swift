@@ -30,6 +30,7 @@ public import SwiftUI
     public var carousel: CarouselMetrics = .init()
     public var field: FieldMetrics = .init()
     public var filterBar: FilterBarMetrics = .init()
+    public var statusItem: StatusItemMetrics = .init()
 
     public mutating func apply(_ density: Density) { (spacing, radii) = density.metrics }
 

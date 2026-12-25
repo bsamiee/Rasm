@@ -197,6 +197,7 @@ private struct EditingRegionReader: ViewModifier {
     }
     package var onPresented: (@MainActor () -> Void)?
     package var onPresentationChanged: (@MainActor (Bool) -> Void)?
+    package var didChangePin: (@MainActor (Bool) -> Void)?
     package var ignoresOutsideClick: (@MainActor (NSEvent) -> Bool)?
 
     private let contentBox: SurfacePanelContentBox<Content>
@@ -283,6 +284,7 @@ private struct EditingRegionReader: ViewModifier {
             default:
                 contentBox.isPinned = newValue
                 reconfigure()
+                didChangePin?(newValue)
                 onPinChanged?(newValue)
             }
         }
@@ -568,6 +570,7 @@ private struct EditingRegionReader: ViewModifier {
         stopNotchMonitoring()
         let previous = panelWindow.flatMap { relinquishedActivation(of: $0, reason: reason) }
         onPresentationChanged?(false)
+        didChangePin?(false)
         pinChanged?(false)
         switch phase {
         case .leaving(id, reason): panelWindow.map { restoreFocus(from: $0, reason: reason, returning: previous) }

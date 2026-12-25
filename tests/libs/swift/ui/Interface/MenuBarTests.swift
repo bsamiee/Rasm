@@ -3,10 +3,26 @@ internal import AppKit
 internal import CustomDump
 internal import Fixtures
 internal import Foundation
+internal import Observation
 internal import SwiftUI
+internal import TestSupport
 internal import Testing
 
 @testable internal import Interface
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+@MainActor @Observable private final class Gauge {
+    var width: CGFloat
+
+    init(width: CGFloat) { self.width = width }
+}
+
+private struct StatusItemSchemeFill: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View { colorScheme == .dark ? Color(.sRGB, white: 1) : Color(.sRGB, white: 0) }
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -30,55 +46,63 @@ struct MenuBarTests {
 
     // --- [GLYPHS]
 
-    @MainActor private func ink(of spec: StatusItemGlyphSpec) throws -> Set<[Int]> {
-        let glyph = StatusItemGlyphRenderer().image(for: spec)
-        let (width, height) = (Int(spec.pointWidth) * 2, Int(spec.pointHeight) * 2)
-        let raster = try Raster(
-            CGImage.drawn(width: width, height: height) { context in
-                context.scaleBy(x: 2, y: 2)
-                NSGraphicsContext.saveGraphicsState()
-                NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-                glyph.draw(in: CGRect(origin: .zero, size: spec.pointSize))
-                NSGraphicsContext.restoreGraphicsState()
-            })
-        return Set(product(0..<width, 0..<height).filter { x, y in raster[x, y].w > 127 }.map { x, y in [x, y] })
+    @MainActor private func ink(of glyph: some View) throws -> (pixels: Set<[Int]>, width: Int, height: Int) {
+        let raster = try Offscreen().raster(of: glyph)
+        return (Set(product(0..<raster.width, 0..<raster.height).filter { x, y in raster[x, y].w > 127 }.map { x, y in [x, y] }), raster.width, raster.height)
     }
 
-    @MainActor @Test(arguments: [(StatusItemGlyphSpec(badge: .dot), true), (StatusItemGlyphSpec(badge: .pill("3")), true), (StatusItemGlyphSpec(hasStatusDot: true), false)])
-    func badgeIsDrawnInItsOwnCornerAlone(spec: StatusItemGlyphSpec, isAtTheTop: Bool) throws {
-        let drawn = try ink(of: spec)
-        #expect(!drawn.isEmpty)
-        let (width, height) = (Int(spec.pointWidth), Int(spec.pointHeight))
-        expectNoDifference(drawn.filter { pixel in pixel[0] < width * 2 / 3 || (isAtTheTop ? pixel[1] > height * 4 / 3 : pixel[1] < height * 2 / 3) }, [])
+    @MainActor @Test(arguments: [(StatusItemGlyph<EmptyView>.Badge?.some(.dot), true), (.pill("3"), true), (nil, false)]) func badgeIsDrawnInItsOwnCornerAlone(
+        badge: StatusItemGlyph<EmptyView>.Badge?, isAtTheTop: Bool
+    ) throws {
+        let (pixels, width, height) = try ink(of: StatusItemGlyph<EmptyView>(badge: badge, hasStatusDot: !isAtTheTop))
+        #expect(!pixels.isEmpty)
+        expectNoDifference(pixels.filter { pixel in pixel[0] < width / 3 || (isAtTheTop ? pixel[1] > height * 2 / 3 : pixel[1] < height / 3) }, [])
     }
 
-    @MainActor @Test func sparklineRisesWithItsValueAndHoldsAnUnreadableOneAtTheFloor() throws {
-        let height = { (value: Double) in try Set(ink(of: StatusItemGlyphSpec(sparklineValues: [value])).map { $0[1] }).count }
-        let heights = try [Double.nan, -0.5, 0, 0.5, 1, 2.5, .infinity].map(height)
-        expectNoDifference(heights, [heights[2], heights[2], heights[2], heights[3], heights[4], heights[4], heights[2]])
-        #expect(heights[2] < heights[3])
-        #expect(heights[3] < heights[4])
+    @MainActor @Test func badgeCutsItsHaloOutOfTheArtwork() throws {
+        let artwork = { Rectangle() }
+        let (plain, dotted) = try (ink(of: StatusItemGlyph(artwork: artwork)).pixels, ink(of: StatusItemGlyph(hasStatusDot: true, artwork: artwork)).pixels)
+        #expect(!plain.subtracting(dotted).isEmpty)
+    }
+
+    @Test func sparklineRisesWithItsValueAndHoldsAnUnreadableOneAtTheFloor() {
+        let sparkline = StatusItemSparkline(values: [.nan, -0.5, 0, 0.5, 1, 2.5, .infinity], metrics: StatusItemMetrics(), scale: 2)
+        expectNoDifference(sparkline.columns(in: CGRect(x: 0, y: 0, width: 28, height: 12)).map(\.height), [0.5, 0.5, 0.5, 6, 12, 12, 0.5])
     }
 
     @Test func crowdedSparklineKeepsItsNewestValuesInColumnsWideEnoughToSee() {
-        let columns = StatusItemPixelGrid.sparklineColumnRects(values: Array(repeating: 0, count: 23) + [1], in: CGRect(x: 0, y: 0, width: 36, height: 12), scale: 2)
+        let sparkline = StatusItemSparkline(values: Array(repeating: 0, count: 23) + [1], metrics: StatusItemMetrics(), scale: 2)
+        let columns = sparkline.columns(in: CGRect(x: 0, y: 0, width: 36, height: 12))
         expectNoDifference(columns.count, 18)
         expectNoDifference(columns.last?.height, 12)
         expectNoDifference(columns.filter { column in (column.minX * 2).truncatingRemainder(dividingBy: 1) != 0 }, [])
     }
 
-    @MainActor @Test func leastRecentlyUsedGlyphIsDrawnAgain() {
-        let renderer = StatusItemGlyphRenderer()
-        let specs = (0...StatusItemGlyphRenderer.maximumCacheCount).map { StatusItemGlyphSpec(badge: .pill("\($0)")) }
-        let first = renderer.image(for: specs[0])
-        #expect(renderer.image(for: specs[0]) === first)
-        specs.dropFirst().forEach { _ = renderer.image(for: $0) }
-        #expect(renderer.image(for: specs[0]) !== first)
+    // --- [LABELS]
+
+    @MainActor @Test(.timeLimit(.minutes(1))) func labelIsDrawnAgainWhenAValueItReadsChanges() async throws {
+        let gauge = Gauge(width: 10)
+        let renderer = StatusItemLabelRenderer { Rectangle().frame(width: gauge.width, height: 10) }
+        var changes = renderer.changes().makeAsyncIterator()
+        expectNoDifference(renderer.image(height: nil, renderingMode: .template)?.size, CGSize(width: 10, height: 10))
+        gauge.width = 30
+        #expect(await changes.next() != nil)
+        expectNoDifference(renderer.image(height: nil, renderingMode: .template)?.size, CGSize(width: 30, height: 10))
     }
 
-    @MainActor @Test func glyphFitsAThinnerMenuBarAndKeepsItsProportion() {
-        let spec = StatusItemGlyphSpec(badge: .dot)
-        expectNoDifference(StatusItemGlyphRenderer().image(for: spec, barHeight: spec.pointHeight / 2).size, CGSize(width: spec.pointWidth / 2, height: spec.pointHeight / 2))
+    @MainActor @Test(arguments: [(NSAppearance.Name.aqua, UInt8(0)), (.darkAqua, 255)]) func coloredLabelFollowsTheAppearanceItIsDrawnIn(name: NSAppearance.Name, white: UInt8) throws {
+        let renderer = StatusItemLabelRenderer { StatusItemSchemeFill().frame(width: 4, height: 4) }
+        let image = try #require(renderer.image(height: nil, renderingMode: .original))
+        let appearance = try #require(NSAppearance(named: name))
+        let raster = try Raster(
+            CGImage.drawn(width: 4, height: 4) { context in
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+                appearance.performAsCurrentDrawingAppearance { image.draw(in: CGRect(x: 0, y: 0, width: 4, height: 4)) }
+                NSGraphicsContext.restoreGraphicsState()
+            })
+        #expect(raster[2, 2] == SIMD4(white, white, white, 255))
+        #expect(!image.isTemplate)
     }
 
     // --- [MENUS]

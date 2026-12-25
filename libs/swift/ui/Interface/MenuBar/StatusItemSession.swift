@@ -23,18 +23,29 @@ public enum StatusItemPlacement: Hashable, Sendable {
     }
 }
 
-@MemberwiseInit(.public) public struct StatusItemPresentation: Equatable, Sendable {
-    public enum Artwork: Equatable, Sendable {
-        case image(NSImage)
-        case glyph(StatusItemGlyphSpec)
-    }
-
-    public var artwork: Artwork? = nil
-    public var title: LocalizedStringResource? = nil
-    public var label: LocalizedStringResource? = nil
+@MemberwiseInit(.public) public struct StatusItemDescription: Equatable, Sendable {
+    public var name: LocalizedStringResource? = nil
+    public var value: LocalizedStringResource? = nil
     public var help: LocalizedStringResource? = nil
-    public var accessibilityValue: LocalizedStringResource? = nil
 }
+
+@MainActor protocol StatusItemPanel: AnyObject {
+    var isPresented: Bool { get }
+    var isPinned: Bool { get }
+    var theme: Theme { get }
+    var overlays: OverlayController { get }
+    var panelWindow: SurfacePanelWindow? { get }
+    var onPresentationChanged: (@MainActor (Bool) -> Void)? { get set }
+    var didChangePin: (@MainActor (Bool) -> Void)? { get set }
+    var ignoresOutsideClick: (@MainActor (NSEvent) -> Bool)? { get set }
+
+    func prepare(below control: @escaping @MainActor () -> NSControl?)
+    func show(pressedAt point: CGPoint?, input: FocusInputEvent?)
+    @discardableResult func refit(pressedAt point: CGPoint?) -> CGRect?
+    func dismiss(reason: DismissReason, animated: Bool)
+}
+
+extension SurfacePanel: StatusItemPanel {}
 
 @objc private protocol ExpandedInterfaceSessionBeginning { @objc(_beginExpandedInterfaceSession:) optional func beginExpandedInterfaceSession(eventTimestamp: TimeInterval) }
 
@@ -55,11 +66,31 @@ enum SessionAnswer: Equatable {
     }
 }
 
-@MainActor @Observable public final class StatusItemSession<Content: View>: NSObject, @MainActor NSStatusItemExpandedInterfaceDelegate {
-    private enum PrimaryAction {
-        case panel(SurfacePanel<Content>)
-        case menu(NSMenu)
-        case action(@MainActor () -> Void)
+@MainActor private final class StatusItemResponder: NSObject, @MainActor NSStatusItemExpandedInterfaceDelegate {
+    weak var session: StatusItemSession?
+
+    @objc func press() { session?.press() }
+
+    func statusItem(_ item: NSStatusItem, didBegin interface: NSStatusItemExpandedInterfaceSession) { session?.begin(interface, of: item) }
+
+    func statusItemDidEndExpandedInterfaceSession(_ item: NSStatusItem, animated: Bool) { session?.end(of: item, animated: animated) }
+}
+
+@MainActor @Observable public final class StatusItemSession {
+    @MainActor public struct Primary {
+        fileprivate enum Kind {
+            case panel(any StatusItemPanel)
+            case menu(NSMenu)
+            case action(@MainActor () -> Void)
+        }
+
+        fileprivate let kind: Kind
+
+        public static func panel(_ panel: SurfacePanel<some View>) -> Self { Self(kind: .panel(panel)) }
+
+        public static func menu(_ menu: NSMenu) -> Self { Self(kind: .menu(menu)) }
+
+        public static func action(_ perform: @escaping @MainActor () -> Void) -> Self { Self(kind: .action(perform)) }
     }
 
     public var isEnabled = true {
@@ -81,6 +112,8 @@ enum SessionAnswer: Equatable {
 
     public var behavior: NSStatusItem.Behavior = [] { didSet { statusItem?.behavior = behavior } }
 
+    public var renderingMode: Image.TemplateRenderingMode = .template { didSet { drawLabel() } }
+
     public var contextMenu: NSMenu? { didSet { statusItem?.button.map(updateAccessibilityActions) } }
 
     private var statusItem: NSStatusItem?
@@ -89,9 +122,10 @@ enum SessionAnswer: Equatable {
     private let autosaveName: String
     private let targetLength: CGFloat
     private let defaults: UserDefaults
-    private let primaryAction: PrimaryAction
-    private let presentation: (@MainActor () -> StatusItemPresentation)?
-    private let renderer = StatusItemGlyphRenderer()
+    private let primary: Primary.Kind
+    private let description: @MainActor () -> StatusItemDescription
+    private let label: (image: @MainActor (_ height: CGFloat?, Image.TemplateRenderingMode) -> NSImage?, changes: @MainActor () -> AsyncStream<Void>)
+    private let responder = StatusItemResponder()
     @ObservationIgnored private weak var observedStatusWindow: NSWindow?
     @ObservationIgnored private var statusWindowObservation: WindowObservation?
     @ObservationIgnored private var clickMonitor: EventMonitor?
@@ -101,57 +135,44 @@ enum SessionAnswer: Equatable {
     @ObservationIgnored private var changedAt: ContinuousClock.Instant?
     @ObservationIgnored private var requestedInput: FocusInputEvent?
     private var trackingMenus: Set<NSMenu> = []
-    @ObservationIgnored private var presentationTask: Task<Void, Never>?
+    @ObservationIgnored private var updates: [Task<Void, Never>] = []
 
-    private init(autosaveName: String, length: CGFloat, defaults: UserDefaults, presentation: (@MainActor () -> StatusItemPresentation)?, primaryAction: PrimaryAction, contextMenu: NSMenu? = nil) {
-        self.autosaveName = autosaveName
-        self.targetLength = length
-        self.defaults = defaults
-        self.presentation = presentation
-        self.contextMenu = contextMenu
-        self.primaryAction = primaryAction
-        super.init()
-    }
-
-    public convenience init<MenuContent: View>(
-        autosaveName: String, length: CGFloat = NSStatusItem.variableLength, profile: PanelProfile = .menuBar, transition: SurfaceTransitionConfiguration? = .instant, theme: Theme = .system,
-        overlays: OverlayController? = nil, defaults: UserDefaults = .standard, presentation: (@MainActor () -> StatusItemPresentation)? = nil,
-        makePanel: @escaping @MainActor () -> SurfacePanelWindow = { SurfacePanelWindow() }, spaceBinder: @escaping @MainActor @Sendable (NSWindow) -> Void = { _ in },
-        @ContentBuilder menu: () -> MenuContent = { EmptyView() }, @ContentBuilder content: () -> Content
+    public init(
+        autosaveName: String, opening primary: Primary, contextMenu: NSMenu? = nil, length: CGFloat = NSStatusItem.variableLength, renderingMode: Image.TemplateRenderingMode = .template,
+        defaults: UserDefaults = .standard, describing description: @escaping @MainActor () -> StatusItemDescription = { StatusItemDescription() }, @ContentBuilder label: @escaping () -> some View
     ) {
-        let panel = SurfacePanel(profile: profile, theme: theme, transitionConfiguration: transition, overlays: overlays, makePanel: makePanel, spaceBinder: spaceBinder, content: content)
-        self.init(
-            autosaveName: autosaveName, length: length, defaults: defaults, presentation: presentation, primaryAction: .panel(panel),
-            contextMenu: MenuContent.self == EmptyView.self ? nil : NSHostingMenu(rootView: menu()))
-        panel.onPresentationChanged = { [weak self] showing in self?.panelPresentationChanged(showing) }
-        panel.onPinChanged = { [weak self] pinned in self?.panelPinChanged(pinned) }
-        panel.ignoresOutsideClick = { [weak self] event in self?.itemContains(event) == true }
+        self.autosaveName = autosaveName
+        self.primary = primary.kind
+        self.contextMenu = contextMenu
+        self.targetLength = length
+        self.renderingMode = renderingMode
+        self.defaults = defaults
+        self.description = description
+        let renderer = StatusItemLabelRenderer(label)
+        self.label = ({ height, mode in renderer.image(height: height, renderingMode: mode) }, { renderer.changes() })
+        responder.session = self
+        panel.map { panel in
+            panel.onPresentationChanged = { [weak self] showing in self?.panelPresentationChanged(showing) }
+            panel.didChangePin = { [weak self] pinned in self?.panelPinChanged(pinned) }
+            panel.ignoresOutsideClick = { [weak self] event in self?.itemContains(event) == true }
+        }
     }
-
-    public convenience init(
-        autosaveName: String, menu: NSMenu, length: CGFloat = NSStatusItem.variableLength, defaults: UserDefaults = .standard, presentation: (@MainActor () -> StatusItemPresentation)? = nil
-    ) where Content == EmptyView { self.init(autosaveName: autosaveName, length: length, defaults: defaults, presentation: presentation, primaryAction: .menu(menu)) }
-
-    public convenience init(
-        autosaveName: String, length: CGFloat = NSStatusItem.variableLength, defaults: UserDefaults = .standard, presentation: (@MainActor () -> StatusItemPresentation)? = nil,
-        action: @escaping @MainActor () -> Void
-    ) where Content == EmptyView { self.init(autosaveName: autosaveName, length: length, defaults: defaults, presentation: presentation, primaryAction: .action(action)) }
 
     isolated deinit { tearDownSession() }
 
     public var isPresented: Bool {
         get {
-            switch primaryAction {
+            switch primary {
             case .panel(let panel): panel.isPresented
             case .menu(let menu): trackingMenus.contains(menu)
             case .action: false
             }
         }
         set {
-            switch (primaryAction, newValue) {
+            switch (primary, newValue) {
             case (_, isPresented): break
             case (.panel, true): openSession(NSWorkspace.shared.isVoiceOverEnabled ? .accessibilityFocus : .reset)
-            case (.panel(let panel), false): panel.dismiss()
+            case (.panel(let panel), false): panel.dismiss(reason: .programmatic, animated: true)
             case (.menu, true): statusItem?.button?.performClick(nil)
             case (.menu(let menu), false): menu.cancelTracking()
             case (.action, _): break
@@ -159,15 +180,10 @@ enum SessionAnswer: Equatable {
         }
     }
 
-    public var isPinned: Bool {
-        get { panel?.isPinned == true }
-        set { panel?.isPinned = newValue }
-    }
-
     public var isMenuTracking: Bool { !trackingMenus.isEmpty }
 
-    private var panel: SurfacePanel<Content>? {
-        switch primaryAction {
+    private var panel: (any StatusItemPanel)? {
+        switch primary {
         case .panel(let panel): panel
         case .menu, .action: nil
         }
@@ -179,7 +195,7 @@ enum SessionAnswer: Equatable {
 
     // --- [LIFECYCLE]
 
-    public func install(_ initialPresentation: StatusItemPresentation = .init()) {
+    public func install() {
         switch statusItem {
         case .some: break
         case nil:
@@ -192,11 +208,12 @@ enum SessionAnswer: Equatable {
             itemIsVisible = item.isVisible
             visibilityObservation = item.observe(\.isVisible, options: [.new]) { [weak self] _, _ in MainActor.assumeIsolated { self?.followVisibility() } }
             applyEnabledState()
-            updatePresentation(presentation?() ?? initialPresentation)
+            followLabel()
+            drawLabel()
+            describe(description())
             installMonitors()
-            observePresentation()
-            switch primaryAction {
-            case .panel, .action: item.button?.addTarget(self, action: #selector(handlePrimaryAction), for: .primaryActionTriggered)
+            switch primary {
+            case .panel, .action: item.button?.addTarget(responder, action: #selector(StatusItemResponder.press), for: .primaryActionTriggered)
             case .menu: break
             }
             observeStatusWindow()
@@ -234,7 +251,8 @@ enum SessionAnswer: Equatable {
 
     public func tearDownSession() {
         let item = statusItem.take()
-        presentationTask.take()?.cancel()
+        updates.forEach { $0.cancel() }
+        updates = []
         visibilityObservation = nil
         statusWindowObservation = nil
         observedStatusWindow = nil
@@ -249,7 +267,7 @@ enum SessionAnswer: Equatable {
             item.expandedInterfaceSession?.cancel()
             item.expandedInterfaceDelegate = nil
             item.menu = nil
-            item.button?.removeTarget(self, action: #selector(handlePrimaryAction), for: .primaryActionTriggered)
+            item.button?.removeTarget(responder, action: #selector(StatusItemResponder.press), for: .primaryActionTriggered)
             let preferences = StatusItemPreferenceKeys.preservedValues(for: autosaveName, in: defaults)
             NSStatusBar.system.removeStatusItem(item)
             StatusItemPreferenceKeys.restore(preferences, into: defaults)
@@ -262,22 +280,14 @@ enum SessionAnswer: Equatable {
 
     private func followVisibility() { itemIsVisible = statusItem?.isVisible ?? itemIsVisible }
 
-    public func updatePresentation(_ presentation: StatusItemPresentation) {
+    private func drawLabel() { statusItem?.button?.image = label.image(statusItem?.statusBar?.thickness, renderingMode) }
+
+    private func describe(_ description: StatusItemDescription) {
         statusItem?.button.map { button in
-            let image: NSImage? =
-                switch presentation.artwork {
-                case .image(let image): image
-                case .glyph(let glyph): renderer.image(for: glyph, barHeight: statusItem?.statusBar?.thickness)
-                case nil: nil
-                }
-            let title = presentation.title.map { String(localized: $0) } ?? ""
-            let value = presentation.accessibilityValue.map { String(localized: $0) }
+            let value = description.value.map { String(localized: $0) }
             let previousValue = button.accessibilityValue() as? String
-            button.image = image
-            button.title = title
-            button.toolTip = presentation.help.map { String(localized: $0) }
-            button.setAccessibilityLabel(presentation.label.map { String(localized: $0) })
-            button.imagePosition = title.isEmpty ? .imageOnly : (image == nil ? .noImage : .imageLeading)
+            button.toolTip = description.help.map { String(localized: $0) }
+            button.setAccessibilityLabel(description.name.map { String(localized: $0) })
             button.setAccessibilityValue(value)
             switch value {
             case previousValue: break
@@ -286,27 +296,17 @@ enum SessionAnswer: Equatable {
         }
     }
 
-    public func updateTheme(_ theme: Theme) { panel?.theme = theme }
-
     public func setHighlight(_ highlighted: Bool) { statusItem?.button?.highlight(highlighted) }
 
-    private func observePresentation() {
-        presentationTask = presentation.map { presentation in
-            let observed = Observations(presentation)
-            return Task { @MainActor [weak self] in
-                await observed.removeDuplicates().forEach { presentation in
-                    switch self {
-                    case let owner? where !Task.isCancelled: owner.updatePresentation(presentation)
-                    default: break
-                    }
-                }
-            }
-        }
+    private func followLabel() {
+        let (drawn, described) = (label.changes(), Observations(description))
+        updates = [
+            Task { @MainActor [weak self] in await drawn.forEach { _ in self?.drawLabel() } },
+            Task { @MainActor [weak self] in await described.removeDuplicates().forEach { description in self?.describe(description) } }
+        ]
     }
 
     // --- [PANEL]
-
-    public func updateContent(_ content: Content) { panel?.updateContent(content) }
 
     private func openSession(_ input: FocusInputEvent) {
         let item = panel != nil && isEnabled && !isPresented ? statusItem : nil
@@ -325,38 +325,36 @@ enum SessionAnswer: Equatable {
         }
     }
 
-    @objc private func handlePrimaryAction() {
-        switch primaryAction {
-        case .panel where isPresented: panel?.dismiss()
+    fileprivate func press() {
+        switch primary {
+        case .panel(let panel) where isPresented: panel.dismiss(reason: .programmatic, animated: true)
         case .panel: openSession(.accessibilityFocus)
         case .action(let handler) where isEnabled: handler()
         case .action, .menu: break
         }
     }
 
-    public func statusItem(_ statusItem: NSStatusItem, didBegin session: NSStatusItemExpandedInterfaceSession) {
+    fileprivate func begin(_ interface: NSStatusItemExpandedInterfaceSession, of item: NSStatusItem) {
         let elapsed = requestedInput == nil ? changedAt.map { $0.duration(to: .now) } : nil
         let answer = SessionAnswer(
             isPresented: isPresented, sinceChange: elapsed, pressLength: .seconds(NSEvent.doubleClickInterval),
             opensContextMenu: requestedInput == nil && contextMenu != nil && NSEvent.modifierFlags.contains(.control))
-        switch self.statusItem === statusItem ? answer : .keep {
+        switch statusItem === item ? answer : .keep {
         case .open:
             let point = requestedInput == nil && PanelPlacementResolver.statusScreen(at: NSEvent.mouseLocation) != nil ? NSEvent.mouseLocation : nil
             present(requestedInput ?? (point != nil ? .pointerDown : NSWorkspace.shared.isVoiceOverEnabled ? .accessibilityFocus : .keyDown), pressedAt: point)
-        case .close: panel?.dismiss()
+        case .close: panel?.dismiss(reason: .programmatic, animated: true)
         case .contextMenu:
-            session.cancel()
+            interface.cancel()
             Task { [weak self] in _ = self?.showContextMenu() }
         case .keep: break
         }
-        (isPresented ? nil : session)?.cancel()
+        (isPresented ? nil : interface)?.cancel()
     }
 
-    public func statusItemDidEndExpandedInterfaceSession(_ statusItem: NSStatusItem, animated: Bool) {
-        switch self.statusItem {
-        case let installed? where installed === statusItem && statusItem.expandedInterfaceSession == nil && isPresented && !isPinned: panel?.dismiss(animated: animated)
-        default: break
-        }
+    fileprivate func end(of item: NSStatusItem, animated: Bool) {
+        let isOurs = statusItem === item && item.expandedInterfaceSession == nil && isPresented && panel?.isPinned == false
+        (isOurs ? panel : nil)?.dismiss(reason: .programmatic, animated: animated)
     }
 
     private func panelPresentationChanged(_ showing: Bool) {
@@ -379,7 +377,7 @@ enum SessionAnswer: Equatable {
 
     private func closePanel(for event: NSEvent) {
         switch statusItem?.expandedInterfaceSession {
-        case .some where Self.isPrimaryClick(event) && itemContains(event): panel?.dismiss()
+        case .some where Self.isPrimaryClick(event) && itemContains(event): panel?.dismiss(reason: .programmatic, animated: true)
         default: break
         }
     }
@@ -403,7 +401,7 @@ enum SessionAnswer: Equatable {
 
     private func refitPanel() {
         observeStatusWindow()
-        panel?.refit()
+        panel?.refit(pressedAt: nil)
     }
 
     // --- [BUTTON]
@@ -411,13 +409,13 @@ enum SessionAnswer: Equatable {
     private func applyEnabledState() {
         statusItem.map { item in
             let menu: NSMenu? =
-                switch primaryAction {
+                switch primary {
                 case .menu(let menu) where isEnabled: menu
                 case .menu, .panel, .action: nil
                 }
-            item.expandedInterfaceDelegate = isEnabled && panel != nil ? self : nil
+            item.expandedInterfaceDelegate = isEnabled && panel != nil ? responder : nil
             item.menu = menu
-            (isEnabled ? nil : panel)?.dismiss(animated: false)
+            (isEnabled ? nil : panel)?.dismiss(reason: .programmatic, animated: false)
             (isEnabled ? [] : trackingMenus).forEach { $0.cancelTracking() }
             item.button.map { button in
                 button.isEnabled = isEnabled

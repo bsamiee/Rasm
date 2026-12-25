@@ -59,6 +59,7 @@ private struct AccountMenuItems: View {
 struct MenuBarExtraContent: View {
     @Environment(\.theme) private var theme
     @Environment(\.panelAvailableSize) private var available
+    @Environment(\.panelPresentation) private var presentation
     @ScaledMetric(relativeTo: .body) private var width: CGFloat = 384
     @AppStorage("provider") private var provider = Provider.claude
     @State private var scrollPosition = ScrollPosition(edge: .top)
@@ -76,7 +77,7 @@ struct MenuBarExtraContent: View {
                 }.fittedScrollHeight(maxHeight: available.map { size in max(0, size.height) })
         }.frame(width: min(width, available?.width ?? width)).contentShape(.interaction, .rect).contextMenu { RelayMenuItems(menuBar: menuBar) }.onChange(of: provider) {
             scrollPosition.scrollTo(edge: .top)
-        }.onChange(of: menuBar.isPresented) { scrollPosition.scrollTo(edge: .top) }
+        }.onChange(of: presentation?.wrappedValue) { scrollPosition.scrollTo(edge: .top) }
     }
 
     @ContentBuilder private func accounts(at now: Date) -> some View {

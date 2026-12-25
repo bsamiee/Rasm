@@ -23,7 +23,6 @@ internal import SwiftUI
     static let defaultsKeys = (opensAtLogin: "login.open", limitAlert: "usage.alert")
 
     let store: AccountStore
-    private(set) var isPresented = false
     private(set) var opensAtLogin: Bool
     private(set) var loginStatus: SMAppService.Status
     private let limitAlert: Double
@@ -52,13 +51,11 @@ internal import SwiftUI
     // --- [LIFECYCLE]
 
     func run() async {
+        let panel = SurfacePanel(profile: .menuBar, transitionConfiguration: .instant) { MenuBarExtraContent(menuBar: self) }
         let session = StatusItemSession(
-            autosaveName: AppIdentity.current.identifier,
-            presentation: { [self] in
-                let status = status
-                return StatusItemPresentation(
-                    artwork: .glyph(.init(artwork: .resource(.mark), hasStatusDot: status.needsAttention)), label: "Relay", help: status.reading, accessibilityValue: status.reading)
-            }, menu: { RelayMenuItems(menuBar: self) }, content: { MenuBarExtraContent(menuBar: self) })
+            autosaveName: AppIdentity.current.identifier, opening: .panel(panel), contextMenu: NSHostingMenu(rootView: RelayMenuItems(menuBar: self)),
+            describing: { [self] in StatusItemDescription(name: "Relay", value: status.reading, help: status.reading) }
+        ) { [self] in StatusItemGlyph(hasStatusDot: status.needsAttention) { Image(.mark).resizable().scaledToFit() } }
         NSApplication.shared.unhideWithoutActivation()
         session.install()
         defer { session.tearDownSession() }
@@ -66,8 +63,7 @@ internal import SwiftUI
             let clockChanges = NotificationCenter.default.signals(of: Date.self, for: .systemClockDidChange)
             group.addTask(name: "Clock changes") { await clockChanges.cancelOnGracefulShutdown().forEach { _ in await self.store.reschedule() } }
             let accounts = Task(name: "Accounts") { await store.run(clients: Self.clients, conditions: RefreshSchedule.Conditions.changes()) }
-            await Observations { session.isPresented }.removeDuplicates().cancelOnGracefulShutdown().forEach { isPresented in
-                self.isPresented = isPresented
+            await Observations { panel.isPresented }.removeDuplicates().cancelOnGracefulShutdown().forEach { isPresented in
                 loginStatus = LaunchdService.mainApp.status
                 (isPresented ? store.menuOpened : store.menuClosed)()
             }
