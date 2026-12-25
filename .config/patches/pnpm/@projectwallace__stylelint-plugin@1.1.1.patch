@@ -1,5 +1,5 @@
 diff --git c/dist/no-unused-custom-properties-D292QN6V.mjs i/dist/no-unused-custom-properties-D292QN6V.mjs
-index 165d2a2..527992d 100644
+index 165d2a2..4e90107 100644
 --- c/dist/no-unused-custom-properties-D292QN6V.mjs
 +++ i/dist/no-unused-custom-properties-D292QN6V.mjs
 @@ -5,7 +5,8 @@ import { is_custom, str_equals } from "@projectwallace/css-parser/string-utils";
@@ -8,11 +8,11 @@ index 165d2a2..527992d 100644
  import { parse } from "@projectwallace/css-parser/parse";
 -import { FUNCTION, IDENTIFIER, OPERATOR } from "@projectwallace/css-parser/nodes";
 +import { parse_atrule_prelude } from "@projectwallace/css-parser/parse-atrule-prelude";
-+import { FUNCTION, IDENTIFIER } from "@projectwallace/css-parser/nodes";
++import { DECLARATION, FUNCTION, IDENTIFIER } from "@projectwallace/css-parser/nodes";
  import { DefinedUsed } from "@projectwallace/css-analyzer/utils/collections";
  import fs from "node:fs";
  // src/utils/import-from.ts
-@@ -23,28 +24,24 @@ function collect_usages_from_files(importFrom) {
+@@ -23,28 +24,29 @@ function collect_usages_from_files(importFrom) {
  		const file_path = get_file_path(entry);
  		const css = fs.readFileSync(file_path, "utf8");
  		const ast = parse(css, {
@@ -29,31 +29,42 @@ index 165d2a2..527992d 100644
 -				if (child.type === OPERATOR) return false;
 -			});
 -		});
-+		walk(ast, (node) => read_names(node).forEach((name) => result.add(name)));
++		walk(ast, (node) => (node.type === DECLARATION ? list_names(node.property, node.value) : read_names(node)).forEach((name) => result.add(name)));
  	}
  	return result;
  }
 -/** The custom properties a value reads with `var()` (also inside fallbacks and other functions) */
+-function get_var_names(value) {
+-	const names = [];
+-	walk_values(parse_value(value), (node) => {
+-		if (node.type !== FUNCTION || !str_equals("var", node.name)) return;
+-		const first = node.first_child;
+-		if (first !== null && first.type === IDENTIFIER && is_custom(first.text)) names.push(first.text);
 +/** The custom properties a `var()` names first, or a `style()` query tests outside the values it compares with */
 +function read_names(node) {
 +	if (node.type !== FUNCTION) return [];
 +	if (str_equals("var", node.name)) return node.first_child?.type === IDENTIFIER && is_custom(node.first_child.text) ? [node.first_child.text] : [];
 +	return str_equals("style", node.name) ? [...node.text.matchAll(/(?<=[(\s])--[^\s():;,<>=]+(?=\s*[):<>=])(?<!:(?:[^()]|\((?:[^()]|\([^()]*\))*\))*)/g)].map(([name]) => name) : [];
 +}
-+/** The custom properties a value reads (also inside fallbacks and other functions) */
- function get_var_names(value) {
- 	const names = [];
- 	walk_values(parse_value(value), (node) => {
--		if (node.type !== FUNCTION || !str_equals("var", node.name)) return;
--		const first = node.first_child;
--		if (first !== null && first.type === IDENTIFIER && is_custom(first.text)) names.push(first.text);
++/** The custom properties a transition runs on, whose events reach a script, or `will-change` announces */
++function list_names(property, value) {
++	return value !== null && /^(?:transition(?:-property)?|will-change)$/i.test(property) ? value.children.filter((child) => child.type === IDENTIFIER && is_custom(child.text)).map((child) => child.text) : [];
++}
++/** The custom properties a declaration reads (also inside fallbacks and other functions) or lists */
++function get_used_names(decl) {
++	const value = parse_value(decl.value);
++	const names = list_names(decl.prop, value);
++	walk_values(value, (node) => {
 +		names.push(...read_names(node));
  	});
  	return names;
  }
-@@ -62,17 +59,24 @@ const ruleFunction = (primaryOptions, secondaryOptions) => {
+@@ -60,19 +62,26 @@ const ruleFunction = (primaryOptions, secondaryOptions) => {
+ 		})) return;
+ 		const tracker = new DefinedUsed();
  		function collect_var_usages(decl) {
- 			for (const name of get_var_names(decl.value)) tracker.use(name);
+-			for (const name of get_var_names(decl.value)) tracker.use(name);
++			for (const name of get_used_names(decl)) tracker.use(name);
  		}
 +		function collect_container_usages(atRule) {
 +			walk(parse(`@container ${atRule.params} {}`, { parse_atrule_preludes: true, parse_selectors: false }), (node) => read_names(node).forEach((name) => tracker.use(name)));

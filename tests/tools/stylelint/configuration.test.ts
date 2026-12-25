@@ -22,6 +22,7 @@ it.for([
     ['selectors of falling specificity over independent properties', '@layer a { .theme .title { display: block; } .title { opacity: 1; } }'],
     ['a shorthand registration', '@property --progress <number>: 0;\n\n@layer a { .progress { opacity: var(--progress); } }'],
     ['an alpha adjustment on a color token', '@layer tokens { :root { --accent: oklch(60% 0.02 200deg); } }\n\n@layer a { .panel { background-color: alpha(from var(--accent) / 0.5); } }'],
+    ['a registered property a transition runs on', "@property --ramp { initial-value: 0; syntax: '<number>'; }\n\n@layer a { .shader { transition: --ramp 1ms, opacity 1s; } }"],
     ['a dotted layer declared with nested blocks', '@layer widgets.parts;\n\n@layer widgets { @layer parts { .panel { display: block; } } }'],
 ] as const)('accepts %s', async ([, code]) => {
     await expect(rulesOf(code)).resolves.toStrictEqual([]);
