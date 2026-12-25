@@ -9,7 +9,7 @@ import type { Dialect } from '#/syntax/dialect';
 
 const DIGITS = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ@_';
 const caseless = DIGITS.indexOf('A');
-const refused: Integer = Result.fail({ certain: true });
+const certainFailure: Integer = Result.fail({ certain: true });
 const unknown: Integer = Result.fail({ certain: false });
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -23,7 +23,7 @@ type Reader = { readonly text: (word: Word, scope: Scope) => readonly [Scope, Op
 
 const wrap = (value: Value): Integer => (Result.isResult(value) ? value : Result.succeed(BigInt.asIntN(64, BigInt(value))));
 const lift = (operands: readonly Integer[], apply: (...known: readonly bigint[]) => Value): Integer => Result.flatMap(Result.all(operands), (known) => wrap(apply(...known)));
-const exceed = ({ isZsh }: Dialect) => (isZsh ? unknown : refused);
+const exceed = ({ isZsh }: Dialect) => (isZsh ? unknown : certainFailure);
 const verdict = Option.match({ onNone: () => unknown, onSome: (holds: boolean) => wrap(holds) });
 
 // --- [OPERATORS]
@@ -42,8 +42,8 @@ const binary = new Map(
             [[BinAritOperator.Add, BinAritOperator.AddAssgn], (x, y) => x + y],
             [[BinAritOperator.Sub, BinAritOperator.SubAssgn], (x, y) => x - y],
             [[BinAritOperator.Mul, BinAritOperator.MulAssgn], (x, y) => x * y],
-            [[BinAritOperator.Quo, BinAritOperator.QuoAssgn], (x, y) => (y === 0n ? refused : x / y)],
-            [[BinAritOperator.Rem, BinAritOperator.RemAssgn], (x, y) => (y === 0n ? refused : x % y)],
+            [[BinAritOperator.Quo, BinAritOperator.QuoAssgn], (x, y) => (y === 0n ? certainFailure : x / y)],
+            [[BinAritOperator.Rem, BinAritOperator.RemAssgn], (x, y) => (y === 0n ? certainFailure : x % y)],
             [[BinAritOperator.Pow, BinAritOperator.PowAssgn], (x, y, dialect) => (y < 0n ? exceed(dialect) : [...y.toString(2)].reduce((power, bit) => BigInt.asIntN(64, power * power * x ** BigInt(bit)), 1n))],
             [[BinAritOperator.Shl, BinAritOperator.ShlAssgn], (x, y) => x << (y & 63n)],
             [[BinAritOperator.Shr, BinAritOperator.ShrAssgn], (x, y) => x >> (y & 63n)],
@@ -85,7 +85,7 @@ const equalities: Record.ReadonlyRecord<string, boolean> = { '=': true, '==': tr
 const notations: readonly { readonly form: RegExp; readonly decode: (written: string, dialect: Dialect, groups: Partial<NonNullable<RegExpExecArray['groups']>>) => Value }[] = [
     { form: /^(?:0x[\da-f]+|0|[1-9]\d*)?$/iv, decode: BigInt },
     { form: /^0b[01]+$/iv, decode: (written, { isZsh }) => (isZsh ? BigInt(written) : unknown) },
-    { form: /^0\d+$/v, decode: (written, { options }) => Option.getOrElse(Option.liftThrowable(BigInt)(`${options.octalzeroes ? '0o' : ''}${written}`), () => refused) },
+    { form: /^0\d+$/v, decode: (written, { options }) => Option.getOrElse(Option.liftThrowable(BigInt)(`${options.octalzeroes ? '0o' : ''}${written}`), () => certainFailure) },
     {
         form: /^(?<radix>\d+)#(?<places>[\w@]+)$/v,
         decode: (_, dialect, { radix = '', places = '' }) => {
@@ -100,7 +100,7 @@ const read = (text: string, scope: Scope, visited = HashSet.empty<string>()): In
     const magnitude = text.replace(/^[+\-]/v, '');
     const number = Array.findFirst(notations, ({ form, decode }) => Option.map(Option.fromNullOr(form.exec(magnitude)), ({ groups = {} }) => decode(magnitude, dialect, groups)));
     const { items, list } = scope.get(text);
-    const named = Option.match(items, { onNone: () => unknown, onSome: ([value = '']) => (HashSet.has(visited, text) || (list && dialect.isZsh) ? refused : read(value.trim(), scope, HashSet.add(visited, text))) });
+    const named = Option.match(items, { onNone: () => unknown, onSome: ([value = '']) => (HashSet.has(visited, text) || (list && dialect.isZsh) ? certainFailure : read(value.trim(), scope, HashSet.add(visited, text))) });
     return Scope.identifier.test(text) ? named : lift([wrap(Option.getOrElse(number, () => unknown))], (value = 0n) => (text.startsWith('-') ? -value : value));
 };
 
@@ -138,7 +138,7 @@ const compute = (expression: ArithmExpr | null, scope: Scope, reader: Reader): S
                       const [next, text] = reader.text(word, scope);
                       const isQuoted = word.parts.some((part) => part.type === 'SglQuoted' || (part.type === 'DblQuoted' && !scope.dialect.supports('quotedArithmetic')));
                       const written = text.pipe(Option.map(String.trim), Option.filter(String.isNonEmpty));
-                      return [next, isQuoted ? refused : Option.match(written, { onNone: () => unknown, onSome: (raw) => read(raw, next) })];
+                      return [next, isQuoted ? certainFailure : Option.match(written, { onNone: () => unknown, onSome: (raw) => read(raw, next) })];
                   },
                   ParenArithm: ({ x }) => compute(x, scope, reader),
                   UnaryArithm: ({ op, post, x }) => {

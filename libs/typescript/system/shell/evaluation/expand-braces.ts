@@ -26,13 +26,13 @@ const count = ([start = '', end = '', step]: readonly string[], dialect: Dialect
     const { read, write } = isDigits ? digits : letters;
     const from = read(start);
     const to = read(end);
-    const by = Number.Number(step ?? 1);
-    const gap = Math.abs(by) || 1;
+    const increment = Number.Number(step ?? 1);
+    const gap = Math.abs(increment) || 1;
     const total = Math.floor(Math.abs(to - from) / gap) + 1;
-    const isBounded = total <= MAX_BRACE_WORDS && [from, to, by].every(Number.Number.isSafeInteger);
+    const isBounded = total <= MAX_BRACE_WORDS && [from, to, increment].every(Number.Number.isSafeInteger);
     const values = isBounded ? Option.some(Array.makeBy(total, (index) => write(from + Math.sign(to - from || 1) * index * gap))) : Option.none();
     const literal = `{${[start, end, ...Array.fromNullishOr(step)].join('..')}}`;
-    const ordered = dialect.isZsh && by < 0 ? Option.map(values, Array.reverse) : values;
+    const ordered = dialect.isZsh && increment < 0 ? Option.map(values, Array.reverse) : values;
     return isStepped && (isDigits || isLetters) ? ordered : Option.some([literal]);
 };
 const sequence = ({ elems, start, end, lbrace, rbrace }: BraceExp, dialect: Dialect): Alternatives => {
@@ -61,8 +61,8 @@ const choose = (part: WordPart, reader: Reader): Alternatives =>
         Match.when({ type: 'DblQuoted' }, (quoted) => {
             const split = reader.dialect.quotesExpandingBraces([quoted]).filter((found) => Option.isSome(reader.split(found.quoted)));
             const isOpaque = split.some((found) => found.parent === 'CmdSubst' || found.quoted.parts.some((inner) => inner.type === 'Lit' && inner.value.includes("'")));
-            const kept = split.length === 0 ? Option.some([[quoted]]) : alternate(quoted.parts, reader, true, (parts): readonly WordPart[] => [{ ...quoted, parts }]);
-            return isOpaque ? Option.none() : kept;
+            const alternatives = split.length === 0 ? Option.some([[quoted]]) : alternate(quoted.parts, reader, true, (parts): readonly WordPart[] => [{ ...quoted, parts }]);
+            return isOpaque ? Option.none() : alternatives;
         }),
         Match.orElse((plain) => Option.some([[plain]])),
     );

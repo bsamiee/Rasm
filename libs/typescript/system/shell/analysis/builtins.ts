@@ -25,16 +25,16 @@ type Builtin = (invocation: Invocation, scope: Scope, context: Context, assigned
 const prints: Record.ReadonlyRecord<string, (args: readonly string[]) => Option.Option<string>> = {
     echo: (args) => {
         const isBare = args[0] === '-n';
-        const shown = isBare ? args.slice(1) : args;
-        return shown.some(String.includes('\\')) || shown[0]?.startsWith('-') === true ? Option.none() : Option.some(`${shown.join(' ')}${isBare ? '' : '\n'}`);
+        const operands = isBare ? args.slice(1) : args;
+        return operands.some(String.includes('\\')) || operands[0]?.startsWith('-') === true ? Option.none() : Option.some(`${operands.join(' ')}${isBare ? '' : '\n'}`);
     },
     printf: (args) => {
         const [format = '', ...given] = args[0] === '-v' ? args.slice(2) : args;
         const tokens = format.split(/(?<token>%%|%s|\\[\\nt])/v);
         const slots = tokens.filter((token) => token === '%s').length;
         const rounds = slots === 0 ? 1 : Math.max(1, Math.ceil(given.length / slots));
-        const [, written] = Array.mapAccum(Array.makeBy(rounds, () => tokens).flat(), 0, (at, token) => (token === '%s' ? [at + 1, given[at] ?? ''] : [at, escapes[token] ?? token]));
-        return !format.startsWith('-') && tokens.every((token, at) => at % 2 === 1 || !/[%\\]/v.test(token)) ? Option.some(written.join('')) : Option.none();
+        const [, written] = Array.mapAccum(Array.makeBy(rounds, () => tokens).flat(), 0, (index, token) => (token === '%s' ? [index + 1, given[index] ?? ''] : [index, escapes[token] ?? token]));
+        return !format.startsWith('-') && tokens.every((token, index) => index % 2 === 1 || !/[%\\]/v.test(token)) ? Option.some(written.join('')) : Option.none();
     },
 };
 
@@ -58,8 +58,8 @@ const declares: Builtin = ({ name: variant, words: [, ...words] }, from, _, assi
             (scope, { name, naked, apply }) => {
                 const current = scope.get(name);
                 const isBlank = isLocal && !scope.owns(name) ? !naked || !dialect.isPosix : has(/a/v) && Option.contains(current.isEmpty(false, dialect), true);
-                const kept = apply(isBlank ? blank : current);
-                const written = (isLocal ? scope.localize(name) : scope).set(name, isTyped ? Parameter.unknown(kept.origins, has(/A/v)) : kept, isExported || scope.variables.get(name).exported);
+                const declaredValue = apply(isBlank ? blank : current);
+                const written = (isLocal ? scope.localize(name) : scope).set(name, isTyped ? Parameter.unknown(declaredValue.origins, has(/A/v)) : declaredValue, isExported || scope.variables.get(name).exported);
                 return isReadonly ? written.protect(name) : written;
             },
             has(/^[^+\-]|^$|[Tn]/v) ? from.havoc() : from,
