@@ -72,8 +72,10 @@ struct Adjusting: ViewModifier {
     }
 
     private func release(reverting: Bool = false) {
-        hand = nil
-        session.end(reverting: reverting)
+        switch hand.take() {
+        case .some: session.end(reverting: reverting)
+        case nil: break
+        }
     }
 
     private func apply(_ moved: (hold: Adjustment.Hold, values: SIMD2<Double>), isLanding: Bool) {
@@ -135,11 +137,11 @@ struct Adjusting: ViewModifier {
     }
 
     private func turn(_ moved: (hold: Adjustment.Hold, values: SIMD2<Double>), factor: Double, stage: WheelEvent.Timing.Stage) {
+        hand = .wheel(moved.hold, factor: factor, isCoasting: stage == .gesture(.ended))
         apply(moved, isLanding: false)
         switch stage {
         case .impulse, .gesture(.cancelled), .momentum(.ended), .momentum(.cancelled): release()
-        case .gesture(.ended): hand = .wheel(moved.hold, factor: factor, isCoasting: true)
-        case .gesture, .momentum, .preview, .ignored: hand = .wheel(moved.hold, factor: factor, isCoasting: false)
+        case .gesture, .momentum, .preview, .ignored: break
         }
     }
 }

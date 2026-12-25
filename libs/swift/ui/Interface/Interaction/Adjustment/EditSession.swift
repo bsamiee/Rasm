@@ -48,14 +48,19 @@ public enum EditCommit: Hashable, CaseIterable, Sendable {
     var value: Value { read().value }
     var origin: Value? { read().origin }
     var isActive: Bool { origin != nil }
-    var binding: Binding<Value> { Binding(get: { value }, set: { isActive ? write($0) : set($0) }) }
+    var binding: Binding<Value> { Binding(get: { value }, set: { set($0) }) }
 
     func end(reverting: Bool = false) { finish(reverting) }
 
     func set(_ next: Value) {
-        let steps: [() -> Void] = next == value ? [] : [begin, { write(next) }]
-        steps.forEach { step in step() }
-        end()
+        switch (isActive, next == value) {
+        case (true, _): write(next)
+        case (false, true): break
+        case (false, false):
+            begin()
+            write(next)
+            finish(false)
+        }
     }
 
     func map<Part: Equatable>(_ project: @escaping (Value) -> Part, _ embed: @escaping (Part, Value) -> Value) -> EditSession<Part> {
