@@ -19,7 +19,7 @@ public struct ColorMatch: Sendable {
         source: any MTLTexture, reference: any MTLTexture, by fit: Fit = .statistics, settings: ColorMatchParameters = .standard, protection: (any MTLTexture)? = nil
     ) throws(RenderingError) -> (match: Self, passes: [Pass]) {
         try ImageGPU.requireCompatible([reference], source)
-        let (model, passes) =
+        let (model, passes): (any MTLTexture, [Pass]) =
             switch fit {
             case .statistics: try statistics(source, reference)
             case .transport(let rounds, let size, let seed, let bins, let samples, let adaptation):
