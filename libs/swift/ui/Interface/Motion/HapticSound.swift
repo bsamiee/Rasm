@@ -97,16 +97,21 @@ public actor SoundEffectPlayer {
     private let engine: AVAudioEngine
     private let poolCapacity: Int
     private let maximumDuration: Duration
+    private let playsInterfaceSounds: @Sendable () -> Bool
     private var voices: [Voice] = []
     private var playbackSequence: UInt64 = 0
     private var buffers: BoundedCache<SoundSource, AVReadOnlyAudioPCMBuffer>?
 
-    public init(poolSize: Int = 8, maximumDuration: Duration = .seconds(10), maximumCacheCount: Int = 32) {
+    public init(
+        poolSize: Int = 8, maximumDuration: Duration = .seconds(10), maximumCacheCount: Int = 32,
+        playsInterfaceSounds: @escaping @Sendable () -> Bool = { UserDefaults.standard.object(forKey: "com.apple.sound.uiaudio.enabled") as? Bool ?? true }
+    ) {
         let engine = AVAudioEngine()
         engine.isAutoShutdownEnabled = true
         self.engine = engine
         poolCapacity = max(1, poolSize)
         self.maximumDuration = max(.zero, maximumDuration)
+        self.playsInterfaceSounds = playsInterfaceSounds
         buffers = maximumCacheCount > 0 ? BoundedCache(capacity: maximumCacheCount) : nil
     }
 
@@ -114,10 +119,10 @@ public actor SoundEffectPlayer {
 
     public func preload(_ source: SoundSource) throws(InterfaceError) { _ = try loadBuffer(for: source) }
 
-    public func play(_ source: SoundSource, volume: Float = 1.0, pan: Float = 0.0, policy: Motion.Policy = .system) async throws(InterfaceError) {
-        switch policy {
-        case .disabled: ()
-        case .system, .reduced: try await performPlay(source, volume: volume, pan: pan)
+    public func play(_ source: SoundSource, volume: Float = 1.0, pan: Float = 0.0, policy: Motion.Policy = .system, isContent: Bool = false) async throws(InterfaceError) {
+        switch policy != .disabled && (isContent || playsInterfaceSounds()) {
+        case true: try await performPlay(source, volume: volume, pan: pan)
+        case false: ()
         }
     }
 
@@ -229,14 +234,6 @@ public actor SoundEffectPlayer {
     public func clearCache() { buffers?.removeAll() }
 }
 
-private struct MotionSensoryFeedbackModifier<Trigger: Equatable>: ViewModifier {
-    @Environment(\.motionPolicy) private var policy
-    let feedback: SensoryFeedback
-    let trigger: Trigger
-
-    func body(content: Content) -> some View { content.sensoryFeedback(feedback, trigger: trigger) { _, _ in policy != .disabled } }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension EnvironmentValues {
@@ -248,6 +245,4 @@ extension View {
     public func hapticGate(_ gate: HapticGate<ContinuousClock>?) -> some View { environment(\.hapticGate, gate) }
 
     public func soundEffectPlayer(_ player: SoundEffectPlayer) -> some View { environment(\.soundEffectPlayer, player) }
-
-    public func motionSensoryFeedback<Trigger: Equatable>(_ feedback: SensoryFeedback, trigger: Trigger) -> some View { modifier(MotionSensoryFeedbackModifier(feedback: feedback, trigger: trigger)) }
 }

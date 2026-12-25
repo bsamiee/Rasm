@@ -47,6 +47,13 @@ struct HapticSoundTests {
         #expect(SoundSamples(samples: [0.0, 0.25, -0.25], sampleRate: 48_000) != nil)
     }
 
+    @Test func aSoundOfTheInterfaceIsSilentWhereThePersonTurnedThemOff() async throws {
+        let player = SoundEffectPlayer(maximumDuration: .zero, playsInterfaceSounds: { false })
+        let click = try SoundSource.pcm(#require(SoundSamples(samples: [0], sampleRate: 48_000)))
+        try await player.play(click)
+        await #expect(throws: InterfaceError.self) { try await player.play(click, isContent: true) }
+    }
+
     @Test func soundPreloadEnforcesDurationBeforeAllocation() async throws {
         let player = SoundEffectPlayer(maximumDuration: .milliseconds(1))
         let fittingSamples = SoundSamples(samples: Array(repeating: Float(0), count: 48), sampleRate: 48_000)
