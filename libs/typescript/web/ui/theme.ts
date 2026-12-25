@@ -155,6 +155,8 @@ const Rules = Schema.Struct({
 class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Theme')(Rules.fields) {
     static readonly base = base;
 
+    static readonly genericFamilies = generic;
+
     static readonly #scheme = Function.memoize((theme: Theme) => ColorScheme.derive(theme.color));
 
     static readonly of = <const Own extends (typeof Rules)['Encoded']>(rules: Own): Theme & { readonly '~rules'?: Own } => decodeTheme(rules);
