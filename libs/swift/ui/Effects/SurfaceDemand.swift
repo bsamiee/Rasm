@@ -102,6 +102,10 @@ struct SurfaceSchedule: Sendable {
 
     func isCurrent(_ attempt: SurfaceAttempt) -> Bool { !isStopped && attempt.generation == generation }
 
+    func isLatest(_ attempt: SurfaceAttempt) -> Bool { isCurrent(attempt) && attempt.revision == demand.revision }
+
+    func awaitsFrame(isContinuous: Bool) -> Bool { !isStopped && !isRecovering && (encoding != nil || isContinuous || demand.needsFrame) }
+
     func wakesOnCompletion(isContinuous: Bool) -> Bool { isFull || !isContinuous && demand.needsFrame }
 
     mutating func hasRoom(for isWanted: Bool, inFlight: Int, of capacity: Int) -> Bool {
