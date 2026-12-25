@@ -28,6 +28,7 @@
         "./web/open-case": "./web/open-case.ts",
         "./web/pixels-of": "./web/pixels-of.ts",
         "./web/start-app": "./web/start-app.ts",
+        "./web/start-worker": "./web/start-worker.ts",
         "./web/validate-html": "./web/validate-html.ts",
         "./package.json": "./package.json"
     },
@@ -36,6 +37,8 @@
         "opentype.js": "catalog:"
     },
     "devDependencies": {
+        "@cloudflare/build-output-utils": "catalog:",
+        "@cloudflare/vite-plugin": "catalog:",
         "@nx/devkit": "catalog:",
         "@playwright/test": "catalog:",
         "@types/node": "catalog:",
@@ -48,6 +51,8 @@
         "vitest": "catalog:"
     },
     "peerDependencies": {
+        "@cloudflare/build-output-utils": "catalog:peers",
+        "@cloudflare/vite-plugin": "catalog:peers",
         "@nx/devkit": "catalog:peers",
         "@playwright/test": "catalog:peers",
         "@vitest/browser-playwright": "catalog:peers",
@@ -58,6 +63,12 @@
         "vitest": "catalog:peers"
     },
     "peerDependenciesMeta": {
+        "@cloudflare/build-output-utils": {
+            "optional": true
+        },
+        "@cloudflare/vite-plugin": {
+            "optional": true
+        },
         "@nx/devkit": {
             "optional": true
         },

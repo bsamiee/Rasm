@@ -1,45 +1,43 @@
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import { execPath } from 'node:process';
-import { workspaceRoot } from '@nx/devkit';
-import { interpolate, readNxJsonFromDisk } from '@nx/devkit/internal';
-import { Array, Cause, Deferred, Effect, Ref, Result, Schema, Stream } from 'effect';
+import { Effect, Queue, Schedule, Schema, Stream, String } from 'effect';
 import { HttpClient, HttpClientRequest } from 'effect/http';
 import { ChildProcess } from 'effect/process';
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const LISTENING = /Listening on https?:\/\/[^\s"'\\]+:(?<port>\d+)/v;
+import { collectLines } from '#/web/collect-lines';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeRouted = Schema.decodeUnknownResult(Schema.Struct({ options: Schema.Struct({ outputPath: Schema.NonEmptyString }) }));
+const decodePort = Schema.decodeEffect(Schema.FiniteFromString.pipe(Schema.decodeTo(Schema.Port)));
 
-const startApp = Effect.fnUntraced(function* ({ product, entry, readiness, env }: { readonly product: string; readonly entry: string; readonly readiness: string; readonly env: Readonly<Record<string, string>> }) {
-    const candidates = Array.filterMap(readNxJsonFromDisk().plugins ?? [], (row) => Result.map(decodeRouted(row), ({ options }) => join(workspaceRoot, interpolate(options.outputPath, { projectName: product }), entry)));
-    const script = yield* Array.findFirst(candidates, existsSync).pipe(Effect.fromOption(() => new Cause.UnknownError(candidates, `No built entry ${entry} found for ${product}`)));
-    const tail = yield* Ref.make<readonly string[]>([]);
-    const listening = yield* Deferred.make<string>();
-    const server = yield* ChildProcess.make(execPath, [script], { env: { HOST: '127.0.0.1', PORT: '0', ...env }, extendEnv: true, stdout: 'pipe', stderr: 'pipe' });
-    yield* Stream.merge(server.stdout, server.stderr).pipe(
+const startApp = Effect.fnUntraced(function* ({ entry, env }: { readonly entry: string; readonly env: Readonly<Record<string, string>> }) {
+    const { lines, failure } = yield* collectLines(entry);
+    const server = yield* ChildProcess.make(execPath, ['--import', import.meta.resolve('#/web/report-address'), entry], { env: { HOST: '127.0.0.1', PORT: '0', ...env }, stdin: 'ignore', additionalFds: { fd3: { type: 'output' } } }).pipe(Effect.onError(() => Queue.end(lines)));
+    yield* server.all.pipe(
         Stream.decodeText,
         Stream.splitLines,
-        Stream.runForEach((line) => {
-            const port = LISTENING.exec(line)?.groups?.['port'];
-            return Ref.update(tail, (lines) => [...lines, line].slice(-40)).pipe(Effect.andThen(port === undefined ? Effect.void : Deferred.succeed(listening, `http://127.0.0.1:${port}`)));
-        }),
+        Stream.filter(String.isNonEmpty),
+        Stream.runForEach((line) => Queue.offer(lines, line)),
         Effect.ignore,
-        Effect.forkScoped,
+        Effect.ensuring(Queue.end(lines)),
+        Effect.forkDetach,
     );
-    const failed = (reason: string) =>
-        tail.pipe(
-            Ref.get,
-            Effect.flatMap((lines) => Effect.fail(new Cause.UnknownError(lines, [`${product} ${reason}`, ...lines].join('\n')))),
-        );
-    const origin = yield* Deferred.await(listening).pipe(Effect.raceFirst(Effect.flatMap(server.exitCode, (code) => failed(`exits ${code} before it starts listening`))), Effect.timeoutOrElse({ duration: '20 seconds', orElse: () => failed('does not start listening within 20 seconds') }));
+    const port = yield* server.getOutputFd(3).pipe(
+        Stream.decodeText,
+        Stream.runHead,
+        Effect.flatMap(Effect.fromOption),
+        Effect.catch(() => Effect.flatMap(Queue.collect(lines), (left) => Effect.fail(failure('ends before it listens', left)))),
+        Effect.flatMap(decodePort),
+    );
+    const origin = `http://127.0.0.1:${port}`;
     const client = HttpClient.mapRequest(yield* HttpClient.HttpClient, HttpClientRequest.prependUrl(origin));
-    yield* HttpClient.filterStatusOk(client).get(readiness);
-    return { origin, client };
+    const written = Queue.clear(lines);
+    yield* client.get('/').pipe(
+        Effect.repeat({ until: ({ status }) => status !== 503, schedule: Schedule.upTo(Schedule.spaced('10 millis'), { duration: '10 seconds' }) }),
+        Effect.filterOrElse(
+            ({ status }) => status !== 503,
+            ({ text }) => Effect.flatMap(Effect.all([text, written]), ([body, left]) => Effect.fail(failure(`answers 503 for 10 seconds: ${body}`, left))),
+        ),
+    );
+    return { origin, client, written };
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

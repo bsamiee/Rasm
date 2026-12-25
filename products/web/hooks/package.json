@@ -8,6 +8,9 @@
         "#/*": "./*.ts",
         "#/*.json": "./*.json"
     },
+    "exports": {
+        "./package.json": "./package.json"
+    },
     "dependencies": {
         "@effect/platform-cloudflare": "catalog:",
         "@effect/platform-node": "catalog:",

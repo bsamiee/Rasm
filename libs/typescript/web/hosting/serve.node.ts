@@ -3,10 +3,10 @@ import process from 'node:process';
 import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { layerConfig } from '@effect/platform-node/NodeHttpServer';
 import { NodeTelemetry } from '@rasm/telemetry/telemetry.node';
-import { Config, ConfigProvider, Duration, Effect, FiberSet, FileSystem, Function, Layer, Path, Record, Ref, Result, Schedule, Schema, String } from 'effect';
+import { Config, ConfigProvider, Duration, Effect, FiberSet, FileSystem, Function, Layer, Path, Record, Ref, Result, Schedule, Schema, String, Struct } from 'effect';
 import { ClusterWorkflowEngine, SingleRunner } from 'effect/cluster';
 import { Digest } from 'effect/crypto';
-import { HttpMiddleware, HttpRouter, HttpServerResponse, HttpStaticServer, HttpStatus } from 'effect/http';
+import { HttpMiddleware, HttpRouter, HttpServerRespondable, HttpServerResponse, HttpStaticServer, HttpStatus } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import { KeyValueStore, PersistedQueue, RateLimiter } from 'effect/persistence';
 import type { SqlClient } from 'effect/sql';
@@ -65,8 +65,19 @@ const serveApp = Function.flow(
                 router: Layer.mergeAll(
                     HttpRouter.middleware<{ provides: WebHost }>()(WebHost.pipe(Effect.map((host) => (effect) => Effect.provideService(effect, WebHost, host))), { global: true }),
                     HttpRouter.add('GET', '/index.html', HttpServerResponse.redirect('/', { status: HttpStatus.fromLiteral('PermanentRedirect') })),
-                    HttpStaticServer.layer({ root, index: undefined, cacheControl: app.cache.publicAsset.header }),
-                    ...[App.bundle.assets, App.bundle.chunks].map((folder) => HttpStaticServer.layer({ root: path.join(root, folder), prefix: `/${folder}`, index: undefined, cacheControl: app.cache.hashedAsset.header })),
+                    HttpRouter.addAll(
+                        Effect.gen(function* () {
+                            const files = yield* fs.readDirectory(root, { recursive: true }).pipe(
+                                Effect.flatMap(Effect.filter((file) => Effect.map(fs.stat(path.join(root, file)), ({ type }) => type === 'File' && file !== 'index.html'), { concurrency: 'unbounded' })),
+                                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed([])),
+                            );
+                            const serve = yield* Effect.all(Record.map(Struct.pick(app.cache, ['publicAsset', 'hashedAsset']), ({ header }) => Effect.map(HttpStaticServer.make({ root, index: undefined, cacheControl: header }), Effect.catch(HttpServerRespondable.toResponse))));
+                            return files.map((file) => {
+                                const segments = String.split(file, path.sep);
+                                return HttpRouter.route('GET', `/${segments.join('/').replaceAll(':', '::')}`, serve[[App.bundle.assets, App.bundle.chunks].some((folder) => folder === segments[0]) ? 'hashedAsset' : 'publicAsset']);
+                            });
+                        }),
+                    ),
                 ),
             };
         }),

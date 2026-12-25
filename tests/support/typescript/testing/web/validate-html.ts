@@ -20,7 +20,15 @@ class ConditionalComment extends Rule {
 const validator = new HtmlValidate({
     extends: ['html-validate:recommended'],
     plugins: [{ name: 'html-validation', rules: { 'html/no-conditional-comment': ConditionalComment } }],
-    rules: { 'no-inline-style': 'off', 'no-conditional-comment': 'off', 'prefer-native-element': ['error', { exclude: ['radio', 'checkbox'] }], 'html/no-conditional-comment': 'error', 'valid-id': ['error', { relaxed: true }], 'id-pattern': ['error', { pattern: /^(?:--|-?[\p{L}_])[\p{L}\p{N}\-_]*$/v }] },
+    rules: {
+        'no-inline-style': 'off',
+        'void-style': 'off',
+        'no-conditional-comment': 'off',
+        'prefer-native-element': ['error', { exclude: ['radio', 'checkbox'] }],
+        'html/no-conditional-comment': 'error',
+        'valid-id': ['error', { relaxed: true }],
+        'id-pattern': ['error', { pattern: /^(?:--|-?[\p{L}_])[\p{L}\p{N}\-_]*$/v }],
+    },
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -1,10 +1,11 @@
 {
     "name": "@rasm/bench-web",
     "private": true,
-    "description": "Benchmarks of server rendering, UI layout, Chromium collection rendering, and image probes",
+    "description": "Benchmarks of a published page's response, UI layout, Chromium collection rendering, and image probes",
     "type": "module",
     "devDependencies": {
         "@rasm/bench": "workspace:*",
+        "@rasm/portfolio": "workspace:*",
         "@rasm/web-hosting": "workspace:*",
         "@rasm/web-media": "workspace:*",
         "@rasm/web-ui": "workspace:*",

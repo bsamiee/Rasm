@@ -1,9 +1,14 @@
 {
     "name": "@rasm/test-web-hosting",
     "private": true,
-    "description": "@rasm/web-hosting suites over effect/ui HTML server rendering, head tags, serialized state, CSP nonces, and HTML validation",
+    "description": "@rasm/web-hosting suites over its server on Node and in workerd, HTML rendering, access, deployment specs, and Vite plugins",
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "devDependencies": {
+        "@cloudflare/vite-plugin": "catalog:",
+        "@effect/platform-cloudflare": "catalog:",
         "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
         "@rasm/http": "workspace:*",
