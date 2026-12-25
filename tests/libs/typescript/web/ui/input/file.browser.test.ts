@@ -30,7 +30,7 @@ it.live(
     'adds files beside those of the server, once each, and says of every other why it was refused',
     Effect.fnUntraced(function* () {
         const { reads, container } = yield* openCase(FileCases.several);
-        yield* paste('Choose files', [makeFile('roof.png', 'image/png'), makeFile('notes.txt', 'text/plain'), makeFile('site.pdf', 'application/pdf', 3_000_001)]);
+        yield* paste('Choose files', [makeFile('roof.png', 'image/png'), makeFile('notes.txt', 'text/plain'), makeFile('notes.txt', 'text/plain'), makeFile('site.pdf', 'application/pdf', 3_000_001)]);
         yield* reads('Files', 'plan.pdf roof.png');
         yield* Effect.promise(() => expect.element(page.getByText('notes.txt: this kind of file is not accepted')).toBeVisible());
         yield* Effect.promise(() => expect.element(page.getByText('site.pdf: the file is too large')).toBeVisible());

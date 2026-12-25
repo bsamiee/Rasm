@@ -338,7 +338,7 @@ const merge = <Row extends object>(rows: Record.ReadonlyRecord<string, Row>, ove
 
 const glassRules = (selector: string, { fills, hairline, specular }: Result.Result.Success<ReturnType<typeof material>>, { blur, saturate }: NonNullable<Theme['material']>): readonly string[] => [
     rule(selector, { '--glass-fill': `linear-gradient(in oklab, ${fills.map((fill) => fill.toCss()).join(', ')})`, '--glass-hairline': hairline.toCss(), '--glass-specular': specular.toCss(), '--glass-filter': `blur(${blur}px) saturate(${saturate})` }),
-    `@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) { ${rule(selector, { '--glass-fill': 'var(--color-elevated)', '--glass-filter': 'none' })} }`,
+    `@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) { ${rule(selector, { '--glass-fill': 'var(--color-elevated)', '--glass-filter': 'none' })} }`,
 ];
 
 const spaceName = (step: number): string => steps[step + 1] ?? (step < -1 ? `${-step}xs` : `${step - 2}xl`);

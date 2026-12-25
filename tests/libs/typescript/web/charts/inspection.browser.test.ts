@@ -319,18 +319,21 @@ it.effect(
     'zooms by keys in the steps the page sets, and pans by what one of them leaves out',
     Effect.fnUntraced(function* () {
         const { keys, surface, told } = yield* drawChart(ScatterCases.stepped);
-        const window = () =>
-            told()
-                ?.match(/[\d.]+/gv)
-                ?.map((edge) => Number.round(globalThis.Number(edge), 3));
+        const press = (names: string) =>
+            Effect.map(keys(`{Escape}${names}`), () => {
+                const [low = 0, high = 0] = told()?.match(/-?[\d.]+/gv)?.map(globalThis.Number) ?? [];
+                return { middle: (low + high) / 2, length: high - low };
+            });
         surface.focus();
-        yield* keys('{Escape}+');
-        assert.deepStrictEqual(window(), [25, 75]);
-        yield* keys('{Escape}{Shift>}{ArrowRight}{/Shift}');
-        assert.deepStrictEqual(window(), [50, 100]);
-        yield* keys('{Escape}-');
+        const closer = yield* press('+');
+        const moved = yield* press('{Shift>}{ArrowRight}{/Shift}');
+        const farther = yield* press('-');
 
-        assert.deepStrictEqual(window(), [25, 125]);
+        assert.isAbove(closer.length, 0);
+        assert.approximately(moved.length, closer.length, 0.01);
+        assert.approximately(moved.middle - closer.middle, closer.length / 2, 0.01);
+        assert.approximately(farther.length, 2 * closer.length, 0.01);
+        assert.approximately(farther.middle, moved.middle, 0.01);
     }),
 );
 

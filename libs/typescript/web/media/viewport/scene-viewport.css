@@ -1,0 +1,47 @@
+/* --- [COMPONENTS] ------------------------------------------------------------------- */
+
+@property --scene-colors { inherits: false; initial-value: transparent; syntax: '<color>+'; }
+
+@layer components {
+    [part~='SceneViewport-root'] {
+        display: grid;
+        overflow: clip;
+        isolation: isolate;
+
+        > * { grid-area: 1 / 1; }
+
+        > canvas {
+            inline-size: 100%;
+            block-size: 100%;
+            min-block-size: 0;
+            opacity: 0;
+            transition: opacity var(--motion-effects-slow, 0s), --scene-colors 1ms;
+
+            &:focus-visible { outline-offset: -2px; }
+        }
+
+        > [part~='SceneViewport-poster'] {
+            transition: opacity var(--motion-effects-slow, 0s), visibility var(--motion-effects-slow, 0s) allow-discrete;
+
+            img { inline-size: 100%; block-size: 100%; object-fit: contain; }
+        }
+
+        > [part~='SceneViewport-toolbar'] {
+            z-index: 1;
+            display: flex;
+            gap: var(--space-3xs);
+            place-self: end center;
+            margin-block-end: var(--space-2xs);
+
+            &[hidden] { display: none; }
+
+            button { min-inline-size: 24px; min-block-size: 24px; }
+        }
+
+        &[data-status='loaded'] {
+            > canvas { opacity: 1; }
+
+            > [part~='SceneViewport-poster'] { visibility: hidden; opacity: 0; }
+        }
+    }
+}

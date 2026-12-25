@@ -12,6 +12,8 @@
 
         &[data-resizing] { user-select: none; }
 
+        &[data-dragging] { z-index: auto; box-shadow: none; opacity: 1; }
+
         &[data-resizing] [part~='Panes-pane'] > * { pointer-events: none; }
     }
 
@@ -111,6 +113,14 @@
 
         &[data-kind='preview'] { font-style: italic; }
 
+        &:has(> [data-dragged]) { opacity: 0.4; }
+
+        &:has(> [data-drop='before']), [data-drop='end'] > &:last-child { position: relative; }
+
+        &:has(> [data-drop='before'])::before, [data-drop='end'] > &:last-child::after { position: absolute; inset-block: 0; inset-inline-start: calc(var(--space-3xs) / -2 - 1px); inline-size: 2px; content: ''; background: var(--color-accent-border); }
+
+        [data-drop='end'] > &:last-child::after { inset-inline: auto calc(var(--space-3xs) / -2 - 1px); }
+
         > [part~='Tabs-tab'] { display: flex; gap: var(--space-3xs); align-items: center; min-block-size: var(--target-minimum); padding-inline: var(--space-2xs); white-space: nowrap; border-radius: inherit; }
 
         svg { inline-size: 0.75em; block-size: 0.75em; fill: none; stroke: currentcolor; stroke-width: 1.5; stroke-linecap: round; }
@@ -127,6 +137,16 @@
     [part~='Workbench-pinned'] { inline-size: 0; block-size: 0.75em; border-inline-start: 2px solid currentcolor; }
 
     [part~='Workbench-body'] { position: relative; flex: 1; min-block-size: 0; overflow: auto; overscroll-behavior: contain; }
+
+    [part~='Workbench-body'][data-drop]::after { position: absolute; inset: 0; pointer-events: none; outline: 2px solid var(--color-accent-border); outline-offset: -2px; content: ''; background: color-mix(in oklab, var(--color-accent-border) 25%, transparent); }
+
+    [part~='Workbench-body'][data-drop='start']::after { inset-inline-end: 50%; }
+
+    [part~='Workbench-body'][data-drop='end']::after { inset-inline-start: 50%; }
+
+    [part~='Workbench-body'][data-drop='top']::after { inset-block-end: 50%; }
+
+    [part~='Workbench-body'][data-drop='bottom']::after { inset-block-start: 50%; }
 
     [part~='Workbench-body'] > [part~='Tabs-panel']:not([hidden]) { block-size: 100%; }
 

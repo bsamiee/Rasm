@@ -1,7 +1,7 @@
 import { Digits } from '@rasm/intl/digits';
 import { Format } from '@rasm/intl/format';
 import { translate } from '@rasm/intl/translate';
-import { Array, DateTime, Duration, Effect, Function, Option, Predicate, Record, Schema, SchemaGetter, Struct } from 'effect';
+import { Array, DateTime, Duration, Effect, Function, Option, Predicate, Record, Result, Schema, SchemaGetter, Struct } from 'effect';
 import { Command, Component, Mount, UiSchema, type View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Calendar, Popover, RangeCalendar, TimeOfDay, timeOfDayParts } from 'effect/ui/kit';
@@ -16,10 +16,52 @@ import { LocaleProvider } from '#/localization';
 
 const texts = translate(
     'en',
-    { start: 'Start', end: 'End', time: 'Time', startTime: 'Start time', endTime: 'End time', open: 'Open calendar', previous: 'Previous month', next: 'Next month', clear: 'Clear', unreadable: (pattern: string) => `Write the date as ${pattern}` },
     {
-        ar: { start: 'البداية', end: 'النهاية', time: 'الوقت', startTime: 'وقت البداية', endTime: 'وقت النهاية', open: 'افتح التقويم', previous: 'الشهر السابق', next: 'الشهر التالي', clear: 'مسح', unreadable: (pattern) => `اكتب التاريخ بالشكل ${pattern}` },
-        fa: { start: 'شروع', end: 'پایان', time: 'ساعت', startTime: 'ساعت شروع', endTime: 'ساعت پایان', open: 'باز کردن تقویم', previous: 'ماه قبل', next: 'ماه بعد', clear: 'پاک کردن', unreadable: (pattern) => `تاریخ را به شکل ${pattern} بنویسید` },
+        start: 'Start',
+        end: 'End',
+        time: 'Time',
+        startTime: 'Start time',
+        endTime: 'End time',
+        open: 'Open calendar',
+        previous: 'Previous month',
+        next: 'Next month',
+        clear: 'Clear',
+        unreadable: (pattern: string) => `Write the date as ${pattern}`,
+        earliest: (day: string) => `Choose ${day} or later`,
+        latest: (day: string) => `Choose ${day} or earlier`,
+        unavailable: 'Not available',
+    },
+    {
+        ar: {
+            start: 'البداية',
+            end: 'النهاية',
+            time: 'الوقت',
+            startTime: 'وقت البداية',
+            endTime: 'وقت النهاية',
+            open: 'افتح التقويم',
+            previous: 'الشهر السابق',
+            next: 'الشهر التالي',
+            clear: 'مسح',
+            unreadable: (pattern) => `اكتب التاريخ بالشكل ${pattern}`,
+            earliest: (day) => `اختر ${day} أو بعده`,
+            latest: (day) => `اختر ${day} أو قبله`,
+            unavailable: 'غير متاح',
+        },
+        fa: {
+            start: 'شروع',
+            end: 'پایان',
+            time: 'ساعت',
+            startTime: 'ساعت شروع',
+            endTime: 'ساعت پایان',
+            open: 'باز کردن تقویم',
+            previous: 'ماه قبل',
+            next: 'ماه بعد',
+            clear: 'پاک کردن',
+            unreadable: (pattern) => `تاریخ را به شکل ${pattern} بنویسید`,
+            earliest: (day) => `${day} یا پس از آن را انتخاب کنید`,
+            latest: (day) => `${day} یا پیش از آن را انتخاب کنید`,
+            unavailable: 'در دسترس نیست',
+        },
     },
 );
 
@@ -41,7 +83,16 @@ const fromView = <A>(is: (value: unknown) => value is A) => Schema.declare(is).p
 
 const isAvailability = (value: unknown): value is Availability => Predicate.isFunction(value);
 
-const Messages = UiSchema.TaggedEnum({ Typed: { index: Schema.Int, text: Schema.String }, CommittedText: { index: Schema.Int }, RequestedOpen: {}, ReceivedToday: { today: Schema.DateTimeUtc }, RequestedClose: {}, RequestedMonth: { month: Schema.DateTimeUtc }, Picked: { days: Schema.Array(Schema.DateTimeUtc) } });
+const Messages = UiSchema.TaggedEnum({
+    Typed: { index: Schema.Int, text: Schema.String },
+    CommittedText: { index: Schema.Int },
+    RequestedOpen: {},
+    ReceivedToday: { today: Schema.DateTimeUtc },
+    RequestedClose: {},
+    RequestedMonth: { month: Schema.DateTimeUtc },
+    ChangedFirstNight: { firstNight: Schema.NullOr(Schema.DateTimeUtc) },
+    Picked: { days: Schema.Array(Schema.DateTimeUtc) },
+});
 
 const Events = UiSchema.TaggedEnum({ Picked: { days: Schema.Array(Schema.DateTimeUtc) } });
 
@@ -145,55 +196,91 @@ const FocusSelectedDay = Mount.make('InputDateFocusSelectedDay', {}, (popup: HTM
 
 const replaceAt = <A>(values: readonly A[], position: number, value: A): readonly A[] => values.map((current, index) => (index === position ? value : current));
 
-const DatePicker = Html.component({
-    name: 'InputDate',
-    props: Schema.Struct({
-        days: Schema.Array(Schema.DateTimeUtc),
-        range: Schema.Boolean,
-        nights: Schema.Boolean,
-        minimum: Schema.optional(Schema.DateTimeUtc),
-        maximum: Schema.optional(Schema.DateTimeUtc),
-        timeZone: Schema.optional(Schema.TimeZone),
-        unavailable: Schema.optional(fromView(isAvailability)),
-        disabled: Schema.Boolean,
-        readOnly: Schema.Boolean,
-    }),
-    model: Schema.Struct({ open: Schema.Boolean, month: Schema.DateTimeUtc, today: Schema.DateTimeUtc, drafts: Schema.Array(Schema.NullOr(Schema.String)), invalidInputs: Schema.Array(Schema.Int), partialDates: Schema.DateTimeUtc.pipe(Schema.NullOr, Schema.Array, Schema.NullOr) }),
-    message: Messages,
-    events: Events,
-    reads: { locale: { provider: LocaleProvider, optional: true } },
-    restore: false,
-}).make({
-    init: () => ({ open: false, month: epoch, today: epoch, drafts: [null, null], invalidInputs: [], partialDates: null }),
+const DatePickerProps = Schema.Struct({
+    days: Schema.Array(Schema.DateTimeUtc),
+    range: Schema.Boolean,
+    nights: Schema.Boolean,
+    minimum: Schema.optional(Schema.DateTimeUtc),
+    maximum: Schema.optional(Schema.DateTimeUtc),
+    timeZone: Schema.optional(Schema.TimeZone),
+    unavailable: Schema.optional(fromView(isAvailability)),
+    disabled: Schema.Boolean,
+    readOnly: Schema.Boolean,
+});
+
+const DatePickerModel = Schema.Struct({
+    open: Schema.Boolean,
+    month: Schema.DateTimeUtc,
+    today: Schema.DateTimeUtc,
+    drafts: Schema.Array(Schema.NullOr(Schema.String)),
+    invalidInputs: Schema.Array(Schema.Int),
+    partialDates: Schema.DateTimeUtc.pipe(Schema.NullOr, Schema.Array, Schema.NullOr),
+    firstNight: Schema.NullOr(Schema.DateTimeUtc),
+});
+
+const listDays = (start: DateTime.Utc, end: DateTime.Utc) => Array.makeBy(Math.round(Duration.toDays(DateTime.distance(start, end))), (index) => DateTime.add(start, { days: index }));
+
+const findRefusal = ({ nights, minimum, maximum, unavailable = Function.constFalse }: typeof DatePickerProps.Type, selectedDays: readonly DateTime.Utc[], locale: Intl.Locale): string | undefined => {
+    const words = texts(locale);
+    const describeDay = (day: DateTime.Utc) => Format.of(locale).date(day, { ...numericDate, calendar: resolveCalendar(locale) });
+    const [start, end] = selectedDays;
+    const stayNights = start === undefined || end === undefined ? [] : listDays(start, end);
+    return [
+        ...selectedDays.flatMap((day) => [minimum !== undefined && DateTime.isLessThan(day, minimum) && words.earliest(describeDay(minimum)), maximum !== undefined && DateTime.isGreaterThan(day, maximum) && words.latest(describeDay(maximum))]),
+        ...(nights ? stayNights : selectedDays).map((day) => unavailable(day)).map((reason) => (reason === true ? words.unavailable : reason)),
+    ].find(Predicate.isString);
+};
+
+const readDraft = (props: typeof DatePickerProps.Type, { drafts, partialDates }: Pick<typeof DatePickerModel.Type, 'drafts' | 'partialDates'>, index: number, locale: Intl.Locale): Result.Result<readonly (DateTime.Utc | null)[], string> => {
+    const text = drafts[index]?.trim() ?? '';
+    const dates = partialDates ?? Array.makeBy(props.range ? 2 : 1, (position) => props.days[position] ?? null);
+    return text === ''
+        ? Result.succeed(replaceAt(dates, index, null))
+        : Result.fromOption(parseDate(text, locale), () => texts(locale).unreadable(describePattern(locale))).pipe(
+              Result.flatMap((day) => {
+                  const nextDates = replaceAt(dates, index, day);
+                  const refusal = findRefusal(props, Array.sort(nextDates.filter(Predicate.isNotNull), DateTime.Order), locale);
+                  return refusal === undefined ? Result.succeed(nextDates) : Result.fail(refusal);
+              }),
+          );
+};
+
+const DatePicker = Html.component({ name: 'InputDate', props: DatePickerProps, model: DatePickerModel, message: Messages, events: Events, reads: { locale: { provider: LocaleProvider, optional: true } }, restore: false }).make({
+    init: () => ({ open: false, month: epoch, today: epoch, drafts: [null, null], invalidInputs: [], partialDates: null, firstNight: null }),
     update: {
         Typed: ($, { index, text }) => $.evolve({ drafts: replaceAt($.model.drafts, index, text), invalidInputs: $.model.invalidInputs.filter((invalidIndex) => invalidIndex !== index) }),
-        CommittedText: ($, { index }) => {
-            const { drafts, invalidInputs, partialDates } = $.model;
-            const { days, range } = $.props;
-            const text = drafts[index]?.trim();
-            const dates = partialDates ?? Array.makeBy(range ? 2 : 1, (position) => days[position] ?? null);
-            const day = text === '' ? Option.some(null) : Option.flatMap(Option.fromUndefinedOr(text), (draft) => parseDate(draft, $.reads.locale ?? texts($.reads.locale).locale));
-            const nextDates = Option.match(day, { onNone: () => dates, onSome: (parsed) => replaceAt(dates, index, parsed) });
-            const selectedDays = Array.sort(nextDates.filter(Predicate.isNotNull), DateTime.Order);
-            const isComplete = selectedDays.length === 0 || selectedDays.length === nextDates.length;
-            const nextModel = $.evolve(Option.isNone(day) ? { invalidInputs: text === undefined ? invalidInputs : Array.dedupe([...invalidInputs, index]) } : { drafts: replaceAt(drafts, index, null), partialDates: isComplete ? null : nextDates });
-            return Option.isSome(day) && isComplete && !Array.makeEquivalence(DateTime.Equivalence)(selectedDays, days) ? nextModel.emit(Events.Picked({ days: selectedDays })) : nextModel;
-        },
+        CommittedText: ($, { index }) =>
+            Predicate.isString($.model.drafts[index])
+                ? Result.match(readDraft($.props, $.model, index, $.reads.locale ?? texts($.reads.locale).locale), {
+                      onFailure: () => $.evolve({ invalidInputs: Array.dedupe([...$.model.invalidInputs, index]) }),
+                      onSuccess: (dates) => {
+                          const selectedDays = Array.sort(dates.filter(Predicate.isNotNull), DateTime.Order);
+                          const isComplete = selectedDays.length === 0 || selectedDays.length === dates.length;
+                          const nextModel = $.evolve({ drafts: replaceAt($.model.drafts, index, null), partialDates: isComplete ? null : dates, month: selectedDays[0] ?? $.model.month });
+                          return isComplete && !Array.makeEquivalence(DateTime.Equivalence)(selectedDays, $.props.days) ? nextModel.emit(Events.Picked({ days: selectedDays })) : nextModel;
+                      },
+                  })
+                : $.model,
         RequestedOpen: ($) => ($.props.disabled || $.props.readOnly ? $.model : $.run(ReadToday.make({ timeZone: $.props.timeZone }))),
         ReceivedToday: ($, { today }) => $.evolve({ open: true, today, month: $.props.days[0] ?? today }),
         RequestedClose: ($) => $.evolve({ open: false }),
         RequestedMonth: ($, { month }) => $.evolve({ month }),
-        Picked: ($, { days }) => $.evolve({ open: false, drafts: [null, null], invalidInputs: [], partialDates: null }).emit(Events.Picked({ days })),
+        ChangedFirstNight: ($, { firstNight }) => $.evolve({ firstNight }),
+        Picked: ($, { days }) => $.evolve({ open: false, drafts: [null, null], invalidInputs: [], partialDates: null, firstNight: null }).emit(Events.Picked({ days })),
     },
-    parts: (p, { open, month, today, drafts, invalidInputs, partialDates }) => {
+    parts: (p, { open, month, today, drafts, invalidInputs, partialDates, firstNight }) => {
         const { days, range, nights, minimum, maximum, unavailable = Function.constFalse, disabled, readOnly } = p.props;
         const words = texts(p.reads.locale);
         const { locale = words.locale } = p.reads;
         const calendar = resolveCalendar(locale);
         const dates = partialDates ?? Array.makeBy(range ? 2 : 1, (index) => days[index] ?? null);
-        const unavailableDays = open ? Array.makeBy(150, (index) => DateTime.add(DateTime.removeTime(month), { days: index - 75 })).filter((day) => unavailable(day) !== false) : [];
+        const earliestDay = DateTime.add(DateTime.removeTime(month), { days: -75 });
+        const latestDay = DateTime.add(earliestDay, { days: 150 });
+        const nearbyDays = open ? listDays(DateTime.min(earliestDay, firstNight ?? earliestDay), DateTime.max(latestDay, firstNight ?? latestDay)) : [];
+        const takenDays = nearbyDays.filter((day) => unavailable(day) !== false);
+        const unavailableDays = firstNight === null ? takenDays : nearbyDays.filter((day) => takenDays.some((night) => DateTime.Equivalence(night, day) || (DateTime.isGreaterThanOrEqualTo(night, DateTime.min(firstNight, day)) && DateTime.isLessThan(night, DateTime.max(firstNight, day)))));
         const calendarProps = { month, today, min: minimum, max: maximum, unavailable: unavailableDays, locale: locale.toString(), calendar, disabled, readOnly } as const;
-        const isCheckoutDay = (anchor: DateTime.Utc, day: DateTime.Utc) => unavailable(day) !== false && DateTime.isGreaterThan(day, anchor) && Array.makeBy(Math.round(Duration.toDays(DateTime.distance(anchor, day))), (night) => DateTime.add(anchor, { days: night })).every((night) => unavailable(night) === false);
+        const isCheckoutDay = (anchor: DateTime.Utc, day: DateTime.Utc) => unavailable(day) !== false && DateTime.isGreaterThan(day, anchor) && listDays(anchor, day).every((night) => unavailable(night) === false);
         const input = p.part('input', (b, index: number) => {
             const day = dates[index] ?? null;
             const formattedDate = day === null ? '' : Format.of(locale).date(day, { ...numericDate, calendar });
@@ -209,16 +296,23 @@ const DatePicker = Html.component({
         });
         const selectDays = p.part('button', (b, selectedDays: readonly DateTime.Utc[]) => b.attr('type', 'button').on('click', () => Messages.Picked({ days: selectedDays })));
         const buildParts = (popover: Component.Headless.Parts<typeof Popover>, { months, weekdays, dayNumber, root, previous, next, weekday }: Component.Headless.Parts<typeof Calendar>, anchor: DateTime.Utc | null) => {
-            const selectCheckout = p.part('button', (b, date: DateTime.Utc) => (anchor !== null && nights && isCheckoutDay(anchor, date) ? b.attrs({ 'data-checkout': '', 'aria-disabled': undefined }).on('click', () => Messages.Picked({ days: [anchor, date] })) : b));
+            const selectNight = p.part('button', (b, date: DateTime.Utc) => {
+                const isCheckout = anchor !== null && nights && isCheckoutDay(anchor, date);
+                const stayStart = nights && anchor === null && unavailable(date) === false ? Messages.ChangedFirstNight({ firstNight: date }) : undefined;
+                return b
+                    .attrs(isCheckout ? { 'data-checkout': '', 'aria-disabled': undefined } : {})
+                    .on('click', () => (isCheckout ? Messages.Picked({ days: [anchor, date] }) : stayStart))
+                    .on('keydown', ({ key }) => (key === 'Escape' && firstNight !== null ? Messages.ChangedFirstNight({ firstNight: null }) : undefined));
+            });
             return {
                 words,
                 today,
                 input,
                 selectDays,
-                errors: invalidInputs.length === 0 ? [] : [words.unreadable(describePattern(locale))],
+                errors: Array.dedupe(invalidInputs.flatMap((index) => Result.match(readDraft(p.props, { drafts, partialDates }, index, locale), { onFailure: (reason) => [reason], onSuccess: () => [] }))),
                 popover: decorate({ ...popover, popup: p.part(popover.popup, (b) => b.onMount(FocusSelectedDay())) }, 'Popover'),
                 calendar: decorate({ months, weekdays, dayNumber, root, previous, next, weekday }, 'Calendar'),
-                selectCheckout,
+                selectNight,
                 describeUnavailable: (date: DateTime.Utc) => [unavailable(date)].find(Predicate.isString),
             };
         };
@@ -266,7 +360,7 @@ const InputDate = <Msg, R = never>(h: Html.H<Msg>, options: Options<Msg, R>) => 
                     days.map((day, index) => replaceParts(instants[index] ?? toZoned(epoch, timeZone), { ...Struct.pick(DateTime.toPartsUtc(day), ['year', 'month', 'day']), ...(instants[index] === undefined && { hour: 0, minute: 0, second: 0, millisecond: 0 }) })),
                 ),
         },
-        view: ({ words, today, input, selectDays, errors, popover, calendar, selectCheckout, describeUnavailable }) =>
+        view: ({ words, today, input, selectDays, errors, popover, calendar, selectNight, describeUnavailable }) =>
             InputField(h, { ...frame, errors: [...(frame.errors ?? []), ...errors], named: range || hasTime ? 'legend' : 'label', framed: true, filled: value !== null }, (field) => {
                 const hasSeveralInputs = range || hasTime;
                 const labelInput = (label: string) => (hasSeveralInputs ? field.member(h.input).attr('aria-label', label) : field.control(h.input));
@@ -319,7 +413,7 @@ const InputDate = <Msg, R = never>(h: Html.H<Msg>, options: Options<Msg, R>) => 
                                                                 week.map((date) => {
                                                                     const dayButton = month.day({ element: h.button.attr('title', describeUnavailable(date)), date });
                                                                     const content = renderDay?.(date);
-                                                                    return month.cell({ element: h.td, date }).children(selectCheckout(dayButton, date).children(h.span.children(calendar.dayNumber(date)), content === undefined ? undefined : h.small.children(content)));
+                                                                    return month.cell({ element: h.td, date }).children(selectNight(dayButton, date).children(h.span.children(calendar.dayNumber(date)), content === undefined ? undefined : h.small.children(content)));
                                                                 }),
                                                             ),
                                                         ),

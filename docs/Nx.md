@@ -34,6 +34,8 @@ Workspace configuration and operations for Nx plugins.
 - Rows state the systems of a configuration only some run in `configurations`, written to `metadata.configurations.<name>.platforms`
 - Tasks naming such a configuration elsewhere end as kept rows do, in place of Nx's fall back to the default configuration
 - Runs fail only where every row a command names is one no system of that run takes, and each run lists rows it did not run
+- Commands naming a project end with `unchecked: <project>:<target> (<systems>)`, listing each row they name that their own system did not run
+- Rows handed to another machine run after that line, and a machine that gave no result has the call end with it again
 - Rows whose effect belongs to the machine that called them state `local`, as `context.install` rows do
 - Sandbox runs read their caller's system from `CALLER_PLATFORM` and hand rows only that system can run back to it as their original call
 - `REMOTE_PLATFORMS` names systems the caller reaches with `run-on`, which takes rows of such a system that a call names by project and target

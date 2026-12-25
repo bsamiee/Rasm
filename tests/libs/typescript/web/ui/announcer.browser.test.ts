@@ -26,3 +26,21 @@ it.live(
         assert.deepStrictEqual(textsOf('assertive'), ['Upload failed']);
     }),
 );
+
+it.live(
+    'says what happened behind another window once the page is seen again',
+    Effect.fnUntraced(function* () {
+        const container = yield* attachElement('main');
+        yield* BrowserHost.mountEffect(Announcer, {}, container, { head: false });
+        const spoken = () => [...container.querySelectorAll('[aria-live] > *')].map(({ textContent }) => textContent);
+        yield* Effect.addFinalizer(() => Effect.sync(() => Reflect.deleteProperty(document, 'visibilityState')));
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+        yield* Announcer.say({ text: 'Upload failed', urgent: true }).effect;
+        yield* Effect.sleep('50 millis');
+        assert.deepStrictEqual(spoken(), []);
+        Reflect.deleteProperty(document, 'visibilityState');
+        document.dispatchEvent(new Event('visibilitychange'));
+
+        yield* Effect.promise(() => expect.poll(spoken).toStrictEqual(['Upload failed']));
+    }),
+);

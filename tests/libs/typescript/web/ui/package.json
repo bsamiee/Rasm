@@ -20,6 +20,7 @@
         "@rasm/color": "workspace:*",
         "@rasm/iconography": "workspace:*",
         "@rasm/intl": "workspace:*",
+        "@rasm/records": "workspace:*",
         "@rasm/search": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@rasm/typesetting": "workspace:*",

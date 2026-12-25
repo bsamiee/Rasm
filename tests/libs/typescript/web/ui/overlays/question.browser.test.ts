@@ -99,6 +99,27 @@ it.live(
 );
 
 it.live(
+    'says in place that an answer broke, and stays for another one',
+    Effect.fnUntraced(function* () {
+        yield* mountPage();
+        const answer = yield* Effect.forkChild(
+            Question.ask({
+                ...deletion,
+                answers: [
+                    { label: 'Keep', value: 'kept' },
+                    { label: 'Delete', tone: 'danger', effect: Effect.die('The disk is gone') },
+                ],
+            }),
+        );
+        yield* expectVisible('Delete sheet?');
+        yield* click('Delete');
+        yield* Effect.promise(() => expect.element(page.getByRole('alertdialog').getByRole('alert')).toHaveTextContent('That did not work'));
+        yield* click('Keep');
+        assert.strictEqual(yield* Fiber.join(answer), 'kept');
+    }, Effect.provide(services)),
+);
+
+it.live(
     'stays open while an answer does its work, says a refusal in place, and lets the person try again',
     Effect.fnUntraced(function* () {
         yield* mountPage();
@@ -168,6 +189,23 @@ it.live(
         yield* click('Rename', 'dialog');
         assert.strictEqual(yield* Fiber.join(renaming), 'renamed');
         yield* expectVisible('Editor', 'dialog');
+    }, Effect.provide(services)),
+);
+
+it.live(
+    'asks beside the element it is about, with the harmless answer in focus, and leaves with the answer',
+    Effect.fnUntraced(function* () {
+        const container = yield* mountPage();
+        const button = container.querySelector('button');
+        yield* Effect.sync(() => button?.setAttribute('id', 'delete-sheet'));
+        const answer = yield* Effect.forkChild(Question.ask({ ...deletion, anchor: 'delete-sheet', answers: deletionAnswers }));
+        yield* expectVisible('Delete sheet?', 'dialog');
+        yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'Keep' })).toHaveFocus());
+        yield* Effect.promise(() => expect.poll(() => Math.abs((container.querySelector("[part~='Popover-popup']")?.getBoundingClientRect().top ?? 0) - (button?.getBoundingClientRect().bottom ?? 0))).toBeLessThan(24));
+        yield* click('Keep', 'dialog');
+        assert.strictEqual(yield* Fiber.join(answer), 'kept');
+        yield* expectAbsent('Delete sheet?', 'dialog');
+        yield* Effect.promise(() => expect.poll(() => container.querySelector("[part~='Overlay']")?.childElementCount).toBe(0));
     }, Effect.provide(services)),
 );
 

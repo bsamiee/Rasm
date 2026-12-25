@@ -34,7 +34,7 @@ class Connector extends Schema.Opaque<Connector>()(
     static view<Msg>(h: Pick<Html.Tags<Msg>, 'span'>, options: (typeof Connector)['~type.make.in']) {
         const connector = Connector.make(options, { disableChecks: true });
         const { from, to, axis, bend, width, dashes, paint, drawn, along, glow } = connector;
-        const room = width + Decoration.extent(connector);
+        const room = Math.ceil(width + Decoration.extent(connector));
         const alongAxis = <Side>(main: Side, cross: Side) => (axis === 'x' ? [main, cross] : [cross, main]);
         const startControl = alongAxis(bend / 2, 0);
         const endControl = alongAxis(1 - bend / 2, 1);

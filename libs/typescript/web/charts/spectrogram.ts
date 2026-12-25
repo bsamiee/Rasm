@@ -99,7 +99,7 @@ const Draw = Mount.makeStream('Spectrogram', { args: { look: Look, at: Schema.Nu
             return Message.Heard({ level: Number.Number.isFinite(level) ? level : null });
         });
 
-        const play = ({ look, paused, hasMotion }: Pick<typeof first, 'look' | 'paused' | 'hasMotion'>, box: { readonly width: number; readonly height: number; readonly ratio: number }, tier: { readonly rate: number; readonly scale: number }) => {
+        const play = ({ look, paused, hasMotion }: Pick<typeof first, 'look' | 'paused' | 'hasMotion'>, box: { readonly width: number; readonly height: number; readonly ratio: number }, tier: { readonly rate: number; readonly scale: number; readonly slow: Effect.Effect<void> }) => {
             const { source, duration, decibels } = look;
             const bins = source.frequencyBinCount;
             const nyquist = source.context.sampleRate / 2;
@@ -150,19 +150,20 @@ const Draw = Mount.makeStream('Spectrogram', { args: { look: Look, at: Schema.Nu
                         Array.makeBy(columns, Function.identity)
                             .slice(columns - Math.min(passed, Math.ceil((1000 * bins) / nyquist / step)))
                             .forEach((column) => levels.set(sounding, column * bins));
-                        yield* Ref.update(history, (held) => ({ ...held, until: until + steps * step }));
+                        const nextUntil = until + steps * step;
+                        yield* Ref.update(history, (held) => ({ ...held, until: nextUntil }));
                         const ramp = style.getPropertyValue('--chart-ramp');
                         const restyled = ramp !== (yield* Ref.getAndSet(painted, ramp));
-                        const turned = !hasMotion && Math.floor(now / 1000) > Math.floor(until / 1000);
+                        const turned = !hasMotion && Math.floor(nextUntil / 1000) > Math.floor(until / 1000);
                         const width = restyled || turned ? columns : Number.multiply(passed, globalThis.Number(hasMotion));
                         yield* Effect.when(
                             Effect.sync(() => paint(levels, ramp, width)),
                             Effect.succeed(width > 0),
                         );
                         yield* Queue.offer(messages, yield* heard(look));
-                        return !paused;
+                        return { works: !paused, behind: false };
                     });
-                    return yield* Pacing.frames(tier.rate, Pacing.restyled(canvas), () => draw);
+                    return yield* Pacing.frames(tier, Pacing.restyled(canvas), () => draw);
                 }),
             ).pipe(Stream.changes);
         };

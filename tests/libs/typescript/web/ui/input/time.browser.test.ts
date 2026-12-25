@@ -49,6 +49,24 @@ it.live(
     }),
 );
 
+it.live.each([
+    { state: TimeCases.american, text: '9:00 PM', refusal: /from 8:00.AM to 6:00.PM/v },
+    { state: TimeCases.persian, text: '۷:۰۰', refusal: /از ۸:۰۰ تا ۱۸:۰۰/v },
+])(
+    'refuses a typed time outside the hours it is open, and names them',
+    Effect.fnUntraced(function* ({ state, text, refusal }) {
+        const { keys, reads } = yield* openCase(state);
+        yield* type(text);
+        yield* keys('{Enter}');
+        yield* Effect.promise(() => expect.element(opens).toHaveAccessibleDescription(refusal));
+        yield* reads('Value', '14:30');
+        yield* type('17:00');
+        yield* keys('{Enter}');
+        yield* reads('Value', '17:00');
+        yield* Effect.promise(() => expect.element(opens).not.toHaveAccessibleDescription());
+    }),
+);
+
 it.live(
     'reads a time in Persian digits, and an emptied one as none',
     Effect.fnUntraced(function* () {

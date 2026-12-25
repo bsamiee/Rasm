@@ -5,11 +5,15 @@
 
     :where(body) { font: var(--text-0) / var(--leading-0) var(--font-body); letter-spacing: var(--tracking-0); }
 
+    :dir(rtl) { --control-tracking: 0; letter-spacing: 0; }
+
     :where(:root, [data-scheme]) { color: var(--color-neutral-text); background: var(--color-canvas); }
 
     [data-scheme='light'] { color-scheme: light; }
 
     [data-scheme='dark'] { color-scheme: dark; }
+
+    @media print { :root, [data-scheme] { color-scheme: light; } }
 
     ::placeholder { color: var(--color-muted); }
 

@@ -171,7 +171,7 @@
             display: inline-block;
             inline-size: 0.65em;
             block-size: 0.4em;
-            margin-inline-start: var(--space-3xs);
+            margin-inline-start: var(--chart-gap-narrow);
             content: '';
             background: var(--series-color, currentcolor);
             clip-path: polygon(0 100%, 50% 0, 100% 100%, 80% 100%, 50% 40%, 20% 100%);

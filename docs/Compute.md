@@ -106,6 +106,7 @@ Work only one system or machine can do reaches it inside the same call:
 - Targets only some systems run stay in every system's graph, and other systems end each without running it
 - Sandbox runs hand targets of their caller's system back as the original call, run on that caller once file changes return
 - Runs fail only where every named target is one no system of that run takes, and each run lists targets it did not run
+- Runs whose last line starts with `unchecked:` prove nothing about the targets it lists, whatever their status
 - Sandbox runs hand Mac-only targets to `run-on darwin nx run-many`, where a call names project and target and `REMOTE_PLATFORMS` holds `darwin`
 - `run-on` sends its checkout's files to the Mac over Git, runs its command in a checkout kept there per running call, and brings tracked edits back
 - Stopping a `run-on` call ends its command on the Mac

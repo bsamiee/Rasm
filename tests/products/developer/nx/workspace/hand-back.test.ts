@@ -24,7 +24,18 @@ export const { name, createNodes } = Plugin({
     module: import.meta.url,
     glob: '*/project.json',
     options: Schema.Struct({}),
-    nodes: () => (file) => ({ projects: { [dirname(file)]: { targets: [{ verb: 'check', platforms: [dirname(file) === 'far' ? ${Formatter.formatJson(ELSEWHERE)} : process.platform], target: { executor: ${Formatter.formatJson(`${NxWorkspace.library.name}:run`)}, options: { commands: [['true']] } } }] } } }),
+    nodes: () => (file) => ({
+        projects: {
+            [dirname(file)]: {
+                targets: Object.entries(${Formatter.formatJson({ far: { '': ELSEWHERE }, both: { portable: process.platform, native: ELSEWHERE, shaders: ELSEWHERE } })}[dirname(file)] ?? { '': process.platform }).map(([variant, system]) => ({
+                    verb: 'check',
+                    ...(variant !== '' && { variant, merge: true }),
+                    platforms: [system],
+                    target: { executor: ${Formatter.formatJson(`${NxWorkspace.library.name}:run`)}, options: { commands: [['true']] } },
+                })),
+            },
+        },
+    }),
 });\n`;
 const projects = Record.fromIterableWith(['near', 'far', 'reader', 'apart', 'aside'], (name) => [`${name}/project.json`, Formatter.formatJson({ name, ...(name === 'reader' && { implicitDependencies: ['far'] }) })]);
 
@@ -78,5 +89,49 @@ describe('a call handed back to the system of its caller', () => {
         const { stdout } = await workspace.run('sh', [commands], { env: { PATH: process.env['PATH'] } });
 
         expect({ called: readFileSync(join(workspace.root, 'calls'), 'utf-8').trimEnd().split('\n'), printed: stdout }).toStrictEqual({ called, printed: 'ran\n' });
+    });
+});
+
+describe('a run that leaves targets to another system', () => {
+    const files = { 'package.json': '{ "name": "repo", "private": true }', 'nx.json': Formatter.formatJson({ plugins: ['@rasm/nx-workspace', './systems.mjs'] }), 'systems.mjs': systems, 'hand-back': '', ...projects, 'both/project.json': '{ "name": "pair.both" }' };
+    const packages = ['nx/package.json', '@rasm/nx/package.json', '@rasm/nx-workspace/package.json'].map((manifest) => import.meta.resolve(manifest));
+    const unchecked = `unchecked: pair.both:check--native (${ELSEWHERE}) pair.both:check--shaders (${ELSEWHERE})`;
+
+    it.for([
+        { project: 'pair.both', reached: 'no machine', env: {} },
+        { project: 'pair.both', reached: 'a machine its caller hands the targets on to', env: { CALLER_PLATFORM: process.platform, REMOTE_PLATFORMS: ELSEWHERE, BOATPARTY_HAND_BACK: 'hand-back' } },
+        { project: 'both', reached: 'no machine', env: {} },
+    ])('ends a check of $project with its unchecked targets, with $reached of their system in reach', { concurrent: true }, async ({ project, env }, { workspace }) => {
+        workspace.install(...packages).write(files);
+
+        const { stdout } = await workspace.run(execPath, [NX, 'check', project], { env: { NX_ISOLATE_PLUGINS: 'false', ...env } });
+
+        expect(stdout.trimEnd().split('\n').at(-1)).toBe(unchecked);
+    });
+
+    it('lists the targets of a call that names no project and calls none unchecked', { concurrent: true }, async ({ workspace }) => {
+        workspace.install(...packages).write(files);
+
+        const { stdout } = await workspace.run(execPath, [NX, 'run-many', '-t', 'check'], { env: { NX_ISOLATE_PLUGINS: 'false' } });
+
+        expect(
+            stdout
+                .split('\n')
+                .filter((line) => /^(?:not run|unchecked):/v.test(line))
+                .toSorted(),
+        ).toStrictEqual(['far:check', 'pair.both:check--native', 'pair.both:check--shaders'].map((id) => `not run: ${id}, runs on ${ELSEWHERE}`));
+    });
+
+    it.for([
+        { machine: 'gave no result', status: 125, last: unchecked },
+        { machine: 'ran them', status: 0, last: 'ran on the other machine' },
+    ])('ends a call handed on to a machine that $machine with $last', { concurrent: true }, async ({ status, last }, { workspace }) => {
+        workspace.install(...packages).write(files);
+        await workspace.run(execPath, [NX, 'check', 'pair.both'], { env: { NX_ISOLATE_PLUGINS: 'false', CALLER_PLATFORM: process.platform, REMOTE_PLATFORMS: ELSEWHERE, BOATPARTY_HAND_BACK: 'hand-back' } });
+
+        workspace.commands({ 'run-on': `echo 'ran on the other machine'; exit ${status}` });
+        const { stdout } = await workspace.run('sh', ['hand-back'], { env: { PATH: process.env['PATH'] } });
+
+        expect(stdout.trimEnd().split('\n').at(-1)).toBe(last);
     });
 });

@@ -42,7 +42,7 @@ const OverlayDrawer = <Msg, R = never>(h: Localized<Msg>, { key, id, trigger, si
                 props: { id, open, blocked, confirmsEscape, swipeDirection: swipeDirectionOf(side, h.reads.locale?.getTextInfo().direction === 'rtl'), snapPoints },
                 onEmit: { RequestedOpen: () => onOpen?.(true, 'trigger-press'), RequestedClose: ({ reason }) => onOpen?.(false, reason), Settled: ({ open: isOpen }) => onSettled?.(isOpen), Snapped: () => undefined },
                 view: (drawer) =>
-                    h.div.children(
+                    h.div.style({ display: 'contents' }).children(
                         trigger === undefined ? undefined : drawer.trigger(trigger),
                         drawer
                             .portal(h.div)

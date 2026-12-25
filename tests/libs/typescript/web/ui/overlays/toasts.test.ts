@@ -195,11 +195,14 @@ it.effect(
         const progress = Stream.concat(Stream.succeed(0.5), Stream.fromEffect(Effect.delay(Effect.succeed(0.75), '1 second')));
         yield* Effect.forkChild(Effect.never.pipe(Toasts.track({ running: { label: 'Uploading' }, progress, success: () => undefined, failure: () => undefined, cancelLabel: 'Cancel' })), { startImmediately: true });
         yield* TestHost.settle;
+        yield* Toasts.add({ label: 'Exporting', progress: 0.2, dismissible: false });
+        yield* TestHost.settle;
+        yield* play.expect(HtmlLocator.role('progressbar', { name: 'Exporting' })).toHaveAttribute('aria-valuenow', '0.2');
         yield* play.expect(HtmlLocator.role('progressbar', { name: 'Uploading' })).toHaveAttribute('aria-valuenow', '0.5');
         yield* play.expect(HtmlLocator.role('button', { name: 'Cancel' })).toExist();
         yield* clickButton;
         yield* Effect.andThen(TestClock.adjust('1 second'), TestHost.settle);
-        assert.deepStrictEqual(yield* readStatuses, ['Uploading close']);
+        assert.deepStrictEqual(yield* readStatuses, ['Exporting open', 'Uploading close']);
     }, Effect.provide(runtime)),
 );
 

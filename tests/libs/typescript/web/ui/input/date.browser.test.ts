@@ -1,4 +1,5 @@
 import { expect, it } from '@effect/vitest';
+import { emulateMedia } from '@rasm/testing/web/emulate-media';
 import { openCase } from '@rasm/testing/web/open-case';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { DateTime, Effect } from 'effect';
@@ -80,17 +81,55 @@ it.live(
     'lets a stay end on the morning of a taken night, never begin or pass over one, and puts typed days in order',
     Effect.fnUntraced(function* () {
         const { keys, reads } = yield* openCase(DateCases.stay);
+        yield* type('Start', '12/24/2026');
+        yield* keys('{Enter}');
+        yield* reads('Value', '2026-12-22 to 2026-12-24');
+        yield* type('End', '12/30/2026');
+        yield* keys('{Enter}');
+        yield* Effect.promise(() => expect.element(page.getByText('Fully booked')).toBeVisible());
+        yield* reads('Value', '2026-12-22 to 2026-12-24');
         yield* press(button('Open calendar'));
         yield* Effect.promise(() => userEvent.click(dayButton('2026-12-26', 'en-US'), { force: true }));
         yield* press(dayButton('2026-12-27', 'en-US'));
-        yield* press(dayButton('2026-12-30', 'en-US'));
-        yield* reads('Value', '2026-12-27 to 2026-12-30');
-        yield* press(button('Open calendar'));
-        yield* press(dayButton('2026-12-27', 'en-US'));
+        yield* Effect.promise(() => userEvent.click(dayButton('2026-12-30', 'en-US'), { force: true }));
         yield* press(dayButton('2026-12-29', 'en-US'));
         yield* reads('Value', '2026-12-27 to 2026-12-29');
-        yield* type('Start', '1/5/2027');
+    }),
+);
+
+it.live(
+    'opens the calendar at the day just typed',
+    Effect.fnUntraced(function* () {
+        const { keys, reads } = yield* openCase(DateCases.english);
+        yield* type('Meets', '05/02/2027');
+        yield* keys('{Alt>}{ArrowDown}{/Alt}');
+        yield* reads('Value', '2027-02-04T21:00:00.000Z');
+        yield* Effect.promise(() => expect.element(page.getByRole('heading', { name: 'February 2027' })).toBeVisible());
+    }),
+);
+
+it.live(
+    'refuses a typed day that is taken or past the last one, and says why',
+    Effect.fnUntraced(function* () {
+        const { keys, reads } = yield* openCase(DateCases.english);
+        yield* type('Meets', '26/12/2026');
         yield* keys('{Enter}');
-        yield* reads('Value', '2026-12-29 to 2027-01-05');
+        yield* Effect.promise(() => expect.element(box('Meets')).toHaveAccessibleDescription('Fully booked'));
+        yield* type('Meets', '01/01/2028');
+        yield* keys('{Enter}');
+        yield* Effect.promise(() => expect.element(box('Meets')).toHaveAccessibleDescription('Choose 31/12/2027 or earlier'));
+        yield* reads('Value', '2026-12-24T21:00:00.000Z');
+    }),
+);
+
+it.live(
+    'outlines the days of a range that is not chosen yet in forced colors',
+    Effect.fnUntraced(function* () {
+        yield* openCase(DateCases.stay);
+        yield* emulateMedia({ forcedColors: 'active' });
+        yield* press(button('Open calendar'));
+        yield* press(dayButton('2026-12-27', 'en-US'));
+        yield* Effect.promise(() => userEvent.hover(dayButton('2026-12-28', 'en-US')));
+        yield* Effect.promise(() => expect.poll(() => getComputedStyle(dayButton('2026-12-28', 'en-US').element()).outlineStyle).toBe('solid'));
     }),
 );

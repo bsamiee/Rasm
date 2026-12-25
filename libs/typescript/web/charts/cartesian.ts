@@ -8,6 +8,7 @@ import { scaleUtc } from '@tanstack/charts/scales/time';
 import { defaultChartTheme } from '@tanstack/charts/scene';
 import type { ChartAxisValue, ChartDefinitionOptions, ChartMark, ChartMarkDatum, ChartPoint, ChartPositionScaleOptions, ChartValue, InitializedMark, SceneNode, StaticChartDefinition } from '@tanstack/charts/types';
 import { Array, Function, Match, Number, Predicate, Record } from 'effect';
+import { SceneSeries } from '#/scene/series';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -36,8 +37,6 @@ interface Stated<Marks extends readonly Mark[]> extends Omit<ChartDefinitionOpti
 
 // --- [MARKS]
 
-const leavesOf = (nodes: readonly SceneNode[]): readonly Exclude<SceneNode, { kind: 'group' }>[] => nodes.flatMap((node) => (node.kind === 'group' ? leavesOf(node.children) : [node]));
-
 const readingOf = (node: SceneNode) => ('interaction' in node ? node.interaction : undefined);
 
 const pointsOf = (node: SceneNode): readonly ChartPoint[] => readingOf(node)?.points ?? Array.fromNullishOr(readingOf(node)?.point);
@@ -61,7 +60,7 @@ const lookAt = ({ channels, focus, postDomain = Function.identity, render, resol
     const scales = Record.fromIterableWith(Object.values(channels), ({ scale = 'color' }) => [scale, scaleOf(scale)]);
     const draws = resolveLayout === undefined && focus === undefined;
     const { nodes } = draws ? postDomain(render({ markIndex: 0, surface: PLOT, chart: PLOT, scales, theme: defaultChartTheme, color: UNPAINTED.map, colors: UNPAINTED, layout: {} })) : { nodes: [] };
-    return { wide, leaves: leavesOf(nodes) };
+    return { wide, leaves: SceneSeries.leavesOf(nodes) };
 };
 
 const dotRead = ({ channels, id, render }: InitializedMark): ChartMark<never, never, never> => ({
@@ -70,7 +69,7 @@ const dotRead = ({ channels, id, render }: InitializedMark): ChartMark<never, ne
         channels,
         focus: { match: 'group' },
         render: (surface) => {
-            const points = leavesOf(render(surface).nodes).filter(isPath).flatMap(pointsOf);
+            const points = SceneSeries.leavesOf(render(surface).nodes).filter(isPath).flatMap(pointsOf);
             const inkOf = ({ color, group }: ChartPoint) => (color.startsWith('url(') ? surface.color(group) : color);
             return { nodes: points.map((point) => ({ kind: 'dot', key: point.key, x: point.x, y: point.y, radius: 5, style: { fill: 'var(--ts-chart-focus-fill, Canvas)', stroke: inkOf(point), strokeWidth: 2.5 } })), focusAnchors: points };
         },

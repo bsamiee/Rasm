@@ -49,6 +49,7 @@
         "./text/editor": "./text/editor.ts",
         "./text/token-text": "./text/token-text.ts",
         "./text/trigger": "./text/trigger.ts",
+        "./track": "./track.ts",
         "./undo-history": "./undo-history.ts",
         "./package.json": "./package.json"
     },

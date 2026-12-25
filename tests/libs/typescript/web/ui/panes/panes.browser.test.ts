@@ -110,3 +110,40 @@ it.live(
         expect(found).toStrictEqual([]);
     }),
 );
+
+it.live(
+    'drags a tab along its strip, out to the side of a pane and back beside another, and puts it back in one step',
+    Effect.fnUntraced(function* () {
+        const { point, reads } = yield* openCase(PanesCases.workbench);
+        const inside = (element: Element, across: number, down = 0.5) => {
+            const { left, top, width, height } = element.getBoundingClientRect();
+            return { coords: { x: left + width * across, y: top + height * down } };
+        };
+        const tab = (name: string) => page.getByRole('tab', { name }).element();
+        const body = (name: string) => page.getByRole('tabpanel', { name }).element();
+        const release = { keys: '[/MouseLeft]' };
+        yield* point({ ...inside(tab('detail'), 0.3), keys: '[MouseLeft>]' }, inside(tab('plan'), 0.2), inside(tab('plan'), 0.1), release);
+        yield* reads('Tabs', 'editor: detail plan section');
+        yield* point({ ...inside(tab('plan'), 0.3), keys: '[MouseLeft>]' }, inside(body('detail'), 0.8), inside(body('detail'), 0.9), release);
+        yield* reads('Tabs', 'editor: detail section, editor 2: plan');
+        yield* point({ ...inside(tab('section Unsaved changes'), 0.3), keys: '[MouseLeft>]' }, inside(tab('plan'), 0.2), inside(tab('plan'), 0.1), release);
+        yield* reads('Tabs', 'editor: detail, editor 2: section plan');
+        yield* press('Undo');
+        yield* reads('Tabs', 'editor: detail section, editor 2: plan');
+    }),
+);
+
+it.live(
+    'moves a tab by an action wherever a hand can drag it',
+    Effect.fnUntraced(function* () {
+        const { reads } = yield* openCase(PanesCases.workbench);
+        yield* press('Move tab toward the start');
+        yield* reads('Tabs', 'editor: plan detail section');
+        yield* press('Move tab toward the end');
+        yield* reads('Tabs', 'editor: plan section detail');
+        yield* press('Move tab to a new pane after');
+        yield* press('Previous pane');
+        yield* press('Move tab to the next pane');
+        yield* reads('Tabs', 'editor: plan, editor 2: detail section');
+    }),
+);

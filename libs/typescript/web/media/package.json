@@ -5,13 +5,15 @@
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
-        "view/*.css"
+        "view/*.css",
+        "viewport/*.css"
     ],
     "type": "module",
     "sideEffects": [
         "./dist/ingest/runner.worker.js",
         "./ingest/runner.worker.ts",
-        "./view/*.css"
+        "./view/*.css",
+        "./viewport/*.css"
     ],
     "imports": {
         "#/*": "./*.ts"
@@ -53,6 +55,10 @@
         "./view/playback": "./view/playback.ts",
         "./view/video-player": "./view/video-player.ts",
         "./view/video-player.css": "./view/video-player.css",
+        "./viewport/scene-viewport": "./viewport/scene-viewport.ts",
+        "./viewport/scene-viewport.css": "./viewport/scene-viewport.css",
+        "./viewport/surface-style": "./viewport/surface-style.ts",
+        "./viewport/surface-value": "./viewport/surface-value.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
@@ -75,6 +81,8 @@
         "@rasm/web-motion": "workspace:*",
         "@rasm/web-ui": "workspace:*",
         "@types/node": "catalog:",
+        "@rasm/web-effects": "workspace:*",
+        "@types/three": "catalog:",
         "@videojs/html": "catalog:",
         "effect": "catalog:",
         "hls.js": "catalog:",
@@ -96,6 +104,8 @@
         "@rasm/web-interaction": "workspace:^",
         "@rasm/web-motion": "workspace:^",
         "@rasm/web-ui": "workspace:^",
+        "@rasm/web-effects": "workspace:^",
+        "@types/three": "catalog:peers",
         "@videojs/html": "catalog:peers",
         "effect": "catalog:peers",
         "hls.js": "catalog:peers",
@@ -139,6 +149,12 @@
             "optional": true
         },
         "@rasm/web-ui": {
+            "optional": true
+        },
+        "@rasm/web-effects": {
+            "optional": true
+        },
+        "@types/three": {
             "optional": true
         },
         "@videojs/html": {

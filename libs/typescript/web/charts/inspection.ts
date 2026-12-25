@@ -1,6 +1,6 @@
 import { resolveChartFocusStrategy } from '@tanstack/charts/cursor/host';
 import { findNearestPoint, viewportInteractionPoints } from '@tanstack/charts/scene';
-import type { ChartFocusStrategy, ChartPoint, ChartScene, ChartValue, ResolvedScale, SceneNode, SceneRect, StaticChartDefinition } from '@tanstack/charts/types';
+import type { ChartFocusStrategy, ChartPoint, ChartScene, ChartValue, ResolvedScale, StaticChartDefinition } from '@tanstack/charts/types';
 import { Array, Match, Number, Option, Order, Predicate, Record, Schema } from 'effect';
 import { SceneSeries } from '#/scene/series';
 
@@ -140,7 +140,7 @@ class ChartInspection<D, X extends ChartValue, Y extends ChartValue> {
         const length = axis === 'x' ? 'width' : 'height';
         const [first, last] = Option.match(this.#scale(axis), { onNone: () => [], onSome: ({ domain, map }) => [domain[0], domain.at(-1)].map(map) });
         const read = new Set<unknown>(reading.points.map(({ datum }) => datum));
-        const sides = boxesOf(nodes).flatMap((box) => (SceneSeries.ownersOf(box).some(({ datum }) => read.has(datum)) ? [box[axis], box[axis] + box[length]] : []));
+        const sides = SceneSeries.leavesOf(nodes).flatMap((leaf) => (leaf.kind === 'rect' && SceneSeries.ownersOf(leaf).some(({ datum }) => read.has(datum)) ? [leaf[axis], leaf[axis] + leaf[length]] : []));
         const start = chart[axis];
         const end = start + chart[length];
         const rises = Order.isLessThanOrEqualTo(Number.Order)(first ?? 0, last ?? 0);
@@ -198,14 +198,6 @@ class ChartInspection<D, X extends ChartValue, Y extends ChartValue> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const least = <A>(items: readonly A[], order: Order.Order<A>): Option.Option<A> => Array.match(items, { onEmpty: Option.none, onNonEmpty: (some) => Option.some(Array.min(some, order)) });
-
-const boxesOf = (nodes: readonly SceneNode[]): readonly SceneRect[] =>
-    nodes.flatMap((node) =>
-        Match.value(node).pipe(
-            Match.discriminators('kind')({ group: ({ children }) => boxesOf(children), rect: (box) => [box] }),
-            Match.orElse(() => []),
-        ),
-    );
 
 const keyOf = (value: ChartValue) => (Predicate.isDate(value) ? value.getTime() : value);
 

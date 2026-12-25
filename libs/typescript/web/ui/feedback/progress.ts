@@ -7,7 +7,7 @@ import type { Localized } from '#/localization';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const texts = translate('en', { cancel: 'Cancel', cancelNamed: ({ label }: { readonly label: string }) => `Cancel ${label}` }, { ar: { cancel: 'إلغاء', cancelNamed: ({ label }) => `إلغاء ${label}` }, fa: { cancel: 'لغو', cancelNamed: ({ label }) => `لغو ${label}` } });
+const texts = translate('en', { cancel: 'Cancel', cancelLabel: ({ label }: { readonly label: string }) => `Cancel ${label}` }, { ar: { cancel: 'إلغاء', cancelLabel: ({ label }) => `إلغاء ${label}` }, fa: { cancel: 'لغو', cancelLabel: ({ label }) => `لغو ${label}` } });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -63,6 +63,7 @@ const FeedbackProgress = <Msg>(h: Localized<Msg>, options: Options<Msg>) => {
     const { maximum = isSegments(value) ? total : 1, role = isSegments(value) ? 'meter' : 'progressbar' } = options;
     const isDeterminate = isSegments(value) || (value !== null && globalThis.Number.isFinite(value));
     const fraction = toFraction(total, maximum);
+    const isComplete = isDeterminate && fraction >= 1;
     const thresholdTone = Array.sortWith(thresholds, ({ value: start }) => start, Order.Number).findLast(({ value: start }) => isDeterminate && total >= start)?.tone;
     const tone = fraction > 1 ? 'danger' : (thresholdTone ?? defaultTone);
     const formatPercent = (part: number) => format.number(part, { style: 'percent', maximumFractionDigits: 0 });
@@ -98,7 +99,7 @@ const FeedbackProgress = <Msg>(h: Localized<Msg>, options: Options<Msg>) => {
                 .style({ '--divisions': divisions === undefined ? undefined : `${divisions}` })
                 .children(presentation === 'ring' ? renderRing() : renderBar()),
         ),
-        cancel === undefined ? undefined : Button(h, { element: decorate(h.button.attr('aria-label', text.cancelNamed({ label })), 'button', { size: 's', variant: 'ghost', tone: 'neutral' }), onPress: cancel }).children(text.cancel),
+        cancel === undefined ? undefined : Button(h, { element: decorate(h.button.attr('aria-label', text.cancelLabel({ label })), 'button', { size: 's', variant: 'ghost', tone: 'neutral' }), onPress: cancel }).children(text.cancel),
         legendRanges.length === 0
             ? undefined
             : h.ul.attr('part', 'FeedbackProgress-legend').children(
@@ -109,7 +110,7 @@ const FeedbackProgress = <Msg>(h: Localized<Msg>, options: Options<Msg>) => {
                           .children(h.span.attrs({ part: 'FeedbackProgress-swatch', 'aria-hidden': 'true' }), h.span.children(itemLabel), h.span.attr('part', 'FeedbackProgress-share').children(itemText ?? formatPercent(rounded))),
                   ),
               ),
-        status === undefined ? undefined : decorate(h.p.attr('role', 'status'), 'description').children(status),
+        status === undefined ? undefined : decorate(h.p.attrs({ role: 'status', 'aria-live': role === 'progressbar' && !isComplete ? 'off' : undefined }), 'description').children(status),
     );
 };
 

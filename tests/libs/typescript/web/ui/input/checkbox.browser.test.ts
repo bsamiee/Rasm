@@ -35,6 +35,17 @@ it.live.each([{ state: CheckboxCases.ltr }, { state: CheckboxCases.rtl }])(
 );
 
 it.live(
+    'keeps a mix that a press leaves as it is',
+    Effect.fnUntraced(function* () {
+        const { focused } = yield* openCase(CheckboxCases.ltr);
+        const guides = page.getByRole('checkbox', { name: 'Guides' });
+        yield* press(guides);
+        yield* focused(guides);
+        yield* Effect.promise(() => expect.element(guides).toBePartiallyChecked());
+    }),
+);
+
+it.live(
     'keeps a switch as it is while its last change is on its way',
     Effect.fnUntraced(function* () {
         const { focused, reads, container } = yield* openCase(CheckboxCases.busy);

@@ -32,6 +32,7 @@ const Meeting = Html.component({ name: 'Meeting', props: Schema.Struct({ locale:
                             value: startsAt,
                             timeZone: DateTime.zoneMakeNamedUnsafe('Asia/Tehran'),
                             precision: h.props.precision,
+                            maximum: DateTime.makeUnsafe('2027-12-31T12:00:00Z'),
                             unavailable: describeBooked,
                             presets: { 'New Year': () => DateTime.makeUnsafe('2027-01-01T12:00:00Z') },
                             onUpdate: (instant) => Message.Set({ startsAt: instant }),
