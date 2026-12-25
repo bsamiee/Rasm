@@ -13,7 +13,7 @@ const planes = { flat: {}, turned: { rotate: '8deg', scale: '0.7' }, zoomed: { z
 
 const Lists = Schema.Record(Schema.String, Schema.Array(Schema.String));
 
-const Args = Schema.Struct({ isAsked: Schema.Boolean, company: Schema.Array(Schema.String), delay: Schema.Duration });
+const Args = Schema.Struct({ isConfirming: Schema.Boolean, selectedIds: Schema.Array(Schema.String), delay: Schema.Duration });
 
 const Carried = UiSchema.TaggedEnum({ Dropped: { id: Schema.String, list: Schema.String } });
 
@@ -26,20 +26,20 @@ const carry = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Stream
         Effect.gen(function* () {
             const images = yield* DragImage.make(node);
             const latest = MutableRef.make(args);
-            const held = MutableRef.make('');
+            const draggedId = MutableRef.make('');
             yield* changes.pipe(
                 Stream.runForEach((next) => Effect.sync(() => MutableRef.set(latest, next))),
                 Effect.forkScoped({ startImmediately: true }),
             );
-            const at = ({ x, y }: { readonly x: number; readonly y: number }, mark: 'card' | 'list') => document.elementFromPoint(x, y)?.closest<HTMLElement>(`[data-drag-${mark}]`);
-            const cards = () => [MutableRef.get(held), ...MutableRef.get(latest).company].map((id) => node.querySelector<HTMLElement>(`[data-drag-card="${id}"]`) ?? undefined);
+            const closestMark = ({ x, y }: { readonly x: number; readonly y: number }, mark: 'card' | 'list') => document.elementFromPoint(x, y)?.closest<HTMLElement>(`[data-drag-${mark}]`);
+            const cards = () => [MutableRef.get(draggedId), ...MutableRef.get(latest).selectedIds].map((id) => node.querySelector<HTMLElement>(`[data-drag-card="${id}"]`) ?? undefined);
             return Move.stream(node, { threshold: 4, handle: '[data-drag-card]' }).pipe(
                 Stream.flatMap((move) =>
                     Move.Event.matchOrElse(
                         move,
                         {
                             Started: (pressed) => {
-                                MutableRef.set(held, at(pressed, 'card')?.dataset['dragCard'] ?? '');
+                                MutableRef.set(draggedId, closestMark(pressed, 'card')?.dataset['dragCard'] ?? '');
                                 images.lift(cards().filter(Predicate.isNotUndefined), pressed);
                                 return Stream.empty;
                             },
@@ -48,8 +48,8 @@ const carry = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Stream
                                 return Stream.empty;
                             },
                             Ended: (ended) => {
-                                images.land(() => (MutableRef.get(latest).isAsked ? Option.none() : Option.some(cards())));
-                                return Stream.fromEffect(Effect.succeed(Carried.Dropped({ id: MutableRef.get(held), list: at(ended, 'list')?.dataset['dragList'] ?? '' })).pipe(Effect.delay(args.delay)));
+                                images.land(() => (MutableRef.get(latest).isConfirming ? Option.none() : Option.some(cards())));
+                                return Stream.fromEffect(Effect.succeed(Carried.Dropped({ id: MutableRef.get(draggedId), list: closestMark(ended, 'list')?.dataset['dragList'] ?? '' })).pipe(Effect.delay(args.delay)));
                             },
                         },
                         () => Stream.empty,
@@ -59,7 +59,7 @@ const carry = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Stream
         }),
     );
 
-const moveTo = (lists: typeof Lists.Type, { id, list }: typeof Carried.cases.Dropped.Type): typeof Lists.Type => Record.map(lists, (ids, name) => [...ids.filter((held) => held !== id), ...(name === list ? [id] : [])]);
+const moveTo = (lists: typeof Lists.Type, { id, list }: typeof Carried.cases.Dropped.Type): typeof Lists.Type => Record.map(lists, (ids, name) => [...ids.filter((draggedId) => draggedId !== id), ...(name === list ? [id] : [])]);
 
 const Carry = Mount.makeStream('Carry', { args: Args }, carry);
 
@@ -67,26 +67,26 @@ const Carry = Mount.makeStream('Carry', { args: Args }, carry);
 
 const CardBoard = Html.component({
     name: 'CardBoard',
-    props: Schema.Struct({ plane: Schema.Literals(['flat', 'turned', 'zoomed']), drawn: Schema.Literals(['list', 'table', 'grid', 'chip', 'form']), asks: Schema.Boolean, company: Schema.optional(Schema.Array(Schema.String)), folded: Schema.optional(Schema.String), delay: Schema.optional(Schema.Duration) }),
-    model: Schema.Struct({ lists: Lists, asked: Schema.Option(Carried.cases.Dropped) }),
+    props: Schema.Struct({ plane: Schema.Literals(['flat', 'turned', 'zoomed']), layout: Schema.Literals(['list', 'table', 'grid', 'chip', 'form']), confirms: Schema.Boolean, selectedIds: Schema.optional(Schema.Array(Schema.String)), hiddenId: Schema.optional(Schema.String), delay: Schema.optional(Schema.Duration) }),
+    model: Schema.Struct({ lists: Lists, pendingDrop: Schema.Option(Carried.cases.Dropped) }),
     message: Message,
 }).make({
-    init: () => ({ lists: { Draft: ['Plan', 'Section', 'Detail', 'Schedule', 'Survey', 'Roof', 'Stair'], Review: ['Site'] }, asked: Option.none() }),
+    init: () => ({ lists: { Draft: ['Plan', 'Section', 'Detail', 'Schedule', 'Survey', 'Roof', 'Stair'], Review: ['Site'] }, pendingDrop: Option.none() }),
     update: {
-        Carried: ($, { event }) => ($.props.asks ? $.evolve({ asked: Option.some(event) }) : $.evolve({ lists: moveTo($.model.lists, event) })),
-        Answered: ($, { isAgreed }) => $.set({ asked: Option.none(), lists: Option.match(isAgreed ? $.model.asked : Option.none(), { onNone: () => $.model.lists, onSome: (asked) => moveTo($.model.lists, asked) }) }),
+        Carried: ($, { event }) => ($.props.confirms ? $.evolve({ pendingDrop: Option.some(event) }) : $.evolve({ lists: moveTo($.model.lists, event) })),
+        Answered: ($, { isAgreed }) => $.set({ pendingDrop: Option.none(), lists: Option.match(isAgreed ? $.model.pendingDrop : Option.none(), { onNone: () => $.model.lists, onSome: (pendingDrop) => moveTo($.model.lists, pendingDrop) }) }),
         Closed: ($, { list }) => $.evolve({ lists: Record.remove($.model.lists, list) }),
     },
-    view: (h, { lists, asked }) => {
-        const { plane, drawn, company = [], folded, delay = Duration.zero } = h.props;
+    view: (h, { lists, pendingDrop }) => {
+        const { plane, layout, selectedIds = [], hiddenId, delay = Duration.zero } = h.props;
         const card = (id: string) => ({ 'data-drag-card': id, 'aria-label': id });
         const bounds = { userSelect: 'none', blockSize: '120px', inlineSize: '200px', overflow: 'auto', margin: '0', padding: '0', outline: '1px solid' } as const;
-        const parts = {
+        const rows = {
             list: (id: string) =>
                 h.div
                     .key(id)
                     .attrs(card(id))
-                    .style({ display: id === folded ? 'none' : undefined, blockSize: '30.5px', margin: '4px', padding: '2px 7px', border: '1.5px solid' })
+                    .style({ display: id === hiddenId ? 'none' : undefined, blockSize: '30.5px', margin: '4px', padding: '2px 7px', border: '1.5px solid' })
                     .children(id),
             chip: (id: string) =>
                 h.div
@@ -121,20 +121,20 @@ const CardBoard = Html.component({
             grid: (id: string) => h.div.key(id).attrs(card(id)).style({ display: 'grid', gridColumn: '1 / -1', gridTemplateColumns: 'subgrid', border: '1px solid' }).children(h.span.children(id), h.span.children('A1'), h.span.children('1:50')),
         };
         const drawList = (name: string, ids: readonly string[]) => {
-            const holder = h.div.key(name).attrs({ 'data-drag-list': name, 'aria-label': name, role: 'group', tabindex: '0' }).style(bounds);
-            const holders = {
-                list: () => holder.children(ids.map(parts.list)),
-                chip: () => holder.children(ids.map(parts.chip)),
-                form: () => holder.children(ids.map(parts.form)),
-                table: () => holder.children(h.table.style({ borderSpacing: '6px' }).children(h.tbody.children(ids.map(parts.table)))),
-                grid: () => holder.style({ ...bounds, display: 'grid', gridTemplateColumns: 'auto 1fr auto', gap: '5px 11px', alignContent: 'start' }).children(ids.map(parts.grid)),
+            const list = h.div.key(name).attrs({ 'data-drag-list': name, 'aria-label': name, role: 'group', tabindex: '0' }).style(bounds);
+            const layouts = {
+                list: () => list.children(ids.map(rows.list)),
+                chip: () => list.children(ids.map(rows.chip)),
+                form: () => list.children(ids.map(rows.form)),
+                table: () => list.children(h.table.style({ borderSpacing: '6px' }).children(h.tbody.children(ids.map(rows.table)))),
+                grid: () => list.style({ ...bounds, display: 'grid', gridTemplateColumns: 'auto 1fr auto', gap: '5px 11px', alignContent: 'start' }).children(ids.map(rows.grid)),
             };
-            return holders[drawn]();
+            return layouts[layout]();
         };
         return h.div.children(
             h.div
                 .style({ display: 'flex', gap: '40px', padding: '20px', transformOrigin: '0 0', ...planes[plane] })
-                .onMount(Carry({ isAsked: Option.isSome(asked), company, delay }).pipe(Mount.map((event) => Message.Carried({ event }))))
+                .onMount(Carry({ isConfirming: Option.isSome(pendingDrop), selectedIds, delay }).pipe(Mount.map((event) => Message.Carried({ event }))))
                 .children(Record.toEntries(lists).map(([name, ids]) => drawList(name, ids))),
             h.button.on('click', Message.Answered({ isAgreed: true })).children('Move it'),
             h.button.on('click', Message.Answered({ isAgreed: false })).children('Leave it'),
@@ -145,19 +145,19 @@ const CardBoard = Html.component({
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const flat = { plane: 'flat', drawn: 'list', asks: false } as const;
+const flat = { plane: 'flat', layout: 'list', confirms: false } as const;
 
 const DragImageCases = Case.make(CardBoard, {
     flat: { props: flat },
     turned: { props: { ...flat, plane: 'turned' } },
     zoomed: { props: { ...flat, plane: 'zoomed' } },
-    table: { props: { ...flat, drawn: 'table' } },
-    grid: { props: { ...flat, drawn: 'grid', plane: 'turned' } },
-    chip: { props: { ...flat, drawn: 'chip', plane: 'turned' } },
-    form: { props: { ...flat, drawn: 'form' } },
-    asks: { props: { ...flat, asks: true } },
-    asksLate: { props: { ...flat, asks: true, delay: Duration.millis(200) } },
-    several: { props: { ...flat, company: ['Detail', 'Schedule'], folded: 'Detail' } },
+    table: { props: { ...flat, layout: 'table' } },
+    grid: { props: { ...flat, layout: 'grid', plane: 'turned' } },
+    chip: { props: { ...flat, layout: 'chip', plane: 'turned' } },
+    form: { props: { ...flat, layout: 'form' } },
+    confirms: { props: { ...flat, confirms: true } },
+    confirmsLate: { props: { ...flat, confirms: true, delay: Duration.millis(200) } },
+    several: { props: { ...flat, selectedIds: ['Detail', 'Schedule'], hiddenId: 'Detail' } },
 } as const);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
