@@ -65,7 +65,8 @@ struct BoardTests {
             let ids = start.columns.flatMap { column in column.cards.map(\.id) }
             let steps = ids.isEmpty ? [] : start.steps(for: ids[pick % ids.count])
             let outcomes = steps.map { step in cards(start.moving([ids[pick % ids.count]], to: step.destination)) }
-            #expect(outcomes.filter { $0 == nil || $0 == cards(start) } == [])
+            #expect(!outcomes.contains(nil))
+            #expect(!outcomes.contains(cards(start)))
         }
     }
 
@@ -80,7 +81,7 @@ struct BoardTests {
 }
 
 struct ReorderStepTests {
-    @Test(arguments: [(1, [[2, 1, 3]]), (2, [[2, 1, 3], [1, 3, 2]]), (3, [[1, 3, 2]]), (9, [])], [Axis.horizontal, .vertical]) func aStepMovesOnePlaceAndStopsAtTheEnds(
+    @Test(arguments: [(1, [[2, 1, 3]]), (2, [[2, 1, 3], [1, 3, 2]]), (3, [[1, 3, 2]]), (9, [])] as [(Int, [[Int]])], [Axis.horizontal, .vertical]) func aStepMovesOnePlaceAndStopsAtTheEnds(
         row: (id: Int, orders: [[Int]]), axis: Axis
     ) {
         let ids = [1, 2, 3]

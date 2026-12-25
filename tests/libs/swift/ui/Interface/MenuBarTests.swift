@@ -48,7 +48,8 @@ struct MenuBarTests {
     func badgeIsDrawnInItsOwnCornerAlone(spec: StatusItemGlyphSpec, isAtTheTop: Bool) throws {
         let drawn = try ink(of: spec)
         #expect(!drawn.isEmpty)
-        #expect(drawn.filter { pixel in pixel[0] < Int(spec.pointWidth) * 2 / 3 || (isAtTheTop ? pixel[1] > Int(spec.pointHeight) * 4 / 3 : pixel[1] < Int(spec.pointHeight) * 2 / 3) } == [])
+        let (width, height) = (Int(spec.pointWidth), Int(spec.pointHeight))
+        expectNoDifference(drawn.filter { pixel in pixel[0] < width * 2 / 3 || (isAtTheTop ? pixel[1] > height * 4 / 3 : pixel[1] < height * 2 / 3) }, [])
     }
 
     @MainActor @Test func sparklineRisesWithItsValueAndHoldsAnUnreadableOneAtTheFloor() throws {
@@ -63,7 +64,7 @@ struct MenuBarTests {
         let columns = StatusItemPixelGrid.sparklineColumnRects(values: Array(repeating: 0, count: 23) + [1], in: CGRect(x: 0, y: 0, width: 36, height: 12), scale: 2)
         expectNoDifference(columns.count, 18)
         expectNoDifference(columns.last?.height, 12)
-        #expect(columns.filter { column in column.minX * 2 != (column.minX * 2).rounded() } == [])
+        expectNoDifference(columns.filter { column in (column.minX * 2).truncatingRemainder(dividingBy: 1) != 0 }, [])
     }
 
     @MainActor @Test func leastRecentlyUsedGlyphIsDrawnAgain() {

@@ -24,15 +24,15 @@ let languageSwiftSettings: [SwiftSetting] = [
     // --- [DIAGNOSTICS]
 
     .strictMemorySafety(), .treatAllWarnings(as: .error), .treatWarning("ExplicitSendable", as: .error), .treatWarning("NoUseUnstructuredThrowingTask", as: .error),
-    .treatWarning("StrictLanguageFeatures", as: .error), .unsafeFlags(["-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"]),
+    .treatWarning("StrictLanguageFeatures", as: .error),
 
     // --- [CLANG_IMPORTER]
 
     .unsafeFlags(["-Xcc", cDialect, "-Xcc", "--system-header-prefix=Sparkle/"])
 ]
 let softDeprecations = SwiftSetting.unsafeFlags(["-warn-soft-deprecated"])
-let resourceSwiftSettings = languageSwiftSettings + [.treatWarning("UntypedThrows", as: .error)]
-let suiteSwiftSettings = languageSwiftSettings + [softDeprecations]
+let resourceSwiftSettings = languageSwiftSettings + [expressionScopes(1_000), .treatWarning("UntypedThrows", as: .error)]
+let suiteSwiftSettings = languageSwiftSettings + [expressionScopes(10_000), softDeprecations]
 let swiftSettings = resourceSwiftSettings + [softDeprecations]
 
 let suiteDependencies = ["Fixtures", "TestSupport", "CustomDump", "IssueReportingTestSupport"]
@@ -122,6 +122,8 @@ extension Package.Dependency {
     }
 }
 
+func expressionScopes(_ limit: Int) -> SwiftSetting { .unsafeFlags(["-warn-long-expression-type-checking-scopes", "\(limit)"].flatMap { ["-Xfrontend", $0] }) }
+
 func dependency(_ name: String) -> Target.Dependency { packageOf[name].map { package in .product(name: name, package: package) } ?? .target(name: name) }
 
 func library(
@@ -168,7 +170,7 @@ let exported: [(target: Target, suite: Suite?)] = [
 
     (
         library("Color", "libs/swift/graphics/Color", ["Encoding", "Algorithms", "CasePaths", "IdentifiedCollections", "MemberwiseInit", "OrderedCollections"]),
-        ["IdentifiedCollections", "OrderedCollections"]
+        ["Algorithms", "IdentifiedCollections", "OrderedCollections"]
     ),
     (
         library(

@@ -167,6 +167,8 @@ Swift and linker settings in force, each set in manifests and mirrored by its `a
 
 Groups `ExplicitSendable`, `NoUseUnstructuredThrowingTask`, and `StrictLanguageFeatures` fail in every Swift target, and `UntypedThrows` fails in every target except suites and `TestSupport`, where Swift Testing code throws untyped.
 
+Scope limits are 1,000 in library targets and 10,000 in suites and `TestSupport`, where the limit counts the code `#expect` and `#require` write around an expression. Both macros take a comparison as it is written.
+
 Targets with Swift Build resource accessors omit `-warn-soft-deprecated`, since the generated Foundation calls trigger future deprecations.
 
 Package, build, and test settings in force:

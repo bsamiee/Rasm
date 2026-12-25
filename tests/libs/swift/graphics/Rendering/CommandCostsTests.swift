@@ -1,3 +1,4 @@
+internal import CustomDump
 internal import Foundation
 internal import Synchronization
 internal import Testing
@@ -35,13 +36,13 @@ struct CommandCostsTests {
         #expect(commands.map(\.range) == [0..<1, 1..<2, 2..<3])
     }
 
-    @Test(arguments: [0.1, 1.5, 3, 7.9]) func endsACommandBeforeThePassThatWouldPassEightMilliseconds(_ cost: Double) async throws {
+    @Test(arguments: [(0.1, 1), (1.5, 8), (3, 20), (7.9, 40)]) func endsACommandBeforeThePassThatWouldPassEightMilliseconds(_ cost: Double, _ count: Int) async throws {
         let gpu = SimulatedGPU()
         _ = try await gpu.run(Self.blurs, costing: Self.milliseconds(cost))
         let commands = try await gpu.run(Self.blurs, costing: Self.milliseconds(cost))
-        #expect(commands.flatMap { Array($0.range) } == Array(Self.blurs.indices))
+        expectNoDifference(commands.flatMap(\.range), Array(Self.blurs.indices))
+        expectNoDifference(commands.count, count)
         #expect(commands.allSatisfy { $0.seconds <= 0.008_001 })
-        #expect(commands.count <= Int((40 * cost / 8).rounded(.up)) + 40 / Int(8 / cost) + 1)
     }
 
     @Test func sendsAPassOverTheTargetAloneAndNothingBesideIt() async throws {

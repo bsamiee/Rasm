@@ -33,7 +33,7 @@ private struct Screen {
 
     var strays: Set<WindowSnapshot.ID> {
         let layouts = desktop.layoutWorkspaces.values.flatMap { workspace in [workspace.layout] + workspace.undo + workspace.redo }
-        let tiled = layouts.flatMap { layout in (layout.tiling.root?.windowIDs ?? []) + Array(layout.tiling.states.keys) + layout.strip.columns.flatMap(\.members) }
+        let tiled = layouts.flatMap { layout in Set(layout.strip.columns.flatMap(\.members)).union(layout.tiling.states.keys).union(layout.tiling.root?.windowIDs ?? []) }
         let single = desktop.windowMembership.keys.map(\.self) + desktop.layoutParkedWindows + desktop.histories.keys + desktop.cycles.keys + desktop.stash.ids + desktop.pendingStashReveals
         let deferred = desktop.deferredUnstashFrames.keys.map(\.self) + desktop.deferredStashEdges.keys + desktop.zoneTabs.values.flatMap(\.windowIDs) + desktop.scratchpads.values
         let focused = [desktop.focusedWindowID].compactMap(\.self) + desktop.layoutWorkspaces.values.compactMap(\.focused)

@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import Color
 internal import CoreGraphics
 internal import CustomDump
@@ -164,7 +165,8 @@ struct PerceptualColorTests {
 
     @Test func colorsThatFitStayAsTheyAreWhenNothingIsAdjusted() {
         let levels = [0, 1.0 / 255, 0.5, 240.0 / 255, 1]
-        let surface = levels.flatMap { red in levels.flatMap { green in levels.map { blue in SIMD3(red, green, blue) } } }.filter { encoded in encoded.max() == 1 || encoded.min() < 0.01 }
+        let cube = product(product(levels, levels), levels).map { plane, blue in SIMD3(plane.0, plane.1, blue) }
+        let surface = cube.filter { encoded in encoded.max() == 1 || encoded.min() < 0.01 }
         let moved = surface.filter { encoded in !isClose(PerceptualColor(gamut: .sRGB, encoded: encoded).adjusted(in: .sRGB) { _ in }.encoded(.sRGB), encoded, within: 1e-3) }
         expectNoDifference(moved, [])
         #expect(PerceptualColor(gamut: .sRGB, encoded: SIMD3(0.2, 0.4, 0.9)).adjusted(in: .sRGB) { color in color.chroma = .greatestFiniteMagnitude }.oklch.chroma > 0.15)

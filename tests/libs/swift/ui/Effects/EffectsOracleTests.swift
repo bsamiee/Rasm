@@ -79,7 +79,7 @@ struct EffectsOracleTests {
     @Test(arguments: [EffectChain.buildExpression(FieldEffect.lightning()), .buildExpression(MediaEffect.blockGlitch()), .buildExpression(FieldEffect.lightning().limited(mix: 0.5))])
     func nothingFlashesForAPersonWhoAskedForNoFlashes(_ effect: EffectChain) {
         #expect(effect.withoutFlashes != effect)
-        #expect(effect.withoutFlashes.withoutFlashes == effect.withoutFlashes)
+        expectNoDifference(effect.withoutFlashes.withoutFlashes, effect.withoutFlashes)
         expectNoDifference(effect.withoutFlashes.resolvedPasses(context: .idle, budget: .full).map(\.id), effect.resolvedPasses(context: .idle, budget: .full).map(\.id))
         let bolt = FieldEffect.lightning().withoutFlashes
         let records = [0, 0.1, 0.35].map { time in bolt.draw(in: CGSize(width: 100, height: 100), context: EffectContext(time: time), budget: .full).record }
