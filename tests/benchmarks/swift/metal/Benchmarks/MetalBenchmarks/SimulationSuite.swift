@@ -378,9 +378,12 @@ internal enum SimulationSuite {
                 () async throws(RenderingError) in
                 let surfaces = try sharedSurfaces(resolution)
                 let session = ComputeEffectSession(device: surfaces.device)
+                let pixel: Float = 1 / Float(resolution.height)
+                let flock = ParticleSystem.Flocking(radius: 48 * pixel, separation: 1.2 * pixel * pixel, alignment: 0.7, cohesion: 0.5)
+                let others = Double(row.particles - 1)
                 let effect = ParticleSystem.ambient.with { system in
-                    system.emission = .flow(rate: Double(row.particles - 1) / Double(system.flight.lifetime.upperBound))
-                    system.flocking = row.flocking ? .init(radius: 48.0 / 1_080, separation: 1.2 / (1_080 * 1_080), alignment: 0.7, cohesion: 0.5) : nil
+                    system.emission = .flow(rate: others / Double(system.flight.lifetime.upperBound))
+                    system.flocking = row.flocking ? flock : nil
                 }
                 return WorkloadDescriptor(label: "Sim.particles", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations, evolves: true) { frame, graph throws(RenderingError) in
                     try effect.encode(destination: surfaces.output, context: EffectContext(time: Double(frame) * 0.05 + 0.1), budget: .full, session: session, into: &graph)
