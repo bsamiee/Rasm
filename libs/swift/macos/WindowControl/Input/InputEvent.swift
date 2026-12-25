@@ -91,7 +91,7 @@ struct DragHoverEvent: Hashable, Sendable {
     var isModifierDrag = false
     var nativeResize: WindowRecord?
     var multiZoneSpanningRequested = false
-    var snapPreview: EdgeSnapState?
+    var snapPreview: EdgeSnap?
     var zonePreview: ZonePreview?
     var dropTarget: DragDropTarget?
 }

@@ -61,20 +61,20 @@ struct DisplayTests {
 
     @Test func edgeSnappingUsesPhysicalCornersAndExcludesTheMenuBarFromPreviews() throws {
         let withMenuBar = Display(configuration: .init(id: 3, bounds: CGRect(x: 0, y: 0, width: 1440, height: 900)), usableBounds: CGRect(x: 0, y: 30, width: 1440, height: 870))
-        let topRight = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 1439, y: 1), on: withMenuBar))
-        expectNoDifference(topRight.action, .region(rect: WindowPlacement.gridRegion(columns: 2, rows: 2, column: 1, row: 0)))
-        expectNoDifference(topRight.activeEdge, .up)
+        let topRight = try #require(EdgeSnap(at: CGPoint(x: 1439, y: 1), on: withMenuBar))
+        expectNoDifference(topRight.region, WindowPlacement.gridRegion(columns: 2, rows: 2, column: 1, row: 0))
+        expectNoDifference(topRight.edge, .up)
 
-        let maximized = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 720, y: 10), on: withMenuBar))
-        expectNoDifference(maximized.action, .region(rect: WindowPlacement.maximize))
-        expectNoDifference(maximized.previewFrame, withMenuBar.usableBounds)
+        let maximized = try #require(EdgeSnap(at: CGPoint(x: 720, y: 10), on: withMenuBar))
+        expectNoDifference(maximized.region, WindowPlacement.gridRegion())
+        expectNoDifference(maximized.frame, withMenuBar.usableBounds)
 
-        let suppressedTop = EdgeSnapState.resolve(cursor: CGPoint(x: 720, y: 10), on: withMenuBar, policy: EdgeSnapPolicy(edges: [.left, .right, .down]))
+        let suppressedTop = EdgeSnap(at: CGPoint(x: 720, y: 10), on: withMenuBar, policy: EdgeSnap.Policy(edges: [.left, .right, .down]))
         expectNoDifference(suppressedTop, nil)
 
-        let compoundBottomLeft = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 20, y: 894), on: withMenuBar, mode: .compoundGrid(areas: CompoundSnapArea.halvesAndThirds)))
-        expectNoDifference(compoundBottomLeft.action, .region(rect: WindowPlacement.leftHalf))
-        expectNoDifference(compoundBottomLeft.activeEdge, .down)
+        let compoundBottomLeft = try #require(EdgeSnap(at: CGPoint(x: 20, y: 894), on: withMenuBar, mode: .areas(EdgeSnap.Area.halvesAndThirds)))
+        expectNoDifference(compoundBottomLeft.region, WindowPlacement.gridRegion(columns: 2))
+        expectNoDifference(compoundBottomLeft.edge, .down)
     }
 
     @Test func displaysWithoutAReadUUIDTakeOneFromTheirID() {

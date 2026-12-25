@@ -215,7 +215,7 @@ public struct StashInteractionPolicy: Hashable, Codable, Sendable {
 public struct DesktopPolicy: Hashable, Codable, Sendable {
     public static let standard = Self()
 
-    public var padding = PaddingPolicy.standard
+    public var padding = PaddingPolicy()
     public var radialMetrics = RadialMetrics.standard
     public var radialSlotCount = 8
     public var radialSlotCommands: [Int: WindowCommand] = Dictionary(

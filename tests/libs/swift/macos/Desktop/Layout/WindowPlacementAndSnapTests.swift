@@ -19,7 +19,7 @@ struct WindowPlacementAndSnapTests {
         let screen = CGRect(x: 0, y: 0, width: 1920, height: 1080)
         let target = CGRect(x: 1280, y: 0, width: 640, height: 1080)
         let region = CGRect(x: 2.0 / 3, y: 0, width: 1.0 / 3, height: 1)
-        let placement = try #require(WindowPlacement.resolve(.region(rect: region), in: screen))
+        let placement = try #require(WindowPlacement(.region(rect: region), in: screen))
         let frameMatches: Bool = placement.frame == target
         try #require(frameMatches)
         let accepted = try #require(placement.frame(accepting: size))
@@ -28,13 +28,13 @@ struct WindowPlacementAndSnapTests {
 
     @Test func alignedPlacementUsesTheRequestedAnchorPoint() throws {
         let screen = CGRect(x: 0, y: 0, width: 1920, height: 1080)
-        let aligned = try #require(WindowPlacement.resolve(.aligned(size: CGSize(width: 200, height: 100), at: CGPoint(x: 100, y: 200), alignment: CGPoint(x: 0.5, y: 1.0)), in: screen))
+        let aligned = try #require(WindowPlacement(.aligned(size: CGSize(width: 200, height: 100), at: CGPoint(x: 100, y: 200), alignment: CGPoint(x: 0.5, y: 1.0)), in: screen))
         expectNoDifference(aligned.frame, CGRect(x: 0, y: 100, width: 200, height: 100))
     }
 
     @Test func standardReasonableSizeHonorsBothRatioAndWidthLimit() throws {
         let screen = CGRect(x: 0, y: 0, width: 1920, height: 1080)
-        let reasonable = try #require(WindowPlacement.resolve(.reasonableSize, in: screen))
+        let reasonable = try #require(WindowPlacement(.reasonableSize(), in: screen))
         expectNoDifference(reasonable.frame.size, CGSize(width: 1025, height: 648))
     }
 
@@ -45,14 +45,14 @@ struct WindowPlacementAndSnapTests {
 
     @Test(arguments: Self.reasonableSizeCases) func reasonableSizeUsesInjectedPolicy(policy: (ratio: Double, maximum: CGSize), expected: CGRect) throws {
         let bounds = CGRect(x: 20, y: 40, width: 800, height: 600)
-        let reasonable = try #require(WindowPlacement.resolve(.reasonableSize, in: bounds, reasonableSize: policy))
+        let reasonable = try #require(WindowPlacement(.reasonableSize(ratio: policy.ratio, maximum: policy.maximum), in: bounds))
         expectNoDifference(reasonable.frame, expected)
     }
 
     @Test func axisMaximizeAppliesHalfGapAtBothSelectedAxisEdges() throws {
         let bounds = CGRect(x: 20, y: 40, width: 800, height: 600)
         let current = CGRect(x: 100, y: 140, width: 300, height: 180)
-        let maximized = try #require(WindowPlacement.resolve(.maximizeAxis(axis: .horizontal), in: bounds, currentFrame: current, padding: PaddingPolicy(windowGap: 20)))
+        let maximized = try #require(WindowPlacement(.maximizeAxis(axis: .horizontal), in: bounds, current: current, padding: PaddingPolicy(windowGap: 20)))
         expectNoDifference(maximized.frame, CGRect(x: 30, y: 140, width: 780, height: 180))
     }
 
@@ -62,9 +62,8 @@ struct WindowPlacementAndSnapTests {
         let bounds = CGRect(x: 20, y: 40, width: 800, height: 600)
         let current = CGRect(x: 100, y: 140, width: 300, height: 180)
         let centered = try #require(
-            WindowPlacement.resolve(
-                .custom(placement: CustomPlacement(positionMode: .anchor(anchor: .center))), in: bounds, currentFrame: current, padding: PaddingPolicy(windowGap: 20, skipInnerGapForCentering: skipGap)
-            ))
+            WindowPlacement(
+                .custom(placement: CustomPlacement(position: .anchor(anchor: .center))), in: bounds, current: current, padding: PaddingPolicy(windowGap: 20, skipInnerGapForCentering: skipGap)))
         expectNoDifference(centered.frame, expected)
     }
 
@@ -72,7 +71,7 @@ struct WindowPlacementAndSnapTests {
         let source = CGRect(x: 100, y: 20, width: 800, height: 720)
         let target = CGRect(x: 1300, y: -80, width: 1600, height: 920)
         let current = CGRect(x: 300, y: 200, width: 400, height: 360)
-        let placement = try #require(WindowPlacement.resolve(.proportional(from: source, to: target), in: target, currentFrame: current))
+        let placement = try #require(WindowPlacement(.proportional(from: source), in: target, current: current))
         expectNoDifference(placement.frame, CGRect(x: 1700, y: 150, width: 800, height: 460))
     }
 
@@ -94,7 +93,7 @@ struct WindowPlacementAndSnapTests {
             input: gen,
             perform: { x, y, w, h in
                 let rect = CGRect(x: x, y: y, width: w, height: h)
-                let frame = WindowPlacement.resolve(.region(rect: rect), in: bounds.insetBy(dx: 8, dy: 8), padding: PaddingPolicy(windowGap: 6))?.frame
+                let frame = WindowPlacement(.region(rect: rect), in: bounds.insetBy(dx: 8, dy: 8), padding: PaddingPolicy(windowGap: 6))?.frame
                 expectNoDifference(frame.map(bounds.contains), true)
             }, sourceLocation: #Testing::sourceLocation)
     }
@@ -104,7 +103,7 @@ struct WindowPlacementAndSnapTests {
     @Test func fillSelectsAnUnobstructedChannel() throws {
         let screen = CGRect(x: 0, y: 0, width: 1920, height: 1080)
         let obstacles = [CGRect(x: 0, y: 0, width: 600, height: 1080), CGRect(x: 1400, y: 0, width: 520, height: 1080)]
-        let filled = try #require(WindowPlacement.resolve(.fill(avoiding: obstacles), in: screen))
+        let filled = try #require(WindowPlacement(.fill(avoiding: obstacles), in: screen))
         expectNoDifference(filled.frame, CGRect(x: 600, y: 0, width: 800, height: 1080))
     }
 
@@ -116,10 +115,10 @@ struct WindowPlacementAndSnapTests {
         ]
         let obstacles = available.enumerated().compactMap { index, rect in mask & (1 << index) != 0 ? rect : nil }
         let minimumSize = CGSize(width: 2, height: 3)
-        let frame = WindowPlacement.resolve(.fill(avoiding: obstacles), in: bounds, padding: PaddingPolicy(windowGap: 1), minimumSize: minimumSize)?.frame
+        let frame = WindowPlacement(.fill(avoiding: obstacles), in: bounds, padding: PaddingPolicy(windowGap: 1), minimumSize: minimumSize)?.frame
         let expected = gridOracle(in: bounds, avoiding: obstacles.map { obstacle in obstacle.insetBy(dx: -1, dy: -1) })
         expectNoDifference(frame, expected)
-        let reversedFrame = WindowPlacement.resolve(.fill(avoiding: Array(obstacles.reversed())), in: bounds, padding: PaddingPolicy(windowGap: 1), minimumSize: minimumSize)?.frame
+        let reversedFrame = WindowPlacement(.fill(avoiding: Array(obstacles.reversed())), in: bounds, padding: PaddingPolicy(windowGap: 1), minimumSize: minimumSize)?.frame
         expectNoDifference(reversedFrame, expected)
     }
 
@@ -136,13 +135,13 @@ struct WindowPlacementAndSnapTests {
     @Test func fillRejectsSubpointIntersectionAndBreaksTiesByLeadingCoordinate() throws {
         let bounds = CGRect(x: -10, y: 0, width: 20, height: 12)
         let obstacle = CGRect(x: -0.125, y: 0, width: 0.25, height: 12)
-        let result = try #require(WindowPlacement.resolve(.fill(avoiding: [obstacle]), in: bounds, minimumSize: .zero))
+        let result = try #require(WindowPlacement(.fill(avoiding: [obstacle]), in: bounds, minimumSize: .zero))
         expectNoDifference(result.frame, CGRect(x: -10, y: 0, width: 9.875, height: 12))
     }
 
     @Test func emptyDisplayStillRequiresMinimumSizeForFill() {
         let bounds = CGRect(x: -10, y: 0, width: 20, height: 12)
-        expectNoDifference(WindowPlacement.resolve(.fill(avoiding: []), in: bounds, minimumSize: CGSize(width: 21, height: 1)), nil)
+        expectNoDifference(WindowPlacement(.fill(avoiding: []), in: bounds, minimumSize: CGSize(width: 21, height: 1)), nil)
     }
 
     // --- [RESIZING]
@@ -150,14 +149,14 @@ struct WindowPlacementAndSnapTests {
     @Test func legacyLeadingResizeShrinksFromTheLeadingEdge() throws {
         let screen = CGRect(x: 0, y: 0, width: 1920, height: 1080)
         let leftPinned = CGRect(x: 0, y: 0, width: 600, height: 1080)
-        let shrunkLeading = try #require(WindowPlacement.resolve(.resize(edge: .left, delta: -50, pinThreshold: 10), in: screen, currentFrame: leftPinned))
+        let shrunkLeading = try #require(WindowPlacement(.resize(edge: .left, delta: -50, pinThreshold: 10), in: screen, current: leftPinned))
         expectNoDifference(shrunkLeading.frame, CGRect(x: 50, y: 0, width: 550, height: 1080))
     }
 
     @Test func cornerResizeMovesBothSelectedEdges() throws {
         let bounds = CGRect(x: 20, y: 40, width: 800, height: 600)
         let current = CGRect(x: 100, y: 140, width: 300, height: 180)
-        let resized = try #require(WindowPlacement.resolve(.resize(edges: [.left, .down], delta: CGVector(dx: -30, dy: 50), pinThreshold: 0), in: bounds, currentFrame: current))
+        let resized = try #require(WindowPlacement(.resize(edges: [.left, .down], delta: CGVector(dx: -30, dy: 50)), in: bounds, current: current))
         expectNoDifference(resized.frame, CGRect(x: 70, y: 140, width: 330, height: 230))
     }
 
@@ -178,51 +177,51 @@ struct WindowPlacementAndSnapTests {
 
     @Test func detectsSquareThirdsAndSuppressesEdgeSnapWhenCrossingMonitorSeam() throws {
         let square = Display(unobstructed: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000)))
-        let snapped = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 1, y: 500), on: square))
-        expectNoDifference(snapped.action, .region(rect: WindowPlacement.leftThird))
+        let snapped = try #require(EdgeSnap(at: CGPoint(x: 1, y: 500), on: square))
+        expectNoDifference(snapped.region, WindowPlacement.gridRegion(columns: 3))
 
         let rightNeighbor = Display(unobstructed: .init(id: 2, bounds: CGRect(x: 1000, y: 0, width: 1000, height: 1000)))
-        let suppressed = EdgeSnapState.resolve(cursor: CGPoint(x: 999, y: 500), on: square, velocity: CGVector(dx: 700, dy: 0), otherDisplays: [rightNeighbor])
+        let suppressed = EdgeSnap(at: CGPoint(x: 999, y: 500), on: square, among: [rightNeighbor], velocity: CGVector(dx: 700, dy: 0))
         expectNoDifference(suppressed, nil)
     }
 
     @Test func fastCursorDoesNotCrossASeamOutsideTheSharedDisplaySpan() throws {
         let target = Display(unobstructed: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000)))
         let neighbor = Display(unobstructed: .init(id: 2, bounds: CGRect(x: 1000, y: 1500, width: 1000, height: 1000)))
-        let snapped = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 999, y: 500), on: target, velocity: CGVector(dx: 700, dy: 0), otherDisplays: [neighbor]))
-        expectNoDifference(snapped.action, .region(rect: WindowPlacement.rightThird))
+        let snapped = try #require(EdgeSnap(at: CGPoint(x: 999, y: 500), on: target, among: [neighbor], velocity: CGVector(dx: 700, dy: 0)))
+        expectNoDifference(snapped.region, WindowPlacement.gridRegion(columns: 3, column: 2))
     }
 
     @Test func retainedThirdHysteresisUsesInjectedPolicy() throws {
         let target = Display(unobstructed: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 1000, height: 1000)))
-        let prior = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 1, y: 500), on: target))
-        let policy = EdgeSnapPolicy(retainedCenterHysteresis: 0.40...0.64)
-        let retained = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 1, y: 630), on: target, previous: prior, policy: policy))
-        expectNoDifference(retained.action, prior.action)
-        let opposite = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 999, y: 630), on: target, previous: prior, policy: policy))
-        expectNoDifference(opposite.action, .region(rect: WindowPlacement.rightHalf))
-        let fresh = try #require(EdgeSnapState.resolve(cursor: CGPoint(x: 1, y: 630), on: target, policy: policy))
-        expectNoDifference(fresh.action, .region(rect: WindowPlacement.leftHalf))
+        let prior = try #require(EdgeSnap(at: CGPoint(x: 1, y: 500), on: target))
+        let policy = EdgeSnap.Policy(retainedCenterHysteresis: 0.40...0.64)
+        let retained = try #require(EdgeSnap(at: CGPoint(x: 1, y: 630), on: target, previous: prior, policy: policy))
+        expectNoDifference(retained.region, prior.region)
+        let opposite = try #require(EdgeSnap(at: CGPoint(x: 999, y: 630), on: target, previous: prior, policy: policy))
+        expectNoDifference(opposite.region, WindowPlacement.gridRegion(columns: 2, column: 1))
+        let fresh = try #require(EdgeSnap(at: CGPoint(x: 1, y: 630), on: target, policy: policy))
+        expectNoDifference(fresh.region, WindowPlacement.gridRegion(columns: 2))
     }
 
     @Test func snapModesDoNotCompeteAtThePhysicalEdge() throws {
         let target = Display(unobstructed: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 1200, height: 800)))
         let cursor = CGPoint(x: 600, y: 1)
-        let traditional = try #require(EdgeSnapState.resolve(cursor: cursor, on: target, mode: .edgeAndCorner))
-        expectNoDifference(traditional.action, .region(rect: WindowPlacement.maximize))
-        let compound = try #require(EdgeSnapState.resolve(cursor: cursor, on: target, mode: .compoundGrid(areas: CompoundSnapArea.halvesAndThirds)))
-        expectNoDifference(compound.previewFrame, CGRect(x: 400, y: 0, width: 400, height: 800))
-        expectNoDifference(EdgeSnapState.resolve(cursor: cursor, on: target, mode: .compoundGrid(areas: [])), nil)
-        expectNoDifference(EdgeSnapState.resolve(cursor: cursor, on: target, mode: .zones), nil)
+        let traditional = try #require(EdgeSnap(at: cursor, on: target, mode: .edgeAndCorner))
+        expectNoDifference(traditional.region, WindowPlacement.gridRegion())
+        let compound = try #require(EdgeSnap(at: cursor, on: target, mode: .areas(EdgeSnap.Area.halvesAndThirds)))
+        expectNoDifference(compound.frame, CGRect(x: 400, y: 0, width: 400, height: 800))
+        expectNoDifference(EdgeSnap(at: cursor, on: target, mode: .areas([])), nil)
+        expectNoDifference(EdgeSnap(at: cursor, on: target, mode: .zones), nil)
     }
 
     @Test(arguments: [
-        (CompoundSnapArea.fourths, CGPoint(x: 750, y: 1), CGRect(x: 600, y: 0, width: 300, height: 800)),
-        (CompoundSnapArea.sixths, CGPoint(x: 600, y: 1), CGRect(x: 400, y: 0, width: 400, height: 400)),
-        (CompoundSnapArea.eighths, CGPoint(x: 750, y: 799), CGRect(x: 600, y: 400, width: 300, height: 400))
-    ]) func compoundCatalogsSnapToTheirGridCell(areas: [CompoundSnapArea], cursor: CGPoint, expected: CGRect) throws {
+        (EdgeSnap.Area.grid(columns: 4), CGPoint(x: 750, y: 1), CGRect(x: 600, y: 0, width: 300, height: 800)),
+        (EdgeSnap.Area.grid(columns: 3, rows: 2), CGPoint(x: 600, y: 1), CGRect(x: 400, y: 0, width: 400, height: 400)),
+        (EdgeSnap.Area.grid(columns: 4, rows: 2), CGPoint(x: 750, y: 799), CGRect(x: 600, y: 400, width: 300, height: 400))
+    ]) func compoundCatalogsSnapToTheirGridCell(areas: [EdgeSnap.Area], cursor: CGPoint, expected: CGRect) throws {
         let target = Display(unobstructed: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 1200, height: 800)))
-        let snap = try #require(EdgeSnapState.resolve(cursor: cursor, on: target, mode: .compoundGrid(areas: areas)))
-        expectNoDifference(snap.previewFrame, expected)
+        let snap = try #require(EdgeSnap(at: cursor, on: target, mode: .areas(areas)))
+        expectNoDifference(snap.frame, expected)
     }
 }

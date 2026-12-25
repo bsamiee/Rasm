@@ -236,7 +236,7 @@ extension [QueryParameter: String] {
             try .place(
                 action: .custom(
                     placement: CustomPlacement(
-                        positionMode: .anchor(anchor: value(.anchor, default: .center)), sizeMode: .fixed(size: CGSize(width: value(.width) as Double, height: value(.height) as Double)))))
+                        position: .anchor(anchor: value(.anchor, default: .center)), size: .fixed(size: CGSize(width: value(.width) as Double, height: value(.height) as Double)))))
         case let id:
             switch WindowCommandEntity.catalog.first(where: { entity in entity.id == id }) {
             case let entity?: entity.command

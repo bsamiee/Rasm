@@ -69,10 +69,7 @@ extension DesktopState {
             locate(target).flatMap { window, current in
                 selector.destination(from: current.id, in: displays, order: policy.displayOrder, wraps: policy.wrapDisplays).flatMap { display in
                     display.id == current.id
-                        ? nil
-                        : placement(of: .proportional(from: current.paddedBounds(using: policy.padding), to: display.paddedBounds(using: policy.padding)), for: window, on: display).map { moved in
-                            place(window.id, at: moved, on: display)
-                        }
+                        ? nil : placement(of: .proportional(from: current.paddedBounds(using: policy.padding)), for: window, on: display).map { moved in place(window.id, at: moved, on: display) }
                 }
             } ?? []
         case .space(.next): switchNativeSpace(.next)
@@ -134,7 +131,7 @@ extension DesktopState {
         switch command {
         case .place(let action): placement(of: action, for: window, on: display)
         case .custom(_, let custom): placement(of: .custom(placement: custom), for: window, on: display)
-        case .snapEdge(let edge): placement(of: .region(rect: WindowPlacement.maximize.divided(atDistance: 0.5, from: edge.rectEdge).slice), for: window, on: display)
+        case .snapEdge(let edge): placement(of: .region(rect: WindowPlacement.gridRegion().divided(atDistance: 0.5, from: edge.rectEdge).slice), for: window, on: display)
         case .initial: ledger.initialFrame(for: window.id, mappedTo: display).map { frame in WindowPlacement(frame: frame, bounds: display.usableBounds) }
         default: nil
         }
@@ -142,8 +139,8 @@ extension DesktopState {
 
     func placement(of action: WindowAction, for window: WindowSnapshot, on display: Display) -> WindowPlacement? {
         let placed: WindowAction = action == .fill(avoiding: []) ? .fill(avoiding: neighbors(on: display, in: window.spaceID).filter { other in other.id != window.id }.map(\.frame)) : action
-        return WindowPlacement.resolve(
-            placed, inWorkArea: display.paddedBounds(using: policy.padding), currentFrame: window.frame, initialFrame: ledger.initialFrame(for: window.id, mappedTo: display), padding: policy.padding,
+        return WindowPlacement(
+            placed, in: display.paddedBounds(using: policy.padding), current: window.frame, initial: ledger.initialFrame(for: window.id, mappedTo: display), padding: policy.padding,
             minimumSize: policy.minimumWindowSize)
     }
 

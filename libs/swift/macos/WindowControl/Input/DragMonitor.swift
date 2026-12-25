@@ -23,8 +23,8 @@ enum DragInput: Sendable {
 public struct DragMonitorPolicy: Codable, Equatable, Sendable {
     public static let `default` = Self()
 
-    public var snapMode = SnapMode.edgeAndCorner
-    public var snapPolicy = EdgeSnapPolicy.standard
+    public var snapMode = EdgeSnap.Mode.edgeAndCorner
+    public var snapPolicy = EdgeSnap.Policy()
     public var enableZoneSnap = true
     public var enableMultiZoneSpanning = false
     public var stackAtCenter = false
@@ -126,7 +126,7 @@ struct DragMonitor: Sendable {
     private struct Drag: Sendable {
         let origin: DragSample
         let latest: DragSample
-        let targets: (snap: EdgeSnapState?, drop: DropZone?, anchor: (displayID: Display.ID, index: Int)?)?
+        let targets: (snap: EdgeSnap?, drop: DropZone?, anchor: (displayID: Display.ID, index: Int)?)?
 
         var observesNativeMovement: Bool { !origin.isModifierDrag && targets != nil }
 
@@ -210,9 +210,7 @@ struct DragMonitor: Sendable {
                 }
             }
             let snap = (precedence == .preferred && drop != nil ? nil : display).flatMap { display in
-                EdgeSnapState.resolve(
-                    cursor: cursor, on: display, mode: policy.snapMode, velocity: velocity, otherDisplays: displays.filter { other in other.id != display.id }, previous: targets?.snap,
-                    policy: policy.snapPolicy)
+                EdgeSnap(at: cursor, on: display, among: displays, velocity: velocity, previous: targets?.snap, mode: policy.snapMode, policy: policy.snapPolicy)
             }
             let nativeResize: WindowRecord? =
                 switch (origin.dragKind, origin.isModifierDrag, sample.outcome) {

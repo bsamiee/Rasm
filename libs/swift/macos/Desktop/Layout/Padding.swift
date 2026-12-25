@@ -19,28 +19,23 @@ internal import MemberwiseInit
 }
 
 @MemberwiseInit(.public) public struct PaddingPolicy: Hashable, Codable, Sendable {
-    public static let standard = Self()
-
-    @Init(default: PaddingInsets.zero) public let outer: PaddingInsets
-    @Init(default: 0.0) public let externalBar: Double
-    @Init(default: 0.0) public let windowGap: Double
-    @Init(default: false) public let ignoreNotch: Bool
-    @Init(default: 0.0) public let minimumDiagonalInches: Double
-    @Init(default: 50.0...250.0) public let stageManagerStrip: ClosedRange<Double>
-    @Init(default: true) public let skipInnerGapForCentering: Bool
+    public var outer: PaddingInsets = .zero
+    public var externalBar: Double = 0
+    public var windowGap: Double = 0
+    public var ignoreNotch: Bool = false
+    public var minimumDiagonalInches: Double = 0
+    public var stageManagerStrip: Double = 190
+    public var skipInnerGapForCentering: Bool = true
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Display {
-    public func paddedBounds(using policy: PaddingPolicy, stageManager: (edge: DisplayDirection, width: Double)? = nil) -> CGRect {
+    public func paddedBounds(using policy: PaddingPolicy = PaddingPolicy()) -> CGRect {
         let base = policy.ignoreNotch ? bounds : usableBounds
-        let strip = { (side: DisplayDirection) -> Double in
-            stageManager.map { manager in manager.edge == side ? min(max(manager.width, policy.stageManagerStrip.lowerBound), policy.stageManagerStrip.upperBound) : 0 } ?? 0
-        }
+        let strip = { (edge: DisplayDirection) in edge == stageManagerEdge ? policy.stageManagerStrip : 0 }
         return diagonalInches >= policy.minimumDiagonalInches
-            ? PaddingInsets(
-                top: policy.outer.top + policy.externalBar + strip(.up), bottom: policy.outer.bottom + strip(.down), left: policy.outer.left + strip(.left), right: policy.outer.right + strip(.right)
-            ).insetting(base) : base
+            ? PaddingInsets(top: policy.outer.top + policy.externalBar, bottom: policy.outer.bottom, left: policy.outer.left + strip(.left), right: policy.outer.right + strip(.right)).insetting(base)
+            : base
     }
 }

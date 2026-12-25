@@ -455,8 +455,7 @@ extension DesktopState {
                 switch sourceDisplay {
                 case _ where !relocating: window.frame
                 case let original?:
-                    WindowPlacement.resolve(
-                        .proportional(from: original.usableBounds, to: target.usableBounds), in: target.usableBounds, currentFrame: window.frame, minimumSize: policy.minimumWindowSize)?.frame
+                    WindowPlacement(.proportional(from: original.usableBounds), in: target.usableBounds, current: window.frame, minimumSize: policy.minimumWindowSize)?.frame
                         ?? window.frame.clamped(to: target.usableBounds, minSize: policy.minimumWindowSize)
                 case nil: window.frame.clamped(to: target.usableBounds, minSize: policy.minimumWindowSize)
                 }

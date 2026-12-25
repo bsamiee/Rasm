@@ -6,10 +6,10 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct ZonePreviewHandle: Sendable {
-    public let update: @MainActor @Sendable (CGRect, EdgeSnapState) -> Void
+    public let update: @MainActor @Sendable (CGRect, EdgeSnap) -> Void
     public let dismiss: @MainActor @Sendable () -> Void
 
-    public init(update: @escaping @MainActor @Sendable (CGRect, EdgeSnapState) -> Void, dismiss: @escaping @MainActor @Sendable () -> Void) {
+    public init(update: @escaping @MainActor @Sendable (CGRect, EdgeSnap) -> Void, dismiss: @escaping @MainActor @Sendable () -> Void) {
         self.update = update
         self.dismiss = dismiss
     }
@@ -20,7 +20,7 @@ public struct ZonePreviewHandle: Sendable {
         weak var window: NSWindow?
         let initialOrigin: CGPoint
         let dragOrigin: CGPoint
-        var snap: EdgeSnapState?
+        var snap: EdgeSnap?
         var preview: Preview?
     }
 
@@ -31,10 +31,10 @@ public struct ZonePreviewHandle: Sendable {
 
     public static let defaultMinimumDragDistance: CGFloat = 1
 
-    public var policy: EdgeSnapPolicy
-    public var previewPresenter: (@MainActor @Sendable (CGRect, EdgeSnapState) -> ZonePreviewHandle?)?
+    public var policy: EdgeSnap.Policy
+    public var previewPresenter: (@MainActor @Sendable (CGRect, EdgeSnap) -> ZonePreviewHandle?)?
     public var previewOrigin: (@MainActor () -> CGPoint)?
-    public var acceptSnap: (@MainActor (CGRect, EdgeSnapState) -> Void)?
+    public var acceptSnap: (@MainActor (CGRect, EdgeSnap) -> Void)?
 
     private let dragSession: Drag.Session
     private var move: Move?
@@ -45,8 +45,9 @@ public struct ZonePreviewHandle: Sendable {
     }()
 
     public init(
-        policy: EdgeSnapPolicy = .standard, minimumDragDistance: CGFloat = defaultMinimumDragDistance, previewPresenter: (@MainActor @Sendable (CGRect, EdgeSnapState) -> ZonePreviewHandle?)? = nil,
-        previewOrigin: (@MainActor () -> CGPoint)? = nil, acceptSnap: (@MainActor (CGRect, EdgeSnapState) -> Void)? = nil
+        policy: EdgeSnap.Policy = EdgeSnap.Policy(), minimumDragDistance: CGFloat = defaultMinimumDragDistance,
+        previewPresenter: (@MainActor @Sendable (CGRect, EdgeSnap) -> ZonePreviewHandle?)? = nil, previewOrigin: (@MainActor () -> CGPoint)? = nil,
+        acceptSnap: (@MainActor (CGRect, EdgeSnap) -> Void)? = nil
     ) {
         self.policy = policy
         self.dragSession = Drag.Session(configuration: Drag.Configuration(minimumDistance: minimumDragDistance, cancelsOnEscape: true))
@@ -160,19 +161,18 @@ public struct ZonePreviewHandle: Sendable {
         }
     }
 
-    private func snap(for sample: Drag.Sample, previous: EdgeSnapState?) -> (EdgeSnapState, CGRect)? {
+    private func snap(for sample: Drag.Sample, previous: EdgeSnap?) -> (EdgeSnap, CGRect)? {
         let displays = Desktop.Display.screens().filter(\.isUsable)
         return Display.containing(sample.location, in: displays, previous: previous?.displayID, velocity: sample.velocity).flatMap { display in
-            let others = displays.filter { $0.id != display.id }
-            return EdgeSnapState.resolve(cursor: sample.location, on: display, velocity: sample.velocity, otherDisplays: others, previous: previous, policy: policy).map { snap in
-                (snap, snap.previewFrame.applying(.quartzToAppKit).pixelAligned(scale: display.scale))
+            EdgeSnap(at: sample.location, on: display, among: displays, velocity: sample.velocity, previous: previous, policy: policy).map { snap in
+                (snap, snap.frame.applying(.quartzToAppKit).pixelAligned(scale: display.scale))
             }
         }
     }
 
     // --- [PREVIEW]
 
-    private func showPreview(frame: CGRect, snap: EdgeSnapState) {
+    private func showPreview(frame: CGRect, snap: EdgeSnap) {
         switch move?.preview {
         case .custom(let handle): handle.update(frame, snap)
         case .fallback: fallbackPreviewPanel.show(at: .frame(frame))
@@ -205,13 +205,13 @@ private struct DefaultZonePreviewView: View {
 }
 
 public struct WindowSnapHandleView: NSViewRepresentable {
-    private let policy: EdgeSnapPolicy
-    private let previewPresenter: (@MainActor @Sendable (CGRect, EdgeSnapState) -> ZonePreviewHandle?)?
-    private let acceptSnap: (@MainActor (CGRect, EdgeSnapState) -> Void)?
+    private let policy: EdgeSnap.Policy
+    private let previewPresenter: (@MainActor @Sendable (CGRect, EdgeSnap) -> ZonePreviewHandle?)?
+    private let acceptSnap: (@MainActor (CGRect, EdgeSnap) -> Void)?
 
     public init(
-        policy: EdgeSnapPolicy = .standard, previewPresenter: (@MainActor @Sendable (CGRect, EdgeSnapState) -> ZonePreviewHandle?)? = nil,
-        acceptSnap: (@MainActor (CGRect, EdgeSnapState) -> Void)? = nil
+        policy: EdgeSnap.Policy = EdgeSnap.Policy(), previewPresenter: (@MainActor @Sendable (CGRect, EdgeSnap) -> ZonePreviewHandle?)? = nil,
+        acceptSnap: (@MainActor (CGRect, EdgeSnap) -> Void)? = nil
     ) {
         self.policy = policy
         self.previewPresenter = previewPresenter

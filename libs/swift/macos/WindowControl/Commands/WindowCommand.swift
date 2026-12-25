@@ -202,7 +202,7 @@ public struct GridCell: Hashable, Codable, Sendable {
     case inset(margin: Double)
     case maximizeAxis(axis: LayoutAxis)
     case edgeBand(edge: DisplayDirection, fraction: Double)
-    case anchor(anchor: CustomAnchor)
+    case anchor(anchor: CustomPlacement.Anchor)
     case reasonableSize
     case fill
     case scale(axis: LayoutAxis, factor: Double)
@@ -287,14 +287,14 @@ public struct GridCell: Hashable, Codable, Sendable {
     public var action: WindowAction {
         switch self {
         case .grid(let cell): .region(rect: cell.region)
-        case .maximize: .region(rect: WindowPlacement.maximize)
+        case .maximize: .region(rect: WindowPlacement.gridRegion())
         case .inset(let margin): .region(rect: Self.insetRegion(margin: margin))
         case .maximizeAxis(let axis): .maximizeAxis(axis: axis)
-        case .edgeBand(let edge, let fraction): .region(rect: WindowPlacement.maximize.divided(atDistance: min(max(fraction, 0), 1), from: edge.rectEdge).slice)
-        case .anchor(let anchor): .custom(placement: CustomPlacement(positionMode: .anchor(anchor: anchor)))
-        case .reasonableSize: .reasonableSize
+        case .edgeBand(let edge, let fraction): .region(rect: WindowPlacement.gridRegion().divided(atDistance: min(max(fraction, 0), 1), from: edge.rectEdge).slice)
+        case .anchor(let anchor): .custom(placement: CustomPlacement(position: .anchor(anchor: anchor)))
+        case .reasonableSize: .reasonableSize()
         case .fill: .fill(avoiding: [])
-        case .scale(let axis, let factor): .scale(axes: [axis], factor: factor, minimum: nil)
+        case .scale(let axis, let factor): .scale(axes: [axis], factor: factor)
         }
     }
 
@@ -428,26 +428,25 @@ extension WindowAction {
         case .resize(let edges, let delta, let threshold): .resize(edges: edges, delta: CGVector(dx: -delta.dx, dy: -delta.dy), pinThreshold: threshold)
         case .adjustSize(let axis, let delta, let threshold): .adjustSize(axis: axis, delta: -delta, pinThreshold: threshold)
         case .scale(let axes, let factor, let minimum) where factor > 0: .scale(axes: axes, factor: 1 / factor, minimum: minimum)
-        case .proportional(let source, let target): .proportional(from: target, to: source)
         case .custom(let placement): placement.opposite.map { .custom(placement: $0) }
-        case .aligned, .reasonableSize, .maximizeAxis, .scale, .fill: nil
+        case .aligned, .reasonableSize, .maximizeAxis, .scale, .proportional, .fill: nil
         }
     }
 }
 
 extension CustomPlacement {
     fileprivate var opposite: Self? {
-        switch positionMode {
-        case .anchor(let anchor): anchor.opposite.map { Self(positionMode: .anchor(anchor: $0), sizeMode: sizeMode, unit: unit) }
+        switch position {
+        case .anchor(let anchor): anchor.opposite.map { Self(position: .anchor(anchor: $0), size: size, unit: unit) }
         case .coordinates: nil
         }
     }
 }
 
-extension CustomAnchor {
+extension CustomPlacement.Anchor {
     fileprivate var opposite: Self? {
-        let reflected = CGPoint(x: 1 - traits.unit.x, y: 1 - traits.unit.y)
-        return Self.allCases.first { anchor in anchor != self && anchor.traits.unit == reflected }
+        let reflected = CGPoint(x: 1 - unit.x, y: 1 - unit.y)
+        return Self.allCases.first { anchor in anchor != self && anchor.unit == reflected }
     }
 }
 

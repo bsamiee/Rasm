@@ -157,7 +157,7 @@ struct ZonePreviewEntrance {
 
     public func makeSnapPresenter(
         cursorLocation: @escaping @MainActor () -> CGPoint = { NSEvent.mouseLocation }, window: @escaping @MainActor () -> NSWindow? = { nil }
-    ) -> @MainActor @Sendable (CGRect, EdgeSnapState) -> ZonePreviewHandle? {
+    ) -> @MainActor @Sendable (CGRect, EdgeSnap) -> ZonePreviewHandle? {
         let handle = ZonePreviewHandle(
             update: { [self] frame, snap in
                 let zone = frame.applying(.quartzToAppKit)

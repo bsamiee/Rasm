@@ -42,7 +42,7 @@ extension DesktopState {
             }
             return zoned
                 ?? relocation.flatMap { display in
-                    WindowPlacement.resolve(PlacementPreset.center.action, in: display.usableBounds, currentFrame: window.frame, minimumSize: policy.minimumWindowSize).map { centered in
+                    WindowPlacement(PlacementPreset.center.action, in: display.usableBounds, current: window.frame, minimumSize: policy.minimumWindowSize).map { centered in
                         place(window.id, at: centered, on: display)
                     }
                 }
@@ -151,8 +151,7 @@ extension DesktopState {
             switch (zoneFrame(on: display, selecting: { _ in rememberedZones(for: window, on: surfaceKey(for: display)) }), previous[window.displayID]) {
             case (let zoned?, _): zoned.frame
             case (nil, let prior?) where prior.bounds != display.bounds || prior.usableBounds != display.usableBounds:
-                WindowPlacement.resolve(.proportional(from: prior.usableBounds, to: display.usableBounds), in: display.usableBounds, currentFrame: window.frame, minimumSize: policy.minimumWindowSize)?
-                    .frame
+                WindowPlacement(.proportional(from: prior.usableBounds), in: display.usableBounds, current: window.frame, minimumSize: policy.minimumWindowSize)?.frame
             case (nil, _) where !previous.values.contains(where: { prior in prior.uuid == display.uuid }) || !display.bounds.intersects(window.frame):
                 window.frame.clamped(to: display.usableBounds, minSize: policy.minimumWindowSize)
             case (nil, _): nil

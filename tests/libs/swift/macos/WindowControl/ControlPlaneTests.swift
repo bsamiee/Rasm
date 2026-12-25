@@ -32,7 +32,7 @@ private struct SocketReply<Result: Decodable>: Decodable {
         let router = { (text: String) throws in try WindowControlRequest(#require(URL(string: text)), scheme: "myapp-wm") }
 
         let leftHalf = try router("myapp-wm://left-half")
-        expectNoDifference(leftHalf, .execute(command: .place(action: .region(rect: WindowPlacement.leftHalf)), target: .focused))
+        expectNoDifference(leftHalf, .execute(command: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2))), target: .focused))
 
         let fill = try router("myapp-wm://fill?target=cursor:120,340")
         expectNoDifference(fill, .execute(command: .place(action: .fill(avoiding: [])), target: .underCursor(point: CGPoint(x: 120, y: 340))))
@@ -92,7 +92,8 @@ private struct SocketReply<Result: Decodable>: Decodable {
     }
 
     @Test func encodedPlacementPairRoutesThroughTheCommandURL() throws {
-        let command = WindowCommand.paired(primary: .place(action: .region(rect: WindowPlacement.leftHalf)), opposite: .place(action: .region(rect: WindowPlacement.rightHalf)))
+        let command = WindowCommand.paired(
+            primary: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2))), opposite: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2, column: 1))))
         let payload = String(decoding: try JSONEncoder().encode(command), as: UTF8.self)
         let url = try #require(URL(string: "desktop://command")).appending(queryItems: [URLQueryItem(name: "command", value: payload)])
         expectNoDifference(try WindowControlRequest(url, scheme: "desktop"), .execute(command: command))
@@ -128,12 +129,12 @@ private struct SocketReply<Result: Decodable>: Decodable {
         let (pauses, pause) = Call<Duration, Void>.held()
         let controller = WindowController(stateDirectory: nil, initialState: initialState, layoutPersistence: persistence, effects: effects, clock: HeldClock(pause: pause))
 
-        let summary = try await controller.execute(.place(action: .region(rect: WindowPlacement.maximize)))
+        let summary = try await controller.execute(.place(action: .region(rect: WindowPlacement.gridRegion())))
         expectNoDifference(summary.focusedWindowID, 77)
         expectNoDifference(summary.resolvedWindowID, 77)
         let written = recordedFrames.withLock { log in log }
         let usableBounds = DesktopFixtures.primaryDisplay.usableBounds
-        let placement = WindowPlacement.resolve(.region(rect: WindowPlacement.maximize), in: usableBounds)
+        let placement = WindowPlacement(.region(rect: WindowPlacement.gridRegion()), in: usableBounds)
         let before = try #require(initialState.windows[77])
         expectNoDifference(summary.frames, [WindowFrameChange(windowID: 77, previous: before.frame, requested: usableBounds, achieved: usableBounds)])
         expectNoDifference(written, [FrameWriteRequest(windowID: 77, pid: 700, targetFrame: usableBounds, lane: .ordinary, placement: placement)])
@@ -166,7 +167,7 @@ private struct SocketReply<Result: Decodable>: Decodable {
     @Test func windowControllerExecutesAndSnapshotsDesktop() async throws {
         let controller = WindowController(initialState: DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 88)]), effects: { _ in })
 
-        let summary = try await controller.execute(.place(action: .region(rect: WindowPlacement.leftHalf)))
+        let summary = try await controller.execute(.place(action: .region(rect: WindowPlacement.gridRegion(columns: 2))))
         expectNoDifference(summary.focusedWindowID, 88)
 
         let snapshot = await controller.snapshot
@@ -242,7 +243,7 @@ private struct SocketReply<Result: Decodable>: Decodable {
 
     @Test(arguments: Self.namedPresetCases) func namedPresetResolvesToItsDeclaredGridCell(id: String, expected: CGRect) throws {
         let entry = try #require(PlacementPreset.catalog.first { $0.id == id })
-        let placement = try #require(WindowPlacement.resolve(entry.preset.action, in: CGRect(x: 0, y: 0, width: 720, height: 600)))
+        let placement = try #require(WindowPlacement(entry.preset.action, in: CGRect(x: 0, y: 0, width: 720, height: 600)))
         expectNoDifference(placement.frame, expected)
     }
 

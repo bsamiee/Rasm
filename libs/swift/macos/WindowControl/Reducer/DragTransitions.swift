@@ -49,7 +49,7 @@ struct DragSession: Equatable, Sendable {
         let snap = event.snapPreview.flatMap { snap in
             state.windows[windowID].flatMap { window in
                 (state.display(id: snap.displayID) ?? state.display(for: window)).flatMap { display in
-                    state.placement(of: snap.action, for: window, on: display).map { placement in Target.place(placement, across: [placement.frame], zones: [], on: display) }
+                    state.placement(of: .region(rect: snap.region), for: window, on: display).map { placement in Target.place(placement, across: [placement.frame], zones: [], on: display) }
                 }
             }
         }
@@ -107,9 +107,7 @@ struct DragSession: Equatable, Sendable {
                     let bounds = display.paddedBounds(using: state.policy.padding)
                     let proposed =
                         observed
-                        ?? origins[windowID].flatMap { origin in
-                            WindowPlacement.resolve(.resize(edges: edges, delta: delta, pinThreshold: 0), inWorkArea: bounds, currentFrame: origin, minimumSize: minima[windowID] ?? base)?.frame
-                        }
+                        ?? origins[windowID].flatMap { origin in WindowPlacement(.resize(edges: edges, delta: delta), in: bounds, current: origin, minimumSize: minima[windowID] ?? base)?.frame }
                     let frames =
                         observed != nil && observed == origins[windowID]
                         ? origins

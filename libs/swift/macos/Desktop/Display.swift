@@ -5,6 +5,7 @@ public import CoreGraphics
 public import Foundation
 internal import Host
 internal import MemberwiseInit
+internal import Synchronization
 public import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -125,30 +126,7 @@ public struct MenuBarClearance: Hashable, Sendable {
         }
     }
 
-    package enum StageManager: Hashable, Sendable {
-        case off
-        case shown(DisplayDirection)
-        case hidden(DisplayDirection)
-
-        package static func current() -> Self {
-            let manager = UserDefaults(suiteName: "com.apple.WindowManager")
-            let side: DisplayDirection =
-                switch UserDefaults(suiteName: "com.apple.dock")?.string(forKey: "orientation").flatMap(DisplayDirection.init(rawValue:)) {
-                case .left: .right
-                case .right, .up, .down, nil: .left
-                }
-            let edge: DisplayDirection? = manager?.bool(forKey: "GloballyEnabled") == true ? side : nil
-            return edge.map { edge in manager?.bool(forKey: "AutoHide") == true ? .hidden(edge) : .shown(edge) } ?? .off
-        }
-
-        package func strip(width: Double) -> (edge: DisplayDirection, width: Double)? {
-            switch self {
-            case .shown(let edge): (edge, width)
-            case .off, .hidden: nil
-            }
-        }
-    }
-
+    fileprivate static let windowManager = Mutex(UserDefaults(suiteName: "com.apple.WindowManager"))
     private static let reconfiguration = Broadcast<Void>()
 
     public let configuration: Configuration
@@ -156,9 +134,14 @@ public struct MenuBarClearance: Hashable, Sendable {
     public let safeAreaInsets: PaddingInsets
     public let notch: CGRect?
     public let bezelRadii: BezelRadii
+    public let stageManagerEdge: DisplayDirection?
 
-    public init(configuration: Configuration, usableBounds: CGRect, safeAreaInsets: PaddingInsets = .zero, notch: CGRect? = nil, bezelRadii: BezelRadii = .zero) {
-        (self.configuration, self.usableBounds, self.safeAreaInsets, self.notch, self.bezelRadii) = (configuration, usableBounds, safeAreaInsets, notch, bezelRadii)
+    public init(
+        configuration: Configuration, usableBounds: CGRect, safeAreaInsets: PaddingInsets = .zero, notch: CGRect? = nil, bezelRadii: BezelRadii = .zero, stageManagerEdge: DisplayDirection? = nil
+    ) {
+        (self.configuration, self.usableBounds, self.safeAreaInsets, self.notch, self.bezelRadii, self.stageManagerEdge) = (
+            configuration, usableBounds, safeAreaInsets, notch, bezelRadii, stageManagerEdge
+        )
     }
 
     public init(unobstructed configuration: Configuration) { self.init(configuration: configuration, usableBounds: configuration.bounds) }
@@ -176,7 +159,13 @@ public struct MenuBarClearance: Hashable, Sendable {
     public static func reconfigurations() throws(DesktopError) -> AsyncStream<Void> {
         try reconfiguration.stream(bufferingPolicy: .bufferingNewest(1)) { () throws(DesktopError) in
             try unsafe CGDisplayRegisterReconfigurationCallback(reconfigured, nil).checked(.reconfigurationCallback) {
-                { @Sendable in _ = unsafe CGDisplayRemoveReconfigurationCallback(reconfigured, nil) }
+                let strip = windowManager.withLock { manager in
+                    [\UserDefaults.stageManagerIsOn, \.stageManagerHidesStrip].compactMap { key in manager?.observe(key) { _, _ in reconfiguration.yield(()) } }
+                }
+                return { @Sendable in
+                    strip.forEach { observation in observation.invalidate() }
+                    _ = unsafe CGDisplayRemoveReconfigurationCallback(reconfigured, nil)
+                }
             }
         }
     }
@@ -207,7 +196,23 @@ extension NSScreen {
             return bounds.isFiniteNonEmpty && bounds.size == frame.size && usable.isFiniteNonEmpty
                 ? Display(
                     configuration: configuration, usableBounds: usable, safeAreaInsets: PaddingInsets(top: safe.top, bottom: safe.bottom, left: safe.left, right: safe.right),
-                    notch: cutout.map { span in CGRect(x: span.lowerBound, y: bounds.minY, width: span.upperBound - span.lowerBound, height: safe.top) }, bezelRadii: bezelRadii) : nil
+                    notch: cutout.map { span in CGRect(x: span.lowerBound, y: bounds.minY, width: span.upperBound - span.lowerBound, height: safe.top) }, bezelRadii: bezelRadii,
+                    stageManagerEdge: Display.windowManager.withLock { manager in manager?.stageManagerEdge }) : nil
+        }
+    }
+}
+
+extension UserDefaults {
+    @objc(GloballyEnabled) fileprivate dynamic var stageManagerIsOn: Bool { bool(forKey: "GloballyEnabled") }
+    @objc(AutoHide) fileprivate dynamic var stageManagerHidesStrip: Bool { bool(forKey: "AutoHide") }
+
+    fileprivate var stageManagerEdge: DisplayDirection? {
+        switch (stageManagerIsOn && !stageManagerHidesStrip, UserDefaults(suiteName: "com.apple.dock")?.string(forKey: "orientation"), Locale.current.language.characterDirection) {
+        case (false, _, _): nil
+        case (true, "left", _): .right
+        case (true, "right", _): .left
+        case (true, _, .rightToLeft): .right
+        case (true, _, _): .left
         }
     }
 }

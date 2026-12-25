@@ -64,12 +64,13 @@ struct DisplaySelectorTests {
         expectNoDifference(Display.stackTarget(for: frame, in: [main, other], minimumOverlapFraction: 0.4)?.id, main.id)
     }
 
-    @Test func appliesPaddingPolicyStageManagerStripClampAndNotchGate() {
-        let notched = Display(
-            configuration: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 1728, height: 1117), diagonalInches: 16.2, isMain: true, isBuiltIn: true),
-            usableBounds: CGRect(x: 0, y: 38, width: 1728, height: 1079))
-        let policy = PaddingPolicy(outer: PaddingInsets(top: 10, bottom: 10, left: 12, right: 12), externalBar: 20, windowGap: 8, ignoreNotch: false, minimumDiagonalInches: 14)
-        let padded = notched.paddedBounds(using: policy, stageManager: (.left, 500))
-        expectNoDifference(padded, CGRect(x: 262, y: 68, width: 1454, height: 1039))
+    @Test(arguments: [
+        (DisplayDirection?.none, CGRect(x: 12, y: 68, width: 1704, height: 1039)), (.left, CGRect(x: 212, y: 68, width: 1504, height: 1039)), (.right, CGRect(x: 12, y: 68, width: 1504, height: 1039))
+    ]) func paddingLeavesTheStageManagerStripOnTheEdgeThatShowsIt(edge: DisplayDirection?, expected: CGRect) {
+        let display = Display(
+            configuration: .init(id: 1, bounds: CGRect(x: 0, y: 0, width: 1728, height: 1117), diagonalInches: 16.2), usableBounds: CGRect(x: 0, y: 38, width: 1728, height: 1079),
+            stageManagerEdge: edge)
+        let policy = PaddingPolicy(outer: PaddingInsets(top: 10, bottom: 10, left: 12, right: 12), externalBar: 20, minimumDiagonalInches: 14, stageManagerStrip: 200)
+        expectNoDifference(display.paddedBounds(using: policy), expected)
     }
 }

@@ -21,10 +21,10 @@ struct WindowControlReducerTests {
         let initialFrame = CGRect(x: 200, y: 180, width: 700, height: 500)
         var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 1, frame: initialFrame)])
 
-        let snapEffects = state.reduce(.execute(command: .place(action: .region(rect: WindowPlacement.leftHalf)), target: .focused))
+        let snapEffects = state.reduce(.execute(command: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2))), target: .focused))
         let expectedLeft = CGRect(x: 0, y: 40, width: 960, height: 1_040)
         expectNoDifference(state.windows[1]?.frame, expectedLeft)
-        let placement = WindowPlacement.resolve(.region(rect: WindowPlacement.leftHalf), in: DesktopFixtures.primaryDisplay.usableBounds)
+        let placement = WindowPlacement(.region(rect: WindowPlacement.gridRegion(columns: 2)), in: DesktopFixtures.primaryDisplay.usableBounds)
         #expect(snapEffects.contains(.writeFrames([FrameWriteRequest(windowID: 1, pid: 100, targetFrame: expectedLeft, lane: .ordinary, placement: placement)])))
         #expect(snapEffects.contains { effect in effect.is(\.presentFocusBorder) })
 
@@ -33,7 +33,7 @@ struct WindowControlReducerTests {
         #expect(undoEffects.contains(.writeFrames([FrameWriteRequest(windowID: 1, pid: 100, targetFrame: initialFrame, lane: .ordinary)])))
         #expect(undoEffects.contains { effect in effect.is(\.presentFocusBorder) })
 
-        _ = state.reduce(.execute(command: .place(action: .region(rect: WindowPlacement.rightHalf))))
+        _ = state.reduce(.execute(command: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2, column: 1)))))
         _ = state.reduce(.execute(command: .initial))
         expectNoDifference(state.windows[1]?.frame, initialFrame)
     }
@@ -43,8 +43,10 @@ struct WindowControlReducerTests {
         let originID = UUID(uuidString: "55555555-5555-5555-5555-555555555555") ?? UUID()
         let cycle: WindowCommand = .cycle(
             id: "halves",
-            steps: [.place(action: .region(rect: WindowPlacement.leftHalf)), .place(action: .region(rect: WindowPlacement.rightHalf)), .place(action: .region(rect: WindowPlacement.maximize))],
-            reverseOnShift: true)
+            steps: [
+                .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2))), .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2, column: 1))),
+                .place(action: .region(rect: WindowPlacement.gridRegion()))
+            ], reverseOnShift: true)
         let shortcut = SystemShortcut(keyCode: 4, modifiers: [.command, .option])
         state.bindings = BindingStore(bindings: [BindingLink(trigger: shortcut, command: cycle, sequenceOriginID: originID)])
 
@@ -65,7 +67,8 @@ struct WindowControlReducerTests {
 
     @Test func pairedCommandSelectsOppositeWhenShiftHeld() {
         var state = DesktopFixtures.makeState(windows: [DesktopFixtures.makeWindow(id: 3)])
-        let paired: WindowCommand = .paired(primary: .place(action: .region(rect: WindowPlacement.leftHalf)), opposite: .place(action: .region(rect: WindowPlacement.rightHalf)))
+        let paired: WindowCommand = .paired(
+            primary: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2))), opposite: .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2, column: 1))))
 
         _ = state.reduce(.execute(command: paired, shiftHeld: true))
         expectNoDifference(state.windows[3]?.frame, CGRect(x: 960, y: 40, width: 960, height: 1_040))
@@ -160,8 +163,10 @@ struct WindowControlReducerTests {
     @Test func radialMenuLifecycleSupportsLeftClickCycleAdvanceAndConcentricRings() {
         let cycleCommand: WindowCommand = .cycle(
             id: "right-widths",
-            steps: [.place(action: .region(rect: WindowPlacement.rightHalf)), .place(action: .region(rect: WindowPlacement.rightThird)), .place(action: .region(rect: WindowPlacement.rightTwoThirds))],
-            reverseOnShift: true)
+            steps: [
+                .place(action: .region(rect: WindowPlacement.gridRegion(columns: 2, column: 1))), .place(action: .region(rect: WindowPlacement.gridRegion(columns: 3, column: 2))),
+                .place(action: .region(rect: WindowPlacement.gridRegion(columns: 3, column: 1, columnSpan: 2)))
+            ], reverseOnShift: true)
         var slotCommands = DesktopPolicy.standard.radialSlotCommands
         slotCommands[2] = cycleCommand
         var policy = DesktopPolicy.standard

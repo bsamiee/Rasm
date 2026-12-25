@@ -67,7 +67,7 @@ let benchmarks: @Sendable () -> Void = {
     let display = Display(unobstructed: .init(id: 1, bounds: displayBounds, isMain: true))
     [8, 64].forEach { count in
         Benchmark("WindowPlacement.resolve", configuration: .init(tags: ["action": "fill", "obstacles": "\(count)"])) { _, avoided in
-            blackHole(WindowPlacement.resolve(.fill(avoiding: avoided), in: displayBounds, padding: PaddingPolicy(windowGap: 8)))
+            blackHole(WindowPlacement(.fill(avoiding: avoided), in: displayBounds, padding: PaddingPolicy(windowGap: 8)))
         } setup: {
             obstacles(count)
         }
