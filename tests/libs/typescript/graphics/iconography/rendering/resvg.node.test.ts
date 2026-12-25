@@ -11,7 +11,7 @@ import { Renderer } from '@rasm/iconography/rendering/renderer';
 import { Resvg } from '@rasm/iconography/rendering/resvg.node';
 import { IconTheme } from '@rasm/iconography/rendering/theme';
 import { sampleFont } from '@rasm/testing/sample-font';
-import { Effect, FileSystem, Layer, Option, Path, Schema, Struct } from 'effect';
+import { Array, Effect, FileSystem, Layer, Number, Option, Path, Schema, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { decode } from 'fast-png';
 import { parse } from 'postcss';
@@ -92,6 +92,21 @@ it.layer(Layer.provideMerge(Resvg.layer(), layer))('Resvg', (suite) => {
             assert.notInclude(baked.source, '<style');
             assert.notInclude(baked.source, 'currentColor');
             assert.deepStrictEqual([...data.subarray(0, 8)], [0x11, 0x22, 0x33, 0xff, 0, 0, 0, 0]);
+        }),
+    );
+
+    suite.effect.each([
+        { art: 'as drawn', snap: undefined },
+        { art: 'fitted to the pixel grid', snap: { minimum: 1 } },
+    ])(
+        'fades strokes that cross as one drawing over a full background, $art',
+        Effect.fnUntraced(function* ({ snap }) {
+            const cross = yield* iconOf('<path d="M4 12H20M12 4V20" stroke="currentColor" stroke-width="4"/><path d="M4 12H20" stroke="currentColor" stroke-width="4"/>');
+            const drawnOver = (background?: Color) => Renderer.use((renderer) => renderer.bitmap(cross, { theme, opacity: 0.65, frame: Frame.cases.PixelGrid.make({ width: 48, ...(snap !== undefined && { snap }), ...(background !== undefined && { background }) }) }));
+            const [clear, full] = yield* Effect.all([drawnOver(), drawnOver(Color.white)]);
+            const alphasOf = (data: Iterable<number>) => Array.fromIterable(data).filter((_, index) => index % 4 === 3);
+            assert.approximately(Number.ReducerMax.combineAll(alphasOf(clear.data)), 0.65 * 0xff, 1);
+            assert.deepStrictEqual(Array.dedupe(alphasOf(full.data)), [0xff]);
         }),
     );
 

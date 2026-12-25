@@ -57,7 +57,7 @@ const Resvg = Renderer.driver(
             );
         });
         const compose = Effect.fnUntraced(function* (icon: IconFamily, rendition: Rendition, styles: readonly string[] = []) {
-            const { frame = Frame.cases.Intrinsic.make({}), dpi } = yield* Effect.mapError(decodeRendition(rendition), IconographyError.from({ _tag: 'Attribute', name: 'rendition' }, icon.select().subject));
+            const { frame = Frame.cases.Intrinsic.make({}), opacity = 1, dpi } = yield* Effect.mapError(decodeRendition(rendition), IconographyError.from({ _tag: 'Attribute', name: 'rendition' }, icon.select().subject));
             const { artwork, place } = Frame.layout(frame);
             const master = icon.select(artwork);
             const canvas = master.canvas(dpi);
@@ -70,10 +70,11 @@ const Resvg = Renderer.driver(
                 },
             });
             const background = Array.fromNullishOr(frame.background).filter(({ alpha }) => (alpha ?? 0) > 0);
+            const drawing: Xml.Element = opacity < 1 ? { name: 'g', attributes: { opacity: `${opacity}` }, children: [art] } : art;
             const document = yield* Master.serialize({
                 name: 'svg',
                 attributes: { ...Record.map(size, String), viewBox: viewBox.toViewBox() },
-                children: [...background.map((color) => ({ name: 'rect', attributes: { ...attributesOf(viewBox), style: `fill:${IconTheme.toRgba(color)};stroke:none` }, children: [] })), ...styles.map((style) => ({ name: 'style', attributes: {}, children: [style] })), art],
+                children: [...background.map((color) => ({ name: 'rect', attributes: { ...attributesOf(viewBox), style: `fill:${IconTheme.toRgba(color)};stroke:none` }, children: [] })), ...styles.map((style) => ({ name: 'style', attributes: {}, children: [style] })), drawing],
             });
             return { master, document };
         });

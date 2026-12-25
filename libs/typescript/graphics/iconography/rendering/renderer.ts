@@ -10,7 +10,7 @@ import type { Master } from '#/source/master';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Rendition = Schema.Struct({ theme: Schema.optionalKey(IconTheme), mode: Schema.optionalKey(IconTheme.Mode), frame: Schema.optionalKey(Frame), dpi: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))) });
+const Rendition = Schema.Struct({ theme: Schema.optionalKey(IconTheme), mode: Schema.optionalKey(IconTheme.Mode), frame: Schema.optionalKey(Frame), opacity: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))), dpi: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))) });
 
 class Renderer extends Context.Service<
     Renderer,

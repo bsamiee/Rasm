@@ -27,6 +27,7 @@ Builds derive every host form from masters into build output, and no painted or 
 - `Renderer.driver` turns any program's own drawing functions into a `Renderer`, as `resvg-napi/helpers` in a browser, which no package here builds
 - Programs drawing icons depend on `resvg-napi`, and those writing icon fonts on `opentype.js`
 - Frames with `snap` fit strokes and edges to whole pixels
+- `opacity` of a rendition fades a drawing as a whole, where an alpha in its color counts twice wherever two shapes overlap
 - `Ico.render` and `Icns.render` draw each size a container holds, and `iconFont` writes one font with a palette per mode
 - `SpriteSheet.create` writes one symbol per icon, its ids renamed and its styles in an `@scope` of that symbol
 - `SpriteSheet.create` with `url` makes each `SpriteSymbol.href` name the file its sheet is served from
