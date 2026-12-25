@@ -51,10 +51,8 @@ struct MenuBarTests {
         return (Set(product(0..<raster.width, 0..<raster.height).filter { x, y in raster[x, y].w > 127 }.map { x, y in [x, y] }), raster.width, raster.height)
     }
 
-    @MainActor @Test(arguments: [(StatusItemGlyph<EmptyView>.Badge?.some(.dot), true), (.pill("3"), true), (nil, false)]) func badgeIsDrawnInItsOwnCornerAlone(
-        badge: StatusItemGlyph<EmptyView>.Badge?, isAtTheTop: Bool
-    ) throws {
-        let (pixels, width, height) = try ink(of: StatusItemGlyph<EmptyView>(badge: badge, hasStatusDot: !isAtTheTop))
+    @MainActor @Test(arguments: [(StatusItemBadge?.some(.dot), true), (.pill("3"), true), (nil, false)]) func badgeIsDrawnInItsOwnCornerAlone(badge: StatusItemBadge?, isAtTheTop: Bool) throws {
+        let (pixels, width, height) = try ink(of: StatusItemGlyph(badge: badge, hasStatusDot: !isAtTheTop))
         #expect(!pixels.isEmpty)
         expectNoDifference(pixels.filter { pixel in pixel[0] < width / 3 || (isAtTheTop ? pixel[1] > height * 2 / 3 : pixel[1] < height / 3) }, [])
     }
@@ -124,13 +122,14 @@ struct MenuBarTests {
     }
 
     @MainActor @Test func cardItemRunsItsClosureOnlyWhileItIsAvailable() {
-        var (isAvailable, runs) = (false, 0)
-        let item = StatusMenuItem("Inspect", isAvailable: { isAvailable }, perform: { runs += 1 }, label: { Text("Inspect") })
+        let gauge = Gauge(width: 0)
+        var runs = 0
+        let item = StatusMenuItem("Inspect", isAvailable: { gauge.width > 0 }, perform: { runs += 1 }, label: { Text("Inspect") })
         let menu = NSMenu()
         menu.addItem(item)
         menu.update()
         #expect(!item.isEnabled)
-        isAvailable = true
+        gauge.width = 1
         menu.update()
         #expect(item.isEnabled)
         #expect(item.target === item)

@@ -20,13 +20,13 @@ public import SwiftUI
     public var sparklineCornerRadius: CGFloat = 0.5
 }
 
-public struct StatusItemGlyph<Artwork: View>: View {
-    public enum Badge: Hashable, Sendable {
-        case dot
-        case pill(String)
-    }
+public enum StatusItemBadge: Hashable, Sendable {
+    case dot
+    case pill(String)
+}
 
-    private let badge: Badge?
+public struct StatusItemGlyph<Artwork: View>: View {
+    private let badge: StatusItemBadge?
     private let hasStatusDot: Bool
     private let lines: [String]
     private let sparkline: [Double]
@@ -35,7 +35,7 @@ public struct StatusItemGlyph<Artwork: View>: View {
     @Environment(\.theme.statusItem) private var metrics
     @Environment(\.displayScale) private var displayScale
 
-    public init(badge: Badge? = nil, hasStatusDot: Bool = false, lines: [String] = [], sparkline: [Double] = [], @ContentBuilder artwork: () -> Artwork = { EmptyView() }) {
+    public init(badge: StatusItemBadge? = nil, hasStatusDot: Bool = false, lines: [String] = [], sparkline: [Double] = [], @ContentBuilder artwork: () -> Artwork = { EmptyView() }) {
         self.badge = badge
         self.hasStatusDot = hasStatusDot
         self.lines = lines
