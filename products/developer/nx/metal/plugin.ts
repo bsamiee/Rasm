@@ -6,7 +6,7 @@ import { SwiftPackage } from '@rasm/nx-swift/swift-package';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, Option, Record, Result, Schema, Struct } from 'effect';
+import { Array, Effect, Option, Record, Schema, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -25,22 +25,12 @@ const plugin = Plugin({
     options: Options,
     technology: 'metal',
     nodes: Effect.fnUntraced(function* (_missed, context) {
-        const { options, workspaceRoot, glob, executor, cacheRoot } = context;
+        const { options, workspaceRoot, glob, executor } = context;
         const { includes } = options;
         const [manifestGlobs, shaderGlobs] = yield* Effect.all([glob(options.manifests), glob(options.checks)], { concurrency: 'unbounded' });
         const manifests = manifestGlobs.flat();
-        const reader = yield* SwiftPackage.open({ workspaceRoot, manifests, cacheRoot });
-        const available = reader.installed.length > 0;
-        const reads = yield* Effect.forEach(
-            available ? manifests : [],
-            (file) =>
-                reader.read(file).pipe(
-                    Effect.map(({ decoded, listings }) => Result.succeed({ ...decoded, listings })),
-                    Effect.catchReason('NxError', 'Unsupported', (_, error) => Effect.succeed(Result.fail(error.message))),
-                ),
-            { concurrency: 'unbounded' },
-        );
-        const [packages, warnings] = Array.separate(reads);
+        const reader = yield* SwiftPackage.open(context, manifests);
+        const packages = yield* Effect.forEach(reader.manifests, (file) => Effect.map(reader.read(file), ({ decoded, listings }) => ({ ...decoded, listings })), { concurrency: 'unbounded' });
         const byRoot = new Map(
             packages.map(({ file, folder, localDependencies, ...held }) => {
                 const targets = new Map(held.targets.map((target) => [target.name, { ...target, file, metal: posix.join(target.at, 'Metal') }] as const));
@@ -84,7 +74,7 @@ const plugin = Plugin({
                 };
             });
         const loose = [...new Set(shaderGlobs.flat()).difference(new Set(libraries.flatMap(Struct.get('units'))))];
-        const groups = [...libraries, { name: undefined, root: undefined, units: loose, includes, pkgConfig: [], manifests: [], headers: [...options.headers, ...loose.map((unit) => posix.join(escapeGlob(posix.dirname(unit)), '**', HEADERS))] }].filter(({ units }) => available && units.length > 0);
+        const groups = [...libraries, { name: undefined, root: undefined, units: loose, includes, pkgConfig: [], manifests: [], headers: [...options.headers, ...loose.map((unit) => posix.join(escapeGlob(posix.dirname(unit)), '**', HEADERS))] }].filter(({ units }) => reader.installed.length > 0 && units.length > 0);
         const redirected = INCLUDE_ENVIRONMENT.some((name) => Option.isSome(context.env(name)));
         const checkout = realpathSync(workspaceRoot);
         return (configFile: string) => {
@@ -128,7 +118,7 @@ const plugin = Plugin({
             );
             return {
                 projects,
-                warnings,
+                warnings: reader.warnings,
                 sources: [escapeGlob(configFile), ...manifests.flatMap(SwiftPackage.manifestSources)],
                 listings: [...options.manifests, ...options.checks, ...packages.flatMap(Struct.get('listings'))],
                 installed: reader.installed,

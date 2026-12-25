@@ -2,7 +2,6 @@ import { machine } from 'node:os';
 import { basename, dirname, extname, posix, relative, resolve } from 'node:path';
 import { platform } from 'node:process';
 import { DependencyType, escapeGlob, getOutputsForTargetAndConfiguration, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
-import { NxError } from '@rasm/nx/errors';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -80,7 +79,7 @@ const plugin = Plugin({
         const configFiles = context.configFiles.toSorted();
         const manifests = configFiles.filter((file) => basename(file) === 'Package.swift');
         const { SwiftPackage } = yield* Effect.promise(() => import('#/swift-package'));
-        const reader = yield* SwiftPackage.open({ workspaceRoot, manifests, cacheRoot });
+        const reader = yield* SwiftPackage.open(context, manifests);
         const available = reader.installed.length > 0;
         const containerFiles = available ? configFiles.filter((file) => basename(file) === 'project.xcproj' || (basename(file) === 'contents.xcworkspacedata' && isPackagePath(dirname(dirname(file))))) : [];
         const xcodeCache = posix.join(cacheRoot, 'xcode');
@@ -121,8 +120,7 @@ const plugin = Plugin({
         const sourceFolders = Array.dedupe(containers.flatMap(Struct.get('buildFiles'))).filter(NxWorkspace.isWorkspacePath);
         const sourceGlobs = sourceFolders.map((at) => posix.join(escapeGlob(at), `**/*{.swift,${[...SwiftPackage.clang.extensions].join(',')}}`));
         const sourceFiles = new Map(Array.zip(sourceFolders, sourceGlobs.length > 0 ? yield* glob(sourceGlobs) : []));
-        const [packages, unread] = yield* Effect.partition(available ? manifests : [], (file) => Effect.mapBoth(reader.read(file), { onFailure: (error) => ({ file, error }), onSuccess: ({ decoded, listings }) => ({ ...decoded, listings }) }), { concurrency: 'unbounded' });
-        const [newer, unreadable] = Array.partition(unread, ({ file, error }) => (Schema.is(NxError)(error) && error.reason._tag === 'Unsupported' ? Result.succeed(error.message) : Result.fail({ file, error })));
+        const [packages, unreadable] = yield* Effect.partition(reader.manifests, (file) => Effect.mapBoth(reader.read(file), { onFailure: (error) => ({ file, error }), onSuccess: ({ decoded, listings }) => ({ ...decoded, listings }) }), { concurrency: 'unbounded' });
         const locals = packages.map((held): LocalPackage => {
             const builder = containers.findLast((container) => container.packages.has(resolve(workspaceRoot, held.folder)));
             const { name, root } = builder ?? { name: held.name, root: held.folder };
@@ -767,7 +765,7 @@ const plugin = Plugin({
             manifests,
         ).filter(([{ file, at }, inner]) => inner !== file && NxWorkspace.ancestors(inner).includes(at));
         const missing = SwiftPackage.platforms.some((supported) => supported === platform) && !available;
-        const stated = { projects, edges, warnings: [...(missing && manifests.length > 0 ? [`no project from ${manifests.join(', ')}: no Swift toolchain`] : []), ...newer, ...nestedManifests.map(([{ file }, inner]) => `${inner}: compiled into a target of ${file}, exclude or move it`)] };
+        const stated = { projects, edges, warnings: [...(missing && manifests.length > 0 ? [`no project from ${manifests.join(', ')}: no Swift toolchain`] : []), ...reader.warnings, ...nestedManifests.map(([{ file }, inner]) => `${inner}: compiled into a target of ${file}, exclude or move it`)] };
         const tracked = {
             sources: [CONTAINERS, '**/xcshareddata/xcschemes/*.xcscheme', ...containers.flatMap(({ inputs, codegen }) => [...inputs.filter(NxWorkspace.isWorkspacePath).map(escapeGlob), ...codegen.flatMap(Struct.get('sources'))]), ...locals.flatMap(Struct.get('sources'))],
             listings: [CONTAINERS, ...sourceGlobs, ...locals.flatMap(Struct.get('listings'))],
