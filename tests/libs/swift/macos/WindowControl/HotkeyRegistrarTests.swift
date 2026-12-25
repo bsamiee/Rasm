@@ -112,6 +112,17 @@ private func bindings(_ links: BindingLink<KeyChord>...) -> BindingStore<KeyChor
         expectNoDifference(double.mapped, [capsLock: [other], other: [capsLock]])
     }
 
+    @Test func aMappingLostWithItsKeyboardReturnsWithTheNextOne() throws {
+        let double = TestHotKeyState()
+        let registrar = HotkeyRegistrar(broadcast: Broadcast(), client: double.makeClient())
+        try registrar.remap(.default)
+        double.mapped = [:]
+        try registrar.remap(.default)
+        expectNoDifference(double.mapped, [HyperKeyPolicy.default.source: [HyperKeyPolicy.default.destination]])
+        registrar.unregisterAll()
+        expectNoDifference(double.mapped, [:])
+    }
+
     @Test(.temporaryFolder, arguments: [HyperKeyPolicy.default, nil]) func aStartAfterACrashGivesTheKeyItsFormerMeaning(next: HyperKeyPolicy?) throws {
         let double = TestHotKeyState()
         let journal = try FilePath(TemporaryFolder.current.url.appending(component: "overrides.json").path(percentEncoded: false))

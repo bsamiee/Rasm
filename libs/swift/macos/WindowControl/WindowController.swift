@@ -87,6 +87,7 @@ public actor WindowController: Service {
     private var eventTapError: WindowControlError?
     private var trackpadError: WindowControlError?
     private var tap: EventTapRouter?
+    private var isOnConsole = true
     private var multitouch: MultitouchRecognizer?
     private var focusObservation: (pid: pid_t, task: Task<Void, Never>)?
     private var settingsLoaded = false
@@ -195,7 +196,11 @@ public actor WindowController: Service {
                 }
             }
             group.addTask {
-                await self.monitorDevices()
+                await self.act(onEach: await MultitouchDevice.changes(), orWarn: "Trackpads connected from now on stay unused") { await self.reattachDevices(attempts: 4, after: .seconds(1)) }
+                return nil
+            }
+            group.addTask {
+                await self.act(onEach: await UserKeyMappings.arrivals(), orWarn: "The hyper key stays off on a keyboard connected from now on") { await self.remapHyperKey(with: hotkeys) }
                 return nil
             }
             group.addTask {
@@ -203,7 +208,7 @@ public actor WindowController: Service {
                 return nil
             }
             group.addTask {
-                await self.followConsole()
+                await self.followConsole(with: hotkeys)
                 return nil
             }
             group.addTask {
@@ -449,7 +454,9 @@ public actor WindowController: Service {
 
     private func configureHotKeys(_ hotkeys: HotkeyRegistrar, settings: WindowSettings) async throws(WindowControlError) -> BindingStore<SystemShortcut> {
         do throws(WindowControlError) {
-            let shortcuts = try await hotkeys.configure(bindings: settings.bindings, input: settings.input, eventTap: tap)
+            var input = settings.input
+            input.hyperKey = isOnConsole ? input.hyperKey : nil
+            let shortcuts = try await hotkeys.configure(bindings: settings.bindings, input: input, eventTap: tap)
             shortcutError = nil
             registrations = await hotkeys.registrationAvailability
             return shortcuts
@@ -488,15 +495,23 @@ public actor WindowController: Service {
         }
     }
 
-    private func followConsole() async {
+    private func followConsole(with hotkeys: HotkeyRegistrar) async {
         switch Result(catching: { () throws(DesktopError) in try LoginSession.systemEvents() }) {
         case .success(let events):
             await chain([()].async, events).map { _ in (CGSessionCopyCurrentDictionary() as? [String: Any])?[kCGSessionOnConsoleKey] as? Bool != false }.removeDuplicates().forEach { onConsole in
+                isOnConsole = onConsole
                 admitEventTap(where: .onConsole, isMet: onConsole)
+                await remapHyperKey(with: hotkeys)
             }
         case .failure(let error): logger.warning("Input is filtered for other login sessions too: \(error)")
         }
         _ = await Deferred<Void, Never>().outcome()
+    }
+
+    private func remapHyperKey(with hotkeys: HotkeyRegistrar) async {
+        do throws(WindowControlError) { try await lock.withLock { () async throws(WindowControlError) in try await hotkeys.remap(isOnConsole ? state.settings.input.hyperKey : nil) } } catch {
+            logger.warning("The hyper key could not follow the keyboards or the login session", error: error)
+        }
     }
 
     private func followAccessibility() async {
@@ -537,11 +552,10 @@ public actor WindowController: Service {
         }
     }
 
-    private func monitorDevices() async {
-        let changes = await MultitouchDevice.changes().debounce(for: .milliseconds(250))
-        switch await Result(catching: { try await changes.forEach { _ in await reattachDevices(attempts: 4, after: .seconds(1)) } }) {
+    private func act(onEach arrivals: some AsyncSequence<Void, any Error> & Sendable, orWarn warning: String, _ body: @Sendable () async -> Void) async {
+        switch await Result(catching: { try await arrivals.debounce(for: .milliseconds(250)).forEach { _ in await body() } }) {
         case .success: ()
-        case .failure(let error): logger.warning("Trackpads connected from now on stay unused: \(error)")
+        case .failure(let error): logger.warning("\(warning): \(error)")
         }
         _ = await Deferred<Void, Never>().outcome()
     }

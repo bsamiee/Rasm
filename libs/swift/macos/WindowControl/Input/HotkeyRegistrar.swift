@@ -297,32 +297,28 @@ struct SystemOverrides: Codable, Hashable, Sendable {
 
     func remap(_ desired: HyperKeyPolicy?) throws(WindowControlError) {
         let recorded = try pending().keyMappings
-        switch desired == hyperKey && recorded.count == (desired == nil ? 0 : 1) {
-        case true: ()
-        case false:
-            let sources = Set(recorded.compactMap { entry in HIDUsage(mapping: entry.source) } + [desired?.source].compactMap(\.self))
-            let current = try WindowControlError.catching { try client.keyMappings(sources) }
-            let owned = recorded.filter { entry in HIDUsage(mapping: entry.source).map { source in current[source, default: []].map(\.mapping) == [entry.installed] } == true }
-            let next = desired.map { policy in
-                let previous = owned.first { entry in entry.source == policy.source.mapping }?.previous
-                return SystemOverrides.KeyMapping(source: policy.source.mapping, installed: policy.destination.mapping, previous: previous ?? current[policy.source, default: []].map(\.mapping))
-            }
-            let kept = [next].compactMap(\.self)
-            let restored = owned.filter { entry in entry.source != next?.source }
-            let goals = restored.map { entry in (entry.source, entry.previous) } + kept.map { entry in (entry.source, [entry.installed]) }
-            let changes = goals.compactMap { source, replacement in
-                HIDUsage(mapping: source).flatMap { source in
-                    let existing = current[source, default: []]
-                    return existing.map(\.mapping) == replacement ? nil : (source, UserKeyMappings.Change(expected: existing, replacement: replacement.compactMap(HIDUsage.init(mapping:))))
-                }
-            }
-            try record(\.keyMappings, as: restored + kept)
-            do throws(WindowControlError) { try WindowControlError.catching { try client.replaceKeyMappings(Dictionary(uniqueKeysWithValues: changes)) } } catch {
-                throw error.adding([WindowControlError.failure { () throws(WindowControlError) in try record(\.keyMappings, as: owned) }])
-            }
-            try record(\.keyMappings, as: kept)
-            hyperKey = desired
+        let sources = Set(recorded.compactMap { entry in HIDUsage(mapping: entry.source) } + [desired?.source].compactMap(\.self))
+        let current = try sources.isEmpty ? [:] : WindowControlError.catching { try client.keyMappings(sources) }
+        let owned = recorded.filter { entry in HIDUsage(mapping: entry.source).map { source in current[source, default: []].map(\.mapping) == [entry.installed] } == true }
+        let next = desired.map { policy in
+            let previous = owned.first { entry in entry.source == policy.source.mapping }?.previous
+            return SystemOverrides.KeyMapping(source: policy.source.mapping, installed: policy.destination.mapping, previous: previous ?? current[policy.source, default: []].map(\.mapping))
         }
+        let kept = [next].compactMap(\.self)
+        let restored = owned.filter { entry in entry.source != next?.source }
+        let goals = restored.map { entry in (entry.source, entry.previous) } + kept.map { entry in (entry.source, [entry.installed]) }
+        let changes = goals.compactMap { source, replacement in
+            HIDUsage(mapping: source).flatMap { source in
+                let existing = current[source, default: []]
+                return existing.map(\.mapping) == replacement ? nil : (source, UserKeyMappings.Change(expected: existing, replacement: replacement.compactMap(HIDUsage.init(mapping:))))
+            }
+        }
+        try record(\.keyMappings, as: restored + kept)
+        do throws(WindowControlError) { try changes.isEmpty ? () : WindowControlError.catching { try client.replaceKeyMappings(Dictionary(uniqueKeysWithValues: changes)) } } catch {
+            throw error.adding([WindowControlError.failure { () throws(WindowControlError) in try record(\.keyMappings, as: owned) }])
+        }
+        try record(\.keyMappings, as: kept)
+        hyperKey = desired
     }
 
     private func withSymbolicHotKeys<Value>(_ desired: Set<UInt32>, _ install: ([SystemOverrides.SymbolicHotKey], Bool) throws(WindowControlError) -> Value) throws(WindowControlError) -> Value {
