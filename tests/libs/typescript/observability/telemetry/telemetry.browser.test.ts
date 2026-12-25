@@ -4,7 +4,7 @@ import type { Instrumentation } from '@opentelemetry/browser-api';
 import { LoggerProvider, type LogRecordProcessor } from '@opentelemetry/sdk-logs';
 import { NoopSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
 import { BrowserTelemetry } from '@rasm/telemetry/telemetry.browser';
-import { Context, Effect, Exit, Fiber, Formatter, Function, Layer, Logger, Metric, Option, Queue, References, Schedule, Schema, Scope, flow } from 'effect';
+import { Array, Context, Effect, Exit, Fiber, Formatter, Function, Layer, Logger, Metric, Option, Queue, Record, References, Schedule, Schema, Scope, Struct, flow } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
 import { OtlpExporter } from 'effect/observability';
@@ -13,11 +13,13 @@ import { vi } from 'vitest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Received = Schema.Array(Schema.Struct({ path: Schema.String, headers: Schema.Record(Schema.String, Schema.Unknown), body: Schema.String }));
+const Received = Schema.Array(Schema.Struct({ path: Schema.String, headers: Schema.Struct({ authorization: Schema.optionalKey(Schema.String), 'x-tenant': Schema.optionalKey(Schema.String) }), body: Schema.String }));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const collected = (page: string, count: number) => HttpClient.get(`/otlp/${page}`).pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Received)), Effect.repeat({ until: (received) => received.length >= count, schedule: Schedule.spaced('20 millis') }), Effect.provide(FetchHttpClient.layer));
+const received = (page: string) => HttpClient.get(`/otlp/${page}`).pipe(Effect.flatMap(HttpClientResponse.schemaBodyJson(Received)), Effect.provide(FetchHttpClient.layer));
+
+const arrived = (page: string, ...paths: readonly string[]) => Effect.repeat(received(page), { until: (requests) => paths.every((path) => requests.some((request) => request.path === path)), schedule: Schedule.spaced('20 millis') });
 
 const become = (visibility: DocumentVisibilityState) =>
     Effect.sync(() => {
@@ -76,10 +78,10 @@ it.live(
         const flush = OtlpExporter.Flusher.use((flusher) => flusher.flush);
         const instrumentations = { webVitals: false, errors: false, documentLoad: false, navigation: false } as const;
         yield* Effect.all([flush, Effect.withSpan(Effect.void, 'checkout'), flush], { discard: true }).pipe(Effect.provide(configured({ baseUrl: `/otlp/${page}`, logs: false, traces: {}, metrics: { fiberMetrics: false }, instrumentations })));
-        const traces = (yield* collected(page, 3)).filter(({ path }) => path === 'v1/traces');
+        const traces = (yield* arrived(page, 'v1/metrics', 'v1/traces')).filter(({ path }) => path === 'v1/traces');
         assert.deepStrictEqual(
-            traces.map(({ body }) => ['checkout', '/v1/metrics'].filter((text) => body.includes(text))),
-            [['checkout']],
+            ['checkout', '/v1/metrics'].filter((text) => traces.some(({ body }) => body.includes(text))),
+            ['checkout'],
         );
     }),
 );
@@ -172,15 +174,16 @@ it.live(
                 yield* Effect.withSpan(Effect.void, 'checkout');
                 yield* Metric.update(Metric.counter('browser.clicks'), 1);
                 yield* become('hidden');
-                return yield* collected(page, 3);
+                return yield* arrived(page, 'v1/logs', 'v1/traces', 'v1/metrics');
             }).pipe(Effect.provide(telemetry));
-            assert.sameDeepMembers(
-                sent.map(({ path, headers, body }) => [path, headers['authorization'], headers['x-tenant'], ...['cart opened', 'checkout', 'browser.clicks', detected].filter((text) => body.includes(text))]),
-                [
-                    ['v1/logs', 'Bearer logs', 'north', 'cart opened', detected],
-                    ['v1/traces', 'Bearer page', 'north', 'checkout', detected],
-                    ['v1/metrics', 'Bearer page', 'north', 'browser.clicks', detected],
-                ],
+            const requests = Array.groupBy(sent, Struct.get('path'));
+            assert.deepStrictEqual(
+                Record.map(requests, (each) => ({
+                    headers: Array.dedupe(each.map(Struct.get('headers'))),
+                    texts: ['cart opened', 'checkout', 'browser.clicks'].filter((text) => each.some(({ body }) => body.includes(text))),
+                    detected: each.every(({ body }) => body.includes(detected)),
+                })),
+                { 'v1/logs': { headers: [{ authorization: 'Bearer logs', 'x-tenant': 'north' }], texts: ['cart opened'], detected: true }, 'v1/traces': { headers: [{ authorization: 'Bearer page', 'x-tenant': 'north' }], texts: ['checkout'], detected: true }, 'v1/metrics': { headers: [{ authorization: 'Bearer page', 'x-tenant': 'north' }], texts: ['browser.clicks'], detected: true } },
             );
         },
         Effect.provideService(Metric.MetricRegistry, new Map()),
@@ -195,24 +198,22 @@ it.live(
             const record = Effect.fnUntraced(function* (moment: string) {
                 yield* Effect.logInfo(`log ${moment}`);
                 yield* Effect.withSpan(Effect.void, `span ${moment}`);
+                yield* Metric.update(Metric.counter(`metric ${moment}`), 1);
                 yield* OtlpExporter.Flusher.use(({ flush }) => flush);
+                return yield* received(page);
             });
-            const sent = yield* Effect.gen(function* () {
+            const [before, after] = yield* Effect.gen(function* () {
                 const telemetry = yield* BrowserTelemetry;
-                yield* record('before');
+                const unsent = yield* record('before');
                 yield* telemetry.enable;
                 yield* record('during');
                 yield* telemetry.disable;
-                yield* record('after');
-                return yield* collected(page, 3);
+                return [unsent, yield* record('after')] as const;
             }).pipe(Effect.provide(configured({ consent: false, baseUrl: `/otlp/${page}`, logs: {}, traces: {}, metrics: { fiberMetrics: false } })));
-            assert.sameMembers(
-                sent.map(({ path }) => path),
-                ['v1/logs', 'v1/traces', 'v1/metrics'],
-            );
+            assert.deepStrictEqual(before, []);
             assert.deepStrictEqual(
-                ['before', 'during', 'after'].map((moment) => ['log', 'span'].filter((kind) => sent.some(({ body }) => body.includes(`${kind} ${moment}`)))),
-                [[], ['log', 'span'], []],
+                Record.fromIterableWith(['before', 'during', 'after'], (moment) => [moment, ['log', 'span', 'metric'].filter((kind) => after.some(({ body }) => body.includes(`${kind} ${moment}`)))]),
+                { before: ['metric'], during: ['log', 'span', 'metric'], after: [] },
             );
         },
         Effect.provideService(Metric.MetricRegistry, new Map()),
