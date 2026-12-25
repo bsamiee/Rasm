@@ -147,6 +147,13 @@ public struct ScratchArena: ~Copyable, Sendable {
         return slabs[registered...].map(\.buffer)[...]
     }
 
+    mutating func discardUnregisteredBuffers() {
+        slabs.removeSubrange(registeredSlabCount...)
+        modelHeap = nil
+        activeIndex = 0
+        activeOffset = 0
+    }
+
     public mutating func reset() {
         activeIndex = 0
         activeOffset = 0

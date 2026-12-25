@@ -17,9 +17,9 @@ struct CommandCosts: Sendable {
         let kind: Kind
         let amount: Double
 
-        init(_ kind: Kind, _ amount: Int = 1) {
+        init(_ kind: Kind, _ amount: Double = 1) {
             self.kind = kind
-            self.amount = Double(max(amount, 1))
+            self.amount = max(amount, 1)
         }
     }
 

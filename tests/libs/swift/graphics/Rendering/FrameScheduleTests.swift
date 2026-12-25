@@ -97,6 +97,9 @@ struct FrameScheduleTests {
         let error = NSError.gpu(4)
         refused.complete(id, with: .init(start: 0, end: 0, error: error))
         #expect(throws: RenderingError.submissionFailed(id, error)) { try other.tryAcquire() }
+        let retired = Mutex(false)
+        #expect(throws: RenderingError.submissionFailed(id, error)) { try other.begin(on: 0, answer: { _, _ in }, retire: { retired.withLock { $0 = true } }) }
+        #expect(retired.withLock { $0 }, "A refused frame keeps its memory")
     }
 
     @Test(arguments: [2, 3, 11, 14]) func restsAfterASecondOffenseUntilTheFirstIsAMinuteOld(_ driver: Int) async throws {
@@ -117,6 +120,27 @@ struct FrameScheduleTests {
         try (0..<3).map { _ in try frames.send() }.forEach { frames.finish($0, 3) }
         try await frames.recover()
         #expect(try frames.schedule.tryAcquire() != nil)
+    }
+
+    @Test func triesAgainOnceTheFramesHoldingItsMemoryHaveEnded() async throws {
+        let frames = Frames()
+        let refusal = RenderingError.unmet(.workingSet(bytes: 2, limit: 1))
+        let running = try frames.send()
+        let attempts = Mutex(0)
+        let executor = ManualExecutor()
+        let waiting = Task(executorPreference: executor) {
+            try await frames.schedule.waitingForMemory(attempts: 3) { () async throws(RenderingError) in
+                attempts.withLock { $0 += 1 }
+                try RenderingError.require(frames.schedule.inFlightCount == 0, .workingSet(bytes: 2, limit: 1))
+                return 7
+            }
+        }
+        executor.runUntilIdle()
+        #expect(attempts.withLock { $0 } == 1)
+        frames.finish(running)
+        executor.runUntilIdle()
+        #expect(try await waiting.value == 7)
+        await #expect(throws: refusal) { try await frames.schedule.waitingForMemory(attempts: 3) { () async throws(RenderingError) -> Int in throw refusal } }
     }
 
     @Test func takesTheNextPieceOfBlockingWorkWhicheverWayTheLastOneEnded() async throws {

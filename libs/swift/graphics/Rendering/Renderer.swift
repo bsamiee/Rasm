@@ -19,10 +19,10 @@ private struct Dispatch: Sendable {
 
     var usages: [PassResourceUsage] { arguments.usages + [indirectUsage].compactMap(\.self) }
 
-    var threadCount: Int {
+    var threadCount: Double {
         switch grid {
-        case .threads(let threads, _): threads.width * threads.height * threads.depth
-        case .threadgroups(let groups, _), .cooperative(let groups, _): groups.width * groups.height * groups.depth * group.width * group.height * group.depth
+        case .threads(let threads, _): threads.count
+        case .threadgroups(let groups, _), .cooperative(let groups, _): groups.count * group.count
         case .indirect: 1
         }
     }
@@ -144,13 +144,13 @@ private enum PreparedPass: Sendable {
     }
 
     var work: CommandCosts.Work {
-        func area(_ texture: (any MTLTexture)?) -> Int { texture.map { $0.width * $0.height * $0.depth * $0.arrayLength } ?? 1 }
+        func area(_ texture: (any MTLTexture)?) -> Double { texture.map { MTLSize(width: $0.width, height: $0.height, depth: $0.depth * $0.arrayLength).count } ?? 1 }
         return switch self {
         case .dispatch(let dispatch): CommandCosts.Work(.pipeline(ObjectIdentifier(dispatch.pipeline)), dispatch.threadCount)
         case .render(_, let attachments, _): CommandCosts.Work(.pass(label), area(attachments.usages.first?.resource as? any MTLTexture))
-        case .copy(_, let target): CommandCosts.Work(.transfer, target.allocatedSize)
-        case .copyBuffer(_, _, _, _, let size): CommandCosts.Work(.transfer, size)
-        case .fill(_, let range, _): CommandCosts.Work(.transfer, range.count)
+        case .copy(_, let target): CommandCosts.Work(.transfer, Double(target.allocatedSize))
+        case .copyBuffer(_, _, _, _, let size): CommandCosts.Work(.transfer, Double(size))
+        case .fill(_, let range, _): CommandCosts.Work(.transfer, Double(range.count))
         case .spatial(_, let target, _), .vector(_, _, let target): CommandCosts.Work(.pass(label), area(target))
         case .vectorRaster(let raster): CommandCosts.Work(.pass(label), area(raster.attachments.usages.first?.resource as? any MTLTexture))
         case .temporal, .model, .native: CommandCosts.Work(.pass(label))
@@ -410,9 +410,11 @@ public final class Renderer: Sendable {
                 _ command: Range<Int>, drawable: (any CAMetalDrawable)? = nil, presentation: DrawablePresentation = .immediate, signaling: [QueueEventSignal] = []
             ) async throws(RenderingError) -> GPUSubmission {
                 let passes = Array(ordered[command])
-                return try await ring.submit(
-                    drawable: drawable, presentation: presentation, label: label, signaling: signaling, validate: validate, ended: { [pacer] seconds in pacer.record(works[command], in: seconds) }
-                ) { graph throws(RenderingError) in try Self.encode(passes, into: &graph, label: label, measured: measurePasses) }
+                return try await ring.waitingForMemory { () async throws(RenderingError) in
+                    try await ring.submit(
+                        drawable: drawable, presentation: presentation, label: label, signaling: signaling, validate: validate, ended: { [pacer] seconds in pacer.record(works[command], in: seconds) }
+                    ) { graph throws(RenderingError) in try Self.encode(passes, into: &graph, label: label, measured: measurePasses) }
+                }
             }
             var earlier: [GPUCommitMetrics] = []
             let last = try await pacer.sendUntilLast(of: works[...]) { command throws(RenderingError) in earlier.append(try await send(command).completion()) }
@@ -627,11 +629,13 @@ public final class Renderer: Sendable {
         }
     }
 
+    private static let maximumCount = Int(UInt32.max)
+
     private static func validateDraw(_ geometry: Pass.Draw) throws(RenderingError) {
         switch geometry {
         case .primitives(_, let count, let start, let instances, let baseInstance):
-            try RenderingError.require(start >= 0 && count >= 0 && count <= Int.max - start && baseInstance >= 0 && instances >= 0 && instances <= Int.max - baseInstance, .parameters)
-        case .indexed(_, _, _, _, let instances, _, let baseInstance): try RenderingError.require(baseInstance >= 0 && instances >= 0 && instances <= Int.max - baseInstance, .parameters)
+            try RenderingError.require(start >= 0 && count >= 0 && count <= maximumCount - start && baseInstance >= 0 && instances >= 0 && instances <= maximumCount - baseInstance, .parameters)
+        case .indexed(_, _, _, _, let instances, _, let baseInstance): try RenderingError.require(baseInstance >= 0 && instances >= 0 && instances <= maximumCount - baseInstance, .parameters)
         case .indirect, .indexedIndirect: ()
         }
     }
@@ -647,7 +651,8 @@ public final class Renderer: Sendable {
         let meshMatches = !positive(requiredMesh) || (meshThreads.width, meshThreads.height, meshThreads.depth) == (requiredMesh.width, requiredMesh.height, requiredMesh.depth)
         let validGrid: Bool =
             switch grid {
-            case .threads(let threads), .threadgroups(let threads): positive(threads)
+            case .threads(let threads): isCountable(threads)
+            case .threadgroups(let groups): isCountable(groups, by: objectThreads)
             case .indirect: true
             }
         try RenderingError.require(
@@ -754,18 +759,22 @@ public final class Renderer: Sendable {
         let (extent, group): (MTLSize, MTLSize)
         switch grid {
         case .threads(let threads, let stated):
+            try RenderingError.require(isCountable(threads), .parameters)
             try RenderingError.require(
                 !requiresGroup || (threads.width.isMultiple(of: required.width) && threads.height.isMultiple(of: required.height) && threads.depth.isMultiple(of: required.depth)), .parameters)
             let width = min(pipeline.threadExecutionWidth, maximum, limit.width)
             let height = min(threads.height, maximum / max(width, 1), limit.height)
             extent = threads
             group = stated ?? (requiresGroup ? required : MTLSize(width: width, height: height, depth: 1))
-        case .threadgroups(let groups, let threads): (extent, group) = (groups, threads)
+        case .threadgroups(let groups, let threads):
+            try RenderingError.require(isCountable(groups, by: threads), .parameters)
+            (extent, group) = (groups, threads)
         case .cooperative(let groups, let simdgroups):
             let width = pipeline.threadExecutionWidth
             try RenderingError.require(simdgroups > 0 && simdgroups <= maximum / width, .parameters)
             extent = groups
             group = MTLSize(width: simdgroups * width, height: 1, depth: 1)
+            try RenderingError.require(isCountable(groups, by: group), .parameters)
         case .indirect: (extent, group) = (MTLSize(width: 1, height: 1, depth: 1), MTLSize(width: 1, height: 1, depth: 1))
         }
         let matches = !requiresGroup || (group.width, group.height, group.depth) == (required.width, required.height, required.depth)
@@ -773,6 +782,10 @@ public final class Renderer: Sendable {
         case let group where matches && positive(extent) && validGroup(group, total: maximum, limit: limit): group
         default: throw .unmet(.parameters)
         }
+    }
+
+    static func isCountable(_ extent: MTLSize, by group: MTLSize = MTLSize(width: 1, height: 1, depth: 1)) -> Bool {
+        zip([extent.width, extent.height, extent.depth], [group.width, group.height, group.depth]).allSatisfy { count, threads in count > 0 && threads > 0 && count <= maximumCount / threads }
     }
 
     private static func positive(_ size: MTLSize) -> Bool { size.width > 0 && size.height > 0 && size.depth > 0 }
@@ -783,6 +796,8 @@ public final class Renderer: Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension MTLSize { fileprivate var count: Double { Double(width) * Double(height) * Double(depth) } }
 
 extension PassGraph {
     public mutating func encode(_ pass: Pass, using library: PipelineLibrary? = nil, bundle: ShaderBundle? = nil, preparedOnly: Bool = false, label: String? = nil) throws(RenderingError) {

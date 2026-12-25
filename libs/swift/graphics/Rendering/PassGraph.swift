@@ -30,10 +30,12 @@ public struct PassGraph: ~Copyable, ~Sendable {
     var submittedHistory: [ObjectIdentifier: @Sendable () -> Void] = [:]
     private var tracker: BarrierTracker
     private var fences: FencePool
+    private let passLimit: Int
+    private var passCount = 0
 
     init(
         commandQueue: any MTL4CommandQueue, commandBuffer: any MTL4CommandBuffer, scratch: consuming ScratchArena, argumentTables: consuming ArgumentTablePool, fences: consuming FencePool,
-        tracker: BarrierTracker, history: FrameHistory, timestampHeap: (any MTL4CounterHeap)? = nil
+        tracker: BarrierTracker, history: FrameHistory, timestampHeap: (any MTL4CounterHeap)? = nil, passLimit: Int
     ) {
         self.commandQueue = commandQueue
         self.commandBuffer = commandBuffer
@@ -43,6 +45,7 @@ public struct PassGraph: ~Copyable, ~Sendable {
         self.tracker = tracker
         self.history = history
         self.timestampHeap = timestampHeap
+        self.passLimit = passLimit
     }
 
     package var historyRevision: UInt64 { history.revision }
@@ -159,6 +162,8 @@ public struct PassGraph: ~Copyable, ~Sendable {
     private mutating func preparePass(
         _ usages: [PassResourceUsage], stages: MTLStages, effect: ObjectIdentifier? = nil
     ) throws(RenderingError) -> (BarrierTracker.Accesses, BarrierTracker.Dependencies) {
+        passCount += 1
+        try RenderingError.require(passCount <= passLimit, .capacity(passCount, limit: passLimit))
         try BarrierTracker.validate(usages, stages: stages)
         let device = commandQueue.device
         switch usages.first(where: { $0.resource.owningDevice.map { $0 !== device } ?? false }) {

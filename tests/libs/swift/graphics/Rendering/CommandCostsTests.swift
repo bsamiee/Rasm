@@ -22,13 +22,13 @@ private final class SimulatedGPU: Sendable {
     }
 }
 
-private let photograph = 24_000_000
+private let photograph = 24_000_000.0
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct CommandCostsTests {
     private static let blurs = (0..<40).map { CommandCosts.Work(.pass("blur \($0 % 4)"), photograph) }
-    private static func milliseconds(_ cost: Double) -> @Sendable (CommandCosts.Work) -> TimeInterval { { work in cost / 1_000 * work.amount / Double(photograph) } }
+    private static func milliseconds(_ cost: Double) -> @Sendable (CommandCosts.Work) -> TimeInterval { { work in cost / 1_000 * work.amount / photograph } }
 
     @Test func sendsAPassNobodyMeasuredInACommandOfItsOwn() async throws {
         let commands = try await SimulatedGPU().run((0..<3).map { CommandCosts.Work(.pass("\($0)")) }) { _ in 0.000_1 }

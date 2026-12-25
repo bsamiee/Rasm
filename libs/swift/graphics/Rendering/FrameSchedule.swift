@@ -17,7 +17,6 @@ final class FrameSchedule: Sendable {
     struct Fault: Sendable {
         let first: GPUCommitMetrics.ID
         let failure: RenderingError
-        let settled: Deferred<Void, RenderingError>
 
         var reason: GPUFault { failure.gpuFault ?? .internal }
 
@@ -28,7 +27,7 @@ final class FrameSchedule: Sendable {
             }
         }
 
-        func joined(by other: Self) -> Self { Self(first: min(first, other.first), failure: other.reason > reason ? other.failure : failure, settled: settled) }
+        func joined(by other: Self) -> Self { Self(first: min(first, other.first), failure: other.reason > reason ? other.failure : failure) }
     }
 
     private struct Frame: Sendable {
@@ -51,7 +50,7 @@ final class FrameSchedule: Sendable {
         let failure: RenderingError
         let frames: Deque<Frame>
         let waiting: Deque<Deferred<Int, RenderingError>>
-        let settled: Deferred<Void, RenderingError>?
+        let draining: Deferred<Void, RenderingError>?
     }
 
     private struct State {
@@ -61,6 +60,7 @@ final class FrameSchedule: Sendable {
         var last: GPUCommitMetrics.ID = 0
         var completed: GPUCommitMetrics.ID = 0
         var deadline: QueueDeadline<GPUCommitMetrics.ID>
+        var draining: Deferred<Void, RenderingError>?
         var isWatched = false
         var overdue: RenderingError?
         var fault: Fault?
@@ -81,9 +81,9 @@ final class FrameSchedule: Sendable {
 
         mutating func abandon(_ id: GPUCommitMetrics.ID) -> Abandonment {
             let failure = RenderingError.renderTimedOut(deadline.limit)
-            let lost = Abandonment(id: id, failure: failure, frames: frames, waiting: exchange(&waiting, with: []), settled: fault?.settled)
+            let lost = Abandonment(id: id, failure: failure, frames: frames, waiting: exchange(&waiting, with: []), draining: exchange(&draining, with: nil))
             overdue = failure
-            fault = Fault(first: fault?.first ?? id, failure: failure, settled: Deferred())
+            fault = Fault(first: fault?.first ?? id, failure: failure)
             frames.indices.forEach { frames[$0].answer = nil }
             return lost
         }
@@ -92,10 +92,14 @@ final class FrameSchedule: Sendable {
             switch (overdue, frames.isEmpty) {
             case (.some, true):
                 overdue = nil
-                fault = fault.map { Fault(first: $0.first, failure: $0.failure, settled: Deferred()) }
                 return true
             case (.some, false), (nil, _): return false
             }
+        }
+
+        mutating func drain() -> Deferred<Void, RenderingError>? {
+            draining = frames.isEmpty ? nil : draining ?? Deferred()
+            return draining
         }
 
         mutating func watch() -> Bool {
@@ -179,22 +183,27 @@ final class FrameSchedule: Sendable {
         on slot: Int, answer: @escaping @Sendable (GPUCommitMetrics.ID, Result<Feedback, RenderingError>) -> Void, signal: @escaping @Sendable () -> Void = {},
         retire: @escaping @Sendable () -> Void = {}
     ) throws(RenderingError) -> GPUCommitMetrics.ID {
-        try access.check()
-        let now = access.scheduler.elapsed()
-        let (id, limit) = try state.withLock { held throws(RenderingError) in
-            try held.check()
-            held.last += 1
-            let id = held.last
-            held.deadline.added(id, at: now)
-            let settle: @Sendable (Result<Feedback, RenderingError>) -> Void = { outcome in
-                answer(id, outcome)
-                signal()
+        do {
+            try access.check()
+            let now = access.scheduler.elapsed()
+            let (id, limit) = try state.withLock { held throws(RenderingError) in
+                try held.check()
+                held.last += 1
+                let id = held.last
+                held.deadline.added(id, at: now)
+                let settle: @Sendable (Result<Feedback, RenderingError>) -> Void = { outcome in
+                    answer(id, outcome)
+                    signal()
+                }
+                held.frames.append(Frame(id: id, slot: slot, retire: retire, answer: settle))
+                return (id, held.watch() ? held.deadline.limit : nil)
             }
-            held.frames.append(Frame(id: id, slot: slot, retire: retire, answer: settle))
-            return (id, held.watch() ? held.deadline.limit : nil)
+            watch(after: limit)
+            return id
+        } catch {
+            retire()
+            throw error
         }
-        watch(after: limit)
-        return id
     }
 
     func complete(_ id: GPUCommitMetrics.ID, with feedback: Feedback) {
@@ -203,7 +212,7 @@ final class FrameSchedule: Sendable {
         let (known, refused, retired, reopened) = state.withLock { held in
             let known = held.fault?.reason
             held.deadline.completed(id, at: now)
-            let fault = failure.map { Fault(first: id, failure: $0, settled: Deferred()) }
+            let fault = failure.map { Fault(first: id, failure: $0) }
             held.fault = held.fault.map { earlier in fault.map(earlier.joined(by:)) ?? earlier } ?? fault
             held.frames.indices.filter { held.frames[$0].id == id }.forEach { held.frames[$0].feedback = feedback }
             let retired = held.retired()
@@ -220,7 +229,7 @@ final class FrameSchedule: Sendable {
         case true: access.resume(self)
         case false: ()
         }
-        state.withLock { held in held.frames.isEmpty || held.fault?.isRecoverable == false ? held.fault?.settled : nil }?.resolve()
+        state.withLock { held in held.frames.isEmpty || held.fault?.isRecoverable == false ? exchange(&held.draining, with: nil) : nil }?.resolve()
     }
 
     // --- [DEADLINE]
@@ -251,7 +260,7 @@ final class FrameSchedule: Sendable {
             access.record(lost.failure)
             lost.frames.forEach { frame in frame.answer?(.failure(frame.id == lost.id ? lost.failure : .ringFaulted(lost.id))) }
             lost.waiting.forEach { $0.resolve(with: .failure(lost.failure)) }
-            lost.settled?.resolve(with: .failure(lost.failure))
+            lost.draining?.resolve(with: .failure(lost.failure))
         case nil: ()
         }
     }
@@ -286,10 +295,24 @@ final class FrameSchedule: Sendable {
     // --- [RECOVERY]
 
     func settled() async throws(RenderingError) {
-        let (overdue, settled) = state.withLock { ($0.overdue, $0.fault?.settled) }
+        switch fault?.isRecoverable {
+        case true?: try await drained()
+        case false?, nil: ()
+        }
+    }
+
+    private func drained() async throws(RenderingError) {
+        let (overdue, draining) = state.withLock { held in (held.overdue, held.drain()) }
         switch overdue {
         case let overdue?: throw overdue
-        case nil: try await settled?.value()
+        case nil: try await draining?.value()
+        }
+    }
+
+    func waitingForMemory<Value: Sendable>(attempts: Int, _ submit: () async throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
+        do throws(RenderingError) { return try await submit() } catch .unmet(.workingSet) where attempts > 0 && inFlightCount > 0 {
+            try await drained()
+            return try await waitingForMemory(attempts: attempts - 1, submit)
         }
     }
 

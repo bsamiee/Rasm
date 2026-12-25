@@ -114,6 +114,7 @@ public final class FrameRing: Sendable {
         public var depth: RingDepth = .triple
         public var label: String = "MetalPipeline.FrameRing"
         public var commandLimit: Duration = .seconds(3)
+        public var passLimit: Int = 4_096
         public var scratch: ScratchArena.Configuration = .standard
         public var residency: ResidencyLedger.Configuration = .standard
 
@@ -124,6 +125,7 @@ public final class FrameRing: Sendable {
     public let commandQueue: any MTL4CommandQueue
     public let residency: ResidencyLedger
     public let depth: RingDepth
+    private let passLimit: Int
     private let trimIdleFrames: Int
     let history = FrameHistory()
     let vectors: VectorPreparation
@@ -160,6 +162,7 @@ public final class FrameRing: Sendable {
         self.commandQueue = commandQueue
         self.residency = residency
         self.depth = configuration.depth
+        passLimit = configuration.passLimit
         self.trimIdleFrames = configuration.scratch.idleFrameRetention
         schedule = FrameSchedule(depth: configuration.depth.rawValue, limit: configuration.commandLimit, access: access)
         slots = Mutex(initialSlots)
@@ -232,6 +235,10 @@ public final class FrameRing: Sendable {
             }, encode: encode)
     }
 
+    func waitingForMemory<Value: Sendable>(_ submit: () async throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
+        try await schedule.waitingForMemory(attempts: depth.rawValue, submit)
+    }
+
     func waitForEvents(_ waits: [QueueEventWait]) async throws(RenderingError) {
         let pending = waits.filter { !$0.isSatisfied }
         switch pending.count {
@@ -302,7 +309,7 @@ public final class FrameRing: Sendable {
         workingTracker.beginSubmission(completedThrough: schedule.completedThrough.rawValue)
         var graph = PassGraph(
             commandQueue: commandQueue, commandBuffer: commandBuffer, scratch: slot.scratch, argumentTables: slot.argumentTables, fences: slot.fences, tracker: workingTracker, history: history,
-            timestampHeap: slot.timestampHeap)
+            timestampHeap: slot.timestampHeap, passLimit: passLimit)
         let recording = Result { () throws(RenderingError) in
             try validate()
             try encode(&graph)
@@ -316,13 +323,16 @@ public final class FrameRing: Sendable {
             timestampHeap: finished.timestampHeap)
         defer {
             switch slotToStore.take() {
-            case let rejected?: releaseUnusedSlot(rejected)
+            case var rejected?:
+                rejected.scratch.discardUnregisteredBuffers()
+                releaseUnusedSlot(rejected)
             case nil: ()
             }
         }
         try recording.get()
         try retentions.validateDevice(device)
         try validate()
+        try residency.acquireTransient(retentions.allocations)
         let result = Deferred<GPUCommitMetrics, RenderingError>()
         let ticket = try schedule.begin(
             on: slotIndex,
@@ -343,7 +353,6 @@ public final class FrameRing: Sendable {
             residency.updatePersistent(adding: allocated.lazy.map { $0 as any MTLAllocation }, removing: retired.lazy.map { $0 as any MTLAllocation })
             store(slot)
         }
-        residency.acquireTransient(retentions.allocations)
         tracker = finished.tracker
         let options = MTL4CommitOptions()
         options.addFeedbackHandler { [schedule] feedback in schedule.complete(ticket, with: .init(start: feedback.gpuStartTime, end: feedback.gpuEndTime, error: feedback.error as NSError?)) }

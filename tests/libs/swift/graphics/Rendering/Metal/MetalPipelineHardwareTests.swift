@@ -106,7 +106,7 @@ private struct GrownColor: BitwiseCopyable {
         let retentions = recorder.finalize()
         expectNoDifference(retentions.allocations.count, 1)
         expectNoDifference(retentions.memorylessTextures.count, 1)
-        ring.residency.acquireTransient(retentions.allocations)
+        try ring.residency.acquireTransient(retentions.allocations)
         ring.residency.retireTransient(retentions.allocations)
         ring.residency.flushPendingTransientReleases()
 

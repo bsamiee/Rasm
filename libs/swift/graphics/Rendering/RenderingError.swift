@@ -83,6 +83,7 @@ public import Tagged
         case storageMode(MTLStorageMode)
         case sampleCount(Int)
         case capacity(Int, limit: Int)
+        case workingSet(bytes: Int, limit: Int)
         case encoderStages(MTLStages)
         case binding(name: String, index: Int)
         case argument(Pass.Binding)
