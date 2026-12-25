@@ -62,11 +62,11 @@ const tableStatements = (definition: TableDefinition, sql: SqlClient.SqlClient, 
         );
     const select = ({ where, order = [], limit, offset = 0, per }: Selection) => {
         const ordering = (scope: Statement.Fragment) => {
-            const by = (part: string) => {
+            const by = (part: string, direction = unscoped) => {
                 const operand = sql`${scope}${sql(part)}`;
-                return Option.match(definition.column(part), { onNone: () => operand, onSome: (column) => ranked(column, operand) });
+                return Option.match(definition.column(part), { onNone: () => sql`${operand}${direction}`, onSome: (column) => sql`${ranked(column, operand)}${direction}${column.nullable ? sql.literal(' NULLS LAST') : unscoped}` });
             };
-            return sql.csv([...order, ...key].map((entry) => (Predicate.isString(entry) ? by(entry) : sql`${by(entry.descending)} DESC`)));
+            return sql.csv([...order, ...key].map((entry) => (Predicate.isString(entry) ? by(entry) : by(entry.descending, sql.literal(' DESC')))));
         };
         const count = limit ?? Number.MAX_SAFE_INTEGER;
         const paging = limit === undefined && offset === 0 ? unscoped : sql` LIMIT ${count} OFFSET ${offset}`;

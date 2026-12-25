@@ -402,9 +402,11 @@ layer(server, { excludeTestServices: true, concurrent: true })('ClickHouse', (sh
                         nullNotes: metrics.select({ note: [null] }, { order: ['count'] }),
                         nullOrKeep: metrics.select({ note: [null, 'keep'] }, { order: ['count'] }),
                         excluded: metrics.select({ groupName: { not: ['b'] }, note: { not: [null] } }, { order: ['count'] }),
+                        absentLast: metrics.select({}, { order: ['bigCount'] }),
+                        absentLastDescending: metrics.select({}, { order: [{ descending: 'bigCount' }] }),
                         ranged: metrics.select({ createdAt: { between: [DateTime.add(start, { seconds: 5 }), DateTime.add(start, { seconds: 25 })] }, active: [null, false] }, { order: ['count'] }),
                     }).pipe(Effect.map(Record.map(Array.map(Struct.get('count'))))),
-                    { nullNotes: [1], nullOrKeep: [1, 2], excluded: [2], ranged: [2, 3] },
+                    { nullNotes: [1], nullOrKeep: [1, 2], excluded: [2], absentLast: [3, 2, 1], absentLastDescending: [2, 3, 1], ranged: [2, 3] },
                 );
             }),
         );
