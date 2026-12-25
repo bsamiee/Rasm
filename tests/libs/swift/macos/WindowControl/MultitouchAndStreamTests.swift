@@ -96,54 +96,9 @@ private func makeTouches(positions: [(Double, Double)], state: MultitouchContact
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct MultitouchAndStreamTests {
-    @Test func recognizesThreeFingerSwipeAndTwoFingerPinchWithHapticOnBegin() async throws {
-        let double = TestMultitouchState()
-        let events = Broadcast<InputEvent>()
-        let recognizer = MultitouchRecognizer(client: double.makeClient(), policy: MultitouchPolicy(swipeThreshold: 0.05, pinchThreshold: 0.1), broadcast: events)
-        var probe = GestureProbe(double, events: events)
-        try recognizer.start()
-
-        _ = await probe.send(makeTouches(positions: [(0.40, 0.50), (0.50, 0.50), (0.60, 0.50)], state: .makeTouch), at: .seconds(1.0))
-        let swipeBegin = await probe.send(Array(makeTouches(positions: [(0.78, 0.50), (0.88, 0.50), (0.98, 0.50)]).reversed()), at: .seconds(1.05))
-        let swipeEnd = await probe.send(makeTouches(positions: [(0.50, 0.50)], state: .breakTouch), at: .seconds(1.10))
-
-        expectNoDifference(swipeBegin?.kind, .swipe(direction: .right, fingerCount: 3))
-        expectNoDifference(swipeBegin?.phase, .began)
-        expectNoDifference(swipeEnd?.phase, .ended)
-        expectNoDifference(double.state.withLock(\.hapticCount), 1)
-
-        _ = await probe.send(makeTouches(positions: [(0.45, 0.50), (0.55, 0.50)]), at: .seconds(2.0))
-        let pinch = await probe.send(makeTouches(positions: [(0.35, 0.50), (0.65, 0.50)]), at: .seconds(2.05))
-        let pinched: (scale: Double, fingers: Int)? =
-            switch pinch?.kind {
-            case .pinch(let scale, let fingers): (scale, fingers)
-            case .rotation, .swipe, nil: nil
-            }
-        expectNoDifference(pinched?.fingers, 2)
-        #expect(try #require(pinched).scale > 2.5)
-        withExtendedLifetime(recognizer) {}
-    }
-
-    @Test func keepsStartedDevicesWhenAnotherFailsAndReportsUnavailable() {
-        let double = TestMultitouchState()
-        double.state.withLock { current in
-            current.devices = [10, 20]
-            current.failOnDeviceID = 20
-        }
-        let recognizer = MultitouchRecognizer(client: double.makeClient())
-
-        let refused = #expect(throws: WindowControlError.self) { try recognizer.start() }
-        expectNoDifference(refused?[case: \.windowServer], WindowServerError.refused)
-        expectNoDifference(double.state.withLock(\.started), [10])
-        expectNoDifference(double.state.withLock(\.stopped), [])
-
-        double.state.withLock { current in current.available = false }
-        let unavailable = #expect(throws: WindowControlError.self) { try recognizer.start() }
-        expectNoDifference(unavailable?[case: \.trackpad], .unavailable)
-    }
-
-    private func recognize(_ frames: [(contacts: [MultitouchContact], fromTop: Double?)], policy: MultitouchPolicy = MultitouchPolicy(swipeThreshold: 0.05)) async throws -> [TrackpadGestureEvent?] {
-        let double = TestMultitouchState()
+    private func recognize(
+        _ frames: [(contacts: [MultitouchContact], fromTop: Double?)], policy: MultitouchPolicy = MultitouchPolicy(swipeThreshold: 0.05), on double: TestMultitouchState = TestMultitouchState()
+    ) async throws -> [TrackpadGestureEvent?] {
         let events = Broadcast<InputEvent>()
         let recognizer = MultitouchRecognizer(client: double.makeClient(), policy: policy, broadcast: events)
         var probe = GestureProbe(double, events: events)
@@ -155,6 +110,52 @@ struct MultitouchAndStreamTests {
     }
 
     private func fingers(_ x: Double..., state: MultitouchContact.State = .touching) -> [MultitouchContact] { makeTouches(positions: x.map { x in (x, 0.5) }, state: state) }
+
+    @Test(
+        arguments: [
+            ([(0.4, 0.5), (0.5, 0.5), (0.6, 0.5)], [(0.5, 0.5), (0.6, 0.5), (0.7, 0.5)], .swipe(direction: .right, fingerCount: 3)),
+            ([(0.4, 0.5), (0.5, 0.5)], [(0.4, 0.4), (0.5, 0.4)], .swipe(direction: .down, fingerCount: 2)),
+            ([(0.4375, 0.5), (0.5625, 0.5)], [(0.375, 0.5), (0.625, 0.5)], .pinch(scale: 2, fingerCount: 2)),
+            ([(0.375, 0.5), (0.625, 0.5)], [(0.5, 0.375), (0.5, 0.625)], .rotation(radians: .pi / 2, fingerCount: 2)), ([(0.4, 0.5), (0.5, 0.5)], [(0.41, 0.5), (0.51, 0.5)], nil)
+        ] as [([(Double, Double)], [(Double, Double)], TrackpadGestureEvent.Kind?)]) func aGestureIsWhatTheFingersDidTogether(
+            start: [(Double, Double)], end: [(Double, Double)], kind: TrackpadGestureEvent.Kind?
+        ) async throws
+    {
+        let recognized = try await recognize([(makeTouches(positions: start), nil), (makeTouches(positions: end), nil)])
+        expectNoDifference(recognized.last??.kind, kind)
+    }
+
+    @Test func theOrderInWhichFingersAreListedIsNoChangeOfThem() async throws {
+        let recognized = try await recognize([(fingers(0.4, 0.6), nil), (fingers(0.5, 0.7).reversed(), nil)])
+        expectNoDifference(recognized.last??.kind, .swipe(direction: .right, fingerCount: 2))
+    }
+
+    @Test(arguments: [(.alignment, 1), (nil, 0)] as [(MultitouchDevice.Haptic?, Int)]) func aGestureIsFeltOnceAsItBegins(haptic: MultitouchDevice.Haptic?, count: Int) async throws {
+        let double = TestMultitouchState()
+        _ = try await recognize([(fingers(0.3, 0.4), nil), (fingers(0.4, 0.5), nil), (fingers(0.5, 0.6), nil), ([], nil)], policy: MultitouchPolicy(swipeThreshold: 0.05, haptic: haptic), on: double)
+        expectNoDifference(double.state.withLock(\.hapticCount), count)
+    }
+
+    @Test func aTrackpadThatRefusesLeavesTheOthersAtWorkAndIsTriedAgain() {
+        let double = TestMultitouchState()
+        double.state.withLock { current in (current.devices, current.failOnDeviceID) = ([10, 20], 20) }
+        let recognizer = MultitouchRecognizer(client: double.makeClient())
+        #expect(throws: WindowControlError.windowServer(.refused)) { try recognizer.start() }
+        expectNoDifference(recognizer.activeDeviceCount, 1)
+        double.state.withLock { current in current.failOnDeviceID = nil }
+        #expect(throws: Never.self) { try recognizer.start() }
+        expectNoDifference(double.state.withLock(\.started), [10, 20])
+    }
+
+    @Test func trackpadsStayAtWorkWhenTheirListCannotBeRead() throws {
+        let double = TestMultitouchState()
+        let recognizer = MultitouchRecognizer(client: double.makeClient())
+        try recognizer.start()
+        double.state.withLock { current in current.available = false }
+        #expect(throws: WindowControlError.trackpad(.unavailable)) { try recognizer.start() }
+        expectNoDifference(double.state.withLock(\.stopped), [])
+        expectNoDifference(recognizer.activeDeviceCount, 1)
+    }
 
     @Test func aFingerLiftedEndsTheGestureAndTheRestStartNoneUntilAllAreUp() async throws {
         let recognized = try await recognize([
