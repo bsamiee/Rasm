@@ -19,13 +19,13 @@ const classifyEvent = Match.type<unknown>().pipe(
         owner: dirname(manifest_path),
         failed: level.startsWith('error'),
         compileFailed: level.startsWith('error'),
-        linted: level === 'warning',
-        said: Array.fromNullishOr(rendered),
+        warned: level === 'warning',
+        output: Array.fromNullishOr(rendered),
     })),
     Match.when(Schema.is(Schema.Struct({ reason: Schema.Literal('compiler-artifact'), manifest_path: Schema.String, target: Schema.Struct({ kind: Schema.Array(Schema.String) }) })), ({ manifest_path, target: { kind } }) => ({ owner: dirname(manifest_path), built: !kind.includes('custom-build') })),
-    Match.when(Schema.is(Schema.Struct({ reason: Schema.Literal('build-finished'), success: Schema.Literal(false) })), () => ({ halted: true })),
+    Match.when(Schema.is(Schema.Struct({ reason: Schema.Literal('build-finished'), success: Schema.Literal(false) })), () => ({ buildFailed: true })),
     Match.when(Schema.is(Schema.Struct({ type: Schema.Literal('suite'), event: Schema.Literals(['ok', 'failed']), nextest: Schema.Struct({ crate: Schema.String }) })), ({ event, nextest: { crate } }) => ({ owner: crate, tested: true, failed: event === 'failed' })),
-    Match.when(Schema.is(Schema.Struct({ type: Schema.Literal('test'), event: Schema.Literal('failed'), name: Schema.String, stdout: Schema.optionalKey(Schema.String) })), ({ name, stdout }) => ({ owner: Array.headNonEmpty(String.split(name, '::')), failed: true, said: [`${name}\n${stdout ?? ''}`] })),
+    Match.when(Schema.is(Schema.Struct({ type: Schema.Literal('test'), event: Schema.Literal('failed'), name: Schema.String, stdout: Schema.optionalKey(Schema.String) })), ({ name, stdout }) => ({ owner: Array.headNonEmpty(String.split(name, '::')), failed: true, output: [`${name}\n${stdout ?? ''}`] })),
     Match.orElse(() => ({})),
 );
 
@@ -61,7 +61,7 @@ const runCargo = executor.batch(
             Effect.cached,
             Effect.map((rustFiles) =>
                 Stream.paginate(
-                    tasks.map(({ id, project, options, launch }) => ({ ...options, id, launch, project: project.name, at: resolve(root, project.data.root), said: Array.empty<string>(), startTime: globalThis.Number.POSITIVE_INFINITY })),
+                    tasks.map(({ id, project, options, launch }) => ({ ...options, id, launch, project: project.name, at: resolve(root, project.data.root), output: Array.empty<string>(), startTime: globalThis.Number.POSITIVE_INFINITY })),
                     Effect.fnUntraced(function* (planned) {
                         const clock = yield* Clock.Clock;
                         const { cwd, batchGroup, commands, __unparsed__, launch } = yield* Effect.fromOption(Array.head(planned));
@@ -94,7 +94,7 @@ const runCargo = executor.batch(
                             { concurrency: 'unbounded' },
                         );
                         const ended = clock.currentTimeMillisUnsafe();
-                        const events = lines.map(({ at, message }) => ({ at, owner: '', failed: false, compileFailed: false, linted: false, built: false, halted: false, tested: false, said: Array.empty<string>(), ...classifyEvent(message) }));
+                        const events = lines.map(({ at, message }) => ({ at, owner: '', failed: false, compileFailed: false, warned: false, built: false, buildFailed: false, tested: false, output: Array.empty<string>(), ...classifyEvent(message) }));
                         const owned = Array.groupBy(events, ({ owner }) => folders[owner] ?? owner);
                         const groupFolders = new Set(group.map(Struct.get('at')));
                         const warningsDenied = group.some((task) => task.warnings === 'deny');
@@ -102,27 +102,27 @@ const runCargo = executor.batch(
                             Array.dedupe(
                                 Record.keys(owned)
                                     .filter((folder) => !groupFolders.has(folder))
-                                    .flatMap((folder) => (owned[folder] ?? []).flatMap(Struct.get('said'))),
+                                    .flatMap((folder) => (owned[folder] ?? []).flatMap(Struct.get('output'))),
                             ),
                             (line) => Console.log(line),
                             { discard: true },
                         );
-                        const failing = new Set(
+                        const failingFolders = new Set(
                             events.flatMap((event) => {
                                 const owner = folders[event.owner] ?? event.owner;
-                                return event.compileFailed || (warningsDenied && event.linted && !groupFolders.has(owner)) ? [owner] : [];
+                                return event.compileFailed || (warningsDenied && event.warned && !groupFolders.has(owner)) ? [owner] : [];
                             }),
                         );
-                        const broken = new Set(Record.keys(Record.filter(projectGraph.nodes, ({ data }) => failing.has(resolve(root, data.root)))));
-                        const suited = events.some(Struct.get('tested'));
+                        const failingProjects = new Set(Record.keys(Record.filter(projectGraph.nodes, ({ data }) => failingFolders.has(resolve(root, data.root)))));
+                        const hasSuites = events.some(Struct.get('tested'));
                         const results = group.map((task) => {
                             const own = owned[task.at] ?? [];
-                            const proven = suited ? partArgs.length > 0 || own.some(Struct.get('tested')) : code === 0 || (launch.channels === undefined && group.length > 1 && events.some(Struct.get('halted')) && own.some(Struct.get('built')));
+                            const proven = hasSuites ? partArgs.length > 0 || own.some(Struct.get('tested')) : code === 0 || (launch.channels === undefined && group.length > 1 && events.some(Struct.get('buildFailed')) && own.some(Struct.get('built')));
                             const empty = code === 0 && !proven;
-                            const failed = empty || own.some((event) => event.failed || (event.linted && task.warnings === 'deny'));
-                            const passed = !failed && proven && (broken.size === 0 || broken.isDisjointFrom(new Set(Reach.from([task.project], (project) => (projectGraph.dependencies[project] ?? []).map(Struct.get('target')), true))));
-                            const said = Array.dedupe([...task.said, ...own.flatMap(Struct.get('said')), ...(empty ? [`${task.project}: no tests to run\n`] : [])]);
-                            return { ...task, failed, passed, said, startTime: Number.min(task.startTime, startTime), endTime: own.at(-1)?.at ?? ended };
+                            const failed = empty || own.some((event) => event.failed || (event.warned && task.warnings === 'deny'));
+                            const passed = !failed && proven && (failingProjects.size === 0 || failingProjects.isDisjointFrom(new Set(Reach.from([task.project], (project) => (projectGraph.dependencies[project] ?? []).map(Struct.get('target')), true))));
+                            const output = Array.dedupe([...task.output, ...own.flatMap(Struct.get('output')), ...(empty ? [`${task.project}: no tests to run\n`] : [])]);
+                            return { ...task, failed, passed, output, startTime: Number.min(task.startTime, startTime), endTime: own.at(-1)?.at ?? ended };
                         });
                         const attributed = results.some(Struct.get('failed'));
                         const alone = group.length === 1 && !attributed && results.some(({ passed }) => !passed);
@@ -130,7 +130,7 @@ const runCargo = executor.batch(
                         const fallbackOutput = `${alone && String.isNonEmpty(stderr) ? `${stderr.trimEnd()}\n` : ''}${CommandLine.display(['cargo', ...command.args])} exited ${code}\n`;
                         const [left, settled] = Array.partition(results, ({ failed, passed, endTime, ...task }) => {
                             const next = Array.tailNonEmpty(task.commands);
-                            const result = attributed && !failed && !passed ? { success: false, status: 'skipped' as const, terminalOutput: task.said.join('') } : { success: passed, terminalOutput: (failed || passed ? task.said : [...task.said, fallbackOutput]).join(''), startTime: task.startTime, endTime };
+                            const result = attributed && !failed && !passed ? { success: false, status: 'skipped' as const, terminalOutput: task.output.join('') } : { success: passed, terminalOutput: (failed || passed ? task.output : [...task.output, fallbackOutput]).join(''), startTime: task.startTime, endTime };
                             return passed && Array.isReadonlyArrayNonEmpty(next) ? Result.succeed({ ...task, commands: next }) : Result.fail<BatchExecutorTaskResult>({ task: task.id, result });
                         });
                         return [settled, Option.liftPredicate([...others, ...left], Array.isReadonlyArrayNonEmpty)] as const;

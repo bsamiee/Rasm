@@ -14,7 +14,7 @@ const { it } = Workspace;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it('names the store.json of an extension that leaves out a field the dashboard requires, changing nothing', async ({ workspace }) => {
-    const item = { itemId: 'jpignaibiiemhngfjkcpokkamffknabf', category: 'Tools', description: 'Copies the tab link', purpose: 'Copy the tab link', justifications: {}, data: [] };
+    const item = { itemId: 'jpignaibiiemhngfjkcpokkamffknabf', category: 'Tools', description: 'Copies the tab link', purpose: 'Copy the tab link', justifications: {}, dataUsage: [] };
     const manifest = Formatter.formatJson({ manifest_version: 3, name: 'Clipper', version: '1.2.3', icons: { 128: 'icon.png' } });
     const shown = { listing: { 'Description*': item.description, Category: item.category, 'Homepage URL': '', 'Support URL': '' }, privacy: { 'Single purpose description*': item.purpose, 'Privacy policy URL*': '', 'tabs justification*': '' } };
     const pages = Record.mapEntries(shown, (fields, tab) => [`pages/${tab}.json`, Formatter.formatJson({ snapshot: { id: tab, role: 'RootWebArea', children: Record.collect<string, string, object>(fields, (name, value) => ({ id: name, role: 'textbox', name, value, required: name.endsWith('*') })) } })]);

@@ -1,5 +1,5 @@
 import { platform } from 'node:process';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Effect, Record, Result, Schema } from 'effect';
 import { CommandLine } from 'effect/process';
 import { BenchmarkError } from '#/errors';
@@ -52,7 +52,7 @@ const hyperfine = Effect.fnUntraced(function* (
     },
 ) {
     const [line, ...steps] = yield* Effect.fromResult(Result.all([CommandLine.join(command), ...Record.toEntries({ setup, prepare }).flatMap(([flag, words]) => Array.fromNullishOr(words).map((held) => Result.map(CommandLine.join(held), (text) => `--${flag}=${text}`)))]));
-    const { stdout } = yield* run(['hyperfine', '--style=none', `--metrics=${SELECTED}`, '--export-json=-', `--command-name=${name}`, ...Object.entries(flags).map(([flag, value]) => `--${flag}=${value}`), ...steps, line], { ...(cwd !== undefined && { cwd }), ...(env !== undefined && { env }), extendEnv });
+    const { stdout } = yield* runProcess(['hyperfine', '--style=none', `--metrics=${SELECTED}`, '--export-json=-', `--command-name=${name}`, ...Object.entries(flags).map(([flag, value]) => `--${flag}=${value}`), ...steps, line], { ...(cwd !== undefined && { cwd }), ...(env !== undefined && { env }), extendEnv });
     const { results } = yield* decodeExport(stdout).pipe(Effect.mapError(BenchmarkError.from({ _tag: 'Undecodable' }, name)));
     return results.map(({ command: invoked, name: label = invoked, measurements }): (typeof Suite.Case)['Encoded'] => {
         const [series, incomplete] = Array.partition(Record.toEntries(METRICS), ([key, metric]) => {

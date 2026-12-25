@@ -246,6 +246,18 @@ it('closes the selected tab by the key its Action Sheet names', async ({ page, s
     }),
 );
 
+it('copies the text selected in the query in place of the address of the tab', async ({ page, switcher }) => {
+    const reader = await switcher.openTab('https://second.test/', 'Second');
+    await switcher.open();
+    const panel = await switcher.triggerAction();
+    await panel.getByRole('combobox').fill('second');
+    await page.keyboard.press('ControlOrMeta+a');
+
+    await page.keyboard.press('ControlOrMeta+c');
+
+    await expect.poll(() => reader.evaluate(() => navigator.clipboard.readText())).toBe('second');
+});
+
 it('switches to the third card on Ctrl+3 while the shortcut is held', async ({ page, switcher }) => {
     await switcher.openTab('https://first.test/', 'First');
     await switcher.openTab('https://second.test/', 'Second');

@@ -104,7 +104,7 @@ class InDesignTools extends Toolkit.make(
 const isSpecifier = Schema.is(Specifier);
 const resolveValue = (value: Tool.Parameters<typeof InDesignTools.tools.call>['arguments'][number]): Effect.Effect<unknown, SearchError, InDesign> =>
     Match.value(value).pipe(
-        Match.when({ specifier: isSpecifier }, ({ specifier }) => Effect.map(InDesign.resolveAll(specifier), (found): unknown => (found.length === 1 && !specifier.isCollection ? found[0] : found))),
+        Match.when({ specifier: isSpecifier }, ({ specifier }) => Effect.map(InDesign.resolveAll(specifier), (objects): unknown => (objects.length === 1 && !specifier.isCollection ? objects[0] : objects))),
         Match.when({ type: Predicate.isString, member: Predicate.isString }, ({ type, member }) => InDesign.enumerator(type, member)),
         Match.when(Array.isArray, Effect.forEach(resolveValue)),
         Match.when(Predicate.isObject, resolveFields),
@@ -114,21 +114,21 @@ const resolveFields = (values: Tool.Parameters<typeof InDesignTools.tools.change
 const resolveOptional = (values: Option.Option<Tool.Parameters<typeof InDesignTools.tools.change>['values']>) => values.pipe(Option.map(resolveFields), Effect.transposeOption, Effect.map(Option.getOrUndefined));
 
 const change = Effect.fn('InDesignTools.change')(function* (request: Tool.Parameters<typeof InDesignTools.tools.change>) {
-    const [found, values] = yield* Effect.all([InDesign.resolve(request.target), resolveFields(request.values)]);
-    const object = new InDesignObject({ object: found });
+    const [target, values] = yield* Effect.all([InDesign.resolve(request.target), resolveFields(request.values)]);
+    const object = new InDesignObject({ object: target });
     const written = yield* InDesign.commit(`Change ${Record.keys(request.values).join(', ')} of ${request.target.leaf}`, yield* object.prepare(values));
     return InDesignTools.tools.change.successSchema.make({ ...(yield* object.reference), written });
 });
 const call = Effect.fn('InDesignTools.call')(function* (request: Tool.Parameters<typeof InDesignTools.tools.call>) {
-    const found = yield* InDesign.resolve(request.target);
-    const object = new InDesignObject({ object: found });
+    const target = yield* InDesign.resolve(request.target);
+    const object = new InDesignObject({ object: target });
     const before = yield* object.reference;
     const { fields } = yield* InDesign.declaration(before.type);
     const { method } = request;
     const { receiver, kind } = yield* Option.match(request.collection, {
-        onNone: () => Effect.succeed({ receiver: found, kind: before.type }),
+        onNone: () => Effect.succeed({ receiver: target, kind: before.type }),
         onSome: (field) =>
-            Effect.try({ try: (): unknown => Reflect.get(found, field), catch: ObjectModelError.refused(`${before.specifier} ${field}`) }).pipe(
+            Effect.try({ try: (): unknown => Reflect.get(target, field), catch: ObjectModelError.refused(`${before.specifier} ${field}`) }).pipe(
                 Effect.filterOrFail(InDesign.is.Collection, () => SearchError.from({ _tag: 'Missing' }, `collection of ${before.specifier}`, { query: field, candidates: Record.keys(Record.filter(fields, ({ collection }) => Option.isSome(collection))) })()),
                 Effect.map((held) => ({ receiver: held, kind: held.constructorName })),
             ),
@@ -150,7 +150,7 @@ const call = Effect.fn('InDesignTools.call')(function* (request: Tool.Parameters
         label,
         Effect.try({ try: (): unknown => Reflect.apply(callable, receiver, callArguments), catch: refused }).pipe(
             Effect.tap((returned) => (properties === undefined ? Effect.void : writeReturned(returned))),
-            Effect.flatMap((returned) => Fields.read(InDesignTools.tools.call.successSchema, label, () => ({ ...before, result: Option.fromUndefinedOr(returned), valid: found.isValid }))),
+            Effect.flatMap((returned) => Fields.read(InDesignTools.tools.call.successSchema, label, () => ({ ...before, result: Option.fromUndefinedOr(returned), valid: target.isValid }))),
         ),
     );
 });

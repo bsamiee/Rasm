@@ -3,7 +3,7 @@ import { basename, join, normalize, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { Runtime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Cause, Console, Context, DateTime, Effect, FileSystem, Layer, Option, PathFilter, Schema, String, Struct, UndefinedOr } from 'effect';
 import { CommandLine } from 'effect/process';
 import { runSanitized } from '#/run-sanitized';
@@ -42,19 +42,19 @@ const install = executor(
         dryRun: executor.dryRun,
     }).annotate({ description: 'Installs signed SwiftPM executables and Xcode applications with their matching debug symbols, refreshes bundled LaunchAgents, and reports applications awaiting relaunch' }),
     function* ({ runs, symbols, products, dryRun, __unparsed__: words }, { root }) {
-        yield* dryRun ? Cause.done([...runs.map(({ run: argv }) => `would run: ${CommandLine.display([...argv, ...words])}`), ...products.map(({ run: build, product }) => `would build and install ${product}: ${CommandLine.display([...build, ...words])}`)].join('\n')) : Effect.void;
+        yield* dryRun ? Cause.done([...runs.map(({ run }) => `would run: ${CommandLine.display([...run, ...words])}`), ...products.map(({ run, product }) => `would build and install ${product}: ${CommandLine.display([...run, ...words])}`)].join('\n')) : Effect.void;
         const delivery = yield* Effect.promise(() => import('@rasm/nx/delivery/install'));
         const shell = { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' } as const;
         const commands = yield* Effect.forEach(
             products,
-            Effect.fnUntraced(function* ({ run: build, product, executable, sign }) {
-                yield* runSanitized([...build, ...words], shell);
+            Effect.fnUntraced(function* ({ run, product, executable, sign }) {
+                yield* runSanitized([...run, ...words], shell);
                 return { source: resolve(root, executable), destination: join(homedir(), '.local', 'bin', product), sign };
             }),
         );
         const executables = commands.map(({ source, destination }) => [source, destination] as const);
         const signers = new Map(commands.map(({ sign, destination }) => [destination, sign]));
-        const signProduct = (staged: string, destination: string) => UndefinedOr.match(signers.get(destination), { onUndefined: () => Effect.void, onDefined: (sign) => run([...sign, '--sign', 'Apple Development', staged], { cwd: root }).pipe(Effect.asVoid) });
+        const signProduct = (staged: string, destination: string) => UndefinedOr.match(signers.get(destination), { onUndefined: () => Effect.void, onDefined: (sign) => runProcess([...sign, '--sign', 'Apple Development', staged], { cwd: root }).pipe(Effect.asVoid) });
         yield* Array.match(runs, {
             onEmpty: () => (Array.isReadonlyArrayNonEmpty(executables) ? delivery.install(executables, signProduct) : Effect.void),
             onNonEmpty: Effect.fnUntraced(function* () {
@@ -64,16 +64,16 @@ const install = executor(
                 yield* Effect.forEach(folders, (at) => Runtime.hold(`${at}.lock`), { discard: true });
                 const builds = yield* Effect.forEach(
                     runs,
-                    Effect.fnUntraced(function* ({ run: argv, folder: configured }, index) {
+                    Effect.fnUntraced(function* ({ run, folder: configured }, index) {
                         const folder = yield* UndefinedOr.match(configured, { onUndefined: () => fs.makeTempDirectoryScoped(), onDefined: (at) => Effect.succeed(resolve(root, at)) });
                         const output = join(folder, `Distribution-${index}`);
                         const clear = fs.remove(output, { recursive: true, force: true });
                         yield* Effect.acquireRelease(clear, () => Effect.orDie(clear));
                         const distribution = join(output, 'Products');
                         const debugSymbols = join(output, 'dSYMs');
-                        yield* runSanitized([...argv, `OBJROOT=${join(folder, 'Intermediates.noindex')}`, `SYMROOT=${join(folder, 'Build')}`, `DSTROOT=${distribution}`, `DWARF_DSYM_FOLDER_PATH=${debugSymbols}`, ...words], shell);
+                        yield* runSanitized([...run, `OBJROOT=${join(folder, 'Intermediates.noindex')}`, `SYMROOT=${join(folder, 'Build')}`, `DSTROOT=${distribution}`, `DWARF_DSYM_FOLDER_PATH=${debugSymbols}`, ...words], shell);
                         return yield* fs.glob(APPLICATIONS, { root: distribution }).pipe(
-                            Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError(`No installable application from ${CommandLine.display(argv)}`)),
+                            Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError(`No installable application from ${CommandLine.display(run)}`)),
                             Effect.map(Array.map((application) => ({ source: join(distribution, application), destination: join('/', application), debug: join(debugSymbols, `${basename(application)}.dSYM`) }))),
                         );
                     }),
@@ -100,7 +100,7 @@ const install = executor(
                     bundles.filter(({ agents }) => agents.length > 0),
                     Effect.fnUntraced(function* ({ destination, agents }) {
                         const launchd = yield* native;
-                        yield* run(['open', '-n', '-g', '-j', '-W', destination], { cwd: root });
+                        yield* runProcess(['open', '-n', '-g', '-j', '-W', destination], { cwd: root });
                         yield* Effect.forEach(
                             agents,
                             Effect.fnUntraced(function* ({ label, program }) {
@@ -118,7 +118,7 @@ const install = executor(
                     bundles.filter(({ agents }) => agents.length === 0).map(Struct.get('destination')),
                     (destination) =>
                         fs.realPath(destination).pipe(
-                            Effect.flatMap((bundle) => run(['lsappinfo', 'find', `bundlepath=${bundle}`], { cwd: root })),
+                            Effect.flatMap((bundle) => runProcess(['lsappinfo', 'find', `bundlepath=${bundle}`], { cwd: root })),
                             Effect.map(({ stdout }) => String.isNonEmpty(stdout.trim())),
                         ),
                     { concurrency: 'unbounded' },

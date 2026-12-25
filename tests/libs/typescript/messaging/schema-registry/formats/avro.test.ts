@@ -1,5 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import { AvroSchemaFormat } from '@rasm/schema-registry/formats/avro';
+import { SchemaRegistry } from '@rasm/schema-registry/registry';
+import avro from 'avsc';
 import { Effect, Schema, SchemaIssue } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -36,6 +38,30 @@ it.effect(
     Effect.fnUntraced(function* () {
         assert.deepStrictEqual(yield* Schema.decodeEffect(stock.binary({ writer: written }))(Uint8Array.fromHex('06772d393501')), { count: -27, sku: 'w-9', warehouse: 'central' });
     }),
+);
+
+it.effect(
+    'reads an older record that holds a type of another definition',
+    Effect.fnUntraced(function* () {
+        const registry = { 'shop.Money': avro.Type.forSchema({ type: 'record', name: 'shop.Money', fields: [{ name: 'cents', type: 'long' }] }) };
+        const priced = (...fields: readonly { readonly name: string; readonly type: string; readonly default?: string }[]) => ({ type: 'record' as const, name: 'shop.Priced', fields: [...fields, { name: 'price', type: 'shop.Money' }] });
+        const format = new AvroSchemaFormat(Schema.Struct({ note: Schema.String, price: Schema.Struct({ cents: Schema.Int }) }), { definition: priced({ name: 'note', type: 'string', default: 'none' }) });
+        assert.deepStrictEqual(yield* Schema.decodeEffect(format.binary({ registry, writer: priced() }))(Uint8Array.fromHex('f403')), { note: 'none', price: { cents: 250 } });
+    }),
+);
+
+it.effect(
+    'carries a map entry named __proto__ through a codec',
+    Effect.fnUntraced(function* () {
+        const { codec } = yield* SchemaRegistry;
+        const { encode, decode } = yield* codec(new AvroSchemaFormat(Schema.Record(Schema.String, Schema.String), { definition: { type: 'map', values: 'string' } }), { autoRegisterSchemas: true });
+        const labels: (readonly [string, string])[] = [
+            ['__proto__', 'kept'],
+            ['sku', 'w-9'],
+        ];
+        const { payload } = yield* encode('labels', Object.fromEntries(labels));
+        assert.sameDeepMembers(Object.entries(yield* decode('labels', payload)), labels);
+    }, Effect.provide(SchemaRegistry.layerMemory())),
 );
 
 it.effect(

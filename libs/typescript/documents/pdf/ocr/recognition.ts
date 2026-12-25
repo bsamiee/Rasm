@@ -37,7 +37,7 @@ const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 
 const Extent = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 
-const Word = Schema.Struct({ text: Schema.NonEmptyString, quad: Quad, confidence: Unit });
+const Word = Schema.Struct({ text: Schema.NonEmptyString, quad: Quad, confidence: Unit, joined: Schema.optionalKey(Schema.Boolean) });
 
 const Line = Schema.Struct({ words: Schema.NonEmptyArray(Word), confidence: Unit });
 
@@ -89,7 +89,7 @@ class Recognition extends Schema.Class<Recognition, { readonly brand: unique sym
     get text(): string {
         return this.blocks
             .flatMap(passages)
-            .map((lines) => `${lines.map((line) => `${line.words.map(Struct.get('text')).join(' ')}\n`).join('')}\n`)
+            .map((lines) => `${lines.map((line) => `${line.words.map(({ text, joined }, at) => `${text}${joined === true || at === line.words.length - 1 ? '' : ' '}`).join('')}\n`).join('')}\n`)
             .join('');
     }
 
@@ -168,7 +168,11 @@ const allocated = (pdf: PDFDocument, fonts: readonly Glyphs[], wanted: ReadonlyS
     const missing = Array.fromIterable(wanted.difference(new Set(fonts.flatMap(Struct.get('glyphs')))));
     const last = fonts.at(-1);
     const [extending, rest] = Array.splitAt(missing, last === undefined ? 0 : CODES - last.glyphs.length);
-    return [...fonts.slice(0, -1), ...Array.fromNullishOr(last).map((partial) => (extending.length > 0 ? encoded(pdf, Option.some(partial.font), [...partial.glyphs, ...extending]) : partial)), ...(rest.length > 0 ? Array.chunksOf(rest, CODES).map((glyphs) => encoded(pdf, Option.none(), glyphs)) : [])];
+    return [
+        ...fonts.slice(0, -1),
+        ...Array.fromNullishOr(last).map((unfilledFont) => (extending.length > 0 ? encoded(pdf, Option.some(unfilledFont.font), [...unfilledFont.glyphs, ...extending]) : unfilledFont)),
+        ...(rest.length > 0 ? Array.chunksOf(rest, CODES).map((glyphs) => encoded(pdf, Option.none(), glyphs)) : []),
+    ];
 };
 
 const written = Effect.fn('Recognition.write')(function* (page: Page, recognition: Recognition) {
@@ -180,12 +184,12 @@ const written = Effect.fn('Recognition.write')(function* (page: Page, recognitio
     const { user } = page;
     const { placed } = recognition;
     const lines = recognition.lines.map((line) =>
-        line.words.flatMap(({ text, quad }) => {
+        line.words.flatMap(({ text, quad, joined = false }) => {
             const corners = Record.map(Struct.pick(quad, Struct.keys(Quad.fields)), (corner) => placed.apply(corner));
             const { bounds } = Quad.make(corners);
             const covered = bounds.isEmpty || existing.collides(bounds, (other) => Option.exists(bounds.intersect(other), ({ area }) => area > 0));
             const glyphs = Array.sortWith(Recognition.graphemes(text), Struct.get('slot'), Order.Number).map(Struct.get('text'));
-            return covered || glyphs.length === 0 ? [] : [{ glyphs, corners: Record.map(corners, (corner) => user.apply(corner)) }];
+            return covered || glyphs.length === 0 ? [] : [{ glyphs, joined, corners: Record.map(corners, (corner) => user.apply(corner)) }];
         }),
     );
     const count = lines.flat().length;
@@ -205,12 +209,12 @@ const written = Effect.fn('Recognition.write')(function* (page: Page, recognitio
                   return Array.isReadonlyArrayNonEmpty(runs) ? Array.groupWith(runs, (next, head) => next.resource === head.resource).map((run) => `/${run[0].resource} ${PdfObject.operands([size])} Tf <${run.map(({ code }) => hex(code, 2)).join('')}> Tj`) : [];
               };
               const operators = lines.flatMap((line) =>
-                  line.flatMap(({ glyphs, corners: { upperLeft, lowerLeft, lowerRight } }, at) => {
+                  line.flatMap(({ glyphs, joined, corners: { upperLeft, lowerLeft, lowerRight } }, at) => {
                       const width = Point.distance(lowerLeft, lowerRight);
                       const size = Point.distance(lowerLeft, upperLeft);
                       const along = Point.scale(Point.subtract(lowerRight, lowerLeft), 1 / width);
                       const up = Point.scale(Point.subtract(upperLeft, lowerLeft), 1 / size);
-                      const gap = Array.fromNullishOr(line[at + 1]).map(({ corners }) => Math.max(Point.dot(Point.subtract(corners.lowerLeft, lowerRight), along), 0));
+                      const gap = (joined ? [] : Array.fromNullishOr(line[at + 1])).map(({ corners }) => Math.max(Point.dot(Point.subtract(corners.lowerLeft, lowerRight), along), 0));
                       return [`${PdfObject.operands([along, up, lowerLeft].flatMap(Point.toTuple))} Tm`, `${PdfObject.operands([(100 * width) / (glyphs.length * size)])} Tz`, ...show(glyphs, size), ...gap.flatMap((distance) => [`${PdfObject.operands([(100 * distance) / size])} Tz`, ...show([' '], size)])];
                   }),
               );

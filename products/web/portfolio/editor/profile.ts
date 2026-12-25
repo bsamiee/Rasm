@@ -7,7 +7,7 @@ import type { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
 import { PlacementFields } from '#/editor/placement-fields';
 import type { EditorState } from '#/editor/state';
-import { MediaFigure } from '#/media/figure';
+import { PlacementFigure } from '#/media/placement-figure';
 import type { Asset } from '#/model/asset';
 import type { Placement } from '#/model/placement';
 import type { Portfolio } from '#/model/portfolio';
@@ -47,7 +47,7 @@ const Profile = <Msg>(
                   h.div
                       .class('profile-hero')
                       .attr('data-center', '')
-                      .children(MediaFigure(h, { key: `profile-hero-${portfolio.hero.asset.id}`, props: { active: true, placement: portfolio.hero, presentation: 'full', priority: false, renderMedia: true } })),
+                      .children(PlacementFigure(h, { key: `profile-hero-${portfolio.hero.asset.id}`, props: { active: true, placement: portfolio.hero, presentation: 'full' } })),
                   PlacementFields(h, {
                       prefix: 'hero',
                       assets,

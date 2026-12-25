@@ -28,8 +28,8 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { props } = SiteCases.storedPlacements;
         const { published } = yield* Effect.fromNullishOr(Effect.isEffect(props) ? undefined : props);
-        const wire = yield* Schema.encodeEffect(Portfolio.Data)(published);
-        const restored = yield* Schema.decodeEffect(Portfolio.Data)(wire);
+        const wire = yield* Schema.encodeEffect(Portfolio.Document)(published);
+        const restored = yield* Schema.decodeEffect(Portfolio.Document)(wire);
 
         expect(wire.portfolio).toMatchObject({
             entries: [

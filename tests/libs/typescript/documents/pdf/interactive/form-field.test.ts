@@ -1,4 +1,6 @@
 import { assert, describe, it } from '@effect/vitest';
+import { Raster } from '@rasm/pdf/content/raster';
+import { TextLayout } from '@rasm/pdf/content/text-layout';
 import { Document } from '@rasm/pdf/document';
 import { Annotation } from '@rasm/pdf/interactive/annotation';
 import { FormField } from '@rasm/pdf/interactive/form-field';
@@ -126,6 +128,28 @@ describe('form fields', () => {
             yield* qpdf(document);
             const [text = ''] = yield* pageTexts(document);
             assert.deepStrictEqual([alive.length, yield* FormField.list(document), ['A1B2C', 'US', 'DE', 'JP'].filter((value) => text.includes(value))], [5, [], ['A1B2C', 'DE']]);
+        }),
+    );
+
+    it.effect(
+        'shows which entries of a list are chosen once it is flattened, and brings the first of them into view',
+        Effect.fnUntraced(function* () {
+            const document = yield* samplePdf({});
+            yield* FormField.create(document, [FormField.Definition.ListBox({ name: 'trades', options: ['Steel', 'Glass', 'Timber', 'Stone', 'Brick'], multiSelect: true, widgets: [{ page: 0, bounds: Box.make({ x: 72, y: 72, width: 100, height: 45 }) }] })]);
+            yield* FormField.fill(document, { trades: ['Timber', 'Brick'] });
+            yield* Annotation.flatten(document);
+            const page = yield* document.page(0);
+            const { data, width } = yield* Raster.render(page, { resolution: 72 });
+            const { words } = yield* TextLayout.of(page);
+            const shade = (x: number, y: number) => data.at((Math.round(y) * width + Math.round(x)) * 4);
+            assert.deepStrictEqual(
+                words.map(({ text, quads: [quad] }) => [text, shade(160, quad.center.y) !== 255]),
+                [
+                    ['Timber', true],
+                    ['Stone', false],
+                    ['Brick', true],
+                ],
+            );
         }),
     );
 

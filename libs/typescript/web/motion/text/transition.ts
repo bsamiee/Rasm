@@ -36,7 +36,7 @@ type Place = (rect: DOMRect) => DOMRect;
 
 type Slice = Span & { readonly node: Text; readonly path: readonly Element[]; readonly color: string };
 
-type Moment = { readonly since: number };
+type Moment = { readonly startTime: number };
 
 type Motion = { readonly slides: readonly (Moment & Point)[]; readonly rolls: readonly (Moment & { readonly steps: number })[]; readonly entries: readonly Moment[]; readonly colors: readonly (Moment & { readonly from: string; readonly to: string })[] };
 
@@ -44,23 +44,23 @@ type Word = Span & { readonly rect: DOMRect };
 
 type Line = Span & { readonly words: Array.NonEmptyReadonlyArray<Word> };
 
-type Placed = Span & { readonly rect: DOMRect; readonly line: Line; readonly color: string; readonly faces: number; readonly motion: Motion; readonly drift: Point | undefined };
+type PlacedUnit = Span & { readonly rect: DOMRect; readonly line: Line; readonly color: string; readonly faces: number; readonly motion: Motion; readonly exitOffset: Point | undefined };
 
-type Held = { readonly layout: Layout; readonly screen: DOMRect; readonly origin: DOMRect };
+type Snapshot = { readonly layout: Layout; readonly screen: DOMRect; readonly origin: DOMRect };
 
 type Session = {
     readonly node: HTMLElement;
     readonly layer: HTMLElement;
     readonly options: MutableRef.MutableRef<typeof Args.Type>;
-    readonly held: MutableRef.MutableRef<Held | undefined>;
-    readonly leaving: MutableRef.MutableRef<readonly (Point & { readonly piece: HTMLElement })[]>;
+    readonly snapshot: MutableRef.MutableRef<Snapshot | undefined>;
+    readonly leavingPieces: MutableRef.MutableRef<readonly (Point & { readonly piece: HTMLElement })[]>;
     readonly highlight: Highlight;
     readonly hidden: MutableRef.MutableRef<readonly StaticRange[]>;
-    readonly finish: (animations: readonly Animation[]) => void;
+    readonly clearAfter: (animations: readonly Animation[]) => void;
 };
 
 class Passage extends Data.Class<{ readonly slices: readonly Slice[] }> {
-    readonly #owners = this.slices.flatMap(({ text }, at) => Array.makeBy(text.length, () => at));
+    readonly #owners = this.slices.flatMap(({ text }, index) => Array.makeBy(text.length, () => index));
 
     slicesOf({ start, text }: Span): readonly Slice[] {
         const from = start - (this.slices[0]?.start ?? 0);
@@ -99,14 +99,14 @@ class Passage extends Data.Class<{ readonly slices: readonly Slice[] }> {
             const text = slice.text.slice(start - slice.start, end - slice.start);
             return { ...slice, start, text, node: document.createTextNode(text) };
         });
-        return { element: span(...assemble(slices)), passage: new Passage({ slices }) };
+        return { element: createSpan(...assemble(slices)), passage: new Passage({ slices }) };
     }
 }
 
 class Layout extends Data.Class<{ readonly segmentation: TextSegmentation; readonly passage: Passage; readonly words: ReadonlyMap<number, Word>; readonly lines: readonly Line[]; readonly screen: DOMRect; readonly box: DOMRect; readonly moving: readonly (Span & { readonly motion: Motion })[] }> {
     readonly #lines = new Map(this.lines.flatMap((line) => line.words.map(({ start }) => [start, line] as const)));
 
-    readonly #motions = new Map(this.moving.flatMap(({ start, text, motion }) => Array.makeBy(text.length, (at) => [start + at, motion] as const)));
+    readonly #motions = new Map(this.moving.flatMap(({ start, text, motion }) => Array.makeBy(text.length, (index) => [start + index, motion] as const)));
 
     wordAt({ start, text }: Span): DOMRect | undefined {
         const word = this.words.get(start);
@@ -130,13 +130,13 @@ class Layout extends Data.Class<{ readonly segmentation: TextSegmentation; reado
 
 // --- [GEOMETRY]
 
-const middle = ({ left, top, width, height }: DOMRect): Point => ({ x: left + width / 2, y: top + height / 2 });
+const centerOf = ({ left, top, width, height }: DOMRect): Point => ({ x: left + width / 2, y: top + height / 2 });
 
-const offset = (from: Point, to: Point): Point => ({ x: from.x - to.x, y: from.y - to.y });
+const subtract = (from: Point, to: Point): Point => ({ x: from.x - to.x, y: from.y - to.y });
 
-const moved = ({ x, y, width, height }: DOMRect, by: Point) => new DOMRect(x + by.x, y + by.y, width, height);
+const translateRect = ({ x, y, width, height }: DOMRect, by: Point) => new DOMRect(x + by.x, y + by.y, width, height);
 
-const spread = (rects: readonly DOMRect[]) => {
+const unionOf = (rects: readonly DOMRect[]) => {
     const left = Number.ReducerMin.combineAll(rects.map((rect) => rect.left));
     const top = Number.ReducerMin.combineAll(rects.map((rect) => rect.top));
     return new DOMRect(left, top, Number.ReducerMax.combineAll(rects.map(({ right }) => right)) - left, Number.ReducerMax.combineAll(rects.map(({ bottom }) => bottom)) - top);
@@ -144,24 +144,24 @@ const spread = (rects: readonly DOMRect[]) => {
 
 const isApart = ({ x, y }: Point) => Math.max(Math.abs(x), Math.abs(y)) * devicePixelRatio >= WHOLE_PIXEL;
 
-const isMeeting = (left: DOMRect, right: DOMRect) => left.left < right.right && right.left < left.right && left.top < right.bottom && right.top < left.bottom;
+const intersects = (left: DOMRect, right: DOMRect) => left.left < right.right && right.left < left.right && left.top < right.bottom && right.top < left.bottom;
 
 const ancestorsOf = (node: Node): readonly Element[] => Array.unfold(node instanceof Element ? node : node.parentElement, (each) => Option.map(Option.fromNullishOr(each), (element) => [element, element.parentElement]));
 
-const windowOf = ({ defaultView }: Document): DOMRect => {
+const viewportOf = ({ defaultView }: Document): DOMRect => {
     const { innerWidth, innerHeight } = defaultView ?? globalThis;
     return new DOMRect(0, 0, innerWidth, innerHeight);
 };
 
 const planeOf = (node: HTMLElement): { readonly place: Place; readonly view: DOMRect } => {
-    const { p1, p2, p3, p4 } = DOMQuad.fromRect(windowOf(node.ownerDocument));
+    const { p1, p2, p3, p4 } = DOMQuad.fromRect(viewportOf(node.ownerDocument));
     const back = new CoordinateSpace(node).fromClient();
     const { a, b, c, d } = back.inverse();
     const share = Math.abs(a * d) - Math.abs(b * c);
     return {
         view: new DOMQuad(back.transformPoint(p1), back.transformPoint(p2), back.transformPoint(p3), back.transformPoint(p4)).getBounds(),
         place: (rect) => {
-            const { x, y } = back.transformPoint(middle(rect));
+            const { x, y } = back.transformPoint(centerOf(rect));
             const width = (Math.abs(d) * rect.width - Math.abs(c) * rect.height) / share;
             const height = (Math.abs(a) * rect.height - Math.abs(b) * rect.width) / share;
             return new DOMRect(x - width / 2, y - height / 2, width, height);
@@ -185,16 +185,16 @@ const layoutOf = ({ node, layer }: Session, previous: Layout | undefined, { plac
     const isResting = ({ start, text: line, words }: Line) => {
         const last = Array.lastNonEmpty(words);
         const rect = text.startsWith(line, start) ? passage.rectOf(last, place) : undefined;
-        return rect !== undefined && !isApart(offset(middle(rect), middle(last.rect)));
+        return rect !== undefined && !isApart(subtract(centerOf(rect), centerOf(last.rect)));
     };
     const resting = new Map((previous?.lines ?? []).filter(isResting).flatMap((line) => line.words.map((word) => [word.start, word])));
     const words = segmentation.words
         .filter(({ kind }) => isHorizontal && kind !== 'space')
         .flatMap(({ start, text: word }) => {
-            const held = resting.get(start);
-            return held?.text === word ? [held] : Array.fromNullishOr(passage.rectOf({ start, text: word }, place)).map((rect) => ({ start, text: word, rect }));
+            const snapshot = resting.get(start);
+            return snapshot?.text === word ? [snapshot] : Array.fromNullishOr(passage.rectOf({ start, text: word }, place)).map((rect) => ({ start, text: word, rect }));
         });
-    const rows = Array.match(words, { onEmpty: () => [], onNonEmpty: Array.groupWith((left, right) => middle(right.rect).y > left.rect.top && middle(right.rect).y < left.rect.bottom) });
+    const rows = Array.match(words, { onEmpty: () => [], onNonEmpty: Array.groupWith((left, right) => centerOf(right.rect).y > left.rect.top && centerOf(right.rect).y < left.rect.bottom) });
     const screen = node.getBoundingClientRect();
     return new Layout({
         segmentation,
@@ -212,17 +212,17 @@ const layoutOf = ({ node, layer }: Session, previous: Layout | undefined, { plac
 
 const isPlain = ({ node }: Session): boolean => {
     const selection = node.ownerDocument.getSelection();
-    return matchMedia(FORCED_COLORS).matches || !isMeeting(node.getBoundingClientRect(), windowOf(node.ownerDocument)) || (selection !== null && !selection.isCollapsed && selection.getRangeAt(0).intersectsNode(node));
+    return matchMedia(FORCED_COLORS).matches || !intersects(node.getBoundingClientRect(), viewportOf(node.ownerDocument)) || (selection !== null && !selection.isCollapsed && selection.getRangeAt(0).intersectsNode(node));
 };
 
-const remember = (session: Session): void => {
+const capture = (session: Session): void => {
     const screen = session.node.getBoundingClientRect();
-    MutableRef.update(session.held, (held) => (isPlain(session) ? undefined : { screen, origin: session.layer.getBoundingClientRect(), layout: held?.layout.screen.width === screen.width && held.layout.screen.height === screen.height ? held.layout : layoutOf(session, held?.layout) }));
+    MutableRef.update(session.snapshot, (snapshot) => (isPlain(session) ? undefined : { screen, origin: session.layer.getBoundingClientRect(), layout: snapshot?.layout.screen.width === screen.width && snapshot.layout.screen.height === screen.height ? snapshot.layout : layoutOf(session, snapshot?.layout) }));
 };
 
 // --- [DRAWING]
 
-const span = (...children: readonly Node[]) => {
+const createSpan = (...children: readonly Node[]) => {
     const element = document.createElement('span');
     element.append(...children);
     return element;
@@ -241,34 +241,34 @@ const assemble = (slices: readonly (Pick<Slice, 'path'> & { readonly node: Node 
         }),
     );
 
-const play = (element: Element, frames: PropertyIndexedKeyframes, timing: KeyframeAnimationOptions, { since }: Moment): Animation => Object.assign(element.animate(frames, timing), { startTime: since });
+const play = (element: Element, frames: PropertyIndexedKeyframes, timing: KeyframeAnimationOptions, { startTime }: Moment): Animation => Object.assign(element.animate(frames, timing), { startTime });
 
-const wheelOf = ({ text, rect, motion: { rolls }, faces, drift }: Placed, timing: KeyframeAnimationOptions) => {
+const wheelOf = ({ text, rect, motion: { rolls }, faces, exitOffset }: PlacedUnit, timing: KeyframeAnimationOptions) => {
     const face = globalThis.Number(Digits.fold(text));
     const zero = (text.codePointAt(0) ?? 0) - face;
-    const goal = drift === undefined ? face : 0;
-    const reach = (sign: number) => 1 + Number.sumAll(rolls.map(({ steps }) => Math.max(0, steps * sign)));
-    const strip = span(
-        ...Array.range(-reach(1), reach(-1)).map((at) => {
-            const drawn = span(document.createTextNode(String.fromCodePoint(zero + Number.remainder(Number.remainder(goal + at, faces) + faces, faces))));
-            drawn.style.setProperty('inset-block-start', `${at * rect.height}px`);
-            return drawn;
+    const goal = exitOffset === undefined ? face : 0;
+    const countSteps = (sign: number) => 1 + Number.sumAll(rolls.map(({ steps }) => Math.max(0, steps * sign)));
+    const strip = createSpan(
+        ...Array.range(-countSteps(1), countSteps(-1)).map((index) => {
+            const digit = createSpan(document.createTextNode(String.fromCodePoint(zero + Number.remainder(Number.remainder(goal + index, faces) + faces, faces))));
+            digit.style.setProperty('inset-block-start', `${index * rect.height}px`);
+            return digit;
         }),
     );
-    const wheel = span(strip);
+    const wheel = createSpan(strip);
     wheel.toggleAttribute('data-wheel', true);
     Object.assign(wheel.style, { inlineSize: `${rect.width}px`, blockSize: `${rect.height}px`, lineHeight: `${rect.height}px` });
-    rolls.forEach((roll, at) => {
-        play(strip, { transform: [`translateY(${roll.steps * rect.height}px)`, 'none'] }, { ...timing, composite: at === 0 ? 'replace' : 'add' }, roll);
+    rolls.forEach((roll, index) => {
+        play(strip, { transform: [`translateY(${roll.steps * rect.height}px)`, 'none'] }, { ...timing, composite: index === 0 ? 'replace' : 'add' }, roll);
     });
     return wheel;
 };
 
-const cutOut = (rect: DOMRect, crowd: readonly DOMRect[], { element, box }: { readonly element: HTMLElement; readonly box: DOMRect }) => {
-    const center = middle(rect).x;
+const clipToUnit = (rect: DOMRect, neighbors: readonly DOMRect[], { element, box }: { readonly element: HTMLElement; readonly box: DOMRect }) => {
+    const center = centerOf(rect).x;
     const room = (gaps: readonly number[]) => Number.ReducerMin.combineAll([rect.height, ...gaps]) / 2;
-    const left = rect.left - box.left - room(crowd.filter((other) => middle(other).x < center).map((other) => rect.left - other.right));
-    const right = box.right - rect.right - room(crowd.filter((other) => middle(other).x > center).map((other) => other.left - rect.right));
+    const left = rect.left - box.left - room(neighbors.filter((other) => centerOf(other).x < center).map((other) => rect.left - other.right));
+    const right = box.right - rect.right - room(neighbors.filter((other) => centerOf(other).x > center).map((other) => other.left - rect.right));
     const view = document.importNode(element, true);
     view.style.setProperty('clip-path', `inset(-100% ${right}px -100% ${left}px)`);
     return view;
@@ -276,38 +276,38 @@ const cutOut = (rect: DOMRect, crowd: readonly DOMRect[], { element, box }: { re
 
 // --- [CHANGING]
 
-const read = (session: Session, held: Held) => {
+const read = (session: Session, snapshot: Snapshot) => {
     const { node } = session;
     const { transition = 'spatial', enter = {}, exit = enter, ...matching } = MutableRef.get(session.options);
     const style = getComputedStyle(node);
     const travels = MotionToken.hasTravel(node);
-    const before = held.layout;
+    const before = snapshot.layout;
     const plane = planeOf(node);
     const { place, view } = plane;
     const next = layoutOf(session, before, plane);
-    const carry = offset(middle(place(held.screen)), middle(before.box));
-    const reach = Number.ReducerMax.combineAll([...before.lines, ...next.lines].map(({ text }) => text.length));
-    const { after, left } = before.segmentation.match(next.segmentation, { ...matching, ...(!travels && { numerals: 'text' }), reach });
+    const elementShift = subtract(centerOf(place(snapshot.screen)), centerOf(before.box));
+    const longestLine = Number.ReducerMax.combineAll([...before.lines, ...next.lines].map(({ text }) => text.length));
+    const { after, left } = before.segmentation.match(next.segmentation, { ...matching, ...(!travels && { numerals: 'text' }), maximumLetters: longestLine });
     const units = after.flatMap(({ from, ...unit }) => {
         const line = next.lineAt(unit);
         const rect = next.wordAt(unit) ?? next.passage.rectOf(unit, place);
         const source = Option.getOrUndefined(from);
         const color = next.passage.colorOf(unit);
-        const stood = UndefinedOr.map(source, (each) => before.wordAt(each));
-        const isStill = source !== undefined && stood !== undefined && rect !== undefined && unit.steps === 0 && before.motionAt(source) === RESTING && before.passage.colorOf(source) === color && !isApart(offset(middle(moved(stood, carry)), middle(rect)));
+        const previousRect = UndefinedOr.map(source, (each) => before.wordAt(each));
+        const isStill = source !== undefined && previousRect !== undefined && rect !== undefined && unit.steps === 0 && before.motionAt(source) === RESTING && before.passage.colorOf(source) === color && !isApart(subtract(centerOf(translateRect(previousRect, elementShift)), centerOf(rect)));
         return line === undefined || rect === undefined ? [] : [{ ...unit, line, rect, color, source, isStill }];
     });
-    const wasSeen = (source: Span) => before.motionAt(source) !== RESTING || Array.fromNullishOr(before.wordAt(source) ?? before.lineAt(source)?.words[0].rect).some((rect) => isMeeting(moved(rect, carry), view));
-    const seen = units.filter(({ isStill, rect, source }) => !isStill && (isMeeting(rect, view) || Array.fromNullishOr(source).some(wasSeen)));
+    const wasVisible = (source: Span) => before.motionAt(source) !== RESTING || Array.fromNullishOr(before.wordAt(source) ?? before.lineAt(source)?.words[0].rect).some((rect) => intersects(translateRect(rect, elementShift), view));
+    const visibleUnits = units.filter(({ isStill, rect, source }) => !isStill && (intersects(rect, view) || Array.fromNullishOr(source).some(wasVisible)));
     return {
         session,
         before,
         next,
         place,
-        carry,
+        elementShift,
         units,
         left,
-        origin: place(held.origin),
+        origin: place(snapshot.origin),
         poses: { enter, exit, direction: style.direction === 'rtl' ? -1 : 1 },
         pace: {
             now: globalThis.Number(document.timeline.currentTime),
@@ -317,138 +317,138 @@ const read = (session: Session, held: Held) => {
             leave: MotionToken.timing(node, 'effects-fast'),
             stagger: node.matches('[data-stagger]') ? globalThis.Number.parseFloat(style.getPropertyValue('--stagger-interval') || style.getPropertyValue('--motion-stagger') || '0') * 1000 : 0,
         },
-        olds: before.copies([...left.filter(wasSeen), ...seen.flatMap(({ source }) => Array.fromNullishOr(source).filter((each) => before.wordAt(each) === undefined))]),
-        news: next.copies(seen),
+        previousLines: before.copies([...left.filter(wasVisible), ...visibleUnits.flatMap(({ source }) => Array.fromNullishOr(source).filter((each) => before.wordAt(each) === undefined))]),
+        currentLines: next.copies(visibleUnits),
     };
 };
 
-const stage = ({ session: { node, layer }, olds, news }: ReturnType<typeof read>): void => {
-    layer.append(...[...olds.values(), ...news.values()].map(({ element }) => element));
+const stage = ({ session: { node, layer }, previousLines, currentLines }: ReturnType<typeof read>): void => {
+    layer.append(...[...previousLines.values(), ...currentLines.values()].map(({ element }) => element));
     node.append(layer);
 };
 
-const isNear = Array.makeEquivalence<Moment & Point>((left, right) => left.since === right.since && Math.abs(left.x - right.x) <= WHOLE_PIXEL && Math.abs(left.y - right.y) <= WHOLE_PIXEL);
+const isNear = Array.makeEquivalence<Moment & Point>((left, right) => left.startTime === right.startTime && Math.abs(left.x - right.x) <= WHOLE_PIXEL && Math.abs(left.y - right.y) <= WHOLE_PIXEL);
 
-const isSame = Array.makeEquivalence<Moment & { readonly from?: string }>((left, right) => left.since === right.since && left.from === right.from);
+const isSame = Array.makeEquivalence<Moment & { readonly from?: string }>((left, right) => left.startTime === right.startTime && left.from === right.from);
 
-const isJoined = (left: Placed, right: Placed) =>
+const isJoined = (left: PlacedUnit, right: PlacedUnit) =>
     left.line === right.line &&
     left.color === right.color &&
     left.motion.rolls.length + right.motion.rolls.length === 0 &&
     isSame(left.motion.entries, right.motion.entries) &&
     isSame(left.motion.colors, right.motion.colors) &&
-    isNear([...left.motion.slides, { ...(left.drift ?? STILL), since: 0 }], [...right.motion.slides, { ...(right.drift ?? STILL), since: 0 }]);
+    isNear([...left.motion.slides, { ...(left.exitOffset ?? STILL), startTime: 0 }], [...right.motion.slides, { ...(right.exitOffset ?? STILL), startTime: 0 }]);
 
-const nearest = <A extends { readonly at: Span; readonly line: Line | undefined }>(all: readonly A[], { start }: Span, line: Line, first: 'earlier' | 'later'): A | undefined => {
+const nearest = <A extends { readonly unit: Span; readonly line: Line | undefined }>(all: readonly A[], { start }: Span, line: Line, first: 'earlier' | 'later'): A | undefined => {
     const near = all.filter((each) => each.line === line);
-    const sides = { earlier: near.findLast(({ at }) => at.start < start), later: near.find(({ at }) => at.start > start) };
+    const sides = { earlier: near.findLast(({ unit }) => unit.start < start), later: near.find(({ unit }) => unit.start > start) };
     return sides[first] ?? sides.earlier ?? sides.later;
 };
 
-const compose = ({ session, before, next, place, carry, units, left, origin, poses, pace, olds, news }: ReturnType<typeof read>) => {
+const compose = ({ session, before, next, place, elementShift, units, left, origin, poses, pace, previousLines, currentLines }: ReturnType<typeof read>) => {
     const { now, slide, fade, leave, travels, stagger } = pace;
-    const home = middle(place(session.layer.getBoundingClientRect()));
-    const settled = (copies: typeof olds, by: Point) =>
+    const layerCenter = centerOf(place(session.layer.getBoundingClientRect()));
+    const measureCopies = (copies: typeof previousLines, by: Point) =>
         new Map(
             Iterable.map(copies, ([line, { element, passage }]) => {
-                const shift = UndefinedOr.match(passage.rectOf(line.words[0], place), { onUndefined: () => by, onDefined: (drawn) => offset(middle(moved(line.words[0].rect, by)), middle(drawn)) });
-                return [line, { element, passage, shift, box: moved(place(element.getBoundingClientRect()), shift) }] as const;
+                const shift = UndefinedOr.match(passage.rectOf(line.words[0], place), { onUndefined: () => by, onDefined: (rect) => subtract(centerOf(translateRect(line.words[0].rect, by)), centerOf(rect)) });
+                return [line, { element, passage, shift, box: translateRect(place(element.getBoundingClientRect()), shift) }] as const;
             }),
         );
-    const was = settled(olds, carry);
-    const is = settled(news, STILL);
+    const previousCopies = measureCopies(previousLines, elementShift);
+    const currentCopies = measureCopies(currentLines, STILL);
     const rectBefore = (each: Span) => {
-        const copy = UndefinedOr.map(before.lineAt(each), (line) => was.get(line));
+        const copy = UndefinedOr.map(before.lineAt(each), (line) => previousCopies.get(line));
         const letter = copy?.passage.rectOf(each, place);
-        return UndefinedOr.map(before.wordAt(each), (word) => moved(word, carry)) ?? (copy !== undefined && letter !== undefined ? moved(letter, copy.shift) : undefined);
+        return UndefinedOr.map(before.wordAt(each), (word) => translateRect(word, elementShift)) ?? (copy !== undefined && letter !== undefined ? translateRect(letter, copy.shift) : undefined);
     };
-    const live = <A extends Moment>(all: readonly A[], duration: number) => all.filter(({ since }) => now < since + duration);
-    const carried = ({ slides, rolls, entries, colors }: Motion): Motion => ({ slides: live(slides, slide.duration), rolls: live(rolls, slide.duration), entries: live(entries, Math.max(slide.duration, fade.duration)), colors: live(colors, fade.duration) });
-    const kept = units.flatMap(({ source, ...unit }) => {
+    const filterRunning = <A extends Moment>(all: readonly A[], duration: number) => all.filter(({ startTime }) => now < startTime + duration);
+    const toRunningMotion = ({ slides, rolls, entries, colors }: Motion): Motion => ({ slides: filterRunning(slides, slide.duration), rolls: filterRunning(rolls, slide.duration), entries: filterRunning(entries, Math.max(slide.duration, fade.duration)), colors: filterRunning(colors, fade.duration) });
+    const matched = units.flatMap(({ source, ...unit }) => {
         const from = unit.isStill ? unit.rect : UndefinedOr.map(source, rectBefore);
-        return source === undefined || from === undefined ? [] : [{ ...unit, source, from, by: unit.isStill ? STILL : offset(middle(from), middle(unit.rect)) }];
+        return source === undefined || from === undefined ? [] : [{ ...unit, source, from, by: unit.isStill ? STILL : subtract(centerOf(from), centerOf(unit.rect)) }];
     });
     const motions = new Map(
-        kept.map(({ start, steps, color, source, by, isStill }): readonly [number, Motion] => {
-            const { slides, rolls, entries, colors } = isStill ? RESTING : carried(before.motionAt(source));
+        matched.map(({ start, steps, color, source, by, isStill }): readonly [number, Motion] => {
+            const { slides, rolls, entries, colors } = isStill ? RESTING : toRunningMotion(before.motionAt(source));
             const from = before.passage.colorOf(source);
-            return [start, isStill ? RESTING : { slides: travels && isApart(by) ? [...slides, { ...by, since: now }] : slides, rolls: steps === 0 ? rolls : [...rolls, { steps, since: now }], entries, colors: from === color ? colors : [...colors, { from, to: color, since: now }] }];
+            return [start, isStill ? RESTING : { slides: travels && isApart(by) ? [...slides, { ...by, startTime: now }] : slides, rolls: steps === 0 ? rolls : [...rolls, { steps, startTime: now }], entries, colors: from === color ? colors : [...colors, { from, to: color, startTime: now }] }];
         }),
     );
-    const arrivals = units.filter(({ start, line }) => is.has(line) && !motions.has(start));
-    const begin = now + (left.length === 0 ? 0 : leave.duration);
+    const arrivals = units.filter(({ start, line }) => currentCopies.has(line) && !motions.has(start));
+    const entryTime = now + (left.length === 0 ? 0 : leave.duration);
     const step = Math.min(stagger, slide.duration / Math.max(1, arrivals.length - 1));
-    const entered = new Map(arrivals.map(({ start }, at) => [start, { since: begin + at * step }]));
-    const anchors = kept.map((unit) => ({ at: unit, line: unit.line }));
-    const present = units.map(({ source: _, isStill: __, steps, ...unit }): Placed => ({
+    const entryMoments = new Map(arrivals.map(({ start }, index) => [start, { startTime: entryTime + index * step }]));
+    const anchors = matched.map((unit) => ({ unit, line: unit.line }));
+    const present = units.map(({ source: _, isStill: __, steps, ...unit }): PlacedUnit => ({
         ...unit,
-        drift: undefined,
-        motion: motions.get(unit.start) ?? { slides: UndefinedOr.map(nearest(anchors, unit, unit.line, 'earlier'), ({ at }) => motions.get(at.start))?.slides ?? [], rolls: steps === 0 ? [] : [{ steps, since: now }], entries: Array.fromNullishOr(entered.get(unit.start)), colors: [] },
+        exitOffset: undefined,
+        motion: motions.get(unit.start) ?? { slides: UndefinedOr.map(nearest(anchors, unit, unit.line, 'earlier'), ({ unit: neighbor }) => motions.get(neighbor.start))?.slides ?? [], rolls: steps === 0 ? [] : [{ steps, startTime: now }], entries: Array.fromNullishOr(entryMoments.get(unit.start)), colors: [] },
     }));
-    const sources = kept.flatMap(({ source, from, by }) => Array.fromNullishOr(before.lineAt(source)).map((line) => ({ at: source, line, rect: from, by })));
-    const gone = left.flatMap(({ steps, ...unit }): readonly Placed[] => {
+    const sources = matched.flatMap(({ source, from, by }) => Array.fromNullishOr(before.lineAt(source)).map((line) => ({ unit: source, line, rect: from, by })));
+    const leavingUnits = left.flatMap(({ steps, ...unit }): readonly PlacedUnit[] => {
         const rect = rectBefore(unit);
         const line = before.lineAt(unit);
-        const { slides, rolls, entries } = carried(before.motionAt(unit));
+        const { slides, rolls, entries } = toRunningMotion(before.motionAt(unit));
         return rect === undefined || line === undefined
             ? []
-            : [{ ...unit, rect, line, color: before.passage.colorOf(unit), drift: travels ? offset(STILL, nearest(sources, unit, line, 'later')?.by ?? STILL) : STILL, motion: { slides, rolls: steps === 0 ? rolls : [...rolls, { steps, since: now }], entries, colors: [] } }];
+            : [{ ...unit, rect, line, color: before.passage.colorOf(unit), exitOffset: travels ? subtract(STILL, nearest(sources, unit, line, 'later')?.by ?? STILL) : STILL, motion: { slides, rolls: steps === 0 ? rolls : [...rolls, { steps, startTime: now }], entries, colors: [] } }];
     });
-    const shown = present.filter(({ line, motion: { slides, rolls, entries, colors } }) => is.has(line) && slides.length + rolls.length + entries.length + colors.length > 0);
-    const runsOf = (pieces: readonly Placed[], all: readonly { readonly line: Line; readonly rect: DOMRect }[], copies: typeof was) => {
+    const movingUnits = present.filter(({ line, motion: { slides, rolls, entries, colors } }) => currentCopies.has(line) && slides.length + rolls.length + entries.length + colors.length > 0);
+    const runsOf = (pieces: readonly PlacedUnit[], all: readonly { readonly line: Line; readonly rect: DOMRect }[], copies: typeof previousCopies) => {
         const lines = Map.groupBy(all, ({ line }) => line);
         return Array.match(pieces, { onEmpty: () => [], onNonEmpty: Array.groupWith(isJoined) })
             .flatMap((run) => {
                 const own = new Set(run.map(({ rect }) => rect));
-                const crowd = (lines.get(run[0].line) ?? []).map(({ rect }) => rect).filter((rect) => !own.has(rect));
-                const whole = spread([...own]);
-                const isCrossed = crowd.some((rect) => middle(rect).x > whole.left && middle(rect).x < whole.right);
-                return isCrossed ? run.map((each) => ({ placed: each, rect: each.rect, crowd: [...crowd, ...own].filter((rect) => rect !== each.rect) })) : [{ placed: run[0], rect: whole, crowd }];
+                const neighbors = (lines.get(run[0].line) ?? []).map(({ rect }) => rect).filter((rect) => !own.has(rect));
+                const bounds = unionOf([...own]);
+                const isCrossed = neighbors.some((rect) => centerOf(rect).x > bounds.left && centerOf(rect).x < bounds.right);
+                return isCrossed ? run.map((each) => ({ unit: each, rect: each.rect, neighbors: [...neighbors, ...own].filter((rect) => rect !== each.rect) })) : [{ unit: run[0], rect: bounds, neighbors }];
             })
-            .flatMap((run) => Array.fromNullishOr(copies.get(run.placed.line)).map((copy) => ({ ...run, copy })));
+            .flatMap((run) => Array.fromNullishOr(copies.get(run.unit.line)).map((copy) => ({ ...run, copy })));
     };
-    const drag = offset(middle(origin), home);
-    const stays = MutableRef.get(session.leaving).filter(({ piece }) => piece.getAnimations().some(({ playState }) => playState === 'running' || playState === 'paused'));
-    return { session, next, home, pace, poses, shown, runs: [...runsOf(shown, present, is), ...runsOf(gone, [...sources, ...gone], was)], stays: stays.map(({ piece, x, y }) => ({ piece, x: x + drag.x, y: y + drag.y })) };
+    const layerShift = subtract(centerOf(origin), layerCenter);
+    const remainingPieces = MutableRef.get(session.leavingPieces).filter(({ piece }) => piece.getAnimations().some(({ playState }) => playState === 'running' || playState === 'paused'));
+    return { session, next, layerCenter, pace, poses, movingUnits, runs: [...runsOf(movingUnits, present, currentCopies), ...runsOf(leavingUnits, [...sources, ...leavingUnits], previousCopies)], remainingPieces: remainingPieces.map(({ piece, x, y }) => ({ piece, x: x + layerShift.x, y: y + layerShift.y })) };
 };
 
-const draw = ({ session, next, home, pace: { now, slide, fade, leave, travels }, poses: { enter, exit, direction }, shown, runs, stays }: ReturnType<typeof compose>): void => {
-    const drawn = runs.map(({ placed, rect, crowd, copy }) => {
-        const { motion, color, drift } = placed;
+const draw = ({ session, next, layerCenter, pace: { now, slide, fade, leave, travels }, poses: { enter, exit, direction }, movingUnits, runs, remainingPieces }: ReturnType<typeof compose>): void => {
+    const drawnPieces = runs.map(({ unit, rect, neighbors, copy }) => {
+        const { motion, color, exitOffset } = unit;
         const isWheel = motion.rolls.length > 0;
         const corner = isWheel ? rect : copy.box;
-        const piece = span(...(isWheel ? assemble(next.passage.slicesOf(placed).map(({ path }) => ({ path, node: wheelOf(placed, slide) }))) : [cutOut(rect, crowd, copy)]));
-        const center = middle(rect);
+        const piece = createSpan(...(isWheel ? assemble(next.passage.slicesOf(unit).map(({ path }) => ({ path, node: wheelOf(unit, slide) }))) : [clipToUnit(rect, neighbors, copy)]));
+        const center = centerOf(rect);
         Object.assign(piece.style, { color, transformOrigin: `${center.x - corner.left}px ${center.y - corner.top}px` });
         const poses = ({ opacity = 0, filter = 'none', x = '0px', y = '0px', scale = 1, rotate = '0deg' }: typeof Presence.Keyframe.Type) => [
-            { frames: { opacity, filter }, timing: drift === undefined ? fade : leave },
+            { frames: { opacity, filter }, timing: exitOffset === undefined ? fade : leave },
             ...(travels && !isWheel ? [{ frames: { translate: `calc(${x} * ${direction}) ${y}`, scale, rotate }, timing: slide }] : []),
         ];
-        const leaves = Array.fromNullishOr(drift);
+        const leaves = Array.fromNullishOr(exitOffset);
         const animations = [
-            ...motion.slides.map((each, at) => play(piece, { transform: [`translate(${each.x}px, ${each.y}px)`, 'none'] }, { ...slide, composite: at === 0 ? 'replace' : 'add' }, each)),
-            ...motion.colors.map((each, at) => play(piece, at === 0 ? { color: [each.from, each.to] } : { color: each.to, offset: 1 }, { ...fade, fill: 'both' }, each)),
+            ...motion.slides.map((each, index) => play(piece, { transform: [`translate(${each.x}px, ${each.y}px)`, 'none'] }, { ...slide, composite: index === 0 ? 'replace' : 'add' }, each)),
+            ...motion.colors.map((each, index) => play(piece, index === 0 ? { color: [each.from, each.to] } : { color: each.to, offset: 1 }, { ...fade, fill: 'both' }, each)),
             ...motion.entries.flatMap((entry) => poses(enter).map(({ frames, timing }) => play(piece, { ...frames, offset: 0 }, { ...timing, fill: 'backwards' }, entry))),
-            ...leaves.flatMap(() => poses(exit).map(({ frames, timing }) => play(piece, { ...frames, offset: 1 }, { ...timing, fill: 'forwards' }, { since: now }))),
-            ...leaves.filter(isApart).map(({ x, y }) => play(piece, { transform: ['none', `translate(${x}px, ${y}px)`] }, { ...slide, fill: 'forwards', composite: 'add' }, { since: now })),
+            ...leaves.flatMap(() => poses(exit).map(({ frames, timing }) => play(piece, { ...frames, offset: 1 }, { ...timing, fill: 'forwards' }, { startTime: now }))),
+            ...leaves.filter(isApart).map(({ x, y }) => play(piece, { transform: ['none', `translate(${x}px, ${y}px)`] }, { ...slide, fill: 'forwards', composite: 'add' }, { startTime: now })),
         ];
-        return { piece, ...offset({ x: corner.left, y: corner.top }, home), isLeaving: drift !== undefined, animations };
+        return { piece, ...subtract({ x: corner.left, y: corner.top }, layerCenter), isLeaving: exitOffset !== undefined, animations };
     });
-    const placed = [...stays, ...drawn];
-    placed.forEach(({ piece, x, y }) => {
+    const pieces = [...remainingPieces, ...drawnPieces];
+    pieces.forEach(({ piece, x, y }) => {
         piece.style.setProperty('inset', `${y}px auto auto ${x}px`);
     });
-    session.layer.replaceChildren(...placed.map(({ piece }) => piece));
-    MutableRef.set(session.leaving, [...stays, ...drawn.filter(({ isLeaving }) => isLeaving)]);
-    MutableRef.update(session.held, (held) => UndefinedOr.map(held, (each) => ({ ...each, layout: new Layout({ ...next, moving: shown.map(({ start, text, motion }) => ({ start, text, motion })) }) })));
-    hide(
+    session.layer.replaceChildren(...pieces.map(({ piece }) => piece));
+    MutableRef.set(session.leavingPieces, [...remainingPieces, ...drawnPieces.filter(({ isLeaving }) => isLeaving)]);
+    MutableRef.update(session.snapshot, (snapshot) => UndefinedOr.map(snapshot, (each) => ({ ...each, layout: new Layout({ ...next, moving: movingUnits.map(({ start, text, motion }) => ({ start, text, motion })) }) })));
+    updateHighlight(
         session,
-        shown.flatMap((each) => Array.fromNullishOr(next.passage.rangeOf(each))),
+        movingUnits.flatMap((each) => Array.fromNullishOr(next.passage.rangeOf(each))),
     );
-    session.finish(session.layer.getAnimations({ subtree: true }));
+    session.clearAfter(session.layer.getAnimations({ subtree: true }));
 };
 
-const hide = ({ hidden, highlight }: Session, ranges: readonly StaticRange[]): void => {
+const updateHighlight = ({ hidden, highlight }: Session, ranges: readonly StaticRange[]): void => {
     MutableRef.getAndSet(hidden, ranges).forEach((range) => {
         highlight.delete(range);
     });
@@ -460,14 +460,14 @@ const hide = ({ hidden, highlight }: Session, ranges: readonly StaticRange[]): v
 const clear = (session: Session): void => {
     session.layer.replaceChildren();
     session.layer.remove();
-    hide(session, []);
-    MutableRef.set(session.leaving, []);
-    MutableRef.update(session.held, (held) => UndefinedOr.map(held, (each) => ({ ...each, layout: new Layout({ ...each.layout, moving: [] }) })));
+    updateHighlight(session, []);
+    MutableRef.set(session.leavingPieces, []);
+    MutableRef.update(session.snapshot, (snapshot) => UndefinedOr.map(snapshot, (each) => ({ ...each, layout: new Layout({ ...each.layout, moving: [] }) })));
 };
 
-const settle = (session: Session): void => {
+const showPlainText = (session: Session): void => {
     clear(session);
-    MutableRef.set(session.held, undefined);
+    MutableRef.set(session.snapshot, undefined);
 };
 
 const watchOf = Function.memoize((document: Document) => {
@@ -480,8 +480,8 @@ const watchOf = Function.memoize((document: Document) => {
             [...sessions.values()].filter(({ node }) => touched.has(node)),
             (session) => (isPlain(session) ? Result.fail(session) : Result.succeed(session)),
         );
-        const readings = moving.flatMap((session) => Array.fromNullishOr(MutableRef.get(session.held)).map((held) => read(session, held)));
-        plain.forEach(settle);
+        const readings = moving.flatMap((session) => Array.fromNullishOr(MutableRef.get(session.snapshot)).map((snapshot) => read(session, snapshot)));
+        plain.forEach(showPlainText);
         readings.forEach(stage);
         readings.map(compose).forEach(draw);
     });
@@ -489,7 +489,7 @@ const watchOf = Function.memoize((document: Document) => {
         [...sessions.values()]
             .filter(({ layer }) => layer.isConnected)
             .filter(isPlain)
-            .forEach(settle);
+            .forEach(showPlainText);
     };
     CSS.highlights.set('moving-text', highlight);
     document.addEventListener('selectionchange', recheck);
@@ -505,13 +505,13 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
                   const { sessions, observer, highlight } = watchOf(node.ownerDocument);
                   const session: Session = {
                       node,
-                      layer: Object.assign(span(), { ariaHidden: 'true', inert: true }),
+                      layer: Object.assign(createSpan(), { ariaHidden: 'true', inert: true }),
                       options: MutableRef.make(args),
-                      held: MutableRef.make<Held | undefined>(undefined),
-                      leaving: MutableRef.make<readonly (Point & { readonly piece: HTMLElement })[]>([]),
+                      snapshot: MutableRef.make<Snapshot | undefined>(undefined),
+                      leavingPieces: MutableRef.make<readonly (Point & { readonly piece: HTMLElement })[]>([]),
                       highlight,
                       hidden: MutableRef.make<readonly StaticRange[]>([]),
-                      finish: (animations) => {
+                      clearAfter: (animations) => {
                           run(
                               Effect.andThen(
                                   Effect.forEach(animations, ({ finished }) => Effect.exit(Effect.promise(() => finished)), { concurrency: 'unbounded', discard: true }),
@@ -541,7 +541,7 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
                   );
                   yield* Renderer.onFlush({
                       before: () => {
-                          remember(session);
+                          capture(session);
                       },
                   });
               }),

@@ -1,6 +1,7 @@
-import { assert, it } from '@effect/vitest';
+import { assert, expect, it } from '@effect/vitest';
 import { Preference } from '@rasm/web-ui/preference';
 import { Effect, Option, Schema } from 'effect';
+import { KeyValueStore } from 'effect/persistence';
 import { AtomRegistry } from 'effect/reactivity';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -11,9 +12,13 @@ const Folded = Preference.of('Folded', { schema: Schema.Boolean, initial: false 
 
 const Note = Preference.of('Note', { schema: Schema.String, initial: '' });
 
+const Sizes = Schema.Struct({ files: Schema.Finite, outline: Schema.Finite });
+
+const localStore = KeyValueStore.layerStorage(() => localStorage);
+
 const forgetCookies = Effect.addFinalizer(() =>
     Effect.sync(() => {
-        ['Width', 'Folded', 'Note'].forEach((name) => {
+        ['Width', 'Folded', 'Note', 'Sizes'].forEach((name) => {
             document.cookie = `${name}=; path=/; max-age=0`;
         });
     }),
@@ -25,14 +30,14 @@ it.effect(
     'answers the first read of a visit with what the last one chose, and writes nothing until a choice is made',
     Effect.fnUntraced(function* () {
         yield* forgetCookies;
-        AtomRegistry.make().set(Width.atom, 312);
+        AtomRegistry.make().set(Width.atom, () => 312);
         const visit = AtomRegistry.make();
         const read = [visit.get(Width.atom), visit.get(Folded.atom)];
-        const written = document.cookie;
-        visit.set(Folded.atom, true);
+        const written = document.cookie.includes('Folded');
+        visit.set(Folded.atom, () => true);
         const next = AtomRegistry.make();
 
-        assert.deepStrictEqual({ read, written }, { read: [312, false], written: 'Width=312' });
+        assert.deepStrictEqual({ read, written }, { read: [312, false], written: false });
         assert.deepStrictEqual([next.get(Width.atom), next.get(Folded.atom)], [312, true]);
     }),
 );
@@ -44,12 +49,51 @@ it.effect(
         const visit = AtomRegistry.make();
         const refused = () => Option.map(visit.get(Preference.refusal.atom), ({ reason, subject }) => [reason._tag, subject]);
         const long = 'n'.repeat(5000);
-        visit.set(Note.atom, long);
+        visit.set(Note.atom, () => long);
 
         assert.strictEqual(visit.get(Note.atom), long);
         assert.deepStrictEqual(refused(), Option.some(['Refused', 'Note']));
 
-        visit.set(Note.atom, 'short');
+        visit.set(Note.atom, () => 'short');
         assert.deepStrictEqual(refused(), Option.none());
+    }),
+);
+
+it.live.each([
+    { storage: 'a cookie', store: undefined },
+    { storage: 'a store', store: localStore },
+])(
+    'adds what two windows change at once in $storage, and shows both in each',
+    Effect.fnUntraced(function* ({ store }) {
+        yield* forgetCookies;
+        yield* Effect.addFinalizer(() => Effect.sync(() => localStorage.clear()));
+        const openWindow = () => {
+            const registry = AtomRegistry.make();
+            const { atom } = Preference.of('Sizes', { schema: Sizes, initial: { files: 1, outline: 1 }, sync: true, ...(store !== undefined && { store }) });
+            registry.mount(atom);
+            return { set: (step: Parameters<typeof registry.set<typeof Sizes.Type, (current: typeof Sizes.Type) => typeof Sizes.Type>>[1]) => registry.set(atom, step), read: () => registry.get(atom) };
+        };
+        const first = openWindow();
+        const second = openWindow();
+        first.set((current) => ({ ...current, files: 2 }));
+        second.set((current) => ({ ...current, outline: 3 }));
+
+        yield* Effect.promise(() => expect.poll(() => [first.read(), second.read(), openWindow().read()]).toStrictEqual(Array.from({ length: 3 }, () => ({ files: 2, outline: 3 }))));
+    }),
+);
+
+it.live(
+    'leaves what another version stored alone, and says so',
+    Effect.fnUntraced(function* () {
+        yield* Effect.addFinalizer(() => Effect.sync(() => localStorage.clear()));
+        const newer = '{"panes":["files","outline"]}';
+        localStorage.setItem('Sizes', newer);
+        const registry = AtomRegistry.make();
+        const { atom } = Preference.of('Sizes', { schema: Sizes, initial: { files: 1, outline: 1 }, store: localStore });
+        registry.mount(atom);
+        registry.set(atom, (current) => ({ ...current, files: 2 }));
+
+        yield* Effect.promise(() => expect.poll(() => Option.map(registry.get(Preference.refusal.atom), ({ reason }) => reason._tag)).toStrictEqual(Option.some('Unreadable')));
+        assert.strictEqual(localStorage.getItem('Sizes'), newer);
     }),
 );

@@ -45,12 +45,12 @@ class Script extends Data.Class<{
 
     // --- [EXPANSION]
 
-    expand(word: Word, at: Reading = {}): Expansion {
-        return Expansion.of(word, { ...this.#read(at), role: this.tree.role(word) });
+    expand(word: Word, reading: Reading = {}): Expansion {
+        return Expansion.of(word, { ...this.#read(reading), role: this.tree.role(word) });
     }
 
-    calculate(node: Parameters<typeof Expansion.calculate>[0], at: Reading = {}): Expansion {
-        return Expansion.calculate(node, this.#read(at));
+    calculate(node: Parameters<typeof Expansion.calculate>[0], reading: Reading = {}): Expansion {
+        return Expansion.calculate(node, this.#read(reading));
     }
 
     readonly texts = Function.memoize((node: Node): readonly string[] => this.tree.reach(node).flatMap((link) => (link.node.type === 'Word' ? Option.toArray(this.expand(link.node).text) : [])));
@@ -64,7 +64,7 @@ class Script extends Data.Class<{
     // --- [DISPLAY]
 
     override toString() {
-        const [rest, spans] = Array.mapAccum(this.redacted, 0, (at, { start, end, shown }) => [end, `${this.source.slice(at, start)}${Formatter.format(shown)}`]);
+        const [rest, spans] = Array.mapAccum(this.redacted, 0, (offset, { start, end, shown }) => [end, `${this.source.slice(offset, start)}${Formatter.format(shown)}`]);
         return `${spans.join('')}${this.source.slice(rest)}`;
     }
 

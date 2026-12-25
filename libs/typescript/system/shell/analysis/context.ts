@@ -17,8 +17,8 @@ import type { Script } from '#/syntax/script';
 
 const input = { descriptors: ['0'], modes: ['read'] } as const;
 const output = { descriptors: ['1'], modes: ['write'] } as const;
-const added = { descriptors: ['1'], modes: ['write', 'append'] } as const;
-const every = ['1', '2'] as const;
+const appendedOutput = { descriptors: ['1'], modes: ['write', 'append'] } as const;
+const stdoutAndStderr = ['1', '2'] as const;
 const redirections: Record<RedirOperator, Pick<Redirection, 'descriptors' | 'modes'> & { readonly feeds?: (written: string) => string }> = {
     [RedirOperator.RdrIn]: input,
     [RedirOperator.RdrInOut]: { ...input, modes: ['read', 'write'] },
@@ -29,12 +29,12 @@ const redirections: Record<RedirOperator, Pick<Redirection, 'descriptors' | 'mod
     [RedirOperator.DplOut]: { ...output, modes: ['duplicate'] },
     [RedirOperator.RdrOut]: output,
     [RedirOperator.ClbOut]: output,
-    [RedirOperator.AppOut]: added,
-    [RedirOperator.AppClob]: added,
-    [RedirOperator.RdrAll]: { ...output, descriptors: every },
-    [RedirOperator.RdrAllClob]: { ...output, descriptors: every },
-    [RedirOperator.AppAll]: { ...added, descriptors: every },
-    [RedirOperator.AppAllClob]: { ...added, descriptors: every },
+    [RedirOperator.AppOut]: appendedOutput,
+    [RedirOperator.AppClob]: appendedOutput,
+    [RedirOperator.RdrAll]: { ...output, descriptors: stdoutAndStderr },
+    [RedirOperator.RdrAllClob]: { ...output, descriptors: stdoutAndStderr },
+    [RedirOperator.AppAll]: { ...appendedOutput, descriptors: stdoutAndStderr },
+    [RedirOperator.AppAllClob]: { ...appendedOutput, descriptors: stdoutAndStderr },
 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -63,7 +63,7 @@ class Context extends Data.Class<{
     readonly guarded: boolean;
     readonly loops: number;
     readonly called: boolean;
-    readonly at: Pick<Invocation, 'contexts' | 'stage' | 'stdin' | 'background' | 'loop'>;
+    readonly placement: Pick<Invocation, 'contexts' | 'stage' | 'stdin' | 'background' | 'loop'>;
 }> {
     static readonly start = Effect.fnUntraced(function* (script: Script, services: Services) {
         const [files, found, looped, parsed] = yield* Effect.all([
@@ -72,8 +72,8 @@ class Context extends Data.Class<{
             Ref.make(0),
             Cache.make({ capacity: Infinity, lookup: ({ source, dialect }: { readonly source: string; readonly dialect: Dialect }) => services.parse(source, dialect) }),
         ]);
-        const at = { contexts: [], stage: Option.none(), stdin: Invocation.Stdin.Inherited(), background: false, loop: Option.none() };
-        return new Context({ services: { ...services, parse: (source, dialect) => Cache.get(parsed, { source, dialect }) }, files, found, looped, script, remote: Option.none(), opened: new Set([script]), aliased: new Set(), calls: new Set(), programs: new Map(), guarded: false, loops: 0, called: false, at });
+        const placement = { contexts: [], stage: Option.none(), stdin: Invocation.Stdin.Inherited(), background: false, loop: Option.none() };
+        return new Context({ services: { ...services, parse: (source, dialect) => Cache.get(parsed, { source, dialect }) }, files, found, looped, script, remote: Option.none(), opened: new Set([script]), aliased: new Set(), calls: new Set(), programs: new Map(), guarded: false, loops: 0, called: false, placement });
     });
 
     // --- [SITUATION]
@@ -82,12 +82,12 @@ class Context extends Data.Class<{
         return new Context({ ...this, ...change });
     }
 
-    set(at: Partial<Context['at']>): Context {
-        return new Context({ ...this, at: { ...this.at, ...at } });
+    set(placement: Partial<Context['placement']>): Context {
+        return new Context({ ...this, placement: { ...this.placement, ...placement } });
     }
 
     enter(...frames: Invocation['contexts']): Context {
-        return this.set({ contexts: [...frames, ...this.at.contexts] });
+        return this.set({ contexts: [...frames, ...this.placement.contexts] });
     }
 
     loop(clause: Node, condition: boolean): Context {
@@ -122,7 +122,18 @@ class Context extends Data.Class<{
         const { cwd } = scope;
         const args = Arguments.parse(usage, command.words, cwd);
         const opaque = Invocation.Program.$match(program, { Function: () => false, Builtin: () => args.opaque && Option.isSome(Option.flatMap(usage, Struct.get('operands'))), External: () => args.opaque, Shell: () => false, Unknown: () => true });
-        return new Invocation({ assigns: [], ...command, ...this.at, stmt: Equal.byReferenceUnsafe(command.stmt), script: this.script, program, arguments: args, opaque, inner: [], host: Option.match(this.remote, { onNone: () => Invocation.Host.Local({ cwd }), onSome: (name) => Invocation.Host.Remote({ name }) }) });
+        return new Invocation({
+            assigns: [],
+            ...command,
+            ...this.placement,
+            stmt: Equal.byReferenceUnsafe(command.stmt),
+            script: this.script,
+            program,
+            arguments: args,
+            opaque,
+            inner: [],
+            host: Option.match(this.remote, { onNone: () => Invocation.Host.Local({ cwd }), onSome: (name) => Invocation.Host.Remote({ name }) }),
+        });
     }
 
     // --- [LOOPS]
@@ -133,7 +144,7 @@ class Context extends Data.Class<{
 
     alternatives(scope: Scope, names: readonly string[]): Effect.Effect<readonly Scope[]> {
         const scopes = scope.split(names);
-        return Effect.as(Option.isNone(this.at.loop) ? Effect.void : Ref.update(this.looped, Number.sum(scopes.length)), scopes);
+        return Effect.as(Option.isNone(this.placement.loop) ? Effect.void : Ref.update(this.looped, Number.sum(scopes.length)), scopes);
     }
 
     // --- [WORDS]
@@ -170,8 +181,8 @@ class Context extends Data.Class<{
             word: array === null ? word : CommandWord.inexact(Field.unknown(...written.origins)),
             apply: (current: Parameter): Parameter => {
                 const isKeyed = array !== null && current.list && Option.isNone(current.items);
-                const stated = isKeyed ? written.toUnknown() : written;
-                const whole = append ? current.append(stated) : stated;
+                const newValue = isKeyed ? written.toUnknown() : written;
+                const whole = append ? current.append(newValue) : newValue;
                 const placed = index !== null || (array === null && current.list && !scope.dialect.isZsh) ? current.put(place, written, append, scope.dialect) : whole;
                 return naked ? current : placed;
             },
@@ -242,12 +253,12 @@ class Context extends Data.Class<{
 
 const distinct = (found: Chunk.Chunk<Invocation>): readonly Invocation[] => {
     const invocations = Chunk.toReadonlyArray(found);
-    const kept = new Set(
+    const distinctInvocations = new Set(
         Map.groupBy(invocations, ({ stmt }) => stmt)
             .values()
             .flatMap((repeated) => Array.dedupe(repeated)),
     );
-    return invocations.filter((invocation) => kept.has(invocation));
+    return invocations.filter((invocation) => distinctInvocations.has(invocation));
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

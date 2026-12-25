@@ -1,11 +1,11 @@
 import { createHmac, hash } from 'node:crypto';
 import { globSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { fileURLToPath } from 'node:url';
 import { layerNodeHttp } from '@effect/platform-node/NodeHttpClient';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
+import { builtApp } from '@rasm/testing/built-app';
 import { startApp } from '@rasm/testing/web/start-app';
 import { startWorker } from '@rasm/testing/web/start-worker';
 import { App } from '@rasm/web-hosting/app';
@@ -32,14 +32,16 @@ const query = Effect.fnUntraced(function* (file: string, statement: string) {
 
 const queues = (folder: string) => Effect.sync(() => globSync(`.cloudflare/state/**/*ClusterDurableQueue/!(metadata).sqlite`, { cwd: folder }).map((file) => join(folder, file)));
 
+const app = builtApp(import.meta.resolve('@rasm/hooks/package.json'));
+
 const hosts = {
     Node: Effect.fnUntraced(function* (folder: string) {
         const file = join(folder, 'hooks.sqlite');
-        const { client } = yield* startApp({ entry: join(import.meta.dirname, '../../../../../.artifacts/vite/@rasm/hooks/node/index.js'), env: { LOG_LEVEL: 'warning', QUEUE: file, TAILSCALE_WEBHOOK_SECRET: secret } });
+        const { client } = yield* startApp({ outDir: app.outDir, bundle: App.bundle, env: { LOG_LEVEL: 'warning', QUEUE: file, TAILSCALE_WEBHOOK_SECRET: secret } });
         return { client, items: Effect.flatMap(query(file, "SELECT id, attempts, state = 'completed' AS completed FROM effect_queue ORDER BY id"), decodeItems) };
     }),
     workerd: Effect.fnUntraced(function* (folder: string) {
-        const { client } = yield* startWorker({ root: dirname(fileURLToPath(import.meta.resolve('@rasm/hooks/package.json'))), state: folder, env: { LOG_LEVEL: 'warning', TAILSCALE_WEBHOOK_SECRET: secret } });
+        const { client } = yield* startWorker({ root: app.root, state: folder, env: { LOG_LEVEL: 'warning', TAILSCALE_WEBHOOK_SECRET: secret } });
         return {
             client,
             items: Effect.flatMap(

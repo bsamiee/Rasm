@@ -279,9 +279,7 @@ extern "C" rhino_status rhino_render_session_close(rhino_uuid id) noexcept {
                 return values::document_of(held.RhinoDocSerialNumber()).and_then([&identified](const CRhinoDoc& doc) {
                     const auto frames = IRhinoSdkRenderFrame::RenderFrames(doc);
                     const auto match = std::ranges::find_if(frames, [&identified](auto frame) { return values::borrowed(frame).and_then(frame_session).transform(identified).value_or(false); });
-                    return values::present(match == frames.end() ? nullptr : *match, values::Rhino_error::unsupported).and_then([](IRhinoSdkRenderFrame& frame) static {
-                        return values::require(frame.Destroy(), values::Rhino_error::declined);
-                    });
+                    return values::require(match == frames.end() || (*match)->Destroy(), values::Rhino_error::declined);
                 });
             };
             const auto render = values::borrowed(held.SdkRender());

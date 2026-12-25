@@ -8,5 +8,5 @@
         "clipboardWrite": "Writes the tab's link to the clipboard, which is the extension's single purpose.",
         "scripting": "Draws the \"Link copied\" confirmation toast in the tab the user acted on, through chrome.scripting.executeScript."
     },
-    "data": ["Web history"]
+    "dataUsage": ["Web history"]
 }

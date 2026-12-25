@@ -15,7 +15,7 @@ const EXTERNAL = Option.getOrThrow(HttpTraceContext.w3c(Headers.fromRecordUnsafe
 const BAGGAGE = Context.make(HttpTraceContext.CurrentBaggage, HttpTraceContext.baggageFromHeader('tenant=acme'));
 const TRACED = Context.add(BAGGAGE, Tracer.ParentSpan, EXTERNAL);
 
-const printedBy = Effect.fnUntraced(function* (command: ChildProcess.Command) {
+const readStdout = Effect.fnUntraced(function* (command: ChildProcess.Command) {
     const { stdout, exitCode } = yield* command;
     const [printed, code] = yield* Effect.all([stdout.pipe(Stream.decodeText, Stream.mkString), exitCode], { concurrency: 'unbounded' });
     assert.strictEqual(code, 0);
@@ -24,7 +24,7 @@ const printedBy = Effect.fnUntraced(function* (command: ChildProcess.Command) {
 
 const environment = (options: ChildProcess.CommandOptions = {}) =>
     ChildProcess.make('/usr/bin/env', ['-0'], options).pipe(
-        printedBy,
+        readStdout,
         Effect.map((printed) => Record.fromEntries(printed.split('\0').flatMap((entry) => (entry === '' ? [] : [[entry.slice(0, entry.indexOf('=')), entry.slice(entry.indexOf('=') + 1)] as const])))),
     );
 const context = Effect.map(environment(), ({ TRACEPARENT: traceparent, BAGGAGE: baggage }) => ({ traceparent, baggage }));
@@ -57,6 +57,14 @@ suite(Layer.provideMerge(ProcessInheritance.layer(), layer), { excludeTestServic
     );
 
     it.effect(
+        'hands a child the nearest span that takes part, where the active one opts out',
+        Effect.fnUntraced(function* () {
+            const held = yield* context.pipe(Effect.withSpan('private', { annotations: Context.make(Tracer.DisablePropagation, true) }), Effect.provideService(Tracer.ParentSpan, EXTERNAL));
+            assert.strictEqual(held.traceparent, TRACEPARENT);
+        }),
+    );
+
+    it.effect(
         'keeps a span no other process can see to itself',
         Effect.fnUntraced(function* () {
             assert.deepStrictEqual(yield* context.pipe(Effect.withSpan('inner'), Effect.withSpan('outer')), { traceparent: undefined, baggage: undefined });
@@ -80,7 +88,7 @@ suite(Layer.provideMerge(ProcessInheritance.layer(), layer), { excludeTestServic
         Effect.fnUntraced(function* () {
             const stage = (options: ChildProcess.CommandOptions) => ChildProcess.make('/bin/sh', ['-c', 'while read -r line; do echo "$line"; done; echo "${TRACEPARENT-none}"'], options);
             const pipeline = stage({ stdin: 'ignore' }).pipe(ChildProcess.pipeTo(stage({ env: { ONLY: '1' } })), ChildProcess.pipeTo(stage({ env: { EXTRA: '1' }, extendEnv: true })));
-            assert.deepStrictEqual(yield* printedBy(pipeline).pipe(Effect.provideService(Tracer.ParentSpan, EXTERNAL)), `${TRACEPARENT}\nnone\n${TRACEPARENT}\n`);
+            assert.deepStrictEqual(yield* readStdout(pipeline).pipe(Effect.provideService(Tracer.ParentSpan, EXTERNAL)), `${TRACEPARENT}\nnone\n${TRACEPARENT}\n`);
         }),
     );
 });
@@ -98,7 +106,7 @@ suite(Layer.empty, { excludeTestServices: true })('process group of a child', (i
         '$name',
         Effect.fnUntraced(function* ({ stdin, stdio, isLeader }) {
             const spawner = Layer.provide(ProcessInheritance.layer({ stdin }), [Layer.provide(nodeSpawner, [nodeFileSystem, nodePath]), stdio]);
-            const printed = yield* printedBy(ChildProcess.make('/bin/sh', ['-c', 'echo $$; ps -o pgid= -p $$'])).pipe(Effect.provide(spawner));
+            const printed = yield* readStdout(ChildProcess.make('/bin/sh', ['-c', 'echo $$; ps -o pgid= -p $$'])).pipe(Effect.provide(spawner));
             const [pid, group] = printed.trim().split(/\s+/v);
             assert.strictEqual(pid === group, isLeader);
         }),

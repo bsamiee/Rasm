@@ -4,7 +4,7 @@ import { isCI } from '@nx/devkit/internal';
 import { NxError } from '@rasm/nx/errors';
 import type { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { parseXml, XmlElement, XmlText } from '@rgrove/parse-xml';
 import { Array, Cause, Config, Duration, Effect, Filter, Record, Result, Schema, SchemaGetter, Stream, String, Struct } from 'effect';
 import { MsbuildAnalyzer } from '#/msbuild-analyzer';
@@ -76,7 +76,7 @@ const MSBuild = {
                 tracks: (answer, file) => ({ ...track(answer, file), environment: environmentOf(answer.lookups.variables) }),
                 answer: Effect.fnUntraced(function* (stale) {
                     const input = [stale, Array.difference(files, stale)].map(Array.join('\n')).join('\n\n');
-                    const { stdout } = yield* run([analyzer.dotnet, analyzer.binary, workspaceRoot], { cwd: workspaceRoot, env: MsbuildAnalyzer.environment, stdin: Stream.encodeText(Stream.make(input)) });
+                    const { stdout } = yield* runProcess([analyzer.dotnet, analyzer.binary, workspaceRoot], { cwd: workspaceRoot, env: MsbuildAnalyzer.environment, stdin: Stream.encodeText(Stream.make(input)) });
                     const { nodes, solutions, failures } = yield* NxWorkspace.decode(Report, NxWorkspace.relativize(workspaceRoot, analyzer.binary))(stdout);
                     return { ...Record.fromIterableWith(nodes, (node) => [node.file, Result.succeed(node)]), ...Record.map(solutions, (solution) => Result.succeed(solution)), ...Record.fromIterableWith(failures, ({ file, message }) => [file, Result.fail(new Cause.UnknownError(file, message))]) };
                 }),

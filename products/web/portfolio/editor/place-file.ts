@@ -6,11 +6,11 @@ import { Html } from 'effect/ui/html';
 import { Button, Checkbox, CheckboxGroup } from 'effect/ui/kit';
 import { Check } from 'lucide';
 import { EditorState } from '#/editor/state';
-import { MediaFigure } from '#/media/figure';
+import { PlacementFigure } from '#/media/placement-figure';
 import { Asset } from '#/model/asset';
 import { Labels } from '#/model/labels';
 import { Placement } from '#/model/placement';
-import { PortfolioComposition } from '#/model/portfolio';
+import { Portfolio } from '#/model/portfolio';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,15 +20,15 @@ const PlaceFileModel = Schema.Struct({ order: Schema.Array(Schema.String) });
 
 const PlaceFileMessage = UiSchema.TaggedEnum({ SelectedAsset: { assetId: Asset.Id }, UpdatedOrder: { order: Schema.Array(Schema.String) }, ClickedAdd: {}, MadeIds: { ids: Schema.Array(Schema.String) } });
 
-const PlaceFileEvents = UiSchema.TaggedEnum({ SelectedAsset: { assetId: Schema.NullOr(Asset.Id) }, AddedCompositions: { compositions: PortfolioComposition.pipe(Schema.toType, Schema.Array) } });
+const PlaceFileEvents = UiSchema.TaggedEnum({ SelectedAsset: { assetId: Schema.NullOr(Asset.Id) }, AddedCompositions: { compositions: Portfolio.Composition.pipe(Schema.toType, Schema.Array) } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const selection = ({ assets, assetId }: typeof PlaceFileProps.Type, order: readonly string[]) => {
+const readPlacements = ({ assets, assetId }: typeof PlaceFileProps.Type, order: readonly string[]) => {
     const file = Option.fromNullOr(assetId).pipe(Option.flatMap((id) => Record.get(assets, id)));
     const placements = Option.toArray(file).flatMap(Placement.fromAsset);
     const pages = placements.filter((placement) => placement.kind === 'pdf');
-    return { file, pages, chosen: Array.isReadonlyArrayNonEmpty(pages) ? Array.getSomes(Array.map(order, (number) => Array.get(pages, Number(number) - 1))) : placements };
+    return { file, pages, placements: Array.isReadonlyArrayNonEmpty(pages) ? Array.getSomes(Array.map(order, (number) => Array.get(pages, Number(number) - 1))) : placements };
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -40,12 +40,12 @@ const PlaceFile = Html.component({ name: 'PlaceFile', props: PlaceFileProps, mod
     update: {
         SelectedAsset: ($, { assetId }) => $.evolve({ order: [] }).emit(PlaceFileEvents.SelectedAsset({ assetId })),
         UpdatedOrder: ($, { order }) => $.evolve({ order }),
-        ClickedAdd: ($) => $.run(Command.map(EditorState.MakeIds.make({ count: selection($.props, $.model.order).chosen.length }), (ids) => PlaceFileMessage.MadeIds({ ids }))),
-        MadeIds: ($, { ids }) => $.evolve({ order: [] }).emit(PlaceFileEvents.AddedCompositions({ compositions: Array.zipWith(ids, selection($.props, $.model.order).chosen, (id, placement) => PortfolioComposition.make({ id: PortfolioComposition.fields.id.make(id), items: [placement] })) })),
+        ClickedAdd: ($) => $.run(Command.map(EditorState.MakeIds.make({ count: readPlacements($.props, $.model.order).placements.length }), (ids) => PlaceFileMessage.MadeIds({ ids }))),
+        MadeIds: ($, { ids }) => $.evolve({ order: [] }).emit(PlaceFileEvents.AddedCompositions({ compositions: Array.zipWith(ids, readPlacements($.props, $.model.order).placements, (id, placement) => Portfolio.Composition.make({ id: Portfolio.Composition.fields.id.make(id), items: [placement] })) })),
     },
     view: (h, model) => {
         const { assets } = h.props;
-        const { file, pages, chosen } = selection(h.props, model.order);
+        const { file, pages, placements } = readPlacements(h.props, model.order);
         const allValues = pages.map(({ page }) => `${page.number}`);
         const files = Record.values(assets);
         return h.div.attr('data-stack', '').children(
@@ -57,10 +57,10 @@ const PlaceFile = Html.component({ name: 'PlaceFile', props: PlaceFileProps, mod
                     onEmit: { Picked: ({ value }) => PlaceFileMessage.SelectedAsset({ assetId: value.id }) },
                 }),
             h.div.attr('data-row', 'between').children(
-                h.p.class('hint').children(Labels.joinDetails([Labels.format.count(chosen.length, { other: 'selected' }), pages.length > 0 ? Labels.format.count(pages.length, { one: 'sheet', other: 'sheets' }) : undefined])),
-                Button(h, { props: { disabled: chosen.length === 0 }, onPress: PlaceFileMessage.ClickedAdd() })
+                h.p.class('hint').children(Labels.joinDetails([Labels.format.count(placements.length, { other: 'selected' }), pages.length > 0 ? Labels.format.count(pages.length, { one: 'sheet', other: 'sheets' }) : undefined])),
+                Button(h, { props: { disabled: placements.length === 0 }, onPress: PlaceFileMessage.ClickedAdd() })
                     .class('button', 'button-outline')
-                    .children(`Add ${Labels.format.count(chosen.length, { one: 'composition', other: 'compositions' })}`),
+                    .children(`Add ${Labels.format.count(placements.length, { one: 'composition', other: 'compositions' })}`),
             ),
             pages.length > 0
                 ? CheckboxGroup(h, {
@@ -83,7 +83,7 @@ const PlaceFile = Html.component({ name: 'PlaceFile', props: PlaceFileProps, mod
                                   return h.div
                                       .key(number)
                                       .children(
-                                          MediaFigure(h, { key: `sheet-${placement.asset.id}-${placement.page.number}`, props: { active: true, placement, presentation: 'thumbnail', priority: false, renderMedia: true } }),
+                                          PlacementFigure(h, { key: `sheet-${placement.asset.id}-${placement.page.number}`, props: { active: true, placement, presentation: 'thumbnail' } }),
                                           Checkbox(h, {
                                               key: `check-${number}`,
                                               props: { value: number },
@@ -91,19 +91,19 @@ const PlaceFile = Html.component({ name: 'PlaceFile', props: PlaceFileProps, mod
                                                   checkbox
                                                       .root(h.button.class('editor-checkbox').attr('data-row', ''))
                                                       .children(
-                                                          checkbox.indicator(h.span.class('checkbox-box').attr('data-center', '')).children(Icon(h, { key: `page-${number}`, props: { icon: Check } })),
-                                                          h.span.class('caption').children(Labels.sheetLabel(placement.page, pages.length), position === -1 ? undefined : h.span.class('meta', 'meta-line').children(`Order ${position + 1}`)),
+                                                          checkbox.indicator(h.span.class('checkbox-box').attr('data-center', '')).children(Icon(h, Check)),
+                                                          h.span.class('caption').children(Asset.sheetLabel(placement.page, placement.asset), position === -1 ? undefined : h.span.class('meta', 'meta-line').children(`Order ${position + 1}`)),
                                                       ),
                                           }),
                                       );
                               }),
                           ),
                   })
-                : chosen.map((placement) =>
+                : placements.map((placement) =>
                       h.div
                           .key(placement.asset.id)
                           .class('place-preview')
-                          .children(MediaFigure(h, { key: `preview-${placement.asset.id}`, props: { active: true, placement, presentation: 'expandable', priority: false, renderMedia: true } })),
+                          .children(PlacementFigure(h, { key: `preview-${placement.asset.id}`, props: { active: true, placement, presentation: 'expandable' } })),
                   ),
         );
     },

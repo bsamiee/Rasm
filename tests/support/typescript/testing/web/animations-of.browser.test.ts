@@ -4,6 +4,14 @@ import { vi } from 'vitest';
 import { animationsOf } from '#/web/animations-of';
 import { attachElement } from '#/web/attach-element';
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const nest = (host: Element) => {
+    const child = document.createElement('div');
+    host.attachShadow({ mode: 'open' }).append(child);
+    return child;
+};
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect(
@@ -51,5 +59,21 @@ it.effect(
             ['running', 'finished', 'running'],
         );
         assert.strictEqual(getComputedStyle(element).translate, '0px');
+    }),
+);
+
+it.effect(
+    'reaches what moves inside a nested shadow root',
+    Effect.fnUntraced(function* () {
+        const host = yield* attachElement('div');
+        const moving = nest(nest(host));
+        moving.animate({ opacity: [0, 1] }, { duration: 1000, fill: 'both' });
+        const { seek, finish } = animationsOf(host);
+
+        yield* seek({ progress: 0.25 });
+        assert.strictEqual(getComputedStyle(moving).opacity, '0.25');
+
+        yield* finish;
+        assert.strictEqual(getComputedStyle(moving).opacity, '1');
     }),
 );

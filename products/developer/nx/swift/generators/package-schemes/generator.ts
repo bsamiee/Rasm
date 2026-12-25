@@ -88,7 +88,7 @@ const sync = Effect.fnUntraced(function* <E>(tree: Tree, read: (folder: string) 
                   ...lead,
                   ...Xml.toEvents(entry).map((event) => (event._tag === 'StartElement' && event.name === 'BuildableReference' ? { ...event, attributes: { ...event.attributes, BlueprintIdentifier: name, BuildableName: name, BlueprintName: name, ReferencedContainer: container } } : event)),
               ]);
-              const schemed = [...events.slice(0, start), ...restated, ...trail, ...events.slice(end), line].flatMap((event): readonly Xml.Event[] => (event._tag === 'Declaration' ? [event, line] : [event]));
+              const schemeEvents = [...events.slice(0, start), ...restated, ...trail, ...events.slice(end), line].flatMap((event): readonly Xml.Event[] => (event._tag === 'Declaration' ? [event, line] : [event]));
               const planned = yield* selectEvents(events, 'Scheme', 'TestAction', 'TestPlans', 'TestPlanReference');
               const located = Array.filterMap(planned, (reference) => decodeTestPlanReference(reference)).map(({ attributes }) => ({ at: join(base, attributes.reference[1]), primary: attributes.default === 'YES' }));
               const listings = yield* Effect.forEach(located, ({ at }) => decodePlan(readJson<object>(tree, at)));
@@ -115,14 +115,14 @@ const sync = Effect.fnUntraced(function* <E>(tree: Tree, read: (folder: string) 
                   return Equal.equals(next, rows.map(Struct.get('entry'))) ? [] : [{ at, next }];
               });
               const stale = !Equal.equals(events.slice(start, end), [...restated, ...trail]);
-              yield* stale ? serializeEvents(schemed).pipe(Effect.map((next) => tree.write(file, next))) : Effect.void;
+              yield* stale ? serializeEvents(schemeEvents).pipe(Effect.map((next) => tree.write(file, next))) : Effect.void;
               updates.forEach(({ at, next }) => updateJson(tree, at, (raw: object) => ({ ...raw, testTargets: next })));
               return { written: [...(stale ? [file] : []), ...updates.map(Struct.get('at'))], folders: packages.map(Struct.get('folder')) };
           })
         : Effect.succeed({ written: Array.empty<string>(), folders: Array.empty<string>() });
 });
 
-const link = Effect.fnUntraced(function* (tree: Tree, { workspace, folders, projects }: { readonly workspace: string; readonly folders: ReadonlySet<string>; readonly projects: readonly { readonly at: string; readonly folders: readonly string[] }[] }) {
+const syncWorkspace = Effect.fnUntraced(function* (tree: Tree, { workspace, folders, projects }: { readonly workspace: string; readonly folders: ReadonlySet<string>; readonly projects: readonly { readonly at: string; readonly folders: readonly string[] }[] }) {
     const file = join(workspace, 'contents.xcworkspacedata');
     const locations = [...folders, ...projects.filter((project) => project.folders.some((folder) => folders.has(folder))).map(Struct.get('at'))].map((at) => `group:${relative(dirname(workspace), at)}`);
     const held = yield* Option.match(Option.fromNullOr(tree.read(file, 'utf-8')), {
@@ -165,7 +165,7 @@ const generate = (tree: Tree) =>
                         Struct.get('workspace'),
                     ),
                 ),
-                ([workspace, rows]) => link(tree, { workspace, folders: new Set(rows.flatMap(Struct.get('folders'))), projects }),
+                ([workspace, rows]) => syncWorkspace(tree, { workspace, folders: new Set(rows.flatMap(Struct.get('folders'))), projects }),
             );
             return { outOfSyncMessage: 'Schemes, test plans, or workspace file references list other members than swift package dump-package and the Xcode projects using each package', outOfSyncDetails: [...synced.flatMap(Struct.get('written')), ...linked.flat()] } satisfies SyncGeneratorResult;
         }),

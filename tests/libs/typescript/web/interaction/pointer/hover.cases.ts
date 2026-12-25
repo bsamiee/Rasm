@@ -22,7 +22,7 @@ const LayerRows = Html.component({ name: 'LayerRows', props: Schema.Struct({ row
     view: (h, { log, current, frozen }) =>
         h.div.children(
             h.ul
-                .attr('aria-label', 'Layers')
+                .attrs({ 'aria-label': 'Layers', tabindex: '0' })
                 .style({ blockSize: '160px', overflow: 'auto', margin: '0', padding: '0' })
                 .onMount(Hover({ item: 'data-row', current, suppressed: frozen }).pipe(Mount.map((row) => Message.Pointed({ row }))))
                 .children(
@@ -61,6 +61,7 @@ const SheetPreviews = Html.component({ name: 'SheetPreviews', props: Schema.Stru
                         .style({ position: 'absolute', insetInlineStart: '240px', insetBlockStart: '0', inlineSize: '300px', blockSize: '320px' })
                         .children(h.button.children(`Open ${sheet}`)),
             }),
+            h.iframe.attr('title', 'Notes').style({ position: 'absolute', insetInlineStart: '600px', insetBlockStart: '0', inlineSize: '200px', blockSize: '320px' }),
             h.output.attr('aria-label', 'Previews').style({ position: 'absolute', insetBlockEnd: '0' }).children(log.join(' ')),
         ),
 });

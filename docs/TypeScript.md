@@ -157,7 +157,9 @@ export default vitestConfig(import.meta.dirname, {
 - Such a package belongs to the nearest configuration above it and takes the projects that configuration gives its other packages
 - Projects with a `metadata.host` other than `browser` run their suite as `test-host`, uncached
 - Hybrid Vitest and Playwright projects run both under `test`, each in its own task
-- `playwrightConfig` of `@rasm/testing/playwright/config` retries no test and fails a run where a retried test passes
+- `playwrightConfig` of `@rasm/testing/playwright/config` runs every case in Chromium and those tagged `@engines` in each engine it names, and retries none
+- `test` of `@rasm/testing/playwright/test` fails a case on a problem its pages report, unless `problems.expect(/<pattern>/v)` states it
+- `appTest(serve)` of `@rasm/testing/playwright/app-test` starts an app once per worker, and a line the app writes is a problem too
 
 [RUNS]:
 - Node projects load `global-setup.ts` and `setup.ts` of their package, and each test file runs in a fork of its own
@@ -222,10 +224,17 @@ it.effect.prop(
 
 [BUILT_APPS]: `@rasm/testing/web/<name>` starts what an app's build wrote, cold as production does:
 - Apps run one list of cases on each built host, as Vitest's own pool loads an app into a Worker already running
-- `startApp({ entry, env })` starts a built Node server on a free port
+- `builtApp(import.meta.resolve('<package>/package.json'))` of `@rasm/testing/built-app` answers the `root` of an app or extension and the `outDir` of its build
+- `startApp({ outDir, bundle: App.bundle, env })` starts a built Node server on a free port
 - `startWorker({ root, state, env })` starts a built Worker in `workerd` over a copy of its output
 - Both answer a `client` for that address and the lines their app wrote (`written`), and a line no case reads fails its case
 - `implicitDependencies` of a suite names its app, so `test` builds that app first
+
+[CLAUDE_CODE]: `@rasm/testing-claude-mods/<name>` runs a built plugin in Claude Code itself, headless and without an account:
+- `HeadlessSession.make({ plugins })` starts a session over plugin folders, and `prompt(text)` answers the reply to one prompt or `/<command>`
+- `serveModel(answer)` stands in for the API and hands each request over as `unanswered`, all text since the model's last reply
+- Reports of background work reach the model as a later request, so a case reads them from `requests` in place of a reply
+- Suites of a plugin sit in `tests/e2e/<plugin>` and read its build under `.artifacts/vite/`
 
 [NX_PLUGINS]:
 - `Workspace.it` of `@rasm/testing-nx/workspace` gives each case its own `process.env`, home, temporary folder and Nx root

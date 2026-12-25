@@ -44,8 +44,8 @@ interface Inferring extends Pick<Plugin['Context'], 'workspaceRoot' | 'cacheRoot
 
 const Strings = NxWorkspace.listOf(Schema.String);
 const SettingValue = Schema.Struct({ value: Schema.String }).pipe(Schema.encodeKeys({ value: '_0' }), Schema.optionalKey);
-const Named = Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.Unknown]), [Schema.Unknown]).pipe(Schema.optionalKey);
-const Owned = Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)]), [Schema.Unknown]).pipe(Schema.optionalKey);
+const TargetDependency = Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.Unknown]), [Schema.Unknown]).pipe(Schema.optionalKey);
+const ProductDependency = Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)]), [Schema.Unknown]).pipe(Schema.optionalKey);
 const Settings = NxWorkspace.listOf(
     Schema.Struct({
         tool: Schema.String,
@@ -65,12 +65,7 @@ const Dumped = Schema.fromJsonString(
         platforms: NxWorkspace.listOf(Schema.Struct({ platformName: Schema.String, version: Schema.String })),
         ...Struct.Record(['cLanguageStandard', 'cxxLanguageStandard'], Schema.NonEmptyString.pipe(Schema.NullOr, Schema.optionalKey)),
         products: Schema.Array(Schema.Struct({ name: Schema.String, targets: Schema.Array(Schema.String), type: Schema.Struct({ executable: Schema.optionalKey(Schema.Null), library: Schema.optionalKey(Schema.Tuple([Schema.Literals(['automatic', 'static', 'dynamic'])])) }) })),
-        dependencies: Schema.Array(
-            Schema.Struct({
-                fileSystem: Schema.Struct({ identity: Schema.String, path: Schema.String, nameForTargetDependencyResolutionOnly: Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey),
-                sourceControl: NxWorkspace.listOf(RemoteDependency),
-            }),
-        ),
+        dependencies: Schema.Array(Schema.Struct({ fileSystem: Schema.Struct({ identity: Schema.String, path: Schema.String, nameForTargetDependencyResolutionOnly: Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey), sourceControl: NxWorkspace.listOf(RemoteDependency) })),
         targets: Schema.Array(
             Schema.Struct({
                 name: Schema.String,
@@ -79,8 +74,8 @@ const Dumped = Schema.fromJsonString(
                 exclude: Strings,
                 resources: NxWorkspace.listOf(Schema.Struct({ path: Schema.String })),
                 settings: Settings,
-                dependencies: Schema.Array(Schema.Struct({ byName: Named, target: Named, product: Owned })),
-                pluginUsages: Schema.Struct({ plugin: Owned }).pipe(Schema.Array, Schema.NullOr, Schema.withDecodingDefaultKey(Effect.succeed(null))),
+                dependencies: Schema.Array(Schema.Struct({ byName: TargetDependency, target: TargetDependency, product: ProductDependency })),
+                pluginUsages: Schema.Struct({ plugin: ProductDependency }).pipe(Schema.Array, Schema.NullOr, Schema.withDecodingDefaultKey(Effect.succeed(null))),
             }),
         ),
     }),
@@ -91,8 +86,8 @@ const PublishedFiles = Schema.fromJsonString(Schema.Struct({ files: Strings }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const released = (pattern: RegExp) => (text: string) => Option.fromNullishOr(pattern.exec(text)?.groups).pipe(Option.map(({ major, minor }) => ({ text: `${major}.${minor}`, rank: Number(major) * 1000 + Number(minor) })));
-const limited =
+const parseRelease = (pattern: RegExp) => (text: string) => Option.fromNullishOr(pattern.exec(text)?.groups).pipe(Option.map(({ major, minor }) => ({ text: `${major}.${minor}`, rank: Number(major) * 1000 + Number(minor) })));
+const withTimeLimit =
     (subject: string) =>
     <A, E, R>(effect: Effect.Effect<A, E, R>) =>
         Effect.flatMap(TIME_LIMIT, (duration) => Effect.timeoutOrElse(effect, { duration, orElse: () => NxError.of({ _tag: 'Refused', detail: `timed out after ${Duration.format(duration)}, NX_SWIFT_PROJECT_GRAPH_TIMEOUT sets the limit in seconds` }, subject) }));
@@ -108,7 +103,7 @@ const inspectToolchain = Effect.gen(function* () {
     const selected = yield* Effect.option(located.length === 0 ? Effect.fail(undefined) : Effect.flatMap(read([...frontend, '-print-target-info']), decodeTargetInfo));
     const installed = Array.dedupe([...located, ...Option.toArray(selected).map(({ paths }) => join(paths.runtimeResourcePath, '..', '..', 'bin', 'swift'))]);
     const version = Option.map(selected, Struct.get('compilerVersion'));
-    return { installed, executables: ['swift', frontend[0]], compiler: Option.flatMap(version, released(COMPILER_RELEASE)) };
+    return { installed, executables: ['swift', frontend[0]], compiler: Option.flatMap(version, parseRelease(COMPILER_RELEASE)) };
 }).pipe(Effect.cachedWithTTL(Duration.zero), Effect.runSync);
 
 const productsAt = (scratch: string, configuration: 'Debug' | 'Release') => posix.join(scratch, 'out', 'Products', configuration);
@@ -130,11 +125,11 @@ const SwiftPackage = {
     products: productsAt,
     open: Effect.fnUntraced(function* ({ workspaceRoot, cacheRoot, answers }: Inferring, manifests: readonly string[]) {
         const fs = yield* FileSystem.FileSystem;
-        const { installed, executables, compiler } = yield* inspectToolchain.pipe(limited(workspaceRoot));
+        const { installed, executables, compiler } = yield* inspectToolchain.pipe(withTimeLimit(workspaceRoot));
         const texts = new Map(yield* Effect.forEach(installed.length === 0 ? [] : manifests, (file) => Effect.map(Effect.result(fs.readFileString(resolve(workspaceRoot, file))), (text) => [file, text] as const), UNBOUNDED));
         const refusals = new Map(
             texts.entries().map(([file, text]) => {
-                const required = [...Option.toArray(Option.flatMap(Result.getSuccess(text), released(TOOLS_RELEASE))).map((held) => ({ ...held, subject: 'swift-tools-version' })), { ...BUILD_CACHING, subject: `swift build ${BUILD_CACHING.flag}` }];
+                const required = [...Option.toArray(Option.flatMap(Result.getSuccess(text), parseRelease(TOOLS_RELEASE))).map((held) => ({ ...held, subject: 'swift-tools-version' })), { ...BUILD_CACHING, subject: `swift build ${BUILD_CACHING.flag}` }];
                 return [
                     file,
                     Option.toArray(compiler).flatMap((running) => required.filter(({ rank }) => rank > running.rank).map(({ subject, text: wanted }) => NxError.of({ _tag: 'Unsupported', expected: `Swift ${wanted} for ${subject}`, actual: `Swift ${running.text} of ${TOOLCHAIN_ENVIRONMENT.join(', ')}` }, file))),
@@ -155,7 +150,7 @@ const SwiftPackage = {
                         const folder = posix.dirname(file);
                         return runSanitized(['swift', 'package', '--package-path', folder, '--scratch-path', scratchAt(cacheRoot, folder), '--experimental-skip-acquiring-lock', 'dump-package'], { cwd: workspaceRoot }).pipe(
                             Effect.flatMap(({ stdout }) => Schema.decodeEffect(Dumped)(stdout)),
-                            limited(file),
+                            withTimeLimit(file),
                             Effect.result,
                             Effect.map((dumped) => [file, dumped] as const),
                         );

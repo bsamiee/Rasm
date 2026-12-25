@@ -59,11 +59,11 @@ const run = executor(
         const fs = yield* FileSystem.FileSystem;
         const terminal = (yield* Stdio.Stdio).stdout({ endOnDone: false });
         const read = (argv: Array.NonEmptyReadonlyArray<string>) => Effect.map(runSanitized(argv, { cwd: root }), ({ stdout }) => stdout.trim());
-        const located = sdk === undefined ? [] : ['--', '-isysroot', yield* read(['xcrun', '--sdk', sdk, '--show-sdk-path']), '-resource-dir', yield* read(['xcrun', '--sdk', sdk, 'clang', '-print-resource-dir'])];
+        const clangFlags = sdk === undefined ? [] : ['--', '-isysroot', yield* read(['xcrun', '--sdk', sdk, '--show-sdk-path']), '-resource-dir', yield* read(['xcrun', '--sdk', sdk, 'clang', '-print-resource-dir'])];
         const [[program] = []] = [...runs, ...checks];
-        const invoke = (argv: Array.NonEmptyReadonlyArray<string>, { added = [], ...options }: { readonly added?: readonly string[] } & Pick<NonNullable<Parameters<typeof runSanitized>[1]>, 'stdout' | 'within'> = {}) => {
+        const invoke = (argv: Array.NonEmptyReadonlyArray<string>, { added = [], ...options }: { readonly added?: readonly string[] } & Pick<NonNullable<Parameters<typeof runSanitized>[1]>, 'stdout' | 'timeout'> = {}) => {
             const command = argv[0] === 'clang-tidy-cache' && unparsed.length > 0 ? (['clang-tidy', ...argv.slice(2)] as const) : argv;
-            return runSanitized([...command, ...(argv.includes('--') ? located.slice(1) : located), ...(argv[0] === program ? unparsed : []), ...added], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', ...options });
+            return runSanitized([...command, ...(argv.includes('--') ? clangFlags.slice(1) : clangFlags), ...(argv[0] === program ? unparsed : []), ...added], { cwd: root, stdin: 'inherit', stdout: 'inherit', stderr: 'inherit', ...options });
         };
         const invocations = UndefinedOr.map(log, (at) => resolve(root, at));
         const sources = new Map(
@@ -95,11 +95,11 @@ const run = executor(
             const staging = yield* fs.makeTempDirectoryScoped({ directory: dirname(at) });
             const printed = join(staging, 'printed');
             const merged = join(staging, 'merged');
-            const teed = fs.sink(printed, { flag: 'a' }).pipe(
+            const teeSink = fs.sink(printed, { flag: 'a' }).pipe(
                 Sink.mapInputEffect((chunk: Uint8Array) => Stream.run(Stream.succeed(chunk), terminal).pipe(Effect.as(chunk))),
                 Sink.as(new Uint8Array()),
             );
-            const compiled = yield* Effect.exit(Effect.forEach(round, (argv) => invoke(argv, { stdout: teed }), { discard: true }));
+            const compiled = yield* Effect.exit(Effect.forEach(round, (argv) => invoke(argv, { stdout: teeSink }), { discard: true }));
             const records = yield* Effect.filter(
                 yield* readInvocations(printed, at),
                 ({ sources: held }) =>
@@ -114,11 +114,11 @@ const run = executor(
             yield* compiled;
             return records.flatMap(Struct.get('sources'));
         }, Effect.scoped);
-        const locked = <A, E, R>(at: string, body: Effect.Effect<A, E, R>) => fs.makeDirectory(dirname(at), { recursive: true }).pipe(Effect.andThen(Runtime.hold(`${at}.lock`)), Effect.andThen(body), Effect.scoped);
+        const withLock = <A, E, R>(at: string, body: Effect.Effect<A, E, R>) => fs.makeDirectory(dirname(at), { recursive: true }).pipe(Effect.andThen(Runtime.hold(`${at}.lock`)), Effect.andThen(body), Effect.scoped);
         const refresh = record?.runs ?? runs;
-        const refreshed = Effect.fnUntraced(function* (at: string) {
+        const refreshLog = Effect.fnUntraced(function* (at: string) {
             const update = Effect.flatMap(readCurrent(at), Option.match({ onSome: (held) => Effect.succeed(held), onNone: () => writeLog(at, refresh) }));
-            const compiled = yield* runs.length > 0 ? locked(at, writeLog(at, runs)) : Effect.flatMap(readCurrent(at), Option.match({ onSome: (held) => Effect.succeed(held), onNone: () => locked(at, update) }));
+            const compiled = yield* runs.length > 0 ? withLock(at, writeLog(at, runs)) : Effect.flatMap(readCurrent(at), Option.match({ onSome: (held) => Effect.succeed(held), onNone: () => withLock(at, update) }));
             const scratch = yield* fs.makeTempDirectoryScoped({ prefix: 'swift-analysis-' });
             const captured = join(scratch, basename(at));
             const complete = Array.difference(requested, compiled).length === 0;
@@ -137,7 +137,7 @@ const run = executor(
                   Effect.forEach(runs, (argv) => invoke(argv), { discard: true }),
                   undefined,
               )
-            : refreshed(invocations);
+            : refreshLog(invocations);
         const bundles = yield* Effect.forEach(results, (at, index) => {
             const kept = resolve(root, at);
             const staging = resolve(root, stage ?? dirname(kept));
@@ -151,7 +151,7 @@ const run = executor(
             (argv, index) =>
                 invoke(
                     Array.map(argv, (word) => (word === log ? (compilerLog ?? word) : (sources.get(word) ?? word))),
-                    { added: bundles.slice(index, index + 1).flatMap(([written]) => ['-resultBundlePath', written]), within: UndefinedOr.map(within, Duration.seconds) },
+                    { added: bundles.slice(index, index + 1).flatMap(([written]) => ['-resultBundlePath', written]), timeout: UndefinedOr.map(within, Duration.seconds) },
                 ),
             { discard: true },
         ).pipe(

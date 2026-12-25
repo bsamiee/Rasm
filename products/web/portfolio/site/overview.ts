@@ -5,11 +5,11 @@ import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { CompositionGrid } from '#/media/composition-grid';
 import { Labels } from '#/model/labels';
-import { PortfolioComposition } from '#/model/portfolio';
+import { Portfolio } from '#/model/portfolio';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const OverviewProps = Schema.Struct({ open: Schema.Boolean, popupId: Schema.String, title: Schema.String, compositions: PortfolioComposition.pipe(Schema.toType, Schema.Array), selected: Schema.Int });
+const OverviewProps = Schema.Struct({ open: Schema.Boolean, popupId: Schema.String, title: Schema.String, compositions: Portfolio.Composition.pipe(Schema.toType, Schema.Array), selected: Schema.Int });
 
 const OverviewMessage = UiSchema.TaggedEnum({ RequestedClose: {}, PickedSlide: { slide: Schema.Int } });
 
@@ -38,13 +38,13 @@ const Overview = Html.component({ name: 'Overview', props: OverviewProps, model:
                             .children(
                                 props.compositions.map((composition, slide) => {
                                     const ordinal = `Composition ${Labels.format.paddedNumber(slide + 1, props.compositions.length)}`;
-                                    const caption = Labels.compositionCaption(composition);
+                                    const caption = Portfolio.Composition.caption(composition);
                                     return navigation
                                         .item(h.div.key(composition.id).class('overview-tile'), slide)
                                         .attrs({ role: 'option', 'aria-selected': `${slide === props.selected}`, 'aria-label': Option.getOrElse(caption, () => ordinal), 'data-selected': slide === props.selected ? '' : undefined, autofocus: slide === props.selected ? '' : undefined })
                                         .on('click', OverviewMessage.PickedSlide({ slide }))
                                         .children(
-                                            CompositionGrid(h, { active: false, composition, presentation: 'thumbnail', renderMedia: true }),
+                                            CompositionGrid(h, { active: false, composition, presentation: 'thumbnail' }),
                                             h.div
                                                 .class('overview-label', 'caption')
                                                 .attr('data-stack', '2xs')

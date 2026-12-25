@@ -39,7 +39,7 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
             const shown = token._tag === 'Text' && token.secret ? Piece.Secret({ text: Redacted.make(text) }) : written;
             return token._tag === 'Unknown' ? Piece.Unknown({ origins: token.origins }) : shown;
         });
-        const compiled = () => {
+        const compileMatching = () => {
             const unsupported = (paths ? options.nocaseglob : options.nocasematch) || (isZsh && (options.extendedglob ? /[#\(\)^\|~]|\*{3}/v : /[\(\)\|]|\*{3}/v).test(active)) || (paths && !options.globskipdots && /(?:^|\/)\./v.test(active));
             const glob = Option.map(unsupported ? Option.none() : Option.liftPredicate(pieces, Array.every(isWritten)), (written) => {
                 const text = written.map(pattern).join('');
@@ -50,7 +50,7 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
             const [, unmatched] = (isZsh ? policies.toReversed() : policies).find(([set]) => set) ?? ([true, 'Kept'] as const);
             return paths ? Matching.Paths({ glob, unmatched }) : Matching.Strings({ glob });
         };
-        return new Field({ pieces, matching: globbed || (options.nocasematch && Option.contains(target, 'Strings')) ? Option.some(compiled()) : Option.none() });
+        return new Field({ pieces, matching: globbed || (options.nocasematch && Option.contains(target, 'Strings')) ? Option.some(compileMatching()) : Option.none() });
     }
 
     // --- [IDENTITY]
@@ -145,9 +145,9 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
         const found = this.pieces.map((piece) => (piece._tag === 'Text' ? Array.fromIterable(piece.text.matchAll(pattern)) : []));
         const pieces = Array.zipWith(this.pieces, found, (piece, matches): readonly Piece[] => {
             const text = piece._tag === 'Text' ? piece.text : '';
-            const [end, cut] = Array.mapAccum(matches, 0, (at, { index, 0: whole, groups }) => {
+            const [end, cut] = Array.mapAccum(matches, 0, (offset, { index, 0: whole, groups }) => {
                 const literal = groups?.['literal'];
-                return [index + whole.length, [Piece.Text({ text: text.slice(at, index) }), literal === undefined ? Piece.Unknown({ origins: HashSet.make(origin) }) : Piece.Text({ text: literal })]] as const;
+                return [index + whole.length, [Piece.Text({ text: text.slice(offset, index) }), literal === undefined ? Piece.Unknown({ origins: HashSet.make(origin) }) : Piece.Text({ text: literal })]] as const;
             });
             return matches.length === 0 ? [piece] : [...cut.flat(), Piece.Text({ text: text.slice(end) })].filter((part) => part._tag !== 'Text' || part.text !== '');
         });

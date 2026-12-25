@@ -1,7 +1,7 @@
 /* --- [CONTROLS] --------------------------------------------------------------------- */
 
 @layer components {
-    :is([part~='badge'], [part~='button'], [part~='inputGroup'], [part~='item']) {
+    :is([part~='affix'], [part~='badge'], [part~='button'], [part~='inputGroup'], [part~='item']) {
         display: inline-flex;
         gap: var(--control-gap);
         align-items: center;
@@ -9,70 +9,135 @@
         font-size: var(--control-font-size);
         line-height: var(--control-leading);
         letter-spacing: var(--control-tracking);
-
-        > :is(svg, [part~='Icon']) { flex: none; }
     }
 
-    :is([part~='button'], [part~='inputGroup']) {
-        min-block-size: var(--control-size);
-        padding-block: var(--control-padding-block);
-        border-start-start-radius: var(--corner-start-start, var(--control-radius));
-        border-start-end-radius: var(--corner-start-end, var(--control-radius));
-        border-end-start-radius: var(--corner-end-start, var(--control-radius));
-        border-end-end-radius: var(--corner-end-end, var(--control-radius));
+    :is([part~='affix'], [part~='button'], [part~='inputGroup']) {
+        --is-block: var(--joined-block, 0);
+        --is-first: var(--joined-first, 1);
+        --is-last: var(--joined-last, 1);
+        --outer-radius: var(--nested-radius, var(--control-radius));
+
+        position: relative;
+        min-block-size: var(--nested-min-size, var(--control-size));
+        margin-block: calc(var(--nested-margin, 0px) + (1 - var(--is-first)) * var(--is-block) * var(--part-gap, 1) * var(--border-width)) var(--nested-margin, 0);
+        margin-inline-start: calc((1 - var(--is-first)) * (1 - var(--is-block)) * var(--part-gap, 1) * var(--border-width));
+        border-start-start-radius: calc(var(--outer-radius) * var(--is-first));
+        border-start-end-radius: calc(var(--outer-radius) * (var(--is-first) * var(--is-block) + var(--is-last) * (1 - var(--is-block))));
+        border-end-start-radius: calc(var(--outer-radius) * (var(--is-last) * var(--is-block) + var(--is-first) * (1 - var(--is-block))));
+        border-end-end-radius: calc(var(--outer-radius) * var(--is-last));
     }
+
+    [part~='affix'] { white-space: nowrap; }
 
     [part~='button'] {
-        position: relative;
+        align-self: var(--nested-align, auto);
         justify-content: center;
+        padding-block: var(--nested-padding, var(--control-padding-block));
+        line-height: var(--nested-line-height, var(--control-leading));
         white-space: nowrap;
         touch-action: manipulation;
 
-        &:has(> svg:first-child:not(:last-child)) { padding-inline-start: calc(var(--control-padding-inline) * 0.75); }
+        &::before { position: absolute; inset-block: min(0px, (100% - var(--target-area) * (1 - var(--joined, 0) * var(--is-block))) / 2); inset-inline: min(0px, (100% - var(--target-area) * (1 - var(--joined, 0) * (1 - var(--is-block)))) / 2); content: ''; }
 
-        &:has(> svg:last-child:not(:first-child)) { padding-inline-end: calc(var(--control-padding-inline) * 0.75); }
+        > [part~='leading']:has(> [part~='icon']) { margin-inline-start: calc(-1 * var(--icon-bearing, 1em / 12)); }
 
-        &[data-shape='square'] { inline-size: var(--control-size); padding: 0; }
+        > [part~='trailing']:has(> [part~='icon']) { margin-inline-end: calc(-1 * var(--icon-bearing, 1em / 12)); }
 
-        @media (pointer: coarse) { &::before { position: absolute; inset: min(0px, (100% - var(--target-touch)) / 2); content: ''; } }
+        &[data-shape='square'] { inline-size: var(--nested-inline-size, var(--control-size)); aspect-ratio: 1; padding: 0; > [part] { margin-inline: 0; } }
     }
 
     [part~='inputGroup'] {
+        --field-inset: min(var(--control-inset), var(--control-size) / 8);
+        --field-radius: max(0px, var(--outer-radius) - var(--field-inset));
+        --field-margin: max(0px, var(--field-inset) - var(--border-width));
+
         inline-size: 100%;
         min-inline-size: 0;
 
-        > :is(input, textarea) { flex: 1; min-inline-size: 0; outline: 0; background: none; }
+        > * { --nested-min-size: 0px; --nested-inline-size: auto; --nested-align: stretch; --nested-line-height: 1; --nested-margin: var(--field-margin); --nested-padding: 0px; --nested-radius: var(--field-radius); --joined: 0; --joined-block: 0; --joined-first: 1; --joined-last: 1; }
+
+        > :is(input, textarea) { flex: 1; min-inline-size: 0; padding-block: var(--control-padding-block); outline: 0; background: none; }
+
+        &:has(> [part~='button']:nth-child(1 of :not([popover], dialog, template, [hidden], [data-visually-hidden], [part~='positioner'])), > :nth-child(1 of :not([popover], dialog, template, [hidden], [data-visually-hidden], [part~='positioner'])) > [part~='button']) { padding-inline-start: var(--field-margin); }
+
+        &:has(> [part~='button']:nth-last-child(1 of :not([popover], dialog, template, [hidden], [data-visually-hidden], [part~='positioner'])), > :nth-last-child(1 of :not([popover], dialog, template, [hidden], [data-visually-hidden], [part~='positioner'])) > [part~='button']) {
+            padding-inline-end: var(--field-margin);
+        }
 
         &:has(> :is(input, textarea):focus-visible) { outline: var(--focus-ring) solid var(--tone-border); outline-offset: calc(-1 * var(--border-width)); }
 
         @media (pointer: coarse) { font-size: max(1rem, var(--control-font-size)); }
     }
 
-    [part~='badge'] { padding-block: 0.125em; font-variant-numeric: tabular-nums; white-space: nowrap; border-radius: var(--radius-pill); }
+    [part~='badge'] {
+        justify-content: center;
+        min-inline-size: calc(1lh + 0.25em);
+        padding-block: 0.125em;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        border-radius: var(--radius-pill);
 
-    [part~='item'] { display: flex; min-block-size: var(--control-size); padding-block: var(--control-padding-block); border-radius: max(0px, var(--radius-popup) - var(--space-3xs)); }
-
-    [part~='group'] {
-        display: inline-flex;
-
-        > * + * { --corner-start-start: 0; --corner-end-start: 0; margin-inline-start: calc(-1 * var(--border-width)); }
-
-        > :has(+ *) { --corner-start-end: 0; --corner-end-end: 0; }
-
-        > :focus-visible { z-index: var(--z-index-raised); }
-
-        @media (hover: hover) { > :hover { z-index: var(--z-index-raised); } }
-
-        &[data-axis='block'] {
-            flex-direction: column;
-
-            > * + * { --corner-start-start: 0; --corner-start-end: 0; --corner-end-start: initial; margin-block-start: calc(-1 * var(--border-width)); margin-inline-start: 0; }
-
-            > :has(+ *) { --corner-start-end: initial; --corner-end-start: 0; --corner-end-end: 0; }
-        }
+        &[data-shape='dot'] { inline-size: 0.5em; min-inline-size: 0; block-size: 0.5em; padding: 0; background: var(--tone-fill); }
     }
 
-    [part~='popup'] { --corner-start-start: initial; --corner-start-end: initial; --corner-end-start: initial; --corner-end-end: initial; border-radius: var(--radius-popup); }
+    [part~='item'] {
+        position: relative;
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        column-gap: 0;
+        min-block-size: var(--control-size);
+        padding-block: var(--control-padding-block);
+        border-radius: max(0px, var(--radius-popup) - var(--space-3xs));
+
+        > [part~='leading'] { grid-column: 1; margin-inline-end: var(--control-gap); }
+
+        > :is([part~='label'], [part~='text']) { grid-column: 2; }
+
+        > [part~='trailing'] { grid-column: 3; margin-inline-start: var(--control-gap); }
+
+        &:has(> [part~='text']) > [part~='leading'] { align-self: start; }
+    }
+
+    /* --- [PLACE] */
+
+    [data-joined] {
+        display: inline-flex;
+        isolation: isolate;
+
+        > * { --joined: 1; --joined-first: 0; --joined-last: 0; }
+
+        > :nth-child(1 of :not([popover], dialog, template, [hidden], [data-visually-hidden], [part~='positioner'])) { --joined-first: 1; }
+
+        > :nth-last-child(1 of :not([popover], dialog, template, [hidden], [data-visually-hidden], [part~='positioner'])) { --joined-last: 1; }
+
+        &[data-joined='block'] { flex-direction: column; > * { --joined-block: 1; } }
+
+        [part]:is([aria-invalid='true'], [data-invalid]) { z-index: 1; }
+
+        @media (hover: hover) { [part]:hover { z-index: 1; } }
+
+        [part]:is(:focus-visible, :has(> :focus-visible)) { z-index: 2; }
+    }
+
+    :is([popover], dialog, [part~='popup'], [part~='positioner']) {
+        --nested-min-size: initial;
+        --nested-inline-size: initial;
+        --nested-align: initial;
+        --nested-line-height: initial;
+        --nested-margin: initial;
+        --nested-padding: initial;
+        --nested-radius: initial;
+        --joined: initial;
+        --joined-block: initial;
+        --joined-first: initial;
+        --joined-last: initial;
+    }
+
+    @media (forced-colors: active) { [part~='button'] { --part-gap: -1; } }
+
+    /* --- [SURFACES] */
+
+    [part~='popup'] { border-radius: var(--radius-popup); }
 
     [part~='card'] {
         display: flex;
@@ -112,6 +177,10 @@
 
         &[data-justify='between'] { justify-content: space-between; }
     }
+
+    [data-overflow-lines='balanced'] { max-inline-size: var(--overflow-size, none); }
+
+    [data-overflow-lines='equal'] > * { inline-size: var(--overflow-size, auto); }
 
     [part~='page'] {
         display: grid;

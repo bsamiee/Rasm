@@ -1,10 +1,11 @@
 {
     "name": "@rasm/test-schema-registry",
     "private": true,
-    "description": "@rasm/schema-registry suites over a Redpanda registry and memory, message formats, wire formats, and rules",
+    "description": "@rasm/schema-registry suites over the registries of Redpanda and Confluent and memory, message formats, wire formats, and rules",
     "type": "module",
     "imports": {
-        "#/*.json": "./*.json"
+        "#/*.json": "./*.json",
+        "#/*": "./*.ts"
     },
     "devDependencies": {
         "@bufbuild/protobuf": "catalog:",
@@ -22,6 +23,7 @@
         "metadata": {
             "docker": {
                 "images": {
+                    "confluentSchemaRegistry": "confluentinc/cp-schema-registry:8.4.1@sha256:fbc6b579ae0df2a978871653f868f6a6c398ebb305e53745a7b36dd13b8adc87",
                     "redpanda": "redpandadata/redpanda:v26.3.2@sha256:ba4172f2ca0b196344b96a41e0ce557ddd3fab46523b0724df313ab87886ecdd"
                 }
             }

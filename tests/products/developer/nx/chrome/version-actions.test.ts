@@ -9,7 +9,7 @@ import { expect, vi } from 'vitest';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const ITEM = 'jpignaibiiemhngfjkcpokkamffknabf';
-const LISTING = { category: 'Tools', description: 'Copies the tab link', purpose: 'Copy the tab link', justifications: {}, data: [] };
+const LISTING = { category: 'Tools', description: 'Copies the tab link', purpose: 'Copy the tab link', justifications: {}, dataUsage: [] };
 
 const manifest = (version: string, name?: string) => `${Formatter.formatJson({ manifest_version: 3, name: 'Clipper', version, key: 'dGVzdA==', ...(name !== undefined && { version_name: name }) }, { space: 4 })}\n`;
 const revision = (state: string, version: string) => ({ state, distributionChannels: [{ crxVersion: version }] });

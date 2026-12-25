@@ -139,7 +139,7 @@ it.live.each([
                 Effect.andThen(Effect.sync(() => setImmediate(endings[ending]))),
                 Effect.andThen(Effect.never),
                 Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, file: { path, whileExported: true, batchWindow: '1 hour' } })),
-                runMain({ teardown: NodeTelemetry.teardown }),
+                runMain,
             );
         `;
         const child = yield* ChildProcess.make(process.execPath, ['--input-type=module', '--eval', program, `${folder}/ingest.log`, ending], { cwd: import.meta.dirname, env, extendEnv: true });

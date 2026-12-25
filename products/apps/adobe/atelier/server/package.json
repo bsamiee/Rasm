@@ -28,6 +28,7 @@
         "@rasm/object-model": "workspace:*",
         "@rasm/photoshop": "workspace:*",
         "@rasm/premierepro": "workspace:*",
+        "@rasm/process": "workspace:*",
         "@rasm/rpc": "workspace:*",
         "@rasm/search": "workspace:*",
         "@rasm/uxp": "workspace:*",
@@ -43,6 +44,7 @@
         "@typescript/native": "catalog:",
         "indesign-uxp-types": "catalog:",
         "types-for-adobe": "catalog:",
+        "typescript": "catalog:",
         "vite": "catalog:"
     }
 }

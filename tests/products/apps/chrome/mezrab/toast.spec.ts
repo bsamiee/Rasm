@@ -36,26 +36,14 @@ const it = ToastPage.test.extend<{ readonly setMinimumFontSize: (pixels: unknown
 it('keeps its on-screen size when page zoom is 200% as the action runs and when zoom returns to 100% while it shows', async ({ page, extension, toast }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await toast.open();
-    const scale = await page.evaluate(() => devicePixelRatio);
-    const zoom = (factor: number) =>
-        extension
-            .startWorker()
-            .then((worker) =>
-                worker.evaluate(async (zoomFactor) => {
-                    const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
-                    await browser.tabs.setZoomSettings(tab?.id, { scope: 'per-tab' });
-                    await browser.tabs.setZoom(tab?.id, zoomFactor);
-                }, factor),
-            )
-            .then(() => expect.poll(() => page.evaluate(() => devicePixelRatio)).toBeCloseTo(scale * factor));
-    await zoom(2);
+    await extension.setZoom(page, 2);
     await toast.show();
     await toast.timeout(([animation]) => animation?.pause());
     const zoomed = await toast.popover.evaluate(deviceSize);
     expect(zoomed[0]).toBeGreaterThan(0);
     expect(zoomed[1]).toBeGreaterThan(0);
 
-    await zoom(1);
+    await extension.setZoom(page, 1);
 
     await expect.poll(() => toast.popover.evaluate(deviceSize)).toStrictEqual(zoomed);
 });
@@ -169,7 +157,7 @@ it("paints the toast background and foreground of chrome://theme in the browser'
     }),
 );
 
-it('paints in an Incognito window under a light color scheme the fill and text it paints under a dark one', async ({ page, context, extension, toast }) => {
+it('paints in an Incognito window under a light color scheme the fill and text it paints under a dark one', async ({ page, extension, toast }) => {
     await page.emulateMedia({ colorScheme: 'light' });
     await toast.open();
     await toast.show();
@@ -179,10 +167,9 @@ it('paints in an Incognito window under a light color scheme the fill and text i
     await toast.waitForTransitions();
     const dark = await toast.popover.evaluate(readColors);
     expect(dark, 'dark tones that differ from the light ones').not.toStrictEqual(light);
-    const worker = await extension.reload({ enableInIncognito: true });
-    const [tab] = await Promise.all([context.waitForEvent('page'), worker.evaluate(() => browser.windows.create({ incognito: true, url: 'about:blank' }))]);
-    await tab.emulateMedia({ colorScheme: 'light' });
-    const incognito = new ToastPage(tab, extension);
+    const opened = await extension.openIncognito();
+    await opened.page.emulateMedia({ colorScheme: 'light' });
+    const incognito = new ToastPage(opened.page, opened.extension);
     await incognito.open({ url: 'https://private.test/' });
 
     await incognito.show();

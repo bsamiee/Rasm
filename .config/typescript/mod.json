@@ -1,1 +1,1 @@
-{ "extends": "./base.json", "include": ["../../libs/typescript/ai/claude-mods", "../../plugins/claude", "../../tests/libs/typescript/ai/claude-mods/*-plugin"], "references": [{ "path": "./universal.json" }] }
+{ "extends": "./base.json", "include": ["../../libs/typescript/ai/claude-mods", "../../plugins/claude", "../../tests/libs/typescript/ai/claude-mods/*-plugin/**/*"], "references": [{ "path": "./universal.json" }] }

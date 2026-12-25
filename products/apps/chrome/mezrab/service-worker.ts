@@ -1,8 +1,9 @@
 import iosShare from '@material-symbols/svg-400/outlined/ios_share.svg';
 import share from '@material-symbols/svg-400/outlined/share.svg';
 import shareWindows from '@material-symbols/svg-400/outlined/share_windows.svg';
-import { ExtensionError } from '@rasm/web-extension/errors';
+import { ExtensionAction } from '@rasm/web-extension/action';
 import { listen } from '@rasm/web-extension/listen';
+import { openMissingShortcuts } from '@rasm/web-extension/open-missing-shortcuts';
 import { ExtensionOverlay } from '@rasm/web-extension/overlay';
 import { Effect, Function } from 'effect';
 import type messages from '#/_locales/en/messages.json';
@@ -21,6 +22,7 @@ const failWith = (reason: keyof typeof BADGES) => (cause: unknown) => ({ reason,
 
 Effect.gen(function* () {
     ExtensionOverlay.forwardPageZoom();
+    yield* listen(browser.runtime.onInstalled, ({ reason }) => (reason === 'install' ? openMissingShortcuts : Effect.void));
     yield* listen(browser.action.onClicked, ({ id = browser.tabs.TAB_ID_NONE, url }) =>
         Effect.gen(function* () {
             const link = yield* Effect.fromNullishOr(url).pipe(Effect.mapError(failWith('unreadable')));
@@ -30,11 +32,11 @@ Effect.gen(function* () {
             yield* Effect.tryPromise({ try: () => browser.scripting.executeScript({ target: { tabId: id }, injectImmediately: true, func: showToast, args: [{ text: browser.i18n.getMessage('copied'), zoom, ...shared }] }), catch: failWith('unconfirmed') }).pipe(
                 Effect.filterOrFail(([frame]) => frame?.result === true, failWith('unconfirmed')),
             );
-            return { text: undefined, title };
+            return { badge: '', title };
         }).pipe(
             Effect.tapError(({ cause }) => Effect.logWarning(cause)),
-            Effect.match({ onFailure: ({ reason }) => ({ text: BADGES[reason], title: browser.i18n.getMessage(reason) }), onSuccess: Function.identity }),
-            Effect.flatMap(({ text, title }) => ExtensionError.call('action badge and title', () => Promise.all([browser.action.setBadgeText({ tabId: id, text }), browser.action.setTitle({ tabId: id, title })]))),
+            Effect.match({ onFailure: ({ reason }) => ({ badge: BADGES[reason], title: browser.i18n.getMessage(reason) }), onSuccess: Function.identity }),
+            Effect.flatMap((shown) => new ExtensionAction(shown).show(id)),
         ),
     );
     return yield* Effect.never;

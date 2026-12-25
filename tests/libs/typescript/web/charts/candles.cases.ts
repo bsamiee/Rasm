@@ -28,7 +28,11 @@ const CandlesChart = chart({
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const CandlesCases = Case.make(examplePage('Candles', Candles, CandlesChart), { autumn: { props: { data: candles, label: 'Price by day' } }, persian: { props: { data: candles, label: 'قیمت روزانه', locale: new Intl.Locale('fa') } } });
+const CandlesCases = Case.make(examplePage('Candles', Candles, CandlesChart), {
+    autumn: { props: { data: candles, label: 'Price by day' } },
+    corrected: { props: { data: [...candles, ...Array.take(candles, 1).map((candle) => ({ ...candle, day: DateTime.toDateUtc(DateTime.makeUnsafe(candle.day.getTime() + 1)) }))], label: 'Price by day' } },
+    persian: { props: { data: candles, label: 'قیمت روزانه', locale: new Intl.Locale('fa') } },
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -4,7 +4,9 @@ const dispatches = Array.prototype.keys.call({ length: Number.MAX_SAFE_INTEGER }
 const drawn = new Map();
 const hidden = new Set(['press', 'part', 'uuid']);
 
-async function observed($, e, next) {
+const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
+
+const observed = async ($, e, next) => {
     const order = dispatches.next().value;
     const answer = await next(next.event === 'ui.toast' ? { ...e, timeoutMs: 60_000 } : e);
     const engine = next.trace.find((link) => link.plugin === 'engine');
@@ -33,16 +35,12 @@ async function observed($, e, next) {
     const text = body === null || isRepeat ? '' : `{"order":${order},${body.slice(1)}`;
     text.matchAll(/.{1,9000}/gsv).forEach(({ 0: chunk, index }) => $.ui.log(`PREVIEW ${order} ${index + chunk.length < text.length ? 1 : 0} ${chunk}`, { to: 'debug' }));
     return answer;
-}
-
-function same(left, right) {
-    return JSON.stringify(left) === JSON.stringify(right);
-}
+};
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 /** @type {import('claude-code').Register} */
-function register(on) {
+const register = (on) => {
     on('ui.render', { plugin: '*' }, observed);
     on('ui.press', { plugin: '*' }, observed);
     on('ui.input', { plugin: '*' }, observed);
@@ -60,7 +58,7 @@ function register(on) {
     on('audio.speak', observed);
     on('session.append', observed);
     on('prompt.context', observed);
-}
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -19,13 +19,13 @@ const runProcess: <E = never, R = never>(target: ChildProcess.Command | readonly
     const command = ChildProcess.isCommand(target) ? target : ChildProcess.make(target[0], target.slice(1));
     const { cwd = options.cwd } = ChildProcess.isStandardCommand(command) ? command.options : options;
     const subject = display(command);
-    const after = Duration.fromInputUnsafe(timeout);
+    const limit = Duration.fromInputUnsafe(timeout);
     yield* Effect.annotateCurrentSpan(ATTR_PROCESS_COMMAND_LINE, subject);
-    const printed = yield* Effect.all({ stdout: Ref.make(Chunk.empty<Uint8Array>()), stderr: Ref.make(Chunk.empty<Uint8Array>()) });
+    const output = yield* Effect.all({ stdout: Ref.make(Chunk.empty<Uint8Array>()), stderr: Ref.make(Chunk.empty<Uint8Array>()) });
     const late = yield* Ref.make<'StartTimedOut' | 'TimedOut'>('StartTimedOut');
     const read = (handle: ChildProcessSpawner.ChildProcessHandle, from: 'stdout' | 'stderr') =>
         handle[from].pipe(
-            Stream.tap((bytes) => Ref.update(printed[from], Chunk.append(bytes))),
+            Stream.tap((bytes) => Ref.update(output[from], Chunk.append(bytes))),
             onLine === undefined
                 ? Stream.runDrain
                 : flow(
@@ -39,12 +39,12 @@ const runProcess: <E = never, R = never>(target: ChildProcess.Command | readonly
         Effect.tap(() => Ref.set(late, 'TimedOut')),
         Effect.flatMap((handle) => Effect.all([handle.exitStatus, read(handle, 'stdout'), read(handle, 'stderr')], { concurrency: 'unbounded' })),
         Effect.map(([status]) => status),
-        Effect.timeoutOrElse({ duration: after, orElse: () => Effect.map(Ref.get(late), (_tag) => ({ _tag, after })) }),
+        Effect.timeoutOrElse({ duration: limit, orElse: () => Effect.map(Ref.get(late), (_tag) => ({ _tag, after: limit })) }),
     );
     yield* Effect.annotateCurrentSpan(ProcessError.attributes({ reason }));
-    const { stdout, stderr } = yield* Effect.all(Record.map(printed, flow(Ref.get, Effect.map(flow(Chunk.toReadonlyArray, Bytes.concat)))));
-    const shared = { stderr: new TextDecoder().decode(stderr), ...(cwd !== undefined && { cwd }) };
-    return yield* 'after' in reason ? ProcessError.of(reason, subject, undefined, { ...shared, stdout: new TextDecoder().decode(stdout) }) : Effect.filterOrFail(Effect.succeed(new ProcessResult({ ...shared, subject, status: reason, bytes: stdout })), accepts, (refused) => refused.toError());
+    const { stdout, stderr } = yield* Effect.all(Record.map(output, flow(Ref.get, Effect.map(flow(Chunk.toReadonlyArray, Bytes.concat)))));
+    const fields = { stderr: new TextDecoder().decode(stderr), ...(cwd !== undefined && { cwd }) };
+    return yield* 'after' in reason ? ProcessError.of(reason, subject, undefined, { ...fields, stdout: new TextDecoder().decode(stdout) }) : Effect.filterOrFail(Effect.succeed(new ProcessResult({ ...fields, subject, status: reason, bytes: stdout })), accepts, (refused) => refused.toError());
 }, Effect.scoped);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

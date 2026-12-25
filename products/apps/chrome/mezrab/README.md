@@ -6,6 +6,7 @@ Mezrab is a Chrome extension: one shortcut copies a tab's link, and a toast matc
 
 Mezrab's toolbar button and keyboard shortcut run one action:
 - Mezrab binds `Command+Shift+U` on macOS, `Alt+Shift+U` on Linux where IBus holds `Ctrl+Shift+U` for Unicode input, and `Ctrl+Shift+U` elsewhere
+- Installs that leave Mezrab's shortcut unassigned, as another extension holds it, open `chrome://extensions/shortcuts`
 - Copied links keep their query, fragment, and non-ASCII characters as the URL standard serializes them
 - Each first action after Chrome stops Mezrab's service worker copies the tab's link
 - Toasts draw Chrome's centered 48px pill, with text 40px from the pill's start and 16px from its end, at any page zoom

@@ -5,7 +5,7 @@ import { Array, Effect, Record, Schema } from 'effect';
 
 const token = (name: string) => Schema.String.pipe(Schema.withConstructorDefault(Effect.succeed(`var(--color-${name})`)));
 
-const steps = (scale: string, count: number): readonly string[] => Array.makeBy(count, (index) => `var(--color-${scale}-${index + 1})`);
+const steps = (scale: string, count: number): readonly string[] => Array.makeBy(count, (index) => `var(--color-${scale}-${index + 1}, var(--color-neutral-text))`);
 
 const Paints = Schema.Array(Schema.String);
 
@@ -21,8 +21,9 @@ class ChartTheme extends Schema.Class<ChartTheme, { readonly brand: unique symbo
     categorical: ramp('categorical', 8),
     sequential: ramp('sequential', 4),
     diverging: ramp('diverging', 9),
-    dashes: Schema.Array(Schema.String).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
+    dashes: Schema.optionalKey(Schema.Array(Schema.String)),
     patterns: Schema.Array(Pattern).pipe(Schema.withConstructorDefault(Effect.succeed([]))),
+    fade: Schema.optionalKey(Schema.Tuple([Schema.Finite, Schema.Finite])),
     dimmedOpacity: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(0.25))),
 }) {
     static readonly of = ({ categorical, sequential, diverging }: Record.ReadonlyRecord<'categorical' | 'sequential' | 'diverging', readonly unknown[]>, options: Partial<ChartTheme> = {}): ChartTheme =>

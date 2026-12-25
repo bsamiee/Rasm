@@ -2,7 +2,7 @@ import { join, posix } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { newestRelease } from '@rasm/nx/release/newest-release';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Console, DateTime, Effect, FileSystem, Record, Result, Schema, SemVer, String, Struct } from 'effect';
 import { HttpClient, HttpClientResponse } from 'effect/http';
 import { PulumiProject } from '#/project';
@@ -42,7 +42,7 @@ const upgrade = executor(Options, function* ({ dryRun }, { parallel, project, ro
         })),
     ].map((pin) => ({
         ...pin,
-        listing: run(['gh', 'api', '--paginate', '--jq', '.[] | select(.draft | not) | (.assets |= map(select(.digest)))', `repos/${pin.subject}/releases?per_page=100`], { cwd: root }).pipe(
+        listing: runProcess(['gh', 'api', '--paginate', '--jq', '.[] | select(.draft | not) | (.assets |= map(select(.digest)))', `repos/${pin.subject}/releases?per_page=100`], { cwd: root }).pipe(
             Effect.map(Struct.get('stdout')),
             Effect.flatMap((stdout) => decodeReleases(String.split(stdout.trim(), '\n').filter(String.isNonEmpty))),
             Effect.map((entries) => entries.map((entry) => ({ ...entry, version: entry.version.replace(/^v/v, '') }))),

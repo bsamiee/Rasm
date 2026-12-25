@@ -5,7 +5,7 @@ import process, { execPath, platform } from 'node:process';
 import { hyperfine } from '@rasm/benchmark/hyperfine';
 import type { Suite } from '@rasm/benchmark/suite';
 import { NxError } from '@rasm/nx/errors';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { serveRemoteCache } from '@rasm/testing-nx/remote-cache';
 import { Array, Effect, FileSystem, Number, Option, Order, Record, Result, Schema, String, Struct } from 'effect';
 import { CommandLine } from 'effect/process';
@@ -70,18 +70,18 @@ const requireLeaf = (loaded: Effect.Success<Session['graph']>, subject: string) 
 const cloneWorkspace = Effect.fnUntraced(function* (workspace: string) {
     const fs = yield* FileSystem.FileSystem;
     const destination = yield* Effect.flatMap(fs.makeTempDirectoryScoped({ prefix: 'nx-bench-clone-' }), (folder) => fs.realPath(folder));
-    const files = yield* (yield* fs.exists(join(workspace, '.git'))) ? Effect.map(run(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: workspace }), ({ stdout }) => stdout.split('\0').filter(String.isNonEmpty)) : fs.glob(['**/*', ...CLONE_EXCLUDES], { root: workspace });
+    const files = yield* (yield* fs.exists(join(workspace, '.git'))) ? Effect.map(runProcess(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: workspace }), ({ stdout }) => stdout.split('\0').filter(String.isNonEmpty)) : fs.glob(['**/*', ...CLONE_EXCLUDES], { root: workspace });
     const kept = new Set(files.flatMap((file) => Array.unfold(join(workspace, file), (path) => (path === dirname(workspace) ? Option.none() : Option.some([path, dirname(path)] as const)))));
     yield* Effect.tryPromise({ try: () => cp(workspace, destination, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE, filter: (source) => kept.has(source) }), catch: NxError.from({ _tag: 'Unavailable' }, workspace) });
     yield* Effect.forEach(['.venv', 'infra/sdks'], (folder) => Effect.when(fs.symlink(join(workspace, folder), join(destination, folder)), fs.exists(join(workspace, folder))), { discard: true });
-    yield* run(['pnpm', 'install', '--offline', '--frozen-lockfile'], { cwd: destination });
+    yield* runProcess(['pnpm', 'install', '--offline', '--frozen-lockfile'], { cwd: destination });
     yield* Effect.forEach(
         [
             ['init', '-q'],
             ['add', '-A'],
             ['commit', '-qm', 'base'],
         ],
-        (args) => run(['git', '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-c', 'user.name=benchmark', '-c', 'user.email=benchmark@localhost', ...args], { cwd: destination }),
+        (args) => runProcess(['git', '-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-c', 'user.name=benchmark', '-c', 'user.email=benchmark@localhost', ...args], { cwd: destination }),
         { discard: true },
     );
     return destination;

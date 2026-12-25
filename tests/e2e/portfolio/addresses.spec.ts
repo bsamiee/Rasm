@@ -152,15 +152,43 @@ portfolio('moves focus past the header by the skip link', ENGINES, async ({ page
     await expect(page.getByRole('region', { name: 'Projects and studies' })).toBeFocused();
 });
 
-portfolio('keeps the page whole in a browser without the Navigation API', { tag: ['@engines', '@webkit'] }, async ({ page }) => {
-    await page.addInitScript(() => Object.defineProperty(globalThis, 'navigation', { value: undefined }));
+portfolio('keeps the page whole, its links working and its drawings open without what Safari 18.2 and Firefox 133 lack', ENGINES, async ({ page }) => {
+    await page.addInitScript(() => {
+        const late: readonly (readonly [object, readonly string[]])[] = [
+            [globalThis, ['navigation', 'CloseWatcher', 'cookieStore', 'scheduler', 'Temporal', 'DisposableStack', 'AsyncDisposableStack', 'SuppressedError']],
+            [Document.prototype, ['startViewTransition', 'moveBefore']],
+            [Element.prototype, ['moveBefore']],
+            [DocumentFragment.prototype, ['moveBefore']],
+            [Iterator.prototype, ['drop', 'every', 'filter', 'find', 'flatMap', 'forEach', 'map', 'reduce', 'some', 'take', 'toArray']],
+            [Map.prototype, ['getOrInsert', 'getOrInsertComputed']],
+            [WeakMap.prototype, ['getOrInsert', 'getOrInsertComputed']],
+            [Intl, ['DurationFormat']],
+            [Promise, ['try']],
+            [Error, ['captureStackTrace']],
+            [Math, ['sumPrecise']],
+        ];
+        late.forEach(([holder, names]) =>
+            names.forEach((name) => {
+                Reflect.deleteProperty(holder, name);
+            }),
+        );
+    });
+    await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(`/?project=${projects.quay}`);
+    expect(await page.evaluate(() => ['navigation' in globalThis, 'toArray' in Iterator.prototype, 'try' in Promise])).toStrictEqual([false, false, false]);
     await expect(page.getByRole('radiogroup', { name: 'Appearance' })).toBeAttached();
     await expect(page.getByRole('heading', { level: 3 })).toHaveText(['Harbour Library', 'Timber Joints', 'Quay Pavilion', 'Tide Archive']);
     await expect(page.getByRole('heading', { name: 'Quay Pavilion' })).toBeInViewport();
+    await page.getByRole('button', { name: 'Expand drawing-set.pdf · Sheet 1 of 1' }).click();
+    const viewer = page.getByRole('dialog', { name: 'drawing-set.pdf' });
+    await expect(viewer.getByText('Harbour section', { exact: true })).toBeVisible();
+    await viewer.getByRole('button', { name: 'Close' }).click();
+    await index(page).getByRole('link', { name: 'Harbour Library' }).click();
+    await expect(page.getByRole('heading', { name: 'Harbour Library' })).toBeFocused();
+    await expect(page).toHaveURL(`/?project=${projects.harbour}`);
 });
 
-portfolio('says which chapter failed in its own place, keeps the others, and still leads to it from the index', { tag: ['@engines', '@webkit'] }, async ({ page }) => {
+portfolio('says which chapter failed in its own place, keeps the others, and still leads to it from the index', ENGINES, async ({ page }) => {
     await page.addInitScript((failing) => {
         IntersectionObserver.prototype.observe = new Proxy(IntersectionObserver.prototype.observe, { apply: (observe, observer, [target]: [Element]) => observe.call(target.id === failing ? null : observer, target) });
     }, `entry-${projects.timber}`);
@@ -181,6 +209,11 @@ portfolio('closes the editor on Back, and takes it out of the address when it cl
     await owner.goBack();
     await expect(editing(owner)).toBeHidden();
     await expect(owner).toHaveURL('/');
+    await opener.click();
+    await editing(owner).getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(owner).toHaveURL('/');
+    await owner.goBack();
+    await expect(owner).toHaveURL('about:blank');
 
     await owner.goto('/?edit=true');
     await editing(owner).getByRole('button', { name: 'Close', exact: true }).click();
@@ -189,4 +222,48 @@ portfolio('closes the editor on Back, and takes it out of the address when it cl
     await owner.reload();
     await expect(opener).toBeVisible();
     await expect(editing(owner)).toBeHidden();
+});
+
+portfolio('closes the contact sheet on Back, opens it from its address, and leaves no step behind once it closes', { tag: ['@engines', '@webkit'] }, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/');
+    await page.goto(`/?project=${projects.harbour}`);
+    const sheet = page.getByRole('dialog', { name: 'Contact sheet' });
+    const opener = page.getByRole('region', { name: 'Harbour Library compositions' }).getByRole('button', { name: 'Overview' });
+    const close = sheet.getByRole('button', { name: 'Close' });
+    await opener.click();
+    await expect(sheet).toBeVisible();
+    await expect(page).toHaveURL(/overview=true/v);
+    await page.goBack();
+    await expect(sheet).toBeHidden();
+    await expect(opener).toBeFocused();
+    await expect(page).not.toHaveURL(/overview/v);
+
+    await opener.click();
+    await close.click();
+    await expect(sheet).toBeHidden();
+    await expect(page).not.toHaveURL(/overview/v);
+    await page.goBack();
+    await expect(page).toHaveURL('/');
+
+    await page.goto(`/?project=${projects.harbour}&overview=true`);
+    await expect(sheet).toBeVisible();
+    await sheet.getByRole('option', { name: 'Composition 02' }).click();
+    await expect(sheet).toBeHidden();
+    await expect(page).toHaveURL(`/?project=${projects.harbour}&composition=${compositions.second}`);
+});
+
+portfolio('loads the contact sheet again on Retry, and offers the whole page once that fails too', ENGINES, async ({ page, problems }) => {
+    const chunk = /\/assets\/overview-[^\/]+\.js/v;
+    problems.expect(chunk);
+    await page.goto(`/?project=${projects.harbour}`);
+    await page.route(chunk, (route) => route.abort());
+    const failure = page.getByRole('alert');
+    await page.getByRole('region', { name: 'Harbour Library compositions' }).getByRole('button', { name: 'Overview' }).click();
+    await expect(failure).toContainText('Contact sheet failed to load');
+    await failure.getByRole('button', { name: 'Retry' }).click();
+    await expect(failure.getByRole('link', { name: 'Load page again' })).toBeVisible();
+    await page.unroute(chunk);
+    await failure.getByRole('link', { name: 'Load page again' }).click();
+    await expect(page.getByRole('dialog', { name: 'Contact sheet' })).toBeVisible();
 });

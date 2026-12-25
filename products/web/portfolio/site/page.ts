@@ -9,11 +9,12 @@ import { Command, Component, Head, Renderer, Router, UiSchema } from 'effect/ui'
 import { Html, HtmlCommand, HtmlHead } from 'effect/ui/html';
 import { Button, DialogTrigger } from 'effect/ui/kit';
 import { ArrowDown, ArrowUp, Plus } from 'lucide';
-import { MediaFigure } from '#/media/figure';
-import type { ImageAsset } from '#/model/asset';
+import { PlacementFigure } from '#/media/placement-figure';
+import { MediaStatus } from '#/media/status';
+import { Asset } from '#/model/asset';
 import { Labels } from '#/model/labels';
-import type { Placement } from '#/model/placement';
-import { Portfolio, PortfolioComposition } from '#/model/portfolio';
+import { Placement } from '#/model/placement';
+import { Portfolio } from '#/model/portfolio';
 import { Chapter } from '#/site/chapter';
 import { SiteRoute } from '#/site/route';
 import { WorkIndex } from '#/site/work-index';
@@ -34,9 +35,17 @@ const focusOpener = HtmlCommand.Focus.make({ ref: OpenerRef, options: { preventS
 
 const { project, composition } = SiteRoute.routes.Work.search;
 
-const SiteProps = Schema.Struct({ origin: Schema.String, published: Portfolio.Data, route: SiteRoute, session: Session.State });
+const SiteProps = Schema.Struct({ origin: Schema.String, published: Portfolio.Document, route: SiteRoute, session: Session.State });
 
-const SiteModel = Schema.Struct({ route: SiteRoute, selections: Schema.Record(Portfolio.Entry.fields.id, PortfolioComposition.fields.id), revised: Schema.NullOr(Portfolio.Data), preview: Schema.NullOr(Portfolio.Data), editorLoaded: Schema.Boolean });
+const SiteModel = Schema.Struct({
+    route: SiteRoute,
+    selections: Schema.Record(Portfolio.Entry.fields.id, Portfolio.Composition.fields.id),
+    revised: Schema.NullOr(Portfolio.Document),
+    preview: Schema.NullOr(Portfolio.Document),
+    editor: Schema.Struct({ loaded: Schema.Boolean, attempt: Schema.Int }),
+    overviewed: Schema.NullOr(Portfolio.Entry.fields.id),
+    pushed: Schema.Boolean,
+});
 
 const SiteMessage = UiSchema.TaggedEnum({
     Arrived: { route: SiteRoute, landing: Schema.Boolean },
@@ -45,10 +54,12 @@ const SiteMessage = UiSchema.TaggedEnum({
     RestedEntry: { rested: project },
     LeftEntry: { rested: project },
     SelectedComposition: { project: Portfolio.Entry.fields.id, composition },
+    OpenedOverview: { project: Portfolio.Entry.fields.id, composition },
     OpenedEditor: {},
-    ClosedEditor: {},
-    Published: { published: Portfolio.Data },
-    Previewed: { preview: Portfolio.Data },
+    RetriedEditor: {},
+    ClosedLayer: {},
+    Published: { published: Portfolio.Document },
+    Previewed: { preview: Portfolio.Document },
     ReturnedToPublished: {},
 });
 
@@ -58,10 +69,22 @@ const activeDocument = (model: typeof SiteModel.Type, props: typeof SiteProps.Ty
 
 const searched = SiteRoute.match({ Work: ({ search }) => search, NotFound: (): (typeof work)['search'] => ({}) });
 
-const select = (held: (typeof SiteModel.Type)['selections'], route: typeof SiteRoute.Type) => {
+const select = (selections: (typeof SiteModel.Type)['selections'], route: typeof SiteRoute.Type) => {
     const { project: entry, composition: chosen } = searched(route);
-    return entry === undefined ? held : { ...Record.remove(held, entry), ...(chosen !== undefined && { [entry]: chosen }) };
+    return entry === undefined ? selections : { ...Record.remove(selections, entry), ...(chosen !== undefined && { [entry]: chosen }) };
 };
+
+const layerOf = (route: typeof SiteRoute.Type) => {
+    const { project: entry, overview, edit } = searched(route);
+    return { editing: edit !== undefined, overviewed: overview === undefined ? null : (entry ?? null) };
+};
+
+const showLayer = (model: typeof SiteModel.Type, route: typeof SiteRoute.Type) => {
+    const { editing, overviewed } = layerOf(route);
+    return { editor: { ...model.editor, loaded: model.editor.loaded || editing }, overviewed: overviewed ?? model.overviewed, pushed: model.pushed && (editing || overviewed !== null) };
+};
+
+const closeLayer = ({ pushed }: typeof SiteModel.Type) => (pushed ? Router.Back.make() : Router.patchSearch(SiteRoute, work, { edit: undefined, overview: undefined })).pipe(Command.asNoop);
 
 const committed = <A>(read: () => A) =>
     Effect.map(
@@ -86,15 +109,15 @@ const Reach = Command.make('Site.Reach', { args: { section: Schema.String, focus
     }),
 );
 
-const Rest = Command.make('Site.Rest', { args: { held: project, rested: project } }, ({ held, rested }) =>
+const Rest = Command.make('Site.Rest', { args: { current: project, rested: project } }, ({ current, rested }) =>
     committed(() => {
-        const title = held === undefined ? undefined : document.getElementById(SiteRoute.heading({ id: held }))?.getBoundingClientRect();
+        const title = current === undefined ? undefined : document.getElementById(SiteRoute.heading({ id: current }))?.getBoundingClientRect();
         return title !== undefined && title.bottom > 0 && title.top < innerHeight ? Component.noop : SiteMessage.LeftEntry({ rested });
     }),
 );
 
 const pictured = Match.type<typeof Placement.Type>().pipe(
-    Match.when({ kind: 'image' }, ({ asset }): readonly ImageAsset[] => [asset]),
+    Match.when({ kind: 'image' }, ({ asset }): readonly (typeof Asset.cases.image.Type)[] => [asset]),
     Match.when({ kind: 'video' }, ({ poster }) => Array.fromNullishOr(poster)),
     Match.orElse(() => []),
 );
@@ -102,8 +125,9 @@ const pictured = Match.type<typeof Placement.Type>().pipe(
 const card = (placement: typeof Placement.Type) =>
     pictured(placement).map((image) => {
         const sizes = [...(image.renditions ?? []), image].toSorted((a, b) => a.width - b.width);
-        const { href, width } = sizes.find((size) => size.width >= LARGE_CARD_WIDTH) ?? sizes.at(-1) ?? image;
-        return { href, width, height: Math.round((width * image.height) / image.width), alt: Labels.placementAlt(placement) };
+        const shown = sizes.find((size) => size.width >= LARGE_CARD_WIDTH) ?? image;
+        const { width } = shown;
+        return { href: Asset.href(image, shown === image ? undefined : width), width, height: Math.round((width * image.height) / image.width), alt: Placement.describe(placement) };
     });
 
 const describe = (portfolio: Portfolio, route: typeof SiteRoute.Type, origin: string) => {
@@ -113,7 +137,7 @@ const describe = (portfolio: Portfolio, route: typeof SiteRoute.Type, origin: st
         NotFound: () => [Head.title(Labels.joinDetails(['Page not found', site])), HtmlHead.meta({ name: 'description', content: introduction })],
         Work: ({ search }) => {
             const entry = portfolio.entries.find(({ id }) => id === search.project);
-            const title = Labels.joinDetails(entry === undefined ? [site, 'Architecture'] : [Labels.entryTitle(entry), site]);
+            const title = Labels.joinDetails(entry === undefined ? [site, 'Architecture'] : [Portfolio.Entry.label(entry), site]);
             const description = entry?.description ?? introduction;
             const address = new URL(SiteRoute.Work.href({ search: { project: entry?.id } }), origin).href;
             const [picture] = [...Array.fromNullishOr(entry?.cover), ...(entry?.compositions.flatMap(({ items }) => items) ?? []), ...Array.fromNullishOr(portfolio.hero)].flatMap(card);
@@ -143,41 +167,45 @@ const LazyAppearanceChoice = Component.lazy('AppearanceChoice', () => import('#/
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Site = Html.component({ name: 'Site', props: SiteProps, model: SiteModel, message: SiteMessage }).make({
-    init: ($) => $.set({ route: $.props.route, selections: select({}, $.props.route), revised: null, preview: null, editorLoaded: false }).run(Arrive.make({ route: $.props.route })),
+    init: ($) => $.set({ route: $.props.route, selections: select({}, $.props.route), revised: null, preview: null, editor: { loaded: false, attempt: 0 }, overviewed: null, pushed: false }).run(Arrive.make({ route: $.props.route })),
     head: ({ model, props }) => describe(activeDocument(model, props).portfolio, model.route, props.origin),
     subscriptions: ({ model }) => [Router.subscription(SiteRoute, model.route, (route, { hash }) => SiteMessage.Navigated({ route, hash }))],
     update: {
         Arrived: ($, { route, landing }) => {
             const { project: entry, edit } = searched(route);
-            return $.evolve({ editorLoaded: edit !== undefined }).run(Router.replace(SiteRoute, route, { scroll: false }).pipe(Command.asNoop), ...(landing && entry !== undefined ? [Reach.make({ section: SiteRoute.anchor({ id: entry }) })] : []), ...(edit === undefined ? [] : [focusOpener]));
+            return $.evolve(showLayer($.model, route)).run(Router.replace(SiteRoute, route, { scroll: false }).pipe(Command.asNoop), ...(landing && entry !== undefined ? [Reach.make({ section: SiteRoute.anchor({ id: entry }) })] : []), ...(edit === undefined ? [] : [focusOpener]));
         },
         Navigated: ($, { route, hash }) => {
-            const { project: entry, edit } = searched(route);
-            const next = $.evolve({ route, selections: (held) => select(held, route), editorLoaded: (loaded) => loaded || edit !== undefined });
+            const { project: entry } = searched(route);
+            const next = $.evolve({ route, selections: (selections) => select(selections, route), ...showLayer($.model, route) });
             const section = hash.slice(1);
             const focus = entry !== undefined && section === SiteRoute.anchor({ id: entry }) ? SiteRoute.heading({ id: entry }) : section;
             return section === '' ? next : next.run(Router.replace(SiteRoute, route, { scroll: false }).pipe(Command.asNoop), Reach.make({ section, focus }));
         },
         PickedEntry: ($, { href }) => $.run(Router.Retry.make({ attempt: { _tag: 'Navigate', href, replace: false, scroll: false } }).pipe(Command.asNoop)),
         RestedEntry: ($, { rested }) => {
-            const { project: held, edit } = searched($.model.route);
-            return edit === undefined ? $.run(Rest.make({ held, rested })) : $.model;
+            const { project: current } = searched($.model.route);
+            const { editing, overviewed } = layerOf($.model.route);
+            return editing || overviewed !== null ? $.model : $.run(Rest.make({ current, rested }));
         },
         LeftEntry: ($, { rested }) => $.run(Router.replace(SiteRoute, SiteRoute.Work({ search: { project: rested, composition: UndefinedOr.map(rested, (id) => $.model.selections[id]) } }), { scroll: false }).pipe(Command.asNoop)),
-        SelectedComposition: ($, { project: entry, composition: chosen }) => $.run(Router.patchSearch(SiteRoute, work, { project: entry, composition: chosen }, { history: 'push' }).pipe(Command.asNoop)),
-        OpenedEditor: ($) => $.run(focusOpener, Router.patchSearch(SiteRoute, work, { edit: 'true' }, { history: 'push' }).pipe(Command.asNoop)),
-        ClosedEditor: ($) => $.run(Router.patchSearch(SiteRoute, work, { edit: undefined }).pipe(Command.asNoop)),
+        SelectedComposition: ($, { project: entry, composition: chosen }) => $.run(Router.patchSearch(SiteRoute, work, { project: entry, composition: chosen, overview: undefined }, { history: layerOf($.model.route).overviewed === null ? 'push' : 'replace' }).pipe(Command.asNoop)),
+        OpenedOverview: ($, { project: entry, composition: chosen }) => $.evolve({ pushed: true }).run(Router.patchSearch(SiteRoute, work, { project: entry, composition: chosen, overview: 'true' }, { history: 'push' }).pipe(Command.asNoop)),
+        OpenedEditor: ($) => $.evolve({ pushed: true }).run(focusOpener, Router.patchSearch(SiteRoute, work, { edit: 'true' }, { history: 'push' }).pipe(Command.asNoop)),
+        RetriedEditor: ($) => $.evolve({ editor: { loaded: true, attempt: $.model.editor.attempt + 1 } }),
+        ClosedLayer: ($) => $.evolve({ pushed: false }).run(closeLayer($.model)),
         Published: ($, { published }) => $.evolve({ revised: published, preview: null }),
-        Previewed: ($, { preview }) => $.evolve({ preview }).run(Router.patchSearch(SiteRoute, work, { edit: undefined }).pipe(Command.asNoop)),
+        Previewed: ($, { preview }) => $.evolve({ preview, pushed: false }).run(closeLayer($.model)),
         ReturnedToPublished: ($) => $.evolve({ preview: null }),
     },
     view: (h, model) => {
         const { session } = h.props;
         const { portfolio } = activeDocument(model, h.props);
-        const { project: active, edit } = searched(model.route);
-        const editing = edit !== undefined;
-        const populated = portfolio.entries.length > 0;
+        const { project: active } = searched(model.route);
+        const { editing, overviewed } = layerOf(model.route);
+        const hasEntries = portfolio.entries.length > 0;
         const popupId = h.id('editor');
+        const sheet = overviewed === null ? 'closed' : 'open';
         const workTitleId = h.id('work-title');
         const workSection = h.section.class('site-work').attrs({ id: 'work', tabindex: '-1', 'aria-labelledby': workTitleId });
         return h.div
@@ -192,29 +220,24 @@ const Site = Html.component({ name: 'Site', props: SiteProps, model: SiteModel, 
                         h.a
                             .class('site-name')
                             .attrs({ 'data-row': '', href: topHref })
-                            .children(portfolio.name ?? Labels.siteName, Icon(h, { key: 'mark', props: { icon: Plus } })),
+                            .children(portfolio.name ?? Labels.siteName, Icon(h, Plus)),
                         model.route._tag === 'Work' &&
                             (
                                 {
                                     allowed: () => [
-                                        DialogTrigger(h, { element: h.button.ref(OpenerRef).class('quiet-link'), props: { open: editing, popupId }, onPress: editing ? SiteMessage.ClosedEditor() : SiteMessage.OpenedEditor() }).children('Edit portfolio'),
-                                        model.editorLoaded &&
+                                        DialogTrigger(h, { element: h.button.ref(OpenerRef).class('quiet-link'), props: { open: editing, popupId }, onPress: editing ? SiteMessage.ClosedLayer() : SiteMessage.OpenedEditor() }).children('Edit portfolio'),
+                                        model.editor.loaded &&
                                             LazyEditor(h, {
-                                                key: popupId,
+                                                key: `${popupId}-${model.editor.attempt}`,
                                                 props: { open: editing, popupId, published: (model.revised ?? h.props.published).portfolio },
-                                                onEmit: { Published: SiteMessage.Published, Previewed: SiteMessage.Previewed, RequestedClose: () => SiteMessage.ClosedEditor() },
+                                                onEmit: { Published: SiteMessage.Published, Previewed: SiteMessage.Previewed, RequestedClose: () => SiteMessage.ClosedLayer() },
                                                 fallback: (result) =>
                                                     result._tag === 'Failure'
                                                         ? OverlayDialog(h, {
                                                               key: 'editor-error-dialog',
                                                               props: { open: editing, id: popupId, title: 'Editor failed to open', description: 'Published portfolio is unaffected' },
-                                                              onEmit: { RequestedClose: () => SiteMessage.ClosedEditor(), Settled: () => undefined },
-                                                              slots: {
-                                                                  body: h.a
-                                                                      .class('button')
-                                                                      .attrs({ href: SiteRoute.print(model.route), rel: 'external' })
-                                                                      .children('Load page again'),
-                                                              },
+                                                              onEmit: { RequestedClose: () => SiteMessage.ClosedLayer(), Settled: () => undefined },
+                                                              slots: { body: MediaStatus.retry(h, { attempt: model.editor.attempt, onRetry: SiteMessage.RetriedEditor() }) },
                                                           })
                                                         : h.output.class('chapter-empty').attr('data-surface', 'canvas').children('Opening editor…'),
                                             }),
@@ -230,16 +253,9 @@ const Site = Html.component({ name: 'Site', props: SiteProps, model: SiteModel, 
                     ),
                 SiteRoute.match(model.route, {
                     NotFound: () =>
-                        h.main.class('site-content').children(
-                            workSection.children(
-                                h.h1.class('work-title').attr('id', workTitleId).children('Page not found'),
-                                h.p.class('hint').children('Nothing is published at this address'),
-                                h.a
-                                    .class('plain-link')
-                                    .attr('href', workHref)
-                                    .children('See the work', Icon(h, { key: 'work', props: { icon: ArrowDown } })),
-                            ),
-                        ),
+                        h.main
+                            .class('site-content')
+                            .children(workSection.children(h.h1.class('work-title').attr('id', workTitleId).children('Page not found'), h.p.class('hint').children('Nothing is published at this address'), h.a.class('plain-link').attr('href', workHref).children('See the work', Icon(h, ArrowDown)))),
                     Work: () => [
                         h.div
                             .class('sticky-bar')
@@ -261,40 +277,31 @@ const Site = Html.component({ name: 'Site', props: SiteProps, model: SiteModel, 
                             h.main(
                                 active === undefined || portfolio.entries.some(({ id }) => id === active) ? undefined : h.p.class('missing-project', 'caption').attr('data-surface', 'panel').children('This project is not published'),
                                 h.section.class('site-introduction').children(
-                                    h.div.class('introduction-text').children(
-                                        h.h1.class('site-title').children('Selected', h.br, h.span('work', h.span.class('accent').children('.'))),
-                                        h.div.attr('data-stack', '').children(
-                                            portfolio.introduction === undefined ? undefined : h.p.class('lead').children(portfolio.introduction),
-                                            populated
-                                                ? h.a
-                                                      .class('plain-link', 'caption')
-                                                      .attr('href', workHref)
-                                                      .children('View work', Icon(h, { key: 'work', props: { icon: ArrowDown } }))
-                                                : undefined,
+                                    h.div
+                                        .class('introduction-text')
+                                        .children(
+                                            h.h1.class('site-title').children('Selected', h.br, h.span('work', h.span.class('accent').children('.'))),
+                                            h.div.attr('data-stack', '').children(portfolio.introduction === undefined ? undefined : h.p.class('lead').children(portfolio.introduction), hasEntries ? h.a.class('plain-link', 'caption').attr('href', workHref).children('View work', Icon(h, ArrowDown)) : undefined),
                                         ),
-                                    ),
                                     portfolio.hero === undefined
-                                        ? h.div
-                                              .class('hero-placeholder')
-                                              .attrs({ 'data-center': '', 'data-surface': 'panel' })
-                                              .children(h.span.class('eyebrow', 'meta').children('Hero placement'), Icon(h, { key: 'hero', props: { icon: Plus } }))
+                                        ? h.div.class('hero-placeholder').attrs({ 'data-center': '', 'data-surface': 'panel' }).children(h.span.class('eyebrow', 'meta').children('Hero placement'), Icon(h, Plus))
                                         : h.div
                                               .class('hero-media')
                                               .attr('data-center', '')
-                                              .children(MediaFigure(h, { key: `hero-${portfolio.hero.asset.id}`, props: { active: true, placement: portfolio.hero, presentation: 'expandable', priority: true, renderMedia: true } })),
+                                              .children(PlacementFigure(h, { key: `hero-${portfolio.hero.asset.id}`, props: { active: true, placement: portfolio.hero, presentation: 'expandable', priority: true } })),
                                 ),
-                                workSection.attr('data-populated', populated ? '' : undefined).children(
+                                workSection.attr('data-populated', hasEntries ? '' : undefined).children(
                                     h.div(
                                         h.h2
-                                            .class(populated ? 'caption' : 'work-title')
+                                            .class(hasEntries ? 'caption' : 'work-title')
                                             .attr('id', workTitleId)
                                             .children('Projects and studies'),
                                     ),
                                     portfolio.entries.map((entry) =>
                                         Chapter(h, {
                                             key: entry.id,
-                                            props: { entry, selected: model.selections[entry.id] },
-                                            onEmit: { SelectedComposition: SiteMessage.SelectedComposition },
+                                            props: { entry, selected: model.selections[entry.id], overview: model.overviewed === entry.id ? sheet : 'idle' },
+                                            onEmit: { SelectedComposition: SiteMessage.SelectedComposition, OpenedOverview: SiteMessage.OpenedOverview, ClosedOverview: () => SiteMessage.ClosedLayer() },
                                             fallback: () =>
                                                 h.section
                                                     .class('chapter')
@@ -303,12 +310,12 @@ const Site = Html.component({ name: 'Site', props: SiteProps, model: SiteModel, 
                                                         h.h3
                                                             .class('chapter-title')
                                                             .attrs({ id: SiteRoute.heading(entry), tabindex: '-1' })
-                                                            .children(Labels.entryTitle(entry)),
+                                                            .children(Portfolio.Entry.label(entry)),
                                                         h.p.attr('role', 'alert').children('This entry could not be shown'),
                                                     ),
                                         }),
                                     ),
-                                    populated ? undefined : h.div.class('work-empty').children(h.h3('No work published yet')),
+                                    hasEntries ? undefined : h.div.class('work-empty').children(h.h3('No work published yet')),
                                 ),
                             ),
                             h.footer
@@ -318,10 +325,7 @@ const Site = Html.component({ name: 'Site', props: SiteProps, model: SiteModel, 
                                     portfolio.name === undefined ? undefined : h.span(portfolio.name),
                                     portfolio.email === undefined ? undefined : h.a.class('plain-link').attr('href', `mailto:${portfolio.email}`).children('Contact'),
                                     AppearancePreference(h, { key: 'appearance', slots: { content: LazyAppearanceChoice(h, { key: 'choice' }) } }),
-                                    h.a
-                                        .class('plain-link')
-                                        .attr('href', topHref)
-                                        .children('Back to top', Icon(h, { key: 'top', props: { icon: ArrowUp } })),
+                                    h.a.class('plain-link').attr('href', topHref).children('Back to top', Icon(h, ArrowUp)),
                                 ),
                         ),
                     ],

@@ -95,7 +95,7 @@ const Comparison = Html.component({
                                                 ]),
                                             }),
                                         })
-                                        .children(h.span.attrs({ 'data-comparison-grip': '', 'data-surface': 'elevated' }).children(Icon(h, { key: 'grip', props: { icon: MoveHorizontal } }))),
+                                        .children(h.span.attrs({ 'data-comparison-grip': '', 'data-surface': 'elevated' }).children(Icon(h, MoveHorizontal))),
                                 ),
                         form === 'blink' && h.button.attrs({ type: 'button', 'aria-label': sides.after.label, 'aria-pressed': `${share === wholes.after}`, 'data-comparison-control': '' }).on('click', Message.Moved({ share: wholes.before - share })),
                     ),

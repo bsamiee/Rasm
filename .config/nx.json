@@ -106,7 +106,7 @@
                         "tests/libs": { "dependsOn": [".config/cmake/ports", ".config/xcode", "libs", "tests/support"], "allowApps": true },
                         "tests/products": { "dependsOn": ["libs", "products", "tests/support"], "scoped": true, "allowApps": true },
                         "tests/tools": { "dependsOn": ["libs", "tools", "tests/support"], "scoped": true, "allowApps": true },
-                        "tests/e2e": { "dependsOn": ["libs", "products", "tests/support"], "allowApps": true }
+                        "tests/e2e": { "dependsOn": ["libs", "plugins", "products", "tests/support"], "allowApps": true }
                     }
                 }
             }

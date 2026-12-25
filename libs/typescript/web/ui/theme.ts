@@ -24,7 +24,7 @@ const FontStack = Schema.Struct({ families: Schema.NonEmptyArray(Schema.String),
 
 const Size = Schema.Struct({ text: Schema.Int, height: Positive, ...Struct.Record(['block', 'inline', 'gap'], Length) });
 
-const Density = Schema.Struct({ control: Schema.Finite, room: Positive });
+const Density = Schema.Struct({ control: Schema.Finite, space: Positive });
 
 const Paint = Schema.Struct({
     ...Struct.Record(['text', 'background', 'hover', 'pressed', 'border'], Schema.optionalKey(Token)),
@@ -42,7 +42,7 @@ const Part = Schema.Record(Name, Schema.Union([Name, Schema.Array(Name)]));
 
 const base = {
     sizes: { xs: { text: -1, height: 1.5, block: 0.125, inline: 0.5, gap: 0.25 }, s: { text: -1, height: 1.875, block: 0.25, inline: 0.625, gap: 0.25 }, m: { text: 0, height: 2.25, block: 0.375, inline: 0.875, gap: 0.5 }, l: { text: 1, height: 2.75, block: 0.5, inline: 1.125, gap: 0.5 } },
-    densities: { compact: { control: -0.25, room: 0.75 }, regular: { control: 0, room: 1 }, comfortable: { control: 0.25, room: 1.25 } },
+    densities: { compact: { control: -0.25, space: 0.75 }, regular: { control: 0, space: 1 }, comfortable: { control: 0.25, space: 1.25 } },
     variants: {
         plain: {},
         solid: { text: 'on-fill', background: 'fill', hover: 'fill-hover', pressed: 'fill-pressed' },
@@ -66,19 +66,25 @@ const base = {
         code: { step: -1, font: 'code' },
     },
     parts: {
-        badge: { variant: 'soft', size: 'xs' },
+        affix: { variant: 'inset' },
+        avatar: { shape: ['person', 'entity'] },
+        avatars: { topmost: ['first', 'last'] },
+        badge: { variant: 'soft', size: 'xs', shape: ['dot'] },
         button: { variant: 'outline', shape: ['square'] },
         card: { variant: 'panel', axis: ['block', 'inline'] },
         disclosure: {},
         facts: {},
-        group: { axis: ['block', 'inline'] },
+        group: { joined: ['inline', 'block'] },
+        icon: {},
         inputGroup: { variant: 'inset' },
         item: {},
         page: { fill: ['viewport'] },
         popup: { variant: 'elevated' },
+        prose: {},
         scrim: { side: ['top', 'bottom', 'radial'] },
         scroller: {},
         separator: {},
+        shortcut: {},
         skeleton: {},
         stack: { axis: ['block', 'inline'], align: ['start', 'center', 'end', 'stretch', 'baseline'], justify: ['start', 'center', 'end', 'between'], wrap: ['wrap', 'nowrap'], gap: ['none', '3xs', '2xs', 'xs', 's', 'm', 'l', 'xl', '2xl'] },
         table: { size: 's' },
@@ -93,7 +99,7 @@ const base = {
 
 const channels = { text: 'text', background: 'background', hover: 'background-hover', pressed: 'background-pressed', border: 'border' } as const;
 
-const unpainted = Record.fromEntries([...Record.values(channels), 'border-width', 'shadow', 'backdrop', 'underline'].map((channel) => [`--part-${channel}`, 'initial'] as const));
+const unpainted = Record.fromEntries([...Record.values(channels), 'border-width', 'gap', 'shadow', 'backdrop', 'underline'].map((channel) => [`--part-${channel}`, 'initial'] as const));
 
 const layers = ['reset', 'tokens', 'base', 'vendor', 'effects', 'components', 'states', 'motion', 'app'] as const;
 
@@ -132,6 +138,7 @@ const Rules = Schema.Struct({
     radius: defaulted(Schema.Struct({ control: defaulted(Length, 0.375), popup: defaulted(Length, 0.5), surface: defaulted(Length, 0.75), controlRatio: defaulted(Length, 1 / 3) }), {}),
     elevation: defaulted(Schema.Struct({ levels: defaulted(Schema.NonEmptyArray(Name), ['raised', 'floating', 'overlay', 'modal']), ratio: defaulted(Ratio, 2), strength: defaulted(Positive, 0.0625) }), {}),
     material: Schema.optionalKey(Schema.Struct({ backdrops: Schema.NonEmptyArray(Color.Input), blur: defaulted(Length, 24), saturate: defaulted(Length, 1.75) })),
+    control: defaulted(Schema.Struct({ inset: defaulted(Length, 0.25) }), {}),
     target: defaulted(Schema.Struct({ minimum: defaulted(Length, 1.5), touch: defaulted(Length, 2.75), step: defaulted(Length, 0.25) }), {}),
     borderWidth: defaulted(Length, 1),
     focusRing: defaulted(Positive, 2),
@@ -151,18 +158,22 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
 
     static readonly of = <const Own extends (typeof Rules)['Encoded']>(rules: Own): Theme & { readonly '~rules'?: Own } => decodeTheme(rules);
 
+    static readonly read = (rules: Schema.JsonObject): Result.Result<Theme, Schema.SchemaError> => readTheme(rules);
+
     scheme(): Result.Result<ColorScheme, ColorError> {
         return Theme.#scheme(this);
     }
 
     toCss({ selector = ':root', declarations = 'registered', layer = 'tokens' }: { readonly selector?: string | undefined; readonly declarations?: 'registered' | 'unregistered' | undefined; readonly layer?: string | null | undefined } = {}): Result.Result<string, ColorError> {
         const { material: glass } = this;
-        const themed = `${selector}, [data-scheme]`;
+        const schemeSelector = `${selector}, [data-scheme]`;
         return Result.flatMap(this.scheme(), (scheme) =>
-            Result.map(Result.all({ colors: scheme.toCss({ selector: themed, declarations, layer: layer ?? undefined }), solved: glass === undefined ? Result.succeed(undefined) : material(scheme, glass) }), ({ colors, solved }) => {
+            Result.map(Result.all({ colors: scheme.toCss({ selector: schemeSelector, declarations, layer: layer ?? undefined }), solved: glass === undefined ? Result.succeed(undefined) : material(scheme, glass) }), ({ colors, solved }) => {
                 const spaces = this.#spaces();
                 const tones = ['neutral', ...Struct.keys(scheme.tones)];
-                const tokens = [rule(selector, this.#lengths()), rule(themed, this.#shadows()), ...(glass === undefined || solved === undefined ? [] : glassRules(themed, solved, glass)), ...this.#conditions(selector), ...this.#controls(selector, spaces), ...this.#paints(themed, tones)].join('\n');
+                const tokens = [rule(selector, this.#lengths()), rule(schemeSelector, this.#shadows()), ...(glass === undefined || solved === undefined ? [] : glassRules(schemeSelector, solved, glass)), ...this.#conditions(selector), ...this.#controls(selector, spaces), ...this.#paints(schemeSelector, tones)].join(
+                    '\n',
+                );
                 const registered = Record.collect(spaces, (name) => rule(`@property --space-${name}`, { syntax: "'<length>'", inherits: 'true', 'initial-value': '0px' }));
                 return [...(layer === null ? [] : [`@layer ${layers.join(', ')};`]), colors, ...(declarations === 'registered' ? [...registered, ...this.#faces()] : []), layer === null ? tokens : `@layer ${layer} {\n${tokens}\n}`, this.motion.toCss({ selector, declarations, layer })].join('\n');
             }),
@@ -186,6 +197,8 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
             '--focus-ring': `${this.focusRing}px`,
             '--target-minimum': `${this.target.minimum}rem`,
             '--target-touch': `${this.target.touch}rem`,
+            '--target-area': `${this.target.minimum}rem`,
+            '--control-inset': `${this.control.inset}rem`,
             '--touch-step': '0rem',
             '--measure': `${this.measure}ch`,
         };
@@ -199,9 +212,9 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
 
     #spaces(): Record.ReadonlyRecord<string, string> {
         const { ratio, smaller, larger, pairs } = this.space;
-        const named = pairs.map(([from, to]) => ({ from, label: `${spaceName(from)}-${spaceName(to)}` }));
+        const spacePairs = pairs.map(([from, to]) => ({ from, label: `${spaceName(from)}-${spaceName(to)}` }));
         return TypeScale.fields.progression.match(this.type.progression, {
-            Static: ({ size }) => Record.fromIterableWith([...Array.range(-smaller, larger).map((from) => ({ from, label: spaceName(from) })), ...named], ({ from, label }) => [label, `${Number.round((size * ratio ** from) / 16, 4)}rem`]),
+            Static: ({ size }) => Record.fromIterableWith([...Array.range(-smaller, larger).map((from) => ({ from, label: spaceName(from) })), ...spacePairs], ({ from, label }) => [label, `${Number.round((size * ratio ** from) / 16, 4)}rem`]),
             Fluid: ({ width, size, ...fluid }) => {
                 const { sizes, customPairs } = calculateSpaceScale({
                     minWidth: width.min,
@@ -211,7 +224,7 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
                     ...Struct.pick(fluid, ['relativeTo']),
                     negativeSteps: Array.makeBy(smaller, (index) => ratio ** -(index + 1)),
                     positiveSteps: Array.makeBy(larger, (index) => ratio ** (index + 1)),
-                    customSizes: named.map(({ label }) => label),
+                    customSizes: spacePairs.map(({ label }) => label),
                 });
                 return Record.fromIterableWith([...sizes, ...customPairs], ({ label, clamp }) => [label, clamp]);
             },
@@ -224,26 +237,26 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
     }
 
     #conditions(selector: string): readonly string[] {
-        return [`@media (prefers-contrast: more) { ${rule(selector, { '--border-width': `${this.borderWidth * 2}px`, '--focus-ring': `${this.focusRing * 1.5}px` })} }`, `@media (pointer: coarse) { ${rule(selector, { '--touch-step': `${this.target.step}rem` })} }`];
+        return [`@media (prefers-contrast: more) { ${rule(selector, { '--border-width': `${this.borderWidth * 2}px`, '--focus-ring': `${this.focusRing * 1.5}px` })} }`, `@media (pointer: coarse) { ${rule(selector, { '--touch-step': `${this.target.step}rem`, '--target-area': `${this.target.touch}rem` })} }`];
     }
 
     // --- [TABLES]
 
-    #row(option: string, name: string, declarations: Record.ReadonlyRecord<string, string>, resting?: string): string {
-        return rule([...Array.fromNullishOr(resting), ...this.#stating(option, name), `[data-${option}='${name}'][data-${option}]`].join(', '), declarations);
+    #row(option: string, name: string, declarations: Record.ReadonlyRecord<string, string>, defaultSelector?: string): string {
+        return rule([...Array.fromNullishOr(defaultSelector), ...this.#partSelectors(option, name), `[data-${option}='${name}'][data-${option}]`].join(', '), declarations);
     }
 
-    #stating(option: string, name?: string): readonly string[] {
+    #partSelectors(option: string, name?: string): readonly string[] {
         const parts = merge<typeof Part.Type>(base.parts, this.parts, {});
-        return Record.collect(parts, (part, { [option]: held }) => (Predicate.isString(held) && (name ?? held) === held ? [/^[A-Z]/v.test(part) ? `[part~='${part}']` : `:where([part~='${part}'])`] : [])).flat();
+        return Record.collect(parts, (part, { [option]: value }) => (Predicate.isString(value) && (name ?? value) === value ? [/^[A-Z]/v.test(part) ? `[part~='${part}']` : `:where([part~='${part}'])`] : [])).flat();
     }
 
     #controls(selector: string, spaces: Record.ReadonlyRecord<string, string>): readonly string[] {
-        const regions = [selector, '[data-density]', ...this.#stating('density')];
-        const sized = [...regions, '[data-size]', ...this.#stating('size')].join(', ');
-        const stepped = 'var(--density-step) + var(--touch-step)';
+        const regions = [selector, '[data-density]', ...this.#partSelectors('density')];
+        const sizeSelector = [...regions, '[data-size]', ...this.#partSelectors('size')].join(', ');
+        const heightStep = 'var(--density-step) + var(--touch-step)';
         return [
-            ...Record.collect(merge<typeof Density.Type>(base.densities, this.densities, base.densities.regular), (name, { control, room }) => this.#row('density', name, { '--density-step': `${control}rem`, '--density': `${room}` }, name === 'regular' ? selector : undefined)),
+            ...Record.collect(merge<typeof Density.Type>(base.densities, this.densities, base.densities.regular), (name, { control, space }) => this.#row('density', name, { '--density-step': `${control}rem`, '--density': `${space}` }, name === 'regular' ? selector : undefined)),
             rule(
                 regions.join(', '),
                 Record.mapEntries(spaces, (length, name) => [`--space-${name}`, `calc(${length} * var(--density))`]),
@@ -257,39 +270,39 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
                     name === 'm' ? selector : undefined,
                 ),
             ),
-            rule(sized, {
-                '--control-size': `max(var(--target-minimum), var(--size-height) + ${stepped})`,
-                '--control-padding-block': `max(0px, var(--size-block) + (${stepped}) / 2)`,
-                '--control-padding-inline': `max(0px, var(--size-inline) + (${stepped}) / 2)`,
+            rule(sizeSelector, {
+                '--control-size': `max(var(--target-minimum), var(--size-height) + ${heightStep})`,
+                '--control-padding-block': `max(0px, var(--size-block) + (${heightStep}) / 2)`,
+                '--control-padding-inline': `max(0px, var(--size-inline) + (${heightStep}) / 2)`,
                 '--control-radius': 'min(var(--radius-control), var(--control-size) * var(--radius-control-ratio))',
             }),
         ];
     }
 
-    #paints(themed: string, tones: readonly string[]): readonly string[] {
+    #paints(schemeSelector: string, tones: readonly string[]): readonly string[] {
         const color = (token: string) => (isChannel(token) ? `var(--tone-${token})` : `var(--color-${token})`);
         return [
-            ...tones.map((tone) => this.#row('tone', tone, Record.fromEntries(ColorScheme.Channel.literals.map((channel) => [`--tone-${channel}`, `var(--color-${tone}-${channel})`] as const)), tone === 'neutral' ? themed : undefined)),
+            ...tones.map((tone) => this.#row('tone', tone, Record.fromEntries(ColorScheme.Channel.literals.map((channel) => [`--tone-${channel}`, `var(--color-${tone}-${channel})`] as const)), tone === 'neutral' ? schemeSelector : undefined)),
             rule(':where([part])', { ...unpainted, '--gap': 'initial' }),
-            ...Record.collect(merge<typeof Paint.Type>(base.variants, this.variants, {}), (name, { edge, elevation, underline = false, material: glazed = false, ...paint }) =>
+            ...Record.collect(merge<typeof Paint.Type>(base.variants, this.variants, {}), (name, { edge, elevation, underline = false, material: isGlass = false, ...paint }) =>
                 this.#row('variant', name, {
                     ...unpainted,
                     ...Record.fromEntries(Record.toEntries(channels).flatMap(([field, channel]) => Array.fromNullishOr(paint[field]).map((token) => [`--part-${channel}`, color(token)] as const))),
-                    ...((glazed || paint.border !== undefined) && { '--part-border-width': edge === undefined ? 'var(--border-width)' : edges[edge] }),
+                    ...((isGlass || paint.border !== undefined) && { '--part-gap': '-1', '--part-border-width': edge === undefined ? 'var(--border-width)' : edges[edge] }),
                     ...(elevation !== undefined && { '--part-shadow': `var(--shadow-${elevation})` }),
                     ...(underline && { '--part-underline': 'underline' }),
-                    ...(glazed && { '--part-background': 'var(--glass-fill, var(--color-elevated))', '--part-border': 'var(--glass-hairline, var(--color-separator-strong))', '--part-backdrop': 'var(--glass-filter, none)' }),
+                    ...(isGlass && { '--part-background': 'var(--glass-fill, var(--color-elevated))', '--part-border': 'var(--glass-hairline, var(--color-separator-strong))', '--part-backdrop': 'var(--glass-filter, none)' }),
                 }),
             ),
-            ...Record.collect(merge<typeof TextRole.Type>(base.text, this.text, { step: 0, font: 'body' }), (name, { step, font, weight, color: ink, case: letters, tracking }) =>
+            ...Record.collect(merge<typeof TextRole.Type>(base.text, this.text, { step: 0, font: 'body' }), (name, { step, font, weight, color: textColor, case: textTransform, tracking }) =>
                 rule(`:where([part~='${name}'])`, {
                     'font-family': `var(--font-${font})`,
                     'font-size': `var(--text-${step})`,
                     'line-height': `var(--leading-${step})`,
                     'letter-spacing': tracking === undefined ? `var(--tracking-${step})` : `${tracking}em`,
                     ...(weight !== undefined && { 'font-weight': `${weight}` }),
-                    ...(letters !== undefined && { 'text-transform': letters }),
-                    ...(ink !== undefined && { '--part-text': color(ink) }),
+                    ...(textTransform !== undefined && { 'text-transform': textTransform }),
+                    ...(textColor !== undefined && { '--part-text': color(textColor) }),
                 }),
             ),
         ];
@@ -298,25 +311,29 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const unresolved = ({ type: { range }, color, elevation, ...tables }: Theme) => {
-    const reaches = Number.between({ minimum: -range.negative, maximum: range.positive });
-    const named: Record.ReadonlyRecord<string, object> = { size: { ...base.sizes, ...tables.sizes }, variant: { ...base.variants, ...tables.variants }, density: { ...base.densities, ...tables.densities }, tone: { ...color.tones, neutral: {} } };
-    const lacks = (option: string, held: string | readonly string[]) => Predicate.isString(held) && named[option] !== undefined && !(held in named[option]);
+const findUnresolved = ({ type: { range }, color, elevation, ...tables }: Theme) => {
+    const isInScale = Number.between({ minimum: -range.negative, maximum: range.positive });
+    const optionRows: Record.ReadonlyRecord<string, object> = { size: { ...base.sizes, ...tables.sizes }, variant: { ...base.variants, ...tables.variants }, density: { ...base.densities, ...tables.densities }, tone: { ...color.tones, neutral: {} } };
+    const isUnknown = (option: string, value: string | readonly string[]) => Predicate.isString(value) && optionRows[option] !== undefined && !(value in optionRows[option]);
     return [
-        ...Record.collect(merge<typeof TextRole.Type>(base.text, tables.text, { step: 0, font: 'body' }), (name, { step }) => (reaches(step) ? [] : [{ path: ['text', name, 'step'], issue: 'a step of the type scale' }])),
-        ...Record.collect(merge<typeof Size.Type>(base.sizes, tables.sizes, base.sizes.m), (name, { text }) => (reaches(text) ? [] : [{ path: ['sizes', name, 'text'], issue: 'a step of the type scale' }])),
+        ...Record.collect(merge<typeof TextRole.Type>(base.text, tables.text, { step: 0, font: 'body' }), (name, { step }) => (isInScale(step) ? [] : [{ path: ['text', name, 'step'], issue: 'a step of the type scale' }])),
+        ...Record.collect(merge<typeof Size.Type>(base.sizes, tables.sizes, base.sizes.m), (name, { text }) => (isInScale(text) ? [] : [{ path: ['sizes', name, 'text'], issue: 'a step of the type scale' }])),
         ...Record.collect(merge<typeof Paint.Type>(base.variants, tables.variants, {}), (name, paint) => (paint.elevation === undefined || elevation.levels.includes(paint.elevation) ? [] : [{ path: ['variants', name, 'elevation'], issue: `one of ${elevation.levels.join(', ')}` }])),
-        ...Record.collect(tables.parts, (name, options) => Record.collect(options, (option, held) => (lacks(option, held) ? [{ path: ['parts', name, option], issue: `one of ${Object.keys(named[option] ?? {}).join(', ')}` }] : [])).flat()),
+        ...Record.collect(tables.parts, (name, options) => Record.collect(options, (option, value) => (isUnknown(option, value) ? [{ path: ['parts', name, option], issue: `one of ${Object.keys(optionRows[option] ?? {}).join(', ')}` }] : [])).flat()),
     ].flat()[0];
 };
 
-const decodeTheme = Schema.decodeSync(Theme.check(Schema.makeFilter(unresolved)), { onExcessProperty: 'error' });
+const CheckedTheme = Theme.check(Schema.makeFilter(findUnresolved));
+
+const decodeTheme = Schema.decodeSync(CheckedTheme, { onExcessProperty: 'error' });
+
+const readTheme = Schema.decodeUnknownResult(CheckedTheme, { onExcessProperty: 'error' });
 
 const isChannel = Schema.is(ColorScheme.Channel);
 
 const edges = { 'block-start': 'var(--border-width) 0 0', 'block-end': '0 0 var(--border-width)', 'inline-start': '0 0 0 var(--border-width)', 'inline-end': '0 var(--border-width) 0 0' } as const;
 
-const merge = <Row extends object>(rows: Record.ReadonlyRecord<string, Row>, own: Record.ReadonlyRecord<string, Partial<Row>>, rest: Row): Record.ReadonlyRecord<string, Row> => ({ ...rows, ...Record.map(own, (row, name) => ({ ...rest, ...rows[name], ...row })) });
+const merge = <Row extends object>(rows: Record.ReadonlyRecord<string, Row>, overrides: Record.ReadonlyRecord<string, Partial<Row>>, defaults: Row): Record.ReadonlyRecord<string, Row> => ({ ...rows, ...Record.map(overrides, (row, name) => ({ ...defaults, ...rows[name], ...row })) });
 
 const glassRules = (selector: string, { fills, hairline, specular }: Result.Result.Success<ReturnType<typeof material>>, { blur, saturate }: NonNullable<Theme['material']>): readonly string[] => [
     rule(selector, { '--glass-fill': `linear-gradient(in oklab, ${fills.map((fill) => fill.toCss()).join(', ')})`, '--glass-hairline': hairline.toCss(), '--glass-specular': specular.toCss(), '--glass-filter': `blur(${blur}px) saturate(${saturate})` }),

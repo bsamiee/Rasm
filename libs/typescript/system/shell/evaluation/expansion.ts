@@ -27,7 +27,7 @@ type Role = { readonly braces: boolean; readonly split: boolean; readonly single
 type Reading = { readonly split: (node: Word | DblQuoted) => Option.Option<Word>; readonly secret: (part: WordPart) => boolean; readonly programs: ReadonlyMap<Node, readonly string[]> };
 type Frame = Reading & { readonly role: Role; readonly quoted: boolean; readonly result: boolean };
 type Carry = { readonly scope: Scope; readonly value: Parameter; readonly splice: Option.Option<readonly Token[]> };
-type Operator = (carry: Carry, at: { readonly exp: ParamExp; readonly name: string; readonly isPlain: boolean }, frame: Frame) => Carry;
+type Operator = (carry: Carry, target: { readonly exp: ParamExp; readonly name: string; readonly isPlain: boolean }, frame: Frame) => Carry;
 
 class Expansion extends Data.Class<{ readonly fields: readonly Field[]; readonly exact: boolean; readonly errors: Scope['errors']; readonly scope: Scope }> {
     static of(word: Word, { role: name, scope, ...reading }: Reading & { readonly role: keyof typeof roles; readonly scope: Scope }): Expansion {
@@ -107,10 +107,10 @@ const roles = {
 
 const isWritten = (token: Token): token is Segments[number] => token._tag === 'Unknown' || (token._tag === 'Text' && token.text !== '');
 const quote = (text: string, secret = false) => Token.Text({ text, quoted: true, split: false, glob: false, secret });
-const toUnknown = (origin: Origin) => Token.Unknown({ origins: HashSet.make(origin), certain: true, many: false });
+const toUnknown = (origin: Origin) => Token.Unknown({ origins: HashSet.make(origin), certain: true, isMultiple: false });
 const splits = ({ options }: Dialect, { role, quoted }: Frame, exp?: ParamExp) => role.split && !quoted && (exp?.split === 1 || (options.wordsplit && exp?.split !== 2));
 const emit = (text: string, { dialect }: Scope, frame: Frame, exp?: ParamExp) => Token.Text({ text, quoted: frame.quoted, split: splits(dialect, frame, exp), glob: !frame.quoted && Option.isSome(frame.role.glob) && (exp?.globSubst === 1 || (dialect.options.globsubst && exp?.globSubst !== 2)), secret: false });
-const emitUnknown = (origins: HashSet.HashSet<Origin>, { dialect }: Scope, frame: Frame, exp?: ParamExp) => Token.Unknown({ origins, certain: frame.quoted || frame.role.single, many: !frame.role.single && splits(dialect, frame, exp) });
+const emitUnknown = (origins: HashSet.HashSet<Origin>, { dialect }: Scope, frame: Frame, exp?: ParamExp) => Token.Unknown({ origins, certain: frame.quoted || frame.role.single, isMultiple: !frame.role.single && splits(dialect, frame, exp) });
 const spell = (tokens: readonly Token[], write = ({ text }: Extract<Token, { readonly _tag: 'Text' }>) => text): Option.Option<string> =>
     Option.map(Option.all(tokens.map(Token.$match({ Text: (token) => Option.some(write(token)), Break: () => Option.some(' '), Items: ({ items }) => Option.some(items.join(' ')), Unknown: () => Option.none() }))), Array.join(''));
 const isSecret = (token: Token) => token._tag === 'Text' && token.secret;
@@ -127,14 +127,14 @@ const findCommand =
 // --- [PARAMETERS]
 
 const nameOf = (exp: ParamExp) => exp.param?.value ?? '';
-const named = (name: string) => Origin.Variable({ name, origins: HashSet.empty() });
+const variableOrigin = (name: string) => Origin.Variable({ name, origins: HashSet.empty() });
 const measure = (node: Parameters<typeof calculate>[0], from: Scope, frame: Frame): readonly [Scope, Option.Option<bigint>] => {
     const [scope, integer] = calculate(node, from, {
-        text: (word, at) => {
-            const [next, tokens] = expandWord(word, at, frame);
+        text: (word, current) => {
+            const [next, tokens] = expandWord(word, current, frame);
             return [next, tokens.some(isSecret) ? Option.none() : spell(tokens)];
         },
-        matches: (word, text, at) => Expansion.of(word, { ...frame, role: 'Pattern', scope: at }).matches(text),
+        matches: (word, text, current) => Expansion.of(word, { ...frame, role: 'Pattern', scope: current }).matches(text),
     });
     return Result.match(integer, { onFailure: ({ certain }) => [scope.fail(Origin.Arithmetic(), certain), Option.none()], onSuccess: (known) => [scope, Option.some(known)] });
 };
@@ -159,11 +159,11 @@ const look = (exp: ParamExp, from: Scope, frame: Frame): readonly [Scope, Parame
     const [mark, ...others] = exp.index?.type === 'Word' ? exp.index.parts : [];
     const spread = mark?.type === 'Lit' && others.length === 0 && (mark.value === '@' || mark.value === '*') ? Option.some(mark.value === '@') : Option.none();
     const whole = Scope.identifier.test(nameOf(exp)) && !isZsh ? base.first() : base;
-    const indexed = (): readonly [Scope, Parameter] => {
+    const readIndexed = (): readonly [Scope, Parameter] => {
         const [next, position] = measure(exp.index, scope, frame);
         return [next, base.index(position, from.dialect)];
     };
-    return exp.index === null ? [scope, whole] : Option.match(spread, { onNone: indexed, onSome: (isSpread) => [scope, isZsh && !base.list ? base : base.all(isSpread)] });
+    return exp.index === null ? [scope, whole] : Option.match(spread, { onNone: readIndexed, onSome: (isSpread) => [scope, isZsh && !base.list ? base : base.all(isSpread)] });
 };
 const expandPattern = (pattern: readonly WordPart[] | undefined, carry: Carry, frame: Frame): readonly [Carry, Option.Option<Field>] => {
     const role = roles.Pattern();
@@ -177,7 +177,7 @@ const keep: Operator = (carry) => carry;
 const forget: Operator = (carry) => ({ ...carry, value: carry.value.toUnknown() });
 const demand =
     (certain: boolean): Operator =>
-    ({ value, scope, splice }, { name }) => ({ value: value.toUnknown(), scope: scope.fail(named(name), certain), splice });
+    ({ value, scope, splice }, { name }) => ({ value: value.toUnknown(), scope: scope.fail(variableOrigin(name), certain), splice });
 const substitute =
     (given: boolean): Operator =>
     ({ value, scope }, { exp, isPlain }, frame) => {
@@ -192,13 +192,13 @@ const assign: Operator = ({ value, scope, splice }, { exp, name }, frame) => {
     const isNamed = Scope.identifier.test(name);
     const isWhole = isNamed && exp.index === null;
     const written = isWhole ? Parameter.from(spelled, value.origins) : next.get(name).toUnknown({ list: true });
-    const unnamed = next.dialect.isZsh ? next.position(Option.none()) : next.fail(named(name), true);
+    const unnamed = next.dialect.isZsh ? next.position(Option.none()) : next.fail(variableOrigin(name), true);
     return { value: value.set(isWhole ? spelled : Option.none()), scope: isNamed ? next.set(name, written) : unnamed, splice };
 };
 const test =
     (colon: boolean, { empty = keep, full = keep, doubtful = forget }: { readonly empty?: Operator; readonly full?: Operator; readonly doubtful?: Operator }): Operator =>
-    (carry, at, frame) =>
-        Option.match(carry.value.isEmpty(colon, carry.scope.dialect), { onNone: () => doubtful, onSome: (isEmpty) => (isEmpty ? empty : full) })(carry, at, frame);
+    (carry, target, frame) =>
+        Option.match(carry.value.isEmpty(colon, carry.scope.dialect), { onNone: () => doubtful, onSome: (isEmpty) => (isEmpty ? empty : full) })(carry, target, frame);
 const remove =
     (cut: Parameters<Parameter['remove']>[1]): Operator =>
     (carry, { exp }, frame) => {
@@ -237,12 +237,12 @@ const operators: Record<ParExpOperator, Operator> = {
 };
 const slice: Operator = (carry, { exp, name }, frame) => {
     const { dialect } = carry.scope;
-    const [scope, edges] = Array.mapAccum([exp.slice?.offset ?? null, ...Array.fromNullishOr(exp.slice?.length)], carry.scope, (at, edge) => measure(edge, at, frame));
+    const [scope, edges] = Array.mapAccum([exp.slice?.offset ?? null, ...Array.fromNullishOr(exp.slice?.length)], carry.scope, (current, edge) => measure(edge, current, frame));
     const [, end = Option.none()] = edges;
     const isFailed = Option.exists(end, (count) => count < 0n) && (carry.value.list || !dialect.supports('negativeLength'));
-    const doubted = carry.value.toUnknown({ origins: HashSet.make(Origin.Arithmetic()) });
-    const value = Option.match(isFailed ? Option.none() : Option.all(edges), { onNone: () => doubted, onSome: (bounds) => carry.value.slice(bounds, Scope.identifier.test(name) ? [] : [scope.name], dialect) });
-    return Option.isSome(carry.value.items) && Option.isNone(value.items) ? { ...carry, value: doubted, scope: scope.fail(Origin.Arithmetic(), isFailed) } : { ...carry, value, scope };
+    const unknownValue = carry.value.toUnknown({ origins: HashSet.make(Origin.Arithmetic()) });
+    const value = Option.match(isFailed ? Option.none() : Option.all(edges), { onNone: () => unknownValue, onSome: (bounds) => carry.value.slice(bounds, Scope.identifier.test(name) ? [] : [scope.name], dialect) });
+    return Option.isSome(carry.value.items) && Option.isNone(value.items) ? { ...carry, value: unknownValue, scope: scope.fail(Origin.Arithmetic(), isFailed) } : { ...carry, value, scope };
 };
 const replace: Operator = (carry, { exp: { repl } }, frame) => {
     const { options, isZsh } = carry.scope.dialect;
@@ -259,9 +259,9 @@ const resolve = (exp: ParamExp, from: Scope, frame: Frame, trail: readonly strin
     const letters = [...exp.modifiers.map(({ value }) => value), ...trail];
     const flags = exp.flags?.value ?? '';
     const [scope, found] = look(exp, from, frame);
-    const at = { exp, name: nameOf(exp), isPlain: letters.length === 0 && flags === '' && !exp.length && exp.slice === null && exp.repl === null };
+    const target = { exp, name: nameOf(exp), isPlain: letters.length === 0 && flags === '' && !exp.length && exp.slice === null && exp.repl === null };
     const steps = [...(exp.exp === null ? [] : [operators[exp.exp.op]]), ...(exp.slice === null ? [] : [slice]), ...(exp.repl === null ? [] : [replace])];
-    const carry = steps.reduce<Carry>((carried, step) => step(carried, at, frame), { scope, value: exp.isSet ? found.exists(scope.dialect) : found, splice: Option.none() });
+    const carry = steps.reduce<Carry>((carried, step) => step(carried, target, frame), { scope, value: exp.isSet ? found.exists(scope.dialect) : found, splice: Option.none() });
     const modified = letters.reduce((value, letter) => value.modify(letter, carry.scope.get('PWD').text), carry.value);
     const measured = exp.length ? modified.measure() : modified;
     const isPartial = exp.width || exp.rcExpand === 1 || exp.subscripts.length > 0 || (exp.names !== ParNamesOperator.None && !exp.excl);
@@ -274,9 +274,9 @@ const render = ({ scope, value }: Carry, exp: ParamExp, frame: Frame): Step => {
     const { items, list, spread, origins } = value;
     const isUnset = Option.exists(items, (known) => !list && known.length === 0);
     const separator = spread && role.single && dialect.isBash ? Option.some(' ') : Option.map(scope.separators, (characters) => characters.charAt(0));
-    const join = (texts: readonly string[], write: (text: string) => Token) => [Option.match(separator, { onNone: () => toUnknown(named('IFS')), onSome: (by) => write(texts.join(by)) })];
+    const join = (texts: readonly string[], write: (text: string) => Token) => [Option.match(separator, { onNone: () => toUnknown(variableOrigin('IFS')), onSome: (by) => write(texts.join(by)) })];
     const show = (text: string): Token => emit(text, scope, frame, exp);
-    const several = (texts: readonly string[]) =>
+    const renderItems = (texts: readonly string[]) =>
         Match.value({ quoted, single: role.single, spread, empty: texts.length === 0 }).pipe(
             Match.withReturnType<readonly Token[]>(),
             Match.whenOr({ single: true }, { quoted: true, spread: false, empty: true }, () => join(texts, show)),
@@ -284,9 +284,9 @@ const render = ({ scope, value }: Carry, exp: ParamExp, frame: Frame): Step => {
             Match.when({ quoted: true }, () => join(texts, (text) => Token.Items({ items: [text], spread }))),
             Match.orElse(() => Array.intersperse(texts.map(show), Token.Break({ split: splits(dialect, frame, exp) }))),
         );
-    const one = ([text]: readonly string[]) => (text === undefined && !quoted && !role.single ? [] : [show(text ?? '')]);
-    const tokens = Option.match(items, { onNone: () => [list ? Token.Unknown({ origins, certain: false, many: !role.single }) : emitUnknown(origins, scope, frame, exp)], onSome: list ? several : one });
-    return [dialect.options.nounset && (isUnset || Option.isNone(items)) ? scope.fail(named(nameOf(exp)), isUnset) : scope, tokens];
+    const renderItem = ([text]: readonly string[]) => (text === undefined && !quoted && !role.single ? [] : [show(text ?? '')]);
+    const tokens = Option.match(items, { onNone: () => [list ? Token.Unknown({ origins, certain: false, isMultiple: !role.single }) : emitUnknown(origins, scope, frame, exp)], onSome: list ? renderItems : renderItem });
+    return [dialect.options.nounset && (isUnset || Option.isNone(items)) ? scope.fail(variableOrigin(nameOf(exp)), isUnset) : scope, tokens];
 };
 
 // --- [QUOTES]
@@ -339,9 +339,9 @@ const expandTilde = (prefix: string, scope: Scope, next: WordPart | undefined): 
     const first = next?.type === 'DblQuoted' ? next.parts[0] : next;
     const opened = first?.type === 'Lit' || (first?.type === 'SglQuoted' && !first.dollar) ? first.value : undefined;
     const home = (of: Option.Option<string>): Step => [isZsh && Option.isSome(of) ? scope.fail(Origin.Home({ user: of }), false) : scope, [toUnknown(Origin.Home({ user: of }))]];
-    const stacked = (name: string): Step => {
+    const expandDirectory = (name: string): Step => {
         const { items, text, origins } = scope.get(name);
-        const missing = Option.isSome(items) ? quote(prefix) : Token.Unknown({ origins, certain: true, many: false });
+        const missing = Option.isSome(items) ? quote(prefix) : Token.Unknown({ origins, certain: true, isMultiple: false });
         return [scope, [Option.match(text, { onNone: () => missing, onSome: (path) => quote(path) })]];
     };
     return Match.value({ open: next !== undefined, isZsh, slashed: opened?.startsWith('/') === true, user }).pipe(
@@ -349,8 +349,8 @@ const expandTilde = (prefix: string, scope: Scope, next: WordPart | undefined): 
         Match.when({ open: true, isZsh: false }, () => Option.none()),
         Match.when({ open: true, slashed: false }, () => Option.some(home(Option.some(user)))),
         Match.when({ user: '' }, () => Option.some(Option.match(scope.get('HOME').text, { onNone: () => home(Option.none()), onSome: (path): Step => [scope, [quote(path)]] }))),
-        Match.when({ user: '+' }, () => Option.some(stacked('PWD'))),
-        Match.when({ user: '-' }, () => Option.some(stacked('OLDPWD'))),
+        Match.when({ user: '+' }, () => Option.some(expandDirectory('PWD'))),
+        Match.when({ user: '-' }, () => Option.some(expandDirectory('OLDPWD'))),
         Match.when({ user: (name: string) => /^[+\-](?!\d+$)/v.test(name) }, () => Option.some([scope, [quote(prefix)]])),
         Match.orElse(() => Option.some(home(Option.some(user)))),
     );
@@ -359,32 +359,32 @@ const write = (text: string, { dialect }: Scope, frame: Frame, secret: boolean):
     const { role, quoted, result } = frame;
     const isHeredoc = Option.isSome(role.heredoc);
     const unescaped = Option.contains(role.heredoc, false) ? text : text.replaceAll(isHeredoc ? /\\(?:\n|(?<escaped>[$\\`]))/gv : /\\(?:\n|(?<escaped>["$\\`]))/gv, '$<escaped>');
-    const bare = () =>
+    const splitEscapes = () =>
         Array.fromIterable(text.matchAll(/\\(?<escaped>[\s\S])|(?<plain>[^\\]+)|\\$/gv)).flatMap(({ groups: { escaped = '\\', plain } = {} }: RegExpExecArray) => {
             const literal = escaped === '\n' ? [] : [quote(escaped, secret)];
             return plain === undefined ? literal : [Token.Text({ text: plain, quoted: false, split: result && splits(dialect, frame), glob: Option.isSome(role.glob), secret })];
         });
-    return text === '' || (!quoted && !isHeredoc) ? bare() : [quote(unescaped, secret)];
+    return text === '' || (!quoted && !isHeredoc) ? splitEscapes() : [quote(unescaped, secret)];
 };
 const expandParts = (parts: readonly WordPart[], from: Scope, frame: Frame): Step => {
     const { role, quoted } = frame;
     const [head] = parts;
     const colons = !quoted && (role.colons || (role.named && head?.type === 'Lit' && Scope.assignment.test(head.value)));
     const items = colons ? parts.flatMap((part): readonly WordPart[] => (part.type === 'Lit' ? part.value.split(/(?<=:|^[A-Z_a-z]\w*=)(?=~)/v).map((value) => ({ ...part, value })) : [part])) : parts;
-    const trailOf = (at: number): readonly string[] => {
-        const part = items[at];
-        const next = items[at + 1];
+    const trailOf = (index: number): readonly string[] => {
+        const part = items[index];
+        const next = items[index + 1];
         return from.dialect.isZsh && part?.type === 'ParamExp' && part.short && next?.type === 'Lit' ? Array.fromIterable(next.value.matchAll(/:(?<letter>[&APQacehlq-u])/gvy)).map(([, letter = '']) => letter) : [];
     };
-    const [to, tokens] = Array.mapAccum(items, from, (scope, part, at) => {
-        const before = items[at - 1];
-        const opens = role.tilde && !quoted && (at === 0 || (colons && before?.type === 'Lit' && /(?::|^[A-Z_a-z]\w*=)$/v.test(before.value)));
+    const [to, tokens] = Array.mapAccum(items, from, (scope, part, index) => {
+        const before = items[index - 1];
+        const opens = role.tilde && !quoted && (index === 0 || (colons && before?.type === 'Lit' && /(?::|^[A-Z_a-z]\w*=)$/v.test(before.value)));
         const tilde = colons ? /^~[^\/:\\]*/v : /^~[^\/\\]*/v;
-        return expandPart(part, scope, frame, { trail: trailOf(at), skip: trailOf(at - 1).length * 2, tilde: opens ? Option.some(tilde) : Option.none(), after: items[at + 1] });
+        return expandPart(part, scope, frame, { trail: trailOf(index), skip: trailOf(index - 1).length * 2, tilde: opens ? Option.some(tilde) : Option.none(), after: items[index + 1] });
     });
     return [to, tokens.flat()];
 };
-const expandPart: (part: WordPart, scope: Scope, frame: Frame, at: { readonly trail: readonly string[]; readonly skip: number; readonly tilde: Option.Option<RegExp>; readonly after: WordPart | undefined }) => Step = Match.fn((...[part]: Parameters<typeof expandPart>) => part).pipe(
+const expandPart: (part: WordPart, scope: Scope, frame: Frame, position: { readonly trail: readonly string[]; readonly skip: number; readonly tilde: Option.Option<RegExp>; readonly after: WordPart | undefined }) => Step = Match.fn((...[part]: Parameters<typeof expandPart>) => part).pipe(
     Match.withReturnType<Step>(),
     Match.discriminatorsExhaustive('type')({
         Lit: (lit, _, scope, frame, { skip, tilde, after }) => {
@@ -412,8 +412,8 @@ const expandPart: (part: WordPart, scope: Scope, frame: Frame, at: { readonly tr
             const [next, value] = measure(x, scope, frame);
             return [next, [Option.match(value, { onNone: () => emitUnknown(HashSet.make(Origin.Arithmetic()), scope, frame), onSome: (known) => emit(`${known}`, scope, frame) })]];
         },
-        ExtGlob: ({ pattern }, _, scope, { role }) => [scope, [Token.Unknown({ origins: HashSet.make(Origin.Glob({ text: pattern?.value ?? '' })), certain: false, many: !role.single && Option.isSome(role.glob) })]],
-        BraceExp: (_brace, _, scope) => [scope, [Token.Unknown({ origins: HashSet.make(Origin.Braces()), certain: false, many: true })]],
+        ExtGlob: ({ pattern }, _, scope, { role }) => [scope, [Token.Unknown({ origins: HashSet.make(Origin.Glob({ text: pattern?.value ?? '' })), certain: false, isMultiple: !role.single && Option.isSome(role.glob) })]],
+        BraceExp: (_brace, _, scope) => [scope, [Token.Unknown({ origins: HashSet.make(Origin.Braces()), certain: false, isMultiple: true })]],
     }),
 );
 const expandWord = (word: Word | null | undefined, scope: Scope, frame: Frame): Step => expandParts(word?.parts ?? [], scope, { ...frame, quoted: false, result: false });

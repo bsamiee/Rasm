@@ -1,25 +1,24 @@
-import { runHook } from '@rasm/claude-mods/hooks/run';
-import { superviseProcesses } from '@rasm/claude-mods/hooks/supervise-processes';
 import { Mod } from '@rasm/claude-mods/mod';
 import { registerMod } from '@rasm/claude-mods/register';
+import { Bash } from '@rasm/claude-mods/session/bash';
 import { DetachedProcesses } from '@rasm/claude-mods/session/detached-processes';
+import { Engine } from '@rasm/claude-mods/session/engine';
 import { ToolCalls } from '@rasm/claude-mods/session/tool-calls';
 import type { On, PluginOptions } from 'claude-code';
 import { Layer } from 'effect';
-import { evaluate } from '#/sample-plugin/hooks/evaluate';
+import { runOperation } from '#/sample-plugin/hooks/run-operation';
 import { operations } from '#/shell-plugin/hooks/operations';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const perform = evaluate<DetachedProcesses | ToolCalls>(operations);
-const mod = new Mod({ layer: Layer.merge(DetachedProcesses.layer, ToolCalls.layer), commands: { evaluate: { description: 'Runs one operation' } } });
+const perform = runOperation<Bash | DetachedProcesses | ToolCalls>({ ...operations, Bash, DetachedProcesses, Engine });
+const programs = Layer.succeed(Bash.Programs, [{ name: 'paint', flags: '--out=', values: { '--out': { roles: ['write'] } } }]);
+const mod = new Mod({ layer: Layer.mergeAll(Layer.provide(Bash.layer, programs), DetachedProcesses.layer, ToolCalls.layer), commands: { evaluate: { description: 'Runs one operation', run: (e) => perform(e.args) } } });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 function register(on: On, options: PluginOptions) {
     registerMod(on, options, mod);
-    superviseProcesses(on, mod);
-    on('command.run', { command: 'evaluate' }, ($, e, next) => runHook($, mod, next, () => perform(e.args)));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -3,7 +3,7 @@ import { detectPackageManager } from '@nx/devkit';
 import { getCatalogManager, getLockFileName, globWithWorkspaceContext } from '@nx/devkit/internal';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Boolean, Cache, Cause, Console, DateTime, Effect, FileSystem, HashSet, Match, Option, Order, pipe, Record, Result, Schema, Semaphore, SemVer, Struct, UndefinedOr } from 'effect';
 import npa from 'npm-package-arg';
 import { installPackageToTmpAsync } from 'nx/src/devkit-internals';
@@ -28,31 +28,31 @@ const read = (map: CST.Token | undefined) => {
     return items.flatMap(({ key, value }) => (key === undefined || key === null || value === undefined ? [] : Array.fromNullishOr(CST.resolveAsScalar(key)).map(({ value: name }) => ({ name, key, token: value }))));
 };
 
-const select = (token: CST.Token | undefined): readonly (ReturnType<typeof read>[number] & { readonly kind: (typeof KINDS)[string] })[] =>
+const pinRows = (token: CST.Token | undefined): readonly (ReturnType<typeof read>[number] & { readonly kind: (typeof KINDS)[string] })[] =>
     token?.type === 'document'
-        ? select(token.value)
+        ? pinRows(token.value)
         : read(token).flatMap(({ name, token: section }) => {
               const groups = name === 'catalogs' ? read(section).map(Struct.get('token')) : [section];
               const kind = name === 'catalogs' ? 'catalog' : KINDS[name];
               const rows = groups.flatMap(read).flatMap((row) => (kind === undefined ? [] : [{ ...row, kind }]));
-              return name === 'workspaces' ? select(section) : rows;
+              return name === 'workspaces' ? pinRows(section) : rows;
           });
 
 const scalar = (token: CST.Token) => Option.fromNullishOr(CST.resolveAsScalar(token)).pipe(Option.map(({ value }) => value));
 
-const unanswered = (subject: string) => (cause: unknown) => new Cause.UnknownError(cause, `${subject}: no releases read from its registry`);
+const registryError = (subject: string) => (cause: unknown) => new Cause.UnknownError(cause, `${subject}: no releases read from its registry`);
 
 const parse = (name: string, spec: string) =>
     Option.gen(function* () {
         const parsed = yield* Option.liftThrowable(npa.resolve)(name, spec);
         const target = parsed.type === 'alias' ? parsed.subSpec : parsed;
         const registry = yield* Option.fromNullishOr(target.name);
-        return { registry, type: target.type, range: yield* Option.fromNullishOr(target.fetchSpec), spelled: parsed === target ? '' : `npm:${registry}@` };
+        return { registry, type: target.type, range: yield* Option.fromNullishOr(target.fetchSpec), aliasPrefix: parsed === target ? '' : `npm:${registry}@` };
     });
 
-const exact = (name: string, spec: string) => parse(name, spec).pipe(Option.flatMap(({ registry, range, spelled }) => Result.getSuccess(SemVer.parse(range)).pipe(Option.map((version) => ({ registry, version, spelled })))));
+const exact = (name: string, spec: string) => parse(name, spec).pipe(Option.flatMap(({ registry, range, aliasPrefix }) => Result.getSuccess(SemVer.parse(range)).pipe(Option.map((version) => ({ registry, version, aliasPrefix })))));
 
-const ranked = Order.mapInput(Order.Tuple([SemVer.Order, Boolean.Order, DateTime.Order]), ({ version, published }: { readonly version: SemVer.SemVer; readonly published: DateTime.Utc }) => [SemVer.release(version), !SemVer.isPrerelease(version), published] as const);
+const releaseOrder = Order.mapInput(Order.Tuple([SemVer.Order, Boolean.Order, DateTime.Order]), ({ version, published }: { readonly version: SemVer.SemVer; readonly published: DateTime.Utc }) => [SemVer.release(version), !SemVer.isPrerelease(version), published] as const);
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -69,10 +69,10 @@ const upgrade = executor(
     function* ({ dryRun, lock, supported, aligned }, { root, parallel, projectsConfigurations }) {
         const fs = yield* FileSystem.FileSystem;
         const lookups = Semaphore.makeUnsafe(parallel);
-        const releases = yield* Cache.makeWith((name: string) => Effect.tryPromise({ try: () => fetchRegistryMetadata(name), catch: unanswered(name) }).pipe(lookups.withPermit, Effect.flatMap(decodeReleases)), { capacity: Infinity });
+        const releases = yield* Cache.makeWith((name: string) => Effect.tryPromise({ try: () => fetchRegistryMetadata(name), catch: registryError(name) }).pipe(lookups.withPermit, Effect.flatMap(decodeReleases)), { capacity: Infinity });
         const manifests = yield* Cache.makeWith(
             ([name, version]: readonly [string, string]) => {
-                const invalid = unanswered(`${name}@${version}`);
+                const invalid = registryError(`${name}@${version}`);
                 return Effect.tryPromise({ try: () => packageRegistryView(name, version, ['deprecated', 'dependencies', 'version', '--json']), catch: invalid }).pipe(
                     lookups.withPermit,
                     Effect.flatMap((raw) => Effect.try({ try: (): unknown => parseRegistryViewJson(raw), catch: invalid })),
@@ -81,7 +81,7 @@ const upgrade = executor(
             },
             { capacity: Infinity },
         );
-        const complete = (dependencies: Record.ReadonlyRecord<string, string>, seen: HashSet.HashSet<readonly [string, string]>): Effect.Effect<boolean, Cause.UnknownError | Schema.SchemaError> =>
+        const isPublished = (dependencies: Record.ReadonlyRecord<string, string>, seen: HashSet.HashSet<readonly [string, string]>): Effect.Effect<boolean, Cause.UnknownError | Schema.SchemaError> =>
             Effect.forEach(
                 Record.toEntries(dependencies).flatMap(([name, spec]) =>
                     exact(name, spec).pipe(
@@ -93,7 +93,7 @@ const upgrade = executor(
                 Effect.fnUntraced(function* (release) {
                     const [registry, version] = release;
                     const { time } = yield* Cache.get(releases, registry);
-                    return Record.has(time, version) && (yield* complete((yield* Cache.get(manifests, release)).dependencies ?? {}, HashSet.add(seen, release)));
+                    return Record.has(time, version) && (yield* isPublished((yield* Cache.get(manifests, release)).dependencies ?? {}, HashSet.add(seen, release)));
                 }),
                 { concurrency: 'unbounded' },
             ).pipe(Effect.map(Boolean.every));
@@ -102,7 +102,7 @@ const upgrade = executor(
                 paths,
                 Effect.fnUntraced(function* (file) {
                     const tokens = Option.toArray(yield* NxWorkspace.read(join(root, file))).flatMap((text) => [...new Parser().parse(text)]);
-                    return tokens.flatMap(select).map((row) => ({ ...row, file, outside, tokens }));
+                    return tokens.flatMap(pinRows).map((row) => ({ ...row, file, outside, tokens }));
                 }),
                 { concurrency: 'unbounded' },
             ).pipe(Effect.map(Array.flatten));
@@ -131,14 +131,14 @@ const upgrade = executor(
                     const candidates = Option.match(bounds, { onNone: () => Record.toEntries(distTags), onSome: (held) => (held[registry] ?? []).map((text) => ['supported', text] as const) });
                     const newer = candidates
                         .flatMap(([tag, text]) => Option.toArray(Option.all({ tag: Option.some(tag), version: Result.getSuccess(SemVer.parse(text)), published: Record.get(time, text) })))
-                        .filter((head) => ranked(head, { version, published }) > 0 && DateTime.isGreaterThanOrEqualTo(head.published, published))
-                        .toSorted(Order.flip(ranked));
+                        .filter((head) => releaseOrder(head, { version, published }) > 0 && DateTime.isGreaterThanOrEqualTo(head.published, published))
+                        .toSorted(Order.flip(releaseOrder));
                     const head = yield* Effect.findFirst(
                         newer,
                         Effect.fnUntraced(function* (candidate) {
                             const release = [registry, SemVer.format(candidate.version)] as const;
                             const { deprecated, dependencies = {} } = yield* Cache.get(manifests, release);
-                            return deprecated === undefined && (yield* complete(dependencies, HashSet.make(release)));
+                            return deprecated === undefined && (yield* isPublished(dependencies, HashSet.make(release)));
                         }),
                     );
                     return Array.cartesian(group, Option.toArray(head));
@@ -146,7 +146,7 @@ const upgrade = executor(
                 { concurrency: 'unbounded' },
             );
             const moves = moved.flat();
-            const direct = new Map(moves.map(([pin, head]) => [pin.token, `${pin.spelled}${SemVer.format(head.version)}`] as const));
+            const direct = new Map(moves.map(([pin, head]) => [pin.token, `${pin.aliasPrefix}${SemVer.format(head.version)}`] as const));
             const manifested = yield* Effect.forEach(moves, ([{ registry }, { version }]) => Cache.get(manifests, [registry, SemVer.format(version)] as const), { concurrency: 'unbounded' });
             const required = manifested.flatMap(({ dependencies = {} }) => Record.toEntries(dependencies).flatMap(([name, spec]) => Option.toArray(exact(name, spec))));
             const patched = rows.flatMap(({ kind, name }) => (kind === 'patch' ? required.filter(({ registry }) => registry === name.slice(0, name.lastIndexOf('@'))).map((next) => [name, next] as const) : []));
@@ -173,12 +173,12 @@ const upgrade = executor(
                             edit(row.token, (previous) =>
                                 Option.orElse(Option.fromUndefinedOr(direct.get(row.token)), () =>
                                     Option.gen(function* () {
-                                        const { registry, range, type, spelled } = yield* parse(row.name, previous);
+                                        const { registry, range, type, aliasPrefix } = yield* parse(row.name, previous);
                                         const eligible = kind === 'catalog' ? type === 'range' && range.startsWith('^') : row.outside;
                                         const before = yield* Result.getSuccess(SemVer.parse(kind === 'catalog' ? range.slice(1) : range));
                                         const [, { version }] = yield* Option.fromUndefinedOr(eligible ? catalogs.get(row.name)?.findLast(([entry, head]) => entry.registry === registry && Order.isLessThan(SemVer.Order)(before, head.version)) : undefined);
                                         const next = kind === 'catalog' && SemVer.isPrerelease(version) ? `${pipe(version, SemVer.release, SemVer.format)}-0` : SemVer.format(version);
-                                        return `${spelled}${kind === 'catalog' ? '^' : ''}${next}`;
+                                        return `${aliasPrefix}${kind === 'catalog' ? '^' : ''}${next}`;
                                     }),
                                 ),
                             ),
@@ -210,7 +210,7 @@ const upgrade = executor(
             );
             return { moves, outside: Array.dedupe(written.filter(Struct.get('outside')).map(({ file }) => posix.dirname(file))), failures };
         });
-        const listed = (base: string) =>
+        const versionsFrom = (base: string) =>
             UndefinedOr.match(supported, {
                 onUndefined: () => Effect.succeed(Record.empty<string, readonly string[]>()),
                 onDefined: (source) =>
@@ -224,7 +224,7 @@ const upgrade = executor(
                         return Record.union(Record.fromEntries(grouped), versions, (_, own) => own);
                     }),
             });
-        const components = yield* listed(root);
+        const components = yield* versionsFrom(root);
         const [limited, free] = Array.partition(pinned, (row) => (Record.has(components, row.registry) ? Result.succeed(row) : Result.fail(row)));
         const freed = yield* advance(free, Option.none());
         const limits = yield* Option.match(
@@ -233,7 +233,7 @@ const upgrade = executor(
                 onNone: () => Effect.succeed(components),
                 onSome: ([{ registry }, { version }]) =>
                     Effect.acquireRelease(Effect.tryPromise({ try: () => installPackageToTmpAsync(registry, SemVer.format(version), detectPackageManager(root)), catch: (cause) => new Cause.UnknownError(cause, `${registry}@${SemVer.format(version)} does not install`) }), ({ cleanup }) => Effect.promise(cleanup)).pipe(
-                        Effect.flatMap(({ tempDir }) => listed(tempDir)),
+                        Effect.flatMap(({ tempDir }) => versionsFrom(tempDir)),
                         Effect.scoped,
                     ),
             },
@@ -241,7 +241,7 @@ const upgrade = executor(
         const held = yield* advance(limited, Option.some(limits));
         const relocks = !dryRun && (Array.isReadonlyArrayNonEmpty(freed.moves) || Array.isReadonlyArrayNonEmpty(held.moves));
         const outsideLocks = Array.dedupe([...freed.outside, ...held.outside]).map((folder) => ['npm', 'install', '--package-lock-only', '--prefix', folder] as const);
-        yield* Effect.forEach([...(relocks ? lock : []), ...outsideLocks], (argv) => run(argv, { cwd: root, stdout: 'inherit', stderr: 'inherit' }), { discard: true });
+        yield* Effect.forEach([...(relocks ? lock : []), ...outsideLocks], (argv) => runProcess(argv, { cwd: root, stdout: 'inherit', stderr: 'inherit' }), { discard: true });
         const failures = [...freed.failures, ...held.failures];
         yield* Array.isReadonlyArrayNonEmpty(failures) ? Effect.fail(failures) : Effect.void;
     },

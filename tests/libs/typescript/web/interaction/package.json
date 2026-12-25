@@ -10,6 +10,7 @@
         "@effect/vitest": "catalog:",
         "@rasm/testing": "workspace:*",
         "@rasm/web-interaction": "workspace:*",
+        "@rasm/web-ui": "workspace:*",
         "@tanstack/hotkeys": "catalog:",
         "@types/node": "catalog:",
         "@vitest/browser-playwright": "catalog:",

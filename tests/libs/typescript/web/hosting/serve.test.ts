@@ -55,14 +55,14 @@ class Bundle extends Context.Service<Bundle, string>()('@rasm/test-web-hosting/s
             yield* files.makeDirectory(join(publicDir, 'plans'));
             yield* Effect.forEach(Record.toEntries({ [PLAN]: 'Plan of the first floor', 'plans/index.html': template('Plans'), 'sheet.html': template('Sheet') }), ([name, text]) => files.writeFileString(join(publicDir, name), text), { discard: true });
             yield* build({ root, publicDir, build: { outDir, emptyOutDir: true } }, { server: 'server/main.ts', worker: { compatibilityDate: '2026-11-27', env: { TOKEN: { type: 'secrets-store-secret', storeId: 'account', secretName: 'token' } } } });
-            return join(outDir, App.bundle.environment, `${App.bundle.entry}.js`);
+            return outDir;
         }),
     );
 }
 
 const forwarded = { _tag: 'ForwardAuth', id: 'x-forwarded-user', email: 'x-forwarded-email', logout: '/' } as const;
 const hosts = {
-    Node: (state: string, identity: Readonly<Record<string, string>>) => Bundle.use((entry) => startApp({ entry, env: { LOG_LEVEL: 'warning', NOTES: join(state, 'notes.sqlite'), EXPORTS: join(state, 'exports.sqlite'), ...identity } })),
+    Node: (state: string, identity: Readonly<Record<string, string>>) => Bundle.use((outDir) => startApp({ outDir, bundle: App.bundle, env: { LOG_LEVEL: 'warning', NOTES: join(state, 'notes.sqlite'), EXPORTS: join(state, 'exports.sqlite'), ...identity } })),
     workerd: (state: string, identity: Readonly<Record<string, string>>) => startWorker({ root, state, env: { LOG_LEVEL: 'warning', ...identity } }),
 };
 const start = Effect.fnUntraced(function* (host: keyof typeof hosts, state: string) {

@@ -17,15 +17,15 @@ const refusals = new Map<number | undefined, typeof ChatError.Unauthenticated | 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const discordLaunch = Effect.fn('discordLaunch')(function* <A, E, R>(gateway: Layer.Layer<A, E, R>) {
-    const [open, refused] = yield* Effect.all([Socket.WebSocketConstructor, Deferred.make<never, ChatError.ChatError>()]);
-    const watched = Layer.succeed(Socket.WebSocketConstructor, (...request) => {
+    const [open, refusal] = yield* Effect.all([Socket.WebSocketConstructor, Deferred.make<never, ChatError.ChatError>()]);
+    const constructorLayer = Layer.succeed(Socket.WebSocketConstructor, (...request) => {
         const socket = open(...request);
         socket.addEventListener('close', ({ code }) => {
-            Option.map(Option.fromUndefinedOr(refusals.get(code)), (Reason) => Deferred.doneUnsafe(refused, Effect.fail(new ChatError.ChatError({ platform: 'discord', op: 'gateway', reason: new Reason({ detail: `gateway_${code}` }) }))));
+            Option.map(Option.fromUndefinedOr(refusals.get(code)), (Reason) => Deferred.doneUnsafe(refusal, Effect.fail(new ChatError.ChatError({ platform: 'discord', op: 'gateway', reason: new Reason({ detail: `gateway_${code}` }) }))));
         });
         return socket;
     });
-    return yield* gateway.pipe(Layer.provide(watched), Layer.launch, Effect.raceFirst(Deferred.await(refused)));
+    return yield* gateway.pipe(Layer.provide(constructorLayer), Layer.launch, Effect.raceFirst(Deferred.await(refusal)));
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

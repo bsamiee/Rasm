@@ -141,7 +141,7 @@ Names derive from path and export, each fact sitting in one place, with identifi
 |  [04]   | Domain folder  | Field term in kebab case, plural for kinds of one concept                                      |
 |  [05]   | Export         | Concept name, its folder or package word added where other packages name a concept so too      |
 |  [06]   | Module file    | Primary export name in kebab case less that added word, host suffix before `.ts`               |
-|  [07]   | Subpath        | Module path without extension (`./child/run`, `./server.node`), no suffix under conditions     |
+|  [07]   | Subpath        | Module path without extension (`./logs/system`, `./server.node`), no suffix under conditions     |
 |  [08]   | Error          | `<Package>Error` exported from `errors.ts`                                                     |
 
 Export and file follow one derivation: `icc/profile.ts` exports `IccProfile`, `queries/hit-test.ts` exports `HitTest`, and `viewer/vite.node.ts` exports `viewerVite`, as consumers import these names side by side with no alias.

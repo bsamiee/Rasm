@@ -1,0 +1,234 @@
+@property --start { inherits: false; initial-value: 0; syntax: '<number>'; }
+
+@property --end { inherits: false; initial-value: 0; syntax: '<number>'; }
+
+@keyframes progress-pass { 0% { translate: -100% 0; } 100% { translate: 300% 0; } }
+
+@keyframes progress-turn { 0% { rotate: -90deg; } 100% { rotate: 270deg; } }
+
+@keyframes fallback-appear { 0% { opacity: 0; } }
+
+/* --- [COMPONENTS] ------------------------------------------------------------------- */
+
+@layer components {
+    /* --- [PROGRESS] */
+
+    [part~='FeedbackProgress'] {
+        --progress-thickness: 0.5em;
+
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-3xs) var(--space-2xs);
+        align-items: center;
+        min-inline-size: 0;
+
+        > :is([part~='FeedbackProgress-legend'], [part~='description']) { flex-basis: 100%; }
+    }
+
+    [part~='FeedbackProgress-root'] {
+        display: grid;
+        flex: 1;
+        grid-template: 'label value' 'track track' / minmax(0, 1fr) auto;
+        gap: var(--space-3xs) var(--space-2xs);
+        align-items: center;
+
+        [data-labels='inline'] > & { grid-template: 'label track value' / auto minmax(0, 1fr) auto; }
+
+        [data-labels='value'] > & { grid-template: 'value' 'track' / minmax(0, 1fr); }
+
+        [data-labels='hidden'] > & { grid-template: 'track' / minmax(0, 1fr); }
+
+        [data-presentation='ring'] > & { grid-template: 'track label' 'track value' / auto minmax(0, 1fr); }
+    }
+
+    [part~='FeedbackProgress-label'] { grid-area: label; }
+
+    [part~='FeedbackProgress-value'] { grid-area: value; font-variant-numeric: tabular-nums; color: var(--color-muted); }
+
+    [part~='FeedbackProgress-track'] {
+        position: relative;
+        grid-area: track;
+        block-size: var(--progress-thickness);
+        overflow: clip;
+        background: var(--color-neutral-tint-pressed);
+        border-radius: var(--radius-pill);
+        mask: linear-gradient(90deg, canvastext calc(100% - 0.25em), transparent 0) 0 0 / calc((100% + 0.25em) / var(--divisions, 1)) 100%;
+
+        &:dir(rtl) { scale: -1 1; }
+    }
+
+    [part~='FeedbackProgress-fill'], [part~='FeedbackProgress-secondary'] {
+        position: absolute;
+        inset: 0;
+        background: var(--tone-fill);
+        clip-path: inset(var(--progress-margin, 0) calc(100% - max(100% * var(--end), 100% * var(--start) + sign(var(--end) - var(--start)) * var(--progress-thickness))) var(--progress-margin, 0) calc(100% * var(--start)) round var(--progress-corner, 0));
+        transition: clip-path var(--motion-spatial), background var(--motion-effects);
+
+        &:only-child { --progress-corner: var(--radius-pill); }
+    }
+
+    [part~='FeedbackProgress-secondary'] { --progress-margin: 25%; --tone-fill: var(--tone-text); }
+
+    [data-stale] [part~='FeedbackProgress-fill'] { background: repeating-linear-gradient(90deg, var(--tone-fill) 0 1px, transparent 1px 3px); }
+
+    [part~='FeedbackProgress-track'][data-indeterminate] > [part~='FeedbackProgress-fill'] {
+        --progress-pass: calc(var(--motion-cycle, 4s) * 0.375);
+
+        inline-size: calc(100% / 3);
+        border-radius: inherit;
+        clip-path: none;
+        animation: progress-pass var(--progress-pass) linear calc(var(--progress-pass) / -2) infinite var(--motion-ambient, running);
+    }
+
+    [data-presentation='ring'] [part~='FeedbackProgress-track'] {
+        block-size: calc(2 * 1lh);
+        aspect-ratio: 1;
+        background: none;
+        mask: none;
+
+        > svg { inline-size: 100%; block-size: 100%; rotate: -90deg; }
+
+        circle { clip-path: none; fill: none; stroke: var(--tone-fill); stroke-width: 4; stroke-dasharray: 1 1; stroke-dashoffset: calc(1 - var(--end)); transition: stroke-dashoffset var(--motion-spatial), stroke var(--motion-effects); }
+
+        [part~='FeedbackProgress-rail'] { --end: 1; stroke: var(--color-neutral-tint-pressed); }
+
+        [part~='FeedbackProgress-secondary'] { stroke-width: 2; }
+
+        &[data-indeterminate] > svg { animation: progress-turn calc(var(--motion-cycle, 4s) * 0.3) linear infinite var(--motion-ambient, running); }
+
+        &[data-indeterminate] [part~='FeedbackProgress-fill'] { --end: 0.28; animation: none; }
+    }
+
+    [data-stale][data-presentation='ring'] [part~='FeedbackProgress-fill'] { opacity: 0.5; }
+
+    [part~='FeedbackProgress-legend'] {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-3xs) var(--space-s);
+        padding: 0;
+        margin: 0;
+        list-style: '';
+
+        > li { display: inline-flex; gap: var(--space-3xs); align-items: center; }
+    }
+
+    [part~='FeedbackProgress-swatch'] { inline-size: 0.625em; aspect-ratio: 1; background: var(--tone-fill); border-radius: var(--radius-pill); }
+
+    [part~='FeedbackProgress-share'] { font-variant-numeric: tabular-nums; color: var(--color-muted); }
+
+    @media (forced-colors: active) {
+        [part~='FeedbackProgress-track'] { outline: 1px solid CanvasText; outline-offset: -1px; }
+
+        [part~='FeedbackProgress'] :is([part~='FeedbackProgress-fill'], [part~='FeedbackProgress-swatch']) { --tone-fill: Highlight; forced-color-adjust: none; }
+
+        [part~='FeedbackProgress'] [part~='FeedbackProgress-secondary'] { --tone-fill: CanvasText; forced-color-adjust: none; }
+    }
+
+    /* --- [NOTICE] */
+
+    [part~='Notice'] { gap: var(--space-2xs); }
+
+    [part~='Notice-message'] {
+        display: flex;
+        gap: var(--space-2xs);
+        align-items: baseline;
+
+        > :is([part~='text'], [part~='label']) { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+
+        > [part~='text'] { display: grid; }
+    }
+
+    :is([part~='Notice-sign'], [part~='Steps-mark']):empty {
+        &[data-tone='success']::before { content: '✓' / ''; }
+
+        &[data-tone='warning']::before { content: '⚠\FE0E' / ''; }
+
+        &[data-tone='danger']::before { content: '✕' / ''; }
+    }
+
+    [part~='Notice-details'] { overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; }
+
+    /* --- [FALLBACK] */
+
+    [part~='Fallback'] { position: relative; min-inline-size: 0; }
+
+    [part~='Fallback-loading'] { animation: fallback-appear var(--motion-effects) var(--fallback-delay, var(--motion-effects-duration, 0s)) backwards; }
+
+    [part~='Fallback-sample'] {
+        user-select: none;
+
+        :not(:has(*)) { color: transparent; background: var(--color-neutral-tint); border-color: transparent; border-radius: var(--radius-control); box-shadow: none; }
+
+        :is(img, svg, video, canvas) { visibility: hidden; }
+    }
+
+    [part~='Fallback-content'] { display: grid; gap: var(--space-2xs); min-inline-size: 0; }
+
+    [part~='Fallback-empty'] { padding: var(--space-l); text-align: center; }
+
+    [part~='Fallback-message'] { display: grid; gap: var(--space-3xs); justify-items: center; > [part~='text'] { display: grid; gap: var(--space-3xs); } }
+
+    /* --- [STEPS] */
+
+    [part~='Steps'] { container-type: inline-size; }
+
+    [part~='Steps-list'] { display: grid; gap: var(--space-s); padding: 0; margin: 0; list-style: ''; }
+
+    [part~='Steps-step'] {
+        position: relative;
+        min-inline-size: 0;
+
+        &:not(:last-child)::before { position: absolute; inset-block: calc(1lh + var(--space-3xs)) calc(var(--space-3xs) - var(--space-s)); inset-inline-start: 0.5lh; content: ''; border-inline-start: var(--border-width) solid var(--color-separator-strong); }
+
+        &[data-status='done']::before { border-color: var(--color-success-fill); }
+    }
+
+    [part~='Steps-row'] {
+        display: flex;
+        gap: var(--space-2xs);
+        align-items: start;
+        list-style: '';
+
+        > :is([part~='text'], [part~='label']) { min-inline-size: 0; text-align: start; overflow-wrap: anywhere; }
+
+        > [part~='trailing'] { margin-inline-start: auto; }
+
+        > [part~='text'] { display: grid; justify-items: start; }
+
+        [part~='Steps-trailing'] { display: flex; gap: var(--space-2xs); }
+    }
+
+    [part~='Steps-mark'] {
+        display: grid;
+        place-items: center;
+        inline-size: 1lh;
+        block-size: 1lh;
+        font-size: 0.75em;
+        line-height: 1lh;
+        border: 2px solid var(--color-separator-strong);
+        border-radius: var(--radius-pill);
+
+        &[data-status='pending'] { border-style: dashed; }
+
+        &[data-status='running'] { border-color: var(--tone-fill); }
+
+        &[data-status='running']:empty { border-block-start-color: transparent; animation: progress-turn calc(var(--motion-cycle, 4s) * 0.3) linear infinite var(--motion-ambient, running); }
+
+        &:is([data-status='done'], [data-status='failed']) { color: var(--tone-on-fill); background: var(--tone-fill); border-color: var(--tone-fill); }
+    }
+
+    [part~='Steps-time'] { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+    [part~='Steps-content'] { display: grid; gap: var(--space-2xs); padding-block-start: var(--space-2xs); margin-inline-start: calc(1lh + var(--space-2xs)); }
+
+    @container (inline-size >= 40rem) {
+        [data-axis='inline'] > [part~='Steps-list'] {
+            grid-auto-columns: minmax(0, 1fr);
+            grid-auto-flow: column;
+
+            > [part~='Steps-step']::before { inset-block: 0.5lh auto; inset-inline: calc(1lh + var(--space-3xs)) calc(var(--space-3xs) - var(--space-s)); border-block-start: var(--border-width) solid var(--color-separator-strong); border-inline-start: 0; }
+
+            > [part~='Steps-step'] > [part~='Steps-row'] { flex-direction: column; }
+        }
+    }
+}

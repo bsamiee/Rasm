@@ -103,7 +103,7 @@ const scanRoot = async (root, initial, patterns = boardPatterns) => {
 
 // --- [WATCHERS]
 
-const hold = (held, root, identity, start) => {
+const replaceWatcher = (held, root, identity, start) => {
     const current = held.get(root);
     const kept = current?.identity === identity ? current : undefined;
     (current === kept ? undefined : current)?.watcher.close();
@@ -121,12 +121,12 @@ const refreshRoot = (root, initial) =>
     Promise.try(() => {
         const info = statSync(root, { bigint: true, throwIfNoEntry: false });
         const anchor = nearest(dirname(root));
-        hold(guards, root, signal.aborted ? null : anchor, () => ({
+        replaceWatcher(parentWatchers, root, signal.aborted ? null : anchor, () => ({
             watcher: watch(anchor, { signal }, () => {
                 refreshRoot(root, false).catch(report(`failed watching ${root}`));
             }),
         }));
-        return hold(rootWatchers, root, signal.aborted || !info?.isDirectory() ? null : (info.dev << 64n) | info.ino, () => {
+        return replaceWatcher(rootWatchers, root, signal.aborted || !info?.isDirectory() ? null : (info.dev << 64n) | info.ino, () => {
             const watcher = watch(root, { recursive: true, signal }, (_event, filename) => {
                 Promise.resolve(rootWatchers.get(root)?.opened)
                     .then(() => {
@@ -175,7 +175,7 @@ const { signal } = controller;
 const offsets = new Map();
 const cooldowns = new Map();
 const rootWatchers = new Map();
-const guards = new Map();
+const parentWatchers = new Map();
 
 // --- [SIGNALS]
 

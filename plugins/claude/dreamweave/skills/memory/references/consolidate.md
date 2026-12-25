@@ -5,7 +5,8 @@ Consolidation audits and restructures the memory set silently without prompting 
 ## [01]-[ORIENT]
 
 Read `MEMORY.md` and collect deterministic diagnostics before changing any file:
-1. Read the diagnostics given with the task, or without them run `scripts/index.py --check <memory-dir>`, for frontmatter, links, `> 4,096`-byte files, and `MEMORY.md` line and UTF-16 budgets
+1. Read the diagnostics given with the task, or run `scripts/index.py --check --root <workspace> <memory-dir>`
+   - Rows cover frontmatter, links, marks, `> 4,096`-byte files, and `MEMORY.md` line and UTF-16 budgets
 2. Scan corpus probes for structural and staleness defects:
    - Broken, aliased (`[[stem|alias]]`), or fragment (`[[stem#heading]]`) wikilinks
    - Dead repository paths cited in `(sourced: <path>)` absent from the workspace

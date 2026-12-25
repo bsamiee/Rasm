@@ -1,0 +1,155 @@
+import 'virtual:@rasm/web-ui/theme.css';
+import '@rasm/web-ui/styles/ui.css';
+import { assert, it } from '@effect/vitest';
+import { openCase } from '@rasm/testing/web/open-case';
+import { Array, Effect, MutableRef } from 'effect';
+import { expect } from 'vitest';
+import { page, userEvent } from 'vitest/browser';
+import { BlockCases, source } from '#/code/block.cases';
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const parts = (container: HTMLElement, name: string) => [...container.querySelectorAll<HTMLElement>(`[part~='${name}']`)];
+
+const until = (read: () => unknown, expected: unknown) => Effect.promise(() => expect.poll(read, { timeout: 15_000 }).toEqual(expected));
+
+const click = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name })));
+
+const clean = source.replace(' // [!code highlight]', '').replace(' // [!code --]', '');
+
+const selected = (container: HTMLElement) => {
+    const code = container.querySelector('code');
+    getSelection()?.selectAllChildren(code ?? container);
+    return getSelection()?.toString().replace(/\n$/v, '');
+};
+
+const rested = ({ scrollTop, scrollHeight, clientHeight }: HTMLElement) => scrollHeight - clientHeight - scrollTop <= 2;
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+it.live(
+    'colors code, takes its notes out, and gives a selection that is the code without its line numbers',
+    Effect.fnUntraced(function* () {
+        const { container } = yield* openCase(BlockCases.source);
+        yield* until(() => container.querySelector("[data-syntax='keyword']")?.textContent.trim(), 'const');
+
+        assert.strictEqual(selected(container), clean);
+        assert.deepStrictEqual(
+            parts(container, 'CodeBlock-line').map(({ dataset: { line, mark } }) => [line, mark]),
+            [
+                ['98', undefined],
+                ['99', undefined],
+                ['100', 'highlighted'],
+                ['101', 'deleted'],
+            ],
+        );
+    }),
+);
+
+it.live.each([
+    { rule: 'of one line each', code: 'a // [!code --]\nb // [!code ++]', shown: 'a\nb', marked: ['deleted a', 'inserted b'] },
+    { rule: 'on a line of its own, for the lines below it', code: '// [!code highlight:2]\na\nb\nc', shown: 'a\nb\nc', marked: ['highlighted a', 'highlighted b'] },
+    { rule: 'from a start to an end, two kinds crossing', code: '// [!code hl:start]\na\n// [!code focus:start]\nb\n// [!code hl:end]\nc\n// [!code focus:end]\nd', shown: 'a\nb\nc\nd', marked: ['highlighted a', 'highlighted focused b', 'focused c'] },
+    { rule: 'from a start to the end of the text', code: 'a\nb // [!code error:start]\nc', shown: 'a\nb\nc', marked: ['error b', 'error c'] },
+    { rule: 'in the comments of four languages', code: '<a> {/* [!code ++] */}\n<b> <!-- [!code --] -->\nc: d; /* [!code hl] */\ne # [!code warning]', shown: '<a>\n<b>\nc: d;\ne', marked: ['inserted <a>', 'deleted <b>', 'highlighted c: d;', 'warning e'] },
+    { rule: 'for a word, on so many lines', code: '// [!code word:foo:1]\nfoo(foo)\nfoo', shown: 'foo(foo)\nfoo', marked: ['highlighted foo', 'highlighted foo'] },
+    { rule: 'after words of a comment, which stay', code: 'a // why [!code ++] [!code focus]', shown: 'a // why', marked: ['inserted focused a // why'] },
+    { rule: 'written to be read, and of no known name', code: `${String.raw`a // [\!code hl]`}\nb // [!code constructor]`, shown: 'a // [!code hl]\nb', marked: [] },
+    { rule: 'past the end and without a start', code: 'a // [!code hl:end]\nb // [!code hl:99]', shown: 'a\nb', marked: ['highlighted b'] },
+    { rule: 'in the options of a fence', code: 'a\nb+\nc\nd', meta: '{1,3-4,9} add={2} /b+/ title="x y.ts"', shown: 'a\nb+\nc\nd', marked: ['highlighted a', 'inserted highlighted b+', 'highlighted c', 'highlighted d'] },
+])(
+    'takes notes $rule',
+    Effect.fnUntraced(function* ({ code, meta = 'title="x y.ts"', shown, marked }) {
+        const { container } = yield* openCase({ ...BlockCases.source, props: { code, pieces: [], language: '', meta } });
+        const lines = parts(container, 'CodeBlock-line');
+
+        assert.strictEqual(lines.map(({ textContent }) => textContent).join(''), shown);
+        assert.deepStrictEqual(
+            lines.flatMap((line) => [line, ...line.querySelectorAll<HTMLElement>('[data-mark]')]).flatMap(({ dataset: { mark }, textContent }) => (mark === undefined ? [] : [`${mark} ${textContent.trimEnd()}`])),
+            marked,
+        );
+        assert.strictEqual(container.querySelector('figcaption')?.textContent, 'x y.ts');
+    }),
+);
+
+it.live(
+    'draws the text that arrives at once, and leaves the lines before it alone',
+    Effect.fnUntraced(function* () {
+        const { container } = yield* openCase(BlockCases.source);
+        yield* until(() => container.querySelectorAll("[data-syntax='keyword']").length > 1, true);
+        const [first] = parts(container, 'CodeBlock-line');
+        const changed = MutableRef.make<readonly MutationRecord[]>([]);
+        const observer = new MutationObserver((records) => {
+            MutableRef.update(changed, Array.appendAll(records));
+        });
+        observer.observe(first ?? container, { childList: true, characterData: true, subtree: true, attributes: true });
+        yield* click('Add');
+        yield* until(() => selected(container), `${clean}\nlet more = [`);
+        yield* click('Add');
+        yield* until(() => selected(container), `${clean}\nlet more = [1, 2];`);
+        yield* until(() => parts(container, 'CodeBlock-line').at(-1)?.querySelector("[data-syntax='number']")?.textContent, '1');
+        observer.disconnect();
+
+        assert.strictEqual(parts(container, 'CodeBlock-line')[0], first);
+        assert.deepStrictEqual(MutableRef.get(changed), []);
+    }),
+);
+
+it.live(
+    'shows terminal output as a terminal ends up showing it, and links to web addresses alone',
+    Effect.fnUntraced(function* () {
+        const { container } = yield* openCase(BlockCases.output);
+        yield* until(() => container.querySelector("[style*='--ansi-green']")?.textContent, 'passed');
+
+        assert.strictEqual(selected(container), ['passed tests/line.test.ts (12)', 'Building 100%', 'Error at the log', 'not a link'].join('\n'));
+        assert.deepStrictEqual(
+            [...container.querySelectorAll('a')].map(({ href, textContent }) => [href, textContent]),
+            [['https://example.com/log', 'the log']],
+        );
+    }),
+);
+
+it.live(
+    'follows output to its end until a person scrolls away, holds their place, and goes back on request',
+    Effect.fnUntraced(function* () {
+        const { container } = yield* openCase(BlockCases.streaming);
+        const code = parts(container, 'CodeBlock-code')[0] ?? container;
+        code.style.blockSize = '240px';
+        yield* until(() => rested(code), true);
+        yield* click('Add');
+        yield* until(() => [code.textContent.includes('step 220'), rested(code)], [true, true]);
+        yield* Effect.promise(() => userEvent.wheel(code, { delta: { y: -600 } }));
+        yield* until(() => page.getByRole('button', { name: 'Go to the end' }).elements().length, 1);
+        const restingTop = yield* Effect.sync(() => code.scrollTop).pipe(Effect.repeat({ until: (top) => Effect.map(Effect.sleep('150 millis'), () => code.scrollTop === top) }));
+        yield* click('Add');
+        yield* until(() => code.textContent.includes('step 240'), true);
+
+        assert.approximately(code.scrollTop, restingTop, 1);
+
+        yield* click('Go to the end');
+        yield* until(() => rested(code), true);
+        yield* click('Add');
+        yield* until(() => [code.textContent.includes('step 260'), rested(code)], [true, true]);
+    }),
+);
+
+it.live(
+    'shows the last lines alone and all of them on request',
+    Effect.fnUntraced(function* () {
+        const { container } = yield* openCase(BlockCases.tail);
+        yield* until(() => selected(container), '38 step 38\n39 step 39\n40 step 40');
+        yield* click('Show all 40 lines');
+        yield* until(() => selected(container)?.split('\n').length, 40);
+    }),
+);
+
+it.live(
+    'says in words that nothing was copied',
+    Effect.fnUntraced(function* () {
+        const { container } = yield* openCase(BlockCases.refused);
+        yield* click('Copy');
+        yield* until(() => container.querySelector('[role=status]')?.textContent, 'Not copied. Select the text and copy it yourself.');
+
+        assert.isAbove(container.querySelector('[role=status]')?.getBoundingClientRect().height ?? 0, 10);
+    }),
+);

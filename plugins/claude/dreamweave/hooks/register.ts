@@ -5,8 +5,7 @@ import { registerMod } from '@rasm/claude-mods/register';
 import { CurrentToolCall } from '@rasm/claude-mods/session/current-tool-call';
 import { ModElement } from '@rasm/claude-mods/session/element';
 import { Engine } from '@rasm/claude-mods/session/engine';
-import { Ui } from '@rasm/claude-mods/session/ui';
-import type { AgentReportResult, InstructionFile, On, PluginOptions, PromptOrigin } from 'claude-code';
+import type { AgentReportResult, InstructionFile, On, PluginOptions, PromptContextResult, PromptOrigin } from 'claude-code';
 import { Array, Effect, FileSystem, HashMap, Layer, Match, Option, Predicate, Schema, Stream } from 'effect';
 import { Tool, Toolkit } from 'effect/ai';
 import { Activity } from '#/hooks/activity';
@@ -15,7 +14,6 @@ import { Consolidation } from '#/hooks/consolidation';
 import { MemoryFolder } from '#/hooks/memory-folder';
 import { MemoryIndex } from '#/hooks/memory-index';
 import { Recall } from '#/hooks/recall';
-import { Settings } from '#/hooks/settings';
 import { SkillTexts } from '#/hooks/skill-texts';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -25,17 +23,16 @@ const OWNER: ReadonlySet<PromptOrigin['kind']> = new Set(['bridge', 'composer', 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeSettings = Schema.decodeUnknownSync(Settings);
 const decodeFile = Schema.decodeUnknownOption(Schema.Struct({ file_path: Schema.String }));
 
 const draw = (line: Parameters<typeof Activity.plain>[0], tone: Omit<Extract<ModElement, { readonly _tag: 'Text' }>, '_tag' | 'children'>) => line.map((run): ModElement => (Predicate.isString(run) ? ModElement.Text({ ...tone, children: run }) : ModElement.Text({ color: run.color, children: run.text })));
 
-const openIndex = Effect.fnUntraced(function* (file: InstructionFile) {
+const openIndex = Effect.fnUntraced(function* ({ blocks, instructionFiles = [] }: PromptContextResult, file: InstructionFile) {
     const [folders, index, fs] = yield* Effect.all([MemoryFolder, MemoryIndex, FileSystem.FileSystem]);
-    const folder = yield* folders.set(file.path);
-    const { failed, report } = yield* index.open(folder);
+    const { failed, report } = yield* Effect.flatMap(folders.set(file.path), index.open);
     const content = yield* Effect.orElseSucceed(fs.readFileString(file.path), () => file.content);
-    return { file: { ...file, content }, blocks: failed ? Option.toArray(report).map((text) => ({ name: 'memoryIndex', text })) : [] };
+    const reports = failed ? Option.toArray(report).map((text) => ({ name: 'memoryIndex', text })) : [];
+    return { blocks: [...blocks.filter(({ name }) => name !== 'memoryIndex'), ...reports], instructionFiles: instructionFiles.map((held) => (held === file ? { ...file, content } : held)) };
 });
 
 const finishTurn = Effect.fnUntraced(function* (folder: string, isFresh: boolean) {
@@ -43,7 +40,7 @@ const finishTurn = Effect.fnUntraced(function* (folder: string, isFresh: boolean
     const outcome = yield* index.reindexDirty(folder);
     yield* outcome.pipe(
         Option.flatMap(({ report }) => report),
-        Option.map((text) => engine.session.append(text)),
+        Option.map((text) => engine.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } })),
         Effect.transposeOption,
     );
     yield* consolidation.count(folder);
@@ -100,13 +97,12 @@ const tools = toolkit.toLayer({
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-function register(on: On, options: PluginOptions) {
-    const settings = decodeSettings(options);
+const register = (on: On, options: PluginOptions) => {
     const mod = new Mod({
         toolkit,
-        agents: { capture: Capture.agent(settings), dream: Consolidation.agent(settings) },
-        commands: { dream: { description: 'Consolidate auto-memory, or undo the latest consolidation', argumentHint: '[undo]' } },
-        layer: Layer.mergeAll(tools, Activity.layer, MemoryFolder.layer, MemoryIndex.layer, Recall.layer, SkillTexts.layer, Capture.layer(settings), Consolidation.layer(settings)),
+        agents: { capture: Capture.agent(options), dream: Consolidation.agent(options) },
+        commands: { dream: { description: 'Consolidate auto-memory, or undo the latest consolidation', argumentHint: '[undo]', run: ({ args }) => answerDream(args) } },
+        layer: Layer.mergeAll(tools, Activity.layer, MemoryFolder.layer, MemoryIndex.layer, Recall.layer, SkillTexts.layer, Capture.layer, Consolidation.layer),
         render: {
             state: Stream.unwrap(Activity.use(({ shown }) => Effect.succeed(shown))),
             SessionMode: (_, { marks }, next) => Array.match(marks, { onEmpty: () => next(), onNonEmpty: (held) => Effect.map(next(), (modes) => ModElement.Box({ gap: 1, children: [modes, ...held.map(({ line, color }) => ModElement.Text({ children: draw(line, { color }) }))] })) }),
@@ -119,10 +115,8 @@ function register(on: On, options: PluginOptions) {
         runHook($, mod, next, (proceed) =>
             Effect.gen(function* () {
                 const answer = yield* proceed(e);
-                const { blocks, instructionFiles = [] } = answer;
-                const opened = yield* Effect.forEach(instructionFiles, (file) => (file.kind === 'memory' ? openIndex(file) : Effect.succeed({ file, blocks: [] })));
-                const reports = opened.flatMap((held) => held.blocks);
-                return { ...answer, ...(answer.instructionFiles !== undefined && { blocks: [...blocks.filter(({ name }) => name !== 'memoryIndex'), ...reports], instructionFiles: opened.map(({ file }) => file) }) };
+                const index = Array.findFirst(answer.instructionFiles ?? [], ({ kind }) => kind === 'memory');
+                return yield* Option.match(index, { onNone: () => Effect.succeed(answer), onSome: (file) => openIndex(answer, file) });
             }),
         ),
     );
@@ -130,7 +124,7 @@ function register(on: On, options: PluginOptions) {
         runHook($, mod, next, (proceed) =>
             Effect.gen(function* () {
                 const [answer, texts] = yield* Effect.all([proceed(e), SkillTexts]);
-                return { ...answer, text: yield* texts.restore(answer.text) };
+                return answer.text === null ? answer : { ...answer, text: yield* texts.restore(answer.text) };
             }),
         ),
     );
@@ -168,20 +162,11 @@ function register(on: On, options: PluginOptions) {
             }),
         ),
     );
-    on('session.end', { reason: ['clear', 'resume'] }, ($, e, next) =>
-        runHook($, mod, next, (proceed) =>
-            Effect.gen(function* () {
-                const [answer, folders, index, recall, capture] = yield* Effect.all([proceed(e), MemoryFolder, MemoryIndex, Recall, Capture]);
-                yield* Effect.all([folders.forget, index.reset, recall.forget, capture.end], { discard: true });
-                return answer;
-            }),
-        ),
-    );
     on('session.compact', { messages: {} }, ($, e, next) =>
         runHook($, mod, next, (proceed) =>
             Effect.gen(function* () {
-                const [answer, ui, folders, index, recall] = yield* Effect.all([proceed(e), Ui, MemoryFolder, MemoryIndex, Recall]);
-                const refresh = Effect.all([recall.forget, folders.within(index.reindexDirty), ui.invalidate('prompt.context')], { discard: true });
+                const [answer, engine, folders, index, recall] = yield* Effect.all([proceed(e), Engine, MemoryFolder, MemoryIndex, Recall]);
+                const refresh = Effect.all([recall.forget, folders.within(index.reindexDirty), engine.ui.invalidate('prompt.context')], { discard: true });
                 yield* answer.skip === undefined && e.trigger !== 'precompute' && e.agentId === undefined ? refresh : Effect.void;
                 return answer;
             }),
@@ -194,7 +179,7 @@ function register(on: On, options: PluginOptions) {
                 const [folders, index] = yield* Effect.all([MemoryFolder, MemoryIndex]);
                 const writer = yield* index.writer(e.agentId);
                 const entry = yield* decodeFile(e.input).pipe(Option.match({ onNone: () => Effect.succeedNone, onSome: ({ file_path }) => folders.entry(file_path) }));
-                const isTopic = Option.exists(entry, ({ isIndex }) => !isIndex);
+                const isTopic = Option.exists(entry, ({ isIndex, isLink }) => !isIndex && !isLink);
                 return yield* writer === 'manual' || isTopic ? proceed(e) : Effect.succeed({ decision: 'deny' as const, reason: `dreamweave: memory agents may only write direct topic .md files inside the memory directory (never ${MemoryFolder.index})` });
             }),
         ),
@@ -241,8 +226,7 @@ function register(on: On, options: PluginOptions) {
             }),
         ),
     );
-    on('command.run', { command: 'dream' }, ($, e, next) => runHook($, mod, next, () => answerDream(e.args))).catch((_, e, next) => ({ text: `/${e.command} failed: ${next.error.message ?? next.error.kind}`, isTextDisplayOnly: true }));
-}
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

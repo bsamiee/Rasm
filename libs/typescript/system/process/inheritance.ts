@@ -1,5 +1,5 @@
-import { Context, Effect, Layer, Option, Predicate, Record, References, Stdio, String, Struct, Tracer } from 'effect';
-import { HttpTraceContext } from 'effect/http';
+import { Effect, Layer, Option, Predicate, Record, References, Stdio, String, Struct, Tracer } from 'effect';
+import { Headers, HttpTraceContext } from 'effect/http';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -12,8 +12,8 @@ const current = Effect.all({ parent: Effect.serviceOption(Tracer.ParentSpan), tr
 const carriers = {
     TRACEPARENT: ({ parent, tracer }: Effect.Success<typeof current>) =>
         parent.pipe(
-            Option.filter((span) => !Context.get(span.annotations, Tracer.DisablePropagation) && (tracer !== Tracer.nativeTracer || hasExternalAncestor(span))),
-            Option.map(({ traceId, spanId, sampled }) => `00-${traceId.padStart(32, '0')}-${spanId}-${sampled ? '01' : '00'}`),
+            Option.filter((span) => tracer !== Tracer.nativeTracer || hasExternalAncestor(span)),
+            Option.flatMap((span) => Headers.get(HttpTraceContext.toHeaders(span), 'traceparent')),
         ),
     BAGGAGE: ({ baggage }: Effect.Success<typeof current>) => Option.liftPredicate(HttpTraceContext.baggageToHeader(baggage), String.isNonEmpty),
 };

@@ -10,6 +10,7 @@ import { Document } from '#/document';
 import { PdfError } from '#/errors';
 import { Recognition } from '#/ocr/recognition';
 import { Recognizer } from '#/ocr/recognizer';
+import { terminateWorkers } from '#/worker/terminate-workers';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -56,14 +57,14 @@ const Rpcs = RpcGroup.make(
 
 const make = Effect.fnUntraced(function* (sizing: Omit<Parameters<typeof Pool.make>[0], 'acquire'> | Omit<Parameters<typeof Pool.makeWithTTL>[0], 'acquire'>, engine?: typeof Engine.Type) {
     const initial = yield* RpcWorker.makeInitialMessage(Initial, Effect.succeed(Option.fromUndefinedOr(engine)));
-    const acquire = RpcClient.make(Rpcs).pipe(Effect.provideServiceEffect(RpcClient.Protocol, RpcClient.makeProtocolWorker({ size: 1, concurrency: Number.Number.POSITIVE_INFINITY })), Effect.provideService(RpcWorker.InitialMessage, Effect.succeed(initial)));
+    const acquire = RpcClient.make(Rpcs).pipe(Effect.provideServiceEffect(RpcClient.Protocol, RpcClient.makeProtocolWorker({ size: 1, concurrency: Number.Number.POSITIVE_INFINITY })), Effect.provideService(RpcWorker.InitialMessage, Effect.succeed(initial)), terminateWorkers);
     const pool = yield* 'timeToLive' in sizing ? Pool.makeWithTTL({ ...sizing, acquire }) : Pool.make({ ...sizing, acquire });
     const scope = yield* Effect.scope;
     return {
         open: Effect.fn('DocumentWorker.open')(
             function* (source: (typeof Opening.Type)['source'], password?: string) {
                 const client = yield* Pool.get(pool);
-                const { id, pages } = yield* Effect.acquireRelease(client.Open({ source, password }), ({ id: opened }) => Effect.ignore(client.Close({ id: opened })));
+                const { id, pages } = yield* Effect.acquireRelease(client.Open({ source, password }), ({ id: opened }) => client.Close({ id: opened }).pipe(Effect.ignore, Effect.forkIn(scope, { startImmediately: true })));
                 return {
                     pages,
                     render: (index: number, options: typeof Raster.Options.Type): Effect.Effect<Raster, WorkerFailure> => client.Render({ id, page: index, options }),
@@ -81,7 +82,7 @@ const make = Effect.fnUntraced(function* (sizing: Omit<Parameters<typeof Pool.ma
 });
 
 class DocumentWorker extends Context.Service<DocumentWorker>()('@rasm/pdf/worker/document-worker/DocumentWorker', { make }) {
-    static readonly spawn = () => new Worker(new URL('@rasm/pdf/worker/runner.worker', import.meta.url), { type: 'module' });
+    static readonly spawn = () => new Worker(new URL('./runner.worker.js', import.meta.url), { type: 'module' });
 
     static readonly serve = (runtime: {
         readonly runner: Layer.Layer<WorkerRunner.WorkerRunnerPlatform>;

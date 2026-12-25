@@ -28,9 +28,12 @@ it.each([
     assert.deepStrictEqual(Result.getOrThrow(new ApicurioWireFormat().decode('ledger', payload, { serdeType, headers })), { id, payload });
 });
 
-it('reads the ID of its own serde and kind, passing over the headers of others', () => {
-    const headers = { 'apicurio.key.globalId': '999', 'apicurio.value.contentId': '998' };
-    assert.deepStrictEqual(Result.getOrThrow(new ApicurioWireFormat({ kind: 'globalId' }).decode('ledger', Buffer.from('0000000102deadbeef', 'hex'), { headers })), { id: 258, payload });
+it.each([
+    { name: 'its own kind, under a header of the other as well', headers: { 'apicurio.value.globalId': '997', 'apicurio.value.contentId': '998' }, read: { id: 997, payload: Buffer.from('0000000102deadbeef', 'hex') } },
+    { name: 'the other kind by its name, taking no frame off the payload', headers: { 'apicurio.value.contentId': '998' }, read: { contentId: 998, payload: Buffer.from('0000000102deadbeef', 'hex') } },
+    { name: 'the frame, under a header of the other serde', headers: { 'apicurio.key.globalId': '999' }, read: { id: 258, payload } },
+])('reads the ID of $name', ({ headers, read }) => {
+    assert.deepStrictEqual(Result.getOrThrow(new ApicurioWireFormat({ idOption: 'globalId' }).decode('ledger', Buffer.from('0000000102deadbeef', 'hex'), { headers })), read);
 });
 
 it.each([

@@ -10,8 +10,8 @@ import { type FileMapCache, getExecutorNameForTask, getLastValueFromAsyncIterabl
 import { Reach } from '@rasm/nx/reach';
 import { Runtime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
-import { ExitError } from '@rasm/process/errors';
+import { ProcessError } from '@rasm/process/errors';
+import { runProcess } from '@rasm/process/run';
 import { Array, Cause, DateTime, Duration, Effect, Formatter, Option, Predicate, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { Zip } from 'effect/encoding';
 import type { VersionActions } from 'nx/release';
@@ -204,7 +204,7 @@ class Workspace {
 
     run(...call: Parameters<Workspace['spawned']>) {
         const [file, args, { cwd, env, timeout }] = this.spawned(...call);
-        return Runtime(run([file, ...args], { cwd, env, extendEnv: false }).pipe(Effect.timeout(timeout)));
+        return Runtime(runProcess([file, ...args], { cwd, env, extendEnv: false }).pipe(Effect.timeout(timeout)));
     }
 
     // --- [GRAPH]
@@ -218,7 +218,7 @@ class Workspace {
                     const processes = matchError
                         .causes(error)
                         .filter(isExit)
-                        .flatMap(({ subject, cwd = '.', reason, stdout, stderr }) => [`process: ${subject}`, `cwd: ${cwd}`, `status: ${reason._tag === 'Exited' ? reason.code : reason.signal}`, `stdout: ${stdout.trim()}`, `stderr: ${stderr.trim()}`]);
+                        .flatMap(({ subject, cwd = '.', reason, stdout, stderr }) => [`process: ${subject}`, `cwd: ${cwd}`, `status: ${Formatter.format(reason)}`, `stdout: ${stdout.trim()}`, `stderr: ${stderr.trim()}`]);
                     return new Cause.UnknownError(error, [...stated, ...processes].join('\n').replaceAll(this.root, '.'));
                 },
             });
@@ -332,7 +332,7 @@ class Workspace {
                 const ran = native
                     ? runCommands({ __unparsed__: [], ...options }, context)
                           .then((started) => started.getResults())
-                          .then(({ code, terminalOutput }) => (code === 0 ? { success: true } : Promise.reject(new AggregateError([ExitError.of({ subject: row.id, reason: { _tag: 'Exited', code }, stdout: terminalOutput, stderr: '' })], terminalOutput))))
+                          .then(({ code, terminalOutput }) => (code === 0 ? { success: true } : Promise.reject(new AggregateError([ProcessError.of({ _tag: 'Exited', code }, row.id, undefined, { stdout: terminalOutput, stderr: '' })], terminalOutput))))
                     : executor(options, context);
                 return Symbol.asyncIterator in ran ? getLastValueFromAsyncIterableIterator(ran) : ran;
             });
@@ -399,7 +399,7 @@ const decodeManifest = Schema.decodeUnknownSync(Schema.Struct({ name: Schema.Str
 
 const packageNodes = (versions: Record.ReadonlyRecord<string, string>): NonNullable<ProjectGraph['externalNodes']> => Record.mapEntries(versions, (version, packageName) => [`npm:${packageName}`, { type: 'npm', name: `npm:${packageName}`, data: { packageName, version } }]);
 
-const isExit = Schema.is(ExitError);
+const isExit = Schema.is(ProcessError);
 const Failure = Schema.Struct({ message: Schema.String });
 const decodeFailure = Schema.decodeUnknownOption(Schema.Struct({ ...Failure.fields, errors: Failure.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))) }));
 

@@ -179,12 +179,33 @@ portfolio('turns from the entries to the profile, each focal point thumb standin
         }),
     );
 
+// --- [LIBRARY]
+
+portfolio('walks the files by arrow and by letter with one stop for Tab, and chooses one by Enter', ENGINES, async ({ owner }) => {
+    await edit(owner);
+    await editing(owner).getByRole('tab', { name: 'Files' }).click();
+    const files = editing(owner).getByRole('listbox', { name: 'Source files' }).getByRole('option');
+    const third = files.nth(2);
+    await files.first().focus();
+
+    await owner.keyboard.press('ArrowRight');
+    await expect(files.nth(1)).toBeFocused();
+    await owner.keyboard.press('Home');
+    await owner.keyboard.press('ArrowDown');
+    await expect(third).toBeFocused();
+    await expect(editing(owner).locator('.library-file[tabindex="0"]')).toHaveCount(1);
+    await owner.keyboard.press('Enter');
+
+    await expect(third).toHaveAttribute('aria-selected', 'true');
+    await expect(editing(owner).getByRole('button', { name: 'Use as hero' })).toBeVisible();
+});
+
 // --- [MENUS]
 
 portfolio('offers a file to each entry in a menu over the editor, and opens the entry picked', ENGINES, async ({ owner }) => {
     await edit(owner);
     await editing(owner).getByRole('tab', { name: 'Files' }).click();
-    await editing(owner).getByRole('row', { name: 'harbour-section.png' }).getByRole('button').click();
+    await editing(owner).getByRole('option', { name: 'harbour-section.png' }).click();
 
     await editing(owner).getByRole('button', { name: 'Add to entry' }).click();
 
@@ -255,6 +276,8 @@ portfolio('uploads a photograph dropped for an entry and shows it to visitors on
     await joints.scrollIntoViewIfNeeded();
     const shown = joints.getByRole('img', { name: 'joint.png' });
     await expect.poll(() => shown.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
+    const served = await page.request.get('/').then((response) => response.text());
+    expect(served).toMatch(/"name":"joint\.png"[^<]*"placeholder":\{"hash":"/v);
 });
 
 portfolio('uploads photographs chosen from the device through one worker, each beside a smaller copy and without the place it was taken at', async ({ owner, request, app: { headers } }) => {
@@ -277,7 +300,33 @@ portfolio('uploads photographs chosen from the device through one worker, each b
     const stored = await request.get(`/api/assets/${id}`, { headers: headers.owner });
     const body = await stored.body();
     const tags = (file: Uint8Array<ArrayBuffer>) => parseMetadata(new File([file], 'site.jpg'), { args: ['-S', '-n', '-GPSLatitude', '-Copyright'] }).then(({ data }) => data);
-    expect({ chosen: await tags(new Uint8Array(tagged.data ?? new ArrayBuffer())), stored: await tags(new Uint8Array(body)), smaller: renditions.every(({ width }) => width < 1200), workers: owner.workers().filter((worker) => worker.url().includes('runner.worker')).length }).toStrictEqual({ chosen: 'GPSLatitude: 30\nCopyright: Studio\n', stored: 'Copyright: Studio\n', smaller: true, workers: 1 });
+    expect({ chosen: await tags(new Uint8Array(tagged.data ?? new ArrayBuffer())), stored: await tags(new Uint8Array(body)), smaller: renditions.every(({ width }) => width < 1200), workers: owner.workers().filter((worker) => worker.url().includes('runner.worker')).length }).toStrictEqual({
+        chosen: 'GPSLatitude: 30\nCopyright: Studio\n',
+        stored: 'Copyright: Studio\n',
+        smaller: true,
+        workers: 1,
+    });
+});
+
+portfolio('sends a failed upload again as the same file, and leaves nothing of the first try to discard', async ({ owner, problems, request, app: { headers } }) => {
+    const stored = (url: URL) => url.searchParams.has('X-Amz-Signature');
+    const progress = editing(owner).getByRole('progressbar', { name: 'site.png upload progress' });
+    problems.expect(/^PUT .*X-Amz-Signature/v);
+    await edit(owner);
+    const photograph = await owner.screenshot({ clip: { x: 0, y: 0, width: 160, height: 100 } });
+    await editing(owner).getByRole('tab', { name: 'Files' }).click();
+    await editing(owner)
+        .getByText('Drop files here or choose files from device')
+        .drop({ files: { name: 'site.png', mimeType: 'image/png', buffer: photograph } });
+    await owner.route(stored, (route) => route.abort());
+    await editing(owner).getByRole('button', { name: 'Upload 1 file' }).click();
+    await expect(progress).toHaveAttribute('aria-valuetext', 'Upload could not reach storage. Retry', { timeout: 30_000 });
+    await owner.unroute(stored);
+
+    await editing(owner).getByRole('button', { name: 'Retry' }).click();
+
+    await expect(progress).toHaveAttribute('aria-valuetext', 'Uploaded');
+    expect(await request.get('/api/assets/recovery', { headers: headers.owner }).then((response) => response.json())).toStrictEqual([]);
 });
 
 portfolio('deletes a library file no work places, and refuses to delete a file the published page places', async ({ app: { content, headers }, request }) => {

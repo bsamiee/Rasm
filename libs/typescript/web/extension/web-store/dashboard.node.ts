@@ -8,10 +8,10 @@ import { WebStoreItem } from '#/web-store/item';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const ITEM = '/webstore/devconsole/:publisher/:item([a-p]{32}){/*}?';
-const HOME = new URLPattern({ pathname: '/webstore/devconsole/:publisher{/*}?' });
-const MODAL = '[aria-modal=true]';
-const IMAGES = { 'Store icon': { drop: 'Store icon', many: false }, Screenshot: { drop: 'Global screenshots', many: true }, 'Small promo tile': { drop: 'Small promo tile', many: false }, 'Marquee promo tile': { drop: 'Marquee promo tile', many: false } } as const;
+const ITEM_PATH = '/webstore/devconsole/:publisher/:item([a-p]{32}){/*}?';
+const HOME_PATTERN = new URLPattern({ pathname: '/webstore/devconsole/:publisher{/*}?' });
+const MODAL_SELECTOR = '[aria-modal=true]';
+const IMAGES = { 'Store icon': { dropTarget: 'Store icon', isMultiple: false }, Screenshot: { dropTarget: 'Global screenshots', isMultiple: true }, 'Small promo tile': { dropTarget: 'Small promo tile', isMultiple: false }, 'Marquee promo tile': { dropTarget: 'Marquee promo tile', isMultiple: false } } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,16 +20,16 @@ type AccessibilityNode = Effect.Success<DevTools['snapshot']>[number];
 class WebStoreDashboard extends Data.Class<{ readonly page: DevTools; readonly publisher: string }> {
     static readonly open = Effect.gen(function* () {
         yield* DevTools.connect;
-        const page = yield* DevTools.open(WebStoreClient.dashboard);
-        const publisher = yield* Effect.fromOption(Option.fromNullishOr(HOME.exec(page.url)?.pathname.groups['publisher']), () => ExtensionError.of({ _tag: 'Missing', expected: 'a publisher' }, page.url));
+        const page = yield* DevTools.open(WebStoreClient.dashboardUrl);
+        const publisher = yield* Effect.fromOption(Option.fromNullishOr(HOME_PATTERN.exec(page.url)?.pathname.groups['publisher']), () => ExtensionError.of({ _tag: 'Missing', expected: 'a publisher' }, page.url));
         return new WebStoreDashboard({ page, publisher });
     });
 
     create(archive: string) {
         const { page } = this;
-        const item = page.find(([{ url }]) => Option.flatMapNullishOr(Option.fromNullishOr(url), (shown) => new URLPattern({ pathname: ITEM }).exec(shown)?.pathname.groups['item']), 'an item page');
-        return page.click('button', 'Add a new item', { _tag: 'Attached', value: MODAL }).pipe(
-            Effect.andThen(Effect.exit(page.upload((name) => name === 'Select file', archive, { _tag: 'Located', value: ITEM }))),
+        const item = page.find(([{ url }]) => Option.flatMapNullishOr(Option.fromNullishOr(url), (address) => new URLPattern({ pathname: ITEM_PATH }).exec(address)?.pathname.groups['item']), 'an item page');
+        return page.click('button', 'Add a new item', { _tag: 'Attached', value: MODAL_SELECTOR }).pipe(
+            Effect.andThen(Effect.exit(page.upload((name) => name === 'Select file', archive, { _tag: 'Located', value: ITEM_PATH }))),
             Effect.flatMap((uploaded) => Effect.catch(item, (error) => Effect.andThen(uploaded, Effect.fail(error)))),
         );
     }
@@ -45,24 +45,24 @@ class WebStoreDashboard extends Data.Class<{ readonly page: DevTools; readonly p
             ...Record.mapKeys(item.justifications, (permission) => `${permission} justification*`),
         };
         return Effect.gen({ self: this }, function* () {
-            const listed = yield* this.#edit(itemId, 'listing');
-            const replaced = yield* this.#images(listed, images);
-            const policy = yield* this.#edit(itemId, 'privacy');
-            const shown = [...listed, ...policy];
-            const inputs = shown.filter(({ role }) => role === 'textbox' || role === 'combobox');
-            const refused = [
+            const listingTab = yield* this.#edit(itemId, 'listing');
+            const imageChanges = yield* this.#images(listingTab, images);
+            const privacyTab = yield* this.#edit(itemId, 'privacy');
+            const controls = [...listingTab, ...privacyTab];
+            const inputs = controls.filter(({ role }) => role === 'textbox' || role === 'combobox');
+            const mismatches = [
                 ...inputs.filter(({ name = '', value = '', required = false }) => required && value === '' && !Record.has(fields, name)).map(({ name }) => `requires ${name}, which nothing states`),
                 ...Array.difference(
                     Record.keys(fields),
                     inputs.flatMap(({ name }) => Array.fromNullishOr(name)),
                 ).map((name) => `shows no field ${name}`),
             ];
-            yield* Array.match(refused, { onEmpty: () => Effect.void, onNonEmpty: (reasons) => Effect.fail(ExtensionError.of({ _tag: 'Refused', detail: reasons.join(', and ') }, WebStoreClient.dashboard)) });
+            yield* Array.match(mismatches, { onEmpty: () => Effect.void, onNonEmpty: (reasons) => Effect.fail(ExtensionError.of({ _tag: 'Refused', detail: reasons.join(', and ') }, WebStoreClient.dashboardUrl)) });
             return {
-                status: statusOf(shown),
+                status: statusOf(controls),
                 changes: [
-                    { tab: 'listing', edits: [...this.#fieldChanges(listed, fields, item.data), ...replaced] },
-                    { tab: 'privacy', edits: this.#fieldChanges(policy, fields, item.data) },
+                    { tab: 'listing', edits: [...this.#fieldChanges(listingTab, fields, item.dataUsage), ...imageChanges] },
+                    { tab: 'privacy', edits: this.#fieldChanges(privacyTab, fields, item.dataUsage) },
                 ].flatMap(({ tab, edits }) => edits.map((edit) => ({ ...edit, tab }))),
             };
         });
@@ -83,29 +83,29 @@ class WebStoreDashboard extends Data.Class<{ readonly page: DevTools; readonly p
     submit() {
         const { page } = this;
         return Effect.gen(function* () {
-            yield* page.click('button', 'Submit for review', { _tag: 'Attached', value: MODAL });
+            yield* page.click('button', 'Submit for review', { _tag: 'Attached', value: MODAL_SELECTOR });
             const dialog = yield* page.find(
                 Array.findFirst(({ role, modal }: AccessibilityNode) => role === 'dialog' && modal === true),
                 'a dialog on Submit for review',
             );
             const controls = DevTools.flatten(dialog);
-            yield* controls.some(({ role, name }) => role === 'button' && name === 'Submit For Review') ? Effect.void : Effect.fail(ExtensionError.of({ _tag: 'Refused', detail: controls.flatMap(({ name }) => Array.fromNullishOr(name)).join(' ') }, `${WebStoreClient.dashboard} Submit for review`));
-            yield* page.click('button', 'Submit For Review', { _tag: 'Detached', value: MODAL });
+            yield* controls.some(({ role, name }) => role === 'button' && name === 'Submit For Review') ? Effect.void : Effect.fail(ExtensionError.of({ _tag: 'Refused', detail: controls.flatMap(({ name }) => Array.fromNullishOr(name)).join(' ') }, `${WebStoreClient.dashboardUrl} Submit for review`));
+            yield* page.click('button', 'Submit For Review', { _tag: 'Detached', value: MODAL_SELECTOR });
             return statusOf(yield* page.snapshot);
         });
     }
 
     #edit(itemId: string, tab: string) {
-        return this.page.navigate(`${WebStoreClient.dashboard}/${this.publisher}/${itemId}/edit/${tab}`);
+        return this.page.navigate(`${WebStoreClient.dashboardUrl}/${this.publisher}/${itemId}/edit/${tab}`);
     }
 
-    #fieldChanges(controls: readonly AccessibilityNode[], fields: Record.ReadonlyRecord<string, string>, data: WebStoreItem['data']) {
+    #fieldChanges(controls: readonly AccessibilityNode[], fields: Record.ReadonlyRecord<string, string>, dataUsage: WebStoreItem['dataUsage']) {
         const { page } = this;
         return controls.flatMap(({ role, name = '', value, checked = false }) =>
             Match.value(role).pipe(
-                Match.when('checkbox', () => (checked === (!isDatum(name) || data.includes(name)) ? [] : [{ description: `${checked ? 'clear' : 'check'} "${name}"`, apply: page.click('checkbox', name) }])),
+                Match.when('checkbox', () => (checked === (!isDatum(name) || dataUsage.includes(name)) ? [] : [{ description: `${checked ? 'clear' : 'check'} "${name}"`, apply: page.click('checkbox', name) }])),
                 Match.when(Match.is('textbox', 'combobox'), (kind) =>
-                    Option.match(Record.get(fields, name), { onNone: Array.empty, onSome: (want) => (want === value ? [] : [{ description: `set ${kind} "${name}" to ${Formatter.formatJson(want)}`, apply: kind === 'textbox' ? page.fill(name, want) : page.choose(name, want) }]) }),
+                    Option.match(Record.get(fields, name), { onNone: Array.empty, onSome: (target) => (target === value ? [] : [{ description: `set ${kind} "${name}" to ${Formatter.formatJson(target)}`, apply: kind === 'textbox' ? page.fill(name, target) : page.choose(name, target) }]) }),
                 ),
                 Match.orElse(() => []),
             ),
@@ -116,25 +116,25 @@ class WebStoreDashboard extends Data.Class<{ readonly page: DevTools; readonly p
         const { page } = this;
         return Effect.forEach(
             Record.toEntries(IMAGES),
-            Effect.fnUntraced(function* ([group, { drop, many }]) {
+            Effect.fnUntraced(function* ([group, { dropTarget, isMultiple }]) {
                 const fs = yield* FileSystem.FileSystem;
                 const key = String.kebabCase(group);
-                const alt = (index: number) => (many ? `${group} ${index + 1}` : group);
-                const wanted = images.filter((file) => {
+                const alt = (index: number) => (isMultiple ? `${group} ${index + 1}` : group);
+                const files = images.filter((file) => {
                     const { name, ext } = parse(file);
                     return ext === '.png' && (name === key || name.startsWith(`${key}-`));
                 });
-                const held = controls.filter(({ role, name = '' }) => role === 'image' && (name === group || name.startsWith(`${group} `)));
+                const current = controls.filter(({ role, name = '' }) => role === 'image' && (name === group || name.startsWith(`${group} `)));
                 const isSame = Effect.fnUntraced(function* ([{ id, url }, file]: [AccessibilityNode, string]) {
-                    const shown = yield* Effect.fromOption(Option.fromNullishOr(url), () => ExtensionError.of({ _tag: 'Missing', expected: 'a URL' }, `image ${id}`));
-                    const served = HttpClient.get(shown.replace(/[=][\w\-]+$/v, '=s0')).pipe(Effect.flatMap(HttpClientResponse.filterStatusOk), Effect.flatMap(Struct.get('arrayBuffer')));
-                    const [original, drawn] = yield* Effect.all([Effect.flatMap(served, (bytes) => pixels(bytes, shown)), Effect.flatMap(fs.readFile(file), (bytes) => pixels(bytes, file))], { concurrency: 'unbounded' });
-                    return Equal.equals(original, drawn);
+                    const address = yield* Effect.fromOption(Option.fromNullishOr(url), () => ExtensionError.of({ _tag: 'Missing', expected: 'a URL' }, `image ${id}`));
+                    const served = HttpClient.get(address.replace(/[=][\w\-]+$/v, '=s0')).pipe(Effect.flatMap(HttpClientResponse.filterStatusOk), Effect.flatMap(Struct.get('arrayBuffer')));
+                    const [original, replacement] = yield* Effect.all([Effect.flatMap(served, (bytes) => pixels(bytes, address)), Effect.flatMap(fs.readFile(file), (bytes) => pixels(bytes, file))], { concurrency: 'unbounded' });
+                    return Equal.equals(original, replacement);
                 });
-                const same = held.length === wanted.length && (yield* Effect.forEach(Array.zip(held, wanted), isSame, { concurrency: 'unbounded' })).every(Function.identity);
-                const removals = held.toReversed().map(({ name = '' }) => ({ description: `remove image ${name}`, apply: Effect.andThen(page.click('button', `Remove image ${name}`, { _tag: 'Attached', value: MODAL }), page.click('button', 'Remove', { _tag: 'Detached', value: imageOf(name) })) }));
-                const uploads = wanted.map((file, index) => ({ description: `upload ${file} as image ${alt(index)}`, apply: page.upload((name) => name.startsWith(drop) && name.endsWith('Drop image here'), file, { _tag: 'Attached', value: imageOf(alt(index)) }) }));
-                return same ? [] : [...removals, ...uploads];
+                const isUnchanged = current.length === files.length && (yield* Effect.forEach(Array.zip(current, files), isSame, { concurrency: 'unbounded' })).every(Function.identity);
+                const removals = current.toReversed().map(({ name = '' }) => ({ description: `remove image ${name}`, apply: Effect.andThen(page.click('button', `Remove image ${name}`, { _tag: 'Attached', value: MODAL_SELECTOR }), page.click('button', 'Remove', { _tag: 'Detached', value: imageOf(name) })) }));
+                const uploads = files.map((file, index) => ({ description: `upload ${file} as image ${alt(index)}`, apply: page.upload((name) => name.startsWith(dropTarget) && name.endsWith('Drop image here'), file, { _tag: 'Attached', value: imageOf(alt(index)) }) }));
+                return isUnchanged ? [] : [...removals, ...uploads];
             }),
         ).pipe(Effect.map(Array.flatten));
     }
@@ -142,7 +142,7 @@ class WebStoreDashboard extends Data.Class<{ readonly page: DevTools; readonly p
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isDatum = Schema.is(WebStoreItem.fields.data.value);
+const isDatum = Schema.is(WebStoreItem.fields.dataUsage.value);
 const decodeStatus = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['Status: ', Schema.String]));
 const statusOf = (controls: readonly AccessibilityNode[]) => Array.findFirst(controls, ({ name }) => Option.map(decodeStatus(name), ([, status]) => status));
 const imageOf = (alt: string) => `img[alt=${Formatter.formatJson(alt)}]`;

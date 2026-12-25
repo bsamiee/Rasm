@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { RecordFields } from '@rasm/records/fields';
-import { Array, ByteSize, DateTime, Option, Record, Redacted, Result, Schema, SchemaIssue, Struct } from 'effect';
+import { Array, ByteSize, DateTime, Duration, HashSet, Option, Record, Redacted, Result, Schema, SchemaIssue, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -12,28 +12,39 @@ const Folder = Schema.Struct({ name: Schema.NonEmptyString, children: Schema.Arr
 const Listing = Schema.Struct({
     port: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65_535 })).annotate({ title: 'Port', description: 'Where it listens' }),
     maxRetries: Schema.optionalKey(Schema.FiniteFromString),
-    HTTPProxy: Schema.OptionFromNullOr(Schema.String),
+    HTTPProxy: Schema.OptionFromNullOr(Schema.NonEmptyString),
     seats: Schema.OptionFromNullOr(Schema.Int),
     size: Schema.OptionFromOptionalKey(Schema.ByteSize),
-    note: Schema.NullOr(Schema.String),
+    note: Schema.NullOr(Schema.NonEmptyString),
     name: Schema.NonEmptyString.pipe(Schema.annotateKey({ messageMissingKey: 'Enter a name' })),
     remark: Schema.String,
     mode: Schema.Literals(['fast', 'safe']),
     tags: Schema.Array(Schema.String),
     days: Schema.Array(Schema.Literals(['mon', 'tue'])).check(Schema.isMinLength(1)),
-    token: Schema.RedactedFromValue(Schema.String),
+    token: Schema.RedactedFromValue(Schema.NonEmptyString),
     at: Schema.DateTimeUtcFromMillis,
     active: Schema.BooleanFromBit,
-    owner: Schema.Struct({ email: Schema.optionalKey(Schema.String), age: Schema.Int }),
+    owner: Schema.Struct({ email: Schema.optionalKey(Schema.NonEmptyString), age: Schema.Int }),
     plan: Schema.TaggedUnion({ Free: {}, Paid: { seats: Schema.Int } }),
     folder: Folder,
     labels: Schema.Record(Schema.String, Schema.String),
+    nick: Schema.String.check(Schema.isNonEmpty({ message: 'Enter a nickname' }), Schema.isMaxLength(9, { message: 'Nine letters at most' })),
+    crew: Schema.Array(Schema.String).check(Schema.isMinLength(1, { message: 'Name a person' })),
+    span: Schema.OptionFromNullOr(Schema.DurationFromString),
+    sides: Schema.NonEmptyArray(Schema.Literals(['left', 'right'])),
+    answer: Schema.Literals(['Y', 'N']).transform(['yes', 'no']),
+    format: Schema.optionalKey(Schema.Literal('pdf')),
+    seen: Schema.HashSet(Schema.String),
+    seal: Schema.UndefinedOr(Schema.NonEmptyString),
+    handle: Schema.instanceOf(AbortController),
 });
+const Written = Schema.Struct(Struct.omit(Listing.fields, ['handle']));
 const Form = Schema.Struct(Struct.pick(Listing.fields, ['port', 'owner', 'name', 'maxRetries'])).check(Schema.makeFilter(({ port, owner }) => (port > owner.age ? undefined : { path: ['port'], issue: 'Expected a port above the age' })));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const fields = RecordFields(Listing);
+const unlimited = { minimum: undefined, maximum: undefined, step: undefined };
 const issues = SchemaIssue.makeFormatterStandardSchemaV1();
 const decode = <S extends Schema.ConstraintDecoder<unknown>>(schema: S, text: unknown) => Result.mapError(Schema.decodeUnknownResult(schema, { errors: 'all' })(text), ({ issue }) => issues(issue).issues.map(({ message, path = [] }) => ({ message, path })));
 const read = (name: keyof typeof fields, text: unknown) => decode<Schema.Codec<unknown>>(Schema.make(fields[name].text.ast), text);
@@ -52,11 +63,18 @@ it.each([
     { name: 'active', text: 'true', value: true },
     { name: 'owner', text: { email: '', age: '3' }, value: { age: 3 } },
     { name: 'plan', text: { _tag: 'Paid', seats: '3' }, value: { _tag: 'Paid', seats: 3 } },
+    { name: 'span', text: '5000 millis', value: Option.some(Duration.seconds(5)) },
+    { name: 'sides', text: ['left'], value: ['left'] },
+    { name: 'answer', text: 'no', value: 'no' },
+    { name: 'format', text: 'pdf', value: 'pdf' },
+    { name: 'seen', text: ['a'], value: HashSet.make('a') },
     { name: 'folder', text: { name: 'a', children: [{ name: 'b', children: [] }] }, value: { name: 'a', children: [{ name: 'b', children: [] }] } },
 ] as const)('reads $text of $name as its value and writes the value back as that text', ({ name, text, value }) => {
     assert.deepStrictEqual(read(name, text), Result.succeed(value));
     assert.deepStrictEqual(Schema.encodeUnknownSync(Schema.make<Schema.Codec<unknown>>(fields[name].text.ast))(value), text);
 });
+
+it.prop('reads back any row it wrote as text', { row: Written }, ({ row }) => Schema.toEquivalence(Written)(Schema.decodeSync(RecordFields.text(Written))(Schema.encodeSync(RecordFields.text(Written))(row)), row));
 
 it('reads blank text as the absence each field allows, and as a missing answer where it allows none', () => {
     const missing = (message: string) => Result.fail([{ message, path: [] }]);
@@ -72,12 +90,22 @@ it('reads blank text as the absence each field allows, and as a missing answer w
             name: [true, missing('Enter a name')],
             remark: [false, Result.succeed('')],
             tags: [false, Result.succeed([])],
+            nick: [true, missing('Enter a nickname')],
+            crew: [true, missing('Name a person')],
+            span: [false, Result.succeed(Option.none())],
+            format: [false, Result.succeed(undefined)],
+            seen: [false, Result.succeed(HashSet.empty())],
+            seal: [false, Result.succeed(undefined)],
         },
     );
 });
 
-it('reads the short forms a person types', () => {
-    assert.deepStrictEqual([read('size', '5 MiB'), read('at', '2026-01-02')], [Result.succeed(Option.some(ByteSize.mebibytes(5))), Result.succeed(DateTime.makeUnsafe('2026-01-02T00:00:00.000Z'))]);
+it.each([
+    { name: 'size', text: '5 MiB', value: Option.some(ByteSize.mebibytes(5)) },
+    { name: 'at', text: '2026-01-02', value: DateTime.makeUnsafe('2026-01-02T00:00:00.000Z') },
+    { name: 'span', text: '5 seconds', value: Option.some(Duration.seconds(5)) },
+] as const)('reads $text as a person types it for $name', ({ name, text, value }) => {
+    assert.deepStrictEqual(read(name, text), Result.succeed(value));
 });
 
 it('blames the case of a union an answer names, and no other', () => {
@@ -123,15 +151,62 @@ it('takes the texts of a language from its caller, and keeps those of the schema
 it('gives each field the control its values take', () => {
     assert.deepStrictEqual(
         Record.map(fields, ({ control }) => control._tag),
-        { port: 'Number', maxRetries: 'Number', HTTPProxy: 'Text', seats: 'Number', size: 'Text', note: 'Text', name: 'Text', remark: 'Text', mode: 'Choice', tags: 'List', days: 'Choices', token: 'Text', at: 'Instant', active: 'Flag', owner: 'Record', plan: 'Union', folder: 'Record', labels: 'Opaque' },
+        {
+            port: 'Number',
+            maxRetries: 'Number',
+            HTTPProxy: 'Text',
+            seats: 'Number',
+            size: 'Text',
+            note: 'Text',
+            name: 'Text',
+            remark: 'Text',
+            mode: 'Choice',
+            tags: 'List',
+            days: 'Choices',
+            token: 'Text',
+            at: 'Instant',
+            active: 'Flag',
+            owner: 'Record',
+            plan: 'Union',
+            folder: 'Record',
+            labels: 'Opaque',
+            nick: 'Text',
+            crew: 'List',
+            span: 'Text',
+            sides: 'Choices',
+            answer: 'Choice',
+            format: 'Choice',
+            seen: 'List',
+            seal: 'Text',
+            handle: 'Opaque',
+        },
     );
     assert.deepStrictEqual(
-        [fields.token.control, fields.note.control],
+        [fields.token.control, fields.remark.control],
         [
-            { _tag: 'Text', secret: true, limits: {} },
-            { _tag: 'Text', secret: false, limits: {} },
+            { _tag: 'Text', secret: true, limits: { ...unlimited, minimum: { value: 1, exclusive: false } } },
+            { _tag: 'Text', secret: false, limits: unlimited },
         ],
     );
+});
+
+it.each([
+    { name: 'mode', options: ['fast', 'safe'], answers: ['fast', 'safe'] },
+    { name: 'days', options: ['mon', 'tue'], answers: [['mon'], ['tue']] },
+    { name: 'sides', options: ['left', 'right'], answers: [['left'], ['right']] },
+    { name: 'answer', options: ['yes', 'no'], answers: ['yes', 'no'] },
+    { name: 'format', options: ['pdf'], answers: ['pdf'] },
+] as const)('offers $options for $name, and reads each as the value it stands for', ({ name, options, answers }) => {
+    assert.deepInclude(fields[name].control, { options: options.map((value) => ({ value, title: value })) });
+    assert.deepStrictEqual(
+        answers.map((answer) => read(name, answer)),
+        answers.map((answer) => Result.succeed(answer)),
+    );
+});
+
+it('hands on the value of a field no text stands for', () => {
+    const handle = new AbortController();
+    assert.deepStrictEqual(read('handle', handle), Result.succeed(handle));
 });
 
 it('holds the narrowest of the bounds a value passes, and the step it moves by', () => {
@@ -141,15 +216,19 @@ it('holds the narrowest of the bounds a value passes, and the step it moves by',
         fields: {
             stacked: Schema.Finite.check(Schema.isGreaterThan(0), Schema.isGreaterThanOrEqualTo(0), Schema.isLessThan(20), Schema.isBetween({ minimum: -5, maximum: 30 }), Schema.isMultipleOf(5)),
             whole: Schema.Int,
+            paired: Schema.Int.check(Schema.isMultipleOf(4)),
             dated: Schema.Date.check(Schema.isGreaterThanDate(epoch), Schema.isGreaterThanOrEqualToDate(later)),
             worded: Schema.String.check(Schema.isMaxLength(12), Schema.isMaxLength(9)),
+            filled: Schema.NonEmptyArray(Schema.Literals(['a'])).check(Schema.isMaxLength(4)),
         },
     });
     assert.deepStrictEqual(Record.map(bounded, Struct.get('control')), {
         stacked: { _tag: 'Number', limits: { minimum: { value: 0, exclusive: true }, maximum: { value: 20, exclusive: true }, step: 5 } },
-        whole: { _tag: 'Number', limits: { step: 1 } },
-        dated: { _tag: 'Instant', limits: { minimum: { value: later, exclusive: false } } },
-        worded: { _tag: 'Text', secret: false, limits: { maximum: { value: 9, exclusive: false } } },
+        whole: { _tag: 'Number', limits: { ...unlimited, step: 1 } },
+        paired: { _tag: 'Number', limits: { ...unlimited, step: 4 } },
+        dated: { _tag: 'Instant', limits: { ...unlimited, minimum: { value: later, exclusive: false } } },
+        worded: { _tag: 'Text', secret: false, limits: { ...unlimited, maximum: { value: 9, exclusive: false } } },
+        filled: { _tag: 'Choices', options: [{ value: 'a', title: 'a' }], limits: { ...unlimited, minimum: { value: 1, exclusive: false }, maximum: { value: 4, exclusive: false } } },
     });
 });
 

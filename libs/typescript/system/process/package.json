@@ -1,7 +1,7 @@
 {
     "name": "@rasm/process",
     "version": "0.1.0",
-    "description": "Child processes run to an accepted exit, with their output, deadline and trace context; process trees with CPU time, files open for write and signals; POSIX signal names and error codes",
+    "description": "Child processes run to an accepted exit, with their output, deadline and trace context; programs that outlive their starter; process trees with CPU time, files open for write and signals; entry points of Node programs",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -12,14 +12,10 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./child/run": "./child/run.ts",
-        "./child/spawn": "./child/spawn.ts",
         "./detached": "./detached.ts",
         "./errors": "./errors.ts",
         "./inheritance": "./inheritance.ts",
         "./main.node": "./main.node.ts",
-        "./posix/errno": "./posix/errno.ts",
-        "./posix/signal": "./posix/signal.ts",
         "./result": "./result.ts",
         "./run": "./run.ts",
         "./signal": "./signal.ts",

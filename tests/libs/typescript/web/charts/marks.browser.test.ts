@@ -3,11 +3,13 @@ import { assert, it, vi } from '@effect/vitest';
 import { animationsOf } from '@rasm/testing/web/animations-of';
 import { pixelsOf } from '@rasm/testing/web/pixels-of';
 import { Array, DateTime, Effect, Number } from 'effect';
-import { TestClock } from 'effect/testing';
 import { drawChart } from '#/fixtures/drawn-chart';
+import { levels } from '#/fixtures/levels';
 import { samples } from '#/fixtures/samples';
 import { HistogramCases } from '#/histogram.cases';
 import { LineCases } from '#/line.cases';
+import { LiveLineCases } from '#/live-line.cases';
+import { RadarCases } from '#/radar.cases';
 import { ScatterCases } from '#/scatter.cases';
 import { StackedBarCases } from '#/stacked-bar.cases';
 
@@ -51,7 +53,7 @@ it.effect(
 it.effect(
     'places marks with their axes at a new width, and fades the old ones out for new data',
     Effect.fnUntraced(function* () {
-        const { act, container, marks, root, ticks } = yield* drawChart(ScatterCases.few);
+        const { act, container, hold, marks, ticks } = yield* drawChart(ScatterCases.few);
         const fading = () => container.getAnimations({ subtree: true }).length;
         const before = ticks('x').at(-1)?.x ?? 0;
         yield* act(() => {
@@ -59,13 +61,10 @@ it.effect(
             return vi.waitFor(() => assert.isBelow(ticks('x').at(-1)?.x ?? 0, before));
         });
         assert.strictEqual(fading(), 0);
-        yield* act(() => {
-            root.send({ _tag: 'Supplied', data: { rows: samples(9) } });
-            return vi.waitFor(() => assert.strictEqual(fading(), 2));
-        });
+        yield* hold({ rows: samples(9) });
+        assert.strictEqual(fading(), 2);
         assert.strictEqual(marks().length, 12 + 9);
         yield* animationsOf(container).finish;
-        yield* TestClock.adjust('250 millis');
         yield* act(() => vi.waitFor(() => assert.strictEqual(marks().length, 9)));
 
         assert.strictEqual(fading(), 0);
@@ -76,16 +75,11 @@ it.effect.each([
     {
         shape: 'bars from zero, gains up and losses down',
         opened: drawChart(StackedBarCases.empty).pipe(
-            Effect.tap(({ root }) =>
-                Effect.sync(() =>
-                    root.send({
-                        _tag: 'Supplied',
-                        data: [
-                            { month: 'Jan', channel: 'Desktop', revenue: 4000 },
-                            { month: 'Feb', channel: 'Desktop', revenue: -4000 },
-                        ],
-                    }),
-                ),
+            Effect.tap(({ hold }) =>
+                hold([
+                    { month: 'Jan', channel: 'Desktop', revenue: 4000 },
+                    { month: 'Feb', channel: 'Desktop', revenue: -4000 },
+                ]),
             ),
         ),
         spots: ([gain = NOWHERE, loss = NOWHERE]: readonly (typeof NOWHERE)[]) => ({
@@ -101,7 +95,7 @@ it.effect.each([
     },
     {
         shape: 'a line from its first day',
-        opened: drawChart(LineCases.empty).pipe(Effect.tap(({ root }) => Effect.sync(() => root.send({ _tag: 'Supplied', data: rising })))),
+        opened: drawChart(LineCases.empty).pipe(Effect.tap(({ hold }) => hold(rising))),
         spots: ([line = NOWHERE]: readonly (typeof NOWHERE)[]) => {
             const along = (share: number) => ({ x: line.left + share * (line.right - line.left), y: line.bottom + share * (line.top - line.bottom) });
             return { early: [along(0.05)], late: [along(0.95)] };
@@ -110,8 +104,7 @@ it.effect.each([
 ])(
     'opens rows that arrive later: $shape',
     Effect.fnUntraced(function* ({ opened, spots }) {
-        const { container, frame, marks, surface } = yield* opened;
-        yield* frame;
+        const { container, marks, surface } = yield* opened;
         yield* animationsOf(container).seek({ elapsed: '40 millis' });
         const opening = yield* pixelsOf(surface);
         yield* animationsOf(container).seek({ progress: 1 });
@@ -124,28 +117,96 @@ it.effect.each([
 );
 
 it.effect(
-    'fades from rest alone, so each change of a quick run stands at full strength',
+    'runs one fade on over every value that comes meanwhile, and fades the next change after it',
     Effect.fnUntraced(function* () {
-        const { act, container, marks, root } = yield* drawChart(ScatterCases.few);
-        const supply = (count: number) =>
-            Effect.sync(() => {
-                root.send({ _tag: 'Supplied', data: { rows: samples(count) } });
-            });
-        const groups = () => [...container.querySelectorAll('[part~=Chart-marks]')].map((group) => getComputedStyle(group).opacity);
-        yield* supply(9);
-        yield* act(() => vi.waitFor(() => assert.lengthOf(groups(), 2)));
-        yield* Effect.forEach([8, 7], (count) =>
-            Effect.gen(function* () {
-                yield* supply(count);
-                yield* act(() => Promise.resolve());
-                assert.deepStrictEqual([marks().length, groups()], [count, ['1']]);
-            }),
-        );
-        yield* TestClock.adjust('250 millis');
-        yield* act(() => Promise.resolve());
-        yield* supply(6);
+        const { act, container, hold, marks } = yield* drawChart(ScatterCases.few);
+        const moves = animationsOf(container);
+        const strengths = () => [...container.querySelectorAll('[data-entering], [data-ending-style]')].map((group) => globalThis.Number(getComputedStyle(group).opacity));
+        yield* hold({ rows: samples(9) });
+        yield* moves.seek({ progress: 0.5 });
+        const halfway = strengths();
+        yield* hold({ rows: samples(7) });
 
-        yield* act(() => vi.waitFor(() => assert.lengthOf(groups(), 2)));
+        assert.deepStrictEqual([marks().length, strengths()], [12 + 7, halfway]);
+        assert.approximately(Number.sumAll(halfway), 1, 0.01);
+        yield* moves.finish;
+        yield* act(() => vi.waitFor(() => assert.lengthOf(marks(), 7)));
+        yield* hold({ rows: samples(6) });
+
+        assert.lengthOf(marks(), 7 + 6);
+    }),
+);
+
+it.effect(
+    'keeps what did not change at full strength while the rest fades',
+    Effect.fnUntraced(function* () {
+        const { container, hold, marks, surface } = yield* drawChart(ScatterCases.few);
+        const [{ x, y } = { x: 0, y: 0 }] = marks();
+        const rest = yield* pixelsOf(surface);
+        yield* hold({ rows: samples(12).map((row, index) => (index === 5 ? { ...row, latency: row.latency + 10 } : row)) });
+        yield* animationsOf(container).seek({ progress: 0.5 });
+        const midway = yield* pixelsOf(surface);
+
+        Array.zip(midway.at(Math.round(x), Math.round(y)), rest.at(Math.round(x), Math.round(y))).forEach(([channel, reference]) => assert.approximately(channel, reference, 3));
+    }),
+);
+
+it.effect(
+    'slides a line whose window moves on by a day, with every day at its own value on the way',
+    Effect.fnUntraced(function* () {
+        const { act, container, hold, marks, surface } = yield* drawChart(LineCases.week);
+        const moves = animationsOf(container);
+        const low = Effect.map(pixelsOf(surface), (pixels) => {
+            const row = Array.makeBy(Math.floor(pixels.width), (x) => x).filter((x) => x > left - 4 && !Array.zip(pixels.at(x, foot), pixels.at(2, 2)).every(([channel, ground]) => Math.abs(channel - ground) < 40));
+            return (Number.ReducerMin.combineAll(row) + Number.ReducerMax.combineAll(row)) / 2;
+        });
+        const [{ left, right, bottom } = { left: 0, right: 0, bottom: 0 }] = marks();
+        const foot = Math.round(bottom) - 3;
+        const day = (right - left) / 4;
+        assert.approximately(yield* low, left + day, 2);
+        yield* hold(levels(4, { '2026-03-02': 0, '2026-03-03': 4, '2026-03-04': 1, '2026-03-05': 3, '2026-03-06': 2 }));
+        assert.isNotNull(container.querySelector('[data-slides]'));
+        yield* moves.seek({ progress: 0 });
+        assert.approximately(yield* low, left + day, 2);
+        yield* moves.seek({ progress: 0.3 });
+        const halfway = yield* low;
+        assert.isTrue(halfway > left + 4 && halfway < left + day - 4, `${halfway} lies between ${left} and ${left + day}`);
+        yield* moves.finish;
+        yield* act(() => vi.waitFor(() => assert.isNull(container.querySelector('[data-slides]'))));
+
+        assert.approximately(yield* low, marks()[0]?.left ?? 0, 4);
+    }),
+);
+
+it.effect.each([
+    { cue: 'dashes', drawn: drawChart(LiveLineCases.dashed), series: 2 },
+    { cue: 'patterns', drawn: drawChart(StackedBarCases.patterned), series: 3 },
+    { cue: 'symbols', drawn: drawChart(ScatterCases.symbols), series: 2 },
+    { cue: 'patterns of a radar', drawn: drawChart(RadarCases.pupils), series: 2 },
+])(
+    'draws each key as its series is drawn, so $cue tell them apart without color',
+    Effect.fnUntraced(function* ({ drawn, series }) {
+        const { container } = yield* drawn;
+        const paint = (element: Element) => ['fill', 'stroke', 'stroke-dasharray', 'stroke-width'].map((name) => element.getAttribute(name));
+        const entries = [...container.querySelectorAll('[part~=Chart-legendItem]')].map((entry) => ({ name: entry.textContent.trim(), shapes: [...entry.querySelectorAll('[part~=Chart-swatch] :not(g)')] }));
+
+        assert.lengthOf(entries, series);
+        entries.forEach(({ name, shapes }) => assert.includeDeepMembers([...container.querySelectorAll(`[part~=Chart-marks] [data-series="${name}"]`)].map(paint), shapes.map(paint)));
+        assert.lengthOf(new Set(entries.map(({ shapes }) => shapes.map((shape) => [shape.tagName, shape.getAttribute('d'), shape.getAttribute('stroke-dasharray'), /pattern-\d/v.exec(shape.getAttribute('fill') ?? '')?.[0]].join()).join(' '))), series);
+    }),
+);
+
+it.effect(
+    'draws the dots a zoom shows alone, each of them whole at the edge of the plot',
+    Effect.fnUntraced(function* () {
+        const { marks, surface, valueAt, ticks } = yield* drawChart(ScatterCases.zoomed);
+        const pixels = yield* pixelsOf(surface);
+        const [{ x: edge } = { x: 0 }] = ticks('x');
+        const { x: center, y } = yield* Effect.fromNullishOr(marks().find(({ x }) => Math.abs(x - edge) < 0.5));
+
+        assert.isBelow(marks().length, 3001 / 4);
+        marks().forEach(({ x }) => assert.isTrue(valueAt('x', x) > 38 && valueAt('x', x) < 62));
+        [center - 2, center + 2].forEach((x) => assert.isAbove(Number.sumAll(Array.zipWith(pixels.at(Math.round(x), Math.round(y)), pixels.at(2, 2), (channel, ground) => Math.abs(channel - ground))), 150));
     }),
 );
 

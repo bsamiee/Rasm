@@ -196,15 +196,15 @@ it.live(
 it.live(
     'follows a pointer with no press, and stays quiet where the page moves under it',
     Effect.fnUntraced(function* () {
-        const { at, point, reads } = yield* open(MoveCases.hover);
-        yield* point(at(100, 100), at(120, 100));
-        yield* reads('Reports', 'over 120,100');
-        const scrolled = yield* Effect.forkChild(Stream.runHead(Stream.fromEventListener(document, 'scrollend')), { startImmediately: true });
+        const { at, heard, point, reads } = yield* open(MoveCases.hover);
+        yield* point(at(100, 100), at(40, 10));
+        yield* reads('Reports', 'over 40,10');
+        const entered = yield* heard('pointerover');
         window.scrollBy({ top: 30, behavior: 'instant' });
-        yield* Fiber.join(scrolled);
+        yield* Effect.promise(() => expect.poll(() => entered().length).toBeGreaterThan(0));
         yield* point(at(500, 300));
 
-        yield* reads('Reports', 'over 120,100 | left');
+        yield* reads('Reports', 'over 40,10 | left');
     }),
 );
 

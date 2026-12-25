@@ -274,6 +274,21 @@ layer(Ffi.layer)('Vision of a scripted library', (suite) => {
     );
 
     suite.effect(
+        'reads the paragraphs of two columns under a title one column after the other',
+        Effect.fnUntraced(function* () {
+            const line = (text: string, x: number, y: number) => {
+                const quad = { upperLeft: [x, y], upperRight: [x + 8, y], lowerLeft: [x, y + 1], lowerRight: [x + 8, y + 1] };
+                return { text, quad, words: [{ text, quad }], confidence: 0.9, languages: ['en'] };
+            };
+            const written = (...lines: readonly ReturnType<typeof line>[]) => ({ transcript: lines.map(({ text }) => text).join('\n'), lines });
+            const title = written(line('Title', 0, 0));
+            const paragraphs = [written(line('left', 0, 2), line('one', 0, 4)), written(line('right', 10, 2), line('two', 10, 4), line('three', 10, 6))];
+            const { text } = yield* recognizing({ request: 'Documents' }, { documents: [{ ...CONTAINER, title, paragraphs, text: written(...[title, ...paragraphs].flatMap(({ lines }) => lines)) }] });
+            assert.deepStrictEqual(text.split(/\s+/v).filter(Boolean), ['Title', 'left', 'one', 'right', 'two', 'three']);
+        }),
+    );
+
+    suite.effect(
         'keeps a text line of readable words or its transcript and drops one blank or without a confidence',
         Effect.fnUntraced(function* () {
             const recognized = yield* recognizing({ request: 'Text', level: 'Fast', words: ['Cell'] }, [LINE, { text: 'noise', confidence: 0.2, quad: QUAD, words: [], languages: [] }, { text: '   ', confidence: 0.9, quad: QUAD, words: [], languages: [] }, { text: 'unscored', quad: QUAD, words: [], languages: [] }]);

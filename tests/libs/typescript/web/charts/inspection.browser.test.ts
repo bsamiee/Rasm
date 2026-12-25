@@ -105,14 +105,14 @@ it.effect(
 );
 
 it.effect(
-    'marks each row of a tooltip in the color its legend shows',
+    'draws the key of a series alike in the legend and in the tooltip',
     Effect.fnUntraced(function* () {
         const { container, point, surface } = yield* drawChart(LiveLineCases.dashed);
         yield* point(surface.clientWidth / 2, 60);
-        const colors = (rows: string) => [...container.querySelectorAll(rows)].map((row) => getComputedStyle(row, '::before').backgroundColor);
+        const keys = (rows: string) => [...container.querySelectorAll(`${rows} > [part~=Chart-swatch]`)].map(({ innerHTML }) => innerHTML);
 
-        assert.lengthOf(new Set(colors('[part~=Chart-legendItem]')), 2);
-        assert.deepStrictEqual(colors('[part~=Chart-tooltip] dl > div'), colors('[part~=Chart-legendItem]'));
+        assert.lengthOf(new Set(keys('[part~=Chart-legendItem]')), 2);
+        assert.deepStrictEqual(keys('[part~=Chart-tooltip] dl > div'), keys('[part~=Chart-legendItem]'));
     }),
 );
 

@@ -1,9 +1,14 @@
 import { assert, layer } from '@effect/vitest';
 import { assertSome } from '@effect/vitest/utils';
 import { Conversation } from '@rasm/chat/conversation';
-import { Array, Deferred, Effect, Fiber, Layer, Option, Ref, Schema, Stream, Struct } from 'effect';
+import { Arbitrary, Array, Deferred, Effect, Fiber, Formatter, Layer, Logger, Number, Option, Ref, Schema, Stream, Struct } from 'effect';
 import { LanguageModel, Prompt, Response, Tool, Toolkit } from 'effect/ai';
 import { Chat, ChatError, ChatInteraction, ChatTest } from 'effect/chat';
+import { TestClock, TestConsole } from 'effect/testing';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Said = Schema.Struct({ isBot: Schema.Boolean, text: Schema.Literals(['', ' \n', 'words']), files: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 2 })) });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -28,6 +33,12 @@ const asking = Layer.effect(
 const decided = Effect.fnUntraced(function* (options?: Parameters<typeof Conversation.layerApprovals>[1]) {
     const decisions = yield* Ref.make(Array.empty<readonly [typeof Conversation.Decision.Type, Prompt.ToolMessage]>());
     return { decisions, approvals: Conversation.layerApprovals((...decision) => Ref.update(decisions, Array.append(decision)), options).pipe(Layer.provideMerge(ChatInteraction.layer())) };
+});
+
+const overMinute = Effect.fnUntraced(function* <A, E, R>(work: Effect.Effect<A, E, R>) {
+    const fiber = yield* Effect.forkChild(work);
+    yield* TestClock.adjust('1 minute');
+    return yield* Fiber.join(fiber);
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -57,7 +68,7 @@ layer(ChatTest.layer(), { buildPerTest: true })('Conversation', (methods) => {
         Effect.fnUntraced(function* () {
             const { fake, thread, conversation } = yield* open();
             yield* fake.userPosts(thread, { text: 'first', files: [file('old.txt')] });
-            yield* fake.userPosts(thread, { text: '', files: [file('ignored.bin'), file('large.txt', [1, 2, 3]), file('report.txt')] });
+            yield* fake.userPosts(thread, { text: 'second', files: [file('ignored.bin'), file('large.txt', [1, 2, 3]), file('report.txt'), file('extra.txt')] });
             const { prompt, skippedAttachments } = yield* conversation.readPrompt({ ...plain, attachments: { maxSize: 2, maxFiles: 1, accept: ({ name }) => name?.endsWith('.txt') === true } });
             assert.deepStrictEqual(
                 skippedAttachments.map(({ attachment, reason }) => [attachment.name, reason._tag]),
@@ -65,9 +76,34 @@ layer(ChatTest.layer(), { buildPerTest: true })('Conversation', (methods) => {
                     ['old.txt', 'OverLimit'],
                     ['ignored.bin', 'Filtered'],
                     ['large.txt', 'TooLarge'],
+                    ['extra.txt', 'OverLimit'],
                 ],
             );
-            assert.deepStrictEqual(prompt.content, [user('first'), Prompt.userMessage({ content: [Prompt.filePart({ mediaType: 'text/plain', fileName: 'report.txt', data: Uint8Array.of(65, 66) })] })]);
+            assert.deepStrictEqual(prompt.content, [user('first'), user('second', Prompt.filePart({ mediaType: 'text/plain', fileName: 'report.txt', data: Uint8Array.of(65, 66) }))]);
+        }),
+    );
+
+    methods.effect.prop(
+        'hands a model every text and file of a thread in order, and no blank text or empty turn',
+        { said: Arbitrary.array(Arbitrary.schema(Said), { maxLength: 6 }) },
+        Effect.fnUntraced(function* ({ said }) {
+            const { fake, thread, conversation } = yield* open();
+            const chat = yield* Chat.Chat;
+            const turns = said.map(({ isBot, text, files }, turn) => ({ isBot, text, names: ['a', 'b'].slice(0, files).map((name) => `${turn}${name}.txt`) }));
+            const say = ({ isBot, text, names }: (typeof turns)[number]) => {
+                const files = names.map((name) => file(name));
+                return isBot ? Effect.asVoid(chat.post(thread, { markdown: text, files })) : Effect.asVoid(fake.userPosts(thread, { text, files }));
+            };
+            yield* Effect.forEach(turns, say, { discard: true });
+            const { prompt } = yield* conversation.readPrompt({ ...plain, attachments: { maxSize: '1 MiB' } });
+            const heard = turns.map(({ isBot, text, names }) => {
+                const words = text === 'words' ? [Prompt.textPart({ text })] : [];
+                return isBot ? Prompt.assistantMessage({ content: words }) : Prompt.userMessage({ content: [...words, ...names.map((fileName) => Prompt.filePart({ mediaType: 'text/plain', fileName, data: Uint8Array.of(65, 66) }))] });
+            });
+            assert.deepStrictEqual<readonly Prompt.Message[]>(
+                prompt.content,
+                heard.filter(({ content }) => content.length > 0),
+            );
         }),
     );
 
@@ -102,6 +138,9 @@ layer(ChatTest.layer(), { buildPerTest: true })('Conversation', (methods) => {
             );
             assert.deepStrictEqual([yield* texts, reply.toolCalls], [['First second'], [call]]);
             assertSome(reply.finishReason, 'stop');
+            assert.deepStrictEqual(Prompt.fromResponseParts([...reply.toolCalls, ...reply.approvalRequests]).content, [
+                Prompt.assistantMessage({ content: [Prompt.toolCallPart({ id: 't9', name: 'review', params: { document: '9' }, providerExecuted: false }), Prompt.toolApprovalRequestPart({ approvalId: 'a1', toolCallId: 't9' })] }),
+            ]);
             yield* Effect.forEach(reply.approvalRequests, (request) => conversation.requestApproval({ ...request, summary: 'Check it', edit: reply.markdown.parts.at(-1) }));
             assert.deepStrictEqual(yield* texts, ['First second\n\nTool `review` (`t9`) requires approval.\n\nCheck it']);
         }),
@@ -145,16 +184,16 @@ layer(ChatTest.layer(), { buildPerTest: true })('Conversation', (methods) => {
         { button: 'tool_approve', approved: true },
         { button: 'tool_reject', approved: false },
     ])(
-        'reads a click on $button as a decision of its user, with the message a model is answered with',
+        'reads a click on $button in any message as a decision of its user, with the message a model is answered with',
         Effect.fnUntraced(function* ({ button, approved }) {
-            const { fake, thread, conversation } = yield* open();
-            const { messageId } = yield* conversation.requestApproval({ approvalId: 'approval-9', toolCallId: 'call-5' });
+            const { fake, thread } = yield* open();
+            const { id } = yield* Chat.Chat.use((chat) => chat.post(thread, { markdown: 'Edited', actions: [{ _tag: 'LinkButton', label: 'Change', url: 'https://change.example' }, ...Conversation.approvalActions('approval-9', { approve: 'Allow' })] }));
             const { decisions, approvals } = yield* decided();
-            yield* fake.click(messageId, button, { userId: 'reviewer' }).pipe(
+            yield* fake.click(id, button, { userId: 'reviewer' }).pipe(
                 Effect.flatMap((click) => fake.interact(click)),
                 Effect.provide(approvals),
             );
-            assert.deepStrictEqual(yield* Ref.get(decisions), [[{ approvalId: 'approval-9', approved, userId: 'reviewer', thread, messageId }, Prompt.toolMessage({ content: [Prompt.toolApprovalResponsePart({ approvalId: 'approval-9', approved })] })]]);
+            assert.deepStrictEqual(yield* Ref.get(decisions), [[{ approvalId: 'approval-9', approved, userId: 'reviewer', thread, messageId: id }, Prompt.toolMessage({ content: [Prompt.toolApprovalResponsePart({ approvalId: 'approval-9', approved })] })]]);
         }),
     );
 
@@ -174,6 +213,33 @@ layer(ChatTest.layer(), { buildPerTest: true })('Conversation', (methods) => {
                 (yield* Ref.get(decisions)).map(([{ approvalId, approved, reason }]) => [approvalId, approved, reason]),
                 [['approval-9', false, 'Wrong document']],
             );
+        }),
+    );
+
+    methods.effect.each([
+        { label: 'the first of two clicks', rejection: undefined, crashes: 0, approvers: ['bob'], expected: [['ann', false]] },
+        { label: 'a click after the work of an earlier one crashed', rejection: undefined, crashes: 1, approvers: ['bob'], expected: [['bob', true]] },
+        { label: 'an approval given while the reason of a rejection is written', rejection: { title: 'Reject tool call', label: 'Why?' }, crashes: 0, approvers: ['bob'], expected: [['bob', true]] },
+        { label: 'a rejection with its reason', rejection: { title: 'Reject tool call', label: 'Why?' }, crashes: 0, approvers: [], expected: [['ann', false]] },
+    ])(
+        'works $label alone, to its end past the deadline of a platform',
+        Effect.fnUntraced(function* ({ rejection, crashes, approvers, expected }) {
+            const { fake, conversation } = yield* open();
+            const [worked, remainingCrashes] = yield* Effect.all([Ref.make(Array.empty<readonly [string, boolean]>()), Ref.make(crashes)]);
+            const work = Effect.andThen(
+                Effect.sleep('10 seconds'),
+                Effect.flatMap(Ref.getAndUpdate(remainingCrashes, Number.decrement), (count) => (count > 0 ? Effect.die(new RangeError('model crashed')) : Effect.void)),
+            );
+            const { messageId } = yield* conversation.requestApproval({ approvalId: 'approval-9', toolCallId: 'call-5' });
+            const approvals = Conversation.layerApprovals(({ userId, approved }) => Effect.andThen(work, Ref.update(worked, Array.append([userId, approved] as const))), { rejection }).pipe(Layer.provideMerge(ChatInteraction.layer()));
+            yield* Effect.gen(function* () {
+                const rejecting = yield* fake.click(messageId, 'tool_reject', { userId: 'ann' });
+                const opened = yield* overMinute(fake.interact(rejecting));
+                yield* Effect.forEach(approvers, (userId) => Effect.flatMap(fake.click(messageId, 'tool_approve', { userId }), (click) => overMinute(fake.interact(click))));
+                yield* opened._tag === 'OpenModal' ? Effect.flatMap(fake.submit(rejecting, opened, { reason: 'Wrong document' }, { userId: 'ann' }), (submit) => overMinute(fake.interact(submit))) : Effect.void;
+            }).pipe(Effect.provide([approvals, Logger.layer([Logger.consoleLogFmt])]));
+            assert.deepStrictEqual<readonly (readonly (string | boolean)[])[]>(yield* Ref.get(worked), expected);
+            assert.strictEqual((yield* TestConsole.logLines).filter((line) => Formatter.format(line).includes('model crashed')).length, crashes);
         }),
     );
 });

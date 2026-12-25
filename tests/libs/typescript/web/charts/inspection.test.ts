@@ -5,7 +5,7 @@ import { lineY } from '@tanstack/charts/line';
 import { scaleBand } from '@tanstack/charts/scales/band';
 import { scaleLinear } from '@tanstack/charts/scales/linear';
 import { createChartScene, defineChart } from '@tanstack/charts/scene';
-import { Array, Function, Option, Schema } from 'effect';
+import { Array, Function, MutableRef, Option, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -64,6 +64,30 @@ it('walks the readings inside the plot alone, where a line goes on past both end
         stops.map(({ value }) => value),
         Array.range(10, 20),
     );
+});
+
+it('walks a chart of several lines in work that grows with its rows, never with their square', () => {
+    const walked = (count: number) => {
+        const reads = MutableRef.make(0);
+        const rows = Array.range(1, count).flatMap((day) => ['London', 'Tokyo'].map((market, index) => ({ day, market, price: day + index })));
+        const definition = defineChart({ marks: [lineY(rows, { x: 'day', y: 'price', z: 'market' })], scales: { x: { scale: scaleLinear }, y: { scale: scaleLinear } }, focus: 'group-x' });
+        const scene = createChartScene(definition, size);
+        const points = scene.points.map((point) => ({
+            ...point,
+            get x() {
+                MutableRef.increment(reads);
+                return point.x;
+            },
+        }));
+        const { stops } = new ChartInspection({ ...scene, points }, definition, { extensions: new Set(), positions: Function.constant([]) });
+        assert.deepStrictEqual(
+            stops.map(({ value, points: read }) => ({ value, markets: new Set(read.map(({ group }) => group)) })),
+            Array.range(1, count).map((value) => ({ value, markets: new Set(['London', 'Tokyo']) })),
+        );
+        return MutableRef.get(reads);
+    };
+
+    assert.isAtMost(walked(400) / walked(100), (4 * Math.log(400)) / Math.log(100));
 });
 
 it.prop(

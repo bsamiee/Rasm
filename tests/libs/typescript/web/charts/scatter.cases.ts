@@ -32,6 +32,7 @@ const ScatterCases = Case.make(
         symbols: { props: { data: { rows: samples(60) }, label: 'Latency by load' } },
         canvas: { props: { data: { rows: samples(3000) }, label: 'Latency by load' } },
         fewOnCanvas: { props: { data: { rows: samples(12) }, label: 'Latency by load', markBudget: 5 } },
+        zoomed: { props: { data: { rows: [{ load: 40, latency: 50, region: 'East' }, ...samples(3000)], window: [40, 60] as const }, label: 'Latency by load' } },
         few: { props: { data: { rows: samples(12) }, label: 'Latency by load' } },
         persian: { props: { data: { rows: samples(60) }, label: 'تأخیر بر حسب بار', locale: new Intl.Locale('fa') } },
     },

@@ -1,6 +1,6 @@
 import { dirname, join } from 'node:path';
 import { globWithWorkspaceContext } from '@nx/devkit/internal';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Effect, FileSystem } from 'effect';
 import type { AfterAllProjectsVersioned } from 'nx/release';
 import { Runtime } from '#/runtime';
@@ -19,7 +19,7 @@ const updateLocks =
                       const changedFiles = yield* Effect.filter(Array.dedupe(locks), (lock) => {
                           const file = join(root, lock);
                           const text = fs.readFileString(file);
-                          return Effect.zipWith(text, Effect.andThen(run(command, { cwd: dirname(file) }), text), (before, after) => before !== after);
+                          return Effect.zipWith(text, Effect.andThen(runProcess(command, { cwd: dirname(file) }), text), (before, after) => before !== after);
                       });
                       return { changedFiles, deletedFiles: [] };
                   }),

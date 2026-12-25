@@ -35,7 +35,7 @@ class TextSegmentation extends Data.Class<{ readonly text: string; readonly loca
         const numerals = [...text.matchAll(NUMERAL)].map(({ 0: numeral, index }) => ({ start: index, text: numeral, kind: 'numeral' }) as const);
         const ends = [0, ...numerals.map(({ start, text: numeral }) => start + numeral.length)];
         const between = Array.zip(ends, [...numerals.map(({ start }) => start), text.length]).map(([start, end]) => wordsIn(text.slice(start, end), start, locale));
-        return new TextSegmentation({ text, locale, words: between.flatMap((words, at) => [...words, ...numerals.slice(at, at + 1)]) });
+        return new TextSegmentation({ text, locale, words: between.flatMap((words, index) => [...words, ...numerals.slice(index, index + 1)]) });
     };
 
     letters({ start, text, kind }: Word): readonly Span[] {
@@ -44,33 +44,39 @@ class TextSegmentation extends Data.Class<{ readonly text: string; readonly loca
 
     match(
         next: TextSegmentation,
-        { unit = 'grapheme', numerals = 'roll', trend = 'value', turns = 0, reach = Infinity }: { readonly unit?: 'grapheme' | 'word' | undefined; readonly numerals?: 'roll' | 'text' | undefined; readonly trend?: Trend | undefined; readonly turns?: number | undefined; readonly reach?: number | undefined } = {},
+        {
+            unit = 'grapheme',
+            numerals = 'roll',
+            trend = 'value',
+            turns = 0,
+            maximumLetters = Infinity,
+        }: { readonly unit?: 'grapheme' | 'word' | undefined; readonly numerals?: 'roll' | 'text' | undefined; readonly trend?: Trend | undefined; readonly turns?: number | undefined; readonly maximumLetters?: number | undefined } = {},
     ): { readonly after: readonly (Unit & { readonly from: Option.Option<Span> })[]; readonly left: readonly Unit[] } {
         const isRolled = (left: Word, right: Word) => numerals === 'roll' && left.kind === 'numeral' && right.kind === 'numeral';
-        const { kept, gaps } = align(this.words.filter(isInked), next.words.filter(isInked), (left, right) => left.text === right.text || isRolled(left, right));
+        const { matches, gaps } = align(this.words.filter(isInked), next.words.filter(isInked), (left, right) => left.text === right.text || isRolled(left, right));
         const travelled = travel(
-            gaps.flatMap(({ olds }) => olds),
-            gaps.flatMap(({ news }) => news),
+            gaps.flatMap(({ removed }) => removed),
+            gaps.flatMap(({ added }) => added),
         );
         const moved = new Set(travelled.flat());
-        const rest = gaps.map(({ olds, news }) => ({ olds: olds.filter((word) => !moved.has(word)), news: news.filter((word) => !moved.has(word)) }));
-        const isShort = (words: readonly Word[]) => unit === 'grapheme' && Number.sumAll(words.map(({ text }) => text.length)) <= reach;
-        const alike = rest.filter(({ olds, news }) => isShort(olds) && isShort(news)).flatMap(({ olds, news }) => likeness(lettersOf(this, olds), lettersOf(next, news)));
-        const paired = Array.appendAll(kept, travelled);
+        const rest = gaps.map(({ removed, added }) => ({ removed: removed.filter((word) => !moved.has(word)), added: added.filter((word) => !moved.has(word)) }));
+        const isShort = (words: readonly Word[]) => unit === 'grapheme' && Number.sumAll(words.map(({ text }) => text.length)) <= maximumLetters;
+        const matchedLetters = rest.filter(({ removed, added }) => isShort(removed) && isShort(added)).flatMap(({ removed, added }) => likeness(lettersOf(this, removed), lettersOf(next, added)));
+        const matchedWords = Array.appendAll(matches, travelled);
         const isEqual = ([from, to]: readonly [Span, Span]) => from.text === to.text;
-        const changed = paired.filter((pair) => !isEqual(pair));
+        const changed = matchedWords.filter((pair) => !isEqual(pair));
         const wheels = roll(this, next, changed, { trend, turns });
-        const fine = new Set([...changed.flat(), ...rest.filter(({ olds, news }) => isShort(olds) && isShort(news)).flatMap(({ olds, news }) => [...olds, ...news])]);
-        const sources = new Map([...paired.filter(isEqual), ...alike, ...wheels.flatMap(({ from, to }) => (from === undefined || to === undefined ? [] : [[from, to] as const]))].map(([from, to]) => [to.start, from]));
-        const held = new Set([...sources.values()].map(({ start }) => start));
+        const splitWords = new Set([...changed.flat(), ...rest.filter(({ removed, added }) => isShort(removed) && isShort(added)).flatMap(({ removed, added }) => [...removed, ...added])]);
+        const sources = new Map([...matchedWords.filter(isEqual), ...matchedLetters, ...wheels.flatMap(({ from, to }) => (from === undefined || to === undefined ? [] : [[from, to] as const]))].map(([from, to]) => [to.start, from]));
+        const matchedStarts = new Set([...sources.values()].map(({ start }) => start));
         const unitsOf = (side: TextSegmentation, end: 'from' | 'to') => {
             const wheelAt = new Map(wheels.flatMap((wheel) => Array.fromNullishOr(wheel[end]).map(({ start }) => [start, wheel] as const)));
             return side.words
                 .filter(isInked)
-                .flatMap((word) => (fine.has(word) ? graphemesOf(side, word) : [word]))
+                .flatMap((word) => (splitWords.has(word) ? graphemesOf(side, word) : [word]))
                 .map(({ start, text }) => ({ start, text, steps: wheelAt.get(start)?.steps ?? 0, faces: wheelAt.get(start)?.faces ?? DECIMAL_FACES }));
         };
-        return { after: unitsOf(next, 'to').map((each) => ({ ...each, from: Option.fromUndefinedOr(sources.get(each.start)) })), left: unitsOf(this, 'from').filter(({ start }) => !held.has(start)) };
+        return { after: unitsOf(next, 'to').map((each) => ({ ...each, from: Option.fromUndefinedOr(sources.get(each.start)) })), left: unitsOf(this, 'from').filter(({ start }) => !matchedStarts.has(start)) };
     }
 }
 
@@ -101,56 +107,56 @@ const graphemesOf = ({ locale }: TextSegmentation, { text, start }: Word) => cut
 
 const kindOf = (text: string): Word['kind'] => KINDS.find(({ holds }) => holds.test(text))?.kind ?? 'space';
 
-const wordsIn = (text: string, start: number, locale: string): readonly Word[] => cut(segmentersOf(locale).word, text, start).flatMap((word) => Array.mapAccum(word.text.split(HUMP), word.start, (at, part) => [at + part.length, { start: at, text: part, kind: kindOf(part) }])[1]);
+const wordsIn = (text: string, start: number, locale: string): readonly Word[] => cut(segmentersOf(locale).word, text, start).flatMap((word) => Array.mapAccum(word.text.split(HUMP), word.start, (index, part) => [index + part.length, { start: index, text: part, kind: kindOf(part) }])[1]);
 
 const isInked = ({ kind }: Word) => kind !== 'space';
 
 // --- [MATCHING]
 
-const align = <A>(olds: readonly A[], news: readonly A[], isSame: (left: A, right: A) => boolean) => {
-    const [, regions] = Array.mapAccum(TextDiff.diffWith(isSame)(olds, news), { from: 0, to: 0 }, ({ from, to }, { _tag, items: { length } }) => {
+const align = <A>(removed: readonly A[], added: readonly A[], isSame: (left: A, right: A) => boolean) => {
+    const [, regions] = Array.mapAccum(TextDiff.diffWith(isSame)(removed, added), { from: 0, to: 0 }, ({ from, to }, { _tag, items: { length } }) => {
         const end = { from: from + (_tag === 'Insert' ? 0 : length), to: to + (_tag === 'Delete' ? 0 : length) };
-        return [end, { isKept: _tag === 'Equal', olds: olds.slice(from, end.from), news: news.slice(to, end.to) }];
+        return [end, { isEqual: _tag === 'Equal', removed: removed.slice(from, end.from), added: added.slice(to, end.to) }];
     });
-    const changed = Array.match(regions, { onEmpty: () => [], onNonEmpty: Array.groupWith((left, right) => !(left.isKept || right.isKept)) }).filter(([{ isKept }]) => !isKept);
-    return { kept: regions.filter(({ isKept }) => isKept).flatMap((region) => Array.zip(region.olds, region.news)), gaps: changed.map((run) => ({ olds: run.flatMap((region) => region.olds), news: run.flatMap((region) => region.news) })) };
+    const changed = Array.match(regions, { onEmpty: () => [], onNonEmpty: Array.groupWith((left, right) => !(left.isEqual || right.isEqual)) }).filter(([{ isEqual }]) => !isEqual);
+    return { matches: regions.filter(({ isEqual }) => isEqual).flatMap((region) => Array.zip(region.removed, region.added)), gaps: changed.map((run) => ({ removed: run.flatMap((region) => region.removed), added: run.flatMap((region) => region.added) })) };
 };
 
-const travel = (olds: readonly Word[], news: readonly Word[]) => {
+const travel = (removed: readonly Word[], added: readonly Word[]) => {
     const single = (words: readonly Word[]) =>
         Map.groupBy(
             words.filter(({ kind }) => kind !== 'mark'),
             ({ text }) => text,
         );
-    const goals = single(news);
-    return [...single(olds)].flatMap(([text, [from, ...others]]) => {
+    const goals = single(added);
+    return [...single(removed)].flatMap(([text, [from, ...others]]) => {
         const [to, ...further] = goals.get(text) ?? [];
         return from !== undefined && to !== undefined && others.length + further.length === 0 ? [[from, to] as const] : [];
     });
 };
 
-const lettersOf = (side: TextSegmentation, words: readonly Word[]) => words.flatMap((word) => graphemesOf(side, word).map((letter) => ({ ...letter, word }))).map((letter, at) => ({ ...letter, at }));
+const lettersOf = (side: TextSegmentation, words: readonly Word[]) => words.flatMap((word) => graphemesOf(side, word).map((letter) => ({ ...letter, word }))).map((letter, index) => ({ ...letter, index }));
 
-const likeness = (olds: ReturnType<typeof lettersOf>, news: ReturnType<typeof lettersOf>) => {
-    const { kept } = align(olds, news, (left, right) => left.text === right.text);
+const likeness = (removed: ReturnType<typeof lettersOf>, added: ReturnType<typeof lettersOf>) => {
+    const { matches } = align(removed, added, (left, right) => left.text === right.text);
     const isMajority = (count: number, left: number, right: number) => count * 2 >= Math.max(left, right);
-    const sizes = Map.groupBy([...olds, ...news], ({ word }) => word);
+    const sizes = Map.groupBy([...removed, ...added], ({ word }) => word);
     const sizeOf = (word: Word) => sizes.get(word)?.length ?? 0;
-    const shared = Map.groupBy(kept, ([from, to]) => `${from.word.start}:${to.word.start}`);
-    const alike = isMajority(kept.length, olds.length, news.length) ? kept : [...shared.values()].filter(([first, ...others]) => first !== undefined && isMajority(others.length + 1, sizeOf(first[0].word), sizeOf(first[1].word))).flat();
-    const goals = new Map(alike);
-    const joinedTo = (letters: typeof olds, { at, word }: (typeof olds)[number], step: number) =>
-        Option.fromUndefinedOr(letters[at + step]).pipe(
+    const shared = Map.groupBy(matches, ([from, to]) => `${from.word.start}:${to.word.start}`);
+    const matchedLetters = isMajority(matches.length, removed.length, added.length) ? matches : [...shared.values()].filter(([first, ...others]) => first !== undefined && isMajority(others.length + 1, sizeOf(first[0].word), sizeOf(first[1].word))).flat();
+    const goals = new Map(matchedLetters);
+    const joinedTo = (letters: typeof removed, { index, word }: (typeof removed)[number], step: number) =>
+        Option.fromUndefinedOr(letters[index + step]).pipe(
             Option.filter((letter) => letter.word === word && JOINED.test(letter.text)),
             Option.getOrUndefined,
         );
-    const isShaped = ([from, to]: (typeof alike)[number]) =>
+    const isShaped = ([from, to]: (typeof matchedLetters)[number]) =>
         !JOINED.test(from.text) ||
         [-1, 1].every((step) => {
-            const beside = joinedTo(olds, from, step);
-            return joinedTo(news, to, step) === (beside === undefined ? undefined : goals.get(beside));
+            const beside = joinedTo(removed, from, step);
+            return joinedTo(added, to, step) === (beside === undefined ? undefined : goals.get(beside));
         });
-    return alike.filter(isShaped);
+    return matchedLetters.filter(isShaped);
 };
 
 // --- [NUMERALS]
@@ -167,37 +173,37 @@ const pointOf = (numeral: string, decimals: ReadonlySet<string>) => {
 const placesOf = (side: TextSegmentation, numeral: Word) => {
     const { text, start } = numeral;
     const point = pointOf(text, segmentersOf(side.locale).decimals);
-    const placed = graphemesOf(side, numeral).map((letter) => {
-        const at = letter.start - start;
-        const place = at < point ? digitsIn(text.slice(at + letter.text.length, point)) : -digitsIn(text.slice(point, at + letter.text.length));
+    const digits = graphemesOf(side, numeral).map((letter) => {
+        const offset = letter.start - start;
+        const place = offset < point ? digitsIn(text.slice(offset + letter.text.length, point)) : -digitsIn(text.slice(point, offset + letter.text.length));
         return { ...letter, place: digitsIn(letter.text) > 0 ? place : place - 0.5, face: globalThis.Number(Digits.fold(letter.text)) };
     });
     return {
-        at: new Map(placed.map((letter) => [letter.place, letter])),
-        upTo: (place: number) => globalThis.Number(Digits.fold(placed.flatMap((letter) => (globalThis.Number.isInteger(letter.place) && letter.place >= place ? [letter.text] : [])).join('')) || '0'),
+        letters: new Map(digits.map((letter) => [letter.place, letter])),
+        upTo: (place: number) => globalThis.Number(Digits.fold(digits.flatMap((letter) => (globalThis.Number.isInteger(letter.place) && letter.place >= place ? [letter.text] : [])).join('')) || '0'),
         value: globalThis.Number(`${Digits.fold(text.slice(0, point).replaceAll(/\P{Nd}/gv, ''))}.${Digits.fold(text.slice(point + 1))}`),
     };
 };
 
 const roll = (before: TextSegmentation, after: TextSegmentation, numerals: readonly (readonly [Word, Word])[], { trend, turns }: { readonly trend: Trend; readonly turns: number }) => {
-    const compared = numerals.toSorted(([, left], [, right]) => left.start - right.start).map(([from, to]) => ({ from, to, olds: placesOf(before, from), news: placesOf(after, to), isSexagesimal: after.text.at(to.start - 1) === ':' }));
-    const [, directed] = Array.mapAccum(compared, { end: 0, direction: 0 }, (previous, numeral) => {
-        const direction = /\s/v.test(after.text.slice(previous.end, numeral.to.start)) || previous.direction === 0 ? Math.sign(numeral.news.value - numeral.olds.value) : previous.direction;
+    const pairs = numerals.toSorted(([, left], [, right]) => left.start - right.start).map(([from, to]) => ({ from, to, previousPlaces: placesOf(before, from), nextPlaces: placesOf(after, to), isSexagesimal: after.text.at(to.start - 1) === ':' }));
+    const [, directedPairs] = Array.mapAccum(pairs, { end: 0, direction: 0 }, (previous, numeral) => {
+        const direction = /\s/v.test(after.text.slice(previous.end, numeral.to.start)) || previous.direction === 0 ? Math.sign(numeral.nextPlaces.value - numeral.previousPlaces.value) : previous.direction;
         return [
             { end: numeral.to.start + numeral.to.text.length, direction },
             { ...numeral, direction: { value: direction, up: 1, down: -1, nearest: 0 }[trend] },
         ];
     });
-    return directed.flatMap(({ olds, news, direction, isSexagesimal }) =>
-        [...new Set([...olds.at.keys(), ...news.at.keys()])].flatMap((place) => {
-            const from = olds.at.get(place);
-            const to = news.at.get(place);
+    return directedPairs.flatMap(({ previousPlaces, nextPlaces, direction, isSexagesimal }) =>
+        [...new Set([...previousPlaces.letters.keys(), ...nextPlaces.letters.keys()])].flatMap((place) => {
+            const from = previousPlaces.letters.get(place);
+            const to = nextPlaces.letters.get(place);
             const old = from?.face ?? 0;
             const face = to?.face ?? 0;
             const faces = isSexagesimal && place === 1 && Math.max(old, face) < SEXAGESIMAL_TENS ? SEXAGESIMAL_TENS : DECIMAL_FACES;
             const forward = Number.remainder(face - old + faces, faces);
             const goesBack = direction < 0 || (direction === 0 && forward > faces / 2);
-            const passed = Math.floor(Math.abs(news.upTo(place) - olds.upTo(place)) / faces);
+            const passed = Math.floor(Math.abs(nextPlaces.upTo(place) - previousPlaces.upTo(place)) / faces);
             const wheel = { from, to, faces, steps: (goesBack && forward > 0 ? forward - faces : forward) + direction * faces * Math.min(turns, passed) };
             const separator = { ...wheel, steps: 0 };
             const crossed =

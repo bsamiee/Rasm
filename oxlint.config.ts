@@ -313,6 +313,7 @@ export default defineConfig({
         'unicorn/prefer-query-selector': 'off',
         'unicorn/prefer-spread': 'off',
         'unicorn/relative-url-style': 'off',
+        'unicorn/require-post-message-target-origin': 'off',
         'unicorn/throw-new-error': 'off',
     },
 
@@ -350,7 +351,7 @@ export default defineConfig({
                 'unicorn/prefer-string-replace-all': 'off',
             },
         },
-        { files: ['**/*.worker.ts'], rules: { 'taraz/no-reexport': 'off', 'unicorn/prefer-blob-reading-methods': 'off', 'unicorn/require-post-message-target-origin': 'off' } },
+        { files: ['**/*.worker.ts'], rules: { 'taraz/no-reexport': 'off', 'unicorn/prefer-blob-reading-methods': 'off' } },
         { files: ['**/*.d.ts'], rules: { 'import/unambiguous': 'off' } },
         { files: ['**/plugins/claude/*/hooks/**/*.ts', '**/plugins/claude/*/skills/*/templates/*.ts', '**/plugins/claude/*/skills/*/scripts/*/hooks/*.js', '**/libs/typescript/ai/claude-mods/**/*.ts'], rules: { 'func-style': 'off', 'node/callback-return': 'off', 'unicorn/catch-error-name': 'off' } },
         { files: ['tests/**/*.ts'], rules: { 'taraz/no-async-function': 'off' } },

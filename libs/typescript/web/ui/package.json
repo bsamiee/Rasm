@@ -15,18 +15,37 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./announcer": "./announcer.ts",
         "./appearance/preference": "./appearance/preference.ts",
+        "./appearance/theme-document": "./appearance/theme-document.ts",
+        "./appearance/theme-editor": "./appearance/theme-editor.ts",
+        "./code/block": "./code/block.ts",
+        "./code/diff": "./code/diff.ts",
+        "./code/editor": "./code/editor.ts",
+        "./code/highlighter": "./code/highlighter.ts",
+        "./code/line": "./code/line.ts",
         "./collection/action-menu": "./collection/action-menu.ts",
         "./collection/focus-strip": "./collection/focus-strip.ts",
         "./collection/listbox": "./collection/listbox.ts",
         "./collection/reorderable": "./collection/reorderable.ts",
+        "./commands/palette": "./commands/palette.ts",
+        "./commands/registry": "./commands/registry.ts",
         "./decorate": "./decorate.ts",
         "./display/avatar": "./display/avatar.ts",
+        "./display/badge": "./display/badge.ts",
         "./display/icon": "./display/icon.ts",
+        "./display/list-item": "./display/list-item.ts",
+        "./display/prose": "./display/prose.ts",
+        "./display/shortcut": "./display/shortcut.ts",
         "./errors": "./errors.ts",
+        "./feedback/page-badge": "./feedback/page-badge.ts",
+        "./feedback/progress": "./feedback/progress.ts",
+        "./feedback/steps": "./feedback/steps.ts",
         "./form/choice": "./form/choice.ts",
         "./form/error-summary": "./form/error-summary.ts",
         "./form/field": "./form/field.ts",
+        "./input/field": "./input/field.ts",
+        "./input/one-time-code": "./input/one-time-code.ts",
         "./interaction/carousel": "./interaction/carousel.ts",
         "./interaction/resize": "./interaction/resize.ts",
         "./interaction/spatial-navigation": "./interaction/spatial-navigation.ts",
@@ -35,19 +54,28 @@
         "./navigation/app-shell": "./navigation/app-shell.ts",
         "./navigation/section-nav": "./navigation/section-nav.ts",
         "./navigation/skip-link": "./navigation/skip-link.ts",
+        "./overflow": "./overflow.ts",
         "./overlay/dialog": "./overlay/dialog.ts",
         "./overlay/host": "./overlay/host.ts",
         "./overlays/toasts": "./overlays/toasts.ts",
         "./popup": "./popup.ts",
+        "./panes/split-view": "./panes/split-view.ts",
+        "./panes/workbench": "./panes/workbench.ts",
+        "./panes/workbench-layout": "./panes/workbench-layout.ts",
         "./preference": "./preference.ts",
         "./styles/base.css": "./styles/base.css",
+        "./styles/code.css": "./styles/code.css",
         "./styles/collection.css": "./styles/collection.css",
+        "./styles/commands.css": "./styles/commands.css",
         "./styles/display.css": "./styles/display.css",
+        "./styles/feedback.css": "./styles/feedback.css",
         "./styles/form.css": "./styles/form.css",
+        "./styles/input.css": "./styles/input.css",
         "./styles/interaction.css": "./styles/interaction.css",
         "./styles/navigation.css": "./styles/navigation.css",
         "./styles/overlay.css": "./styles/overlay.css",
         "./styles/overlays.css": "./styles/overlays.css",
+        "./styles/panes.css": "./styles/panes.css",
         "./styles/parts.css": "./styles/parts.css",
         "./styles/reset.css": "./styles/reset.css",
         "./styles/surface.css": "./styles/surface.css",
@@ -60,33 +88,86 @@
         "@rasm/errors": "workspace:*",
         "@rasm/iconography": "workspace:*",
         "@rasm/intl": "workspace:*",
+        "@rasm/records": "workspace:*",
+        "@rasm/search": "workspace:*",
         "@rasm/web-interaction": "workspace:*",
         "@rasm/web-motion": "workspace:*",
         "@rolldown/pluginutils": "catalog:",
+        "@tanstack/hotkeys": "catalog:",
         "lightningcss": "catalog:",
         "motion-dom": "catalog:",
         "utopia-core": "catalog:"
     },
     "devDependencies": {
+        "@codemirror/autocomplete": "catalog:",
+        "@codemirror/commands": "catalog:",
+        "@codemirror/language": "catalog:",
+        "@codemirror/search": "catalog:",
+        "@codemirror/state": "catalog:",
+        "@codemirror/view": "catalog:",
         "@rasm/color": "workspace:*",
         "@rasm/typesetting": "workspace:*",
+        "@shikijs/core": "catalog:",
+        "@shikijs/engine-javascript": "catalog:",
+        "@shikijs/primitive": "catalog:",
         "@types/node": "catalog:",
+        "anser": "catalog:",
         "effect": "catalog:",
         "lucide": "catalog:",
         "vite": "catalog:"
     },
     "peerDependencies": {
+        "@codemirror/autocomplete": "catalog:peers",
+        "@codemirror/commands": "catalog:peers",
+        "@codemirror/language": "catalog:peers",
+        "@codemirror/search": "catalog:peers",
+        "@codemirror/state": "catalog:peers",
+        "@codemirror/view": "catalog:peers",
         "@rasm/color": "workspace:^",
         "@rasm/typesetting": "workspace:^",
+        "@shikijs/core": "catalog:peers",
+        "@shikijs/engine-javascript": "catalog:peers",
+        "@shikijs/primitive": "catalog:peers",
+        "anser": "catalog:peers",
         "effect": "catalog:peers",
         "lucide": "catalog:peers",
         "vite": "catalog:peers"
     },
     "peerDependenciesMeta": {
+        "@codemirror/autocomplete": {
+            "optional": true
+        },
+        "@codemirror/commands": {
+            "optional": true
+        },
+        "@codemirror/language": {
+            "optional": true
+        },
+        "@codemirror/search": {
+            "optional": true
+        },
+        "@codemirror/state": {
+            "optional": true
+        },
+        "@codemirror/view": {
+            "optional": true
+        },
         "@rasm/color": {
             "optional": true
         },
         "@rasm/typesetting": {
+            "optional": true
+        },
+        "@shikijs/core": {
+            "optional": true
+        },
+        "@shikijs/engine-javascript": {
+            "optional": true
+        },
+        "@shikijs/primitive": {
+            "optional": true
+        },
+        "anser": {
             "optional": true
         },
         "lucide": {

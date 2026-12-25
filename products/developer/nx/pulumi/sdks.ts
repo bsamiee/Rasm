@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Effect, Record } from 'effect';
 import { PulumiProject } from '#/project';
 
@@ -12,7 +12,7 @@ export default ({ packages }: { readonly packages: typeof PulumiProject.Packages
                 Record.toEntries(packages),
                 ([name, { source, version, parameters = [] }]) => {
                     const output = join(stage, PulumiProject.sdks, name);
-                    return Effect.andThen(run(['pulumi', 'package', 'gen-sdk', `${source}@${version}`, '--language', PulumiProject.language, '--local', '--out', output, '--', ...parameters], { cwd: stage }), run(['node', '--run', 'postinstall'], { cwd: join(output, PulumiProject.language) }));
+                    return Effect.andThen(runProcess(['pulumi', 'package', 'gen-sdk', `${source}@${version}`, '--language', PulumiProject.language, '--local', '--out', output, '--', ...parameters], { cwd: stage }), runProcess(['node', '--run', 'postinstall'], { cwd: join(output, PulumiProject.language) }));
                 },
                 { concurrency: 'unbounded', discard: true },
             ),

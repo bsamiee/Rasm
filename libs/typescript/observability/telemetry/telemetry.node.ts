@@ -1,4 +1,3 @@
-import { homedir } from 'node:os';
 import { dirname, join, parse } from 'node:path';
 import process, { type ProcessEventMap } from 'node:process';
 import { layerNodeHttp } from '@effect/platform-node/NodeHttpClient';
@@ -8,7 +7,6 @@ import {
     Array,
     Cause,
     Config,
-    ConfigProvider,
     Context,
     Deferred,
     type Duration,
@@ -76,8 +74,6 @@ type NodeOptions = Omit<SharedOptions, 'resource' | 'loggers'> & {
 const LogTarget = Schema.Trim.pipe(Schema.decode(SchemaTransformation.toLowerCase()), Schema.decodeTo(Schema.Literals(['file', 'stderr'])));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const isInterrupted = (exit: Exit.Exit<unknown, unknown>) => exit.pipe(Exit.getCause, Option.exists(Cause.hasInterruptsOnly));
 
 const logDirectory = (serviceName: string) => {
     const directories = UserDirectories.make();
@@ -183,7 +179,7 @@ const reportEnd = Effect.fnUntraced(function* (path: Option.Option<string>, refu
             Effect.transposeOption,
         ),
     );
-    yield* Effect.addFinalizer((exit) => (isInterrupted(exit) ? Effect.logInfo('process interrupted') : Effect.void));
+    yield* Effect.addFinalizer((exit) => (exit.pipe(Exit.getCause, Option.exists(Cause.hasInterruptsOnly)) ? Effect.logInfo('process interrupted') : Effect.void));
     yield* LogRecord.warnRefused(refused);
 });
 
@@ -250,9 +246,6 @@ const NodeTelemetry = {
             }),
         ),
     logDirectory,
-    configProvider: (name: string, ...preferences: readonly ConfigProvider.ConfigProvider[]) =>
-        Array.reduce([...preferences, ConfigProvider.constantCase(ConfigProvider.fromEnv()), ConfigProvider.fromUnknown(Struct.Record(['HOME', 'USERPROFILE'], homedir()))], ConfigProvider.fromEnv().pipe(ConfigProvider.nested(name), ConfigProvider.constantCase), (chain, next) => ConfigProvider.orElse(chain, next)),
-    teardown: ((exit, onExit) => (isInterrupted(exit) ? onExit(0) : Runtime.defaultTeardown(exit, onExit))) satisfies Runtime.Teardown,
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

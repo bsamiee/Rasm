@@ -14,11 +14,11 @@ import { Portfolio } from '#/model/portfolio';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const entryRemoval = Labels.confirm('Remove entry');
+const removeConfirmation = Labels.confirm('Remove entry');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const EntryList = Reorderable.of({ item: Schema.toType(Portfolio.Entry), key: Struct.get('id'), label: Labels.entryTitle });
+const EntryList = Reorderable.of({ item: Schema.toType(Portfolio.Entry), key: Struct.get('id'), label: Portfolio.Entry.label });
 
 const KindChoice = Choice.of(Portfolio.Entry.fields.kind);
 
@@ -46,8 +46,8 @@ const Entries = {
                 return h.div.children(
                     chosen.length > 0
                         ? list.actions(h.div.attr('data-row', '')).children(
-                              list.move(h.button.class('icon-button').attr('data-center', ''), 'earlier').children(Icon(h, { key: 'entries-earlier', props: { icon: ArrowUp } })),
-                              list.move(h.button.class('icon-button').attr('data-center', ''), 'later').children(Icon(h, { key: 'entries-later', props: { icon: ArrowDown } })),
+                              list.move(h.button.class('icon-button').attr('data-center', ''), 'earlier').children(Icon(h, ArrowUp)),
+                              list.move(h.button.class('icon-button').attr('data-center', ''), 'later').children(Icon(h, ArrowDown)),
                               list.moveTo(h.select.class('sequence-position').attr('data-field-control', '')).children(list.positions.map((at) => list.position(h.option.key(`${at}`), at))),
                               Button(h, { props: { disabled: isLocked(new Set(chosen)) }, onPress: onRemove(removal, chosen) })
                                   .class('button', 'button-ghost')
@@ -58,11 +58,8 @@ const Entries = {
                         entries.map((item) =>
                             list.row({ element: h.div.class('sequence-row'), item }).children(
                                 list.cell(h.div.class('sequence-cell'), item, 0).children(
-                                    list.select(h, {
-                                        item,
-                                        view: (checkbox) => checkbox.root(h.button.class('editor-checkbox', 'sequence-checkbox').attr('data-row', '')).children(checkbox.indicator(h.span.class('checkbox-box').attr('data-center', '')).children(Icon(h, { key: `entry-select-${item.id}`, props: { icon: Check } }))),
-                                    }),
-                                    list.handle({ element: h.button.class('sequence-handle').attr('data-center', ''), item }).children(Icon(h, { key: `entry-handle-${item.id}`, props: { icon: GripVertical } })),
+                                    list.select(h, { item, view: (checkbox) => checkbox.root(h.button.class('editor-checkbox', 'sequence-checkbox').attr('data-row', '')).children(checkbox.indicator(h.span.class('checkbox-box').attr('data-center', '')).children(Icon(h, Check))) }),
+                                    list.handle({ element: h.button.class('sequence-handle').attr('data-center', ''), item }).children(Icon(h, GripVertical)),
                                     h.div
                                         .class('entry-row')
                                         .attr('data-row', 'between')
@@ -70,10 +67,10 @@ const Entries = {
                                             Button(h, { element: h.button.ref(rowRef.at(item.id)), onPress: onSelect(item.id) })
                                                 .class('entry-open')
                                                 .attr('aria-pressed', `${last === item.id}`)
-                                                .children(Labels.entryTitle(item), h.span.class('meta', 'meta-line').children(Labels.format.count(item.compositions.length, { one: 'composition', other: 'compositions' }))),
-                                            Button(h, { props: { disabled: isLocked(new Set([item.id])) }, onPress: onRemove(entryRemoval, [item.id]) })
+                                                .children(Portfolio.Entry.label(item), h.span.class('meta', 'meta-line').children(Labels.format.count(item.compositions.length, { one: 'composition', other: 'compositions' }))),
+                                            Button(h, { props: { disabled: isLocked(new Set([item.id])) }, onPress: onRemove(removeConfirmation, [item.id]) })
                                                 .class('button', 'button-ghost')
-                                                .children(entryRemoval.title),
+                                                .children(removeConfirmation.title),
                                         ),
                                 ),
                             ),

@@ -69,7 +69,7 @@ const Lightbox = Html.component({
                 .attrs({ type: 'button', 'aria-label': name, 'data-media-lightbox-step': '' })
                 .disabled(target(by) === index)
                 .on('click', Message.Moved({ index: target(by) }))
-                .children(Icon(h, { key: name, props: { icon, directional: true } }));
+                .children(Icon(h, icon, { directional: true }));
         return OverlayDialog(h, {
             key: 'dialog',
             props: { open, title: label, presentation: 'fullscreen' },
@@ -116,24 +116,19 @@ const Lightbox = Html.component({
                                                   ),
                                       })
                                     : undefined,
-                                h.div.attrs({ 'data-media-lightbox-controls': '' }).children(
-                                    items.length > 1 ? [step(-1, text.previous, ChevronLeft), h.span.attr('role', 'status').children(builtin.position({ position: index + 1, count: items.length })), step(1, text.next, ChevronRight)] : undefined,
-                                    viewport.toolbar(h.div).children(
+                                h.div
+                                    .attrs({ 'data-media-lightbox-controls': '' })
+                                    .children(
+                                        items.length > 1 ? [step(-1, text.previous, ChevronLeft), h.span.attr('role', 'status').children(builtin.position({ position: index + 1, count: items.length })), step(1, text.next, ChevronRight)] : undefined,
                                         viewport
-                                            .zoomOut(h.button)
-                                            .attr('aria-label', viewport.labels.zoomOut)
-                                            .children(Icon(h, { key: 'zoom-out', props: { icon: Minus } })),
-                                        viewport
-                                            .reset(h.button)
-                                            .attr('aria-label', text.fit)
-                                            .children(Icon(h, { key: 'fit', props: { icon: Maximize } })),
-                                        viewport
-                                            .zoomIn(h.button)
-                                            .attr('aria-label', viewport.labels.zoomIn)
-                                            .children(Icon(h, { key: 'zoom-in', props: { icon: Plus } })),
+                                            .toolbar(h.div)
+                                            .children(
+                                                viewport.zoomOut(h.button).attr('aria-label', viewport.labels.zoomOut).children(Icon(h, Minus)),
+                                                viewport.reset(h.button).attr('aria-label', text.fit).children(Icon(h, Maximize)),
+                                                viewport.zoomIn(h.button).attr('aria-label', viewport.labels.zoomIn).children(Icon(h, Plus)),
+                                            ),
+                                        h.a.attrs({ href: current.src, rel: 'noreferrer', target: '_blank' }).children(text.original, Icon(h, ArrowUpRight)),
                                     ),
-                                    h.a.attrs({ href: current.src, rel: 'noreferrer', target: '_blank' }).children(text.original, Icon(h, { key: 'original', props: { icon: ArrowUpRight } })),
-                                ),
                             );
                     },
                 }),

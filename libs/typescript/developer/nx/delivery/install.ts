@@ -2,8 +2,8 @@ import { constants, type Dirent } from 'node:fs';
 import { chmod, cp, lstat, readdir } from 'node:fs/promises';
 import { type } from 'node:os';
 import process, { pid } from 'node:process';
-import { run } from '@rasm/process/child/run';
-import { systemError } from '@rasm/process/posix/errno';
+import { runProcess } from '@rasm/process/run';
+import { systemError } from '@rasm/process/system-error';
 import { Array, Effect, Exit, FileSystem, Option, Path, PathFilter, PlatformError, Predicate, Result, Struct } from 'effect';
 import { Runtime } from '#/runtime';
 import { NxWorkspace } from '#/workspace';
@@ -16,7 +16,7 @@ const STAGING = /^\.nx-install-(?<owner>\d+)-/v;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const io = <A>(method: string, pathOrDescriptor: string, operation: () => Promise<A>) => Effect.tryPromise({ try: operation, catch: (cause) => systemError({ module: 'FileSystem', method, pathOrDescriptor, cause }) });
+const io = <A>(method: string, pathOrDescriptor: string, operation: () => Promise<A>) => Effect.tryPromise({ try: operation, catch: systemError({ module: 'FileSystem', method, pathOrDescriptor }) });
 
 const own = Effect.fnUntraced(function* (folder: string, covers: (entry: Dirent) => boolean) {
     const { join } = yield* Path.Path;
@@ -74,7 +74,7 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
             const copied = Option.map(
                 from,
                 Effect.fnUntraced(function* (origin) {
-                    yield* Effect.uninterruptible(type() === 'Darwin' ? run(['/bin/cp', '-cpR', origin, artifact]) : io('cp', origin, () => cp(origin, artifact, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, mode: constants.COPYFILE_FICLONE })));
+                    yield* Effect.uninterruptible(type() === 'Darwin' ? runProcess(['/bin/cp', '-cpR', origin, artifact]) : io('cp', origin, () => cp(origin, artifact, { recursive: true, verbatimSymlinks: true, preserveTimestamps: true, mode: constants.COPYFILE_FICLONE })));
                     yield* unseal(folder);
                     yield* prepare?.(artifact, destination) ?? Effect.void;
                     return yield* io('lstat', artifact, () => lstat(artifact));

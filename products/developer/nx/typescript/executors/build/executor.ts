@@ -107,7 +107,7 @@ const build = executor.batch(
                                         },
                                     ];
                                 });
-                                return { ...stated, compiled, published: yield* Effect.fromNullishOr(pending.get(stated.id)) };
+                                return { ...stated, compiled, succeeded: yield* Effect.fromNullishOr(pending.get(stated.id)) };
                             }),
                         );
 
@@ -150,7 +150,7 @@ const build = executor.batch(
                         return Stream.fromIterable(planned).pipe(
                             Stream.mapEffect(
                                 Effect.fnUntraced(function* (plan) {
-                                    const { id, published } = plan;
+                                    const { id, succeeded } = plan;
                                     const verified = yield* Effect.forEach(
                                         (taskGraph?.dependencies[id] ?? []).flatMap((dependency) => Array.fromNullishOr(pending.get(dependency.id))),
                                         (held) => Deferred.await(held),
@@ -164,7 +164,7 @@ const build = executor.batch(
                                     });
                                     const results = verified.every(Function.identity) ? yield* slots.withPermit(run) : [];
                                     yield* Deferred.succeed(
-                                        published,
+                                        succeeded,
                                         results.some(({ result }) => result.success),
                                     );
                                     return results;

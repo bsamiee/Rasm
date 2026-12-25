@@ -1,5 +1,5 @@
-import { join } from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
+import { builtApp } from '@rasm/testing/built-app';
 import { ChromeExtension } from '@rasm/testing/playwright/chrome-extension';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -9,7 +9,7 @@ declare global {
 }
 
 class ToastPage {
-    static readonly test = ChromeExtension.test(join(import.meta.dirname, '../../../../../.artifacts/vite/@rasm/mezrab')).extend<{ readonly toast: ToastPage }>({ toast: ({ page, extension }, use) => use(new ToastPage(page, extension)) });
+    static readonly test = ChromeExtension.test(builtApp(import.meta.resolve('@rasm/mezrab/package.json')).outDir).extend<{ readonly toast: ToastPage }>({ toast: ({ page, extension }, use) => use(new ToastPage(page, extension)) });
 
     readonly #page: Page;
     readonly #extension: ChromeExtension;

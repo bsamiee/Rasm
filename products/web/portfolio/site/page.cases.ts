@@ -2,21 +2,21 @@ import { Layer, Option, Schema } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import { type Component, Router } from 'effect/ui';
 import { Case } from 'effect/ui/testing';
-import { Api } from '#/model/api';
 import { Asset } from '#/model/asset';
-import { Portfolio, PortfolioComposition } from '#/model/portfolio';
+import { Portfolio } from '#/model/portfolio';
 import { Site } from '#/site/page';
 import { SiteRoute } from '#/site/route';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const missing = Schema.decodeUnknownSync(Asset.cases.image)(Api.locate(Asset.Stored.cases.image.make({ id: Asset.Id.make('5e0d6c1b-2a3f-4b8e-9c7d-6f5a4b3c2d1e'), name: 'missing-cover.png', size: 1000, mime: 'image/png', width: 1200, height: 900 })));
+const missingCover = Schema.decodeSync(Asset.cases.image)({ id: '5e0d6c1b-2a3f-4b8e-9c7d-6f5a4b3c2d1e', kind: 'image', name: 'missing-cover.png', size: 1000, mime: 'image/png', width: 1200, height: 900 });
 const library = Portfolio.Entry.fields.id.make('7f1c2a4e-3b5d-4c6e-8f90-1a2b3c4d5e6f');
 const joints = Portfolio.Entry.fields.id.make('0a9b8c7d-6e5f-4a3b-9c2d-1e0f9a8b7c6d');
-const sheets = [PortfolioComposition.fields.id.make('3c1f0e52-8a47-4d19-b6c3-2e5d7a9f1b04'), PortfolioComposition.fields.id.make('9d2e4b61-5f38-4c07-a1d4-6b8c0e2f3a15')] as const;
-const drawing = Asset.Stored.cases.image.make({ id: Asset.Id.make('6f1c2a4e-3b5d-4c6e-8f90-1a2b3c4d5e6f'), name: 'harbour-section.png', size: 2048, mime: 'image/png', width: 1600, height: 1000 });
-const set = Asset.Stored.cases.pdf.make({
-    id: Asset.Id.make('a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d'),
+const sheets = [Portfolio.Composition.fields.id.make('3c1f0e52-8a47-4d19-b6c3-2e5d7a9f1b04'), Portfolio.Composition.fields.id.make('9d2e4b61-5f38-4c07-a1d4-6b8c0e2f3a15')] as const;
+const drawing = { id: '6f1c2a4e-3b5d-4c6e-8f90-1a2b3c4d5e6f', kind: 'image', name: 'harbour-section.png', size: 2048, mime: 'image/png', width: 1600, height: 1000 } as const;
+const set = {
+    id: 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d',
+    kind: 'pdf',
     name: 'drawing-set.pdf',
     size: 4096,
     mime: 'application/pdf',
@@ -24,8 +24,8 @@ const set = Asset.Stored.cases.pdf.make({
         { width: 842, height: 595, label: 'A-101' },
         { width: 800, height: 600 },
     ],
-});
-const film = Asset.Stored.cases.video.make({ id: Asset.Id.make('b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e'), name: 'walkthrough.mp4', size: 8192, mime: 'video/mp4', width: 1920, height: 1080 });
+} as const;
+const film = { id: 'b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e', kind: 'video', name: 'walkthrough.mp4', size: 8192, mime: 'video/mp4', width: 1920, height: 1080 } as const;
 
 const studio = {
     assets: {},
@@ -42,7 +42,7 @@ const studio = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeDocument = Schema.decodeSync(Portfolio.Data);
+const decodeDocument = Schema.decodeSync(Portfolio.Document);
 
 const at = (address: string, published: Component.Props<typeof Site>['published'], session: Component.Props<typeof Site>['session'] = 'signedOut') => ({
     props: { origin: 'https://studio.example', published, route: Option.getOrThrow(SiteRoute.parse(address)), session },
@@ -62,7 +62,7 @@ const SiteCases = Case.make(Site, {
     storedPlacements: at(
         '/',
         decodeDocument({
-            assets: { [drawing.id]: Api.locate(drawing), [set.id]: Api.locate(set), [film.id]: Api.locate(film) },
+            assets: { [drawing.id]: drawing, [set.id]: set, [film.id]: film },
             portfolio: {
                 hero: { kind: 'image', assetId: drawing.id, role: 'photograph', framing: { mode: 'cover', x: 20, y: 80 }, alt: 'Reading room' },
                 entries: [
@@ -88,10 +88,10 @@ const SiteCases = Case.make(Site, {
         }),
     ),
     carouselControls: at('/', {
-        assets: { [missing.id]: missing },
-        portfolio: Portfolio.make({ name: 'Studio Rasm', entries: [Portfolio.Entry.make({ id: library, kind: 'project', title: 'Harbour Library', compositions: sheets.map((id) => ({ id, scale: 'full', align: 'center', items: [{ kind: 'image', asset: missing, role: 'drawing' }] })) })] }),
+        assets: { [missingCover.id]: missingCover },
+        portfolio: Portfolio.make({ name: 'Studio Rasm', entries: [Portfolio.Entry.make({ id: library, kind: 'project', title: 'Harbour Library', compositions: sheets.map((id) => ({ id, scale: 'full', align: 'center', items: [{ kind: 'image', asset: missingCover, role: 'drawing' }] })) })] }),
     }),
-    unavailableCover: at('/', { assets: { [missing.id]: missing }, portfolio: Portfolio.make({ name: 'Studio Rasm', entries: [Portfolio.Entry.make({ id: library, kind: 'project', title: 'Harbour Library', cover: { kind: 'image', asset: missing, role: 'drawing' } })] }) }),
+    unavailableCover: at('/', { assets: { [missingCover.id]: missingCover }, portfolio: Portfolio.make({ name: 'Studio Rasm', entries: [Portfolio.Entry.make({ id: library, kind: 'project', title: 'Harbour Library', cover: { kind: 'image', asset: missingCover, role: 'drawing' } })] }) }),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

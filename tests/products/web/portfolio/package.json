@@ -6,6 +6,7 @@
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
+        "@rasm/object-storage": "workspace:*",
         "@rasm/portfolio": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@rasm/web-hosting": "workspace:*",
@@ -14,6 +15,7 @@
         "axe-core": "catalog:",
         "effect": "catalog:",
         "html-validate": "catalog:",
+        "miniflare": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:"
     },

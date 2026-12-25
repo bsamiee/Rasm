@@ -1,9 +1,10 @@
+import { inReadingOrder } from '@rasm/pdf/content/reading-order';
 import { PdfError } from '@rasm/pdf/errors';
 import { Recognition } from '@rasm/pdf/ocr/recognition';
 import { Recognizer } from '@rasm/pdf/ocr/recognizer';
 import { Box } from '@rasm/vector/primitives/box';
 import type { Quad } from '@rasm/vector/primitives/quad';
-import { Array, Effect, Layer, Match, Option, Order, Schema, String, Struct, flow } from 'effect';
+import { Array, Effect, Layer, Match, Option, Schema, String, Struct, flow } from 'effect';
 import { Vision } from '#/vision';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -18,14 +19,6 @@ type Block = typeof Recognition.Block.Encoded;
 type PlacedBlock = { readonly block: Block; readonly bounds: Box | undefined; readonly words: readonly Word[] };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const LEFT_TO_RIGHT = Order.mapInput(Order.Number, ({ bounds }: PlacedBlock) => bounds?.minX ?? Infinity);
-const TOP_TO_BOTTOM = Order.combine(
-    Order.mapInput(Order.Number, ({ bounds }: PlacedBlock) => bounds?.minY ?? Infinity),
-    LEFT_TO_RIGHT,
-);
-
-const isBeside = ({ bounds }: PlacedBlock, { bounds: other }: PlacedBlock) => bounds !== undefined && other !== undefined && Math.min(bounds.maxY, other.maxY) - Math.max(bounds.minY, other.minY) > Math.max(bounds.height, other.height) / 2;
 
 const decodeRecognition = Schema.decodeEffect(Recognition);
 
@@ -88,12 +81,17 @@ const project = ({ text, title, paragraphs, lists, tables }: Effect.Success<Retu
     });
     const structured = [...headings, ...listed, ...tabulated];
     const owners = ownersOf(structured.flatMap(({ words }) => words));
-    const paragraphLines = paragraphs.map(({ lines }) => toLines(lines));
-    const plain = [...paragraphLines, withoutOwned(toLines(text.lines), ownersOf(paragraphLines.flatMap(wordsIn)))].flatMap((lines) => {
+    const written = paragraphs.map(({ lines }) => toLines(lines));
+    const paragraph = (lines: readonly Line[]): readonly PlacedBlock[] => (Array.isReadonlyArrayNonEmpty(lines) ? [{ block: { _tag: 'Paragraph', lines }, bounds: lineBounds(lines), words: wordsIn(lines) }] : []);
+    const apart = (lines: readonly Line[]) => lines.flatMap((line) => paragraph([line]));
+    const whole = written.flatMap((lines) => {
         const remainder = withoutOwned(lines, owners);
-        return (structured.length === 0 ? [remainder] : remainder.map((line) => [line])).filter(Array.isReadonlyArrayNonEmpty).map((kept): PlacedBlock => ({ block: { _tag: 'Paragraph', lines: kept }, bounds: lineBounds(kept), words: wordsIn(kept) }));
+        return wordsIn(remainder).length === wordsIn(lines).length ? paragraph(remainder) : apart(remainder);
     });
-    return Array.match([...structured, ...plain].toSorted(TOP_TO_BOTTOM), { onEmpty: Array.empty<PlacedBlock>, onNonEmpty: (blocks) => Array.groupWith(blocks, isBeside).flatMap((row) => row.toSorted(LEFT_TO_RIGHT)) });
+    const loose = withoutOwned(withoutOwned(toLines(text.lines), ownersOf(written.flatMap(wordsIn))), owners);
+    const located = [...structured, ...whole, ...(structured.length === 0 ? paragraph(loose) : apart(loose))];
+    const placed = located.flatMap(({ bounds, ...held }) => (bounds === undefined ? [] : [{ ...held, bounds }]));
+    return [...inReadingOrder(placed, { bounds: ({ bounds }) => bounds, text: ({ words }) => words.map(Struct.get('text')).join(' ') }), ...located.filter(({ bounds }) => bounds === undefined)];
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -1,6 +1,6 @@
 # [AROUND_THE_PROMPT]
 
-Rows and cells around the prompt draw from `render` rows over the one state value, and `Ui.draft` reads and paints the composer. Template `templates/above-prompt.ts` holds a band row with `+N` overflow into a pane and a `PromptHint` tail.
+Rows and cells around the prompt draw from `render` rows over the one state value, and `Engine.prompt` reads and fills the composer. Template `templates/above-prompt.ts` holds a band row with `+N` overflow into a pane and a `PromptHint` tail.
 
 ## [01]-[BAND]
 
@@ -59,11 +59,12 @@ const ask = (id: string) => Ui.use(({ band }) => band('approvals', { [id]: { lab
 
 ## [05]-[COMPOSER]
 
-`Ui.draft` reads and writes the composer and never submits it, as a model turn goes through `Engine.session.send`:
+`Engine.prompt` reads and writes the composer, and a model turn goes through `Engine.session.send` or `Engine.prompt.submit`:
 - `read` answers the composer's `text` and `cursor`
 - `fill({ text, mode, cursor })` places text with `replace`, `append`, or `insert`
 - Refused fills answer `isFilled: false` with a `refusal` (`dialog`, `no_composer`, `unanswered`)
-- `paint(runs)` styles ranges of the current text without changing text or caret, and paints again when the text changed between read and paint
+- `Ui.paintDraft((box) => decorations)` styles ranges of the current text without changing text or caret
+  - It paints again when the text changed between read and paint, 8 times unless `repaints` states a count
 - `suggest({ text })` shows a dim suggestion in an empty composer that Tab or the right arrow takes, and the engine stamps `origin`
 - `suggest` answers `isShown: false` while the composer holds text or a turn runs
 - Hooks `prompt.fill`, `prompt.paint`, `prompt.suggest` rewrite or drop another plugin's composer calls, `{ isShown: false }` dropping a suggestion

@@ -11,7 +11,7 @@ const decodeDeclared = Schema.decodeUnknownEffect(Schema.Struct({ inputs: Schema
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const fail = (label: string) => (cause: unknown) => new Cause.UnknownError(cause, Error.isError(cause) ? `${label}: ${cause.message}` : label);
+const errorFor = (label: string) => (cause: unknown) => new Cause.UnknownError(cause, Error.isError(cause) ? `${label}: ${cause.message}` : label);
 
 const enter = (defaultNodeEnv: 'production' | 'development', environment: NodeJS.ProcessEnv) =>
     Effect.sync(() => {
@@ -27,7 +27,7 @@ const enter = (defaultNodeEnv: 'production' | 'development', environment: NodeJS
 
 const handle = Effect.fnUntraced(function* ({ entry, environment, outDir }: { readonly entry: string; readonly environment: NodeJS.ProcessEnv; readonly outDir?: string }) {
     const require: (specifier: 'vite') => { readonly resolveConfig: (...args: [...Parameters<typeof resolveConfig>, patchConfig?: undefined, patchPlugins?: (plugins: Plugin[]) => void]) => ReturnType<typeof resolveConfig>; readonly resolveEnvPrefix: typeof resolveEnvPrefix } = createRequire(entry);
-    const vite = yield* Effect.try({ try: () => require('vite'), catch: fail('resolves no vite package') });
+    const vite = yield* Effect.try({ try: () => require('vite'), catch: errorFor('resolves no vite package') });
     const serves = MutableRef.make(false);
     const capture = {
         name: 'nx-vite-server',
@@ -52,7 +52,7 @@ const handle = Effect.fnUntraced(function* ({ entry, environment, outDir }: { re
                 vite.resolveConfig(inline, command, mode, mode, false, undefined, (plugins) => {
                     plugins.splice(0, plugins.length, ...plugins.map(Struct.omit(['configResolved'])));
                 }),
-            catch: fail(`vite.resolveConfig(${command}) failed`),
+            catch: errorFor(`vite.resolveConfig(${command}) failed`),
         });
     };
     const inherited = { ...process.env };
@@ -63,8 +63,8 @@ const handle = Effect.fnUntraced(function* ({ entry, environment, outDir }: { re
             resolved.plugins.flatMap(({ api }: Plugin<unknown>) => (Predicate.hasProperty(api, 'nx') ? [api.nx] : [])),
             (input) => decodeDeclared(input),
         );
-    const declared = yield* declare(config);
-    const built = config.builder === undefined ? Array.fromNullishOr(config.environments[Predicate.isTruthy(config.build.ssr) ? 'ssr' : 'client']) : Record.values(config.environments);
+    const pluginApis = yield* declare(config);
+    const builtEnvironments = config.builder === undefined ? Array.fromNullishOr(config.environments[Predicate.isTruthy(config.build.ssr) ? 'ssr' : 'client']) : Record.values(config.environments);
     const envOf = (resolved: typeof config) => {
         const { envDir, mode, env } = resolved;
         const prefixes = vite.resolveEnvPrefix(Struct.pick(resolved, ['envPrefix']));
@@ -73,8 +73,8 @@ const handle = Effect.fnUntraced(function* ({ entry, environment, outDir }: { re
     const library = config.build.lib !== false;
     const page = join(config.root, 'index.html');
     const paged = existsSync(page);
-    const buildable = library || paged || config.builder !== undefined || built.some(({ input, build }) => input !== undefined || Predicate.isString(build.ssr) || build.rolldownOptions.input !== undefined);
-    const signals = declared.some(({ readySignal }) => readySignal === true);
+    const buildable = library || paged || config.builder !== undefined || builtEnvironments.some(({ input, build }) => input !== undefined || Predicate.isString(build.ssr) || build.rolldownOptions.input !== undefined);
+    const signals = pluginApis.some(({ readySignal }) => readySignal === true);
     const buildServed = MutableRef.get(serves) || (!library && (paged || signals));
     const serveHeld = buildable && !buildServed ? yield* Effect.sync(() => MutableRef.set(serves, false)).pipe(Effect.andThen(enter('development', inherited)), Effect.andThen(resolveFor('serve')), Effect.option, Effect.map(Option.getOrUndefined)) : undefined;
     const active = serveHeld ?? config;
@@ -87,8 +87,8 @@ const handle = Effect.fnUntraced(function* ({ entry, environment, outDir }: { re
         signals: signals || serveDeclared.some(({ readySignal }) => readySignal === true),
         served: buildServed || MutableRef.get(serves),
         servers: Record.map({ serve: active.server, preview: active.preview }, ({ port, host }) => ({ port, ...(Predicate.isString(host) && { host }) })),
-        inputs: declared.flatMap(({ inputs = [] }) => inputs),
-        written: [...built.filter(({ build }) => build.write).map(({ build }) => build.outDir), ...declared.flatMap(({ outputs = [] }) => outputs)].map((at) => resolve(config.root, at)),
+        inputs: pluginApis.flatMap(({ inputs = [] }) => inputs),
+        written: [...builtEnvironments.filter(({ build }) => build.write).map(({ build }) => build.outDir), ...pluginApis.flatMap(({ outputs = [] }) => outputs)].map((at) => resolve(config.root, at)),
         building: envOf(config),
         serving: Array.fromNullishOr(serveHeld).map(envOf),
     };

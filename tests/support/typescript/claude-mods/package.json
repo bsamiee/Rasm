@@ -1,0 +1,21 @@
+{
+    "name": "@rasm/testing-claude-mods",
+    "private": true,
+    "description": "Headless Claude Code sessions running built plugins, and the model they talk to",
+    "type": "module",
+    "sideEffects": false,
+    "exports": {
+        "./headless-session": "./headless-session.ts",
+        "./serve-model": "./serve-model.ts",
+        "./package.json": "./package.json"
+    },
+    "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@types/node": "catalog:",
+        "effect": "catalog:"
+    },
+    "peerDependencies": {
+        "@effect/platform-node": "catalog:peers",
+        "effect": "catalog:peers"
+    }
+}

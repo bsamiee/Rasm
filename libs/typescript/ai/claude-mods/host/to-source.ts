@@ -1,9 +1,31 @@
-import { Predicate } from 'effect';
+import { Effect, Predicate } from 'effect';
 import type { Prompt } from 'effect/ai';
+import { Base64 } from 'effect/encoding';
+import { HttpClient, HttpClientResponse } from 'effect/http';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const FILE_URL = /^(?:https?:\/\/\S+|data:[^\s,]*;base64,\S*)$/iv;
+const INLINE = /^data:[^,]*;base64,/iv;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const toSource = ({ mediaType, data }: Pick<Prompt.FilePart, 'data' | 'mediaType'>) => (data instanceof URL ? { type: 'url', url: data.href } : { type: 'base64', media_type: mediaType, data: Predicate.isUint8Array(data) ? data.toBase64() : data });
+const readUrl = Effect.fnUntraced(function* (url: URL) {
+    return yield* url.protocol === 'data:'
+        ? Effect.fromResult(Base64.decodeLenient(url.href.replace(INLINE, '')))
+        : HttpClient.get(url).pipe(
+              Effect.flatMap(HttpClientResponse.filterStatusOk),
+              Effect.flatMap((response) => response.arrayBuffer),
+              Effect.map((body) => new Uint8Array(body)),
+          );
+});
+
+const toSource = ({ mediaType, data }: Pick<Prompt.FilePart, 'data' | 'mediaType'>) => {
+    const file = Predicate.isString(data) && FILE_URL.test(data) && URL.canParse(data) ? new URL(data) : data;
+    return Effect.map(file instanceof URL ? readUrl(file) : Effect.succeed(file), (held) =>
+        mediaType.startsWith('text/') ? { type: 'text' as const, media_type: 'text/plain' as const, data: Predicate.isUint8Array(held) ? new TextDecoder().decode(held) : held } : { type: 'base64' as const, media_type: mediaType, data: Predicate.isUint8Array(held) ? held.toBase64() : held },
+    );
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

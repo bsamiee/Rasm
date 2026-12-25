@@ -1,0 +1,38 @@
+diff --git a/lib/types.js b/lib/types.js
+index dc7c69c..f3746d3 100644
+--- a/lib/types.js
++++ b/lib/types.js
+@@ -1835,7 +1835,7 @@ MapType.prototype._read = function (tap) {
+   while ((n = readArraySize(tap))) {
+     while (n--) {
+       var key = tap.readString();
+-      val[key] = values._read(tap);
++      setOwnEntry(val, key, values._read(tap));
+     }
+   }
+   return val;
+@@ -1896,7 +1896,7 @@ MapType.prototype._copy = function (val, opts) {
+     var copy = {};
+     for (i = 0, l = keys.length; i < l; i++) {
+       key = keys[i];
+-      copy[key] = values._copy(val[key], opts);
++      setOwnEntry(copy, key, values._copy(val[key], opts));
+     }
+     return copy;
+   }
+@@ -3003,6 +3003,15 @@ function readArraySize(tap) {
+   return n;
+ }
+ 
++/** Set a map entry, `__proto__` too, which assignment would hand to a setter. */
++function setOwnEntry(map, key, value) {
++  if (key === '__proto__') {
++    Object.defineProperty(map, key, {value: value, writable: true, enumerable: true, configurable: true});
++  } else {
++    map[key] = value;
++  }
++}
++
+ /**
+  * Check whether a long can be represented without precision loss.
+  *

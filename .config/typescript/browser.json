@@ -9,6 +9,7 @@
         "../../tests/libs/typescript/web/charts/fixtures",
         "../../tests/libs/typescript/web/media/sample-media.ts",
         "../../tests/libs/typescript/web/media/sample-picture.ts",
+        "../../tests/libs/typescript/web/ui/code/grammars.ts",
         "../../tests/support/typescript/bench/workload.ts",
         "../../tests/support/typescript/testing/web",
         "../../tests/support/typescript/workbench/root-attributes.ts",

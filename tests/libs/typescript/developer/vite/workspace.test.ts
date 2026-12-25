@@ -57,6 +57,20 @@ test('resolves a subpath import with a query by its most specific pattern in a b
     expect(print.mock.calls).toStrictEqual([[css]]);
 });
 
+test('reads a file as the type its import states in a build and in the development server', async ({ project: { root, bundle }, onTestFinished }) => {
+    const note = '# A heading';
+    const print = vi.spyOn(console, 'log').mockReturnValue(undefined);
+    const [{ code }] = await bundle({ 'entry.js': "import text from './note.md' with { type: 'text' }; console.log(text);", 'note.md': note }, { plugins: [workspace()] });
+    const server = await createServer({ configFile: false, root, logLevel: 'silent', plugins: [workspace({ cacheDir: join(root, 'cache') })], server: { middlewareMode: true, ws: false, watch: null } });
+    onTestFinished(() => server.close());
+
+    expect(code).toContain(note);
+
+    await server.ssrLoadModule('/entry.js');
+
+    expect(print.mock.calls).toStrictEqual([[note]]);
+});
+
 test('appends the query of an import to the query its resolver returned', async ({ project: { bundle } }) => {
     const [{ code }] = await bundle({ ...PACKAGE, 'entry.js': "import value from '#virtual?a=1'; console.log(value);" }, { plugins: [workspace(), virtual('\0virtual?mode=inline', { '\0virtual?mode=inline&a=1': "export default 'both queries';" })] });
 

@@ -67,7 +67,7 @@ it.live(
         const remaining = yield* Ref.make<readonly CloudEvent[]>(events);
         const url = yield* serve(
             Effect.gen(function* () {
-                const next = yield* Ref.modify(remaining, (held) => [held.slice(0, 1), held.slice(1)]);
+                const next = yield* Ref.modify(remaining, (pendingEvents) => [pendingEvents.slice(0, 1), pendingEvents.slice(1)]);
                 yield* Stream.fromIterable([...next, new Socket.CloseEvent(1012, 'restarting')]).pipe(Stream.pipeThroughChannel((yield* WebSocketBinding.accept()).channel()), Stream.runDrain, Effect.ignore);
             }),
         );

@@ -2,7 +2,7 @@ import { symlink } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { getOutputs, interpolate } from '@nx/devkit/internal';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Boolean, Cause, Effect, Exit, FileSystem, Match, Predicate, Record, Schema, Semaphore, Stream } from 'effect';
 import { ExecutorCommand } from '#/command';
 import { install } from '#/delivery/install';
@@ -21,7 +21,7 @@ const realize = Effect.fnUntraced(function* (root: string, attributes: readonly 
     const build = Effect.fnUntraced(function* (chosen: readonly string[]) {
         const link = join(yield* fs.makeTempDirectoryScoped(), 'package');
         const flake = `git+${pathToFileURL(root).href}`;
-        const built = yield* chosen.length === 0 ? Effect.succeed([]) : run(['nix', 'build', '--json', '--no-update-lock-file', '--out-link', link, ...chosen.map((attribute) => `${flake}#${attribute}`)], { cwd: root }).pipe(Effect.flatMap(({ stdout }) => outputs(stdout)));
+        const built = yield* chosen.length === 0 ? Effect.succeed([]) : runProcess(['nix', 'build', '--json', '--no-update-lock-file', '--out-link', link, ...chosen.map((attribute) => `${flake}#${attribute}`)], { cwd: root }).pipe(Effect.flatMap(({ stdout }) => outputs(stdout)));
         return yield* Effect.all(Record.fromIterableWith(chosen.entries(), ([index, attribute]) => [attribute, Effect.fromNullishOr(built[index]?.outputs.out)]));
     });
     return yield* build(attributes).pipe(

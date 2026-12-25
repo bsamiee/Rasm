@@ -3,8 +3,10 @@ import { nextFrame } from '#/web/next-frame';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const animationsWithin = (root: Element): readonly Animation[] => [...root.getAnimations({ subtree: true }), ...[root, ...root.querySelectorAll('*')].flatMap(({ shadowRoot }) => [...(shadowRoot?.children ?? [])].flatMap(animationsWithin))];
+
 const animationsOf = (root: Element) => {
-    const running = Effect.sync(() => root.getAnimations({ subtree: true }).filter(({ timeline }) => timeline === root.ownerDocument.timeline));
+    const running = Effect.sync(() => animationsWithin(root).filter(({ timeline }) => timeline === root.ownerDocument.timeline));
     return {
         seek: (at: { readonly progress: number } | { readonly elapsed: Duration.Input }) =>
             running.pipe(

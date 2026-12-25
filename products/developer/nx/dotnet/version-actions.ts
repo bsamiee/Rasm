@@ -1,6 +1,6 @@
 import { versionActions } from '@rasm/nx/release/version-actions';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Array, Effect, Function, Result, Schema, SemVer, String, Struct } from 'effect';
 import { MSBuild } from '#/msbuild';
 
@@ -15,7 +15,7 @@ const DotnetVersionActions = versionActions({ options: ManifestOptions, manifest
     readVersion: MSBuild.version.read,
     readRegistry: ({ actions, tree }) => {
         const search = ['dotnet', 'package', 'search', actions.projectGraphNode.name, '--exact-match', '--prerelease', '--format', 'json'] as const;
-        return run(search, { cwd: tree.root }).pipe(
+        return runProcess(search, { cwd: tree.root }).pipe(
             Effect.flatMap(({ stdout }) => decodeSearch(stdout)),
             Effect.map(({ searchResult }) => ({ versions: searchResult.flatMap(({ packages }) => packages.map(Struct.get('version'))), logText: search.join(' ') })),
         );

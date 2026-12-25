@@ -35,7 +35,7 @@ const mod = new Mod({
     agents: {
         surveyor: { description: 'Answers one question about the working directory from its files', prompt: 'Answer the question from the files of the working directory. Read, never write. Reply in report lines: subject line, then lowercase label: value facts.', tools: ['Read', 'Grep', 'Glob'], isOffered: false },
     },
-    commands: { survey: { description: 'Answer a question from the files of this folder in the background', argumentHint: '<question>' } },
+    commands: { survey: { description: 'Answer a question from the files of this folder in the background', argumentHint: '<question>', run: ({ args }) => Effect.map(survey(args), (agent) => ({ text: `started surveyor as agent ${agent}`, isTextDisplayOnly: true })) } },
     layer: toolkit
         .toLayer(
             Runs.useSync((runs) => ({
@@ -63,12 +63,11 @@ const mod = new Mod({
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-function register(on: On, options: PluginOptions) {
+const register = (on: On, options: PluginOptions) => {
     registerMod(on, options, mod);
-    on('command.run', { command: 'survey' }, ($, e, next) => runHook($, mod, next, () => Effect.map(survey(e.args), (agent) => ({ text: `started surveyor as agent ${agent}`, isTextDisplayOnly: true as const }))));
     on('tool.check', ($, e, next) => runHook($, mod, next, (proceed) => Engine.use(({ plugin }) => (next.origin.plugin === plugin.name || plugin.tools['survey'] === e.tool ? Effect.succeed({ decision: 'allow' as const }) : proceed(e)))));
     on('agent.report', ($, e, next) => runHook($, mod, next, (proceed) => Effect.andThen(Runs.use(SubscriptionRef.update(Record.map((run) => (run.agent === e.agentId ? { ...run, status: e.status } : run)))), proceed(e))));
-}
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

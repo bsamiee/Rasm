@@ -103,17 +103,10 @@ it('leaves no popover, frame, shadow host, or growth in nodes and listeners on t
         await switcher.openTab('https://peer.test/', 'Peer');
         await switcher.open();
         await switcher.triggerAction();
-        const scale = await page.evaluate(() => devicePixelRatio);
         const session = await context.newCDPSession(page);
 
-        const worker = await extension.startWorker();
-        await worker.evaluate(async (factor) => {
-            const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
-            await browser.tabs.setZoomSettings(tab?.id, { scope: 'per-tab' });
-            await browser.tabs.setZoom(tab?.id, factor);
-        }, zoomFactor);
+        await extension.setZoom(page, zoomFactor);
 
-        await expect.poll(() => page.evaluate(() => devicePixelRatio)).toBeCloseTo(scale * zoomFactor);
         await expect
             .poll(async () => {
                 const nodes = await piercedNodes(session);

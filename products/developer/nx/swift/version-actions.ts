@@ -16,7 +16,7 @@ const Options = Schema.Struct({ manifest: Schema.optionalKey(Schema.NonEmptyStri
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const plistVersion = Effect.fnUntraced(function* (text: string, version?: string) {
+const writePlistVersion = Effect.fnUntraced(function* (text: string, version?: string) {
     const [found, ...others] = yield* XcodeProject.plistValues(text, VERSION_KEY);
     const { text: stated, start, end } = yield* found?.name === 'string' && others.length === 0 ? Effect.succeed(found) : Effect.fail(new Cause.UnknownError(VERSION_KEY, `states no single ${VERSION_KEY} string`));
     return version === undefined ? stated : `${text.slice(0, start)}<string>${version}</string>${text.slice(end)}`;
@@ -24,13 +24,9 @@ const plistVersion = Effect.fnUntraced(function* (text: string, version?: string
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const SwiftVersionActions = versionActions({
-    options: Options,
-    manifests: ({ manifest }) => Array.fromNullishOr(manifest),
-    manifest: ({ text, file }) => (extname(file) === '.plist' ? Effect.map(plistVersion(text), String.trim) : XcodeProject.readVersion(text)),
-})({
+const SwiftVersionActions = versionActions({ options: Options, manifests: ({ manifest }) => Array.fromNullishOr(manifest), manifest: ({ text, file }) => (extname(file) === '.plist' ? Effect.map(writePlistVersion(text), String.trim) : XcodeProject.readVersion(text)) })({
     readVersion: ({ manifest }) => manifest,
-    writeVersion: ({ text, file }, version) => (extname(file) === '.plist' ? plistVersion(text, version) : XcodeProject.writeVersion(text, version)),
+    writeVersion: ({ text, file }, version) => (extname(file) === '.plist' ? writePlistVersion(text, version) : XcodeProject.writeVersion(text, version)),
     readRegistry: ({ options: { feed } }) =>
         UndefinedOr.match(feed, {
             onUndefined: () => null,

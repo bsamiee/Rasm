@@ -62,7 +62,7 @@ const Choice = {
                             ? SelectControl(h, {
                                   key: 'select',
                                   props: { id: controlId, open: model.open, items: keyed.map(({ key, label: itemLabel, disabled }) => ({ value: key, label: itemLabel, disabled })), value: picked, placeholder: placeholder ?? texts(h.reads.locale).select({ label }), required, disabled: field.disabled },
-                                  onEmit: { RequestedOpen: () => ChoiceMessage.SetOpen({ open: true }), RequestedClose: () => ChoiceMessage.SetOpen({ open: false }), Picked: ({ value: next }) => (typeof next === 'string' ? emitKey(next) : undefined), Settled: () => undefined },
+                                  onEmit: { RequestedOpen: () => ChoiceMessage.SetOpen({ open: true }), RequestedClose: () => ChoiceMessage.SetOpen({ open: false }), Picked: ({ value: next }) => (typeof next === 'string' ? emitKey(next) : undefined), Highlighted: () => undefined, Settled: () => undefined },
                                   view: (s) =>
                                       field.root(h.div).children(
                                           s.label(h.div.attr('data-field-label', '')).children(label),

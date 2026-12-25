@@ -1,7 +1,8 @@
 import { stopwords } from '@orama/stopwords/english';
 import { Array, Boolean, Data, Effect, Equivalence, HashMap, HashSet, Number, Option, Order, Record, Result, Schema, Struct } from 'effect';
+import { Yaml } from 'effect/encoding';
 import { stem } from 'porter2';
-import { MemoryFolder } from '#/hooks/memory-folder';
+import type { MemoryFolder } from '#/hooks/memory-folder';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -15,9 +16,10 @@ const CONNECTOR = /[\-\/:_]|(?<!\p{N})\.|\.(?!\p{N})/v;
 const CAMEL = /(?<=\p{Ll})(?=\p{Lu})|(?<=\p{Lu})(?=\p{Lu}\p{Ll}{2})/v;
 const SIGNIFICANT = /\p{L}|\p{N}\.\p{N}/v;
 const LATIN_WORD = /^[a-z]+$/v;
+const FRONTMATTER = /^\u{FEFF}?---\r?\n(?<yaml>[\s\S]*?)\r?\n---[\t ]*(?:\r?\n|$)/v;
 const HEADING = /^#[\t ]+(?<heading>\S.*)$/mv;
 const ZERO_COUNTS = Record.map(BM25.weights, () => 0);
-const SCORE = Struct.makeReducer({ value: Number.ReducerSum, curated: Boolean.ReducerOr });
+const SCORE = Struct.makeReducer({ value: Number.ReducerSum, hasTitleMatch: Boolean.ReducerOr });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -25,7 +27,7 @@ type Topic = Effect.Success<ReturnType<MemoryFolder['Service']['topics']>>[numbe
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeDescribed = Schema.decodeUnknownOption(Schema.Struct({ description: Schema.Trim.check(Schema.isNonEmpty()) }));
+const decodeDescribed = Schema.decodeUnknownResult(Schema.Struct({ description: Schema.Trim.check(Schema.isNonEmpty()) }));
 
 const normalizeTerm = (word: string): string => (LATIN_WORD.test(word) ? stem(word) : word);
 
@@ -61,9 +63,10 @@ const terms = (text: string) =>
         .toArray();
 
 const indexFile = (file: Topic, raw: string) => {
-    const { body, frontmatter } = MemoryFolder.read(raw.includes('\0') ? '' : raw.slice(0, LIMITS.chars));
-    const heading = HEADING.exec(body)?.groups?.['heading'] ?? '';
-    const description = Option.match(decodeDescribed(frontmatter), { onNone: () => heading, onSome: Struct.get('description') })
+    const text = raw.includes('\0') ? '' : raw.slice(0, LIMITS.chars);
+    const [front = '', yaml = ''] = FRONTMATTER.exec(text) ?? [];
+    const body = text.slice(front.length);
+    const description = Result.match(Result.flatMap(Yaml.parse(yaml), decodeDescribed), { onFailure: () => HEADING.exec(body)?.groups?.['heading'] ?? '', onSuccess: Struct.get('description') })
         .trim()
         .replaceAll(/\s+/gv, ' ')
         .slice(0, LIMITS.description)
@@ -102,7 +105,7 @@ class MemoryCorpus extends Data.Class<{ readonly files: HashMap.HashMap<string, 
     refresh<R>(topics: readonly Topic[], read: (file: Topic) => Effect.Effect<Option.Option<string>, never, R>): Effect.Effect<MemoryCorpus, never, R> {
         const sized = topics.filter(({ size }) => size <= LIMITS.bytes);
         const eligible = sized.length <= LIMITS.files ? sized : Array.sort(sized, Order.Struct({ mtimeMs: Order.flip(Order.Number), name: Order.String })).slice(0, LIMITS.files);
-        const kept = HashMap.fromIterable(
+        const unchangedFiles = HashMap.fromIterable(
             eligible.flatMap((file) =>
                 Option.toArray(
                     this.files.pipe(
@@ -112,8 +115,8 @@ class MemoryCorpus extends Data.Class<{ readonly files: HashMap.HashMap<string, 
                 ).map((held) => [file.stem, held] as const),
             ),
         );
-        const changed = eligible.filter(({ stem: held }) => !HashMap.has(kept, held));
-        return Array.isReadonlyArrayEmpty(changed) && HashMap.size(kept) === this.#total
+        const changed = eligible.filter(({ stem: held }) => !HashMap.has(unchangedFiles, held));
+        return Array.isReadonlyArrayEmpty(changed) && HashMap.size(unchangedFiles) === this.#total
             ? Effect.succeed(this)
             : Effect.map(
                   Effect.forEach(
@@ -125,19 +128,19 @@ class MemoryCorpus extends Data.Class<{ readonly files: HashMap.HashMap<string, 
                           ),
                       { concurrency: 'unbounded' },
                   ),
-                  (parsed) => new MemoryCorpus({ files: HashMap.setMany(kept, Array.getSomes(parsed)) }),
+                  (parsed) => new MemoryCorpus({ files: HashMap.setMany(unchangedFiles, Array.getSomes(parsed)) }),
               );
     }
 
     search(query: string) {
         const bounded = query.length <= LIMITS.chars ? query : `${query.slice(0, LIMITS.chars / 2)} ${query.slice(-LIMITS.chars / 2)}`;
         const informative = Math.floor(Math.sqrt(Math.max(1, this.#total)));
-        const keyed = terms(this.#total === 0 ? '' : bounded).map((group) => {
+        const queryGroups = terms(this.#total === 0 ? '' : bounded).map((group) => {
             const indexed = group.flatMap(({ whole, parts }) => [whole, ...parts]).flatMap((term) => this.#postings.pipe(HashMap.get(term), Option.toArray));
             return [HashSet.fromIterable(group.map(Struct.get('whole'))), { group, hits: indexed.filter((stems) => HashSet.size(stems) <= informative).reduce(HashSet.union<string, string>, HashSet.empty<string>()) }] as const;
         });
-        const last = Math.max(0, keyed.length - BM25.window);
-        const windows = Array.makeBy(Math.ceil(last / BM25.stride) + 1, (index) => Math.min(index * BM25.stride, last)).map((start) => HashMap.toValues(HashMap.fromIterable(keyed.slice(start, start + BM25.window))));
+        const last = Math.max(0, queryGroups.length - BM25.window);
+        const windows = Array.makeBy(Math.ceil(last / BM25.stride) + 1, (index) => Math.min(index * BM25.stride, last)).map((start) => HashMap.toValues(HashMap.fromIterable(queryGroups.slice(start, start + BM25.window))));
         const curatedAtLeast = this.#total <= BM25.smallCorpus ? 2 : 1;
         const ranked = windows.flatMap((unique) => {
             const floor = Math.max(BM25.floor, Math.sqrt(unique.length) / 2);
@@ -145,7 +148,7 @@ class MemoryCorpus extends Data.Class<{ readonly files: HashMap.HashMap<string, 
             return Array.fromIterable(twice)
                 .flatMap((key) => this.files.pipe(HashMap.get(key), Option.toArray))
                 .map((doc) => ({ doc, tally: this.#tally(doc, unique.map(Struct.get('group'))) }))
-                .filter(({ tally }) => tally.curated >= curatedAtLeast && tally.score >= floor)
+                .filter(({ tally }) => tally.hasTitleMatch >= curatedAtLeast && tally.score >= floor)
                 .map(({ doc: { file, description }, tally: { score } }) => ({ file, description, score }));
         });
         const sorted = Array.sort(ranked, Order.Struct({ score: Order.flip(Order.Number), file: Order.Struct({ stem: Order.String }) }));
@@ -158,12 +161,12 @@ class MemoryCorpus extends Data.Class<{ readonly files: HashMap.HashMap<string, 
                 group.map(({ whole, parts }) => {
                     const base = this.#score(doc, whole);
                     const children = SCORE.combineAll(parts.map((part) => this.#score(doc, part)));
-                    return { value: Math.max(base.value, children.value / Math.max(1, parts.length)) / group.length, curated: base.curated || children.curated };
+                    return { value: Math.max(base.value, children.value / Math.max(1, parts.length)) / group.length, hasTitleMatch: base.hasTitleMatch || children.hasTitleMatch };
                 }),
             ),
         );
         const matched = scored.filter(({ value }) => value > 0);
-        return { score: Number.sumAll(matched.map(Struct.get('value'))), curated: matched.filter(({ curated }) => curated).length };
+        return { score: Number.sumAll(matched.map(Struct.get('value'))), hasTitleMatch: matched.filter(({ hasTitleMatch }) => hasTitleMatch).length };
     }
 
     #score(doc: ReturnType<typeof indexFile>, term: string) {
@@ -174,7 +177,7 @@ class MemoryCorpus extends Data.Class<{ readonly files: HashMap.HashMap<string, 
         const spread = this.#postings.pipe(HashMap.get(term), Option.match({ onNone: () => this.#total, onSome: HashSet.size }));
         const rarity = this.#total <= 1 ? 1 : Math.log(this.#total / spread) / Math.log(this.#total);
         const weighted = Number.sumAll(FIELDS.map((field) => (BM25.weights[field] * frequency[field]) / (1 - BM25.b + (BM25.b * doc.lengths[field]) / this.#average[field])));
-        return { value: rarity * (weighted / (weighted + BM25.k1)), curated: rarity >= 0.5 && (frequency.stem > 0 || frequency.description > 0) };
+        return { value: rarity * (weighted / (weighted + BM25.k1)), hasTitleMatch: rarity >= 0.5 && (frequency.stem > 0 || frequency.description > 0) };
     }
 }
 

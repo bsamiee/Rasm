@@ -1,31 +1,35 @@
-import { Array, ByteSize, Context, type Record, Schema } from 'effect';
+import { MediaAsset } from '@rasm/web-media/asset';
+import { Array, ByteSize, Context, type Record, Schema, Struct } from 'effect';
+import { Labels } from '#/model/labels';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const limit = ByteSize.fromInputUnsafe('100 MB');
+const path = '/api/assets';
+const maxSize = ByteSize.megabytes(100);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Id = Schema.String.check(Schema.isUUID()).pipe(Schema.brand('AssetId'));
+const positive = Schema.Int.check(Schema.isGreaterThan(0));
 const extent = Schema.Finite.check(Schema.isGreaterThan(0));
 const dimensions = { width: extent, height: extent };
 const page = { ...dimensions, label: Schema.optionalKey(Schema.String) };
-const Sheet = Schema.Struct({ ...page, number: Schema.Int.check(Schema.isGreaterThan(0)) });
-const file = { id: Id, name: Schema.NonEmptyString, size: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: ByteSize.toNumberUnsafe(limit) })) };
-const located = { href: Schema.String };
-const rendition = { width: Schema.Int.check(Schema.isGreaterThan(0)), size: file.size, mime: Schema.Literals(['image/jpeg', 'image/png']) };
-const uniqueWidths = Schema.makeFilter((items: readonly { readonly width: number }[]) => new Set(items.map(({ width }) => width)).size === items.length, { expected: 'unique rendition widths' });
-const image = { ...file, kind: Schema.tag('image'), mime: Schema.Literals(['image/jpeg', 'image/png', 'image/webp', 'image/avif']), ...dimensions };
-const video = { ...file, kind: Schema.tag('video'), mime: Schema.Literals(['video/mp4', 'video/webm']), ...dimensions };
-const pdf = { ...file, kind: Schema.tag('pdf'), mime: Schema.Literals(['application/pdf']), pages: Schema.NonEmptyArray(Schema.Struct(page)) };
+const file = { id: Id, name: Schema.NonEmptyString, size: Schema.ByteSizeFromNumber.check(Schema.makeIsBetween({ order: ByteSize.Order })({ minimum: ByteSize.bytes(1), maximum: maxSize })) };
+const Sheet = Schema.Struct({ ...page, number: positive });
+const Rendition = Schema.Struct({ width: positive, size: file.size, mime: Schema.Literals(['image/jpeg', 'image/png']) });
 
-class ImageAsset extends Schema.Class<ImageAsset, { readonly brand: unique symbol }>('ImageAsset')({ ...image, ...located, renditions: Schema.optionalKey(Schema.NonEmptyArray(Schema.Struct({ ...rendition, ...located })).check(uniqueWidths)) }) {}
-class VideoAsset extends Schema.Class<VideoAsset, { readonly brand: unique symbol }>('VideoAsset')({ ...video, ...located }) {}
-class PdfAsset extends Schema.Class<PdfAsset, { readonly brand: unique symbol }>('PdfAsset')({ ...pdf, ...located }) {
-    get sheets() {
-        return Array.map(this.pages, (sheet, index) => ({ ...sheet, number: index + 1 }));
-    }
-}
+class ImageAsset extends Schema.Opaque<ImageAsset>()(
+    Schema.Struct({
+        ...file,
+        kind: Schema.tag('image'),
+        mime: Schema.Literals(['image/jpeg', 'image/png', 'image/webp', 'image/avif']),
+        ...dimensions,
+        ...Struct.pick(MediaAsset.cases.image.fields, ['dynamicRange', 'placeholder']),
+        renditions: Rendition.pipe(Schema.NonEmptyArray, Schema.check(Schema.makeFilter((items) => new Set(items.map(({ width }) => width)).size === items.length, { expected: 'unique rendition widths' })), Schema.optionalKey),
+    }),
+) {}
+class VideoAsset extends Schema.Opaque<VideoAsset>()(Schema.Struct({ ...file, kind: Schema.tag('video'), mime: Schema.Literals(['video/mp4', 'video/webm']), ...dimensions, ...Struct.pick(MediaAsset.cases.video.fields, ['placeholder']) })) {}
+class PdfAsset extends Schema.Opaque<PdfAsset>()(Schema.Struct({ ...file, kind: Schema.tag('pdf'), mime: Schema.Literals(['application/pdf']), pages: Schema.NonEmptyArray(Schema.Struct(page)) })) {}
 const kinds = Schema.Union([ImageAsset, VideoAsset, PdfAsset]).pipe(Schema.toTaggedUnion('kind'));
 
 class Library extends Context.Service<Library, Record.ReadonlyRecord<typeof Id.Type, typeof kinds.Type>>()('@rasm/portfolio/model/asset/Library') {
@@ -36,12 +40,14 @@ const Asset = Object.assign(kinds, {
     Id,
     Library,
     Sheet,
-    Stored: Schema.Union([Schema.Struct({ ...image, renditions: Schema.optionalKey(Schema.NonEmptyArray(Schema.Struct(rendition)).check(uniqueWidths)) }), Schema.Struct(video), Schema.Struct(pdf)]).pipe(Schema.toTaggedUnion('kind')),
-    limit,
-    json: Schema.fromJsonString(kinds),
+    href: ({ id }: Pick<typeof kinds.Type, 'id'>, width?: number) => [path, id, ...Array.fromNullishOr(width)].join('/'),
+    maxSize,
     mediaTypes: kinds.members.flatMap((member) => member.fields.mime.literals),
-});
+    path,
+    sheetLabel: ({ number, label }: Pick<typeof Sheet.Type, 'number' | 'label'>, { pages }: Pick<PdfAsset, 'pages'>) => Labels.joinDetails([`Sheet ${number} of ${pages.length}`, label]),
+    sheets: ({ pages }: PdfAsset) => Array.map(pages, (sheet, index) => ({ ...sheet, number: index + 1 })),
+} as const);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Asset, type ImageAsset, type PdfAsset, type VideoAsset };
+export { Asset };

@@ -94,10 +94,10 @@ class Scope extends Data.Class<{
     static readonly failed = Parameter.unknown([Origin.Failure()]);
 
     static start({ dialect, operands = [], pwd = Option.none() }: { readonly dialect: Dialect; readonly operands?: readonly string[]; readonly pwd?: Option.Option<string> }): Scope {
-        const stated = dialect.variables.entries().map(([name, { value, attributes }]) => [name, Variable.of(attributes.isDisjointFrom(lists) ? Parameter.from(value) : Parameter.unknown([], true), attributes.has('export'), attributes.has('readonly') ? kept : writable)] as const);
+        const initialVariables = dialect.variables.entries().map(([name, { value, attributes }]) => [name, Variable.of(attributes.isDisjointFrom(lists) ? Parameter.from(value) : Parameter.unknown([], true), attributes.has('export'), attributes.has('readonly') ? kept : writable)] as const);
         return new Scope({
             dialects: [dialect],
-            variables: new Table({ listed: HashMap.fromIterable([...stated, ['PWD', Variable.of(Parameter.from(pwd), true)]]), unlisted: dialect.complete ? Variable.of(Parameter.unset) : unknown }),
+            variables: new Table({ listed: HashMap.fromIterable([...initialVariables, ['PWD', Variable.of(Parameter.from(pwd), true)]]), unlisted: dialect.complete ? Variable.of(Parameter.unset) : unknown }),
             functions: new Table<readonly Callee[]>({ listed: HashMap.empty(), unlisted: [Option.none()] }),
             locals: Option.none(),
             positional: Option.some(operands.map(Parameter.of)),

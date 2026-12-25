@@ -8,7 +8,7 @@ import { FakeInDesign } from '#/fake-indesign';
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const sampleText = (characters: readonly (readonly [string, number])[], gaps: readonly (readonly [string, number])[]) => {
-    const glyphs = characters.map(([contents, extent]) => ({ contents, horizontalOffset: 10, endHorizontalOffset: 10 + extent }));
+    const glyphs = characters.map(([contents, advance]) => ({ contents, horizontalOffset: 10, endHorizontalOffset: 10 + advance }));
     const insertions = gaps.map(([kerningMethod, kerningValue], index) => FakeInDesign.domObject('InsertionPoint', `/story[0]/insertionPoint[${index}]`, { kerningMethod, kerningValue }));
     const story = { characters: FakeInDesign.collection(glyphs), insertionPoints: { ...FakeInDesign.collection(insertions), everyItem: () => ({ kerningMethod: gaps.map(([method]) => method) }) } };
     const runs = [

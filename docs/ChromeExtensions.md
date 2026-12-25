@@ -29,6 +29,7 @@ Extension code shares `@rasm/web-extension`, one operation per subpath:
 - `ExtensionAction.openPopup` opens a page as the popup of a tab without a press, until that tab loads another page
 - `ExtensionAction.isPinned` follows whether the icon sits on the toolbar
 - `openMenu` replaces the extension's menu, runs the `pick` of the row a person chose, and moves rows past the six Chrome shows for an icon under one more
+- `openMissingShortcuts` opens Chrome's shortcuts page where another extension holds a key the manifest suggests, for an extension to run on install
 - `listen` runs an effect per Chrome event until its scope closes, starting inside the event so a user gesture still holds
 - `ExtensionPort.open` decodes and encodes the messages of a port, and its type names an open port in a program's state
 - `ExtensionStorage` reads and writes the items of a storage area by the fields of a schema, a refused item falling back to its own default
@@ -38,8 +39,9 @@ Extension code shares `@rasm/web-extension`, one operation per subpath:
 - Scripts of `content_scripts` build to one classic file each at the path the manifest states, and files under `public/` are copied as they are
 - Style sheets, rule files, the managed storage schema and web resources stated by name are copied, while a pattern (`images/*`) names what the build or `public/` writes
 - `import { path } from './ruler?script'` builds a classic script for `files` of `executeScript`, and `?function` each export of a module for `func`
-- `UnpackedExtension` of `unpacked.node` loads a built folder into Chromium through Playwright, and starts, reads and stops it
-- `WebStoreClient` calls the Chrome Web Store API: upload, publish, staged rollout, rollback, ratings, reviews, and metrics
+- `UnpackedExtension` of `unpacked.node` loads a built folder into Chromium through Playwright, starts, reads and stops it, zooms its pages and opens it in Incognito
+- `WebStoreClient` is the Chrome Web Store API as a service: upload, publish, staged rollout, rollback, ratings, reviews, and metrics
+- `WebStoreClient.layer` takes a publisher ID and an access token, and `layerConfig` both as Effect `Config`, which names the setting a deployment lacks
 - `WebStoreDashboard` sets what that API cannot: a new item, its listing, privacy answers, and images
 
 Suites sit in `tests/products/apps/chrome/<name>/`, and `*.media.ts` files of a suite write store images:
@@ -47,6 +49,8 @@ Suites sit in `tests/products/apps/chrome/<name>/`, and `*.media.ts` files of a 
 - Tests fail on console warnings and errors, uncaught errors, failed requests, answers of 400 and above, and service worker errors
 - `problems.expect(/<pattern>/v)` states a problem its test causes, which fails when that problem never comes
 - `extension.triggerAction`, `dispatchCommand` and `openPopup` start the extension, and `readAction` reads its badge and title
+- `extension.setZoom(page, 2)` zooms the tab of that page alone, and returns once the page is drawn at that size
+- `extension.openIncognito` answers the page of a new Incognito window and the extension running there, with a worker of its own in `split` mode
 - `extension.stopWorker` stops the service worker, `startWorker` starts and returns it, and `evaluate` runs in the isolated world of a page
 - `storeMedia({ folder, mark, color, font }, scenes)` captures 1 to 5 scenes as 1280x800 `screenshot-<n>-<scene>.png`
 - Promo tiles `small-promo-tile.png` and `marquee-promo-tile.png` draw `mark` and the built manifest's name on `color`
@@ -65,6 +69,11 @@ Suites sit in `tests/products/apps/chrome/<name>/`, and `*.media.ts` files of a 
 |  [05]   | `nx-release-publish` | Tagged package uploaded through Chrome Web Store API, then submitted      |
 |  [06]   | `attach`             | Package and store images attached to tag's GitHub release                 |
 
+Releases state how a version goes out as options of `nx-release-publish`, in `nx.targets` of the extension's `package.json` or on the command line:
+- `deployPercentage` — share of users the version reaches first, the dashboard's own value where omitted
+- `staged` — approved version waits for its publisher, in place of going out on approval
+- `blockOnWarnings` — any warning of the store fails the submission
+
 ## [03]-[STORE]
 
 `store.json` states what no other file states, and `deploy` derives every other field:
@@ -72,7 +81,7 @@ Suites sit in `tests/products/apps/chrome/<name>/`, and `*.media.ts` files of a 
 - `category` and `description` — listing tab values
 - `purpose` — single purpose description of the privacy tab
 - `justifications` — answers to privacy tab fields `<key> justification*` by permission name, which `deploy` alone sets as the store API sets none
-- `data` — data usage categories handled, each category box checked only where listed and every other box checked
+- `dataUsage` — data usage categories handled, each category box checked only where listed and every other box checked
 - Homepage and support URLs come from `gh browse`, privacy policy URL from `PRIVACY.md`, and store icon from manifest icon `128`
 
 ## [04]-[DEPLOY]

@@ -5,7 +5,7 @@ import { install } from '@rasm/nx/delivery/install';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { Config, Console, DateTime, Effect, FileSystem, flow, Option, PathFilter, Schema, String } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -20,7 +20,7 @@ const installYak = executor(Schema.Struct({}).annotate({ description: 'Installs 
     const absolute = resolve(root, archive);
     const stage = yield* fs.makeTempDirectoryScoped();
     const [installed, base] = yield* platform === 'win32'
-        ? run(
+        ? runProcess(
               [
                   'pwsh',
                   '-NoProfile',
@@ -40,7 +40,7 @@ if ($env:NX_YAK_ALL_USERS -eq '1') { [Yak.Folders]::DefaultMachinePackageFolder 
           ).pipe(Effect.map(({ stdout }) => ['*/*/manifest.yml', String.trim(stdout)] as const))
         : Effect.gen(function* () {
               yield* fs.makeDirectory(join(stage, 'Library/Application Support'), { recursive: true });
-              yield* run(['yak', 'install', absolute, ...__unparsed__], { env: { HOME: stage, CFFIXED_USER_HOME: stage } });
+              yield* runProcess(['yak', 'install', absolute, ...__unparsed__], { env: { HOME: stage, CFFIXED_USER_HOME: stage } });
               return ['Library/Application Support/McNeel/Rhinoceros/packages/*/*/*/manifest.yml', yield* Config.String('CFFIXED_USER_HOME').pipe(Config.option, Config.map(flow(Option.filter(isAbsolute), Option.getOrElse(homedir))))] as const;
           });
     const folder = dirname(dirname(yield* NxError.single(yield* fs.glob(installed, { root: stage }), 'installed Rhino package', project.name)));

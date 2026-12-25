@@ -13,12 +13,12 @@ import { samplePdf } from '#/sample-pdf';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const recognized = (resolution: number, blocks: Recognition['blocks'], { x = 0, y = 0 }: { readonly x?: number; readonly y?: number } = {}) => Recognition.make({ width: 1224, height: 1584, x, y, resolution: { x: resolution, y: resolution }, rotation: 0, blocks });
+const recognitionOf = (resolution: number, blocks: Recognition['blocks'], { x = 0, y = 0 }: { readonly x?: number; readonly y?: number } = {}) => Recognition.make({ width: 1224, height: 1584, x, y, resolution: { x: resolution, y: resolution }, rotation: 0, blocks });
 
 const line = (...words: Array.NonEmptyReadonlyArray<string>) => Recognition.Line.make({ confidence: 1, words: Array.map(words, (text) => Recognition.Word.make({ text, confidence: 1, quad: Quad.fromBox(Box.make({ x: 0, y: 0, width: 20, height: 10 })) })) });
 
 const placed = (resolution: number, ...words: Array.NonEmptyReadonlyArray<{ readonly text: string; readonly box: Box }>) =>
-    recognized(resolution, [Recognition.Block.cases.Paragraph.make({ lines: [Recognition.Line.make({ confidence: 1, words: Array.map(words, ({ text, box }) => Recognition.Word.make({ text, confidence: 1, quad: Quad.fromBox(box) })) })] })]);
+    recognitionOf(resolution, [Recognition.Block.cases.Paragraph.make({ lines: [Recognition.Line.make({ confidence: 1, words: Array.map(words, ({ text, box }) => Recognition.Word.make({ text, confidence: 1, quad: Quad.fromBox(box) })) })] })]);
 
 const layout = (document: Document) => Effect.flatMap(document.page(0), (page) => TextLayout.of(page));
 
@@ -48,7 +48,7 @@ describe('recognized text', () => {
 
     it('reads blocks, list items, and table cells in order', () => {
         const cell = { column: 0, rowSpan: 1, columnSpan: 1, header: false, bounds: Box.make({ x: 0, y: 0, width: 100, height: 20 }) };
-        const recognition = recognized(72, [
+        const recognition = recognitionOf(72, [
             Recognition.Block.cases.Paragraph.make({ lines: [line('Intro', 'text'), line('goes', 'on')] }),
             Recognition.Block.cases.List.make({ items: [[line('First')], [line('Second', 'item')]] }),
             Recognition.Block.cases.Table.make({ cells: [Recognition.Cell.make({ ...cell, row: 0, lines: [line('Head')] }), Recognition.Cell.make({ ...cell, row: 1, lines: [line('Cell', '42')] })] }),
@@ -64,7 +64,7 @@ describe('searchable text layer', () => {
         Effect.fnUntraced(function* () {
             const document = yield* samplePdf({});
             const read = placed(144, { text: 'Scanned', box: Box.make({ x: 60, y: 260, width: 200, height: 40 }) }, { text: 'page', box: Box.make({ x: 300, y: 260, width: 120, height: 40 }) });
-            const recognition = recognized(144, read.blocks, { x: 20, y: 40 });
+            const recognition = recognitionOf(144, read.blocks, { x: 20, y: 40 });
             const words = yield* Effect.flatMap(document.page(0), (page) => recognition.write(page));
             const saved = yield* Effect.flatMap(document.save(), (bytes) => Document.open(bytes));
             yield* qpdf(document);

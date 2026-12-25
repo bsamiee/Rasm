@@ -9,8 +9,8 @@ import { Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlKeyboard, HtmlSubscription } from 'effect/ui/html';
 import { Button, Dismissal, Input, Toggle, ToggleGroup, Toolbar } from 'effect/ui/kit';
 import { ChevronDown, ChevronUp, Download, Hand, Highlighter, type IconNode, Minus, PenLine, Plus, RotateCw, Search, Type } from 'lucide';
-import { AnnotationEditorType, AnnotationMode, getPdfFilenameFromUrl } from 'pdfjs-dist';
-import { DownloadManager, ScrollMode, SpreadMode } from 'pdfjs-dist/web/pdf_viewer.mjs';
+import { AnnotationEditorType, AnnotationMode, getPdfFilenameFromUrl } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { DownloadManager, ScrollMode, SpreadMode } from 'pdfjs-dist/legacy/web/pdf_viewer.mjs';
 import { PdfError } from '#/errors';
 import { Pdfjs } from '#/viewer/pdfjs';
 
@@ -265,7 +265,7 @@ const Reader = Object.assign(
                                                   const pressing = ({ value, name, icon, action }: { readonly value: string; readonly name: string; readonly icon: IconNode; readonly action: typeof Order.Type }) =>
                                                       Button(h, { element: toolbar.button({ element: h.button.key(value), value }), onPress: order(action) })
                                                           .attrs({ 'aria-label': name, title: name })
-                                                          .children(Icon(h, { key: value, props: { icon } }));
+                                                          .children(Icon(h, icon));
                                                   return toolbar
                                                       .root(h.div)
                                                       .attrs({ 'aria-label': text.tools, 'data-pdf-reader-toolbar': '' })
@@ -286,7 +286,7 @@ const Reader = Object.assign(
                                                           pressing({ value: 'rotate', name: text.rotate, icon: RotateCw, action: Pdfjs.Action.cases.Rotate.make({}) }),
                                                           Toggle(h, { element: toolbar.button({ element: h.button.key('pan'), value: 'pan' }), props: { pressed: model.pan }, onToggle: ({ pressed }) => Message.Panned({ pan: pressed }) })
                                                               .attrs({ 'aria-label': text.pan, title: text.pan })
-                                                              .children(Icon(h, { key: 'pan', props: { icon: Hand } })),
+                                                              .children(Icon(h, Hand)),
                                                           editing
                                                               ? ToggleGroup(h, {
                                                                     key: 'annotate',
@@ -306,14 +306,14 @@ const Reader = Object.assign(
                                                                                 toolbar
                                                                                     .button({ element: group.item({ element: h.button.key(tool), value: tool }), value: tool })
                                                                                     .attrs({ 'aria-label': text[tool], title: text[tool] })
-                                                                                    .children(Icon(h, { key: tool, props: { icon: tools[tool] } })),
+                                                                                    .children(Icon(h, tools[tool])),
                                                                             ),
                                                                         ),
                                                                 })
                                                               : undefined,
                                                           Toggle(h, { element: toolbar.button({ element: h.button.key('find'), value: 'find' }), props: { pressed: Option.isSome(model.find) }, onToggle: ({ pressed }) => Message.FindToggled({ open: pressed }) })
                                                               .attrs({ 'aria-label': text.find, title: text.find, 'aria-keyshortcuts': 'Control+F Meta+F' })
-                                                              .children(Icon(h, { key: 'find', props: { icon: Search } })),
+                                                              .children(Icon(h, Search)),
                                                           pressing({ value: 'download', name: text.download, icon: Download, action: { _tag: 'Save' } }),
                                                           h.label.attr('data-pdf-reader-page', '').children(
                                                               h.span(text.page),
@@ -385,7 +385,7 @@ const Reader = Object.assign(
                                           ].map(({ key, name, icon, previous }) =>
                                               Button(h, { element: h.button.key(key), props: { disabled: finding.matches.total === 0 }, onPress: Message.FindStepped({ previous }) })
                                                   .attrs({ 'aria-label': name, title: name })
-                                                  .children(Icon(h, { key, props: { icon } })),
+                                                  .children(Icon(h, icon)),
                                           ),
                                           h.p.attrs({ role: 'status', 'data-pdf-reader-matches': '' }).children(
                                               Option.liftPredicate(finding, ({ query }) => String.isNonEmpty(query)).pipe(

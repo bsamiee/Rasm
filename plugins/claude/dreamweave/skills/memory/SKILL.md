@@ -164,18 +164,22 @@ Select the workflow matching the scope of changes:
 
 ## [07]-[INDEX]
 
-`scripts/index.py` validates topic files, regenerates `MEMORY.md`, commits changes, and reverts dream passes:
+`scripts/index.py` validates topic files, regenerates `MEMORY.md`, commits changes, removes a file, and reverts dream passes:
 
 | [INDEX] | [INVOCATION]                            | [EFFECT]                                                        |
 | :-----: | :-------------------------------------- | :-------------------------------------------------------------- |
 |  [01]   | `scripts/index.py <memory-dir>`         | Validates files, regenerates `MEMORY.md`, commits under OS lock |
-|  [02]   | `scripts/index.py --check <memory-dir>` | Read-only audit across all files with no lock, write, or commit |
+|  [02]   | `scripts/index.py --check <memory-dir>` | Read-only audit of every file and mark, with no lock or commit  |
 |  [03]   | `scripts/index.py --undo <memory-dir>`  | Reverts latest un-reverted dream commit after byte drift check  |
 |  [04]   | `--source <name>`                       | Sets `Source:` commit trailer (`manual`, `capture`, `dream`)    |
 |  [05]   | `--since <commit>`                      | Diffs `Change` rows from that commit in place of `HEAD`         |
 
 Output, validation, and budget rules:
 - Rows: stdout holds one JSON object per line, tagged `Finding`, `Change`, `Head`, `Reverted`, or `Refusal` in its `_tag` key
+- Audit: `--check` also warns on missing harness keys, retired `triggers:`, top-level `type`, and marks outside code blocks
+  - `(sourced: <path>)` naming no file of the workspace `--root <dir>` states
+  - `(tried <date>)` older than `--stale <days>`, 60 unless stated
+- Removal: `--remove <memory-dir> <stem>` answers a `Refusal` row for a file another memory links to, and links quoted in code do not count
 - Findings: `severity` is `error` or `warning`, beside `path`, `line`, and `message`
 - Changes: topic `path` and `stem`, `status` (`added`, `modified`, `deleted`), `insertions`, `deletions`, `bytes`, and `held` when uncommitted
 - Exit contract: errors on changed files (any file under `--check`) exit `1` and stay uncommitted, other changes commit, warnings alone exit `0`

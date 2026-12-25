@@ -111,8 +111,8 @@ class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand:
     static readonly of = <D>(fields: ConstructorParameters<typeof CloudEvent>[0] & { readonly data?: Option.Option<D> }): Result.Result<CloudEvent<D>, CloudEventError> => Result.try({ try: () => new CloudEvent<D>(fields), catch: CloudEventError.from({ _tag: 'Malformed' }, CloudEvent.identifier) });
 
     static readonly fromAttributes = (record: Record.ReadonlyRecord<string, unknown>, data: Option.Option<unknown>): Result.Result<CloudEvent, Schema.SchemaError> => {
-        const present = Record.filter(record, Predicate.isNotNullish);
-        return CloudEvent.#decode({ ...Struct.pick(present, attributeNames), extensions: Struct.omit(present, attributeNames), data });
+        const nonNullRecord = Record.filter(record, Predicate.isNotNullish);
+        return CloudEvent.#decode({ ...Struct.pick(nonNullRecord, attributeNames), extensions: Struct.omit(nonNullRecord, attributeNames), data });
     };
 
     static readonly create = Effect.fnUntraced(function* <D>(fields: Omit<ConstructorParameters<typeof CloudEvent>[0], 'id'> & { readonly id?: string | undefined; readonly data?: Option.Option<D> }) {
@@ -179,20 +179,17 @@ class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand:
 
     injectTraceContext(): Effect.Effect<CloudEvent<T>> {
         return Effect.gen({ self: this }, function* () {
-            const [enabled, disabled, current, baggage] = yield* Effect.all([References.TracerEnabled, Tracer.DisablePropagation, Effect.option(Effect.currentParentSpan), HttpTraceContext.CurrentBaggage]);
+            const [isTracerEnabled, isPropagationDisabled, current, baggage] = yield* Effect.all([References.TracerEnabled, Tracer.DisablePropagation, Effect.option(Effect.currentParentSpan), HttpTraceContext.CurrentBaggage]);
+            const sender = Option.filter(current, () => isTracerEnabled && !isPropagationDisabled);
+            const traceparent = Option.flatMap(sender, (span) => Headers.get(HttpTraceContext.toHeaders(span), 'traceparent'));
             const spans = Array.unfold(
-                enabled && !disabled ? current : Option.none(),
+                sender,
                 Option.map((span) => [span, span._tag === 'Span' ? span.parent : Option.none()]),
             );
-            const sender = Array.findFirst(spans, ({ annotations }) => !Context.get(annotations, Tracer.DisablePropagation));
             const traceState = Option.flatMap(Array.last(spans), ({ annotations }) => Context.get(annotations, CloudEvent.TraceState));
             const extensions = {
-                ...(Option.isSome(sender) ? Struct.omit(this.extensions, ['tracestate']) : this.extensions),
-                ...Record.getSomes({
-                    traceparent: Option.map(sender, ({ traceId, spanId, sampled }) => `00-${traceId.padStart(32, '0')}-${spanId.padStart(16, '0')}-${sampled ? '01' : '00'}`),
-                    tracestate: Option.andThen(sender, Option.filter(traceState, isNonEmptyText)),
-                    baggage: Option.liftPredicate(HttpTraceContext.baggageToHeader(baggage), (header) => !disabled && header !== ''),
-                }),
+                ...(Option.isSome(traceparent) ? Struct.omit(this.extensions, ['tracestate']) : this.extensions),
+                ...Record.getSomes({ traceparent, tracestate: Option.andThen(traceparent, Option.filter(traceState, isNonEmptyText)), baggage: Option.liftPredicate(HttpTraceContext.baggageToHeader(baggage), (header) => !isPropagationDisabled && header !== '') }),
             };
             return yield* this.with({ extensions }).pipe(Effect.fromResult, Effect.orDie);
         });
@@ -200,12 +197,12 @@ class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand:
 
     withSpan<A, E, R>(name: string, effect: Effect.Effect<A, E, R>, { links = [], ...options }: Tracer.SpanOptions = {}) {
         const { parent, baggage } = this.traceContext();
-        const placed = options.parent !== undefined || options.root === true;
-        const known = [...Array.fromNullishOr(options.parent), ...links.map(Struct.get('span'))];
-        const received = Option.filter(parent, ({ traceId, spanId }) => placed && !known.some((span) => span.traceId === traceId && span.spanId === spanId));
+        const isParentChosen = options.parent !== undefined || options.root === true;
+        const relatedSpans = [...Array.fromNullishOr(options.parent), ...links.map(Struct.get('span'))];
+        const unlinkedParent = Option.filter(parent, ({ traceId, spanId }) => isParentChosen && !relatedSpans.some((span) => span.traceId === traceId && span.spanId === spanId));
         return effect.pipe(
             baggage.size > 0 ? Effect.provideService(HttpTraceContext.CurrentBaggage, baggage) : Function.identity,
-            Effect.withSpan(name, { ...(!placed && Record.getSomes({ parent })), ...options, attributes: { ...this.spanAttributes(), ...options.attributes }, links: [...links, ...Option.toArray(received).map((span) => ({ span, attributes: {} }))] }),
+            Effect.withSpan(name, { ...(!isParentChosen && Record.getSomes({ parent })), ...options, attributes: { ...this.spanAttributes(), ...options.attributes }, links: [...links, ...Option.toArray(unlinkedParent).map((span) => ({ span, attributes: {} }))] }),
         );
     }
 }

@@ -5,7 +5,7 @@ import type { PackageJsonDependencySection } from '@nx/devkit/internal';
 import { NxError } from '@rasm/nx/errors';
 import { updateLocks } from '@rasm/nx/release/update-locks';
 import { versionActions } from '@rasm/nx/release/version-actions';
-import { run } from '@rasm/process/child/run';
+import { runProcess } from '@rasm/process/run';
 import { clean, eq, explain, satisfies } from '@renovatebot/pep440';
 import { Array, Effect, Equal, Function, Option, Predicate, Record, Result, Schema, SemVer, Stream, Struct, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
@@ -70,11 +70,11 @@ const PythonVersionActions = versionActions({
     readRegistry: Effect.fnUntraced(function* ({ tree, options, root, read }) {
         const { name } = (yield* read()).manifest;
         const compile = ['uv', '--color', 'never', 'pip', 'compile', '--project', '.', '-', '--no-deps', '--quiet', '--format', 'pylock.toml'] as const;
-        const currentVersion = yield* run(compile, { cwd: join(tree.root, UndefinedOr.map(options.lock, dirname) ?? root), stdin: Stream.encodeText(Stream.make(name)) }).pipe(
+        const currentVersion = yield* runProcess(compile, { cwd: join(tree.root, UndefinedOr.map(options.lock, dirname) ?? root), stdin: Stream.encodeText(Stream.make(name)) }).pipe(
             Effect.flatMap(({ stdout }) => Effect.fromResult(Toml.parse(stdout))),
             Effect.flatMap(decodePylock),
             Effect.flatMap(({ packages }) => toSemver(packages[0].version)),
-            Effect.catchIf((error) => Predicate.isTagged(error, 'ExitError') && Equal.equals(error.reason, { _tag: 'Exited', code: 1 }), Function.constant(Effect.succeed(null))),
+            Effect.catchIf((error) => Predicate.isTagged(error, 'ProcessError') && Equal.equals(error.reason, { _tag: 'Exited', code: 1 }), Function.constant(Effect.succeed(null))),
         );
         return { currentVersion, logText: compile.join(' ') };
     }),

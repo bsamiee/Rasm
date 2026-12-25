@@ -16,8 +16,6 @@
         :where(& form > .quiet-link) { margin-block-start: var(--space-l); }
 
         [data-overlay-anchor] > button { min-inline-size: 0; max-inline-size: 100%; text-align: start; overflow-wrap: anywhere; white-space: normal; }
-
-        [data-progress-indicator] { background: var(--accent-active); }
     }
 
     :is(.editor-failure, .placement-fields, .placement-poster, .library-detail) > .button { align-self: start; }
@@ -86,7 +84,7 @@
 
     .sequence-handle { grid-area: 1 / 2; min-inline-size: var(--target); min-block-size: var(--target); font-size: var(--text-1); color: var(--color-muted); touch-action: none; }
 
-    :is(.entry-open, .sequence-item, .library-file-button) { min-inline-size: 0; text-align: start; overflow-wrap: anywhere; }
+    :is(.entry-open, .sequence-item, .library-file) { min-inline-size: 0; text-align: start; overflow-wrap: anywhere; }
 
     :is(.entry-open, .sequence-item)[aria-pressed='true'] { color: var(--color-accent-text); text-decoration: underline; text-underline-offset: var(--space-3xs); }
 
@@ -130,9 +128,9 @@
         }
     }
 
-    :is(.sequence-item, .library-file-button) { display: block; inline-size: 100%; }
-
     .sequence-item {
+        display: block;
+        inline-size: 100%;
         padding-block: var(--space-2xs);
 
         > div { max-inline-size: 6rem; margin-block-end: var(--space-2xs); }
@@ -175,8 +173,8 @@
     }
 
     .library-file {
-        min-inline-size: 0;
         padding: var(--space-xs);
+        cursor: pointer;
         border: var(--line);
 
         &[data-selected] { border-color: var(--accent-active); }

@@ -12,7 +12,7 @@ import { ToastsCases } from '#/overlays/toasts.cases';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const front = page.getByRole('dialog', { name: 'Sheet renamed' });
+const frontToast = page.getByRole('dialog', { name: 'Sheet renamed' });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -20,9 +20,9 @@ it.live(
     'opens its stack without a layout per frame',
     Effect.fnUntraced(function* () {
         const { point, within } = yield* openCase(ToastsCases.stacked);
-        yield* Effect.promise(() => expect.element(front).toBeVisible());
+        yield* Effect.promise(() => expect.element(frontToast).toBeVisible());
         yield* Effect.sleep('600 millis');
-        yield* point(within(front)(20, 10));
+        yield* point(within(frontToast)(20, 10));
         yield* Effect.promise(() => expect.poll(() => document.querySelector(`[part~='Toasts'][data-expanded]`)).not.toBeNull());
         assert.isNotEmpty(document.querySelector(`[part~='ToastProvider-viewport']`)?.getAnimations({ subtree: true }) ?? []);
         assert.isAtMost(yield* countLayouts(Effect.sleep('200 millis')), 2);
@@ -34,10 +34,10 @@ it.live(
     Effect.fnUntraced(function* () {
         yield* openCase(ToastsCases.page);
         yield* Effect.promise(() => page.getByRole('button', { name: 'remove' }).click());
-        const removed = page.getByRole('dialog', { name: 'Sheet removed' });
-        yield* Effect.promise(() => expect.element(removed).toBeVisible());
+        const toast = page.getByRole('dialog', { name: 'Sheet removed' });
+        yield* Effect.promise(() => expect.element(toast).toBeVisible());
         yield* Effect.sleep('600 millis');
-        yield* DeviceInput.touch(removed).swipe({ x: 0, y: 90 });
+        yield* DeviceInput.touch(toast).swipe({ x: 0, y: 90 });
         yield* Effect.promise(() => expect.element(page.getByRole('status')).toHaveTextContent('swipe'));
     }),
 );
@@ -48,10 +48,10 @@ it.live(
         yield* emulateMedia({ reducedMotion: 'reduce' });
         yield* openCase(ToastsCases.page);
         yield* Effect.promise(() => page.getByRole('button', { name: 'rename' }).click());
-        yield* Effect.promise(() => expect.element(front).toBeInTheDocument());
-        yield* Effect.promise(() => expect.poll(() => Object.hasOwn(front.element().dataset, 'startingStyle')).toBe(false));
-        const { bottom } = front.element().getBoundingClientRect();
+        yield* Effect.promise(() => expect.element(frontToast).toBeInTheDocument());
+        yield* Effect.promise(() => expect.poll(() => Object.hasOwn(frontToast.element().dataset, 'startingStyle')).toBe(false));
+        const { bottom } = frontToast.element().getBoundingClientRect();
         yield* animationsOf(document.body).finish;
-        assert.closeTo(front.element().getBoundingClientRect().bottom, bottom, 0.5);
+        assert.closeTo(frontToast.element().getBoundingClientRect().bottom, bottom, 0.5);
     }),
 );

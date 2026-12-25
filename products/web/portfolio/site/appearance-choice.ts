@@ -18,7 +18,7 @@ const PreferenceChoice = Choice.of(AppearancePreference.Scheme);
 
 const AppearanceChoice = Html.component({ name: 'AppearanceChoice', model: Schema.Null, message: AppearanceMessage, reads: { scheme: AppearancePreference.shared } }).make({
     init: () => null,
-    update: { Changed: ($, { scheme }) => $.run(AppearancePreference.shared.set(scheme)) },
+    update: { Changed: ($, { scheme }) => $.run(AppearancePreference.shared.set(() => scheme)) },
     view: (h) => PreferenceChoice(h, { props: { label: 'Appearance', options: Array.map(AppearancePreference.Scheme.literals, (value) => ({ value, label: APPEARANCES[value] })), value: h.reads.scheme }, onEmit: { Changed: ({ value }) => AppearanceMessage.Changed({ scheme: value }) } }),
 });
 

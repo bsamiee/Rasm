@@ -41,7 +41,8 @@
         "@typescript/native": "catalog:",
         "effect": "catalog:",
         "indesign-uxp-types": "catalog:",
-        "parse5": "catalog:"
+        "parse5": "catalog:",
+        "typescript": "catalog:"
     },
     "peerDependencies": {
         "@rasm/adobe-installation": "workspace:^",

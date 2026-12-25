@@ -2,6 +2,7 @@ import '#/editor/panel.css';
 import { Session } from '@rasm/web-hosting/auth/session';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { FormField } from '@rasm/web-ui/form/field';
+import { LocaleProvider } from '@rasm/web-ui/localization';
 import { OverlayDialog } from '@rasm/web-ui/overlay/dialog';
 import { Overlay, OverlayConfirm } from '@rasm/web-ui/overlay/host';
 import { Array, Function, Layer, Match, Optic, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
@@ -24,7 +25,7 @@ import { Api } from '#/model/api';
 import { Asset } from '#/model/asset';
 import { Labels } from '#/model/labels';
 import { Placement } from '#/model/placement';
-import { Portfolio, PortfolioComposition } from '#/model/portfolio';
+import { Portfolio } from '#/model/portfolio';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -48,7 +49,7 @@ const FileDetailRef = Html.ref('EditorFileDetail', 'h4');
 
 const EditorProps = Schema.Struct({ open: Schema.Boolean, popupId: Schema.String, published: Schema.toType(Portfolio) });
 
-const EditorEvents = UiSchema.TaggedEnum({ Published: { published: Portfolio.Data }, Previewed: { preview: Portfolio.Data }, RequestedClose: {} });
+const EditorEvents = UiSchema.TaggedEnum({ Published: { published: Portfolio.Document }, Previewed: { preview: Portfolio.Document }, RequestedClose: {} });
 
 const EditorModel = Schema.Struct({
     document: EditorState.DraftLoad,
@@ -68,28 +69,28 @@ const EditorModel = Schema.Struct({
     uploadDestination: EditorState.UploadDestination,
     uploads: Schema.Array(EditorState.UploadItem),
     uploadNotices: Schema.Array(Schema.String),
-    selectedUploadId: Schema.NullOr(Schema.String),
+    selectedUploadId: Schema.NullOr(Asset.Id),
     choosingComposition: Schema.Boolean,
     restored: Schema.Boolean,
     online: Schema.Boolean,
     leaving: Schema.Boolean,
 });
 
-const confirmed = {
+const confirmedCases = {
     ConfirmedReplaceDraft: { revision: Schema.Natural },
     ConfirmedReloadDraft: {},
     ConfirmedSignOut: {},
     RemovedEntries: { keys: Schema.Array(Schema.String) },
-    UpdatedCompositions: { entry: Portfolio.Entry.fields.id, compositions: PortfolioComposition.pipe(Schema.toType, Schema.Array) },
+    UpdatedCompositions: { entry: Portfolio.Entry.fields.id, compositions: Portfolio.Composition.pipe(Schema.toType, Schema.Array) },
     ConfirmedDeleteAsset: { id: Asset.Id },
-    ConfirmedDiscardUpload: { upload: Api.Recovery },
+    ConfirmedDiscardUpload: { upload: Api.IncompleteUpload },
 };
 
-const Confirmed = UiSchema.TaggedEnum(confirmed);
+const ConfirmedAction = UiSchema.TaggedEnum(confirmedCases);
 
 const EditorMessage = UiSchema.TaggedEnum({
-    ...confirmed,
-    Confirming: { prompt: OverlayConfirm.args, action: Confirmed },
+    ...confirmedCases,
+    Confirming: { prompt: OverlayConfirm.args, action: ConfirmedAction },
     OpenedDialog: {},
     RequestedClose: {},
     RetriedLoad: {},
@@ -102,22 +103,22 @@ const EditorMessage = UiSchema.TaggedEnum({
     CompletedSaveDraft: { outcome: EditorState.SaveDraftOutcome },
     ClickedPreview: {},
     SelectedTab: { tab: EditorState.Tab },
-    OpenedEntry: { entry: Portfolio.Entry.fields.id, composition: Schema.NullOr(PortfolioComposition.fields.id) },
+    OpenedEntry: { entry: Portfolio.Entry.fields.id, composition: Schema.NullOr(Portfolio.Composition.fields.id) },
     ReturnedToEntries: { last: Schema.NullOr(Portfolio.Entry.fields.id) },
     OpenedPlace: { entry: Portfolio.Entry.fields.id, asset: Schema.NullOr(Asset.Id) },
     ChangedPlaceAsset: { asset: Schema.NullOr(Asset.Id) },
-    AddedPlacedCompositions: { entry: Portfolio.Entry.fields.id, compositions: PortfolioComposition.pipe(Schema.toType, Schema.Array) },
+    AddedPlacedCompositions: { entry: Portfolio.Entry.fields.id, compositions: Portfolio.Composition.pipe(Schema.toType, Schema.Array) },
     RequestedEntry: { kind: Portfolio.Entry.fields.kind },
     CreatedEntry: Struct.pick(Portfolio.Entry.fields, ['id', 'kind']),
     ReorderedEntries: { entries: Portfolio.Entry.pipe(Schema.toType, Schema.Array) },
     ToggledEntryDetails: { open: Schema.Boolean },
     UpdatedEntryField: { entry: Portfolio.Entry.fields.id, key: EditorState.EntryField, value: Schema.String },
-    RequestedUnpair: { entry: Portfolio.Entry.fields.id, composition: PortfolioComposition.fields.id },
-    UnpairedComposition: { entry: Portfolio.Entry.fields.id, composition: PortfolioComposition.fields.id, second: PortfolioComposition.fields.id },
+    RequestedUnpair: { entry: Portfolio.Entry.fields.id, composition: Portfolio.Composition.fields.id },
+    UnpairedComposition: { entry: Portfolio.Entry.fields.id, composition: Portfolio.Composition.fields.id, second: Portfolio.Composition.fields.id },
     UpdatedEntryKind: { entry: Portfolio.Entry.fields.id, kind: Portfolio.Entry.fields.kind },
     ClearedEntryCover: { entry: Portfolio.Entry.fields.id },
     ToggledChoosingComposition: {},
-    SelectedComposition: { entry: Portfolio.Entry.fields.id, composition: PortfolioComposition.fields.id },
+    SelectedComposition: { entry: Portfolio.Entry.fields.id, composition: Portfolio.Composition.fields.id },
     SetHero: { placement: Placement.pipe(Schema.toType, Schema.NullOr) },
     SetEntryCover: { entry: Portfolio.Entry.fields.id, placement: Schema.toType(Placement) },
     UpdatedProfileField: { name: EditorState.ProfileField, value: Schema.String },
@@ -129,15 +130,15 @@ const EditorMessage = UiSchema.TaggedEnum({
     CompletedLoadRecovery: { outcome: EditorState.RecoveryLoad },
     CompletedDiscardUpload: { outcome: EditorState.DiscardUploadOutcome },
     SetUploadDestination: { destination: EditorState.UploadDestination },
-    SelectedUploadItem: { id: Schema.NullOr(Schema.String) },
-    SetFileDestination: { id: Schema.String, destination: EditorState.UploadDestination },
+    SelectedUploadItem: { id: Schema.NullOr(Asset.Id) },
+    SetFileDestination: { id: Asset.Id, destination: EditorState.UploadDestination },
     PickedUploadFiles: { files: Schema.Array(EditorState.UploadItem.fields.file) },
     RejectedUploadFiles: { reason: FileDropRejectReason, names: Schema.Array(Schema.String) },
     StartedAllUploads: {},
-    RetriedUpload: { id: Schema.String },
-    RemovedUpload: { id: Schema.String },
+    RetriedUpload: { id: Asset.Id },
+    RemovedUpload: { id: Asset.Id },
     ClearedCompletedUploads: {},
-    ReceivedUploadEvent: { id: Schema.String, event: UploadFile.Event },
+    ReceivedUploadEvent: { id: Asset.Id, event: UploadFile.Event },
     LocatedField: { path: FormField.Path, snapshot: Schema.toType(Portfolio) },
 });
 
@@ -160,7 +161,7 @@ const loadRecoveryCommand = () => Command.map(EditorState.LoadRecovery.make({}),
 const saveDraftCommand = (args: Parameters<typeof EditorState.SaveDraft.make>[0]) => Command.map(EditorState.SaveDraft.make(args), (outcome) => EditorMessage.CompletedSaveDraft({ outcome }));
 const markUpload = (id: (typeof EditorState.UploadItem.Type)['id'], status: (previous: typeof EditorState.UploadStatus.Type) => typeof EditorState.UploadStatus.Type) => Array.map((item: typeof EditorState.UploadItem.Type) => (item.id === id ? { ...item, status: status(item.status) } : item));
 
-const uploadFileCommand = ({ id, file, destination }: typeof EditorState.UploadItem.Type) => Command.map(UploadFile.make({ file, destination }), (event) => EditorMessage.ReceivedUploadEvent({ id, event }));
+const uploadFileCommand = ({ id, file, destination }: typeof EditorState.UploadItem.Type) => Command.map(UploadFile.make({ id, file, destination }), (event) => EditorMessage.ReceivedUploadEvent({ id, event }));
 
 const editDraft = (model: typeof EditorModel.Type, update: (draft: typeof EditorState.Draft.Type) => typeof EditorState.Draft.Type): typeof EditorModel.Type => (EditorState.DraftLoad.guards.Loaded(model.document) ? { ...model, document: EditorState.DraftLoad.Loaded({ draft: update(model.document.draft) }) } : model);
 
@@ -177,7 +178,7 @@ const draftStatus = Match.type<{ readonly busy: (typeof EditorModel.Type)['busy'
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Panel = Html.component({ name: 'Editor', props: EditorProps, model: EditorModel, message: EditorMessage, events: EditorEvents }).make({
+const Panel = Html.component({ name: 'Editor', props: EditorProps, model: EditorModel, message: EditorMessage, events: EditorEvents, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
     init: ($) =>
         $.set({
             document: EditorState.DraftLoad.Loading(),
@@ -284,9 +285,12 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
         ClearedEntryCover: ($, { entry }) => editDraft($.model, EditorState.updateEntry(entry, Struct.omit(['cover']))),
         ToggledChoosingComposition: ($) => $.evolve({ choosingComposition: (choosing) => !choosing }),
         SelectedComposition: ($, { entry, composition }) => $.evolve({ workspace: EditorState.Workspace.cases.Entry.make({ entry, composition }), choosingComposition: false }),
-        RequestedUnpair: ($, { entry, composition }) => $.run(Command.map(EditorState.MakeIds.make({ count: 1 }), ([id]) => EditorMessage.UnpairedComposition({ entry, composition, second: PortfolioComposition.fields.id.make(id) }))),
+        RequestedUnpair: ($, { entry, composition }) => $.run(Command.map(EditorState.MakeIds.make({ count: 1 }), ([id]) => EditorMessage.UnpairedComposition({ entry, composition, second: Portfolio.Composition.fields.id.make(id) }))),
         UnpairedComposition: ($, { entry, composition, second }) =>
-            editDraft($.model, EditorState.updateEntry(entry, Struct.evolve({ compositions: Array.flatMap((candidate: PortfolioComposition) => (candidate.id === composition ? candidate.items.map((item, slot) => ({ ...candidate, id: slot === 0 ? candidate.id : second, items: [item] as const })) : [candidate])) }))),
+            editDraft(
+                $.model,
+                EditorState.updateEntry(entry, Struct.evolve({ compositions: Array.flatMap((candidate: (typeof Portfolio.Composition)['Type']) => (candidate.id === composition ? candidate.items.map((item, slot) => ({ ...candidate, id: slot === 0 ? candidate.id : second, items: [item] as const })) : [candidate])) })),
+            ),
         UpdatedCompositions: ($, { entry, compositions }) => editDraft($.model, EditorState.updateEntry(entry, Struct.assign({ compositions }))),
         SetHero: ($, { placement }) => editDraft($.model, EditorState.updateHero(placement ?? undefined)),
         SetEntryCover: ($, { entry, placement }) => editDraft($.model, EditorState.updateEntry(entry, Struct.assign({ cover: placement }))),
@@ -317,12 +321,12 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
         PickedUploadFiles: ($, { files }) => {
             const accepted = $.model.uploadDestination._tag === 'Hero' ? Array.take(files, EditorState.isPendingHero($.model.uploads) ? 0 : 1) : files;
             return $.evolve({
-                uploads: Array.appendAll(accepted.map((file) => ({ id: SecureRandom.uuidV7Unsafe(), file, destination: $.model.uploadDestination, status: EditorState.UploadStatus.cases.Queued.make({}) }))),
+                uploads: Array.appendAll(accepted.map((file) => ({ id: Asset.Id.make(SecureRandom.uuidV7Unsafe()), file, destination: $.model.uploadDestination, status: EditorState.UploadStatus.cases.Queued.make({}) }))),
                 uploadNotices: accepted.length < files.length ? ['Finish or remove queued hero file first'] : [],
             });
         },
         RejectedUploadFiles: ($, { reason, names }) =>
-            $.evolve({ uploadNotices: [`${Labels.format.list(names)}: ${({ 'file-too-large': `Exceeds ${Labels.format.bytes(Asset.limit)} limit`, 'invalid-type': 'Unsupported file type', 'too-many-files': 'Too many files selected' } satisfies Record<FileDropRejectReason, string>)[reason]}`] }),
+            $.evolve({ uploadNotices: [`${Labels.format.list(names)}: ${({ 'file-too-large': `Exceeds ${Labels.format.bytes(Asset.maxSize)} limit`, 'invalid-type': 'Unsupported file type', 'too-many-files': 'Too many files selected' } satisfies Record<FileDropRejectReason, string>)[reason]}`] }),
         StartedAllUploads: ($) => {
             const queued = $.model.uploads.filter(({ status }) => EditorState.UploadStatus.guards.Queued(status));
             return Array.isReadonlyArrayEmpty(queued) ? $.model : $.evolve({ uploadNotices: [], uploads: Array.map((item) => (EditorState.UploadStatus.guards.Queued(item.status) ? { ...item, status: EditorState.UploadStatus.cases.Reading.make({}) } : item)) }).run(...queued.map(uploadFileCommand));
@@ -402,7 +406,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
     },
     view: (h, model) => {
         const { open, popupId } = h.props;
-        const working = model.busy !== null;
+        const isBusy = model.busy !== null;
         const pendingCount = model.uploads.filter(EditorState.isPendingUpload).length;
         const formId = h.id(FormRef.name);
         const uploadsHintId = pendingCount > 0 ? h.id('pending-uploads') : undefined;
@@ -423,7 +427,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
                 isLocked: (keys) => model.uploads.some((item) => EditorState.isPendingUpload(item) && EditorState.UploadDestination.guards.Entry(item.destination) && keys.has(item.destination.id)),
                 onSelect: (entry) => EditorMessage.OpenedEntry({ entry, composition: null }),
                 onReorder: (entries) => EditorMessage.ReorderedEntries({ entries }),
-                onRemove: (prompt, keys) => EditorMessage.Confirming({ prompt, action: Confirmed.RemovedEntries({ keys }) }),
+                onRemove: (prompt, keys) => EditorMessage.Confirming({ prompt, action: ConfirmedAction.RemovedEntries({ keys }) }),
             }),
             draft.portfolio.entries.length === 0 ? h.p.class('panel-empty', 'hint').children('Create a project or study to add files') : undefined,
         ];
@@ -462,33 +466,33 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
                                             key: 'draft-toolbar',
                                             props: {
                                                 items: [
-                                                    { value: 'save', disabled: working },
-                                                    { value: 'preview', disabled: working },
-                                                    { value: 'publish', disabled: working || pendingCount > 0 },
+                                                    { value: 'save', disabled: isBusy },
+                                                    { value: 'preview', disabled: isBusy },
+                                                    { value: 'publish', disabled: isBusy || pendingCount > 0 },
                                                 ],
                                             },
                                             view: (toolbar) =>
                                                 toolbar.root(h.div.attrs({ 'aria-label': 'Draft', 'data-row': '' })).children(
                                                     toolbar
                                                         .button({ element: h.button.ref(SaveRef).class('button', 'button-ghost'), value: 'save' })
-                                                        .attrs({ form: formId, type: 'submit', disabled: working ? '' : undefined })
+                                                        .attrs({ form: formId, type: 'submit', disabled: isBusy ? '' : undefined })
                                                         .on('click', EditorMessage.ArmedSubmit({ publish: false }))
                                                         .children('Save draft'),
                                                     toolbar
                                                         .button({ element: h.button.class('button', 'button-ghost'), value: 'preview' })
-                                                        .attrs({ type: 'button', disabled: working ? '' : undefined })
+                                                        .attrs({ type: 'button', disabled: isBusy ? '' : undefined })
                                                         .on('click', EditorMessage.ClickedPreview())
                                                         .children('Preview draft'),
                                                     toolbar
                                                         .button({ element: h.button.class('button'), value: 'publish' })
-                                                        .attrs({ 'aria-describedby': uploadsHintId, form: formId, type: 'submit', disabled: working || pendingCount > 0 ? '' : undefined })
+                                                        .attrs({ 'aria-describedby': uploadsHintId, form: formId, type: 'submit', disabled: isBusy || pendingCount > 0 ? '' : undefined })
                                                         .on('click', EditorMessage.ArmedSubmit({ publish: true }))
                                                         .children('Publish'),
                                                 ),
                                         }),
                                         h.output(draftStatus({ ...Struct.pick(model, ['busy', 'online', 'restored']), dirty: draft.portfolio !== draft.saved, saved: model.saveResult })),
                                         model.restored
-                                            ? Button(h, { props: { disabled: working }, onPress: EditorMessage.Confirming({ prompt: discard, action: Confirmed.ConfirmedReloadDraft() }) })
+                                            ? Button(h, { props: { disabled: isBusy }, onPress: EditorMessage.Confirming({ prompt: discard, action: ConfirmedAction.ConfirmedReloadDraft() }) })
                                                   .class('button', 'button-ghost')
                                                   .children(discard.title)
                                             : undefined,
@@ -500,15 +504,15 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
                                                     EditorState.RequestError.matchOrElse(
                                                         error,
                                                         {
-                                                            PreconditionFailedError: ({ revision }) => {
-                                                                const replacement = Labels.confirm('Replace newer draft', `Saves these edits over draft revision ${revision}. Published work changes on next publish`);
+                                                            PreconditionFailed: ({ revision }) => {
+                                                                const replaceConfirmation = Labels.confirm('Replace newer draft', `Saves these edits over draft revision ${revision}. Published work changes on next publish`);
                                                                 return h.div.attr('data-row', '').children(
-                                                                    Button(h, { props: { disabled: working || pendingCount > 0 }, onPress: EditorMessage.Confirming({ prompt: reload, action: Confirmed.ConfirmedReloadDraft() }) })
+                                                                    Button(h, { props: { disabled: isBusy || pendingCount > 0 }, onPress: EditorMessage.Confirming({ prompt: reload, action: ConfirmedAction.ConfirmedReloadDraft() }) })
                                                                         .class('button', 'button-ghost')
                                                                         .children(reload.title),
-                                                                    Button(h, { props: { disabled: working }, onPress: EditorMessage.Confirming({ prompt: replacement, action: Confirmed.ConfirmedReplaceDraft({ revision }) }) })
+                                                                    Button(h, { props: { disabled: isBusy }, onPress: EditorMessage.Confirming({ prompt: replaceConfirmation, action: ConfirmedAction.ConfirmedReplaceDraft({ revision }) }) })
                                                                         .class('button', 'button-ghost')
-                                                                        .children(replacement.title),
+                                                                        .children(replaceConfirmation.title),
                                                                 );
                                                             },
                                                         },
@@ -527,10 +531,10 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
                                             ),
                                         ),
                                     ),
-                                h.fieldset.attr('disabled', working ? '' : undefined).children(
+                                h.fieldset.attr('disabled', isBusy ? '' : undefined).children(
                                     Tabs(h, {
                                         key: 'editor-tabs',
-                                        props: { value: model.tab, tabs: EditorState.Tab.literals.map((value) => ({ value, disabled: working, keepMounted: value !== 'files' })) },
+                                        props: { value: model.tab, tabs: EditorState.Tab.literals.map((value) => ({ value, disabled: isBusy, keepMounted: value !== 'files' })) },
                                         onEmit: { Selected: ({ value }) => (isTab(value) ? EditorMessage.SelectedTab({ tab: value }) : undefined) },
                                         view: (tabs) =>
                                             tabs.root(h.div).children(
@@ -541,14 +545,14 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
                                                             Option.match({
                                                                 onNone: () => entriesList(draft, null),
                                                                 onSome: (entry) => {
-                                                                    const title = Labels.entryTitle(entry);
+                                                                    const title = Portfolio.Entry.label(entry);
                                                                     return EditorState.Workspace.guards.Place(opened)
                                                                         ? [
                                                                               heading(
                                                                                   `Add to ${title}`,
                                                                                   Button(h, { onPress: EditorMessage.OpenedEntry({ entry: entry.id, composition: null }) })
                                                                                       .class('button', 'button-ghost')
-                                                                                      .children(Icon(h, { key: 'back', props: { icon: ArrowLeft } }), 'Back to entry'),
+                                                                                      .children(Icon(h, ArrowLeft), 'Back to entry'),
                                                                               ),
                                                                               PlaceFile(h, {
                                                                                   key: `place-${entry.id}-${opened.asset ?? 'none'}`,
@@ -588,7 +592,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
                                                                                       onPlace: EditorMessage.OpenedPlace({ entry: entry.id, asset: null }),
                                                                                       onUnpair: (composition) => EditorMessage.RequestedUnpair({ entry: entry.id, composition }),
                                                                                       onUpdateCompositions: (compositions) => EditorMessage.UpdatedCompositions({ entry: entry.id, compositions }),
-                                                                                      onRemove: (prompt, compositions) => EditorMessage.Confirming({ prompt, action: Confirmed.UpdatedCompositions({ entry: entry.id, compositions }) }),
+                                                                                      onRemove: (prompt, compositions) => EditorMessage.Confirming({ prompt, action: ConfirmedAction.UpdatedCompositions({ entry: entry.id, compositions }) }),
                                                                                       onUseHero: (placement) => EditorMessage.SetHero({ placement }),
                                                                                       onUseCover: (placement) => EditorMessage.SetEntryCover({ entry: entry.id, placement }),
                                                                                   }),
@@ -625,7 +629,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
                                                             discardError: model.discardError,
                                                             queued: model.uploads,
                                                             onRefresh: EditorMessage.RefreshedRecovery(),
-                                                            onDiscard: (prompt, upload) => EditorMessage.Confirming({ prompt, action: Confirmed.ConfirmedDiscardUpload({ upload }) }),
+                                                            onDiscard: (prompt, upload) => EditorMessage.Confirming({ prompt, action: ConfirmedAction.ConfirmedDiscardUpload({ upload }) }),
                                                         }),
                                                         Library(h, {
                                                             assets: draft.assets,
@@ -637,7 +641,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
                                                             onChoose: (id) => EditorMessage.ChoseLibraryAsset({ id }),
                                                             onPlace: (entry, asset) => EditorMessage.OpenedPlace({ entry, asset }),
                                                             onUseHero: (placement) => EditorMessage.SetHero({ placement }),
-                                                            onDelete: (prompt, id) => EditorMessage.Confirming({ prompt, action: Confirmed.ConfirmedDeleteAsset({ id }) }),
+                                                            onDelete: (prompt, id) => EditorMessage.Confirming({ prompt, action: ConfirmedAction.ConfirmedDeleteAsset({ id }) }),
                                                         }),
                                                     ),
                                                 tabs
@@ -658,7 +662,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
                                                                             onField: (name, value) => EditorMessage.UpdatedProfileField({ name, value }),
                                                                             onHero: (placement) => EditorMessage.SetHero({ placement: placement ?? null }),
                                                                             onChooseHero: EditorMessage.RequestedChooseHero(),
-                                                                            onSignOut: isUnsaved(model) ? EditorMessage.Confirming({ prompt: signOut, action: Confirmed.ConfirmedSignOut() }) : undefined,
+                                                                            onSignOut: isUnsaved(model) ? EditorMessage.Confirming({ prompt: signOut, action: ConfirmedAction.ConfirmedSignOut() }) : undefined,
                                                                         }),
                                                                     ),
                                                         }),

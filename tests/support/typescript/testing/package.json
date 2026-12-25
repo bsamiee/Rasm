@@ -9,14 +9,15 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./built-app": "./built-app.ts",
         "./playwright/app-test": "./playwright/app-test.ts",
         "./playwright/chrome-extension": "./playwright/chrome-extension.ts",
         "./playwright/config": "./playwright/config.ts",
         "./playwright/layout-shift": "./playwright/layout-shift.ts",
         "./playwright/store-media": "./playwright/store-media.ts",
         "./playwright/test": "./playwright/test.ts",
-        "./provide-scoped": "./provide-scoped.ts",
         "./playwright/wait-for-paint": "./playwright/wait-for-paint.ts",
+        "./provide-scoped": "./provide-scoped.ts",
         "./sample-font": "./sample-font.ts",
         "./ssh/fake-control-master": "./ssh/fake-control-master.ts",
         "./temporary-folder": "./temporary-folder.ts",
@@ -31,6 +32,7 @@
         "./web/pixels-of": "./web/pixels-of.ts",
         "./web/scan-accessibility": "./web/scan-accessibility.ts",
         "./web/start-app": "./web/start-app.ts",
+        "./web/start-bucket": "./web/start-bucket.ts",
         "./web/start-worker": "./web/start-worker.ts",
         "./web/validate-html": "./web/validate-html.ts",
         "./package.json": "./package.json"
@@ -52,6 +54,7 @@
         "axe-core": "catalog:",
         "effect": "catalog:",
         "html-validate": "catalog:",
+        "miniflare": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:"
     },
@@ -64,6 +67,7 @@
         "axe-core": "catalog:peers",
         "effect": "catalog:peers",
         "html-validate": "catalog:peers",
+        "miniflare": "catalog:peers",
         "vite": "catalog:peers",
         "vitest": "catalog:peers"
     },
@@ -87,6 +91,9 @@
             "optional": true
         },
         "html-validate": {
+            "optional": true
+        },
+        "miniflare": {
             "optional": true
         },
         "vite": {

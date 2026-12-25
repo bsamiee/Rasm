@@ -46,7 +46,7 @@ const PaintLayerCases = Case.make(Surface, {
         props: {
             ...props,
             layers: [
-                PaintLayer.make({ paint: [Paint.Radial({ center: { x: 0.5, y: 0.5 }, radius: { x: 0.5, y: 0.5 }, stops: [{ color: 'accent-fill' }, { color: 'accent-fill', alpha: 0 }] })], area: PaintLayer.Area.Border({ width: 3 }), along: { size: 90, at: { follows: 'phase', from: 0, to: 1 } }, phase: 'infinite' }),
+                PaintLayer.make({ paint: [Paint.Radial({ center: { x: 0.5, y: 0.5 }, radius: { x: 0.5, y: 0.5 }, stops: [{ color: 'accent-fill' }, { color: 'accent-fill', alpha: 0 }] })], area: PaintLayer.Area.Border({ width: 3, along: { size: 90, at: { follows: 'phase', from: 0, to: 1 } } }), phase: 'infinite' }),
             ],
         },
     },

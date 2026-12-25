@@ -55,8 +55,8 @@ const nodeServer = ({ entry, external = [] }: { readonly entry: string; readonly
         filter: VIRTUAL_ENTRY_FILTER,
         handler() {
             const entryPath = resolve(this.environment.config.root, entry);
-            return Promise.all(['@effect/platform-node/NodeRuntime', '@rasm/telemetry/telemetry.node'].map((specifier) => this.resolve(specifier, entryPath).then((resolved) => resolved?.id ?? fileURLToPath(import.meta.resolve(specifier))))).then(([nodeRuntime, nodeTelemetry]) => ({
-                code: `import { runMain } from ${Formatter.formatJson(nodeRuntime)};\nimport { NodeTelemetry } from ${Formatter.formatJson(nodeTelemetry)};\nimport served from ${Formatter.formatJson(entryPath)};\nrunMain(served, { teardown: NodeTelemetry.teardown });`,
+            return this.resolve('@rasm/process/main.node', entryPath).then((resolved) => ({
+                code: `import { main } from ${Formatter.formatJson(resolved?.id ?? fileURLToPath(import.meta.resolve('@rasm/process/main.node')))};\nimport served from ${Formatter.formatJson(entryPath)};\nmain()(served);`,
                 moduleType: 'js' as const,
             }));
         },

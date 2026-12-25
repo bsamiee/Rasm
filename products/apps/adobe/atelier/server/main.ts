@@ -10,6 +10,7 @@ import { PeerTools } from '@rasm/mcp/peer-tools';
 import { Upstream } from '@rasm/mcp/upstream';
 import { Specifier } from '@rasm/object-model/specifier';
 import { TypeScriptDeclarations } from '@rasm/object-model/typescript-declarations.node';
+import { main } from '@rasm/process/main.node';
 import { UxpPeer } from '@rasm/uxp/peer';
 import { Effect, Function, Layer, Option, Path, Predicate, Schema } from 'effect';
 import { ApplicationMcpServers } from '#/application-mcp-servers';
@@ -25,7 +26,7 @@ const decodeSpecifier = Schema.decodeEffect(Specifier.FromString);
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-Cli.run(
+main()(
     AutomationToolkit.serve({
         description: manifest.description,
         instructions: [

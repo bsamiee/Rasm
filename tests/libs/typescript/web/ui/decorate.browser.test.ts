@@ -40,7 +40,7 @@ const Pickers = Html.component(page).make({
 
 const partsOf = (container: HTMLElement) => (part: string) => {
     const element = container.querySelector<HTMLElement>(`[part~='${part}']`);
-    return { tag: element?.localName, part: element?.getAttribute('part'), looks: { ...element?.dataset } };
+    return { tag: element?.localName, part: element?.getAttribute('part'), dataset: { ...element?.dataset } };
 };
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -50,13 +50,13 @@ it.effect(
     Effect.fnUntraced(function* () {
         const container = yield* attachElement('main');
         yield* BrowserHost.mountEffect(Deletion, {}, container, { head: false });
-        const at = partsOf(container);
+        const findPart = partsOf(container);
 
-        assert.strictEqual(at('Dialog-trigger').part, 'button trigger Dialog-trigger');
-        assert.include(at('Dialog-trigger').looks, { tone: 'danger' });
-        assert.strictEqual(at('Dialog-popup').part, 'card popup Dialog-popup');
-        assert.include(at('Dialog-popup').looks, { size: 's', presence: '' });
-        assert.notProperty(at('Dialog-title').looks, 'presence');
+        assert.strictEqual(findPart('Dialog-trigger').part, 'button trigger Dialog-trigger');
+        assert.include(findPart('Dialog-trigger').dataset, { tone: 'danger' });
+        assert.strictEqual(findPart('Dialog-popup').part, 'card popup Dialog-popup');
+        assert.include(findPart('Dialog-popup').dataset, { size: 's', presence: '' });
+        assert.notProperty(findPart('Dialog-title').dataset, 'presence');
     }),
 );
 
@@ -65,10 +65,10 @@ it.effect(
     Effect.fnUntraced(function* () {
         const container = yield* attachElement('main');
         yield* BrowserHost.mountEffect(Pickers, {}, container, { head: false });
-        const at = partsOf(container);
+        const findPart = partsOf(container);
 
         assert.deepStrictEqual(
-            ['Slider-thumb', 'Slider-input', 'Calendar-grid'].map((part) => at(part).tag),
+            ['Slider-thumb', 'Slider-input', 'Calendar-grid'].map((part) => findPart(part).tag),
             ['div', 'input', 'table'],
         );
     }),

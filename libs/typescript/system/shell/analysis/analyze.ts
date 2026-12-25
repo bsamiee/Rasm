@@ -17,12 +17,12 @@ import { Tree } from '#/syntax/tree';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const settling: ReadonlySet<Command['type'] | undefined> = new Set(['CallExpr', 'DeclClause', 'TestClause', 'ArithmCmd', 'LetClause', 'Subshell']);
+const errexitCommands: ReadonlySet<Command['type'] | undefined> = new Set(['CallExpr', 'DeclClause', 'TestClause', 'ArithmCmd', 'LetClause', 'Subshell']);
 const pipes: ReadonlySet<BinCmdOperator> = new Set([BinCmdOperator.Pipe, BinCmdOperator.PipeAll]);
 const special: ReadonlySet<string> = new Set([':', '.', 'break', 'continue', 'eval', 'exec', 'exit', 'export', 'readonly', 'return', 'set', 'shift', 'times', 'trap', 'unset']);
 const unrun = Parameter.of('0');
 const remoteShell = Dialect.of('sh');
-const unnamed = Invocation.Program.Unknown({ origin: Origin.Command({ name: Option.none() }) });
+const unknownProgram = Invocation.Program.Unknown({ origin: Origin.Command({ name: Option.none() }) });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -129,7 +129,7 @@ const loop =
         const breaks = `breaks ${inside.loops}` as const;
         const continues = `continues ${inside.loops}` as const;
         const thresholds = Function.memoize((entered: Scope) => new Set([...entered.texts, ...context.script.texts(clause)]));
-        const turn = (head: Scope, round: Option.Option<number>, last: { readonly entered: Option.Option<Scope>; readonly ran: Flow }): Effect.Effect<Flow, ShellError> =>
+        const runRound = (head: Scope, round: Option.Option<number>, last: { readonly entered: Option.Option<Scope>; readonly ran: Flow }): Effect.Effect<Flow, ShellError> =>
             Effect.gen(function* () {
                 const tested = yield* condition(round)(head, context.loop(clause, true));
                 const isKnown = Option.isSome(round) && !(tested.ends.has('zero') && tested.ends.has('nonzero')) && !(yield* inside.isSpent);
@@ -141,16 +141,16 @@ const loop =
                 const left = Flow.join([done, Option.isNone(entered) ? Flow.none : ran.route(Struct.Record(['zero', 'nonzero', continues], () => Flow.none))]);
                 const again = Option.map(Option.isNone(entered) ? Option.none() : ran.reach('zero', 'nonzero', continues), (next) => after(next, inside));
                 const isSettled = Option.isNone(again) || (isCovered && (!counts || Option.isNone(round)));
-                const rest = isSettled ? Flow.none : yield* isKnown ? turn(again.value, Option.map(round, Number.increment), { entered, ran }) : turn(head.widen(again.value, thresholds(scope)), Option.none(), { entered, ran });
+                const rest = isSettled ? Flow.none : yield* isKnown ? runRound(again.value, Option.map(round, Number.increment), { entered, ran }) : runRound(head.widen(again.value, thresholds(scope)), Option.none(), { entered, ran });
                 return isKnown || isSettled ? Flow.join([left, rest]) : rest;
             });
-        return Effect.map(turn(scope, Option.some(0), { entered: Option.none(), ran: Flow.none }), (flow) => flow.land(breaks));
+        return Effect.map(runRound(scope, Option.some(0), { entered: Option.none(), ran: Flow.none }), (flow) => flow.land(breaks));
     };
 const rounds =
     (count: Option.Option<number>, bind: (scope: Scope, round: Option.Option<number>) => Scope = Function.identity) =>
     (round: Option.Option<number>): Step =>
     (scope) => {
-        const isLeft = Option.zipWith(round, count, (at, all) => at < all);
+        const isLeft = Option.zipWith(round, count, (index, total) => index < total);
         const status = Option.isNone(isLeft) ? Parameter.unknown() : scope.status;
         return Effect.succeed(Flow.decide(isLeft, scope).route({ zero: (met) => Flow.of('zero', bind(met.exited(status), round)) }));
     };
@@ -164,7 +164,7 @@ const enforce =
 const perform = (stmt: Stmt): Step => {
     const { cmd, redirs, negated } = stmt;
     const step = cmd === null ? pass : dispatch(cmd, stmt);
-    const redirected = concretize(
+    const runRedirected = concretize(
         redirs,
         Effect.fnUntraced(function* (scope, inside) {
             const redirections = inside.redirect(redirs, scope);
@@ -174,7 +174,7 @@ const perform = (stmt: Stmt): Step => {
         }),
         ['PWD'],
     );
-    const opened = redirs.length === 0 || cmd?.type === 'CallExpr' || cmd?.type === 'DeclClause' ? step : redirected;
+    const opened = redirs.length === 0 || cmd?.type === 'CallExpr' || cmd?.type === 'DeclClause' ? step : runRedirected;
     const placed = Tree.isAsynchronous(stmt)
         ? alter(
               opened,
@@ -182,7 +182,7 @@ const perform = (stmt: Stmt): Step => {
               (context, { dialect }) => context.detach(dialect).set({ background: true, stdin: Invocation.Stdin.Closed() }),
           )
         : opened;
-    const isSettling = settling.has(cmd?.type) || (cmd?.type === 'BinaryCmd' && pipes.has(cmd.op));
+    const isSettling = errexitCommands.has(cmd?.type) || (cmd?.type === 'BinaryCmd' && pipes.has(cmd.op));
     const settled = isSettling ? enforce(placed) : placed;
     return negated ? negate(placed) : settled;
 };
@@ -197,10 +197,10 @@ const pipe =
         Effect.map(
             Effect.forEach(steps, (stage, index) => {
                 const pipeline = context.script.tree.sourceIndex(start);
-                const stdin = index === 0 ? context.at.stdin : Invocation.Stdin.Piped({ pipeline, index: index - 1 });
+                const stdin = index === 0 ? context.placement.stdin : Invocation.Stdin.Piped({ pipeline, index: index - 1 });
                 const isCurrent = scope.dialect.options.lastpipe && index === steps.length - 1;
                 const placed = isCurrent ? context : context.detach(scope.dialect);
-                return perform(stage)(scope, placed.with({ guarded: context.guarded || settling.has(stage.cmd?.type) }).set({ stage: Option.some({ pipeline, index, count: steps.length }), stdin }));
+                return perform(stage)(scope, placed.with({ guarded: context.guarded || errexitCommands.has(stage.cmd?.type) }).set({ stage: Option.some({ pipeline, index, count: steps.length }), stdin }));
             }),
             (flows) => {
                 const last = flows.at(-1) ?? Flow.either(scope);
@@ -230,7 +230,7 @@ const nest = Effect.fnUntraced(function* (invocation: Invocation, scope: Scope, 
     const commands = yield* Effect.forEach(args.commands, (command) => {
         const parts = { stmt: invocation.stmt, words: command, redirections: invocation.redirections };
         return Option.match(Option.flatMap(Array.head(command), Struct.get('text')), {
-            onNone: () => Effect.succeed(wrapped.invoke(parts, entered, unnamed)),
+            onNone: () => Effect.succeed(wrapped.invoke(parts, entered, unknownProgram)),
             onSome: (written) => Effect.flatMap(context.services.programs(basename(written)), (usage) => nest(wrapped.invoke(parts, entered, Invocation.Program.External({ name: basename(written) }), usage), environment, wrapped)),
         });
     });
@@ -250,13 +250,13 @@ const nest = Effect.fnUntraced(function* (invocation: Invocation, scope: Scope, 
                     const { scope: started, tree } = body.script;
                     const switched = isShell ? started.configure(Dialect.switches(words.slice(1).map((word) => Option.getOrElse(word.text, () => ''))).flat()) : started;
                     const called = Option.getOrElse(Option.flatMap(zero, Struct.get('text')), () => started.name);
-                    const own = environment.enter(switched, CommandWord.positional(operands), called);
-                    const fresh = body
+                    const innerScope = environment.enter(switched, CommandWord.positional(operands), called);
+                    const innerContext = body
                         .with({ aliased: new Set(), guarded: false, loops: 0, called: false })
                         .enter(...read.frames)
                         .set({ stdin: read.stdin });
                     return Effect.map(
-                        fresh.capture((deeper) => run(tree.syntax.stmts)(own, deeper)),
+                        innerContext.capture((deeper) => run(tree.syntax.stmts)(innerScope, deeper)),
                         ([, found]) => found,
                     );
                 }),
@@ -309,7 +309,7 @@ const evaluate = (enter: (scope: Scope) => Scope, leave: (flow: Flow, scope: Sco
         const flow = yield* Option.match(opened, { onNone: () => Effect.succeed(Flow.either(scope.havoc())), onSome: (body) => run(body.script.tree.syntax.stmts)(enter(scope), body.enter(Invocation.EvaluationContext.Eval())) });
         return leave(flow, scope);
     });
-const select: Call = Effect.fnUntraced(function* (invocation, scope, context) {
+const runNamedBuiltin: Call = Effect.fnUntraced(function* (invocation, scope, context) {
     const [words = []] = invocation.arguments.commands;
     const name = Option.getOrElse(Option.flatMap(Array.head(words), Struct.get('text')), () => '');
     const usage = yield* context.services.programs(name);
@@ -321,8 +321,8 @@ const calls: Record.ReadonlyRecord<string, Call> = {
     cd: chdir,
     chdir,
     pushd: (invocation, scope, context) => (Option.exists(invocation.args, Predicate.isTupleOf(1)) ? chdir : spawn)(invocation, scope, context),
-    builtin: select,
-    command: select,
+    builtin: runNamedBuiltin,
+    command: runNamedBuiltin,
     source: include,
     '.': include,
     eval: evaluate(Function.identity, Function.identity),
@@ -363,16 +363,16 @@ const execute = (expr: CallExpr, stmt: Stmt): Step =>
         Effect.fnUntraced(function* (from, inside) {
             const { scope: read, words, isFailed } = inside.words(expr.args, from);
             const [after, assigned] = Array.mapAccum(expr.assigns, read, (scope, assign) => {
-                const made = inside.assign(assign, scope);
-                const isExported = words.length > 0 || scope.dialect.options.allexport || scope.variables.get(made.name).exported;
-                return [made.scope.set(made.name, made.apply(made.scope.get(made.name)), isExported), made];
+                const assignment = inside.assign(assign, scope);
+                const isExported = words.length > 0 || scope.dialect.options.allexport || scope.variables.get(assignment.name).exported;
+                return [assignment.scope.set(assignment.name, assignment.apply(assignment.scope.get(assignment.name)), isExported), assignment];
             });
             const redirections = inside.redirect(stmt.redirs, from);
             const fed = inside.feed(redirections);
             const command = { stmt, words, assigns: assigned.map(({ name, word }) => ({ name, value: word })), redirections };
             const isSubstituted = expr.assigns.some((assign) => inside.script.tree.reads(assign).substitutions.length > 0);
             const guess = Effect.suspend(() => {
-                const invocation = fed.invoke(command, after, unnamed);
+                const invocation = fed.invoke(command, after, unknownProgram);
                 return Effect.as(Effect.andThen(fed.emit(invocation), fed.record(invocation)), Flow.either(after.havoc()));
             });
             const name = Option.flatMap(Array.head(words), Struct.get('text'));
@@ -384,13 +384,13 @@ const execute = (expr: CallExpr, stmt: Stmt): Step =>
         }),
         ['PWD', 'OLDPWD'],
     );
-const unalias =
+const expandAliases =
     (expr: CallExpr, stmt: Stmt): Step =>
     (scope, context) => {
         const { dialect, tree, source } = context.script;
-        const found = expr.args.flatMap(({ parts: [part, ...others], start, end }, at) => {
+        const found = expr.args.flatMap(({ parts: [part, ...others], start, end }, index) => {
             const isPlain = part?.type === 'Lit' && others.length === 0 && !part.value.includes('\\') && !context.aliased.has(part.value);
-            return isPlain ? Option.toArray(Option.map(dialect.alias(part.value, at === 0 && expr.assigns.length === 0), (written) => ({ name: part.value, written, start: tree.sourceIndex(start), end: tree.sourceIndex(end) }))) : [];
+            return isPlain ? Option.toArray(Option.map(dialect.alias(part.value, index === 0 && expr.assigns.length === 0), (written) => ({ name: part.value, written, start: tree.sourceIndex(start), end: tree.sourceIndex(end) }))) : [];
         });
         const parsed = Effect.suspend(() => {
             const start = stmt.redirs.reduce((from, redirection) => Math.min(from, tree.start(redirection)), tree.start(expr));
@@ -406,15 +406,15 @@ const declare = ({ variant, args }: Extract<Command, { readonly type: 'DeclClaus
         [...args, ...stmt.redirs],
         Effect.fnUntraced(function* (from, inside) {
             const [after, declared] = Array.mapAccum(args, from, (scope, arg) => {
-                const made = inside.assign(arg, scope);
+                const assignment = inside.assign(arg, scope);
                 const plain = inside.words(arg.name === null ? Array.fromNullishOr(arg.value) : [], scope);
-                return arg.name === null ? [plain.scope, plain.words.map((word) => ({ word, assignments: [] }))] : [made.scope, [{ word: made.word.after(made.naked ? made.name : `${made.name}=`), assignments: [made] }]];
+                return arg.name === null ? [plain.scope, plain.words.map((word) => ({ word, assignments: [] }))] : [assignment.scope, [{ word: assignment.word.after(assignment.naked ? assignment.name : `${assignment.name}=`), assignments: [assignment] }]];
             });
             const words = declared.flat();
             const command = { stmt, words: [CommandWord.of(name), ...words.map(Struct.get('word'))], redirections: inside.redirect(stmt.redirs, from) };
             const invocation = inside.invoke(command, from, Invocation.Program.Builtin({ name }), yield* inside.services.programs(name));
             yield* Effect.andThen(inside.emit(invocation), inside.record(invocation));
-            return runBuiltin(name, invocation, after, inside, new Map(words.flatMap(({ word, assignments }) => assignments.map((made) => [word, made] as const)))).flow;
+            return runBuiltin(name, invocation, after, inside, new Map(words.flatMap(({ word, assignments }) => assignments.map((assignment) => [word, assignment] as const)))).flow;
         }),
         ['PWD'],
     );
@@ -431,28 +431,28 @@ const choose = (word: Word | null, [item, ...rest]: readonly CaseItem[], otherwi
 };
 const take = (word: Word | null, { op, stmts }: CaseItem, rest: readonly CaseItem[]): Step => {
     const [next, ...others] = rest;
-    const fallen = next === undefined ? keep : take(word, next, others);
-    return op === CaseOperator.Break ? run(stmts) : sequence([run(stmts), op === CaseOperator.Fallthrough ? fallen : choose(word, rest, keep)]);
+    const fallthrough = next === undefined ? keep : take(word, next, others);
+    return op === CaseOperator.Break ? run(stmts) : sequence([run(stmts), op === CaseOperator.Fallthrough ? fallthrough : choose(word, rest, keep)]);
 };
 const iterate = (clause: Extract<Command, { readonly type: 'ForClause' }>): Step => {
-    const { loop: over, select: isMenu } = clause;
-    const each = ({ name, names, inPos, items }: Extract<typeof over, { readonly type: 'WordIter' }>) => {
+    const { loop: iteration, select } = clause;
+    const each = ({ name, names, inPos, items }: Extract<typeof iteration, { readonly type: 'WordIter' }>) => {
         const variables = Array.dedupe([...Array.fromNullishOr(name), ...names].map(({ value }) => value));
         return concretize(items, (from, inside) => {
             const { words } = inside.words(items, from);
             const isListed = items.length > 0 || inPos.line > 0;
             const origins = isListed ? words.flatMap(({ field }) => Array.fromIterable(field.origins)) : from.get('@').origins;
             const listed = isListed ? CommandWord.positional(words) : from.positional;
-            const groups = isMenu ? Option.none() : Option.map(listed, Array.chunksOf(Math.max(variables.length, 1)));
+            const groups = select ? Option.none() : Option.map(listed, Array.chunksOf(Math.max(variables.length, 1)));
             const bind = (scope: Scope, round: Option.Option<number>) => {
-                const group = Option.zipWith(groups, round, (all, at) => all[at] ?? []);
-                return variables.reduce((bound, variable, at) => bound.set(variable, Option.match(group, { onNone: () => Parameter.unknown(origins), onSome: (given) => given[at] ?? Parameter.of('') })), scope);
+                const group = Option.zipWith(groups, round, (all, index) => all[index] ?? []);
+                return variables.reduce((bound, variable, index) => bound.set(variable, Option.match(group, { onNone: () => Parameter.unknown(origins), onSome: (given) => given[index] ?? Parameter.of('') })), scope);
             };
             return loop(clause, rounds(Option.map(groups, Array.length), bind), { counts: true })(from, inside);
         });
     };
-    const counted = ({ init, cond, post }: Extract<typeof over, { readonly type: 'CStyleLoop' }>) =>
-        concretize([over], (scope, context) =>
+    const counted = ({ init, cond, post }: Extract<typeof iteration, { readonly type: 'CStyleLoop' }>) =>
+        concretize([iteration], (scope, context) =>
             loop(
                 clause,
                 () =>
@@ -463,7 +463,7 @@ const iterate = (clause: Extract<Command, { readonly type: 'ForClause' }>): Step
                 { after: (next, inside) => inside.calculate(post, next).scope },
             )(context.calculate(init, scope).scope, context),
         );
-    return Match.value(over).pipe(
+    return Match.value(iteration).pipe(
         Match.withReturnType<Step>(),
         Match.when({ type: 'WordIter' }, each),
         Match.when({ type: 'CStyleLoop' }, counted),
@@ -473,7 +473,7 @@ const iterate = (clause: Extract<Command, { readonly type: 'ForClause' }>): Step
 const dispatch: (command: Command, stmt: Stmt) => Step = Match.fn((...[command]: Parameters<typeof dispatch>) => command).pipe(
     Match.withReturnType<Step>(),
     Match.discriminatorsExhaustive('type')({
-        CallExpr: (expr, _, stmt) => unalias(expr, stmt),
+        CallExpr: (expr, _, stmt) => expandAliases(expr, stmt),
         DeclClause: (clause, _, stmt) => declare(clause, stmt),
         Block: ({ stmts }) => run(stmts),
         Subshell: ({ stmts }) => subshell(run(stmts)),

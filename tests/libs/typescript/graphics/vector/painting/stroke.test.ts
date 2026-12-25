@@ -40,6 +40,21 @@ describe(Stroke, () => {
         assert.closeTo(Stroke.make({ width: 4, cap }).outline(LINE).area(), area, 1e-4);
     });
 
+    it.each([
+        { line: 'a line shorter than it is wide', width: 100, from: Point.of(73.94982868523795, 32.18046512090623), turn: 2.1894645503091885, length: 14.217123945344763, array: [20] as const, area: Math.PI * 50 ** 2 + 100 * 14.217123945344763 },
+        { line: 'a line a hundredth as long as it is wide', width: 100, from: Point.zero, turn: 0, length: 1, array: [20] as const, area: Math.PI * 50 ** 2 + 100 },
+        { line: 'each dot of a dotted line', width: 2, from: Point.of(17.856686011821353, 60.09047662843506), turn: 5.497403621886733, length: 28, array: [0, 5] as const, area: 6 * Math.PI },
+    ])('keeps both round caps of $line', ({ width, from, turn, length, array, area }) => {
+        const line = Path.fromPolygons([[from, Point.add(from, Point.polar(turn, length))]], { closed: false });
+        assert.closeTo(
+            Stroke.make({ width, cap: 'round', pattern: Stroke.Dash.cases.Dashed.make({ array, offset: 0 }) })
+                .outline(line)
+                .area(),
+            area,
+            area * 1e-5,
+        );
+    });
+
     it('rounds caps to the precision of binary32', () => {
         const outline = PathMeasure.of(Stroke.make({ width: 20, cap: 'round' }).outline(LINE).path);
         const arc = Array.makeBy(33, (step) => Point.add(Point.of(20, 0), Point.polar(((step - 16) * Math.PI) / 32, 10)));

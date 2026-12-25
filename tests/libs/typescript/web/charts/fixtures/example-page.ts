@@ -21,7 +21,13 @@ const british = new Intl.Locale('en-GB');
 const formatOf = Function.memoize((locales: Intl.Locale) => Record.map({ utc: 'UTC', newYork: 'America/New_York', tehran: 'Asia/Tehran' }, (timeZone) => new Format({ locales, dateTimeFormat: { timeZone } })));
 
 const examplePage = <Data extends object, D, X extends ChartValue, Y extends ChartValue>(name: string, data: Schema.Codec<Data, unknown>, Drawn: ReturnType<typeof chart<Data, D, X, Y>>, windowed?: (rows: Data, interval: typeof ChartInspection.Interval.Type) => Data) => {
-    const Message = UiSchema.TaggedEnum({ Supplied: { data, told: Schema.optionalKey(Schema.String) }, Read: { value: Schema.optionalKey(ChartInspection.Target.fields.value), told: Schema.String }, Selected: { interval: ChartInspection.Interval, told: Schema.String }, Told: { told: Schema.String } });
+    const Message = UiSchema.TaggedEnum({
+        Supplied: { data, told: Schema.optionalKey(Schema.String) },
+        Read: { value: Schema.optionalKey(ChartInspection.Target.fields.value), told: Schema.String },
+        Selected: { interval: ChartInspection.Interval, told: Schema.String },
+        Switched: { series: Schema.String },
+        Told: { told: Schema.String },
+    });
     return Html.component({
         name,
         props: Schema.Struct({
@@ -38,20 +44,22 @@ const examplePage = <Data extends object, D, X extends ChartValue, Y extends Cha
             pending: Schema.optionalKey(Schema.Boolean),
             twin: Schema.optionalKey(Schema.Boolean),
             inspected: Schema.optionalKey(ChartInspection.Target),
+            switches: Schema.optionalKey(Schema.Boolean),
         }),
-        model: Schema.Struct({ supplied: Schema.NullOr(data), inspected: Schema.NullOr(ChartInspection.Target), selection: ChartInspection.Interval, told: Schema.String }),
+        model: Schema.Struct({ supplied: Schema.NullOr(data), inspected: Schema.NullOr(ChartInspection.Target), selection: ChartInspection.Interval, hidden: Schema.Array(Schema.String), told: Schema.String }),
         message: Message,
     }).make({
-        init: () => ({ supplied: null, inspected: null, selection: {}, told: '' }),
+        init: () => ({ supplied: null, inspected: null, selection: {}, hidden: [], told: '' }),
         update: ($, message) =>
             Message.match(message, {
                 Supplied: ({ data: supplied, told = $.model.told }) => $.set({ ...$.model, supplied, told }),
                 Read: ({ value, told }) => $.set({ ...$.model, inspected: value === undefined ? null : { value }, told }),
                 Selected: ({ interval, told }) => $.set({ ...$.model, selection: interval, told }),
+                Switched: ({ series }) => $.set({ ...$.model, hidden: $.model.hidden.includes(series) ? $.model.hidden.filter((shown) => shown !== series) : [...$.model.hidden, series] }),
                 Told: ({ told }) => $.set({ ...$.model, told }),
             }),
-        view: (h, { supplied, inspected, selection, told }) => {
-            const { data: rows, label, description, locale = british, zone = 'utc', theme, markBudget, transition, brush, paused, pending, twin = false, inspected: shared } = h.props;
+        view: (h, { supplied, inspected, selection, hidden, told }) => {
+            const { data: rows, label, description, locale = british, zone = 'utc', theme, markBudget, transition, brush, paused, pending, twin = false, inspected: shared, switches = false } = h.props;
             const draw = (key: string) =>
                 Drawn(h, {
                     key,
@@ -65,6 +73,7 @@ const examplePage = <Data extends object, D, X extends ChartValue, Y extends Cha
                         ...(pending !== undefined && { pending }),
                         ...(twin && { inspected }),
                         ...(shared !== undefined && { inspected: shared }),
+                        ...(switches && { hidden }),
                     },
                     onEmit: (event) =>
                         Match.value(event).pipe(
@@ -72,7 +81,7 @@ const examplePage = <Data extends object, D, X extends ChartValue, Y extends Cha
                                 Inspected: ({ value, points }) => Message.Read({ ...(value !== null && { value }), told: `Inspected ${points.map(({ yValue }) => String(yValue)).join(', ')}` }),
                                 Picked: ({ points }) => Message.Told({ told: `Picked ${points.map(({ yValue }) => String(yValue)).join(', ')}` }),
                                 Paused: ({ paused: stopped }) => Message.Told({ told: stopped ? 'Paused' : 'Resumed' }),
-                                Toggled: ({ series }) => Message.Told({ told: `Toggled ${series}` }),
+                                Toggled: ({ series }) => (switches ? Message.Switched({ series }) : Message.Told({ told: `Toggled ${series}` })),
                                 Brushed: ({ interval }) => Message.Selected({ interval, told: `Brushed ${(interval.x ?? []).map(String).join(' to ')}` }),
                                 Zoomed: ({ interval }) => (windowed === undefined ? Message.Told({ told: 'Zoomed' }) : Message.Supplied({ data: windowed(supplied ?? rows, interval), told: `Zoomed ${(interval.x ?? []).map(String).join(' to ')}` })),
                             }),

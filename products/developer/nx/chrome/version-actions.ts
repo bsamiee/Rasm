@@ -4,7 +4,8 @@ import { NxWorkspace } from '@rasm/nx/workspace';
 import { ExtensionManifest } from '@rasm/web-extension/manifest';
 import { WebStoreClient } from '@rasm/web-extension/web-store/client';
 import { WebStoreItem } from '@rasm/web-extension/web-store/item';
-import { Cause, Effect, Option, Pull, Schema, SemVer } from 'effect';
+import { Cause, Config, Effect, Option, Pull, Schema, SemVer } from 'effect';
+import { StoreCredentials } from '#/store-credentials';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -12,7 +13,7 @@ const isVersionCore = Schema.is(ExtensionManifest.fields.version);
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const ChromeVersionActions = versionActions({ manifests: [ExtensionManifest.file], options: WebStoreClient.Variables, manifest: ExtensionManifest.Json })({
+const ChromeVersionActions = versionActions({ manifests: [ExtensionManifest.file], options: StoreCredentials, manifest: ExtensionManifest.Json })({
     readVersion: ({ manifest }) => manifest.displayVersion,
     writeVersion: Effect.fnUntraced(function* ({ text, file, manifest }, next) {
         const semver = yield* Effect.fromResult(SemVer.parse(next)).pipe(
@@ -32,13 +33,10 @@ const ChromeVersionActions = versionActions({ manifests: [ExtensionManifest.file
             const storePath = joinPathFragments(root, WebStoreItem.file);
             const stated = yield* readText(storePath).pipe(
                 Effect.mapError(({ message }) => Cause.Done(message)),
-                Effect.flatMap(NxWorkspace.decode(WebStoreItem.Json, storePath, WebStoreItem.decoding)),
+                Effect.flatMap(NxWorkspace.decode(WebStoreItem.Json, storePath, WebStoreItem.decodeOptions)),
             );
             const itemId = yield* Effect.fromOption(Option.fromNullishOr(stated.itemId), () => Cause.Done(`${storePath} states no itemId`));
-            const store = yield* Effect.flatMap(
-                WebStoreClient.connect(options),
-                Effect.fromOption(() => Cause.Done(`${options.credential} or ${options.publisher} not set`)),
-            );
+            const store = yield* Config.option(options.config).pipe(Effect.flatMap(Effect.fromOption(() => Cause.Done(`${options.credential} or ${options.publisher} not set`))), Effect.flatMap(WebStoreClient.make));
             const local = yield* Effect.option(read());
             const status = yield* store.status(itemId);
             return {
@@ -46,7 +44,7 @@ const ChromeVersionActions = versionActions({ manifests: [ExtensionManifest.file
                     Option.filter(({ manifest: { version } }) => status.versions.includes(version)),
                     Option.match({ onNone: () => status.latestVersion, onSome: ({ manifest: { displayVersion } }) => displayVersion }),
                 ),
-                logText: `${WebStoreClient.dashboard}: ${status.summary}`,
+                logText: `${WebStoreClient.dashboardUrl}: ${status.summary}`,
             };
         },
         Pull.catchDone((logText: string) => Effect.succeed({ currentVersion: null, logText })),
