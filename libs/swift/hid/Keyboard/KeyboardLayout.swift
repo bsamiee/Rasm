@@ -102,10 +102,8 @@ public struct KeyboardLayout: Equatable, Sendable {
         let (plain, commanded) = (Self.legends(on: map, 0), Self.legends(on: map, command))
         let typing = Dictionary(grouping: plain, by: \.value)
         let positions = commanded.filter { key, text in text != plain[key] }.compactMapValues { text in typing[text].flatMap { keys in keys.count == 1 ? keys[0].key : nil } }
-        let shared = [[.maskShift], [.maskAlternate], [.maskShift, .maskAlternate]].map { (held: CGEventFlags) in command | held.layoutState }.filter { state in
-            Self.keys.allSatisfy { key in map.read(key, state) == map.read(key, command) }
-        }
-        (self.map, moves) = (map, Dictionary(uniqueKeysWithValues: shared.map { state in (state, positions) }))
+        let states = [[.maskShift], [.maskAlternate], [.maskShift, .maskAlternate]].map { (held: CGEventFlags) in command | held.layoutState }
+        (self.map, moves) = (map, Dictionary(uniqueKeysWithValues: states.map { state in (state, positions.filter { key, _ in map.read(key, state) == map.read(key, command) }) }))
         (standard, self.command) = (Self.strokes(on: map, 0, moving: moves), Self.strokes(on: map, command, moving: moves))
     }
 

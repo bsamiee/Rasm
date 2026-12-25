@@ -97,9 +97,9 @@ extension Pasteboard {
             case .text, .styled, .files, .image, .withheld, nil:
                 await Result { () async throws(AutomationError) in
                     try await AutomationError.catching {
-                        async let found = NSPasteboard(name: name).__detectPatterns(forPatterns: detecting)
-                        async let file = types.contains(.fileURL) ? NSPasteboard(name: name).__detectMetadata(forTypes: [.__contentType])[.__contentType] as? UTType : nil
-                        return try await (found, file)
+                        async let found = detected { try await NSPasteboard(name: name).__detectPatterns(forPatterns: detecting) }
+                        async let file = detected { try await types.contains(.fileURL) ? NSPasteboard(name: name).__detectMetadata(forTypes: [.__contentType])[.__contentType] as? UTType : nil }
+                        return try await (found ?? [], file ?? nil)
                     }
                 }
             }
@@ -110,6 +110,10 @@ extension Pasteboard {
         case (_, _, 2...): return try await read(name, reading: reading, within: limit, attempts: attempts - 1)
         case (let current, _, _): throw .readBack(.number(Double(current)))
         }
+    }
+
+    private static func detected<Value: Sendable>(_ detect: @Sendable () async throws(any Error) -> Value) async throws(any Error) -> Value? {
+        do { return try await detect() } catch let error as NSError where (error.domain, error.code) == (NSCocoaErrorDomain, NSPasteboardContentsNotAvailableError) { return nil }
     }
 
     private static func content(of name: NSPasteboard.Name, within limit: Duration) async -> Content? {
