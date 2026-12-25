@@ -71,7 +71,8 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
         Effect.fnUntraced(function* ({ from, to: { at, directory }, destination }) {
             const folder = yield* Effect.acquireRelease(fs.makeTempDirectory({ directory, prefix: `.nx-install-${pid}-` }), (made) => Effect.orDie(discard(made)));
             yield* fs.writeFileString(join(folder, MARK), '*\n');
-            const artifact = join(folder, basename(at));
+            const artifact = join(folder, 'next', basename(at));
+            yield* fs.makeDirectory(dirname(artifact));
             const copied = Option.map(
                 from,
                 Effect.fnUntraced(function* (origin) {

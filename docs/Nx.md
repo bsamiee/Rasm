@@ -191,7 +191,7 @@ export default {
 - `flake` covers the root flake, package recipes and lock entries outside the development shell. `rustWasm` adds the Rust toolchain
 - Add patches and data beside the named input in `codegen.ts` so editing one recipe leaves other packages cached
 - Nix decides reuse of the flake package itself
-- Packages with an `os` field have a `codegen` target on those systems alone
+- Packages with an `os` field run `codegen` on those systems alone, and the row states them everywhere else
 - Generators import nothing from `@rasm/nx`, as a manifest dependency keys each consumer of the generated package on the plugin SDK
 - Plugin modules (`@rasm/nx-pulumi/sdks`) export a function from options to the same record, and `context.codegen` derives their row
 
