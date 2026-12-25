@@ -62,7 +62,7 @@ public enum WindowEvent: Equatable, Sendable {
 
     public var state: WindowState { self[dynamicMember: \.self] }
 
-    public subscript<Value: Equatable>(dynamicMember fact: KeyPath<WindowState, Value>) -> Value {
+    public subscript<Value: Equatable & SendableMetatype>(dynamicMember fact: KeyPath<WindowState, Value>) -> Value {
         reports[fact] =
             reports[fact] ?? { observer, previous in
                 let changed = observer.currentState[keyPath: fact] == previous[keyPath: fact] ? nil : observer

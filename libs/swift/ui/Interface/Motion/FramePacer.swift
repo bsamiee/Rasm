@@ -98,7 +98,7 @@ struct FramePacerState: Equatable, Sendable {
         link.add(to: .main, forMode: .common)
     }
 
-    public func receiveFrame(timestamp: TimeInterval, targetTimestamp: TimeInterval) { state.recordFrame(timestamp: timestamp, targetTimestamp: targetTimestamp).map(onTick) }
+    public func receiveFrame(timestamp: TimeInterval, targetTimestamp: TimeInterval) { state.recordFrame(timestamp: timestamp, targetTimestamp: targetTimestamp).map { tick in onTick(tick) } }
 
     private func settle() {
         displayLink?.isPaused = state.isResting

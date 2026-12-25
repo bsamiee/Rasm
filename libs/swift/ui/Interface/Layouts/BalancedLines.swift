@@ -14,8 +14,9 @@ private struct BalancedLines: Layout {
         let start = (low: (line.width / max(1, lines)).rounded(.down), high: wrapped.width)
         let steps = sequence(first: start) { range in
             let middle = ((range.low + range.high) / 2).rounded()
-            let fits = measured(middle).height <= wrapped.height + 0.5
-            return range.high - range.low <= 1 ? nil : fits ? (range.low, middle) : (middle, range.high)
+            let isNarrowest = range.high - range.low <= 1
+            let halved = measured(middle).height <= wrapped.height + 0.5 ? (low: range.low, high: middle) : (low: middle, high: range.high)
+            return isNarrowest ? nil : halved
         }
         let narrowest = steps.reduce(wrapped.width) { _, range in range.high }
         return lines <= 1 ? wrapped : CGSize(width: narrowest, height: wrapped.height)
