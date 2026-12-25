@@ -45,7 +45,7 @@ public enum SurfaceFinishEffect: DrawnEffect {
             let interaction = context.interaction
             let point: UnitPoint =
                 switch self {
-                case .pointer where interaction.isActive, .drag where interaction.phase == .dragging: UnitPoint(x: interaction.normalizedLocation.x, y: interaction.normalizedLocation.y)
+                case .pointer where interaction.isActive, .drag where interaction.isPressed: UnitPoint(x: interaction.normalizedLocation.x, y: interaction.normalizedLocation.y)
                 case .fixed(let point), .pointer(let point), .drag(let point): point
                 }
             return SIMD2(Float(point.x.isFinite ? min(max(point.x, 0), 1) : 0.5), Float(point.y.isFinite ? min(max(point.y, 0), 1) : 0.5))

@@ -439,7 +439,7 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
     }
 
     private static func active(_ waves: [RippleWave], scale: Float, time: Double) -> [RippleWaveRecord] {
-        waves.filter { $0.lifetime?.contains(time) == true }.map { wave in
+        waves.filter { $0.lifetime?.contains(time) == true }.suffix(Int(Wave.counts.upperBound)).map { wave in
             let elapsed = time - wave.start
             let attenuation = Float(exp(-elapsed * wave.damping))
             let crest = wave.crest ?? min(1, abs(wave.amplitude) * scale / 32)

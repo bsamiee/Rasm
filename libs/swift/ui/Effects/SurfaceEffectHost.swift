@@ -88,7 +88,7 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
     let drivers: EffectDriver
     let isEnabled: Bool
     let trigger: Trigger
-    let ripple: (origin: UnitPoint, onTap: Bool, wave: (CGPoint, TimeInterval) -> WarpEffect.RippleWave)?
+    let ripple: (origin: UnitPoint, onTap: Bool, limit: Int, wave: (CGPoint, TimeInterval) -> WarpEffect.RippleWave)?
 
     func body(content: Content) -> some View {
         let visible = appeared && policy.scenePhase != .background && policy.isWindowVisible
@@ -181,7 +181,7 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
     private func emitRipple(at location: CGPoint) {
         let time = clock.time(at: CACurrentMediaTime())
         switch (clock.isRunning, ripple) {
-        case (true, let ripple?): waves = (waves + [ripple.wave(location, time)]).filter { wave in wave.lifetime?.contains(time) == true }
+        case (true, let ripple?): waves = (waves.suffix(max(0, ripple.limit - 1)) + [ripple.wave(location, time)]).filter { wave in wave.lifetime?.contains(time) == true }
         default: ()
         }
     }
@@ -234,9 +234,9 @@ extension View {
     }
 
     public func rippleEffect(
-        trigger: some Equatable = false, at origin: UnitPoint = .center, onTap: Bool = true, isEnabled: Bool = true,
+        trigger: some Equatable = false, at origin: UnitPoint = .center, onTap: Bool = true, limit: Int = 8, isEnabled: Bool = true,
         wave: @escaping (CGPoint, TimeInterval) -> WarpEffect.RippleWave = { point, start in WarpEffect.RippleWave(origin: point, startTime: start) }
-    ) -> some View { modifier(SurfaceEffectHostModifier(effect: EffectChain.buildBlock(), drivers: [], isEnabled: isEnabled, trigger: trigger, ripple: (origin, onTap, wave))) }
+    ) -> some View { modifier(SurfaceEffectHostModifier(effect: EffectChain.buildBlock(), drivers: [], isEnabled: isEnabled, trigger: trigger, ripple: (origin, onTap, limit, wave))) }
 }
 
 extension VisualEffect {

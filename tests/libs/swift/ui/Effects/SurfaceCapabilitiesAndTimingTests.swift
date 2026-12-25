@@ -12,8 +12,8 @@ internal import Testing
 struct SurfaceCapabilitiesAndTimingTests {
     @Test func downgradesCapabilitiesAndReportsExactFallbacks() {
         let sdrDisplay = SurfaceDisplayMetrics(
-            maximumFramesPerSecond: 60, minimumRefreshInterval: 1.0 / 60.0, maximumRefreshInterval: 1.0 / 60.0, updateGranularity: 1.0 / 60.0, currentEDRHeadroom: 1.0, potentialEDRHeadroom: 1.0,
-            referenceEDRHeadroom: 0, backingScaleFactor: 2.0)
+            maximumFramesPerSecond: 60, minimumRefreshInterval: 1.0 / 60.0, maximumRefreshInterval: 1.0 / 60.0, updateGranularity: 1.0 / 60.0, potentialEDRHeadroom: 1.0, referenceEDRHeadroom: 0,
+            backingScaleFactor: 2.0)
         let capabilities = SurfaceCapabilities(
             supportsMetal4: false, supportsResidencySets: false, supports32BitFloatFiltering: false, supportsRaytracing: false, hasUnifiedMemory: true, recommendedMaxWorkingSetSize: 1 << 30,
             maximumConcurrentCompilationTaskCount: 4, maxThreadsPerThreadgroup: SIMD3(1024, 1024, 64), display: sdrDisplay)
@@ -37,8 +37,8 @@ struct SurfaceCapabilitiesAndTimingTests {
 
     @Test func resolvesDynamicRangeAndHeadroomAcrossFocusAndBudget() {
         let proMotionEDR = SurfaceDisplayMetrics(
-            maximumFramesPerSecond: 120, minimumRefreshInterval: 1.0 / 120.0, maximumRefreshInterval: 1.0 / 24.0, updateGranularity: 0, currentEDRHeadroom: 2.5, potentialEDRHeadroom: 4.0,
-            referenceEDRHeadroom: 2.0, backingScaleFactor: 2.0)
+            maximumFramesPerSecond: 120, minimumRefreshInterval: 1.0 / 120.0, maximumRefreshInterval: 1.0 / 24.0, updateGranularity: 0, potentialEDRHeadroom: 4.0, referenceEDRHeadroom: 2.0,
+            backingScaleFactor: 2.0)
         let capabilities = SurfaceCapabilities(
             supportsMetal4: true, supportsResidencySets: true, supports32BitFloatFiltering: true, supportsRaytracing: true, hasUnifiedMemory: true, recommendedMaxWorkingSetSize: 8 << 30,
             maximumConcurrentCompilationTaskCount: 8, maxThreadsPerThreadgroup: SIMD3(1024, 1024, 64), display: proMotionEDR)

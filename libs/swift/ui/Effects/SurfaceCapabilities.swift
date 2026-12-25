@@ -45,18 +45,17 @@ public struct SurfaceDisplayMetrics: Equatable, Hashable, Sendable {
     public let minimumRefreshInterval: TimeInterval
     public let maximumRefreshInterval: TimeInterval
     public let updateGranularity: TimeInterval
-    public let currentEDRHeadroom: Float
     public let potentialEDRHeadroom: Float
     public let referenceEDRHeadroom: Float
     public let backingScaleFactor: CGFloat
 
     public static let standard = Self(
-        maximumFramesPerSecond: 60, minimumRefreshInterval: 1.0 / 60.0, maximumRefreshInterval: 1.0 / 60.0, updateGranularity: 1.0 / 60.0, currentEDRHeadroom: 1.0, potentialEDRHeadroom: 1.0,
-        referenceEDRHeadroom: 0, backingScaleFactor: 1.0)
+        maximumFramesPerSecond: 60, minimumRefreshInterval: 1.0 / 60.0, maximumRefreshInterval: 1.0 / 60.0, updateGranularity: 1.0 / 60.0, potentialEDRHeadroom: 1.0, referenceEDRHeadroom: 0,
+        backingScaleFactor: 1.0)
 
     public init(
-        maximumFramesPerSecond: Int, minimumRefreshInterval: TimeInterval, maximumRefreshInterval: TimeInterval, updateGranularity: TimeInterval, currentEDRHeadroom: Float,
-        potentialEDRHeadroom: Float, referenceEDRHeadroom: Float, backingScaleFactor: CGFloat
+        maximumFramesPerSecond: Int, minimumRefreshInterval: TimeInterval, maximumRefreshInterval: TimeInterval, updateGranularity: TimeInterval, potentialEDRHeadroom: Float,
+        referenceEDRHeadroom: Float, backingScaleFactor: CGFloat
     ) {
         let hz = max(1, maximumFramesPerSecond)
         let fallbackInterval = 1.0 / Double(hz)
@@ -66,7 +65,6 @@ public struct SurfaceDisplayMetrics: Equatable, Hashable, Sendable {
         self.minimumRefreshInterval = minInterval
         self.maximumRefreshInterval = maxInterval
         self.updateGranularity = updateGranularity.isFinite && updateGranularity >= 0 ? updateGranularity : 0
-        self.currentEDRHeadroom = currentEDRHeadroom.isFinite ? max(1.0, currentEDRHeadroom) : 1.0
         self.potentialEDRHeadroom = potentialEDRHeadroom.isFinite ? max(1.0, potentialEDRHeadroom) : 1.0
         self.referenceEDRHeadroom = referenceEDRHeadroom.isFinite && referenceEDRHeadroom >= 0 ? referenceEDRHeadroom : 0
         self.backingScaleFactor = backingScaleFactor.isFinite && backingScaleFactor > 0 ? backingScaleFactor : 1.0
@@ -75,9 +73,8 @@ public struct SurfaceDisplayMetrics: Equatable, Hashable, Sendable {
     @MainActor public init(screen: NSScreen) {
         self.init(
             maximumFramesPerSecond: screen.maximumFramesPerSecond, minimumRefreshInterval: screen.minimumRefreshInterval, maximumRefreshInterval: screen.maximumRefreshInterval,
-            updateGranularity: screen.displayUpdateGranularity, currentEDRHeadroom: Float(screen.maximumExtendedDynamicRangeColorComponentValue),
-            potentialEDRHeadroom: Float(screen.maximumPotentialExtendedDynamicRangeColorComponentValue), referenceEDRHeadroom: Float(screen.maximumReferenceExtendedDynamicRangeColorComponentValue),
-            backingScaleFactor: screen.backingScaleFactor)
+            updateGranularity: screen.displayUpdateGranularity, potentialEDRHeadroom: Float(screen.maximumPotentialExtendedDynamicRangeColorComponentValue),
+            referenceEDRHeadroom: Float(screen.maximumReferenceExtendedDynamicRangeColorComponentValue), backingScaleFactor: screen.backingScaleFactor)
     }
 
     public var supportsExtendedDynamicRange: Bool { potentialEDRHeadroom > 1.0 }
