@@ -1,4 +1,4 @@
-import { Array, Data, Effect, Equal, Option, Predicate, Schema, Stream } from 'effect';
+import { Array, Data, Effect, Equal, Option, Predicate, Schema, Stream, Struct } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { track } from '#/track';
 
@@ -8,7 +8,7 @@ const DroppedFile = Schema.Struct({ file: Schema.instanceOf(File), path: Schema.
 
 const Args = Schema.Struct({ accept: Schema.String.pipe(Schema.Array, Schema.optional), directories: Schema.optional(Schema.Boolean), multiple: Schema.optional(Schema.Boolean), effect: Schema.optional(Schema.Literals(['copy', 'move', 'link'])), disabled: Schema.optional(Schema.Boolean) });
 
-const Event = UiSchema.TaggedEnum({ Targeted: { count: Schema.Option(Schema.Natural) }, Left: {}, Dropped: { files: Schema.Array(DroppedFile), refused: Schema.Array(Schema.String), unreadable: Schema.Array(Schema.String) } });
+const Event = UiSchema.TaggedEnum({ Targeted: { count: Schema.Option(Schema.Natural) }, Left: {}, Dropped: { files: Schema.Array(DroppedFile), ...Struct.Record(['refused', 'surplus', 'unreadable'], Schema.Array(Schema.String)) } });
 
 type Found = Data.TaggedEnum<{ readonly Read: typeof DroppedFile.Type; readonly Refused: { readonly path: string }; readonly Unreadable: { readonly path: string } }>;
 
@@ -74,8 +74,8 @@ const collect = ({ held, args }: Held) =>
         Effect.map((found) => {
             const readable = found.filter(Found.$is('Read'));
             const [files, surplus] = Array.splitAt(readable, args.multiple === false ? 1 : readable.length);
-            const paths = (tag: 'Refused' | 'Unreadable') => found.filter(Found.$is(tag)).map(({ path }) => path);
-            return Event.Dropped({ files, refused: [...paths('Refused'), ...surplus.map(({ path }) => path)], unreadable: paths('Unreadable') });
+            const paths = (entries: readonly { readonly path: string }[]) => entries.map(({ path }) => path);
+            return Event.Dropped({ files, refused: paths(found.filter(Found.$is('Refused'))), surplus: paths(surplus), unreadable: paths(found.filter(Found.$is('Unreadable'))) });
         }),
     );
 
@@ -141,7 +141,7 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes?: Stream.Stre
     ).pipe(Stream.mapEffect((event) => (Predicate.hasProperty(event, 'held') ? collect(event) : Effect.succeed(event))));
 };
 
-const FileDropTarget = Object.assign(Mount.makeStream('FileDropTarget', { args: Args }, stream), { Args, Event, stream });
+const FileDropTarget = Object.assign(Mount.makeStream('FileDropTarget', { args: Args }, stream), { Args, Event, stream, accepts });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

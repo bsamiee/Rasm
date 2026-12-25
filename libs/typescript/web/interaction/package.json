@@ -14,6 +14,7 @@
     "exports": {
         "./clipboard": "./clipboard.ts",
         "./drag/file-drop-target": "./drag/file-drop-target.ts",
+        "./drag/file-promise": "./drag/file-promise.ts",
         "./drag/placement": "./drag/placement.ts",
         "./drag/transfer": "./drag/transfer.ts",
         "./focus/roving": "./focus/roving.ts",

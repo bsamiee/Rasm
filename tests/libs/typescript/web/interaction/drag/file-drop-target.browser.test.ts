@@ -38,7 +38,7 @@ it.live(
 );
 
 it.live(
-    'takes the first file it may, and names the rest',
+    'takes the first file it may, and tells a file of another kind from one too many',
     Effect.fnUntraced(function* () {
         const { reads } = yield* openCase(FileDropTargetCases.pictures);
         const drag = carry(['notes.txt', 'text/plain'], ['Plan.DWG', ''], ['north.png', 'image/png']);
@@ -46,7 +46,8 @@ it.live(
         yield* reads('Over', '1 files');
         yield* drag('drop');
         yield* reads('Taken', 'Plan.DWG');
-        yield* reads('Left out', 'north.png notes.txt');
+        yield* reads('Left out', 'notes.txt');
+        yield* reads('Too many', 'north.png');
         yield* reads('Over', '');
     }),
 );

@@ -10,24 +10,25 @@ const Message = UiSchema.TaggedEnum({ Reported: { event: FileDropTarget.Event } 
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const DrawingIntake = Html.component({ name: 'DrawingIntake', props: FileDropTarget.Args, model: Schema.Struct({ over: Schema.String, taken: Schema.String, left: Schema.String }), message: Message }).make({
-    init: () => ({ over: '', taken: '', left: '' }),
+const DrawingIntake = Html.component({ name: 'DrawingIntake', props: FileDropTarget.Args, model: Schema.Struct({ over: Schema.String, taken: Schema.String, left: Schema.String, surplus: Schema.String }), message: Message }).make({
+    init: () => ({ over: '', taken: '', left: '', surplus: '' }),
     update: {
         Reported: ($, { event }) =>
             FileDropTarget.Event.match(event, {
                 Targeted: ({ count }) => $.evolve({ over: Option.match(count, { onNone: () => 'files', onSome: (files) => `${files} files` }) }),
                 Left: () => $.evolve({ over: '' }),
-                Dropped: ({ files, refused, unreadable }) =>
+                Dropped: ({ files, refused, surplus, unreadable }) =>
                     $.evolve({
                         taken: files
                             .map(({ path }) => path)
                             .toSorted()
                             .join(' '),
                         left: [...refused, ...unreadable].toSorted().join(' '),
+                        surplus: surplus.join(' '),
                     }),
             }),
     },
-    view: (h, { over, taken, left }) =>
+    view: (h, { over, taken, left, surplus }) =>
         h.div.children(
             h.section
                 .attr('data-testid', 'intake')
@@ -37,6 +38,7 @@ const DrawingIntake = Html.component({ name: 'DrawingIntake', props: FileDropTar
             h.output.attr('aria-label', 'Over').children(over),
             h.output.attr('aria-label', 'Taken').children(taken),
             h.output.attr('aria-label', 'Left out').children(left),
+            h.output.attr('aria-label', 'Too many').children(surplus),
         ),
 });
 
