@@ -193,6 +193,23 @@ it.live(
 );
 
 it.live(
+    'asks beside the element it is about, with the harmless answer in focus, and leaves with the answer',
+    Effect.fnUntraced(function* () {
+        const container = yield* mountPage();
+        const button = container.querySelector('button');
+        yield* Effect.sync(() => button?.setAttribute('id', 'delete-sheet'));
+        const answer = yield* Effect.forkChild(Question.ask({ ...deletion, anchor: 'delete-sheet', answers: deletionAnswers }));
+        yield* expectVisible('Delete sheet?', 'dialog');
+        yield* Effect.promise(() => expect.element(page.getByRole('button', { name: 'Keep' })).toHaveFocus());
+        yield* Effect.promise(() => expect.poll(() => Math.abs((container.querySelector("[part~='Popover-popup']")?.getBoundingClientRect().top ?? 0) - (button?.getBoundingClientRect().bottom ?? 0))).toBeLessThan(24));
+        yield* click('Keep', 'dialog');
+        assert.strictEqual(yield* Fiber.join(answer), 'kept');
+        yield* expectAbsent('Delete sheet?', 'dialog');
+        yield* Effect.promise(() => expect.poll(() => container.querySelector("[part~='Overlay']")?.childElementCount).toBe(0));
+    }, Effect.provide(services)),
+);
+
+it.live(
     'holds a second question back until its lane is free, and closes one whose asker is gone',
     Effect.fnUntraced(function* () {
         yield* mountPage();

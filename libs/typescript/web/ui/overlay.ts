@@ -2,7 +2,7 @@ import { Array, Context, Deferred, Effect, Number, Option, Predicate, Schema, ty
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import { Command, Component, Mount, UiAtom, UiSchema, type View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
-import type { DrawerDismissReason } from 'effect/ui/kit';
+import type { DrawerDismissReason, PopoverDismissReason } from 'effect/ui/kit';
 import { UiError } from '#/errors';
 import { LocaleProvider, type Localized } from '#/localization';
 
@@ -63,9 +63,9 @@ const awaitFrame =
 const open = <Answer>(
     draw: (
         h: Localized<typeof Message.Type>,
-        overlay: { readonly open: boolean; readonly complete: (value: Answer) => Effect.Effect<void>; readonly answer: (value: Answer) => typeof Message.Type; readonly onOpen: (open: boolean, reason: DrawerDismissReason) => typeof Message.Type; readonly onSettled: (open: boolean) => typeof Message.Type },
+        overlay: { readonly open: boolean; readonly complete: (value: Answer) => Effect.Effect<void>; readonly answer: (value: Answer) => typeof Message.Type; readonly onOpen: (open: boolean, reason: DrawerDismissReason | PopoverDismissReason) => typeof Message.Type; readonly onSettled: (open: boolean) => typeof Message.Type },
     ) => Drawing,
-    { dismiss = () => Effect.fail(UiError.of({ _tag: 'Refused' }, 'overlay')), lane }: { readonly dismiss?: ((reason: DrawerDismissReason) => Effect.Effect<Option.Option<Answer>, UiError>) | undefined; readonly lane?: Semaphore.Semaphore | undefined } = {},
+    { dismiss = () => Effect.fail(UiError.of({ _tag: 'Refused' }, 'overlay')), lane }: { readonly dismiss?: ((reason: DrawerDismissReason | PopoverDismissReason) => Effect.Effect<Option.Option<Answer>, UiError>) | undefined; readonly lane?: Semaphore.Semaphore | undefined } = {},
 ): Effect.Effect<Answer, UiError, AtomRegistry.AtomRegistry> => {
     const present = Effect.gen(function* () {
         const registry = yield* AtomRegistry.AtomRegistry;
@@ -80,7 +80,7 @@ const open = <Answer>(
         const remove = updateEntries(Array.filter((entry) => entry.id !== id));
         const close = updateEntries(Array.map((entry) => (entry.id === id ? { ...entry, open: false } : entry)));
         const complete = (value: Answer) => Effect.asVoid(Deferred.succeed(result, value));
-        const requestDismissal = (reason: DrawerDismissReason) => Effect.matchEffect(dismiss(reason), { onFailure: (error) => Effect.asVoid(Deferred.fail(result, error)), onSuccess: Option.match({ onNone: () => Effect.void, onSome: complete }) });
+        const requestDismissal = (reason: DrawerDismissReason | PopoverDismissReason) => Effect.matchEffect(dismiss(reason), { onFailure: (error) => Effect.asVoid(Deferred.fail(result, error)), onSuccess: Option.match({ onNone: () => Effect.void, onSome: complete }) });
         const entry: Entry = {
             id,
             open: true,
