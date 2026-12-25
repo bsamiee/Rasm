@@ -133,8 +133,21 @@ it.effect('returns the clipboard under the reference its locator takes in the ta
     Effect.gen(function* () {
         const requests = yield* Ref.make<readonly unknown[]>([]);
         const { call } = yield* targeted({ client: { pasteboard: () => Effect.succeed(pasteboard), intern: (given) => Ref.update(requests, Array.append(given)).pipe(Effect.as([44])) } });
-        assert.deepStrictEqual((yield* call('clipboard')).value, { clipboard: { ...Struct.pick(pasteboard, ['types', 'accessBehavior', 'content']), ref: 44 } });
+        assert.deepStrictEqual<unknown>((yield* call('clipboard')).value, { clipboard: { ...Struct.pick(pasteboard, ['types', 'accessBehavior', 'content']), ref: 44 } });
         assert.deepStrictEqual(yield* Ref.get(requests), [{ instance: instance.instance, locators: ['clipboard'] }]);
+    }),
+);
+
+it.effect('shows a picture on the clipboard as an image, its bytes left out of the result', () =>
+    Effect.gen(function* () {
+        const copied = Action.Pasteboard.make({ ...pasteboard, types: ['public.png'], content: { _tag: 'image', data: Uint8Array.of(137, 80, 78, 71) } });
+        const { call } = yield* targeted({ client: { pasteboard: () => Effect.succeed(copied), intern: () => Effect.succeed([44]), scale: ({ image }) => Effect.succeed({ png: image.toReversed(), width: 117, height: 43 }) } });
+        const { value, content } = yield* call('clipboard');
+        assert.deepStrictEqual(value, { clipboard: { types: ['public.png'], accessBehavior: 'default', content: { _tag: 'image' }, ref: 44 } });
+        assert.deepStrictEqual(
+            content.flatMap((block) => (block.type === 'image' ? [block.data] : [])),
+            [Uint8Array.of(71, 78, 80, 137)],
+        );
     }),
 );
 

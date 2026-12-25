@@ -280,6 +280,7 @@ class InterfaceOutline extends Data.Class<{
                 Match.orElse(({ element }) => HashMap.get(refs, element.locator)),
             );
             const plan = (each: Node | Ref, options: Press) => {
+                const { to } = options;
                 const isPlain = through === undefined && options.action === undefined && options.from === undefined;
                 const address = isPlain && !Predicate.isNumber(each) && each.element._tag === 'control' ? Option.some({ container: ownerOf<Container | Owner>(each).locator, control: each.element.locator }) : Option.none();
                 const passed = Option.flatMap(address, (control) => this.map.route(control));
@@ -287,7 +288,7 @@ class InterfaceOutline extends Data.Class<{
                     ref,
                     step: Action.Step.cases.press.make({ ...options, at: ref, ...Option.getOrUndefined(Option.bindTo(passed, 'from')) }),
                     proving: Option.map(address, (control) => ({ at: control, from: Option.getOrElse(passed, () => 'accessibility' as const) })),
-                    operation: Option.map(isPlain && options.range === undefined ? HashMap.get(this.sourcePaths, ref) : Option.none(), (locator) => ({ _tag: 'press' as const, locator, ...Struct.pick(options, ['to']) })),
+                    operation: isPlain && options.range === undefined && !isCopied(to) ? Option.map(HashMap.get(this.sourcePaths, ref), (locator) => ({ _tag: 'press' as const, locator, ...(to !== undefined && { to }) })) : Option.none(),
                 }));
             };
             const steps = Option.all(
@@ -377,6 +378,7 @@ class InterfaceOutline extends Data.Class<{
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isContainer = InterfaceElement.isAnyOf(['container']);
+const isCopied = Schema.is(Action.Copied);
 const ownerOf = <A>({ containers }: { readonly containers: Array.NonEmptyReadonlyArray<A> }) => Array.lastNonEmpty(containers);
 const inMenu = (node: Node) => ownerOf<Pick<Container, 'kind'>>(node).kind === 'menu';
 const only = <A>(found: readonly A[]) => Option.map(Option.liftPredicate(found, Predicate.isTupleOf(1)), Array.headNonEmpty);

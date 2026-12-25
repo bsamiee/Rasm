@@ -8,10 +8,11 @@ import { InterfaceMaps } from '@rasm/macos-automation/interface/maps.node';
 import { Cli } from '@rasm/mcp/cli.node';
 import type { Handle } from '@rasm/mcp/handle';
 import { Server } from '@rasm/mcp/server';
+import { ToolCall } from '@rasm/mcp/tool-call';
 import { SearchError } from '@rasm/search/errors';
 import { NodeTelemetry } from '@rasm/telemetry/telemetry.node';
 import { Array, Cause, Config, Context, Duration, Effect, HashMap, Layer, Option, Path, Record, Schema, String, Struct } from 'effect';
-import { type Tool, Toolkit } from 'effect/ai';
+import { McpSchema, type Tool, Toolkit } from 'effect/ai';
 import { type Command, Flag, GlobalFlag } from 'effect/cli';
 import { SecureRandom } from 'effect/crypto';
 import type { ApplicationInterface } from '#/application-interface';
@@ -45,9 +46,10 @@ interface Options extends NonNullable<Parameters<typeof Target.make>[0]>, Omit<P
 const withServices = <P, A, E, R>(run: (given: P) => Effect.Effect<A, E, R | Handle>) => Effect.map(Effect.context<R>(), (services) => (given: P) => Effect.updateContext(run(given), (request: Context.Context<Handle>) => Context.merge(services, request)));
 
 const clipboard = Effect.fnUntraced(function* () {
-    const [client, { current, hostState }] = yield* Effect.all([AutomationClient, Target]);
+    const [client, { current, hostState }, { add }, { longestSide }] = yield* Effect.all([AutomationClient, Target, ToolCall, AutomationTools.Limits]);
     const target = yield* current;
     const pasteboard = yield* client.pasteboard({ content: true });
+    yield* pasteboard.content?._tag === 'image' ? Effect.flatMap(client.scale({ image: pasteboard.content.data, longestSide }), ({ png }) => add(McpSchema.ImageContent.make({ data: png, mimeType: 'image/png' }))) : Effect.void;
     const refs = yield* target.intern([pasteboard.locator]);
     const ref = yield* Effect.fromOption(HashMap.get(refs, pasteboard.locator), () => AutomationToolsError.of({ _tag: 'NotInterned' }, AutomationTools.tools.clipboard.name));
     return { clipboard: { ...pasteboard, ref }, ...(yield* hostState([target.watched.instance])) };

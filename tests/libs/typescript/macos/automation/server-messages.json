@@ -18,6 +18,10 @@
                     { "_tag": "key", "key": "k", "modifiers": ["command"], "hold": 120, "count": 1, "from": "accessibility" },
                     { "_tag": "pointer", "pointer": [12.5, 48, 0.75, 0.1, -0.2], "path": [[20, 50, 0.5, 0, 0]], "button": "left", "modifiers": [], "windows": [101], "from": "window" },
                     { "_tag": "press", "at": 7, "action": "AXPress", "to": "Updated", "range": { "location": 0, "length": 4 }, "from": "accessibility" },
+                    { "_tag": "press", "at": 12, "to": { "_tag": "text", "value": "copied" } },
+                    { "_tag": "press", "at": 12, "to": { "_tag": "styled", "value": "copied", "html": "<b>copied</b>" } },
+                    { "_tag": "press", "at": 12, "to": { "_tag": "files", "urls": ["file:///Users/jane/a.png"] } },
+                    { "_tag": "press", "at": 12, "to": { "_tag": "image", "data": "iVBORw0KGgo=" } },
                     { "_tag": "hold", "modifiers": ["shift"], "hold": 250 }
                 ],
                 "record": { "source": { "_tag": "windows", "numbers": [101] }, "longestSide": 1280, "keyFrameLimit": 4 },
@@ -104,6 +108,9 @@
             }
         },
         { "method": "pasteboard", "result": { "locator": "general", "types": ["public.utf8-plain-text"], "accessBehavior": "ask", "detectedPatterns": ["url"], "contentType": "public.utf8-plain-text", "content": { "_tag": "text", "value": "copied" } } },
+        { "method": "pasteboard", "result": { "locator": "general", "types": ["public.html", "public.utf8-plain-text"], "accessBehavior": "ask", "content": { "_tag": "styled", "value": "copied", "html": "<b>copied</b>" } } },
+        { "method": "pasteboard", "result": { "locator": "general", "types": ["public.file-url"], "accessBehavior": "ask", "content": { "_tag": "files", "urls": ["file:///Users/jane/a.png", "file:///Users/jane/b.pdf"] } } },
+        { "method": "pasteboard", "result": { "locator": "general", "types": ["public.png"], "accessBehavior": "ask", "content": { "_tag": "image", "data": "iVBORw0KGgo=" } } },
         { "method": "pasteboard", "result": { "locator": "general", "types": ["public.data"], "accessBehavior": 2, "content": { "_tag": "withheld" } } },
         { "method": "pasteboard", "result": { "locator": "general", "types": ["org.nspasteboard.ConcealedType"], "accessBehavior": "alwaysDeny", "content": { "_tag": "concealed" } } },
         {

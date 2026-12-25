@@ -94,6 +94,13 @@ it.effect.each([
 
 it.effect.each([[1, 2] as const, [1, 2, 0.5] as const, [1, 2, 0.5, 0.1, -0.2] as const])('accepts valid pointer sample length: %j', (pointer) => act.succeedEffect({ steps: [{ pointer }] }, { steps: [{ _tag: 'pointer', pointer, modifiers: [] }] }));
 
+it.effect.each([
+    { to: 'copied', expected: 'copied' },
+    { to: { _tag: 'styled', value: 'copied', html: '<b>copied</b>' }, expected: { _tag: 'styled', value: 'copied', html: '<b>copied</b>' } },
+    { to: { _tag: 'files', urls: ['/synthetic/a.png', 'file:///synthetic/b.pdf'] }, expected: { _tag: 'files', urls: [new URL('file:///synthetic/a.png'), new URL('file:///synthetic/b.pdf')] } },
+    { to: { _tag: 'image', data: 'iVBORw==' }, expected: { _tag: 'image', data: Uint8Array.of(137, 80, 78, 71) } },
+] as const)('takes $to to copy, files by path', ({ to, expected }) => act.succeedEffect({ steps: [{ at: 12, to }] }, { steps: [{ _tag: 'press', at: 12, to: expected }] }));
+
 // --- [ENCODING]
 
 it.effect.each([

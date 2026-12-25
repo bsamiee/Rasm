@@ -65,6 +65,8 @@ const pointerInput = <Position extends Schema.Top>(position: Position) =>
 const RouteKind = Schema.Literals(['source', 'accessibility', 'window', 'focused']);
 const from = Schema.optionalKey(RouteKind.pick(['accessibility', 'window', 'focused']));
 const Target = Schema.Union([InterfaceElement.Ref, InterfaceQuery.ElementReference]);
+const copiedFields = { text: { value: Schema.String }, styled: { value: Schema.String, html: Schema.String }, files: { urls: Schema.NonEmptyArray(Schema.URL) }, image: { data: Schema.Uint8Array } };
+const Copied = Schema.TaggedUnion(copiedFields);
 const keyFields = { key: Schema.optionalKey(Shortcut.fields.key), text: Schema.optionalKey(Schema.NonEmptyString), modifiers, at: Schema.optionalKey(Target), ...pacing, from };
 const Step = Schema.Union([
     Schema.TaggedStruct('key', keyFields).check(
@@ -75,7 +77,7 @@ const Step = Schema.Union([
         }),
     ),
     pointerInput(Schema.Union([Target, Sample])).mapFields((fields) => ({ _tag: Schema.tag('pointer'), ...fields, windows: InterfaceElement.WindowNumber.pipe(Schema.Array, Schema.optionalKey), from }), { unsafePreserveChecks: true }),
-    Schema.TaggedStruct('press', { at: Target, action: Schema.optionalKey(Schema.String), to: Schema.optionalKey(InterfaceElement.Scalar), range: Schema.optionalKey(Schema.Union([InterfaceElement.TextRange, Schema.String])), from }).check(
+    Schema.TaggedStruct('press', { at: Target, action: Schema.optionalKey(Schema.String), to: Schema.optionalKey(Schema.Union([InterfaceElement.Scalar, Copied])), range: Schema.optionalKey(Schema.Union([InterfaceElement.TextRange, Schema.String])), from }).check(
         Schema.makeFilter(({ to, range }) => range === undefined || to === undefined || Predicate.isString(to), { expected: 'to as text beside range' }),
     ),
     Schema.TaggedStruct('hold', { modifiers: Schema.NonEmptyArray(Shortcut.Modifier), hold: Milliseconds }),
@@ -108,7 +110,7 @@ const Pasteboard = Schema.Struct({
     accessBehavior: Schema.Union([Schema.Literals(['default', 'ask', 'alwaysAllow', 'alwaysDeny']), Schema.Int]),
     detectedPatterns: omitDefault(Schema.Array(Schema.String), []),
     contentType: Schema.optionalKey(Schema.String),
-    content: Schema.optionalKey(Schema.TaggedUnion({ text: { value: Schema.String }, withheld: {}, concealed: {} })),
+    content: Schema.optionalKey(Schema.TaggedUnion({ ...copiedFields, withheld: {}, concealed: {} })),
 });
 const LogEntry = Schema.Struct({ date: Schema.DateTimeUtcFromString, level: Schema.optionalKey(Schema.Literals(['debug', 'info', 'notice', 'error', 'fault'])), processIdentifier: Schema.Int, ...Struct.Record(['process', 'sender', 'subsystem', 'category', 'composedMessage'], Schema.String) });
 const statistics = Schema.Record(Schema.String, Schema.Finite);
@@ -150,6 +152,7 @@ class Action extends Schema.Opaque<Action>()(
         released: omitDefault(Schema.Array(AutomationError.Json), []),
     });
     static readonly Pasteboard = Pasteboard;
+    static readonly Copied = Copied;
     static readonly Route = Route;
     static readonly RouteKind = RouteKind;
     static readonly Step = Step;
