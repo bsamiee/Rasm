@@ -31,11 +31,15 @@ public final class CaptureTurns: Sendable {
             }
         }
 
-        mutating func interrupt(at now: Duration) -> [Deferred<Void, WindowServerError>] {
-            let next = pause.map { last in min(last * 2, policy.pause.upperBound) } ?? policy.pause.lowerBound
-            let waiting = Array(turns.dropFirst())
-            (turns, isOverdue, checkedAt, pause, resumesAt) = (Array(turns.prefix(1)), true, nil, next, now + next)
-            return waiting
+        mutating func interrupt(_ turn: Deferred<Void, WindowServerError>, at now: Duration) -> [Deferred<Void, WindowServerError>] {
+            switch turns.first === turn && !isOverdue {
+            case false: return []
+            case true:
+                let next = pause.map { last in min(last * 2, policy.pause.upperBound) } ?? policy.pause.lowerBound
+                let waiting = Array(turns.dropFirst())
+                (turns, isOverdue, checkedAt, pause, resumesAt) = ([turn], true, nil, next, now + next)
+                return waiting
+            }
         }
 
         mutating func leave(_ turn: Deferred<Void, WindowServerError>) -> Deferred<Void, WindowServerError>? {
@@ -85,12 +89,12 @@ public final class CaptureTurns: Sendable {
             throw .cancelled
         }
         let (started, limit) = (elapsed(), policy.slowCapture)
-        let watch = watch(for: limit) { _ in }
+        let watch = watch(turn, for: limit) { _ in }
         let outcome = await Result(catching: capture)
         watch.cancel()
         switch (outcome, elapsed() - started < limit) {
         case (.success, _), (.failure, true): state.withLock { held in (held.pause, held.resumesAt) = (nil, .zero) }
-        case (.failure, false): interrupt()
+        case (.failure, false): interrupt(turn)
         }
         leave(turn)
         return try outcome.get()
@@ -118,12 +122,12 @@ public final class CaptureTurns: Sendable {
         switch isFresh {
         case true: answer.resolve()
         case false:
-            let watch = watch(for: limit) { refusal in answer.resolve(with: .failure(refusal)) }
+            let watch = watch(turn, for: limit) { refusal in answer.resolve(with: .failure(refusal)) }
             checks.async { [self] in
                 check()
                 watch.cancel()
                 let now = elapsed()
-                let outcome: Result<Void, WindowServerError> = now - started < limit ? .success(()) : .failure(interrupt())
+                let outcome: Result<Void, WindowServerError> = now - started < limit ? .success(()) : .failure(interrupt(turn))
                 switch (outcome, answer.resolve(with: outcome)) {
                 case (.success, true): state.withLock { held in held.checkedAt = now }
                 case (.success, false), (.failure, _): leave(turn)
@@ -141,19 +145,19 @@ public final class CaptureTurns: Sendable {
 
     // --- [TURNS]
 
-    private func watch(for limit: Duration, overdue: @escaping @Sendable (WindowServerError) -> Void) -> Task<Void, Never> {
+    private func watch(_ turn: Deferred<Void, WindowServerError>, for limit: Duration, overdue: @escaping @Sendable (WindowServerError) -> Void) -> Task<Void, Never> {
         Task { [self] in
             switch await Result(catching: { () async throws(any Error) in try await sleep(limit) }) {
-            case .success where !Task.isCancelled: overdue(interrupt())
+            case .success where !Task.isCancelled: overdue(interrupt(turn))
             case .success, .failure: ()
             }
         }
     }
 
-    @discardableResult private func interrupt() -> WindowServerError {
+    @discardableResult private func interrupt(_ turn: Deferred<Void, WindowServerError>) -> WindowServerError {
         let now = elapsed()
         let (waiting, refusal) = state.withLock { held in
-            let waiting = held.isOverdue ? [] : held.interrupt(at: now)
+            let waiting = held.interrupt(turn, at: now)
             return (waiting, WindowServerError.circuitOpen(retryAfter: held.resumesAt - now))
         }
         waiting.forEach { turn in turn.resolve(with: .failure(refusal)) }
