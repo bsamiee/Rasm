@@ -1,9 +1,10 @@
 public import AppKit
 public import Foundation
+internal import MemberwiseInit
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct WheelEvent: Equatable, Sendable {
+@MemberwiseInit(.public) public struct WheelEvent: Equatable, Sendable {
     public enum Unit: Equatable, Sendable {
         case points
         case lines
@@ -11,19 +12,10 @@ public struct WheelEvent: Equatable, Sendable {
 
     public let delta: CGVector
     public let unit: Unit
-    public let isDirectionInvertedFromDevice: Bool
     public let timing: WheelTiming
-    public let modifiers: NSEvent.ModifierFlags
-    public let locationInWindow: CGPoint
-
-    public init(delta: CGVector, unit: Unit, timing: WheelTiming, isDirectionInvertedFromDevice: Bool = false, modifiers: NSEvent.ModifierFlags = [], locationInWindow: CGPoint = .zero) {
-        self.delta = delta
-        self.unit = unit
-        self.timing = timing
-        self.isDirectionInvertedFromDevice = isDirectionInvertedFromDevice
-        self.modifiers = modifiers
-        self.locationInWindow = locationInWindow
-    }
+    @Init(default: false) public let isDirectionInvertedFromDevice: Bool
+    @Init(default: NSEvent.ModifierFlags()) public let modifiers: NSEvent.ModifierFlags
+    @Init(default: CGPoint.zero) public let locationInWindow: CGPoint
 
     public init?(_ event: NSEvent) {
         switch event.type {
@@ -46,7 +38,7 @@ public struct WheelEvent: Equatable, Sendable {
     }
 }
 
-public struct WheelTiming: Equatable, Sendable {
+@MemberwiseInit(.public) public struct WheelTiming: Equatable, Sendable {
     package enum Stage {
         case ignored
         case preview
@@ -62,14 +54,8 @@ public struct WheelTiming: Equatable, Sendable {
     }
 
     public let direct: NSEvent.Phase
-    public let momentum: NSEvent.Phase
     public let timestamp: TimeInterval
-
-    public init(direct: NSEvent.Phase, timestamp: TimeInterval, momentum: NSEvent.Phase = []) {
-        self.direct = direct
-        self.momentum = momentum
-        self.timestamp = timestamp
-    }
+    @Init(default: NSEvent.Phase()) public let momentum: NSEvent.Phase
 
     public var phase: NSEvent.Phase { isMomentum ? momentum : direct }
     public var isMomentum: Bool { !momentum.isEmpty }

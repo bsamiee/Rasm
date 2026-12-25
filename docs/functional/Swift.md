@@ -24,6 +24,8 @@ enum Phase: Equatable, Sendable {
 - Synthesize `Codable` where storage matches the wire shape. Decode through the validating initializer when construction enforces an invariant
 - `RawRepresentable` structs refuse a bad value in `init?(rawValue:)`, which decoding calls for `String`, `Bool`, integer, `Float`, or `Double` alone
 - `place() -> Cart<Placed> where Stage == Draft` consumes a `Cart<Stage>: ~Copyable` draft
+- `@MemberwiseInit(.public)` generates the initializer clients call. Write one by hand where construction refuses or normalizes a value
+- Options are one `Sendable` struct of `var` fields with defaults, which callers copy and change
 - `Tagged<Self, UUID>` takes `Hashable`, `Comparable`, and `Codable` from its raw value and never unifies with another owner's ID
 - `IdentifiedArrayOf<Line>` preserves order and supports `lines[id: id]`. Its `ids` is an `OrderedSet`
 - `@CasePathable` adds `.is(\.draft)` and `case \.draft:` matching. Dynamic member lookup adds `phase.placed` as a `Date?`
@@ -94,6 +96,7 @@ extension Phase {
 ```
 
 - List refused cases of closed enums, `default` for an open value domain, and `@unknown default` after known cases of nonfrozen imported enums
+- Arms that do nothing mark a value to leave absent, or a case to keep from its reader. Return effects from a transition, `[]` for none
 - Bind shared work before a `switch`. Each case yields a value or throws. Keep costly reads in the case that needs them
 - Each `where` guards one pattern, and `case let (cart?, carrier?)` unwraps both optionals together
 - Keep one SwiftUI view for changes to modifier values. Use a builder `switch` for distinct views and stable IDs for repeated content
@@ -235,3 +238,8 @@ enum Channel: UInt8, CaseIterable, Codable, Sendable {
 |  [16]   | Unsafe borrow for a Swift consumer                              | `Span(ofOne:)`, `RawSpan(bytesOf:)` for `ConvertibleToBytes`           |
 |  [17]   | `Dictionary(uniqueKeysWithValues: dict.map { ... })`            | `mapKeyedValues`                                                       |
 |  [18]   | One attribute repeated on each declaration of a file            | `default @MainActor`, `default @available(...)` at file scope          |
+|  [19]   | `switch` over an optional or flag with an empty arm             | Field set at construction, effects from a transition, `compactMap`     |
+|  [20]   | One value repeated in every case (`now:`)                       | Parameter of the reading function, or a struct beside the enum         |
+|  [21]   | Arm listing cases its function refuses                          | Enum per domain nested in the parent, each function taking its own     |
+|  [22]   | Initializer assigning each parameter to its field               | `@MemberwiseInit`, field defaults through `@Init(default:)`            |
+|  [23]   | Optional task beside an optional continuation or handle         | One owner holding them, absent as a whole                              |
