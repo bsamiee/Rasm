@@ -71,13 +71,15 @@ const countListeners = Effect.promise(async () => {
 });
 
 const NamedStates = {
-    from: (modules: Readonly<Record<string, unknown>>): readonly State[] =>
-        Record.values(modules)
+    from: async (modules: Readonly<Record<string, () => Promise<unknown>>>): Promise<readonly State[]> => {
+        const loaded = await Promise.all(Record.values(modules).map((load) => load()));
+        return loaded
             .filter(Predicate.isObject)
             .flatMap(Object.values<unknown>)
             .filter(Predicate.isObject)
             .flatMap(Object.values<unknown>)
-            .filter(isState),
+            .filter(isState);
+    },
     faults: Effect.fnUntraced(function* (state: State) {
         const opened = openCase(state);
         const { scanned, layout } = yield* opened.pipe(
