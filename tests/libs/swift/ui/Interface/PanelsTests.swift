@@ -208,3 +208,15 @@ func aNegativeRadiusTakesTheWallsInAndAPositiveOneTheCorners(radius: CGFloat, po
     expectNoDifference(reasons, [.outsideClick])
     expectNoDifference(desk.hidden, 1)
 }
+
+@MainActor @Test func aCommandOfAPanelRunsOnceThePanelIsGone() {
+    let desk = Desk()
+    let panel = desk.panel()
+    var hiddenBefore: [Int] = []
+    panel.show(at: .frame(place))
+    panel.dismiss { hiddenBefore.append(desk.hidden) }
+    panel.dismiss(animated: false)
+    expectNoDifference(hiddenBefore, [1])
+    panel.dismiss { hiddenBefore.append(desk.hidden) }
+    expectNoDifference(hiddenBefore, [1, 1])
+}

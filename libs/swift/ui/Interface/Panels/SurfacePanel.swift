@@ -35,6 +35,12 @@ public import SwiftUI
     public var answer: (@MainActor (NSAlert) async -> NSApplication.ModalResponse)? = nil
 }
 
+@MainActor public struct DismissPanelAction {
+    fileprivate let perform: @MainActor ((@MainActor () -> Void)?) -> Void
+
+    public func callAsFunction(then next: (@MainActor () -> Void)? = nil) { perform(next) }
+}
+
 @MainActor @Observable private final class SurfacePanelContentBox<Content: View> {
     let standing: Content?
     var shown: Content?
@@ -71,6 +77,7 @@ private struct SurfacePanelRootView<Content: View>: View {
     let sleepGate: SurfaceSleepGate
     let windowObserver: WindowObserver
     let presentation: Binding<Bool>
+    let dismissal: DismissPanelAction
     let pin: Binding<Bool>
     var availableSize: CGSize?
 
@@ -111,7 +118,7 @@ private struct SurfacePanelRootView<Content: View>: View {
                 \.renderActivity, sleepGate.activity
             ).environment(\.windowObserver, windowObserver).modifier(WindowActivity(observer: windowObserver)).environment(\.panelAvailableSize, availableSize).environment(
                 \.panelPin, isPinnable ? pin : nil
-            ).environment(\.panelPresentation, presentation).onChange(of: direction) { _, _ in onDirectionChange() }.inheritedWindowScope(scope)
+            ).environment(\.panelPresentation, presentation).environment(\.dismissPanel, dismissal).onChange(of: direction) { _, _ in onDirectionChange() }.inheritedWindowScope(scope)
     }
 
     @ContentBuilder private var panelContent: some View {
@@ -222,6 +229,7 @@ private struct EditingRegionReader: ViewModifier {
     private var focusInput: FocusModalityTracker?
     weak var focusOwner: NSWindow?
     private var pendingFocusRestore: FocusTarget?
+    private var afterDismissal: [@MainActor () -> Void] = []
     private var previousActiveApplication: NSRunningApplication?
     private var notchKeyboardPin: NotchSurfacePin?
     @ObservationIgnored private var notchLane: Overlay.Hold?
@@ -543,6 +551,7 @@ private struct EditingRegionReader: ViewModifier {
         let id = UUID()
         let transition = resolvedTransition
         phase = .presented(id)
+        runAfterDismissal()
         attachLifecycleMonitors()
         panel.map { transitionAnimator.stage($0, for: transition) }
 
@@ -589,6 +598,21 @@ private struct EditingRegionReader: ViewModifier {
         case .hidden where reason == .closed: releaseWindow()
         default: break
         }
+    }
+
+    public func dismiss(then next: @escaping @MainActor () -> Void) {
+        switch phase {
+        case .hidden: next()
+        case .presented, .leaving:
+            afterDismissal.append(next)
+            dismiss()
+        }
+    }
+
+    private func runAfterDismissal() {
+        let actions = afterDismissal
+        afterDismissal = []
+        actions.forEach { $0() }
     }
 
     private func leave(id: UUID, reason: DismissReason, animated: Bool) {
@@ -677,6 +701,7 @@ private struct EditingRegionReader: ViewModifier {
             case .programmatic, .escape, .backdrop, .gesture, .outsideClick, .resignedKey: break
             }
             onDismiss?(reason)
+            runAfterDismissal()
         default: break
         }
     }
@@ -716,6 +741,12 @@ private struct EditingRegionReader: ViewModifier {
                             self?.isPresented == true
                         } set: { [weak self] isPresented in
                             self?.isPresented = isPresented
+                        },
+                        dismissal: DismissPanelAction { [weak self] next in
+                            switch next {
+                            case let next?: self?.dismiss(then: next)
+                            case nil: self?.dismiss()
+                            }
                         },
                         pin: Binding { [weak self] in
                             self?.isPinned == true
@@ -1065,4 +1096,5 @@ extension EnvironmentValues {
     @Entry public var panelAvailableSize: CGSize?
     @Entry public var panelPin: Binding<Bool>?
     @Entry public var panelPresentation: Binding<Bool>?
+    @Entry public var dismissPanel: DismissPanelAction?
 }

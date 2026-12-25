@@ -48,9 +48,9 @@ private struct PanelAnchor<Content: View>: NSViewRepresentable {
     func updateNSView(_ anchor: Anchor, context: Context) {
         let panel = context.coordinator
         panel.inheritedScope = scope
-        panel.onPresentationChanged = { [$isPresented] isShown in
-            switch (isShown, $isPresented.wrappedValue) {
-            case (false, true): $isPresented.wrappedValue = false
+        panel.onPresentationChanged = { [presentation = $isPresented] isShown in
+            switch (isShown, presentation.wrappedValue) {
+            case (false, true): presentation.wrappedValue = false
             case (true, _), (false, false): break
             }
         }
