@@ -200,8 +200,8 @@ let exported: [(target: Target, suite: Suite?)] = [
                 "ServiceLifecycle", "Subprocess", "Tagged", "VisionRecognition"
             ]),
         [
-            "Applications", "Desktop", "Encoding", "Host", "Hosting", "JSONRPC", "Keyboard", "Processes", "Search", "WindowServer", "AsyncAlgorithms", "CasePathsCore", "Clocks", "OrderedCollections",
-            "PropertyBased", "Subprocess", "Tagged"
+            "Applications", "Concurrency", "Desktop", "Encoding", "Files", "Host", "Hosting", "JSONRPC", "Keyboard", "Processes", "Search", "WindowServer", "AsyncAlgorithms", "CasePathsCore", "Clocks",
+            "OrderedCollections", "PropertyBased", "Subprocess", "Tagged"
         ]
     ),
     (
@@ -270,7 +270,7 @@ let exported: [(target: Target, suite: Suite?)] = [
     (
         library(
             "Processes", "libs/swift/system/Processes", ["CDarwin", "Concurrency", "Encoding", "Files", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "MemberwiseInit", "Subprocess"],
-            linker: [.linkedLibrary("bsm")]), ["Encoding", "Files", "CasePathsCore", "Clocks", "Subprocess"]
+            linker: [.linkedLibrary("bsm")]), ["Concurrency", "Encoding", "Files", "CasePathsCore", "Clocks", "Subprocess"]
     ),
 
     // --- [TEST_SUPPORT]
