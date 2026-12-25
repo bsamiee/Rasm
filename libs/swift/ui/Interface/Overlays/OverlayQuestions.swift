@@ -1,5 +1,6 @@
 internal import Algorithms
 public import AppKit
+internal import Concurrency
 public import Foundation
 internal import MemberwiseInit
 public import SwiftUI
@@ -125,15 +126,22 @@ extension OverlayController {
             case let window?: window
             case nil: await attachedWindow()
             }
-        return switch target {
+        switch target {
         case let window?:
-            await withTaskCancellationHandler {
-                await alert.beginSheetModal(for: window)
-            } onCancel: {
-                Task { @MainActor in window.endSheet(alert.window, returnCode: .cancel) }
+            switch await present(alert, on: window).outcome() {
+            case .success(let response)?: return response
+            case nil:
+                window.endSheet(alert.window, returnCode: .cancel)
+                return .cancel
             }
-        case nil: .cancel
+        case nil: return .cancel
         }
+    }
+
+    private func present(_ alert: NSAlert, on window: NSWindow) -> Deferred<NSApplication.ModalResponse, Never> {
+        let answered = Deferred<NSApplication.ModalResponse, Never>()
+        alert.beginSheetModal(for: window) { answered.resolve($0) }
+        return answered
     }
 
     private func attachedWindow() async -> NSWindow? {
