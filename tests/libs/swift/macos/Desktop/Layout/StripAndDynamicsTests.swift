@@ -1,11 +1,22 @@
 internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
+internal import PropertyBased
 internal import Testing
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct StripAndDynamicsTests {
+    private static let pair = StripWorkspace(
+        columns: [StripColumn(members: [1, 2], width: .points(value: 300)), StripColumn(members: [3], width: .points(value: 200))], in: CGSize(width: 500, height: 400), gap: 10)
+
+    private func workspace(_ codes: [Int]) -> StripWorkspace<Int> {
+        let columns = codes.enumerated().map { index, code in StripColumn(members: index * 3...index * 3 + code % 3, width: .points(value: Double(200 + code % 5 * 50)), activeMemberIndex: code % 2) }
+        return StripWorkspace(columns: columns, viewport: StripViewport(activeColumnIndex: codes[0] % codes.count, offset: Double(codes[0] % 700)), in: CGSize(width: 800, height: 600), gap: 10)
+    }
+
+    // --- [SPANS]
+
     @Test func waterFillsRemainingSpaceRespectingMinMaxCapsAndResolvesHiddenPeek() {
         let solved = [SpanConstraint(min: 100, max: 250, weight: 1), SpanConstraint(min: 100, max: 1000, weight: 1), SpanConstraint(min: 100, max: 1000, weight: 1)].spans(in: 1000, gap: 50)
         expectNoDifference(solved, [250, 325, 325])
@@ -29,56 +40,103 @@ struct StripAndDynamicsTests {
         expectNoDifference(requests.spans(in: 240, gap: 0), [100, 10, 100])
     }
 
-    @Test func consumesExpelsReordersAndCentersScrollableStripColumns() {
-        let initial = StripWorkspace(
-            columns: [StripColumn(members: [1]), StripColumn(members: [2]), StripColumn(members: [3])], viewport: StripViewport(activeColumnIndex: 1), in: CGSize(width: 1000, height: 800), gap: 10)
-        let consumed = initial.neighbor(toward: .right).map(initial.consuming) ?? initial
-        expectNoDifference(consumed.columns.map(\.members), [[1], [2, 3]])
-        expectNoDifference(consumed.activeMember, 3)
+    // --- [COLUMNS]
 
-        let toggled = consumed.togglingActiveColumnTabbed()
-        expectNoDifference(toggled.backgroundTabs, [2: 3])
-
-        let expelled = toggled.expellingActiveMember()
-        expectNoDifference(expelled.columns.map(\.members), [[1], [2], [3]])
-        expectNoDifference(expelled.activeMember, 3)
-
-        let moved = expelled.movingActiveColumn(by: -2)
-        expectNoDifference(moved.columns.map(\.members), [[3], [1], [2]])
-        expectNoDifference(moved.focusingColumn(alignment: .center).viewport, StripViewport())
+    @Test func aWindowTakenIntoTheActiveColumnAndExpelledFromItStandsRightOfIt() async {
+        await propertyCheck(
+            input: Gen.int(in: 0...999).array(of: 1...6),
+            perform: { codes in
+                let strip = workspace(codes)
+                strip.columns.filter { column in column.id != strip.activeColumn?.id }.flatMap(\.members).forEach { member in
+                    let others = strip.columns.map { column in (isActive: column.id == strip.activeColumn?.id, members: column.members.filter { other in other != member }) }
+                    let taken = strip.consuming(member)
+                    expectNoDifference(taken.activeMember, member)
+                    expectNoDifference(taken.columns.map(\.members), others.map { column in column.isActive ? column.members + [member] : column.members }.filter { members in !members.isEmpty })
+                    let expelled = taken.expellingActiveMember()
+                    expectNoDifference(expelled.activeMember, member)
+                    expectNoDifference(
+                        expelled.columns.map(\.members), others.flatMap { column in column.isActive ? [column.members, [member]] : [column.members] }.filter { members in !members.isEmpty })
+                }
+            }, sourceLocation: #Testing::sourceLocation)
     }
 
-    @Test func focusesMembersCyclesWidthAndAlignsColumns() {
-        let workspace = StripWorkspace(
-            columns: [StripColumn(members: [1, 2], width: .points(value: 300)), StripColumn(members: [3], width: .points(value: 200))], in: CGSize(width: 500, height: 400), gap: 10)
-        expectNoDifference(workspace.focusingColumn(1, alignment: .leading).viewport.offset, 310)
-        expectNoDifference(workspace.focusingColumn(1, alignment: .center).viewport.offset, 160)
-        expectNoDifference(workspace.focusingColumn(1).viewport.offset, 10)
-
-        let origin = CGPoint(x: 10, y: 20)
-        let initial = workspace.frames(from: origin)
-        expectNoDifference(initial[1], CGRect(x: 10, y: 20, width: 300, height: 195))
-        let focused = workspace.neighbor(toward: .down).map(workspace.focusing) ?? workspace
-        expectNoDifference(focused.activeMember, 2)
-        expectNoDifference(focused.frames(from: origin), initial)
-
-        let presets: [ProportionalSize] = [.points(value: 300), .points(value: 400)]
-        let cycled = focused.cyclingColumnWidth(presets: presets)
-        expectNoDifference(cycled.frames(from: origin)[1], CGRect(x: 10, y: 20, width: 400, height: 195))
-        expectNoDifference(cycled.cyclingColumnWidth(presets: presets), focused)
+    @Test func aTabbedColumnShowsItsActiveWindowAtFullHeightInFrontOfTheOthers() {
+        let strip = StripWorkspace(columns: [StripColumn(members: [1, 2, 3], width: .points(value: 300), activeMemberIndex: 1), StripColumn(members: [4])], in: CGSize(width: 1000, height: 800))
+        let tabbed = strip.togglingActiveColumnTabbed()
+        expectNoDifference(tabbed.backgroundTabs, [1: 2, 3: 2])
+        expectNoDifference([1, 2, 3].map { member in tabbed.frames()[member] }, Array(repeating: CGRect(x: 0, y: 0, width: 300, height: 800), count: 3))
+        expectNoDifference(tabbed.togglingActiveColumnTabbed(), strip)
     }
 
-    @Test func refittingAndFilteringKeepTheActiveColumnWhereItIs() {
+    @Test(arguments: [(-1, [1, 3, 2, 4]), (-2, [3, 1, 2, 4]), (Int.min, [3, 1, 2, 4]), (1, [1, 2, 4, 3]), (Int.max, [1, 2, 4, 3])]) func aMovedColumnStaysActiveAndStopsAtTheEndOfTheStrip(
+        offset: Int, expected: [Int]
+    ) {
+        let moved = StripWorkspace(columns: (1...4).map { member in StripColumn(members: [member]) }, viewport: StripViewport(activeColumnIndex: 2)).movingActiveColumn(by: offset)
+        expectNoDifference(moved.columns.flatMap(\.members), expected)
+        expectNoDifference(moved.activeMember, 3)
+    }
+
+    @Test(arguments: [(300, 400), (400, 300), (200, 300)] as [(Double, Double)]) func theWidthOfAColumnGoesRoundThePresetsFromTheFirst(width: Double, next: Double) {
+        let strip = StripWorkspace(columns: [StripColumn(members: [1], width: .points(value: width))], in: CGSize(width: 1000, height: 800))
+        expectNoDifference(strip.cyclingColumnWidth(presets: [.points(value: 300), .points(value: 400)]).activeColumn?.width, .points(value: next))
+    }
+
+    // --- [FOCUS]
+
+    @Test func focusingAWindowActivatesItAndMovesNone() async {
+        await propertyCheck(
+            input: Gen.int(in: 0...999).array(of: 1...6),
+            perform: { codes in
+                let strip = workspace(codes)
+                strip.columns.flatMap(\.members).forEach { member in
+                    let focused = strip.focusing(member)
+                    expectNoDifference(focused.activeMember, member)
+                    expectNoDifference(focused.frames(), strip.frames())
+                }
+            }, sourceLocation: #Testing::sourceLocation)
+    }
+
+    @Test(arguments: [(.right, 4), (.down, 2), (.left, nil), (.up, nil)] as [(DisplayDirection, Int?)]) func stepsLeadAlongTheStripToTheNextColumnAndAcrossItToTheNextWindow(
+        direction: DisplayDirection, expected: Int?
+    ) {
+        let strip = StripWorkspace(columns: [StripColumn(members: [1, 2]), StripColumn(members: [3, 4], activeMemberIndex: 1)], in: CGSize(width: 1000, height: 800))
+        expectNoDifference(strip.neighbor(toward: direction), expected)
+    }
+
+    @Test(arguments: [(1, .leading, 310), (1, .center, 160), (1, .onOverflow, 10), (0, .center, 0), (0, .onOverflow, 0)] as [(Int, StripWorkspace<Int>.Alignment, Double)])
+    func aFocusedColumnIsScrolledToItsAlignmentAndNeverPastTheStart(index: Int, alignment: StripWorkspace<Int>.Alignment, offset: Double) {
+        expectNoDifference(Self.pair.focusingColumn(index, alignment: alignment).viewport, StripViewport(activeColumnIndex: index, offset: offset))
+    }
+
+    // --- [LAYOUT]
+
+    @Test func windowsOfAColumnShareItsHeightAndTheGapSetsAllApart() {
+        expectNoDifference(
+            Self.pair.frames(from: CGPoint(x: 10, y: 20)),
+            [1: CGRect(x: 10, y: 20, width: 300, height: 195), 2: CGRect(x: 10, y: 225, width: 300, height: 195), 3: CGRect(x: 320, y: 20, width: 200, height: 400)])
+    }
+
+    @Test(arguments: [
+        (CGSize(width: 800, height: 600), 30, CGRect(x: 120, y: 0, width: 300, height: 600)), (CGSize(width: 400, height: 300), 10, CGRect(x: 100, y: 0, width: 300, height: 300)),
+        (CGSize(width: 600, height: 900), 10, CGRect(x: 0, y: 120, width: 600, height: 300))
+    ]) func refittingKeepsTheActiveColumnInPlaceUnlessItWouldLeaveTheView(size: CGSize, gap: Double, expected: CGRect) {
         let strip = StripWorkspace(
             columns: (1...4).map { member in StripColumn(members: [member], width: .points(value: 300)) }, viewport: StripViewport(activeColumnIndex: 2, offset: 500),
             in: CGSize(width: 800, height: 600), gap: 10)
-        expectNoDifference(strip.frames()[3]?.minX, 120)
-        expectNoDifference(strip.fitted(to: CGSize(width: 800, height: 600), gap: 30).frames()[3]?.minX, 120)
-        expectNoDifference(strip.fitted(to: CGSize(width: 400, height: 300)).frames()[3]?.minX, 100)
-        let projected = strip.retaining { member in member != 1 }
-        expectNoDifference(projected.frames()[3]?.minX, 120)
-        expectNoDifference(strip.scrolling(to: StripViewport()).following(projected), strip)
-        expectNoDifference(strip.fitted(to: CGSize(width: 600, height: 900)).frames()[3], CGRect(x: 0, y: 120, width: 600, height: 300))
+        expectNoDifference(strip.fitted(to: size, gap: gap).frames()[3], expected)
+    }
+
+    @Test func hidingWindowsLeavesTheActiveOneInPlaceAndShowingThemReturnsTheStrip() async {
+        await propertyCheck(
+            input: Gen.int(in: 0...999).array(of: 1...6), Gen.int(in: 0...0x3FFFF),
+            perform: { codes, shown in
+                let strip = workspace(codes)
+                let projected = strip.retaining { member in member == strip.activeMember || shown >> member & 1 == 1 }
+                expectNoDifference(projected.activeMember, strip.activeMember)
+                let places = [projected, strip].map { strip in strip.activeMember.flatMap { member in strip.frames()[member]?.minX } }
+                expectNoDifference(places[0], places[1])
+                expectNoDifference(strip.scrolling(to: StripViewport()).following(projected), strip)
+            }, sourceLocation: #Testing::sourceLocation)
     }
 
     @Test func aGapBetweenWindowsLeavesAColumnGapThatWasSetApart() {
