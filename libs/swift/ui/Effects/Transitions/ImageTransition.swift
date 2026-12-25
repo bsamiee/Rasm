@@ -540,7 +540,7 @@ extension ImageTransition.Map {
         }
     }
 
-    internal var shape: Coverage? { coverage?.0 }
+    internal var shape: Coverage? { self.coverage?.0 }
 
     fileprivate var drivers: EffectDriver { shape?.drivers ?? [] }
 }
