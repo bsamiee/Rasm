@@ -171,7 +171,7 @@ extension ApplicationSession {
     func menuItem(matching chord: KeyChord) async throws(AutomationError) -> Int? {
         let find: () -> Int? = {
             let matches = self.handleStore.controls.values.filter { held in
-                switch (held.control.role, held.control.shortcut.map { shortcut in (Set(shortcut.modifiers) == chord.modifiers, shortcut.key) }) {
+                switch (held.control.role, held.control.shortcut.map { shortcut in (shortcut.modifiers == chord.modifiers, shortcut.key) }) {
                 case (.menuItem, (true, let shown)?):
                     switch (shown, chord.key) {
                     case (.character(let shown), .character(let typed)): shown.lowercased() == typed.lowercased()

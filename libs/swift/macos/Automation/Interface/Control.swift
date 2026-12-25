@@ -68,11 +68,6 @@ public import WindowServer
         public let wraps: Bool?
     }
 
-    public struct Shortcut: Encodable, Equatable, Sendable {
-        public let key: Key
-        public let modifiers: [Modifier]
-    }
-
     public enum Popup: String, Encodable, Sendable {
         case menu
         case listbox
@@ -170,7 +165,7 @@ public import WindowServer
 
     public struct Menu: Encodable, Equatable, Sendable {
         public let mark: String?
-        public let shortcut: Shortcut?
+        public let shortcut: KeyChord?
         public let separated: Bool?
         public let alternate: Int?
     }
@@ -483,7 +478,7 @@ extension AccessibilityElement {
 
     private static let shortcutModifiers: [(mask: AXMenuItemModifiers, modifier: Modifier)] = [(.shift, .shift), (.option, .option), (.control, .control), (.function, .function)]
 
-    var shortcut: Control.Shortcut? {
+    var shortcut: KeyChord? {
         let mask = AXMenuItemModifiers(rawValue: UInt32(clamping: values[.menuItemCmdModifiers]?.integer ?? 0))
         let typed: Key? = text(.menuItemCmdChar).flatMap { text in text.count == 1 ? text.first : nil }.map(Key.init(_:))
         let key: Key? =
@@ -493,7 +488,7 @@ extension AccessibilityElement {
                 return (glyph ?? Self.shortcutKeys.first { special in special.codes.key == CGKeyCode(clamping: code) }).map(Key.special) ?? .code(CGKeyCode(clamping: code))
             }
         let modifiers: [Modifier] = (mask.contains(.noCommand) ? [] : [.command]) + Self.shortcutModifiers.filter { entry in mask.contains(entry.mask) }.map(\.modifier)
-        return key.map { key in Control.Shortcut(key: key, modifiers: modifiers) }
+        return key.map { key in KeyChord(key, Set(modifiers)) }
     }
 
     func scroll(in held: [ID: Self]) -> Control.Scroll? {

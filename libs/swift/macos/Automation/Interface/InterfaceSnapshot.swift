@@ -17,7 +17,7 @@ public struct InterfaceSnapshot: Encodable, Sendable {
         let help: String?
         let range: Control.Range?
         let options: [String]?
-        let shortcut: Control.Shortcut?
+        let shortcut: KeyChord?
         let mark: String?
         let opens: Locator?
         let separated: Bool?
