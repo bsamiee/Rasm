@@ -1,5 +1,5 @@
 import { extname, join } from 'node:path';
-import process, { execPath, platform } from 'node:process';
+import process, { arch, execPath, platform, version } from 'node:process';
 import { layer } from '@effect/platform-node/NodeServices';
 import { runProcess } from '@rasm/process/run';
 import { Array, Effect, FileSystem, Formatter, Order, Predicate, Record, Result, Stream, Struct } from 'effect';
@@ -31,10 +31,11 @@ const singleExecutable = ({
     readonly finish?: readonly Array.NonEmptyReadonlyArray<string>[] | undefined;
 }): Plugin => {
     const binary = (Predicate.isObject(node) ? process.env[node.env] : node) ?? execPath;
-    const identity = CommandLine.join([Predicate.isString(node) ? node : 'node', '-p', 'process.version+process.platform+process.arch']);
+    const named = Predicate.isObject(node) ? `"\${${node.env}:-false}"` : Result.getOrThrow(CommandLine.join([node ?? 'false']));
+    const identity = `${named} -p process.version+process.platform+process.arch || echo ${version}${platform}${arch}`;
     const files = { bundle: `${name}.mjs`, main: `${name}.main.mjs`, archive: `${name}.zip`, config: 'sea.json', executable: `${name}${extname(binary)}` };
     return {
-        ...nxTask({ inputs: [{ runtime: Result.getOrThrow(identity) }, ...(Predicate.isObject(node) ? [node] : [])] }),
+        ...nxTask({ inputs: [{ runtime: identity }, ...(Predicate.isObject(node) ? [node] : [])] }),
         name: '@rasm/vite/single-executable',
         apply: 'build',
         config(stated) {
