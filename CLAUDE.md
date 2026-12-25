@@ -1,10 +1,10 @@
 # [MONOREPO_STANDARDS]
 
 @README.md
-- List all files in `docs/` at the start of each session. Read, follow and correct the guidance for the work
+- List all files in `docs/` at the start of each session, read, follow and correct the guidance for the work
 - Every language is functional: pure expression-oriented code over few, rich algebraic types
 - Projects are alpha below 1.0, so changes break freely with no adapter, deprecation, or migration path
-- Assume the newest release of every OS, browser, app, runtime, SDK, and package. Older versions are unsupported: write no code, test, polyfill, fallback, or note for them, and delete any you find
+- Support only the newest OS, browser, app, runtime, SDK, and package releases, keep no content in any form for older versions, remove if found
 - Tasks and sessions end by deleting session work (scratch files, downloads, extractions, captures, conversions, probes, tabs opened, apps run)
 - Apps and windows an agent opens take no focus and stay behind user work, inside or outside the project unless requested
 - Checkers report defects, a rule flagging correct code, forcing a declaration, or naming a repo path or product is rebuilt or deleted, never obeyed
@@ -44,26 +44,11 @@
 
 ## [02]-[TOOLING]
 
-[TOOL_ROUTING]:
-- Load `code:rebuild` and each language's coding skill for code, `code:reduce` for a reduction, and `writing:prose` for any text
+- Use `Rasad` to drive all work inside any app except Adobe apps
+- Use `Atelier` to drive all work inside Adobe apps (InDesign, Illustrator, Photoshop, Acrobat)
 - Use `claudeCodeDocs`/`openaiDeveloperDocs`/`googleDeveloperDocs` MCP for any fact about Claude Code, Codex, or Antigravity, configuration included
-- Use `Atelier` app to drive all work inside Adobe apps (InDesign, Illustrator, Photoshop, Acrobat)
-- Use `Rasad` app to drive all work inside any app except Adobe apps
-- Use `search:web` skill for any fact outside the repository
-- Use `search:code` skill for any fact regarding an external dependency
+- Use `search:web` for any fact outside the repository
+- Use `search:code` for any fact regarding an external dependency
 
 [CLI_TOOLING]:
 - Use `xcrun simctl` and `xcresulttool` for simulators and test results
-
-| [INDEX] | [TOOL]      | [GUIDANCE]                                                                                                         |
-| :-----: | :---------- | :----------------------------------------------------------------------------------------------------------------- |
-|  [01]   | `outline`   | `ast-grep outline <paths> --view expanded` lists a target's symbols with signatures in one run over all its paths  |
-|  [02]   | `fd`        | `-g` with a wildcard can miss files `-I` finds, so file lists a compiler or checker reads come from `git ls-files` |
-|  [03]   | `rg`        | Literals, comments, and prose, symbol readers coming from a compiler, `-t ts` covering `.mts` and `.cts`           |
-|  [04]   | `jq`/`yq`   | `yq` has no `r` subcommand, `jq` needs `-r` for shell values and `[]?` on optional arrays                          |
-|  [05]   | `sd`        | `-A` matches across lines, `-F` takes fixed strings, `--` precedes an argument opening with `-`                    |
-|  [06]   | `hyperfine` | `-S` runs each command in `sh`, `--metrics time_wall_clock,instructions` counts instructions beside time           |
-|  [07]   | `duckdb`    | `duckdb -c '<sql>'` queries CSV, Parquet, and JSON files in place, `-json` for machine output                      |
-|  [08]   | `xh`        | `-I` keeps piped stdin out of the body, 4xx and 5xx exit 4 and 5, `Name:value` header, `k==v` query, `k=v` JSON    |
-|  [09]   | `gh`        | `gh run watch <id> --exit-status` waits for a workflow run and exits with its result                               |
-|  [10]   | `mq`        | `mq '.h2' <file.md>` reads Markdown nodes by selector, `.code("<lang>")` code blocks, `-F json` with positions     |
