@@ -1,11 +1,13 @@
 import { Workload } from '@rasm/bench/workload';
 import { Site } from '@rasm/portfolio/site/page';
 import { SiteCases } from '@rasm/portfolio/site/page.cases';
+import { SiteRoute } from '@rasm/portfolio/site/route';
 import { HtmlRenderer } from '@rasm/web-hosting/html/renderer';
 import { Effect, Layer } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { HttpServerResponse } from 'effect/http';
 import { AtomRegistry } from 'effect/reactivity';
+import { Router } from 'effect/ui';
 import { assert, describe, it } from 'vitest';
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
@@ -28,7 +30,7 @@ describe('@rasm/web-hosting', () => {
                         work: (page) =>
                             run(
                                 HtmlRenderer.render(Site, page).pipe(
-                                    Effect.provide(AtomRegistry.layer),
+                                    Effect.provide(Layer.merge(AtomRegistry.layer, Router.static({ routes: SiteRoute, url: SiteRoute.print(page.route) }))),
                                     Effect.flatMap((response) => Effect.promise(() => HttpServerResponse.toWeb(response).text())),
                                     Effect.scoped,
                                 ),

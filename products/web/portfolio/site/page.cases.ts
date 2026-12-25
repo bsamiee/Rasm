@@ -1,11 +1,12 @@
-import { Schema } from 'effect';
+import { Layer, Option, Schema } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
+import { type Component, Router } from 'effect/ui';
 import { Case } from 'effect/ui/testing';
 import { Api } from '#/model/api';
 import { Asset } from '#/model/asset';
 import { Portfolio, PortfolioComposition } from '#/model/portfolio';
 import { Site } from '#/site/page';
-import { SiteState } from '#/site/state';
+import { SiteRoute } from '#/site/route';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -26,79 +27,71 @@ const set = Asset.Stored.cases.pdf.make({
 });
 const film = Asset.Stored.cases.video.make({ id: Asset.Id.make('b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e'), name: 'walkthrough.mp4', size: 8192, mime: 'video/mp4', width: 1920, height: 1080 });
 
-const baseProps = SiteState.Bootstrap.make({
-    session: 'signedOut',
-    published: {
-        assets: {},
-        portfolio: Portfolio.make({
-            name: 'Studio Rasm',
-            introduction: 'Housing, civic buildings, and studies of timber construction.',
-            email: 'studio@example.com',
-            entries: [
-                Portfolio.Entry.make({ id: library, kind: 'project', title: 'Harbour Library', year: '2025', location: 'Bergen', description: 'A public library on a reclaimed quay.', role: 'Lead architect', credits: 'Structure by Rasm Engineering' }),
-                Portfolio.Entry.make({ id: joints, kind: 'study', title: 'Timber Joints', year: '2024', description: 'Full-scale studies of reversible joints.', role: 'Research' }),
-            ],
-        }),
-    },
-});
+const studio = {
+    assets: {},
+    portfolio: Portfolio.make({
+        name: 'Studio Rasm',
+        introduction: 'Housing, civic buildings, and studies of timber construction.',
+        email: 'studio@example.com',
+        entries: [
+            Portfolio.Entry.make({ id: library, kind: 'project', title: 'Harbour Library', year: '2025', location: 'Bergen', description: 'A public library on a reclaimed quay.', role: 'Lead architect', credits: 'Structure by Rasm Engineering' }),
+            Portfolio.Entry.make({ id: joints, kind: 'study', title: 'Timber Joints', year: '2024', description: 'Full-scale studies of reversible joints.', role: 'Research' }),
+        ],
+    }),
+};
 
-const { layer } = AtomRegistry;
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeDocument = Schema.decodeSync(Portfolio.Data);
+
+const at = (address: string, published: Component.Props<typeof Site>['published'], session: Component.Props<typeof Site>['session'] = 'signedOut') => ({
+    props: { origin: 'https://studio.example', published, route: Option.getOrThrow(SiteRoute.parse(address)), session },
+    layer: Layer.merge(AtomRegistry.layer, Router.memory({ routes: SiteRoute, url: address })),
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const SiteCases = Case.make(Site, {
-    visitor: { props: baseProps, layer },
-    signedIn: { props: SiteState.Bootstrap.make({ ...baseProps, session: 'signedIn' }), layer },
-    empty: { props: SiteState.Bootstrap.make({ session: 'signedOut', published: { assets: {}, portfolio: Portfolio.make({}) } }), layer },
-    storedBlanks: {
-        props: Schema.decodeSync(SiteState.Bootstrap)({ session: 'signedOut', published: { assets: {}, portfolio: { name: '', introduction: '   ', entries: [{ id: library, kind: 'project', title: '', year: ' 2025 ', location: '', description: '', role: '', credits: 'Structure by Rasm Engineering  ' }] } } }),
-        layer,
-    },
-    storedPlacements: {
-        props: Schema.decodeSync(SiteState.Bootstrap)({
-            session: 'signedOut',
-            published: {
-                assets: { [drawing.id]: Api.locate(drawing), [set.id]: Api.locate(set), [film.id]: Api.locate(film) },
-                portfolio: {
-                    hero: { kind: 'image', assetId: drawing.id, role: 'photograph', framing: { mode: 'cover', x: 20, y: 80 }, alt: 'Reading room' },
-                    entries: [
-                        {
-                            id: library,
-                            kind: 'project',
-                            title: 'Harbour Library',
-                            cover: { kind: 'image', assetId: drawing.id, role: 'drawing' },
-                            compositions: [
-                                {
-                                    id: sheets[0],
-                                    scale: 'medium',
-                                    align: 'left',
-                                    items: [
-                                        { kind: 'pdf', assetId: set.id, page: 2, caption: 'Section' },
-                                        { kind: 'video', assetId: film.id, poster: { assetId: drawing.id } },
-                                    ],
-                                },
-                            ],
-                        },
-                    ],
-                },
+    visitor: at('/', studio),
+    signedIn: at('/', studio, 'signedIn'),
+    project: at(SiteRoute.Work.href({ search: { project: joints } }), studio),
+    unpublishedProject: at(SiteRoute.Work.href({ search: { project: Portfolio.Entry.fields.id.make('b7c8d9e0-f1a2-4b3c-8d4e-5f6a7b8c9d0e') } }), studio),
+    unknownAddress: at('/works/harbour', studio),
+    empty: at('/', { assets: {}, portfolio: Portfolio.make({}) }),
+    storedBlanks: at('/', decodeDocument({ assets: {}, portfolio: { name: '', introduction: '   ', entries: [{ id: library, kind: 'project', title: '', year: ' 2025 ', location: '', description: '', role: '', credits: 'Structure by Rasm Engineering  ' }] } })),
+    storedPlacements: at(
+        '/',
+        decodeDocument({
+            assets: { [drawing.id]: Api.locate(drawing), [set.id]: Api.locate(set), [film.id]: Api.locate(film) },
+            portfolio: {
+                hero: { kind: 'image', assetId: drawing.id, role: 'photograph', framing: { mode: 'cover', x: 20, y: 80 }, alt: 'Reading room' },
+                entries: [
+                    {
+                        id: library,
+                        kind: 'project',
+                        title: 'Harbour Library',
+                        cover: { kind: 'image', assetId: drawing.id, role: 'drawing' },
+                        compositions: [
+                            {
+                                id: sheets[0],
+                                scale: 'medium',
+                                align: 'left',
+                                items: [
+                                    { kind: 'pdf', assetId: set.id, page: 2, caption: 'Section' },
+                                    { kind: 'video', assetId: film.id, poster: { assetId: drawing.id } },
+                                ],
+                            },
+                        ],
+                    },
+                ],
             },
         }),
-        layer,
-    },
-    carouselControls: {
-        props: SiteState.Bootstrap.make({
-            session: 'signedOut',
-            published: {
-                assets: { [missing.id]: missing },
-                portfolio: Portfolio.make({ name: 'Studio Rasm', entries: [Portfolio.Entry.make({ id: library, kind: 'project', title: 'Harbour Library', compositions: sheets.map((id) => ({ id, scale: 'full', align: 'center', items: [{ kind: 'image', asset: missing, role: 'drawing' }] })) })] }),
-            },
-        }),
-        layer,
-    },
-    unavailableCover: {
-        props: SiteState.Bootstrap.make({ session: 'signedOut', published: { assets: { [missing.id]: missing }, portfolio: Portfolio.make({ name: 'Studio Rasm', entries: [Portfolio.Entry.make({ id: library, kind: 'project', title: 'Harbour Library', cover: { kind: 'image', asset: missing, role: 'drawing' } })] }) } }),
-        layer,
-    },
+    ),
+    carouselControls: at('/', {
+        assets: { [missing.id]: missing },
+        portfolio: Portfolio.make({ name: 'Studio Rasm', entries: [Portfolio.Entry.make({ id: library, kind: 'project', title: 'Harbour Library', compositions: sheets.map((id) => ({ id, scale: 'full', align: 'center', items: [{ kind: 'image', asset: missing, role: 'drawing' }] })) })] }),
+    }),
+    unavailableCover: at('/', { assets: { [missing.id]: missing }, portfolio: Portfolio.make({ name: 'Studio Rasm', entries: [Portfolio.Entry.make({ id: library, kind: 'project', title: 'Harbour Library', cover: { kind: 'image', asset: missing, role: 'drawing' } })] }) }),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

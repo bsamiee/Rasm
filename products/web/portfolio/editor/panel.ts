@@ -24,7 +24,6 @@ import { Asset } from '#/model/asset';
 import { Labels } from '#/model/labels';
 import { Placement } from '#/model/placement';
 import { Portfolio, PortfolioComposition } from '#/model/portfolio';
-import { SiteState } from '#/site/state';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -43,7 +42,9 @@ const FileDetailRef = Html.ref('EditorFileDetail', 'h4');
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const EditorProps = Schema.Struct({ open: Schema.Boolean, popupId: Schema.String });
+const EditorProps = Schema.Struct({ open: Schema.Boolean, popupId: Schema.String, published: Schema.toType(Portfolio) });
+
+const EditorEvents = UiSchema.TaggedEnum({ Published: { published: Portfolio.Data }, Previewed: { preview: Portfolio.Data }, RequestedClose: {} });
 
 const EditorModel = Schema.Struct({
     document: EditorState.DraftLoad,
@@ -176,7 +177,7 @@ const draftStatus = Match.type<{ readonly busy: (typeof EditorModel.Type)['busy'
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Panel = Html.component({ name: 'Editor', props: EditorProps, model: EditorModel, message: EditorMessage, reads: { site: SiteState.key } }).make({
+const Panel = Html.component({ name: 'Editor', props: EditorProps, model: EditorModel, message: EditorMessage, events: EditorEvents }).make({
     init: ($) =>
         $.set({
             document: EditorState.DraftLoad.Loading(),
@@ -202,7 +203,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
     onPropsChange: (props, prev) => (props.open && !prev.open ? EditorMessage.OpenedDialog() : undefined),
     update: {
         OpenedDialog: ($) => (EditorState.DraftLoad.guards.Failed($.model.document) ? $.evolve({ document: EditorState.DraftLoad.Loading() }).run(loadRecoveryCommand(), loadDraftCommand()) : $.run(loadRecoveryCommand())),
-        RequestedClose: ($) => $.send(SiteState.key, SiteState.SharedMessage.ClosedEditor()),
+        RequestedClose: ($) => $.emit(EditorEvents.RequestedClose()),
         RetriedLoad: ($) => $.evolve({ document: EditorState.DraftLoad.Loading() }).run(loadDraftCommand()),
         CompletedLoadDraft: ($, { outcome }) => $.evolve({ document: outcome }),
         CompletedReloadDraft: ($, { outcome }) =>
@@ -219,11 +220,11 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
             EditorState.SaveDraftOutcome.match(outcome, {
                 Saved: ({ portfolio, assets, revision, publish }) => {
                     const updated = $.set(editDraft($.model, Struct.assign({ saved: portfolio, revision }))).evolve({ busy: null, saveError: null, saveResult: publish });
-                    return publish ? updated.send(SiteState.key, SiteState.SharedMessage.PublishedRevised({ published: { portfolio, assets } })) : updated;
+                    return publish ? updated.emit(EditorEvents.Published({ published: { portfolio, assets } })) : updated;
                 },
                 Failed: (failed) => $.evolve({ busy: null, saveError: failed }),
             }),
-        ClickedPreview: ($) => (EditorState.DraftLoad.guards.Loaded($.model.document) && $.model.busy === null ? $.send(SiteState.key, SiteState.SharedMessage.SetPreview({ preview: Struct.pick($.model.document.draft, ['portfolio', 'assets']) })).send(SiteState.key, SiteState.SharedMessage.ClosedEditor()) : $.model),
+        ClickedPreview: ($) => (EditorState.DraftLoad.guards.Loaded($.model.document) && $.model.busy === null ? $.emit(EditorEvents.Previewed({ preview: Struct.pick($.model.document.draft, ['portfolio', 'assets']) })) : $.model),
         SelectedTab: ($, { tab }) => $.evolve({ tab }),
         OpenedEntry: ($, { entry, composition }) =>
             $.evolve({
@@ -604,7 +605,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
                                                         Library(h, {
                                                             assets: draft.assets,
                                                             portfolio: draft.portfolio,
-                                                            published: h.reads.site.published.portfolio,
+                                                            published: h.props.published,
                                                             chosenId: model.chosenAsset,
                                                             filesRef: FilesRef,
                                                             detailRef: FileDetailRef,

@@ -25,7 +25,7 @@ const hosts = {
 
 it.layer(Layer.merge(layerNodeHttp, layer), { excludeTestServices: true, timeout: '1 minute' })('built server', (methods) => {
     methods.effect.each(['Node', 'workerd'] as const)(
-        'answers its probes, its page and the script that page names on %s',
+        'answers its probes, its page, the script that page names and an address it does not have on %s',
         Effect.fnUntraced(function* (host) {
             const [state, identity] = yield* Effect.all([FileSystem.FileSystem.use((files) => files.makeTempDirectoryScoped()), Identity.encodeEnv({ _tag: 'ForwardAuth', id: 'x-forwarded-user', email: 'x-forwarded-email', logout: '/' })]);
             const { client } = yield* hosts[host](state, identity);
@@ -37,6 +37,10 @@ it.layer(Layer.merge(layerNodeHttp, layer), { excludeTestServices: true, timeout
             yield* validateHtml(html);
             const script = yield* Effect.fromNullishOr(/<script [^>]*src="(?<src>[^"]+)"/v.exec(html)?.groups?.['src']).pipe(Effect.flatMap((src) => client.get(src)));
             assert.strictEqual(script.status, 200);
+            const unknown = yield* client.get('/works/harbour');
+            const missing = yield* unknown.text;
+            assert.deepStrictEqual({ status: unknown.status, title: /<title[^>]*>(?<title>[^<]*)/v.exec(missing)?.groups?.['title'] }, { status: 404, title: 'Page not found · Portfolio' });
+            yield* validateHtml(missing);
         }),
     );
 });

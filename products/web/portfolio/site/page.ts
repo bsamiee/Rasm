@@ -3,47 +3,137 @@ import { Icon } from '@rasm/web-ui/display/icon';
 import { AppShell } from '@rasm/web-ui/navigation/app-shell';
 import { SkipLink } from '@rasm/web-ui/navigation/skip-link';
 import { OverlayDialog } from '@rasm/web-ui/overlay/dialog';
-import { Option, Schema } from 'effect';
-import { Command, Component, Head, Mount, UiSchema } from 'effect/ui';
-import { Html, HtmlCommand, HtmlHead, HtmlSubscription } from 'effect/ui/html';
+import { Array, Effect, Match, Option, Record, Schema, UndefinedOr } from 'effect';
+import { Command, Component, Head, Renderer, Router, UiSchema } from 'effect/ui';
+import { Html, HtmlCommand, HtmlHead } from 'effect/ui/html';
 import { Button, DialogTrigger } from 'effect/ui/kit';
 import { ArrowDown, ArrowUp, Plus } from 'lucide';
 import { MediaFigure } from '#/media/figure';
+import type { ImageAsset } from '#/model/asset';
 import { Labels } from '#/model/labels';
+import type { Placement } from '#/model/placement';
 import { Portfolio, PortfolioComposition } from '#/model/portfolio';
 import { Chapter } from '#/site/chapter';
-import { SiteNavigation } from '#/site/navigation';
-import { SiteState } from '#/site/state';
+import { SiteRoute } from '#/site/route';
 import { WorkIndex } from '#/site/work-index';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const LARGE_CARD_WIDTH = 1200;
+
+const work = SiteRoute.Work();
+const topHref = `${SiteRoute.print(work)}#top`;
+const workHref = `${SiteRoute.print(work)}#work`;
+
+const RootRef = Html.ref('Site', 'div');
 const OpenerRef = Html.ref('EditorOpener', 'button');
 const focusOpener = HtmlCommand.Focus.make({ ref: OpenerRef, options: { preventScroll: true } }).pipe(Command.asNoop);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const SiteModel = Schema.Struct({ editor: SiteState.DialogPhase, revised: Schema.NullOr(Portfolio.Data), preview: Schema.NullOr(Portfolio.Data), activeEntry: Schema.NullOr(Portfolio.Entry.fields.id), selections: Schema.Record(Portfolio.Entry.fields.id, PortfolioComposition.fields.id), reducedMotion: Schema.Boolean });
+const { project, composition } = SiteRoute.routes.Work.search;
+
+const SiteProps = Schema.Struct({ origin: Schema.String, published: Portfolio.Data, route: SiteRoute, session: Session.State });
+
+const SiteModel = Schema.Struct({ route: SiteRoute, selections: Schema.Record(Portfolio.Entry.fields.id, PortfolioComposition.fields.id), revised: Schema.NullOr(Portfolio.Data), preview: Schema.NullOr(Portfolio.Data), editorLoaded: Schema.Boolean });
 
 const SiteMessage = UiSchema.TaggedEnum({
-    PublishedRevised: { published: Portfolio.Data },
-    SetPreview: { preview: Schema.NullOr(Portfolio.Data) },
-    ClosedEditor: {},
+    Arrived: { route: SiteRoute, landing: Schema.Boolean },
+    Navigated: { route: SiteRoute, hash: Schema.String },
+    PickedEntry: { href: Schema.String },
+    RestedEntry: { rested: project },
+    LeftEntry: { rested: project },
+    SelectedComposition: { project: Portfolio.Entry.fields.id, composition },
     OpenedEditor: {},
-    ChangedReducedMotion: { reduced: Schema.Boolean },
-    ReceivedNavigation: { event: SiteNavigation.Event },
-    JumpedToEntry: SiteNavigation.Position.fields,
-    SelectedComposition: SiteNavigation.Position.fields,
-    RestedEntry: { project: Schema.Option(Portfolio.Entry.fields.id) },
+    ClosedEditor: {},
+    Published: { published: Portfolio.Data },
+    Previewed: { preview: Portfolio.Data },
     ReturnedToPublished: {},
-    ContinuedEditing: {},
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const activeDocument = (model: typeof SiteModel.Type, props: typeof SiteState.Bootstrap.Type) => model.preview ?? model.revised ?? props.published;
+const activeDocument = (model: typeof SiteModel.Type, props: typeof SiteProps.Type) => model.preview ?? model.revised ?? props.published;
 
-const select = ({ project, composition }: Omit<typeof SiteNavigation.Event.cases.HashChanged.Type, '_tag'>) => ({ activeEntry: project, ...(project !== null && composition !== undefined && { selections: (held: (typeof SiteModel.Type)['selections']) => ({ ...held, [project]: composition }) }) });
+const searched = SiteRoute.match({ Work: ({ search }) => search, NotFound: (): (typeof work)['search'] => ({}) });
+
+const select = (held: (typeof SiteModel.Type)['selections'], route: typeof SiteRoute.Type) => {
+    const { project: entry, composition: chosen } = searched(route);
+    return entry === undefined ? held : { ...Record.remove(held, entry), ...(chosen !== undefined && { [entry]: chosen }) };
+};
+
+const committed = <A>(read: () => A) =>
+    Effect.map(
+        Renderer.Refs.use(({ lookup }) => lookup(RootRef)),
+        read,
+    );
+
+const Arrive = Command.make('Site.Arrive', { args: { route: SiteRoute } }, ({ route }) =>
+    committed(() => {
+        const [visit] = performance.getEntriesByType('navigation');
+        const moved = Option.filter(SiteRoute.fromFragment(location.hash), (linked) => searched(linked).project !== undefined);
+        return SiteMessage.Arrived({ route: Option.getOrElse(moved, () => route), landing: Option.isSome(moved) || (visit instanceof PerformanceNavigationTiming && visit.type === 'navigate') });
+    }),
+);
+
+const Reach = Command.make('Site.Reach', { args: { section: Schema.String, focus: Schema.optional(Schema.String) } }, ({ section, focus }) =>
+    committed(() => {
+        const followed = focus !== undefined && getComputedStyle(document.documentElement).getPropertyValue('--motion-scroll') === 'smooth';
+        document.getElementById(section)?.scrollIntoView({ behavior: followed ? 'smooth' : 'instant' });
+        document.getElementById(focus ?? '')?.focus({ preventScroll: true });
+        return Component.noop;
+    }),
+);
+
+const Rest = Command.make('Site.Rest', { args: { held: project, rested: project } }, ({ held, rested }) =>
+    committed(() => {
+        const title = held === undefined ? undefined : document.getElementById(SiteRoute.heading({ id: held }))?.getBoundingClientRect();
+        return title !== undefined && title.bottom > 0 && title.top < innerHeight ? Component.noop : SiteMessage.LeftEntry({ rested });
+    }),
+);
+
+const pictured = Match.type<typeof Placement.Type>().pipe(
+    Match.when({ kind: 'image' }, ({ asset }): readonly ImageAsset[] => [asset]),
+    Match.when({ kind: 'video' }, ({ poster }) => Array.fromNullishOr(poster)),
+    Match.orElse(() => []),
+);
+
+const card = (placement: typeof Placement.Type) =>
+    pictured(placement).map((image) => {
+        const sizes = [...(image.renditions ?? []), image].toSorted((a, b) => a.width - b.width);
+        const { href, width } = sizes.find((size) => size.width >= LARGE_CARD_WIDTH) ?? sizes.at(-1) ?? image;
+        return { href, width, height: Math.round((width * image.height) / image.width), alt: Labels.placementAlt(placement) };
+    });
+
+const describe = (portfolio: Portfolio, route: typeof SiteRoute.Type, origin: string) => {
+    const site = portfolio.name ?? Labels.siteName;
+    const introduction = portfolio.introduction ?? 'Selected architectural projects and studies';
+    return SiteRoute.match(route, {
+        NotFound: () => [Head.title(Labels.joinDetails(['Page not found', site])), HtmlHead.meta({ name: 'description', content: introduction })],
+        Work: ({ search }) => {
+            const entry = portfolio.entries.find(({ id }) => id === search.project);
+            const title = Labels.joinDetails(entry === undefined ? [site, 'Architecture'] : [Labels.entryTitle(entry), site]);
+            const description = entry?.description ?? introduction;
+            const address = new URL(SiteRoute.Work.href({ search: { project: entry?.id } }), origin).href;
+            const [picture] = [...Array.fromNullishOr(entry?.cover), ...(entry?.compositions.flatMap(({ items }) => items) ?? []), ...Array.fromNullishOr(portfolio.hero)].flatMap(card);
+            const shared: Record.ReadonlyRecord<string, string> = {
+                'og:type': 'website',
+                'og:site_name': site,
+                'og:title': title,
+                'og:description': description,
+                'og:url': address,
+                ...(picture !== undefined && { 'og:image': new URL(picture.href, origin).href, 'og:image:width': `${picture.width}`, 'og:image:height': `${picture.height}`, 'og:image:alt': picture.alt }),
+            };
+            return [
+                Head.title(title),
+                HtmlHead.meta({ name: 'description', content: description }),
+                HtmlHead.link({ rel: 'canonical', href: address }),
+                HtmlHead.meta({ name: 'twitter:card', content: picture === undefined ? 'summary' : 'summary_large_image' }),
+                ...Record.collect(shared, (property, content) => HtmlHead.meta({ property, content })),
+            ];
+        },
+    });
+};
 
 const LazyEditor = Component.lazy('EditorPanel', () => import('#/editor/panel').then((module) => module.EditorPanel));
 
@@ -51,158 +141,191 @@ const LazyAppearanceChoice = Component.lazy('AppearanceChoice', () => import('#/
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Site = Html.component({ name: 'Site', props: SiteState.Bootstrap, model: SiteModel, message: SiteMessage }).make({
-    init: () => ({ editor: 'idle' as const, revised: null, preview: null, activeEntry: null, selections: {}, reducedMotion: false }),
-    head: ({ model, props }) => {
-        const { portfolio } = activeDocument(model, props);
-        return [Head.title(Labels.joinDetails([portfolio.name ?? Labels.siteName, 'Architecture'])), HtmlHead.meta({ name: 'description', content: portfolio.introduction ?? 'Selected architectural projects and studies' })];
-    },
-    subscriptions: () => [HtmlSubscription.onMediaQuery('(prefers-reduced-motion: reduce)', (reduced) => SiteMessage.ChangedReducedMotion({ reduced }))],
+const Site = Html.component({ name: 'Site', props: SiteProps, model: SiteModel, message: SiteMessage }).make({
+    init: ($) => $.set({ route: $.props.route, selections: select({}, $.props.route), revised: null, preview: null, editorLoaded: false }).run(Arrive.make({ route: $.props.route })),
+    head: ({ model, props }) => describe(activeDocument(model, props).portfolio, model.route, props.origin),
+    subscriptions: ({ model }) => [Router.subscription(SiteRoute, model.route, (route, { hash }) => SiteMessage.Navigated({ route, hash }))],
     update: {
-        PublishedRevised: ($, { published }) => $.evolve({ revised: published, preview: null }),
-        SetPreview: ($, { preview }) => $.evolve({ preview }),
-        ClosedEditor: ($) => $.evolve({ editor: 'closed' as const }),
-        OpenedEditor: ($) => $.evolve({ editor: 'open' as const }),
-        ChangedReducedMotion: ($, { reduced }) => $.evolve({ reducedMotion: reduced }),
-        ReceivedNavigation: ($, { event }) => SiteNavigation.Event.match(event, { EditRequested: () => ($.props.session === 'allowed' ? $.evolve({ editor: 'open' as const }).run(focusOpener) : $.model), HashChanged: (position) => $.evolve(select(position)) }),
-        JumpedToEntry: ($, { project, composition }) => $.run(SiteNavigation.Visit.make({ action: { _tag: 'Jump', project, composition } })),
-        SelectedComposition: ($, { project, composition }) => $.evolve(select({ project, composition })).run(SiteNavigation.Visit.make({ action: { _tag: 'Select', project, composition } })),
-        RestedEntry: ($, { project }) =>
-            $.model.editor === 'open'
-                ? $.model
-                : $.run(
-                      SiteNavigation.Visit.make({
-                          action: {
-                              _tag: 'Rest',
-                              project,
-                              composition: project.pipe(
-                                  Option.flatMapNullishOr((id) => $.model.selections[id]),
-                                  Option.getOrUndefined,
-                              ),
-                          },
-                      }),
-                  ),
+        Arrived: ($, { route, landing }) => {
+            const { project: entry, edit } = searched(route);
+            return $.evolve({ editorLoaded: edit !== undefined }).run(Router.replace(SiteRoute, route, { scroll: false }).pipe(Command.asNoop), ...(landing && entry !== undefined ? [Reach.make({ section: SiteRoute.anchor({ id: entry }) })] : []), ...(edit === undefined ? [] : [focusOpener]));
+        },
+        Navigated: ($, { route, hash }) => {
+            const { project: entry, edit } = searched(route);
+            const next = $.evolve({ route, selections: (held) => select(held, route), editorLoaded: (loaded) => loaded || edit !== undefined });
+            const section = hash.slice(1);
+            const focus = entry !== undefined && section === SiteRoute.anchor({ id: entry }) ? SiteRoute.heading({ id: entry }) : section;
+            return section === '' ? next : next.run(Router.replace(SiteRoute, route, { scroll: false }).pipe(Command.asNoop), Reach.make({ section, focus }));
+        },
+        PickedEntry: ($, { href }) => $.run(Router.Retry.make({ attempt: { _tag: 'Navigate', href, replace: false, scroll: false } }).pipe(Command.asNoop)),
+        RestedEntry: ($, { rested }) => {
+            const { project: held, edit } = searched($.model.route);
+            return edit === undefined ? $.run(Rest.make({ held, rested })) : $.model;
+        },
+        LeftEntry: ($, { rested }) => $.run(Router.replace(SiteRoute, SiteRoute.Work({ search: { project: rested, composition: UndefinedOr.map(rested, (id) => $.model.selections[id]) } }), { scroll: false }).pipe(Command.asNoop)),
+        SelectedComposition: ($, { project: entry, composition: chosen }) => $.run(Router.patchSearch(SiteRoute, work, { project: entry, composition: chosen }, { history: 'push' }).pipe(Command.asNoop)),
+        OpenedEditor: ($) => $.run(focusOpener, Router.patchSearch(SiteRoute, work, { edit: 'true' }, { history: 'push' }).pipe(Command.asNoop)),
+        ClosedEditor: ($) => $.run(Router.patchSearch(SiteRoute, work, { edit: undefined }).pipe(Command.asNoop)),
+        Published: ($, { published }) => $.evolve({ revised: published, preview: null }),
+        Previewed: ($, { preview }) => $.evolve({ preview }).run(Router.patchSearch(SiteRoute, work, { edit: undefined }).pipe(Command.asNoop)),
         ReturnedToPublished: ($) => $.evolve({ preview: null }),
-        ContinuedEditing: ($) => $.evolve({ editor: 'open' as const }).run(focusOpener),
     },
     view: (h, model) => {
         const { session } = h.props;
         const { portfolio } = activeDocument(model, h.props);
+        const { project: active, edit } = searched(model.route);
+        const editing = edit !== undefined;
         const populated = portfolio.entries.length > 0;
         const popupId = h.id('editor');
-        return SiteState.Provider(h, {
-            key: 'site-provider',
-            props: { published: model.revised ?? h.props.published, session, reducedMotion: model.reducedMotion },
-            onEmit: { PublishedRevised: ({ published }) => SiteMessage.PublishedRevised({ published }), SetPreview: ({ preview }) => SiteMessage.SetPreview({ preview }), ClosedEditor: () => SiteMessage.ClosedEditor() },
-            view: () =>
-                h.div.onMount(SiteNavigation({ entryIds: portfolio.entries.map(({ id }) => id) }).pipe(Mount.map((event) => SiteMessage.ReceivedNavigation({ event })))).children(
-                    SkipLink(h, { key: 'skip', props: { target: SiteNavigation.workAnchor.id } }),
-                    h.header
-                        .class('site-header')
-                        .attr('data-row', 'between')
-                        .children(
-                            h.a
-                                .class('site-name')
-                                .attrs({ 'data-row': '', href: SiteNavigation.topHref })
-                                .children(portfolio.name ?? Labels.siteName, Icon(h, { key: 'mark', props: { icon: Plus } })),
+        const workTitleId = h.id('work-title');
+        const workSection = h.section.class('site-work').attrs({ id: 'work', tabindex: '-1', 'aria-labelledby': workTitleId });
+        return h.div
+            .ref(RootRef)
+            .attr('data-scroll', 'false')
+            .children(
+                SkipLink(h, { key: 'skip', props: { target: 'work' } }),
+                h.header
+                    .class('site-header')
+                    .attrs({ id: 'top', tabindex: '-1', 'data-row': 'between' })
+                    .children(
+                        h.a
+                            .class('site-name')
+                            .attrs({ 'data-row': '', href: topHref })
+                            .children(portfolio.name ?? Labels.siteName, Icon(h, { key: 'mark', props: { icon: Plus } })),
+                        model.route._tag === 'Work' &&
                             (
                                 {
                                     allowed: () => [
-                                        DialogTrigger(h, { element: h.button.ref(OpenerRef).class('quiet-link'), props: { open: model.editor === 'open', popupId }, onPress: model.editor === 'open' ? SiteMessage.ClosedEditor() : SiteMessage.OpenedEditor() }).children('Edit portfolio'),
-                                        model.editor === 'idle'
-                                            ? undefined
-                                            : LazyEditor(h, {
-                                                  key: popupId,
-                                                  props: { open: model.editor === 'open', popupId },
-                                                  fallback: (result) =>
-                                                      result._tag === 'Failure'
-                                                          ? OverlayDialog(h, {
-                                                                key: 'editor-error-dialog',
-                                                                props: { open: model.editor === 'open', id: popupId, title: 'Editor failed to open', description: 'Published portfolio is unaffected' },
-                                                                onEmit: { RequestedClose: () => SiteMessage.ClosedEditor(), Settled: () => undefined },
-                                                            })
-                                                          : h.output.class('chapter-empty').attr('data-surface', 'canvas').children('Opening editor…'),
-                                              }),
+                                        DialogTrigger(h, { element: h.button.ref(OpenerRef).class('quiet-link'), props: { open: editing, popupId }, onPress: editing ? SiteMessage.ClosedEditor() : SiteMessage.OpenedEditor() }).children('Edit portfolio'),
+                                        model.editorLoaded &&
+                                            LazyEditor(h, {
+                                                key: popupId,
+                                                props: { open: editing, popupId, published: (model.revised ?? h.props.published).portfolio },
+                                                onEmit: { Published: SiteMessage.Published, Previewed: SiteMessage.Previewed, RequestedClose: () => SiteMessage.ClosedEditor() },
+                                                fallback: (result) =>
+                                                    result._tag === 'Failure'
+                                                        ? OverlayDialog(h, {
+                                                              key: 'editor-error-dialog',
+                                                              props: { open: editing, id: popupId, title: 'Editor failed to open', description: 'Published portfolio is unaffected' },
+                                                              onEmit: { RequestedClose: () => SiteMessage.ClosedEditor(), Settled: () => undefined },
+                                                              slots: {
+                                                                  body: h.a
+                                                                      .class('button')
+                                                                      .attrs({ href: SiteRoute.print(model.route), rel: 'external' })
+                                                                      .children('Load page again'),
+                                                              },
+                                                          })
+                                                        : h.output.class('chapter-empty').attr('data-surface', 'canvas').children('Opening editor…'),
+                                            }),
                                     ],
-                                    signedIn: () => h.a.class('quiet-link').attrs({ href: Session.paths.signOut, target: '_top' }).children('Sign out'),
+                                    signedIn: () => h.a.class('quiet-link').attrs({ href: Session.paths.signOut, rel: 'external' }).children('Sign out'),
                                     signedOut: () =>
                                         h.a
                                             .class('quiet-link')
-                                            .attrs({ href: Session.signInHref(`/?${Schema.encodeSync(SiteState.Editing)({ edit: SiteState.Editing.to.fields.edit.literal })}`), target: '_top' })
+                                            .attrs({ href: Session.signInHref(SiteRoute.Work.href({ search: { edit: 'true' } })), rel: 'external' })
                                             .children('Owner sign-in'),
                                 } as const
                             )[session](),
-                        ),
-                    h.div
-                        .class('sticky-bar')
-                        .onMount(AppShell.sticky({ property: '--sticky-height' }))
-                        .children(
-                            model.preview === null
-                                ? undefined
-                                : h.div
-                                      .class('preview-bar', 'caption')
-                                      .attrs({ 'data-row': '', 'data-surface': 'inverse' })
-                                      .children(
-                                          h.span('Private draft preview'),
-                                          Button(h, { onPress: SiteMessage.ContinuedEditing() }).class('button', 'button-outline').children('Continue editing'),
-                                          Button(h, { onPress: SiteMessage.ReturnedToPublished() }).class('button', 'button-ghost').children('Return to published'),
-                                      ),
-                            WorkIndex(h, {
-                                entries: portfolio.entries,
-                                active: model.activeEntry,
-                                onJump: (entry) => SiteMessage.JumpedToEntry({ project: entry.id, composition: SiteNavigation.shownComposition(entry, model.selections).pipe(Option.getOrUndefined) }),
-                                onRested: (project) => SiteMessage.RestedEntry({ project }),
-                            }),
-                        ),
-                    h.div.class('site-content').children(
-                        h.main(
-                            h.section.class('site-introduction').children(
-                                h.div.class('introduction-text').children(
-                                    h.h1.class('site-title').children('Selected', h.br, h.span('work', h.span.class('accent').children('.'))),
-                                    h.div.attr('data-stack', '').children(
-                                        portfolio.introduction === undefined ? undefined : h.p.class('lead').children(portfolio.introduction),
-                                        populated
-                                            ? h.a
-                                                  .class('plain-link', 'caption')
-                                                  .attr('href', SiteNavigation.workAnchor.href)
-                                                  .children('View work', Icon(h, { key: 'work', props: { icon: ArrowDown } }))
-                                            : undefined,
-                                    ),
-                                ),
-                                portfolio.hero === undefined
-                                    ? h.div
-                                          .class('hero-placeholder')
-                                          .attrs({ 'data-center': '', 'data-surface': 'panel' })
-                                          .children(h.span.class('eyebrow', 'meta').children('Hero placement'), Icon(h, { key: 'hero', props: { icon: Plus } }))
-                                    : h.div
-                                          .class('hero-media')
-                                          .attr('data-center', '')
-                                          .children(MediaFigure(h, { key: `hero-${portfolio.hero.asset.id}`, props: { active: true, placement: portfolio.hero, presentation: 'expandable', priority: true, renderMedia: true } })),
-                            ),
-                            h.section
-                                .class('site-work')
-                                .attrs({ 'data-populated': populated ? '' : undefined, id: SiteNavigation.workAnchor.id, tabindex: '-1' })
-                                .children(
-                                    h.div(h.h2.class(populated ? 'caption' : 'work-title').children('Projects and studies')),
-                                    portfolio.entries.map((entry) => Chapter(h, { key: entry.id, props: { entry, selected: model.selections[entry.id] }, onEmit: { SelectedComposition: ({ project, composition }) => SiteMessage.SelectedComposition({ project, composition }) } })),
-                                    populated ? undefined : h.div.class('work-empty').children(h.h3('No work published yet')),
-                                ),
-                        ),
-                        h.footer
-                            .class('site-footer', 'caption')
-                            .attr('data-row', 'between')
-                            .children(
-                                portfolio.name === undefined ? undefined : h.span(portfolio.name),
-                                portfolio.email === undefined ? undefined : h.a.class('plain-link').attr('href', `mailto:${portfolio.email}`).children('Contact'),
-                                LazyAppearanceChoice(h, { key: 'appearance' }),
+                    ),
+                SiteRoute.match(model.route, {
+                    NotFound: () =>
+                        h.main.class('site-content').children(
+                            workSection.children(
+                                h.h1.class('work-title').attr('id', workTitleId).children('Page not found'),
+                                h.p.class('hint').children('Nothing is published at this address'),
                                 h.a
                                     .class('plain-link')
-                                    .attr('href', SiteNavigation.topHref)
-                                    .children('Back to top', Icon(h, { key: 'top', props: { icon: ArrowUp } })),
+                                    .attr('href', workHref)
+                                    .children('See the work', Icon(h, { key: 'work', props: { icon: ArrowDown } })),
                             ),
-                    ),
-                ),
-        });
+                        ),
+                    Work: () => [
+                        h.div
+                            .class('sticky-bar')
+                            .onMount(AppShell.sticky({ property: '--sticky-height' }))
+                            .children(
+                                model.preview === null
+                                    ? undefined
+                                    : h.div
+                                          .class('preview-bar', 'caption')
+                                          .attrs({ 'data-row': '', 'data-surface': 'inverse' })
+                                          .children(
+                                              h.span('Private draft preview'),
+                                              Button(h, { onPress: SiteMessage.OpenedEditor() }).class('button', 'button-outline').children('Continue editing'),
+                                              Button(h, { onPress: SiteMessage.ReturnedToPublished() }).class('button', 'button-ghost').children('Return to published'),
+                                          ),
+                                WorkIndex(h, { entries: portfolio.entries, active, workHref, href: (entry) => SiteRoute.entry(entry, model.selections[entry.id]), onPick: (href) => SiteMessage.PickedEntry({ href }), onRest: (rested) => SiteMessage.RestedEntry({ rested }) }),
+                            ),
+                        h.div.class('site-content').children(
+                            h.main(
+                                active === undefined || portfolio.entries.some(({ id }) => id === active) ? undefined : h.p.class('missing-project', 'caption').attr('data-surface', 'panel').children('This project is not published'),
+                                h.section.class('site-introduction').children(
+                                    h.div.class('introduction-text').children(
+                                        h.h1.class('site-title').children('Selected', h.br, h.span('work', h.span.class('accent').children('.'))),
+                                        h.div.attr('data-stack', '').children(
+                                            portfolio.introduction === undefined ? undefined : h.p.class('lead').children(portfolio.introduction),
+                                            populated
+                                                ? h.a
+                                                      .class('plain-link', 'caption')
+                                                      .attr('href', workHref)
+                                                      .children('View work', Icon(h, { key: 'work', props: { icon: ArrowDown } }))
+                                                : undefined,
+                                        ),
+                                    ),
+                                    portfolio.hero === undefined
+                                        ? h.div
+                                              .class('hero-placeholder')
+                                              .attrs({ 'data-center': '', 'data-surface': 'panel' })
+                                              .children(h.span.class('eyebrow', 'meta').children('Hero placement'), Icon(h, { key: 'hero', props: { icon: Plus } }))
+                                        : h.div
+                                              .class('hero-media')
+                                              .attr('data-center', '')
+                                              .children(MediaFigure(h, { key: `hero-${portfolio.hero.asset.id}`, props: { active: true, placement: portfolio.hero, presentation: 'expandable', priority: true, renderMedia: true } })),
+                                ),
+                                workSection.attr('data-populated', populated ? '' : undefined).children(
+                                    h.div(
+                                        h.h2
+                                            .class(populated ? 'caption' : 'work-title')
+                                            .attr('id', workTitleId)
+                                            .children('Projects and studies'),
+                                    ),
+                                    portfolio.entries.map((entry) =>
+                                        Chapter(h, {
+                                            key: entry.id,
+                                            props: { entry, selected: model.selections[entry.id] },
+                                            onEmit: { SelectedComposition: SiteMessage.SelectedComposition },
+                                            fallback: () =>
+                                                h.section
+                                                    .class('chapter')
+                                                    .attr('id', SiteRoute.anchor(entry))
+                                                    .children(
+                                                        h.h3
+                                                            .class('chapter-title')
+                                                            .attrs({ id: SiteRoute.heading(entry), tabindex: '-1' })
+                                                            .children(Labels.entryTitle(entry)),
+                                                        h.p.attr('role', 'alert').children('This entry could not be shown'),
+                                                    ),
+                                        }),
+                                    ),
+                                    populated ? undefined : h.div.class('work-empty').children(h.h3('No work published yet')),
+                                ),
+                            ),
+                            h.footer
+                                .class('site-footer', 'caption')
+                                .attr('data-row', 'between')
+                                .children(
+                                    portfolio.name === undefined ? undefined : h.span(portfolio.name),
+                                    portfolio.email === undefined ? undefined : h.a.class('plain-link').attr('href', `mailto:${portfolio.email}`).children('Contact'),
+                                    LazyAppearanceChoice(h, { key: 'appearance' }),
+                                    h.a
+                                        .class('plain-link')
+                                        .attr('href', topHref)
+                                        .children('Back to top', Icon(h, { key: 'top', props: { icon: ArrowUp } })),
+                                ),
+                        ),
+                    ],
+                }),
+            );
     },
 });
 

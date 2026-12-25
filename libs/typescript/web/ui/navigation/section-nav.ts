@@ -72,7 +72,7 @@ const Spy = Mount.makeStream('SectionNavSpy', { args: { ids: Schema.NonEmptyArra
 
 const SectionNav = Html.component({
     name: 'SectionNav',
-    props: Schema.Struct({ ...NavigationLinksProps.fields, sections: Schema.NonEmptyArray(Schema.Struct({ id: Schema.String, label: Schema.String })) }),
+    props: Schema.Struct({ ...NavigationLinksProps.fields, sections: Schema.NonEmptyArray(Schema.Struct({ id: Schema.String, label: Schema.String, href: Schema.optional(Schema.String) })) }),
     model: Schema.Struct({ current: Current, requested: Current }),
     message: Message,
     events: Events,
@@ -94,10 +94,10 @@ const SectionNav = Html.component({
                             .list(h.ul)
                             .attrs({ 'data-section-nav-list': '', 'data-orientation': orientation })
                             .children(
-                                sections.map(({ id, label }) =>
+                                sections.map(({ id, label, href = `#${encodeURIComponent(id)}` }) =>
                                     links.item(h.li.key(id)).children(
                                         links
-                                            .link({ element: h.a.attrs({ href: `#${encodeURIComponent(id)}`, 'data-section-nav-link': '' }).on('click', () => Message.Requested({ id })), active: Option.contains(current, id) })
+                                            .link({ element: h.a.attrs({ href, 'data-section-nav-link': '' }).on('click', () => Message.Requested({ id })), active: Option.contains(current, id) })
                                             .attr('aria-current', Option.contains(current, id) ? 'location' : undefined)
                                             .children(label),
                                     ),

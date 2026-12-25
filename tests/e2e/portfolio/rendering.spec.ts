@@ -144,7 +144,7 @@ Record.toEntries({
                 expected: { titles: ['Studio Rasm · Architecture'], descriptions: ['Housing, civic buildings, and studies of timber construction.'], work: ['Harbour Library', 'Timber Joints', 'Quay Pavilion', 'Tide Archive'] },
             },
             {
-                shows: 'hydrates the streamed document under its one title, an entry picked from the side index becoming the current work and taking focus',
+                shows: 'hydrates the streamed document, an entry picked from the side index becoming the current work, the one title and the focus',
                 width: DESKTOP,
                 act: (page: Page) => page.getByRole('navigation', { name: 'Work index' }).getByRole('link', { name: 'Timber Joints' }).click(),
                 read: () => ({
@@ -152,7 +152,7 @@ Record.toEntries({
                     focused: document.activeElement instanceof HTMLHeadingElement ? document.activeElement.textContent : null,
                     titles: Array.from(document.querySelectorAll('title'), ({ textContent }) => textContent),
                 }),
-                expected: { current: ['Timber Joints'], focused: 'Timber Joints', titles: ['Studio Rasm · Architecture'] },
+                expected: { current: ['Timber Joints'], focused: 'Timber Joints', titles: ['Timber Joints · Studio Rasm'] },
                 gecko: true,
             },
             {
