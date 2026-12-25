@@ -12,7 +12,7 @@ public final class Worker<Element: Sendable>: Sendable {
         self.queue = queue
         task = Task(name: name, priority: priority) {
             _ = isolation
-            await elements.forEach { element in await work(element) }
+            await elements.prefix { _ in !Task.isCancelled }.forEach { element in await work(element) }
         }
     }
 

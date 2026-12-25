@@ -80,11 +80,25 @@ public final class Broadcast<Element: Sendable>: Sendable {
 
     // --- [DELIVERY]
 
-    public func yield(_ element: Element) { subscribers.withLock { held in held?.streams.values.forEach { stream in stream.yield(element) } } }
+    public func yield(_ element: Element) {
+        let dropped = subscribers.withLock { held in held?.streams.values.compactMap { stream in stream.yield(element).dropped } }
+        withExtendedLifetime(dropped) {}
+    }
 
     public func finish() {
         let ended = subscribers.withLock { held in held.take() }
         ended?.streams.values.forEach { stream in stream.finish() }
         ended?.stop?()
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension AsyncStream.Continuation.YieldResult {
+    fileprivate var dropped: Element? {
+        switch self {
+        case .dropped(let element): element
+        default: nil
+        }
     }
 }

@@ -1,4 +1,5 @@
 internal import Concurrency
+internal import Synchronization
 internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -33,5 +34,20 @@ internal import Testing
         _ = await started.outcome()
         worker = nil
         #expect(await cancelled.outcome() == .success(1))
+    }
+
+    @Test func startsNoElementOnceItIsCancelled() async {
+        let started = Mutex<[Int]>([])
+        let first = Deferred<Void, Never>()
+        let worker = Worker<Int> { element in
+            started.withLock { elements in elements.append(element) }
+            first.resolve()
+            _ = await Deferred<Void, Never>().outcome()
+        }
+        (1...3).forEach { element in worker.yield(element) }
+        _ = await first.outcome()
+        worker.cancel()
+        await worker.finish()
+        #expect(started.withLock(\.self) == [1])
     }
 }

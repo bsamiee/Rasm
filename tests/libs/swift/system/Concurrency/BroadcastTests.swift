@@ -1,9 +1,16 @@
 internal import Concurrency
 internal import Dispatch
+internal import MemberwiseInit
 internal import Synchronization
 internal import Testing
 
 // --- [FIXTURES] ------------------------------------------------------------------------
+
+@MemberwiseInit(.fileprivate) private final class Snapshot: Sendable {
+    fileprivate let release: @Sendable () -> Void
+
+    deinit { release() }
+}
 
 private func elements(of stream: AsyncStream<Int>) async -> [Int] { await stream.reduce(into: []) { elements, element in elements.append(element) } }
 
@@ -112,5 +119,15 @@ private func elements(of stream: AsyncStream<Int>) async -> [Int] { await stream
         }
         #expect(stops.load(ordering: .relaxed) == 1)
         #expect(await stream.first { _ in true } == nil)
+    }
+
+    @Test func anElementDroppedFromAFullBufferCanReachTheBroadcastAsItGoes() async {
+        let broadcast = Broadcast<Snapshot>()
+        let seen = Mutex<[Bool]>([])
+        let stream = broadcast.stream(bufferingPolicy: .bufferingNewest(1))
+        (0..<2).forEach { _ in broadcast.yield(Snapshot { seen.withLock { answers in answers.append(broadcast.hasSubscribers) } }) }
+        #expect(seen.withLock(\.self) == [true])
+        broadcast.finish()
+        #expect(await stream.reduce(0) { count, _ in count + 1 } == 1)
     }
 }
