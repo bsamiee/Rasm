@@ -46,7 +46,7 @@ const Clangd = Effect.fnUntraced(function* (root: string, configured: string = r
     const { seat, remember } = yield* ContentStore(root);
     const { stdout } = yield* runProcess(['clangd', '--version'], { cwd: root });
     const { stdout: listed } = yield* runProcess(['git', 'ls-files', '-co', '--exclude-standard', '--', ...Struct.keys(LANGUAGES).map((extension) => `*.${extension}`)], { cwd: root });
-    const text = Option.getOrElse(yield* NxWorkspace.readOptional(join(configured, DATABASE)), () => '[]').replaceAll(new RegExp(`${RegExp.escape(configured)}/(?!\\.cache/)`, 'gv'), `${root}/`);
+    const text = Option.getOrElse(yield* NxWorkspace.readOptional(join(configured, DATABASE)), () => '[]').replaceAll(new RegExp(`${RegExp.escape(configured)}/(?!\\.(?:artifacts|cache)/)`, 'gv'), `${root}/`);
     yield* configured === root ? Effect.void : Effect.andThen(fs.makeDirectory(join(root, DATABASE, '..'), { recursive: true }), fs.writeFileString(join(root, DATABASE), text));
     const commands = new Map((yield* NxWorkspace.decode(Commands, DATABASE)(text)).map(({ file, command }) => [relative(root, file), command.replaceAll(`${root}/`, '').replaceAll(`${configured}/`, '')] as const));
     const flags = Array.dedupe(
