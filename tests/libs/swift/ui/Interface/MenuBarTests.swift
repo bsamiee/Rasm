@@ -15,6 +15,7 @@ struct MenuBarTests {
         (false, .milliseconds(500), .open)
     ]) func onePressOfAStatusItemGetsOneAnswer(isPresented: Bool, sinceChange: Duration?, answer: SessionAnswer) {
         #expect(SessionAnswer(isPresented: isPresented, sinceChange: sinceChange, pressLength: .milliseconds(500)) == answer)
+        #expect(SessionAnswer(isPresented: isPresented, sinceChange: sinceChange, pressLength: .milliseconds(500), opensContextMenu: true) == .contextMenu)
     }
 
     @Test func statusItemVisibilityProbeClassifiesAllStatesAndNegativeXDisplays() {

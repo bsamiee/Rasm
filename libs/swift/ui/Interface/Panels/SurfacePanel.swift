@@ -349,12 +349,12 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         }
     }
 
-    package func show(openingEvent: NSEvent? = nil, input: FocusInputEvent? = nil) {
+    package func show(pressedAt point: CGPoint? = nil, input: FocusInputEvent? = nil) {
         switch source {
         case .control(let control, _) where !isPresented: source = .control(control, anchor: nil)
         default: break
         }
-        switch (refit(openingEvent: openingEvent), panelWindow) {
+        switch (refit(pressedAt: point), panelWindow) {
         case (.some, let panel?) where !isPresented:
             input.map { FocusModalityTracker.for(panel).record($0) }
             let keyboard = input == .keyDown || input == .accessibilityFocus
@@ -390,12 +390,12 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         }
     }
 
-    @discardableResult package func refit(openingEvent: NSEvent? = nil) -> CGRect? {
+    @discardableResult package func refit(pressedAt point: CGPoint? = nil) -> CGRect? {
         let wasNotch = contentBox.notchBehavior != nil
         switch source {
         case .placement(.notch(let geometry, let bleed), let size, let screen): fitNotch(geometry, bleed: bleed, size: size, screen: screen)
         case .some:
-            switch fitting(openingEvent: openingEvent) {
+            switch fitting(pressedAt: point) {
             case let fitting?:
                 detachNotch()
                 applyFitting(fitting, to: ensureWindow(availableSize: fitting.availableSize))
@@ -412,11 +412,11 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         return frame
     }
 
-    private func fitting(openingEvent: NSEvent?) -> PanelPlacementResolver.Fitting? {
+    private func fitting(pressedAt point: CGPoint?) -> PanelPlacementResolver.Fitting? {
         switch (source, frame) {
         case (_, let frame?) where isPinned && isPresented: return PanelPlacementResolver.detached(frame, availableSize: hostingView?.rootView.availableSize, offscreen: presenter.offscreen)
         case (.control(let control, var anchor), _):
-            let fitting = PanelPlacementResolver.below(control(), retaining: &anchor, openingEvent: openingEvent)
+            let fitting = PanelPlacementResolver.below(control(), retaining: &anchor, pressedAt: point)
             source = .control(control, anchor: anchor)
             return fitting
         case (.placement(let placement, _, let screen), _):

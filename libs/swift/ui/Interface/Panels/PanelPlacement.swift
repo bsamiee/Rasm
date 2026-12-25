@@ -170,18 +170,11 @@ extension Edge {
 
     // --- [STATUS_ITEMS]
 
-    static func pointerLocation(of event: NSEvent) -> CGPoint { event.cgEvent?.unflippedLocation ?? event.window?.convertPoint(toScreen: event.locationInWindow) ?? event.locationInWindow }
+    static func statusScreen(at point: CGPoint) -> NSScreen? { NSScreen.screens.first { NotchBehavior.containsInclusiveMaxY(point, in: statusBand(of: $0)) } }
 
-    static func below(_ control: NSControl?, retaining anchor: inout PanelPlacement.StatusAnchor?, openingEvent: NSEvent? = nil) -> Fitting? {
+    static func below(_ control: NSControl?, retaining anchor: inout PanelPlacement.StatusAnchor?, pressedAt point: CGPoint? = nil) -> Fitting? {
         let screens = NSScreen.screens
-        let pointer = openingEvent.flatMap { event -> (screen: NSScreen, point: CGPoint)? in
-            switch event.type {
-            case .leftMouseDown, .rightMouseDown, .otherMouseDown, .leftMouseUp, .rightMouseUp, .otherMouseUp:
-                let point = pointerLocation(of: event)
-                return screens.first { NotchBehavior.containsInclusiveMaxY(point, in: statusBand(of: $0)) }.map { ($0, point) }
-            default: return nil
-            }
-        }
+        let pointer = point.flatMap { point in statusScreen(at: point).map { (screen: $0, point: point) } }
         let savedScreen = anchor.flatMap { saved in screens.first { $0.cgDirectDisplayID == saved.displayID } }
         let pinnedScreen = pointer?.screen ?? savedScreen
         let current = visibleStatusButton(control, in: screens).flatMap { button -> (NSScreen, PanelPlacement.StatusAnchor)? in

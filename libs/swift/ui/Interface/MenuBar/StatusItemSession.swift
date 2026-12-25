@@ -56,17 +56,21 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
     }
 }
 
+@objc private protocol ExpandedInterfaceSessionBeginning { @objc(_beginExpandedInterfaceSession:) optional func beginExpandedInterfaceSession(eventTimestamp: TimeInterval) }
+
 enum SessionAnswer: Equatable {
     case open
     case close
+    case contextMenu
     case keep
 
-    init(isPresented: Bool, sinceChange elapsed: Duration?, pressLength: Duration) {
+    init(isPresented: Bool, sinceChange elapsed: Duration?, pressLength: Duration, opensContextMenu: Bool = false) {
         self =
-            switch (isPresented, elapsed) {
-            case (_, let elapsed?) where elapsed < pressLength: .keep
-            case (true, _): .close
-            case (false, _): .open
+            switch (opensContextMenu, isPresented, elapsed) {
+            case (true, _, _): .contextMenu
+            case (false, _, let elapsed?) where elapsed < pressLength: .keep
+            case (false, true, _): .close
+            case (false, false, _): .open
             }
     }
 }
@@ -103,6 +107,7 @@ enum SessionAnswer: Equatable {
     @ObservationIgnored private var observers: [NotificationCenter.ObservationToken] = []
     @ObservationIgnored private var activeContextMenu: NSMenu?
     @ObservationIgnored private var changedAt: ContinuousClock.Instant?
+    @ObservationIgnored private var requestedInput: FocusInputEvent?
     private var trackingMenus: Set<NSMenu> = []
     @ObservationIgnored private var presentationTask: Task<Void, Never>?
 
@@ -301,7 +306,7 @@ enum SessionAnswer: Equatable {
 
     // --- [PANEL]
 
-    public func showPanel() { showPanel(unattributedInput: NSWorkspace.shared.isVoiceOverEnabled ? .accessibilityFocus : .reset) }
+    public func showPanel() { openSession(NSWorkspace.shared.isVoiceOverEnabled ? .accessibilityFocus : .reset) }
 
     public func togglePanel() { isPresented ? dismissPanel() : showPanel() }
 
@@ -309,17 +314,18 @@ enum SessionAnswer: Equatable {
 
     public func updateContent(_ content: Content) { panel?.updateContent(content) }
 
-    private func showPanel(unattributedInput: FocusInputEvent) {
+    private func openSession(_ input: FocusInputEvent) {
+        requestedInput = input
+        defer { requestedInput = nil }
+        (statusItem as AnyObject?)?.beginExpandedInterfaceSession?(eventTimestamp: .greatestFiniteMagnitude)
+        present(input)
+    }
+
+    private func present(_ input: FocusInputEvent, pressedAt point: CGPoint? = nil) {
         switch panel {
         case let panel? where statusItem != nil && isEnabled && !isPresented:
-            let (input, pointer): (FocusInputEvent, NSEvent?) =
-                switch NSApp.currentEvent {
-                case let event? where event.type == .keyDown || event.type == .keyUp: (.keyDown, nil)
-                case let event? where event.type == .leftMouseDown || event.type == .leftMouseUp: event.modifierFlags.contains(.control) ? (unattributedInput, nil) : (.pointerDown, event)
-                default: (unattributedInput, nil)
-                }
             observeStatusWindow()
-            panel.show(openingEvent: pointer, input: input)
+            panel.show(pressedAt: point, input: input)
         default: break
         }
     }
@@ -327,25 +333,33 @@ enum SessionAnswer: Equatable {
     @objc private func handlePrimaryAction() {
         switch primaryAction {
         case .panel where isPresented: dismissPanel()
-        case .panel: showPanel(unattributedInput: .accessibilityFocus)
+        case .panel: openSession(.accessibilityFocus)
         case .action(let handler) where isEnabled: handler()
         case .action, .menu: break
         }
     }
 
-    public func statusItem(_ statusItem: NSStatusItem, didBegin _: NSStatusItemExpandedInterfaceSession) {
-        let answer = SessionAnswer(isPresented: isPresented, sinceChange: changedAt.map { $0.duration(to: .now) }, pressLength: .seconds(NSEvent.doubleClickInterval))
+    public func statusItem(_ statusItem: NSStatusItem, didBegin session: NSStatusItemExpandedInterfaceSession) {
+        let elapsed = requestedInput == nil ? changedAt.map { $0.duration(to: .now) } : nil
+        let answer = SessionAnswer(
+            isPresented: isPresented, sinceChange: elapsed, pressLength: .seconds(NSEvent.doubleClickInterval),
+            opensContextMenu: requestedInput == nil && contextMenu != nil && NSEvent.modifierFlags.contains(.control))
         switch self.statusItem === statusItem ? answer : .keep {
-        case .open: showPanel()
+        case .open:
+            let point = requestedInput == nil && PanelPlacementResolver.statusScreen(at: NSEvent.mouseLocation) != nil ? NSEvent.mouseLocation : nil
+            present(requestedInput ?? (point != nil ? .pointerDown : NSWorkspace.shared.isVoiceOverEnabled ? .accessibilityFocus : .keyDown), pressedAt: point)
         case .close: dismissPanel()
+        case .contextMenu:
+            session.cancel()
+            Task { [weak self] in _ = self?.showContextMenu() }
         case .keep: break
         }
-        (isPresented ? nil : statusItem.expandedInterfaceSession)?.cancel()
+        (isPresented ? nil : session)?.cancel()
     }
 
     public func statusItemDidEndExpandedInterfaceSession(_ statusItem: NSStatusItem, animated: Bool) {
         switch self.statusItem {
-        case let installed? where installed === statusItem && statusItem.expandedInterfaceSession == nil && !isPinned: dismissPanel(animated: animated)
+        case let installed? where installed === statusItem && statusItem.expandedInterfaceSession == nil && isPresented && !isPinned: dismissPanel(animated: animated)
         default: break
         }
     }
@@ -439,7 +453,7 @@ enum SessionAnswer: Equatable {
     private static func isPrimaryClick(_ event: NSEvent) -> Bool { event.type == .leftMouseDown && (!event.modifierFlags.contains(.control) || event.modifierFlags.contains(.command)) }
 
     private func itemContains(_ event: NSEvent) -> Bool {
-        (event.window == nil || event.window === (unsafe statusItem?.button?.window)) && itemFrame?.contains(PanelPlacementResolver.pointerLocation(of: event)) == true
+        (event.window == nil || event.window === (unsafe statusItem?.button?.window)) && itemFrame?.contains(event.window?.convertPoint(toScreen: event.locationInWindow) ?? event.locationInWindow) == true
     }
 }
 
