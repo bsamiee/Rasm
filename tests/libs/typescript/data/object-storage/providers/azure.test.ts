@@ -4,7 +4,7 @@ import { PresignedUrl } from '@rasm/object-storage/presigned-url';
 import { Azure } from '@rasm/object-storage/providers/azure.node';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { AzuriteContainer } from '@testcontainers/azurite';
-import { Array, Context, Effect, Layer, Record, Stream } from 'effect';
+import { Array, ByteSize, Context, Effect, Layer, Record, Stream } from 'effect';
 import { FetchHttpClient } from 'effect/http';
 import manifest from '#/package.json' with { type: 'json' };
 import { signingCases } from '#/signing-cases';
@@ -61,6 +61,18 @@ layer(azure.pipe(Layer.provideMerge(azurite), Layer.merge(FetchHttpClient.layer)
             const [stored, refused] = yield* Effect.partition([1, 2, 3], (writer) => storage.put('overtaken', Stream.fromIterable(pieces.map((piece) => piece.fill(writer)))), { concurrency: 'unbounded' });
             assert.isNotEmpty(stored);
             assert.deepStrictEqual(Array.dedupe(refused.map(({ reason }) => reason._tag)), Array.isReadonlyArrayEmpty(refused) ? [] : ['PreconditionFailed']);
+        }),
+    );
+
+    it.effect(
+        'refuses to sign an upload for a size, which no signed URL of Azure limits, and says to leave it out',
+        Effect.fnUntraced(function* () {
+            const storage = yield* ObjectStorage;
+            const target = PresignedUrl.Request.cases.PutObject.make({ key: 'signed/sized.txt' });
+            const { reason, message } = yield* Effect.flip(storage.sign(target, { size: ByteSize.bytes(4) }));
+            assert.strictEqual(reason._tag, 'Unsupported');
+            assert.include(message, 'leave size out');
+            assert.strictEqual((yield* storage.sign(target)).method, 'PUT');
         }),
     );
 

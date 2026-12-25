@@ -121,12 +121,15 @@ const Azure = ObjectStorage.driver(
             endpoint: Effect.sync(() => new URL(containerClient.url)),
             sign: {
                 maxExpiry: Duration.infinity,
-                run: Effect.fnUntraced(function* (target, { attributes, overwrite, expiresAt }) {
+                run: Effect.fnUntraced(function* (target, { attributes, size, overwrite, expiresAt }) {
                     const { permissions, headers, response } = yield* PresignedUrl.Request.matchOrElse(
                         target,
                         {
                             GetObject: () => Effect.succeed({ permissions: 'r', headers: {}, response: Struct.omit(attributes, ['metadata']) }),
-                            PutObject: () => Effect.succeed({ permissions: overwrite ? 'cw' : 'c', headers: { 'x-ms-blob-type': 'BlockBlob', ...ObjectInfo.headers(attributes, { attribute: 'x-ms-blob-', metadata: 'x-ms-meta-' }) }, response: {} }),
+                            PutObject: () =>
+                                size === undefined
+                                    ? Effect.succeed({ permissions: overwrite ? 'cw' : 'c', headers: { 'x-ms-blob-type': 'BlockBlob', ...ObjectInfo.headers(attributes, { attribute: 'x-ms-blob-', metadata: 'x-ms-meta-' }) }, response: {} })
+                                    : Effect.fail({ _tag: 'Unsupported' as const, detail: 'no signed URL of Azure limits a size, so leave size out' }),
                             DeleteObject: () => Effect.succeed({ permissions: 'd', headers: {}, response: {} }),
                         },
                         () => Effect.fail({ _tag: 'Unsupported' as const }),
