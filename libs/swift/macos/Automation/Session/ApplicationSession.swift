@@ -84,12 +84,6 @@ public actor ApplicationSession {
         }
     }
 
-    enum Assistance {
-        case undecided
-        case manual
-        case unmanaged
-    }
-
     @CasePathable @dynamicMemberLookup enum Message: Sendable {
         case state(InstanceState)
         case event(InstanceEvent)
@@ -209,7 +203,7 @@ public actor ApplicationSession {
     var arrangement = ArrangementState()
     var handleStore: HandleStore
     var mode: ObservationMode = .passive
-    var assistance: Assistance = .undecided
+    var assistance = ManualAccessibility()
     var observations: [NSKeyValueObservation] = []
     var answered: Set<NSAccessibility.Notification> = []
     var rejected: [NSAccessibility.Notification: AXError] = [:]

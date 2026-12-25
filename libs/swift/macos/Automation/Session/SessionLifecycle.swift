@@ -260,7 +260,10 @@ extension ApplicationSession {
         _ = launched ? accessibility.resetCircuit(for: instance.process.pid) : nil
         rejected = launched ? rejected.filter { _, answer in answer == .cannotComplete } : rejected
         supportsEventReceipts = launched ? nil : supportsEventReceipts
-        assistance = launched && assistance == .unmanaged ? .undecided : assistance
+        switch launched {
+        case true: assistance.launched()
+        case false: ()
+        }
         registrationReady = ready
         switch observer {
         case .success?: ()
@@ -514,17 +517,12 @@ extension ApplicationSession {
                                 reconciliation.windowsChanged = reconciling ? false : reconciliation.windowsChanged
                                 left = [:]
                             }
-                            let trial: Result<Assistance, AutomationError>? = assistance == .undecided && (mode == .active || steps > 0) ? await enableManualAccessibility() : nil
-                            assistance =
-                                switch trial {
-                                case .success(let decided): decided
-                                case .failure(let refused) where [.unanswered, .unansweredMayHaveRun, .system(.noSuchProcess)].contains(refused): throw refused
-                                case .failure: instance.isFinishedLaunching ? .unmanaged : .undecided
-                                case nil: assistance
-                                }
-                            switch trial {
-                            case .failure(let refused)?: send(.failure(refused))
-                            case .success?, nil: ()
+                            switch tracking == .active && !assistance.isSettled ? await assist(true) : nil {
+                            case .unanswered?: throw .unanswered
+                            case .unansweredMayHaveRun?: throw .unansweredMayHaveRun
+                            case .system(.noSuchProcess)?: throw .system(.noSuchProcess)
+                            case let refused?: send(.failure(refused))
+                            case nil: ()
                             }
                             return (left, !left.isEmpty)
                         }) {
@@ -620,57 +618,38 @@ extension ApplicationSession {
 
     // --- [ASSISTANCE]
 
-    private func enableManualAccessibility() async -> Result<Assistance, AutomationError> {
-        let ready = instance.isFinishedLaunching
-        return switch Result(catching: { () throws(AutomationError) in try worker(for: applicationElement) }) {
-        case .success(let worker):
-            switch await Result(catching: { () async throws(WindowServerError) -> (settable: Bool, written: AXError?) in
-                try await worker.access(applicationElement) { target throws(WindowServerError) in
-                    let settable = try target.isSettable(.manualAccessibility)
-                    return (settable, settable ? target.writeAttribute(.manualAccessibility, value: true as CFBoolean) : nil)
+    private func assist(_ enabled: Bool) async -> AutomationError? {
+        let (process, launched) = (instance.process, instance.isFinishedLaunching)
+        let acknowledged = await Result { () async throws(AutomationError) -> Bool in
+            let worker = try worker(for: applicationElement)
+            do throws(WindowServerError) {
+                return try await worker.access(applicationElement) { target throws(WindowServerError) in
+                    try target.writeAttribute(.manualAccessibility, value: enabled as NSNumber).answered(true, process: process.pid, call: .action) ?? false
                 }
-            }) {
-            case .success((true, let answer?)) where answer == .success || answer.isAbsent: .success(.manual)
-            case .success((true, let answer?)): .failure(AutomationError(answer, process: instance.process))
-            case .success((false, _)), .success((true, nil)): .success(ready ? .unmanaged : .undecided)
-            case .failure(let failure): .failure(AutomationError(failure))
-            }
-        case .failure(let failure): .failure(failure)
+            } catch { throw AutomationError(error) }
+        }
+        assistance.wrote(enabled, acknowledged: acknowledged, launched: launched)
+        return switch acknowledged {
+        case .success: nil
+        case .failure(.system(.noSuchProcess)) where !enabled: nil
+        case .failure(let failure): failure
         }
     }
 
     private func relinquish() async {
-        let released: Result<Assistance, AutomationError>? =
-            switch assistance == .manual ? Result(catching: { () throws(AutomationError) in try worker(for: applicationElement) }) : nil {
-            case .success(let worker)?:
-                switch await Result(catching: { () async throws(WindowServerError) in
-                    try await worker.access(applicationElement) { target in target.writeAttribute(.manualAccessibility, value: false as CFBoolean) }
-                }) {
-                case .success(let answer) where answer == .success || answer.isAbsent: .success(.undecided)
-                case .success(let answer): .failure(AutomationError(answer, process: instance.process))
-                case .failure(let failure) where failure == .noSuchProcess: .success(.undecided)
-                case .failure(let failure): .failure(AutomationError(failure))
-                }
-            case .failure(let failure)? where failure == .system(.noSuchProcess): .success(.undecided)
-            case .failure(let failure)?: .failure(failure)
-            case nil: nil
-            }
-        assistance = released?[case: \.success] ?? assistance
-        switch released {
-        case .failure(let failure)?: send(.failure(failure))
-        case .success?, nil: ()
+        switch assistance.isOwed ? await assist(false) : nil {
+        case let failure?: send(.failure(failure))
+        case nil: ()
         }
     }
 
     func shifted() async -> Bool {
-        let read = await accessibility.attributes([.enhancedUserInterface, .manualAccessibility], of: [applicationElement])[0]
-        switch read {
-        case .failure(let failure) where !failure.isAbsent: send(.failure(AutomationError(failure)))
-        case .success, .failure: ()
+        switch await accessibility.attributes([.enhancedUserInterface, .manualAccessibility], of: [applicationElement])[0] {
+        case .success(let read): return assistance.read(served: read.values.values.contains { value in value.bool == true })
+        case .failure(let failure) where failure.isAbsent: return false
+        case .failure(let failure):
+            send(.failure(AutomationError(failure)))
+            return false
         }
-        let assisted: Bool? = read[case: \.success].map { read in read.values.values.contains { value in value.bool == true } }
-        let changed: Bool = assisted.map { assisted in assisted != (assistance == .manual) } ?? false
-        assistance = assisted == true ? .manual : assistance
-        return changed
     }
 }
