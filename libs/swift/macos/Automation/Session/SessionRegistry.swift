@@ -230,7 +230,7 @@ public actor SessionRegistry {
                 case nil: ()
                 }
                 return switch AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), Float(policy.messagingTimeout / .seconds(1))) {
-                case .success: try AutomationError.catching { try ServerConnection() }
+                case .success: try AutomationError.catching { try ServerConnection(accessibility: .init(messagingTimeout: policy.messagingTimeout)) }
                 case let refused: throw AutomationError(refused, process: nil)
                 }
             }, tables: tables, foregroundGrant: grant, dictionaries: policy.dictionaries, policy: policy, refused: missing + recovered)
