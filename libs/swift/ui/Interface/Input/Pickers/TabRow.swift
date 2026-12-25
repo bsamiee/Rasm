@@ -70,8 +70,9 @@ public struct TabRow<Item: Identifiable, Content: View, Mark: View>: View where 
             row
             row.labelStyle(.iconOnly)
         }.theme { [glyphSize] theme in theme.glyphSize = glyphSize }.onRovingMoveCommand(axes: .horizontal, perform: move).defaultFocus($focused, eligible.first(where: selection.ids.contains))
-            .onChange(of: eligible) { previous, current in focused = RovingFocus.reconcile(in: current, current: focused, previousOrder: previous) }.accessibilityElement(children: .contain)
-            .accessibilityLabel(Text(title)).accessibilityAddTraits(selection.allowsSeveral ? [] : .isTabBar)
+            .onChange(of: eligible) { previous, current in focused = RovingFocus.reconcile(in: current, current: focused, previousOrder: previous) }.onChange(of: items.map(\.id)) { _, ids in
+                frames = frames.filter { entry in ids.contains(entry.key) }
+            }.accessibilityElement(children: .contain).accessibilityLabel(Text(title)).accessibilityAddTraits(selection.allowsSeveral ? [] : .isTabBar)
     }
 
     private var row: some View {
@@ -113,7 +114,7 @@ public struct TabRow<Item: Identifiable, Content: View, Mark: View>: View where 
             proxy.frame(in: .named(space))
         } action: { frame in
             frames[item.id] = frame
-        }.onDisappear { frames[item.id] = nil }
+        }
     }
 
     private func slide(_ transition: Drag.Transition) {
