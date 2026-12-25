@@ -3513,12 +3513,18 @@ importers:
       '@rasm/web-extension':
         specifier: workspace:*
         version: link:../../../../libs/typescript/web/extension
+      '@rasm/web-interaction':
+        specifier: workspace:*
+        version: link:../../../../libs/typescript/web/interaction
       '@rasm/web-media':
         specifier: workspace:*
         version: link:../../../../libs/typescript/web/media
       '@rasm/web-ui':
         specifier: workspace:*
         version: link:../../../../libs/typescript/web/ui
+      '@tanstack/hotkeys':
+        specifier: 'catalog:'
+        version: 1.1.0
       effect:
         specifier: 'catalog:'
         version: 4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b)

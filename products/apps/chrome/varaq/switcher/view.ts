@@ -1,14 +1,16 @@
 import { SearchMatcher } from '@rasm/search/matcher';
 import { localize } from '@rasm/web-extension/localize';
 import { ExtensionPort } from '@rasm/web-extension/port';
+import { Shortcuts } from '@rasm/web-interaction/keyboard/shortcuts';
+import { SwitcherSession } from '@rasm/web-interaction/keyboard/switcher-session';
+import { Hover } from '@rasm/web-interaction/pointer/hover';
 import { Alt } from '@rasm/web-media/view/alt';
 import { BitmapCanvas } from '@rasm/web-media/view/bitmap-canvas';
 import { FocusStrip } from '@rasm/web-ui/collection/focus-strip';
-import { KeyboardSession } from '@rasm/web-ui/interaction/keyboard-session';
-import { Resize } from '@rasm/web-ui/interaction/resize';
-import { Array, Context, Deferred, Duration, Effect, Function, Layer, Match, Number, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
+import { formatForAria, formatForDisplay } from '@tanstack/hotkeys';
+import { Array, Context, Deferred, Effect, Function, Layer, Match, Number, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
 import { Command, Component, Mount, Subscription, UiSchema } from 'effect/ui';
-import { BrowserHost, Html, HtmlCommand, HtmlKeyboard, HtmlSubscription } from 'effect/ui/html';
+import { BrowserHost, Html, HtmlCommand, HtmlKeyboard, HtmlMount, HtmlSubscription } from 'effect/ui/html';
 import { makeCombobox } from 'effect/ui/kit';
 import type messages from '#/_locales/en/messages.json';
 import { Defaults } from '#/defaults';
@@ -18,16 +20,24 @@ import { Rank } from '#/rank';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const STRIP = { heroWidth: 224, neighborScale: 0.825, heroGap: 14, outerGap: 10, coupledGap: 4, defaultWidth: 1040, padding: 32, popupSlots: 200, bounds: { minimum: 1, maximum: 5 } } as const;
-const SESSION_OPTIONS = KeyboardSession.Options.make({ armDelay: Duration.millis(1) });
-const INVOKED = KeyboardSession.Event.cases.Invoked.make({ at: 0 });
-const REVEALED = KeyboardSession.Event.cases.ArmElapsed.make({ at: Duration.toMillis(SESSION_OPTIONS.armDelay) });
 const DECORATIVE_ALT = Alt.cases.Decorative.make({});
-const PRINTABLE = /^[\p{L}\p{Nd}\-.\/:_]$/v;
-const BARE_MODIFIERS = new Set(['Alt', 'Control', 'Meta', 'Shift']);
 const INPUT_BASE = { type: 'text', autocomplete: 'off', spellcheck: 'false' } as const;
 const HIDDEN = { 'aria-hidden': 'true' } as const;
 
-const ACTION_SHORTCUTS = { switch: '⏎', restore: '⏎', split: '⌥⏎', unsplit: '⌥⏎', mute: '^M', pin: '^P', duplicate: '^D', freeze: '^S', copy: '⌘C', close: '^W' } as const;
+const hotkeys = {
+    switch: 'Enter',
+    restore: 'Enter',
+    split: 'Alt+Enter',
+    unsplit: 'Alt+Enter',
+    copy: 'Mod+C',
+    mute: { default: 'Control+M', alternates: ['Control+Alt+M'] },
+    pin: { default: 'Control+P', alternates: ['Control+Alt+P'] },
+    duplicate: { default: 'Control+D', alternates: ['Control+Alt+D'] },
+    freeze: { default: 'Control+S', alternates: ['Control+Alt+S'] },
+    close: { default: 'Control+Shift+Backspace', mac: 'Control+W', alternates: ['Control+W', 'Control+Alt+W', 'Control+Alt+Shift+Backspace'] },
+} as const;
+
+const sheetHotkey = { default: 'Mod+K', alternates: ['Mod+Alt+K'] } as const;
 
 const QueryInputRef = Html.ref('VaraqQuery', 'input');
 const ActionInputRef = Html.ref('VaraqActions', 'input');
@@ -35,14 +45,14 @@ const CardRef = Html.ref('VaraqCard', 'div');
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const ActionId = Schema.Literals(Record.keys(ACTION_SHORTCUTS));
+const ActionId = Schema.Literals(Record.keys(hotkeys));
 
 const Model = Schema.Struct({
     mode: Message.Mode,
     ...Struct.Record(['ready', 'focused'], Schema.Boolean),
     hostTabId: Schema.Int,
     pool: Schema.Struct({ open: Schema.Array(Rank.Tab), closed: Schema.Array(Rank.Closed), hostWindowId: Schema.Int }),
-    session: KeyboardSession.State,
+    session: SwitcherSession.State,
     query: Schema.String,
     strip: FocusStrip.State,
     stripWidth: Schema.Finite,
@@ -57,15 +67,15 @@ const Msg = UiSchema.TaggedEnum({
     Stepped: { by: Schema.Int, kind: Schema.Literals(['keep', 'external', 'unlatch']) },
     StripAction: { action: FocusStrip.Action },
     Jumped: { ordinal: Schema.Int },
-    SessionEvent: { event: KeyboardSession.Event },
+    Released: {},
     QueryEdited: { query: Schema.String },
-    TypedChar: { char: Schema.String },
-    ResolveKey: { code: Schema.String },
-    Committed: { key: Schema.Option(Schema.String), reason: Schema.Literals(['enter', 'click']) },
+    Typed: { text: Schema.String },
+    Committed: { key: Schema.Option(Schema.String) },
     Cancelled: { reason: Schema.Literals(['escape', 'blur']) },
     FocusedWindow: {},
     BlurredWindow: {},
     ActionsChanged: { query: Schema.Option(Schema.String) },
+    ActionsToggled: {},
     ToggleSplit: {},
     RanAction: { action: ActionId },
 });
@@ -74,14 +84,12 @@ const isTabAction = Schema.is(Message.ActionKind);
 
 class VaraqPort extends Context.Service<VaraqPort, { readonly incoming: Stream.Stream<typeof Message.ViewIn.Type>; readonly send: (payload: typeof Message.ViewOut.Type) => Effect.Effect<void>; readonly closed: Deferred.Deferred<void> }>()('@rasm/varaq/switcher/view/VaraqPort') {}
 class SendOut extends Command.Service<SendOut>()('Varaq.sendOut', { args: { payload: Message.ViewOut } }) {}
-class ResolveKey extends Command.Service<ResolveKey>()('Varaq.resolveKey', { args: { code: Schema.String }, success: Schema.Option(Schema.String) }) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [COMMANDS]
 
 const closeSelf = Command.make('Varaq.closeSelf', { args: {} }, () => Effect.sync(() => globalThis.close()).pipe(Effect.as(Component.noop)));
-const copyUrl = Command.make('Varaq.copyUrl', { args: { url: Schema.String } }, ({ url }) => Effect.tryPromise({ try: () => navigator.clipboard.writeText(url), catch: Function.constVoid }).pipe(Effect.ignore, Effect.as(Component.noop)));
 const focusQuery = HtmlCommand.focus(QueryInputRef, () => Component.noop);
 const focusActions = HtmlCommand.focus(ActionInputRef, () => Component.noop);
 
@@ -91,7 +99,7 @@ const ObserveMonolith = Mount.makeStream('VaraqMonolithObserver', { args: { mode
     Stream.unwrap(
         VaraqPort.pipe(
             Effect.map(({ closed, send }) =>
-                Resize.observe(node).pipe(
+                HtmlMount.size(node).pipe(
                     Stream.interruptWhen(Deferred.await(closed)),
                     Stream.tap(({ height }) => (mode === 'overlay' && Math.ceil(height) > 0 ? send(Message.ViewOut.cases.Resize.make({ panelBlock: Math.ceil(height) })) : Effect.void)),
                     Stream.filterMap(({ width }) => (Math.round(width) > 0 ? Result.succeed(Msg.Measured({ width: Math.round(width) })) : Result.failVoid)),
@@ -112,12 +120,8 @@ const urlOf = Rank.Entry.match({ Open: ({ tab }) => tab.url, Closed: ({ closed }
 
 // --- [SESSION]
 
-const isHeldState = KeyboardSession.State.isAnyOf(['Holding', 'Arming']);
-const stepSession = (state: typeof KeyboardSession.State.Type, event: typeof KeyboardSession.Event.Type): typeof KeyboardSession.State.Type => KeyboardSession.transition(state, event, SESSION_OPTIONS).state;
-
-const initSession = Match.type<typeof Message.Phase.Type>().pipe(
-    Match.literalsExhaustive({ Arming: () => stepSession(KeyboardSession.initial, INVOKED), Holding: () => stepSession(stepSession(KeyboardSession.initial, INVOKED), REVEALED), Latched: () => stepSession(KeyboardSession.initial, KeyboardSession.Event.cases.LatchedExplicitly.make({})) }),
-);
+const isStepping = SwitcherSession.State.isAnyOf(['Arming', 'Holding']);
+const opened = { Arming: SwitcherSession.State.cases.Arming.make({}), Holding: SwitcherSession.State.cases.Holding.make({}), Latched: SwitcherSession.State.cases.Latched.make({ query: '', held: false }) };
 
 // --- [STRIP]
 
@@ -128,26 +132,31 @@ const scrollIfPopup = (mode: typeof Message.Mode.Type, activeId: Option.Option<s
 
 // --- [KEYBOARD]
 
-const ACTIONS_KEYS = HtmlKeyboard.shortcuts(
-    ([false, true] as const).flatMap((alt) => [
-        { key: 'Escape', alt, whileTyping: true, message: Msg.ActionsChanged({ query: Option.none() }) },
-        { key: 'k', mod: true, alt, whileTyping: true, message: Msg.ActionsChanged({ query: Option.none() }) },
-    ]),
-);
+const commands = {
+    ...Record.map(Struct.pick(hotkeys, ['mute', 'pin', 'duplicate', 'freeze', 'close']), (hotkey, action) => ({ hotkey, message: Msg.RanAction({ action }) })),
+    ...Record.fromEntries((['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const).map((digit) => [digit, { hotkey: { default: `Mod+${digit}`, alternates: [`Mod+Alt+${digit}`] }, message: Msg.Jumped({ ordinal: globalThis.Number(digit) }) }] as const)),
+} as const;
 
-const BASE_KEYS = HtmlKeyboard.shortcuts([
-    ...([false, true] as const).flatMap((alt) => [
-        { key: 'Escape', alt, whileTyping: true, message: Msg.Cancelled({ reason: 'escape' }) },
-        { key: 'k', mod: true, alt, whileTyping: true, message: Msg.ActionsChanged({ query: Option.some('') }) },
-        ...([false, true] as const).map((shift) => ({ key: 'Tab', alt, shift, whileTyping: true, repeat: true, message: Msg.Stepped({ by: shift ? -1 : 1, kind: alt ? 'unlatch' : 'keep' }) })),
-        ...(['ArrowDown', 'ArrowUp'] as const).map((key) => ({ key, alt, whileTyping: true, repeat: true, message: Msg.Stepped({ by: key === 'ArrowDown' ? 1 : -1, kind: 'keep' }) })),
-        ...Record.collect({ m: 'mute', p: 'pin', d: 'duplicate', s: 'freeze', w: 'close' } as const, (key, action) => ({ key, ctrl: true, alt, whileTyping: true, message: Msg.RanAction({ action }) })),
-        ...Array.range(1, 9).map((ordinal) => ({ key: `${ordinal}`, mod: true, alt, whileTyping: true, message: Msg.Jumped({ ordinal }) })),
-    ]),
+const underAlt = (rows: readonly Omit<HtmlKeyboard.Shortcut<typeof Msg.Type>, 'alt' | 'whileTyping'>[]) => [false, true].flatMap((alt) => rows.map((row) => ({ ...row, alt, whileTyping: true })));
+
+const steps = (backward: string, forward: string) => [
+    { key: backward, repeat: true, message: Msg.Stepped({ by: -1, kind: 'keep' }) },
+    { key: forward, repeat: true, message: Msg.Stepped({ by: 1, kind: 'keep' }) },
+];
+
+const sheetKeys = HtmlKeyboard.shortcuts(underAlt([{ key: 'Escape', message: Msg.ActionsChanged({ query: Option.none() }) }]));
+
+const stripKeys = [
+    ...underAlt([{ key: 'Escape', message: Msg.Cancelled({ reason: 'escape' }) }, ...steps('ArrowUp', 'ArrowDown')]),
+    ...[false, true].flatMap((alt) => [false, true].map((shift) => ({ key: 'Tab', alt, shift, whileTyping: true, repeat: true, message: Msg.Stepped({ by: shift ? -1 : 1, kind: alt ? 'unlatch' : 'keep' }) }))),
     { key: 'Enter', alt: true, whileTyping: true, message: Msg.ToggleSplit() },
-    { key: 'Enter', whileTyping: true, message: Msg.Committed({ key: Option.none(), reason: 'enter' }) },
+    { key: 'Enter', whileTyping: true, message: Msg.Committed({ key: Option.none() }) },
     { key: 'Backspace', meta: true, whileTyping: true, message: Msg.RanAction({ action: 'close' }) },
-]);
+];
+
+const heldKeys = underAlt(['Backspace', 'Delete'].map((key) => ({ key, message: Msg.RanAction({ action: 'close' }) })));
+
+const copyKey = { key: 'c', mod: true, whileTyping: true, message: Msg.RanAction({ action: 'copy' }) };
 
 // --- [COMPONENT]
 
@@ -156,109 +165,92 @@ const msg = (key: keyof typeof messages, ...substitutions: readonly string[]): s
 const ActionCombobox = makeCombobox({ value: ActionId });
 
 const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Struct({ mode: Message.Mode, rtl: Schema.Boolean }), model: Model, message: Msg }).make({
-    init: ($) => ({
-        mode: $.props.mode,
-        ready: false,
-        focused: false,
-        hostTabId: -1,
-        pool: { open: [], closed: [], hostWindowId: -1 },
-        session: $.props.mode === 'popup' ? initSession('Latched') : KeyboardSession.initial,
-        query: '',
-        strip: FocusStrip.empty,
-        stripWidth: STRIP.defaultWidth,
-        actions: Option.none(),
-        thumbs: {},
-    }),
-    subscriptions: ({ model, props }) => [
-        PortSubscription,
-        HtmlSubscription.onWindow('focus', Msg.FocusedWindow()),
-        model.mode === 'overlay' && model.focused && !KeyboardSession.State.guards.Arming(model.session) && HtmlSubscription.onWindow('blur', Msg.BlurredWindow()),
-        HtmlSubscription.onDocument(
-            'keydown',
-            (p) => {
-                const held = isHeldState(model.session);
-                const mod = p.meta || p.ctrl;
-                return p.composing
-                    ? undefined
-                    : Option.match(model.actions, {
-                          onSome: () => ACTIONS_KEYS(p),
-                          onNone: () =>
-                              BASE_KEYS(p) ??
-                              Array.findFirst(
-                                  [
-                                      [(p.key === 'ArrowRight' || p.key === 'ArrowLeft') && !mod && (model.query === '' || held), () => Msg.Stepped({ by: (p.key === 'ArrowRight' ? 1 : -1) * (props.rtl ? -1 : 1), kind: 'keep' })],
-                                      [held && (p.key === 'Backspace' || p.key === 'Delete'), () => Msg.RanAction({ action: 'close' })],
-                                      [p.meta && !p.ctrl && !p.alt && p.key.toLowerCase() === 'c' && model.query === '', () => Msg.RanAction({ action: 'copy' })],
-                                      [held && !mod && !BARE_MODIFIERS.has(p.key), () => Msg.ResolveKey({ code: p.code })],
-                                  ] as const,
-                                  ([ok]) => ok,
-                              ).pipe(
-                                  Option.map(([, make]) => make()),
-                                  Option.getOrUndefined,
-                              ),
-                      });
-            },
-            { capture: true, preventDefault: true },
-        ),
-        HtmlSubscription.onDocument('keyup', ({ key, alt, ctrl, meta }) => (BARE_MODIFIERS.has(key) && !KeyboardSession.modifiersHeld({ altKey: alt, ctrlKey: ctrl, metaKey: meta }) ? Msg.SessionEvent({ event: KeyboardSession.Event.cases.ModifierReleased.make({}) }) : undefined), { capture: true }),
-    ],
+    init: ($) => ({ mode: $.props.mode, ready: false, focused: false, hostTabId: -1, pool: { open: [], closed: [], hostWindowId: -1 }, session: $.props.mode === 'popup' ? opened.Latched : SwitcherSession.initial, query: '', strip: FocusStrip.empty, stripWidth: STRIP.defaultWidth, actions: Option.none(), thumbs: {} }),
+    subscriptions: ({ model, props }) => {
+        const held = isStepping(model.session);
+        const sheet = Option.isSome(model.actions);
+        const blank = model.query === '';
+        const alongText = props.rtl ? steps('ArrowRight', 'ArrowLeft') : steps('ArrowLeft', 'ArrowRight');
+        const keys = HtmlKeyboard.shortcuts([...stripKeys, ...(held ? heldKeys : []), ...(held || blank ? underAlt(alongText) : []), ...(blank ? [copyKey] : [])]);
+        return [
+            PortSubscription,
+            HtmlSubscription.onWindow('focus', Msg.FocusedWindow()),
+            model.mode === 'overlay' && model.focused && !SwitcherSession.State.guards.Arming(model.session) && HtmlSubscription.onWindow('blur', Msg.BlurredWindow()),
+            HtmlSubscription.onDocument('keydown', sheet ? sheetKeys : keys, { capture: true, preventDefault: true }),
+            Shortcuts({ sheet: { hotkey: sheetHotkey } }, () => Msg.ActionsToggled()),
+            !sheet && Shortcuts(commands, (id) => commands[id].message),
+            SwitcherSession.isHeld(model.session) &&
+                Subscription.make(
+                    'modifier-released',
+                    Stream.suspend(() => Stream.map(SwitcherSession.modifierRelease(document), () => Msg.Released())),
+                ),
+            SwitcherSession.isHeld(model.session) &&
+                !sheet &&
+                Subscription.make(
+                    'typed',
+                    Stream.suspend(() => Stream.map(SwitcherSession.letters(document), (text) => Msg.Typed({ text }))),
+                ),
+        ];
+    },
     update: ($, message) => {
         const closeCmd = $.model.mode === 'popup' ? [closeSelf.make({})] : [];
         const send = (payload: typeof Message.ViewOut.Type) => SendOut.make({ payload });
-        const cancel = (reason: 'escape' | 'blur') => $.evolve({ session: stepSession($.model.session, reason === 'escape' ? KeyboardSession.Event.cases.Escaped.make({}) : KeyboardSession.Event.cases.Blurred.make({})), actions: Option.none() }).run(send(Message.ViewOut.cases.Cancel.make({})), ...closeCmd);
+        const cancel = () => $.evolve({ session: SwitcherSession.initial, actions: Option.none() }).run(send(Message.ViewOut.cases.Cancel.make({})), ...closeCmd);
         const findEntry = (key: Option.Option<string>) =>
             key.pipe(
                 Option.flatMap((wanted) => Array.findFirst(searchModel($.model), ({ item }) => Rank.entryKey(item) === wanted)),
                 Option.map(({ item }) => item),
             );
-        const commitWith = (entry: Option.Option<typeof Rank.Entry.Type>, session: typeof KeyboardSession.State.Type) => Option.match(entry, { onNone: () => cancel('escape'), onSome: (selected) => $.evolve({ session }).run(send(Message.ViewOut.cases.Commit.make({ target: targetOf(selected) })), ...closeCmd) });
-        const commit = (entry: Option.Option<typeof Rank.Entry.Type>, reason: 'enter' | 'click') => commitWith(entry, stepSession($.model.session, KeyboardSession.Event.cases.Committed.make({ reason })));
+        const commit = (chosen: Option.Option<typeof Rank.Entry.Type>) => Option.match(chosen, { onNone: cancel, onSome: (entry) => $.evolve({ session: SwitcherSession.initial }).run(send(Message.ViewOut.cases.Commit.make({ target: targetOf(entry) })), ...closeCmd) });
         const syncWith = (patch: Partial<(typeof Model)['Type']>, scroll: boolean, activeId = Option.none<string>()) => {
             const next = { ...$.model, ...patch };
             const strip = reduceStrip(next, FocusStrip.Action.Synced({ activeId: Option.getOrUndefined(activeId) }));
             return $.set({ ...next, strip }).run(...(scroll ? scrollIfPopup($.model.mode, strip.activeId) : []));
         };
         const setQuery = (query: string, focus: boolean) => {
-            const latched = stepSession($.model.session, KeyboardSession.Event.cases.LatchedExplicitly.make({}));
-            const session = stepSession(latched, KeyboardSession.Event.cases.QueryChanged.make({ query }));
+            const session = SwitcherSession.transition($.model.session, SwitcherSession.Event.Queried({ query }));
             const next = { ...$.model, query, session };
             const strip = reduceStrip(next, FocusStrip.Action.Synced({ activeId: searchModel(next).map(({ item }) => Rank.entryKey(item))[0] }));
-            return $.evolve({ strip, query, session }).run(...(KeyboardSession.State.guards.Latched($.model.session) ? [] : [send(Message.ViewOut.cases.Latched.make({}))]), ...(focus ? [focusQuery] : []), ...scrollIfPopup($.model.mode, strip.activeId));
+            return $.evolve({ strip, query, session }).run(...(SwitcherSession.State.guards.Latched($.model.session) ? [] : [send(Message.ViewOut.cases.Latched.make({}))]), ...(focus ? [focusQuery] : []), ...scrollIfPopup($.model.mode, strip.activeId));
         };
         const closeActions = () => $.evolve({ actions: Option.none() });
         const runAction = (entry: typeof Rank.Entry.Type, action: typeof ActionId.Type) =>
             Match.value(action).pipe(
                 Match.when(isTabAction, (kind) => Rank.Entry.match(entry, { Closed: closeActions, Open: ({ tab }) => closeActions().run(send(Message.ViewOut.cases.Action.make({ kind, tabId: tab.id })), focusQuery) })),
-                Match.when('copy', () => closeActions().run(copyUrl.make({ url: urlOf(entry) }), focusQuery)),
-                Match.whenOr('restore', 'switch', () => commit(Option.some(entry), 'enter')),
+                Match.when('copy', () => closeActions().run(send(Message.ViewOut.cases.Copy.make({ url: urlOf(entry) })), focusQuery)),
+                Match.whenOr('restore', 'switch', () => commit(Option.some(entry))),
                 Match.exhaustive,
             );
         const step = (by: number, kind: 'keep' | 'external' | 'unlatch') => {
             const strip = reduceStrip($.model, FocusStrip.Action.Stepped({ delta: by }));
-            const unlatch = kind === 'unlatch' && $.model.mode === 'overlay' && KeyboardSession.State.guards.Latched($.model.session) ? [send(Message.ViewOut.cases.Unlatched.make({}))] : [];
-            const session = kind === 'keep' || $.model.mode === 'popup' ? $.model.session : stepSession($.model.session, INVOKED);
+            const unlatch = kind === 'unlatch' && $.model.mode === 'overlay' && SwitcherSession.State.guards.Latched($.model.session) ? [send(Message.ViewOut.cases.Unlatched.make({}))] : [];
+            const session = kind === 'keep' || $.model.mode === 'popup' ? $.model.session : SwitcherSession.transition($.model.session, SwitcherSession.Event.Invoked());
             return $.evolve({ strip, session }).run(...unlatch, ...scrollIfPopup($.model.mode, strip.activeId));
         };
-        const applySession = (event: typeof KeyboardSession.Event.Type) => {
-            const next = stepSession($.model.session, event);
-            return KeyboardSession.State.guards.Committed(next) ? commitWith(findEntry($.model.strip.activeId), next) : $.evolve({ session: next });
+        const release = () => (isStepping($.model.session) ? commit(findEntry($.model.strip.activeId)) : $.evolve({ session: SwitcherSession.transition($.model.session, SwitcherSession.Event.Released()) }));
+        const changeActions = (query: Option.Option<string>) => {
+            const opening = Option.isSome(query) && Option.isNone($.model.actions);
+            const closing = Option.isNone(query) && Option.isSome($.model.actions);
+            const latching = opening && !SwitcherSession.State.guards.Latched($.model.session);
+            const session = latching ? SwitcherSession.transition($.model.session, SwitcherSession.Event.Queried({ query: $.model.query })) : $.model.session;
+            return $.evolve({ actions: query, session }).run(...(latching ? [send(Message.ViewOut.cases.Latched.make({}))] : []), ...(opening ? [focusActions] : []), ...(closing ? [focusQuery] : []));
         };
         return Msg.match(message, {
             Incoming: ({ event }) =>
                 Message.ViewIn.match(event, {
-                    Init: ({ hostTabId, hostWindowId, by, phase, tabs, closed }) => {
-                        const base = { ...$.model, hostTabId, pool: { open: tabs, closed, hostWindowId }, session: initSession($.model.mode === 'popup' ? 'Latched' : phase), query: '', ready: false };
+                    Init: ({ hostTabId, hostWindowId, by, state, tabs, closed }) => {
+                        const base = { ...$.model, hostTabId, pool: { open: tabs, closed, hostWindowId }, session: opened[$.model.mode === 'popup' ? 'Latched' : state], query: '', ready: false };
                         const activeId = Rank.step(tabs, hostTabId, by).pipe(
                             Option.map(({ id }) => Rank.tabKey(id)),
                             Option.getOrUndefined,
                         );
                         const strip = reduceStrip(base, FocusStrip.Action.Synced({ activeId }));
                         const painted = HtmlCommand.waitForPaint(() => Msg.Painted());
-                        return $.set({ ...base, strip }).run(painted, ...(phase === 'Arming' && $.model.mode === 'overlay' ? [] : [focusQuery]), ...scrollIfPopup($.model.mode, strip.activeId));
+                        return $.set({ ...base, strip }).run(painted, ...(state === 'Arming' && $.model.mode === 'overlay' ? [] : [focusQuery]), ...scrollIfPopup($.model.mode, strip.activeId));
                     },
                     Step: ({ by }) => step(by, 'external'),
-                    Reveal: () => (KeyboardSession.State.guards.Arming($.model.session) ? $.evolve({ session: stepSession($.model.session, REVEALED) }).run(focusQuery) : $.model),
-                    Released: () => applySession(KeyboardSession.Event.cases.ModifierReleased.make({})),
+                    Reveal: () => (SwitcherSession.State.guards.Arming($.model.session) ? $.evolve({ session: SwitcherSession.transition($.model.session, SwitcherSession.Event.Revealed()) }).run(focusQuery) : $.model),
+                    Released: release,
                     Theme: () => $.model,
                     Updated: ({ tabs, closed, replaced }) =>
                         syncWith(
@@ -269,29 +261,23 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
                     Thumb: ({ url, blob }) => $.evolve({ thumbs: { ...$.model.thumbs, [url]: blob } }),
                     Close: () => ($.model.mode === 'popup' ? $.run(closeSelf.make({})) : $.model),
                 }),
-            Painted: () => $.evolve({ ready: true }).run(...(KeyboardSession.State.guards.Arming($.model.session) ? [send(Message.ViewOut.cases.Painted.make({}))] : [])),
+            Painted: () => $.evolve({ ready: true }).run(...(SwitcherSession.State.guards.Arming($.model.session) ? [send(Message.ViewOut.cases.Painted.make({}))] : [])),
             Measured: ({ width }) => syncWith({ stripWidth: width }, false),
             Stepped: ({ by, kind }) => step(by, kind),
             StripAction: ({ action }) => {
                 const strip = reduceStrip($.model, action, false);
                 return $.evolve({ strip }).run(...scrollIfPopup($.model.mode, strip.activeId));
             },
-            Jumped: ({ ordinal }) => Option.match(Array.get(searchModel($.model), ordinal - 1), { onNone: () => $.model, onSome: ({ item }) => commit(Option.some(item), 'enter') }),
-            SessionEvent: ({ event }) => applySession(event),
+            Jumped: ({ ordinal }) => Option.match(Array.get(searchModel($.model), ordinal - 1), { onNone: () => $.model, onSome: ({ item }) => commit(Option.some(item)) }),
+            Released: release,
             QueryEdited: ({ query }) => setQuery(query, false),
-            TypedChar: ({ char }) => setQuery(`${$.model.query}${char}`, true),
-            ResolveKey: ({ code }) => $.run(Command.map(ResolveKey.make({ code }), Option.match({ onNone: () => Component.noop, onSome: (char) => (PRINTABLE.test(char) ? Msg.TypedChar({ char }) : Component.noop) }))),
-            Committed: ({ key, reason }) => commit(findEntry(key.pipe(Option.orElse(() => $.model.strip.activeId))), reason),
+            Typed: ({ text }) => setQuery(`${$.model.query}${text}`, true),
+            Committed: ({ key }) => commit(findEntry(key.pipe(Option.orElse(() => $.model.strip.activeId)))),
             BlurredWindow: () => $.evolve({ focused: false }).run(HtmlCommand.waitForPaint(() => Msg.Cancelled({ reason: 'blur' }))),
-            Cancelled: ({ reason }) => (reason === 'blur' && $.model.focused ? $.model : cancel(reason)),
+            Cancelled: ({ reason }) => (reason === 'blur' && $.model.focused ? $.model : cancel()),
             FocusedWindow: () => $.evolve({ focused: true }).run(Option.match($.model.actions, { onNone: () => focusQuery, onSome: () => focusActions })),
-            ActionsChanged: ({ query }) => {
-                const opening = Option.isSome(query) && Option.isNone($.model.actions);
-                const closing = Option.isNone(query) && Option.isSome($.model.actions);
-                const latching = opening && !KeyboardSession.State.guards.Latched($.model.session);
-                const session = latching ? stepSession($.model.session, KeyboardSession.Event.cases.LatchedExplicitly.make({})) : $.model.session;
-                return $.evolve({ actions: query, session }).run(...(latching ? [send(Message.ViewOut.cases.Latched.make({}))] : []), ...(opening ? [focusActions] : []), ...(closing ? [focusQuery] : []));
-            },
+            ActionsChanged: ({ query }) => changeActions(query),
+            ActionsToggled: () => changeActions(Option.isSome($.model.actions) ? Option.none() : Option.some('')),
             ToggleSplit: () => findEntry($.model.strip.activeId).pipe(Option.match({ onNone: () => $.model, onSome: (entry) => (entry._tag === 'Closed' ? $.model : runAction(entry, entry.tab.splitViewId === Rank.SPLIT_VIEW_ID_NONE ? 'split' : 'unsplit')) })),
             RanAction: ({ action }) => $.model.strip.activeId.pipe(findEntry, Option.match({ onNone: closeActions, onSome: (entry) => runAction(entry, action) })),
         });
@@ -335,10 +321,9 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
             return h.div
                 .key(key)
                 .ref(CardRef.at(key))
-                .attrs({ class: 'card', id: `card-${key}`, role: 'option', 'aria-selected': `${active}`, 'data-asleep': meta.asleep ? 'true' : undefined })
+                .attrs({ class: 'card', id: `card-${key}`, role: 'option', 'aria-selected': `${active}`, 'data-tab': key, 'data-asleep': meta.asleep ? 'true' : undefined })
                 .style(overlay ? { translate: `${x}px 0`, scale: `${scale}` } : {})
-                .on('pointerenter', Msg.StripAction({ action: FocusStrip.Action.Selected({ id: key, source: 'pointer' }) }))
-                .on('click', Msg.Committed({ key: Option.some(key), reason: 'click' }))
+                .on('click', Msg.Committed({ key: Option.some(key) }))
                 .children(thumb, audio, scrim);
         });
         const telemetry = Option.match(activeResult, {
@@ -369,9 +354,9 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
             .on('input', ({ value }) => Msg.QueryEdited({ query: value }))
             .on('pointerdown', Msg.QueryEdited({ query: model.query }));
         const actionBtn = h.button
-            .attrs({ class: 'kbd-chip', type: 'button', 'aria-label': `${msg('actions')} ⌘K`, 'aria-expanded': `${actionsOpen}` })
-            .on('click', Msg.ActionsChanged({ query: actionsOpen ? Option.none() : Option.some('') }))
-            .children('⌘K');
+            .attrs({ class: 'kbd-chip', type: 'button', 'aria-label': `${msg('actions')} ${formatForDisplay(sheetHotkey)}`, 'aria-keyshortcuts': formatForAria(sheetHotkey) ?? undefined, 'aria-expanded': `${actionsOpen}` })
+            .on('click', Msg.ActionsToggled())
+            .children(formatForDisplay(sheetHotkey));
         const sheet = Option.match(model.actions, {
             onNone: () => undefined,
             onSome: (inputValue) =>
@@ -417,23 +402,30 @@ const VaraqSwitcher = Html.component({ name: 'VaraqSwitcher', props: Schema.Stru
                         Settled: Function.constUndefined,
                     },
                     view: (cb) =>
-                        h.div
-                            .class('action-sheet')
-                            .children(
-                                cb.input(h.input.ref(ActionInputRef).attrs({ ...INPUT_BASE, class: 'action-input', placeholder: msg('actions_placeholder'), 'aria-label': msg('actions') })),
-                                cb.empty(h.div.class('action-empty')).children(msg('actions_empty')),
-                                cb.list(h.div.class('action-list')).children(cb.items.map(({ value, label }) => cb.item({ element: h.div.class('action-item'), value }).children(h.span.class('action-label').children(label), h.kbd.class('action-kbd').children(ACTION_SHORTCUTS[value])))),
+                        h.div.class('action-sheet').children(
+                            cb.input(h.input.ref(ActionInputRef).attrs({ ...INPUT_BASE, class: 'action-input', placeholder: msg('actions_placeholder'), 'aria-label': msg('actions') })),
+                            cb.empty(h.div.class('action-empty')).children(msg('actions_empty')),
+                            cb.list(h.div.class('action-list')).children(
+                                cb.items.map(({ value, label }) =>
+                                    cb
+                                        .item({ element: h.div.class('action-item'), value })
+                                        .attr('aria-keyshortcuts', formatForAria(hotkeys[value]) ?? undefined)
+                                        .children(h.span.class('action-label').children(label), h.kbd.class('action-kbd').children(formatForDisplay(hotkeys[value]))),
+                                ),
                             ),
+                        ),
                 }),
         });
-        const list = h.div.attrs({ class: 'cards', id: 'cards', role: 'listbox', 'aria-orientation': overlay ? 'horizontal' : 'vertical', 'aria-label': msg('cards') }).children(cards.length === 0 ? h.p.class('empty').children(msg('none')) : cards);
+        const list = h.div
+            .attrs({ class: 'cards', id: 'cards', role: 'listbox', 'aria-orientation': overlay ? 'horizontal' : 'vertical', 'aria-label': msg('cards') })
+            .onMount(Hover({ item: 'data-tab', current: Option.getOrUndefined(model.strip.activeId) }).pipe(Mount.map(Option.match({ onNone: () => Component.noop, onSome: (id) => Msg.StripAction({ action: FocusStrip.Action.Activated({ id }) }) }))))
+            .children(cards.length === 0 ? h.p.class('empty').children(msg('none')) : cards);
         const strip = h.div.class('strip-wrap').children(overlay ? chip('prev', model.strip.window.beforeCount) : undefined, list, ...bridges, overlay ? chip('next', model.strip.window.afterCount) : undefined);
         const count = h.span.class('telemetry-count').children(`${Option.isSome(activeResult) ? activeIndex + 1 : 0}/${results.length}`);
         const searchBar = h.search.class('search-bar').children(overlay ? hidden('specular-sweep').style({ '--hero-x': `${placed.heroX}px` }) : undefined, glyph('search-icon'), queryInput, h.div.class('telemetry').children(...telemetry, count, actionBtn));
         return h.div
-            .attrs({ class: 'monolith', 'data-mode': model.mode, 'data-latched': `${KeyboardSession.State.guards.Latched(model.session)}`, 'data-ready': `${model.ready}`, 'data-actions-open': actionsOpen ? 'true' : undefined })
+            .attrs({ class: 'monolith', 'data-mode': model.mode, 'data-latched': `${SwitcherSession.State.guards.Latched(model.session)}`, 'data-ready': `${model.ready}`, 'data-actions-open': actionsOpen ? 'true' : undefined })
             .onMount(ObserveMonolith({ mode: model.mode }))
-            .on('pointermove', ({ x, y }) => Msg.StripAction({ action: FocusStrip.Action.PointerMoved({ x, y }) }))
             .children(strip, searchBar, sheet);
     },
 });
@@ -464,25 +456,15 @@ const Switcher = {
                 return { incoming, send, closed };
             }),
         );
-        const layers = Layer.merge(
-            SendOut.toLayer(
-                VaraqPort.pipe(
-                    Effect.map(
-                        ({ send }) =>
-                            ({ payload }) =>
-                                send(payload),
-                    ),
-                ),
-            ).pipe(Layer.provideMerge(portLayer)),
-            ResolveKey.toLayer(
+        const layers = SendOut.toLayer(
+            VaraqPort.pipe(
                 Effect.map(
-                    KeyboardSession.layout(),
-                    ({ character }) =>
-                        ({ code }) =>
-                            character(code),
+                    ({ send }) =>
+                        ({ payload }) =>
+                            send(payload),
                 ),
             ),
-        );
+        ).pipe(Layer.provideMerge(portLayer));
         BrowserHost.mount(VaraqSwitcher, { mode, rtl: root.matches(':dir(rtl)') }, document.getElementById('root') ?? document.body, { head: false }).pipe(Layer.provide(layers), Layer.launch, Effect.ignoreCause({ log: 'Warn' }), Effect.runFork);
     },
 } as const;

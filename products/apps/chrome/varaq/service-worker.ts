@@ -38,7 +38,7 @@ type Session = {
     readonly hostTabId: number;
     readonly hostWindowId: number;
     readonly by: number;
-    readonly phase: typeof Message.Phase.Type;
+    readonly state: typeof Message.State.Type;
     readonly host: Option.Option<Channel<typeof Message.HostIn.Type>>;
     readonly view: Option.Option<Channel<typeof Message.ViewIn.Type> & { readonly port: chrome.runtime.Port }>;
 };
@@ -126,8 +126,8 @@ const main = Effect.gen(function* () {
     const stepAndClose = (s: Session) => [closeSession(s).pipe(Effect.andThen(stepDirect(s.hostTabId, s.by))), Option.none()] as const;
     const handleRelease = (key: string) =>
         modifySession(
-            (s) => s.key === key && s.phase !== 'Latched',
-            (s) => (s.phase === 'Arming' ? stepAndClose(s) : Option.match(s.view, { onNone: () => stepAndClose(s), onSome: ({ send }) => [send(Message.ViewIn.cases.Released.make({})), Option.some(s)] as const })),
+            (s) => s.key === key && s.state !== 'Latched',
+            (s) => (s.state === 'Arming' ? stepAndClose(s) : Option.match(s.view, { onNone: () => stepAndClose(s), onSome: ({ send }) => [send(Message.ViewIn.cases.Released.make({})), Option.some(s)] as const })),
         );
 
     const invokeOverlay = Effect.fnUntraced(function* (tab: chrome.tabs.Tab, by: number, held: boolean) {
@@ -139,13 +139,13 @@ const main = Effect.gen(function* () {
                 Option.filter((s) => s.hostTabId === hostTabId),
                 Option.match({
                     onSome: Effect.fnUntraced(function* (s) {
-                        const unlatched = held && s.phase === 'Latched';
+                        const unlatched = held && s.state === 'Latched';
                         yield* Effect.all([sendChannel(s.view, Message.ViewIn.cases.Step.make({ by })), unlatched ? injectRelease(hostTabId, s.key) : Effect.void], UNBOUNDED);
-                        return [Option.none<{ readonly key: string; readonly previous: Option.Option<Session> }>(), Option.some<Session>({ ...s, by: s.by + by, phase: unlatched ? 'Holding' : s.phase })] as const;
+                        return [Option.none<{ readonly key: string; readonly previous: Option.Option<Session> }>(), Option.some<Session>({ ...s, by: s.by + by, state: unlatched ? 'Holding' : s.state })] as const;
                     }),
                     onNone: () => {
                         const minted = SecureRandom.uuidV7Unsafe();
-                        return Effect.succeed([Option.some({ key: minted, previous: current }), Option.some<Session>({ key: minted, hostTabId, hostWindowId: tab.windowId, by, phase: held ? 'Arming' : 'Latched', host: Option.none(), view: Option.none() })] as const);
+                        return Effect.succeed([Option.some({ key: minted, previous: current }), Option.some<Session>({ key: minted, hostTabId, hostWindowId: tab.windowId, by, state: held ? 'Arming' : 'Latched', host: Option.none(), view: Option.none() })] as const);
                     },
                 }),
             ),
@@ -172,7 +172,7 @@ const main = Effect.gen(function* () {
                 Effect.when(
                     attachToKey(key, (i) =>
                         channel
-                            .send(Message.HostIn.cases.Open.make({ key, src: browser.runtime.getURL(`${PAGE}#${key}`), title: browser.i18n.getMessage('switcher'), zoom, panelBlock: Defaults.panelBlock, css: `${surfaceCss}\n${materialCss}`, reveal: i.phase !== 'Arming' }))
+                            .send(Message.HostIn.cases.Open.make({ key, src: browser.runtime.getURL(`${PAGE}#${key}`), title: browser.i18n.getMessage('switcher'), zoom, panelBlock: Defaults.panelBlock, css: `${surfaceCss}\n${materialCss}`, reveal: i.state !== 'Arming' }))
                             .pipe(Effect.as({ ...i, host: Option.some(channel) })),
                     ),
                 ),
@@ -218,7 +218,7 @@ const main = Effect.gen(function* () {
                                   const [css, activeTab] = yield* Effect.all([readMaterial, Tabs.current], { concurrency: 'unbounded' });
                                   const hostTabId = tabIdOrNone(activeTab);
                                   const { tabs, closed } = yield* Tabs.snapshot(hostTabId);
-                                  yield* initialize(Message.ViewIn.cases.Init.make({ tabs, closed, hostTabId, hostWindowId: Option.getOrUndefined(activeTab)?.windowId ?? browser.windows.WINDOW_ID_NONE, by: 0, phase: 'Latched', css }));
+                                  yield* initialize(Message.ViewIn.cases.Init.make({ tabs, closed, hostTabId, hostWindowId: Option.getOrUndefined(activeTab)?.windowId ?? browser.windows.WINDOW_ID_NONE, by: 0, state: 'Latched', css }));
                               })
                             : Effect.fnUntraced(function* ({ key }) {
                                   const [css, current] = yield* Effect.all([readMaterial, SynchronizedRef.get(active)], { concurrency: 'unbounded' });
@@ -232,20 +232,20 @@ const main = Effect.gen(function* () {
                                       closeChannel(
                                           Option.filter(i.view, ({ port }) => port !== rawPort),
                                           Message.ViewIn.cases.Close.make({}),
-                                      ).pipe(Effect.andThen(initialize(Message.ViewIn.cases.Init.make({ hostTabId: i.hostTabId, hostWindowId: i.hostWindowId, by: i.by, phase: i.phase, css, tabs, closed }))), Effect.as({ ...i, view: Option.some({ send, close, port: rawPort }) })),
+                                      ).pipe(Effect.andThen(initialize(Message.ViewIn.cases.Init.make({ hostTabId: i.hostTabId, hostWindowId: i.hostWindowId, by: i.by, state: i.state, css, tabs, closed }))), Effect.as({ ...i, view: Option.some({ send, close, port: rawPort }) })),
                                   ).pipe(Effect.filterOrElse(Function.identity, () => view.close));
                               }, Effect.catchNoSuchElement),
                     Painted: () =>
                         modifySession(
-                            (s) => owns(s) && s.phase === 'Arming',
-                            (s) => [sendChannel(s.host, Message.HostIn.cases.Reveal.make({ key: s.key })).pipe(Effect.andThen(send(Message.ViewIn.cases.Reveal.make({})))), Option.some({ ...s, phase: 'Holding' })],
+                            (s) => owns(s) && s.state === 'Arming',
+                            (s) => [sendChannel(s.host, Message.HostIn.cases.Reveal.make({ key: s.key })).pipe(Effect.andThen(send(Message.ViewIn.cases.Reveal.make({})))), Option.some({ ...s, state: 'Holding' })],
                         ),
                     Resize: ({ panelBlock }) => modifySession(owns, (s) => [sendChannel(s.host, Message.HostIn.cases.Resize.make({ panelBlock })), Option.some(s)]),
-                    Latched: () => modifySession(owns, (s) => [s.phase === 'Arming' ? sendChannel(s.host, Message.HostIn.cases.Reveal.make({ key: s.key })) : Effect.void, Option.some({ ...s, phase: 'Latched' })]),
+                    Latched: () => modifySession(owns, (s) => [s.state === 'Arming' ? sendChannel(s.host, Message.HostIn.cases.Reveal.make({ key: s.key })) : Effect.void, Option.some({ ...s, state: 'Latched' })]),
                     Unlatched: () =>
                         modifySession(
-                            (s) => owns(s) && s.phase === 'Latched',
-                            (s) => [injectRelease(s.hostTabId, s.key), Option.some({ ...s, phase: 'Holding' })],
+                            (s) => owns(s) && s.state === 'Latched',
+                            (s) => [injectRelease(s.hostTabId, s.key), Option.some({ ...s, state: 'Holding' })],
                         ),
                     Commit: ({ target }) => closeActive(Message.Target.match(target, { Tab: ({ tabId, windowId }) => Tabs.activate(tabId, windowId), Closed: ({ sessionId }) => Tabs.restoreClosed(sessionId) })),
                     Cancel: () => closeActive(),

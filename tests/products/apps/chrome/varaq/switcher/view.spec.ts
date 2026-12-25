@@ -39,6 +39,23 @@ it('latches the panel and filters by the typed text when a printable key is pres
     await expect(SwitcherPage.selected(panel)).toHaveText('Atlas');
 });
 
+it('gathers the letters typed while Alt stays down into one search, and leaves Alt to the field once it was let go', async ({ page, switcher }) => {
+    await switcher.openTab('https://atlas.test/', 'Atlas');
+    await switcher.openTab('https://beacon.test/', 'Beacon');
+    await switcher.open();
+    const panel = await switcher.pressShortcut();
+    const input = panel.locator('.query-input');
+    await page.keyboard.down('Alt');
+    await page.keyboard.type('atl');
+    await expect(input).toHaveValue('atl');
+    await expect(SwitcherPage.selected(panel)).toHaveText('Atlas');
+    await page.keyboard.up('Alt');
+
+    const taken = await input.evaluate((field) => !field.dispatchEvent(new KeyboardEvent('keydown', { key: 'ą', code: 'KeyA', altKey: true, bubbles: true, cancelable: true })));
+
+    expect(taken).toBe(false);
+});
+
 it('stays latched with focus on the query after the typed query is deleted', async ({ page, switcher }) => {
     await switcher.openTab('https://atlas.test/', 'Atlas');
     await switcher.open();
@@ -121,7 +138,7 @@ it('latches and filters by a typed key on a page whose Permissions-Policy refuse
     [
         { shortcut: 'Control+m', action: 'mutes', read: (tabs: readonly chrome.tabs.Tab[]) => tabs.map(({ mutedInfo }) => mutedInfo?.muted), expected: [true] },
         { shortcut: 'Control+p', action: 'pins', read: (tabs: readonly chrome.tabs.Tab[]) => tabs.map(({ pinned }) => pinned), expected: [true] },
-        { shortcut: 'Control+d', action: 'duplicates', read: (tabs: readonly chrome.tabs.Tab[]) => tabs.map(({ url }) => url), expected: ['https://second.test/', 'https://second.test/'] },
+        { shortcut: 'Control+d', action: 'duplicates', read: (tabs: readonly chrome.tabs.Tab[]) => tabs.map(({ url, pendingUrl }) => pendingUrl ?? url), expected: ['https://second.test/', 'https://second.test/'] },
         { shortcut: 'Control+s', action: 'puts to sleep', read: (tabs: readonly chrome.tabs.Tab[]) => tabs.map(({ discarded }) => discarded), expected: [true] },
     ] as const
 ).forEach(({ shortcut, action, read, expected }) =>
@@ -152,6 +169,61 @@ it('runs the action picked in the Action Sheet on the selected tab and returns f
     await expect(panel.locator('.action-sheet')).toBeHidden();
     await expect(panel.locator('.query-input')).toBeFocused();
 });
+
+it('mutes the tab, then opens and closes its actions, from the M and K keys of a Cyrillic keyboard', async ({ switcher }) => {
+    await switcher.openTab('https://second.test/', 'Second');
+    await switcher.openTab('https://third.test/', 'Third');
+    await switcher.open();
+    const panel = await switcher.triggerAction();
+    const press = async (key: string, code: string) => {
+        const field = panel.locator(':focus');
+        const held = { key, code, ctrlKey: true };
+        await field.dispatchEvent('keydown', held);
+        await field.dispatchEvent('keyup', held);
+    };
+
+    await press('ь', 'KeyM');
+    await expect.poll(() => switcher.tabs('https://third.test/*').then((tabs) => tabs.map(({ mutedInfo }) => mutedInfo?.muted))).toStrictEqual([true]);
+    await press('л', 'KeyK');
+    await expect(panel.locator('.action-input')).toBeFocused();
+    await press('л', 'KeyK');
+
+    await expect(panel.locator('.query-input')).toBeFocused();
+});
+
+it('closes the selected tab by the key its Action Sheet names', async ({ page, switcher }) => {
+    await switcher.openTab('https://second.test/', 'Second');
+    await switcher.open();
+    const panel = await switcher.triggerAction();
+    await page.keyboard.press('ControlOrMeta+k');
+    const named = await panel.getByRole('option', { name: 'Close tab' }).getAttribute('aria-keyshortcuts');
+    await page.keyboard.press('Escape');
+    await switcher.dismiss();
+    await switcher.triggerAction();
+
+    await page.keyboard.press(named?.split(' ')[0] ?? '');
+
+    await expect.poll(() => switcher.tabs('https://second.test/*')).toStrictEqual([]);
+});
+
+(
+    [
+        { place: 'the page', from: 8 },
+        { place: 'the panel', from: 480 },
+    ] as const
+).forEach(({ place, from }) =>
+    it(`switches to the selected tab once the pointer moves over ${place} with no modifier down, where the release never arrived`, async ({ page, switcher }) => {
+        await switcher.openTab('https://atlas.test/', 'Atlas');
+        await switcher.open();
+        await switcher.pressShortcut();
+
+        await page.mouse.move(from, 200);
+        await page.mouse.move(from + 24, 200, { steps: 3 });
+
+        await expect(switcher.host).toHaveCount(0);
+        await expect.poll(() => switcher.activeUrl()).toBe('https://atlas.test/');
+    }),
+);
 
 it('switches to the third card on Ctrl+3 while the shortcut is held', async ({ page, switcher }) => {
     await switcher.openTab('https://first.test/', 'First');

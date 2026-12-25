@@ -20,8 +20,10 @@
         "@rasm/color": "workspace:*",
         "@rasm/search": "workspace:*",
         "@rasm/web-extension": "workspace:*",
+        "@rasm/web-interaction": "workspace:*",
         "@rasm/web-media": "workspace:*",
         "@rasm/web-ui": "workspace:*",
+        "@tanstack/hotkeys": "catalog:",
         "effect": "catalog:",
         "idb-keyval": "catalog:"
     },

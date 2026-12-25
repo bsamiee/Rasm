@@ -10,15 +10,15 @@ declare global {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const listen = (signal: AbortSignal, notify: () => void): void =>
-    globalThis.addEventListener(
-        'keyup',
-        (event) => {
-            (event.key === 'Alt' ? event : undefined)?.preventDefault();
-            (event.altKey || event.ctrlKey || event.metaKey ? undefined : notify)?.();
-        },
-        { capture: true, signal },
-    );
+const listen = (signal: AbortSignal, notify: () => void): void => {
+    const observe = (event: KeyboardEvent | PointerEvent): void => {
+        ('key' in event && event.key === 'Alt' ? event : undefined)?.preventDefault();
+        const rested = 'movementX' in event && event.movementX === 0 && event.movementY === 0;
+        (event.altKey || event.ctrlKey || event.metaKey || rested ? undefined : notify)?.();
+    };
+    globalThis.addEventListener('keyup', observe, { capture: true, signal });
+    globalThis.addEventListener('pointermove', observe, { capture: true, signal });
+};
 
 const release = Object.assign(
     (key: string): void => {

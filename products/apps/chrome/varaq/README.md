@@ -20,7 +20,7 @@ Varaq's shortcuts open a frosted glass monolith over the page holding keyboard f
 - Held releases on Windows are known from Chromium's source alone
 
 Switcher supports Type-to-Latch filtering, search scopes, Split View, Recently Closed tabs, and an inline Action Sheet:
-- Typing a printable letter, digit, or symbol while holding the modifier latches the panel and filters by active keyboard layout
+- Typing letters, digits, or symbols while holding the modifier latches the panel and filters by active keyboard layout, for as long as the modifier stays down
 - Clicking the search bar latches the panel too
 - Pressing `Alt+Tab` while latched in overlay mode unlatches back into held cycling; in popup mode the panel stays latched
 - `Escape` closes the panel in a single stage (or closes the `⌘K` Action Sheet when open), restoring focus to the prior page element
@@ -36,9 +36,9 @@ Switcher supports Type-to-Latch filtering, search scopes, Split View, Recently C
 - `⌘K` (`Ctrl+K`) toggles the inline Action Sheet inside the width-locked monolith
 - Action Sheet holds `switch`/`restore`, `Split View`, `mute`, `pin`, `duplicate`, `sleep`, `copy URL`, and `close`
 - Direct shortcuts act on the selected card:
-  - `Backspace`/`Delete` closes in held mode, and `Ctrl+W`/`⌘⌫` closes in any mode
+  - `Backspace`/`Delete` closes in held mode, and `Ctrl+W`/`⌘⌫` on macOS or `Ctrl+Shift+Backspace` on Windows and Linux closes in any mode, as Chrome keeps `Ctrl+W` there
   - `Ctrl+M` mutes, `Ctrl+P` pins, `Ctrl+D` duplicates, and `Ctrl+S` puts to sleep
-  - `⌘C` copies the URL when the query is empty
+  - `⌘C` (`Ctrl+C`) copies the URL when the query is empty
 - Clicks outside the monolith and focus leaving the overlay close it; keys composed by an input method do not trigger shortcuts
 
 Cards list open tabs of every normal window in most recent order (or recently closed tabs under `/c`):
