@@ -251,6 +251,50 @@ struct LogOutputTests {
         #expect(output.count <= capacity)
         #expect(output.count * 4 >= capacity * 3)
     }
+
+    @MainActor
+    @Test(
+        arguments: [
+            (2_000, 10, 700, "", Array(10...700)), (2_000, 700, 10, "", Array(10...700)), (2_000, 10, 700, "cafe", (10...700).filter { $0.isMultiple(of: 3) }), (1_800, 0, 300, "", Array(256...300)),
+            (1_800, 5, 5, "", [])
+        ] as [(Int, Int, Int, String, [Int])]) func linesAreCopiedTogetherAsTheyAreShown(capacity: Int, anchor: Int, focus: Int, query: String, copied: [Int])
+    {
+        let output = LogOutput<Int>(capacity: capacity)
+        output.append(contentsOf: (0..<1_800).map(line))
+        output.select(from: anchor, to: focus)
+        output.query = query
+        output.append(contentsOf: (1_800..<2_000).map(line))
+        expectNoDifference(output.selectedLines.map(\.id), copied)
+        #expect((output.selection == nil) == copied.isEmpty)
+    }
+
+    @MainActor @Test func aStepPassesTheLinesAFilterHides() {
+        let output = LogOutput<Int>()
+        output.append(contentsOf: (0..<900).map(line))
+        output.query = "cafe"
+        output.select(from: 255, to: 255)
+        let shown = [(1, false), (1, true), (1, true), (-1, true), (-1, false)].map { offset, extending in
+            _ = output.stepSelection(by: offset, extending: extending)
+            return output.selectedLines.map(\.id)
+        }
+        expectNoDifference(shown, [[258], [258, 261], [258, 261, 264], [258, 261], [258]])
+        output.selectAll()
+        #expect(output.selectedLines.count == 300)
+        #expect(output.stepSelection(by: 1, extending: false) == nil)
+        output.query = "nothing"
+        #expect(output.selection == nil)
+    }
+
+    @MainActor @Test func theErrorsOfALogAreThoseItShows() {
+        let output = LogOutput<Int>()
+        let mixed = (0..<900).map { id in LogLine(id: id, text: "\(id)", level: id.isMultiple(of: 100) ? .error : .output) }
+        output.append(contentsOf: mixed.prefix(450))
+        output.query = "0"
+        output.append(contentsOf: mixed.dropFirst(450))
+        expectNoDifference(output.blocks.flatMap(\.errors).map(\.id), Array(stride(from: 0, to: 900, by: 100)))
+        output.query = "00"
+        expectNoDifference(output.blocks.flatMap(\.errors).map(\.id), Array(stride(from: 100, to: 900, by: 100)))
+    }
 }
 
 struct EditableCellTests {
