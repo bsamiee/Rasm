@@ -112,6 +112,12 @@ private struct HeldChild: ~Copyable {
 
     // --- [ENUMERATION]
 
+    @Test func leavesOutANumberThatLeftTheListWhileItsProcessWasLookedUp() throws {
+        let (own, parent) = (getpid(), getppid())
+        var lists = [[own, parent], [own]]
+        expectNoDifference(try ProcessInstance.listed { () throws(Errno) in lists.removeFirst() }, [try .current()])
+    }
+
     @Test func listsAChildInEachScopeThatHoldsItUntilItEnds() async throws {
         let held = try HeldChild()
         let (child, own) = (held.process, try ProcessInstance.current())

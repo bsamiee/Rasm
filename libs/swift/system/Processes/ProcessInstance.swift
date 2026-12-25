@@ -189,26 +189,34 @@ extension ProcessInstance {
     // --- [ENUMERATION]
 
     public static func all(in scope: Scope = .everyone, executing matches: ((FilePath) -> Bool)? = nil) throws(Errno) -> [Self] {
-        let listed =
+        let instances =
             switch scope {
             case .everyone: try records(KERN_PROC_ALL).map(\.instance)
             case .user(let user): try records(KERN_PROC_UID, Int32(bitPattern: user)).filter { record in record.user == (user, user) }.map(\.instance)
-            case .children(let parent): try parent.read { () throws(Errno) in try living(pids(PROC_PPID_ONLY, of: UInt32(bitPattern: parent.pid))) }
+            case .children(let parent): try parent.read { () throws(Errno) in try listed { () throws(Errno) in try pids(PROC_PPID_ONLY, of: UInt32(bitPattern: parent.pid)) } }
             case .group(let member):
-                try member.read { () throws(Errno) in try living(pids(PROC_PGRP_ONLY, of: information(of: member.pid, PROC_PIDT_SHORTBSDINFO, as: proc_bsdshortinfo.self).pbsi_pgid)) }
+                try member.read { () throws(Errno) in
+                    let group = try information(of: member.pid, PROC_PIDT_SHORTBSDINFO, as: proc_bsdshortinfo.self).pbsi_pgid
+                    return try listed { () throws(Errno) in try pids(PROC_PGRP_ONLY, of: group) }
+                }
             case .opening(let path, let isVolume):
-                try living(
-                    unsafe listKernel(of: pid_t.self) { buffer, size in
+                try listed { () throws(Errno) in
+                    try unsafe listKernel(of: pid_t.self) { buffer, size in
                         unsafe path.withPlatformString { path in unsafe proc_listpidspath(UInt32(PROC_ALL_PIDS), 0, path, isVolume ? UInt32(PROC_LISTPIDSPATH_PATH_IS_VOLUME) : 0, buffer, size) }
-                    })
+                    }
+                }
             }
         return switch matches {
-        case nil: listed
-        case let matches?: try present(listed) { instance throws(Errno) in matches(try instance.executable()) ? instance : nil }
+        case nil: instances
+        case let matches?: try present(instances) { instance throws(Errno) in matches(try instance.executable()) ? instance : nil }
         }
     }
 
-    private static func living(_ pids: [pid_t]) throws(Errno) -> [Self] { try present(pids) { pid throws(Errno) in try Self(of: pid) } }
+    static func listed(_ pids: () throws(Errno) -> [pid_t]) throws(Errno) -> [Self] {
+        let found = try present(pids()) { pid throws(Errno) in try Self(of: pid) }
+        let remaining = Set(try pids())
+        return found.filter { instance in remaining.contains(instance.pid) }
+    }
 
     private static func present<Element>(_ elements: [Element], _ read: (Element) throws(Errno) -> Self?) throws(Errno) -> [Self] {
         try elements.map { element throws(Errno) in do throws(Errno) { return try read(element) } catch where [.noSuchProcess, .noSuchFileOrDirectory].contains(error) { return nil } }.compactMap(
