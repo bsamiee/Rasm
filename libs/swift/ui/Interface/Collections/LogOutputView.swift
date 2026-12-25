@@ -1,4 +1,4 @@
-internal import AppKit
+public import AppKit
 internal import Color
 public import Foundation
 public import SwiftUI
@@ -8,6 +8,7 @@ public import SwiftUI
 public struct LogOutputView<ID: Hashable & Sendable>: View {
     private let output: LogOutput<ID>
     private let wrapsLines: Bool
+    private let pasteboard: NSPasteboard.Name?
 
     @Environment(\.theme) private var theme
     @Environment(\.locale) private var locale
@@ -18,9 +19,10 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
     @State private var rest: ID?
     @FocusState private var isQueryFocused: Bool
 
-    public init(_ output: LogOutput<ID>, wrapsLines: Bool = true) {
+    public init(_ output: LogOutput<ID>, wrapsLines: Bool = true, pasteboard: NSPasteboard.Name? = .find) {
         self.output = output
         self.wrapsLines = wrapsLines
+        self.pasteboard = pasteboard
     }
 
     public var body: some View {
@@ -78,7 +80,10 @@ public struct LogOutputView<ID: Hashable & Sendable>: View {
 
     private func controls(_ time: Date.FormatStyle) -> some View {
         HStack(spacing: theme.spacing.sm) {
-            isSearching ? SearchField(text: Binding(get: { output.query }, set: search), clearsOnEscape: false).focused($isQueryFocused).onExitCommand(perform: closeSearch) : nil
+            isSearching ? SearchField(text: Binding(get: { output.query }, set: search), clearsOnEscape: false).focused($isQueryFocused).onExitCommand(perform: closeSearch).onFieldKey([.return]) { _ in
+                    pasteboard?.share(output.query)
+                    return true
+                } : nil
             Text(output.matchCount, format: .number).font(theme.typography.caption).monospacedDigit().foregroundStyle(theme.colors.secondary).accessibilityLabel(
                 Text("\(output.matchCount) lines", bundle: .module))
             Spacer(minLength: 0)

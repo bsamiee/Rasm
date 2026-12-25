@@ -593,7 +593,10 @@ internal import os
                 case .showFindInterface, .showReplaceInterface: return editor.onFind
                 case .nextMatch where !query.wrappedValue.matches.isEmpty: return { query.wrappedValue.step(by: 1) }
                 case .previousMatch where !query.wrappedValue.matches.isEmpty: return { query.wrappedValue.step(by: -1) }
-                case .setSearchString where !selected.isEmpty: return { query.wrappedValue.pattern = selected }
+                case .setSearchString where !selected.isEmpty: return {
+                        query.wrappedValue.pattern = selected
+                        query.wrappedValue.sharePattern()
+                    }
                 default: return nil
                 }
             }

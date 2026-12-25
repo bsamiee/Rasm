@@ -1,4 +1,5 @@
 internal import Algorithms
+public import AppKit
 internal import CasePathsCore
 internal import Color
 internal import Encoding
@@ -76,16 +77,22 @@ public struct FindQuery: Hashable, Sendable {
     public var replacement: String
     public var options: Set<FindOption>
     public var timeLimit: Duration
+    public var pasteboard: NSPasteboard.Name?
 
     private var lastSearch: Search?
     private var selectedIndex: Int?
 
-    public init(pattern: String = "", replacement: String = "", options: Set<FindOption> = [.wrapAround], timeLimit: Duration = .seconds(1)) {
+    public init(pattern: String = "", replacement: String = "", options: Set<FindOption> = [.wrapAround], timeLimit: Duration = .seconds(1), pasteboard: NSPasteboard.Name? = .find) {
         self.pattern = pattern
         self.replacement = replacement
         self.options = options
         self.timeLimit = timeLimit
+        self.pasteboard = pasteboard
     }
+
+    @MainActor public mutating func adoptSharedPattern() { pattern = pattern.isEmpty ? pasteboard?.searchString ?? "" : pattern }
+
+    @MainActor public func sharePattern() { pasteboard?.share(pattern) }
 
     private var matchOptions: Set<FindOption> { options.subtracting([.wrapAround]) }
 
@@ -345,6 +352,11 @@ public struct FindReplacePanel: View {
         }
     }
 
+    private func step(by offset: Int) {
+        query.sharePattern()
+        query.step(by: offset)
+    }
+
     private func summaryAnnouncement(for result: FindQuery.Search?) -> String? {
         switch (result?.matches.count, result?.error, query.activeIndex) {
         case (nil, _, _): nil
@@ -368,9 +380,10 @@ public struct FindReplacePanel: View {
         let announcement = summaryAnnouncement(for: result) ?? ""
         return HStack(spacing: metrics.controlSpacing ?? theme.spacing.xs) {
             SearchField(LocalizedStringResource("Find", bundle: .module), text: $query.pattern, clearsOnEscape: false).fieldValidation(validation).focused($isFindFocused).onAppear {
+                query.adoptSharedPattern()
                 isFindFocused = true
             }.onFieldKey([.return]) { press in
-                query.step(by: press.modifiers.contains(.shift) ? -1 : 1)
+                step(by: press.modifiers.contains(.shift) ? -1 : 1)
                 return true
             }
             summary.font(theme.typography.caption).monospacedDigit().foregroundStyle(theme.colors[validation.traits.role ?? .secondary]).frame(minWidth: metrics.summaryMinWidth, alignment: .trailing)
@@ -384,9 +397,9 @@ public struct FindReplacePanel: View {
             case .readOnly, .editable: EmptyView()
             }
             Group {
-                Button(LocalizedStringResource("Previous match", bundle: .module), systemImage: "chevron.up") { query.step(by: -1) }.keyboardShortcut("g", modifiers: [.command, .shift]).help(
+                Button(LocalizedStringResource("Previous match", bundle: .module), systemImage: "chevron.up") { step(by: -1) }.keyboardShortcut("g", modifiers: [.command, .shift]).help(
                     Text("Previous match", bundle: .module))
-                Button(LocalizedStringResource("Next match", bundle: .module), systemImage: "chevron.down") { query.step(by: 1) }.keyboardShortcut("g").help(Text("Next match", bundle: .module))
+                Button(LocalizedStringResource("Next match", bundle: .module), systemImage: "chevron.down") { step(by: 1) }.keyboardShortcut("g").help(Text("Next match", bundle: .module))
             }.disabled(result?.matches.isEmpty != false)
             Button(.dismiss, systemImage: "xmark", action: onDismiss).buttonStyle(.plain).help(Text(.dismiss)).focused($isDismissFocused).focusEffectDisabled().focusVisibleRing(
                 isFocused: isDismissFocused)
@@ -415,6 +428,20 @@ extension FindReplacePanel {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension NSPasteboard.Name {
+    @MainActor fileprivate var searchString: String? { NSPasteboard(name: self).string(forType: .string) }
+
+    @MainActor func share(_ searchString: String) {
+        let board = NSPasteboard(name: self)
+        switch searchString.isEmpty || searchString == self.searchString {
+        case true: ()
+        case false:
+            board.clearContents()
+            board.setString(searchString, forType: .string)
+        }
+    }
+}
 
 extension String { fileprivate func hasSameBytes(as other: String) -> Bool { isTriviallyIdentical(to: other) || utf8.elementsEqual(other.utf8) } }
 

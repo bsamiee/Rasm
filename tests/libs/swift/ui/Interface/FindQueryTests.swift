@@ -1,3 +1,4 @@
+internal import AppKit
 internal import CasePathsCore
 internal import CustomDump
 internal import Foundation
@@ -25,6 +26,20 @@ struct FindQueryTests {
         let edits = query.replace(in: &text, scope: scope)
         expectNoDifference(edits.count, 0)
         expectNoDifference(text, source)
+    }
+
+    @Test @MainActor func aSearchStartsFromTheLastOneSharedAndAPrivateOneStaysOut() {
+        let name = NSPasteboard.Name(UUID().uuidString)
+        defer { NSPasteboard(name: name).releaseGlobally() }
+        FindQuery(pattern: "needle", pasteboard: name).sharePattern()
+        FindQuery(pattern: "secret", pasteboard: nil).sharePattern()
+        FindQuery(pattern: "", pasteboard: name).sharePattern()
+        let started = [FindQuery(pasteboard: name), FindQuery(pattern: "mine", pasteboard: name), FindQuery(pasteboard: nil)].map { query in
+            var query = query
+            query.adoptSharedPattern()
+            return query.pattern
+        }
+        expectNoDifference(started, ["needle", "mine", ""])
     }
 
     @Test func aRaisedLimitSearchesAgain() {
