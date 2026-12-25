@@ -25,6 +25,7 @@ extension DesktopState {
         case .windowServer(let serverEvent): observe(serverEvent) + reconcileWorkspacePlacement()
         case .windowObserved(let snapshot): observe(snapshot)
         case .windowsObserved(let snapshots): observe(snapshots)
+        case .windowsReordered(let front): restack(front)
         case .applicationsObserved(let applications): observe(applications)
         case .settingsChanged(let settings): reconfigure(settings)
         case .keyboardLayoutChanged: (interactionMode[case: \.switcher]?.input.hold == nil ? [] : cancelSwitcher()) + [.reconcileHotKeys]

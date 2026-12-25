@@ -107,15 +107,17 @@ extension WindowServerSession {
     }
 
     func snapshot(of record: WindowRecord, in state: DesktopState, rank: Int? = nil, identity: WindowIdentity? = nil) -> WindowSnapshot? {
-        let application = NSRunningApplication(processIdentifier: record.ownerPID)
+        let application: (name: String?, bundleID: String?, isHidden: Bool) =
+            switch state.applications.first(where: { listed in listed.pid == record.ownerPID }) {
+            case let listed?: (listed.name, listed.bundleID, listed.isHidden)
+            case nil: NSRunningApplication(processIdentifier: record.ownerPID).map { running in (running.localizedName, running.bundleIdentifier, running.isHidden) } ?? (nil, nil, false)
+            }
         let filter = state.settings.input.windows
-        let processName = filter.excludedProcessNames.isEmpty ? nil : application?.localizedName ?? ServerConnection.processDisplayName(of: record.ownerPID)
+        let processName = filter.excludedProcessNames.isEmpty ? nil : application.name ?? ServerConnection.processDisplayName(of: record.ownerPID)
         let managed = record.ownerPID != ProcessInfo.processInfo.processIdentifier && filter.matches(record, processName: processName)
         let display = managed ? state.displays.display(holding: record.bounds) ?? state.activeDisplay : nil
-        let isUnseen = state.windows[.init(rawValue: record.id)] == nil && record.isClosed(whileOwnerIsHidden: application?.isHidden == true, tabGroupID: identity?.tabGroupID)
-        return (isUnseen ? nil : display).map { display in
-            WindowSnapshot(record, owned: (application?.localizedName, application?.bundleIdentifier, application?.isHidden == true), known: identity, on: display, at: rank, in: state)
-        }
+        let isUnseen = state.windows[.init(rawValue: record.id)] == nil && record.isClosed(whileOwnerIsHidden: application.isHidden, tabGroupID: identity?.tabGroupID)
+        return (isUnseen ? nil : display).map { display in WindowSnapshot(record, owned: application, known: identity, on: display, at: rank, in: state) }
     }
 }
 

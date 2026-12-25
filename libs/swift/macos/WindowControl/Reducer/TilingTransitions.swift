@@ -622,6 +622,14 @@ extension DesktopState {
         return observations.flatMap(\.retirement) + effects + placement + defaults + layout
     }
 
+    mutating func restack(_ front: [WindowSnapshot.ID]) -> [DesktopEffect] {
+        let listed = Dictionary(zip(front, 0...), uniquingKeysWith: min)
+        let behind = windows.values.filter { window in listed[window.id] == nil }.sorted { lhs, rhs in (lhs.stackingOrder, lhs.id) < (rhs.stackingOrder, rhs.id) }
+        let ranks = listed.merging(zip(behind.map(\.id), front.count...)) { listed, _ in listed }
+        windows = windows.mapValues { window in window.with { window in window.stackingOrder = ranks[window.id] ?? window.stackingOrder } }
+        return []
+    }
+
     private mutating func ingest(_ snapshot: WindowSnapshot) -> WindowObservation {
         let nativeMembershipConfirmed = snapshot.nativeMembershipConfirmed
         let replaced = windows[snapshot.id].map { window in window.pid != snapshot.pid || (window.process != nil && snapshot.process != nil && window.process != snapshot.process) } == true

@@ -68,6 +68,7 @@ enum DesktopEvent: Equatable, Sendable {
     case windowServer(WindowServerEvent)
     case windowObserved(WindowSnapshot)
     case windowsObserved([WindowSnapshot])
+    case windowsReordered([WindowSnapshot.ID])
     case applicationsObserved([SwitcherApplication])
     case settingsChanged(WindowSettings)
     case keyboardLayoutChanged(KeyboardLayout?)

@@ -53,4 +53,12 @@ struct WindowObservationTests {
         let prior = DesktopFixtures.makeWindow(id: 1).with { window in window.tabGroupID = tabGroupID }
         expectNoDifference(observe(WindowRecord(id: 1, ownerPID: 100, bounds: bounds, tags: tags), after: prior).isHidden, isHidden)
     }
+
+    @Test func aWindowThatComesForwardLeadsAndTheOthersKeepTheirOrder() {
+        var state = DesktopFixtures.makeState()
+        _ = state.reduce(.windowsObserved((1...4).map { id in DesktopFixtures.makeWindow(id: .init(rawValue: id)).with { window in window.stackingOrder = Int(id) } }))
+        _ = state.reduce(.windowsReordered([3, 900, 1]))
+        expectNoDifference(state.windows.values.sorted { lhs, rhs in lhs.stackingOrder < rhs.stackingOrder }.map(\.id), [3, 1, 2, 4])
+        expectNoDifference(state.resolveWindow(for: .frontmost)?.id, 3)
+    }
 }
