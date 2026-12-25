@@ -66,6 +66,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
     private let logger = Logger(subsystem: "WindowControl", category: "HUD")
     private var settings: WindowSettings.Overlays
     private var shown = DesktopOverlays()
+    private var request: UInt64 = 0
     private var style: (policy: DesktopPolicy, settings: WindowSettings.Overlays)?
     private var lockScreen: LockScreenSpace?
     private lazy var managedPanels = NSHashTable<GlassVariantPanel>.weakObjects()
@@ -159,6 +160,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
     }
 
     func shutdown() {
+        request &+= 1
         latestSwitcherSession = nil
         dismissToast()
         let last = exchange(&shown, with: DesktopOverlays())
@@ -172,11 +174,20 @@ final class ActiveGlassPanel: GlassVariantPanel {
     // --- [PRESENTATION]
 
     func show(_ next: DesktopOverlays, policy: DesktopPolicy, on connection: ServerConnection, activeDisplay: Display?, accent: (Display?) async -> PerceptualColor?) async {
+        request &+= 1
+        let turn = request
         let isRestyled = style.map { style in style != (policy, settings) } ?? false
+        let isTinted = next.panel != shown.panel || next.preview != shown.preview || next.border != shown.border
+        let displays = Set(shown.navigation.keys).union(next.navigation.keys).filter { display in isRestyled || next.navigation[display] != shown.navigation[display] }
+        let tint = isRestyled || isTinted ? await accent(activeDisplay) : nil
+        var navigationTints: [UUID: PerceptualColor] = [:]
+        for navigation in displays.compactMap({ display in next.navigation[display] }) { navigationTints[navigation.display.uuid] = await accent(navigation.display) }
+        switch turn {
+        case request: ()
+        default: return
+        }
         let previous = exchange(&shown, with: next)
         style = (policy, settings)
-        let isTinted = next.panel != previous.panel || next.preview != previous.preview || next.border != previous.border
-        let tint = isRestyled || isTinted ? await accent(activeDisplay) : nil
         switch isRestyled || next.panel != previous.panel {
         case true:
             remove(previous.panel, unlessIn: next.panel)
@@ -195,9 +206,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
         case (_, let window?): do throws(WindowServerError) { try focusBorder.show(window, on: connection, accent: tint) } catch { logger.error("\(String(describing: error), privacy: .public)") }
         case (.some, nil): focusBorder.hide()
         }
-        for display in Set(previous.navigation.keys).union(next.navigation.keys) where isRestyled || next.navigation[display] != previous.navigation[display] {
-            await present(next.navigation[display], on: display, accent: accent)
-        }
+        displays.forEach { display in present(next.navigation[display], on: display, accent: navigationTints[display].map(AdaptiveColor.init(uniform:))) }
     }
 
     private func remove(_ panel: DesktopOverlays.Panel?, unlessIn next: DesktopOverlays.Panel?) {
@@ -257,12 +266,12 @@ final class ActiveGlassPanel: GlassVariantPanel {
         }
     }
 
-    private func present(_ projection: WorkspaceNavigation?, on display: UUID, accent: (Display?) async -> PerceptualColor?) async {
+    private func present(_ projection: WorkspaceNavigation?, on display: UUID, accent: AdaptiveColor?) {
         switch projection {
         case let projection?:
             let overlay = navigation[display] ?? WorkspaceNavigationController(makePanel: makePanel, spaceBinder: bindSpace, send: send)
             navigation[display] = overlay
-            overlay.show(projection, configuration: settings.navigation, accent: await accent(projection.display).map(AdaptiveColor.init(uniform:)))
+            overlay.show(projection, configuration: settings.navigation, accent: accent)
         case nil: navigation.removeValue(forKey: display)?.hide()
         }
     }
