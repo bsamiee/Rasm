@@ -2,7 +2,7 @@ import { Effect, Iterable, Option, Schema, SchemaGetter, SchemaIssue, SchemaTran
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const DECIMAL_DIGIT = /^\p{Nd}$/v;
+const DECIMAL_DIGIT = /\p{Nd}/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -18,11 +18,16 @@ class Digits extends Schema.Class<Digits, { readonly brand: unique symbol }>('Di
 
     // --- [REWRITE]
 
-    static readonly fold = (text: string): string =>
-        text.replaceAll(/[\p{Nd}--\d]/gv, (digit) => {
-            const preceding = Iterable.unfold((digit.codePointAt(0) ?? 0) - 1, (point) => Option.liftPredicate([String.fromCodePoint(point), point - 1] as const, ([held]) => DECIMAL_DIGIT.test(held)));
-            return `${Iterable.size(preceding) % 10}`;
-        });
+    static readonly #values = new Map<string, string>();
+
+    static readonly fold = (text: string): string => text.replaceAll(/[\p{Nd}--\d]/gv, (digit) => Digits.#values.get(digit) ?? Digits.#read(digit));
+
+    static #read(digit: string) {
+        const preceding = Iterable.unfold((digit.codePointAt(0) ?? 0) - 1, (point) => Option.liftPredicate([String.fromCodePoint(point), point - 1] as const, ([held]) => DECIMAL_DIGIT.test(held)));
+        const value = `${Iterable.size(preceding) % 10}`;
+        Digits.#values.set(digit, value);
+        return value;
+    }
 
     format(text: string): string {
         return Digits.fold(text).replaceAll(/\d/gv, (digit) => String.fromCodePoint(this.zero + Number(digit)));

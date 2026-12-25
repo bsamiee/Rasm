@@ -7,6 +7,15 @@ import { vi } from 'vitest';
 
 const english = new Format({ locales: 'en' });
 const files = { one: 'file', other: 'files' };
+const COUNTS = new Map<unknown, number>([
+    ['second', 60],
+    ['minute', 60],
+    ['hour', 24],
+    ['day', 7],
+    ['week', 5],
+    ['month', 12],
+    ['year', Infinity],
+]);
 const KINDS = { decimal: {}, percent: { style: 'percent' }, money: { style: 'currency', currency: 'USD' }, compact: { notation: 'compact' } } as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -160,6 +169,7 @@ it.each([
     { offset: Duration.millis(59_500), shown: 'in 1 minute' },
     { offset: Duration.millis(-59_500), shown: '1 minute ago' },
     { offset: Duration.seconds(3571), shown: 'in 1 hour' },
+    { offset: Duration.days(364), shown: 'in 1 year' },
     { offset: Duration.infinity, shown: '∞' },
 ])('shows the offset $offset as $shown, in the unit its rounded count reaches', ({ offset, shown }) => {
     assert.strictEqual(english.relativeTime(offset), shown);
@@ -170,6 +180,11 @@ it.each([
     { start: Temporal.PlainDate.from('2026-03-10'), end: Temporal.PlainDate.from('2026-03-15'), shown: 'Mar 10 – 15, 2026' },
 ])('shows the dates from $start to $end as $shown', ({ start, end, shown }) => {
     assert.strictEqual(new Format({ locales: 'en-US', dateTimeFormat: { timeZone: 'UTC', year: 'numeric', month: 'short', day: 'numeric' } }).dateRange(start, end), shown);
+});
+
+it.prop('counts an offset just short of a larger unit in numbers below it', { unit: Schema.Literals(['1 minute', '1 hour', '1 day', '1 week', '730 hours', '365 days']), share: Schema.Finite.check(Schema.isBetween({ minimum: 0.97, maximum: 1 })) }, ({ unit, share }) => {
+    const shown = /^in (?<count>\d+) (?<unit>[a-z]+?)s?$/v.exec(english.relativeTime(Duration.times(Duration.fromInputUnsafe(unit), share)))?.groups;
+    assert.isBelow(Number(shown?.['count']), COUNTS.get(shown?.['unit']) ?? 0);
 });
 
 it.prop('shows any zoned time at the hour of its zone, as Effect does', { at: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 4e12 })), zone: Schema.Literals(['Asia/Tehran', 'America/Chicago', 'Pacific/Kiritimati', '+05:45']) }, ({ at, zone }) => {
