@@ -1,12 +1,12 @@
 public import EffectsLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 
 // --- [OCCLUSION] -----------------------------------------------------------------------
 
 extension AmbientOcclusion: CameraRecord {
-    public static let standard = Self(
-        camera: .init(), radius: 0.6, thickness: 0.15, strength: 1.2, filterDistance: 0.4, filterSharpness: 8, slices: 2, steps: 6, filterStride: 2, sequence: 0)
+    public static let standard = Self(camera: .init(), radius: 0.6, thickness: 0.15, strength: 1.2, filterDistance: 0.4, filterSharpness: 8, slices: 2, steps: 6, filterStride: 2, sequence: 0)
 
     public func passes(_ surface: ViewportSurfaces, camera: ViewportCamera, through intermediate: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         let record = seen(from: camera)
@@ -18,8 +18,7 @@ extension AmbientOcclusion: CameraRecord {
 }
 
 extension ContactShadow: CameraRecord {
-    public static let standard = Self(
-        camera: .init(), light: SIMD3(0.4, 0.7, 0.5), depthFade: SIMD2(0.15, 0.6), length: 0.8, thickness: 0.12, normalBias: 0.01, fadeFrom: 0.7, steps: 12, sequence: 0)
+    public static let standard = Self(camera: .init(), light: SIMD3(0.4, 0.7, 0.5), depthFade: SIMD2(0.15, 0.6), length: 0.8, thickness: 0.12, normalBias: 0.01, fadeFrom: 0.7, steps: 12, sequence: 0)
 
     public func pass(_ surface: ViewportSurfaces, camera: ViewportCamera, into target: any MTLTexture) throws(RenderingError) -> Pass {
         let direction = try viewportDirection(light)
@@ -73,20 +72,12 @@ extension ViewCameraRecord: ViewportRecord {}
 extension ViewHistoryRecord: ViewportRecord {}
 extension ViewMotionRecord: ViewportRecord {}
 
-public struct AccumulatedView: Sendable {
+@MemberwiseInit(.public) public struct AccumulatedView: Sendable {
     public let color: any MTLTexture
     public let positions: any MTLTexture
-    public let samples: UInt32
+    @Init(default: 1) public let samples: UInt32
 
-    public init(color: any MTLTexture, positions: any MTLTexture, samples: UInt32 = 1) {
-        self.color = color
-        self.positions = positions
-        self.samples = samples
-    }
-
-    public func adding(
-        color: any MTLTexture, positions: any MTLTexture, disocclusionDistance: Float, into target: any MTLTexture
-    ) throws(RenderingError) -> (next: Self, pass: Pass) {
+    public func adding(color: any MTLTexture, positions: any MTLTexture, disocclusionDistance: Float, into target: any MTLTexture) throws(RenderingError) -> (next: Self, pass: Pass) {
         try RenderingError.require(self.color.pixelFormat == .rgba32Float, .pixelFormat(self.color.pixelFormat))
         try RenderingError.require(target.pixelFormat == .rgba32Float, .pixelFormat(target.pixelFormat))
         let record = ViewHistoryRecord(disocclusionDistance: max(1e-6, disocclusionDistance), weight: 1 / (1 + Float(samples)))
