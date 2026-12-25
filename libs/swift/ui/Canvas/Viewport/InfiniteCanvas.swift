@@ -175,6 +175,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
     @Environment(\.renderActivity) private var renderActivity
     @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.canvasReservedKeys) private var reservedKeys
 
     private let contentBounds: CGRect?
     private let limits: CanvasLimits
@@ -552,6 +553,7 @@ public struct InfiniteCanvas<Content: View, Background: View>: View {
 
     private func handleKey(_ key: KeyPress) -> KeyPress.Result {
         switch (canNavigateWithKeyboard, key.key, shortcuts.action(for: key.key, key.modifiers)) {
+        case (true, let pressed, _) where reservedKeys.contains(pressed): return .ignored
         case (true, .escape, _) where drag != nil || wheel != nil || inertia != nil || zoomFlight != nil:
             cancelNavigation()
             return .handled
@@ -896,4 +898,5 @@ public struct CanvasZoomControls: View {
 extension EnvironmentValues {
     @Entry var canvasFit = CanvasFit()
     @Entry var canvasLimits = CanvasLimits.content
+    @Entry var canvasReservedKeys: Set<KeyEquivalent> = []
 }

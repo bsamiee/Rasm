@@ -14,8 +14,17 @@
     "%@–%@": {
       "comment": "Formats a histogram bin's lower and upper bounds."
     },
+    "A port no longer exists": {
+      "comment": "Reason a graph connection was refused."
+    },
     "Bidirectional": {
       "comment": "Accessibility value for a graph port that both receives and emits connections."
+    },
+    "Both ports belong to one node": {
+      "comment": "Reason a graph connection was refused."
+    },
+    "Both ports have one direction": {
+      "comment": "Reason a graph connection was refused: two inputs or two outputs."
     },
     "Cancel Connection": {
       "comment": "Accessibility action dropping a connection that was started and has no second port yet."
@@ -23,8 +32,17 @@
     "Cancel Move": {
       "comment": "Accessibility action cancelling an in-progress canvas drag."
     },
+    "Connect Ports": {
+      "comment": "Name of an undo step after two ports of a graph were connected."
+    },
     "Connection": {
       "comment": "Fallback accessibility label for an interactive graph edge."
+    },
+    "Connection already exists": {
+      "comment": "Reason a graph connection was refused."
+    },
+    "Connection would close a loop": {
+      "comment": "Reason a graph connection was refused."
     },
     "Count": {
       "comment": "Axis label for histogram bin counts."
@@ -32,11 +50,14 @@
     "Current": {
       "comment": "Accessibility state for the current graph node."
     },
+    "Delete": {
+      "comment": "Name of an undo step after nodes or connections of a graph were deleted."
+    },
     "Destination port obstructed": {
       "comment": "Accessibility value for a graph edge whose second port is covered by another node."
     },
     "Detach Connections": {
-      "comment": "Accessibility action removing every connection of a graph port."
+      "comment": "Accessibility action and undo step removing every connection of a graph port."
     },
     "Graph Overview": {
       "comment": "Accessibility label for the small map of a whole graph."
@@ -68,6 +89,9 @@
     "Move Left": {
       "comment": "Accessibility action nudging a canvas item left."
     },
+    "Move Nodes": {
+      "comment": "Name of an undo step after nodes of a graph were moved."
+    },
     "Move Right": {
       "comment": "Accessibility action nudging a canvas item right."
     },
@@ -80,11 +104,20 @@
     "No unobstructed route available": {
       "comment": "Accessibility value for a graph edge with no way around the nodes between its ends."
     },
+    "Nodes": {
+      "comment": "Name of the VoiceOver rotor over all nodes of a graph."
+    },
     "Output": {
       "comment": "Accessibility value for an output graph port."
     },
     "Port": {
       "comment": "Fallback accessibility label for an untitled graph port."
+    },
+    "Port takes no more connections": {
+      "comment": "Reason a graph connection was refused."
+    },
+    "Ports are of different kinds": {
+      "comment": "Reason a graph connection was refused."
     },
     "Reset Rotation": {
       "comment": "Button resetting canvas rotation to zero degrees."

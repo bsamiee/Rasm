@@ -9,6 +9,21 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct DiagramTests {
+    private static func chain() -> GraphModel<String, String, String, String> {
+        let nodes = ["a", "b", "c"].enumerated().map { index, id in
+            GraphNodeSpec(
+                id: id, frame: CGRect(x: 200 * index, y: 0, width: 100, height: 50),
+                ports: [GraphPortDescriptor(id: "\(id).in", edge: .leading, kind: "value", direction: .input), GraphPortDescriptor(id: "\(id).out", edge: .trailing, kind: "value", direction: .output)]
+            )
+        }
+        return GraphModel(
+            nodes: nodes,
+            edges: [
+                GraphEdgeSpec(id: "a-b", sourceNodeID: "a", sourcePortID: "a.out", targetNodeID: "b", targetPortID: "b.in"),
+                GraphEdgeSpec(id: "b-c", sourceNodeID: "b", sourcePortID: "b.out", targetNodeID: "c", targetPortID: "c.in")
+            ])
+    }
+
     @Test(arguments: [CGFloat(1), 2, 6]) func theDashOfASelectedEdgeLeavesAGapBetweenItsRoundCaps(width: CGFloat) {
         let dash = GraphStyle.Edge().selectedDash(at: width)
         #expect(dash[1] - width >= width)
@@ -30,5 +45,58 @@ struct DiagramTests {
         let middle = CGPoint(x: 30 + 10 * cos(CGFloat.pi / 4), y: 10 - 10 * sin(CGFloat.pi / 4))
         let stroke = path.strokedPath(StrokeStyle(lineWidth: 0.2))
         #expect(stroke.contains(middle))
+    }
+
+    @Test(arguments: [(EventModifiers(), Set(["b"])), (.shift, ["a", "b"]), (.command, ["a", "b"]), ([.command, .numericPad], ["a", "b"])]) func aClickOnANodeSelectsIt(
+        modifiers: EventModifiers, selection: Set<String>
+    ) {
+        var graph = Self.chain()
+        graph.select("a")
+        graph.select("b", modifiers: modifiers)
+        expectNoDifference(graph.selection, selection)
+        graph.select("b", modifiers: .command)
+        expectNoDifference(graph.selection, selection.subtracting(["b"]))
+    }
+
+    @Test func aRemovedNodeTakesItsConnectionsAndOneUndoBringsBothBack() {
+        let whole = Self.chain()
+        var graph = whole
+        #expect(graph.remove(nodes: ["b"]))
+        expectNoDifference(graph.nodes.map(\.id), ["a", "c"])
+        expectNoDifference(graph.edges, [])
+        expectNoDifference(graph.portPlacements.keys.sorted(), ["a.in", "a.out", "c.in", "c.out"])
+        #expect(graph.undo())
+        expectNoDifference(graph.nodes, whole.nodes)
+        expectNoDifference(graph.edges, whole.edges)
+    }
+
+    @Test func nodesMovedTogetherKeepTheirDistanceAndUndoAsOne() {
+        let before = Self.chain()
+        var graph = before
+        #expect(graph.moveNodes(to: graph.origins(of: ["a", "b"], movedBy: CGVector(dx: 30, dy: -10))))
+        expectNoDifference(graph.nodes.map(\.frame.origin), [CGPoint(x: 30, y: -10), CGPoint(x: 230, y: -10), CGPoint(x: 400, y: 0)])
+        expectNoDifference(graph.portPlacements["b.in"]?.center, CGPoint(x: 230, y: 15))
+        #expect(graph.undo())
+        expectNoDifference(graph.nodes, before.nodes)
+        #expect(!graph.canUndo)
+    }
+
+    @Test(
+        arguments: [
+            ("c.out", "a.in", GraphConnectionRejection.cycleDisallowed), ("b.out", "b.in", .selfLinkDisallowed), ("a.in", "b.in", .incompatibleDirection), ("a.out", "b.in", .duplicateEdge),
+            ("a.out", "c.in", nil)
+        ] as [(String, String, GraphConnectionRejection?)]) func aPortUnderTheWireSaysWhyItRefuses(source: String, target: String, reason: GraphConnectionRejection?) throws
+    {
+        let graph = Self.chain()
+        let point = try #require(graph.portPlacements[target]).center
+        expectNoDifference(graph.rejection(near: point, from: source, in: CanvasViewport()), reason)
+        expectNoDifference(graph.rejection(near: CGPoint(x: point.x, y: point.y + 40), from: source, in: CanvasViewport()), nil)
+    }
+
+    @Test func aNodeOutsideTheViewIsBroughtIntoIt() throws {
+        let viewport = try #require(CanvasViewport(viewportSize: CGSize(width: 300, height: 200)))
+        let node = CGRect(x: 900, y: 700, width: 100, height: 50)
+        #expect(viewport.revealing(node, within: nil).visibleWorldBounds().contains(node))
+        expectNoDifference(viewport.revealing(CGRect(x: 10, y: 10, width: 100, height: 50), within: nil), viewport)
     }
 }
