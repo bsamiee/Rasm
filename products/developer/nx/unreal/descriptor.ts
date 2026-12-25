@@ -8,7 +8,7 @@ const Strings = Schema.String.pipe(Schema.Array, Schema.optionalKey);
 const PackageFolder = NxWorkspace.Root.check(Schema.makeFilter((folder) => folder !== '.' && NxWorkspace.isContained(folder), { expected: 'a folder inside the plug-in' }));
 const PackageRoot = NxWorkspace.Root.check(Schema.makeFilter(NxWorkspace.isWorkspacePath, { expected: 'a workspace folder' }));
 
-class Manifest extends Schema.Opaque<Manifest>()(
+class UnrealDescriptor extends Schema.Opaque<UnrealDescriptor>()(
     Schema.Struct({
         EngineAssociation: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed(''))),
         AdditionalPluginDirectories: NxWorkspace.listOf(Schema.String),
@@ -22,11 +22,11 @@ class Manifest extends Schema.Opaque<Manifest>()(
     }),
 ) {
     static readonly stripBom = (text: string) => text.replace(/^\u{FEFF}/v, '');
-    static readonly fromJson = <S extends Schema.Top>(schema: S) => Schema.String.pipe(Schema.decodeTo(Schema.fromJsonString(schema), SchemaTransformation.transform({ decode: Manifest.stripBom, encode: Function.identity })));
-    static readonly parseIni = flow(Manifest.stripBom, Ini.parse);
-    static readonly Json = Manifest.fromJson(Manifest);
+    static readonly fromJson = <S extends Schema.Top>(schema: S) => Schema.String.pipe(Schema.decodeTo(Schema.fromJsonString(schema), SchemaTransformation.transform({ decode: UnrealDescriptor.stripBom, encode: Function.identity })));
+    static readonly parseIni = flow(UnrealDescriptor.stripBom, Ini.parse);
+    static readonly Json = UnrealDescriptor.fromJson(UnrealDescriptor);
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Manifest };
+export { UnrealDescriptor };

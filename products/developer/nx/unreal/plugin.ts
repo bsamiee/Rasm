@@ -5,8 +5,8 @@ import { Plugin } from '@rasm/nx/plugin';
 import { Traversal } from '@rasm/nx/traversal';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Function, Option, Order, Record, Result, Schema, String, Struct } from 'effect';
-import { Engine } from '#/engine';
-import { Manifest } from '#/manifest';
+import { UnrealDescriptor } from '#/descriptor';
+import { UnrealEngine } from '#/engine';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -18,15 +18,15 @@ interface Descriptor {
     readonly file: string;
     readonly root: string;
     readonly name: string;
-    readonly manifest: Manifest;
-    readonly probe: Effect.Success<ReturnType<typeof Engine.probe>> | undefined;
+    readonly manifest: UnrealDescriptor;
+    readonly probe: Effect.Success<ReturnType<typeof UnrealEngine.probe>> | undefined;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const folders = ({ AdditionalPluginDirectories }: Manifest) => ['Plugins', ...AdditionalPluginDirectories.map(normalizePath)];
+const folders = ({ AdditionalPluginDirectories }: UnrealDescriptor) => ['Plugins', ...AdditionalPluginDirectories.map(normalizePath)];
 const enginesOf = ({ probe }: Descriptor) => probe?.engines ?? [];
-const releases = (loader: Descriptor) => Array.match(enginesOf(loader), { onEmpty: () => Option.toArray(Engine.release(loader.manifest.EngineAssociation)), onNonEmpty: Array.map(Struct.get('version')) });
+const releases = (loader: Descriptor) => Array.match(enginesOf(loader), { onEmpty: () => Option.toArray(UnrealEngine.parseVersion(loader.manifest.EngineAssociation)), onNonEmpty: Array.map(Struct.get('version')) });
 const unique = <A extends string>(items: readonly A[]) => Array.dedupe(items).toSorted();
 const dep = (projects: readonly Descriptor[], target: string): TargetDependencyConfig[] => {
     const names = unique(projects.map(Struct.get('name')));
@@ -46,9 +46,9 @@ const plugin = Plugin({
         const read = yield* Effect.forEach(
             Array.sort(configFiles, Order.String),
             Effect.fnUntraced(function* (file) {
-                const manifest = yield* NxWorkspace.decodeFile(Manifest.Json, file, { root: workspaceRoot });
+                const manifest = yield* NxWorkspace.decodeFile(UnrealDescriptor.Json, file, { root: workspaceRoot });
                 const { dir, name, ext } = posix.parse(file);
-                const probe = ext === '.uproject' ? yield* Engine.probe(join(workspaceRoot, file), manifest.EngineAssociation) : undefined;
+                const probe = ext === '.uproject' ? yield* UnrealEngine.probe(join(workspaceRoot, file), manifest.EngineAssociation) : undefined;
                 return { file, root: dir || '.', name, manifest, probe };
             }),
             { concurrency: 'unbounded' },
@@ -158,17 +158,17 @@ const plugin = Plugin({
             const transitive = Array.intersection(plugins, graph.reachable([descriptor], 'incoming', true));
             const loaders = loadersOf(descriptor);
             const digests = unique(loaders.flatMap(enginesOf).map(Struct.get('digest')));
-            const engines = Array.sort(Array.dedupe([...loaders.flatMap(releases), ...Option.toArray(Engine.release(manifest.EngineVersion))]), Engine.order);
+            const engines = Array.sort(Array.dedupe([...loaders.flatMap(releases), ...Option.toArray(UnrealEngine.parseVersion(manifest.EngineVersion))]), UnrealEngine.order);
             const implicitDependencies = unique(dependencies.map(({ used }) => used.name));
             const modules = isProjectFile ? [] : manifest.Modules;
             const hostTypes = unique(modules.flatMap(({ Type }) => Array.fromNullishOr(Type)));
-            const allowed = Engine.platforms(manifest.SupportedTargetPlatforms);
+            const allowed = UnrealEngine.platforms(manifest.SupportedTargetPlatforms);
             const platforms =
                 modules.length === 0
                     ? allowed
                     : Array.intersection(
                           allowed,
-                          modules.flatMap(({ PlatformAllowList, PlatformDenyList }) => Engine.platforms(PlatformAllowList, PlatformDenyList)),
+                          modules.flatMap(({ PlatformAllowList, PlatformDenyList }) => UnrealEngine.platforms(PlatformAllowList, PlatformDenyList)),
                       );
             const roots = unique(Record.values(manifest.nx.packages).map(Struct.get('root')));
             const native = Struct.pick(installs, roots);
@@ -238,8 +238,8 @@ const plugin = Plugin({
                 },
                 folders: [...roots, ...staged.map(Struct.get('root'))],
                 sources: [DESCRIPTOR_GLOB, ...(isProjectFile ? [] : [pattern]), ...[...roots.flatMap(NxWorkspace.ancestorsOrSelf).map((at) => posix.join(at, 'CMakePresets.json')), ...staged.flatMap(Struct.get('sources')), ...Record.values(native).flatMap(Struct.get('sources'))].map(escapeGlob)],
-                installed: [...[...loaders, ...prefixes.filter((prefix) => roots.includes(prefix.root)).map(Struct.get('loader'))].flatMap(({ probe: held }) => held?.stampFiles ?? []), ...Record.values(native).flatMap(Struct.get('installed'))],
-                environment: Array.dedupe([...Engine.environment, ...Record.values(native).flatMap(Struct.get('environment'))]),
+                installed: [...[...loaders, ...prefixes.filter((prefix) => roots.includes(prefix.root)).map(Struct.get('loader'))].flatMap(({ probe: held }) => held?.externalFiles ?? []), ...Record.values(native).flatMap(Struct.get('installed'))],
+                environment: Array.dedupe([...UnrealEngine.environment, ...Record.values(native).flatMap(Struct.get('environment'))]),
                 edges: roots.map((target): RawProjectGraphDependency => ({ source: root, target, type: DependencyType.implicit })),
             };
         });
