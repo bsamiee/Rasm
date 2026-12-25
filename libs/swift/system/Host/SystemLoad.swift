@@ -1,4 +1,5 @@
 public import Darwin
+internal import IOKit.pwr_mgt
 internal import Files
 internal import Processes
 internal import System
@@ -6,6 +7,28 @@ internal import System
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct SystemLoad: Encodable, Sendable {
+    public enum Advisory: UInt64, CaseIterable, DarwinNotification.State {
+        case bad = 1
+        case ok
+        case great
+
+        public enum Constraint: Hashable, Sendable {
+            case user
+            case battery
+            case thermal
+        }
+
+        public static let notification = DarwinNotification(name: kIOSystemLoadAdvisoryNotifyName)
+
+        public static func constraints() throws(HostError) -> [Constraint: Self] {
+            let query = HostQuery.loadAdvisory
+            let levels: [String: Int] = try unsafe query.decode(query.require(IOCopySystemLoadAdvisoryDetailed()?.takeRetainedValue()))
+            return [.user: kIOSystemLoadAdvisoryUserLevelKey, .battery: kIOSystemLoadAdvisoryBatteryLevelKey, .thermal: kIOSystemLoadAdvisoryThermalLevelKey].compactMapValues { key in
+                levels[key].flatMap { level in UInt64(exactly: level) }.flatMap(Self.init(rawValue:))
+            }
+        }
+    }
+
     public struct Interval: Encodable, Sendable {
         private enum CodingKeys: CodingKey {
             case processorIdle

@@ -9,6 +9,7 @@ public import System
 
 @CaseDescription public enum HostQuery: Hashable, Sendable {
     case sysctl(String)
+    case loadAdvisory
     case loadAverage
     case processorLoad
     case vmStatistics
@@ -52,6 +53,13 @@ extension HostQuery {
         switch answer {
         case let value?: value
         case nil: throw .absent(self)
+        }
+    }
+
+    func decode<Value>(_ answer: Any) throws(HostError) -> Value {
+        switch answer as? Value {
+        case let value?: value
+        case nil: throw .mistyped(self, CFGetTypeID(answer as CFTypeRef))
         }
     }
 
