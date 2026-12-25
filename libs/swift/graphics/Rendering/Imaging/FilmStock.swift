@@ -14,7 +14,7 @@ public struct FilmStock: Equatable, Sendable {
         try RenderingError.require(table.storageMode == .shared, .parameters)
         let stride = table.width * MemoryLayout<SIMD4<Float>>.stride
         var texels = Data(count: stride * table.height)
-        texels.withUnsafeMutableBytes { bytes in
+        unsafe texels.withUnsafeMutableBytes { bytes in
             unsafe table.getBytes(bytes.baseAddress!, bytesPerRow: stride, from: MTLRegionMake2D(0, 0, table.width, table.height), mipmapLevel: 0)
         }
         self.texels = texels
@@ -23,8 +23,9 @@ public struct FilmStock: Equatable, Sendable {
     public static func developed(_ process: FilmProcess, measured stocks: [MeasuredFilm] = [], into table: any MTLTexture) throws(RenderingError) -> Pass {
         try requireTable(table)
         try RenderingError.require([process.camera, process.print].count { $0 == .measured } == stocks.count, .parameters)
-        let records = withUnsafeBytes(of: process) { unsafe Array($0) } + stocks.flatMap { stock in withUnsafeBytes(of: stock) { unsafe Array($0) } }
-        return ImageGPU.kernel("film_tables", into: table, reading: [], buffers: [.bytes(records)])
+        let record: [UInt8] = withUnsafeBytes(of: process) { unsafe Array($0) }
+        let layers: [UInt8] = stocks.withUnsafeBytes { unsafe Array($0) }
+        return ImageGPU.kernel("film_tables", into: table, reading: [], buffers: [.bytes(record + layers)])
     }
 
     static func requireTable(_ table: any MTLTexture) throws(RenderingError) {

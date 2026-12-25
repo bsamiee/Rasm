@@ -42,7 +42,7 @@ public enum ImageEdges: Sendable {
             }
         let resolved = EdgeResponseParameters(strongest: strongest, gain: gain)
         switch (operators.first, UInt32(exactly: operators.count)) {
-        case (let first?, let count?) where first.tile != nil && operators.count <= ConvolutionEdgeParameters.filterLimit && operators.dropFirst().allSatisfy(first.sharesWindow):
+        case (let first?, let count?) where first.tile != nil && operators.reduce(0, { $0 + $1.weights.count }) <= Convolution.tapLimit && operators.dropFirst().allSatisfy(first.sharesWindow):
             let record = ConvolutionEdgeParameters(window: first.window, response: resolved, count: count)
             let weights = try target.device.buffer(copying: operators.flatMap(\.weights).span)
             return [try first.sweep(weights: weights, into: target, reading: source, function: "convolution_edges", parameters: .value(record))]

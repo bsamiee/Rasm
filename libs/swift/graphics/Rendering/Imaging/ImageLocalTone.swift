@@ -93,17 +93,19 @@ public struct ImageLocalTone: Sendable {
                 "airlight", into: sky, reading: [source], buffers: [.value(haze.measurement)],
                 grid: .threadgroups(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: sky.width, height: sky.height, depth: 1)))
         }
-        let veiled = try haze.map { haze throws(RenderingError) in try haze.shares(like: target) } ?? (nil, [])
+        let veiled: (texture: (any MTLTexture)?, passes: [Pass]) = try haze.map { haze throws(RenderingError) in try haze.shares(like: target) } ?? (texture: nil, passes: [])
         let reduced = (1..<levels).map { level in ImageGPU.kernel("local_tone_reduce", into: fields[level], reading: [fields[level - 1]]) }
         let collapsed = (1...levels).reversed().map { level in
             let coarser = min(level, levels - 1)
             return ImageGPU.kernel(
                 "local_tone_collapse", into: changes[level - 1], reading: [fields[level - 1], fields[coarser], level == levels ? source : changes[coarser]], buffers: [record(at: level)])
         }
-        let pyramid =
+        let pyramid: [Pass] =
             shaped || measured ? [ImageGPU.kernel("local_tone_fields", into: fields[0], reading: [source, sky], buffers: [record(at: 1)], grid: .threads(sizes[0]))] + reduced : []
-        let slots = [target, source, shaped ? fields[0] : nil, shaped ? changes[0] : nil, measured ? fields[veil - 1] : nil, sky, veiled.texture]
-        return breathed + veiled.passes + pyramid + (shaped ? collapsed : []) + [Pass("local_tone", bindings: Pass.bindings(slots, buffers: [record(at: 0)]), library: .rendering)]
+        let slots: [(any MTLTexture)?] = [target, source, shaped ? fields[0] : nil, shaped ? changes[0] : nil, measured ? fields[veil - 1] : nil, sky, veiled.texture]
+        let toned = Pass("local_tone", bindings: Pass.bindings(slots, buffers: [record(at: 0)]), library: .rendering)
+        let stages: [[Pass]] = [breathed, veiled.passes, pyramid, shaped ? collapsed : [], [toned]]
+        return stages.flatMap(\.self)
     }
 }
 

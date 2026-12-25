@@ -26,8 +26,8 @@ let package = Package(
             name: "MetalBenchmarks",
             dependencies: [
                 .product(name: "Benchmark", package: "benchmark"), .product(name: "BenchmarkSupport", package: "BenchmarkSupport"), .product(name: "Effects", package: workspaceIdentity),
-                .product(name: "EffectsLayout", package: workspaceIdentity), .product(name: "Rendering", package: workspaceIdentity), .product(name: "ShadingLayout", package: workspaceIdentity),
-                .product(name: "VectorLayout", package: workspaceIdentity)
+                .product(name: "EffectsLayout", package: workspaceIdentity), .product(name: "Rendering", package: workspaceIdentity), .product(name: "SchedulingLayout", package: workspaceIdentity),
+                .product(name: "ShadingLayout", package: workspaceIdentity), .product(name: "VectorLayout", package: workspaceIdentity)
             ], path: "Benchmarks/MetalBenchmarks",
             swiftSettings: [.defaults, .unsafeFlags(["-Xcc", "-std=c2y", "-warn-soft-deprecated", "-Xfrontend", "-warn-long-expression-type-checking-scopes", "-Xfrontend", "1000"])],
             linkerSettings: [.unsafeFlags(["-Xlinker", "-fatal_warnings"]), .linkedFramework("Metal"), .linkedFramework("MetalFX"), .linkedFramework("CoreGraphics")],

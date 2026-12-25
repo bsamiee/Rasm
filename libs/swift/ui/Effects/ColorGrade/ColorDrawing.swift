@@ -90,14 +90,14 @@ extension ColorEffect {
     public func encode(
         source: any MTLTexture, image _: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
-        let drawing = isEnabled(context: context, budget: budget) ? drawing(in: context.size(of: destination), context: context) : .unchanged
-        switch (drawing.isUnchanged, drawing.view.share) {
-        case (true, _): try EffectDraw.unchanged.encode(source: source, destination: destination, context: context, into: &graph)
-        case (false, 1...): try drawing.encode(source: source, destination: destination, context: context, session: session, into: &graph)
-        case (false, let share):
-            let whole = ColorDrawing(drawing.function.name, in: drawing.view.space, steps: drawing.steps)
-            try Limited(base: StatedColor(drawing: whole), limit: EffectLimit(mix: Double(share))).encode(
-                source: source, destination: destination, context: context, budget: budget, session: session, into: &graph)
+        let stated: ColorDrawing = isEnabled(context: context, budget: budget) ? drawing(in: context.size(of: destination), context: context) : ColorDrawing.unchanged
+        switch stated.view.share {
+        case _ where stated.isUnchanged: try EffectDraw.unchanged.encode(source: source, destination: destination, context: context, into: &graph)
+        case 1...: try stated.encode(source: source, destination: destination, context: context, session: session, into: &graph)
+        case let share:
+            let whole = ColorDrawing(stated.function.name, in: stated.view.space, steps: stated.steps)
+            let blended: Limited<StatedColor> = Limited(base: StatedColor(drawing: whole), limit: EffectLimit(mix: Double(share)))
+            try blended.encode(source: source, destination: destination, context: context, budget: budget, session: session, into: &graph)
         }
     }
 }

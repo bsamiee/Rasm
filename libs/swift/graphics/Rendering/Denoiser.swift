@@ -298,7 +298,7 @@ private final class DenoiserHandle: Sendable {
 
     @unsafe private init?(handle: UnsafeMutableRawPointer) {
         func symbol<Function>(_ name: String, as type: Function.Type = Function.self) -> Function? { unsafe dlsym(handle, name).map { address in unsafe unsafeBitCast(address, to: type) } }
-        switch unsafe symbol("metal_denoiser_interface_digest", as: (@convention(c) () -> UInt64).self)?() {
+        switch symbol("metal_denoiser_interface_digest", as: (@convention(c) () -> UInt64).self)?() {
         case denoisingInterfaceDigest: ()
         default: return nil
         }

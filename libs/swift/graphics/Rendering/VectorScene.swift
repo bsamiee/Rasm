@@ -166,10 +166,10 @@ private final class VectorArrangement: Sendable {
 
     init(view: VectorView, records: VectorRecords) {
         var storage = VectorStorage()
-        placements = Array(unsafeUninitializedCapacity: records.shapes.count) { buffer, count in
-            unsafe records.shapes.withUnsafeBufferPointer { shapes in
-                unsafe records.strokes.withUnsafeBufferPointer { strokes in
-                    storage = unsafe shapes.indices.reduce(VectorStorage()) { before, index in
+        placements = unsafe Array(unsafeUninitializedCapacity: records.shapes.count) { buffer, count in
+            records.shapes.withUnsafeBufferPointer { shapes in
+                records.strokes.withUnsafeBufferPointer { strokes in
+                    storage = shapes.indices.reduce(VectorStorage()) { before, index in
                         unsafe vector_arranged(view, shapes.baseAddress, strokes.baseAddress, buffer.baseAddress, before, UInt32(index))
                     }
                 }
@@ -274,7 +274,7 @@ public struct VectorSceneBuffers: Sendable {
 
     public func distances(toPathAt position: Int, within reach: Float, into target: any MTLTexture) throws(RenderingError) -> Pass {
         try RenderingError.require(target.width == scene.view.width && target.height == scene.view.height, .matchingExtent)
-        try RenderingError.require(scene.pathIndices.indices.contains(position) && reach.isFinite && reach >= 0, .parameters)
+        try RenderingError.require(scene.pathIndices.indices.contains(position) && reach >= 0 && reach <= Float(scene.view.tileSize * UInt32(vector_ring_limit)), .parameters)
         let shape: [Pass.Binding: Pass.Argument] = [
             .texture(0): .texture(target), .buffer(0): .buffer(paint.view), .buffer(1): .buffer(paint.shapes), .buffer(2): .buffer(outlines.placements), .buffer(3): .buffer(outlines.tiles),
             .buffer(4): .buffer(outlines.segments), .buffer(5): .value(VectorDistanceRequest(shape: scene.records.bodies[position], reach: reach))
@@ -330,7 +330,7 @@ actor VectorPreparation {
         default:
             let records = scene.records
             let storage = scene.arrangement.storage
-            try RenderingError.require(vector_drawable(scene.view, storage), .parameters)
+            try RenderingError.require(vector_drawable(scene.view, storage) && records.contours.allSatisfy { $0.curveCount <= vector_contour_limit }, .parameters)
             func pipeline(_ name: String) async throws(RenderingError) -> any MTLComputePipelineState {
                 try await library.pipeline(for: ComputeRequest(name))
             }

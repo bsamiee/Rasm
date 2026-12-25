@@ -233,10 +233,11 @@ extension ImageColorStep {
     // --- [QUANTIZATION]
 
     public static func quantized(_ record: QuantizationParameters, thresholds: (any MTLTexture)? = nil) throws(RenderingError) -> Self {
-        let stored = record.amount != 0 && (record.dither.source == .screen || record.dither.source == .masks)
-        try RenderingError.require(
-            (1...65_535).contains(record.maxCode) && record.amount.isFinite && record.amount >= 0 && (0...1).contains(record.evenness) && (0...1).contains(record.keptHue)
-                && (record.dither.cell == 0 || (1...256).contains(record.dither.cell)) && (!stored || thresholds != nil), .parameters)
+        let stored: [ThresholdSource] = record.amount == 0 ? [] : [.screen, .masks]
+        let shares: [Float] = [record.evenness, record.keptHue]
+        try RenderingError.require((1...65_535).contains(record.maxCode) && record.amount.isFinite && record.amount >= 0, .parameters)
+        try RenderingError.require(shares.allSatisfy { (0...1).contains($0) } && (record.dither.cell == 0 || (1...256).contains(record.dither.cell)), .parameters)
+        try RenderingError.require(thresholds != nil || !stored.contains(record.dither.source), .parameters)
         return Self(record, attaching: [(\.dither.thresholds, thresholds)])
     }
 
@@ -257,8 +258,7 @@ extension ImageColorStep {
     }
 
     public static func damage(_ record: PictureDamage, marks: [FilmMarks]) throws(RenderingError) -> Self {
-        let limit = Int(FilmDamageLimit.populations.rawValue)
-        try RenderingError.require(marks.count <= limit, .capacity(marks.count, limit: limit))
+        try record.damage.requireDrawable(marks)
         var counted = record
         counted.damage.populations = UInt32(marks.count)
         return Self(
@@ -267,7 +267,11 @@ extension ImageColorStep {
 
     public static func burn(_ record: FilmBurn) -> Self { Self(record) }
 
-    public static func flicker(stops: any MTLTexture) -> Self { Self(FlickerGain(), attaching: [(\.stops, stops)]) }
+    public static func flicker(stops: any MTLTexture) throws(RenderingError) -> Self {
+        try RenderingError.require(stops.pixelFormat == .r32Float, .pixelFormat(stops.pixelFormat))
+        try RenderingError.require(stops.width == 1 && stops.height == 1, .matchingExtent)
+        return Self(FlickerGain(), attaching: [(\.stops, stops)])
+    }
 
     // --- [LIGHT]
 

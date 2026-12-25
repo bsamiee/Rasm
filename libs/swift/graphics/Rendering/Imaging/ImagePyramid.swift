@@ -56,5 +56,5 @@ public enum ImagePyramid: Sendable {
 }
 
 extension MTLPixelFormat {
-    package var isDepth: Bool { [.depth16Unorm, .depth24Unorm_stencil8, .depth32Float, .depth32Float_stencil8].contains(self) }
+    package var isDepth: Bool { [.depth16Unorm, .depth32Float, .depth32Float_stencil8].contains(self) }
 }

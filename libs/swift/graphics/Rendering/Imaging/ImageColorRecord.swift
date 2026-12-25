@@ -249,7 +249,7 @@ extension SeedParameters {
     }
 }
 
-extension PackedFloat3 { fileprivate init(_ value: SIMD3<Float>) { self.init(x: value.x, y: value.y, z: value.z) } }
+extension PackedFloat3 { init(_ value: SIMD3<Float>) { self.init(x: value.x, y: value.y, z: value.z) } }
 
 extension PackedFloat4x4 { fileprivate static let identity = Self(rows: (SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(0, 0, 0, 1))) }
 
