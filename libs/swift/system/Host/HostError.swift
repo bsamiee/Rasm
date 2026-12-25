@@ -8,6 +8,9 @@ public import System
 // --- [TYPES] ---------------------------------------------------------------------------
 
 @CaseDescription public enum HostQuery: Hashable, Sendable {
+    case audioOutput
+    case audioProcesses
+    case batteryPower
     case sysctl(String)
     case loadAdvisory
     case loadAverage
@@ -34,6 +37,7 @@ public import System
 
 @CasePathable @DomainError public enum HostError: Hashable {
     case absent(HostQuery)
+    case audio(HostQuery, AudioStatus)
     case unsupported(HostQuery)
     case size(HostQuery, expected: Int, read: Int)
     case mistyped(HostQuery, CFTypeID)
