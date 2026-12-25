@@ -180,17 +180,18 @@ class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand:
     injectTraceContext(): Effect.Effect<CloudEvent<T>> {
         return Effect.gen({ self: this }, function* () {
             const [enabled, disabled, current, baggage] = yield* Effect.all([References.TracerEnabled, Tracer.DisablePropagation, Effect.option(Effect.currentParentSpan), HttpTraceContext.CurrentBaggage]);
+            const sender = Option.filter(current, () => enabled && !disabled);
+            const traceparent = Option.flatMap(sender, (span) => Headers.get(HttpTraceContext.toHeaders(span), 'traceparent'));
             const spans = Array.unfold(
-                enabled && !disabled ? current : Option.none(),
+                sender,
                 Option.map((span) => [span, span._tag === 'Span' ? span.parent : Option.none()]),
             );
-            const sender = Array.findFirst(spans, ({ annotations }) => !Context.get(annotations, Tracer.DisablePropagation));
             const traceState = Option.flatMap(Array.last(spans), ({ annotations }) => Context.get(annotations, CloudEvent.TraceState));
             const extensions = {
-                ...(Option.isSome(sender) ? Struct.omit(this.extensions, ['tracestate']) : this.extensions),
+                ...(Option.isSome(traceparent) ? Struct.omit(this.extensions, ['tracestate']) : this.extensions),
                 ...Record.getSomes({
-                    traceparent: Option.map(sender, ({ traceId, spanId, sampled }) => `00-${traceId.padStart(32, '0')}-${spanId.padStart(16, '0')}-${sampled ? '01' : '00'}`),
-                    tracestate: Option.andThen(sender, Option.filter(traceState, isNonEmptyText)),
+                    traceparent,
+                    tracestate: Option.andThen(traceparent, Option.filter(traceState, isNonEmptyText)),
                     baggage: Option.liftPredicate(HttpTraceContext.baggageToHeader(baggage), (header) => !disabled && header !== ''),
                 }),
             };

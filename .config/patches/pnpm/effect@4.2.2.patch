@@ -61,3 +61,16 @@ index 8674590..bdc5f06 100644
    return SchemaAST.isPattern(regExp, {
      toJsonSchema: () => canExport ? {
        pattern: flags.endsWith("y") ? `^(?:${source})` : source
+diff --git a/dist/http/HttpTraceContext.d.ts b/dist/http/HttpTraceContext.d.ts
+index e447d98..ec64dd0 100644
+--- a/dist/http/HttpTraceContext.d.ts
++++ b/dist/http/HttpTraceContext.d.ts
+@@ -46,7 +46,7 @@ export interface FromHeaders {
+  * @category encoding
+  * @since 4.0.0
+  */
+-export declare const toHeaders: (span: Tracer.Span) => Headers.Headers;
++export declare const toHeaders: (span: Tracer.AnySpan) => Headers.Headers;
+ /**
+  * Decodes an external span safely from HTTP trace propagation headers.
+  *
