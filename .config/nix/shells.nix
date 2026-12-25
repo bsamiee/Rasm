@@ -514,7 +514,6 @@
           setup = [
             {
               name = "machine-id";
-              runs_on = "sandbox";
               check = ''cmp -s "$HOME/.local/state/machine-id" /etc/machine-id'';
               run = ''
                 set -eu
@@ -527,12 +526,15 @@
           ensure = [
             {
               name = "browser-libraries";
-              runs_on = "sandbox";
               check = "dpkg -s gstreamer1.0-libav >/dev/null 2>&1";
               run = "flakenv exec -- playwright install-deps webkit";
             }
             {
               name = "codegen";
+              runs_on = [
+                "sandbox"
+                "host"
+              ];
               key_files = [
                 "infra/Pulumi.json"
                 "**/codegen.ts"
@@ -542,6 +544,10 @@
             }
             {
               name = "assets";
+              runs_on = [
+                "sandbox"
+                "host"
+              ];
               check = "test -e ../Rasm-Assets/fonts/perso-arabic/corpus.toml";
               run = ''
                 set -eu
@@ -552,7 +558,6 @@
             }
             {
               name = "rhino";
-              runs_on = "sandbox";
               timeout_seconds = 900;
               check = "dpkg -s rhino3d rhino-compute aspnetcore-runtime-10.0 >/dev/null 2>&1";
               run = ''

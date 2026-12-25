@@ -225,8 +225,10 @@ Files cross by Git's rules:
 - Sandboxes keep the disk of their creation, so a need of every sandbox is an `[[ensure]]` step, reaching old ones at their next command
 - Each toolchain with a lockfile gets one step (`pnpm`, `uv`, a folder's own), keyed by that lock and a digest of its setup scripts
 - Lock moves rerun their own install, and a Forge move reruns `tools` alone
-- Rows for a sandbox alone (mounts, kernel settings, Nix, apt packages) state `runs_on = "sandbox"`, the members that run them
-- Steps and services run in sandboxes alone, as no machine holding a checkout serves a routed command itself
+- Rows run on a host only where they name it, `runs_on = ["sandbox", "host"]`, and one that states nothing is a sandbox's alone
+- Forge names the host on a definition's rows only where every `ensure` row a repository states names it, so a host prepares a workspace in full
+- Steps `codegen` and `assets` name the host, and `browser-libraries` and `rhino` install apt packages ogden lacks, so no row of Rasm's names it
+- Host forms of `browser-libraries` and `rhino` open ogden's turn for Rasm's commands, and until then its sandboxes serve them alone
 - Step `machine-id` binds a sandbox's first machine id over each later machine's, as Nx names its task database by that id
 - Toolchains of a shell state its package stores, build folder, lockfiles, variables, warm-up and split options, and Forge writes the steps
 - `devSandbox.sysctl` states kernel settings of each boot: `kernel.perf_event_paranoid` for `nx bench`, `kernel.yama.ptrace_scope` for attaching tests
