@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import plugin from '@rasm/nx-typescript';
 import { build } from '@rasm/nx-typescript/executors/build/executor';
+import { runCommands } from '@rasm/nx/executors/run/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
@@ -198,4 +199,19 @@ it('hashes the files Knip reads, and no file of a framework Knip never loads', a
     const { files } = await workspace.planned({ graph, target: 'check--knip', project: 'root' });
 
     expect(files.toSorted()).toStrictEqual(['.config/knip.json', '.github/workflows/ci.yml', 'libs/lib/index.ts', 'libs/lib/package.json', 'package-lock.json', 'package.json']);
+});
+
+it('lets Knip load a configuration through a CommonJS package that holds the source of a module as text', async ({ workspace }) => {
+    const graph = await workspace
+        .install(Workspace.typescript, ...['knip', 'vitest'].map((name) => new URL('../package.json', import.meta.resolve(name)).href))
+        .write({
+            ...ROOT,
+            'package.json': '{ "name": "root", "type": "module", "scripts": { "test": "vitest run" }, "devDependencies": { "runtime": "1.0.0", "vitest": "1.0.0" } }',
+            'node_modules/runtime/package.json': '{ "name": "runtime", "version": "1.0.0" }',
+            'node_modules/runtime/index.js': "const from = (loaded) => Object.assign(Object.create(Object.getPrototypeOf(loaded)), loaded.__esModule ? {} : { default: loaded });\nexports.folder = from(require('node:path')).default.join('a', 'b');\nexports.worker = `\nexport default {};\n`;\n",
+            'vitest.config.ts': "import { folder } from 'runtime';\n\nexport default { test: { dir: folder } };\n",
+        })
+        .graph(plugin, {});
+
+    await expect(workspace.execute(runCommands, { graph, project: 'root', target: 'check--knip' })).resolves.toMatchObject({ success: true });
 });

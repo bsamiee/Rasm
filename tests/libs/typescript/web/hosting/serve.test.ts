@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { layerNodeHttp } from '@effect/platform-node/NodeHttpClient';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
@@ -163,7 +164,7 @@ it.layer(Layer.merge(layerNodeHttp, layer), { excludeTestServices: true, timeout
                 [200, '<form method="post">'],
             ];
             assert.deepStrictEqual(yield* answers, expected);
-            yield* FileSystem.FileSystem.use((files) => Effect.flatMap(DateTime.now, (now) => files.utimes(join(root, 'server/main.ts'), DateTime.toDateUtc(now), DateTime.toDateUtc(now))));
+            yield* FileSystem.FileSystem.use((files) => Effect.flatMap(DateTime.now, (now) => files.utimes(fileURLToPath(import.meta.resolve('#/drawing/server/main')), DateTime.toDateUtc(now), DateTime.toDateUtc(now))));
             assert.deepStrictEqual(yield* answers, expected);
         }),
     );

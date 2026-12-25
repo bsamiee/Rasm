@@ -327,7 +327,7 @@ const plugin = Plugin({
                             technology: 'knip',
                             target: {
                                 executor: context.nxExecutor('run'),
-                                options: { commands: [['knip', ...Array.fromNullishOr(context.options.knipConfig).flatMap((at) => ['--config', at])]] },
+                                options: { env: { JITI_TRY_NATIVE: 'true' }, commands: [['knip', ...Array.fromNullishOr(context.options.knipConfig).flatMap((at) => ['--config', at])]] },
                                 dependsOn: [...(generating.length > 0 ? [{ projects: generating, target: codegen }] : []), ...(declaring.length > 0 ? [{ projects: declaring, target: targetName('build') }] : [])],
                                 cache: true,
                                 inputs: [
