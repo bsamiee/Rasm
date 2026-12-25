@@ -65,7 +65,7 @@ const make = Effect.fnUntraced(function* (focused: () => Renderable | null) {
     const lanes = new Map<number, Semaphore.Semaphore>();
     const restack = (change: (entries: readonly Entry[]) => readonly Entry[]) => {
         registry.update(stack, change);
-        registry.set(Keyboard.floor, Option.match(topDialog(registry.get(stack)), { onNone: () => 0, onSome: ({ id }) => id }));
+        registry.set(Keyboard.minimumScope, Option.match(topDialog(registry.get(stack)), { onNone: () => 0, onSome: ({ id }) => id }));
     };
     return {
         open: Effect.fn('TuiOverlay.open')(function* <A, P, E, R = never>({ content, props, resolve, close, kind = 'dialog', placement = Placement.cases.Aligned.make({}), box, lane }: Request<A, P, E, R>) {
@@ -126,7 +126,7 @@ const trapFocus = Mount.make('@rasm/tui/Overlay/TrapFocus', { args: { id: Schema
         const beneath = (target: BaseRenderable) => position(target) < position(node);
         const reclaim = (target: Renderable | null, previous: Renderable | null) =>
             Array.fromNullishOr(target)
-                .filter((stray) => registry.get(Keyboard.floor) === id && beneath(stray))
+                .filter((stray) => registry.get(Keyboard.minimumScope) === id && beneath(stray))
                 .forEach((stray) => (previous === null || previous.isDestroyed || beneath(previous) ? stray.blur() : previous.focus()));
         yield* Effect.acquireRelease(
             Effect.sync(() => {
@@ -145,10 +145,10 @@ const Panel = Component.provide(
         update: ($, message) => Message.match(message, { Measured: ({ size }) => size, Answered: ({ answer }) => $.run(answerOverlay.make({ answer })) }),
         subscriptions: ({ props }) => [UndefinedOr.map(props.entry.close, (close) => TuiKeymap.subscribe([{ on: 'dismiss', message: Message.Answered({ answer: close('escape-key') }) }], 'fallback'))],
         view: (h, size) => {
-            const { viewport, area } = h.reads;
+            const { viewport, safeArea } = h.reads;
             const { entry, ground, focused } = h.props;
             const theme = TuiTheme.from(h.reads).on(ground);
-            const inner = theme.bounds(area);
+            const inner = theme.bounds(safeArea);
             const maxWidth = Math.min(theme.measure, inner.width);
             const framed = UndefinedOr.match(entry.box, { onUndefined: () => ({ maxWidth: inner.width }), onDefined: ({ wide, ...caption }) => ({ ...theme.box({ ...caption, focused, maxWidth }), ...theme.inset('inset'), width: wide === true ? maxWidth : undefined }) });
             const content = h.box.style({ ...framed, maxHeight: inner.height, flexDirection: 'column' }).children(TuiTheme.Surface(h, { props: { ground }, view: () => entry.draw(h) }));
@@ -206,7 +206,7 @@ class TuiOverlay extends Context.Service<TuiOverlay, Effect.Success<ReturnType<t
             const top = topDialog(entries);
             const layers = entries.filter(({ kind }) => kind !== 'toast');
             const beneath = layers.filter(({ id }) => Option.exists(top, (dialog) => id < dialog.id));
-            const panel = (entry: Entry) => Panel(h, { key: String(entry.id), props: { entry, ground: Array.getUnsafe(literals, Math.min(entries.indexOf(entry), literals.length - 1)), focused: Option.contains(top, entry) } });
+            const panel = (entry: Entry) => Panel(h, { key: String(entry.id), props: { entry, ground: Array.getUnsafe(literals, Number.clamp(layers.indexOf(entry), { minimum: 0, maximum: literals.length - 1 })), focused: Option.contains(top, entry) } });
             const cover = ({ close, kind }: Entry) =>
                 h.box
                     .key(kind)

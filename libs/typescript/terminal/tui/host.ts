@@ -64,7 +64,7 @@ class TuiHost extends Context.Service<TuiHost, { readonly renderer: CliRenderer;
             Effect.gen(function* () {
                 const registry = yield* AtomRegistry.AtomRegistry;
                 const engine = yield* Effect.sync(() => keymap(renderer));
-                const follow = Effect.sync(() => registry.set(Keyboard.typing, renderer.currentFocusedEditor !== null));
+                const follow = Effect.sync(() => registry.set(Keyboard.isTyping, renderer.currentFocusedEditor !== null));
                 yield* Effect.acquireRelease(
                     Effect.sync(() => registerBaseLayoutFallback(engine)),
                     (detach) => Effect.sync(detach),
@@ -121,7 +121,7 @@ class TuiHost extends Context.Service<TuiHost, { readonly renderer: CliRenderer;
                     (opened) => Effect.sync(() => opened.cleanup()),
                 );
                 registry.set(Keyboard.press, (key) => {
-                    registry.set(Keyboard.typing, key.editable);
+                    registry.set(Keyboard.isTyping, key.editable);
                     return host.press(key.key, key).defaultPrevented;
                 });
                 return surroundings(keymap, options, { size: { width, height }, focused: Function.constNull });

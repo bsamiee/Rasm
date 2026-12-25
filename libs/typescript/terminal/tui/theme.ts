@@ -61,7 +61,7 @@ interface Style {
 type Settings = Pick<NonNullable<Parameters<typeof ColorScheme.derive>[0]>, 'canvas' | 'tones' | 'variant' | 'contrast' | 'levels' | 'steps' | 'distinction'> & { readonly [Name in keyof Style]?: Style[Name] | undefined } & { readonly mode?: ThemeMode | undefined };
 
 class TuiTheme extends Data.Class<Style & { readonly scheme: ColorScheme; readonly mode: ThemeMode; readonly background: Color; readonly terminal: Option.Option<Terminal>; readonly aspect: number; readonly ground: Ground; readonly widthMethod: WidthMethod; readonly syntaxStyle: Option.Option<SyntaxStyle> }> {
-    readonly #painted = new Map<string, RGBA>();
+    readonly #resolvedColors = new Map<string, RGBA>();
 
     readonly #grounds = new Map<Ground, TuiTheme>();
 
@@ -137,7 +137,7 @@ class TuiTheme extends Data.Class<Style & { readonly scheme: ColorScheme; readon
         const chosen = yield* Ref.make(initial);
         const detected = yield* Ref.make<Parameters<typeof TuiTheme.of>[0]>({});
         const detect = Ref.get(chosen).pipe(Effect.flatMap((theme) => (theme instanceof TuiTheme ? Effect.void : Effect.flatMap(TuiTheme.#detect(renderer), (terminal) => Ref.set(detected, terminal)))));
-        const styled = Effect.gen(function* () {
+        const themeWithSyntax = Effect.gen(function* () {
             const [given, terminal] = yield* Effect.all([Ref.get(chosen), Ref.get(detected)]);
             const settings = Predicate.isFunction(given) ? given(yield* Effect.fromResult(TuiTheme.of(terminal))) : given;
             const theme = settings instanceof TuiTheme ? settings : yield* Effect.fromResult(TuiTheme.of({ ...terminal, ...settings, mode: settings.mode ?? terminal?.mode }));
@@ -148,7 +148,7 @@ class TuiTheme extends Data.Class<Style & { readonly scheme: ColorScheme; readon
             return new TuiTheme({ ...theme, syntaxStyle: Option.some(syntaxStyle), widthMethod: renderer.widthMethod });
         });
         yield* Effect.ignore(detect, { log: true });
-        const current = yield* ScopedRef.fromAcquire(styled);
+        const current = yield* ScopedRef.fromAcquire(themeWithSyntax);
         const publish = Effect.sync(() => {
             const theme = ScopedRef.getUnsafe(current);
             registry.set(TuiTheme.#current, theme);
@@ -156,7 +156,7 @@ class TuiTheme extends Data.Class<Style & { readonly scheme: ColorScheme; readon
             const { selectionBg, selectionFg } = Option.isSome(theme.terminal) ? theme.paint({ selectionBg: 'accent-tint-pressed', selectionFg: 'neutral-text' }) : { selectionBg: undefined, selectionFg: undefined };
             renderer.setSelectionColors(selectionBg, selectionFg);
         });
-        const refresh = current.pipe(ScopedRef.set(styled), Effect.andThen(publish));
+        const refresh = current.pipe(ScopedRef.set(themeWithSyntax), Effect.andThen(publish));
         yield* publish;
         return { refresh: detect.pipe(Effect.andThen(refresh), Effect.ignore({ log: true })), setTheme: (theme: typeof initial) => Effect.flatMap(Ref.getAndSet(chosen, theme), (previous) => Effect.onError(refresh, () => Ref.set(chosen, previous))) };
     });
@@ -169,13 +169,13 @@ class TuiTheme extends Data.Class<Style & { readonly scheme: ColorScheme; readon
         return ground === this.ground ? this : this.#grounds.getOrInsertComputed(ground, () => new TuiTheme({ ...this, ground }));
     }
 
-    raised(): TuiTheme {
+    onNextGround(): TuiTheme {
         const { literals } = ColorScheme.Ground;
         return this.on(literals[literals.indexOf(this.ground) + 1] ?? this.ground);
     }
 
     #solved(token: string, pair: AdaptiveColor): RGBA {
-        return this.#painted.getOrInsertComputed(token, () =>
+        return this.#resolvedColors.getOrInsertComputed(token, () =>
             Option.match(this.terminal, {
                 onNone: () => (Option.isSome(this.scheme.level(token)) ? RGBA.defaultForeground() : RGBA.defaultBackground()),
                 onSome: (terminal) => TuiTheme.#rgba(terminal.quantize(pair[this.mode], { background: terminal.quantize(this.scheme.colors[this.ground][this.mode]).color, level: Option.getOrUndefined(this.scheme.level(token)), separation: Option.getOrUndefined(this.scheme.separation(token, this.ground)) })),
@@ -282,7 +282,7 @@ class TuiTheme extends Data.Class<Style & { readonly scheme: ColorScheme; readon
     }
 
     field(): OpenTui.TagStyleMap['input'] & OpenTui.TagStyleMap['textarea'] {
-        const control = this.raised();
+        const control = this.onNextGround();
         return { ...control.paint({ focusedBackgroundColor: 'neutral-tint', textColor: 'neutral-text', focusedTextColor: 'neutral-text', placeholderColor: 'muted', cursorColor: 'accent-text', selectionBg: 'accent-tint-pressed', selectionFg: 'neutral-text' }), backgroundColor: this.color(control.ground) };
     }
 

@@ -9,16 +9,16 @@ import { KeyHints } from '#/widgets/key-hints';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Pane = Schema.Struct({ title: Schema.optional(Schema.String), toggle: Schema.optional(Schema.String), grow: Schema.optional(Schema.Finite), hidden: Schema.optional(Schema.Boolean) });
+const Pane = Schema.Struct({ title: Schema.optional(Schema.String), toggleKey: Schema.optional(Schema.String), grow: Schema.optional(Schema.Finite), hidden: Schema.optional(Schema.Boolean) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const defineAppShell = <const Names extends Array.NonEmptyReadonlyArray<string>>(names: Names) => {
-    const Name = Schema.Literals(names);
+const defineAppShell = <const Names extends Array.NonEmptyReadonlyArray<string>>(names: Names & ([Extract<Names[number], 'header' | 'status'>] extends [never] ? unknown : { readonly 'the shell itself draws header and status': never })) => {
+    const Name = Schema.Literals<Names>(names);
     const Event = UiSchema.TaggedEnum({ Focused: { pane: Name }, Toggled: { pane: Name } });
-    const Props = Schema.Struct({ title: Schema.String, subtitle: Schema.optional(Schema.String), focus: Name, panes: Schema.optional(Schema.Record(Name, Schema.optional(Pane))), narrow: Schema.optional(Schema.Int), bars: Schema.optional(ColorScheme.Ground) });
+    const Props = Schema.Struct({ title: Schema.String, subtitle: Schema.optional(Schema.String), focus: Name, panes: Schema.optional(Schema.Record(Name, Schema.optional(Pane))), breakpoint: Schema.optional(Schema.Int), barGround: Schema.optional(ColorScheme.Ground) });
     const outlet = (name: Names[number] | 'header' | 'status'): View.Outlet => ({ _tag: 'Outlet', name });
-    const arrange = ({ focus, panes }: (typeof Props)['Type']) => {
+    const paneLayout = ({ focus, panes }: (typeof Props)['Type']) => {
         const all = names.map((name: Names[number]) => {
             const pane: typeof Pane.Type | undefined = panes?.[name];
             return { name, ...pane };
@@ -38,33 +38,33 @@ const defineAppShell = <const Names extends Array.NonEmptyReadonlyArray<string>>
         init: () => null,
         update: ($, event) => $.emit(event),
         onPropsChange: (props) => {
-            const { focused } = arrange(props);
+            const { focused } = paneLayout(props);
             return focused === props.focus ? undefined : Event.Focused({ pane: focused });
         },
         subscriptions: ({ props }) => {
-            const { all, shown, focused } = arrange(props);
+            const { all, shown, focused } = paneLayout(props);
             return [
                 Array.isReadonlyArrayNonEmpty(shown) &&
                     shown.length > 1 &&
                     TuiKeymap.subscribe(
-                        TuiKeymap.traverse(
+                        TuiKeymap.navigationShortcuts(
                             Array.map(shown, ({ name }) => name),
                             focused,
-                            { to: (pane) => Event.Focused({ pane }), title: (pane) => props.panes?.[pane]?.title },
+                            { message: (pane) => Event.Focused({ pane }), title: (pane) => props.panes?.[pane]?.title },
                         ),
                         'fallback',
                     ),
-                TuiKeymap.subscribe(all.flatMap(({ name, title, toggle }) => Array.fromNullishOr(toggle).map((key) => ({ on: { key }, message: Event.Toggled({ pane: name }), title })))),
+                TuiKeymap.subscribe(all.flatMap(({ name, title, toggleKey }) => Array.fromNullishOr(toggleKey).map((key) => ({ on: { key }, message: Event.Toggled({ pane: name }), title })))),
             ];
         },
         view: (h) => {
             const theme = TuiTheme.from(h.reads);
             const { viewport } = h.reads;
-            const { title, subtitle, narrow = theme.measure, bars: ground = 'panel' } = h.props;
-            const { all, shown, focused } = arrange(h.props);
-            const placed = viewport.width < narrow ? [focused] : shown.map(({ name }) => name);
-            const bars = theme.on(ground);
-            const bar = { ...bars.stack('row', 'group'), ...bars.inset('inset'), ...bars.paint({ backgroundColor: ground }), justifyContent: 'space-between', flexShrink: 0, overflow: 'hidden' } as const;
+            const { title, subtitle, breakpoint = theme.measure, barGround = 'panel' } = h.props;
+            const { all, shown, focused } = paneLayout(h.props);
+            const visibleNames = viewport.width < breakpoint ? [focused] : shown.map(({ name }) => name);
+            const bars = theme.on(barGround);
+            const bar = { ...bars.stack('row', 'group'), ...bars.inset('inset'), ...bars.paint({ backgroundColor: barGround }), justifyContent: 'space-between', flexShrink: 0, overflow: 'hidden' } as const;
             const line = { wrapMode: 'none', truncate: true } as const;
             return h.box.style({ flexDirection: 'column', ...viewport }).children(
                 h.box
@@ -78,7 +78,7 @@ const defineAppShell = <const Names extends Array.NonEmptyReadonlyArray<string>>
                     all.map(({ name, grow = 1, title: caption }) =>
                         h.box
                             .key(name)
-                            .style({ ...theme.box({ focused: name === focused, title: caption }), ...theme.inset('inset'), flexDirection: 'column', flexBasis: 0, flexGrow: grow, visible: placed.includes(name), focusable: name !== focused })
+                            .style({ ...theme.box({ focused: name === focused, title: caption }), ...theme.inset('inset'), flexDirection: 'column', flexBasis: 0, flexGrow: grow, visible: visibleNames.includes(name), focusable: name !== focused })
                             .on('focus', Event.Focused({ pane: name }))
                             .children(outlet(name)),
                     ),
@@ -86,7 +86,7 @@ const defineAppShell = <const Names extends Array.NonEmptyReadonlyArray<string>>
                 h.box
                     .style(bar)
                     .onMount(TuiScreen.reserve({ side: 'bottom' }))
-                    .children(h.box.style({ flexShrink: 0 }).children(outlet('status')), TuiTheme.Surface(h, { props: { ground }, view: () => KeyHints(h, { props: { justifyContent: 'flex-end' } }) })),
+                    .children(h.box.style({ flexShrink: 0 }).children(outlet('status')), TuiTheme.Surface(h, { props: { ground: barGround }, view: () => KeyHints(h, { props: { justifyContent: 'flex-end' } }) })),
             );
         },
     });

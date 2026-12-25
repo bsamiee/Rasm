@@ -84,7 +84,7 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
     const format = (sequence: readonly KeySequencePart[]) => formatKeySequence(sequence, { ...keyNames, tokenDisplay: (_, { stroke, display }) => formatKeySequence([{ stroke, display }], keyNames) });
     const seen = new Map<string, number>();
     const keysOf = (on: Shortcut['on']) => (Predicate.isString(on) ? lookup.get(on) : [on]);
-    const reachable = (scope: unknown): boolean => Predicate.isNumber(scope) && scope >= registry.get(floor);
+    const reachable = (scope: unknown): boolean => Predicate.isNumber(scope) && scope >= registry.get(minimumScope);
     const readHints = () => {
         const { activeKeys, bindings: bound, pendingSequence } = getGraphSnapshot(keymap, { includeTargets: false });
         const depth = pendingSequence.length;
@@ -136,15 +136,15 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
             registerNeovimDisambiguation(keymap),
             registerEscapeClearsPendingSequence(keymap),
             registerBackspacePopsPendingSequence(keymap),
-            keymap.registerLayerFields({ scope: (value, context) => context.activeWhen({ get: () => reachable(value), subscribe: (onChange) => registry.subscribe(floor, onChange) }) }),
-            keymap.registerBindingFields({ title: (value, context) => context.attr('title', value), typed: (_, context) => context.activeWhen({ get: () => !registry.get(typing), subscribe: (onChange) => registry.subscribe(typing, onChange) }) }),
+            keymap.registerLayerFields({ scope: (value, context) => context.activeWhen({ get: () => reachable(value), subscribe: (onChange) => registry.subscribe(minimumScope, onChange) }) }),
+            keymap.registerBindingFields({ title: (value, context) => context.attr('title', value), typed: (_, context) => context.activeWhen({ get: () => !registry.get(isTyping), subscribe: (onChange) => registry.subscribe(isTyping, onChange) }) }),
             keymap.appendBindingTransformer((binding, context) =>
                 Array.filter([binding], ({ sequence }) => sequence.every(({ stroke }) => !stroke.ctrl && !stroke.meta && !stroke.super && ([...stroke.name].length === 1 || EDITOR_KEYS.has(stroke.name)))).forEach((parsed) => {
                     context.skipOriginal();
                     context.add({ ...parsed, typed: true });
                 }),
             ),
-            keymap.intercept('key:after', ({ handled, focused, consume }) => (handled || focused !== null || registry.get(typing) || reachable(0) ? undefined : consume({ preventDefault: true, stopPropagation: true }))),
+            keymap.intercept('key:after', ({ handled, focused, consume }) => (handled || focused !== null || registry.get(isTyping) || reachable(0) ? undefined : consume({ preventDefault: true, stopPropagation: true }))),
             keymap.on('state', announce),
             keymap.on('pendingSequence', publish),
         ]),
@@ -178,7 +178,7 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
                     scope,
                     drawn,
                     run: () => {
-                        registry.update(recent, (ids) => (command.recorded ? Array.dedupe([id, ...ids]) : ids));
+                        registry.update(recent, (ids) => (command.recorded && command.enabled ? Array.dedupe([id, ...ids]) : ids));
                         return !command.enabled || run();
                     },
                 })),
@@ -200,9 +200,9 @@ const make = Effect.fnUntraced(function* <T extends object, E extends KeymapEven
     };
 });
 
-const floor = Atom.make(0).pipe(Atom.keepAlive);
+const minimumScope = Atom.make(0).pipe(Atom.keepAlive);
 
-const typing = Atom.make(false).pipe(Atom.keepAlive);
+const isTyping = Atom.make(false).pipe(Atom.keepAlive);
 
 const Scope = Context.Reference<number>('@rasm/tui/keyboard/Scope', { defaultValue: () => 0 });
 
@@ -222,8 +222,8 @@ const Keyboard = {
     Command,
     Hints,
     Scope,
-    floor,
-    typing,
+    minimumScope,
+    isTyping,
     commands,
     hints: Atom.make((get) => get(engine).hints()),
     press: Atom.make<((key: OpenTui.KeyPayload) => boolean) | undefined>(undefined).pipe(Atom.keepAlive),

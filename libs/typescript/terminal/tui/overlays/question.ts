@@ -41,7 +41,7 @@ const TuiQuestion = {
         disablePointerDismissal = form !== undefined,
         ...props
     }: Question<Answers, F, Submitted, Dismissed> & Answerable<Answers[number] | Submitted | Dismissed>): Effect.Effect<Answers[number] | Submitted | Dismissed, never, TuiOverlay> => {
-        const cancelled: Option.Option<Answers[number] | Submitted | Dismissed> = Option.fromUndefinedOr(dismissed);
+        const dismissal: Option.Option<Answers[number] | Submitted | Dismissed> = Option.fromUndefinedOr(dismissed);
         const open = <const G extends Fields>({ fields, validation, initial, submit }: Pick<Entry<G, Submitted>, 'fields' | 'validation' | 'initial'> & { readonly submit?: Entry<G, Submitted>['submit'] | undefined }) => {
             const content = defineForm(fields, validation);
             return TuiOverlay.use((overlay) =>
@@ -53,12 +53,12 @@ const TuiQuestion = {
                     content,
                     props: { ...props, answers, initial, submit: submit?.label },
                     resolve: (event): Option.Option<Answers[number] | Submitted | Dismissed> =>
-                        Match.valueTags(event, { Answered: ({ index }) => Option.map(Array.get(answers ?? [], index), ({ value }) => value), Submitted: ({ values }) => Option.map(Option.fromUndefinedOr(submit), ({ value }) => value(values)), Cancelled: () => cancelled }),
-                    close: (reason) => Effect.succeed(Option.filter(cancelled, () => reason === 'escape-key' || !disablePointerDismissal)),
+                        Match.valueTags(event, { Answered: ({ index }) => Option.map(Array.get(answers ?? [], index), ({ value }) => value), Submitted: ({ values }) => Option.map(Option.fromUndefinedOr(submit), ({ value }) => value(values)), Cancelled: () => dismissal }),
+                    close: (reason) => Effect.succeed(Option.filter(dismissal, () => reason === 'escape-key' || !disablePointerDismissal)),
                 }),
             );
         };
-        const reachable = form !== undefined || Option.isSome(cancelled) || answers?.some(({ disabled }) => disabled !== true) === true;
+        const reachable = form !== undefined || Option.isSome(dismissal) || answers?.some(({ disabled }) => disabled !== true) === true;
         const asked = form === undefined ? open({ fields: {} }) : open(form);
         return reachable ? asked : Effect.die(TuiError.of({ _tag: 'Unanswerable' }, title ?? props.description ?? 'question'));
     },

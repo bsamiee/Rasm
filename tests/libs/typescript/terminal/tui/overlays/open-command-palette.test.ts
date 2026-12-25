@@ -3,7 +3,8 @@ import { OpenTuiPlay } from '@effect/ui-opentui/testing';
 import { assert, describe, it } from '@effect/vitest';
 import { TuiCommands } from '@rasm/tui/commands';
 import { TuiKeymap } from '@rasm/tui/keymap';
-import { Effect, Schema } from 'effect';
+import { openCommandPalette } from '@rasm/tui/overlays/open-command-palette';
+import { Effect, Fiber, Option, Schema } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import { Locator } from 'effect/ui/testing';
 import { TestApp } from '#/test-app';
@@ -64,6 +65,22 @@ describe('openCommandPalette', () => {
     );
 
     it.effect(
+        'tells who opened it which command ran, or none',
+        Effect.fnUntraced(function* () {
+            const { root, overlay, provide, press } = yield* TestApp.headless(OpenTuiPlay.make(App, { populated: true }), STAGE);
+            const opened = provide(openCommandPalette({ title: 'Commands' }).pipe(Effect.forkChild({ startImmediately: true })));
+            const first = yield* opened;
+            yield* overlay.type('ship');
+            yield* press('return');
+            assert.deepStrictEqual(yield* Fiber.join(first), Option.some('project/publish'));
+            const second = yield* opened;
+            yield* press('escape');
+            assert.deepStrictEqual(yield* Fiber.join(second), Option.none());
+            assert.deepStrictEqual(root.root.emitted, ['publish']);
+        }),
+    );
+
+    it.effect(
         'stays open on a disabled command until Escape closes it',
         Effect.fnUntraced(function* () {
             const { root, overlay, press } = yield* TestApp.headless(OpenTuiPlay.make(App, { populated: true }), STAGE);
@@ -92,19 +109,26 @@ describe('openCommandPalette', () => {
         Effect.fnUntraced(function* () {
             const { root, press, frame, provide } = yield* TestApp.rendered(Screens, { covered: false }, STAGE);
             const offered = Effect.gen(function* () {
-                const titles = yield* provide(AtomRegistry.AtomRegistry.useSync((registry) => registry.get(TuiKeymap.shared.hints.atom).active.map(({ title }) => title)));
+                const hinted = yield* provide(AtomRegistry.AtomRegistry.useSync((registry) => registry.get(TuiKeymap.shared.hints.atom).active.map(({ title }) => title)));
                 yield* press('ctrl+p');
                 const drawn = yield* frame;
                 yield* press('escape');
-                return ['Reload', 'Export'].filter((title) => drawn.includes(title) && titles.includes(title));
+                return { hints: ['Reload', 'Export'].filter((title) => hinted.includes(title)), palette: ['Reload', 'Export'].filter((title) => drawn.includes(title)) };
             });
-            assert.deepStrictEqual(yield* offered, ['Reload']);
+            const shown = yield* offered;
             root.setProps({ covered: true });
             yield* frame;
-            assert.deepStrictEqual(yield* offered, ['Export']);
+            const covered = yield* offered;
             root.setProps({ covered: false });
             yield* frame;
-            assert.deepStrictEqual(yield* offered, ['Reload']);
+            assert.deepStrictEqual(
+                [shown, covered, yield* offered],
+                [
+                    { hints: ['Reload'], palette: ['Reload'] },
+                    { hints: ['Export'], palette: ['Export'] },
+                    { hints: ['Reload'], palette: ['Reload'] },
+                ],
+            );
         }),
     );
 });

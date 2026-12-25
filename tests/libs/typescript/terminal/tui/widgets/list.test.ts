@@ -51,7 +51,7 @@ describe('List', () => {
             );
             const last = yield* Effect.reduce(
                 steps,
-                () => ({ items: STOCK.slice(0, 18), query: '', height: 9, index: 0 }),
+                () => ({ items: STOCK.slice(0, 18), query: '', height: 9, index: 0, followed: true }),
                 (before, step) =>
                     Effect.gen(function* () {
                         yield* run(step);
@@ -61,12 +61,12 @@ describe('List', () => {
                                 Loaded: ({ from, count }) => {
                                     const items = STOCK.slice(from, from + count);
                                     const kept = shown({ ...before, items }).findIndex(({ id }) => id === shown(before)[before.index]?.id);
-                                    return { ...before, items, index: kept === -1 ? before.index : kept };
+                                    return { ...before, items, index: kept === -1 ? before.index : kept, followed: false };
                                 },
-                                Pressed: ({ key }) => ({ ...before, index: { down: before.index + 1, up: before.index - 1, pagedown: before.index + room, pageup: before.index - room, 'ctrl+home': 0, 'ctrl+end': Infinity }[key] }),
-                                Searched: ({ query }) => ({ ...before, query, index: before.query === query && query === '' ? before.index : 0 }),
-                                Resized: ({ height }) => ({ ...before, height }),
-                                Turned: () => before,
+                                Pressed: ({ key }) => ({ ...before, followed: true, index: { down: before.index + 1, up: before.index - 1, pagedown: before.index + room, pageup: before.index - room, 'ctrl+home': 0, 'ctrl+end': Infinity }[key] }),
+                                Searched: ({ query }) => (query === '' && before.query === '' ? before : { ...before, query, index: 0, followed: true }),
+                                Resized: ({ height }) => ({ ...before, height, followed: true }),
+                                Turned: () => ({ ...before, followed: false }),
                             }),
                         );
                         const matching = shown(after).map(({ label }) => label);
@@ -79,7 +79,7 @@ describe('List', () => {
                             window.map((label) => ({ label, lit: label === matching[index] })),
                         );
                         assert.strictEqual(window.length, Math.min(matching.length, after.height - 3));
-                        assert.isTrue(step._tag === 'Loaded' || step._tag === 'Turned' || matching.length === 0 || window.includes(matching[index] ?? ''), 'the lit row is in view');
+                        assert.isTrue(!after.followed || matching.length === 0 || window.includes(matching[index] ?? ''), 'the lit row is in view');
                         assert.deepStrictEqual(
                             emitted()
                                 .filter((event) => event._tag === 'Highlighted')

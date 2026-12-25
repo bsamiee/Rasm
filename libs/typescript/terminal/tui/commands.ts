@@ -27,7 +27,7 @@ class TuiCommands<const Name extends string> extends Data.Class<{ readonly prefi
 
     static readonly run = (id: string) => TuiKeymap.useSync((keymap) => keymap.run(id));
 
-    #declared(states: Record.ReadonlyRecord<string, State>, run: (name: string) => () => boolean) {
+    #commandsFor(states: Record.ReadonlyRecord<string, State>, run: (name: string) => () => boolean) {
         const entries: readonly (readonly [string, Declaration])[] = globalThis.Object.entries(this.table);
         return Record.toEntries(states).flatMap(([name, { enabled = true, checked = false, ...state }]) =>
             Option.toArray(Array.findFirst(entries, ([declared]) => declared === name)).map(([, { shortcuts = [], recorded = true, searchable = true, ...declaration }]) => ({
@@ -46,7 +46,7 @@ class TuiCommands<const Name extends string> extends Data.Class<{ readonly prefi
 
     handle<const Handlers extends Partial<Record.ReadonlyRecord<Name, State & { readonly message: unknown }>>>(handlers: Handlers & Record.ReadonlyRecord<Exclude<keyof Handlers & string, Name>, never>): Subscription.Subscription<NonNullable<Handlers[keyof Handlers & Name]>['message'], TuiKeymap> {
         const states: Record.ReadonlyRecord<string, State & { readonly message: NonNullable<Handlers[keyof Handlers & Name]>['message'] }> = handlers;
-        return Keyboard.attach(TuiKeymap, `@rasm/tui/Commands/${this.prefix}`, states, (run) => ({ commands: this.#declared(states, run) }));
+        return Keyboard.attach(TuiKeymap, `@rasm/tui/Commands/${this.prefix}`, states, (run) => ({ commands: this.#commandsFor(states, run) }));
     }
 
     layer<R>(handlers: Partial<Record.ReadonlyRecord<Name, { readonly state?: State | Atom.Atom<State> | undefined; readonly run: Effect.Effect<unknown, never, R> }>>): Layer.Layer<never, never, TuiKeymap | AtomRegistry.AtomRegistry | R> {
@@ -70,7 +70,7 @@ class TuiCommands<const Name extends string> extends Data.Class<{ readonly prefi
                     return true;
                 };
                 const register = Effect.acquireRelease(
-                    Effect.sync(() => keymap.register({ scope, commands: this.#declared(registry.get(states), start) })),
+                    Effect.sync(() => keymap.register({ scope, commands: this.#commandsFor(registry.get(states), start) })),
                     (detach) => Effect.sync(detach),
                 );
                 const registered = yield* ScopedRef.fromAcquire(register);

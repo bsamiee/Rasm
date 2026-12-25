@@ -22,7 +22,7 @@ const viewport = Atom.make<Size>({ width: 0, height: 0 }).pipe(Atom.keepAlive);
 
 const reservations = Atom.make<readonly Reservation[]>([]).pipe(Atom.keepAlive);
 
-const area = Atom.make((get): OpenTui.Rect => {
+const safeArea = Atom.make((get): OpenTui.Rect => {
     const { width, height } = get(viewport);
     const taken = (side: Reservation['side']) => Number.sumAll(get(reservations).flatMap((reservation) => (reservation.side === side ? [reservation.extent] : [])));
     return { x: taken('left'), y: taken('top'), width: Math.max(0, width - taken('left') - taken('right')), height: Math.max(0, height - taken('top') - taken('bottom')) };
@@ -70,7 +70,7 @@ const TuiScreen = {
             Atom.make((get) => get(viewport)),
             { name: 'Viewport' },
         ),
-        area: UiAtom.share(area, { name: 'Area' }),
+        safeArea: UiAtom.share(safeArea, { name: 'SafeArea' }),
     },
 
     measure,

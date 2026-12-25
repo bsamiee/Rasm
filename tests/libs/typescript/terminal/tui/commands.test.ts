@@ -3,8 +3,9 @@ import { OpenTuiPlay } from '@effect/ui-opentui/testing';
 import { assert, describe, it } from '@effect/vitest';
 import { TuiCommands } from '@rasm/tui/commands';
 import { TuiKeymap } from '@rasm/tui/keymap';
+import { TuiOverlay } from '@rasm/tui/overlay';
 import { TuiQuestion } from '@rasm/tui/overlays/question';
-import { Deferred, Effect, Fiber, Formatter, Layer, MutableRef, Predicate, Schema } from 'effect';
+import { Deferred, Effect, Fiber, Formatter, Layer, MutableRef, Option, Predicate, Schema } from 'effect';
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import { TestConsole } from 'effect/testing';
 import { Locator } from 'effect/ui/testing';
@@ -50,12 +51,18 @@ describe('TuiCommands', () => {
     );
 
     it.effect(
-        'keeps the key of a disabled command from the binding beneath it',
+        'keeps the key of a disabled command from the binding beneath it, and its place in the list as if never pressed',
         Effect.fnUntraced(function* () {
             const { root, provide, press } = yield* TestApp.headless(OpenTuiPlay.make(Editor, { busy: true }));
             yield* press('ctrl+s');
             assert.isFalse(yield* provide(TuiCommands.run('draft/save')));
-            assert.deepStrictEqual(root.root.emitted, []);
+            yield* press('delete');
+            yield* press('ctrl+s');
+            assert.deepStrictEqual(
+                (yield* provide(listed)).map(({ id }) => id),
+                ['draft/remove', 'draft/save', 'draft/confirm'],
+            );
+            assert.deepStrictEqual(root.root.emitted, [0]);
         }),
     );
 
@@ -86,6 +93,26 @@ describe('TuiCommands', () => {
             assert.isTrue(yield* Fiber.join(answer));
             assert.isTrue(yield* provide(TuiCommands.run('draft/save')));
             assert.deepStrictEqual(root.root.emitted, [2]);
+        }),
+    );
+
+    it.effect(
+        'lists a command once where a page and a dialog above it both state it, and runs that of the dialog',
+        Effect.fnUntraced(function* () {
+            const { root, overlay, provide } = yield* TestApp.headless(OpenTuiPlay.make(Editor, {}));
+            const answer = yield* provide(TuiOverlay.use(({ open }) => open({ content: Editor, props: {}, resolve: Option.some })).pipe(Effect.forkChild({ startImmediately: true })));
+            yield* overlay.expect(Locator.text('count:1')).toExist();
+            assert.deepStrictEqual(
+                (yield* provide(listed)).map(({ id, reachable }) => [id, reachable]),
+                [
+                    ['draft/save', true],
+                    ['draft/remove', true],
+                    ['draft/confirm', true],
+                ],
+            );
+            assert.isTrue(yield* provide(TuiCommands.run('draft/save')));
+            assert.strictEqual(yield* Fiber.join(answer), 2);
+            assert.deepStrictEqual(root.root.emitted, []);
         }),
     );
 

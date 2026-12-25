@@ -95,9 +95,10 @@ describe('TuiToasts', () => {
             assert.deepStrictEqual(drawn(), ['Lasting', 'Saved']);
             yield* TestClock.adjust(Duration.millis(1));
             yield* overlay.expect(Locator.text('Saved')).toBeAbsent();
-            yield* provide(add({ id: 'timed', title: 'Saving' }));
+            yield* provide(add({ id: 'timed', title: 'Saving', duration: '2 seconds' }));
+            yield* provide(add({ id: 'timed', title: 'Saved' }));
             yield* TestClock.adjust(Duration.minutes(1));
-            yield* overlay.expect(Locator.text('Saving')).toExist();
+            yield* overlay.expect(Locator.text('Saved')).toExist();
         }),
     );
 

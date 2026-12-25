@@ -78,14 +78,14 @@ const TuiProgress = OpenTui.component({
         const percent = (share: number) => theme.format.number(share, { style: 'percent', maximumFractionDigits: 0 });
         const { cells, widthMethod } = Option.getOrElse(model.metrics, () => ({ cells: 0, widthMethod: 'unicode' as const }));
         const fraction = fractionOf(model);
-        const told = model.sample.pipe(
+        const statusText = model.sample.pipe(
             Option.flatMapNullishOr(({ valueText }) => valueText),
             Option.orElse(() => Option.map(fraction, percent)),
         );
         const { tone, ink, text, status } = Option.match(model.exit, {
-            onNone: () => ({ tone: 'accent-text', ink: 'neutral-text', text: told, status: { state: 'working', ...Option.getOrUndefined(Option.map(fraction, (share) => ({ progress: Math.round(share * 100) }))) } }) as const,
+            onNone: () => ({ tone: 'accent-text', ink: 'neutral-text', text: statusText, status: { state: 'working', ...Option.getOrUndefined(Option.map(fraction, (share) => ({ progress: Math.round(share * 100) }))) } }) as const,
             onSome: Exit.match({
-                onSuccess: () => ({ tone: 'success-text', ink: 'neutral-text', text: told, status: { state: 'done' } }) as const,
+                onSuccess: () => ({ tone: 'success-text', ink: 'neutral-text', text: statusText, status: { state: 'done' } }) as const,
                 onFailure: (cause) =>
                     ({
                         tone: 'danger-text',

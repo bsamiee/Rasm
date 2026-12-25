@@ -25,11 +25,11 @@ interface Field extends Pick<Validation.FieldOptions<Schema.String, Record.Reado
 
 type Text<F> = F extends { readonly schema: infer S extends Schema.Codec<unknown, string> } ? S : Schema.String;
 
-type Concealed<F> = F extends { readonly secret: true } ? Schema.RedactedFromValue<Text<F>> : Text<F>;
+type FieldValue<F> = F extends { readonly secret: true } ? Schema.RedactedFromValue<Text<F>> : Text<F>;
 
 interface Column extends Struct.Lambda {
     (field: Field): Schema.Constraint;
-    readonly '~lambda.out': this['~lambda.in'] extends { readonly required: string } ? Concealed<this['~lambda.in']> : Schema.OptionFromOptionalKey<Concealed<this['~lambda.in']>>;
+    readonly '~lambda.out': this['~lambda.in'] extends { readonly required: string } ? FieldValue<this['~lambda.in']> : Schema.OptionFromOptionalKey<FieldValue<this['~lambda.in']>>;
 }
 
 const Answer = Schema.Struct({ label: Schema.String, detail: Schema.optional(Schema.String), keywords: Schema.String.pipe(Schema.Array, Schema.optional), tone: Schema.optional(ColorScheme.Tone), ...Struct.Record(['checked', 'disabled'], Schema.optional(Schema.Boolean)) });
@@ -45,9 +45,9 @@ const column = Struct.lambda<Column>(({ required, secret, schema = Schema.String
     return Predicate.isString(required) ? text : Schema.OptionFromOptionalKey(text);
 });
 
-const blank = Struct.lambda<Struct.Lambda & { (field: Field): Schema.optional<Schema.String>; readonly '~lambda.out': Schema.optional<Schema.String> }>(() => Schema.optional(Schema.String));
+const optionalText = Struct.lambda<Struct.Lambda & { (field: Field): Schema.optional<Schema.String>; readonly '~lambda.out': Schema.optional<Schema.String> }>(() => Schema.optional(Schema.String));
 
-const listed = Function.memoize((answers: readonly (typeof Answer.Type)[]) => answers.map(({ tone: _, ...answer }, index) => ({ ...answer, id: String.String(index) })));
+const toListItems = Function.memoize((answers: readonly (typeof Answer.Type)[]) => answers.map(({ tone: _, ...answer }, index) => ({ ...answer, id: String.String(index) })));
 
 const defineForm = <const F extends Record.ReadonlyRecord<string, Field>>(fields: F, options?: Validation.Options) => {
     const record = Schema.Struct(Struct.map(fields, column));
@@ -62,7 +62,7 @@ const defineForm = <const F extends Record.ReadonlyRecord<string, Field>>(fields
     const Event = UiSchema.TaggedEnum({ Submitted: { values: Schema.toType(record) }, Answered: { index: Schema.Int }, Cancelled: {} });
     const Props = Schema.Struct({
         description: Schema.optional(Schema.String),
-        initial: Schema.optional(Schema.Struct(Struct.map(fields, blank))),
+        initial: Schema.optional(Schema.Struct(Struct.map(fields, optionalText))),
         answers: Schema.optional(Schema.Array(Answer)),
         filter: Schema.optional(Schema.Struct(Struct.Record(['placeholder', 'empty'], Schema.optional(Schema.String)))),
         layout: Schema.optional(Schema.Literals(['row', 'list'])),
@@ -118,7 +118,7 @@ const defineForm = <const F extends Record.ReadonlyRecord<string, Field>>(fields
         },
         subscriptions: ({ model: { focus }, props }) => {
             const { start, buttons, pressable, stops } = stopsOf(props);
-            const move = { to: (index: number) => Message.Focused({ index }) };
+            const move = { message: (index: number) => Message.Focused({ index }) };
             const current = Array.get(rows, focus);
             const pressed = Array.findFirst(buttons, ({ message }, index) => (Option.isSome(current) ? message._tag === 'Submitted' : start + index === focus));
             const accept = Option.match(Array.get(rows, focus + 1), { onNone: () => Option.map(pressed, ({ message, label }) => ({ on: 'accept', message, title: label }) as const), onSome: ({ label }) => Option.some({ on: 'accept', message: Message.Focused({ index: focus + 1 }), title: label } as const) });
@@ -131,8 +131,8 @@ const defineForm = <const F extends Record.ReadonlyRecord<string, Field>>(fields
                     ],
                     'fallback',
                 ),
-                Array.isReadonlyArrayNonEmpty(stops) && TuiKeymap.subscribe(TuiKeymap.traverse(stops, focus, move)),
-                focus >= start && Array.isReadonlyArrayNonEmpty(pressable) && TuiKeymap.subscribe(TuiKeymap.traverse(pressable, focus, { ...move, along: ['right', 'left'] })),
+                Array.isReadonlyArrayNonEmpty(stops) && TuiKeymap.subscribe(TuiKeymap.navigationShortcuts(stops, focus, move)),
+                focus >= start && Array.isReadonlyArrayNonEmpty(pressable) && TuiKeymap.subscribe(TuiKeymap.navigationShortcuts(pressable, focus, { ...move, directions: ['right', 'left'] })),
                 Option.match(current, { onNone: () => true, onSome: ({ choices, lines }) => lines === undefined && choices.length === 0 }) && Option.isSome(accept) && TuiKeymap.subscribe([accept.value]),
             ];
         },
@@ -219,7 +219,7 @@ const defineForm = <const F extends Record.ReadonlyRecord<string, Field>>(fields
                         ),
                 layout === 'list' &&
                     TuiList(h, {
-                        props: { items: listed(answers), filter, empty: filter?.empty, framed: false, focused: focus === rows.length, singleClickActivate: true, initial: { highlighted: opening?.toString() } },
+                        props: { items: toListItems(answers), filter, empty: filter?.empty, framed: false, focused: focus === rows.length, singleClickActivate: true, initial: { highlighted: opening?.toString() } },
                         onEmit: { Activated: ({ item }) => Message.Answered({ index: Number(item.id) }), Highlighted: () => undefined, Selected: () => undefined, Queried: () => undefined },
                     }),
                 docked && footer,

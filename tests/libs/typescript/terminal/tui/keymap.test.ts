@@ -1,6 +1,7 @@
 import { OpenTui } from '@effect/ui-opentui';
 import { OpenTuiPlay } from '@effect/ui-opentui/testing';
-import { assert, describe, it } from '@effect/vitest';
+import { assert, assertType, describe, it } from '@effect/vitest';
+import type { TuiHost } from '@rasm/tui/host';
 import { TuiKeymap } from '@rasm/tui/keymap';
 import { TuiOverlay } from '@rasm/tui/overlay';
 import { Array, Effect, Fiber, Formatter, Function, Option, Schema, String } from 'effect';
@@ -47,14 +48,20 @@ const hints = AtomRegistry.AtomRegistry.useSync((registry) => registry.get(TuiKe
 
 describe('TuiKeymap', () => {
     it('starts from the first item when the current one is missing, along the steps it is given', () => {
-        assert.deepStrictEqual(TuiKeymap.traverse(['left', 'center', 'right'], 'missing', { to: String.toUpperCase, title: (pane) => `Focus ${pane}`, along: ['right', 'left'] }), [
+        assert.deepStrictEqual(TuiKeymap.navigationShortcuts(['left', 'center', 'right'], 'missing', { message: String.toUpperCase, title: (pane) => `Focus ${pane}`, directions: ['right', 'left'] }), [
             { on: 'right', message: 'LEFT', title: 'Focus left' },
             { on: 'left', message: 'RIGHT', title: 'Focus right' },
         ]);
     });
 
+    it('takes the name of an action or the id of a command for a key a user gives, and no other word', () => {
+        type Name = keyof NonNullable<NonNullable<Parameters<typeof TuiHost.layerHeadless>[0]>['bindings']>;
+
+        assertType<['accept' extends Name ? true : false, 'draft/save' extends Name ? true : false, 'acept' extends Name ? true : false]>([true, true, false]);
+    });
+
     it.prop('wraps to both neighbours at any position of any order', { count: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 12 })), position: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 11 })) }, ({ count, position }) => {
-        assert.deepStrictEqual(TuiKeymap.traverse(Array.makeBy(count, Function.identity), position % count, { to: (target) => target }), [
+        assert.deepStrictEqual(TuiKeymap.navigationShortcuts(Array.makeBy(count, Function.identity), position % count, { message: Function.identity }), [
             { on: 'next', message: ((position % count) + 1) % count, title: undefined },
             { on: 'previous', message: ((position % count) + count - 1) % count, title: undefined },
         ]);

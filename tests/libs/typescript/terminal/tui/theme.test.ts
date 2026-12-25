@@ -24,9 +24,20 @@ const Nested = OpenTui.component({ name: 'Nested', model: Schema.Null, message: 
     view: (h) => h.box.children(GroundName(h, { key: 'outside' }), TuiTheme.Surface(h, { key: 'panel', props: { ground: 'panel' }, view: () => h.box.children(h.text(' '), GroundName(h, {}), h.text(' '), TuiTheme.Surface(h, { props: { ground: 'elevated' }, view: () => GroundName(h, {}) })) })),
 });
 
-const reported = (background: string, size: number) => ({ palette: Array.replicate('#345678', size), defaultForeground: null, defaultBackground: background, cursorColor: null, mouseForeground: null, mouseBackground: null, tekForeground: null, tekBackground: null, highlightBackground: null, highlightForeground: null });
+const terminalColors = (background: string, size: number) => ({
+    palette: Array.replicate('#345678', size),
+    defaultForeground: null,
+    defaultBackground: background,
+    cursorColor: null,
+    mouseForeground: null,
+    mouseBackground: null,
+    tekForeground: null,
+    tekBackground: null,
+    highlightBackground: null,
+    highlightForeground: null,
+});
 
-const attached = Effect.fnUntraced(function* (renderer: CliRenderer, theme?: NonNullable<Parameters<typeof TuiHost.layerRenderer>[1]>['theme']) {
+const attachTheme = Effect.fnUntraced(function* (renderer: CliRenderer, theme?: NonNullable<Parameters<typeof TuiHost.layerRenderer>[1]>['theme']) {
     const context = yield* Layer.build(TuiHost.layerRenderer(renderer, { theme })).pipe(Effect.orDie);
     const registry = Context.get(context, AtomRegistry.AtomRegistry);
     return { ...Context.get(context, TuiHost), theme: () => registry.get(TuiTheme.shared.atom), themes: AtomRegistry.toStream(registry, TuiTheme.shared.atom) };
@@ -70,7 +81,7 @@ describe(TuiTheme, () => {
         );
     });
 
-    it('chooses separate reported palette slots for the text and canvas', () => {
+    it('chooses separate terminalColors palette slots for the text and canvas', () => {
         const theme = make({ depth: 4, colors: { palette: Array.replicate('#080808', 16).with(3, '#fafafa').with(11, '#000000') } });
         assert.deepStrictEqual(
             [theme.color('neutral-text'), theme.color('canvas')].map((color) => [color.slot, color.toInts()]),
@@ -163,8 +174,8 @@ describe(TuiTheme, () => {
         Effect.fnUntraced(function* ({ caps, canColor, paletteSize, intent }) {
             const renderer = yield* opened;
             setRendererCapabilities(renderer, caps);
-            using palette = vi.spyOn(renderer, 'getPalette').mockResolvedValue(reported('#000000', paletteSize));
-            const { theme } = yield* attached(renderer, { mode: 'light' }).pipe(Effect.provideService(TerminalCapabilities.TerminalCapabilities, { canColor, canAnimate: true, canPrompt: true }));
+            using palette = vi.spyOn(renderer, 'getPalette').mockResolvedValue(terminalColors('#000000', paletteSize));
+            const { theme } = yield* attachTheme(renderer, { mode: 'light' }).pipe(Effect.provideService(TerminalCapabilities.TerminalCapabilities, { canColor, canAnimate: true, canPrompt: true }));
             assert.deepStrictEqual({ asked: palette.mock.calls, mode: theme().mode, intent: theme().color('neutral-text').intent }, { asked: [[{ size: paletteSize }]], mode: 'light', intent });
         }),
     );
@@ -173,8 +184,8 @@ describe(TuiTheme, () => {
         'follows the terminal to a new background, and keeps its theme where the terminal cannot tell',
         Effect.fnUntraced(function* () {
             const renderer = yield* opened;
-            vi.spyOn(renderer, 'getPalette').mockResolvedValueOnce(reported('#000000', 16)).mockResolvedValueOnce(reported('#ffffff', 16)).mockRejectedValueOnce(new Error('suspended')).mockResolvedValue(reported('#000000', 16));
-            const { themes } = yield* attached(renderer);
+            vi.spyOn(renderer, 'getPalette').mockResolvedValueOnce(terminalColors('#000000', 16)).mockResolvedValueOnce(terminalColors('#ffffff', 16)).mockRejectedValueOnce(new Error('suspended')).mockResolvedValue(terminalColors('#000000', 16));
+            const { themes } = yield* attachTheme(renderer);
             const seen = yield* themes.pipe(
                 Stream.map(({ mode }) => mode),
                 Stream.take(3),
@@ -190,7 +201,7 @@ describe(TuiTheme, () => {
     it.live(
         'keeps its syntax style and measures titles by the terminal through a theme a caller sets, freeing the old style',
         Effect.fnUntraced(function* () {
-            const { theme, setTheme } = yield* attached(yield* opened);
+            const { theme, setTheme } = yield* attachTheme(yield* opened);
             const previous = Option.getOrThrow(theme().syntaxStyle);
             assert.strictEqual(previous.getStyle('comment')?.italic, true);
             yield* setTheme({ mode: 'light', measure: 60 });
@@ -207,12 +218,12 @@ describe(TuiTheme, () => {
         'asks a theme given as a function again at each change of the terminal, from the host and from a caller',
         Effect.fnUntraced(function* () {
             const renderer = yield* opened;
-            const palette = vi.spyOn(renderer, 'getPalette').mockResolvedValue(reported('#000000', 16));
+            const palette = vi.spyOn(renderer, 'getPalette').mockResolvedValue(terminalColors('#000000', 16));
             const measured = (measures: { readonly light: number; readonly dark: number }) => (detected: TuiTheme) => ({ measure: measures[detected.mode] });
-            const { theme, themes, setTheme } = yield* attached(renderer, measured({ light: 50, dark: 60 }));
+            const { theme, themes, setTheme } = yield* attachTheme(renderer, measured({ light: 50, dark: 60 }));
             const turned = Effect.fnUntraced(function* (background: string) {
                 const next = yield* themes.pipe(Stream.drop(1), Stream.runHead, Effect.forkChild({ startImmediately: true }));
-                palette.mockResolvedValue(reported(background, 16));
+                palette.mockResolvedValue(terminalColors(background, 16));
                 renderer.emit(CliRenderEvents.PALETTE);
                 return Option.map(yield* Fiber.join(next), ({ measure }) => measure);
             });
@@ -227,7 +238,7 @@ describe(TuiTheme, () => {
     it.live(
         'refuses a theme it cannot solve and keeps the one in use',
         Effect.fnUntraced(function* () {
-            const { theme, setTheme } = yield* attached(yield* opened, { mode: 'dark' });
+            const { theme, setTheme } = yield* attachTheme(yield* opened, { mode: 'dark' });
             const held = theme();
             assert.strictEqual((yield* Effect.flip(setTheme({ tones: { accent: 'not-a-color' } })))._tag, 'ColorError');
             assert.strictEqual(theme(), held);
@@ -240,7 +251,7 @@ describe(TuiTheme, () => {
         'frees its syntax style when its scope closes',
         Effect.fnUntraced(function* () {
             const renderer = yield* opened;
-            const syntaxStyle = yield* attached(renderer).pipe(
+            const syntaxStyle = yield* attachTheme(renderer).pipe(
                 Effect.map(({ theme }) => theme().syntaxStyle),
                 Effect.scoped,
             );
