@@ -153,6 +153,25 @@ it.effect(
 );
 
 it.effect(
+    'keeps the category it reads in view, however far keys zoom in on it',
+    Effect.fnUntraced(function* () {
+        const { keys, surface, told, tooltips } = yield* drawChart(StackedBarCases.zoomed);
+        surface.focus();
+        const zoomedInOn = Effect.fnUntraced(function* (index: number) {
+            yield* keys(`0{Home}${'{ArrowRight}'.repeat(index)}`);
+            const read = yield* Effect.forEach(Array.range(1, 12), () => Effect.map(keys('+'), () => tooltips()[0]?.split(' | ')[0]));
+            return [...Array.dedupe(read), told()];
+        });
+        const seen = yield* Effect.forEach([2, 13, 23], zoomedInOn);
+
+        assert.deepStrictEqual(
+            seen,
+            ['Jan 3', 'Apr 2', 'Jun 4'].map((week) => [week, `Zoomed ${week} to ${week}`]),
+        );
+    }),
+);
+
+it.effect(
     'offers the way in and out by its own buttons, each off where nothing is left to do',
     Effect.fnUntraced(function* () {
         const { act, container, ticks } = yield* drawChart(StackedBarCases.zoomed);

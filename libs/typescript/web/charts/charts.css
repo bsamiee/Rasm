@@ -134,10 +134,10 @@
         margin: 0;
         list-style: '';
 
-        [part~='Chart-swatch'] { margin-inline-end: var(--chart-gap-narrow); vertical-align: -0.05em; }
+        [part~='Chart-key'] { margin-inline-end: var(--chart-gap-narrow); vertical-align: -0.05em; }
     }
 
-    [part~='Chart-swatch'] { display: inline-block; inline-size: 1.5em; block-size: 0.75em; overflow: visible; }
+    [part~='Chart-key'] { display: inline-block; inline-size: 1.5em; block-size: 0.75em; overflow: visible; }
 
     [part~='Chart-legendItem'] {
         min-block-size: 1.5rem;
@@ -151,7 +151,7 @@
 
         &[aria-pressed='false'] { text-decoration: line-through; }
 
-        &[aria-pressed='false'] > [part~='Chart-swatch'] { opacity: 0.4; }
+        &[aria-pressed='false'] > [part~='Chart-key'] { opacity: 0.4; }
     }
 
     :is([part~='Chart-tooltip'], [part~='Chart-latest']) {
@@ -183,11 +183,11 @@
 
         dl > div { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--chart-gap); }
 
-        dl > div > [part~='Chart-swatch'] { align-self: center; }
+        dl > div > [part~='Chart-key'] { align-self: center; }
 
         dt { color: var(--color-secondary, inherit); }
 
-        dt:empty, div:has(> dt:empty) > [part~='Chart-swatch'] { display: none; }
+        dt:empty, div:has(> dt:empty) > [part~='Chart-key'] { display: none; }
 
         dd { margin: 0; }
     }

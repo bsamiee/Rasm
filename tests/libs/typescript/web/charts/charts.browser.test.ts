@@ -38,7 +38,7 @@ it.effect(
         const { container } = yield* drawChart(StackedBarCases.sales);
         const label = yield* Effect.fromNullishOr(container.querySelector<SVGTextElement>('svg text'));
         const fills = (series: string) => [...container.querySelectorAll(`[data-series=${series}]`)].map((mark) => getComputedStyle(mark).fill);
-        const entries = yield* Effect.forEach(container.querySelectorAll('[part~=Chart-legendItem]'), (entry) => Effect.map(Effect.fromNullishOr(entry.querySelector('[part~=Chart-swatch] > *')), (key) => ({ series: entry.textContent, color: getComputedStyle(key).fill })));
+        const entries = yield* Effect.forEach(container.querySelectorAll('[part~=Chart-legendItem]'), (entry) => Effect.map(Effect.fromNullishOr(entry.querySelector('[part~=Chart-key] > *')), (key) => ({ series: entry.textContent, color: getComputedStyle(key).fill })));
         container.style.color = 'CanvasText';
 
         assert.strictEqual(getComputedStyle(label).fill, getComputedStyle(container).color);

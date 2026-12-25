@@ -361,7 +361,7 @@ const chart = <Data extends object, D, X extends ChartValue, Y extends ChartValu
             const swatch =
                 (key: string, color: string) =>
                 <M>(h: Html.H<M>) =>
-                    Drawing.swatch(h, series.slot(key) === undefined ? [] : (samples.get(key) ?? []), color, scope, theme.background).attrs(asPart('swatch'));
+                    Drawing.swatch(h, series.slot(key) === undefined ? [] : (samples.get(key) ?? []), color, scope, theme.background).attrs(asPart('key'));
             const textAlong = (point: ChartPoint<D, X, Y>, along: 'x' | 'y') => {
                 const presentation = shape.scales[along]?.axis;
                 const ticks = presentation === false ? undefined : presentation?.ticks;

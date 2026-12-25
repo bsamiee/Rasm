@@ -188,7 +188,7 @@ it.effect.each([
     Effect.fnUntraced(function* ({ drawn, series }) {
         const { container } = yield* drawn;
         const paint = (element: Element) => ['fill', 'stroke', 'stroke-dasharray', 'stroke-width'].map((name) => element.getAttribute(name));
-        const entries = [...container.querySelectorAll('[part~=Chart-legendItem]')].map((entry) => ({ name: entry.textContent.trim(), shapes: [...entry.querySelectorAll('[part~=Chart-swatch] :not(g)')] }));
+        const entries = [...container.querySelectorAll('[part~=Chart-legendItem]')].map((entry) => ({ name: entry.textContent.trim(), shapes: [...entry.querySelectorAll('[part~=Chart-key] :not(g)')] }));
 
         assert.lengthOf(entries, series);
         entries.forEach(({ name, shapes }) => assert.includeDeepMembers([...container.querySelectorAll(`[part~=Chart-marks] [data-series="${name}"]`)].map(paint), shapes.map(paint)));

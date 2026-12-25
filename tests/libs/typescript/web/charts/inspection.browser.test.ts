@@ -110,7 +110,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { container, point, surface } = yield* drawChart(LiveLineCases.dashed);
         yield* point(surface.clientWidth / 2, 60);
-        const keys = (rows: string) => [...container.querySelectorAll(`${rows} > [part~=Chart-swatch]`)].map(({ innerHTML }) => innerHTML);
+        const keys = (rows: string) => [...container.querySelectorAll(`${rows} > [part~=Chart-key]`)].map(({ innerHTML }) => innerHTML);
 
         assert.lengthOf(new Set(keys('[part~=Chart-legendItem]')), 2);
         assert.deepStrictEqual(keys('[part~=Chart-tooltip] dl > div'), keys('[part~=Chart-legendItem]'));

@@ -28,7 +28,7 @@ class ChartWindow {
             const [low, high] = this.#whole(axis);
             const width = Number.clamp((end - start) / factor, { minimum: Math.min(this.#least(scale, axis), high - low), maximum: high - low });
             const first = Number.clamp(start + origin[axis] * (end - start) - width * (origin[axis] + delta[axis]), { minimum: low, maximum: high - width });
-            return this.#values(scale, axis, [first, first + width], Math.sign(1 - factor));
+            return this.#values(scale, axis, [first, first + width], Math.sign(1 - factor), factor === 1 ? undefined : start + origin[axis] * (end - start));
         });
     }
 
@@ -90,13 +90,15 @@ class ChartWindow {
         return ends.length === 2 && ends.every(globalThis.Number.isFinite) ? [within(Number.ReducerMin.combineAll(ends) - half), within(Number.ReducerMax.combineAll(ends) + half)] : [low, high];
     }
 
-    #values(scale: ResolvedScale, axis: Axis, [first, last]: readonly [number, number], trend: number): Option.Option<readonly [ChartValue, ChartValue]> {
+    #values(scale: ResolvedScale, axis: Axis, [first, last]: readonly [number, number], trend: number, center = (first + last) / 2): Option.Option<readonly [ChartValue, ChartValue]> {
         const [low, high] = this.#whole(axis);
         const places = this.#places(scale);
         const step = this.#step(scale, axis);
         const share = (last - first) / step;
         const count = Number.clamp(trend === 0 ? Math.round(share) : trend * Math.ceil(trend * share - 0.01), { minimum: 1, maximum: places.length });
-        const start = Number.clamp(Math.round(((first + last) / 2 - low) / step - count / 2), { minimum: 0, maximum: places.length - count });
+        const kept = Number.clamp(Math.floor((center - low) / step), { minimum: 0, maximum: places.length - 1 });
+        const nearest = Number.clamp(Math.round(((first + last) / 2 - low) / step - count / 2), { minimum: 0, maximum: places.length - count });
+        const start = Number.clamp(nearest, { minimum: kept - count + 1, maximum: kept });
         const [from, to] = scale.invert === undefined ? [places[start], places[start + count - 1]] : [scale.invert(first), scale.invert(last)];
         const whole = scale.invert === undefined ? count === places.length : last - first >= high - low;
         const ascends = Equal.equals(places[0], scale.domain[0]);
