@@ -84,9 +84,11 @@ public struct StarRating: View {
         let track = AdjustmentTrack(in: area, of: whole, along: .horizontal, isReversed: false, layoutDirection: layoutDirection)
         return stars.contentShape(.rect).onPointerSample { sample in
             hovered = isEnabled && sample.isInside && !$values.isActive ? scale.nearestStop(to: scale.value(at: track.fraction(at: sample.location.x))) : nil
-        }.modifier(Adjusting(session: $values, parts: [part], pointer: .position(in: area), feedback: theme.rating.feedback, valueOfSecondClick: scale.range.lowerBound == 0 ? 0 : nil)).pointerStyle(
-            isEnabled ? .link : nil
-        ).modifier(AdjustingElement(session: $values, parts: [part], pointer: .position(in: area))).onKeyPress(characters: .decimalDigits) { press in
+        }.modifier(
+            Adjusting(
+                session: $values, parts: [part], pointer: .position(in: area), feedback: theme.rating.feedback, valueOfSecondClick: scale.range.lowerBound == 0 ? 0 : nil,
+                onHold: { _ in hovered = nil })
+        ).pointerStyle(isEnabled ? .link : nil).modifier(AdjustingElement(session: $values, parts: [part], pointer: .position(in: area))).onKeyPress(characters: .decimalDigits) { press in
             switch press.characters.first?.wholeNumberValue.map({ digit in Double(digit) }) {
             case let digit? where scale.range ~= digit:
                 $values.set(SIMD2(digit, 0))
