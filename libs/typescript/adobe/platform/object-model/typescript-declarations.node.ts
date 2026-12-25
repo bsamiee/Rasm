@@ -1,9 +1,17 @@
-import { dirname, resolve } from 'node:path';
+import { readFileSync, statSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import process from 'node:process';
+import { isSea } from 'node:sea';
 import { getTouchingPropertyName, isParameterDeclaration, isPropertyAccessExpression, isSetAccessorDeclaration, isTypeAliasDeclaration } from '@typescript/native/ast';
-import { type CreateFileSystemWithLibOptions, createFileSystemLayer, createFileSystemWithLib, serverFS } from '@typescript/native/fs';
-import { API, type Checker, DiagnosticCategory, ModuleKind, ModuleResolutionKind, SymbolFlags, type Symbol, type Type, TypeFlags, TypeFormatFlags } from '@typescript/native/sync';
-import { Array, Effect, Filter, Option, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { type CreateFileSystemWithLibOptions, createFileSystemLayer, createFileSystemWithLib, type FileSystemCallbacks, serverFS } from '@typescript/native/fs';
+import { API, type Checker, DiagnosticCategory, ModuleKind, ModuleResolutionKind, type Project, SymbolFlags, type Symbol, type Type, TypeFlags, TypeFormatFlags } from '@typescript/native/sync';
+import { Array, Context, Effect, Filter, Layer, Option, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import { Declaration } from '#/declaration';
+import { DeclarationCatalog } from '#/declaration-catalog';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const SCRIPT = '/script.ts';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -15,19 +23,27 @@ class DeclarationReader {
     readonly #enumerations: Record.ReadonlyRecord<string, Symbol>;
     readonly #baseNames: ReadonlySet<string>;
 
-    constructor(checker: Checker, files: readonly string[], base: Option.Option<string>) {
+    constructor({ checker, program }: Project, files: readonly string[], base: Option.Option<string>) {
         this.#checker = checker;
         const walkExports = (symbol: Symbol): readonly Symbol[] =>
             checker.getExportsOfModule(symbol).flatMap((each) => (hasFlag(each, SymbolFlags.Alias) ? [checker.getAliasedSymbol(each)] : [each, ...(hasFlag(each, SymbolFlags.Module) && !hasFlag(each, SymbolFlags.Variable | SymbolFlags.Class | SymbolFlags.Function | SymbolFlags.Enum) ? walkExports(each) : [])]));
-        const table = Record.fromIterableBy((Array.isReadonlyArrayNonEmpty(files) ? checker.getSymbolOfSourceFile(files) : []).values().filter(Predicate.isNotUndefined).flatMap(walkExports), Struct.get('name'));
+        const owned: ReadonlySet<string> = new Set(files.map((file) => program.getCanonicalFileName(file)));
+        const globals = checker.getSymbolsInScope({ document: SCRIPT, position: 0 }, SymbolFlags.Type | SymbolFlags.Value).filter(({ declarations }) => declarations.some(({ path }) => owned.has(path)));
+        const exported = (Array.isReadonlyArrayNonEmpty(files) ? checker.getSymbolOfSourceFile(files) : []).filter(Predicate.isNotUndefined).flatMap(walkExports);
+        const table = Record.fromIterableBy([...globals, ...exported], Struct.get('name'));
         const enumeration = Option.flatMap(base, (name) => Record.get(table, name)).pipe(Option.map((symbol) => checker.getTypeOfSymbol(symbol)));
         const [enumerations, others] = Record.partition(
             table,
             Filter.fromPredicate((symbol) => hasFlag(symbol, SymbolFlags.Enum) || (hasFlag(symbol, SymbolFlags.Variable) && Option.exists(enumeration, (type) => checker.isTypeAssignableTo(checker.getTypeOfSymbol(symbol), type)))),
         );
+        const constructors = new Set(
+            Record.values(others)
+                .filter((symbol) => hasFlag(symbol, SymbolFlags.Interface) && hasFlag(symbol, SymbolFlags.Variable))
+                .flatMap((symbol) => Array.fromNullishOr(checker.getTypeOfSymbol(symbol).getSymbol()?.name).filter((name) => name !== symbol.name)),
+        );
         this.#enumerations = enumerations;
         this.#classes = Record.filter(others, (symbol) =>
-            Option.liftPredicate(symbol, (candidate) => hasFlag(candidate, SymbolFlags.Class | SymbolFlags.Interface | SymbolFlags.TypeAlias)).pipe(
+            Option.liftPredicate(symbol, (candidate) => hasFlag(candidate, SymbolFlags.Class | SymbolFlags.Interface | SymbolFlags.TypeAlias) && !constructors.has(candidate.name)).pipe(
                 Option.map((candidate) => checker.getDeclaredTypeOfSymbol(candidate)),
                 Option.exists((declared) => Array.isReadonlyArrayNonEmpty(declared.getProperties()) && (Record.isEmptyReadonlyRecord(enumerations) || (declared.getBaseTypes() ?? []).every((parent) => !Record.has(enumerations, parent.getSymbol()?.name ?? '')))),
             ),
@@ -35,12 +51,12 @@ class DeclarationReader {
         this.#baseNames = new Set(Option.match(enumeration, { onNone: () => [], onSome: (type) => type.getProperties().values().map(Struct.get('name')) }));
     }
 
-    catalog() {
-        return Declaration.catalog(
-            Record.map(this.#classes, (symbol) => () => {
+    declarations() {
+        return {
+            classes: Record.map(this.#classes, (symbol) => () => {
                 const declaredType = this.#checker.getDeclaredTypeOfSymbol(symbol);
-                const constructor = hasFlag(symbol, SymbolFlags.Class) ? this.#checker.getTypeOfSymbol(symbol) : undefined;
-                const own = this.#members(declaredType, false);
+                const constructor = hasFlag(symbol, SymbolFlags.Class | SymbolFlags.Variable) ? this.#checker.getTypeOfSymbol(symbol) : undefined;
+                const own = constructor?.id === declaredType.id ? { fields: [], methods: [] } : this.#members(declaredType, false);
                 const statics = constructor === undefined ? { fields: [], methods: [] } : this.#members(constructor, true);
                 return Declaration.cases.Class.make({
                     ...this.#tags(symbol),
@@ -50,7 +66,7 @@ class DeclarationReader {
                     methods: [...own.methods, ...statics.methods],
                 });
             }),
-            Record.map(
+            enumerations: Record.map(
                 this.#enumerations,
                 (symbol) => () =>
                     Declaration.cases.Enumeration.make({
@@ -61,7 +77,7 @@ class DeclarationReader {
                         }),
                     }),
             ),
-        );
+        };
     }
 
     model() {
@@ -140,7 +156,7 @@ class DeclarationReader {
     }
 
     #members(type: Type, statics: boolean) {
-        const properties = statics ? type.getProperties().filter((symbol) => !hasFlag(symbol, SymbolFlags.Prototype)) : type.getProperties();
+        const properties = statics ? type.getProperties().filter(({ name }) => name !== 'prototype') : type.getProperties();
         const typed = Array.isReadonlyArrayNonEmpty(properties) ? Array.zip(properties, this.#checker.getTypeOfSymbol(properties)) : [];
         const [fields, methods] = Array.partition(typed, ([symbol, value]) => {
             const tags = this.#tags(symbol);
@@ -195,73 +211,76 @@ class DeclarationReader {
     }
 }
 
-class TypeScriptDeclarations {
-    static readonly open = (modules: string, compiler: Option.Option<{ readonly executable: string; readonly library: string }> = Option.none()) => {
-        const resolved = resolve(modules);
-        const mounts = { '/node_modules': { target: resolved, host: true } };
-        const libraries: CreateFileSystemWithLibOptions = Option.match(compiler, { onNone: () => ({ symlinks: mounts }), onSome: ({ executable, library }) => ({ defaultLibraryPath: dirname(executable), symlinks: { ...mounts, [dirname(executable)]: { target: library, host: true } } }) });
-        return Effect.acquireDisposable(
+class TypeScriptDeclarations extends Context.Service<TypeScriptDeclarations>()('@rasm/object-model/typescript-declarations.node/TypeScriptDeclarations', {
+    make: Effect.fnUntraced(function* ({ modules, compiler }: { readonly modules: string; readonly compiler?: { readonly executable: string; readonly library: string } | undefined }) {
+        const folder = resolve(modules);
+        const mounts = { '/node_modules': { target: folder, host: true } };
+        const libraries: CreateFileSystemWithLibOptions = compiler === undefined ? { symlinks: mounts } : { defaultLibraryPath: dirname(compiler.executable), symlinks: { ...mounts, [dirname(compiler.executable)]: { target: compiler.library, host: true } } };
+        const api = yield* Effect.acquireDisposable(
             Effect.sync(
                 () =>
                     new API({
                         cwd: '/',
-                        fs: { directoryExists: serverFS.useOS, fileExists: serverFS.useOS, getAccessibleEntries: serverFS.useOS, readFile: serverFS.useOS, realpath: serverFS.identity, stat: serverFS.fakeStat, writeFile: serverFS.error, removeFile: serverFS.error },
-                        tsserverPath: compiler.pipe(Option.map(Struct.get('executable')), Option.getOrUndefined),
+                        fs: { ...(compiler === undefined ? Struct.Record(['directoryExists', 'fileExists', 'readFile'], serverFS.useOS) : mountedFiles), getAccessibleEntries: serverFS.error, realpath: serverFS.identity, stat: serverFS.fakeStat, writeFile: serverFS.error, removeFile: serverFS.error },
+                        tsserverPath: compiler?.executable,
                     }),
             ),
-        ).pipe(Effect.map((api) => new TypeScriptDeclarations(api, resolved, libraries)));
-    };
-    readonly load;
-
-    private constructor(api: API, modules: string, libraries: CreateFileSystemWithLibOptions) {
-        this.load = Effect.fnUntraced(function* (source: { readonly root: string; readonly lib: readonly string[]; readonly types?: readonly string[]; readonly preamble?: string; readonly enumeration?: string }) {
-            const preamble = source.preamble ?? '';
-            const offset = preamble.split('\n').length;
-            const packageRoot = resolve(modules, source.root);
-            const sources = [['/script.ts', formatScript(preamble, '')]] as const;
-            const [[script]] = sources;
-            const base = api.createSnapshot({
-                fileSystem: createFileSystemWithLib(sources, libraries),
-                createPrograms: [{ rootFiles: sources.map(([file]) => file), compilerOptions: { module: ModuleKind.ESNext, moduleResolution: ModuleResolutionKind.Bundler, strict: false, skipLibCheck: true, noEmit: true, lib: [...source.lib], types: [...(source.types ?? [])] } }],
-            });
-            const [program] = base.operation.createdPrograms;
-            const { id, checker } = program.getProject();
-            const files = program.getSourceFileNames().filter((name) => name === packageRoot || name.startsWith(`${packageRoot}/`));
-            const reader = yield* Effect.cached(Effect.sync(() => new DeclarationReader(checker, files, Option.fromUndefinedOr(source.enumeration))));
-            return {
-                check: (code: string) =>
-                    Effect.sync(() => {
-                        using next = base.update({ fileSystem: createFileSystemLayer([[script, formatScript(preamble, code)]]), fileNotifications: { changed: [script] }, ensurePrograms: true });
-                        const project = UndefinedOr.getOrThrow(next.getProject(id));
-                        const file = project.program.getSourceFile(script);
-                        return Iterator.concat(project.program.getSyntacticDiagnostics(script), project.program.getSemanticDiagnostics(script))
-                            .filter(({ category }) => Object.is(category, DiagnosticCategory.Error))
-                            .map((diagnostic) => {
-                                const access = file === undefined ? undefined : getTouchingPropertyName(file, diagnostic.pos).parent;
-                                const expression = access !== undefined && isPropertyAccessExpression(access) ? access.expression : undefined;
-                                const type = expression === undefined ? undefined : project.checker.getTypeAtLocation(expression);
-                                const symbol = expression === undefined || type === undefined ? undefined : (type.getAliasSymbol() ?? type.getSymbol() ?? project.checker.getSymbolAtLocation(expression));
-                                const typeLiteral = symbol !== undefined && hasFlag(symbol, SymbolFlags.TypeLiteral);
-                                const alias = typeLiteral ? symbol.declarations[0]?.resolve()?.parent : undefined;
-                                const name = typeLiteral ? undefined : symbol?.name;
-                                return {
-                                    line: diagnostic.startPosition === undefined ? Option.none() : Option.some(diagnostic.startPosition.line - offset + 1),
-                                    code: diagnostic.code,
-                                    text: diagnostic.text,
-                                    declared: Option.fromUndefinedOr(alias !== undefined && isTypeAliasDeclaration(alias) ? alias.name.text : name),
-                                };
-                            })
-                            .toArray();
-                    }),
-                catalog: yield* Effect.cached(reader.pipe(Effect.map((loaded) => loaded.catalog()))),
-                model: Effect.map(reader, (loaded) => loaded.model()),
-            };
-        });
-    }
+        );
+        return {
+            load: ({ root, lib, types = [], preamble = '', enumeration }: { readonly root: string; readonly lib: readonly string[]; readonly types?: readonly string[] | undefined; readonly preamble?: string | undefined; readonly enumeration?: string | undefined }) =>
+                Effect.sync(() => {
+                    const offset = preamble.split('\n').length;
+                    const packageRoot = resolve(folder, root);
+                    const base = api.createSnapshot({
+                        fileSystem: createFileSystemWithLib([[SCRIPT, formatScript(preamble, '')]], libraries),
+                        createPrograms: [{ rootFiles: [SCRIPT], compilerOptions: { module: ModuleKind.ESNext, moduleResolution: ModuleResolutionKind.Bundler, strict: false, skipLibCheck: true, noEmit: true, lib: [...lib], types: [...types] } }],
+                    });
+                    const [program] = base.operation.createdPrograms;
+                    const project = program.getProject();
+                    const files = program.getSourceFileNames().filter((name) => name === packageRoot || name.startsWith(`${packageRoot}/`));
+                    const reader = new DeclarationReader(project, files, Option.fromUndefinedOr(enumeration));
+                    return Object.assign(new DeclarationCatalog(reader.declarations()), {
+                        model: () => reader.model(),
+                        check: (code: string) =>
+                            Effect.sync(() => {
+                                using next = base.update({ fileSystem: createFileSystemLayer([[SCRIPT, formatScript(preamble, code)]]), fileNotifications: { changed: [SCRIPT] }, ensurePrograms: true });
+                                const checked = UndefinedOr.getOrThrow(next.getProject(project.id));
+                                const file = checked.program.getSourceFile(SCRIPT);
+                                return Iterator.concat(checked.program.getSyntacticDiagnostics(SCRIPT), checked.program.getSemanticDiagnostics(SCRIPT))
+                                    .filter(({ category }) => Object.is(category, DiagnosticCategory.Error))
+                                    .map((diagnostic) => {
+                                        const access = file === undefined ? undefined : getTouchingPropertyName(file, diagnostic.pos).parent;
+                                        const expression = access !== undefined && isPropertyAccessExpression(access) ? access.expression : undefined;
+                                        const type = expression === undefined ? undefined : checked.checker.getTypeAtLocation(expression);
+                                        const symbol = expression === undefined || type === undefined ? undefined : (type.getAliasSymbol() ?? type.getSymbol() ?? checked.checker.getSymbolAtLocation(expression));
+                                        const typeLiteral = symbol !== undefined && hasFlag(symbol, SymbolFlags.TypeLiteral);
+                                        const alias = typeLiteral ? symbol.declarations[0]?.resolve()?.parent : undefined;
+                                        const name = typeLiteral ? undefined : symbol?.name;
+                                        return {
+                                            line: diagnostic.startPosition === undefined ? Option.none() : Option.some(diagnostic.startPosition.line - offset + 1),
+                                            code: diagnostic.code,
+                                            text: diagnostic.text,
+                                            declared: Option.fromUndefinedOr(alias !== undefined && isTypeAliasDeclaration(alias) ? alias.name.text : name),
+                                        };
+                                    })
+                                    .toArray();
+                            }),
+                    });
+                }).pipe(Effect.withSpan('TypeScriptDeclarations.load')),
+        };
+    }),
+}) {
+    static readonly layer = (options: Parameters<typeof TypeScriptDeclarations.make>[0]) => Layer.effect(TypeScriptDeclarations, TypeScriptDeclarations.make(options));
+    static readonly layerBundled = (directory: string) => TypeScriptDeclarations.layer({ modules: join(directory, 'node_modules'), compiler: isSea() ? { executable: join(dirname(process.execPath), 'tsc'), library: join(directory, 'typescript') } : undefined });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const mountedFiles: Pick<FileSystemCallbacks, 'directoryExists' | 'fileExists' | 'readFile'> = {
+    directoryExists: (folder) => statSync(folder, { throwIfNoEntry: false })?.isDirectory() ?? false,
+    fileExists: (file) => statSync(file, { throwIfNoEntry: false })?.isFile() ?? false,
+    readFile: UndefinedOr.liftThrowable((file) => readFileSync(file, 'utf-8')),
+};
 const formatScript = (preamble: string, program: string) => `${preamble}\n${program}\nexport {};\n`;
 const hasFlag = (symbol: Symbol, flags: SymbolFlags) => (symbol.flags & flags) !== 0;
 const decodeRange = Schema.decodeUnknownOption(Range);

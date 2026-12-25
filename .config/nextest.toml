@@ -1,6 +1,9 @@
-experimental = ["wrapper-scripts"]
+experimental = ["setup-scripts", "wrapper-scripts"]
 
 # --- [SCRIPTS] --------------------------------------------------------------------------
+
+[scripts.setup.debug-shell-build]
+command = ["bash", "-c", "type -P flakenv >/dev/null && exec flakenv exec --dev-shell debug -- true; exec nix develop .#debug --command true"]
 
 [scripts.wrapper.debug-shell]
 command = ["bash", "-c", 'type -P flakenv >/dev/null && exec flakenv exec --dev-shell debug -- "$@"; exec nix develop .#debug --command "$@"', "debug-shell"]
@@ -22,6 +25,7 @@ slow-timeout = { period = "120s", terminate-after = 4 }
 [[profile.default.scripts]]
 platform    = "cfg(unix)"
 filter      = "package(=derang-tests)"
+setup       = "debug-shell-build"
 run-wrapper = "debug-shell"
 
 # --- [MUTANTS]

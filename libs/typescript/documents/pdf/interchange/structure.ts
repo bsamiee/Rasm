@@ -2,7 +2,7 @@ import type { ContentOperation, Op } from '@libpdf/core';
 import { Box } from '@rasm/vector/primitives/box';
 import { Length } from '@rasm/vector/primitives/length';
 import { Transform } from '@rasm/vector/primitives/transform';
-import { Array, Effect, Equal, Function, HashSet, Match, Number, Optic, Option, Order, Predicate, Record, Result, Schema, SchemaIssue, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Equal, HashSet, Match, Number, Optic, Option, Order, Predicate, Record, Result, Schema, SchemaIssue, Struct, UndefinedOr } from 'effect';
 import type { PDFDocument, PDFObject } from 'mupdf';
 import { Raster } from '#/content/raster';
 import { Text, TextLayout } from '#/content/text';
@@ -374,7 +374,7 @@ const write = Effect.fn('Structure.write')(function* (document: PDFDocument, roo
     const { structure, placed } = yield* Effect.try({
         try: () => {
             const namespaces = new Map(
-                Array.dedupe(Array.filterMap(elements, ({ namespace }) => Result.fromOption(namespace, Function.constVoid))).map(
+                Array.dedupe(Array.getSomes(Array.map(elements, ({ namespace }) => namespace))).map(
                     (uri) =>
                         [
                             uri,
@@ -617,7 +617,7 @@ const Structure = {
                 const scale = Length.to({ _tag: 'Absolute', value: 1 / resolution, unit: 'in' }, 'pt');
                 const { x, y } = Document.boundaries(yield* Document.page(document, index)).CropBox;
                 const placed = Transform.make({ a: scale, b: 0, c: 0, d: scale, e: x, f: y });
-                return { index, bytes, spans, blocks, recognition, regions: recognition.blocks.flatMap((block) => leaves(block).map((box) => ({ block, box: Option.map(box, (bounds) => placed.applyBox(bounds)) }))) };
+                return { index, bytes, spans, blocks, recognition, regions: recognition.blocks.flatMap((block) => leaves(block).map((box) => ({ block, box: Option.map(box, (bounds) => bounds.transform(placed)) }))) };
             }, Effect.scoped),
         );
         const units = targets.flatMap(({ index, spans }) => spans.map((_, local) => ({ index, local })));

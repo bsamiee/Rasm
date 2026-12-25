@@ -19,10 +19,12 @@
     "exports": {
         "./asset": "./asset.ts",
         "./errors": "./errors.ts",
-        "./ingest/capture-model": "./ingest/capture-model.ts",
-        "./ingest/encoder": "./ingest/encoder.ts",
+        "./ingest/conversion": "./ingest/conversion.ts",
+        "./ingest/convert-file": "./ingest/convert-file.ts",
+        "./ingest/decoded-image": "./ingest/decoded-image.ts",
+        "./ingest/file": "./ingest/file.ts",
         "./ingest/file-metadata": "./ingest/file-metadata.ts",
-        "./ingest/probe": "./ingest/probe.ts",
+        "./ingest/render-model.browser": "./ingest/render-model.browser.ts",
         "./ingest/vite.node": "./ingest/vite.node.ts",
         "./ingest/wasm-encoders": "./ingest/wasm-encoders.ts",
         "./ingest/worker": "./ingest/worker.ts",
@@ -48,6 +50,7 @@
     },
     "dependencies": {
         "@rasm/errors": "workspace:*",
+        "@rasm/format": "workspace:*",
         "@rolldown/pluginutils": "catalog:",
         "thumbhash": "catalog:"
     },
@@ -58,8 +61,7 @@
         "@jsquash/avif": "catalog:",
         "@jsquash/jxl": "catalog:",
         "@jsquash/webp": "catalog:",
-        "@rasm/color": "workspace:*",
-        "@rasm/vite": "workspace:*",
+        "@rasm/web-motion": "workspace:*",
         "@rasm/web-ui": "workspace:*",
         "@types/node": "catalog:",
         "@uswriting/exiftool": "catalog:",
@@ -78,8 +80,7 @@
         "@jsquash/avif": "catalog:peers",
         "@jsquash/jxl": "catalog:peers",
         "@jsquash/webp": "catalog:peers",
-        "@rasm/color": "workspace:^",
-        "@rasm/vite": "workspace:^",
+        "@rasm/web-motion": "workspace:^",
         "@rasm/web-ui": "workspace:^",
         "@uswriting/exiftool": "catalog:peers",
         "@videojs/html": "catalog:peers",
@@ -109,10 +110,7 @@
         "@jsquash/webp": {
             "optional": true
         },
-        "@rasm/color": {
-            "optional": true
-        },
-        "@rasm/vite": {
+        "@rasm/web-motion": {
             "optional": true
         },
         "@rasm/web-ui": {

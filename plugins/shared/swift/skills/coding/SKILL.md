@@ -26,7 +26,7 @@ Functional, expression-oriented Swift with algebraic value types, typed failures
 - [03]-[STREAMS](references/streams.md): `AsyncSequence` primitives, `Observations`, `AsyncChannel`, `AsyncAlgorithms`, replay to readers, fan-in
 - [04]-[MACROS](references/macros.md): `SwiftSyntaxMacros` roles, `SwiftDiagnostics`, case switches, tagged enum encoding, stored field tables
 - [05]-[SYSTEM](references/system.md): `FileDescriptor` locks, `Subprocess`, `kqueue` exits, `NetworkListener`, `Configuration`, `ServiceGroup`
-- [06]-[MACOS](references/macos.md): XPC peers, Keychain, post-quantum `CryptoKit`, `SMAppService`, `AppIntents`, `Sparkle`, `MetricKit`
+- [06]-[MACOS](references/macos.md): XPC peers, Keychain, `SMAppService`, `AppIntents`, `Sparkle`, `MetricKit`, capture, event taps, crash-safe state
 - [07]-[INTEROPERABILITY](references/interoperability.md): C++26, `@objc @implementation`, `@c`, `@section`, C arrays, `CFGetTypeID`, audit tokens
 
 Use `swift:build` for manifests, compiler features, and warning groups, `swift:testing` for suites, `code:benchmark` for benchmarks, and `swift:debugging` for runtime defects.
@@ -47,7 +47,7 @@ Signatures state failure, isolation, and ownership. A function taking a closure 
 
 - Values a body would read from its process (`Date`, `Locale`, `Calendar`, `UUID`, clock, random generator) are parameters a composition root fills
 - `NonisolatedNonsendingByDefault` makes caller isolation the default for nonisolated async functions
-- `Dictionary` and `Set` order and `hashValue` change per process, so output and effects sort their keys or read an `OrderedDictionary`
+- `Dictionary` and `Set` order differs between equal values, `hashValue` between processes, so output sorts its keys or reads an `OrderedDictionary`
 - Key path literals convert to `@Sendable` functions, and a stored path crossing isolation is `any KeyPath<Root, Value> & Sendable`
 - Enum constructors are functions of their associated values, so `zip(ids, dates).map(Event.placed)` builds cases without a closure
 - Function references keep every parameter, so `map(parse)` fails where `parse` defaults its second
@@ -126,6 +126,7 @@ func walk<Node>(from root: Node, children: @escaping (Node) -> [Node]) -> some S
 ```
 
 - Tail calls carry no guarantee, so traversal of unbounded depth uses an explicit stack
+- Links from outside (symlinks, accessibility children, graphs) can form a cycle, so their walk keeps visited identities or a limit of elements
 - Releasing a long `indirect` chain recurses too and overflows a task's stack, so deep trees store nodes in one array and link by index
 - Use one owned stack for a depth-first sequence, and generate growing results with `map`, `flatMap`, or `joined()`
 - `sequence(first:next:)` and `lazy` operators store closures, so a parameter passed to them is `@escaping`
@@ -248,6 +249,13 @@ enum Wire<Known: RawRepresentable & Sendable>: Codable, Sendable where Known.Raw
 - `RawRepresentable` structs decode through `init?(rawValue:)` for `String`, `Bool`, integer, `Float`, and `Double` raw values alone
 - Other raw types (`UUID`, `Date`, `Decimal`) synthesize a `{"rawValue": ...}` object that skips `init?`, so each states both coder members
 - Synthesized decoding requires keys for nonoptional fields it initializes, defaults included, and an optional reads a missing key or `null` as `nil`
+- Equal sets encode to different JSON, so a coder writes their elements sorted, and a change is found by comparing decoded values
+- Extensions of `KeyedEncodingContainer` with `encode` and `encodeIfPresent` over a `Set` sort it in every synthesized coder that sees them
+- `allKeys` holds names a `keyDecodingStrategy` converted, so fields kept for writing back decode as `[String: Value]`, which keeps their spelling
+- JSON holds no NaN or infinity, so a type refuses one where it is read, as a 0 written for it states a measurement nobody made
+- `nestedContainer`, `nestedUnkeyedContainer`, and `superEncoder(forKey:)` cannot throw, and `JSONEncoder` traps on one over a key it already wrote
+- Settings a person edits decode each field over `Self()` through `decodeIfPresent`, as a file naming one field otherwise fails whole
+- `prefix(_:)`, `suffix(_:)`, `a..<b`, and `repeatElement(_:count:)` trap on negative or reversed numbers, so the type decoding them clamps
 - `container.contains(.field)` tells `null` from a missing key where both mean something
 - Enums with associated values code as `{"placed": {"at": 1}}`, an unlabeled value under `_0`, and more than one case key throws
 - Dictionaries keyed by anything but `String` or `Int` code as a flat `[key, value]` array unless the key type is `CodingKeyRepresentable`
@@ -297,6 +305,7 @@ func firstMatch<Element, Match, E: Error>(
 ```
 
 - Read typed values from a pack of results with `(repeat try (each results).get())`
+- Loops of cleanup catch per item, as one `try` around them leaves every item after the first failure behind
 - Catches recovering a value name their reason (`catch where error.isMissing`), as `try?` over an untyped body swallows `CancellationError` too
 
 ### [04.1]-[WIDENING]
@@ -318,46 +327,43 @@ Forms below turn `E` into `any Error`, which `throws(E)` then refuses:
 
 - Read failure types on overloads. `Optional.flatMap` and `Dictionary.compactMapKeyedValues` preserve typed errors
 - `??`, `&&`, and `||` take a `rethrows` autoclosure, so a throwing right operand converts as `Result { try a ?? b() }.mapError(Failure.init).get()`
-- Error types adopt a classifying protocol whose `init(_ error: any Error)` returns an error already `Self` unchanged and classifies any other
+- Errors of modules calling an SDK adopt a protocol whose `init(_ error: any Error)` returns an error already `Self` and classifies any other
 - Libraries add a typed overload where a widening member recurs, never a cast at its call site
+- Widening `throws(E)` to `any Error` keeps each `case let failure as E` compiling, and errors once wrapped as `E` fall to `default`
 - `Task` initializers fix `Failure` at `Never` or `any Error`, so a stored handle is `Task<Result<T, E>, Never>`
 - `catch` after a body failing with `E` holds `error` as `E`, where `catch let error as E` warns and an arm per case never counts as exhaustive
 - `catch let code as Errno` over an untyped body compiles under `throws(E)` only beside a final `catch` for every other error
 
 ### [04.2]-[ERROR_TYPES]
 
-Share a failure type across operations with the same recovery contract. Cases hold the source error or the affected domain value. Convert a host failure once at its boundary and derive display text and `NSError` bridging from the reason.
+Share a failure type across operations with the same recovery contract. Cases hold the source error or the affected domain value. Convert a host failure once at its boundary and derive display text and `NSError` bridging from the case.
 
 ```swift
-@CasePathable enum ArchiveReason: Sendable {
+@CasePathable @dynamicMemberLookup enum ArchiveError: Error {
     case unreadable(Errno, at: FilePath), undecodable(DecodingError), truncated(expected: Int, actual: Int)
-}
 
-struct ArchiveError: Error, Sendable {
-    let reason: ArchiveReason
-
-    static func catching<Value, Failure>(as reason: (Failure) -> ArchiveReason, _ body: () throws(Failure) -> Value) throws(Self) -> Value {
-        try Result(catching: body).mapError { Self(reason: reason($0)) }.get()
+    static func catching<Value, Failure>(as convert: (Failure) -> Self, _ body: () throws(Failure) -> Value) throws(Self) -> Value {
+        try Result(catching: body).mapError(convert).get()
     }
 }
 
 extension ArchiveError: LocalizedError, CustomNSError {
     var errorDescription: String? {
-        switch reason {
+        switch self {
         case .unreadable(let code, let path): "\(path) is unreadable (\(code))"
         case .undecodable(let error): "archive index does not decode: \(error)"
         case .truncated(let expected, let actual): "archive holds \(actual) of \(expected) bytes"
         }
     }
     var errorCode: Int {
-        switch reason {
+        switch self {
         case .unreadable: 1
         case .undecodable: 2
         case .truncated: 3
         }
     }
     var errorUserInfo: [String: Any] {
-        switch reason {
+        switch self {
         case .unreadable(let code, _): [NSUnderlyingErrorKey: code as NSError]
         case .undecodable(let error): [NSUnderlyingErrorKey: error as NSError]
         case .truncated: [:]
@@ -367,15 +373,17 @@ extension ArchiveError: LocalizedError, CustomNSError {
 ```
 
 - `try ArchiveError.catching(as: { .unreadable($0, at: path) }) { () throws(Errno) in try Stat(path) }` keeps `Errno` in the case it builds
-- Reasons synthesize `Equatable` when every payload has it, and one holding `DecodingError` or a framework error stays without it
+- Match a caught error by pattern (`catch .truncated`, `case .failure(.truncated)`), as `DecodingError` and framework payloads have no `==`
+- `NSError` equality reads domain and case position, so `.missing(1)` equals `.missing(2)`, and errors synthesize `Equatable` from their payloads
+- Cases witness static requirements (`static var cancelled: Self { get }`), so a generic operation throws its caller's error without an argument
+- Conversion between own errors names its function (`as: AppError.init`), as an `init(_: any Error)` full of casts compiles without a type added later
 - `Codable` permits arbitrary errors. Wrap a failure as `DecodingError` or `EncodingError` when it needs a coding path or an encoding context
 - Spell `throws(any Error)` when a boundary intentionally forwards an open set of errors
 - Errors without `LocalizedError` give `localizedDescription` a type name and number, the text an alert or host log prints
 - Bridged errors take their type name as domain and number cases with associated values first, so `errorCode` fixes each number
-- `String(describing:)` on a reason prints Swift syntax and changes with each rename, so text a person reads comes from a `switch`
-- Modules sharing one error shape state it once as `Failed<Reason: FailureReason>`, each reason enum stating domain, code, and text
-- Generic types refuse static stored properties, so that shared error computes `static var errorDomain: String { Reason.domain }`
-- `@CasePathable` on a reason lets callers and tests match one case (`error.reason.truncated?.expected`), never its message text
+- `String(describing:)` on a case prints Swift syntax and changes with each rename, so text a person reads comes from a `switch`
+- Modules sharing domain, code, and text of errors state them once in a protocol over the enum, or in an attached macro reading its cases
+- `@CasePathable` lets callers and tests read one case (`error.truncated?.expected`), never its message text
 
 ## [05]-[EFFECTS]
 
@@ -444,6 +452,7 @@ Shared state takes its owner from who reads it and whether an update suspends, a
 |  [07]   | Non-`Sendable` value held to send | `Disconnected` in a `Mutex` or actor   | `consume()` ends it, returning `sending Value`  |
 
 - `Mutex` locked again on one thread kills the process, so `withLock` returns the effects of a transition for its caller to perform unlocked
+- Status of blocking work takes a lock apart from the work, as one lock over both holds each reader, the main thread included, until the disk answers
 - Cancellation runs `onCancel` and `onTermination` under the task's own lock, which `yield` and `resume` take to wake that task
 - Locks a cancellation handler takes are released ahead of every `yield` and `resume`, as holding one across them deadlocks under load
 - Actor state can change across an `await`. Re-read state after suspension or match the initiating revision before publishing
@@ -477,22 +486,29 @@ Declarations take the narrowest level that reaches their callers, as each level 
 - `Geometry::Point` reads a type from a module holding a type of its own name, where `Geometry.Point` looks inside that type
 - Targets split by dependency: values and transitions import no UI or C module, and each host adapter is a target of its own
 
-### [06.2]-[FILE_DEFAULTS]
+### [06.2]-[ISOLATION]
 
-`default` declarations at file scope apply an attribute to every top-level declaration of their file, so one line replaces an attribute each declaration repeats:
+Types take the isolation of a `@MainActor` protocol they conform to or a `@MainActor` class they inherit, and every other type on the main actor states the attribute:
 
 ```swift
-default @MainActor
-default @available(macOS 27, *)
+import Foundation
+import Observation
+import SwiftUI
 
-import AppKit
+struct Item: Identifiable, Sendable { let id: UUID }
 
-final class InspectorModel { var selection: Set<Item.ID> = [] }
-nonisolated struct Item: Identifiable, Sendable { let id: UUID }
+@MainActor @Observable final class InspectorModel { var selection: Set<Item.ID> = [] }
+
+struct Inspector: View {
+    let model: InspectorModel
+    var body: some View { Text(model.selection.count, format: .number) }
+}
 ```
 
-- Attributes on a declaration override its file default, and a narrower `@available` refines it
-- `default nonisolated` keeps engine files of a target under a `MainActor` setting off the main actor, where a split target stood
+- Conformances listed in a type's declaration isolate it, and one added in an extension leaves it nonisolated
+- AppKit delegate protocols stay unmarked and isolate their methods, so a class conforming to `NSApplicationDelegate` states `@MainActor`
+- `nonisolated` on a type keeps it off the main actor under a `MainActor` target default, where a split target stood
+- `swift format` prints the file default `default nonisolated` as `defaultnonisolated`, which fails to compile, so attributes sit on declarations
 - `default` opening a statement parses as a file default, so an expression statement naming a parameter `default` takes backticks
 
 ### [06.3]-[ENTRY_POINTS]
@@ -518,6 +534,8 @@ public struct Session<Link: Transport>: Sendable {
 - `Session(over: .http(host))` infers `Link` from the constrained static, and a `Link` with `Failure == Never` calls `echo` without `try`
 - Defaults replace overloads that add a parameter, and a public default expression names public symbols alone
 - Overloads differing only in a defaulted label stay ambiguous at a call omitting both, and an overload with no default wins over one with it
+- Overloads differing only in `async` resolve to the `async` one inside every `async` function, so a synchronous call there needs `await`
+- Options some mode refuses stay optional, as a default value hides that a caller stated one and the refusal never comes
 - Concrete defaults infer types that appear in one parameter and share constraints only with types inferred from the same default
 - Use a constrained initializer to select a default specialization when other arguments also infer its types
 - Group options that share units, invariants, or reuse. Supply defaults where the operation owns the policy
@@ -595,7 +613,10 @@ enum Buffer: Sendable {
 |  [01]   | `switch self { case .filling(let bytes): ... }`                | `switch consume self`, each arm returning the next case |
 |  [02]   | `reduce(into: [:]) { $0[$1.key] = ($0[$1.key] ?? []) + [$1] }` | `Dictionary(grouping: items, by: \.key)`                |
 |  [03]   | `reserveCapacity` ahead of each small append                   | `map` over the source, which allocates its count once   |
+|  [04]   | `flatMap { [$0.low, $0.high] }`                                | `[T](capacity: 2 * items.count) { output in ... }`      |
 
+- `isTriviallyIdentical(to:)` compares the storage of `Array`, `Dictionary`, `Set`, and `String` in O(1), and `false` leaves equality open
+- Caches keep the source value and compare by it, as a token changes at each construction and equal hashes prove no equal values
 - `String` stores up to 15 UTF-8 bytes inline, and one more byte allocates
 
 ### [07.3]-[TYPE_CHECKING]

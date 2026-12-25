@@ -1,4 +1,5 @@
 import lms from 'color-space/lms';
+import spectrum from 'color-space/wavelength';
 import { ColorSpace, type Methods, type PlainColorObject, spaces, to } from 'colorjs.io/fn';
 import { inv, multiplyMatrices } from 'colorjs.io/src/util.js';
 import { filterDeficiencyDeuter, filterDeficiencyProt } from 'culori/fn';
@@ -91,7 +92,7 @@ const projections = Function.memoize((cones: typeof CONES) => {
     const white = stimulus(Color.of(spaces.XYZ_D65, spaces.XYZ_D65.white));
     return Record.map(cones, ({ anchors }, cone) => {
         const axis = Struct.keys(cones).map((other) => (other === cone ? 1 : 0));
-        return { axis, planes: Array.map(anchors, (wavelength) => inv([axis, Color.fromWavelength(wavelength).pipe(Option.getOrThrow, stimulus), white])) };
+        return { axis, planes: Array.map(anchors, (wavelength) => inv([axis, multiplyMatrices(FUNDAMENTALS, spectrum.xyz(wavelength)), white])) };
     });
 });
 

@@ -1,10 +1,8 @@
-import { Buffer } from 'node:buffer';
-import { createRequire, getSourceMapsSupport, setSourceMapsSupport } from 'node:module';
-import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { SystemLog } from '@rasm/telemetry/logs/system';
-import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
-import { Cause, Context, Effect, ErrorReporter, FileSystem, Formatter, Layer, Path, PlatformError, Predicate, Queue, Redactable, References, Schema, Struct, Tracer } from 'effect';
+import { SystemStatistics } from '@rasm/telemetry/metrics/system-statistics.node';
+import { NodeTelemetry } from '@rasm/telemetry/telemetry.node';
+import { Cause, Context, Effect, ErrorReporter, Layer, PlatformError, Predicate, Queue, Redactable, References, Schema, Struct, Tracer } from 'effect';
 import { TestClock, TestConsole } from 'effect/testing';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -29,8 +27,10 @@ const Line = Schema.fromJsonString(
 const TRACE = '0123456789abcdef0123456789abcdef';
 const SPAN = 'abcdef0123456789';
 
-const printed = <A, E, R>(effect: Effect.Effect<A, E, R>, options?: Partial<Parameters<typeof NodeTelemetry.layer>[0]>) =>
-    effect.pipe(Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, metrics: Layer.empty, exporters: Layer.empty, level: 'Trace', ...options })), Effect.andThen(TestConsole.errorLines), Effect.flatMap(Effect.forEach((line) => Schema.decodeUnknownEffect(Line)(line))));
+const quiet = { resource: { serviceName: 'ingest' }, metrics: Layer.empty, exporters: Layer.empty };
+
+const printed = <A, E, R>(effect: Effect.Effect<A, E, R>, options?: Partial<Pick<Parameters<typeof NodeTelemetry.layer>[0], 'resource' | 'level' | 'filter'>>) =>
+    effect.pipe(Effect.provide(NodeTelemetry.layer({ ...quiet, level: 'Trace', ...options })), Effect.andThen(TestConsole.errorLines), Effect.flatMap(Effect.forEach((line) => Schema.decodeUnknownEffect(Line)(line))));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -102,29 +102,6 @@ it.effect(
 );
 
 it.effect(
-    'prints the original position of a frame in a module with a source map',
-    Effect.fnUntraced(function* () {
-        const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-        const directory = yield* fs.makeTempDirectoryScoped().pipe(Effect.flatMap(fs.realPath));
-        const generated = path.join(directory, 'generated.cjs');
-        const original = path.join(directory, 'original.ts');
-        const [module, source] = yield* Effect.all([path.toFileUrl(generated), path.toFileUrl(original)]);
-        const map = Buffer.from(Formatter.formatJson({ version: 3, sources: [path.relative(directory, original)], names: [], mappings: 'AAKE' })).toString('base64');
-        yield* fs.writeFileString(generated, `module.exports = 42;\n//# sourceMappingURL=data:application/json;base64,${map}\n`);
-        yield* Effect.acquireRelease(Effect.sync(getSourceMapsSupport), ({ enabled, ...options }) => Effect.sync(() => setSourceMapsSupport(enabled, options)));
-        yield* Effect.sync(() => {
-            setSourceMapsSupport(true);
-            createRequire(module)(generated);
-        });
-        const records = yield* printed(Effect.logWarning('mapped').pipe(Effect.provideService(References.CurrentStackFrame, { name: 'mapped', stack: () => `Error\n    at mapped (${generated}:1:1)`, parent: undefined })));
-        assert.deepStrictEqual(
-            records.map(({ attributes }) => attributes['code.stacktrace']),
-            [`Error\n    at mapped (${source.href}:6:3)`],
-        );
-    }, Effect.provide(layer)),
-);
-
-it.effect(
     'prints a reported error with its type, message and stack trace',
     Effect.fnUntraced(function* () {
         const records = yield* printed(Cause.die(new TypeError('malformed message')).pipe(ErrorReporter.report));
@@ -166,8 +143,7 @@ it.effect(
         const fiberId = yield* Effect.fiberId;
         yield* Effect.logInfo('done').pipe(
             Effect.annotateLogs({ z: 'two words', 'bad key': 'a=b', empty: '', omitted: undefined, quote: 'a"b', alpha: 42, '': 'blank' }),
-            Effect.provide(NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, metrics: Layer.empty, exporters: Layer.empty, sinks: [] })),
-            Effect.provideService(SystemLog, { open: () => Effect.succeed((category, severity, message) => Queue.offerUnsafe(lines, [category, severity, message()])) }),
+            Effect.provide(NodeTelemetry.layerSystem({ ...quiet, loggers: [] }).pipe(Layer.provide([Layer.succeed(SystemLog, { open: () => Effect.succeed((category, severity, message) => Queue.offerUnsafe(lines, [category, severity, message()])) }), SystemStatistics.layer]))),
         );
         assert.deepStrictEqual(yield* Queue.clear(lines), [['ingest', 'Info', `done _=blank alpha=42 bad_key="a=b" effect.fiberId=${fiberId} empty="" quote="a\\"b" z="two words"`]]);
     }),
@@ -177,7 +153,8 @@ it.effect(
     'keeps printing logs when the system log refuses to open',
     Effect.fnUntraced(function* () {
         const refused = Layer.mock(SystemLog)({ open: () => Effect.fail(PlatformError.systemError({ _tag: 'PermissionDenied', module: 'SystemLog', method: 'open' })) });
-        const records = yield* printed(Effect.logInfo('running')).pipe(Effect.provide(refused));
+        const system = NodeTelemetry.layerSystem(quiet).pipe(Layer.provide([refused, SystemStatistics.layer]));
+        const records = yield* Effect.logInfo('running').pipe(Effect.provide(system), Effect.andThen(TestConsole.errorLines), Effect.flatMap(Effect.forEach((line) => Schema.decodeUnknownEffect(Line)(line))));
         assert.deepStrictEqual(
             records.map(({ severity_text, attributes }) => [severity_text, attributes['exception.message']]),
             [

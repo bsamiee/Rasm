@@ -1,16 +1,17 @@
 import { assert, it } from '@effect/vitest';
 import { assertDefined, assertSome } from '@effect/vitest/utils';
-import { InterfaceIndex } from '@rasm/automation-tools/handle/interface-index';
-import { Act } from '@rasm/automation-tools/handlers/act';
-import { View } from '@rasm/automation-tools/handlers/view';
+import { act } from '@rasm/automation-tools/handlers/act';
+import { Integration } from '@rasm/automation-tools/integration';
+import { ShownImages } from '@rasm/automation-tools/shown-images';
 import { Target } from '@rasm/automation-tools/target';
 import { Tools } from '@rasm/automation-tools/tools';
-import { Action, StepOutcome } from '@rasm/macos-automation/action';
+import { Action } from '@rasm/macos-automation/action';
 import { AutomationError } from '@rasm/macos-automation/errors';
-import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
-import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
+import { InterfaceMap } from '@rasm/macos-automation/interface/map';
+import { InterfaceMaps } from '@rasm/macos-automation/interface/maps.node';
+import { InterfaceSource } from '@rasm/macos-automation/interface/source';
 import { Array, DateTime, Effect, Number, Option, Ref, Result, Schema, Struct } from 'effect';
-import { SyntheticApplication } from '#/synthetic-application';
+import { FakeApplication } from '#/fake-application';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -18,14 +19,14 @@ const decodeAct = Schema.decodeUnknownEffect(Tools.act.parametersSchema);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { container, control, entry, frame, installation, instance, open, remembered, target, window } = SyntheticApplication;
-const canvasRefusal = AutomationError.of({ _tag: 'NotOpen' }, 'canvas');
+const { container, control, entry, frame, installation, instance, open, remembered, target, window } = FakeApplication;
+const canvasRefusal = AutomationError.of({ _tag: 'notOpen' }, 'canvas');
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
-    { last: StepOutcome.make({ proof: 'accepted' }), continues: true },
-    { last: StepOutcome.make({ proof: 'posted', inputDelivery: { posted: 2, processReceipt: false }, tried: [{ route: 'window', failure: AutomationError.of({ _tag: 'UnansweredMayHaveRun' }, 'return') }] }), continues: false },
+    { last: Action.StepOutcome.make({ proof: 'accepted' }), continues: true },
+    { last: Action.StepOutcome.make({ proof: 'posted', inputDelivery: { posted: 2, processReceipt: false }, tried: [{ route: 'window', failure: AutomationError.of({ _tag: 'unansweredMayHaveRun' }, 'return') }] }), continues: false },
 ])('retains contact and sends the next batch only when the last response permits it', ({ last, continues }) =>
     Effect.gen(function* () {
         const batches = yield* Ref.make<readonly (readonly (typeof Action.Step.Type)[])[]>([]);
@@ -34,7 +35,7 @@ it.effect.each([
                 act: ({ steps, record }) =>
                     Ref.update(batches, Array.append(steps)).pipe(
                         Effect.as({
-                            outcomes: steps.map((_, index) => Result.succeed(index === 3 ? last : StepOutcome.make({ proof: (['delivered', 'posted', 'unchanged'] as const)[index] ?? 'unanswered' }))),
+                            outcomes: steps.map((_, index) => Result.succeed(index === 3 ? last : Action.StepOutcome.make({ proof: (['delivered', 'posted', 'unchanged'] as const)[index] ?? 'unanswered' }))),
                             state: instance.state,
                             released: [],
                             ...(record !== undefined && { frames: Result.succeed([Struct.assign(frame, { markers: [{ _tag: 'step' as const, index: 0, at: DateTime.makeUnsafe(1234) }] })]) }),
@@ -44,7 +45,7 @@ it.effect.each([
         });
         yield* run(Target.set({ row: installation, instance: instance.instance }));
         const given = yield* decodeAct({ steps: [{ key: 'a', edge: 'down' }, { key: 'escape' }, { key: 'a', edge: 'up' }, { key: 'return' }, { key: 'b' }], record: true });
-        const { value } = yield* run(Act.run(given));
+        const { value } = yield* run(act(given));
         const sent = yield* Ref.get(batches);
         assert.deepStrictEqual(
             sent.map((steps) => steps.map((step) => (step._tag === 'key' ? [step.key, step.edge] : step._tag))),
@@ -62,7 +63,27 @@ it.effect.each([
             value.steps.map(({ index, outcome }) => [index, Result.map(outcome, ({ proof }) => proof)]),
             [[0, Result.succeed('delivered' as const)], [1, Result.succeed('posted' as const)], [2, Result.succeed('unchanged' as const)], [3, Result.succeed(last.proof)], ...(continues ? [[4, Result.succeed('delivered' as const)]] : [])],
         );
-        assert.deepStrictEqual(value.frames?.pipe(Result.map((frames) => frames.flatMap(({ markers }) => markers))), Result.succeed([{ _tag: 'step' as const, index: 0, at: DateTime.makeUnsafe(1234) }, ...(continues ? [{ _tag: 'step' as const, index: 4, at: DateTime.makeUnsafe(1234) }] : [])]));
+        assert.deepStrictEqual(
+            value.frames.flatMap(({ markers }) => markers),
+            [{ _tag: 'step' as const, index: 0, at: DateTime.makeUnsafe(1234) }, ...(continues ? [{ _tag: 'step' as const, index: 4, at: DateTime.makeUnsafe(1234) }] : [])],
+        );
+    }),
+);
+
+it.effect('keeps the files and frames of the batches that could be read beside the failure of the one that could not', () =>
+    Effect.gen(function* () {
+        const unreadable = AutomationError.of({ _tag: 'absent' }, 'saved file');
+        const saved = new URL('file:///synthetic/saved.sketch');
+        const replies = yield* Ref.make([
+            { written: Result.fail(unreadable), frames: Result.succeed([frame]) },
+            { written: Result.succeed([saved]), frames: Result.fail(canvasRefusal) },
+        ]);
+        const { run } = yield* open({ client: { act: ({ steps }) => Ref.modify(replies, ([reply, ...rest]) => [{ outcomes: steps.map(() => Result.succeed(Action.StepOutcome.make({ proof: 'delivered' }))), state: instance.state, released: [], ...reply }, rest]) } });
+        yield* run(Target.set({ row: installation, instance: instance.instance }));
+        const { value } = yield* run(act(yield* decodeAct({ steps: [{ key: 'return' }, { key: 'a' }], record: true, observe: ['files'] })));
+        assert.deepStrictEqual(value.written, [saved]);
+        assert.strictEqual(value.frames.length, 1);
+        assert.deepStrictEqual(value.unread, [unreadable, canvasRefusal]);
     }),
 );
 
@@ -71,10 +92,10 @@ it.effect('forwards unseen numeric refs directly to act', () =>
         const sent = yield* Ref.make<readonly unknown[]>([]);
         const { run } = yield* open({
             read: () => Effect.succeed({ sequence: 1, elements: [container(1, 'main', { title: 'Notes', children: [] })] }),
-            client: { act: ({ steps }) => Ref.update(sent, Array.append(steps)).pipe(Effect.as({ outcomes: steps.map(() => Result.succeed(StepOutcome.make({ proof: 'value' }))), state: instance.state, released: [] })) },
+            client: { act: ({ steps }) => Ref.update(sent, Array.append(steps)).pipe(Effect.as({ outcomes: steps.map(() => Result.succeed(Action.StepOutcome.make({ proof: 'value' }))), state: instance.state, released: [] })) },
         });
         yield* run(Target.set({ row: installation, instance: instance.instance }));
-        const acted = yield* run(Act.run(yield* decodeAct({ steps: [{ at: 59, to: 'Hello' }] })));
+        const acted = yield* run(act(yield* decodeAct({ steps: [{ at: 59, to: 'Hello' }] })));
         assert.strictEqual(acted.value.steps.length, 1);
         assert.deepStrictEqual(yield* Ref.get(sent), [[{ _tag: 'press', at: 59, to: 'Hello' }]]);
     }),
@@ -88,18 +109,18 @@ it.effect('passes remembered route on implicit press, omits it on explicit actio
         const { run } = yield* open({
             map,
             read: (scope) => Effect.succeed({ sequence: 1, elements: scope._tag === 'application' ? [main] : [] }),
-            client: { act: ({ steps }) => Ref.update(sent, Array.append(steps)).pipe(Effect.as({ outcomes: steps.map(() => Result.succeed(StepOutcome.make({ proof: 'accepted', route: { _tag: 'window', number: window.number } }))), state: instance.state, released: [] })) },
+            client: { act: ({ steps }) => Ref.update(sent, Array.append(steps)).pipe(Effect.as({ outcomes: steps.map(() => Result.succeed(Action.StepOutcome.make({ proof: 'accepted', route: { _tag: 'window', number: window.number } }))), state: instance.state, released: [] })) },
         });
         yield* run(Target.set({ row: installation, instance: instance.instance }));
-        yield* run(InterfaceIndex.read(target));
-        yield* run(Act.run(yield* decodeAct({ steps: [{ at: 2 }] })));
-        yield* run(Act.run(yield* decodeAct({ steps: [{ at: 2, action: 'AXShowMenu' }] })));
-        yield* run(Act.run(yield* decodeAct({ steps: [{ at: 3, action: 'AXShowMenu' }] })));
+        yield* run(target.read());
+        yield* run(act(yield* decodeAct({ steps: [{ at: 2 }] })));
+        yield* run(act(yield* decodeAct({ steps: [{ at: 2, action: 'AXShowMenu' }] })));
+        yield* run(act(yield* decodeAct({ steps: [{ at: 3, action: 'AXShowMenu' }] })));
         assert.deepStrictEqual(yield* Ref.get(sent), [[{ _tag: 'press', at: 2, from: 'window' }], [{ _tag: 'press', at: 2, action: 'AXShowMenu' }], [{ _tag: 'press', at: 3, action: 'AXShowMenu' }]]);
-        const afterExplicit = yield* run(InterfaceMap.Store.use(({ read }) => read(installation.identifier)));
+        const afterExplicit = yield* run(InterfaceMaps.use(({ read }) => read(installation.identifier)));
         assert.deepStrictEqual(afterExplicit.value['en']?.route({ container: 'main', control: 'export' }), Option.none());
-        yield* run(Act.run(yield* decodeAct({ steps: [{ at: 3 }] })));
-        const afterImplicit = yield* run(InterfaceMap.Store.use(({ read }) => read(installation.identifier)));
+        yield* run(act(yield* decodeAct({ steps: [{ at: 3 }] })));
+        const afterImplicit = yield* run(InterfaceMaps.use(({ read }) => read(installation.identifier)));
         const afterImplicitEn = afterImplicit.value['en'];
         assertDefined(afterImplicitEn);
         assertSome(afterImplicitEn.route({ container: 'main', control: 'export' }), 'window');
@@ -116,12 +137,12 @@ it.effect('opens what hides a remembered control first, names the step that bloc
             read: (scope) => Effect.succeed({ sequence: 1, elements: scope._tag === 'application' ? [main] : [] }),
             client: {
                 intern: ({ locators }) => Effect.succeed(locators.map((loc) => (loc === 'apply' ? 20 : 99))),
-                act: ({ steps }) => Ref.update(batches, (held) => [...held, steps]).pipe(Effect.as({ outcomes: steps.map((_, index) => Result.succeed(StepOutcome.make(index === 0 ? { proof: 'unanswered' } : { proof: 'skipped', blockedBy: 0 }))), state: instance.state, released: [] })),
+                act: ({ steps }) => Ref.update(batches, (held) => [...held, steps]).pipe(Effect.as({ outcomes: steps.map((_, index) => Result.succeed(Action.StepOutcome.make(index === 0 ? { proof: 'unanswered' } : { proof: 'skipped', blockedBy: 0 }))), state: instance.state, released: [] })),
             },
         });
         yield* run(Target.set({ row: installation, instance: instance.instance }));
-        yield* run(InterfaceIndex.read(target));
-        const { value } = yield* run(Act.run(yield* decodeAct({ steps: [{ at: 'Preferences > Apply' }, { key: 'a' }] })));
+        yield* run(target.read());
+        const { value } = yield* run(act(yield* decodeAct({ steps: [{ at: 'Preferences > Apply' }, { key: 'a' }] })));
         assert.strictEqual((yield* Ref.get(batches)).length, 1);
         assert.deepStrictEqual(
             value.steps.map(({ index, opener, outcome }) => [index, opener, Result.map(outcome, ({ proof, blockedBy }) => [proof, blockedBy])]),
@@ -135,26 +156,26 @@ it.effect('opens what hides a remembered control first, names the step that bloc
 );
 
 it.effect.each([
-    { reply: 'draws', answer: Effect.succeed({ member: 'canvas', approximated: [] }), expected: Result.succeed(StepOutcome.make({ proof: 'accepted', route: Action.Route.cases.source.make({ member: 'canvas', approximated: [] }) })) },
-    { reply: 'refuses', answer: Effect.fail(canvasRefusal), expected: Result.fail(AutomationError.normalize(canvasRefusal)) },
+    { reply: 'draws', answer: Effect.succeed({ member: 'canvas', approximated: [] }), expected: Result.succeed(Action.StepOutcome.make({ proof: 'accepted', route: Action.Route.cases.source.make({ member: 'canvas', approximated: [] }) })) },
+    { reply: 'refuses', answer: Effect.fail(canvasRefusal), expected: Result.fail(AutomationError.classify(canvasRefusal)) },
 ])('delivers a canvas pointer only once and returns the linked source’s outcome: $reply', ({ answer, expected }) =>
     Effect.gen(function* () {
         const [operated, acted] = yield* Effect.all([Ref.make(0), Ref.make<readonly (readonly (typeof Action.Step.Type)[])[]>([])]);
-        const toolbar = InterfaceDescription.fromToolbar({
+        const toolbar = InterfaceSource.toolbar({
             current: Effect.succeed({ id: 'brush', label: 'Brush' }),
             listed: Effect.succeed([{ id: 'brush', label: 'Brush' }]),
             select: () => Effect.void,
             canvas: { view: Effect.succeedSome({ frame: window.frame, transform: [1, 0, 0, 1, 0, 0] }), apply: () => operated.pipe(Ref.update(Number.increment), Effect.andThen(answer)) },
         });
-        const linked = Effect.provideService(InterfaceIndex.Source, () => Effect.succeedSome(toolbar));
+        const linked = Effect.provideService(Integration, { ...Integration.defaultValue(), source: () => Effect.succeedSome(toolbar) });
         const { run } = yield* open({
             read: () => Effect.succeed({ sequence: 1, elements: [] }),
-            client: { intern: ({ locators }) => Effect.succeed(locators.map((_, index) => 50 + index)), act: ({ steps }) => Ref.update(acted, Array.append(steps)).pipe(Effect.as({ outcomes: [Result.succeed(StepOutcome.make({ proof: 'delivered' }))], state: instance.state, released: [] })) },
+            client: { intern: ({ locators }) => Effect.succeed(locators.map((_, index) => 50 + index)), act: ({ steps }) => Ref.update(acted, Array.append(steps)).pipe(Effect.as({ outcomes: [Result.succeed(Action.StepOutcome.make({ proof: 'delivered' }))], state: instance.state, released: [] })) },
         });
         yield* run(Target.set({ row: installation, instance: instance.instance }));
-        yield* run(View.emitFrames({ instance: instance.instance, state: instance.state, before: instance.state }, { _tag: 'windows', numbers: [window.number] }, [frame]));
-        yield* run(linked(InterfaceIndex.read(target)));
-        const { value } = yield* run(linked(Act.run(yield* decodeAct({ steps: [{ pointer: [25, 60] }] }))));
+        yield* run(ShownImages.show({ _tag: 'windows', numbers: [window.number] }, [frame], { ...instance, before: instance.state }));
+        yield* run(linked(target.read()));
+        const { value } = yield* run(linked(act(yield* decodeAct({ steps: [{ pointer: [25, 60] }] }))));
         assert.strictEqual(yield* Ref.get(operated), 1);
         assert.deepStrictEqual(yield* Ref.get(acted), []);
         assert.deepStrictEqual(

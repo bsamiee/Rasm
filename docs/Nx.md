@@ -36,9 +36,17 @@ Workspace configuration and operations for Nx plugins.
 - Runs fail only where every row a command names is one no system of that run takes, and each run lists rows it did not run
 - Rows whose effect belongs to the machine that called them state `local`, as `context.install` rows do
 - Sandbox runs read their caller's system from `CALLER_PLATFORM` and hand rows only that system can run back to it as their original call
+- `REMOTE_PLATFORMS` names systems the caller reaches with `run-on`, which takes rows of such a system that a call names by project and target
+- Each target and configuration goes as one `run-on <system> nx run-many -t <target> -p <projects>`, with the arguments the call forwards to its tasks
+- Other rows of such a system are listed with the command that runs them, dependencies of a named target included
+- Calls whose own targets ran keep their status where the other machine gave no result, and take the status of a row that failed there
+- Nx processes drop `BOATPARTY_ROUTE` as `@rasm/nx/workspace` loads, so each tool they start runs on their own machine
+- Kept in place, each driver a plugin calls on an agent's host would go to a sandbox as a run of its own
 - `install` of `@rasm/nx/delivery/install` hands a build output it places outside the checkout to a caller of the sandbox's own system
 - Executors of `local` rows pass `host` their effect on this machine and the command line a sandbox hands a caller of its own system
 - Handed-back commands run at the caller's checkout root, with each checkout path they name written under that root
+- Handed-back `run-many` and `affected` calls select the projects of those rows and each dependent that ran, by one `--exclude` list
+- That list names excluded projects or negates selected ones, the shorter form, and takes the place of the caller's own
 - Build outputs a handed-back command names are fetched first, as Git ignores them on the caller
 - `@rasm/nx:run` hands the commands of a `local` row back as they are, each in its `cwd` with its `env`
 - Projects take the tag `release` where every release row of theirs runs, so `nx release` versions what the running system delivers
@@ -65,6 +73,9 @@ Workspace configuration and operations for Nx plugins.
 ## [02]-[HASHING]
 
 - Plugins retain one inference per workspace, options and host settings, each entry with the files and environment it read
+- `context.answers` stores one program answer per file, stamped by the inputs `tracks` states for it, under a `key` naming that program
+- Plugins of one graph naming one store share its answers, and a program runs for files without a current answer alone
+- Edits to a plugin infer its projects again and keep those answers
 - Use `{projectRoot}` for the project’s files and `{workspaceRoot}` for files elsewhere in the checkout
 - Use JSON field inputs for commands that read specific manifest fields
 - Nx includes the root ignore files and `nx.json` in task hashes. Keep runtime options in the configs their tools read
@@ -109,6 +120,12 @@ Workspace configuration and operations for Nx plugins.
 - Run `nx sync` to write generated workspace configuration. Local tasks apply their own sync generators before Nx hashes the first task
 - `-c <configuration>` applies to each dependency declaring that configuration, and other dependencies run their default
 - `dependsOn` entries naming a `configuration` run their dependency under it, whatever the command names
+- `nx run-many` and `nx affected` take `--shard=<index>/<count>`, keeping one part of their tasks by task ID order, with dependencies
+- Tasks of such a part run whole under their usual key, so a part's results serve a run without `--shard`
+- `nx <target> <project> --shard=<index>/<count>` hands that word to the task's executor, and `@rasm/nx/executor` keeps it from each tool
+- Batch executors state which tasks split through their runner: Vitest by `--shard`, Cargo commands stating `partition` by nextest `--partition`
+- Tasks of other executors run whole on one shard their task ID selects, and end on every other shard as kept rows do
+- Parts of a suite holding no test pass, and Nx keys such a task by its `shard` option, so no part's result stands for a whole suite
 - Nx refuses task cycles and continuous dependencies with `parallelism: false` at either end
 - `NX_PARALLEL` of the dev shell gives a run every thread of a Linux machine as slots and half a Mac's. Nx takes 3 where nothing states them
 - Tasks hold as many slots as their `weight`, 1 without one, and start while any slot is free
@@ -138,7 +155,7 @@ Workspace configuration and operations for Nx plugins.
 
 ```ts
 export default {
-    dist: { source: { package: 'icu4x', inputs: ['rustWasm', '{projectRoot}/bindings.yml'], system: 'x86_64-linux' } },
+    dist: { source: { package: 'icu4x', inputs: ['rustWasm', '{projectRoot}/rewrites.yml'], system: 'x86_64-linux' } },
     types: { source: { file: 'schema' }, commands: [['tsc', '--project', 'types']] },
     tables: { sources: { data: { package: 'typography-data', inputs: ['flake'], system: 'x86_64-linux' } }, make: ({ data }) => render(data) },
 };

@@ -1,49 +1,65 @@
-import { Array, Predicate, Schema, Struct } from 'effect';
+import { Array, Predicate, Record, Schema, Struct } from 'effect';
 import { Symbols } from '#/symbols';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Call = Schema.declare((value): value is (...args: readonly number[]) => number => Predicate.isFunction(value));
 
-type Exports = { readonly memory: WebAssembly.Memory } & Readonly<Record<(typeof Symbols.memory)[number], typeof Call.Type>>;
+class Memory<const Name extends string> {
+    readonly calls: Readonly<Record<Name | (typeof Symbols.memory)[number], typeof Call.Type>>;
+    readonly #memory: WebAssembly.Memory;
+
+    constructor(exports: object, names: readonly Name[]) {
+        this.calls = Record.map(Struct.Record([...Symbols.memory, ...names], exports), (held, name) => decodeCall(Reflect.get(held, name)));
+        this.#memory = decodeExports(exports).memory;
+    }
+
+    static readonly tag = (text: string): number => {
+        const [held = ''] = text.slice(0, 4).split('\0', 1);
+        return held === '' ? 0 : new DataView(Uint8Array.from(held.padEnd(4), (character) => character.charCodeAt(0)).buffer).getUint32(0);
+    };
+
+    get buffer(): ArrayBuffer {
+        return this.#memory.buffer;
+    }
+
+    words<A>(count: number, use: (pointer: number, view: () => DataView) => A): A {
+        const pointer = this.calls.malloc(count * 4);
+        const result = use(pointer, () => new DataView(this.buffer, pointer, count * 4));
+        this.calls.free(pointer);
+        return result;
+    }
+
+    rows(call: typeof Call.Type, args: readonly number[], { width = 1, rest = [] }: { readonly width?: number; readonly rest?: readonly number[] } = {}): number[][] {
+        return this.words(1, (count, view) => {
+            view().setUint32(0, 0, true);
+            const total = call(...args, 0, count, 0, ...rest);
+            return this.words(total * width, (pointer) => {
+                view().setUint32(0, total, true);
+                call(...args, 0, count, pointer, ...rest);
+                return Array.chunksOf(new Int32Array(this.buffer, pointer, view().getUint32(0, true) * width), width);
+            });
+        });
+    }
+
+    blob(blob: number): Uint8Array | undefined {
+        const length = this.calls.hb_blob_get_length(blob);
+        const held = length === 0 ? undefined : new Uint8Array(this.buffer, this.calls.hb_blob_get_data(blob, 0), length).slice();
+        this.calls.hb_blob_destroy(blob);
+        return held;
+    }
+
+    set(set: number): Uint32Array {
+        const population = this.calls.hb_set_get_population(set);
+        return this.words(population, (pointer) => new Uint32Array(this.buffer, pointer, this.calls.hb_set_next_many(set, -1, pointer, population)).slice());
+    }
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeMemory = Schema.decodeUnknownSync(Schema.Struct({ memory: Schema.instanceOf(WebAssembly.Memory) }));
+const decodeCall = Schema.decodeUnknownSync(Call);
 
-const Memory = {
-    tag: (text: string): number => {
-        const [held = ''] = text.slice(0, 4).split('\0', 1);
-        return held === '' ? 0 : new DataView(Uint8Array.from(held.padEnd(4), (character) => character.charCodeAt(0)).buffer).getUint32(0);
-    },
-    calls: <const Name extends string>(exports: object, names: readonly Name[]) => ({ ...decodeMemory(exports), ...Schema.decodeUnknownSync(Schema.Struct(Struct.Record([...Symbols.memory, ...names], Call)))(exports) }),
-    words: <A>(wasm: Exports, count: number, use: (pointer: number, view: () => DataView) => A): A => {
-        const pointer = wasm.malloc(count * 4);
-        const result = use(pointer, () => new DataView(wasm.memory.buffer, pointer, count * 4));
-        wasm.free(pointer);
-        return result;
-    },
-    bytes: (wasm: Exports, blob: number): Uint8Array | undefined => {
-        const length = wasm.hb_blob_get_length(blob);
-        const held = length === 0 ? undefined : new Uint8Array(wasm.memory.buffer, wasm.hb_blob_get_data(blob, 0), length).slice();
-        wasm.hb_blob_destroy(blob);
-        return held;
-    },
-    members: (wasm: Exports, set: number): Uint32Array => {
-        const population = wasm.hb_set_get_population(set);
-        return Memory.words(wasm, population, (pointer) => new Uint32Array(wasm.memory.buffer, pointer, wasm.hb_set_next_many(set, -1, pointer, population)).slice());
-    },
-    rows: (wasm: Exports, call: typeof Call.Type, args: readonly number[], { width = 1, rest = [] }: { readonly width?: number; readonly rest?: readonly number[] } = {}): number[][] =>
-        Memory.words(wasm, 1, (count, view) => {
-            view().setUint32(0, 0, true);
-            const total = call(...args, 0, count, 0, ...rest);
-            return Memory.words(wasm, total * width, (pointer) => {
-                view().setUint32(0, total, true);
-                call(...args, 0, count, pointer, ...rest);
-                return Array.chunksOf(new Int32Array(wasm.memory.buffer, pointer, view().getUint32(0, true) * width), width);
-            });
-        }),
-} as const;
+const decodeExports = Schema.decodeUnknownSync(Schema.Struct({ memory: Schema.instanceOf(WebAssembly.Memory) }));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

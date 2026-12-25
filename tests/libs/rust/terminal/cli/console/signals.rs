@@ -21,13 +21,13 @@ async fn broken_stdout_pipe_ends_successfully() -> Result<(), Failure> {
 }
 
 #[tokio::test]
-async fn graceful_termination_after_first_record_returns_temporary_failure() -> Result<(), Failure> {
+async fn graceful_termination_after_first_record_exits_with_its_status() -> Result<(), Failure> {
     let directory = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR"))?;
     let mut child = command(directory.path(), &["--format", "jsonl", "held"])?.stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
     let mut lines = BufReader::new(child.stdout.take().ok_or(Location::caller())?).lines();
     assert_eq!(timeout(LIMIT, lines.next_line()).await??.as_deref(), Some("{\"id\":0,\"label\":\"oak\"}"));
     signal(&child, Signal::SIGTERM)?;
-    assert_eq!(timeout(LIMIT, child.wait()).await??.code(), Some(75));
+    assert_eq!(timeout(LIMIT, child.wait()).await??.code(), Some(143));
     assert_eq!(timeout(LIMIT, lines.next_line()).await??, None);
     Ok(())
 }

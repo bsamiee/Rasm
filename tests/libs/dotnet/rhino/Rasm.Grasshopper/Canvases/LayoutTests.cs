@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using CsCheck;
 using Eto.Drawing;
 using Eto.Forms;
@@ -21,6 +23,7 @@ namespace Rasm.Grasshopper.Tests.Canvases;
 [Collection(typeof(Grasshopper2PlugIn))]
 public sealed class LayoutTests {
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task AJointAlignmentAndStackUsesVisualOrderAndUndoesInOneStep()
         => Gen.Int[1, 80].Select(Gen.Int[-500, 500]).SampleAsync(static async (gap, origin) => {
             PointF[] initial = [new(origin + 375, 196), new(origin, 72), new(origin + 159, 121)];
@@ -44,6 +47,7 @@ public sealed class LayoutTests {
         });
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task DistributionWithoutAFixedGapKeepsTheOuterEdgesAndEqualisesTheSpaceBetweenNeighbours()
         => RhinoHost.RunAsync((
             from graph in Relays(new PointF(300, 91), new PointF(170, -30), new PointF(-100, 16))
@@ -54,6 +58,7 @@ public sealed class LayoutTests {
             select unit).Bracket().OnMainThread);
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task LayeringAndLevellingAReversedWireKeepsTheFirstTiedPivotAnchored()
         => RhinoHost.RunAsync((
             from graph in Relays(new PointF(200, 121), new PointF(200, 72))
@@ -70,6 +75,7 @@ public sealed class LayoutTests {
             select unit).Bracket().OnMainThread);
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task SelectingAGroupAndOneOfItsMembersSnapsEachMemberOnceAndLeavesItsNeighbourAlone()
         => RhinoHost.RunAsync((
             from graph in Relays(new PointF(-19, 32), new PointF(56, -79), new PointF(127, 163))
@@ -92,6 +98,7 @@ public sealed class LayoutTests {
             select unit).Bracket().OnMainThread);
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task TidySeparatesOverlappingNeighboursWithoutReversingThem()
         => RhinoHost.RunAsync((
             from graph in Relays(new PointF(30, 72), new PointF(30, 73))
@@ -104,6 +111,7 @@ public sealed class LayoutTests {
             select unit).Bracket().OnMainThread);
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task FramingConstrainsTheEntireBoundsAndLeavesAnInteriorObjectInPlace()
         => RhinoHost.RunAsync((
             from graph in Relays(new PointF(-100, 0), new PointF(230, 205), new PointF(500, 400))

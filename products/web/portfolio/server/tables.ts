@@ -1,4 +1,4 @@
-import { Catalog } from '@rasm/database/catalog';
+import { Database } from '@rasm/database/database';
 import { Table } from '@rasm/database/schema/table';
 import type { ObjectStorageError } from '@rasm/object-storage/errors';
 import { Cause, Effect, Predicate, Schema } from 'effect';
@@ -14,14 +14,14 @@ const UploadAttempt = Schema.Struct({ id: Schema.String, discard: Schema.Boolean
 const assets = Table.make(
     'assets',
     { id: Asset.Id, body: Schema.fromJsonString(Schema.Unknown), objectKey: Schema.OptionFromNullOr(Schema.String), removing: Schema.NullOr(Schema.BooleanFromBit), uploads: UploadAttempt.pipe(Schema.Array, Schema.fromJsonString, Schema.OptionFromNullOr), available: Schema.BooleanFromBit },
-    { generated: { objectKey: { from: 'body', path: ['objectKey'] }, removing: { from: 'body', path: ['removing'] }, uploads: { from: 'body', path: ['uploads'] }, available: { where: { objectKey: { not: null }, removing: { not: [1] } } } } },
+    { generated: { objectKey: { from: 'body', path: ['objectKey'] }, removing: { from: 'body', path: ['removing'] }, uploads: { from: 'body', path: ['uploads'] }, available: { where: { objectKey: { not: null }, removing: { not: 1 } } } } },
 );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Tables = {
     assets,
-    catalog: Catalog.make({ tables: [documents, assets], retired: ['reconcile_revision', 'owner'] }),
+    database: Database.make({ tables: [documents, assets], retired: ['reconcile_revision', 'owner'] }),
     documents,
     generatedPaths: Statement.csv(assets.jsonPaths().map((path) => Statement.fragment([Statement.parameter(path)]))),
     guardStorage: <A, E, R>(effect: Effect.Effect<A, E, R>) =>

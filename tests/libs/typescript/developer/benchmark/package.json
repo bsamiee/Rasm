@@ -1,19 +1,17 @@
 {
     "name": "@rasm/test-benchmark",
     "private": true,
-    "description": "@rasm/benchmark suites over rank statistics, comparison policy, suite merges, merge-base trees, and interleaved comparison reports",
+    "description": "@rasm/benchmark suites over rank statistics, thresholds, metric regimes, and interleaved comparisons",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"
     },
     "devDependencies": {
-        "@nx/devkit": "catalog:",
+        "@effect/platform-node": "catalog:",
+        "@effect/vitest": "catalog:",
         "@rasm/benchmark": "workspace:*",
-        "@rasm/nx": "workspace:*",
-        "@rasm/testing-nx": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
-        "nx": "catalog:",
         "vitest": "catalog:"
     }
 }

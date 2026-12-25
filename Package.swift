@@ -66,6 +66,7 @@ let catalog: [(dependency: Package.Dependency, products: [String])] = [
 
     (.package(url: "https://github.com/pointfreeco/swift-case-paths", from: "1.11.1"), ["CasePaths", "CasePathsCore"]),
     (.package(url: "https://github.com/pointfreeco/swift-concurrency-extras", from: "1.4.3"), ["ConcurrencyExtras"]),
+    (.package(url: "https://github.com/gohanlon/swift-memberwise-init-macro", from: "1.0.0"), ["MemberwiseInit"]),
     (.package(url: "https://github.com/pointfreeco/swift-tagged", from: "0.10.0"), ["Tagged"]),
 
     // --- [OBSERVABILITY]
@@ -178,8 +179,8 @@ let exported: [(target: Target, suite: Suite?)] = [
 
     // --- [HID]
 
-    (library("Keyboard", "libs/swift/hid/Keyboard", ["Containers", "Encoding", "Host", "Algorithms", "CasePaths"]), ["CasePathsCore"]), (library("Pointer", "libs/swift/hid/Pointer", []), nil),
-    (library("Trackpad", "libs/swift/hid/Trackpad", ["Concurrency", "Encoding", "MacOSSPI", "CasePaths"]), nil),
+    (library("Keyboard", "libs/swift/hid/Keyboard", ["Containers", "Encoding", "Host", "Algorithms", "CasePaths"]), ["CasePathsCore"]),
+    (library("Pointer", "libs/swift/hid/Pointer", ["MemberwiseInit"]), nil), (library("Trackpad", "libs/swift/hid/Trackpad", ["Concurrency", "Encoding", "MacOSSPI", "CasePaths"]), nil),
 
     // --- [MACOS]
 
@@ -255,9 +256,10 @@ let exported: [(target: Target, suite: Suite?)] = [
     // --- [SYSTEM]
 
     (library("Concurrency", "libs/swift/system/Concurrency", ["DequeModule"]), ["Clocks"]),
-    (library("Files", "libs/swift/system/Files", ["Concurrency", "Encoding", "AsyncAlgorithms", "CasePaths", "CasePathsCore"]), ["Encoding", "Clocks"]),
+    (library("Files", "libs/swift/system/Files", ["Concurrency", "Encoding", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "MemberwiseInit"]), ["Encoding", "Clocks"]),
     (
-        library("Host", "libs/swift/system/Host", ["CDarwin", "Concurrency", "Encoding", "Files", "Processes", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "OrderedCollections"]),
+        library(
+            "Host", "libs/swift/system/Host", ["CDarwin", "Concurrency", "Encoding", "Files", "Processes", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "MemberwiseInit", "OrderedCollections"]),
         ["CDarwin", "Processes"]
     ),
     (

@@ -4,9 +4,11 @@
     "description": "@rasm/portfolio SSR, schema, accessibility, and browser interaction suites",
     "type": "module",
     "devDependencies": {
+        "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
         "@rasm/portfolio": "workspace:*",
         "@rasm/testing": "workspace:*",
+        "@rasm/web-hosting": "workspace:*",
         "@rasm/web-ui": "workspace:*",
         "@types/node": "catalog:",
         "axe-core": "catalog:",
@@ -14,5 +16,10 @@
         "html-validate": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:"
+    },
+    "nx": {
+        "implicitDependencies": [
+            "@rasm/portfolio"
+        ]
     }
 }

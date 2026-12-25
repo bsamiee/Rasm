@@ -1,4 +1,4 @@
-import { Array, ByteSize, Equivalence, Option, Order, Record, Schema } from 'effect';
+import { Array, ByteSize, Equivalence, Option, Order, Record, Schema, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -10,12 +10,21 @@ const Widths = Schema.TaggedUnion({
     Bytes: { minimum: extent, step: Schema.ByteSize.check(Schema.makeFilter((step) => !ByteSize.isZero(step), { expected: 'byte step above zero' })), limit: Schema.Int.check(Schema.isGreaterThanOrEqualTo(2)) },
 });
 
+const tuned = { quality: Schema.optionalKey(Schema.Union([unit, Schema.Literal('lossless')])), effort: Schema.optionalKey(unit) };
+const Format = Schema.Union([
+    Schema.Struct({ mime: Schema.Literal('image/jxl'), ...tuned, progressive: Schema.optionalKey(Schema.Boolean) }),
+    Schema.Struct({ mime: Schema.Literal('image/avif'), ...tuned }),
+    Schema.Struct({ mime: Schema.Literal('image/webp'), ...tuned }),
+    Schema.Struct({ mime: Schema.Literal('image/jpeg'), quality: Schema.optionalKey(unit) }),
+    Schema.Struct({ mime: Schema.Literal('image/png') }),
+]).pipe(Schema.toTaggedUnion('mime'));
+
 class Rendition extends Schema.Class<Rendition, { readonly brand: unique symbol }>('Rendition')({ width: extent, height: extent, mime: Schema.TemplateLiteral(['image/', Schema.String]), size: Schema.ByteSize }) {
-    static readonly Format = Schema.Literals(['image/jxl', 'image/avif', 'image/webp', 'image/jpeg', 'image/png']);
-    static readonly Focus = Schema.Struct({ x: unit, y: unit }).pipe(Schema.brand('Rendition.Focus'));
+    static readonly Format = Format;
+    static readonly FocalPoint = Schema.Struct({ x: unit, y: unit }).pipe(Schema.brand('Rendition.FocalPoint'));
     static readonly Ladder = Schema.Struct({
         widths: Widths,
-        formats: Schema.NonEmptyArray(Schema.Struct({ mime: Rendition.Format, quality: Schema.optionalKey(unit) })).check(Schema.makeFilter((formats) => Array.dedupeWith(formats, Equivalence.Struct({ mime: Equivalence.String })).length === formats.length, { expected: 'one row per format' })),
+        formats: Schema.NonEmptyArray(Format).check(Schema.makeFilter((formats) => Array.dedupeWith(formats, Equivalence.Struct({ mime: Equivalence.String })).length === formats.length, { expected: 'one row per format' })),
     }).pipe(Schema.brand('Rendition.Ladder'));
     static readonly next = ({ widths }: typeof Rendition.Ladder.Type, width: number, rungs: readonly Pick<Rendition, 'width' | 'size'>[]): Option.Option<number> =>
         Widths.match(widths, {
@@ -43,8 +52,8 @@ class Rendition extends Schema.Class<Rendition, { readonly brand: unique symbol 
             Record.values(Array.groupBy(renditions, (rendition): string => rendition.mime)).map((group) => ({ mime: Array.headNonEmpty(group).mime, renditions: group })),
             Order.mapInput(Order.Number, ({ mime }: { readonly mime: R['mime'] }) =>
                 Option.getOrElse(
-                    Array.findFirstIndex(Rendition.Format.literals, (format) => format === mime),
-                    () => Rendition.Format.literals.length,
+                    Array.findFirstIndex(Struct.keys(Format.cases), (format) => format === mime),
+                    () => Format.members.length,
                 ),
             ),
         );

@@ -1,16 +1,19 @@
 import { ReasonError } from '@rasm/errors/reason';
-import { ErrorReporter, type LogLevel, Schema } from 'effect';
+import { problem } from '@rasm/http/message/problem';
+import { Effect, Schema } from 'effect';
+import { HttpServerRespondable, type HttpStatus } from 'effect/http';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class CloudEventError extends ReasonError.tagged<CloudEventError>()('CloudEventError', {
-    Malformed: {},
-    UnsupportedMediaType: { received: Schema.OptionFromOptionalKey(Schema.String), expected: Schema.Array(Schema.String) },
-    UnknownEventType: {},
-    PayloadTooLarge: { size: Schema.OptionFromOptionalKey(Schema.ByteSize), limit: Schema.ByteSize },
-}) {
-    override get [ErrorReporter.severity](): LogLevel.Severity {
-        return this.reason._tag === 'PayloadTooLarge' ? 'Warn' : 'Info';
+class CloudEventError extends ReasonError.tagged<CloudEventError>()(
+    'CloudEventError',
+    { Malformed: {}, UnsupportedMediaType: { received: Schema.OptionFromOptionalKey(Schema.String), expected: Schema.Array(Schema.String) }, UnknownEventType: {}, PayloadTooLarge: { size: Schema.OptionFromOptionalKey(Schema.ByteSize), limit: Schema.ByteSize } },
+    { severity: { Malformed: 'Info', UnsupportedMediaType: 'Info', UnknownEventType: 'Info', PayloadTooLarge: 'Warn' } },
+) {
+    static readonly #statuses = { Malformed: 'BadRequest', UnsupportedMediaType: 'UnsupportedMediaType', UnknownEventType: 'BadRequest', PayloadTooLarge: 'PayloadTooLarge' } as const satisfies Record<CloudEventError['reason']['_tag'], HttpStatus.Literal>;
+
+    [HttpServerRespondable.symbol]() {
+        return Effect.succeed(problem(CloudEventError.#statuses[this.reason._tag], { detail: this.message }));
     }
 }
 

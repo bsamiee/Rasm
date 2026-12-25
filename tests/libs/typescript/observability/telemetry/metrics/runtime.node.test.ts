@@ -1,0 +1,101 @@
+import { totalmem } from 'node:os';
+import { constants, PerformanceObserver } from 'node:perf_hooks';
+import { getHeapSpaceStatistics, queryObjects } from 'node:v8';
+import { assert, layer } from '@effect/vitest';
+import { runtimeMetrics } from '@rasm/telemetry/metrics/runtime.node';
+import { SystemStatistics } from '@rasm/telemetry/metrics/system-statistics.node';
+import { ByteSize, Cause, Effect, Layer, Logger, Metric, PlatformError, Queue, Record, Schema } from 'effect';
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isMajorCollection = Schema.is(Schema.Struct({ detail: Schema.Struct({ kind: Schema.Literal(constants.NODE_PERFORMANCE_GC_MAJOR) }) }));
+
+const collected = Effect.map(Metric.snapshot, (entries) =>
+    entries.flatMap((entry) => {
+        const { unit: _, ...attributes } = entry.attributes ?? {};
+        return entry.type === 'Counter' || entry.type === 'Gauge' ? [{ id: entry.id, attributes, value: entry.type === 'Counter' ? entry.state.count : entry.state.value }] : [];
+    }),
+);
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const transfer = { bytes: ByteSize.bytes(1200), packets: 10, errors: 1, dropped: 2 };
+const statistics: SystemStatistics['Service'] = {
+    interfaces: Effect.succeed([{ name: 'en0', traffic: { receive: transfer, transmit: { ...transfer, bytes: ByteSize.bytes(3400) } } }]),
+    memory: Effect.succeed({ available: ByteSize.bytes(4096), paging: { faults: 101, majorFaults: 7, swapins: 44, swapouts: 55 } }),
+    process: Effect.succeed({ threads: 17, virtual: ByteSize.bytes(8192), descriptors: 19, disk: { read: ByteSize.bytes(500), write: ByteSize.bytes(900) } }),
+};
+const only = { fibers: false, v8: false, eventLoop: false, garbageCollection: false } as const;
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+layer(
+    Layer.sync(Metric.MetricRegistry, () => new Map()),
+    { buildPerTest: true },
+)('runtimeMetrics', (it) => {
+    it.effect(
+        'names system statistics by the semantic conventions, minor faults apart from major ones',
+        Effect.fnUntraced(function* () {
+            const rows = yield* collected.pipe(Effect.provide(runtimeMetrics({ ...only, system: true })), Effect.provideService(SystemStatistics, statistics));
+            const received = { 'network.interface.name': 'en0', 'network.io.direction': 'receive' };
+            assert.includeDeepMembers(rows, [
+                { id: 'process.thread.count', attributes: {}, value: 17 },
+                { id: 'process.memory.virtual', attributes: {}, value: 8192 },
+                { id: 'process.unix.file_descriptor.count', attributes: {}, value: 19 },
+                { id: 'process.disk.io', attributes: { 'disk.io.direction': 'write' }, value: 900 },
+                { id: 'system.memory.usage', attributes: { 'system.memory.state': 'available' }, value: 4096 },
+                { id: 'system.memory.usage', attributes: { 'system.memory.state': 'used' }, value: totalmem() - 4096 },
+                { id: 'system.paging.faults', attributes: { 'system.paging.fault.type': 'minor' }, value: 94 },
+                { id: 'system.paging.faults', attributes: { 'system.paging.fault.type': 'major' }, value: 7 },
+                { id: 'system.paging.operations', attributes: { 'system.paging.direction': 'out', 'system.paging.fault.type': 'major' }, value: 55 },
+                { id: 'system.network.io', attributes: received, value: 1200 },
+                { id: 'system.network.packet.dropped', attributes: received, value: 2 },
+            ]);
+            assert.isFalse(rows.some(({ id, attributes }) => id === 'system.paging.operations' && attributes['system.paging.fault.type'] === 'minor'));
+        }),
+    );
+
+    it.effect(
+        'keeps the figures Node itself holds when a system statistic fails, and names the failure',
+        Effect.fnUntraced(function* () {
+            const failed = Effect.fail(PlatformError.systemError({ _tag: 'PermissionDenied', module: 'SystemStatistics', method: 'process' }));
+            const logged = yield* Queue.unbounded<string>();
+            const logger = Logger.layer([Logger.make(({ cause }) => Queue.offerUnsafe(logged, Cause.pretty(cause)))]);
+            const rows = yield* collected.pipe(Effect.provide(Layer.provideMerge(runtimeMetrics(only), logger)), Effect.provideService(SystemStatistics, { ...statistics, process: failed }));
+            assert.isTrue(rows.some(({ id, value }) => id === 'process.cpu.time' && value > 0));
+            assert.isFalse(rows.some(({ id }) => id === 'process.thread.count'));
+            assert.include(yield* Queue.take(logged), 'PermissionDenied: SystemStatistics.process');
+        }),
+    );
+
+    it.effect(
+        'reads V8 heap spaces and the event loop, whose delays start empty',
+        Effect.fnUntraced(function* () {
+            const rows = yield* collected.pipe(Effect.provide(Layer.provide(runtimeMetrics({ garbageCollection: false }), SystemStatistics.layer)));
+            assert.strictEqual(rows.filter(({ id }) => id === 'v8js.memory.heap.used').length, getHeapSpaceStatistics().length);
+            const values = Record.fromIterableWith(rows, ({ id, value }) => [id, value]);
+            assert.include(values, { 'nodejs.eventloop.delay.min': 0, 'nodejs.eventloop.delay.p99': 0 });
+            assert.isTrue(values['nodejs.eventloop.utilization'] !== undefined && values['nodejs.eventloop.utilization'] <= 1);
+        }),
+    );
+
+    it.effect(
+        'times each collection in seconds by its type',
+        Effect.fnUntraced(function* () {
+            yield* runtimeMetrics({ fibers: false, v8: false, eventLoop: false }).pipe(Layer.provide(SystemStatistics.layer), Layer.build);
+            yield* Effect.callback<void>((resume) => {
+                const observer = new PerformanceObserver((batch) =>
+                    batch
+                        .getEntries()
+                        .filter(isMajorCollection)
+                        .forEach(() => resume(Effect.void)),
+                );
+                observer.observe({ entryTypes: ['gc'] });
+                queryObjects(PerformanceObserver);
+                return Effect.sync(() => observer.disconnect());
+            });
+            const duration = (yield* Metric.snapshot).find(({ id, attributes }) => id === 'v8js.gc.duration' && attributes?.['v8js.gc.type'] === 'major');
+            assert.isTrue(duration?.type === 'Histogram' && duration.state.count > 0 && duration.state.sum > 0 && duration.state.sum < 10);
+        }),
+    );
+});

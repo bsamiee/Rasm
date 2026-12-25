@@ -163,14 +163,14 @@ pub struct Options {
     #[arg(help = "Records to a rotating file with warnings as text on standard error, or to standard error alone, default file where no exporter receives them")]
     log_target: Option<Result<Option<Target>, Refusal>>,
     #[arg(long, global = true, add = Variable::Prefixed, value_name = "SIZE", value_parser = Lenient(TypedValueParser::try_map(ByteSize::from_str, |size| NonZero::try_from(size.as_u64()))))]
-    #[arg(help = format!("Bytes at which the log file rotates, default {}", ByteSize(Rotation { .. }.bytes.get())))]
+    #[arg(help = format!("Bytes at which the log file rotates, default {}", ByteSize(Rotation { .. }.bytes.map_or_default(NonZero::get))))]
     log_size: Option<Result<Option<NonZero<u64>>, Refusal>>,
     #[arg(long, global = true, add = Variable::Prefixed, value_name = "SPAN")]
     #[arg(value_parser = Lenient(TypedValueParser::try_map(TypedValueParser::try_map(Span::from_str, |span| span.to_duration(SpanRelativeTo::days_are_24_hours())), Age::try_new)))]
-    #[arg(help = format!("Age at which the log file rotates and a rotated file expires, default {:#}", *Rotation { .. }.age))]
+    #[arg(help = format!("Age at which the log file rotates and a rotated file expires, default {:#}", Rotation { .. }.age.map_or_default(Age::into_inner)))]
     log_age: Option<Result<Option<Age>, Refusal>>,
     #[arg(long, global = true, add = Variable::Prefixed, value_name = "COUNT", value_parser = Lenient(NonZero::<usize>::from_str))]
-    #[arg(help = format!("Rotated log files kept, oldest removed first, default {}", Rotation { .. }.files))]
+    #[arg(help = format!("Rotated log files kept, oldest removed first, default {}", Rotation { .. }.files.map_or_default(NonZero::get)))]
     log_files: Option<Result<Option<NonZero<usize>>, Refusal>>,
 
     #[arg(long, global = true, add = Variable::Standard, env = "OTEL_SERVICE_NAME", value_name = "NAME", help = "Service name over program defaults and OTEL_RESOURCE_ATTRIBUTES")]
@@ -260,9 +260,9 @@ impl Options {
         let level = stated(self.log_level, &mut refused).unwrap_or(level);
         let directives = Vec::from_iter(self.log_filter.into_iter().filter_map(|directive| stated(Some(directive), &mut refused)));
         let rotation = Rotation {
-            bytes: stated(self.log_size, &mut refused).unwrap_or(bounds.bytes),
-            age: stated(self.log_age, &mut refused).unwrap_or(bounds.age),
-            files: stated(self.log_files, &mut refused).unwrap_or(bounds.files),
+            bytes: stated(self.log_size, &mut refused).or(bounds.bytes),
+            age: stated(self.log_age, &mut refused).or(bounds.age),
+            files: stated(self.log_files, &mut refused).or(bounds.files),
         };
         let mut named = self.propagators.into_iter().filter_map(|propagator| stated(Some(propagator), &mut refused)).peekable();
         let defaults = named.peek().is_none().then_some([Propagator::TraceContext, Propagator::Baggage]);
@@ -293,7 +293,7 @@ impl Options {
         let json = Json::new(|key| resource.get(key));
         let target = stated(self.log_target, &mut refused).or_else(|| (!exported[Signal::Logs]).then_some(Target::File));
         let file = directory.filter(|_| target == Some(Target::File)).map(|directory| {
-            let writer = Writer::Pending { directory, program: command.get_name().to_owned(), rotation };
+            let writer = Writer::Pending { path: directory.join(format!("{}.log", command.get_name())), rotation };
             DropGuard::new(Arc::new(Appender(Mutex::new(writer))), Appender::flushed)
         });
         let local = Dispatch::new(tracing_subscriber::registry().with(LevelFilter::WARN).with(written(&json, target, file.as_deref(), stderr.clone())));
@@ -357,7 +357,7 @@ impl Options {
 
 #[derive(Debug)]
 enum Writer {
-    Pending { directory: Utf8PathBuf, program: String, rotation: Rotation },
+    Pending { path: Utf8PathBuf, rotation: Rotation },
     Running { lines: SyncSender<Vec<u8>>, worker: JoinHandle<io::Result<()>> },
     Closed,
 }
@@ -371,8 +371,8 @@ impl Appender {
         let lines = {
             let mut state = self.0.lock();
             match &*state {
-                Writer::Pending { directory, program, rotation } => {
-                    let mut file = RotatingFile::open(directory, program, *rotation)?;
+                Writer::Pending { path, rotation } => {
+                    let mut file = RotatingFile::open(path.clone(), *rotation)?;
                     let (lines, incoming) = mpsc::sync_channel::<Vec<u8>>(QUEUE);
                     let worker = thread::Builder::new().spawn(move || {
                         let _dispatch = dispatcher::set_default(&Dispatch::none());

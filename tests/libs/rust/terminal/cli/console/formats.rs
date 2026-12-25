@@ -17,7 +17,7 @@ fn json_lines(bytes: &[u8]) -> Result<Vec<Labeled<&str>>, Failure> { str::from_u
 // --- [TESTS] ---------------------------------------------------------------------------
 
 #[rstest]
-#[case::grid("grid", b"")]
+#[case::text("text", b"")]
 #[case::csv("csv", b"")]
 #[case::jsonl("jsonl", b"")]
 #[case::json("json", b"[]\n")]

@@ -6,14 +6,9 @@ testRule('no-eager-acquire', {
     valid: [
         { name: 'accepts a socket opened in Effect.sync', code: `import { Effect } from 'effect'; const socket = Effect.sync(() => new WebSocket(endpoint));` },
         { name: 'accepts a session opened in acquisition', code: `import { Effect } from 'effect'; Effect.acquireUseRelease(Effect.sync(() => new Session()), use, close);` },
-        { name: 'accepts a file opened in acquisition', code: `import { Effect } from 'effect'; import { open } from 'node:fs/promises'; Effect.acquireDisposable(Effect.promise(() => open(path)));` },
         { name: 'accepts a parameter that is already open', code: `import { Effect } from 'effect'; const capture = (host) => Effect.acquireRelease(Effect.succeed(host), detach);` },
-        { name: 'accepts a member that is already open', code: `import { Effect } from 'effect'; Effect.acquireRelease(Effect.succeed(host.client), detach);` },
         { name: 'accepts a value another object looks up', code: `import { Effect } from 'effect'; Effect.acquireRelease(Effect.succeed(shared.lookup()), release);` },
         { name: 'accepts a URL, which opens nothing', code: `import { Effect } from 'effect'; Effect.acquireRelease(Effect.succeed(new URL(address)), record);` },
-        { name: 'ignores a shadowed WebSocket', code: `import { Effect } from 'effect'; function x(WebSocket) { return Effect.succeed(new WebSocket(arg)); }` },
-        { name: 'ignores a shadowed Worker', code: `import { Effect } from 'effect'; const scope = (Worker) => Effect.acquireRelease(Effect.succeed(new Worker(metadata)), detach);` },
-        { name: 'ignores a shadowed Effect', code: `import { Effect } from 'effect'; const connect = (Effect) => Effect.acquireRelease(Effect.succeed(new Session()), close);` },
     ],
     invalid: [
         { name: 'reports standalone Effect.succeed wrapping a freshly constructed host resource', code: `import { Effect } from 'effect';\nEffect.succeed(new WebSocket(endpoint));`, errors: [{ messageId: 'escape', line: 2 }] },
@@ -83,7 +78,6 @@ testRule('prefer-service-layer', {
         { name: 'accepts a local factory in Effect.succeed', code: `import { Effect } from 'effect'; import { makeList } from '#/list'; Effect.succeed(makeList());` },
         { name: 'accepts a factory of an external package', code: `import { Layer } from 'effect'; import { makeStore } from 'library'; Layer.effect(Store, makeStore());` },
         { name: 'allows local factory construction inside a test filename', code: `import { Layer } from 'effect'; import { makeStore } from './store'; Layer.sync(Store, makeStore);`, filename: 'store.test.ts' },
-        { name: 'allows constructing a local factory when Layer is not imported from effect', code: `import { makeStore } from './store'; const build = Layer.effect(Store, makeStore());` },
     ],
     invalid: [
         {

@@ -1,0 +1,29 @@
+{
+    "name": "@rasm/test-web-charts",
+    "private": true,
+    "description": "@rasm/web-charts suites and named states for axes, marks, inspection, live windows and server rendering",
+    "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "devDependencies": {
+        "@effect/vitest": "catalog:",
+        "@rasm/format": "workspace:*",
+        "@rasm/testing": "workspace:*",
+        "@rasm/web-charts": "workspace:*",
+        "@rasm/web-effects": "workspace:*",
+        "@rasm/web-motion": "workspace:*",
+        "@rasm/web-ui": "workspace:*",
+        "@tanstack/charts": "catalog:",
+        "@types/d3-scale": "catalog:",
+        "@types/d3-shape": "catalog:",
+        "@vitest/browser-playwright": "catalog:",
+        "axe-core": "catalog:",
+        "d3-scale": "catalog:",
+        "d3-shape": "catalog:",
+        "effect": "catalog:",
+        "html-validate": "catalog:",
+        "vite": "catalog:",
+        "vitest": "catalog:"
+    }
+}

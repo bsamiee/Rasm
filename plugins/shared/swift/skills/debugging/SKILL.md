@@ -177,7 +177,9 @@ tail -n +2 <report>.ips | jq -cr '{asi, exception, termination}, (.threads[] | s
 |  [09]   | `_swift_exceptionPersonality`                                 | Foreign exception, `references/interoperability.md`         |
 |  [10]   | `termination` namespace `DYLD`                                | Load failure, `references/interoperability.md`              |
 |  [11]   | `termination` namespace `CODESIGNING`                         | File changed after signing, so sign it again                |
+|  [12]   | `_crashOnException:` under `___NSViewLayout`                  | Window layout that never settles                            |
 
+- Layout never settles where code sizes a window with a hosting view as `contentView`, or a `Layout` returns lengths it left unrounded
 - Reports cut the middle of a deep stack and keep both ends, so the whole list stays short and its last frames name what began the recursion
 - `Mutex<Handler?>` over a closure type adds a thunk at each `withLock`, one that only reads included, until a call or the release overflows
 - Debug builds add one at each write of `[Handler]` or `inout T` as well, so hold a closure in a `struct` property (`Mutex<State>`), which adds none
@@ -266,6 +268,7 @@ Values that contradict their source come from outside it:
 |  [03]   | Every `com.apple.root.*.cooperative` thread blocked             | Pool exhausted, no other task runs | Blocking call in async code    |
 |  [04]   | Main thread in `mach_msg2_trap`, no program frame               | Suspended task                     | `swift-inspect`                |
 |  [05]   | `swift_task_asyncMainDrainQueue` in an app that ignores events  | AppKit's event loop never ran      | `NSApplication.shared.run()`   |
+|  [06]   | `waitUntilCompleted` or `IOGPU` frames, in a killed process too | GPU command that never ends        | Restart, then its shader loops |
 
 - `sudo spindump <pid> 1 10 -onlyTarget -o <file>` prints `Deadlocked:` with each thread for `Mutex` and `sync` cycles
 - Semaphores record no owner, so `spindump` names no cycle for them, and the code that signals is found by search

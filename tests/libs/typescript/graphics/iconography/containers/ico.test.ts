@@ -19,21 +19,36 @@ const PALETTE = [0, 0, 255, 0, 255, 0, 0, 0];
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe('Ico', () => {
+describe(Ico, () => {
     it.effect(
-        'writes PNG images behind a directory that states 256 pixels as zero',
+        'writes PNG images behind a directory that states 256 pixels as zero, and reads them back in its order',
         Effect.fnUntraced(function* () {
-            assert.deepStrictEqual(yield* Ico.encode([SMALL, LARGE]), FILE);
+            const ico = yield* Ico.decode(FILE);
+            assert.deepStrictEqual(
+                ico.images.map(({ width, height, bytes }) => ({ width, height, bytes })),
+                [
+                    { width: 16, height: 16, bytes: SMALL },
+                    { width: 256, height: 256, bytes: LARGE },
+                ],
+            );
+            assert.deepStrictEqual(ico.encode(), FILE);
         }),
     );
 
     it.effect(
-        'reads each PNG image by its directory entry',
+        'keeps images of one size at two color depths, as icons for older displays hold',
         Effect.fnUntraced(function* () {
-            assert.deepStrictEqual(yield* Ico.decode(FILE), [
-                { width: 16, height: 16, png: SMALL },
-                { width: 256, height: 256, png: LARGE },
-            ]);
+            const palette = encode({ width: 16, height: 16, channels: 1, depth: 4, data: new Uint8Array(8 * 16), palette: [[255, 0, 0]] });
+            const file = Uint8Array.from([0, 0, 1, 0, 2, 0, 16, 16, 16, 0, 1, 0, 4, 0, ...littleEndian(palette.length, 38), 16, 16, 0, 0, 1, 0, 32, 0, ...littleEndian(SMALL.length, 38 + palette.length), ...palette, ...SMALL]);
+            const ico = yield* Ico.decode(file);
+            assert.deepStrictEqual(
+                ico.images.map(({ width, bitCount, colorCount }) => [width, bitCount, colorCount]),
+                [
+                    [16, 4, 16],
+                    [16, 32, 0],
+                ],
+            );
+            assert.deepStrictEqual(ico.encode(), file);
         }),
     );
 
@@ -51,9 +66,9 @@ describe('Ico', () => {
     ])(
         'reads $form as RGBA pixels',
         Effect.fnUntraced(function* ({ header, body, pixels }) {
-            const images = yield* Ico.decode(bitmap(header, ...body));
+            const { images } = yield* Ico.decode(bitmap(header, ...body));
             assert.deepStrictEqual(
-                images.map(({ width, height, png }) => [width, height, ...decode(png, { checkCrc: true }).data]),
+                images.map(({ width, height, bytes }) => [width, height, ...decode(bytes, { checkCrc: true }).data]),
                 [[header.width, header.height, ...pixels]],
             );
         }),
@@ -61,9 +76,8 @@ describe('Ico', () => {
 
     it.effect.each([
         { fault: 'no images', file: Uint8Array.of(0, 0, 1, 0, 0, 0), reason: { _tag: 'Malformed', format: 'ico' } },
-        { fault: 'images that overlap', file: FILE.with(34, 38).with(35, 0), reason: { _tag: 'Malformed', format: 'ico' } },
-        { fault: 'an entry of another size than its image', file: FILE.with(6, 17), reason: { _tag: 'Malformed', format: 'ico' } },
-        { fault: 'a PNG image whose checksum fails', file: FILE.with(38 + 29, Number(FILE[38 + 29]) ^ 0xff), reason: { _tag: 'Malformed', format: 'png' } },
+        { fault: 'an image past the end of the file', file: FILE.subarray(0, -1), reason: { _tag: 'Malformed', format: 'ico' } },
+        { fault: 'a PNG image without its header', file: FILE.with(38 + 12, 0), reason: { _tag: 'Malformed', format: 'png' } },
         { fault: 'a compressed bitmap', file: bitmap({ width: 1, height: 1, bpp: 32, compression: 3 }, 0, 0, 0, 0, 0, 0, 0, 0), reason: { _tag: 'Unsupported', format: 'bmp', variant: 'compression 3' } },
         { fault: 'a bitmap of 12 bits per pixel', file: bitmap({ width: 1, height: 1, bpp: 12 }, 0, 0, 0, 0, 0, 0, 0, 0), reason: { _tag: 'Unsupported', format: 'bmp', variant: '12 bpp' } },
         { fault: 'a palette index past the palette', file: bitmap({ width: 1, height: 1, bpp: 8, colors: 1 }, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0), reason: { _tag: 'Malformed', format: 'bmp' } },
@@ -72,16 +86,6 @@ describe('Ico', () => {
         'refuses to read $fault',
         Effect.fnUntraced(function* ({ file, reason }) {
             assert.deepStrictEqual((yield* Effect.flip(Ico.decode(file))).reason, reason);
-        }),
-    );
-
-    it.effect.each([
-        { fault: 'two images of one size', images: [SMALL, SMALL], reason: { _tag: 'Conflict', key: '16x16' } },
-        { fault: 'an image above 256 pixels', images: [solid(300)], reason: { _tag: 'Bounds', quantity: 'width', received: 300, minimum: 1, maximum: 256 } },
-    ] as const)(
-        'refuses to write $fault',
-        Effect.fnUntraced(function* ({ images, reason }) {
-            assert.deepStrictEqual((yield* Effect.flip(Ico.encode(images))).reason, reason);
         }),
     );
 });

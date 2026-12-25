@@ -1,0 +1,30 @@
+import { d, std } from 'typegpu';
+import { Program } from '#/shaders/program.gpu';
+import { Random } from '#/shaders/random.gpu';
+import { Site } from '#/shaders/site.gpu';
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const Ridges = Program.field({
+    params: { count: 5, horizon: 0.16, spacing: 0.14, amplitude: 0.3, frequency: 1.6, octaves: 4, crease: 0.3, drift: 0.02, haze: 0.75, sky: 1, rim: 0.25, sheen: 0.03 },
+    draw: (p, params) => {
+        'use gpu';
+        let light = params.sky;
+        let tint = d.f32(0);
+        const edge = std.max(Site.footprint(p), 1e-4);
+        for (let ridge = 0; ridge < 8; ridge += 1) {
+            const at = d.f32(ridge);
+            const nearness = (at + 1) / params.count;
+            const crest = params.horizon - at * params.spacing + params.amplitude * (Random.fractal(d.vec3f((p.x + Site.time() * params.drift * (at + 1)) * params.frequency, at * 9.7, 0), params.octaves, 0.5, 2, params.crease) - 0.5);
+            const under = crest - p.y;
+            const inside = std.smoothstep(-edge, edge, under) * std.step(at + 0.5, params.count);
+            light = std.mix(light, params.haze * (1 - nearness) + params.rim * std.exp(-std.max(under, 0) / std.max(params.sheen, 1e-4)), inside);
+            tint = std.mix(tint, nearness, inside);
+        }
+        return d.vec2f(light, tint);
+    },
+});
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { Ridges };

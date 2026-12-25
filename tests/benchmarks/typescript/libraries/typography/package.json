@@ -1,7 +1,7 @@
 {
     "name": "@rasm/bench-typography",
     "private": true,
-    "description": "Benchmarks of HarfBuzz shaping, ICU segmentation, and typesetting over packaged fonts",
+    "description": "Benchmarks of HarfBuzz and ICU loading, ICU segmentation, and typesetting over packaged fonts",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"
@@ -13,7 +13,6 @@
         "@fontsource-variable/source-serif-4": "catalog:",
         "@rasm/bench": "workspace:*",
         "@rasm/typography": "workspace:*",
-        "@rasm/vector": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "harfbuzzjs": "catalog:",

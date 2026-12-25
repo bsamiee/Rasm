@@ -82,6 +82,7 @@ Rules failing a condition, each found by asking what an author does to silence i
 |  [07]   | Rule requiring a declaration, annotation, or comment  | Text no reader needs              | Type failing without the fact         |
 |  [08]   | Rule below error severity, or with suppressions       | Nothing, its report stays         | Error, or row off with its reason     |
 |  [09]   | Rule whose fix adds names                             | Names no reader needs             | Fix adding none, or no fix            |
+|  [10]   | Rule claiming a cost no one measured                  | Longer form that takes more time  | Both forms timed, the claim dropped   |
 
 Rust's `NESTED_LOGIC` counts nested closures, branches, match arms and loops. `SINGLE_READER` targets a private expression its only caller can absorb. Keep a named algorithm, resource scope or recovery decision even with one caller.
 
@@ -141,7 +142,7 @@ Each checker reads one kind of input and owns defects visible in it:
 |  [06]   | `knip`                      | Every workspace package            | Unused files, exports, and dependencies, import cycles    |
 |  [07]   | `publint`                   | Packed archive                     | `exports`, `imports`, and entry files a consumer resolves |
 
-- Effect defects belong to `effecttsgo` rows of oxlint, and `@effect/language-service` serves editor inlays alone
+- Effect defects belong to `effecttsgo` rows of oxlint, which read their options from the `@effect/language-service` entry of `.config/typescript/base.json`. The entry's own diagnostics stay off, and editors take inlays from it
 - Third-party plugin rows derive from each plugin's rule list, minus rules needing parser services oxlint lacks
 - Plugin rules receive syntax and scopes without types, so a defect needing types goes to `effecttsgo` or a type-aware native rule
 
@@ -177,7 +178,9 @@ Owners in order: `ty`, `mypy`, Ruff, refurb plugin, review. Checkers divide by w
 ### [04.6]-[SWIFT]
 
 Owners in order: compiler, swift-format, SwiftLint, `ast-grep`, review:
+- Compiler errors own blocking waits in async code (`noasync`), deprecated SDK members, and throwing tasks nothing reads
 - `swift-format` owns trailing commas through `multilineTrailingCommaBehavior`
+- `swift-format` prints a file default without its space (`defaultnonisolated`), so isolation sits on each type
 - `hk` runs `swiftlint lint` on changed files, and Nx `check` runs analyzer rules through `swiftlint analyze` over the build's compiler invocations
 - `plutil` checks property lists and entitlements, and `xcprojformatter` formats Xcode project files
 
@@ -232,6 +235,9 @@ Clangd reads its own configuration. The editor uses `.config/clangd.schema.json`
 - `java` fails on any compiler output in place of `-Werror`, which stops class files after one warning and leaves `pmd` rules without types
 - `uv-lock-scripts` syncs each selected script once with `--locked` before `mypy` and `refurb`. `ty` reads the frozen lock
 - `depends` orders fixers alone, as a check-only step waits for each fixer of its files without it
+- Steps reading `node_modules` or `.venv` join `dependent`, which step `dependencies` names to a sandbox where a checkout lacks them
+- State a test under `condition`, which waits for a selected file, as `step_condition` starts its process in every run
+- Name in `types` or a Git list what a stock step looks at (`symlink`, `git.staged_files`), as it otherwise starts for every file
 - Formatters depend on each step whose fix writes their files (`ruff-format` on `ruff`), so `hk check` formats last
 - Tools skip paths their own configuration ignores, and a step derives an `exclude` only where a tool fails a run whose files it all ignores
 - `diagnostic_format` prefers SARIF, then the builtin's format, then `gcc` where the tool writes a trailing rule id
@@ -327,3 +333,4 @@ New rules enter from evidence and leave nothing correct reported:
 - Candidates reporting a correct look-alike, or whose replacement changes semantics (LINQ `Max` throwing on empty input), stay out
 - Rule cases are each rule's specification: defect forms written red before the rule, and the nearest correct look-alikes as accept cases
 - Cases run through the host's tester (`RuleTester` of `oxlint/plugins-dev`, Roslyn verifiers, Stylelint's harness), fix cases asserting output
+- Oxlint cases also run through the installed `oxlint`, as it resolves known globals before a plugin reads the scopes and `RuleTester` leaves them unresolved

@@ -1,10 +1,10 @@
 {
     "name": "@rasm/test-schema-registry",
     "private": true,
-    "description": "@rasm/schema-registry wire framing, registry service, rule lifecycle, and format conformance suites",
+    "description": "@rasm/schema-registry suites over a Redpanda registry and memory, message formats, wire formats, and rules",
     "type": "module",
     "imports": {
-        "#/*": "./*.ts"
+        "#/*.json": "./*.json"
     },
     "devDependencies": {
         "@bufbuild/protobuf": "catalog:",
@@ -15,6 +15,16 @@
         "@types/node": "catalog:",
         "avsc": "catalog:",
         "effect": "catalog:",
+        "testcontainers": "catalog:",
         "vitest": "catalog:"
+    },
+    "nx": {
+        "metadata": {
+            "docker": {
+                "images": {
+                    "redpanda": "redpandadata/redpanda:v26.3.2@sha256:ba4172f2ca0b196344b96a41e0ce557ddd3fab46523b0724df313ab87886ecdd"
+                }
+            }
+        }
     }
 }

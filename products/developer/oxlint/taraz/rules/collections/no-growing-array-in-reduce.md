@@ -6,7 +6,7 @@
 
 Extending an array by spreading copies every earlier item. Store the accumulator as a `Chunk`, extend it in the same order, and convert once when the consumer needs an array.
 
-Returning `acc.concat(batch)` copies all earlier batches in native and Effect reductions. Array concatenation reducers call `concat` at each step, including inside `Struct.makeReducer`. Flatten those batches in one pass.
+Returning `acc.concat(batch)` copies all earlier batches in native and Effect reductions. Array concatenation reducers call `concat` at each step, including inside `Struct.makeReducer`. Flatten those batches in one pass. `oxc/no-accumulating-spread` reports a native reducer that spreads its whole accumulator.
 
 ## [02]-[REFUSED]
 

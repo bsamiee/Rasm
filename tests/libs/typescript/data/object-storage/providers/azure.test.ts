@@ -1,23 +1,18 @@
 import { BlobServiceClient } from '@azure/storage-blob';
 import { assert, layer } from '@effect/vitest';
-import { Presigned } from '@rasm/object-storage/presigned';
+import { PresignedUrl } from '@rasm/object-storage/presigned-url';
 import { Azure } from '@rasm/object-storage/providers/azure.node';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { AzuriteContainer } from '@testcontainers/azurite';
 import { Context, Effect, Layer } from 'effect';
-import { FetchHttpClient, HttpClient, HttpClientRequest } from 'effect/http';
+import { FetchHttpClient } from 'effect/http';
 import manifest from '#/package.json' with { type: 'json' };
+import { signingCases } from '#/signing-cases';
 import { storageCases } from '#/storage-cases';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const { CreateMultipartUpload, GetObject, PutObject } = Presigned.Request.cases;
 class BlobService extends Context.Service<BlobService, BlobServiceClient>()('@rasm/test-object-storage/providers/azure.test/BlobService') {}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const send = (method: 'GET' | 'PUT', { url, headers }: Presigned, body?: string) =>
-    HttpClient.execute(body === undefined ? HttpClientRequest.make(method)(url, { headers }) : HttpClientRequest.make(method)(url).pipe(HttpClientRequest.bodyText(body), HttpClientRequest.setHeaders(headers))).pipe(Effect.flatMap((response) => Effect.map(response.text, (text) => ({ status: response.status, text }))));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -42,37 +37,12 @@ const azure = Layer.unwrap(
 layer(azure.pipe(Layer.provideMerge(azurite), Layer.merge(FetchHttpClient.layer)), { excludeTestServices: true })('Azure Blob Storage', (it) => {
     storageCases(it);
 
-    it.effect(
-        'lets a signed upload store its object with the type it was signed for',
-        Effect.fnUntraced(function* () {
-            const storage = yield* ObjectStorage;
-            const signed = yield* storage.sign(PutObject.make({ key: 'signed/upload.csv' }), { contentType: 'text/csv' });
-            assert.strictEqual((yield* send('PUT', signed, 'a,b')).status, 201);
-            const { info, bytes } = yield* storage.get('signed/upload.csv');
-            assert.deepStrictEqual([info.contentType, new TextDecoder().decode(yield* bytes)], ['text/csv', 'a,b']);
-        }),
-    );
-
-    it.effect(
-        'lets a signed read read its object and nothing else',
-        Effect.fnUntraced(function* () {
-            const storage = yield* ObjectStorage;
-            yield* storage.put('signed/read.txt', 'held');
-            yield* storage.put('signed/other.txt', 'other');
-            const signed = yield* storage.sign(GetObject.make({ key: 'signed/read.txt' }));
-            const writing = { ...signed, headers: { 'x-ms-blob-type': 'BlockBlob' } };
-            const elsewhere = { ...signed, url: signed.url.replace('read.txt', 'other.txt') };
-            const read = yield* send('GET', signed);
-            const write = yield* send('PUT', writing, 'replaced');
-            const other = yield* send('GET', elsewhere);
-            assert.deepStrictEqual({ read, denied: [write.status, other.status], after: yield* send('GET', signed) }, { read: { status: 200, text: 'held' }, denied: [403, 403], after: { status: 200, text: 'held' } });
-        }),
-    );
+    signingCases(it);
 
     it.effect(
         'refuses to sign a multipart request, which Azure has no form of',
         Effect.fnUntraced(function* () {
-            const error = yield* ObjectStorage.use((storage) => Effect.flip(storage.sign(CreateMultipartUpload.make({ key: 'k' }))));
+            const error = yield* ObjectStorage.use((storage) => Effect.flip(storage.sign(PresignedUrl.Request.cases.CreateMultipartUpload.make({ key: 'k' }))));
             assert.strictEqual(error.reason._tag, 'Unsupported');
         }),
     );

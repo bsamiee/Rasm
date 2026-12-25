@@ -242,7 +242,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
                         Plugin.bench(context, {
                             weight: buildWeight(held),
                             ...configured(held, ({ configure, folder }) => ({ tree, preset: configure, outputDir: outputAt(folder, 'bench', 'bench') })),
-                            dependsOn: [targetName('build')],
+                            dependsOn: [targetName('build'), `^${targetName('build')}`],
                             inputs: scopedInputs(held),
                             description: `Runs Release Google Benchmark executables of ${name} and of its merge base in interleaved rounds and compares them`,
                             help: 'cmake --build',
@@ -331,7 +331,7 @@ const analyzeTree = Effect.fnUntraced(function* (file: string, context: Plugin<t
                 options: {
                     cwd: tree,
                     commands: Array.map(held, ({ manifest, installed }) => {
-                        const apply = Array.make('vcpkg', 'x-update-baseline', `--x-manifest-root=${locate(tree, posix.dirname(manifest))}`, `--x-install-root=${locate(tree, installed)}`, '--x-wait-for-lock');
+                        const apply = Array.make('vcpkg', 'x-update-baseline', `--x-manifest-root=${locate(tree, posix.dirname(manifest))}`, `--x-install-root=${locate(tree, installed)}`, '--x-wait-for-lock', '--quiet');
                         return { apply, preview: [...apply, '--dry-run'] };
                     }),
                 },

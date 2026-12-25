@@ -107,7 +107,7 @@ const analyze = Effect.fnUntraced(function* ({ face, synthesis, style, script }:
         ),
     );
     const [rows, loose] = Array.partition(
-        Array.filterMap(pairs, (pair) => measure(pair.left, pair.right).pipe(Option.map(Struct.assign(pair)), Result.fromOption(Function.constVoid))),
+        Array.getSomes(Array.map(pairs, (pair) => measure(pair.left, pair.right).pipe(Option.map(Struct.assign(pair))))),
         Filter.fromPredicate(({ stated, text }) => stated !== 0 || STANDARDS.has(text)),
     );
     const unkerned = Map.groupBy(
@@ -128,12 +128,7 @@ const analyze = Effect.fnUntraced(function* ({ face, synthesis, style, script }:
             const [rights, lefts] = settle(new Map());
             return (left: Unit, right: Unit) => Option.zipWith(bearing(rights, left), bearing(lefts, right), (trailing, leading) => trailing.shift + leading.shift + (LETTER.test(left.text) && LETTER.test(right.text) ? trailing.model + leading.model : 0));
         });
-        const interactions = Array.filterMap(rows, ({ left, right, kind, stated, offset }) =>
-            sides[kind](left, right).pipe(
-                Option.map((sidebearings) => ({ stated, interaction: sidebearings - offset(depth) })),
-                Result.fromOption(Function.constVoid),
-            ),
-        );
+        const interactions = Array.getSomes(Array.map(rows, ({ left, right, kind, stated, offset }) => sides[kind](left, right).pipe(Option.map((sidebearings) => ({ stated, interaction: sidebearings - offset(depth) })))));
         const scale = Option.match(Number.divide(Math.sumPrecise(interactions.map(({ stated, interaction }) => stated * interaction)), Math.sumPrecise(interactions.map(({ interaction }) => interaction ** 2))), { onNone: () => 0, onSome: Number.clamp({ minimum: 0, maximum: 1 }) });
         return { sides, scale, error: Option.getOrElse(Number.divide(Math.sumPrecise(interactions.map(({ stated, interaction }) => (stated - scale * interaction) ** 2)), interactions.length), () => 0) };
     };

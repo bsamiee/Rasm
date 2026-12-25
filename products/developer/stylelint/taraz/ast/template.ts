@@ -1,14 +1,12 @@
 import { type ComponentValue, isFunctionNode, isTokenNode, isWhiteSpaceOrCommentNode } from '@csstools/css-parser-algorithms';
 import { isTokenAtKeyword, isTokenCloseParen } from '@csstools/css-tokenizer';
 import type { Lexer } from 'css-tree';
-import { Array, Data, Option } from 'effect';
+import { Array, Data, Option, Predicate } from 'effect';
 import { Value } from '#/ast/value';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const HOLE = /@(?<type>[\w\-]+)/v;
-const ORDINAL = /(?<!\d)\d+$/v;
-const LEADING = /^\s*/v;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -29,7 +27,7 @@ class Template<M extends string> extends Data.Class<{ readonly message: M; reado
     }
 
     static #isSame(pattern: ComponentValue | undefined, node: ComponentValue | undefined): boolean {
-        return pattern !== undefined && node !== undefined && Value.text([pattern]).toLowerCase() === Value.text([node]).toLowerCase();
+        return pattern !== undefined && node !== undefined && Value.canonical([pattern]).toLowerCase() === Value.canonical([node]).toLowerCase();
     }
 
     static #bind([head, ...tail]: readonly ComponentValue[], target: readonly ComponentValue[], end: number, lexer: Lexer, held: Bindings): Option.Option<Bindings> {
@@ -42,17 +40,18 @@ class Template<M extends string> extends Data.Class<{ readonly message: M; reado
         const edge = target[stop] === undefined ? end : Value.span(target[stop]).start;
         const prior = held.get(hole ?? '');
         const isCall = isFunctionNode(head) && isFunctionNode(node) && Value.callee(head) === Value.callee(node) && isTokenCloseParen(node.endToken);
-        const literal = isCall ? Template.#bind(Value.significant(head.value), node.value, node.endToken[2], lexer, held) : Option.liftPredicate(held, () => Template.#isSame(head, node));
+        const literal = isCall ? Template.#bind(Value.significant(head.value), node.value, node.endToken[2], lexer, held) : Option.liftPredicate(node, (found) => Template.#isSame(head, found)).pipe(Option.map(() => held));
         const bound =
             hole === undefined
                 ? literal
-                : Option.liftPredicate(new Map([...held, [hole, prior ?? { nodes, ...(nodes.length === 0 ? { start: edge, end: edge } : Value.span([...nodes])) }]]), () =>
-                      prior === undefined ? hole === 'declaration-value' || (node !== undefined && Value.matches(lexer, hole.replace(ORDINAL, ''), nodes)) : Value.text(prior.nodes) === Value.text(nodes) && !Value.calls(nodes).some(Value.isCall('random')),
+                : Option.liftPredicate(nodes, (filled) => (prior === undefined ? hole === 'declaration-value' || (node !== undefined && Value.matches(lexer, hole.replace(/(?<!\d)\d+$/v, ''), filled)) : Value.canonical(prior.nodes) === Value.canonical(filled) && !Value.calls(filled).some(Value.isCall('random')))).pipe(
+                      Option.map((filled) => new Map([...held, [hole, prior ?? { nodes: filled, ...(filled.length === 0 ? { start: edge, end: edge } : Value.span([...filled])) }]])),
                   );
-        return head === undefined ? Option.liftPredicate(held, () => at === -1) : Option.flatMap(bound, (bindings) => Template.#bind(tail, target.slice(stop), end, lexer, bindings));
+        const ended = Option.map(Option.liftPredicate(node, Predicate.isUndefined), () => held);
+        return head === undefined ? ended : Option.flatMap(bound, (bindings) => Template.#bind(tail, target.slice(stop), end, lexer, bindings));
     }
 
-    #match({ source }: Value, node: ComponentValue, lexer: Lexer) {
+    #match({ text: source }: Value, node: ComponentValue, lexer: Lexer) {
         const span = Value.span(node);
         return Template.#bind(this.find, [node], span.end, lexer, new Map()).pipe(
             Option.map((bindings) => {
@@ -62,11 +61,11 @@ class Template<M extends string> extends Data.Class<{ readonly message: M; reado
                     gaps,
                     this.parts.filter((_, index) => index % 2 === 0),
                     ({ start, end, text }, insert) => {
-                        const shared = text.startsWith(insert) ? insert.length + (end === span.end ? 0 : (LEADING.exec(text.slice(insert.length))?.[0].length ?? 0)) : 0;
+                        const shared = text.startsWith(insert) ? insert.length + (end === span.end ? 0 : text.slice(insert.length).search(/\S|$/v)) : 0;
                         return { start: start + shared, end, text: insert.slice(shared) };
                     },
                 ).filter(({ start, end, text }) => source.slice(start, end).trim() !== text);
-                return { message: this.message, bindings, text: this.parts.map((part, index) => (index % 2 === 1 ? Value.text(bindings.get(part)?.nodes ?? []) : part)).join(''), edits: gaps.some(({ text }) => text.includes('/*')) ? [] : edits };
+                return { message: this.message, bindings, text: this.parts.map((part, index) => (index % 2 === 1 ? Value.canonical(bindings.get(part)?.nodes ?? []) : part)).join(''), edits: gaps.some(({ text }) => text.includes('/*')) ? [] : edits };
             }),
         );
     }

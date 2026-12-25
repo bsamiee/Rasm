@@ -1,33 +1,28 @@
 import type { Suite } from '@rasm/benchmark/suite';
-import { Function, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
-import { Bench, type BenchOptions, classifyTimerSaturation, type Fn } from 'tinybench';
+import { Chunk, Function, Number, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { Bench, type BenchOptions, classifyTimerSaturation } from 'tinybench';
 import { assert, type BenchmarkProvider, type BenchResult } from 'vitest';
 import { Workload } from '#/workload';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const ONCE = { time: 0, iterations: 1, warmup: false } as const;
-const MEASURED = { time: 250, iterations: 25, warmupIterations: 8, warmupTime: 100 } as const;
+const TIMED = { time: 250, iterations: 3, warmupTime: 100, warmupIterations: 1 } as const;
+const COUNTED = { time: 0, iterations: 9, warmupTime: 0, warmupIterations: 3 } as const;
 
-const MODES = {
-    sync: {
-        empty: Function.constVoid,
-        rest: (run: () => unknown, ops: number, sink: { readonly output: unknown }): unknown => {
-            for (let done = 1; done < ops; done += 1) {
-                run();
-            }
-            return sink.output;
-        },
+const REST = {
+    sync: (run: () => unknown, ops: number, sink: { readonly output: unknown }): unknown => {
+        for (let done = 1; done < ops; done += 1) {
+            run();
+        }
+        return sink.output;
     },
-    async: {
-        empty: () => Promise.resolve(),
-        rest: async (run: () => unknown, ops: number, sink: { readonly output: unknown }): Promise<unknown> => {
-            await sink.output;
-            for (let done = 1; done < ops; done += 1) {
-                await run();
-            }
-            return sink.output;
-        },
+    async: async (run: () => unknown, ops: number, sink: { readonly output: unknown }): Promise<unknown> => {
+        await sink.output;
+        for (let done = 1; done < ops; done += 1) {
+            await run();
+        }
+        return sink.output;
     },
 };
 
@@ -35,8 +30,8 @@ const MODES = {
 
 declare module 'vitest' {
     interface TaskMeta {
-        host?: NonNullable<Suite['host']>;
-        benchmarks?: Readonly<Record<string, Pick<Suite['benchmarks'][number], 'digest' | 'metrics'>>>;
+        host?: Partial<Suite['host']>;
+        benchmarks?: Readonly<Record<string, Pick<typeof Suite.Case.Type, 'digest' | 'metrics'>>>;
     }
 }
 
@@ -52,78 +47,109 @@ const repeat = async (work: () => unknown, ops: number) => {
     };
     const started = performance.now();
     const mode = Predicate.isPromiseLike(run()) ? 'async' : 'sync';
-    const last = MODES[mode].rest(run, ops, sink);
+    const last = REST[mode](run, ops, sink);
     const output = mode === 'async' ? await last : last;
-    return { output, mode, elapsed: performance.now() - started } as const;
+    return { output, elapsed: performance.now() - started };
 };
 
-const sample = async (
+const sample = async <Cost extends string>(
     { test, registrations, options }: Omit<Parameters<BenchmarkProvider['run']>[0], 'config'>,
     {
         batchMs,
         batches,
         host,
-        format,
+        digest: digestOf,
+        counters,
+        allocated = () => 0,
         probe,
     }: {
         readonly batchMs: number;
         readonly batches: Readonly<Record<string, number>>;
-        readonly host?: NonNullable<Suite['host']>;
-        readonly format: (value: unknown) => string;
+        readonly host?: Partial<Suite['host']>;
+        readonly digest: (value: unknown) => string | Promise<string>;
+        readonly counters: () => Readonly<Record<Cost, number>> | Promise<Readonly<Record<Cost, number>>>;
+        readonly allocated?: () => number;
         readonly probe: (workload: {
+            readonly cold: boolean;
             readonly isolated: boolean;
-            readonly time: () => Promise<{ readonly result: BenchResult; readonly cold: boolean }>;
-            readonly read: <K extends string>(meter: (work: () => Promise<unknown>) => Promise<Readonly<Record<K, number>>>, spans: number) => Promise<Readonly<Record<K, number>>>;
-        }) => Promise<{ readonly result: BenchResult; readonly metrics: Suite['benchmarks'][number]['metrics'] }>;
+            readonly measure: () => Promise<{ readonly result: BenchResult; readonly costs: readonly [Readonly<Record<Cost, number>>, ...Readonly<Record<Cost, number>>[]]; readonly allocation: number }>;
+        }) => Promise<{ readonly result: BenchResult; readonly metrics: (typeof Suite.Case.Type)['metrics'] }>;
     },
 ) => {
-    const encoder = new TextEncoder();
     const measured = await Array.fromAsync(registrations, async ({ name, fn, fnOpts }) => {
         const key = `${test.fullName} > ${name}`;
         const isolated = fnOpts?.beforeEach !== undefined || fnOpts?.afterEach !== undefined;
-        const run = async (limits: BenchOptions, body: Fn): Promise<BenchResult> => {
+        const observe = async (limits: BenchOptions, ops: number, work = fn) => {
             const ended = new AbortController();
+            const kept: { output: unknown; held: number; grown: number; costs: Chunk.Chunk<Readonly<Record<Cost, number>>> } = { output: undefined, held: 0, grown: 0, costs: Chunk.empty() };
+            const bench = new Bench({
+                ...limits,
+                name,
+                signal: AbortSignal.any([test.context.signal, ended.signal]),
+                retainSamples: true,
+                throws: true,
+                setup: () => {
+                    kept.costs = Chunk.empty();
+                    globalThis.gc?.();
+                    kept.held = allocated();
+                },
+                teardown: () => {
+                    kept.grown = allocated() - kept.held;
+                },
+            });
             try {
-                const [task] = await new Bench({ ...limits, name, signal: AbortSignal.any([test.context.signal, ended.signal]), retainSamples: true, throws: true, setup: () => globalThis.gc?.() }).add(name, body, { ...fnOpts, async: true }).run();
-                return task?.result.state === 'completed' ? { ...task.result, name } : assert.fail(`ended ${task?.result.state}`);
+                const [task] = await bench
+                    .add(
+                        name,
+                        async () => {
+                            const before = await counters();
+                            const { output, elapsed } = await repeat(work, ops);
+                            const after = await counters();
+                            kept.output = output;
+                            kept.costs = Chunk.append(
+                                kept.costs,
+                                Record.map(after, (count, cost) => (count - before[cost]) / ops),
+                            );
+                            return isColdStart(output) ? output : { overriddenDuration: elapsed / ops, overriddenIterationCost: elapsed };
+                        },
+                        { ...fnOpts, async: true },
+                    )
+                    .run();
+                return { ...kept, costs: Chunk.isNonEmpty(kept.costs) ? kept.costs : assert.fail('measured no call'), result: task?.result.state === 'completed' ? { ...task.result, name } : assert.fail(`ended ${task?.result.state}`) };
             } finally {
                 ended.abort();
             }
         };
-        const observe = async (limits: BenchOptions, ops: number) => {
-            const kept: { output: unknown; mode: keyof typeof MODES } = { output: undefined, mode: 'sync' };
-            const result = await run(limits, async () => {
-                const { output, mode, elapsed } = await repeat(fn, ops);
-                Object.assign(kept, { output, mode });
-                return isColdStart(output) ? output : { overriddenDuration: elapsed / ops, overriddenIterationCost: elapsed };
-            });
-            const digest = await crypto.subtle.digest('SHA-256', encoder.encode(format(Workload.project(fn, kept.output))));
-            return { result, digest: new Uint8Array(digest).toHex(), cold: isColdStart(kept.output), empty: MODES[kept.mode].empty };
-        };
         const calibrate = async (ops: number): Promise<number> => {
-            const { result } = await observe({ ...ONCE, iterations: 3 }, ops);
-            return result.latency.p50 * ops < batchMs ? calibrate(ops * 10) : ops;
+            const { result } = await observe(ONCE, ops);
+            const { p50 } = result.latency;
+            return p50 * ops < batchMs * 100 ? calibrate(ops * 10) : 10 ** Math.max(0, Math.ceil(Math.log10(batchMs / p50)));
         };
         try {
             const first = await observe(ONCE, 1);
-            const batch = isolated || first.cold ? 1 : (batches[key] ?? (await calibrate(1)));
+            const digest = await digestOf(Workload.project(fn, first.output));
+            const cold = isColdStart(first.output);
+            const batch = isolated || cold ? 1 : (batches[key] ?? (await calibrate(1)));
             const { result, metrics } = await probe({
+                cold,
                 isolated,
-                time: async () => {
-                    const { result: timed, digest, cold } = await observe({ ...MEASURED, ...options, ...(isolated && { time: 0, warmupTime: 0 }) }, batch);
-                    assert.strictEqual(digest, first.digest, 'output changed between calls, digest takes its stable part');
+                measure: async () => {
+                    const { output, grown, costs, result: timed } = await observe({ ...(isolated ? COUNTED : TIMED), ...options }, batch);
+                    const empty = await observe({ ...ONCE, iterations: Chunk.size(costs) }, 1, Function.constVoid);
+                    const idle = Record.map(
+                        await counters(),
+                        (_, cost) =>
+                            Chunk.getUnsafe(
+                                Chunk.sortWith(empty.costs, (spent) => spent[cost], Number.Order),
+                                Math.floor(Chunk.size(empty.costs) / 2),
+                            )[cost],
+                    );
+                    assert.strictEqual(await digestOf(Workload.project(fn, output)), digest, 'output changed between calls, digest takes its stable part');
                     assert.isUndefined(cold ? undefined : UndefinedOr.map(timed.latency.samples, (samples) => classifyTimerSaturation(samples, timed.latency.mad)), `timer saturated over batches of ${batch}`);
-                    return { result: timed, cold };
-                },
-                read: async (meter, spans) => {
-                    const ops = isolated ? 1 : batch * spans;
-                    const floor = await meter(() => repeat(first.empty, ops));
-                    const { promise, resolve } = Promise.withResolvers<typeof floor>();
-                    await run(ONCE, async () => resolve(await meter(() => repeat(fn, ops))));
-                    return Record.map(await promise, (value, counter) => Math.max(value - Math.max(floor[counter], 0), 0) / ops);
+                    return { result: timed, costs: costs.pipe(Chunk.map(Record.map((count, cost) => Math.max(0, count - idle[cost] / batch))), Chunk.toReadonlyArray), allocation: Math.max(0, grown - empty.grown) / (Chunk.size(costs) * batch) };
                 },
             });
-            return { key, batch, result, digest: first.digest, metrics };
+            return { key, batch, result, digest, metrics };
         } catch (error) {
             throw new Error(`${name} failed`, { cause: error });
         }

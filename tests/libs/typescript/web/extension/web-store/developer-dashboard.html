@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>Developer Dashboard</title>
+    </head>
+    <body>
+        <main></main>
+        <p role="status"></p>
+        <script type="module">
+        const [, , , publisher, id, , tab = 'listing'] = location.pathname.split('/');
+            const main = document.querySelector('main');
+            const element = (name, attributes, ...children) => {
+                const made = document.createElement(name);
+                Object.entries(attributes).forEach(([key, value]) => (key.startsWith('on') ? made.addEventListener(key.slice(2), value) : made.setAttribute(key, value)));
+                made.append(...children);
+                return made;
+            };
+            const button = (name, onclick) => element('button', { onclick }, name);
+            const dialog = (...children) => {
+                const shown = element('div', { role: 'dialog', 'aria-modal': 'true' }, ...children);
+                document.body.append(shown);
+                return shown;
+            };
+            const chooser = (name, take) => {
+                const input = element('input', { type: 'file', hidden: '', onchange: async () => take(await input.files[0].arrayBuffer()) });
+                return element('div', {}, input, button(name, () => input.click()));
+            };
+            const send = (path, body) => fetch(path, { method: 'POST', body }).then((response) => response.json());
+
+            const drawLanding = () => {
+                main.append(
+                    button('Add a new item', () =>
+                        dialog(
+                            chooser('Select file', async (bytes) => {
+                                const created = await send('/items', bytes);
+                                location.href = `/webstore/devconsole/${publisher}/${created.id}/edit`;
+                            }),
+                        ),
+                    ),
+                );
+            };
+
+            const drawItem = async () => {
+                const item = await fetch(`/items/${id}`).then((response) => response.json());
+                const fields = Object.entries(item[tab].fields).map(([name, value]) => element('label', {}, name, Object.assign(element('textarea', { ...(name.endsWith('*') && { required: '' }), oninput: ({ target }) => Object.assign(item[tab].fields, { [name]: target.value }) }), { value })));
+                const choices = Object.entries(item[tab].choices ?? {}).map(([name, { value, options }]) => {
+                    const combobox = element('div', { role: 'combobox', 'aria-label': name, 'aria-expanded': 'false', tabindex: '0', onclick: () => {
+                        const listbox = element('div', { role: 'listbox' }, ...options.map((option) => element('div', { role: 'option', tabindex: '-1', onclick: () => {
+                            item[tab].choices[name].value = option;
+                            combobox.replaceChildren(option);
+                            combobox.setAttribute('aria-expanded', 'false');
+                            listbox.remove();
+                        } }, option)));
+                        combobox.setAttribute('aria-expanded', 'true');
+                        combobox.after(listbox);
+                    } }, value);
+                    return combobox;
+                });
+                const checks = Object.entries(item[tab].checks ?? {}).map(([name, checked]) => element('label', {}, Object.assign(element('input', { type: 'checkbox', onchange: ({ target }) => Object.assign(item[tab].checks, { [name]: target.checked }) }), { checked }), name));
+                const drawImages = (group, { drop, many, urls }) => {
+                    const section = element('section', {});
+                    const redraw = () =>
+                        section.replaceChildren(
+                            ...urls.map((url, index) => {
+                                const alt = many ? `${group} ${index + 1}` : group;
+                                return element('figure', {}, element('img', { alt, src: `${url}=w200`, width: '128', height: '128' }), element('button', { 'aria-label': `Remove image ${alt}`, onclick: () => {
+                                    const shown = dialog(button('Remove', () => {
+                                        urls.splice(index, 1);
+                                        shown.remove();
+                                        redraw();
+                                    }));
+                                } }));
+                            }),
+                            ...(many || urls.length === 0 ? [chooser(`${drop} Drop image here`, async (bytes) => {
+                                urls.push((await send('/images', bytes)).url);
+                                redraw();
+                            })] : []),
+                        );
+                    redraw();
+                    return section;
+                };
+                const status = element('p', {}, `Status: ${item.status}`);
+                main.append(
+                    status,
+                    ...fields,
+                    ...choices,
+                    ...checks,
+                    ...Object.entries(item[tab].images ?? {}).map(([group, images]) => drawImages(group, images)),
+                    button('Save draft', async () => {
+                        await send(`/items/${id}`, JSON.stringify(item));
+                        document.querySelector('[role=status]').textContent = 'Item saved.';
+                    }),
+                    button('Submit for review', () => {
+                        const shown = item.blocked === undefined
+                            ? dialog(button('Submit For Review', async () => {
+                                item.status = 'Pending review';
+                                await send(`/items/${id}`, JSON.stringify(item));
+                                status.textContent = `Status: ${item.status}`;
+                                shown.remove();
+                            }))
+                            : dialog(element('p', {}, item.blocked), button('Close', () => shown.remove()));
+                    }),
+                );
+            };
+
+            await (id === undefined ? drawLanding() : drawItem());
+        </script>
+    </body>
+</html>

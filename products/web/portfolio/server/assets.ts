@@ -1,4 +1,4 @@
-import { Engine } from '@rasm/database/engine';
+import { Database } from '@rasm/database/database';
 import { CacheControl } from '@rasm/http/message/cache-control';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { Identity } from '@rasm/web-hosting/auth/identity';
@@ -13,7 +13,7 @@ import { Tables } from '#/server/tables';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const { assets, generatedPaths, guardStorage, references, UploadAttempt } = Tables;
-const PUBLISHED_CACHE_CONTROL = Schema.encodeSync(CacheControl)({ private: true, 'max-age': Duration.days(1) });
+const PUBLISHED_CACHE_CONTROL = CacheControl.make({ private: true, 'max-age': Duration.days(1) }).header;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -91,7 +91,7 @@ const beginUpload = Effect.fn('beginUpload')(
         Effect.catchTag('NoSuchElementError', () => HttpApiError.Conflict.make()),
     ),
 );
-const claimed = <A, R>(statement: Effect.Effect<readonly A[], SqlError.SqlError, R>) =>
+const requireRow = <A, R>(statement: Effect.Effect<readonly A[], SqlError.SqlError, R>) =>
     statement.pipe(
         Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => HttpApiError.Conflict.make()),
         Effect.asVoid,
@@ -106,7 +106,7 @@ const attachUpload = Effect.fn('attachUpload')(
                 SELECT 1 FROM json_each(uploads) u, json_each(u.value, '$.objects') o WHERE u.value ->> '$.discard' = 0 AND o.value ->> '$.key' = ${key}
             ) RETURNING id`,
         ),
-    claimed,
+    requireRow,
 );
 const completeUpload = Effect.fn('completeUpload')(
     (assetId: typeof Asset.Id.Type, attempt: string) =>
@@ -115,7 +115,7 @@ const completeUpload = Effect.fn('completeUpload')(
                 SELECT 1 FROM json_each(uploads) u WHERE u.value ->> '$.id' = ${attempt} AND (u.value ->> '$.discard' = 0 OR ${sql('objectKey')} IS NOT NULL)
             ) RETURNING id`,
         ),
-    claimed,
+    requireRow,
 );
 
 // --- [REMOVALS]
@@ -138,7 +138,7 @@ const releaseUploads = Effect.fn('releaseUploads')(
                         discard: [discard(pending), released],
                         delete: [sql`UPDATE assets SET body = json_set(body, '$.removing', json('true')) WHERE id = ${assetId} AND NOT EXISTS (SELECT 1 FROM (${references(sql)}) WHERE asset_id = assets.id)`, discard(sql`removing IS TRUE`), sql`${released} AND a.removing IS TRUE`],
                     } as const;
-                    return Effect.map(Engine.atomic(statements[action]), Array.lastNonEmpty);
+                    return Effect.map(Database.atomic(statements[action]), Array.lastNonEmpty);
                 }),
         }),
         Effect.map(Struct.get('objects')),
@@ -150,7 +150,7 @@ const finishRelease = Effect.fn('finishRelease')(
     (assetId: typeof Asset.Id.Type, keys: Array.NonEmptyReadonlyArray<string>) =>
         Effect.all([SqlClient.SqlClient, Effect.orDie(encodeKeys(keys))]).pipe(
             Effect.flatMap(([sql, released]) =>
-                Engine.atomic([
+                Database.atomic([
                     sql`UPDATE assets SET body = json_set(body, '$.uploads', json((
                     SELECT json_group_array(json(value)) FROM (
                         SELECT CASE WHEN u.value ->> '$.discard' = 1
@@ -232,7 +232,7 @@ const complete = HttpApiBuilder.handler(
         );
         const differing = held.find(({ object, stat }) => Option.exists(stat, ({ size, contentType }) => ByteSize.toNumberUnsafe(size) !== object.size || contentType !== object.mime));
         yield* Option.fromUndefinedOr(differing).pipe(
-            Option.map(({ object }) => Api.UploadRefusedError.of({ _tag: 'Size', key: object.key })),
+            Option.map(({ object }) => Api.UploadRefusedError.of({ _tag: 'Mismatch', key: object.key })),
             Effect.transposeOption,
         );
         yield* completeUpload(id, attempt);

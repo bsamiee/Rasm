@@ -1,0 +1,50 @@
+id: no-url-path-concatenation
+snapshots:
+    let file = FilePath("\(root)/notes"):
+        labels:
+            - source: FilePath("\(root)/notes")
+              style: primary
+              start: 11
+              end: 36
+            - source: root
+              style: secondary
+              start: 23
+              end: 27
+            - source: '"\(root)/notes"'
+              style: secondary
+              start: 20
+              end: 35
+            - source: '"\(root)/notes"'
+              style: secondary
+              start: 20
+              end: 35
+            - source: ("\(root)/notes")
+              style: secondary
+              start: 19
+              end: 36
+            - source: ("\(root)/notes")
+              style: secondary
+              start: 19
+              end: 36
+            - source: FilePath
+              style: secondary
+              start: 11
+              end: 19
+    'let file = URL(filePath: "\(root.path())/notes")':
+        labels:
+            - source: 'URL(filePath: "\(root.path())/notes")'
+              style: primary
+              start: 11
+              end: 48
+    'let file = URL(filePath: root.path + "/notes")':
+        labels:
+            - source: 'URL(filePath: root.path + "/notes")'
+              style: primary
+              start: 11
+              end: 46
+    'let file = URL(string: "file:///tmp/notes")':
+        labels:
+            - source: 'URL(string: "file:///tmp/notes")'
+              style: primary
+              start: 11
+              end: 43

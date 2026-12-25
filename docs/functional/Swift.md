@@ -24,6 +24,9 @@ enum Phase: Equatable, Sendable {
 - Synthesize `Codable` where storage matches the wire shape. Decode through the validating initializer when construction enforces an invariant
 - `RawRepresentable` structs refuse a bad value in `init?(rawValue:)`, which decoding calls for `String`, `Bool`, integer, `Float`, or `Double` alone
 - `place() -> Cart<Placed> where Stage == Draft` consumes a `Cart<Stage>: ~Copyable` draft
+- `@MemberwiseInit(.public)` generates the initializer clients call. Write one by hand where construction refuses or normalizes a value
+- Limits of an initializer a generated one replaces move to each field's type or reader, as a stored 0 otherwise reaches the arithmetic
+- Options are one `Sendable` struct of `var` fields with defaults, which callers copy and change
 - `Tagged<Self, UUID>` takes `Hashable`, `Comparable`, and `Codable` from its raw value and never unifies with another owner's ID
 - `IdentifiedArrayOf<Line>` preserves order and supports `lines[id: id]`. Its `ids` is an `OrderedSet`
 - `@CasePathable` adds `.is(\.draft)` and `case \.draft:` matching. Dynamic member lookup adds `phase.placed` as a `Date?`
@@ -94,7 +97,8 @@ extension Phase {
 ```
 
 - List refused cases of closed enums, `default` for an open value domain, and `@unknown default` after known cases of nonfrozen imported enums
-- Bind shared work before a `switch`. Each case yields a value or throws. Keep costly reads in the case that needs them
+- Arms that do nothing mark a value to leave absent, or a case to keep from its reader. Return effects from a transition, `[]` for none
+- Bind shared work before a `switch`. Each case yields a value or throws. Keep costly or failing reads in the case that needs them
 - Each `where` guards one pattern, and `case let (cart?, carrier?)` unwraps both optionals together
 - Keep one SwiftUI view for changes to modifier values. Use a builder `switch` for distinct views and stable IDs for repeated content
 
@@ -123,6 +127,7 @@ func reachable<Node: Hashable>(from root: Node, _ successors: @escaping (Node) -
 - Use `indexed()` for indices and `enumerated()` for offsets. Keep indices with their collection
 - `partitioningIndex(where:)` finds the first true element or `endIndex` in a false-then-true partition. Random access makes it logarithmic
 - Choose a collision policy for external keys. Unique-key initializers require unique input
+- Each retry changes what it asks for (a doubled capacity) or counts toward a limit, as the same input can bring the same answer for good
 - Without guaranteed tail calls, unfolds replace deep recursion and `adjacentPairs().first { prior, next in prior == next }` finds a fixed point
 - `indirect enum` folds take one closure per case (`fold<R>(_ value: (Decimal) -> R, _ sum: (R, R) -> R) -> R`), so `fold({ $0 }, +)` evaluates
 - Fold over `span.indices` and pass elements to borrowing operations
@@ -234,4 +239,12 @@ enum Channel: UInt8, CaseIterable, Codable, Sendable {
 |  [15]   | Error case holding a `String` message or subject                | Case holding the source error or domain value, text from a `switch`    |
 |  [16]   | Unsafe borrow for a Swift consumer                              | `Span(ofOne:)`, `RawSpan(bytesOf:)` for `ConvertibleToBytes`           |
 |  [17]   | `Dictionary(uniqueKeysWithValues: dict.map { ... })`            | `mapKeyedValues`                                                       |
-|  [18]   | One attribute repeated on each declaration of a file            | `default @MainActor`, `default @available(...)` at file scope          |
+|  [18]   | `@MainActor` on a `View` or an `NSView` subclass                | Isolation the protocol or superclass gives                             |
+|  [19]   | `switch` over an optional or flag with an empty arm             | Field set at construction, effects from a transition, `compactMap`     |
+|  [20]   | One value repeated in every case (`now:`)                       | Parameter of the reading function, or a struct beside the enum         |
+|  [21]   | Arm listing cases its function refuses                          | Enum per domain nested in the parent, each function taking its own     |
+|  [22]   | Initializer assigning each parameter to its field               | `@MemberwiseInit`, field defaults through `@Init(default:)`            |
+|  [23]   | Optional task beside an optional continuation or handle         | One owner holding them, absent as a whole                              |
+|  [24]   | `(test ? view : nil)?.close()`, `_ = value.map(act)`            | State without the decision, `switch` over an absence a host gives      |
+|  [25]   | Failed conversion hidden by `FilePath(url) ?? FilePath(path)`   | `nil` refused at the boundary                                          |
+|  [26]   | Predicate recording what it was asked                           | Stated set for the question, callback for the record                   |

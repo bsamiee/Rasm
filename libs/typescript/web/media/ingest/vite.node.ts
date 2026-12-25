@@ -1,25 +1,28 @@
 import { fileURLToPath } from 'node:url';
-import { emitFiles } from '@rasm/vite/emit-files';
 import { exactRegex } from '@rolldown/pluginutils';
 import { Codegen } from 'effect';
-import { normalizePath, type PluginOption } from 'vite';
-import { MetadataEngine } from '#/ingest/file-metadata';
+import { normalizePath, type Plugin } from 'vite';
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const locate = (specifier: string) => normalizePath(fileURLToPath(import.meta.resolve(specifier)));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const ingest: PluginOption = [
-    emitFiles.plugin({ root: new URL('.', import.meta.resolve(`@6over3/zeroperl-ts/${MetadataEngine.wasm.file}`)), include: [MetadataEngine.wasm.file], dest: MetadataEngine.wasm.folder }),
-    {
-        name: '@rasm/web-media/ingest/vite.node',
-        enforce: 'pre',
-        applyToEnvironment: ({ config: { consumer } }) => consumer === 'client',
-        resolveId: { filter: { id: /^node:/v }, handler: (id, importer) => (importer === fileURLToPath(import.meta.resolve('@6over3/zeroperl-ts')) ? { id, external: true } : undefined) },
-        config: () => ({
-            optimizeDeps: { rolldownOptions: { plugins: [{ name: '@rasm/web-media/ingest/vite.node:scan', transform: { filter: { id: exactRegex(normalizePath(fileURLToPath(import.meta.resolve('#/ingest/worker')))) }, handler: (code) => `${code}\nimport ${Codegen.literal('#/ingest/runner.worker')};` } }] } },
-        }),
-    },
-];
+const ingestVite: Plugin = {
+    name: '@rasm/web-media/ingest/vite.node',
+    enforce: 'pre',
+    applyToEnvironment: ({ config: { consumer } }) => consumer === 'client',
+    resolveId: { filter: { id: exactRegex('node:fs/promises') }, handler: (_id, importer) => (importer?.split('?', 1)[0] === locate('@6over3/zeroperl-ts') ? locate('#/ingest/interpreter-file') : undefined) },
+    config: () => ({
+        worker: { format: 'es', plugins: () => [ingestVite] },
+        optimizeDeps: {
+            exclude: ['@6over3/zeroperl-ts', '@uswriting/exiftool'],
+            rolldownOptions: { plugins: [{ name: '@rasm/web-media/ingest/vite.node:scan', transform: { filter: { id: exactRegex(locate('#/ingest/worker')) }, handler: (code) => `${code}\nimport ${Codegen.literal('#/ingest/runner.worker')};` } }] },
+        },
+    }),
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ingest };
+export { ingestVite };

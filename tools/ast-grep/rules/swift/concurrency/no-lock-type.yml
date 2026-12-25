@@ -2,7 +2,7 @@ language: swift
 severity: error
 rule:
     kind: 'type_identifier, simple_identifier'
-    regex: '^(NSLock|NSRecursiveLock|os_unfair_lock(_s|_t)?|pthread_mutex_t)$'
+    regex: '^(NSCondition|NSConditionLock|NSLock|NSRecursiveLock|os_unfair_lock(_s|_t)?|pthread_(mutex|rwlock)_t)$'
     pattern: $LOCK
     not:
         kind: simple_identifier

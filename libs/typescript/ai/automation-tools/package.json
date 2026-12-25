@@ -12,14 +12,16 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./application-interface": "./application-interface.ts",
         "./errors": "./errors.ts",
-        "./handle/interface-index": "./handle/interface-index.ts",
-        "./handle/notices": "./handle/notices.ts",
         "./handlers/act": "./handlers/act.ts",
         "./handlers/applications": "./handlers/applications.ts",
         "./handlers/diagnostics": "./handlers/diagnostics.ts",
         "./handlers/inspect": "./handlers/inspect.ts",
         "./handlers/view": "./handlers/view.ts",
+        "./integration": "./integration.ts",
+        "./notices": "./notices.ts",
+        "./shown-images": "./shown-images.ts",
         "./target": "./target.ts",
         "./toolkit": "./toolkit.ts",
         "./tools": "./tools.ts",
@@ -30,7 +32,6 @@
         "@rasm/errors": "workspace:*",
         "@rasm/macos-automation": "workspace:*",
         "@rasm/mcp": "workspace:*",
-        "@rasm/metrics": "workspace:*",
         "@rasm/search": "workspace:*",
         "@rasm/telemetry": "workspace:*"
     },

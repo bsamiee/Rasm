@@ -1,13 +1,13 @@
 import { ReasonError } from '@rasm/errors/reason';
-import { ErrorReporter, Schema } from 'effect';
+import { Schema } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class ColorError extends ReasonError.tagged<ColorError>()('ColorError', { Parse: {}, Profile: {}, Transform: {}, Range: { expected: Schema.Int, received: Schema.Int }, Domain: {}, Unsolved: { residual: Schema.Finite }, Codec: {} }) {
-    override get [ErrorReporter.severity]() {
-        return ColorError.fields.reason.isAnyOf(['Profile', 'Transform'])(this.reason) ? ('Warn' as const) : ('Info' as const);
-    }
-}
+class ColorError extends ReasonError.tagged<ColorError>()(
+    'ColorError',
+    { Parse: {}, Profile: {}, Transform: {}, Range: { expected: Schema.Int, received: Schema.Int }, Domain: {}, Unsolved: { residual: Schema.Finite }, Codec: {} },
+    { severity: { Parse: 'Info', Profile: 'Warn', Transform: 'Warn', Range: 'Info', Domain: 'Info', Unsolved: 'Info', Codec: 'Info' } },
+) {}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

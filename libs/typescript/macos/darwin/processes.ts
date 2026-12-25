@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { constants } from 'node:os';
-import { Array, ByteSize, Context, DateTime, Duration, Effect, Equal, flow, Function, Option, PlatformError, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Array, ByteSize, Context, DateTime, Duration, Effect, Equal, Function, Layer, Option, PlatformError, Predicate, Record, Result, Schema, Stream, Struct, flow } from 'effect';
 import { Ffi } from '#/ffi';
 import { CoreFoundation } from '#/frameworks/core-foundation';
 import { Notifications } from '#/notifications';
@@ -259,7 +259,10 @@ class Processes extends Context.Service<Processes>()('@rasm/darwin/processes', {
             }, Effect.scoped),
         };
     }),
-}) {}
+}) {
+    static readonly layerNoDeps = Layer.effect(this, this.make);
+    static readonly layer = this.layerNoDeps.pipe(Layer.provide([CoreFoundation.layer, Notifications.layer, Ffi.layer]));
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

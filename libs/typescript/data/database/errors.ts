@@ -1,58 +1,29 @@
-import { Array, Effect, ErrorReporter, Option, Record, Schema, Struct } from 'effect';
+import { ReasonError } from '@rasm/errors/reason';
+import { Array, Effect, ErrorReporter, Schema, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Reason = Schema.TaggedUnion({
-    Unsupported: {
-        refusal: Schema.Literals([
-            'unbounded',
-            'mixed',
-            'reserved',
-            'generatedKey',
-            'tenant',
-            'search',
-            'casefold',
-            'index',
-            'opclass',
-            'retained',
-            'invalid',
-            'mergeTree',
-            'reference',
-            'fulltext',
-            'collection',
-            'mergeTreeColumn',
-            'mergeTreeExpires',
-            'duplicateTable',
-            'duplicateColumn',
-            'duplicateIndex',
-            'referenceArity',
-            'identifier',
-        ]),
-    },
-    Required: {},
-    Retype: {},
-    RetainedReference: { target: Schema.String },
-});
+const Finding = Schema.Struct({ table: Schema.String, columns: Schema.NonEmptyArray(Schema.String), option: Schema.Literals(['tables', 'retired', 'fields', 'defaults', 'generated', 'indexes', 'references', 'fulltext', 'tenant', 'mergeTree', 'retype']), detail: Schema.String });
+const isFinding = Schema.is(Finding);
 
-class ReconciliationError extends Schema.TaggedError<ReconciliationError, { readonly brand: unique symbol }>()('ReconciliationError', { findings: Schema.NonEmptyArray(Schema.Struct({ table: Schema.String, columns: Schema.NonEmptyArray(Schema.String), reason: Reason })), message: Schema.String }) {
-    static readonly finding = (table: string, columns: readonly string[], reason: ReconciliationError['findings'][number]['reason']) => Array.match(columns, { onEmpty: Array.empty, onNonEmpty: (nonEmpty) => [{ table, columns: Array.dedupe(nonEmpty), reason }] });
-    static readonly unsupported = (table: string, refusal: (typeof Reason.cases.Unsupported.Type)['refusal'], columns: readonly string[]) => ReconciliationError.finding(table, columns, { _tag: 'Unsupported', refusal });
-    static readonly raise = (findings: readonly ReconciliationError['findings'][number][]) =>
-        Option.liftPredicate(findings, Array.isReadonlyArrayNonEmpty).pipe(
-            Option.map((nonEmpty) => ReconciliationError.make({ findings: nonEmpty, message: nonEmpty.map(({ table, columns, reason }) => [`${table} (${columns.join(', ')})`, ...Record.values<string, string>(reason)].join(' ')).join('\n') })),
-            Effect.transposeOption,
-            Effect.asVoid,
+class DatabaseError extends ReasonError.tagged<DatabaseError>()(
+    'DatabaseError',
+    { Unsupported: { findings: Schema.NonEmptyArray(Finding) }, Conflicting: { findings: Schema.NonEmptyArray(Finding) } },
+    { describe: (value) => (isFinding(value) ? `${value.table} (${value.columns.join(', ')}) ${value.option} ${value.detail}` : undefined) },
+) {
+    static readonly Finding = Finding;
+
+    static readonly refuse = (reason: DatabaseError['reason']['_tag'], subject: string, refusals: readonly (Omit<typeof Finding.Type, 'columns'> & { readonly columns: readonly string[] })[]): Effect.Effect<void, DatabaseError> =>
+        Array.match(
+            refusals.flatMap(({ columns, ...finding }) => Array.match(Array.dedupe(columns), { onEmpty: Array.empty, onNonEmpty: (named) => [{ ...finding, columns: named }] })),
+            { onEmpty: () => Effect.void, onNonEmpty: (findings) => DatabaseError.of({ _tag: reason, findings }, subject) },
         );
 
-    override get [ErrorReporter.severity]() {
-        return 'Error' as const;
-    }
-
     override get [ErrorReporter.attributes]() {
-        return { findings: this.findings.length, tables: Array.dedupe(this.findings.map(Struct.get('table'))) };
+        return { ...ReasonError.attributes(this), tables: Array.dedupe(this.reason.findings.map(Struct.get('table'))) };
     }
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ReconciliationError };
+export { DatabaseError };

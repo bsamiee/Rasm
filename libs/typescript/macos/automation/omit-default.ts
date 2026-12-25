@@ -2,12 +2,13 @@ import { Effect, Equal, Option, Schema, SchemaGetter } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const field = <S extends Schema.Top & Schema.WithoutConstructorDefault>(schema: S, value: S['Encoded'] & S['~type.make.in']) =>
-    schema.pipe(Schema.toEncoded, Schema.optionalKey, Schema.decodeTo(schema, { decode: SchemaGetter.withDefault(Effect.succeed(value)), encode: SchemaGetter.transformOptional(Option.filter((held) => !Equal.equals(held, value))) }), Schema.withConstructorDefault(Effect.succeed(value)));
-const omitDefault = Object.assign(field, {
-    list: <S extends Schema.Top>(item: S) => field(Schema.Array(item), []),
-    optional: <S extends Schema.Top>(schema: S, value: S['Encoded']) => schema.pipe(Schema.toEncoded, Schema.optionalKey, Schema.decodeTo(Schema.optionalKey(schema), { decode: SchemaGetter.passthrough(), encode: SchemaGetter.transformOptional(Option.filter((held) => !Equal.equals(held, value))) })),
-});
+const unless = <A>(value: A) => SchemaGetter.transformOptional((held: Option.Option<A>) => Option.filter(held, (stated) => !Equal.equals(stated, value)));
+
+const omitDefault = Object.assign(
+    <S extends Schema.Top & Schema.WithoutConstructorDefault>(schema: S, value: S['Encoded'] & S['~type.make.in']) =>
+        schema.pipe(Schema.toEncoded, Schema.optionalKey, Schema.decodeTo(schema, { decode: SchemaGetter.withDefault(Effect.succeed(value)), encode: unless(value) }), Schema.withConstructorDefault(Effect.succeed(value))),
+    { optional: <S extends Schema.Top>(schema: S, value: S['Encoded']) => schema.pipe(Schema.toEncoded, Schema.optionalKey, Schema.decodeTo(Schema.optionalKey(schema), { decode: SchemaGetter.passthrough(), encode: unless(value) })) },
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

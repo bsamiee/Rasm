@@ -1,18 +1,19 @@
 {
     "name": "@rasm/test-premierepro",
     "private": true,
-    "description": "@rasm/premierepro suites over sequence references and frame exports against a host double",
+    "description": "@rasm/premierepro suites over sequence references and frame exports against a fake host",
     "type": "module",
     "imports": {
         "#/*": "./*.ts"
     },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",
+        "@adobe/premierepro": "catalog:",
         "@effect/vitest": "catalog:",
         "@rasm/object-model": "workspace:*",
         "@rasm/premierepro": "workspace:*",
         "@rasm/search": "workspace:*",
-        "@rasm/testing": "workspace:*",
+        "@rasm/testing-adobe": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "vitest": "catalog:"

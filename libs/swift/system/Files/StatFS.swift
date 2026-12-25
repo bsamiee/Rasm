@@ -1,11 +1,13 @@
 internal import Darwin
-internal import Encoding
+internal import MemberwiseInit
 public import System
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct StatFS: Equatable, Hashable, Sendable {
-    @OptionSet<UInt32> public struct MountFlags {
+    @MemberwiseInit(.public) public struct MountFlags: OptionSet, Hashable, Sendable {
+        public let rawValue: UInt32
+
         public static let readOnly = Self(rawValue: UInt32(MNT_RDONLY))
         public static let synchronous = Self(rawValue: UInt32(MNT_SYNCHRONOUS))
         public static let noExec = Self(rawValue: UInt32(MNT_NOEXEC))

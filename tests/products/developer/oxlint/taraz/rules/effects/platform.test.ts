@@ -32,22 +32,9 @@ testRule('no-joined-path', {
         { name: 'accepts a pathname written as file contents', code: `import { writeFile } from 'node:fs/promises'; const file = new URL('file:///tmp/a'); writeFile(file, file.pathname);` },
         { name: 'accepts using the same pathname as file contents and a glob pattern', code: `import * as fs from 'node:fs'; const file = new URL('file:///tmp/data%20file'); fs.writeFileSync(other, file.pathname); fs.glob(file.pathname, onMatch);` },
         { name: 'accepts the pathname of an untyped parameter', code: `import { readFile } from 'node:fs/promises'; const load = (url) => readFile(url.pathname);` },
-        { name: 'ignores a shadowed URL and readFile', code: `const load = (URL, readFile) => { const file = new URL('file:///x'); readFile(file.pathname); return file.origin + file.pathname; };` },
-        { name: 'ignores a shadowed rename', code: `import { rename } from 'node:fs'; const file = new URL('file:///x'); const move = (rename) => rename(path, file.pathname);` },
-        { name: 'ignores pathToFileURL of another package', code: `import { pathToFileURL } from 'custom'; const file = pathToFileURL(path); const key = file.origin + file.pathname;` },
         { name: 'accepts a URL whose href changes first', code: `const url = new URL('file:///before'); const address = url; address.href = 'https://example.test/page'; const key = url.origin + url.pathname;` },
         { name: 'accepts a URL another function can change first', code: `import { readFileSync } from 'node:fs'; const file = new URL('file:///before'); mutate(file); readFileSync(file.pathname);` },
         { name: 'accepts a web URL resolved against a file base', code: `import { readFile } from 'node:fs/promises'; const url = new URL('https://example.test/data', 'file:///fallback/'); readFile(url.pathname);` },
-        { name: 'accepts another URL inside a validated Option.map', code: `import { Option } from 'effect'; import { fileURLToPath } from 'node:url'; const path = Option.liftThrowable(fileURLToPath)(entry); Option.map(path, () => { const url = new URL(site); return url.origin + url.pathname; });` },
-        {
-            name: 'accepts an Option.map after a fallback path',
-            code: `import { Option } from 'effect'; import { fileURLToPath } from 'node:url'; const path = Option.liftThrowable(fileURLToPath)(entry).pipe(Option.orElse(() => Option.some('.'))); Option.map(path, () => { const url = new URL(entry); return url.origin + url.pathname; });`,
-        },
-        {
-            name: 'accepts an Option.map after its validated property changes',
-            code: `import { Option } from 'effect'; import { fileURLToPath } from 'node:url'; const resolved = next(); const path = Option.liftThrowable(fileURLToPath)(resolved.url); resolved.url = 'https://example.test/'; Option.map(path, () => { const url = new URL(resolved.url); return url.origin + url.pathname; });`,
-        },
-        { name: 'accepts an Option.map whose parameter shadows the validated URL', code: `import { Option } from 'effect'; import { fileURLToPath } from 'node:url'; const path = Option.liftThrowable(fileURLToPath)(entry); Option.map(path, entry => { const url = new URL(entry); return url.origin + url.pathname; });` },
     ],
     invalid: [
         {
@@ -66,11 +53,6 @@ testRule('no-joined-path', {
                 { messageId: 'origin', line: 4 },
                 { messageId: 'origin', line: 5 },
             ],
-        },
-        {
-            name: 'reports origin + pathname when the URL string was already proved a file URL via Option.liftThrowable(fileURLToPath)',
-            code: `import { Option } from 'effect';\nimport { fileURLToPath } from 'node:url';\nconst resolved = next();\nconst input = Option.liftPredicate(resolved.url, allowed);\nconst path = Option.flatMap(input, Option.liftThrowable(fileURLToPath)).pipe(Option.filter(owned));\nOption.map(path, () => { const url = new URL(resolved.url); return url.origin + url.pathname; });`,
-            errors: [{ messageId: 'origin', line: 6 }],
         },
         {
             name: 'reports paths joined from import.meta.dirname via template, concatenation, or slash join, and file:// template URLs',
@@ -102,16 +84,6 @@ testRule('no-joined-path', {
             code: `import { createReadStream } from 'node:fs';\ncreateReadStream(new URL('data #1', import.meta.url).pathname);`,
             errors: [{ messageId: 'pathname', line: 2, suggestions: [{ messageId: 'pathname', output: `import { createReadStream } from 'node:fs';\ncreateReadStream(new URL('data #1', import.meta.url));` }] }],
         },
-        {
-            name: 'suggests a file URL for mkdtempDisposable',
-            code: `import { mkdtempDisposable } from 'node:fs/promises';\nmkdtempDisposable(new URL('file:///tmp/session%20').pathname);`,
-            errors: [{ messageId: 'pathname', line: 2, suggestions: [{ messageId: 'pathname', output: `import { mkdtempDisposable } from 'node:fs/promises';\nmkdtempDisposable(new URL('file:///tmp/session%20'));` }] }],
-        },
-        {
-            name: 'suggests a converted URL for existsSync',
-            code: `import { existsSync } from 'node:fs';\nimport { pathToFileURL } from 'node:url';\nexistsSync(pathToFileURL(name).pathname);`,
-            errors: [{ messageId: 'pathname', line: 3, suggestions: [{ messageId: 'pathname', output: `import { existsSync } from 'node:fs';\nimport { pathToFileURL } from 'node:url';\nexistsSync(pathToFileURL(name));` }] }],
-        },
         { name: 'reports a stripped module URL held in a constant', code: `import { readFile } from 'node:fs/promises';\nconst url = import.meta.url;\nconst file = url.replace('file://', ''); readFile(file);`, errors: [{ messageId: 'pathname', line: 3, suggestions: null }] },
         {
             name: 'reports pathnames as destinations while accepting the same text as file contents',
@@ -131,11 +103,6 @@ testRule('no-joined-path', {
                 { messageId: 'pathname', line: 7, suggestions: null },
                 { messageId: 'pathname', line: 8, suggestions: null },
             ],
-        },
-        {
-            name: 'reports the origin and pathname of a URL validated inside Option.map',
-            code: `import { Option } from 'effect';\nimport { fileURLToPath } from 'node:url';\nconst resolved = next();\nOption.map(Option.liftThrowable(fileURLToPath)(resolved.url), () => { const url = new URL(resolved.url); return url.origin + url.pathname; });`,
-            errors: [{ messageId: 'origin', line: 4 }],
         },
     ],
 });

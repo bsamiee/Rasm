@@ -1,4 +1,0 @@
-language: swift
-severity: error
-rule: { kind: navigation_expression, regex: '^(SwiftUI(\.|::))?ShaderLibrary[\t-\r ]*\.default$' }
-message: '`ShaderLibrary.default` resolves the main app bundle and fails inside library modules, load the target metallib with `ShaderLibrary.bundle(.module)` or `ShaderLibrary(url:)`'

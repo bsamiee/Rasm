@@ -11,11 +11,12 @@ class Scale extends Schema.Class<Scale, { readonly brand: unique symbol }>('Scal
         {
             backdrops,
             targets,
-            gamut = Color.gamuts.sRGB,
+            gamut: name = 'sRGB',
             shift = 0,
             view,
-        }: { readonly backdrops: Array.NonEmptyReadonlyArray<Color>; readonly targets: Array.NonEmptyReadonlyArray<typeof Color.Contrast.Type>; readonly gamut?: (typeof Color.gamuts)[keyof typeof Color.gamuts]; readonly shift?: number; readonly view?: Parameters<Color['margin']>[2] },
+        }: { readonly backdrops: Array.NonEmptyReadonlyArray<Color>; readonly targets: Array.NonEmptyReadonlyArray<typeof Color.Contrast.Type>; readonly gamut?: typeof Color.Gamut.Type | undefined; readonly shift?: number; readonly view?: Parameters<Color['margin']>[2] },
     ): Scale => {
+        const { [name]: gamut } = Color.gamuts;
         const [anchor, chroma, hue] = seed.to(spaces.OKLCH).coords;
         const share = Option.match(Option.fromNullOr(hue), {
             onNone: () => 0,

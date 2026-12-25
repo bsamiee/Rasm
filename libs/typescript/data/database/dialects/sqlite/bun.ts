@@ -1,23 +1,15 @@
-import { dirname } from 'node:path';
 import { SqliteClient } from '@effect/sql-sqlite-bun';
-import { Effect, FileSystem } from 'effect';
-import { SqlError } from 'effect/sql';
+import { openDatabaseFile } from '#/dialects/sqlite/database-file.node';
 import { sqliteDialect } from '#/dialects/sqlite/dialect';
-import { Engine } from '#/engine';
+import { SqlDialect } from '#/sql-dialect';
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const make = openDatabaseFile((config: SqliteClient.SqliteClientConfig) => SqliteClient.make({ foreignKeys: true, ...config }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const SqliteBun = Engine.driver(
-    SqliteClient.SqliteClient,
-    ({ extensions = [], ...config }: SqliteClient.SqliteClientConfig & { readonly extensions?: readonly string[] | undefined }) =>
-        FileSystem.FileSystem.use((files) => files.makeDirectory(dirname(config.filename.trim()), { recursive: true })).pipe(
-            Effect.mapError((cause) => SqlError.SqlError.make({ reason: SqlError.ConnectionError.make({ cause, message: `Failed to create the folder of ${config.filename}`, operation: 'connect' }) })),
-            Effect.when(Effect.sync(() => config.readonly !== true && config.readwrite !== false && config.create !== false && /^(?!file:|:memory:$)./v.test(config.filename.trim()))),
-            Effect.andThen(SqliteClient.make(config)),
-            Effect.tap((client) => Effect.andThen(client`PRAGMA foreign_keys = ON`, Effect.forEach(extensions, client.loadExtension, { discard: true }))),
-        ),
-    sqliteDialect,
-);
+const SqliteBun = SqlDialect.driver(SqliteClient.SqliteClient, (config: Parameters<typeof make>[0]) => make({ ...config, filename: config.filename.trim() }), sqliteDialect);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

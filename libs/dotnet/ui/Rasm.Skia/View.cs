@@ -195,6 +195,8 @@ public sealed record Pinned(Vector2 At, View View) {
 
 public sealed record Context(SolvedTheme Theme, Phase Phase, Tier Tier, QuantityFormat Format, float Width) {
     internal sealed class Measurement(LayoutPass pass, Seq<Key> path) {
+        private readonly Atom<HashSet<PhysicalAxis>> _read = Atom(HashSet<PhysicalAxis>());
+
         internal LayoutPass Pass { get; private set; } = pass;
         internal Seq<Key> Path { get; } = path;
 
@@ -205,12 +207,21 @@ public sealed record Context(SolvedTheme Theme, Phase Phase, Tier Tier, Quantity
                 Pass = Pass with { Prior = [] };
             }
         }
+
+        internal float Offered(PhysicalAxis along, float extent) {
+            _ = _read.Swap(held => held.TryAdd(along));
+            return extent;
+        }
+
+        internal bool Adapts(SKSize room)
+            => _read.Value.Exists(along => along.Of(room).CompareTo(along.Of(new SKSize(Pass.Width, Pass.Height))) is not 0);
     }
 
     internal Option<Cascade> Enclosing { get; init; }
     internal Option<Measurement> Scope { get; init; }
     public Option<Seq<Key>> Hovered { get; init; }
-    public float Height { get; init; } = float.PositiveInfinity;
+    public float Width { get => Scope.Fold(field, static (width, scope) => scope.Offered(PhysicalAxis.Horizontal, width)); init; } = Width;
+    public float Height { get => Scope.Fold(field, static (height, scope) => scope.Offered(PhysicalAxis.Vertical, height)); init; } = float.PositiveInfinity;
 
     public bool RightToLeft => Format.Culture.TextInfo.IsRightToLeft;
 
@@ -219,7 +230,7 @@ public sealed record Context(SolvedTheme Theme, Phase Phase, Tier Tier, Quantity
             && new Key.Path(path).Segments.AsSpan().IndexOf(run.AsSpan()) >= 0);
 
     public SKSize Measure(View view, Option<SKSize> offered = default) {
-        SKSize asked = offered.IfNone(new SKSize(Width, Height));
+        SKSize asked = offered.IfNone(() => new SKSize(Width, Height));
         SKSize room = new(float.MaxNumber(0f, asked.Width), float.MaxNumber(0f, asked.Height));
         LayoutPass pass = Scope.Map(static held => held.Pass).IfNone(() => new LayoutPass([], [], Theme.Host.Shaping, Format, Tier, Width) { Hovered = Hovered })
             with { Width = float.MinNumber(room.Width, Width), Height = room.Height };

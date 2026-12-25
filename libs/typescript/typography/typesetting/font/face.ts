@@ -1,10 +1,11 @@
 import { SearchError } from '@rasm/search/errors';
-import { Query } from '@rasm/search/query';
-import { Array, Cache, Context, Data, Duration, Effect, Equal, Exit, Function, Hash, Layer, Number, Option, Order, Record, Result, Schema, SchemaGetter, Struct } from 'effect';
+import { lookup } from '@rasm/search/lookup';
+import { SearchMatcher } from '@rasm/search/matcher';
+import { Array, Cache, Context, Data, Duration, Effect, Equal, Exit, Function, Hash, Layer, Number, Option, Order, Record, Schema, SchemaGetter, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { Buffer, shape, Variation } from 'harfbuzzjs';
 import type { Direction } from 'harfbuzzjs/engine/buffer';
-import { AxisFlags } from 'harfbuzzjs/engine/types';
+import { AxisFlags, StyleTag } from 'harfbuzzjs/engine/types';
 import { Font } from 'harfbuzzjs/font';
 import { CodePointSetData } from 'icu';
 import { woff2Decode, woffDecode } from 'woff-lib/decode';
@@ -98,7 +99,7 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
             }),
         );
         const rows = members.flatMap((member) => [member.base, ...member.namedInstances].map((row) => ({ ...row, member })));
-        const named = Option.flatMap(selection, (wanted) => Array.findFirst(rows, (row) => Array.containsWith(Query.default.equivalence)(row.keys, wanted)));
+        const named = Option.flatMap(selection, (wanted) => Array.findFirst(rows, (row) => Array.containsWith(SearchMatcher.default.equivalence)(row.keys, wanted)));
         const generated = selection.pipe(
             Option.flatMap(decodeGenerated),
             Option.flatMap(({ prefix, variations }) =>
@@ -106,11 +107,11 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
             ),
         );
         const { member, variations } = yield* Option.match(selection, {
-            onNone: () => Effect.map(SearchError.single(members, { subject: 'face in collection', names: ({ base, index }) => [Option.getOrElse(base.names.postscriptName, () => `face ${index}`)] }), (single) => ({ member: single, variations: single.base.variations })),
+            onNone: () => Effect.map(lookup(members, { subject: 'face in collection', names: ({ base, index }) => [Option.getOrElse(base.names.postscriptName, () => `face ${index}`)] }), (single) => ({ member: single, variations: single.base.variations })),
             onSome: () =>
                 named.pipe(
                     Option.orElse(Function.constant(generated)),
-                    Effect.fromOption(() => SearchError.of({ subject: 'face or instance', query: selection, candidates: Array.filterMap(rows, (row) => Result.fromOption(row.names.postscriptName, Function.constVoid)) })),
+                    Effect.fromOption(() => SearchError.from({ _tag: 'Missing' }, 'face or instance', { query: Option.getOrUndefined(selection), candidates: Array.getSomes(Array.map(rows, (row) => row.names.postscriptName)) })()),
                 ),
         });
         const tables = yield* Tables.of(member.handle, subject);
@@ -146,8 +147,8 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
             codePoints: new Set(member.handle.collectUnicodes()),
             outlines: tables.outlines,
             embedding: tables.fsType,
-            ...Record.map({ weight: Font.StyleTag.WEIGHT, width: Font.StyleTag.WIDTH }, (tag, style) => Option.getOrElse(Option.liftPredicate(font.style(tag), Schema.is(CharacterStyle.fields[style])), () => CharacterStyle.make({})[style])),
-            italic: font.style(Font.StyleTag.ITALIC),
+            ...Record.map({ weight: StyleTag.WEIGHT, width: StyleTag.WIDTH }, (tag, style) => Option.getOrElse(Option.liftPredicate(font.style(tag), Schema.is(CharacterStyle.fields[style])), () => CharacterStyle.make({})[style])),
+            italic: font.style(StyleTag.ITALIC),
             monospace: tables.fixedPitch,
             metrics: Metrics.of({ font, tables }),
             layout: Layout.of(member.handle, member.names, tables),

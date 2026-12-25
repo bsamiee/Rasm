@@ -15,6 +15,7 @@
                         "args": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
                         "passthroughArgs": { "type": "array", "items": { "type": "string" } },
                         "env": { "type": "object", "additionalProperties": { "type": "string" } },
+                        "partition": { "type": "string", "enum": ["count", "hash", "slice"], "description": "nextest partition strategy under which the command runs its part of a run split by --shard=<index>/<count>" },
                         "moduleFilesEnvPrefixes": { "type": "array", "description": "Environment variable prefixes, one per lint library, under each of which every project receives a SHA-256 digest of its sorted .rs files", "items": { "type": "string" } }
                     },
                     "required": ["args"],
@@ -27,6 +28,7 @@
                     "args": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } },
                     "passthroughArgs": { "type": "array", "items": { "type": "string" } },
                     "env": { "type": "object", "additionalProperties": { "type": "string" } },
+                    "partition": { "type": "string", "enum": ["count", "hash", "slice"], "description": "nextest partition strategy under which the command runs its part of a run split by --shard=<index>/<count>" },
                     "moduleFilesEnvPrefixes": { "type": "array", "description": "Environment variable prefixes, one per lint library, under each of which every project receives a SHA-256 digest of its sorted .rs files", "items": { "type": "string" } }
                 },
                 "required": ["args"],

@@ -1,0 +1,7 @@
+id: no-conditional-view-modifier
+valid:
+    - 'extension View { @ViewBuilder func card(_ kind: Kind) -> some View { switch kind { case .plain: Plain(); case .rich: Rich() } } }'
+    - 'extension View { func dimmed(_ isDimmed: Bool) -> some View { opacity(isDimmed ? 0.5 : 1) } }'
+invalid:
+    - 'extension View { @ViewBuilder func when(_ test: Bool) -> some View { if test { self.opacity(0.5) } else { self } } }'
+    - 'extension View { @ViewBuilder func when(_ test: Bool) -> some View { switch test { case true: self.opacity(0.5); case false: self } } }'

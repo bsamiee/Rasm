@@ -2,11 +2,11 @@ import iosShare from '@material-symbols/svg-400/outlined/ios_share.svg';
 import shareElsewhere from '@material-symbols/svg-400/outlined/share.svg';
 import shareWindows from '@material-symbols/svg-400/outlined/share_windows.svg';
 import { ExtensionError } from '@rasm/web-extension/errors';
-import { ExtensionEvents } from '@rasm/web-extension/events';
-import { Scripting } from '@rasm/web-extension/scripting';
+import { forwardPageZoom } from '@rasm/web-extension/forward-page-zoom';
+import { listen } from '@rasm/web-extension/listen';
 import { Array, Effect, Function } from 'effect';
 import type messages from '#/_locales/en/messages.json';
-import { showToast } from '#/show-toast?injection';
+import { showToast } from '#/show-toast?function';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -21,16 +21,15 @@ const failed = (reason: keyof typeof BADGES) => (cause: unknown) => ({ reason, c
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 Effect.gen(function* () {
-    yield* Scripting.forwardZoom();
-    yield* ExtensionEvents.handle(browser.action.onClicked, ({ id = browser.tabs.TAB_ID_NONE, url }) =>
+    yield* forwardPageZoom;
+    yield* listen(browser.action.onClicked, ({ id = browser.tabs.TAB_ID_NONE, url }) =>
         Effect.gen(function* () {
             const link = yield* Effect.fromNullishOr(url).pipe(Effect.mapError(failed('unreadable')));
             yield* Effect.tryPromise({ try: () => navigator.clipboard.writeText(link), catch: failed('uncopied') });
-            const [{ os }, title] = yield* Effect.tryPromise({ try: () => Promise.all([browser.runtime.getPlatformInfo(), browser.action.getTitle({})]), catch: failed('unconfirmed') });
+            const [{ os }, title, zoom] = yield* Effect.tryPromise({ try: () => Promise.all([browser.runtime.getPlatformInfo(), browser.action.getTitle({}), browser.tabs.getZoom(id)]), catch: failed('unconfirmed') });
             const share = SHAREABLE_PROTOCOLS.has(URL.parse(link)?.protocol ?? '') ? { share: { url: link, label: browser.i18n.getMessage('share'), glyph: GLYPHS[os] ?? shareElsewhere } } : {};
-            yield* Scripting.inject({ tabId: id }, { kind: 'injection', func: showToast, args: (zoom) => [{ text: browser.i18n.getMessage('copied'), zoom, ...share }] }).pipe(
-                Effect.mapError(failed('unconfirmed')),
-                Effect.filterOrFail(({ results }) => Array.isReadonlyArrayNonEmpty(results) && results.every(({ result }) => result === true), failed('unconfirmed')),
+            yield* Effect.tryPromise({ try: () => browser.scripting.executeScript({ target: { tabId: id }, injectImmediately: true, func: showToast, args: [{ text: browser.i18n.getMessage('copied'), zoom, ...share }] }), catch: failed('unconfirmed') }).pipe(
+                Effect.filterOrFail((results) => Array.isReadonlyArrayNonEmpty(results) && results.every(({ result }) => result === true), failed('unconfirmed')),
             );
             return { text: undefined, title };
         }).pipe(

@@ -4,20 +4,18 @@ import { attachElement } from '@rasm/testing/web/attach-element';
 import { FontFallback } from '@rasm/typography/font/fallback';
 import { TypeScale } from '@rasm/typography/scale';
 import { Theme } from '@rasm/web-ui/theme';
-import type { CDPSession } from '@vitest/browser-playwright';
-import { Array, Duration, Effect, Number, Schema } from 'effect';
-import { cdp, page } from 'vitest/browser';
+import { Effect, Schema } from 'effect';
+import { page } from 'vitest/browser';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const lengthOf = (element: HTMLElement, token: string) => {
     element.style.setProperty('width', `var(${token})`);
-    return globalThis.Number.parseFloat(getComputedStyle(element).width);
+    return Number.parseFloat(getComputedStyle(element).width);
 };
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const motion = { base: Duration.millis(200), ratio: 3, steps: 3, bounce: 0.4 };
 const type = TypeScale.make({ progression: { _tag: 'Fluid', width: { min: 320, max: 1280 }, size: { min: 16, max: 20 }, ratio: { min: 1.2, max: 1.25 }, relativeTo: 'viewport-width' }, range: { negative: 0, positive: 1 }, leading: [{ size: 16, ratio: 1.5 }], tracking: [{ size: 16, em: 0 }] });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -69,34 +67,19 @@ it.effect(
 );
 
 it.effect(
-    'spaces durations of both motion families by the theme ratio',
-    Effect.fnUntraced(function* () {
-        yield* attachElement('style', { textContent: yield* Effect.fromResult(Theme.make({ motion }).toCss()) });
-        const element = yield* attachElement('div');
-        const durations = (family: string) => {
-            element.style.transitionDuration = [1, 2, 3].map((step) => `var(--duration-${family}-${step})`).join(', ');
-            const [first = 0, second = 0, third = 0] = getComputedStyle(element).transitionDuration.split(', ').map(globalThis.Number.parseFloat);
-            return [second / first, third / second];
-        };
-
-        [...durations('effects'), ...durations('spatial')].forEach((ratio) => assert.approximately(ratio, 3, 0.01));
-    }),
-);
-
-it.effect(
     'paints glass in a different translucent color for each color scheme',
     Effect.fnUntraced(function* () {
         const decodeColor = Schema.decodeEffect(Color.FromInput);
         yield* attachElement('style', { textContent: yield* Effect.fromResult(Theme.make({ material: { backdrops: [yield* decodeColor('#000000'), yield* decodeColor('#ffffff')] } }).toCss()) });
         const element = yield* attachElement('div');
-        element.style.backgroundColor = 'var(--glass-start)';
+        element.style.backgroundImage = 'var(--glass-fill)';
         const [light, dark] = ['light', 'dark'].map((scheme) => {
             element.style.colorScheme = scheme;
-            return getComputedStyle(element).backgroundColor;
+            return getComputedStyle(element).backgroundImage;
         });
 
         assert.notStrictEqual(light, dark);
-        assert.notInclude([light, dark], 'rgba(0, 0, 0, 0)');
+        assert.match(`${light}`, /^linear-gradient\(/v);
     }),
 );
 
@@ -123,47 +106,5 @@ it.effect(
 
         assert.deepStrictEqual(families, [String.raw`"A\"pec\\Lab", "A\"pec\\Lab fallback", sans-serif`, String.raw`"Heading\a Font", serif`, 'ui-monospace, Mono']);
         assert.deepStrictEqual(sources, [String.raw`local("Test\"Font")`]);
-    }),
-);
-
-it.effect(
-    'overshoots its target on spatial motion and never on effects',
-    Effect.fnUntraced(function* () {
-        yield* attachElement('style', { textContent: yield* Effect.fromResult(Theme.make({ motion }).toCss()) });
-        const element = yield* attachElement('div');
-        const furthest = (family: string) => {
-            element.style.transitionTimingFunction = `var(--ease-${family})`;
-            const effect = new KeyframeEffect(element, [], { duration: 100, easing: getComputedStyle(element).transitionTimingFunction, fill: 'both' });
-            const animation = new Animation(effect);
-            return Array.max(
-                Array.makeBy(101, (elapsed) => {
-                    animation.currentTime = elapsed;
-                    return effect.getComputedTiming().progress ?? 0;
-                }),
-                Number.Order,
-            );
-        };
-
-        assert.isAbove(furthest('spatial'), 1);
-        assert.strictEqual(furthest('effects'), 1);
-    }),
-);
-
-it.effect(
-    'stops spatial motion and no other once the reader asks for reduced motion',
-    Effect.fnUntraced(function* () {
-        yield* attachElement('style', { textContent: yield* Effect.fromResult(Theme.make({ motion }).toCss()) });
-        const element = yield* attachElement('div');
-        element.style.transitionDuration = ['spatial', 'effects'].flatMap((family) => [1, 2, 3].map((step) => `var(--duration-${family}-${step})`)).join(', ');
-        const durations = () => getComputedStyle(element).transitionDuration.split(', ');
-        const moving = durations();
-        const session: CDPSession = cdp();
-        yield* Effect.acquireRelease(
-            Effect.promise(() => session.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })),
-            () => Effect.promise(() => session.send('Emulation.setEmulatedMedia', { features: [] })),
-        );
-
-        assert.notInclude(moving, '0s');
-        assert.deepStrictEqual(durations(), [...Array.replicate('0s', 3), ...moving.slice(3)]);
     }),
 );

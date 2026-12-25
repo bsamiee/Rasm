@@ -1,6 +1,5 @@
 import { Array, Effect, Function, Number, Schema, SchemaIssue, SchemaParser, SchemaTransformation, String, Struct } from 'effect';
 import { outline, type ProfilePath } from 'paper/offset';
-import { CurveKernel } from '#/kernels/curve';
 import { Path } from '#/path';
 import { Box } from '#/primitives/box';
 import { Length } from '#/primitives/length';
@@ -82,7 +81,7 @@ class Stroke extends Schema.Class<Stroke, { readonly brand: unique symbol }>('St
                             Effect.succeed({
                                 'stroke-width': stroke.width,
                                 'stroke-linecap': stroke.cap,
-                                ...Struct.renameKeys(CurveKernel.corner(stroke.join), { join: 'stroke-linejoin', miterLimit: 'stroke-miterlimit' }),
+                                ...Struct.renameKeys(Path.Join.options(stroke.join), { join: 'stroke-linejoin', miterLimit: 'stroke-miterlimit' }),
                                 ...Dash.match(stroke.pattern, { Solid: () => ({ 'stroke-dasharray': [] }), Dashed: ({ array, offset }) => ({ 'stroke-dasharray': array, 'stroke-dashoffset': offset }) }),
                             }),
                         Variable: () => Effect.fail(new SchemaIssue.Forbidden({ message: 'SVG stroke attributes hold no variable width' }, stroke, options)),
@@ -94,18 +93,9 @@ class Stroke extends Schema.Class<Stroke, { readonly brand: unique symbol }>('St
     dash(path: Path): Path {
         return Dash.match(this.pattern, {
             Solid: () => path,
-            Dashed: ({ array, offset }) => {
+            Dashed: ({ array, offset, alignment }) => {
                 const [period, dashes] = Array.mapAccum(Array.chunksOf(array.length % 2 === 0 ? array : [...array, ...array], 2), 0, (lead, [on, off = 0]) => [lead + on + off, { lead, on }]);
-                return Path.concat(
-                    ...PathMeasure.of(path).contours.flatMap((contour) =>
-                        Array.cartesianWith(Array.range(Math.floor(offset / period) - 1, Math.ceil((offset + contour.length) / period)), dashes, (repeat, { lead, on }) => {
-                            const from = repeat * period + lead - offset;
-                            return [Math.max(from, 0), Math.min(from + on, contour.length)] as const;
-                        })
-                            .filter(([from, to]) => to > from)
-                            .map(([from, to]) => contour.slice(from, to)),
-                    ),
-                );
+                return Path.concat(...PathMeasure.of(path).contours.flatMap((contour) => ALIGNED[alignment](contour, { period, dashes, offset }).flatMap(([from, to]) => (to > from ? [contour.slice(from, to)] : []))));
             },
         });
     }
@@ -116,17 +106,42 @@ class Stroke extends Schema.Class<Stroke, { readonly brand: unique symbol }>('St
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const ALIGNED = {
+    exact: ({ length }, { period, dashes, offset }) =>
+        Array.cartesianWith(Array.range(Math.floor(offset / period) - 1, Math.ceil((offset + length) / period)), dashes, (repeat, { lead, on }) => {
+            const from = repeat * period + lead - offset;
+            return [Math.max(from, 0), Math.min(from + on, length)];
+        }),
+    corners: ({ corners, closed, length }, { period, dashes }) => {
+        const [first = 0] = corners;
+        const half = Array.headNonEmpty(dashes).on / 2;
+        const runs = Array.window(closed ? [...(corners.length === 0 ? [0] : corners), first + length] : [0, ...corners, length, length], 2).map(([from, to]) => {
+            const repeats = Math.max(1, Math.round((to - from) / period));
+            return { from, repeats, scale: (to - from) / (repeats * period) };
+        });
+        return runs.flatMap(({ from, repeats, scale }, run) => {
+            const before = (run > 0 || closed ? runs.at(run - 1)?.scale : undefined) ?? 0;
+            const [, ...inner] = Array.cartesianWith(Array.makeBy(repeats, Function.identity), dashes, (repeat, { lead, on }) => [from + scale * (repeat * period + lead - half), from + scale * (repeat * period + lead + on - half)] as const);
+            return [[from - half * before, from + half * scale] as const, ...inner];
+        });
+    },
+} as const satisfies Record<
+    (typeof Dash.cases.Dashed.Type)['alignment'],
+    (contour: PathMeasure['contours'][number], pattern: { readonly period: number; readonly dashes: Array.NonEmptyReadonlyArray<{ readonly lead: number; readonly on: number }>; readonly offset: number }) => readonly (readonly [from: number, to: number])[]
+>;
+
+const encodeAngle = Schema.encodeSync(Path.Angle);
+
 const outlines = Function.memoize((stroke: Stroke) =>
     Function.memoize((path: Path): Region => {
         const stroked = outline(
             Profile.match(stroke.profile, {
-                Uniform: () => CurveKernel.values(path.contours),
-                Variable: ({ stops }) =>
-                    Array.zipWith(CurveKernel.values(path.contours), PathMeasure.of(path).contours, (values, { length }): ProfilePath => ({ ...values, profile: stops.map(({ at, angle, ...pen }) => ({ ...pen, offset: at * length, ...(angle !== undefined && { angle: angle / Path.Angle.degree }) })) })),
+                Uniform: () => path.toHandles(),
+                Variable: ({ stops }) => Array.zipWith(path.toHandles(), PathMeasure.of(path).contours, (contour, { length }): ProfilePath => ({ ...contour, profile: stops.map(({ at, angle, ...pen }) => ({ ...pen, offset: at * length, ...(angle !== undefined && { angle: encodeAngle(angle) }) })) })),
             }),
-            { width: stroke.width, cap: stroke.cap, ...CurveKernel.corner(stroke.join), ...Dash.match(stroke.pattern, { Solid: () => ({}), Dashed: ({ array, offset, alignment }) => ({ dashArray: [...array], dashOffset: offset, dashAlignment: alignment }) }) },
+            { width: stroke.width, cap: stroke.cap, ...Path.Join.options(stroke.join), ...Dash.match(stroke.pattern, { Solid: () => ({}), Dashed: ({ array, offset, alignment }) => ({ dashArray: [...array], dashOffset: offset, dashAlignment: alignment }) }) },
         );
-        return Region.of(Path.make({ contours: CurveKernel.contours(stroked.paths) }), stroked.fillRule);
+        return Region.of(Path.fromHandles(stroked.paths), stroked.fillRule);
     }),
 );
 

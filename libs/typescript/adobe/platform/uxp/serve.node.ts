@@ -42,7 +42,7 @@ const decodeDebugReply = Schema.decodeUnknownEffect(Schema.Struct({ wsdebugUrl: 
 const decodePackage = Schema.decodeEffect(UxpManifest.Package);
 const decodeFrame = Schema.decodeEffect(Frame);
 
-const serve = Effect.fn('serve')(function* (folder: string) {
+const serveUxp = Effect.fn('serveUxp')(function* (folder: string) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const readPrefs = UxpPackage.adobeFolder.pipe(
         Effect.flatMap((adobe) => fs.readFileString(path.join(adobe, ...SERVICE.prefs))),
@@ -127,4 +127,4 @@ const serve = Effect.fn('serve')(function* (folder: string) {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { serve };
+export { serveUxp };

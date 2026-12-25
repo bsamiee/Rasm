@@ -1,0 +1,8 @@
+id: no-strong-local-in-weak-capture
+valid:
+    - 'final class Model { var count = 0; func run() { let step = { [weak self] in self?.count = 1 }; start { [weak self] in step(); self?.count = 2 } } }'
+    - 'final class Model { var count = 0; func run() { let step = { 1 }; start { [weak self] in step(); self?.count = 2 } } }'
+    - 'final class Model { var count = 0; func run() { func step() { self.count = 1 }; start { [weak self] in let step = { 2 }; step(); self?.count = 2 } } }'
+invalid:
+    - 'final class Model { var count = 0; func run() { func step() { self.count = 1 }; start { [weak self] in step(); self?.count = 2 } } }'
+    - 'final class Model { var count = 0; func run() { let step = { self.count = 1 }; start { [weak self] in step(); self?.count = 2 } } }'

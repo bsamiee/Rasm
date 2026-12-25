@@ -6,13 +6,13 @@ import { Array, Function, Hash, Option, Predicate, Record, Result, Schema, pipe 
 import { type Document, type Node, YAMLMap, YAMLSeq, parseDocument } from 'yaml';
 import { ColorError } from '#/errors';
 import { Lut } from '#/image/lut';
-import { Raster } from '#/image/raster';
+import { ramps } from '#/image/ramps';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const PIXELS = Float64Array.from(Raster.ramps.flat());
+const RAMPS = Float64Array.from(ramps.flat());
 
-const BARS = Array.flatMap(Raster.ramps, () => colorSpace['lab-d65'].range.map(([low, high]) => conformance.tolerance * (high - low)));
+const TOLERANCES = Array.flatMap(ramps, () => colorSpace['lab-d65'].range.map(([low, high]) => conformance.tolerance * (high - low)));
 
 const NATIVE = Record.keys(colorSpace).filter((id) => Predicate.isNotNull(colorspace(id)));
 
@@ -98,10 +98,10 @@ const isRgb = Schema.is(Schema.instanceOf(RGBColorSpace));
 
 const native = (space: ColorSpace) => {
     const held = Array.zip(
-        Raster.ramps.flatMap(([r, g, b]) => to({ space, coords: [r, g, b], alpha: 1 }, spaces.Lab_D65).coords),
-        BARS,
+        ramps.flatMap(([r, g, b]) => to({ space, coords: [r, g, b], alpha: 1 }, spaces.Lab_D65).coords),
+        TOLERANCES,
     );
-    return Array.findFirst(NATIVE, (id) => Array.zip(colorSpace[id]['lab-d65'](PIXELS), held).every(([expected, [lab, bar]]) => lab !== null && Math.abs(expected - lab) <= bar));
+    return Array.findFirst(NATIVE, (id) => Array.zip(colorSpace[id]['lab-d65'](RAMPS), held).every(([expected, [lab, bar]]) => lab !== null && Math.abs(expected - lab) <= bar));
 };
 
 const written = (lut: Lut, title?: string): Cube => {

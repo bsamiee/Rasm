@@ -25,6 +25,13 @@ func isSameFile(_ descriptor: FileDescriptor, at path: FilePath) throws(Errno) -
 - `O_RESOLVE_BENEATH` refuses a path leaving its root by `..`, symlink, or absolute name (`ENOTCAPABLE`), as `O_NOFOLLOW` reads the last part alone
 - `*at` calls other than `openat` take `AT_RESOLVE_BENEATH`, and `System` `Stat` takes `Stat.Flags.resolveBeneath`
 - `O_EXLOCK` locks inside `open`, with no window ahead of a separate `flock`, and blocks its thread until the holder closes unless `O_NONBLOCK` is set
+- Decide and change a shared file under one lock once `isSameFile` holds, as a lock follows its inode through a rename and guards nobody at the path
+- Duplicated descriptors share one `flock`, so `LOCK_UN` goes ahead of `close` where a dispatch source holds another
+- Numbered files shift from the oldest, removed first, as removing a path after its rename deletes what another process created there
+- Replacing a file orders its bytes ahead of the rename with `F_BARRIERFSYNC`, as `F_FULLFSYNC` empties the whole drive's cache
+- `FSEvents` holds the first event after a pause for its whole latency unless `kFSEventStreamCreateFlagNoDefer` is set
+- Directories open through `O_EVTONLY` alone answer `fstat` with `ENOENT` once removed, so a watcher reading their state opens them `O_RDONLY`
+- `URL.resourceValues(forKeys:)` repeats its first answer until the main run loop turns, and for good off the main thread, so dates come from `Stat`
 - Paths from `proc_pidpath` resolve via `realpath` before comparing with `URL` paths because `resolvingSymlinksInPath()` strips `/private`
 
 ## [02]-[PROCESSES]
@@ -65,15 +72,19 @@ struct ProcessIdentity: Hashable, Sendable {
 ```
 
 - `Subprocess.run` throws on a failed launch or output past its `limit`, and a nonzero exit shows in `terminationStatus` alone
+- Bodies read one `.sequence` output and collect the other under a limit, as a child blocks on a full pipe nobody reads
+- `run` waits for its child after the body returns, so a body leaving early calls `execution.teardown(using:)`, as a silent child never ends
 - Cancellation runs the configured teardown sequence. The child's exit status can still be returned, so read task cancellation separately
 - Set `separatedBy: .unicodeScalarSequence(["\n"])` for LF-delimited text. Use byte framing for protocol-specific length and terminator rules
 - Set `createSession` and `.gracefulShutDown(toProcessGroup: true, ...)` when child tools spawn grandchildren so cancellation cleans up the tree
 - `toProcessGroup: true` without `createSession` or a `processGroupID` signals the inherited group, the calling process included
 - Derive the child environment with `Environment.inherit.updating(_:)` over `Environment.Key`. Set an entry to `nil` to remove it
+- Children `posix_spawn` starts from a Swift task inherit blocked SIGTERM, SIGINT, and SIGHUP, so `POSIX_SPAWN_SETSIGMASK` empties the mask
 - Own reaping from the instant a child spawns, including when later setup fails. `Subprocess.run` owns its child through termination
 - Use `DispatchSource.makeProcessSource` for exit notification. Read `EVFILT_PROC` from a watched `kqueue` when the caller also needs status
 - `NOTE_EXITSTATUS` can fail with `EACCES`. Observe exit separately from status availability, and bind the observation to the process generation
 - Read `event.data` as errno with `EV_ERROR`, or as a wait status with `NOTE_EXITSTATUS`. Close the queue in its dispatch cancel handler
+- `ri_diskio_byteswritten` can fall between 2 reads, as the kernel subtracts totals it updates apart, so a change is `Int64(bitPattern: new &- old)`
 
 ## [03]-[LOCAL_SOCKETS]
 
@@ -119,4 +130,8 @@ func runManagedService(config: ConfigReader, services: [any Service], logger: Lo
 - `ReloadingFileProvider` and OTel exporters are services, so the group runs them and `SIGTERM` flushes pending spans and metrics
 - `cancelWhenGracefulShutdown` cancels work that never checks for shutdown, so a service ends on `SIGTERM`, while a blocking call still finishes
 - `CancellationError` leaving a service's `run()` fails its whole group, so `run()` catches it around `cancelWhenGracefulShutdown`
+- `makeMemoryPressureSource(eventMask: .all)` repeats `.warning` while pressure lasts, each a request of its own, and states no level at its start
+- `ProcessInfo.hostName` resolves a name and can block on the network, where `sysctlbyname("kern.hostname", ...)` answers at once
+- `OSLogStore` dates entries by a clock of its own that runs behind `Date.now`, so bounds on its entries come from the date of another entry
+- `getEntries` over a whole log store can run for minutes, so read spans from `position(date:)` with `Task.checkCancellation()` between them
 - Child processes join a trace through `TRACEPARENT`, which an `Injector` over `[String: String]` writes to their environment and an `Extractor` reads

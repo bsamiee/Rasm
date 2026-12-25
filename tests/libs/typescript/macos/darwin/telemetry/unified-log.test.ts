@@ -16,12 +16,12 @@ const listening = Effect.gen(function* () {
     const enabled = vi.spyOn(functions, 'darwin_unified_log_is_enabled').mockReturnValue(1);
     const written = vi.spyOn(functions, 'darwin_unified_log_write').mockReturnValue(1);
     const closed = vi.spyOn(functions, 'darwin_unified_log_close').mockReturnValue(undefined);
-    return { log: Context.get(yield* UnifiedLog.pipe(Layer.fresh, Layer.build), SystemLog), opened, enabled, written, closed };
+    return { log: Context.get(yield* UnifiedLog.layer.pipe(Layer.fresh, Layer.build), SystemLog), opened, enabled, written, closed };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(Layer.effect(Ffi, Ffi.make))('UnifiedLog', (suite) => {
+layer(Ffi.layer)('UnifiedLog', (suite) => {
     suite.effect.each([
         { level: 'Trace', type: 0x02 },
         { level: 'Debug', type: 0x02 },

@@ -33,7 +33,7 @@ __pycache__/
 TestResults/
 dist/
 infra/sdks/
-libs/typescript/ai/claude-harness/claude-code/
+libs/typescript/ai/claude-mods/claude-code/
 libs/typescript/typography/harfbuzz/engine/
 libs/typescript/typography/typesetting/hyphenation/
 libs/typescript/typography/typesetting/composition/operator-dictionary.ts
@@ -42,6 +42,7 @@ libs/typescript/typography/typesetting/text/italic-mappings.ts
 libs/typescript/macos/darwin/sdk/
 libs/typescript/documents/pdf/conformance/page-validation/
 libs/typescript/system/shell/programs/catalog/
+libs/typescript/web/effects/programs/
 
 # --- [SNAPSHOTS]
 

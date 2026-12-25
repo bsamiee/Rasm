@@ -1,8 +1,9 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Color } from '@rasm/color/color';
+import { Palette } from '@rasm/color/theme/palette';
 import { ColorScheme } from '@rasm/color/theme/scheme';
 import { spaces } from 'colorjs.io/fn';
-import { Array, Match, Option, Result } from 'effect';
+import { Array, Match, Number, Option, Record, Result, Schema, Struct } from 'effect';
 import { type ChildNode, list, parse } from 'postcss';
 import { deviations } from '#/deviations';
 
@@ -19,49 +20,65 @@ const header = Match.type<ChildNode>().pipe(
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const inline = emit({ declarations: 'inline' }).filter((node) => node.type === 'decl');
+const unregistered = emit({ declarations: 'unregistered' }).filter((node) => node.type === 'decl');
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe(ColorScheme, () => {
     it.each(['light', 'dark'] as const)('reads as a %s scheme by default, its shadows deepening from ambient to key', (mode) => {
-        const { canvas, foreground, shadow, shadowKey, shadowAmbient } = ColorScheme.default[mode];
+        const { canvas, 'shadow-key': key, 'shadow-ambient': ambient } = Record.map(Struct.pick(ColorScheme.default.colors, ['canvas', 'shadow-key', 'shadow-ambient']), (pair) => pair[mode]);
         assert.strictEqual(ColorScheme.mode(canvas), mode);
-        assert.isAtLeast(foreground.contrast(canvas), 7);
-        assert.isAbove(Number(shadowAmbient.alpha), 0);
-        assert.isAtMost(Number(shadowAmbient.alpha), Number(shadow.alpha));
-        assert.isAtMost(Number(shadow.alpha), Number(shadowKey.alpha));
-        assert.deepStrictEqual(ColorScheme.default.verify(), []);
+        assert.isAbove(Number.Number(ambient.alpha), 0);
+        assert.isAtMost(Number.Number(ambient.alpha), Number.Number(key.alpha));
     });
 
-    it('finds text its background hides', () => {
-        const { light } = ColorScheme.default;
-        const hidden = ColorScheme.make({ ...ColorScheme.default, light: { ...light, foreground: light.canvas } });
-        assert.deepInclude(hidden.verify(), { _tag: 'Contrast', mode: 'light', role: 'foreground', index: 0, backdrop: ['canvas'], algorithm: 'WCAG21', contrast: 1, minimum: 7 });
-    });
+    it.prop(
+        'keeps each channel of a tone the caller names legible as an 8-bit display shows it, on every ground and tint it is read over',
+        { hue: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 360 })), mode: Schema.Literals(['light', 'dark']), contrast: ColorScheme.fields.contrast },
+        ({ hue, mode, contrast }) => {
+            const scheme = Result.getOrThrow(ColorScheme.derive({ tones: { brand: Color.of(spaces.OKLCH, [0.65, 0.16, hue]) }, contrast }));
+            const shown = (token: string) => Option.getOrThrow(Record.get(scheme.tokens(), token))[mode];
+            const grounds = Array.map(ColorScheme.Ground.literals, shown);
+            const surfaces = [...grounds, ...Array.cartesianWith(['neutral-tint-pressed', 'accent-tint-hover', 'brand-tint', 'brand-tint-pressed'], grounds, (tint, ground) => shown(tint).compositeOver(ground).quantize(spaces.sRGB))];
+            const least = (token: string, backdrops: readonly Color[]) => Number.ReducerMin.combineAll(backdrops.map((backdrop) => shown(token).quantize(spaces.sRGB).contrast(backdrop)));
+            const fills = ['brand-fill', 'brand-fill-hover', 'brand-fill-pressed'].map(shown);
+            assert.isAtLeast(Number.min(least('brand-text', surfaces), least('brand-on-fill', fills)), contrast._tag === 'High' ? 7 : 4.5);
+            assert.isAtLeast(Number.min(least('brand-border', surfaces), least('brand-fill', grounds)), 3);
+            assert.isAtLeast(least('neutral-text', surfaces), 7);
+        },
+        { arbitrary: { runs: 12, seed: 11 } },
+    );
 
-    it('finds a ground that cannot be told from another', () => {
-        const { light } = ColorScheme.default;
-        const collapsed = ColorScheme.make({ ...ColorScheme.default, light: { ...light, surface: light.canvas } });
-        assert.deepInclude(collapsed.verify(), { _tag: 'Distinction', mode: 'light', role: 'surface', backdrop: ['canvas'], distance: 0, minimum: Color.jnd });
+    it.each([
+        { theme: 'Solarized Light', mode: 'light', canvas: '#fdf6e3' },
+        { theme: 'Dracula', mode: 'dark', canvas: '#282a36' },
+        { theme: 'Nord', mode: 'dark', canvas: '#2e3440' },
+        { theme: 'pure white', mode: 'light', canvas: '#ffffff' },
+    ] as const)('keeps the canvas of $theme and lifts overlays above it where light is left', ({ mode, canvas }) => {
+        const { colors } = Result.getOrThrow(ColorScheme.derive({ canvas: { [mode]: canvas } }));
+        const ground = colors.canvas[mode];
+        assert.strictEqual(ground.toHex(), canvas);
+        assert.strictEqual(colors.overlay[mode].luminance() > ground.luminance(), canvas !== '#ffffff');
     });
 
     it.each([
-        { form: 'colors', surface: Color.of(spaces.OKLCH, [0.68, 0.18, 288]), accent: Color.of(spaces.OKLCH, [0.62, 0.17, 155]) },
-        { form: 'CSS text', surface: 'oklch(0.68 0.18 288)', accent: 'oklch(0.62 0.17 155)' },
-    ])('tints the grounds of a Tonal scheme by one hue and its accent by another, given as $form', ({ surface, accent }) => {
-        const { light } = Result.getOrThrow(ColorScheme.derive({ seeds: { accent: surface }, variant: { _tag: 'Tonal', accent } }));
-        assert.deepStrictEqual(deviations(light.canvas.to(spaces.OKLCH).coords.slice(2), [288], 5), []);
-        assert.deepStrictEqual(deviations(light.accent.to(spaces.OKLCH).coords.slice(2), [155], 15), []);
+        { form: 'colors', source: Color.of(spaces.OKLCH, [0.68, 0.18, 288]), accent: Color.of(spaces.OKLCH, [0.62, 0.17, 155]) },
+        { form: 'CSS text', source: 'oklch(0.68 0.18 288)', accent: 'oklch(0.62 0.17 155)' },
+    ])('tints the grounds of a Tonal scheme by its source and keeps its accent, given as $form', ({ source, accent }) => {
+        const { colors } = Result.getOrThrow(ColorScheme.derive({ tones: { accent }, variant: { _tag: 'Tonal', source } }));
+        assert.deepStrictEqual(deviations(colors.canvas.light.to(spaces.OKLCH).coords.slice(2), [288], 5), []);
+        assert.deepStrictEqual(deviations(colors['accent-text'].light.to(spaces.OKLCH).coords.slice(2), [155], 15), []);
     });
 
     it('drains a Monochrome scheme of chroma', () => {
-        const { light } = Result.getOrThrow(ColorScheme.solve('light', { variant: { _tag: 'Monochrome' } }));
-        assert.deepStrictEqual(deviations([...light.accent.to(spaces.OKLCH).coords.slice(1, 2), ...light.danger.to(spaces.OKLCH).coords.slice(1, 2)], [0, 0], 0.005), []);
+        const { colors, categorical } = Result.getOrThrow(ColorScheme.solve('light', { variant: { _tag: 'Monochrome' } }));
+        const chroma = [colors['accent-text'], colors['danger-fill'], ...categorical].map(({ light }) => light.to(spaces.OKLCH).coords[1]);
+        assert.deepStrictEqual(deviations(chroma, Array.replicate(0, chroma.length), 0.005), []);
     });
 
     it('holds muted text to the contrast of body text under High contrast', () => {
         const high = Result.getOrThrow(ColorScheme.solve('light', { contrast: { _tag: 'High' } }));
+        const { muted, canvas } = Record.map(Struct.pick(high.colors, ['muted', 'canvas']), (pair) => pair.light);
         assert.deepStrictEqual(
             [ColorScheme.default, high].map((scheme) => Option.getOrThrow(scheme.level('muted'))),
             [
@@ -69,40 +86,64 @@ describe(ColorScheme, () => {
                 { WCAG21: 7, APCA: 75 },
             ],
         );
-        assert.isAtLeast(high.light.muted.contrast(high.light.canvas), 7);
-        assert.isAtLeast(Math.abs(high.light.muted.contrast(high.light.canvas, 'APCA')), 75);
+        assert.isAtLeast(muted.contrast(canvas), 7);
+        assert.isAtLeast(Math.abs(muted.contrast(canvas, 'APCA')), 75);
     });
 
     it('lightens a middle gray canvas until text reads on it', () => {
-        const options = { seeds: { light: Color.of(spaces.sRGB, [0.5, 0.5, 0.5]) } };
+        const options = { canvas: { light: Color.of(spaces.sRGB, [0.5, 0.5, 0.5]) } };
         assert.strictEqual(ColorScheme.derive(options).pipe(Result.flip, Result.getOrThrow).reason._tag, 'Unsolved');
-        const { light } = Result.getOrThrow(ColorScheme.solve('light', options));
-        assert.isAtLeast(light.foreground.contrast(light.canvas), 7);
+        const { colors } = Result.getOrThrow(ColorScheme.solve('light', options));
+        assert.isAtLeast(colors['neutral-text'].light.contrast(colors.canvas.light), 7);
     });
 
-    it.each([
-        { subject: 'variant', options: { variant: { _tag: 'Tonal', accent: 'not-a-color' } } },
-        { subject: 'seeds', options: { seeds: { light: 'not-a-color' } } },
-    ] as const)('refuses a $subject color that is not CSS', ({ subject, options }) => {
+    it.each<{ readonly input: string; readonly options: Parameters<typeof ColorScheme.derive<string>>[0] }>([
+        { input: 'a source that is no color', options: { variant: { _tag: 'Tonal', source: 'not-a-color' } } },
+        { input: 'a canvas that is no color', options: { canvas: { light: 'not-a-color' } } },
+        { input: 'a tone under the name its canvases give', options: { tones: { neutral: '#808080' } } },
+        { input: 'a tone no CSS property could spell', options: { tones: { 'Brand Color': '#808080' } } },
+    ])('refuses $input', ({ options }) => {
         const error = ColorScheme.derive(options).pipe(Result.flip, Result.getOrThrow);
-        assert.deepStrictEqual([error.reason._tag, error.subject], ['Parse', subject]);
+        assert.strictEqual(error.reason._tag, 'Parse');
     });
 
     it.each([
-        { property: '--color-canvas', role: 'canvas' },
-        { property: '--color-foreground', role: 'foreground' },
-        { property: '--color-shadow-key', role: 'shadowKey' },
-        { property: '--color-shadow-ambient', role: 'shadowAmbient' },
-    ] as const)('declares $property as the $role of both modes', ({ property, role }) => {
-        const declaration = Array.findFirst(inline, ({ prop }) => prop === property).pipe(Option.getOrThrow);
+        { property: '--color-danger-text', pair: ColorScheme.default.colors['danger-text'] },
+        { property: '--color-shadow-key', pair: ColorScheme.default.colors['shadow-key'] },
+        { property: '--color-categorical-1', pair: Array.headNonEmpty(ColorScheme.default.categorical) },
+    ])('declares $property for both modes', ({ property, pair }) => {
+        const declaration = Array.findFirst(unregistered, ({ prop }) => prop === property).pipe(Option.getOrThrow);
         const declared = list.comma(declaration.value.replace(/^light-dark\((?<sides>.*)\)$/v, '$<sides>')).map((css) => Result.getOrThrow(Color.parse(css)));
-        const expected = [ColorScheme.default.light[role], ColorScheme.default.dark[role]];
+        const expected = [pair.light, pair.dark];
         assert.lengthOf(declared, expected.length);
         Array.zipWith(declared, expected, (shown, solved) => {
             assert.deepStrictEqual(deviations([shown.alpha], [solved.alpha], 1e-3), []);
             assert.isBelow(shown.withAlpha(1).deltaE(solved.withAlpha(1), 'OK'), 1e-3);
         });
     });
+
+    it.prop(
+        'keeps the hue of every series in each media query, so a chart reads alike under more contrast or a wider gamut',
+        { hue: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 360 })) },
+        ({ hue }) => {
+            const css = ColorScheme.derive({ tones: { accent: Color.of(spaces.OKLCH, [0.61, 0.17, hue]) } }).pipe(
+                Result.andThen((scheme) => scheme.toCss({ declarations: 'unregistered' })),
+                Result.getOrThrow,
+                parse,
+            );
+            const series = Map.groupBy(
+                statements(css.nodes).filter((node) => node.type === 'decl' && node.prop.startsWith('--color-categorical-')),
+                (node) => (node.type === 'decl' ? node.prop : ''),
+            );
+            const turns = [...series.values()].flatMap((nodes) => {
+                const hues = nodes.flatMap((node) => (node.type === 'decl' ? [...node.value.matchAll(/oklch\([^\)]+\)/gv)].map(([color]) => Number.Number(Result.getOrThrow(Color.parse(color)).coords[2])) : []));
+                return hues.map((turn) => Math.abs(((turn - (hues[0] ?? 0) + 540) % 360) - 180));
+            });
+            assert.strictEqual(series.size, 8);
+            assert.isTrue(turns.every((turn) => turn < 20));
+        },
+        { arbitrary: { runs: 8, seed: 3 } },
+    );
 
     it('registers its properties ahead of the layer that declares them', () => {
         const blocks = emit({ layer: 'tokens' }).flatMap(header);
@@ -113,9 +154,9 @@ describe(ColorScheme, () => {
         );
     });
 
-    it('declares inline under its selector alone, in every media query', () => {
+    it('declares unregistered properties under its selector alone, in every media query', () => {
         const selector = ':host, :host > [popover]';
-        const blocks = emit({ selector, declarations: 'inline' }).flatMap(header);
+        const blocks = emit({ selector, declarations: 'unregistered' }).flatMap(header);
         assert.deepStrictEqual(new Set(blocks.filter((block) => !block.startsWith('@media'))), new Set([selector]));
         assert.strictEqual(blocks.length, 7);
     });
@@ -123,24 +164,25 @@ describe(ColorScheme, () => {
     it.each([
         { subject: 'selector', options: { selector: ':root { color: red }' } },
         { subject: 'layer', options: { layer: 'tokens { a }' } },
+        { subject: 'selector', options: { selector: ':root;' } },
     ])('refuses a $subject that opens a block of its own', ({ subject, options }) => {
         const error = ColorScheme.default.toCss(options).pipe(Result.flip, Result.getOrThrow);
         assert.deepStrictEqual([error.reason._tag, error.subject], ['Domain', subject]);
     });
 
     it('exports each mode as a group of global swatches', () => {
-        const { light, dark } = ColorScheme.default;
-        const { groups } = ColorScheme.default.toPalette();
+        const { canvas } = ColorScheme.default.colors;
+        const { groups } = Palette.fromScheme(ColorScheme.default);
         assert.deepStrictEqual(
             groups.map((group) => [group.name, group.swatches[0]]),
             [
-                ['light', { name: 'canvas', value: { _tag: 'Color', color: light.canvas }, kind: 'global' }],
-                ['dark', { name: 'canvas', value: { _tag: 'Color', color: dark.canvas }, kind: 'global' }],
+                ['light', { name: 'canvas', value: { _tag: 'Color', color: canvas.light }, kind: 'global' }],
+                ['dark', { name: 'canvas', value: { _tag: 'Color', color: canvas.dark }, kind: 'global' }],
             ],
         );
         assert.includeMembers(
             groups.flatMap(({ swatches }) => swatches.map((swatch) => swatch.name)),
-            ['accent-foreground', 'chart-1'],
+            ['accent-on-fill', 'categorical-1'],
         );
     });
 });

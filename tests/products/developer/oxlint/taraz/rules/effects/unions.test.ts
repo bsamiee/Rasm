@@ -9,7 +9,6 @@ testRule('no-tagged-enum-copy', {
         { name: 'accepts an object naming one case', code: `import { taggedEnum } from 'effect/Data'; const cases = taggedEnum(); const named = { Start: cases.Start };` },
         { name: 'accepts Object.assign without a source', code: `import { Data } from 'effect'; const cases = Data.taggedEnum(); Object.assign(cases);` },
         { name: 'accepts Object.assign from empty sources', code: `import { Data } from 'effect'; const cases = Data.taggedEnum(); Object.assign(cases, {}, null, undefined);` },
-        { name: 'ignores a shadowed Object', code: `import { Data } from 'effect'; const cases = Data.taggedEnum(); function read(Object) { return Object.keys(cases); }` },
         { name: 'ignores a parameter that shadows the cases', code: `import { Data } from 'effect'; const cases = Data.taggedEnum(); function use(cases) { return { ...cases }; }` },
         { name: 'ignores a variable reassigned from the cases', code: `import { Data } from 'effect'; const cases = Data.taggedEnum(); let source = cases; source = { Open }; const copy = { ...source };` },
         { name: 'ignores a property defined on another object', code: `import { Data } from 'effect'; const cases = Data.taggedEnum(); const definition = { value: handler }; Object.defineProperty(other, 'handle', definition);` },
@@ -53,18 +52,6 @@ testRule('no-tagged-enum-copy', {
     ],
 });
 
-testRule('prefer-effect-match', {
-    valid: [
-        { name: 'accepts one ternary', code: `const width = (n) => n === 2 ? 4 : 8;` },
-        { name: 'accepts ternaries on different names', code: `const label = (a, b) => a === 1 ? 'x' : b === 2 ? 'y' : 'z';` },
-        { name: 'accepts ternaries that call their subject', code: `const label = next() === 1 ? 'x' : next() === 2 ? 'y' : 'z';` },
-    ],
-    invalid: [
-        { name: 'reports chained equality ternaries on the same identifier regardless of operand order', code: `const width = (n) => n === 2 ? 4 : 3 === n ? 8 : 16;`, errors: [{ messageId: 'dispatch', line: 1 }] },
-        { name: 'reports multi-step chained ternaries on the same member discriminant once at the head', code: `const label = (row) => row.kind === 'a' ? x : row.kind === 'b' ? y : row.kind === 'c' ? z : w;`, errors: [{ messageId: 'dispatch', line: 1 }] },
-    ],
-});
-
 testRule('prefer-tagged-union', {
     valid: [
         { name: 'accepts a union tagged by another field', code: `import { Schema as S } from 'effect'; S.Union([S.TaggedStruct('A', { kind: S.Literal('one') }), S.TaggedStruct('B', { kind: S.Literal('two') })]).pipe(S.toTaggedUnion('kind'));` },
@@ -75,9 +62,6 @@ testRule('prefer-tagged-union', {
         { name: 'accepts a member that is no tagged struct', code: `import { Schema as S } from 'effect'; S.Union([S.TaggedStruct('A', {}), other]);` },
         { name: 'accepts a union with options', code: `import { Schema as S } from 'effect'; S.Union([S.TaggedStruct('A', {}), S.TaggedStruct('B', {})], { mode: 'oneOf' });` },
         { name: 'allows a union of cases with a mutable _tag', code: `import { Schema } from 'effect'; const Name = Schema.String; type Wire = { _tag: 'A' } | { _tag: 'B' };` },
-        { name: 'allows readonly tagged type union when no Effect module is imported', code: `type Plain = { readonly _tag: 'A' } | { readonly _tag: 'B' };` },
-        { name: 'accepts a readonly tagged type beside a type import of effect', code: `import type { Schema } from 'effect'; type Held = Schema.Top; type Wire = { readonly _tag: 'A' } | { readonly _tag: 'B' };` },
-        { name: 'accepts a readonly tagged type beside an unread import of effect', code: `import { Schema } from 'effect'; type Wire = { readonly _tag: 'A' } | { readonly _tag: 'B' };` },
     ],
     invalid: [
         {

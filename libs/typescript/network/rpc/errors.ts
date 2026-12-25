@@ -1,6 +1,7 @@
 import { ReasonError } from '@rasm/errors/reason';
-import { ErrorReporter, type LogLevel, Record, Schema, String } from 'effect';
-import { HttpStatus } from 'effect/http';
+import { problem } from '@rasm/http/message/problem';
+import { Duration, Effect, ErrorReporter, type LogLevel, Record, Schema, String } from 'effect';
+import { Headers, HttpServerRespondable, HttpServerResponse, HttpStatus } from 'effect/http';
 import type { OpenRpc } from 'effect/rpc';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -49,6 +50,12 @@ class RpcError extends Schema.TaggedError<RpcError, { readonly brand: unique sym
 
     get status(): HttpStatus.Literal {
         return RpcError.#byReason[this.reason._tag].status;
+    }
+
+    [HttpServerRespondable.symbol]() {
+        const { detail, retryAfter } = { detail: undefined, retryAfter: undefined, ...this.reason };
+        const response = problem(this.status, detail === undefined ? {} : { detail });
+        return Effect.succeed(retryAfter !== undefined && Duration.isFinite(retryAfter) ? HttpServerResponse.setHeader(response, 'retry-after', retryAfter.pipe(Headers.retryAfterDuration, Headers.formatRetryAfter)) : response);
     }
 }
 

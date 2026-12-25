@@ -66,7 +66,7 @@ Harness validators refuse uncategorized benchmarks and jobs with duplicate argum
 |  [04]   | `trace`                 | CPU sampling through `EventPipeProfiler`           | All             |
 |  [05]   | `headless`, `interface` | Compared run of one Rhino `Configurations` row     | Rhino           |
 
-Runs on macOS hold the machine awake through `caffeinate`, and each report replaces `.artifacts/dotnet/bench/<project>/suite.json`:
+Runs on macOS hold the machine awake through `caffeinate`, and each report replaces `.artifacts/dotnet/bench/<project>/<suite>.bench.json`:
 
 | [INDEX] | [METRIC]                                                | [SOURCE]                                                     |
 | :-----: | :------------------------------------------------------ | :----------------------------------------------------------- |
@@ -161,6 +161,7 @@ Each case names the production change that turns it red and the metric that show
 - `Layouts` `Open`: `Visible` stops windowing (`wall_ns`, `alloc_bytes`)
 - `Layouts` `PageDown`: rows rebuild in place of moving from `Prior` (`alloc_bytes`, `wall_ns`)
 - `Mount`: `Arranged` stops reusing `Prior` (`wall_ns`, `alloc_bytes`)
+- `View` `Drawn`: `Built` rebuilds rebound members, or `Placed` redraws a component for an offer it never read (`wall_ns`, `alloc_bytes`)
 - `Pointers` `Hover`: `Touched` stops pruning (`wall_ns`)
 - `Pointers` `Scroll`: scrolling re-arranges in place of updating `Offsets` (`wall_ns`, `alloc_bytes`)
 - `Curve` `Overview`: `Spread` scans in place of the `_levels` pyramid (`wall_ns`)

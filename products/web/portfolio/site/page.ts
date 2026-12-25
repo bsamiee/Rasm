@@ -128,7 +128,7 @@ const Site = Html.component({ name: 'Site', props: SiteState.Bootstrap, model: S
                                     signedOut: () =>
                                         h.a
                                             .class('quiet-link')
-                                            .attrs({ href: Session.signIn(`/?${Schema.encodeSync(SiteState.Editing)({ edit: SiteState.Editing.to.fields.edit.literal })}`), target: '_top' })
+                                            .attrs({ href: Session.signInHref(`/?${Schema.encodeSync(SiteState.Editing)({ edit: SiteState.Editing.to.fields.edit.literal })}`), target: '_top' })
                                             .children('Owner sign-in'),
                                 } as const
                             )[session](),

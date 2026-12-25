@@ -4,8 +4,8 @@
     "version": "1.0.0",
     "default_locale": "en",
     "message_serialization": "structured_clone",
-    "background": { "service_worker": "worker.js", "type": "module" },
-    "options_page": "page.html",
+    "background": { "service_worker": "service-worker.js", "type": "module" },
+    "options_page": "options.html",
     "permissions": ["scripting", "storage", "tabs"],
     "host_permissions": ["https://drawings.test/*"]
 }

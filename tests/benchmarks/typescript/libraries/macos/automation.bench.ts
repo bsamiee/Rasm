@@ -1,8 +1,11 @@
 import { basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Workload } from '@rasm/bench/workload';
-import { ElementObservation } from '@rasm/macos-automation/interface/element';
-import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
+import { Instance } from '@rasm/macos-automation/application/instance';
+import { InterfaceElement } from '@rasm/macos-automation/interface/element';
+import { InterfaceMap } from '@rasm/macos-automation/interface/map';
+import { InterfaceOutline } from '@rasm/macos-automation/interface/outline';
+import { InterfaceSnapshot } from '@rasm/macos-automation/interface/snapshot';
 import { Array, DateTime, Formatter, Option, Record, Schema, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
 
@@ -15,8 +18,8 @@ const verify = ([changes, { application, containers }]: ReturnType<InterfaceMap[
         seen === 1 ? [CONTAINER, ...controls.map(Struct.get('locator'))].map((locator) => ['Appeared', locator]) : controls.flatMap(({ locator, before, label }) => (before === label ? [] : [[locator, `${before} of <private>`, `${label} of <private>`]])),
     );
     assert.deepStrictEqual(
-        Record.map(entry.controls, ({ label, retired, stats }) => ({ label: Option.getOrThrow(label).text, retired: Option.isSome(retired), seen: stats.seen, first: DateTime.formatIso(stats.first), since: Option.getOrThrow(stats.since), verified: Option.getOrThrow(stats.verified) })),
-        Record.fromIterableWith(controls, ({ locator, label }) => [locator, { label: `${label} of <private>`, retired: false, seen, first: FIRST.at, since: FIRST.build, verified: build }]),
+        Record.map(entry.controls, ({ label, retired, stats }) => ({ label: Option.getOrThrow(label).text, retired: Option.isSome(retired), seen: stats.seen, first: DateTime.formatIso(stats.first), firstBuild: Option.getOrThrow(stats.firstBuild), lastBuild: Option.getOrThrow(stats.lastBuild) })),
+        Record.fromIterableWith(controls, ({ locator, label }) => [locator, { label: `${label} of <private>`, retired: false, seen, first: FIRST.at, firstBuild: FIRST.build, lastBuild: build }]),
     );
     assert.deepStrictEqual([application.builds[0], Option.getOrThrow(entry.container.title)], [build, '<private> @ 100%']);
 };
@@ -49,7 +52,7 @@ const scan = (count: number, { build, at, relabeled, suffix, shift: [dx, dy] }: 
     return {
         build,
         controls,
-        observation: Schema.decodeSync(ElementObservation)({
+        observation: Schema.decodeSync(InterfaceSnapshot)({
             build,
             container: CONTAINER,
             kind: 'window',
@@ -71,7 +74,7 @@ const scan = (count: number, { build, at, relabeled, suffix, shift: [dx, dy] }: 
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-describe('@rasm/macos-automation/interface/map.node', () => {
+describe('@rasm/macos-automation/interface/map', () => {
     it('merges a window scan into the interface map', ({ bench }) =>
         Workload.measure(
             bench,
@@ -83,6 +86,38 @@ describe('@rasm/macos-automation/interface/map.node', () => {
                 workload('interfaceMap.observe first scan controls', { work: ({ first }) => InterfaceMap.empty.observe(first.observation, USER), verify: (output, { first }) => verify(output, first, 1) }),
                 workload('interfaceMap.observe later scan controls', { work: ({ known, later }) => known.observe(later.observation, USER), verify: (output, { later }) => verify(output, later, 2) }),
                 workload('interfaceMap.observe scan after application update controls', { work: ({ known, updated }) => known.observe(updated.observation, USER), verify: (output, { updated }) => verify(output, updated, 2) }),
+            ],
+        ));
+});
+
+describe('@rasm/macos-automation/interface/outline', () => {
+    it('searches the live and the remembered interface', ({ bench }) =>
+        Workload.measure(
+            bench,
+            [300, 3000].map((count) => {
+                const elements = Array.makeBy(count, (index) => InterfaceElement.cases.control.make({ ref: index + 2, locator: `live-${index}`, kind: 'text', label: { text: `Field ${index}` }, section: `Panel ${Math.floor(index / 50)}` }));
+                return [
+                    count,
+                    {
+                        sought: Array.lastNonEmpty(elements),
+                        captured: InterfaceOutline.make({
+                            instance: Instance.fields.instance.make('4242@1'),
+                            tree: { sequence: 0, elements: [InterfaceElement.cases.container.make({ ref: 1, locator: 'inspector', title: 'Object inspector', kind: 'panel', children: elements })] },
+                            map: InterfaceMap.empty.observe(scan(count, FIRST).observation, USER)[1],
+                        }),
+                    },
+                ] as const;
+            }),
+            (workload) => [
+                workload('interfaceOutline.find elements', {
+                    work: ({ sought, captured }) => new InterfaceOutline(captured).find({ query: `Object inspector > ${sought.section} > ${sought.label?.text}`, kind: Option.none(), among: Option.none() }),
+                    verify: (nodes, { sought }) =>
+                        assert.deepStrictEqual(
+                            nodes.map(({ live, element, path }) => [live, element, Option.getOrNull(path)]),
+                            [[true, sought, `Object inspector > ${sought.section} > ${sought.label?.text}`]],
+                        ),
+                    digest: (nodes) => nodes.map(({ path }) => Option.getOrNull(path)),
+                }),
             ],
         ));
 });

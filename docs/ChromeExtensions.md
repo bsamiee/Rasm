@@ -8,18 +8,27 @@ Use `docs/Infrastructure.md` for service account `chrome-web-store` and its acce
 
 Extensions sit in `products/apps/chrome/<name>/`, each file stating one part of the extension or its store item:
 - `manifest.json` — Manifest V3, with name and description read from `_locales/<locale>/messages.json`
-- `vite.config.ts` — `chromeExtension()` of `@rasm/web-extension/vite.node`, bundling extension entries, `#/*?injection` scripts, and manifest icons
+- `vite.config.ts` — `extensionVite()` of `@rasm/web-extension/vite.node`, bundling the manifest's entries, imports ending in `?script` or `?function`, and icons
 - `icons/mark.svg` — master of every icon, painted in `config.brand` of `package.json`
 - `store.json` — listing and privacy answers of the store item, and its ID once the item exists
 - `PRIVACY.md` — privacy policy the store item links, served by GitHub
 - `README.md` — behavior a user receives
 
-Extension code shares `@rasm/web-extension`:
-- `ContentUi` draws content-script UI as a manual popover in a shadow root, restores page focus on close, and releases itself when removed
-- `Zoom.forward` in the service worker and `Zoom.follow` in the content UI hold that UI at Chrome's own size under page zoom
-- `ContentUi` sets `--page-zoom` and incognito `data-incognito` on its popover, which its base stylesheet reads for `zoom` and `color-scheme`
-- `localize` sets `lang` and `dir` from the extension's UI language and fills `data-message` elements from `_locales`
-- `Shortcut.held` detects modifier-key clicks, and `ExtensionError` wraps browser extension API failures as Effect tagged errors
+Extension code shares `@rasm/web-extension`, one operation per subpath:
+- `ExtensionOverlay.open` draws over a page as a manual popover in a shadow root, closed to page scripts unless `mode` opens it
+- `ExtensionOverlay` returns page focus on close, gives a frame's keyboard back to the page, and leaves the page once its closing motion ends
+- `deferred` lays an overlay out unseen and inert until `reveal`, so a frame inside it paints first
+- `ExtensionOverlay` sits inside the modal dialog on top of the page, which leaves everything outside it inert, and moves as dialogs open, close or leave
+- `ExtensionOverlay` sets `--page-zoom` and incognito `data-incognito` on its popover, which its base stylesheet reads for `zoom` and `color-scheme`
+- `forwardPageZoom` in the service worker sends each zoom change to that overlay, which holds Chrome's own size under page zoom
+- `localize` sets `lang` and `dir` from the extension's UI language, fills `data-message` elements, and writes `data-message-<attribute>` attributes
+- `listen` runs an effect per Chrome event until its scope closes, starting inside the event so a user gesture still holds
+- `openPort` decodes and encodes the messages of a port, and `openStorage` the items of a storage area by the fields of a schema
+- `layerKeyValueStore` serves a storage area as Effect's `KeyValueStore`
+- `ExtensionError` wraps browser extension API failures as Effect tagged errors
+- `import { path } from './ruler?script'` builds a classic script for `files` of `executeScript`, and `?function` each export of a module for `func`
+- `WebStoreClient` calls the Chrome Web Store API: upload, publish, staged rollout, rollback, ratings, reviews, and metrics
+- `WebStoreDashboard` sets what that API cannot: a new item, its listing, privacy answers, and images
 
 Suites sit in `tests/products/apps/chrome/<name>/`, and `*.media.ts` files of a suite write store images:
 - `ChromeExtension.test` (`@rasm/testing/playwright/chrome-extension`) loads one Chromium per worker and uninstalls the build per test
@@ -37,7 +46,7 @@ Suites sit in `tests/products/apps/chrome/<name>/`, and `*.media.ts` files of a 
 | [INDEX] | [TARGET]             | [EFFECT]                                                                  |
 | :-----: | :------------------- | :------------------------------------------------------------------------ |
 |  [01]   | `pack`               | `<Name>.zip` of unpacked build, or Playwright store images on media suite |
-|  [02]   | `install`            | Unpacked build loaded into running Chrome through `chrome-devtools`       |
+|  [02]   | `install`            | Unpacked build loaded into running Chrome, which keeps it over a restart  |
 |  [03]   | `deploy`             | Store item updated to `store.json`, `PRIVACY.md`, and images, submitted   |
 |  [04]   | `dry-run`            | Each change `deploy` makes, printed over files on disk                    |
 |  [05]   | `nx-release-publish` | Tagged package uploaded through Chrome Web Store API, then submitted      |
@@ -46,7 +55,7 @@ Suites sit in `tests/products/apps/chrome/<name>/`, and `*.media.ts` files of a 
 ## [03]-[STORE]
 
 `store.json` states what no other file states, and `deploy` derives every other field:
-- `item` — item ID `deploy` writes after creating the item, committed with the project
+- `itemId` — item ID `deploy` writes after creating the item, committed with the project
 - `category` and `description` — listing tab values
 - `purpose` — single purpose description of the privacy tab
 - `justifications` — answers to privacy tab fields `<key> justification*` by permission name, which `deploy` alone sets as the store API sets none

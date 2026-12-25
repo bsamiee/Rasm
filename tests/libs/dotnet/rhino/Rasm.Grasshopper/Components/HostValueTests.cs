@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Grasshopper2.Data;
 using Grasshopper2.Doc;
 using Grasshopper2.Types.Shapes;
@@ -34,6 +36,7 @@ internal sealed class ReverseRotation : IDefined<ObjectDefinition> {
 [Collection(typeof(Grasshopper2PlugIn))]
 public sealed class HostValueTests {
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task AnAsymmetricCageKeepsItsQuadraticAxisOnBothSidesOfTheComponent() {
         Cage cage = new(2, 3, 2, [
             [new(0, 0, 0), new(0, 0, 20)], [new(0, 0, 0), new(0, 0, 20)], [new(0, 12, 0), new(0, 12, 20)],
@@ -53,6 +56,7 @@ public sealed class HostValueTests {
     }
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task AScaleCannotMasqueradeAsARotationOrDiscardTheAdjacentQuarterTurn()
         => RhinoHost.RunAsync((
             from graph in Definition.With<ReverseRotation>(Garden.TreeFromList([

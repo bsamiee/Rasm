@@ -1,10 +1,8 @@
 import { ATTR_ERROR_TYPE, ATTR_RPC_METHOD, ATTR_RPC_STATUS_CODE, ATTR_RPC_SYSTEM_NAME, ERROR_TYPE_VALUE_OTHER, METRIC_RPC_SERVER_CALL_DURATION } from '@opentelemetry/semantic-conventions';
 import { RPC_SYSTEM_NAME_VALUE_JSONRPC } from '@opentelemetry/semantic-conventions/incubating';
-import { Column } from '@rasm/database/schema/column';
-import { Problem } from '@rasm/http/message/problem';
 import { OriginPolicy } from '@rasm/http/policy/origin';
-import { Operation } from '@rasm/metrics/operation';
-import { Query } from '@rasm/search/query';
+import { SearchMatcher } from '@rasm/search/matcher';
+import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
 import { Array, Boolean, Cause, Context, Deferred, Duration, Effect, Exit, Fiber, FiberSet, Formatter, Function, Layer, Match, Number, Option, Order, RcMap, Record, Redacted, Ref, Result, Schema, type Scope, Stream, Struct, SubscriptionRef, Tuple, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
 import { McpProtocol, McpSchema, McpServer } from 'effect/ai';
 import { type Aead, SecureRandom } from 'effect/crypto';
@@ -117,7 +115,7 @@ class ServerHandleStore extends Context.Service<
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isUuidV7 = Schema.is(Column.Uuid);
+const isUuidV7 = Schema.is(Schema.String.check(Schema.isUUID(7)));
 const isCalled = Schema.is(Schema.Struct({ _tag: Schema.tag('Request'), id: Schema.Union([Schema.String, Schema.Finite]), isNotification: Schema.optionalKey(Schema.Never) }));
 const isCodedError = Schema.is(Schema.Struct({ code: McpSchema.McpErrorBase.fields.code }));
 const isErrorResult = Schema.is(Schema.Struct({ isError: Schema.Literal(true) }));
@@ -131,11 +129,12 @@ const orInternalError = Effect.mapError(({ message }: Error) => McpSchema.Intern
 // --- [MIDDLEWARE]
 
 const handleMiddleware = McpServer.middleware<{ provides: ServerHandle }>()((effect) => Effect.provideService(effect, ServerHandle, handleState));
+const rankValues = SearchMatcher.default.rank({ fields: { value: { value: Function.identity<string> } } });
 const rankCompletions =
     <C, R>(complete: (input: string, context: C) => Effect.Effect<McpSchema.CompleteResult, McpSchema.InternalError, R>) =>
     (input: string, context: C) =>
         Effect.map(complete(input, context), ({ completion: { values }, ...rest }) => {
-            const ordered = Query.default.index(values, Array.of).rank(input);
+            const ordered = rankValues(values, input).map(Struct.get('item'));
             return McpSchema.CompleteResult.make({ ...rest, completion: { values: ordered, total: ordered.length } });
         });
 
@@ -391,7 +390,7 @@ const openServerState = Effect.fnUntraced(function* ({
     state,
     draining,
     maxMetricTargets = 256,
-    durationBoundaries = { min: '10 millis', max: '5 minutes', precision: 0.35 },
+    durationBoundaries = { min: '10 millis', max: '5 minutes' },
 }: {
     readonly implementation: McpSchema.Implementation & { readonly name: typeof Scheme.Type };
     readonly retention: Duration.Duration;
@@ -400,7 +399,7 @@ const openServerState = Effect.fnUntraced(function* ({
     readonly state?: string;
     readonly draining?: Deferred.Deferred<void>;
     readonly maxMetricTargets?: number | undefined;
-    readonly durationBoundaries?: Parameters<typeof Operation.duration>[1] | undefined;
+    readonly durationBoundaries?: OperationMetrics['boundaries'];
 }) {
     const [server, scope, live, random, crypto, signal, persisted, visibilitySnapshot] = yield* Effect.all([
         McpServer.McpServer,
@@ -456,15 +455,14 @@ const openServerState = Effect.fnUntraced(function* ({
         { discard: true },
     );
     const key = yield* Effect.orDie(Jwk.importSecret(store.secret, 'dir'));
-    const operationMetrics = Operation.make(
-        { duration: Operation.duration(METRIC_RPC_SERVER_CALL_DURATION, durationBoundaries) },
-        {
-            attributes: { [ATTR_RPC_SYSTEM_NAME]: RPC_SYSTEM_NAME_VALUE_JSONRPC },
-            limits: { target: maxMetricTargets },
-            onSuccess: (value) => (isErrorResult(value) ? { [ATTR_ERROR_TYPE]: ERROR_TYPE_VALUE_OTHER } : {}),
-            onFailure: (error) => (isCodedError(error) ? Struct.Record([ATTR_ERROR_TYPE, ATTR_RPC_STATUS_CODE], String(error.code)) : undefined),
-        },
-    );
+    const operationMetrics = new OperationMetrics({
+        name: METRIC_RPC_SERVER_CALL_DURATION,
+        boundaries: durationBoundaries,
+        attributes: { [ATTR_RPC_SYSTEM_NAME]: RPC_SYSTEM_NAME_VALUE_JSONRPC },
+        cardinalityLimits: { target: maxMetricTargets },
+        onSuccess: (value) => (isErrorResult(value) ? { [ATTR_ERROR_TYPE]: ERROR_TYPE_VALUE_OTHER } : {}),
+        onFailure: (error) => (isCodedError(error) ? Struct.Record([ATTR_ERROR_TYPE, ATTR_RPC_STATUS_CODE], String(error.code)) : undefined),
+    });
     yield* Layer.build(McpServer.middleware((effect, { method, target, payload }) => (payload === undefined ? effect : operationMetrics.measure(effect, { [ATTR_RPC_METHOD]: method, target })), { global: true }));
     const handleArgument = Schema.Struct({ handle: Schema.optionalKey(Schema.String.annotate({ description: `Handle from a prior result; omit to start one (resets after ${Duration.format(retention)} idle)` })) });
     const handleProperties = Record.map(handleArgument.fields, (field) => Schema.toJsonSchemaDocument(field).schema);
@@ -587,16 +585,7 @@ const routes = Function.flow(
             Effect.map((options) =>
                 Layer.merge(
                     McpServer.layerHttp({ ...options, path: '/', allowSessionTermination: true, allowedOrigins }),
-                    HttpRouter.middleware(
-                        (next) =>
-                            OriginPolicy.make({ hosts: [...hosts, ...names, bound] })
-                                .checkAuthority()
-                                .pipe(
-                                    Effect.andThen(next),
-                                    Effect.catchTag('HttpSecurityError', (error) => Effect.succeed(Problem.fromHttpSecurityError(error))),
-                                ),
-                        { global: true },
-                    ),
+                    HttpRouter.middleware((next) => Effect.andThen(OriginPolicy.make({ hosts: [...hosts, ...names, bound] }).checkAuthority(), next), { global: true }),
                 ),
             ),
         );

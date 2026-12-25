@@ -1,14 +1,13 @@
 import { assert, layer } from '@effect/vitest';
-import { assertTrue } from '@effect/vitest/utils';
+import { HttpError } from '@rasm/http/errors';
 import { MessageSignature } from '@rasm/http/message/signature';
-import { Duration, Effect, type Layer, Redacted } from 'effect';
-import type { Digest, Mac, Signature } from 'effect/crypto';
-import { HttpClientRequest, HttpClientResponse, HttpServerRequest, HttpServerResponse } from 'effect/http';
+import { Duration, Effect, flow, Layer, Number, Redacted, Ref, Schema } from 'effect';
+import { type Digest, Mac, type Signature } from 'effect/crypto';
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse, HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { TestClock } from 'effect/testing';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const TOLERANCE = Duration.minutes(5);
 const RFC_CREATED = 1_618_884_473;
 const BODY = new TextEncoder().encode('{"hello": "world"}');
 const RFC_REQUEST = HttpClientRequest.post('https://example.com/foo?param=Value&Pet=dog').pipe(
@@ -104,7 +103,8 @@ const REQUEST_SIGNATURES = [
     },
 ] as const;
 
-const refusal = (scheme: MessageSignature, keys: Parameters<MessageSignature['verify']>[0], message: Parameters<MessageSignature['verify']>[1]) => scheme.verify(keys, message, TOLERANCE).pipe(Effect.unwrapReason('HttpSecurityError'), Effect.flip);
+const isHttpError = Schema.is(HttpError);
+const refusal = <A, E, R>(verified: Effect.Effect<A, E | HttpError, R>) => Effect.flip(verified).pipe(Effect.map((error) => (isHttpError(error) ? error.reason : error)));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -114,7 +114,8 @@ const messageSignatures = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | D
             'verifies the $source request signature',
             Effect.fnUntraced(function* ({ scheme, key, headers, parameters }) {
                 yield* TestClock.setTime(RFC_CREATED * 1000);
-                const verified = yield* scheme.verify([yield* scheme.loadKey(key)], RFC_REQUEST.pipe(HttpClientRequest.setHeaders(headers), HttpServerRequest.fromClientRequest), TOLERANCE);
+                const { verify } = yield* scheme.loadVerifier([key]);
+                const verified = yield* RFC_REQUEST.pipe(HttpClientRequest.setHeaders(headers), HttpServerRequest.fromClientRequest, verify);
                 assert.deepStrictEqual(verified.parameters, parameters);
             }),
         );
@@ -137,7 +138,8 @@ const messageSignatures = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | D
                         },
                     }),
                 );
-                const verified = yield* scheme.verify([yield* scheme.loadKey({ keyid: 'test-key-ecc-p256', key: ECC_P256_PUBLIC_PEM })], response, TOLERANCE);
+                const { verifyResponse } = yield* scheme.loadVerifier([{ keyid: 'test-key-ecc-p256', key: ECC_P256_PUBLIC_PEM }]);
+                const verified = yield* verifyResponse(response);
                 assert.deepStrictEqual(verified.parameters, { created: RFC_CREATED, keyid: 'test-key-ecc-p256' });
             }),
         );
@@ -149,9 +151,8 @@ const messageSignatures = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | D
             'signs with the RFC 9421 Ed25519 private key in $format form as OpenSSL signs the same signature base',
             Effect.fnUntraced(function* ({ key }) {
                 yield* TestClock.setTime(RFC_CREATED * 1000);
-                const signing = yield* ED25519.loadKey({ keyid: 'test-key-ed25519', key });
-                assertTrue(signing._tag === 'Signing');
-                const { headers } = yield* ED25519.sign([signing], RFC_REQUEST);
+                const { sign } = yield* ED25519.loadSigner([{ keyid: 'test-key-ed25519', key }]);
+                const { headers } = yield* sign(RFC_REQUEST);
                 assert.strictEqual(headers['signature-input'], 'sig-b26=("date" "@method" "@path" "@authority" "content-type" "content-length");created=1618884473;alg="ed25519";keyid="test-key-ed25519"');
                 assert.strictEqual(headers['signature'], 'sig-b26=:JHzKkAhEs9WMh8uKzKV8iLyuQDKUQw8lMPFiBS2TBuKQlx6Mi35F+sW10YKsRbxNH+iz6avUM8k6ztMb0hMGBQ==:');
             }),
@@ -164,20 +165,16 @@ const messageSignatures = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | D
         ] as const)(
             'signs a request with $body under its RFC 9530 $algorithm content digest',
             Effect.fnUntraced(function* ({ algorithm, request, digest }) {
-                const scheme = MessageSignature.make({ algorithm: 'hmac-sha256', contentDigest: algorithm });
-                const key = yield* scheme.loadKey(SHARED_SECRET);
-                assertTrue(key._tag === 'Signing');
-                assert.strictEqual((yield* scheme.sign([key], request)).headers['content-digest'], digest);
+                const { sign } = yield* MessageSignature.make({ algorithm: 'hmac-sha256', contentDigest: algorithm }).loadSigner([SHARED_SECRET]);
+                assert.strictEqual((yield* sign(request)).headers['content-digest'], digest);
             }),
         );
 
         it.effect(
             'verifies the label, tag, nonce, and expiration a request was signed with',
             Effect.fnUntraced(function* () {
-                const key = yield* HMAC.loadKey(SHARED_SECRET);
-                assertTrue(key._tag === 'Signing');
-                const signed = yield* HMAC.sign([key], RFC_REQUEST, { nonce: 'n-1' });
-                const { label, parameters } = yield* HMAC.verify([key], HttpServerRequest.fromClientRequest(signed), TOLERANCE);
+                const [{ sign }, { verify }] = yield* Effect.all([HMAC.loadSigner([SHARED_SECRET]), HMAC.loadVerifier([SHARED_SECRET])]);
+                const { label, parameters } = yield* sign(RFC_REQUEST, { nonce: 'n-1' }).pipe(Effect.map(HttpServerRequest.fromClientRequest), Effect.flatMap(verify));
                 assert.deepStrictEqual({ label, parameters }, { label: 'app', parameters: { created: 0, expires: 120, alg: 'hmac-sha256', keyid: 'hm-1', tag: 'v1', nonce: 'n-1' } });
             }),
         );
@@ -187,6 +184,7 @@ const messageSignatures = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | D
             { change: 'another host', modify: HttpClientRequest.setUrl('https://other.example/foo?param=Value&Pet=dog'), reason: { _tag: 'Mismatch' } },
             { change: 'another method', modify: HttpClientRequest.setMethod('PUT'), reason: { _tag: 'Mismatch' } },
             { change: 'another expiration', modify: HttpClientRequest.setHeader('signature-input', 'app=("@method" "@target-uri" "content-digest");created=0;expires=9120;alg="hmac-sha256";keyid="hm-1";tag="v1"'), reason: { _tag: 'Mismatch' } },
+            { change: 'a covered field missing under another algorithm', modify: flow(HttpClientRequest.setHeader('signature-input', 'app=("date" "@method" "@target-uri" "content-digest");created=0;alg="ed25519";keyid="hm-1";tag="v1"'), HttpClientRequest.removeHeader('date')), reason: { _tag: 'Unsigned' } },
             { change: 'no signature', modify: HttpClientRequest.removeHeader('signature'), reason: { _tag: 'Unsigned' } },
             { change: 'no signature input', modify: HttpClientRequest.removeHeader('signature-input'), reason: { _tag: 'Unsigned' } },
             { change: 'malformed signature input', modify: HttpClientRequest.setHeader('signature-input', 'app=(("'), reason: { _tag: 'Unsigned' } },
@@ -194,36 +192,28 @@ const messageSignatures = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | D
         ] as const)(
             'refuses a signed request with $change as $reason._tag',
             Effect.fnUntraced(function* ({ modify, reason }) {
-                const key = yield* HMAC.loadKey(SHARED_SECRET);
-                assertTrue(key._tag === 'Signing');
-                const signed = yield* HMAC.sign([key], RFC_REQUEST);
-                assert.deepStrictEqual(yield* refusal(HMAC, [key], HttpServerRequest.fromClientRequest(modify(signed))), reason);
+                const [{ sign }, { verify }] = yield* Effect.all([HMAC.loadSigner([SHARED_SECRET]), HMAC.loadVerifier([SHARED_SECRET])]);
+                assert.deepStrictEqual(yield* sign(RFC_REQUEST).pipe(Effect.map(flow(modify, HttpServerRequest.fromClientRequest)), Effect.flatMap(verify), refusal), reason);
             }),
         );
 
         it.effect.each([
-            { condition: 'another tag', signed: { label: 'app', tag: 'v2' }, reason: { _tag: 'Mismatch' } },
-            { condition: 'another label', signed: { label: 'proxy', tag: 'v1' }, reason: { _tag: 'Unsigned' } },
-            { condition: 'fewer covered components', signed: { label: 'app', tag: 'v1', components: ['@method'] }, reason: { _tag: 'Unsigned' } },
+            { condition: 'another tag', policy: { label: 'app', tag: 'v2' }, reason: { _tag: 'Mismatch' } },
+            { condition: 'another label', policy: { label: 'proxy', tag: 'v1' }, reason: { _tag: 'Unsigned' } },
+            { condition: 'fewer covered components', policy: { label: 'app', tag: 'v1', components: ['@method'] }, reason: { _tag: 'Unsigned' } },
         ] as const)(
             'refuses a valid signature made with $condition than the verifier requires as $reason._tag',
-            Effect.fnUntraced(function* ({ signed: options, reason }) {
-                const key = yield* HMAC.loadKey(SHARED_SECRET);
-                assertTrue(key._tag === 'Signing');
-                const signed = yield* MessageSignature.make({ algorithm: 'hmac-sha256', ...options }).sign([key], RFC_REQUEST);
-                assert.deepStrictEqual(yield* refusal(HMAC, [key], HttpServerRequest.fromClientRequest(signed)), reason);
+            Effect.fnUntraced(function* ({ policy, reason }) {
+                const [{ sign }, { verify }] = yield* Effect.all([MessageSignature.make({ algorithm: 'hmac-sha256', ...policy }).loadSigner([SHARED_SECRET]), HMAC.loadVerifier([SHARED_SECRET])]);
+                assert.deepStrictEqual(yield* sign(RFC_REQUEST).pipe(Effect.map(HttpServerRequest.fromClientRequest), Effect.flatMap(verify), refusal), reason);
             }),
         );
 
         it.effect(
             'refuses an HMAC signature keyed with the public key an Ed25519 verifier holds',
             Effect.fnUntraced(function* () {
-                const verifier = MessageSignature.make({ algorithm: 'ed25519' });
-                const forger = MessageSignature.make({ algorithm: 'hmac-sha256' });
-                const forging = yield* forger.loadKey({ key: ED25519_PUBLIC_PEM });
-                assertTrue(forging._tag === 'Signing');
-                const forged = yield* forger.sign([forging], RFC_REQUEST);
-                assert.deepStrictEqual(yield* refusal(verifier, [yield* verifier.loadKey({ key: ED25519_PUBLIC_PEM })], HttpServerRequest.fromClientRequest(forged)), { _tag: 'Mismatch' });
+                const [{ sign }, { verify }] = yield* Effect.all([MessageSignature.make({ algorithm: 'hmac-sha256' }).loadSigner([ED25519_PUBLIC_PEM]), MessageSignature.make({ algorithm: 'ed25519' }).loadVerifier([ED25519_PUBLIC_PEM])]);
+                assert.deepStrictEqual(yield* sign(RFC_REQUEST).pipe(Effect.map(HttpServerRequest.fromClientRequest), Effect.flatMap(verify), refusal), { _tag: 'Mismatch' });
             }),
         );
 
@@ -231,11 +221,14 @@ const messageSignatures = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | D
             'verifies a request signed with two keys under either one',
             Effect.fnUntraced(function* () {
                 const scheme = MessageSignature.make({ algorithm: 'hmac-sha256', label: 'rot' });
-                const keys = yield* Effect.all([scheme.loadKey({ keyid: 'k1', key: Redacted.make('old secret') }), scheme.loadKey({ keyid: 'k2', key: Redacted.make('new secret') })]);
-                const [retiring, current] = keys;
-                assertTrue(retiring._tag === 'Signing' && current._tag === 'Signing');
-                const signed = HttpServerRequest.fromClientRequest(yield* scheme.sign([retiring, current], RFC_REQUEST));
-                const verified = yield* Effect.forEach(keys, (key) => scheme.verify([key], signed, TOLERANCE));
+                const keys = [
+                    { keyid: 'k1', key: Redacted.make('old secret') },
+                    { keyid: 'k2', key: Redacted.make('new secret') },
+                ] as const;
+                const { sign } = yield* scheme.loadSigner(keys);
+                const verifiers = yield* Effect.forEach(keys, (key) => scheme.loadVerifier([key]));
+                const signed = HttpServerRequest.fromClientRequest(yield* sign(RFC_REQUEST));
+                const verified = yield* Effect.forEach(verifiers, ({ verify }) => verify(signed));
                 assert.deepStrictEqual(
                     verified.map(({ label, parameters: { keyid } }) => [label, keyid]),
                     [
@@ -244,7 +237,7 @@ const messageSignatures = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | D
                     ],
                 );
                 yield* TestClock.adjust('301 seconds');
-                assert.deepStrictEqual(yield* Effect.forEach(keys, (key) => refusal(scheme, [key], signed)), [
+                assert.deepStrictEqual(yield* Effect.forEach(verifiers, ({ verify }) => refusal(verify(signed))), [
                     { _tag: 'Stale', skew: Duration.seconds(301) },
                     { _tag: 'Stale', skew: Duration.seconds(301) },
                 ]);
@@ -252,25 +245,59 @@ const messageSignatures = (crypto: Layer.Layer<Mac.Mac | Signature.Signature | D
         );
 
         it.effect(
+            'checks no further signature once one verifies',
+            Effect.fnUntraced(function* () {
+                const scheme = MessageSignature.make({ algorithm: 'hmac-sha256' });
+                const checks = yield* Ref.make(0);
+                const { sign } = yield* scheme.loadSigner([SHARED_SECRET, SHARED_SECRET, SHARED_SECRET]);
+                const { verify } = yield* scheme.loadVerifier([SHARED_SECRET]).pipe(Effect.updateService(Mac.Mac, (mac) => ({ ...mac, verify: (key, signature, data) => Effect.andThen(Ref.update(checks, Number.increment), mac.verify(key, signature, data)) })));
+                yield* verify(HttpServerRequest.fromClientRequest(yield* sign(RFC_REQUEST)));
+                assert.strictEqual(yield* Ref.get(checks), 1);
+            }),
+        );
+
+        it.effect(
+            'lets a request through layerRouter that layerClient signed, and answers the same request unsigned with 401',
+            Effect.fnUntraced(function* () {
+                const policy = { algorithm: 'hmac-sha256', keys: [SHARED_SECRET] } as const;
+                const routes = Layer.merge(MessageSignature.layerRouter(policy), HttpRouter.add('POST', '/foo', HttpServerResponse.empty()));
+                const { handler, dispose } = HttpRouter.toWebHandler(Layer.provide(routes, crypto), { disableLogger: true });
+                yield* Effect.addFinalizer(() => Effect.promise(dispose));
+                const unsigned = Layer.provide(
+                    FetchHttpClient.layer,
+                    Layer.succeed(FetchHttpClient.Fetch, (input, init) => handler(new Request(input, init))),
+                );
+                const statuses = yield* Effect.forEach([Layer.provide(MessageSignature.layerClient(policy), unsigned), unsigned], (client) =>
+                    HttpClient.execute(RFC_REQUEST).pipe(
+                        Effect.map(({ status }) => status),
+                        Effect.provide(client),
+                        TestClock.withLive,
+                    ),
+                );
+                assert.deepStrictEqual(statuses, [204, 401]);
+            }),
+        );
+
+        it.effect(
             'binds a response signature to the authority of the request it answers',
             Effect.fnUntraced(function* () {
                 const scheme = MessageSignature.make({ algorithm: 'hmac-sha256', components: ['@status', { name: '@authority', parameters: { req: true } }] });
-                const key = yield* scheme.loadKey(SHARED_SECRET);
-                assertTrue(key._tag === 'Signing');
-                const signed = yield* scheme.sign([key], HttpServerResponse.text('accepted', { status: 202 }), { request: HttpServerRequest.fromClientRequest(RFC_REQUEST) });
-                yield* scheme.verify([key], HttpClientResponse.fromWeb(RFC_REQUEST, HttpServerResponse.toWeb(signed)), TOLERANCE);
-                assert.deepStrictEqual(yield* refusal(scheme, [key], HttpClientResponse.fromWeb(HttpClientRequest.setUrl(RFC_REQUEST, 'https://other.example/foo'), HttpServerResponse.toWeb(signed))), { _tag: 'Mismatch' });
+                const [{ signResponse }, { verifyResponse }] = yield* Effect.all([scheme.loadSigner([SHARED_SECRET]), scheme.loadVerifier([SHARED_SECRET])]);
+                const signed = yield* signResponse(HttpServerResponse.text('accepted', { status: 202 }), { request: HttpServerRequest.fromClientRequest(RFC_REQUEST) });
+                yield* verifyResponse(HttpClientResponse.fromWeb(RFC_REQUEST, HttpServerResponse.toWeb(signed)));
+                assert.deepStrictEqual(yield* HttpClientResponse.fromWeb(HttpClientRequest.setUrl(RFC_REQUEST, 'https://other.example/foo'), HttpServerResponse.toWeb(signed)).pipe(verifyResponse, refusal), { _tag: 'Mismatch' });
             }),
         );
 
         it.effect.each([
+            { condition: 'its own public key', algorithm: 'ed25519', key: ED25519_PUBLIC_PEM },
             { condition: 'a P-256 public key', algorithm: 'ed25519', key: ECC_P256_PUBLIC_PEM },
             { condition: 'text without a PEM block', algorithm: 'ed25519', key: Redacted.make('JrQLj5P/89iXES9+vFgrIy29clF9CC/oPPsw3c5D0bs=') },
             { condition: 'an Ed25519 private key', algorithm: 'hmac-sha256', key: ED25519_PRIVATE_JWK },
         ] as const)(
-            'loadKey refuses $condition for $algorithm',
+            'loadSigner refuses $condition for $algorithm',
             Effect.fnUntraced(function* ({ algorithm, key }) {
-                const refused = yield* Effect.flip(MessageSignature.make({ algorithm }).loadKey({ key }));
+                const refused = yield* Effect.flip(MessageSignature.make({ algorithm }).loadSigner([key]));
                 assert.strictEqual(refused.reason._tag, 'InvalidKey');
             }),
         );

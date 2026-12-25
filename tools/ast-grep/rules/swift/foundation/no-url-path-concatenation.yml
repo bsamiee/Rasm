@@ -2,18 +2,20 @@ language: swift
 severity: error
 utils:
     url-path:
-        all:
+        any:
+            - { kind: navigation_expression, regex: '\.path$' }
             - { kind: call_expression, has: { nthChild: 1, kind: 'navigation_expression, additive_expression', regex: '\.path$' } }
-            - matches: { swift-labelled-call: { label: { regex: '^percentEncoded$' }, value: { regex: '' } } }
     joined-path:
         any:
-            - { kind: additive_expression, has: { field: lhs, stopBy: end, matches: url-path } }
+            - { kind: additive_expression, has: { stopBy: end, matches: url-path } }
             - { matches: url-path, has: { nthChild: 1, kind: additive_expression } }
+            - { kind: line_string_literal, regex: '\)/', has: { kind: interpolated_expression } }
 rule:
     kind: call_expression
     pattern: $SITE
     any:
-        - matches: { swift-labelled-call: { label: { regex: '^filePath$' }, value: { matches: joined-path } } }
+        - matches: { swift-labelled-call: { label: { regex: '^(filePath|fileURLWithPath)$' }, value: { matches: joined-path } } }
         - matches: { swift-labelled-call: { label: { regex: '^string$' }, value: { regex: '^"file://' } } }
         - { has: { nthChild: 1, regex: '(?-u:\b)contentsOfDirectory$' }, matches: { swift-labelled-call: { label: { regex: '^atPath$' }, value: { any: [{ matches: url-path }, { matches: joined-path }] } } } }
-message: '`$SITE` builds a file location from path text, build `URL(filePath:)`, join with `appending(path:)` or `appendingPathExtension(_:)`, and list with `contentsOfDirectory(at:includingPropertiesForKeys:)`'
+        - { has: { nthChild: 1, regex: '^((System|SystemPackage)(\.|::))?FilePath(\.init)?$' }, all: [{ has: { kind: call_suffix, has: { kind: value_arguments, has: { kind: value_argument, has: { field: value, matches: joined-path } } } } }] }
+message: '`$SITE` builds a file location from path text, build `URL(filePath:)` or `FilePath` from the root, join with `appending(path:)`, `appending(_:)` or `appendingPathExtension(_:)`, and list with `contentsOfDirectory(at:includingPropertiesForKeys:)`'

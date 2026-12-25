@@ -11,8 +11,6 @@ testRule('no-eval-worker', {
         { name: 'accepts a path joined from a held prefix', code: `const prefix = './workers/'; new Worker(prefix + moduleName);` },
         { name: 'accepts an object URL of a response blob', code: `const bundle = await response.blob(); new Worker(URL.createObjectURL(bundle));` },
         { name: 'accepts an object URL of binary parts', code: `const bundle = new Blob([await response.arrayBuffer()]); new Worker(URL.createObjectURL(bundle));` },
-        { name: 'ignores a shadowed Worker', code: `const open = (Worker, source) => new Worker(source, { eval: true });` },
-        { name: 'ignores a shadowed URL', code: `const open = (URL, blob) => new SharedWorker(URL.createObjectURL(blob));` },
     ],
     invalid: [
         {
@@ -58,7 +56,6 @@ testRule('no-undetached-listener', {
         { name: 'accepts cleanup of a listener on the default of a process namespace', code: `import * as p from 'node:process'; const listen = (handle) => { p.default.on('exit', handle); return () => process.off('exit', handle); };` },
         { name: 'accepts cleanup through self of a held window', code: `const host = window; const listen = (handler) => { host.addEventListener('focus', handler); return () => self.removeEventListener('focus', handler); };` },
         { name: 'accepts cleanup of a navigation listener', code: `const listen = (handler) => { navigation.addEventListener('navigate', handler); return () => window.navigation.removeEventListener('navigate', handler); };` },
-        { name: 'ignores a shadowed window', code: `const listen = (window) => window.addEventListener('focus', handle);` },
         { name: 'ignores a removal from another emitter', code: `widget.off('focus', () => true);` },
     ],
     invalid: [

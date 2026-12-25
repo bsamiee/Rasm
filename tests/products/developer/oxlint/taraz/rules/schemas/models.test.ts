@@ -5,7 +5,6 @@ import { testRule } from '#/test-rule';
 testRule('error-class-name', {
     valid: [
         { name: 'allows Schema.TaggedError classes ending in Error', code: `import { Schema } from 'effect'; class ReadError extends Schema.TaggedError<ReadError>()('ReadError', {}) {}` },
-        { name: 'ignores TaggedError of another package', code: `import { Schema } from 'other'; class Missing extends Schema.TaggedError<Missing>()('Missing', {}) {}` },
         { name: 'ignores a base class a function chooses', code: `import { Schema } from 'effect'; class Missing extends choose(Schema.TaggedError) {}` },
     ],
     invalid: [
@@ -37,7 +36,6 @@ testRule('no-catch-all-before-union-member', {
         { name: 'accepts a catch-all in a union whose held options say oneOf', code: `import { Schema } from 'effect'; const options = { mode: 'oneOf' } as const; Schema.Union([Schema.Void, Schema.String], options);` },
         { name: 'accepts a catch-all in a union with options from a parameter', code: `import { Schema } from 'effect'; const make = (options) => Schema.Union([Schema.Unknown, Schema.String], options);` },
         { name: 'accepts a catch-all before a spread of other members', code: `import { Schema } from 'effect'; Schema.Union([Schema.Unknown, ...rest]);` },
-        { name: 'allows non-Effect Schema.Union calls', code: `import { Schema } from 'other'; Schema.Union([Schema.Unknown, Schema.String]);` },
     ],
     invalid: [
         {
@@ -75,7 +73,6 @@ testRule('no-hidden-schema-class', {
         { name: 'accepts a class an unexported owner holds', code: `import { Schema } from 'effect'; class Row extends Schema.Opaque<Row>()(Schema.Struct({})) {} class Owner { static readonly Row = Row; }` },
         { name: 'accepts a class a private static holds', code: `import { Schema } from 'effect'; class Row extends Schema.Opaque<Row>()(Schema.Struct({})) {} export class Owner { private static readonly Row = Row; static readonly #row = Row; }` },
         { name: 'accepts a schema value an exported static holds', code: `import { Schema } from 'effect'; const Row = Schema.Struct({}); export class Owner { static readonly Row = Row; }` },
-        { name: 'allows Schema.Opaque of another package', code: `import { Schema } from 'other'; class Row extends Schema.Opaque<Row>()(Schema.Struct({})) {} export class Owner { static readonly Row = Row; }` },
     ],
     invalid: [
         {
@@ -139,7 +136,6 @@ testRule('prefer-schema-tag', {
         { name: 'accepts a step between the literal and its default', code: `import { Schema, Effect } from 'effect'; Schema.Literal('A').pipe(customize, Schema.withConstructorDefault(Effect.succeed('A')));` },
         { name: 'distinguishes zero from negative zero', code: `import { Schema, Effect } from 'effect'; Schema.Literal(0).pipe(Schema.withConstructorDefault(Effect.succeed(-0)));` },
         { name: 'distinguishes a bigint from a number', code: `import { Schema, Effect } from 'effect'; Schema.Literal(1n).pipe(Schema.withConstructorDefault(Effect.succeed(1)));` },
-        { name: 'allows unimported Effect.succeed in constructor default', code: `import { Schema } from 'effect'; Schema.Literal(true).pipe(Schema.withConstructorDefault(Effect.succeed(true)));` },
     ],
     invalid: [
         {

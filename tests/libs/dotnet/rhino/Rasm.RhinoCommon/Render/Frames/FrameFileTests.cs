@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
 using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents;
@@ -16,6 +17,7 @@ namespace Rasm.RhinoCommon.Tests.Render.Frames;
 
 public sealed class FrameFileTests(Fixtures fixtures) {
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task ReopeningSeparateColorPlanesPreservesTransparencyOnlyWhenAlphaWasRequested() {
         string path = await fixtures.PathAsync("colored.rimage");
         Size size = new(3, 2);
@@ -40,6 +42,7 @@ public sealed class FrameFileTests(Fixtures fixtures) {
     }
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task ReadingANarrowRegionReturnsOnlyItsRowsAndColumnsInPixelOrder() {
         string path = await fixtures.PathAsync("region.rimage");
         Size size = new(5, 4);
@@ -61,6 +64,7 @@ public sealed class FrameFileTests(Fixtures fixtures) {
     }
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task ReadingARegionOutsideTheFrameIsRefusedBeforeAnyPlaneIsRead() {
         string path = await fixtures.PathAsync("outside.rimage");
         Size size = new(4, 2);
@@ -75,6 +79,7 @@ public sealed class FrameFileTests(Fixtures fixtures) {
     }
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task ReadingAPlaneAfterItsFileWasTruncatedRefusesThePartialFrame() {
         string path = await fixtures.PathAsync("interrupted.rimage");
         await RhinoHost.RunAsync(IO.lift(() => {
@@ -89,6 +94,7 @@ public sealed class FrameFileTests(Fixtures fixtures) {
     }
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task SavedDepthKeepsPixelOrderAndWidensToOpaqueGrayscale() {
         string path = await fixtures.PathAsync("depth.rimage");
         Size size = new(3, 2);

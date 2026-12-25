@@ -1,38 +1,83 @@
-import { type BinaryReadOptions, type BinaryWriteOptions, create, createFileRegistry, createMutableRegistry, type DescFile, type DescMessage, type FileRegistry, fromBinary, fromJson, isMessage, type JsonReadOptions, type JsonWriteOptions, type MessageShape, type Registry, toBinary, toJson } from '@bufbuild/protobuf';
+import {
+    type BinaryReadOptions,
+    type BinaryWriteOptions,
+    create,
+    createFileRegistry,
+    createMutableRegistry,
+    type DescFile,
+    type DescMessage,
+    type FileRegistry,
+    fromBinary,
+    fromJson,
+    isMessage,
+    type JsonReadOptions,
+    type JsonWriteOptions,
+    type MessageShape,
+    type MutableRegistry,
+    type Registry,
+    toBinary,
+    toJson,
+} from '@bufbuild/protobuf';
 import type { Path } from '@bufbuild/protobuf/reflect';
 import { FileDescriptorProtoSchema, FileDescriptorSetSchema } from '@bufbuild/protobuf/wkt';
 import { createValidator, type ValidationResult, type Validator, type ValidatorOptions } from '@bufbuild/protovalidate';
-import { PROTOBUF_TYPE, ProtobufDeserializer, ProtobufSerializer } from '@confluentinc/schemaregistry';
-import { Array, Effect, Match, Option, Predicate, Schema, String } from 'effect';
-import { SchemaRegistryError } from '#/errors';
-import { ConfluentCodec } from '#/formats/confluent-codec';
+import { PROTOBUF_TYPE, ProtobufDeserializer, ProtobufSerializer, type SchemaInfo } from '@confluentinc/schemaregistry';
+import { Array, Match, Predicate, Schema, String, UndefinedOr } from 'effect';
+import { SchemaFormat } from '#/format';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type ProtobufOptions = ConfluentCodec & {
-    readonly validator?: Validator | ValidatorOptions;
-    readonly registry?: Registry;
-    readonly binaryReadOptions?: Partial<BinaryReadOptions>;
-    readonly binaryWriteOptions?: Partial<BinaryWriteOptions>;
-    readonly jsonReadOptions?: Partial<JsonReadOptions>;
-    readonly jsonWriteOptions?: Partial<JsonWriteOptions>;
-};
+class ProtobufSchemaFormat<Desc extends DescMessage> extends SchemaFormat<MessageShape<Desc>> {
+    static readonly FileRegistry: Schema.Codec<FileRegistry, Uint8Array> = Schema.Uint8Array.pipe(
+        Schema.decodeTo(
+            Schema.declare((value): value is FileRegistry => Predicate.hasProperty(value, 'files') && Predicate.hasProperty(value, 'getFile'), { identifier: 'FileRegistry' }),
+            {
+                decode: SchemaFormat.attempt((bytes: Uint8Array) => createFileRegistry(fromBinary(FileDescriptorSetSchema, bytes))),
+                encode: SchemaFormat.attempt((registry: FileRegistry) => toBinary(FileDescriptorSetSchema, create(FileDescriptorSetSchema, { file: Array.fromIterable(registry.files).map(({ proto }) => proto) }))),
+            },
+        ),
+    );
 
-const fileRegistry: Schema.Codec<FileRegistry, Uint8Array> = Schema.Uint8Array.pipe(
-    Schema.decodeTo(
-        Schema.declare((value): value is FileRegistry => Predicate.hasProperty(value, 'files') && Predicate.hasProperty(value, 'getFile'), { identifier: 'FileRegistry' }),
-        {
-            decode: ConfluentCodec.tryTransform((bytes: Uint8Array) => createFileRegistry(fromBinary(FileDescriptorSetSchema, bytes))),
-            encode: ConfluentCodec.tryTransform((registry: FileRegistry) => toBinary(FileDescriptorSetSchema, create(FileDescriptorSetSchema, { file: Array.fromIterable(registry.files).map(({ proto }) => proto) }))),
-        },
-    ),
-);
+    readonly #descriptor: Desc;
+    readonly #registry: MutableRegistry;
+
+    constructor(descriptor: Desc, { validator, registry: known, ...registration }: Pick<SchemaInfo, 'references' | 'metadata' | 'ruleSet'> & { readonly validator?: Validator | ValidatorOptions; readonly registry?: Registry } = {}) {
+        const registry = createMutableRegistry(...new Set(filesOf(descriptor.file)), ...Array.fromNullishOr(known));
+        const declared = Schema.declare((value): value is MessageShape<Desc> => isMessage(value, descriptor), { identifier: descriptor.typeName });
+        super({
+            message: UndefinedOr.match(validator, {
+                onUndefined: () => declared,
+                onDefined: (given) => {
+                    const checker = 'validate' in given ? given : createValidator({ registry, ...given });
+                    return declared.check(Schema.makeFilter((value) => violations(checker.validate(descriptor, value))));
+                },
+            }),
+            info: { ...registration, schemaType: PROTOBUF_TYPE, schema: toBinary(FileDescriptorProtoSchema, descriptor.file.proto).toBase64() },
+            Serializer: ProtobufSerializer,
+            Deserializer: ProtobufDeserializer,
+            config: { registry, useSchemaId: undefined },
+        });
+        this.#descriptor = descriptor;
+        this.#registry = registry;
+    }
+
+    binary({ read, write }: { readonly read?: Partial<BinaryReadOptions>; readonly write?: Partial<BinaryWriteOptions> } = {}): Schema.Codec<MessageShape<Desc>, Uint8Array> {
+        return Schema.Uint8Array.pipe(Schema.decodeTo(Schema.toType(this.message), { decode: SchemaFormat.attempt((bytes: Uint8Array) => fromBinary(this.#descriptor, bytes, read)), encode: SchemaFormat.attempt((value: MessageShape<Desc>) => toBinary(this.#descriptor, value, write)) }));
+    }
+
+    json({ read, write }: { readonly read?: Partial<JsonReadOptions>; readonly write?: Partial<JsonWriteOptions> } = {}): Schema.Codec<MessageShape<Desc>, Schema.MutableJson> {
+        return Schema.MutableJson.pipe(
+            Schema.decodeTo(Schema.toType(this.message), {
+                decode: SchemaFormat.attempt((value: Schema.MutableJson) => fromJson(this.#descriptor, value, { registry: this.#registry, ...read })),
+                encode: SchemaFormat.attempt((value: MessageShape<Desc>): Schema.MutableJson => toJson(this.#descriptor, value, { registry: this.#registry, ...write })),
+            }),
+        );
+    }
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const filesOf = (file: DescFile): readonly DescFile[] => [file, ...file.dependencies.flatMap(filesOf)];
-
-const registryOf = (descMessage: DescMessage, { registry }: ProtobufOptions, extra?: Registry) => createMutableRegistry(...new Set(filesOf(descMessage.file)), ...Array.fromNullishOr(registry), ...Array.fromNullishOr(extra));
 
 const pathKeys = Match.type<Path[number]>().pipe(
     Match.discriminatorsExhaustive('kind')({
@@ -52,38 +97,6 @@ const violations = Match.type<ValidationResult>().pipe(
     }),
 );
 
-const message = <Desc extends DescMessage>(descMessage: Desc, options: ProtobufOptions = {}): Schema.Codec<MessageShape<Desc>> => {
-    const declared = Schema.declare((value): value is MessageShape<Desc> => isMessage(value, descMessage), { identifier: descMessage.typeName });
-    return Option.fromUndefinedOr(options.validator).pipe(
-        Option.map(
-            Match.type<Validator | ValidatorOptions>().pipe(
-                Match.when({ validate: Predicate.isFunction }, (validator: Validator) => validator),
-                Match.orElse((given) => createValidator({ ...given, registry: registryOf(descMessage, options, given.registry) })),
-            ),
-        ),
-        Option.match({ onNone: () => declared, onSome: (validator) => declared.check(Schema.makeFilter((value) => violations(validator.validate(descMessage, value)))) }),
-    );
-};
-
-const ProtobufFormat = {
-    message,
-    schema: <Desc extends DescMessage>(descMessage: Desc, options: ProtobufOptions = {}): Schema.Codec<MessageShape<Desc>, Uint8Array> =>
-        Schema.Uint8Array.pipe(
-            Schema.decodeTo(message(descMessage, options), { decode: ConfluentCodec.tryTransform((bytes: Uint8Array) => fromBinary(descMessage, bytes, options.binaryReadOptions)), encode: ConfluentCodec.tryTransform((value: MessageShape<Desc>) => toBinary(descMessage, value, options.binaryWriteOptions)) }),
-        ),
-    json: <Desc extends DescMessage>(descMessage: Desc, options: ProtobufOptions = {}): Schema.Codec<MessageShape<Desc>, Schema.MutableJson> => {
-        const read = { ...options.jsonReadOptions, registry: registryOf(descMessage, options, options.jsonReadOptions?.registry) };
-        const write = { ...options.jsonWriteOptions, registry: registryOf(descMessage, options, options.jsonWriteOptions?.registry) };
-        return Schema.MutableJson.pipe(Schema.decodeTo(message(descMessage, options), { decode: ConfluentCodec.tryTransform((raw: Schema.MutableJson) => fromJson(descMessage, raw, read)), encode: ConfluentCodec.tryTransform((value: MessageShape<Desc>): Schema.MutableJson => toJson(descMessage, value, write)) }));
-    },
-    fileRegistry,
-    toSchemaInfo: (file: DescFile, options: ProtobufOptions = {}) => ConfluentCodec.toSchemaInfo(PROTOBUF_TYPE, Schema.Uint8ArrayFromBase64)(toBinary(FileDescriptorProtoSchema, file.proto), options),
-    codec: <Desc extends DescMessage>(descMessage: Desc, options: ProtobufOptions = {}) =>
-        Effect.try({ try: () => message(descMessage, options), catch: SchemaRegistryError.from({ _tag: 'Configuration' }, descMessage.typeName) }).pipe(
-            Effect.flatMap((validated) => ConfluentCodec.codec({ message: validated, Serializer: ProtobufSerializer, Deserializer: ProtobufDeserializer, options: { ...options, registry: registryOf(descMessage, options) } })),
-        ),
-};
-
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ProtobufFormat };
+export { ProtobufSchemaFormat };

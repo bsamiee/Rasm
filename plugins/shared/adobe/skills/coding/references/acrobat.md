@@ -7,7 +7,7 @@ Apple event `do script` of suite `CARO` runs JavaScript in Acrobat's SpiderMonke
 - Engine holds ES5 and arrow functions, so sources swc lowers for `firefox: '24'` run with no polyfill or AST rewrite
 - Engine lacks `let` and ExtendScript's `$`, `File`, and `reflect`
 - `do script` executes privileged with `this` naming the front document (or `Root` when none is open), and `global` properties persist across calls
-- Uncaught throws and syntax errors return Apple event error `-1708` with no text, so the envelope catches throws and reads `error.lineNumber`
+- Uncaught throws and syntax errors return Apple event error `-1708` with no text, so the envelope catches throws and reads `error.lineNumber`, which counts the first line of the script as 0
 - Passing `acrohelp` to any native method throws `HelpError` with `extMessage` listing `name: type` parameters (optional parameters in brackets)
 
 ## [02]-[DIALOG_MEMBRANE]

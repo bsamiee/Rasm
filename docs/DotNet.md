@@ -249,7 +249,7 @@ Settings in force that depart from SDK defaults, root props meaning `Directory.B
 |  [24]   | `Microsoft.Testing.Platform` runner                           | `global.json`     | `dotnet test` in MTP mode                    |
 |  [25]   | `DeterministicSourcePaths`                                    | Root props        | `/_/` source paths on every machine          |
 |  [26]   | `ProjectReference` `Private` `false` in libraries             | Root targets      | Compile-only references, no copied assembly  |
-|  [27]   | `UseRoslynCompilerCache`                                      | Root props        | Compiler outputs reused within each checkout |
+|  [27]   | `UseRoslynCompilerCache`                                      | Root props        | Compiler outputs reused by each user's builds |
 
 Facts the files cannot show:
 - `.globalconfig` keeps that exact name, which gives it global level 100 over package configs (`Rasm.RhinoCommon.globalconfig`)
@@ -299,7 +299,7 @@ Inference rules:
 - Project names are the `PackageId` of packable projects and the project file name of others
 - Configurations come from each project's `Configurations` property, lowercased (`-c debug`, `-c interface`, `-c xcode-asan`)
 - `NxPlatforms` names the systems that run a configuration, and every other system keeps its name on each row and ends its tasks
-- Task hashes hold every MSBuild file a project imports but `Directory.Packages.props`, its items, lock files, `dotnet --version`, and `DOTNET_ROOT`
+- Task hashes hold every MSBuild file a project imports but `Directory.Packages.props`, its items, lock files, and `dotnet --version`
 - Library builds and every `check` hash reference assemblies of referenced projects, so an edit inside a method body keeps their keys
 - Nx looks up a dependent whose references on disk give a cached key first, so an edit inside a method body builds its own project alone
 - Builds that copy references or native libraries, and packs, hash the sources of the projects below them
@@ -314,7 +314,7 @@ Inference rules:
 - Pack reuses the build with `NoBuild=true`, and format passes `--no-restore`
 - Build outputs hold output and publish folders, reference assemblies, application hosts, copied intermediate items and `NxOutput` files
 - Suites and benchmarks on macOS output their app bundle alone, with its signing stamps, as a build signs no file whose stamp stands
-- Other intermediates, compiler caches and NuGet's assets file stay in the checkout that wrote them
+- Other intermediates and NuGet's assets file stay in the checkout that wrote them
 - `build` runs one project directly, and the projects of one command as one generated solution in one MSBuild run, each after its dependencies
 - That solution states the configuration and platform of each project a run reaches, with `Build` off for projects outside it
 - Lone projects reaching another configuration build through such a solution too
@@ -335,8 +335,9 @@ Inference rules:
 - Projects stating `TestHost` or `BenchHost` keep that row where their SDK cannot target the host's framework
 - `MacOSHost.props` builds such a project as a library off macOS, so its row there holds the SDK's own framework
 - `clean` of a project removes `<ArtifactsPath>/*/<ArtifactsProjectName>`, every output type of that project, and its `test-host` results
-- `nx clean rasm -c cache` removes the compiler cache `ROSLYN_CACHE_PATH` names inside its checkout
-- `upgrade` removes that cache, as a moved compiler or analyzer changes every key, restores updated versions and rewrites their lock files
+- Compiler outputs sit in Roslyn's own folder of each user (`roslyn-cache`), keyed by content with no checkout path, so one checkout's compile serves the next
+- Projects a diagnostic suppressor applies to print its absolute paths, and Roslyn reuses such a result inside the checkout that stored it alone
+- `upgrade` restores updated versions and rewrites their lock files
 
 `upgrade` candidates per catalog row:
 - Prereleases count when published no earlier than the current pin, and labels holding a commit hash never count
@@ -371,7 +372,8 @@ Project kinds under `tests/` derive from names in `tests/Directory.Build.props`:
 - `tests/support/dotnet/Rasm.Testing` owns test scope and assertions, and `Rasm.Benchmarking` owns benchmark execution and profiles
 - `Rasm.Testing.Containers` owns image pins and shared server fixtures, and its cases hand out connection strings, buckets, and clients
 - Suites referencing a plug-in set `ReferenceOutputAssembly="false"`, `Private="false"`, and `OutputItemType="RhinoPlugIn"`
-- `ResolvePlugInBody="true"` on a plug-in `ProjectReference` references the plug-in's body assembly in place of its `.rhp` and copies the body's native package assets for the test's runtime identifier beside it
+- `ResolvePlugInBody="true"` on a plug-in `ProjectReference` references the plug-in's body assembly in place of its `.rhp`
+- That reference copies the body's native package assets for the suite's runtime identifier beside it
 
 Register `Fixtures` as an xunit assembly fixture and take resources inside the test body. `TakeAsync` registers result-aware settlement and `OwnAsync` registers async disposal. The test scope settles resources in reverse registration order and attempts every settlement after cancellation or failure. Use `Expect.FailedReason` for an expected reason and `Expect.Close` for a numerical tolerance with its units and norm chosen by the case. Build image expectations from an independent sample function through `PixelSamples` so the implementation under test cannot generate its own oracle.
 
@@ -379,16 +381,22 @@ Rhino host harness:
 - Harness kinds: in-process suite, in-process benchmark, and installed-app driver (`tests/e2e/rhino/`, `RhinoInProcess` false)
 - `RhinoHost.props` sets project defaults. `RhinoHost.targets` adds harness references in each C# inner build
 - Installed-app drivers use ordinary solution entries, direct SDK references and `NxTestPackage` for the plug-ins under test
-- Rhino.Inside boots the target framework form matching this OS, and on macOS in-process projects run on Rhino's bundled `dotnet`
+- Rhino.Inside boots the target framework form matching this OS, the plain form on macOS and Linux
+- In-process projects run on Rhino's bundled `dotnet` on macOS and on the .NET host `/etc/dotnet/install_location` names on Linux
 - In-process runs refuse output holding a copy of a Rhino assembly
 - Configurations are `Interface`, `Headless`, `Debug`, `guard-malloc`, and `xcode-asan` from root targets
-- `guard-malloc` and `xcode-asan` state macOS in `NxPlatforms`
+- `guard-malloc` and `xcode-asan` state macOS in `NxPlatforms`, and `Interface` states macOS and Windows
 - Suites default to `Interface` and benchmarks to `Headless`, and `Optimize` holds for `Interface` and `Headless` alone
+- Rhino on Linux opens headless documents alone, so every configuration runs it headless there and suites default to `Headless`
+- Rhino on Linux runs in-process suites that reference no plug-in, licensed by `RHINO_TOKEN`, and benchmarks stay on macOS
+- Suites on Linux filter out tests with trait `UnsupportedOSPlatformAttribute=Linux`, which marks what Rhino cannot run there
+- Builds on Linux keep no runtime identifier, so locks hold no Linux target
 - `Interface`, `Headless`, and `guard-malloc` build workspace libraries as `Release`, and host modes share one build of each library
 - `Headless` suites filter out tests with trait `RhinoMode=Interface`, and `Interface` benchmarks run `--anyCategories Interface`
 - `xcode-asan` and `guard-malloc` insert their runtime libraries through `DYLD_INSERT_LIBRARIES` on macOS
-- `RhinoHost.props` alone resolves `RhinoApplication`: `~/Applications`, then `/Applications`, `Rhino <major>.app`, or the Windows registry
-- Hosts require the same major as `RhinoSdkLine` and a build at least as recent as its lower bound
+- `RhinoHost.props` alone resolves `RhinoApplication`: `Rhino <major>.app` in `~/Applications`, then `/Applications`, or the Windows registry
+- `RhinoApplication` on Linux is `/usr/lib/rhino3d`, the folder of McNeel's `rhino3d` package
+- Hosts require the same major as `RhinoSdkLine` and a build of its lower bound's day or later, as revisions count per platform
 - Hosted projects compile against SDK packages
 - In-process `net10.0` builds take `System.Drawing.Common` from `RhinoMacAssemblies`, as NuGet's assembly supports Windows alone
 - Launchers on macOS pass the account's Application Support folder in `HOST_APPLICATION_SUPPORT` before moving `HOME`

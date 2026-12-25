@@ -1,6 +1,6 @@
 # [INFRASTRUCTURE]
 
-Forge describes the machines and their services. The [cloud program](../infra/cloud.ts) reads the standalone Forge flake selected by [the lock](../flake.lock) and manages the fleet and application resources in Pulumi Cloud. The [repository definitions](../infra/repositories.ts) hold every repository's settings, environments, variables and secret names.
+Forge describes the machines and their services. The [cloud program](../infra/cloud-resources.ts) reads the standalone Forge flake selected by [the lock](../flake.lock) and manages the fleet and application resources in Pulumi Cloud. The [repository definitions](../infra/repositories.ts) hold every repository's settings, environments, variables and secret names.
 
 ## [01]-[CLOUD]
 
@@ -18,9 +18,9 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 - Google's trust condition binds the immutable repository ID, and service accounts bind individual environments
 - 1Password holds each secret as item `<NAME>` with field `token`. Applies read every named item in one `op inject` call
 - Applies write those values to Doppler configs and GitHub environment secrets, and Doppler syncs `release` to its GitHub environment
-- Applies write Boat's account state through the Boat CLI: environment `rasm` with each value sandboxes read, the telemetry endpoint and runner access
+- Applies write Boat's account state: one environment per repository with sandboxes, the telemetry endpoint and runner access
 - Deploys typed on a machine with sandboxes run in their checkout's sandbox, which receives its caller's `DOPPLER_TOKEN` and `GOOGLE_CREDENTIALS`
-- Forge's `google <account>` wrapper sets `GOOGLE_CREDENTIALS` to that account's sign-in for the command it runs
+- On a Forge machine, run `google <account> nx <target> @rasm/infra`, as that wrapper sets `GOOGLE_CREDENTIALS` to one account's sign-in
 - Previews read no item, so a changed value first shows in an apply
 - To rotate a secret, edit its item and deploy. To add one, also add its name to the repository definitions
 - `nx deploy <project>` selects production on the default branch, unpushed commits included, and preview elsewhere
@@ -40,6 +40,8 @@ First apply runs locally with `nx deploy @rasm/infra`. The command creates or se
 - T3 Code tunnels previews from the engine host's loopback
 - Containers use the engine's default log driver
 - Apps state CPU and memory as `limits` and shutdown time as `gracefulShutdownTimeout` in their hosting config
+- Containers keep each SQLite, key-value, queue, workflow and Durable Object binding in one SQLite file on a volume of its own
+- `Images` bindings and `infrequentAccess` rules need Cloudflare, so an app declaring either fails before its image builds
 - Packages declaring a Docker client and .NET projects resolving `Testcontainers` hold `containers` in `metadata.channels`
 - `containers` opens its channel to each suite and benchmark such a project runs
 - Suites with the channel run on their engine's machine, where its socket, mapped ports and bind paths resolve
@@ -80,13 +82,14 @@ Each host runs an OpenTelemetry Collector on loopback, the one endpoint `OTEL_EX
 - Derby's Nx cache removes the results read longest ago when they outgrow the free disk space
 - Machines reach that cache at `nx-cache` directly, and GitHub runners at `nx-cache-ci` through Cloudflare, as some cannot connect to Derby's provider
 - Cloudflare refuses entries above 100 MB, which `nx-cache` accepts
-- Reads of the Nx cache take no token. Writes take `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN`, and Nx uploads nothing without it
+- Reads of the Nx cache take no token. Writes take `NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN`, which Linux hosts and sandboxes hold, and Nx uploads nothing without it
 - Compilers, clang-tidy and vcpkg share results at `compiler-cache` on Derby's disk, behind every machine's own disk cache
-- Reads of `compiler-cache` take no token, writes take the Nx cache token as `SCCACHE_WEBDAV_PASSWORD`, and results leave 14 days after upload
+- Reads of `compiler-cache` take no token, writes take the Nx cache token as `SCCACHE_WEBDAV_PASSWORD`, and results leave 3 days after their last read
 - Machines key compiles alike: Rust profiles set `trim-paths = "all"`, and Linux builders name Cargo's home `/usr/local/cargo`
-- Each compiling shell names Cargo's home, its Rust toolchain and the checkout root as sccache base directories
-- Repositories share Rust results with Rasm once their profiles, `rustflags`, Forge pin and Cargo `build-dir` below the checkout root equal Rasm's
-- Boat sandboxes read these caches without a secret, the base builder included. Members write with the token the Boat environment `rasm` holds
+- Compiling shells name Cargo's home, Rust toolchain and checkout root as sccache base directories, and Forge's sccache adds the build folder
+- Repositories share Rust results with Rasm once their profiles, `rustflags` and Forge pin equal Rasm's, wherever each keeps its `build-dir`
+- `--message-format` leaves the keys of dependencies equal, as rustc prints no lint of a crate under `--cap-lints allow`
+- Boat sandboxes read these caches without a secret, the base builder included. Members write with the token their Boat environment holds
 - Objects from the former writer need separate accounting because they predate the niks3 database. R2 aborts incomplete multipart uploads
 
 ## [05]-[GOOGLE_CLOUD]

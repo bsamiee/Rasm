@@ -16,26 +16,28 @@
         "./app": "./app.ts",
         "./auth/current-user": "./auth/current-user.ts",
         "./auth/identity": "./auth/identity.ts",
+        "./auth/require-allowed": "./auth/require-allowed.ts",
+        "./auth/require-signed-in": "./auth/require-signed-in.ts",
         "./auth/session": "./auth/session.ts",
         "./cloudflare/worker": "./cloudflare/worker.ts",
-        "./cloudflare/worker-config.node": "./cloudflare/worker-config.node.ts",
         "./cloudflare/workers-kv": "./cloudflare/workers-kv.ts",
         "./deploy/cloudflare.node": "./deploy/cloudflare.node.ts",
-        "./deploy/container.node": "./deploy/container.node.ts",
+        "./deploy/container-spec.node": "./deploy/container-spec.node.ts",
         "./deploy/docker.node": "./deploy/docker.node.ts",
-        "./deploy/r2-bucket-rules.node": "./deploy/r2-bucket-rules.node.ts",
-        "./deploy/r2-credentials.node": "./deploy/r2-credentials.node.ts",
+        "./deploy/create-account-token.node": "./deploy/create-account-token.node.ts",
+        "./deploy/create-r2-bucket-rules.node": "./deploy/create-r2-bucket-rules.node.ts",
+        "./deploy/create-r2-credentials.node": "./deploy/create-r2-credentials.node.ts",
         "./errors": "./errors.ts",
+        "./host": "./host.ts",
         "./html/hydrate": "./html/hydrate.ts",
         "./html/renderer": "./html/renderer.ts",
-        "./mount": "./mount.ts",
-        "./server": {
-            "workerd": "./server/worker.ts",
-            "default": "./server/node.ts"
+        "./html/routes": "./html/routes.ts",
+        "./serve": {
+            "workerd": "./serve.worker.ts",
+            "default": "./serve.node.ts"
         },
-        "./vite/asset-headers.node": "./vite/asset-headers.node.ts",
-        "./vite/node-server.node": "./vite/node-server.node.ts",
-        "./vite/site-assets.node": "./vite/site-assets.node.ts",
+        "./vite/hosted-app.node": "./vite/hosted-app.node.ts",
+        "./vite/site-icons.node": "./vite/site-icons.node.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
@@ -48,6 +50,7 @@
     "devDependencies": {
         "@cloudflare/build-output-utils": "catalog:",
         "@cloudflare/config": "catalog:",
+        "@cloudflare/vite-plugin": "catalog:",
         "@cloudflare/workers-types": "catalog:",
         "@effect/platform-cloudflare": "catalog:",
         "@effect/platform-node": "catalog:",
@@ -68,6 +71,7 @@
     "peerDependencies": {
         "@cloudflare/build-output-utils": "catalog:peers",
         "@cloudflare/config": "catalog:peers",
+        "@cloudflare/vite-plugin": "catalog:peers",
         "@cloudflare/workers-types": "catalog:peers",
         "@effect/platform-cloudflare": "catalog:peers",
         "@effect/platform-node": "catalog:peers",
@@ -89,6 +93,9 @@
             "optional": true
         },
         "@cloudflare/config": {
+            "optional": true
+        },
+        "@cloudflare/vite-plugin": {
             "optional": true
         },
         "@cloudflare/workers-types": {

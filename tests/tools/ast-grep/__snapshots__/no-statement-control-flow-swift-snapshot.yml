@@ -1,0 +1,48 @@
+id: no-statement-control-flow-swift
+snapshots:
+    func close() { for panel in panels { panel.close() } }:
+        labels:
+            - source: for panel in panels { panel.close() }
+              style: primary
+              start: 15
+              end: 52
+    func close() { guard isOpen else { return }; panel.close() }:
+        labels:
+            - source: guard isOpen else { return }
+              style: primary
+              start: 15
+              end: 43
+    func close() { if isOpen { panel.close() } }:
+        labels:
+            - source: if isOpen { panel.close() }
+              style: primary
+              start: 15
+              end: 42
+    'func close() { switch isOpen { case true: panel.close(); case false: panel.open() } }':
+        labels:
+            - source: 'switch isOpen { case true: panel.close(); case false: panel.open() }'
+              style: primary
+              start: 15
+              end: 83
+            - source: "true"
+              style: secondary
+              start: 36
+              end: 40
+            - source: "true"
+              style: secondary
+              start: 36
+              end: 40
+            - source: "true"
+              style: secondary
+              start: 36
+              end: 40
+            - source: 'case true: panel.close();'
+              style: secondary
+              start: 31
+              end: 56
+    func run() async { do throws(Refused) { for case let page? in [page] { try await send(page) } } catch { log(error) } }:
+        labels:
+            - source: for case let page? in [page] { try await send(page) }
+              style: primary
+              start: 40
+              end: 93

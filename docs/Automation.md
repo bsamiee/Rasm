@@ -4,7 +4,7 @@ Rasad and Atelier read and drive macOS applications through Accessibility action
 
 ## [01]-[PARTS]
 
-Rasad and Atelier share an automation server. Each product supplies an entry point and instructions, passing its application scripts, object renders, logs and interface descriptions to `AutomationTools.layer`.
+Rasad and Atelier share an automation server. Each product supplies an entry point and instructions, passing its application scripts, object renders, logs and interface descriptions to `AutomationToolkit.layer`.
 
 Atelier claims the `com.adobe.` bundle prefix through `AutomationServerClaim` in `Info.plist` and drives matching applications alone. Rasad lists them with the server that owns them (`drivenBy`), refuses to open them and drives every other application.
 
@@ -40,7 +40,7 @@ Opening Rasad or Atelier starts both processes:
 Tool calls take the same path in both products:
 1. Agent calls a tool, for example `act`, over MCP
 2. Tool code in `libs/typescript/ai/automation-tools` decides what to do
-3. Tool sends a request to the Swift server through `libs/typescript/macos/automation/client.node.ts`
+3. Tool sends a request to the Swift server through `libs/typescript/macos/automation/client.ts`
 4. `AutomationRequest` in `libs/swift/macos/Automation/Server/AutomationServer.swift` decodes and dispatches the request
 5. `Automation` reads or drives the application and replies
 6. Tool returns structured results omitting locators, element tags, and empty defaults, flattening plain labels and scalars, captures as image blocks
@@ -49,7 +49,7 @@ Swift pushes changes to installed applications, running instances, application e
 
 ## [03]-[REQUESTS]
 
-[AutomationClient](../libs/typescript/macos/automation/client.node.ts) declares every request. Each line holds a JSON message, and a request returns one result or a stream of chunks:
+[AutomationRpcs](../libs/typescript/macos/automation/rpcs.ts) declares every request. Each line holds a JSON message, and a request returns one result or a stream of chunks:
 - Swift encodes variants with `_tag` and failures with `$error`, and the client keeps nested causes and each attempted input route in order
 - Sessions track one running instance each, serialize window, dialog and control updates and read back once notifications settle
 - Accessibility workers batch reads and order requests by priority, and a new sheet interrupts a walk through its parent
@@ -82,7 +82,7 @@ Target and attachment decide what an agent hears.
 - Active observation sets `AXManualAccessibility` where an application accepts it, and passive observation clears it
 - Other attached instances use passive observation, which registers Accessibility notifications for window, sheet, and drawer creation
 - Passive sessions read a window when the window server reports it, which is how they see a new dialog
-- `Watches` in `target.ts` holds one watch per attached running instance, switches its mode as handles change, and releases it when unattached
+- `target-watches.ts` holds one watch per attached running instance, switches its mode as handles change, and releases it when unattached
 - Failed watches reach every handle attaching the instance as a notice
 
 Notices reaching a handle depend on its target and attachments:
@@ -100,7 +100,7 @@ Dialogs in an attached application other than the target name `applications open
 `act` sends a step to the selected application and returns the evidence it received:
 - Select an Accessibility action when available. For canvas input, pass the `image` ID returned by `view` as `space`. Use `in` to select a window
 - `act`, `view` rectangles, and `inspect` point queries share the same pixel transform. Set `space: "screen"` for absolute screen points
-- Image points fail with `StaleImage` once their window moves, resizes, or closes, and an omitted `space` takes the window's latest image
+- Image points fail with `StaleImage` once their window moves, resizes, or closes, and an omitted `space` takes the last image of the whole window, else the newest rectangle of it
 - `inspect` with `at: [x, y]` reports role, attributes, and actions of the Accessibility hit, and `act` takes its session reference
 - Set `through: "window"` to exclude temporary window promotion. Set `from: "focused"` to request it when the target needs local focus
 - Background focus, chrome buttons, `Cmd+<key>`, and Chromium `contenteditable` route through `InputRoute.withActivation` or keyboard entry
@@ -137,8 +137,8 @@ Input can stop before delivery when it would interfere with another action.
 
 Events pass from a running instance to each interested handle:
 1. `ApplicationSession` turns Accessibility, window server, process, and report folder changes into an `InstanceEvent`
-2. Swift pushes each event, and `client.node.ts` publishes it on `changes`
-3. `handle/notices.ts` filters events per handle into notices without `sequence` or `at`, while `inspect` and `act` return each event's `change`
+2. Swift pushes each event, and `client.ts` publishes it on `changes`
+3. `notices.ts` filters events per handle into notices without `sequence` or `at`, while `inspect` and `act` return each event's `change`
 4. `server.ts` queues notices on the handle and drains them to the next shared-handle call that answers
 
 ## [08]-[CHANGES]
@@ -146,7 +146,7 @@ Events pass from a running instance to each interested handle:
 Changes go to the behavior's owner, and behavior both products share stays in `libs/`:
 - Reads, inputs, and captures -> `libs/swift/macos/Automation`
 - Tool behavior or text -> `libs/typescript/ai/automation-tools`
-- Which events become notices -> `handle/notices.ts`, and when notices reach an agent -> `libs/typescript/ai/mcp/server.ts`
-- New request field -> Swift request in `AutomationServer.swift`, TypeScript request in `client.node.ts`, and the tool, in one commit
-- Failure reasons pair a case in `AutomationError.swift` with an `ACTIONABLE` suggestion in `errors.ts` and a next call in `tools.ts`
+- Which events become notices -> `notices.ts` in `libs/typescript/ai/automation-tools`, and when notices reach an agent -> `libs/typescript/ai/mcp/server.ts`
+- New request field -> Swift request in `AutomationServer.swift`, TypeScript request in `rpcs.ts`, and the tool, in one commit
+- Failure reasons pair a case in `AutomationError.swift` with a `SEVERITY` row of the same name in `errors.ts` and a next call in `tools.ts`
 - Adobe-only behavior -> `products/apps/adobe/atelier/server`

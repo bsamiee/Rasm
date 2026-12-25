@@ -1,6 +1,7 @@
 import { layer } from '@effect/vitest';
-import { Illustrator } from '@rasm/illustrator/scripting/application';
-import { hostRequire } from '@rasm/testing/adobe/host-require';
+import { Illustrator } from '@rasm/illustrator/application';
+import { fakeRequire } from '@rasm/testing-adobe/fake-require';
+import { fakeUxpHost } from '@rasm/testing-adobe/fake-uxp-host';
 import { Context, Effect, Layer } from 'effect';
 import { vi } from 'vitest';
 
@@ -40,13 +41,14 @@ class FakeIllustrator extends Context.Service<FakeIllustrator>()('@rasm/test-ill
                 this.selectedTool = name;
             },
         };
-        vi.stubGlobal('require', hostRequire({ illustrator: { app } }));
+        vi.stubGlobal('require', fakeRequire({ illustrator: { app } }));
         vi.stubGlobal('UserInteractionLevel', { DONTDISPLAYALERTS: 'silent' });
         vi.stubGlobal('ImageCaptureOptions', Object);
         return { app, documents };
     }),
 }) {
-    static readonly suite = layer(Layer.effect(Illustrator, Illustrator.make).pipe(Layer.provideMerge(Layer.effect(this, this.make))), { buildPerTest: true });
+    static readonly layer: Layer.Layer<Illustrator | FakeIllustrator, Layer.Error<typeof Illustrator.layer>> = Illustrator.layer.pipe(Layer.provideMerge(Layer.merge(Layer.effect(this, this.make), fakeUxpHost)));
+    static readonly suite = layer(this.layer, { buildPerTest: true });
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

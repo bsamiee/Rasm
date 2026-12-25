@@ -1,48 +1,16 @@
-import { events } from '@rasm/indesign/events';
-import { render } from '@rasm/indesign/render';
-import { InDesign } from '@rasm/indesign/scripting/application';
-import { Controls } from '@rasm/indesign/workspace/controls';
-import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
+import { InDesign } from '@rasm/indesign/application';
+import { InDesignInterface } from '@rasm/indesign/interface';
+import { InDesignTools } from '@rasm/indesign/tools';
 import { PeerTools } from '@rasm/mcp/protocol/peer-tools';
-import { ObjectModelError } from '@rasm/object-model/errors';
-import { UxpHost } from '@rasm/uxp/host';
-import { UxpPeer } from '@rasm/uxp/peer';
+import { UxpLink } from '@rasm/uxp/link';
 import { UxpPlugin } from '@rasm/uxp/plugin';
-import { Effect, Layer, Option, Result, Schema, Semaphore, Stream, Struct } from 'effect';
-import { InDesignTools } from '#/tools';
+import { Effect, Layer } from 'effect';
 import { typesetting } from '#/typesetting';
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const permit = Semaphore.makeUnsafe(1);
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-const decodeApplication = Schema.decodeUnknownEffect(UxpHost.Application);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const scripting = Semaphore.takeScoped(permit, 1).pipe(Effect.andThen(InDesign.suppressDialogs), Effect.asVoid);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const described = InterfaceDescription.serve(InterfaceDescription.merge(InterfaceDescription.fromToolbar(Controls.toolbar), Controls.workspace));
+const tools = PeerTools.toLayer(InDesignTools, { descriptions: { call: 'atelier://object-model/indesign/{name} lists its parameters' } }).pipe(Layer.provide(InDesignTools.layer));
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-UxpPlugin.serve({
-    layer: Layer.effect(InDesign, InDesign.make),
-    connect: (manifest) =>
-        UxpPeer.connect(manifest, {
-            application: InDesign.use(({ app }) => Effect.tryPromise({ try: () => app.fullName, catch: ObjectModelError.refused('application fullName') })).pipe(Effect.flatMap(decodeApplication), Effect.map(Struct.get('url'))),
-            protocol: [UxpPeer.Render.bind((target) => UxpHost.renderFile((file) => render(target, file.nativePath))), [InterfaceDescription.Rpcs, described.handlers], [PeerTools.Rpcs, InDesignTools]],
-            events: Stream.merge(
-                events(({ app, Document }) => [app, [Document.AFTER_OPEN, Document.AFTER_SAVE, Document.BEFORE_CLOSE]]).pipe(
-                    Stream.filterMap(({ eventType, target }) => (InDesign.document(target) ? Result.succeed({ name: eventType, target: Option.some(target.toSpecifier()), detail: Option.none() }) : Result.failVoid)),
-                ),
-                described.pointer,
-            ),
-            dialogs: scripting,
-        }),
-    panels: { typesetting: typesetting(scripting) },
-}).pipe(Effect.runFork);
+UxpPlugin.serve(Layer.provideMerge(UxpLink.layer({ protocols: [InDesignInterface.protocol(), { group: PeerTools.Rpcs, handlers: tools }] }), InDesign.layer), { panels: { typesetting } }).pipe(Effect.runFork);

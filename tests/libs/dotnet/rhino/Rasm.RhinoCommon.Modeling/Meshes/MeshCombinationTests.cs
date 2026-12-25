@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Modeling.Meshes;
 using Xunit;
 
@@ -7,6 +9,7 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Meshes;
 
 public sealed class MeshCombinationTests {
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task QuadRemeshOfTwoDisconnectedBlocksRetainsBothPlanarRegions() {
         using Mesh first = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 4), new Interval(0, 3), 1, 1);
         using Mesh second = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(10, 13), new Interval(0, 2), 1, 1);

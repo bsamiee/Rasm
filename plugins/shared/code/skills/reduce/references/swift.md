@@ -144,11 +144,12 @@ Swift states a concept once through its type: synthesis and attached macros writ
 [NAMES]:
 - Initializers: `init` overloads, failable `init?`, and `init(_:) throws(E)` replace builders returning `Self`, as each type is its own constructor
 - Labels: argument labels state each parameter's role (`events(of:)`, `events(of:eventMask:)`), and base names join no preposition or noun
-- Nested types: parts of a type nest under it (`FileError.Reason`, `Download.Phase`), and one exported name holds them
+- Nested types: parts of a type nest under it (`Download.Phase`, `Cart.Line`), and one exported name holds them
 - Implicit members: static members and cases read as `.name` where the type is known, and types need no global constant beside them
 
 [SYNTHESIS]:
 - Memberwise: structs take an `init` over stored fields at `internal` or narrower, and an `init` in an extension keeps it
+- Limits: clamps and refusals of a removed `init` or decoder move to each field's type or reader, as a synthesized one stores what a file holds
 - Codable: synthesized coders read `CodingKeys`, with raw values holding wire names apart from field names and a case subset leaving fields out
 - Strategies: `keyEncodingStrategy` and `keyDecodingStrategy` convert every key a coder writes, in place of a raw value per key
 - Conformances: `Equatable`, `Hashable`, `Comparable` for enums, and `CaseIterable.allCases` synthesize on a type or its extension in the same file

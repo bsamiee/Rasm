@@ -1,0 +1,27 @@
+/* --- [MOTION] ----------------------------------------------------------------------- */
+
+@layer motion {
+    ::view-transition { pointer-events: none; }
+
+    ::view-transition-group(*) { animation-duration: var(--motion-spatial-duration); animation-timing-function: var(--motion-spatial-easing); }
+
+    ::view-transition-old(*), ::view-transition-new(*) { animation-duration: var(--motion-effects-duration); animation-timing-function: linear; }
+
+    ::view-transition-group(.container-transform) { overflow: clip; animation-duration: var(--motion-spatial-slow-duration); animation-timing-function: var(--motion-spatial-slow-easing); }
+
+    ::view-transition-old(.container-transform), ::view-transition-new(.container-transform) { inline-size: 100%; block-size: 100%; object-fit: cover; }
+
+    :root:active-view-transition-type(backward) { --transition-direction: -1; }
+
+    ::view-transition-old(.shared-axis) { animation: shared-axis var(--motion-spatial) both, fade var(--motion-effects) both; }
+
+    ::view-transition-new(.shared-axis) { --shared-axis-side: 1; animation: shared-axis var(--motion-spatial) reverse both, fade var(--motion-effects) reverse both; }
+
+    ::view-transition-old(.fade-through) { animation: fade var(--motion-effects-fast) both; }
+
+    ::view-transition-new(.fade-through) { animation: fade var(--motion-effects) var(--motion-effects-fast-duration) reverse both; }
+
+    @keyframes shared-axis { 100% { translate: calc(var(--shared-axis-side, -1) * var(--transition-direction, 1) * var(--inline-direction, 1) * var(--shared-axis-travel, 25%)) 0; } }
+
+    @keyframes fade { 100% { opacity: 0; } }
+}

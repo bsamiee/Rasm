@@ -111,8 +111,8 @@ private struct Library: Codable, Equatable, Sendable {
                 let compile = portableOptions(options + math + optimization + debug)
                 let link = portableOptions(options + recordSources)
                 return try await assemble(
-                    from: previous, driver: driver, probe: resolved.cached, invocation: toolchain + ["--"] + compile + ["--"] + configuration.map(portablePath),
-                    resources: resolved.resources, compiling: compile, linking: link, environment: toolEnvironment, manifest: manifest)
+                    from: previous, driver: driver, probe: resolved.cached, invocation: toolchain + ["--"] + compile + ["--"] + configuration.map(portablePath), resources: resolved.resources,
+                    compiling: compile, linking: link, environment: toolEnvironment, manifest: manifest)
             }()
         case nil: false
         }
@@ -183,8 +183,8 @@ private struct Library: Codable, Equatable, Sendable {
     }
 
     private func assemble(
-        from previous: Library?, driver: Data, probe: Library.Probe?, invocation: [String], resources: String, compiling compile: [String], linking link: [String],
-        environment: Environment, manifest: URL
+        from previous: Library?, driver: Data, probe: Library.Probe?, invocation: [String], resources: String, compiling compile: [String], linking link: [String], environment: Environment,
+        manifest: URL
     ) async throws(CompilerError) -> Bool {
         let manager = FileManager.default
         let configurationKeys = configuration.map(portablePath)
@@ -327,11 +327,7 @@ private struct Library: Codable, Equatable, Sendable {
     }
 
     private func existingDigest(_ url: URL) throws(CompilerError) -> Data? {
-        do {
-            return Data(SHA256.hash(data: try Data(contentsOf: url, options: .mappedIfSafe)))
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-            return nil
-        } catch {
+        do { return Data(SHA256.hash(data: try Data(contentsOf: url, options: .mappedIfSafe))) } catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil } catch {
             throw .underlying(error)
         }
     }

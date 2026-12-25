@@ -5,7 +5,7 @@ import { Scheme } from '#/signing/scheme';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Stripe = Endpoint.make({
-    protocol: Scheme.stripe,
+    scheme: Scheme.hmac('stripe-signature', { label: 'v1', timestamp: { entry: 't' } }),
     payload: Schema.Struct({
         ...Struct.Record(['id', 'type'], Schema.NonEmptyString),
         object: Schema.Literal('event'),

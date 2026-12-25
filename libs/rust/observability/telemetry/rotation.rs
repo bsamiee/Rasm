@@ -24,9 +24,9 @@ pub struct Age(SignedDuration);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rotation {
-    pub bytes: NonZero<u64> = NonZero::new(8 << 20).unwrap(),
-    pub age: Age = Age::try_new(SignedDuration::from_hours(24)).ok().unwrap(),
-    pub files: NonZero<usize> = NonZero::new(7).unwrap(),
+    pub bytes: Option<NonZero<u64>> = NonZero::new(8 << 20),
+    pub age: Option<Age> = Age::try_new(SignedDuration::from_hours(24)).ok(),
+    pub files: Option<NonZero<usize>> = NonZero::new(7),
 }
 
 #[derive(Debug)]
@@ -38,13 +38,12 @@ pub struct RotatingFile {
 }
 
 impl RotatingFile {
-    pub fn open(directory: &Utf8Path, program: &str, rotation: Rotation) -> io::Result<Self> {
-        fs_err::create_dir_all(directory)?;
-        let path = directory.join(format!("{program}.log"));
+    pub fn open(path: Utf8PathBuf, rotation: Rotation) -> io::Result<Self> {
+        path.parent().map(fs_err::create_dir_all).transpose()?;
         let mut lock = None;
         let active = locked(&path, &mut lock, || {
             let active = opened(&path, None)?;
-            retained(&path, rotation.files.get(), rotation.age, Timestamp::now())?;
+            retained(&path, rotation, 0, Timestamp::now())?;
             Ok(active)
         })?;
         Ok(Self { path, rotation, lock, active })
@@ -75,13 +74,10 @@ impl Write for RotatingFile {
             };
 
             let len = metadata.len();
-            let exceeded = len.saturating_add(buf.len().saturating_cast()) > rotation.bytes.get();
-            (len > 0 && (exceeded || active_age(&metadata, now)? >= *rotation.age))
+            let exceeded = len.saturating_add(buf.len().saturating_cast()) > rotation.bytes.map_or(u64::MAX, NonZero::get);
+            (len > 0 && (exceeded || active_age(&metadata, now)? >= rotation.age.map_or(SignedDuration::MAX, Age::into_inner)))
                 .then(|| {
-                    retained(path, rotation.files.get() - 1, rotation.age, now)?
-                        .into_iter()
-                        .rev()
-                        .try_for_each(|(index, archive)| fs_err::rename(archive, path.with_added_extension((index + 1).to_string())))?;
+                    retained(path, *rotation, 1, now)?.into_iter().rev().try_for_each(|(index, archive)| fs_err::rename(archive, path.with_added_extension((index + 1).to_string())))?;
                     fs_err::rename(&*path, path.with_added_extension("1"))?;
                     *active = opened(path, Some(now))?;
                     Ok::<_, io::Error>(())
@@ -110,8 +106,8 @@ fn locked<T>(path: &Utf8Path, lock: &mut Option<File>, operation: impl FnOnce() 
         Ok(()) => *lock = Some(held),
         Err(source) => {
             drop(held);
-            let reported = writeln!(io::stderr().lock(), "closed log lock {path} after unlock failure: {}", Report::new(&source));
-            reported.unwrap_or_else(|stderr| tracing::warn!(path = %path, error = %Report::new(&source), stderr = %Report::new(&stderr), "closed log lock after unlock failure"));
+            let reported = writeln!(io::stderr().lock(), "closed file lock {path} after unlock failure: {}", Report::new(&source));
+            reported.unwrap_or_else(|stderr| tracing::warn!(path = %path, error = %Report::new(&source), stderr = %Report::new(&stderr), "closed file lock after unlock failure"));
         }
     }
     result
@@ -137,9 +133,10 @@ fn inode(metadata: &Metadata) -> FileId { FileId::new_inode(metadata.dev(), meta
 
 // --- [RETENTION]
 
-fn retained(path: &Utf8Path, count: usize, rotation_age: Age, now: Timestamp) -> io::Result<BTreeMap<usize, PathBuf>> {
+fn retained(path: &Utf8Path, rotation: Rotation, shift: usize, now: Timestamp) -> io::Result<BTreeMap<usize, PathBuf>> {
     let directory = path.parent().filter(|directory| !directory.as_str().is_empty()).unwrap_or_else(|| Utf8Path::new("."));
     let prefix = format!("{}.", path.file_name().ok_or(io::ErrorKind::InvalidFilename)?);
+    let (files, limit) = (rotation.files.map_or(usize::MAX, NonZero::get), rotation.age.map_or(SignedDuration::MAX, Age::into_inner));
     fs_err::read_dir(directory)?
         .map(|entry| {
             let entry = entry?;
@@ -150,7 +147,7 @@ fn retained(path: &Utf8Path, count: usize, rotation_age: Age, now: Timestamp) ->
                 outcome => outcome.map_err(|source| io::Error::new(io::ErrorKind::InvalidData, source))?,
             };
             match index {
-                Some(index) if index <= count && age(entry.metadata()?.modified()?, now)? < *rotation_age => Ok(Some((index, entry.path()))),
+                Some(index) if index.saturating_add(shift) <= files && age(entry.metadata()?.modified()?, now)? < limit => Ok(Some((index, entry.path()))),
                 Some(_) => fs_err::remove_file(entry.path()).map(|()| None),
                 None => Ok(None),
             }

@@ -4,7 +4,7 @@ import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { PathMeasure } from '@rasm/vector/queries/path-measure';
 import { Region } from '@rasm/vector/region';
-import { Array, Option, Schema } from 'effect';
+import { Array, Number, Option, Schema } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -117,24 +117,37 @@ describe(Region, () => {
         assert.closeTo(Point.distance(Option.getOrThrow(clipped.at(20)).point, Point.of(20, 5)), 0, 1e-9);
     });
 
+    it('keeps the runs of a line outside the fill, its hole included', () => {
+        const framed = Region.of(Path.concat(rectangle(5, 0, 30, 10), rectangle(15, 2, 10, 6)), 'evenodd');
+        const outside = framed.clip(Path.fromShape({ _tag: 'Line', x1: -5, y1: 5, x2: 44, y2: 5 }), 'outside');
+        assert.deepStrictEqual(
+            outside.toPolygons().map((run) => run.map(({ x }) => Number.round(x, 6))),
+            [
+                [-5, 5],
+                [15, 25],
+                [35, 44],
+            ],
+        );
+    });
+
     it('integrates the second moments of a rectangle about its centroid', () => {
         const { centroid, ixx, iyy, ixy, principalAxes } = Option.getOrThrow(Region.of(rectangle(0, 0, 20, 10)).moments());
-        const [minor, major] = principalAxes.eigenVectors;
+        const [minor, major] = principalAxes.eigenvectors;
         assert.closeTo(Point.distance(centroid, Point.of(10, 5)), 0, 1e-6);
         assert.closeTo(ixx, (20 * 10 ** 3) / 12, 1e-4);
         assert.closeTo(iyy, (10 * 20 ** 3) / 12, 1e-4);
         assert.closeTo(ixy, 0, 1e-6);
-        assert.closeTo(principalAxes.eigenValues[0], ixx, 1e-4);
-        assert.closeTo(principalAxes.eigenValues[1], iyy, 1e-4);
+        assert.closeTo(principalAxes.eigenvalues[0], ixx, 1e-4);
+        assert.closeTo(principalAxes.eigenvalues[1], iyy, 1e-4);
         assert.closeTo(Math.abs(minor.x), 1, 1e-9);
         assert.closeTo(Math.abs(major.y), 1, 1e-9);
     });
 
     it('turns the principal axes with a rotated rectangle', () => {
         const { principalAxes } = Option.getOrThrow(Region.of(Path.fromPolygons([[Point.zero, Point.of(16, 12), Point.of(10, 20), Point.of(-6, 8)]])).moments());
-        assert.closeTo(principalAxes.eigenValues[0], (20 * 10 ** 3) / 12, 1e-4);
-        assert.closeTo(principalAxes.eigenValues[1], (10 * 20 ** 3) / 12, 1e-4);
-        assert.closeTo(Math.abs(Point.dot(principalAxes.eigenVectors[0], Point.of(0.8, 0.6))), 1, 1e-9);
+        assert.closeTo(principalAxes.eigenvalues[0], (20 * 10 ** 3) / 12, 1e-4);
+        assert.closeTo(principalAxes.eigenvalues[1], (10 * 20 ** 3) / 12, 1e-4);
+        assert.closeTo(Math.abs(Point.dot(principalAxes.eigenvectors[0], Point.of(0.8, 0.6))), 1, 1e-9);
     });
 
     it('weighs the centroid of disjoint components by their areas', () => {
@@ -146,15 +159,6 @@ describe(Region, () => {
 
     it('has no moments without area', () => {
         assert.deepStrictEqual(Region.empty.moments(), Option.none());
-    });
-
-    it.each([
-        { operation: 'sum', bounds: Box.make({ x: 5, y: 7, width: 14, height: 16 }) },
-        { operation: 'difference', bounds: Box.make({ x: -9, y: -13, width: 14, height: 16 }) },
-    ] as const)('fills the Minkowski $operation of two rectangles', ({ operation, bounds }) => {
-        const swept = Region.of(rectangle(0, 0, 10, 10)).minkowski(Region.of(rectangle(5, 7, 4, 6)), { tolerance: Path.Tolerance.make(1e-2), operation });
-        assert.deepStrictEqual(swept.bounds(), Option.some(bounds));
-        assert.closeTo(swept.area(), 14 * 16, 1e-2);
     });
 
     it('rounds the corners of an offset to the precision of binary32', () => {

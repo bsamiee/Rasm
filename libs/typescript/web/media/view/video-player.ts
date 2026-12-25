@@ -1,15 +1,16 @@
+import { translate } from '@rasm/format/translate';
 import { Messages } from '@rasm/web-ui/messages';
 import { Array, Cause, Effect, Function, Match, Number, Option, Order, Queue, Schema, Stream } from 'effect';
 import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlMount, HtmlSubscription } from 'effect/ui/html';
 import { MediaAsset } from '#/asset';
-import { MediaError } from '#/errors';
+import { WebMediaError } from '#/errors';
 import { Load } from '#/view/media-load';
 import { Picture } from '#/view/picture';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const messages = Messages.make('en', { motion: 'Background motion' }, { fa: { motion: 'حرکت پس‌زمینه' }, ar: { motion: 'حركة الخلفية' } });
+const messages = translate('en', { motion: 'Background motion' }, { fa: { motion: 'حرکت پس‌زمینه' }, ar: { motion: 'حركة الخلفية' } });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -48,10 +49,10 @@ const Playing = Mount.makeStream('VideoPlaying', { args: { source: Source, skin:
                 Progressive: () => Stream.empty,
                 Hls: ({ src }) =>
                     node.canPlayType('application/vnd.apple.mpegurl') === ''
-                        ? Stream.callback<{ readonly fatal: boolean }, MediaError>((queue) =>
+                        ? Stream.callback<{ readonly fatal: boolean }, WebMediaError>((queue) =>
                               Effect.gen(function* () {
-                                  const { default: Hls } = yield* Effect.tryPromise({ try: () => import('hls.js'), catch: MediaError.from({ _tag: 'Unavailable' }, 'hls.js') });
-                                  yield* Effect.filterOrFail(Effect.sync(Hls.isSupported), Function.identity, () => MediaError.of({ _tag: 'Unsupported' }, src));
+                                  const { default: Hls } = yield* Effect.tryPromise({ try: () => import('hls.js'), catch: WebMediaError.from({ _tag: 'Unavailable' }, 'hls.js') });
+                                  yield* Effect.filterOrFail(Effect.sync(Hls.isSupported), Function.identity, () => WebMediaError.of({ _tag: 'Unsupported' }, src));
                                   const player = yield* Effect.acquireRelease(
                                       Effect.sync(() => new Hls()),
                                       (held) => Effect.sync(() => held.destroy()),
@@ -72,7 +73,7 @@ const Playing = Mount.makeStream('VideoPlaying', { args: { source: Source, skin:
                         : Stream.sync(() => node.setAttribute('src', src)).pipe(Stream.drain),
             });
             const skinned = Effect.all(
-                [Effect.tryPromise({ try: () => import('@videojs/html/video/player'), catch: MediaError.from({ _tag: 'Unavailable' }, '@videojs/html/video/player') }), Effect.tryPromise({ try: () => import('@videojs/html/video/skin'), catch: MediaError.from({ _tag: 'Unavailable' }, '@videojs/html/video/skin') })],
+                [Effect.tryPromise({ try: () => import('@videojs/html/video/player'), catch: WebMediaError.from({ _tag: 'Unavailable' }, '@videojs/html/video/player') }), Effect.tryPromise({ try: () => import('@videojs/html/video/skin'), catch: WebMediaError.from({ _tag: 'Unavailable' }, '@videojs/html/video/skin') })],
                 { concurrency: 'unbounded' },
             ).pipe(
                 Effect.map(() => (node.played.length > 0 ? Message.DeclinedSkin() : Message.LoadedSkin())),
@@ -85,7 +86,7 @@ const Playing = Mount.makeStream('VideoPlaying', { args: { source: Source, skin:
                     node.muted = true;
                     return node.play();
                 },
-                catch: MediaError.from({ _tag: 'Unavailable' }, source.src),
+                catch: WebMediaError.from({ _tag: 'Unavailable' }, source.src),
             }).pipe(
                 Effect.as<typeof Message.Type | Component.Noop>(Component.noop),
                 Effect.catch((error) => error.pipe(Cause.fail, Effect.logInfo, Effect.as(Message.Blocked()))),
@@ -114,15 +115,19 @@ const VideoPlayer = Object.assign(
     }).make({
         init: () => ({ ...Load.initial, revealed: Option.none(), skin: 'pending' as const, motion: false }),
         onPropsChange: Load.reload(({ source }) => source.src),
-        update: {
-            ...Load.update,
-            Revealed: ($, { extent }) => $.evolve({ revealed: Option.some(extent) }),
-            LoadedSkin: ($) => $.evolve({ skin: 'loaded' }),
-            DeclinedSkin: ($) => $.evolve({ skin: 'declined' }),
-            Blocked: ($) => $.evolve({ motion: false }),
-            PreferredMotion: ($, { reduced }) => $.evolve({ motion: !reduced }),
-            ToggledMotion: ($) => $.evolve({ motion: !$.model.motion }),
-        },
+        update: ($, message) =>
+            Message.matchOrElse(
+                message,
+                {
+                    Revealed: ({ extent }) => $.evolve({ revealed: Option.some(extent) }),
+                    LoadedSkin: () => $.evolve({ skin: 'loaded' }),
+                    DeclinedSkin: () => $.evolve({ skin: 'declined' }),
+                    Blocked: () => $.evolve({ motion: false }),
+                    PreferredMotion: ({ reduced }) => $.evolve({ motion: !reduced }),
+                    ToggledMotion: () => $.evolve({ motion: !$.model.motion }),
+                },
+                (loading) => $.evolve(Load.next($.model, loading)),
+            ),
         subscriptions: ({ props }) => [Playback.guards.Ambient(props.playback) && HtmlSubscription.onMediaQuery('(prefers-reduced-motion: reduce)', (reduced) => Message.PreferredMotion({ reduced }))],
         view: (h, model) => {
             const { video, source, poster, playback, active, tracks } = h.props;
@@ -148,13 +153,10 @@ const VideoPlayer = Object.assign(
             const element = (attributes: Html.Attributes) =>
                 h.video
                     .key(`${model.attempt}`)
-                    .attrs({ width: `${video.width}`, height: `${video.height}`, playsinline: '', ...attributes })
+                    .attrs({ src: Source.match(source, { Progressive: ({ src }) => src, Hls: () => undefined }), width: `${video.width}`, height: `${video.height}`, playsinline: '', ...attributes })
                     .style({ '--media-color': video.color, '--media-placeholder': video.placeholder === undefined ? undefined : `url("${video.placeholder.dataUrl()}")` })
                     .onMount(Playing({ source, skin: Tree.guards.Pending(tree), active, playback, motion: model.motion }))
-                    .children(
-                        ...Source.match(source, { Progressive: ({ src }) => [h.source.attrs({ src, type: video.codecs.length === 0 ? video.mime : `${video.mime}; codecs="${video.codecs.join(', ')}"` })], Hls: () => [] }),
-                        ...tracks.map(({ kind, src, srclang, label }) => h.track.attrs({ kind, src, srclang, label })),
-                    );
+                    .children(tracks.map(({ kind, src, srclang, label }) => h.track.attrs({ kind, src, srclang, label })));
             const native = ({ label }: { readonly label: string }) => h.div.attr('data-video-player', 'native').children(element({ 'aria-label': label, controls: '', preload: preload('metadata'), poster: still }));
             return model.status === 'failed'
                 ? Load.failure(h, { kind: 'video', href: source.src, extent: video, locale: h.reads.locale })

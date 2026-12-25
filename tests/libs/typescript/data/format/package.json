@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-format",
     "private": true,
-    "description": "@rasm/format suites over numbers, sizes, durations, dates, names, digits, and locale tags",
+    "description": "@rasm/format suites over numbers, sizes, durations, dates, names, digits, locale tags, and texts per language",
     "type": "module",
     "devDependencies": {
         "@effect/vitest": "catalog:",

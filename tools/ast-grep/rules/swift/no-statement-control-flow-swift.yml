@@ -51,13 +51,11 @@ rule:
                   - all:
                         - inside: { kind: do_statement, has: { kind: throws_clause }, stopBy: { kind: 'do_statement, function_declaration, lambda_literal' } }
                         - has: { kind: statements, has: { kind: try_expression, has: { kind: await_expression } } }
+                        - not: { has: { field: collection, any: [{ kind: array_type }, { kind: array_literal, not: { has: { regex: '^,$' } } }] } }
         - kind: while_statement
           not: { has: { kind: await_expression } }
         - kind: switch_statement
           has: { kind: switch_entry, has: { kind: switch_pattern, has: { kind: pattern, has: { kind: boolean_literal } } } }
-          any:
-              - not: { matches: value-expression }
-              - has: { kind: switch_entry, has: { kind: statements, has: &empty { kind: tuple_expression, regex: '^\([\t-\r ]*\)$' } } }
-        - kind: ternary_expression
-          has: *empty
-message: 'Use an expression to select a value, compose optional work with `map` or `flatMap`, or traverse with a named algorithm'
+          not: { any: [{ matches: value-expression }, { has: { kind: switch_entry, has: { kind: statements, regex: '^(\([\t-\r ]*\)|break|return)[\t-\r ]*$' } } }] }
+        - { kind: ternary_expression, has: { kind: tuple_expression, regex: '^\([\t-\r ]*\)$' } }
+message: 'Select a value with an expression, call a member on the optional (`value?.close()`), return effects as values their caller performs, or traverse with a named algorithm. An effect with nothing on its other side is a `switch` with an arm of `()`'

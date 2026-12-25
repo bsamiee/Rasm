@@ -1,0 +1,30 @@
+import { Array, Cause, Duration, Effect } from 'effect';
+import { nextFrame } from '#/web/next-frame';
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const animationsOf = (root: Element) => {
+    const running = Effect.sync(() => root.getAnimations({ subtree: true }).filter(({ timeline }) => timeline === root.ownerDocument.timeline));
+    return {
+        seek: (at: { readonly progress: number } | { readonly elapsed: Duration.Input }) =>
+            running.pipe(
+                Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError(`No animation runs in <${root.localName}> to seek`)),
+                Effect.map(
+                    Array.map((animation) => {
+                        const { delay = 0, duration, activeDuration, iterations } = animation.effect?.getComputedTiming() ?? {};
+                        const length = Number(iterations === Infinity ? duration : activeDuration);
+                        animation.pause();
+                        return Object.assign(animation, { currentTime: 'progress' in at ? delay + length * at.progress : Duration.toMillis(at.elapsed) });
+                    }),
+                ),
+            ),
+        finish: running.pipe(
+            Effect.map((animations) => animations.filter(({ effect, playbackRate }) => playbackRate !== 0 && Number.isFinite(effect?.getComputedTiming().endTime)).forEach((animation) => animation.finish())),
+            Effect.andThen(nextFrame),
+        ),
+    };
+};
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { animationsOf };

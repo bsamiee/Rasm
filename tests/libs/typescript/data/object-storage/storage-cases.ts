@@ -1,7 +1,7 @@
 import { assert, type Vitest } from '@effect/vitest';
-import { ObjectStorageError } from '@rasm/object-storage/errors';
+import { ObjectInfo } from '@rasm/object-storage/object-info';
 import { ObjectStorage } from '@rasm/object-storage/storage';
-import { Array, Bytes, ByteSize, Effect, Option, Predicate, Stream } from 'effect';
+import { Array, Bytes, ByteSize, Effect, Option, Stream, Struct } from 'effect';
 import { HttpServerRequest, HttpServerResponse } from 'effect/http';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -11,15 +11,10 @@ const read = (key: string, options?: Parameters<ObjectStorage['Service']['get']>
         Effect.flatMap(({ bytes }) => bytes),
         Effect.map((body) => new TextDecoder().decode(body)),
     );
-const list = (options: Parameters<ObjectStorage['Service']['list']>[0]) =>
-    ObjectStorage.use((storage) =>
-        storage.list(options).pipe(
-            Stream.map((entry) => (Predicate.isString(entry) ? entry : entry.key)),
-            Stream.runCollect,
-        ),
-    );
+const list = (options: Parameters<ObjectStorage['Service']['list']>[0]) => ObjectStorage.use((storage) => storage.list(options).pipe(Stream.map(Struct.get('key')), Stream.runCollect));
+const folder = (options: Parameters<ObjectStorage['Service']['folder']>[0]) => ObjectStorage.use((storage) => Stream.runCollect(storage.folder(options))).pipe(Effect.map((entries) => entries.map(ObjectStorage.Entry.match({ Folder: ({ prefix }) => ({ prefix }), Object: ({ info }) => ({ key: info.key }) }))));
 const serve = (key: string, init: RequestInit = {}) =>
-    ObjectStorage.use((storage) => storage.serve({ key })).pipe(
+    ObjectStorage.use((storage) => storage.serve({ key, mime: 'text/plain' })).pipe(
         Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(new Request(`https://storage.test/${key}`, init))),
         Effect.map((response) => HttpServerResponse.toWeb(response)),
         Effect.flatMap((response) =>
@@ -32,36 +27,42 @@ const serve = (key: string, init: RequestInit = {}) =>
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-const storageCases = (it: Vitest.MethodsNonLive<ObjectStorage>, { metadata = true, conditionalCopy = true, declaredType = true }: { readonly metadata?: boolean; readonly conditionalCopy?: boolean; readonly declaredType?: boolean } = {}) => {
+const storageCases = (
+    it: Vitest.MethodsNonLive<ObjectStorage>,
+    { attributes = Struct.keys(ObjectInfo.Attributes.fields), conditionalCopy = true, deleteLimit = 1 }: { readonly attributes?: readonly (keyof typeof ObjectInfo.Attributes.fields)[]; readonly conditionalCopy?: boolean; readonly deleteLimit?: number } = {},
+) => {
     it.effect(
-        'reports the byte length of a multibyte object consistently on put, head, and get',
+        'reports the byte length of a multibyte object consistently on put, head, get, and list',
         Effect.fnUntraced(function* () {
             const storage = yield* ObjectStorage;
             const key = 'described/clip.mp4';
-            const contentType = 'video/mp4';
             const expected = Uint8Array.of(0xe9, 0x9f, 0xb3, 0, 0xf0, 0x9f, 0x8e, 0x9e);
-            const stored = yield* storage.put(key, '音\0🎞', { contentType });
+            const stored = yield* storage.put(key, '音\0🎞', { contentType: 'video/mp4' });
             const held = yield* storage.head(key).pipe(Effect.flatMap(Effect.fromOption));
             const { info, bytes } = yield* storage.get(key);
+            const listed = yield* Stream.runCollect(storage.list({ prefix: key }));
             const etag = yield* Effect.fromNullishOr(stored.etag);
-            const observed = [stored, held, info].map((entry) => ({ key: entry.key, size: entry.size, etag: entry.etag, contentType: declaredType ? entry.contentType : undefined }));
-            assert.deepStrictEqual({ observed, bytes: yield* bytes }, { observed: Array.replicate({ key, size: ByteSize.bytes(expected.byteLength), etag, contentType: declaredType ? contentType : undefined }, 3), bytes: expected });
+            assert.deepStrictEqual(
+                [stored, held, info, ...listed].map((entry) => ({ key: entry.key, size: entry.size, etag: entry.etag })),
+                Array.replicate({ key, size: ByteSize.bytes(expected.byteLength), etag }, 4),
+            );
+            assert.deepStrictEqual(yield* bytes, expected);
         }),
     );
 
     it.effect(
-        'reports the metadata the provider stores on the original, copy and replacement',
+        'keeps every attribute of an object on its copy, replacing those a copy names',
         Effect.fnUntraced(function* () {
             const storage = yield* ObjectStorage;
-            const original = { contentType: 'video/mp4', metadata: { title: 'first' } };
-            const replacement = { contentType: 'video/webm', metadata: { title: 'second' } };
+            const original = { contentType: 'video/mp4', contentEncoding: 'gzip', contentLanguage: 'de', contentDisposition: 'inline', cacheControl: 'max-age=60', metadata: { title: 'first' } };
+            const replacement = { contentLanguage: 'fa', metadata: { title: 'second' } };
             yield* storage.put('tagged/source', 'clip', original);
             const copied = yield* storage.copy('tagged/source', 'tagged/copy');
             const replaced = yield* storage.copy('tagged/source', 'tagged/replaced', replacement);
             const held = yield* storage.head('tagged/source').pipe(Effect.flatMap(Effect.fromOption));
             assert.deepStrictEqual(
-                [held, copied, replaced].map((entry) => ({ contentType: declaredType ? entry.contentType : undefined, metadata: entry.metadata })),
-                [original, original, replacement].map((entry) => ({ contentType: declaredType && metadata ? entry.contentType : undefined, metadata: metadata ? entry.metadata : undefined })),
+                [held, copied, replaced].map((entry) => Struct.pick(entry, attributes)),
+                [original, original, { ...original, ...replacement }].map((entry) => Struct.pick(entry, attributes)),
             );
         }),
     );
@@ -72,7 +73,7 @@ const storageCases = (it: Vitest.MethodsNonLive<ObjectStorage>, { metadata = tru
             const storage = yield* ObjectStorage;
             yield* storage.put('empty', '');
             const error = yield* Effect.flip(storage.get('absent'));
-            assert.deepStrictEqual({ empty: yield* read('empty'), absent: yield* storage.head('absent'), failure: [error.operation, error.reason._tag] }, { empty: '', absent: Option.none(), failure: ['get', 'NotFound'] });
+            assert.deepStrictEqual({ empty: yield* read('empty'), absent: yield* storage.head('absent'), failure: [error.subject, error.reason._tag] }, { empty: '', absent: Option.none(), failure: ['get', 'NotFound'] });
         }),
     );
 
@@ -94,13 +95,12 @@ const storageCases = (it: Vitest.MethodsNonLive<ObjectStorage>, { metadata = tru
     );
 
     it.effect(
-        'keeps the stored object when the stream replacing it fails',
+        'keeps the stored object when the stream replacing it fails, and fails as that stream does',
         Effect.fnUntraced(function* () {
             const storage = yield* ObjectStorage;
             yield* storage.put('kept', 'original');
-            const cut = Stream.make(new TextEncoder().encode('repl')).pipe(Stream.concat(Stream.fail(ObjectStorageError.of({ _tag: 'Unavailable' }, 'put', 'kept')())));
-            const error = yield* Effect.flip(storage.put('kept', cut));
-            assert.deepStrictEqual([error.operation, error.reason._tag, yield* read('kept')], ['put', 'Unavailable', 'original']);
+            const cut = Stream.make(new TextEncoder().encode('repl')).pipe(Stream.concat(Stream.fail('cut' as const)));
+            assert.deepStrictEqual([yield* Effect.flip(storage.put('kept', cut)), yield* read('kept')], ['cut', 'original']);
         }),
     );
 
@@ -126,7 +126,7 @@ const storageCases = (it: Vitest.MethodsNonLive<ObjectStorage>, { metadata = tru
             const stale = yield* Effect.fromNullishOr((yield* storage.put('versioned-other', 'other')).etag);
             const refused = yield* Effect.all([Effect.flip(storage.get('versioned', { ifMatch: stale })), Effect.flip(storage.put('versioned', 'lost', { ifMatch: stale }))]);
             assert.deepStrictEqual(
-                refused.map(({ reason, operation }) => [operation, reason._tag]),
+                refused.map(({ reason, subject }) => [subject, reason._tag]),
                 [
                     ['get', 'PreconditionFailed'],
                     ['put', 'PreconditionFailed'],
@@ -139,32 +139,32 @@ const storageCases = (it: Vitest.MethodsNonLive<ObjectStorage>, { metadata = tru
     );
 
     it.effect.each([
-        { name: 'both bounds included', range: { start: 2, end: 4 }, expected: 'cde' },
-        { name: 'the last byte alone', range: { start: 9, end: 9 }, expected: 'j' },
-        { name: 'an end past the object cut to its size', range: { start: 7, end: 999 }, expected: 'hij' },
-        { name: 'no end through the last byte', range: { start: 8 }, expected: 'ij' },
+        { name: 'both bounds included', range: { start: 2, end: 4 }, served: { start: 2, end: 4 }, expected: 'cde' },
+        { name: 'the last byte alone', range: { start: 9, end: 9 }, served: { start: 9, end: 9 }, expected: 'j' },
+        { name: 'an end past the object cut to its size', range: { start: 7, end: 999 }, served: { start: 7, end: 9 }, expected: 'hij' },
+        { name: 'no end through the last byte', range: { start: 8 }, served: { start: 8, end: 9 }, expected: 'ij' },
     ])(
-        'reads a range with $name',
-        Effect.fnUntraced(function* ({ range, expected }) {
+        'reads a range with $name, beside the size of the whole object',
+        Effect.fnUntraced(function* ({ range, served, expected }) {
             const storage = yield* ObjectStorage;
             yield* storage.put('ranged', 'abcdefghij');
-            const { info, bytes } = yield* storage.get('ranged', { range });
-            assert.strictEqual(new TextDecoder().decode(yield* bytes), expected);
-            assert.strictEqual(ByteSize.toNumberUnsafe(info.size), expected.length);
+            const held = yield* storage.get('ranged', { range });
+            assert.deepStrictEqual([new TextDecoder().decode(yield* held.bytes), held.range, ByteSize.toNumberUnsafe(held.info.size)], [expected, served, 10]);
         }),
     );
 
     it.effect.each([
-        { name: 'starts at the first unavailable byte', range: { start: 10 } },
-        { name: 'ends one byte before it starts', range: { start: 5, end: 4 } },
+        { name: 'starts at the first unavailable byte', body: 'abcdefghij', range: { start: 10 } },
+        { name: 'ends one byte before it starts', body: 'abcdefghij', range: { start: 5, end: 4 } },
+        { name: 'asks an empty object for its first byte', body: '', range: { start: 0 } },
     ])(
         'refuses a range that $name',
-        Effect.fnUntraced(function* ({ range }) {
+        Effect.fnUntraced(function* ({ body, range }) {
             const storage = yield* ObjectStorage;
             const key = 'ranged';
-            yield* storage.put(key, 'abcdefghij');
+            yield* storage.put(key, body);
             const error = yield* Effect.flip(storage.get(key, { range }));
-            assert.deepStrictEqual([error.operation, error.key, error.reason._tag], ['get', Option.some(key), 'RangeNotSatisfiable']);
+            assert.deepStrictEqual([error.subject, error.key, error.reason._tag], ['get', key, 'RangeNotSatisfiable']);
         }),
     );
 
@@ -176,7 +176,7 @@ const storageCases = (it: Vitest.MethodsNonLive<ObjectStorage>, { metadata = tru
             yield* storage.copy('copied/source', 'copied/target');
             yield* storage.put('copied/source', 'second');
             const error = yield* Effect.flip(storage.copy('copied/absent', 'copied/never'));
-            assert.deepStrictEqual([error.operation, error.reason._tag], ['copy', 'NotFound']);
+            assert.deepStrictEqual([error.subject, error.key, error.reason._tag], ['copy', 'copied/absent', 'NotFound']);
             assert.deepStrictEqual([yield* read('copied/target'), yield* list({ prefix: 'copied/' })], ['first', ['copied/source', 'copied/target']]);
         }),
     );
@@ -206,32 +206,58 @@ const storageCases = (it: Vitest.MethodsNonLive<ObjectStorage>, { metadata = tru
             yield* storage.put(key, 'reserved');
             yield* storage.copy(key, target);
             assert.deepStrictEqual([yield* read(key), yield* read(target), yield* list({ prefix: 'reserved/' })], ['reserved', 'reserved', [key, target]]);
-            yield* storage.deleteMany([key, target]);
+            yield* storage.delete([key, target]);
             assert.deepStrictEqual(yield* list({ prefix: 'reserved/' }), []);
         }),
     );
 
+    it.effect.each(['dots/a/../b', 'dots/./b'])(
+        'refuses key %s or holds it apart from the object a URL resolves it to',
+        Effect.fnUntraced(function* (key) {
+            const storage = yield* ObjectStorage;
+            yield* storage.put('dots/b', 'other');
+            const refusal = yield* storage.put(key, 'held').pipe(Effect.flip, Effect.option);
+            const copied = yield* Effect.option(storage.copy(key, 'dots/copied'));
+            const found = yield* Effect.option(read(key));
+            yield* Effect.ignore(storage.copy('dots/b', key));
+            yield* Effect.ignore(storage.delete(key));
+            assert.strictEqual(yield* read('dots/b'), 'other');
+            assert.deepStrictEqual([Option.map(refusal, ({ reason }) => reason._tag), found, Option.isSome(copied)], Option.isSome(refusal) ? [Option.some('InvalidKey'), Option.none(), false] : [Option.none(), Option.some('held'), true]);
+        }),
+    );
+
     it.effect(
-        'lists keys under a prefix in order, groups them at a delimiter, and stops at a limit',
+        'lists the objects under a prefix in order up to a limit, and one level of them as objects and folders',
         Effect.fnUntraced(function* () {
             const storage = yield* ObjectStorage;
             yield* Effect.forEach(['listed/b', 'listed/sub/c', 'listed/a', 'listed-beside', 'listed/sub/d'], (key) => storage.put(key, key), { discard: true });
             assert.deepStrictEqual(yield* list({ prefix: 'listed/' }), ['listed/a', 'listed/b', 'listed/sub/c', 'listed/sub/d']);
-            assert.sameMembers([...(yield* list({ prefix: 'listed/', delimiter: '/' }))], ['listed/a', 'listed/b', 'listed/sub/']);
+            assert.sameDeepMembers([...(yield* folder({ prefix: 'listed/' }))], [{ key: 'listed/a' }, { key: 'listed/b' }, { prefix: 'listed/sub/' }]);
+            assert.sameDeepMembers([...(yield* folder({ prefix: 'listed', delimiter: '-' }))], [{ key: 'listed/a' }, { key: 'listed/b' }, { key: 'listed/sub/c' }, { key: 'listed/sub/d' }, { prefix: 'listed-' }]);
             assert.deepStrictEqual(yield* list({ prefix: 'listed/', limit: 3 }), ['listed/a', 'listed/b', 'listed/sub/c']);
         }),
     );
 
     it.effect(
-        'lists and deletes more objects than one request carries',
+        'lists every page of a prefix and of a folder',
         Effect.fnUntraced(function* () {
             const storage = yield* ObjectStorage;
-            const options = { prefix: 'bulk/' };
-            const keys = Array.makeBy(1002, (index) => `${options.prefix}${String(index).padStart(4, '0')}`);
-            yield* Effect.forEach(keys, (key) => storage.put(key, key), { concurrency: 32, discard: true });
-            assert.deepStrictEqual(yield* list(options), keys);
-            yield* storage.deleteMany(keys.slice(1));
-            assert.deepStrictEqual(yield* list(options), keys.slice(0, 1));
+            const keys = ['paged/a/1', 'paged/a/2', 'paged/b', 'paged/c', 'paged/d'];
+            yield* Effect.forEach(keys, (key) => storage.put(key, key), { concurrency: keys.length, discard: true });
+            assert.deepStrictEqual(yield* list({ prefix: 'paged/', pageSize: 2 }), keys);
+            assert.sameDeepMembers([...(yield* folder({ prefix: 'paged/', pageSize: 1 }))], [{ prefix: 'paged/a/' }, { key: 'paged/b' }, { key: 'paged/c' }, { key: 'paged/d' }]);
+        }),
+    );
+
+    it.effect(
+        'deletes more keys than one request carries',
+        Effect.fnUntraced(function* () {
+            const storage = yield* ObjectStorage;
+            const keys = Array.makeBy(deleteLimit + 1, (index) => `bulk/${index}`);
+            const held = [`bulk/0`, `bulk/${deleteLimit}`];
+            yield* Effect.forEach(held, (key) => storage.put(key, key), { discard: true });
+            yield* storage.delete(keys);
+            assert.deepStrictEqual(yield* list({ prefix: 'bulk/' }), []);
         }),
     );
 
@@ -240,7 +266,7 @@ const storageCases = (it: Vitest.MethodsNonLive<ObjectStorage>, { metadata = tru
         Effect.fnUntraced(function* () {
             const storage = yield* ObjectStorage;
             yield* Effect.forEach(['dropped/a', 'dropped/b', 'dropped/kept'], (key) => storage.put(key, key), { discard: true });
-            yield* storage.deleteMany(['dropped/a', 'dropped/absent']);
+            yield* storage.delete(['dropped/a', 'dropped/absent']);
             yield* storage.delete('dropped/b');
             yield* storage.delete('dropped/b');
             assert.deepStrictEqual(yield* list({ prefix: 'dropped/' }), ['dropped/kept']);

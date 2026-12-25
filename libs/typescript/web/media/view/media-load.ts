@@ -1,4 +1,4 @@
-import { Messages } from '@rasm/web-ui/messages';
+import { translate } from '@rasm/format/translate';
 import { Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
@@ -6,7 +6,7 @@ import type { MediaAsset } from '#/asset';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const messages = Messages.make(
+const messages = translate(
     'en',
     { image: 'Image failed to load', video: 'Video failed to play', audio: 'Audio failed to play', model: 'Model failed to load', retry: 'Try again', original: 'Open original file' },
     {
@@ -21,11 +21,7 @@ class Load extends Schema.Opaque<Load>()(Schema.Struct({ attempt: Schema.Int, st
     static readonly cases = { Loaded: {}, FailedLoad: {}, Reloaded: {} };
     static readonly Message = UiSchema.TaggedEnum(Load.cases);
     static readonly initial: Load = { attempt: 0, status: 'pending' };
-    static readonly update = {
-        Loaded: <M extends Load>({ model }: { readonly model: M }) => ({ ...model, status: 'loaded' as const }),
-        FailedLoad: <M extends Load>({ model }: { readonly model: M }) => ({ ...model, status: 'failed' as const }),
-        Reloaded: <M extends Load>({ model }: { readonly model: M }) => ({ ...model, attempt: model.attempt + 1, status: 'pending' as const }),
-    };
+    static readonly next = ({ attempt }: Load, message: typeof Load.Message.Type): Load => Load.Message.match(message, { Loaded: () => ({ attempt, status: 'loaded' as const }), FailedLoad: () => ({ attempt, status: 'failed' as const }), Reloaded: () => ({ attempt: attempt + 1, status: 'pending' as const }) });
     static readonly reload =
         <Props>(source: (props: Props) => string) =>
         (props: Props, previous: Props) =>

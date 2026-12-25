@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { platform } from 'node:process';
-import { Suite } from '@rasm/benchmark/suite';
+import { Comparison } from '@rasm/benchmark/comparison';
 import blender from '@rasm/nx-blender';
 import { testHost } from '@rasm/nx-blender/executors/test-host/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
@@ -13,8 +13,7 @@ import { hostPlatform } from '#/host-platform';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeArguments = Schema.decodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
-const decodeComparison = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ head: Suite, base: Suite })));
+const decodeComparison = Schema.decodeSync(Schema.fromJsonString(Comparison));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -35,54 +34,64 @@ const measured = (pCoreRatio: number, peakBytes = 134_742_016) => ({
     'session/benchmark.json': Formatter.formatJson({ benchmarks: [{ name: 'test_render', fullname: CASE, stats: { data: globalThis.Array.from({ length: 15 }, (_, index) => 0.01 + index * 0.0001) } }] }),
 });
 
-const test = Workspace.it.extend('suites', async ({ workspace }) => {
-    workspace
-        .install(import.meta.resolve('@rasm/nx-blender/package.json'))
-        .write({
-            '.gitignore': 'node_modules\n.artifacts\n.cache\nreceived.json\n',
-            'environment/pyproject.toml': `[tool.uv.workspace]\nmembers = ["../apps/*", "../${SUPPORT}", "../tests/apps/*"]\n`,
-            'apps/marker/blender_manifest.toml': manifest('1.2.3'),
-            'apps/marker/pyproject.toml': pyproject('marker-tools'),
-            [`${SUPPORT}/pyproject.toml`]: `${pyproject('rasm-blender-host')}\n[project.scripts]\n${SCRIPT} = "rasm.blender_host.runner:main"\n`,
-            'tests/apps/marker/pyproject.toml': pyproject('marker-suite'),
-            'tests/apps/marker/test_panel.py': 'def test_panel():\n    pass\n',
-            'tests/apps/marker/bench_render.py': 'def test_render(benchmark):\n    pass\n',
-        });
-    execFileSync(...workspace.spawned('uv', ['lock', '--offline', '--quiet'], { cwd: join(workspace.root, 'environment') }));
-    await workspace.zip(ARCHIVE, { 'blender_manifest.toml': manifest('1.2.3') });
-    const graph = await workspace.graph(blender, { testSupport: SUPPORT, artifactsPath: '.artifacts/blender', suites: { 'tests/apps/marker': { manifest: 'apps/marker/blender_manifest.toml', ui: true } } });
-    workspace.commands({
-        uv: `case "$1:$4" in
+const FILES = {
+    '.gitignore': 'node_modules\n.artifacts\n.cache\nreceived.txt\n',
+    'environment/pyproject.toml': `[tool.uv.workspace]\nmembers = ["../apps/*", "../${SUPPORT}", "../tests/apps/*"]\n`,
+    'apps/marker/blender_manifest.toml': manifest('1.2.3'),
+    'apps/marker/pyproject.toml': pyproject('marker-tools'),
+    [`${SUPPORT}/pyproject.toml`]: `${pyproject('rasm-blender-host')}\n[project.scripts]\n${SCRIPT} = "rasm.blender_host.runner:main"\n`,
+    'tests/apps/marker/pyproject.toml': pyproject('marker-suite'),
+    'tests/apps/marker/test_panel.py': 'def test_panel():\n    pass\n',
+    'tests/apps/marker/bench_render.py': 'def test_render(benchmark):\n    pass\n',
+};
+const LOCK = 'environment/uv.lock';
+
+const test = Workspace.it
+    .extend('inferred', { scope: 'file' }, async ({ fileWorkspace }) => {
+        fileWorkspace.install(import.meta.resolve('@rasm/nx-blender/package.json')).write(FILES);
+        execFileSync(...fileWorkspace.spawned('uv', ['lock', '--offline', '--quiet'], { cwd: join(fileWorkspace.root, 'environment') }));
+        const graph = await fileWorkspace.graph(blender, { testSupport: SUPPORT, artifactsPath: '.artifacts/blender', suites: { 'tests/apps/marker': { manifest: 'apps/marker/blender_manifest.toml', ui: true } } });
+        return { graph, lock: readFileSync(join(fileWorkspace.root, LOCK)) };
+    })
+    .extend('suites', async ({ workspace, inferred: { graph, lock } }) => {
+        workspace
+            .install(import.meta.resolve('@rasm/nx-blender/package.json'))
+            .write({ ...FILES, [LOCK]: lock })
+            .commands({
+                uv: `case "$1:$4" in
     sync:*) exit 0 ;;
     *:--no-project) PATH="\${PATH#*:}" exec uv "$@" ;;
 esac
-exec node --input-type=module -e '
-    import { copyFileSync, existsSync, writeFileSync } from "node:fs";
-    import { join } from "node:path";
-    import { parseArgs } from "node:util";
-    const words = process.argv.slice(1);
-    const split = words.indexOf("--");
-    const { values: { artifacts } } = parseArgs({ args: words.slice(0, split), options: { artifacts: { type: "string" } }, strict: false });
-    const { values } = parseArgs({ args: words.slice(split + 1), options: { junitxml: { type: "string" }, "benchmark-json": { type: "string" } }, strict: false });
-    const paths = { "session-exit.json": join(artifacts, "session-exit.json"), "metrics.json": join(artifacts, "metrics.json"), "pytest.xml": values.junitxml, "benchmark.json": values["benchmark-json"] };
-    writeFileSync("received.json", JSON.stringify([process.env.UV_PROJECT_ENVIRONMENT, ...words]));
-    Object.entries(paths).filter(([file, destination]) => destination !== undefined && existsSync(join("session", file))).forEach(([file, destination]) => copyFileSync(join("session", file), destination));
-' -- "$@"`,
+printf '%s\\n' "$UV_PROJECT_ENVIRONMENT" "$@" > received.txt
+for word; do
+    case "$option" in
+        --artifacts) artifacts=$word ;;
+        --junitxml) junit=$word ;;
+        --benchmark-json) benchmark=$word ;;
+    esac
+    option=$word
+done
+place() { [ ! -e "session/$1" ] || [ -z "$2" ] || cp "session/$1" "$2"; }
+place session-exit.json "$artifacts/session-exit.json"
+place metrics.json "$artifacts/metrics.json"
+place pytest.xml "$junit"
+place benchmark.json "$benchmark"`,
+            });
+        await workspace.zip(ARCHIVE, { 'blender_manifest.toml': manifest('1.2.3') });
+        return {
+            run: (target: string, configuration?: string, overrides?: object) => {
+                const task = { graph, project: 'marker-suite', target, configuration };
+                return workspace.nested(task).execute(testHost, task, overrides);
+            },
+            received: () => {
+                const [environment, ...words] = readFileSync(join(workspace.root, 'received.txt'), 'utf-8').trimEnd().split('\n');
+                const separator = words.indexOf('--');
+                const script = words.indexOf(SCRIPT);
+                const session = words.slice(script + 1, separator);
+                return { environment, uv: words.slice(0, script + 1), option: (name: string) => session[session.indexOf(name) + 1], session, pytest: words.slice(separator + 1) };
+            },
+        };
     });
-    return {
-        run: (target: string, configuration?: string, overrides?: object) => {
-            const task = { graph, project: 'marker-suite', target, configuration };
-            return workspace.nested(task).execute(testHost, task, overrides);
-        },
-        received: () => {
-            const [environment, ...words] = decodeArguments(readFileSync(join(workspace.root, 'received.json'), 'utf-8'));
-            const separator = words.indexOf('--');
-            const script = words.indexOf(SCRIPT);
-            const session = words.slice(script + 1, separator);
-            return { environment, uv: words.slice(0, script + 1), option: (name: string) => session[session.indexOf(name) + 1], session, pytest: words.slice(separator + 1) };
-        },
-    };
-});
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -131,7 +140,7 @@ describe('archive', () => {
         await workspace.zip('apps/marker/marker_tools-1.2.2.zip', { 'blender_manifest.toml': manifest('1.2.2') });
 
         await expect(suites.run('test-host')).rejects.toThrow(/of marker-suite:test-host from marker-tools:pack$/v);
-        expect(existsSync(join(workspace.root, 'received.json'))).toBe(false);
+        expect(existsSync(join(workspace.root, 'received.txt'))).toBe(false);
     });
 
     test('is refused as ambiguous when two load on the machine, naming both', async ({ workspace, suites }) => {
@@ -166,7 +175,7 @@ describe('benchmark', () => {
     test('fails a measured round with less than 98% of its time on performance cores', async ({ workspace, suites }) => {
         workspace.write(measured(0.979)).committed();
 
-        await expect(suites.run('bench', undefined, { base: 'HEAD' })).rejects.toSatisfy(matchError(/P-core residency below 98%/v));
+        await expect(suites.run('bench', undefined, { base: 'HEAD' })).rejects.toSatisfy(matchError(/P-core residency below 0\.98/v));
     });
 
     test('compares measured rounds with exactly 98% of their time on performance cores', async ({ workspace, suites }) => {
@@ -175,10 +184,10 @@ describe('benchmark', () => {
 
         await expect(suites.run('bench', undefined, { base: 'HEAD' })).resolves.toStrictEqual({ success: true });
 
-        const { head, base } = decodeComparison(readFileSync(join(workspace.root, '.artifacts/blender/marker-suite/bench/suite.json'), 'utf-8'));
+        const { head, base } = decodeComparison(readFileSync(join(workspace.root, '.artifacts/blender/marker-suite/bench/marker-suite.bench.json'), 'utf-8'));
 
-        expect(head.host?.pCoreRatio).toBe(0.98);
-        expect([base, head].map(({ benchmarks }) => benchmarks.find(({ name }) => name === CASE)?.metrics['render_peak_bytes']?.samples[0])).toStrictEqual([134_742_016, 67_108_864]);
+        expect(head.host.pCoreRatio).toBe(0.98);
+        expect([base, head].map((side) => side?.benchmarks.find(({ name }) => name === CASE)?.metrics['render_peak_bytes']?.rounds[0])).toStrictEqual([[134_742_016], [67_108_864]]);
         expect(suites.received().pytest).toContain('--benchmark-min-rounds=10');
     });
 });

@@ -1,4 +1,4 @@
-import { Array, Equal, MutableRef, Record } from 'effect';
+import { Array, Equal, MutableRef, Option, Record, Stream } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -27,27 +27,24 @@ const element = <K extends keyof HTMLElementTagNameMap>(tag: K, fields: Partial<
 const Spectrum = {
     element,
     picker: <A>(label: string, options: readonly (readonly [string, A])[]) => {
-        const values = Array.map(options, ([, value]) => value);
-        const selection = MutableRef.make(options.length > 0 ? 0 : -1);
-        const items = Array.map(options, ([textContent]) => element('sp-menu-item', { textContent }));
-        const children = Record.collect({ label: element('sp-label', { textContent: label }), options: element('sp-menu', {}, ...items) }, (slot, child) => {
+        const labels = Array.map(options, ([textContent]) => element('sp-menu-item', { textContent }));
+        const children = Record.collect({ label: element('sp-label', { textContent: label }), options: element('sp-menu', {}, ...labels) }, (slot, child) => {
             child.setAttribute('slot', slot);
             return child;
         });
-        const control = element('sp-picker', { selectedIndex: MutableRef.get(selection) }, ...children);
+        const control = element('sp-picker', { selectedIndex: options.length > 0 ? 0 : -1 }, ...children);
+        const selection = MutableRef.make(control.selectedIndex);
         return {
             element: control,
-            read: () => Array.get(values, control.selectedIndex),
-            select: (value: A) => Object.assign(control, { selectedIndex: MutableRef.setAndGet(selection, values.findIndex(Equal.equals(value))) }),
-            onChange: (work: () => void) => {
-                const listener = () => {
-                    if (MutableRef.getAndSet(selection, control.selectedIndex) !== control.selectedIndex) {
-                        work();
-                    }
-                };
-                control.addEventListener('change', listener);
-                return () => control.removeEventListener('change', listener);
-            },
+            read: () => Option.map(Array.get(options, control.selectedIndex), ([, value]) => value),
+            select: (value: A) =>
+                Object.assign(control, {
+                    selectedIndex: MutableRef.setAndGet(
+                        selection,
+                        options.findIndex(([, held]) => Equal.equals(held, value)),
+                    ),
+                }),
+            changes: Stream.fromEventListener(control, 'change').pipe(Stream.filter(() => MutableRef.getAndSet(selection, control.selectedIndex) !== control.selectedIndex)),
         };
     },
 } as const;

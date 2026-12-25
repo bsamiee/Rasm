@@ -1,3 +1,5 @@
+import type { Format } from '@rasm/format/format';
+import { translate } from '@rasm/format/translate';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { FormField } from '@rasm/web-ui/form/field';
 import { Messages } from '@rasm/web-ui/messages';
@@ -24,7 +26,7 @@ const steps = { ArrowUp: 1, ArrowDown: -1, PageUp: 10, PageDown: -10 } as const;
 
 const preview = { disableStream: true, disableAutoFetch: true, removePageBorders: true, annotationEditorMode: AnnotationEditorType.DISABLE, annotationMode: AnnotationMode.ENABLE, text: 'Off', scrollMode: ScrollMode.PAGE, spreadMode: SpreadMode.NONE } as const;
 
-const messages = Messages.make(
+const messages = translate(
     'en',
     {
         tools: 'Document tools',
@@ -42,12 +44,12 @@ const messages = Messages.make(
         find: 'Find',
         download: 'Download',
         page: 'Page',
-        pages: ({ count }: Record<'count', string>) => `of ${count}`,
+        pages: (count: number, format: Format) => `of ${format.number(count)}`,
         search: 'Find in document',
         previousMatch: 'Previous match',
         nextMatch: 'Next match',
-        match: ({ current, total }: Record<'current' | 'total', string>) => `Match ${current} of ${total}`,
-        matches: { one: (count) => `${count} match`, other: (count) => `${count} matches` },
+        match: ({ current, total }: Record<'current' | 'total', number>, format: Format) => `Match ${format.number(current)} of ${format.number(total)}`,
+        matches: (count: number, format: Format) => format.count(count, { one: 'match', other: 'matches' }),
         document: 'Document',
         locked: 'Password required',
         unlock: 'Enter the password to open this document.',
@@ -72,12 +74,12 @@ const messages = Messages.make(
             find: 'جست‌وجو',
             download: 'بارگیری',
             page: 'صفحه',
-            pages: ({ count }) => `از ${count}`,
+            pages: (count, format) => `از ${format.number(count)}`,
             search: 'جست‌وجو در سند',
             previousMatch: 'مورد قبلی',
             nextMatch: 'مورد بعدی',
-            match: ({ current, total }) => `مورد ${current} از ${total}`,
-            matches: { other: (count) => `${count} مورد` },
+            match: ({ current, total }, format) => `مورد ${format.number(current)} از ${format.number(total)}`,
+            matches: (count, format) => format.count(count, { other: 'مورد' }),
             document: 'سند',
             locked: 'گذرواژه لازم است',
             unlock: 'برای باز کردن این سند گذرواژه را وارد کنید.',
@@ -101,12 +103,12 @@ const messages = Messages.make(
             find: 'بحث',
             download: 'تنزيل',
             page: 'الصفحة',
-            pages: ({ count }) => `من ${count}`,
+            pages: (count, format) => `من ${format.number(count)}`,
             search: 'البحث في المستند',
             previousMatch: 'التطابق السابق',
             nextMatch: 'التطابق التالي',
-            match: ({ current, total }) => `التطابق ${current} من ${total}`,
-            matches: { zero: () => 'لا توجد تطابقات', one: () => 'تطابق واحد', two: () => 'تطابقان', few: (count) => `${count} تطابقات`, many: (count) => `${count} تطابقًا`, other: (count) => `${count} تطابق` },
+            match: ({ current, total }, format) => `التطابق ${format.number(current)} من ${format.number(total)}`,
+            matches: (count, format) => format.plural(count, { zero: 'لا توجد تطابقات', one: 'تطابق واحد', two: 'تطابقان', few: `${format.number(count)} تطابقات`, many: `${format.number(count)} تطابقًا`, other: `${format.number(count)} تطابق` }),
             document: 'المستند',
             locked: 'كلمة المرور مطلوبة',
             unlock: 'أدخل كلمة المرور لفتح هذا المستند.',
@@ -355,7 +357,7 @@ const Reader = Object.assign(
                                                                       ]),
                                                                       { preventDefault: true },
                                                                   ),
-                                                              h.span(text.pages({ count })),
+                                                              h.span(text.pages(count)),
                                                           ),
                                                       );
                                               },

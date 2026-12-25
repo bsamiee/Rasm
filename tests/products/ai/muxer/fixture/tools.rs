@@ -13,6 +13,7 @@ use futures::stream::BoxStream;
 use futures::{StreamExt as _, TryStreamExt as _, stream};
 use jiff::fmt::friendly::SpanParser;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
+use rasm_cli::command::Signal;
 use rasm_mcp::errors::{fail, refuse};
 use rmcp::handler::server::tool::{InputResponses, IntoCallToolResult as _, ToolRouter};
 use rmcp::handler::server::wrapper::Parameters;
@@ -49,7 +50,7 @@ pub(super) struct Arguments {
 }
 
 impl Arguments {
-    pub(super) async fn serve(self, signals: BoxStream<'static, ()>) -> ExitCode {
+    pub(super) async fn serve(self, signals: BoxStream<'static, Signal>) -> ExitCode {
         match self.fail_start {
             Some(status) => {
                 tracing::error!(status, "fixture refuses to start");
@@ -102,7 +103,7 @@ struct Fixture {
 
 #[tool_router]
 impl Fixture {
-    async fn run(self, mut signals: BoxStream<'static, ()>, linger: Duration) -> io::Result<()> {
+    async fn run(self, mut signals: BoxStream<'static, Signal>, linger: Duration) -> io::Result<()> {
         let transport = cfg_select! {
             unix => rasm_cli::stdio::streams()?,
             windows => rmcp::transport::stdio(),

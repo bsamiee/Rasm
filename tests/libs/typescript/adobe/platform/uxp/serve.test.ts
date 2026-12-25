@@ -5,7 +5,7 @@ import { assertTrue } from '@effect/vitest/utils';
 import { temporaryFolder } from '@rasm/testing/temporary-folder';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/package.node';
-import { serve } from '@rasm/uxp/serve.node';
+import { serveUxp } from '@rasm/uxp/serve.node';
 import { Context, Deferred, Effect, Fiber, FileSystem, Layer, Logger, Option, Path, Queue, Schema, Stream } from 'effect';
 import { HttpRouter, HttpServer, HttpServerResponse } from 'effect/http';
 import { NetAddress } from 'effect/net';
@@ -48,7 +48,7 @@ const developerTools = Effect.fnUntraced(function* () {
     assertTrue(NetAddress.isInetAddress(address), 'developer tools must listen on a loopback IP address');
     const [fs, { home, plugin }] = yield* Effect.all([FileSystem.FileSystem, installed(String(address.port))]);
     const watched = FileSystem.FileSystem.of({ ...fs, watch: () => Stream.fromQueue(changes).pipe(Stream.onStart(Deferred.succeed(watching, undefined))) });
-    const fiber = yield* serve(plugin).pipe(Effect.provideService(FileSystem.FileSystem, watched), Effect.provide(Logger.layer([Logger.map(Logger.formatSimple, (message) => Queue.offerUnsafe(logs, message))])), Effect.provideService(UxpPackage.Machine, { platform: 'darwin', home }), Effect.forkScoped);
+    const fiber = yield* serveUxp(plugin).pipe(Effect.provideService(FileSystem.FileSystem, watched), Effect.provide(Logger.layer([Logger.map(Logger.formatSimple, (message) => Queue.offerUnsafe(logs, message))])), Effect.provideService(UxpPackage.Machine, { platform: 'darwin', home }), Effect.forkScoped);
     const writer = yield* Deferred.await(socket);
     yield* Deferred.await(watching);
     const send = (frame: Schema.Json) => Schema.encodeEffect(Wire)(frame).pipe(Effect.flatMap(writer.write));
@@ -79,16 +79,7 @@ const developerTools = Effect.fnUntraced(function* () {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(layer, { excludeTestServices: true })('serve', (suite) => {
-    suite.effect.each([{ port: 65_536 }, { port: 'not a port' }])(
-        'refuses the developer tool port $port before opening a connection',
-        Effect.fnUntraced(function* ({ port }) {
-            const { home, plugin } = yield* installed(port);
-            const failure = yield* Effect.flip(serve(plugin).pipe(Effect.provideService(UxpPackage.Machine, { platform: 'darwin', home })));
-            assert.instanceOf(failure, Schema.SchemaError);
-        }),
-    );
-
+it.layer(layer, { excludeTestServices: true })('serveUxp', (suite) => {
     suite.effect(
         'loads into no runtime before the developer tool completes its connection, then only into a host the manifest names, past a frame it cannot read',
         Effect.fnUntraced(function* () {

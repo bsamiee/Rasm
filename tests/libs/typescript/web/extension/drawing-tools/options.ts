@@ -1,0 +1,45 @@
+import { layerKeyValueStore } from '@rasm/web-extension/layer-key-value-store';
+import { localize } from '@rasm/web-extension/localize';
+import { openPort } from '@rasm/web-extension/open-port';
+import { openStorage } from '@rasm/web-extension/open-storage';
+import { ExtensionOverlay } from '@rasm/web-extension/overlay';
+import { Array, Effect, Logger, Option, Queue, Schema, Stream } from 'effect';
+import { KeyValueStore } from 'effect/persistence';
+import { Message } from '#/drawing-tools/message';
+import { path } from '#/drawing-tools/overlay?script';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+declare global {
+    interface Window {
+        readonly modules: typeof modules & { readonly ExtensionOverlay: typeof ExtensionOverlay };
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const findTab = async (url: string) => {
+    const [tab] = await browser.tabs.query({ url });
+    return Option.getOrThrow(Option.fromNullishOr(tab?.id));
+};
+
+const drawShare = (options: Parameters<typeof ExtensionOverlay.open<'div'>>[0]) => {
+    const overlay = Option.getOrThrow(ExtensionOverlay.open(options));
+    overlay.popover.append(Object.assign(document.createElement('button'), { textContent: 'Share', onclick: () => Object.assign(document, { title: 'pressed' }) }));
+    return overlay;
+};
+
+const showDialogs = (html: string, order: readonly string[]) => {
+    document.body.setHTMLUnsafe(html);
+    const roots = [document.body, ...Array.fromNullishOr(document.body.firstElementChild instanceof HTMLElement ? browser.dom.openOrClosedShadowRoot(document.body.firstElementChild) : null)];
+    order.forEach((id) => {
+        roots.forEach((root) => {
+            root.querySelector<HTMLDialogElement>(`#${id}`)?.showModal();
+        });
+    });
+};
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const modules = { Effect, KeyValueStore, Logger, Message, Option, Queue, Schema, Stream, findTab, layerKeyValueStore, localize, openPort, openStorage, showDialogs, drawShare, injectOverlay: async (url: string) => browser.scripting.executeScript({ target: { tabId: await findTab(url) }, files: [path] }) };
+Object.assign(globalThis, { modules: { ...modules, ExtensionOverlay } });

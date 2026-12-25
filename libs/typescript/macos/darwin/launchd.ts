@@ -3,7 +3,7 @@ import { constants } from 'node:os';
 import { dirname, extname, isAbsolute, join } from 'node:path';
 import process from 'node:process';
 import { Format } from '@rasm/format/format';
-import { Array, ConfigProvider, Context, Duration, Effect, Exit, FileSystem, flow, Function, Match, Option, PlatformError, Predicate, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, ConfigProvider, Context, Duration, Effect, Exit, FileSystem, Function, Layer, Match, Option, PlatformError, Predicate, Record, Result, Schema, String, Struct, flow } from 'effect';
 import { Host } from 'effect/net';
 import { Ffi } from '#/ffi';
 import { CoreFoundation } from '#/frameworks/core-foundation';
@@ -113,7 +113,7 @@ class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
                 ).pipe(
                     Effect.filterOrFail(
                         (found) => found.length < 2,
-                        (found) => failInvalid({ method: 'make', pathOrDescriptor: execPath, description: `launchd jobs ${new Format({}).list(Array.map(found, Struct.get('plist')))} each run ${execPath}`, cause: found }),
+                        (found) => failInvalid({ method: 'make', pathOrDescriptor: execPath, description: `launchd jobs ${new Format({ locales: 'en' }).list(Array.map(found, Struct.get('plist')))} each run ${execPath}`, cause: found }),
                     ),
                     Effect.map((found) => Result.fromOption(Array.head(found), Function.constVoid)),
                 );
@@ -131,7 +131,7 @@ class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
                 Option.map((input) => Effect.fromResult(Host.hostPortFromInput(input)).pipe(Effect.mapError((cause) => failInvalid({ method: 'make', pathOrDescriptor: bundle, description: cause.message, cause })))),
                 Effect.transposeOption,
             ),
-            socketPaths: Array.filterMap(sockets, ({ path }) => Result.fromOption(path, Function.constVoid)),
+            socketPaths: Array.getSomes(Array.map(sockets, ({ path }) => path)),
             descriptors: yield* agent.sockets.pipe(
                 Option.map(Record.keys),
                 Option.filter(Array.isReadonlyArrayNonEmpty<string>),
@@ -168,7 +168,10 @@ class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
             }),
         };
     }),
-}) {}
+}) {
+    static readonly layerNoDeps = Layer.effect(this, this.make);
+    static readonly layer = this.layerNoDeps.pipe(Layer.provide([CoreFoundation.layer, Ffi.layer]));
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

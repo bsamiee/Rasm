@@ -33,10 +33,10 @@ const powered = Effect.fnUntraced(function* (estimate: number, adapter?: Paramet
 // --- [TESTS] ---------------------------------------------------------------------------
 
 layer(
-    Layer.effect(Host, Host.make).pipe(
+    Host.layerNoDeps.pipe(
         Layer.provide(Layer.mergeAll(SecureRandom.layerWebCrypto, Layer.mock(Notifications, { register: (name) => Effect.succeed({ state: Effect.succeed(name === 'com.apple.system.thermalpressurelevel' ? 2n : 0n), setState: () => Effect.void, check: Effect.succeed(false) }) }))),
-        Layer.provideMerge(Layer.effect(CoreFoundation, CoreFoundation.make)),
-        Layer.provideMerge(Layer.effect(Ffi, Ffi.make)),
+        Layer.provideMerge(CoreFoundation.layerNoDeps),
+        Layer.provideMerge(Ffi.layer),
     ),
 )('Host', (suite) => {
     suite.effect(

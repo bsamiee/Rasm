@@ -1,27 +1,25 @@
 {
     "name": "@rasm/photoshop",
     "private": true,
-    "description": "Photoshop object model for UXP plugins: modal scopes, descriptor plays, script evaluation, PNG renders, notifications, tools, and canvas input",
+    "description": "Photoshop object model for UXP plugins: descriptor plays, modal scopes, history, script evaluation, PNG renders, pixels, notifications, tools and their options, strokes, interface, declarations, and shortcuts",
     "type": "module",
     "sideEffects": false,
     "imports": {
         "#/*": "./*.ts"
     },
     "exports": {
-        "./notifications": "./notifications.ts",
+        "./application": "./application.ts",
+        "./declarations.node": "./declarations.node.ts",
+        "./interface": "./interface.ts",
         "./protocol": {
             "types": "./protocol.d.ts"
         },
-        "./render": "./render.ts",
-        "./scripting/application": "./scripting/application.ts",
-        "./scripting/declarations.node": "./scripting/declarations.node.ts",
-        "./workspace/shortcuts.node": "./workspace/shortcuts.node.ts",
-        "./workspace/toolbar": "./workspace/toolbar.ts",
+        "./shortcuts.node": "./shortcuts.node.ts",
+        "./tool": "./tool.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
         "@rasm/adobe-installation": "workspace:*",
-        "@rasm/macos-automation": "workspace:*",
         "@rasm/object-model": "workspace:*",
         "@rasm/search": "workspace:*",
         "@rasm/uxp": "workspace:*",
@@ -29,17 +27,22 @@
     },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",
+        "@rasm/macos-automation": "workspace:*",
         "@types/node": "catalog:",
         "@types/photoshop": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {
         "@adobe-uxp-types/uxp": "catalog:peers",
+        "@rasm/macos-automation": "workspace:^",
         "@types/photoshop": "catalog:peers",
         "effect": "catalog:peers"
     },
     "peerDependenciesMeta": {
         "@adobe-uxp-types/uxp": {
+            "optional": true
+        },
+        "@rasm/macos-automation": {
             "optional": true
         }
     }

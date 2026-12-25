@@ -26,6 +26,8 @@ actor QueueBoundHost {
 - `DispatchSerialQueue` conforms to `SerialExecutor` and `TaskExecutor`; `asUnownedSerialExecutor()` requires `unsafe` under `.strictMemorySafety()`
 - Custom-executor actors execute on their own queue regardless of a caller's `withTaskExecutorPreference`
 - `@concurrent` functions and structured children run on the enclosing `withTaskExecutorPreference` executor, which an inner `Task { }` drops
+- `Task.isCancelled` reads `false` in a `queue.async` block or C callback, so blocking work runs through that preference and checks between calls
+- Work a cancelled caller leaves on a queue goes on after that caller releases its lock, where work in the caller's own task ends first
 
 ## [02]-[ACTOR_COALESCED_TASK_CACHES]
 
@@ -75,10 +77,9 @@ final class Replies<Value: Sendable, Failure: Error>: Sendable {
     }
 
     func resolve(_ id: UUID, with outcome: Result<Value, Failure>) {
-        _ = waiting.withLock { $0?.removeValue(forKey: id) }.map { reply in
-            reply.yield(outcome)
-            reply.finish()
-        }
+        let reply = waiting.withLock { $0?.removeValue(forKey: id) }
+        reply?.yield(outcome)
+        reply?.finish()
     }
 
     func close() { waiting.withLock { $0.take() ?? [:] }.values.forEach { $0.finish() } }
@@ -107,11 +108,14 @@ func raceWithDeadline<Value: Sendable, E: Error>(
 }
 ```
 
-- Groups join all children before returning. Work that ignores cancellation can run past a deadline even after the timer wins
+- Groups join every child before returning, so a child that ignores cancellation (`await task.value`, a shielded call) outlasts the deadline
+- Work that ignores cancellation runs in a `Task` finishing a stream, and the group races a read of that stream, which ends once cancelled
+- Deadlines on local work (a child process, a socket peer) take `SuspendingClock`, as `ContinuousClock` counts sleep and fails them on wake
 - Compare the work's finish instant with the deadline when policy depends on timing. Omit the timer's result when its sleep is cancelled
 - Ordered concurrent mapping refills one slot per completion. Return a complete result on success and model skipped work when admission can stop early
 - `addImmediateTask` and `addImmediateTaskUnlessCancelled` run a child to its first suspension before they return
 - `group.first(where:)` in a group closure isolated to an actor fails as a data race, so a `MainActor` default needs a `nonisolated` race function
+- Queues counting a running call at its arrival free that place in one `defer`, cancelled before its start included, or lost places stop the queue
 - Bounded-width task groups seed `min(limit, items.count)` initial tasks, then submit one pending item per completed child
 
 ## [05]-[CANCELLATION_SHIELDS_AND_THROWING_TEARDOWN]
@@ -164,7 +168,8 @@ func awaitHostCallback<Value: Sendable, E: Error>(
 - Delegate-based APIs hold the stream's `Continuation` as a `let` on the delegate object, which is `Sendable` and `Copyable`
 - Make the stream and set `onTermination` before calling the start function, so an immediate synchronous callback lands in its buffer
 - `onTermination` observes stream termination. A task cancelled before stream consumption can still call `start`
-- Coordinate registration and cancellation through one request owner when either can arrive first. Cancel handles after releasing the state lock
+- Record a registration as starting before the call that attaches it, so an end arriving meanwhile stops its handle once there is one
+- Cancel handles after releasing the state lock
 
 ## [07]-[PRIORITY_ESCALATION_AND_REGION_ISOLATION]
 
@@ -197,15 +202,14 @@ final class Frame {
 
 ## [08]-[ISOLATION_DEFAULTS]
 
-Target settings (`swift:build`) and file defaults decide where unmarked declarations run:
+Target settings (`swift:build`), protocols, and superclasses decide where unmarked declarations run:
 
 | [INDEX] | [DEFAULT]                           | [UNMARKED_DECLARATIONS]                                   |
 | :-----: | :---------------------------------- | :-------------------------------------------------------- |
 |  [01]   | `NonisolatedNonsendingByDefault`    | Nonisolated `async` functions run on their caller's actor |
 |  [02]   | `InferIsolatedConformances`         | Conformances of isolated types hold on their actor        |
 |  [03]   | `.defaultIsolation(MainActor.self)` | Every declaration of the target runs on `MainActor`       |
-|  [04]   | `default @MainActor` in a file      | Every top-level declaration of the file runs there        |
-|  [05]   | `default nonisolated` in a file     | File stays off a target's `MainActor` default             |
+|  [04]   | `@MainActor` protocol or superclass | Members of a type whose declaration lists it run there    |
 
 - `nonisolated struct Model: Codable` decodes off the main actor under a `MainActor` default, where a plain one conforms on `MainActor`
 - Nonisolated `async` functions read their caller's actor as `#isolation`, and a `withTaskGroup` body only by capturing an `isolated` parameter

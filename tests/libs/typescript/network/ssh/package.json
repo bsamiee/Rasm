@@ -1,9 +1,10 @@
 {
     "name": "@rasm/test-ssh",
     "private": true,
-    "description": "@rasm/ssh suites against the OpenSSH client, an sshd container, and an in-process control master",
+    "description": "@rasm/ssh suites against the OpenSSH client, an sshd container, and a fake control master",
     "type": "module",
     "imports": {
+        "#/*.json": "./*.json",
         "#/*": "./*.ts"
     },
     "devDependencies": {
@@ -17,5 +18,14 @@
         "testcontainers": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:"
+    },
+    "nx": {
+        "metadata": {
+            "docker": {
+                "images": {
+                    "powershell": "mcr.microsoft.com/dotnet/sdk:11.0.101-alpine3.25@sha256:ba7d6452ab5d25ece26febea838d550a0f673f6212c0840f55c6a6c0ba7e23b4"
+                }
+            }
+        }
     }
 }

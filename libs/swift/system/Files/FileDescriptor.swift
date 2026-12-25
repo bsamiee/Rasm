@@ -3,6 +3,7 @@ internal import Darwin
 public import Dispatch
 internal import Encoding
 public import Foundation
+internal import MemberwiseInit
 internal import Synchronization
 public import System
 
@@ -169,14 +170,18 @@ package func fileCall<Value: BinaryInteger>(retryingInterrupts retry: Bool = fal
 }
 
 extension FileDescriptor {
-    @OptionSet<UInt32> public struct CloneOptions {
+    @MemberwiseInit(.public) public struct CloneOptions: OptionSet, Hashable, Sendable {
+        public let rawValue: UInt32
+
         public static let noOwnerCopy = Self(rawValue: UInt32(CLONE_NOOWNERCOPY))
         public static let acl = Self(rawValue: UInt32(CLONE_ACL))
         public static let noFollowAny = Self(rawValue: UInt32(CLONE_NOFOLLOW_ANY))
         public static let resolveBeneath = Self(rawValue: UInt32(CLONE_RESOLVE_BENEATH))
     }
 
-    @OptionSet<Int32> public struct ExtendedAttributeOptions {
+    @MemberwiseInit(.public) public struct ExtendedAttributeOptions: OptionSet, Hashable, Sendable {
+        public let rawValue: Int32
+
         public static let create = Self(rawValue: XATTR_CREATE)
         public static let replace = Self(rawValue: XATTR_REPLACE)
         public static let showCompression = Self(rawValue: XATTR_SHOWCOMPRESSION)

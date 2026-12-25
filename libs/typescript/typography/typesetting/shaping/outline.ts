@@ -8,10 +8,10 @@ import type { ShapedText } from '#/shaping/shaped-text';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const COMMANDS: Record.ReadonlyRecord<string, (values: SvgPathCommand['values']) => ReturnType<(typeof Path.Command)['Move' | 'Line' | 'Quad' | 'Cubic' | 'Close']>> = {
+const COMMANDS: Record.ReadonlyRecord<string, (values: SvgPathCommand['values']) => ReturnType<(typeof Path.Command)['Move' | 'Line' | 'Quadratic' | 'Cubic' | 'Close']>> = {
     M: (values) => Path.Command.Move({ to: Point.fromTuple(values) }),
     L: (values) => Path.Command.Line({ to: Point.fromTuple(values) }),
-    Q: (values) => Path.Command.Quad({ control: Point.fromTuple(values), to: Point.fromTuple(values.slice(2)) }),
+    Q: (values) => Path.Command.Quadratic({ control: Point.fromTuple(values), to: Point.fromTuple(values.slice(2)) }),
     C: (values) => Path.Command.Cubic({ control1: Point.fromTuple(values), control2: Point.fromTuple(values.slice(2)), to: Point.fromTuple(values.slice(4)) }),
     Z: () => Path.Command.Close(),
 };

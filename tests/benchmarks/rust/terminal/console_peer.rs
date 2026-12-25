@@ -40,12 +40,13 @@ fn main() -> ExitCode {
         rasm_telemetry::process::Program { scopes: vec![(env!("CARGO_CRATE_NAME"), None)], .. },
         Identity::new(),
         |_: &Arguments| Builder::new_current_thread(),
-        async |_| {
-            Ok(stream::unfold(BufReader::new(tokio::io::stdin()).lines(), async |mut requests| requests.next_line().await.transpose().map(|request| (request, requests)))
+        async |invocation, output, stop| {
+            let records = stream::unfold(BufReader::new(tokio::io::stdin()).lines(), async |mut requests| requests.next_line().await.transpose().map(|request| (request, requests)))
                 .map_err(Refusal::Request)
                 .and_then(async |request| request.trim().parse::<usize>().map_err(io::Error::other).map_err(Refusal::Request))
                 .map_ok(|count| stream::iter((0..count).map(Record::new).map(Ok::<_, Refusal>)))
-                .try_flatten())
+                .try_flatten();
+            output.rows(&invocation.styles, records, stop).await
         },
     )
 }

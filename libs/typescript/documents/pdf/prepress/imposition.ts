@@ -151,11 +151,11 @@ const Imposition = {
                 }),
             catch: PdfError.from({ _tag: 'Malformed' }, 'imposition source pages'),
         });
-        const span = (turns: number, used: readonly (typeof pages)[number][]): typeof Box.Size.Type => LARGEST.combineAll(used.map((geometry) => quarter(geometry.turns + turns).applyBox(geometry.trim).size));
+        const span = (turns: number, used: readonly (typeof pages)[number][]): typeof Box.Size.Type => LARGEST.combineAll(used.map((geometry) => geometry.trim.transform(quarter(geometry.turns + turns)).size));
         const at = (page: number, turns: number, { target, clip }: { readonly target: Box; readonly clip: Box }): Option.Option<Placement> =>
             Option.map(Array.get(pages, page), ({ trim, turns: own }) => {
                 const turn = quarter(own + turns);
-                const turned = turn.applyBox(trim);
+                const turned = trim.transform(turn);
                 return { page, clip, matrix: Transform.make({ ...turn, e: target.x + (target.width - turned.width) / 2 - turned.x, f: target.y + (target.height - turned.height) / 2 - turned.y }) };
             });
         const sheets: readonly (readonly Placement[])[] = yield* Scheme.match(scheme, {

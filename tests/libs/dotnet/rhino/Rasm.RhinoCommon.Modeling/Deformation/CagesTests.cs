@@ -1,4 +1,6 @@
 #if !WINDOWS
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using CsCheck;
 using Rasm.Geometry.Splines;
 using Rasm.RhinoCommon.Modeling.Deformation;
@@ -11,6 +13,7 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Deformation;
 
 public sealed class CagesTests {
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task AnEditableCageDisplacesAnOrientedBoxByItsBernsteinWeights()
         => ModelGrid.Fraction.Select(ModelGrid.Fraction, ModelGrid.Fraction).SampleAsync(static async (u, v, w) => {
             Plane axes = new(new Point3d(4, -3, 7), Vector3d.ZAxis, Vector3d.XAxis);

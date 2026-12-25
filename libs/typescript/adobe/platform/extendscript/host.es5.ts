@@ -1,4 +1,5 @@
 import { encode } from '@rasm/object-model/encode.es5';
+import { isRecord } from '@rasm/object-model/is-record.es5';
 import type { Schema } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -93,16 +94,9 @@ const collect = (target: object, values: Readonly<Record<string, unknown>>, pref
                 () => ({ readable: true, value: (target as Readonly<Record<string, unknown>>)[key] }) as const,
                 () => ({ readable: false }) as const,
             );
-            const plain =
-                isObject(value) &&
-                recover(
-                    () => {
-                        const prototype: unknown = Object.prototype.toString.call(value) === '[object Object]' ? Object.getPrototypeOf(value) : false;
-                        return (prototype ?? Object.prototype) === Object.prototype || (typeof prototype === 'object' && Object.getPrototypeOf(prototype) === null);
-                    },
-                    () => false,
-                );
-            return key !== '__proto__' && key !== 'constructor' && key !== 'prototype' && prior.readable && typeof prior.value === 'object' && prior.value !== null && !isArray(prior.value) && plain ? all.concat(collect(prior.value, value, `${path}.`)) : all.concat([{ target, key, value, path, prior }]);
+            return key !== '__proto__' && key !== 'constructor' && key !== 'prototype' && prior.readable && typeof prior.value === 'object' && prior.value !== null && !isArray(prior.value) && isObject(value) && isRecord(value)
+                ? all.concat(collect(prior.value, value, `${path}.`))
+                : all.concat([{ target, key, value, path, prior }]);
         }, []);
 const ExtendScriptHost = {
     reply: (answer: () => unknown, encoder: Parameters<typeof encode>[1] = {}): string => {
@@ -112,23 +106,10 @@ const ExtendScriptHost = {
         } catch (error) {
             const tag = read(error, '_tag');
             const message = read(error, 'message');
-            const reason = read(error, 'reason');
-            const kind = read(reason, '_tag');
-            const subject = read(error, 'subject');
-            const listed = read(error, 'candidates');
-            const query = read(error, 'query');
-            const candidates = isArray(listed) ? listed.filter((candidate): candidate is string => typeof candidate === 'string') : [];
-            const searched = tag === 'SearchError' && (reason === undefined || kind === 'Missing' || kind === 'Ambiguous') && typeof subject === 'string' && isArray(listed) && candidates.length === listed.length && (query === undefined || typeof query === 'string');
             const number = read(error, 'number');
             const line = read(error, 'line');
             const at = isSafeInt(line) ? line : read(error, 'lineNumber');
-            return stringify(
-                tag === 'IllegalArgument' && typeof message === 'string'
-                    ? { _tag: 'IllegalArgument', message }
-                    : searched
-                      ? encode({ _tag: 'SearchError', reason: { _tag: kind === 'Ambiguous' ? 'Ambiguous' : 'Missing' }, subject, query, candidates })
-                      : encode({ _tag: 'Thrown', message: textOf(message ?? error), number: typeof number === 'number' && isFinite(number) ? number : undefined, line: isSafeInt(at) ? at : undefined }),
-            );
+            return stringify(tag === 'IllegalArgument' && typeof message === 'string' ? { _tag: 'IllegalArgument', message } : encode({ _tag: 'Thrown', message: textOf(message ?? error), number: typeof number === 'number' && isFinite(number) ? number : undefined, line: isSafeInt(at) ? at : undefined }));
         }
     },
     preserve: <A>(target: object, values: Readonly<Record<string, unknown>>, body: () => A): A => {

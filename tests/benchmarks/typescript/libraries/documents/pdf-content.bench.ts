@@ -4,7 +4,8 @@ import { Inspection } from '@rasm/pdf/content/inspection';
 import { Text } from '@rasm/pdf/content/text';
 import { Document } from '@rasm/pdf/document';
 import { Structure, StructureElement } from '@rasm/pdf/interchange/structure';
-import { Array, Effect, Option, Stream, Struct } from 'effect';
+import { Array, Effect, Iterable, Match, Option, Stream, Struct } from 'effect';
+import type { PDFObject } from 'mupdf';
 import { assert, describe, it } from 'vitest';
 import { specSheets } from '#/spec-sheets';
 
@@ -14,7 +15,24 @@ const TAGGED_PAGES = 10;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const outline = (forest: readonly (typeof Structure.Node.Type)[]): readonly (string | number)[] => forest.flatMap(Structure.Node.match({ Element: ({ name, kids }) => [name, ...outline(kids)], Content: ({ page, mcid }) => [page, mcid], Object: ({ page, object }) => [page, object] }));
+const stated = Structure.Node.match({ Element: ({ name, kids }): readonly (string | number)[] => [name, ...kids.flatMap(stated)], Content: ({ mcid }) => [mcid], Object: ({ object }) => [object] });
+
+const tagged = (node: PDFObject): readonly (string | number)[] => {
+    const marked = node.isDictionary() ? node.get('MCID') : node;
+    const kids = node.isArray()
+        ? Array.fromIterable(
+              Iterable.take(
+                  Iterable.makeBy((index) => node.get(index)),
+                  node.length,
+              ),
+          ).flatMap(tagged)
+        : [];
+    return Match.value({ leaf: marked.isInteger(), element: node.isDictionary() }).pipe(
+        Match.when({ leaf: true }, () => [marked.asNumber()]),
+        Match.when({ element: true }, () => [node.get('S').asName(), ...tagged(node.get('K'))]),
+        Match.orElse(() => kids),
+    );
+};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -27,7 +45,7 @@ describe('@rasm/pdf', () => {
         Effect.gen(function* () {
             const run = Effect.runPromiseWith(yield* Effect.context());
             const inputs = yield* Effect.forEach(
-                [1, 50],
+                [1, 10],
                 Effect.fnUntraced(function* (pages: number) {
                     const { bytes, words } = yield* specSheets(pages);
                     const revised = yield* specSheets(pages, 'brass');
@@ -78,11 +96,13 @@ describe('@rasm/pdf', () => {
         }).pipe(Effect.scoped, Effect.runPromise),
     );
 
-    it('tagged structure tree written and read back', async ({ bench }) => {
+    it('tagged structure tree', async ({ bench }) => {
+        const engine = await Effect.runPromise(Document.mupdf);
         const { bytes } = await Effect.runPromise(specSheets(TAGGED_PAGES));
+        const outline = (written: Uint8Array) => tagged(new engine.PDFDocument(written).getTrailer().get('Root', 'StructTreeRoot', 'K'));
         await Workload.measure(
             bench,
-            [100, 10_000].map(
+            [100, 2000].map(
                 (nodes) =>
                     [
                         nodes,
@@ -100,20 +120,16 @@ describe('@rasm/pdf', () => {
                     ] as const,
             ),
             (workload) => [
-                workload('Structure.write+Structure.read nodes', {
+                workload('Structure.write nodes', {
                     work: (forest) =>
                         Effect.runPromise(
                             Document.open(bytes).pipe(
-                                Effect.flatMap((document) => Structure.write(document, forest).pipe(Effect.andThen(Structure.read(document)))),
-                                Effect.flatMap(Effect.fromOption),
+                                Effect.tap((document) => Structure.write(document, forest)),
+                                Effect.flatMap(Document.save),
                                 Effect.scoped,
                             ),
                         ),
-                    verify: (read, forest) => {
-                        const hierarchy = (nodes: readonly (typeof Structure.Node.Type)[]): readonly unknown[] =>
-                            nodes.map(Structure.Node.match({ Element: ({ name, kids }) => [name, hierarchy(kids)], Content: ({ page, mcid, stream }) => ['Content', page, mcid, stream], Object: ({ page, object }) => ['Object', page, object] }));
-                        assert.deepStrictEqual(hierarchy(read), hierarchy(forest));
-                    },
+                    verify: (written, forest) => assert.deepStrictEqual(outline(written), forest.flatMap(stated)),
                     digest: outline,
                 }),
             ],

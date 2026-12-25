@@ -5,7 +5,7 @@ import { Effect, Option, Record, Schema, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const tags = Schema.Array(Schema.NonEmptyString);
+const Names = Schema.Array(Schema.NonEmptyString);
 
 class Inventory extends Schema.Opaque<Inventory>()(
     Schema.Struct({
@@ -15,7 +15,7 @@ class Inventory extends Schema.Opaque<Inventory>()(
         chromeWebStore: Schema.Struct({ publisherId: Schema.NonEmptyString }),
         hosts: Schema.Record(Schema.NonEmptyString, Schema.Struct({ records: Schema.Struct(Struct.Record(['A', 'AAAA'], Schema.Array(Schema.NonEmptyString))), ingress: Schema.NullOr(Schema.Struct({ port: Schema.Port, alpn: Schema.NonEmptyArray(Schema.NonEmptyString) })) })),
         publicServices: Schema.Record(Schema.NonEmptyString, Schema.Struct({ target: Schema.NonEmptyString, proxied: Schema.Boolean })),
-        serverTags: tags,
+        serverTags: Names,
         tailscaleServices: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyArray(Schema.NonEmptyString)),
         onePasswordVault: Schema.NonEmptyString,
         secretReferences: Schema.Struct(Struct.Record(['NIX_CACHE_R2_ACCESS_KEY', 'CLOUDFLARE_DNS_TOKEN', 'NIKS3_TOKEN', 'PREVIEW_CA'], Schema.Struct({ item: Schema.NonEmptyString }))),
@@ -24,7 +24,7 @@ class Inventory extends Schema.Opaque<Inventory>()(
         ciRunners: Schema.Record(Schema.NonEmptyString, Schema.Struct({ runner: Schema.NonEmptyString, timeout: Schema.Int })),
         repositories: Schema.Record(Schema.NonEmptyString, Schema.Struct({ doppler: Schema.NullOr(Schema.Struct(Struct.Record(['project', 'config'], Schema.NonEmptyString))) })),
         docker: Schema.Struct({
-            engines: tags,
+            engines: Names,
             machines: Schema.Record(Schema.NonEmptyString, Schema.Struct({ dockerHost: Schema.NullOr(Schema.NonEmptyString), ...Struct.Record(['fqdn', 'user'], Schema.NonEmptyString) })),
             preview: Schema.Struct({ address: Schema.NonEmptyString, socket: Schema.NonEmptyString, ports: Schema.Struct(Struct.Record(['web', 'websecure'], Schema.Port)) }),
         }),

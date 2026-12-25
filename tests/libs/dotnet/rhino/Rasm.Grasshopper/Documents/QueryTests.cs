@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Eto.Drawing;
 using Grasshopper2.Doc;
 using Grasshopper2.Extensions;
@@ -76,6 +78,7 @@ public sealed class QueryTests {
             select unit).Bracket().OnMainThread);
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task ReversingAWindowIncludesThePartlyCoveredObjectButNotItsNeighbour()
         => RhinoHost.RunAsync((
             from document in GrasshopperHost.Inert

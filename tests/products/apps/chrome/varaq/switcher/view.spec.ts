@@ -1,6 +1,6 @@
 import { expect, type Frame, type Page } from '@playwright/test';
 import { Color } from '@rasm/color/color';
-import { accessibilityViolations } from '@rasm/testing/playwright/accessibility';
+import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { Array, Effect, Number, Result, Schema, Struct } from 'effect';
 import { SwitcherPage } from '#/switcher-page';
 
@@ -9,6 +9,11 @@ import { SwitcherPage } from '#/switcher-page';
 const decodeProperties = Schema.decodeUnknownSync(Schema.Array(Schema.String));
 
 const parsed = (css: string) => Result.getOrThrow(Color.parse(css));
+
+const overScreenshots = (panel: Frame) =>
+    panel
+        .locator('.card')
+        .evaluateAll((cards) => cards.flatMap(({ id }) => ['title', 'meta'].map((part) => ({ rule: 'color-contrast', outcome: 'incomplete', target: `#${CSS.escape(id)} > .scrim > .scrim-text > .card-${part}`, reasons: ["Element's background color could not be determined due to a pseudo element"] }))));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -333,7 +338,7 @@ it('keeps the page counters left to right in a right-to-left document', async ({
 
     await expect(panel.locator('html')).toHaveCSS('direction', 'rtl');
     await expect(panel.locator('.overflow-chip.prev')).toHaveCSS('direction', 'ltr');
-    expect(await accessibilityViolations(panel, { exclude: [['.search-bar']] })).toStrictEqual([]);
+    expect(await scanAccessibility(panel.locator(':root'), { exclude: ['.search-bar'] })).toStrictEqual(await overScreenshots(panel));
 });
 
 // --- [ACCESSIBILITY]
@@ -417,9 +422,9 @@ it('keeps the page counters left to right in a right-to-left document', async ({
         await page.emulateMedia({ colorScheme });
         await switcher.open();
         const panel = await switcher.act();
-        expect(await accessibilityViolations(page)).toStrictEqual([]);
-        expect(await accessibilityViolations(panel, { rules: { 'color-contrast': { enabled: false } } })).toStrictEqual([]);
-        expect(await accessibilityViolations(panel, { exclude: [['.search-bar']] })).toStrictEqual([]);
+        expect(await scanAccessibility(page.locator(':root'))).toStrictEqual([]);
+        expect(await scanAccessibility(panel.locator(':root'), { rules: { 'color-contrast': { enabled: false } } })).toStrictEqual([]);
+        expect(await scanAccessibility(panel.locator(':root'), { exclude: ['.search-bar'] })).toStrictEqual(await overScreenshots(panel));
         await switcher.dismiss();
         await page.goto('chrome://version/');
 
@@ -427,7 +432,7 @@ it('keeps the page counters left to right in a right-to-left document', async ({
 
         await popup.emulateMedia({ colorScheme });
         await expect(popup.locator('.monolith')).toHaveAttribute('data-ready', 'true');
-        expect(await accessibilityViolations(popup)).toStrictEqual([]);
+        expect(await scanAccessibility(popup.locator(':root'))).toStrictEqual([]);
     }),
 );
 
@@ -439,5 +444,5 @@ it('has no WCAG 2.2 AA violation, contrast included, in the panel under prefers-
     await page.emulateMedia({ contrast: 'more' });
 
     await expect.poll(() => switcher.glass().then(({ borderStyle }) => borderStyle)).toBe('solid');
-    expect(await accessibilityViolations(panel)).toStrictEqual([]);
+    expect(await scanAccessibility(panel.locator(':root'))).toStrictEqual(await overScreenshots(panel));
 });

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { basename, join, posix } from 'node:path';
-import { Suite } from '@rasm/benchmark/suite';
+import { Comparison } from '@rasm/benchmark/comparison';
 import python from '@rasm/nx-python';
 import { bench } from '@rasm/nx-python/executors/bench/executor';
 import { Record, Schema } from 'effect';
@@ -21,7 +21,7 @@ const GROUPS = { test: ['pytest>=9', 'pytest-timeout'], bench: [{ 'include-group
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-test.for([
+test.concurrent.for([
     { folder: '.', overrides: {}, received: '1|1|1|0|' },
     { folder: 'nested', overrides: { env: { OMP_NUM_THREADS: '4', PYTHONHASHSEED: '42', CUSTOM: 'custom' } }, received: '1|4|1|42|custom' },
 ])('compares both trees with the locked pytest plugins and thread environment under a uv root at $folder', { timeout: 120_000 }, async ({ folder, overrides, received }, { workspace, lock, root, member }) => {
@@ -42,11 +42,11 @@ test.for([
 
     await expect(workspace.execute(bench, task, { alpha: 0.5, tailRatio: 0, ...overrides })).resolves.toMatchObject({ success: true });
 
-    const { base, head } = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ head: Suite, base: Suite })))(readFileSync(join(workspace.root, '.artifacts/pytest-benchmark/library/library.suite.json'), 'utf-8'));
+    const { base, head } = Schema.decodeSync(Schema.fromJsonString(Comparison))(readFileSync(join(workspace.root, '.artifacts/pytest-benchmark/library/library.bench.json'), 'utf-8'));
 
     const expected = { ecosystem: 'python', suite: 'library', cases: [{ name: 'bench_library.py::test_bench', unit: 'ns', payloads: new Set([18]) }] };
 
-    expect([base, head].map(({ ecosystem, suite, benchmarks }) => ({ ecosystem, suite, cases: benchmarks.map(({ name, metrics }) => ({ name: basename(name), unit: metrics['wall_ns']?.unit, payloads: new Set(metrics['payload_bytes']?.samples) })) }))).toStrictEqual([expected, expected]);
+    expect([base, head].map((side) => ({ ecosystem: side?.ecosystem, suite: side?.suite, cases: side?.benchmarks.map(({ name, metrics }) => ({ name: basename(name), unit: metrics['wall_ns']?.unit, payloads: new Set(metrics['payload_bytes']?.rounds.flat()) })) }))).toStrictEqual([expected, expected]);
 
     const observed = readFileSync(transcript, 'utf-8')
         .trimEnd()

@@ -4,7 +4,7 @@ import { assert, layer } from '@effect/vitest';
 import { assertNone, assertSome } from '@effect/vitest/utils';
 import { Ffi } from '@rasm/darwin/ffi';
 import { CoreFoundation } from '@rasm/darwin/frameworks/core-foundation';
-import { DateTime, Effect, Layer } from 'effect';
+import { DateTime, Effect } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -20,7 +20,7 @@ const CALL = { module: 'CoreFoundation', method: 'readDictionary' };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(Layer.effect(CoreFoundation, CoreFoundation.make).pipe(Layer.provide(Layer.effect(Ffi, Ffi.make))))('CoreFoundation', (suite) => {
+layer(CoreFoundation.layer)('CoreFoundation', (suite) => {
     suite.effect.each([
         { input: -9_223_372_036_854_775_808n, expected: -9_223_372_036_854_775_808n },
         { input: -9_007_199_254_740_992n, expected: -9_007_199_254_740_992n },

@@ -8,6 +8,7 @@
         "#/*": "./*.ts"
     },
     "exports": {
+        "./instructions": "./instructions.ts",
         "./provider": "./provider.ts",
         "./runner": "./runner.ts",
         "./sampler": "./sampler.ts",

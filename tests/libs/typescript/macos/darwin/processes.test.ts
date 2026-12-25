@@ -53,7 +53,7 @@ const inspecting = Effect.fnUntraced(function* ({ seconds = 100n, invocation = B
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(Layer.mergeAll(Layer.effect(CoreFoundation, CoreFoundation.make), Layer.mock(Notifications, {})).pipe(Layer.provideMerge(Layer.effect(Ffi, Ffi.make))))('Processes', (suite) => {
+layer(Layer.mergeAll(CoreFoundation.layer, Layer.mock(Notifications, {}), Ffi.layer))('Processes', (suite) => {
     suite.effect(
         'decodes a kernel process record with its start cut to milliseconds',
         Effect.fnUntraced(function* () {

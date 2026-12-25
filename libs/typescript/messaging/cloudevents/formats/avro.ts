@@ -1,11 +1,11 @@
 import avsc from 'avsc';
-import { Function, Match, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
+import { DateTime, Option, Predicate, Record, Result, Schema, SchemaTransformation, Struct } from 'effect';
 import { CloudEvent } from '#/event';
 import { EventFormat } from '#/format';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const type = avsc.Type.forSchema(
+const definition = avsc.Type.forSchema(
     avsc.readSchema(`@namespace("io.cloudevents") record AvroCloudEvent {
         map<union { null, boolean, int, string, bytes }> attribute;
         union { bytes, null, boolean, map<union { null, boolean, record AvroCloudEventData { map<union { null, boolean, map<AvroCloudEventData>, array<AvroCloudEventData>, double, string }> value; }, double, string }>, array<AvroCloudEventData>, double, string } data;
@@ -14,95 +14,57 @@ const type = avsc.Type.forSchema(
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Wire = Schema.Struct({ attribute: Schema.Record(Schema.String, Schema.Union([Schema.Null, Schema.Boolean, CloudEvent.Integer, CloudEvent.String, Schema.Uint8Array, Schema.DateTimeUtcFromString])), data: Schema.Unknown });
+interface JsonRecord {
+    readonly [name: string]: Schema.Json | JsonRecord | readonly JsonRecord[];
+}
+const Text = Schema.String.check(Schema.makeFilter((text) => text.isWellFormed(), { expected: 'string that UTF-8 can hold' }));
+const map = <Value extends Schema.Top>(value: Value) => Schema.Record(Schema.String, value).check(Schema.isPropertyNames(Text));
+const Scalars = [Schema.Null, Schema.Boolean, Schema.Finite, Text] as const;
+const Nested = Schema.suspend((): Schema.Codec<JsonRecord, unknown> => JsonRecord);
+const Entries = map(Schema.Union([...Scalars, Schema.Array(Nested), map(Nested)]));
+const JsonRecord = Schema.Struct({ value: Entries }).pipe(Schema.decodeTo(Schema.toType(Entries), SchemaTransformation.transform({ decode: ({ value }) => value, encode: (value) => ({ value }) })));
+const EventData = Schema.Union([Schema.Uint8Array, ...Scalars, Schema.Array(JsonRecord), map(Schema.Union([...Scalars, JsonRecord]))]);
+const Envelope = Schema.Struct({ attribute: Schema.Record(Schema.String, Schema.Unknown), data: EventData });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isPrimitive = Schema.is(Schema.Union([Schema.Null, Schema.Boolean, Schema.Finite, Schema.String]));
-const isJsonObject = Schema.is(Schema.JsonObject);
-const encodeWire = Schema.encodeResult(Wire);
-const decodeWire = Schema.decodeUnknownResult(Wire);
-const decodeBytes = Schema.decodeUnknownResult(Schema.Uint8Array);
+const encodeData = Schema.encodeUnknownOption(EventData);
+const decodeEnvelope = Schema.decodeUnknownResult(Envelope);
 
-const toRecord = (value: unknown): Option.Option<{ readonly value: Record.ReadonlyRecord<string, unknown> }> =>
-    Option.liftPredicate(value, isJsonObject).pipe(
-        Option.flatMap((object) =>
-            Option.all(
-                Record.map(object, (entry: unknown) =>
-                    Match.value(entry).pipe(
-                        Match.when(Array.isArray, (items) => Option.all(items.map(toRecord))),
-                        Match.when(Predicate.isObject, (nested) => Option.all(Record.map(nested, toRecord))),
-                        Match.orElse(Option.some),
-                    ),
-                ),
-            ),
-        ),
-        Option.map((entries) => ({ value: entries })),
-    );
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
-const fromRecord = (value: unknown): unknown =>
-    Match.value(value).pipe(
-        Match.when({ value: Predicate.isObject }, (record) => Record.map(record.value, fromEntry)),
-        Match.orElse(Function.identity),
-    );
-
-const fromEntry = (value: unknown): unknown =>
-    Match.value(value).pipe(
-        Match.when(Array.isArray, (items) => items.map(fromRecord)),
-        Match.when(Predicate.isObject, (object) => Record.map(object, fromRecord)),
-        Match.orElse(Function.identity),
-    );
-
-const toNative = Match.type<unknown>().pipe(
-    Match.when(Predicate.isUint8Array, Option.some<unknown>),
-    Match.when(isPrimitive, Option.some),
-    Match.when(Array.isArray, (items) => Option.all(items.map(toRecord))),
-    Match.when(isJsonObject, (object) => Option.all(Record.map(object, (entry) => Option.orElse(Option.liftPredicate(entry, isPrimitive), () => toRecord(entry))))),
-    Match.orElse(Option.none),
-);
-
-const AvroFormat = Object.assign(
-    EventFormat.of(
-        'application/cloudevents+avro',
-        {
-            encode: (event: CloudEvent) =>
-                Result.gen(function* () {
-                    const native = Option.flatMap(event.data, toNative);
-                    const body = yield* Option.match(native, { onSome: () => Result.succeedNone, onNone: () => event.body });
-                    const wire = yield* encodeWire({
-                        attribute: { ...event.attributes, ...Record.getSomes({ datacontenttype: Option.flatMapNullishOr(body, Struct.get('contentType')) }) },
+const AvroFormat = new EventFormat({
+    suffix: 'avro',
+    definition,
+    subprotocol: 'cloudevents.avro',
+    event: {
+        encode: (event) =>
+            Result.gen(function* () {
+                const native = event.data.pipe(Option.filter(Predicate.isNotNull), Option.flatMap(encodeData));
+                const body = Option.isSome(native) ? Option.none() : yield* event.body();
+                const attribute = { ...Record.map(event.attributes(), (value) => (DateTime.isDateTime(value) ? DateTime.formatIso(value) : value)), ...Record.getSomes({ datacontenttype: Option.flatMapNullishOr(body, Struct.get('contentType')) }) };
+                return yield* Result.try((): Uint8Array =>
+                    definition.toBuffer({
+                        attribute,
                         data: native.pipe(
                             Option.orElse(() => Option.map(body, Struct.get('bytes'))),
                             Option.getOrNull,
                         ),
-                    });
-                    return yield* Result.try(() => type.toBuffer(wire));
-                }),
-            decode: (input: string | Uint8Array) =>
-                Result.gen(function* () {
-                    const { attribute, data } = yield* decodeBytes(input).pipe(
-                        Result.flatMap((bytes) => Result.try((): unknown => type.fromBuffer(bytes))),
-                        Result.flatMap(decodeWire),
-                    );
-                    const payload = yield* Match.value(data).pipe(
-                        Match.when(Predicate.isNull, () => Result.succeed(Option.none<unknown>())),
-                        Match.when(Predicate.isUint8Array, (bytes) =>
-                            Record.get(attribute, 'datacontenttype').pipe(
-                                Option.filter(Predicate.isString),
-                                Option.map(CloudEvent.MediaType.of),
-                                Option.filter((mediaType) => mediaType === 'Json'),
-                                Option.match({ onNone: () => Result.succeed(Option.some<unknown>(bytes)), onSome: (json) => Result.map(CloudEvent.decodeData(bytes, json), Option.some) }),
-                            ),
-                        ),
-                        Match.orElse((value) => Result.succeed(Option.some(fromEntry(value)))),
-                    );
-                    return yield* CloudEvent.fromAttributes(attribute, payload);
-                }),
-        },
-        Option.some('cloudevents.avro'),
-    ),
-    { type },
-);
+                    }),
+                );
+            }),
+        decode: (input) =>
+            Result.gen(function* () {
+                const bytes = yield* Schema.decodeUnknownResult(Schema.Uint8Array)(input);
+                const { attribute, data } = yield* Result.flatMap(
+                    Result.try((): unknown => definition.fromBuffer(bytes)),
+                    decodeEnvelope,
+                );
+                const contentType = attribute['datacontenttype'];
+                return yield* CloudEvent.fromAttributes(attribute, Predicate.isUint8Array(data) && Predicate.isString(contentType) ? Option.some(yield* CloudEvent.decodeData(data, contentType)) : Option.fromNullOr(data));
+            }),
+    },
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

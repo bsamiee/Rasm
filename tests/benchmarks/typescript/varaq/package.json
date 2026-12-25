@@ -1,12 +1,11 @@
 {
     "name": "@rasm/bench-varaq",
     "private": true,
-    "description": "Tab ranking benchmarks of the Varaq extension",
+    "description": "Benchmarks of opening the Varaq switcher and typing into it, in the page",
     "type": "module",
     "devDependencies": {
         "@rasm/bench": "workspace:*",
         "@rasm/varaq": "workspace:*",
-        "@types/node": "catalog:",
         "effect": "catalog:",
         "vitest": "catalog:"
     }

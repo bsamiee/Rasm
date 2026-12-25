@@ -79,7 +79,7 @@ describe('@rasm/nx-dotnet:bench executor', () => {
         const task = { graph, project, target: 'bench' };
         workspace.nested(task, `printf '%s|%s\\n' "$PWD" "$*" >> '${prepared}'`);
         const { outputDir } = await workspace.targetOptions(bench.options, task);
-        return { folder, runReport, processOrder, prepared, task, suiteReport: join(workspace.root, outputDir, 'suite.json') };
+        return { folder, runReport, processOrder, prepared, task, suiteReport: join(workspace.root, outputDir ?? '', `${project}.bench.json`) };
     });
 
     it('runs a profile once in the workspace with no merge-base checkout, publishing a head-only report', async ({ workspace, benchmarks: { task, processOrder, prepared, suiteReport } }) => {
@@ -95,7 +95,7 @@ describe('@rasm/nx-dotnet:bench executor', () => {
         const rejected = await workspace.execute(bench, task).catch((error: unknown) => error);
         const order = lines(processOrder);
         const steps = lines(prepared).map((line) => line.split('|'));
-        const comparisons: unknown = expect.arrayContaining([expect.objectContaining({ benchmark: KERNEL, metric: 'wall_ns', baselineMedian: 1001, candidateMedian: 1401, status: 'regressed' })]);
+        const rows: unknown = expect.arrayContaining([expect.objectContaining({ benchmark: KERNEL, metric: 'wall_ns', baseMedian: 1001, headMedian: 1401, status: 'regressed' })]);
 
         expect(order.length).toBeGreaterThan(2);
         expect({ regression: matchError(/wall_ns/v)(rejected), order, outsideWorkspace: steps.every(([at]) => at !== workspace.root), built: steps.some(([, command]) => (command ?? '').endsWith('nx run-many --targets=build --projects=Rhino')) }).toStrictEqual({
@@ -104,10 +104,10 @@ describe('@rasm/nx-dotnet:bench executor', () => {
             outsideWorkspace: true,
             built: true,
         });
-        expect(published(suiteReport)).toMatchObject({ comparisons });
+        expect(published(suiteReport)).toMatchObject({ rows });
     });
 
-    it('refuses a candidate that recorded timings without its runtime trace', async ({ workspace, benchmarks: { folder, task } }) => {
+    it('refuses a head that recorded timings without its runtime trace', async ({ workspace, benchmarks: { folder, task } }) => {
         workspace.committed();
         workspace.write({ [`${folder}/missing-trace`]: '' });
 

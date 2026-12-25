@@ -2,53 +2,26 @@ language: swift
 severity: error
 utils:
     subject: { any: [{ pattern: $SUBJECT.path }, { pattern: $SUBJECT.path() }, { pattern: '$SUBJECT.path(percentEncoded: $_)' }, { pattern: $SUBJECT }] }
-    existence:
-        kind: call_expression
-        all:
-            - has: { nthChild: 1, kind: 'navigation_expression, prefix_expression', regex: '\.(fileExists|isExecutableFile)$' }
-            - has: { kind: call_suffix, has: { kind: value_arguments, has: { kind: value_argument, nthChild: { position: 1, ofRule: { kind: value_argument } }, has: { field: value, matches: subject } } } }
-    exists-check:
-        pattern: $CHECK
-        any:
-            - { matches: existence, not: { regex: '^!' } }
-            - kind: equality_expression
-              all:
-                  - has: { kind: tuple_expression, has: { kind: try_expression, has: { pattern: $SUBJECT.checkResourceIsReachable() } } }
-                  - has: { regex: '^true$' }
-    executable:
-        all:
-            - has: { kind: 'navigation_expression, prefix_expression', regex: '^((Subprocess(\.|::))?Executable)?\.path$' }
-            - has: { stopBy: end, kind: value_argument, has: { field: value, matches: subject } }
+    first-subject: { has: { kind: value_arguments, has: { kind: value_argument, nthChild: { position: 1, ofRule: { kind: value_argument } }, has: { field: value, matches: subject } } } }
+    executable: { all: [{ has: { kind: 'navigation_expression, prefix_expression', regex: '^((Subprocess(\.|::))?Executable)?\.path$' } }, { has: { stopBy: end, kind: value_argument, has: { field: value, matches: subject } } }] }
     operation:
         kind: call_expression
         any:
             - all:
-                  - has: { nthChild: 1, regex: '\.(removeItem|trashItem|moveItem|copyItem|contentsOfDirectory|attributesOfItem|destinationOfSymbolicLink|contents)$|^((Foundation(\.|::))?(Data|String|FileHandle)(\.init)?|\.init)$' }
-                  - has:
-                        kind: call_suffix
-                        has:
-                            kind: value_arguments
-                            has:
-                                kind: value_argument
-                                nthChild: 1
-                                all:
-                                    - has: { field: name, regex: '^(at|atPath|contentsOf|contentsOfFile|forReadingFrom|forReadingAtPath)$' }
-                                    - has: { field: value, matches: subject }
-            - has: { kind: call_suffix, has: { kind: value_arguments, has: { kind: value_argument, all: [{ has: { field: name, regex: '^executable$' } }, { has: { field: value, matches: executable } }] } } }
+                  - has: { nthChild: 1, regex: '\.(attributesOfItem|contents|contentsOfDirectory|copyItem|destinationOfSymbolicLink|moveItem|removeItem|trashItem)$|^((Foundation(\.|::))?(Data|FileHandle|String)(\.init)?|\.init)$' }
+                  - has: { kind: call_suffix, matches: first-subject, has: { kind: value_arguments, regex: '^\([\t-\r ]*(at|atPath|contentsOf|contentsOfFile|forReadingAtPath|forReadingFrom)[\t-\r ]*:' } }
+            - matches: { swift-labelled-call: { label: { regex: '^executable$' }, value: { matches: executable } } }
             - all:
                   - has: { nthChild: 1, regex: '^(Subprocess(\.|::))?(run|Configuration(\.init)?)$' }
                   - has: { kind: call_suffix, has: { kind: value_arguments, has: { kind: value_argument, nthChild: { position: 1, ofRule: { kind: value_argument } }, has: { field: value, matches: executable } } } }
-    performs: { any: [{ matches: operation }, { has: { stopBy: end, matches: operation } }] }
+    leads-to-operation: { precedes: { stopBy: end, any: [{ matches: operation }, { has: { stopBy: end, matches: operation } }] } }
 rule:
-    any:
-        - { kind: ternary_expression, all: [{ has: { field: condition, matches: exists-check } }, { has: { field: if_true, matches: performs } }] }
-        - { kind: guard_statement, all: [{ has: { matches: exists-check } }, { precedes: { matches: performs, stopBy: end } }] }
-        - { kind: if_statement, all: [{ has: { matches: exists-check } }, { has: { kind: statements, matches: performs } }] }
-        - { kind: for_statement, all: [{ has: { kind: where_clause, has: { matches: exists-check } } }, { has: { kind: statements, matches: performs } }] }
-        - kind: if_statement
-          all:
-              - has: { matches: existence, pattern: $CHECK, regex: '^!' }
-              - not: { has: { regex: '^else$' } }
-              - has: { kind: statements, has: { kind: control_transfer_statement }, not: { has: { nthChild: { position: 2, ofRule: { not: { kind: 'comment, multiline_comment' } } } } } }
-              - precedes: { matches: performs, stopBy: end }
-message: '`$CHECK` tests that a file exists or is executable before an operation that reports it missing, run the operation and match `CocoaError.fileReadNoSuchFile` for a read, `CocoaError.fileNoSuchFile` for a removal, move, or copy, and `Errno.noSuchFileOrDirectory` or `executableNotFound` for a spawn'
+    kind: call_expression
+    pattern: $CHECK
+    all:
+        - any:
+              - { has: { nthChild: 1, kind: 'navigation_expression, prefix_expression', regex: '\.(fileExists|isExecutableFile|isReadableFile)$' }, all: [{ has: { kind: call_suffix, matches: first-subject } }] }
+              - pattern: $SUBJECT.checkResourceIsReachable()
+        - not: { inside: { stopBy: { matches: swift-declaration-scope }, kind: macro_invocation } }
+        - any: [{ matches: leads-to-operation }, { inside: { stopBy: { matches: swift-declaration-scope }, not: { matches: swift-declaration-scope }, matches: leads-to-operation } }]
+message: '`$CHECK` tests a file before an operation that reports it missing, run the operation and match `CocoaError.fileReadNoSuchFile` for a read, `CocoaError.fileNoSuchFile` for a removal, move, or copy, and `Errno.noSuchFileOrDirectory` or `executableNotFound` for a spawn'

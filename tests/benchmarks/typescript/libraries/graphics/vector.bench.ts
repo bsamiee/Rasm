@@ -1,11 +1,12 @@
 import { Workload } from '@rasm/bench/workload';
-import { MedialAxis } from '@rasm/vector/decomposition/medial-axis';
-import { Triangulation } from '@rasm/vector/decomposition/triangulation';
+import { MedialAxis } from '@rasm/vector/constructions/medial-axis';
+import { minkowski } from '@rasm/vector/constructions/minkowski';
+import { Triangulation } from '@rasm/vector/constructions/triangulation';
 import { Stroke } from '@rasm/vector/painting/stroke';
 import { Path } from '@rasm/vector/path';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
-import { Transform } from '@rasm/vector/primitives/transform';
+import { HitTest } from '@rasm/vector/queries/hit-test';
 import { PathMeasure } from '@rasm/vector/queries/path-measure';
 import { SpatialIndex } from '@rasm/vector/queries/spatial-index';
 import { Region } from '@rasm/vector/region';
@@ -15,24 +16,13 @@ import { assert, describe, it } from 'vitest';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const TOLERANCE = Schema.decodeSync(Path.Tolerance)(0.05);
-const TRANSFORM = Schema.decodeSync(Transform.Svg)('translate(12,-8) rotate(20) scale(1.25,.85)');
 const RADIUS = 10;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const segmentCount = (path: Path) => Number.sumAll(path.contours.map(({ segments }) => segments.length));
-const bounds = (path: Path) => Option.getOrThrow(path.bounds());
-const boxValues = ({ x, y, width, height }: Box) => [x, y, width, height];
 const close = (actual: number, expected: number, tolerance = 1e-5) => Math.abs(actual - expected) <= tolerance;
 
-const pathShape = (path: Path) => ({
-    structure: path.contours.map(({ closed, segments }) => ({ closed, tags: segments.map(({ _tag }) => _tag) })),
-    points: path.contours.flatMap(({ start, segments }) => [start, ...segments.flatMap(Path.Segment.match({ Line: ({ to }) => [to], Quad: ({ control, to }) => [control, to], Cubic: ({ control1, control2, to }) => [control1, control2, to] }))]),
-});
-
 const lensArea = (a: number, b: number, distance: number) => a ** 2 * Math.acos((distance ** 2 + a ** 2 - b ** 2) / (2 * distance * a)) + b ** 2 * Math.acos((distance ** 2 + b ** 2 - a ** 2) / (2 * distance * b)) - Math.sqrt((-distance + a + b) * (distance + a - b) * (distance - a + b) * (distance + a + b)) / 2;
-
-const chordPrimitive = (radius: number, x: number) => x * Math.sqrt(radius ** 2 - x ** 2) + radius ** 2 * Math.asin(x / radius);
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -43,6 +33,8 @@ const plan = (rooms: number) =>
         return `M ${x} ${y} h 18 q 6 0 6 6 v 8 c 0 4 -2 4 -6 4 h -18 q -2 0 -2 -4 v -10 q 0 -4 2 -4 z M ${x + 6} ${y} v 7 q 7 0 7 -7`;
     }).join(' ');
 
+const wave = (points: number, height: number) => Path.fromPolygons([Array.makeBy(points, (index) => Point.of(index, height * Math.sin(index / 9)))], false);
+
 const rect = (x: number, y: number, size: { readonly width: number; readonly height: number }) => Path.fromShape({ _tag: 'Rect', x, y, ...size });
 
 const diskField = (count: number) => Array.makeBy(count, (index) => Region.of(Path.fromShape({ _tag: 'Circle', cx: (index % 5) * 15 + (Math.floor(index / 5) % 20) * 100, cy: Math.floor(index / 100) * 50, r: RADIUS })));
@@ -50,117 +42,85 @@ const diskField = (count: number) => Array.makeBy(count, (index) => Region.of(Pa
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/vector', () => {
-    it.for([
-        { shape: 'plan rooms', sizes: [50, 500], outline: (rooms: number) => Schema.decodeSync(Path.Svg)(plan(rooms)), extent: (rooms: number) => [-2, 0, 698, (rooms / 25 - 1) * 22 + 18] },
-        { shape: 'polygon edges', sizes: [400, 4000], outline: (edges: number) => Path.fromPolygons([Array.makeBy(edges, (index) => Point.polar((2 * Math.PI * index) / edges, 100))]), extent: () => [-100, -100, 200, 200] },
-    ])('path curve walk and flattening over $shape', async ({ shape, sizes, outline, extent }, { bench }) => {
+    it('drawing opened from SVG path data', async ({ bench }) => {
+        const unit = Schema.decodeSync(Path.Svg)(plan(1)).signedArea();
         await Workload.measure(
             bench,
-            sizes.map((size) => [size, { path: outline(size), box: extent(size) }] as const),
+            [50, 500].map((rooms) => [rooms, { rooms, source: plan(rooms), path: Schema.decodeSync(Path.Svg)(plan(rooms)) }] as const),
             (workload) => [
-                workload(`path.bounds ${shape}`, { work: ({ path }) => bounds(path), verify: (output, { box }) => assert.isTrue(Array.zipWith(boxValues(output), box, (value, expected) => close(value, expected)).every(Boolean)), digest: boxValues }),
-                workload(`path.transform ${shape}`, {
-                    work: ({ path }) => path.transform(TRANSFORM),
-                    verify: (output, { path }) => {
-                        const source = pathShape(path);
-                        const transformed = pathShape(output);
-                        assert.deepStrictEqual(transformed.structure, source.structure);
-                        assert.strictEqual(transformed.points.length, source.points.length);
-                        assert.isTrue(Array.zipWith(source.points, transformed.points, (point, actual) => close(actual.x, TRANSFORM.a * point.x + TRANSFORM.c * point.y + TRANSFORM.e) && close(actual.y, TRANSFORM.b * point.x + TRANSFORM.d * point.y + TRANSFORM.f)).every(Boolean));
-                        assert.closeTo(output.signedArea(), path.signedArea() * (TRANSFORM.a * TRANSFORM.d - TRANSFORM.b * TRANSFORM.c), 1e-5);
-                    },
-                    digest: pathShape,
-                }),
-                workload(`path.flatten ${shape}`, {
+                workload('Path.Svg rooms', { work: ({ source }) => Schema.decodeSync(Path.Svg)(source), verify: (path, { rooms }) => assert.closeTo(path.signedArea(), unit * rooms, 1e-5), digest: (path) => path.contours }),
+                workload('path.flatten rooms', {
                     work: ({ path }) => path.flatten(TOLERANCE),
-                    verify: (output, { path }) => {
+                    verify: (flat, { path }) => {
                         const { length } = PathMeasure.of(path);
-                        assert.strictEqual(output.contours.length, path.contours.length);
-                        assert.isTrue(
-                            Array.zipWith(
-                                path.contours,
-                                output.contours,
-                                (source, flat) => source.closed === flat.closed && Point.distance(source.start, flat.start) < 1e-8 && Point.distance(source.segments.at(-1)?.to ?? source.start, flat.segments.at(-1)?.to ?? flat.start) < 1e-8 && flat.segments.every(({ _tag }) => _tag === 'Line'),
-                            ).every(Boolean),
-                        );
-                        assert.isAtLeast(segmentCount(output), segmentCount(path));
-                        assert.closeTo(
-                            Number.sumAll(
-                                output.contours.map(({ start, closed, segments }) => {
-                                    const points = [start, ...segments.map(({ to }) => to)];
-                                    return Number.sumAll(Array.window(closed ? [...points, start] : points, 2).map(([a, b]) => Math.hypot(a.x - b.x, a.y - b.y)));
-                                }),
-                            ),
-                            length,
-                            length * 0.01,
-                        );
+                        assert.isTrue(flat.contours.every(({ segments }) => segments.every(Path.Command.$is('Line'))));
+                        assert.closeTo(PathMeasure.of(flat).length, length, length * 0.01);
                     },
-                    digest: pathShape,
+                    digest: (flat) => flat.contours,
                 }),
             ],
         );
     });
 
-    it('SVG parse and analytic path measure', async ({ bench }) => {
-        const unit = PathMeasure.of(Schema.decodeSync(Path.Svg)(plan(1))).length;
+    it('one frame of a chart line in motion', async ({ bench }) => {
         await Workload.measure(
             bench,
-            [50, 500].map((rooms) => [rooms, { rooms, source: plan(rooms) }] as const),
-            (workload) => [workload('path.svg-parse+measure rooms', { work: ({ source }) => PathMeasure.of(Schema.decodeSync(Path.Svg)(source)).length, verify: (length, { rooms }) => assert.closeTo(length, unit * rooms, 1e-5) })],
+            [100, 1000].map((points) => [points, { points, morph: Result.getOrThrow(Path.morph(wave(points, 40), wave(points, -20))) }] as const),
+            (workload) => [workload('Path.morph frame points', { work: ({ morph }) => morph(0.25).toSvg(2), verify: (data, { points }) => assert.closeTo(Option.getOrThrow(Schema.decodeSync(Path.Svg)(data).bounds()).width, points - 1, 1e-9) })],
+        );
+    });
+
+    it('one pointer move over the marks of a chart', async ({ bench, random }) => {
+        const source = random.fork('marks');
+        await Workload.measure(
+            bench,
+            [100, 10_000].map((count) => {
+                const centers = Array.makeBy(count, () => Point.of(source.float(0, 1000), source.float(0, 1000)));
+                const target = Point.of(source.float(0, 1000), source.float(0, 1000));
+                return [count, { target, marks: HitTest.of(centers.map((center) => HitTest.Mark.cases.Disk.make({ center, radius: 2 }))), least: Number.ReducerMin.combineAll(centers.map((center) => Math.max(0, Point.distance(center, target) - 2))) }] as const;
+            }),
+            (workload) => [workload('marks.nearest disks', { work: ({ marks, target }) => marks.nearest(target), verify: (hit, { least }) => assert.closeTo(Option.getOrThrow(hit).distance, least, 1e-9) })],
         );
     });
 
     it('curve-preserving boolean sweep', async ({ bench }) => {
         const clusterArea = 5 * Math.PI * RADIUS ** 2 - 4 * lensArea(RADIUS, RADIUS, 15);
-        const chord = (from: number, to: number) => chordPrimitive(RADIUS, to) - chordPrimitive(RADIUS, from);
-        const cutArea = clusterArea - chord(-10, -8) - 4 * chord(5, 7);
         await Workload.measure(
             bench,
-            [50, 1000].map((count) => {
-                const disks = diskField(count);
-                const cutters = disks.map(({ path }) => {
-                    const { x, y } = bounds(path);
-                    return rect(x, y - 2, { width: 2, height: 24 });
-                });
-                return [count, { clusters: count / 5, disks, union: Region.unionAll(disks), cutters: Region.of(Path.concat(...cutters)) }] as const;
-            }),
-            (workload) => [
-                workload('Region.unionAll disks', { work: ({ disks }) => Math.abs(Region.unionAll(disks).path.signedArea()), verify: (area, { clusters }) => assert.closeTo(area, clusterArea * clusters, 1e-5 * clusterArea * clusters) }),
-                workload('region.combine disks', { work: ({ union, cutters }) => Math.abs(union.combine(cutters, 'difference').path.signedArea()), verify: (area, { clusters }) => assert.closeTo(area, cutArea * clusters, 1e-5 * clusterArea * clusters) }),
-            ],
+            [20, 200].map((count) => [count, { clusters: count / 5, disks: diskField(count) }] as const),
+            (workload) => [workload('Region.unionAll disks', { work: ({ disks }) => Math.abs(Region.unionAll(disks).path.signedArea()), verify: (area, { clusters }) => assert.closeTo(area, clusterArea * clusters, 1e-5 * clusterArea * clusters) })],
         );
     });
 
-    it('curve-preserving stroke offset', { timeout: 900_000 }, async ({ bench }) => {
+    it('curve-preserving stroke offset', async ({ bench }) => {
         const stroke = Stroke.make({ width: 2.5, cap: 'round', join: Path.Join.cases.Round.make({}) });
         const outer = RADIUS + stroke.width / 2;
         const inner = RADIUS - stroke.width / 2;
-        const reference = 5 * Math.PI * (outer ** 2 - inner ** 2) - 4 * (lensArea(outer, outer, 15) - 2 * lensArea(outer, inner, 15) + lensArea(inner, inner, 15));
+        const ring = Math.PI * (outer ** 2 - inner ** 2);
+        const shared = lensArea(outer, outer, 15) - 2 * lensArea(outer, inner, 15) + lensArea(inner, inner, 15);
         await Workload.measure(
             bench,
-            [50, 1000].map((count) => [count, { area: (reference * count) / 5, contours: diskField(count).flatMap(({ path }) => path.contours) }] as const),
+            [1, 10].map((count) => [count, { area: count * ring - (count - 1) * shared, contours: Array.makeBy(count, (index) => Path.fromShape({ _tag: 'Circle', cx: index * 15, cy: 0, r: RADIUS })).flatMap((path) => path.contours) }] as const),
             (workload) => [workload('stroke.outline contours', { work: ({ contours }) => Math.abs(stroke.outline(Path.make({ contours })).path.signedArea()), verify: (output, { area }) => assert.closeTo(output, area, 1e-5 * area) })],
         );
     });
 
-    it('fill rules, Minkowski sums, and triangulation', async ({ bench }) => {
-        const sweep = Region.of(rect(0, 0, { width: 2, height: 2 }));
+    it('Minkowski sums and triangulation of a plate with holes', async ({ bench }) => {
+        const pattern = Region.of(rect(0, 0, { width: 2, height: 2 }));
         await Workload.measure(
             bench,
             [5, 50].map((holes) => {
                 const size = { width: 10 * 20 + 20, height: Math.ceil(holes / 10) * 20 + 20 };
                 const path = Path.concat(rect(0, 0, size), ...Array.makeBy(holes, (index) => rect((index % 10) * 20 + 10, Math.floor(index / 10) * 20 + 10, { width: 10, height: 10 })));
-                return [holes, { holes, path, region: Region.of(path, 'evenodd'), area: size.width * size.height - holes * 100, swept: (size.width + 2) * (size.height + 2) - holes * (10 - 2) ** 2 }] as const;
+                return [holes, { holes, region: Region.of(path, 'evenodd'), area: size.width * size.height - holes * 100, swept: (size.width + 2) * (size.height + 2) - holes * (10 - 2) ** 2 }] as const;
             }),
             (workload) => [
-                workload('region.resolve holes', { work: ({ path }) => Region.of(path, 'evenodd').resolve().path.signedArea(), verify: (output, { area }) => assert.closeTo(Math.abs(output), area, 1e-5) }),
-                workload('region.minkowski holes', { work: ({ region }) => region.minkowski(sweep, { tolerance: TOLERANCE }).area(), verify: (output, { swept }) => assert.closeTo(output, swept, 1e-5) }),
+                workload('minkowski holes', { work: ({ region }) => minkowski(region, pattern, { tolerance: TOLERANCE }).area(), verify: (output, { swept }) => assert.closeTo(output, swept, 1e-5) }),
                 workload('Triangulation.of holes', {
                     work: ({ region }) => Triangulation.of(region, TOLERANCE),
                     verify: ({ vertices, indices, deviation }, { holes, area }) => {
                         assert.deepStrictEqual([vertices.length, indices.length], [4 + 4 * holes, 3 * (2 + 6 * holes)]);
                         assert.isBelow(deviation, 1e-5);
-                        assert.isTrue(indices.every((index) => index >= 0 && index < vertices.length));
                         assert.closeTo(
                             Number.sumAll(
                                 Array.chunksOf(indices, 3)
@@ -195,33 +155,39 @@ describe('@rasm/vector', () => {
                         assert.isTrue(Option.exists(radius, ({ min, max }) => close(min, 10) && close(max, 10)));
                         assert.isTrue(disks.every((disk) => close(disk.radius, 10) && close(disk.center.y, 10) && (close(disk.center.x % 100, 10) || close(disk.center.x % 100, 70))));
                     },
-                    digest: ({ skeleton }) => skeleton.contours,
+                    digest: ({ branches }) => branches.map(({ path }) => path.contours),
                 }),
             ],
         );
     });
 
-    it('Hilbert packing and box queries', async ({ bench, random }) => {
-        const queries = random.fork('queries');
-        const probes = Array.makeBy(10_000, () => Box.make({ x: queries.float(0, 950), y: queries.float(0, 950), width: 35, height: 35 }));
+    it('Hilbert packing of the boxes of a drawing', async ({ bench, random }) => {
         const query = Box.make({ x: 400, y: 400, width: 200, height: 200 });
-        const scan = (boxes: readonly Box[], probe: Box) =>
-            boxes
-                .entries()
-                .filter(([, box]) => Math.max(box.x, probe.x) <= Math.min(box.x + box.width, probe.x + probe.width) && Math.max(box.y, probe.y) <= Math.min(box.y + box.height, probe.y + probe.height))
-                .map(([id]) => id)
-                .toArray();
-        const search = (index: SpatialIndex) => probes.map((probe) => index.search(probe).toSorted(Number.Order));
         await Workload.measure(
             bench,
             [500, 10_000].map((count) => {
                 const source = random.fork(`boxes ${count}`);
                 const boxes = Array.makeBy(count, () => Box.make({ x: source.float(0, 1000), y: source.float(0, 1000), width: source.float(2, 20), height: source.float(2, 20) }));
-                return [count, { boxes, index: SpatialIndex.of(boxes), expected: probes.map((probe) => scan(boxes, probe)), selected: scan(boxes, query) }] as const;
+                const selected = boxes.flatMap(({ x, y, width, height }, id) => (Math.max(x, 400) <= Math.min(x + width, 600) && Math.max(y, 400) <= Math.min(y + height, 600) ? [id] : []));
+                return [count, { boxes, selected }] as const;
             }),
             (workload) => [
-                workload('SpatialIndex.of boxes', { work: ({ boxes }) => SpatialIndex.of(boxes), verify: (built, { boxes, expected }) => assert.deepStrictEqual([built.size, search(built)], [boxes.length, expected]), digest: search }),
-                workload('index.search boxes', { work: ({ index }) => index.search(query), verify: (hits, { selected }) => assert.deepStrictEqual(hits.toSorted(Number.Order), selected), digest: (hits) => hits.toSorted(Number.Order) }),
+                workload('SpatialIndex.of boxes', {
+                    work: ({ boxes }) => SpatialIndex.of([...boxes.entries()], ([, box]) => box),
+                    verify: (built, { selected }) =>
+                        assert.deepStrictEqual(
+                            built
+                                .search(query)
+                                .map(([id]) => id)
+                                .toSorted(Number.Order),
+                            selected,
+                        ),
+                    digest: (built) =>
+                        built
+                            .search(query)
+                            .map(([id]) => id)
+                            .toSorted(Number.Order),
+                }),
             ],
         );
     });

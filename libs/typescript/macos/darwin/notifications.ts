@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { closeSync } from 'node:fs';
 import { Socket } from 'node:net';
-import { Array, Context, Effect, PlatformError, Result, Stream } from 'effect';
+import { Array, Context, Effect, Layer, PlatformError, Result, Stream } from 'effect';
 import { Ffi } from '#/ffi';
 import { sdk } from '#/sdk';
 
@@ -136,7 +136,10 @@ class Notifications extends Context.Service<Notifications>()('@rasm/darwin/notif
             }),
         };
     }),
-}) {}
+}) {
+    static readonly layerNoDeps = Layer.effect(this, this.make);
+    static readonly layer = this.layerNoDeps.pipe(Layer.provide(Ffi.layer));
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

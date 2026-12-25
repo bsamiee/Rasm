@@ -1,6 +1,5 @@
-import { Catalog } from '@rasm/database/catalog';
+import { Database } from '@rasm/database/database';
 import { SqliteNode } from '@rasm/database/dialects/sqlite/node';
-import { Column } from '@rasm/database/schema/column';
 import { Table } from '@rasm/database/schema/table';
 import { Array, Context, Effect, type FileSystem, Function, Layer, Option, Path, Record, Redacted, Ref, Schema, Stream, Struct, TxRef, TxSubscriptionRef } from 'effect';
 import type { SecureRandom } from 'effect/crypto';
@@ -12,9 +11,9 @@ import { ServerHandleStore } from '#/server';
 
 const tables = {
     servers: Table.make('servers', { scheme: Schema.String, sequence: Schema.Natural, secret: Schema.fromJsonString(Jwk.SecretJwk) }, { key: ['scheme'], withoutRowid: true }),
-    handles: Table.make('handles', { handle: Column.Uuid, body: Schema.fromJsonString(ServerHandleStore.Record) }, { key: ['handle'], withoutRowid: true, retired: ['touched'] }),
+    handles: Table.make('handles', { handle: Table.Uuid, body: Schema.fromJsonString(ServerHandleStore.Record) }, { key: ['handle'], withoutRowid: true, retired: ['touched'] }),
 };
-const catalog = Catalog.make({ tables: [tables.servers, tables.handles] });
+const database = Database.make({ tables: [tables.servers, tables.handles] });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -24,11 +23,11 @@ const HandleStore = {
         Effect.context<FileSystem.FileSystem | Path.Path | SecureRandom.SecureRandom>().pipe(
             Effect.map((services) => ({
                 open: Effect.fnUntraced(function* ({ scheme, folder }: { readonly scheme: string; readonly folder: string | undefined }) {
-                    const context = yield* Catalog.layer(catalog, SqliteNode.layer({ filename: folder === undefined ? ':memory:' : (yield* Path.Path).join(folder, 'handles.sqlite') })).pipe(Layer.build);
-                    const [server, entries] = yield* Effect.provideContext(Effect.all([Table.get(tables.servers, { scheme }), Table.select(tables.handles)]), context);
+                    const context = yield* database.layer(SqliteNode.layer({ filename: folder === undefined ? ':memory:' : (yield* Path.Path).join(folder, 'handles.sqlite') })).pipe(Layer.build);
+                    const [server, entries] = yield* Effect.provideContext(Effect.all([tables.servers.get({ scheme }), tables.handles.select()]), context);
                     const secret = yield* Option.match(server, { onNone: () => Jwk.generateSecret('dir'), onSome: (row) => Effect.succeed(Redacted.make(row.secret)) });
                     const sequence = Option.match(server, { onNone: () => 0, onSome: Struct.get('sequence') });
-                    yield* Effect.provideContext(Table.upsert(tables.servers, [{ scheme, sequence, secret: Redacted.value(secret) }]), context);
+                    yield* Effect.provideContext(tables.servers.upsert([{ scheme, sequence, secret: Redacted.value(secret) }]), context);
                     return {
                         secret,
                         sequence,
@@ -64,8 +63,8 @@ const HandleStore = {
                                         const upserts = Record.collect(encoded, (handle, body) => ({ handle, body }));
                                         const removals = Array.filter(Record.keys(before), (handle) => !Record.has(slots, handle));
                                         const statements = [
-                                            ...(Array.isReadonlyArrayNonEmpty(upserts) ? [Table.upsert(tables.servers, [{ scheme, sequence: at, secret: Redacted.value(secret) }]), Table.upsert(tables.handles, upserts)] : []),
-                                            ...(Array.isReadonlyArrayNonEmpty(removals) ? [Table.remove(tables.handles, { handle: removals })] : []),
+                                            ...(Array.isReadonlyArrayNonEmpty(upserts) ? [tables.servers.upsert([{ scheme, sequence: at, secret: Redacted.value(secret) }]), tables.handles.upsert(upserts)] : []),
+                                            ...(Array.isReadonlyArrayNonEmpty(removals) ? [tables.handles.delete({ handle: removals })] : []),
                                         ];
                                         yield* Array.match(statements, { onEmpty: () => Effect.void, onNonEmpty: (held) => Context.get(context, SqlClient.SqlClient).withTransaction(Effect.all(held)) });
                                         yield* Ref.set(baseline, slots);

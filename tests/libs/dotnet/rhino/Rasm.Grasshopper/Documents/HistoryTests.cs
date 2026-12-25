@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Eto.Drawing;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
@@ -64,6 +66,7 @@ public sealed class HistoryTests {
             select unit).Bracket().OnMainThread);
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task WithdrawingAnEarlierRecordKeepsTheLaterEditUndoableAndRedoable()
         => RhinoHost.RunAsync((
             from document in GrasshopperHost.Inert
@@ -98,6 +101,7 @@ public sealed class HistoryTests {
             select unit).Bracket().OnMainThread);
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task RestoringAcrossACompoundEditKeepsEveryActionWithItsOwnerOnBothSidesOfTheCursor()
         => RhinoHost.RunAsync((
             from document in GrasshopperHost.Inert
@@ -135,6 +139,7 @@ public sealed class HistoryTests {
             select unit).Bracket().OnMainThread);
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task RestoringAForeignNodeReportsThatNodeAndLeavesTheRedoBranchAvailable()
         => RhinoHost.RunAsync((
             from document in GrasshopperHost.Inert
@@ -154,6 +159,7 @@ public sealed class HistoryTests {
             select unit).Bracket().OnMainThread);
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task CancellationAfterAssignmentRestoresTheLastSolvableInputsWithoutAnUndoStep() {
         (Fin<Applied> failure, double difference, int history) = await RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>(Garden.TreeFromList([17d]), Garden.TreeFromList([3d]))
@@ -174,6 +180,7 @@ public sealed class HistoryTests {
     // --- [WIRES]
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task ARefusedLastWireRollsBackTheEarlierRenameAndKeepsTheRedoBranch() {
         (Fin<Applied> refused, string[] names, string redone) = await RhinoHost.RunAsync((
             from document in GrasshopperHost.Inert
@@ -201,6 +208,7 @@ public sealed class HistoryTests {
     }
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task AConnectionCannotPublishUndoInADocumentThatOwnsNeitherEndpoint()
         => RhinoHost.RunAsync((
             from owner in GrasshopperHost.Inert
@@ -289,6 +297,7 @@ public sealed class HistoryTests {
 
     [Theory]
     [MemberData(nameof(DestructiveEdits), DisableDiscoveryEnumeration = true)]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task ReplacingAFloatingParameterRefusesAComponentPortEvenWhenWired(Func<IParameter, WireEdit> edit) {
         (Fin<Applied> result, bool wired) = await RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>()

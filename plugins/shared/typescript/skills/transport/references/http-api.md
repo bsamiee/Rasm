@@ -64,13 +64,13 @@ class Authorization extends HttpApiMiddleware.Service<Authorization, { provides:
     error: Unauthorized.pipe(HttpApiSchema.status('Unauthorized')),
     requiredForClient: true,
     security: { bearer: HttpApiSecurity.bearer },
-}) {}
-
-const layer = (verify: (token: Redacted.Redacted) => Effect.Effect<Caller['Service'], Unauthorized>) =>
-    Layer.succeed(Authorization, {
-        bearer: (handled, { credential }) => Effect.provideServiceEffect(handled, Caller, verify(credential)),
-    });
-const layerClient = (token: Effect.Effect<Redacted.Redacted>) => HttpApiMiddleware.layerClientSecurity(Authorization, 'bearer', token);
+}) {
+    static readonly layer = (verify: (token: Redacted.Redacted) => Effect.Effect<Caller['Service'], Unauthorized>) =>
+        Layer.succeed(this, {
+            bearer: (handled, { credential }) => Effect.provideServiceEffect(handled, Caller, verify(credential)),
+        });
+    static readonly layerClient = (token: Effect.Effect<Redacted.Redacted>) => HttpApiMiddleware.layerClientSecurity(this, 'bearer', token);
+}
 ```
 
 `verify` checks a token and returns its subject:

@@ -109,11 +109,12 @@ Experimental accessor features (`CoroutineAccessors`) change protocol witness la
 - `StrictLanguageFeatures` is the group of an unknown or misspelled feature name, so its error stops a typo that would enable nothing
 - `.treatWarning` turns on groups off by default (`UntypedThrows`, `ExplicitSendable`), and `throws(any Error)` states an open failure on purpose
 - Swift 6.4 refuses string raw values under `LiteralExpressions` (`not supported in a literal expression`) and Swift 6.5 accepts them
-- Target defaults put whole modules on the main actor, and a file of another module takes `default @MainActor` in place of a split target
+- Target defaults put whole modules on the main actor, and main-actor types of another module state `@MainActor` in place of a split target
 - `-warn-long-expression-type-checking=<ms>` counts milliseconds that move with machine load, where the scope count stays equal everywhere
 - `.enableWarning("all")` and `.enableWarning("extra")` give C targets `-Wall -Wextra` beside their warnings-as-errors setting
 - SwiftPM names modes up to `.c2x` and `.cxx2b`. For C++2d, set `cxxSettings: [.unsafeFlags(["-std=c++2d"])]`
 - Pass `-std=c2y` through `cSettings` for C targets and `-Xcc -std=c2y` through `swiftSettings` for Swift’s Clang importer
+- Explicit modules compile an SDK module once per set of dialect, macro, and language options, which `-showBuildTimingSummary` lists as variants
 
 ## [04]-[XCCONFIG]
 
@@ -174,6 +175,7 @@ swift build --package-path <package> --trace-events-file <trace>.json --enable-t
 ```
 
 - `--show-bin-path` leaves a swift-driver temporary folder behind each call, so scripts derive the products folder from the scratch path
+- `swift build -c release` takes `-O` and reads no xcconfig, so `-Xswiftc -Osize` matches a benchmark to an app built for size
 - `--experimental-skip-acquiring-lock` reads a manifest while a build holds the scratch lock
 - `build-cache configure --global` writes one cache for every package, and `get-configuration` prints the one a build takes
 - Prefix mapping comes on with the cache, so copies of a package at different paths share outputs
@@ -185,6 +187,7 @@ swift build --package-path <package> --trace-events-file <trace>.json --enable-t
 Build tool plugins read their target through `SourceModuleTarget`, which states `headerSearchPaths`, `publicHeadersDirectoryURL`, `swiftCompilationConditions`, and `clangPreprocessorDefinitions` for Swift and C targets alike:
 - Casts to `SwiftSourceModuleTarget` or `ClangSourceModuleTarget` are deprecated, so under warnings as errors a plugin reads the protocol alone
 - `context.tool(named:)` searches declared dependencies, then directories the host provides
+- Builds count a plugin's command as one job, so its tool runs one compiler at a time, as a process per core multiplies with every target
 - Plugins see no other build setting, so a value a plugin's tool needs reaches it through the target's build-setting environment
 
 ## [08]-[METAL]

@@ -73,7 +73,7 @@ public sealed class PageTests(Fixtures fixtures) {
                 Assert.Equal(sheet, all[0].Viewport.Id);
                 Assert.Equivalent(new[] { first, second }, all.Tail.Map(static row => row.Viewport.Id).ToArray(), strict: true);
             })
-            select unit).OnMainThread);
+            select unit).Bracket().OnMainThread);
     }
 
     // --- [FOCUS]
@@ -101,7 +101,7 @@ public sealed class PageTests(Fixtures fixtures) {
                 Assert.Equal(before, after);
                 Assert.NotEqual(wanted, after);
             })
-            select unit).OnMainThread);
+            select unit).Bracket().OnMainThread);
     }
 
     [Fact]
@@ -114,7 +114,7 @@ public sealed class PageTests(Fixtures fixtures) {
             from refused in IO.liftVAsync(env => focus.Write(new ViewportFocus.Model(page.MainViewport.Id)).RunSafeAsync(env))
             from refusal in IO.lift(() => Expect.FailedReason(refused, RhinoReason.Mismatched))
             from after in focus.Read
-            select (before, after)).OnMainThread);
+            select (before, after)).Bracket().OnMainThread);
         Assert.Equal(initial, final);
     }
 }

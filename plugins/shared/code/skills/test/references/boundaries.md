@@ -23,7 +23,7 @@ Queries, transactions, serialization, timeouts, and error mapping against a data
 | :-----: | :--------------------------------------------------------------------- | :------------------------------------------------------- |
 |  [01]   | Real engine or wire-level double runs own serialization and mapping    | Test green with its dependency unreachable               |
 |  [02]   | Engine under test is one production runs                               | In-memory substitute standing in for it                  |
-|  [03]   | Faults injected through transport (disconnect, no response)            | Mocked exception of a type its client never raises       |
+|  [03]   | Faults injected through transport (disconnect, no response)            | Mocked error with a type, nesting, or pace no peer sends |
 |  [04]   | Each test owns a namespace: database named from its path, unique names | Fixed path or port, assertion on a list other tests fill |
 |  [05]   | Rolled-back transaction isolates code that opens none                  | Test passing alone and failing in its suite              |
 |  [06]   | Dependency version pinned, each end of a supported range tested        | `latest` tag, red build from an upstream release         |

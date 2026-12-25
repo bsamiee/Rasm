@@ -1,0 +1,17 @@
+{
+    "name": "@rasm/e2e-atelier",
+    "private": true,
+    "description": "Contract of each Adobe application, run inside the installed application through Atelier",
+    "os": [
+        "darwin"
+    ],
+    "type": "module",
+    "devDependencies": {
+        "@rasm/testing-adobe": "workspace:*"
+    },
+    "nx": {
+        "metadata": {
+            "host": "adobe"
+        }
+    }
+}

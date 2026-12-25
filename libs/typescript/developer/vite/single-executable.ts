@@ -1,85 +1,77 @@
-import { Buffer } from 'node:buffer';
 import { extname, join } from 'node:path';
-import process, { execPath, platform } from 'node:process';
-import { createZipArchiveSync, ZipEntry } from 'node:zlib';
+import { execPath, platform } from 'node:process';
 import { layer } from '@effect/platform-node/NodeServices';
 import { run } from '@rasm/process/child/run';
-import { Array, DateTime, Effect, FileSystem, Formatter, Order, Predicate, Record, Struct } from 'effect';
-import type { Plugin } from 'vite';
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const EPOCH = DateTime.toDateUtc(DateTime.makeUnsafe('1980-01-01T00:00:00Z'));
-const SIGNING: Partial<Record<NodeJS.Platform, readonly (readonly [string, ...string[]])[]>> = {
-    darwin: [
-        ['chmod', 'u+w'],
-        ['strip', '-x'],
-        ['codesign', '--force', '--sign', '-'],
-    ],
-};
+import { Array, Effect, FileSystem, Formatter, Order, Record, Stream, Struct } from 'effect';
+import { Zip } from 'effect/encoding';
+import { mergeConfig, type Plugin } from 'vite';
+import { nxTask } from '#/nx-task';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const singleExecutable = (entry: string, name: string): Plugin => {
-    const files = { bundle: `${name}.mjs`, archive: `${name}.zip`, config: 'sea.json', executable: `${name}${extname(execPath)}` };
+const singleExecutable = ({
+    entry,
+    name,
+    node = execPath,
+    execArgv = ['--enable-source-maps', '--disable-warning=ExperimentalWarning', '--report-compact', '--report-exclude-env', '--report-filename=stderr', '--report-on-fatalerror', '--report-uncaught-exception'],
+    finish = platform === 'darwin'
+        ? [
+              ['strip', '-x'],
+              ['codesign', '--force', '--sign', '-'],
+          ]
+        : [],
+}: {
+    readonly entry: string;
+    readonly name: string;
+    readonly node?: string | undefined;
+    readonly execArgv?: readonly string[] | undefined;
+    readonly finish?: readonly Array.NonEmptyReadonlyArray<string>[] | undefined;
+}): Plugin => {
+    const files = { main: `${name}.mjs`, archive: `${name}.zip`, config: 'sea.json', executable: `${name}${extname(node)}` };
     return {
+        ...nxTask({ inputs: [{ runtime: 'node -p process.version+process.platform+process.arch' }] }),
         name: '@rasm/vite/single-executable',
         apply: 'build',
-        sharedDuringBuild: true,
-        api: { nx: { inputs: [{ runtime: 'node -p process.version+process.platform+process.arch' }, { env: 'NODE_SEA_EXECUTABLE' }] } },
-        config: () => ({
-            define: { __dirname: 'import.meta.dirname', __filename: 'import.meta.filename' },
-            build: { ssr: entry, emitAssets: true, sourcemap: true, rolldownOptions: { experimental: { resolveNewUrlToAsset: true }, output: { entryFileNames: files.bundle, codeSplitting: false, minify: { mangle: false } } } },
-            environments: { ssr: { resolve: { noExternal: true } } },
-        }),
+        config(stated) {
+            Object.assign(
+                stated,
+                mergeConfig(
+                    { define: { __dirname: 'import.meta.dirname', __filename: 'import.meta.filename' }, build: { sourcemap: true, rolldownOptions: { experimental: { resolveNewUrlToAsset: true }, output: { codeSplitting: false, ...(stated.build?.minify === undefined && { minify: { mangle: false } }) } } } },
+                    stated,
+                ),
+            );
+            return { build: { ssr: entry, emitAssets: true, rolldownOptions: { output: { entryFileNames: files.main } } }, environments: { ssr: { resolve: { noExternal: true } } } };
+        },
+        outputOptions({ sourcemap }) {
+            return sourcemap === 'hidden' ? this.error(`build.sourcemap hidden leaves out the link ${files.executable} finds its map by`) : null;
+        },
         generateBundle: {
             order: 'post',
             handler(_, bundle) {
-                const assets = Array.sortWith(
-                    Record.values(bundle).filter((file) => file.type === 'asset'),
+                const packed = Array.sortWith(
+                    Record.values(bundle).filter(({ fileName }) => fileName !== files.main),
                     Struct.get('fileName'),
                     Order.String,
                 );
-                return Effect.forEach(assets, ({ fileName, source }) => Effect.promise(() => ZipEntry.create(fileName, Predicate.isString(source) ? Buffer.from(source) : source, { modified: EPOCH })), { concurrency: 'unbounded' }).pipe(
-                    Effect.flatMap((entries) =>
-                        Effect.sync(() => {
-                            assets.forEach(({ fileName }) => {
-                                Reflect.deleteProperty(bundle, fileName);
-                            });
-                            [
-                                { fileName: files.archive, source: Buffer.concat([...createZipArchiveSync(entries)]) },
-                                {
-                                    fileName: files.config,
-                                    source: Formatter.formatJson({
-                                        main: files.bundle,
-                                        mainFormat: 'module',
-                                        output: files.executable,
-                                        useVfs: true,
-                                        useCodeCache: true,
-                                        vfsArchive: files.archive,
-                                        execArgv: ['--enable-source-maps', '--disable-warning=ExperimentalWarning', '--report-compact', '--report-exclude-env', '--report-filename=stderr', '--report-on-fatalerror', '--report-uncaught-exception'],
-                                        execArgvExtension: 'none',
-                                    }),
-                                },
-                            ].forEach((file) => {
-                                this.emitFile({ type: 'asset', ...file });
-                            });
-                        }),
-                    ),
-                    Effect.runPromise,
-                );
+                return Effect.gen({ self: this }, function* () {
+                    const archive = yield* Stream.fromIterable(packed.map((file) => Zip.file(file.fileName, file.type === 'asset' ? file.source : file.code))).pipe(Stream.pipeThroughChannel(Zip.encode()), Stream.mkUint8Array);
+                    packed.forEach(({ fileName }) => {
+                        Reflect.deleteProperty(bundle, fileName);
+                    });
+                    this.emitFile({ type: 'asset', fileName: files.archive, source: archive });
+                    this.emitFile({ type: 'asset', fileName: files.config, source: Formatter.formatJson({ main: files.main, mainFormat: 'module', output: files.executable, useVfs: true, useCodeCache: true, vfsArchive: files.archive, execArgv, execArgvExtension: 'none' }) });
+                }).pipe(Effect.runPromise);
             },
         },
         writeBundle({ dir }) {
-            return Effect.all([Effect.fromNullishOr(dir), FileSystem.FileSystem]).pipe(
-                Effect.flatMap(([cwd, fs]) =>
-                    Effect.forEach([[process.env['NODE_SEA_EXECUTABLE'] ?? execPath, '--build-sea', files.config] as const, ...(SIGNING[platform] ?? []).map((step) => [...step, files.executable] as const)], (argv) => run(argv, { cwd }), { discard: true }).pipe(
-                        Effect.andThen(Effect.forEach([files.bundle, files.archive, files.config], (file) => fs.remove(join(cwd, file)), { concurrency: 'unbounded', discard: true })),
-                    ),
-                ),
-                Effect.provide(layer),
-                Effect.runPromise,
-            );
+            return Effect.gen(function* () {
+                const fs = yield* FileSystem.FileSystem;
+                const cwd = yield* Effect.fromNullishOr(dir);
+                yield* run([node, '--build-sea', files.config], { cwd });
+                yield* fs.chmod(join(cwd, files.executable), 0o755);
+                yield* Effect.forEach(finish, (command) => run([...command, files.executable], { cwd }), { discard: true });
+                yield* Effect.forEach([files.main, files.archive, files.config], (file) => fs.remove(join(cwd, file)), { concurrency: 'unbounded', discard: true });
+            }).pipe(Effect.provide(layer), Effect.runPromise);
         },
     };
 };

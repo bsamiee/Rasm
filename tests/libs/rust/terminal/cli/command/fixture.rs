@@ -8,7 +8,7 @@ use futures::StreamExt as _;
 use futures::future::OptionFuture;
 use futures::stream::BoxStream;
 use nonempty_collections::NEVec;
-use rasm_cli::command::{Artifact, Folder, Invocation, InvocationError, Operation};
+use rasm_cli::command::{Artifact, Folder, Invocation, InvocationError, Operation, Signal};
 use rasm_cli::settings::Layers;
 use rasm_cli_tests::invocation::Report;
 use rasm_telemetry::process::{Program, Variable};
@@ -33,7 +33,7 @@ struct Arguments {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-async fn report(Invocation { args, mut folders, settings, export, .. }: Invocation<Arguments>, mut signals: BoxStream<'static, ()>) -> Result<(), NEVec<InvocationError>> {
+async fn report(Invocation { args, mut folders, settings, export, .. }: Invocation<Arguments>, mut signals: BoxStream<'static, Signal>) -> Result<(), NEVec<InvocationError>> {
     let mut encoded = serde_json::to_vec(&Report {
         required: args.required,
         tags: args.tag,

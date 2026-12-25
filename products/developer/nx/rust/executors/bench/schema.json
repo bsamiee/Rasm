@@ -12,19 +12,22 @@
             "items": [{ "type": "object", "properties": { "name": { "type": "string", "minLength": 1, "pattern": "^(?!\\.{1,2}$)[^\\/\\\\]+$" }, "profile": { "type": "string", "enum": ["timing", "counters", "instructions"] } }, "required": ["name", "profile"], "additionalProperties": true }],
             "additionalItems": { "type": "object", "properties": { "name": { "type": "string", "minLength": 1, "pattern": "^(?!\\.{1,2}$)[^\\/\\\\]+$" }, "profile": { "type": "string", "enum": ["timing", "counters", "instructions"] } }, "required": ["name", "profile"], "additionalProperties": true }
         },
-        "outputDir": { "type": "string", "minLength": 1, "description": "Directory relative to the workspace root where each suite report is written" },
         "profile": { "type": "string", "enum": ["timing", "counters", "instructions"], "description": "Harness profile run alone; absent runs paired timing and the counter profile of the host platform" },
+        "outputDir": { "type": "string", "minLength": 1, "description": "Directory relative to the workspace root holding one <suite>.bench.json per suite, those of an earlier run removed as a run starts" },
+        "suite": { "type": "string", "minLength": 1, "description": "Suite name of the report, defaulting to the Nx project name" },
+        "minPairs": { "type": "integer", "maximum": 9007199254740991, "exclusiveMinimum": 0, "description": "Least pairs of rounds a comparison measures, raised to the count its thresholds need" },
         "base": { "type": "string", "minLength": 1, "description": "Ref whose merge base with HEAD the run measures against, defaulting to the nx.json base" },
-        "allocTolerance": { "type": "number", "minimum": 0, "description": "Relative tolerance for sampled counts" },
-        "allocToleranceBytes": { "type": "number", "minimum": 0, "description": "Additional absolute tolerance for sampled byte counts" },
         "alpha": { "type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 1, "description": "Two-sided significance level after Benjamini-Hochberg adjustment", "default": 0.01 },
         "minDeltaRatio": { "type": "number", "minimum": 0, "description": "Minimum relative regression in paired timing", "default": 0.05 },
-        "instructionMinDeltaRatio": { "type": "number", "minimum": 0, "description": "Maximum tolerated relative rise in retired instructions", "default": 0.01 },
+        "instructionMinDeltaRatio": { "type": "number", "minimum": 0, "description": "Maximum tolerated relative rise in retired instructions, minDeltaRatio where unset", "default": 0.01 },
         "noiseFloorNs": { "type": "number", "minimum": 0, "description": "Absolute nanosecond noise floor for paired time metrics", "default": 1 },
-        "tailRatio": { "type": "number", "minimum": 0, "description": "Maximum tolerated relative rise in paired P90", "default": 0.1 },
+        "tailRatio": { "type": "number", "minimum": 0, "description": "Maximum tolerated relative rise in paired P90, with 0 judging none", "default": 0.1 },
+        "allocTolerance": { "type": "number", "minimum": 0, "description": "Relative tolerance for sampled counts", "default": 0 },
+        "allocToleranceBytes": { "type": "number", "minimum": 0, "description": "Additional absolute tolerance for sampled byte counts", "default": 0 },
+        "minResidency": { "type": "number", "minimum": 0, "maximum": 1, "description": "Least share of its cycles a residency metric spends on performance cores", "default": 0.98 },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
-    "required": ["cwd", "package", "targets", "outputDir"],
+    "required": ["cwd", "package", "targets"],
     "additionalProperties": true,
     "description": "Runs Criterion, counter, and Callgrind benchmarks in each of the merge-base and head trees and compares the two sides with @rasm/benchmark statistics"
 }

@@ -2,20 +2,30 @@ import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/portfolio/site/theme.css';
 import { expect, it } from '@effect/vitest';
 import { SiteCases } from '@rasm/portfolio/site/page.cases';
-import { Accessibility } from '@rasm/testing/web/accessibility';
 import { attachElement } from '@rasm/testing/web/attach-element';
+import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { Effect } from 'effect';
 import { BrowserCase } from 'effect/ui/html/testing';
 import { page, userEvent } from 'vitest/browser';
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const INDEX_ON_GLASS = { rule: 'color-contrast', outcome: 'incomplete', target: 'label > .eyebrow', reasons: ["Element's background color could not be determined due to a background gradient"] } as const;
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.effect.each([SiteCases.visitor, SiteCases.signedIn, SiteCases.empty, SiteCases.storedBlanks])(
-    'passes axe-core WCAG 2.2 AA for $name',
-    Effect.fnUntraced(function* (site) {
+it.effect.each([
+    { site: SiteCases.visitor, undecided: [INDEX_ON_GLASS] },
+    { site: SiteCases.signedIn, undecided: [INDEX_ON_GLASS] },
+    { site: SiteCases.empty, undecided: [] },
+    { site: SiteCases.storedBlanks, undecided: [INDEX_ON_GLASS] },
+])(
+    'passes axe-core WCAG 2.2 AA for $site.name, but for the index on glass axe cannot decide',
+    Effect.fnUntraced(function* ({ site, undecided }) {
         const container = yield* attachElement('div');
         yield* BrowserCase.mount(site, container);
-        yield* Accessibility.assert(container);
+
+        expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual(undecided);
     }),
 );
 

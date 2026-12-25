@@ -103,9 +103,9 @@ const inspectToolchain = Effect.gen(function* () {
     return { installed, executables: ['swift', frontend[0]], compiler: Option.flatMap(version, released(COMPILER_RELEASE)), stamp: hashObject([installed.map((at) => [at, hashFile(at)]), Option.getOrNull(version), Record.map(selection, Option.getOrNull)]) };
 }).pipe(Effect.cachedWithTTL(Duration.zero), Effect.runSync);
 
-const productsAt = (scratch: string, configuration: 'Debug' | 'Release') => join(scratch, 'out', 'Products', configuration);
+const productsAt = (scratch: string, configuration: 'Debug' | 'Release') => posix.join(scratch, 'out', 'Products', configuration);
 const manifestSources = (file: string) => [escapeGlob(file), posix.join(escapeGlob(posix.dirname(file)), 'Package@swift-*.swift')];
-const scratchAt = (cacheRoot: string, folder: string) => join(cacheRoot, 'swiftpm', folder, '.build');
+const scratchAt = (cacheRoot: string, folder: string) => posix.join(cacheRoot, 'swiftpm', folder, '.build');
 const dumps = Cache.makeWith(
     Effect.fnUntraced(function* ({ workspaceRoot, cacheRoot, file, stamp, generation }: { readonly workspaceRoot: string; readonly cacheRoot: string; readonly file: string; readonly stamp: string; readonly generation: number }) {
         const folder = posix.dirname(file);
@@ -288,7 +288,7 @@ const SwiftPackage = {
                     name: dumped.name,
                     benchmarks,
                     remote: remotes.length > 0,
-                    products: products.map((product) => ({ ...product, shipped: published.some((glob) => Glob.match(glob, join(productsAt(scratchAt(cacheRoot, folder), 'Release'), product.name))) })),
+                    products: products.map((product) => ({ ...product, shipped: published.some((glob) => Glob.match(glob, posix.join(productsAt(scratchAt(cacheRoot, folder), 'Release'), product.name))) })),
                     targets,
                     requirements: remotes.flatMap(({ url, ranges }) => ranges.filter(({ lowerBound, upperBound }) => [SemVer.bumpMajor, SemVer.bumpMinor].some((bump) => SemVer.equals(upperBound, bump(SemVer.release(lowerBound))))).map(({ lowerBound }) => ({ package: folder, url, from: SemVer.format(lowerBound) }))),
                     localDependencies: dumped.dependencies.flatMap(({ fileSystem = [] }) => fileSystem.map(({ identity, path, nameForTargetDependencyResolutionOnly }) => ({ key: (nameForTargetDependencyResolutionOnly ?? identity).toLowerCase(), path }))),

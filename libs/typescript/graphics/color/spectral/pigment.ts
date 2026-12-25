@@ -1,4 +1,5 @@
 import { spaces } from 'colorjs.io/fn';
+import { interpolate } from 'colorjs.io/src/util.js';
 import { Array, Function, Match, Number, Option, Record, Result, Schema } from 'effect';
 import { fcnnlsVector } from 'ml-fcnnls';
 import { levenbergMarquardt } from 'ml-levenberg-marquardt';
@@ -51,6 +52,20 @@ class Pigment extends Schema.Class<Pigment, { readonly brand: unique symbol }>('
                 return Spectrum.make({ ...head[side], values: Array.map(Array.headNonEmpty(bands), (_value, band) => Number.sumAll(bands.map((row) => Array.getUnsafe(row, band)))) });
             }),
         );
+    };
+
+    static readonly between = (from: Color, into: Color, viewing?: Parameters<Spectrum['color']>[0]): ((share: number) => Color) => {
+        const start = Pigment.fromColor(from);
+        const end = Pigment.fromColor(into);
+        return (share) =>
+            Pigment.mix(
+                Pigment.Mixture.make([
+                    [start, (1 - share) ** 2],
+                    [end, share ** 2],
+                ]),
+            )
+                .color(viewing)
+                .withAlpha(interpolate(from.alpha, into.alpha, share));
     };
 
     static readonly recipe = (target: Color | Spectrum, palette: Array.NonEmptyReadonlyArray<Pigment>, viewing?: Parameters<Spectrum['color']>[0]): Result.Result<{ readonly concentrations: Array.NonEmptyReadonlyArray<number>; readonly color: Color; readonly distance: number }, ColorError> =>

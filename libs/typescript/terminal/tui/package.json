@@ -1,0 +1,50 @@
+{
+    "name": "@rasm/tui",
+    "version": "0.1.0",
+    "description": "Terminal UI SDK over Effect UI and OpenTUI: host over a live renderer, theme solved from the detected terminal, key maps, command tables, overlays that answer an effect, and widgets",
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        "./commands": "./commands.ts",
+        "./errors": "./errors.ts",
+        "./host": "./host.ts",
+        "./keymap": "./keymap.ts",
+        "./overlay": "./overlay.ts",
+        "./overlays/open-command-palette": "./overlays/open-command-palette.ts",
+        "./overlays/question": "./overlays/question.ts",
+        "./overlays/toasts": "./overlays/toasts.ts",
+        "./theme": "./theme.ts",
+        "./widgets/define-app-shell": "./widgets/define-app-shell.ts",
+        "./widgets/define-form": "./widgets/define-form.ts",
+        "./widgets/key-hints": "./widgets/key-hints.ts",
+        "./widgets/list": "./widgets/list.ts",
+        "./widgets/progress": "./widgets/progress.ts",
+        "./package.json": "./package.json"
+    },
+    "dependencies": {
+        "@rasm/color": "workspace:*",
+        "@rasm/errors": "workspace:*",
+        "@rasm/format": "workspace:*",
+        "@rasm/search": "workspace:*"
+    },
+    "devDependencies": {
+        "@effect/ui-opentui": "catalog:",
+        "@opentui/core": "catalog:",
+        "@opentui/keymap": "catalog:",
+        "@types/node": "catalog:",
+        "effect": "catalog:"
+    },
+    "peerDependencies": {
+        "@effect/ui-opentui": "catalog:peers",
+        "@opentui/core": "catalog:peers",
+        "@opentui/keymap": "catalog:peers",
+        "effect": "catalog:peers"
+    }
+}

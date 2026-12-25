@@ -1,79 +1,82 @@
-import { join, posix } from 'node:path';
+import { join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
-import { CacheControl } from '@rasm/http/message/cache-control';
-import { Effect, Exit, FileSystem, Option, PathFilter, Schema, Scope } from 'effect';
-import { HttpServerRequest, HttpServerResponse, HttpStaticServer } from 'effect/http';
+import { Array, Effect, Exit, FileSystem, Function, Option, PathFilter, Predicate, Scope } from 'effect';
+import { HttpStaticServer } from 'effect/http';
 import type { Plugin, ResolvedEnvironmentOptions, Rolldown } from 'vite';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface Selection {
+    readonly include: readonly (string | PathFilter.Rule)[];
+    readonly root?: string | URL | undefined;
+    readonly dest?: string | undefined;
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const encodeCacheControl = Schema.encodeEffect(CacheControl);
+const selects = Option.liftThrowable((filter: PathFilter.PathFilter, url: string) => !PathFilter.excludes(filter, decodeURIComponent(new URL(url, 'file:').pathname)));
 
-const select = (include: Iterable<string | PathFilter.Rule>) => PathFilter.select([...include, PathFilter.exclude('**', { directoryOnly: true, subtree: 'self' })]);
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
-const emitFiles = Object.assign(
-    Effect.fnUntraced(function* (context: Pick<Rolldown.PluginContext, 'addWatchFile' | 'emitFile'>, { root, include, dest = '' }: { readonly root: string; readonly include: Iterable<string | PathFilter.Rule>; readonly dest?: string | undefined }) {
-        const fs = yield* FileSystem.FileSystem;
-        const files = yield* fs.glob(select(include), { root });
-        const assets = yield* Effect.forEach(files, (file) => fs.readFile(join(root, file)).pipe(Effect.map((source) => ({ type: 'asset', fileName: posix.join(dest, file), originalFileName: join(root, file), source }) satisfies Rolldown.EmittedAsset)), { concurrency: 'unbounded' });
-        assets.forEach((asset) => {
-            context.addWatchFile(asset.originalFileName);
-            context.emitFile(asset);
-        });
-        return assets;
-    }),
-    {
-        plugin: ({
-            root,
-            include,
-            dest = '',
-            mimeTypes,
-            consumer = 'client',
-        }: {
-            readonly root: URL;
-            readonly include: readonly (string | PathFilter.Rule)[];
-            readonly dest?: string | undefined;
-            readonly mimeTypes?: Readonly<Record<string, string>> | undefined;
-            readonly consumer?: ResolvedEnvironmentOptions['consumer'] | undefined;
-        }): Plugin => {
-            const folder = fileURLToPath(root);
-            return {
-                name: dest === '' ? '@rasm/vite/emit-files' : `@rasm/vite/emit-files:${dest}`,
-                sharedDuringBuild: true,
-                applyToEnvironment: ({ config }) => config.consumer === consumer,
-                ...(consumer === 'client' && {
-                    configureServer: ({ config: { base }, middlewares, httpServer }) =>
-                        Effect.gen(function* () {
-                            const { layerHttpServices, makeHandler } = yield* Effect.promise(() => import('@effect/platform-node/NodeHttpServer'));
-                            const [scope, services, fs] = yield* Effect.all([Scope.make(), Effect.context<never>(), FileSystem.FileSystem]);
-                            httpServer?.once('close', () => {
-                                Effect.runForkWith(services)(Scope.close(scope, Exit.void));
-                            });
-                            const files = new Set(yield* fs.glob(select(include), { root: folder }));
-                            const handler = yield* HttpStaticServer.make({ root: folder, index: undefined, cacheControl: yield* encodeCacheControl({ 'no-cache': true }).pipe(Effect.orDie), mimeTypes }).pipe(
-                                Effect.map((app) =>
-                                    Effect.flatMap(HttpServerRequest.HttpServerRequest, (request) =>
-                                        HttpServerRequest.toURL(request).pipe(
-                                            Option.flatMap(({ pathname }) => Option.liftThrowable(decodeURIComponent)(pathname)),
-                                            Option.filter((path) => files.has(posix.relative('/', path))),
-                                            Option.match({ onNone: () => Effect.succeed(HttpServerResponse.empty({ status: 404 })), onSome: () => app }),
-                                        ),
-                                    ),
-                                ),
+const emitFiles = ({
+    files,
+    consumer = 'client',
+    mimeTypes,
+}: {
+    readonly files: Selection | readonly Selection[] | ((root: string) => Effect.Effect<Selection | readonly Selection[], Error, FileSystem.FileSystem>);
+    readonly consumer?: ResolvedEnvironmentOptions['consumer'] | undefined;
+    readonly mimeTypes?: Readonly<Record<string, string>> | undefined;
+}): Plugin => {
+    const select = (project: string) =>
+        (Predicate.isFunction(files) ? files(project) : Effect.succeed(files)).pipe(
+            Effect.map(Array.ensure),
+            Effect.map(Array.map(({ include, root = '.', dest = '' }) => ({ include, dest, root: Predicate.isString(root) ? resolve(project, root) : fileURLToPath(root), filter: PathFilter.select([...include, PathFilter.exclude('**', { directoryOnly: true, subtree: 'self' })]) }))),
+        );
+    return {
+        name: '@rasm/vite/emit-files',
+        sharedDuringBuild: true,
+        applyToEnvironment: ({ config }) => config.consumer === consumer,
+        ...(consumer === 'client' && {
+            configureServer({ config, httpServer, middlewares }) {
+                const scope = Scope.makeUnsafe();
+                httpServer?.once('close', () => {
+                    Effect.runFork(Scope.close(scope, Exit.void));
+                });
+                return Effect.gen(function* () {
+                    const { layerHttpServices, makeHandler } = yield* Effect.promise(() => import('@effect/platform-node/NodeHttpServer'));
+                    yield* Effect.forEach(
+                        yield* select(config.root),
+                        ({ root, filter, dest }) =>
+                            HttpStaticServer.make({ root, index: undefined, cacheControl: 'no-cache', mimeTypes }).pipe(
                                 Effect.flatMap((app) => makeHandler(app, { scope })),
-                                Effect.provide(layerHttpServices),
-                            );
-                            middlewares.use(posix.join(base, dest), handler);
-                        }).pipe(Effect.provide(layer), Effect.runPromise),
-                }),
-                generateBundle() {
-                    return emitFiles(this, { root: folder, include, dest }).pipe(Effect.asVoid, Effect.provide(layer), Effect.runPromise);
-                },
-            };
+                                Effect.map((handler) => middlewares.use(posix.join(config.base, dest), (request, response, next) => (Option.getOrElse(selects(filter, request.url ?? ''), Function.constFalse) ? handler(request, response) : next()))),
+                            ),
+                        { discard: true },
+                    ).pipe(Effect.provide(layerHttpServices));
+                }).pipe(Effect.provide(layer), Effect.runPromise);
+            },
+        }),
+        generateBundle() {
+            return Effect.gen({ self: this }, function* () {
+                const fs = yield* FileSystem.FileSystem;
+                const assets = yield* Effect.forEach(
+                    yield* select(this.environment.config.root),
+                    ({ include, root, filter, dest }) =>
+                        fs.glob(filter, { root }).pipe(
+                            Effect.filterOrElse(Array.isReadonlyArrayNonEmpty, () => Effect.sync(() => this.error(`no file under ${root} matches ${include.filter(Predicate.isString).join(', ')}`))),
+                            Effect.flatMap(Effect.forEach((file) => fs.readFile(join(root, file)).pipe(Effect.map((source) => ({ type: 'asset', fileName: posix.join(dest, file), originalFileName: join(root, file), source }) satisfies Rolldown.EmittedAsset)), { concurrency: 'unbounded' })),
+                        ),
+                    { concurrency: 'unbounded' },
+                );
+                assets.flat().forEach((asset) => {
+                    this.addWatchFile(asset.originalFileName);
+                    this.emitFile(asset);
+                });
+            }).pipe(Effect.provide(layer), Effect.runPromise);
         },
-    },
-);
+    };
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

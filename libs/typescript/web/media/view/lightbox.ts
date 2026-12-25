@@ -1,3 +1,5 @@
+import { translate } from '@rasm/format/translate';
+import { TransitionPattern } from '@rasm/web-motion/transition-pattern';
 import { FocusStrip } from '@rasm/web-ui/collection/focus-strip';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { Viewport } from '@rasm/web-ui/interaction/viewport';
@@ -12,13 +14,13 @@ import { Picture } from '#/view/picture';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const zoom = Viewport.Options.make({ step: Math.exp(0.3), wheel: 0.01, bounds: { minimum: 1, maximum: 4 }, keys: true });
+const zoom = Viewport.Options.make({ step: Math.exp(0.3), bounds: { minimum: 1, maximum: 4 }, keys: true });
 
 const filmstripLayout = FocusStrip.Layout.make({ heroWidth: 72, neighborScale: 0.85, heroGap: 8, outerGap: 6, mode: 'center-locked', slots: 7 });
 
 const arrows = { ltr: { ArrowLeft: -1, ArrowRight: 1 }, rtl: { ArrowLeft: 1, ArrowRight: -1 } } as const satisfies Record<'ltr' | 'rtl', Record<'ArrowLeft' | 'ArrowRight', 1 | -1>>;
 
-const messages = Messages.make(
+const messages = translate(
     'en',
     { fit: 'Fit to screen', previous: 'Previous image', next: 'Next image', original: 'Open original', filmstrip: 'Filmstrip' },
     { fa: { fit: 'اندازهٔ صفحه', previous: 'تصویر قبلی', next: 'تصویر بعدی', original: 'باز کردن نسخهٔ اصلی', filmstrip: 'نوار تصاویر' }, ar: { fit: 'ملاءمة الشاشة', previous: 'الصورة السابقة', next: 'الصورة التالية', original: 'فتح الأصل', filmstrip: 'شريط الصور' } },
@@ -51,7 +53,7 @@ const Lightbox = Html.component({
         Closed: ($, event) => $.emit(event),
         Moved: ($, event) =>
             $.emit(event)
-                .viewTransition([event.index > $.props.index ? 'directional-next' : 'directional-previous'])
+                .viewTransition(TransitionPattern.between($.props.index, event.index))
                 .run(HtmlCommand.focus(Stage, () => Component.noop)),
         Hidden: ($) => $.viewTransition(),
     },
@@ -89,7 +91,7 @@ const Lightbox = Html.component({
                                 viewport
                                     .frame(h.div.ref(Stage).attrs({ 'data-media-lightbox-stage': '' }))
                                     .on('keydown', keys, { preventDefault: true })
-                                    .style({ viewTransitionName: `media-lightbox-${h.id('stage')}`, viewTransitionClass: 'directional' })
+                                    .style(TransitionPattern.style('shared-axis', `media-lightbox-${h.id('stage')}`))
                                     .children(viewport.surface(h.div).children(Picture(h, { key: `picture-${index}`, props: { ...current, sizes: `${zoom.bounds.maximum * 100}vw`, priority: 'visible' } }))),
                                 items.length > 1
                                     ? Filmstrip(h, {

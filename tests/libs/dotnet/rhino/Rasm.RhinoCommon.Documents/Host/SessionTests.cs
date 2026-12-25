@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using CsCheck;
 using Microsoft.Extensions.Logging.Abstractions;
 using Rasm.RhinoCommon.Documents.Host;
@@ -26,6 +28,7 @@ public sealed class SessionTests {
     }
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task ConcurrentCallersEachRunOnTheMainThread()
         => Gen.Int[2, 16].SampleAsync(static async callers => {
             int[] tickets = [.. Enumerable.Range(0, callers)];
@@ -43,6 +46,7 @@ public sealed class SessionTests {
     // --- [LIFETIME]
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task SecondBindingIsRefusedWithoutReplacingTheExistingSession() {
         (Fin<Unit> refused, ActivitySource before, ActivitySource after) = await RhinoHost.RunAsync(RhinoHost.Bound(
             from held in IO.lift(static () => Session.Activities)

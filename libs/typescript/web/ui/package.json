@@ -42,7 +42,6 @@
         "./styles/form.css": "./styles/form.css",
         "./styles/index.css": "./styles/index.css",
         "./styles/interaction.css": "./styles/interaction.css",
-        "./styles/motion.css": "./styles/motion.css",
         "./styles/navigation.css": "./styles/navigation.css",
         "./styles/overlay.css": "./styles/overlay.css",
         "./styles/reset.css": "./styles/reset.css",
@@ -54,6 +53,7 @@
     "dependencies": {
         "@rasm/format": "workspace:*",
         "@rasm/iconography": "workspace:*",
+        "@rasm/web-motion": "workspace:*",
         "@rolldown/pluginutils": "catalog:",
         "lightningcss": "catalog:",
         "motion-dom": "catalog:",

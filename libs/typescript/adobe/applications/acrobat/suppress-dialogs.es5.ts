@@ -16,6 +16,7 @@ interface Seen<A> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const define = <A extends object>(target: A, name: PropertyKey, value: unknown): A => Object.defineProperty(target, name, { value, writable: true, enumerable: true, configurable: true });
 const isObject = (value: unknown): value is Host => (typeof value === 'object' || typeof value === 'function') && value !== null;
 
 const at = (args: readonly unknown[], index: number, name: string): unknown => {
@@ -54,7 +55,7 @@ const mail: Row = (args) => answer(at(args, 0, 'bUI') !== false);
 const APPLICATION: Readonly<Record<string, Row>> = {
     alert: (args) => {
         [at(args, 5, 'oCheckbox')].filter(isObject).forEach((checkbox) => {
-            Object.defineProperty(checkbox, 'bAfterValue', { value: checkbox['bInitialValue'] === true, writable: true, enumerable: true, configurable: true });
+            define(checkbox, 'bAfterValue', checkbox['bInitialValue'] === true);
         });
         return { value: [1, 2, 3, 2][Number(at(args, 2, 'nType') ?? 0)] ?? 1 };
     },
@@ -138,7 +139,7 @@ const suppressDialogs = (root: Host) => {
                 const number = Number(FRAME_LINE.exec(frame)?.[1]);
                 return found ?? (number < start ? number : undefined);
             }, undefined);
-            throw isObject(error) && line !== undefined && error['line'] === undefined ? Object.defineProperty(error, 'line', { value: line, writable: true, enumerable: true, configurable: true }) : error;
+            throw isObject(error) && line !== undefined && error['line'] === undefined ? define(error, 'line', line) : error;
         }
     };
     const toHost = (value: unknown, seen: Seen<Host | unknown[]>): unknown => {
@@ -153,7 +154,7 @@ const suppressDialogs = (root: Host) => {
                       seen,
                   )
                 : Array.isArray(value) || Object.getPrototypeOf(value) === Object.prototype
-                  ? Object.keys(value).reduce((made, key) => Object.defineProperty(made, key, { value: toHost(value[key], seen), writable: true, enumerable: true, configurable: true }), paired(seen, Array.isArray(value) ? [] : {}, value))
+                  ? Object.keys(value).reduce((made, key) => define(made, key, toHost(value[key], seen)), paired(seen, Array.isArray(value) ? [] : {}, value))
                   : value
             : held === -1
               ? copied === -1

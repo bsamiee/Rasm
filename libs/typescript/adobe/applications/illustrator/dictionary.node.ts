@@ -1,51 +1,33 @@
-import { Effect, Record, Result, Schema, SchemaGetter, SchemaIssue, UndefinedOr } from 'effect';
+import { Array, Effect, Formatter, Number, Schema, SchemaGetter, SchemaIssue } from 'effect';
+import { Jsonc } from 'effect/encoding';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const ESCAPED = /\\(?<escaped>.)/gv;
-const TOKEN = /(?<token>\/(?<name>(?:\\.|[^\s\/<>\[\\\]\{\}])*)|(?<open>\{)|(?<close>\})|\[\s*\d+(?!\d)(?<bytes>[\s\da-f]*)\]|<\s*\d+(?!\d)(?<bytes>[\s\da-f]*)>|\((?<text>(?:\\.|[^\)\\])*)\)|(?<word>[^\s\(\)\/<>\[\]\{\}]+)|(?<invalid>\S))\s*/givy;
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Value = string | { readonly [name: string]: Value };
-
-const Dictionary = Schema.String.pipe(
-    Schema.decodeTo(Schema.Unknown, {
-        decode: SchemaGetter.transformEffect((text: string) => Effect.fromResult(entries(text.trimStart().matchAll(TOKEN), 'eof')).pipe(Effect.mapError((detail) => new SchemaIssue.InvalidValue({ message: `Illustrator dictionary: ${detail}` }, text)))),
-        encode: SchemaGetter.forbiddenEncoding,
-    }),
-);
+const ENTRY = /\s*(?:(?<close>\})|\/(?<name>(?:\\.|[^\s\/<>\[\\\]\{\}])*)(?![^\s\/<>\[\]\{\}])\s*(?:(?<open>\{)|\[\s*\d+(?!\d)(?<bytes>[\s\da-f]*)\]|<\s*\d+(?!\d)(?<bytes>[\s\da-f]*)>|\((?<text>(?:\\.|[^\)\\])*)\)|\/(?<text>(?:\\.|[^\s\/<>\[\\\]\{\}])*)|(?<word>[^\s\(\)\/<>\[\]\{\}]+)))/givy;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const entries = (tokens: Iterator<RegExpExecArray, undefined>, end: 'eof' | 'brace'): Result.Result<Readonly<Record<string, Value>>, string> =>
-    Result.map(
-        Result.all(
-            Iterator.from({
-                next: (): IteratorResult<Result.Result<readonly [string, Value], string>, undefined> =>
-                    UndefinedOr.match(tokens.next().value, {
-                        onUndefined: () => (end === 'eof' ? { done: true, value: undefined } : { done: false, value: Result.fail('Unclosed dictionary') }),
-                        onDefined: (head) => {
-                            const name = head.groups?.['name'];
-                            const value = name === undefined ? undefined : tokens.next().value?.groups;
-                            return head.groups?.['close'] !== undefined && end === 'brace'
-                                ? { done: true, value: undefined }
-                                : {
-                                      done: false,
-                                      value:
-                                          name === undefined || value === undefined || value['close'] !== undefined || value['invalid'] !== undefined
-                                              ? Result.fail(`${head.groups?.['token'] ?? head[0]} stands where a /name and its value belong`)
-                                              : Result.map(
-                                                    value['open'] === undefined ? Result.succeed<Value>(value['bytes']?.replaceAll(/\s/gv, '') ?? (value['text'] ?? value['name'])?.replaceAll(ESCAPED, '$<escaped>') ?? value['word'] ?? '') : entries(tokens, 'brace'),
-                                                    (parsed) => [name.replaceAll(ESCAPED, '$<escaped>'), parsed] as const,
-                                                ),
-                                  };
-                        },
-                    }),
-            }),
-        ),
-        Record.fromEntries,
-    );
+const unescape = (text: string) => text.replaceAll(/\\(?<character>.)/gv, '$<character>');
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Dictionary = Schema.String.pipe(
+    Schema.decodeTo(Schema.Unknown, {
+        decode: SchemaGetter.transformEffect((source: string) => {
+            const entries = Array.fromIterable(source.matchAll(ENTRY));
+            const rest = source.slice(Number.sumAll(entries.map(([entry]) => entry.length))).trim();
+            const members = entries.map(({ groups }) => {
+                const { close, name = '', open, bytes, text = '', word }: Partial<Record<string, string>> = groups ?? {};
+                return close === undefined ? `${Formatter.formatJson(unescape(name))}:${open ?? `${Formatter.formatJson(bytes?.replaceAll(/\s/gv, '') ?? word ?? unescape(text))},`}` : '},';
+            });
+            return Effect.fromResult(Jsonc.parse(`{${members.join('')}}`, { allowTrailingComma: true })).pipe(
+                Effect.filterOrFail(() => rest === ''),
+                Effect.mapError(() => new SchemaIssue.InvalidValue({ message: `Illustrator dictionary: ${rest === '' ? 'braces are unbalanced' : `${rest.split('\n', 1).join('')} stands where a /name and its value belong`}` })),
+            );
+        }),
+        encode: SchemaGetter.forbiddenEncoding,
+    }),
+);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

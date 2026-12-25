@@ -11,28 +11,28 @@ const SYNC = Context.make(Scheduler.Scheduler, new Scheduler.MixedScheduler('syn
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Pending extends Context.Service<Pending, Set<Promise<unknown>>>()('@rasm/web-hosting/cloudflare/worker/Pending') {}
+class PendingTasks extends Context.Service<PendingTasks, Set<Promise<unknown>>>()('@rasm/web-hosting/cloudflare/worker/PendingTasks') {}
 
 class FetchHandler extends Context.Service<FetchHandler, ReturnType<typeof HttpEffect.toWebHandler>>()('@rasm/web-hosting/cloudflare/worker/FetchHandler') {}
 
-class Worker extends Context.Service<Worker, ExecutionContext>()('@rasm/web-hosting/cloudflare/worker') {
-    static readonly make = <R, E, AF = never, EF = never, HE = never, HGE = never, ES = never, EQ = never, S extends Schema.Decoder<unknown, R> = Schema.Decoder<unknown, never>, ET = never, EE = never>(
+class CloudflareWorker extends Context.Service<CloudflareWorker, ExecutionContext>()('@rasm/web-hosting/cloudflare/worker/CloudflareWorker') {
+    static readonly handler = <R, E, AF = never, EF = never, HE = never, HGE = never, ES = never, EQ = never, S extends Schema.Decoder<unknown, R> = Schema.Decoder<unknown, never>, ET = never, EE = never>(
         services: Layer.Layer<R, E>,
         handlers: {
-            readonly fetch?: Layer.Layer<AF, EF, R | Layer.Success<typeof HttpServer.layerServices> | HttpRouter.HttpRouter | HttpRouter.Request<'Requires', R | Worker> | HttpRouter.Request<'GlobalRequires', R | Worker> | HttpRouter.Request<'Error', HE> | HttpRouter.Request<'GlobalError', HGE>>;
+            readonly fetch?: Layer.Layer<AF, EF, R | Layer.Success<typeof HttpServer.layerServices> | HttpRouter.HttpRouter | HttpRouter.Request<'Requires', R | CloudflareWorker> | HttpRouter.Request<'GlobalRequires', R | CloudflareWorker> | HttpRouter.Request<'Error', HE> | HttpRouter.Request<'GlobalError', HGE>>;
             readonly fetchMiddleware?: <FE, FR>(app: Effect.Effect<HttpServerResponse.HttpServerResponse, FE, FR>) => Effect.Effect<HttpServerResponse.HttpServerResponse, FE, FR | HttpServerRequest.HttpServerRequest>;
             readonly disableLogger?: boolean;
             readonly passThroughOnException?: boolean;
             readonly flushTimeout?: Duration.Input;
-            readonly scheduled?: (controller: ScheduledController) => Effect.Effect<unknown, ES, R | Worker | Scope.Scope>;
+            readonly scheduled?: (controller: ScheduledController) => Effect.Effect<unknown, ES, R | CloudflareWorker | Scope.Scope>;
             readonly queue?: {
                 readonly schema: S;
-                readonly work: (body: S['Type'], delivery: Pick<Message, 'id' | 'attempts' | 'timestamp'> & { readonly queue: string; readonly retry: (options?: QueueRetryOptions) => void; readonly ack: () => void }) => Effect.Effect<unknown, EQ, R | Worker | Scope.Scope>;
+                readonly work: (body: S['Type'], delivery: Pick<Message, 'id' | 'attempts' | 'timestamp'> & { readonly queue: string; readonly retry: (options?: QueueRetryOptions) => void; readonly ack: () => void }) => Effect.Effect<unknown, EQ, R | CloudflareWorker | Scope.Scope>;
                 readonly concurrency?: number;
-                readonly onDecodeError?: (error: Schema.SchemaError, message: Message) => Effect.Effect<void, EQ, R | Worker | Scope.Scope>;
+                readonly onDecodeError?: (error: Schema.SchemaError, message: Message) => Effect.Effect<void, EQ, R | CloudflareWorker | Scope.Scope>;
             };
-            readonly tail?: (events: readonly TraceItem[]) => Effect.Effect<unknown, ET, R | Worker | Scope.Scope>;
-            readonly email?: (message: ForwardableEmailMessage) => Effect.Effect<unknown, EE, R | Worker | Scope.Scope>;
+            readonly tail?: (events: readonly TraceItem[]) => Effect.Effect<unknown, ET, R | CloudflareWorker | Scope.Scope>;
+            readonly email?: (message: ForwardableEmailMessage) => Effect.Effect<unknown, EE, R | CloudflareWorker | Scope.Scope>;
         },
     ): ExportedHandler<Cloudflare.Env> => {
         const { scheduled, queue, tail, email } = handlers;
@@ -45,7 +45,7 @@ class Worker extends Context.Service<Worker, ExecutionContext>()('@rasm/web-host
                 const served = handlers.fetchMiddleware?.(routes) ?? routes;
                 const app = Effect.gen(function* () {
                     const { promise, resolve } = Promise.withResolvers<void>();
-                    (yield* Pending).add(promise);
+                    (yield* PendingTasks).add(promise);
                     yield* Effect.addFinalizer(() => Effect.sync(resolve));
                     return yield* served;
                 });
@@ -62,10 +62,10 @@ class Worker extends Context.Service<Worker, ExecutionContext>()('@rasm/web-host
                 );
             }).pipe(Effect.runPromiseWith(SYNC)),
         );
-        const invoke = <A, EI>(execution: ExecutionContext, effect: Effect.Effect<A, EI, Layer.Success<typeof graph> | Worker | Pending | Scope.Scope>): Promise<A> =>
+        const invoke = <A, EI>(execution: ExecutionContext, effect: Effect.Effect<A, EI, Layer.Success<typeof graph> | CloudflareWorker | PendingTasks | Scope.Scope>): Promise<A> =>
             Effect.gen(function* () {
                 const pending = new Set<Promise<unknown>>();
-                const invocation = (yield* Effect.promise(() => ready(env))).pipe(Context.add(Worker, execution), Context.add(Pending, pending));
+                const invocation = (yield* Effect.promise(() => ready(env))).pipe(Context.add(CloudflareWorker, execution), Context.add(PendingTasks, pending));
                 const scope = yield* Scope.make('parallel');
                 const exit = yield* effect.pipe(Scope.provide(scope), Effect.provideContext(invocation), Effect.exit);
                 execution.waitUntil(
@@ -93,8 +93,8 @@ class Worker extends Context.Service<Worker, ExecutionContext>()('@rasm/web-host
                         execution,
                         Effect.gen(function* () {
                             const handle = yield* FetchHandler;
-                            const context = yield* Effect.context<Worker | Pending>();
-                            return yield* Effect.promise(() => handle(request, Context.pick(Worker, Pending, References.CurrentLogAnnotations)(context)));
+                            const context = yield* Effect.context<CloudflareWorker | PendingTasks>();
+                            return yield* Effect.promise(() => handle(request, Context.pick(CloudflareWorker, PendingTasks, References.CurrentLogAnnotations)(context)));
                         }).pipe(Effect.annotateLogs(Record.getSomes({ cfRay: Option.fromNullishOr(request.headers.get('cf-ray')) }))),
                     );
                 },
@@ -136,11 +136,11 @@ class Worker extends Context.Service<Worker, ExecutionContext>()('@rasm/web-host
         };
     };
 
-    static readonly waitUntil = Effect.fnUntraced(function* <A, E, R = never>(effect: Effect.Effect<A, E, R | Worker | Scope.Scope>) {
-        const services = yield* Effect.context<Exclude<R, Scope.Scope> | Worker>();
+    static readonly waitUntil = Effect.fnUntraced(function* <A, E, R = never>(effect: Effect.Effect<A, E, R | CloudflareWorker | Scope.Scope>) {
+        const services = yield* Effect.context<Exclude<R, Scope.Scope> | CloudflareWorker>();
         const task = effect.pipe(Effect.scoped, Effect.ignore({ log: 'Error' }), Effect.runPromiseWith(services));
-        Context.getOrUndefined(services, Pending)?.add(task);
-        Context.get(services, Worker).waitUntil(task);
+        Context.getOrUndefined(services, PendingTasks)?.add(task);
+        Context.get(services, CloudflareWorker).waitUntil(task);
     });
 }
 
@@ -170,4 +170,4 @@ const ENV_CONFIG = ConfigProvider.layer(
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Worker };
+export { CloudflareWorker };

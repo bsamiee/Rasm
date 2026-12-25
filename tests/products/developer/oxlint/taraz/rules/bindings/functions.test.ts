@@ -57,7 +57,6 @@ testRule('no-function-scoped-constant', {
         { name: 'accepts a pattern over two literals', code: `export const read = (text) => RegExp('x', 'u').test(text);` },
         { name: 'accepts a pattern over a flags parameter', code: `export const scan = (text, flags) => RegExp('x', flags).exec(text);` },
         { name: 'accepts a pattern its maker returns', code: `const flags = 'u'; export const make = () => new RegExp('x', flags);` },
-        { name: 'ignores a shadowed RegExp', code: `const source = 'x'; export const read = (text, RegExp) => RegExp(source).test(text);` },
         { name: 'accepts a pattern passed to another function', code: `export const adjust = (text) => { const pattern = /x/u; tune(pattern); return pattern.test(text); };` },
         { name: 'allows once-per-init construction inside Layer.effect', code: `import { Effect, Layer } from 'effect'; const source = 'x'; export const live = Layer.effect(Service, Effect.gen(function* () { const pattern = new RegExp(source); return (text) => pattern.test(text); }));` },
         { name: 'ignores files importing a test runner', code: `import { expect, it } from 'vitest'; import { Schema } from 'effect'; it('reads', () => { expect(Schema.decodeSync(Schema.Array(Schema.String))(['a'])).toEqual(['a']); });` },

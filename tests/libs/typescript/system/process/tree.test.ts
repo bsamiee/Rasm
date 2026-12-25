@@ -1,8 +1,8 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
-import { assertSome, assertTrue } from '@effect/vitest/utils';
+import { assertTrue } from '@effect/vitest/utils';
 import { ProcessTree } from '@rasm/process/tree';
-import { Array, ByteSize, DateTime, Duration, Effect, FileSystem, Function, Number, Option, PlatformError, Predicate, Record, Ref, Schema } from 'effect';
+import { Array, ByteSize, DateTime, Duration, Effect, FileSystem, Function, Number, Option, PlatformError, Predicate, Record, Ref, Schema, Struct } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { scriptedSpawner } from '#/scripted-spawner';
 
@@ -18,7 +18,7 @@ const SLEEPING = ['-e', 'setTimeout(() => {}, 60_000)'];
 const ISOLATED = { extendEnv: false, env: {}, detached: false };
 const CLOCK_TOLERANCE = Duration.seconds(2);
 
-const row = (pid: number, parent: number, command = 'worker') => ({ pid, parent, command });
+const row = (pid: number, parent: number, command = 'worker', started = EARLIER) => ({ pid, parent, started, command });
 
 const TREE = new ProcessTree({ processes: [row(1, 0), row(10, 1), row(20, 10), row(30, 20), row(40, 1)] });
 
@@ -63,10 +63,9 @@ const rusage = (user: bigint, system: bigint) => new Uint8Array(new BigUint64Arr
 
 describe(ProcessTree, () => {
     it.effect.each([
-        { name: 'start times of no process', probe: scripted(ProcessTree.started([])), expected: new Map() },
         { name: 'CPU time of an empty tree', probe: scripted(new ProcessTree({ processes: [] }).cpu()), expected: Duration.zero },
         { name: 'files an empty tree writes', probe: scripted(new ProcessTree({ processes: [] }).openWrites()), expected: [] },
-        { name: 'writers of a missing file', probe: scripted(ProcessTree.openWrites(['/tmp/missing.log'])), expected: [] },
+        { name: 'writers of a missing file', probe: scripted(TREE.openWrites(['/tmp/missing.log'])), expected: [] },
     ])(
         'answers $name without a command',
         Effect.fnUntraced(function* ({ probe, expected }) {
@@ -75,7 +74,6 @@ describe(ProcessTree, () => {
     );
 
     it.effect.each([
-        { name: 'started', probe: scripted(ProcessTree.started([10]), exiting({ code: 1 })), expected: new Map() },
         { name: 'cpu', probe: scripted(TREE.cpu(), exiting({ code: 1 })), expected: Duration.zero },
         { name: 'openWrites', probe: scripted(TREE.openWrites(), exiting({ code: 1 })), expected: [] },
     ])(
@@ -90,7 +88,6 @@ describe(ProcessTree, () => {
             { code: 1, stderr: 'bad option' },
             { code: 2, stderr: '' },
         ].flatMap((exit) => [
-            { name: 'started', ...exit, probe: scripted(Effect.flip(ProcessTree.started([10])), exiting(exit)) },
             { name: 'cpu', ...exit, probe: scripted(Effect.flip(TREE.cpu()), exiting(exit)) },
             { name: 'openWrites', ...exit, probe: scripted(Effect.flip(TREE.openWrites()), exiting(exit)) },
         ]),
@@ -104,24 +101,10 @@ describe(ProcessTree, () => {
     );
 
     it.effect(
-        'reads padded rows, keeps the spacing inside a command, and drops lines that are not rows',
+        'reads padded rows with their start in UTC, keeps the spacing inside a command, and drops lines that are not rows',
         Effect.fnUntraced(function* () {
-            const { value } = yield* scripted(ProcessTree.read, printing('    1     0 (launchd)\nnot a process row\n   20     1 /usr/bin/child  --title a:b\n'));
-            assert.deepStrictEqual(value.processes, [row(1, 0, '(launchd)'), row(20, 1, '/usr/bin/child  --title a:b')]);
-        }),
-    );
-
-    it.effect(
-        'reads start times as UTC and drops a date it cannot parse',
-        Effect.fnUntraced(function* () {
-            const { value } = yield* scripted(ProcessTree.started([10, 20, 30]), printing('  10 Fri Dec 18 04:39:00 2026    \n  20 not-a-date\n  30 Mon Jan  5 08:07:06 2026\n'));
-            assert.deepStrictEqual(
-                value,
-                new Map([
-                    [10, DateTime.makeUnsafe('2026-12-18T04:39:00.000Z')],
-                    [30, DateTime.makeUnsafe('2026-01-05T08:07:06.000Z')],
-                ]),
-            );
+            const { value } = yield* scripted(ProcessTree.read, printing('    1     0 Fri Dec 18 04:39:00 2026     (launchd)\nnot a process row\n   20     1 Mon Jan  5 08:07:06 2026 /usr/bin/child  --title a:b\n   30     1 not-a-date /usr/bin/other\n'));
+            assert.deepStrictEqual(value.processes, [row(1, 0, '(launchd)', DateTime.makeUnsafe('2026-12-18T04:39:00.000Z')), row(20, 1, '/usr/bin/child  --title a:b', DateTime.makeUnsafe('2026-01-05T08:07:06.000Z'))]);
         }),
     );
 
@@ -246,7 +229,7 @@ describe(ProcessTree, () => {
         it.effect(
             'puts each existing path once behind the separator that ends the options',
             Effect.fnUntraced(function* () {
-                const { commands } = yield* scripted(ProcessTree.openWrites(['-p', '/tmp/missing.log', '-p', '/tmp/b.log']), printing(''), { access: (path) => (path === '/tmp/missing.log' || path.startsWith('/proc/') ? failing('FileSystem', 'access', 'NotFound') : Effect.void) });
+                const { commands } = yield* scripted(TREE.openWrites(['-p', '/tmp/missing.log', '-p', '/tmp/b.log']), printing(''), { access: (path) => (path === '/tmp/missing.log' || path.startsWith('/proc/') ? failing('FileSystem', 'access', 'NotFound') : Effect.void) });
                 assert.deepStrictEqual(
                     commands.map(({ args }) => args.slice(args.indexOf('--') + 1)),
                     [['-p', '/tmp/b.log']],
@@ -257,26 +240,18 @@ describe(ProcessTree, () => {
 
     it.layer(layer, { excludeTestServices: true })('operating system', (suite) => {
         suite.effect(
-            'reads the parent and the whole command of a child',
-            Effect.fnUntraced(function* () {
-                const args = [...SLEEPING, 'x'.repeat(4096)];
-                const { pid } = yield* ChildProcess.make(process.execPath, args, ISOLATED);
-                assertSome((yield* ProcessTree.read).get(pid), row(pid, process.pid, [process.execPath, ...args].join(' ')));
-            }),
-        );
-
-        suite.effect(
-            'reads when a child started, and nothing of one that exited',
+            'reads the parent, the start, and the whole command of a child, and nothing of one that exited',
             Effect.fnUntraced(function* () {
                 const exited = yield* ChildProcess.make(process.execPath, ['-e', ''], ISOLATED);
                 yield* exited.exitStatus;
+                const args = [...SLEEPING, 'x'.repeat(4096)];
                 const before = yield* DateTime.now;
-                const { pid } = yield* ChildProcess.make(process.execPath, SLEEPING, ISOLATED);
+                const { pid } = yield* ChildProcess.make(process.execPath, args, ISOLATED);
                 const after = yield* DateTime.now;
-                const starts = yield* ProcessTree.started([pid, exited.pid]);
-                assert.deepStrictEqual([...starts.keys()], [pid]);
-                assert.isTrue(Option.exists(Option.fromUndefinedOr(starts.get(pid)), DateTime.between({ minimum: DateTime.subtractDuration(before, CLOCK_TOLERANCE), maximum: DateTime.addDuration(after, CLOCK_TOLERANCE) })));
-                assert.deepStrictEqual(yield* ProcessTree.started([exited.pid]), new Map());
+                const tree = yield* ProcessTree.read;
+                assert.deepStrictEqual(Option.map(tree.get(pid), Struct.pick(['parent', 'command'])), Option.some({ parent: process.pid, command: [process.execPath, ...args].join(' ') }));
+                assert.isTrue(Option.exists(tree.get(pid), ({ started }) => DateTime.between(started, { minimum: DateTime.subtractDuration(before, CLOCK_TOLERANCE), maximum: DateTime.addDuration(after, CLOCK_TOLERANCE) })));
+                assert.deepStrictEqual(tree.get(exited.pid), Option.none());
             }),
         );
 
@@ -294,7 +269,7 @@ describe(ProcessTree, () => {
                     Effect.map(({ mtime }) => mtime),
                     Effect.flatMap(Effect.fromOption),
                 );
-                assert.deepStrictEqual(yield* ProcessTree.openWrites([path, idle, `${directory}/missing.log`]), [{ pid: process.pid, parent: process.ppid, path, modified: DateTime.fromDateUnsafe(date) }]);
+                assert.deepStrictEqual(yield* Effect.flatMap(ProcessTree.read, (tree) => tree.openWrites([path, idle, `${directory}/missing.log`])), [{ pid: process.pid, parent: process.ppid, path, modified: DateTime.fromDateUnsafe(date) }]);
             }),
         );
 

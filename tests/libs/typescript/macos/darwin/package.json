@@ -9,7 +9,6 @@
     "devDependencies": {
         "@effect/vitest": "catalog:",
         "@rasm/darwin": "workspace:*",
-        "@rasm/metrics": "workspace:*",
         "@rasm/pdf": "workspace:*",
         "@rasm/telemetry": "workspace:*",
         "@types/node": "catalog:",

@@ -1,28 +1,49 @@
 import { existsSync, globSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';
+import type { Page } from '@playwright/test';
 import { playwright } from '@vitest/browser-playwright';
 import { Duration, Effect, Record, Schema } from 'effect';
 import { searchForWorkspaceRoot } from 'vite';
 import { defaultExclude, mergeConfig, type Plugin, type TestProjectInlineConfiguration, type ViteUserConfig } from 'vitest/config';
+import type { BrowserCommand } from 'vitest/node';
+import { containerImages } from '#/container-images';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const BASE_TIMEOUT = Duration.toMillis('30 seconds');
+const EXCLUDE = [...defaultExclude, '**/*.spec.ts'];
 const DISCOVERY_EXCLUDE = [...defaultExclude, '**/.*/**', '**/fixtures/**'];
+const ENGINES = ['chromium', 'firefox', 'webkit'] as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeManifest = Schema.Struct({ name: Schema.NonEmptyString, os: Schema.String.pipe(Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([]))) }).pipe(Schema.fromJsonString, Schema.decodeSync);
 const locate = (root: string, cache: string) => {
     const { name, os } = decodeManifest(readFileSync(join(root, 'package.json'), 'utf-8'));
-    return { root, name, cacheDir: join(cache, 'vite', name), supported: os.includes(process.platform) || os.every((system) => system.startsWith('!') && system !== `!${process.platform}`) };
+    return { root, name, cacheDir: join(cache, 'vite', 'node_modules', name), supported: os.includes(process.platform) || os.every((system) => system.startsWith('!') && system !== `!${process.platform}`) };
 };
+
+const browserInstances = ENGINES.map((browser) => ({ browser, exclude: [...EXCLUDE, ...ENGINES.filter((other) => other !== browser).map((other) => `**/!(*.${browser}).${other}.browser.test.ts`)] }));
 
 const browserOutputs = (artifacts: string, declared: TestProjectInlineConfiguration): TestProjectInlineConfiguration =>
     declared.test?.browser === undefined
         ? declared
-        : mergeConfig({ test: { browser: { provider: playwright(), headless: true, instances: [{ browser: 'chromium' }], locators: { errorFormat: 'aria' }, screenshotDirectory: join(artifacts, 'screenshots'), trace: { mode: 'retain-on-failure', tracesDir: join(artifacts, 'traces') } } } }, declared);
+        : mergeConfig(
+              {
+                  test: {
+                      browser: {
+                          provider: playwright(),
+                          headless: true,
+                          instances: declared.test.browser.instances === undefined ? [{ browser: 'chromium' }] : [],
+                          commands: { emulateMedia: (({ page }, features) => page.emulateMedia(features)) satisfies BrowserCommand<Parameters<Page['emulateMedia']>> },
+                          locators: { errorFormat: 'aria' },
+                          screenshotDirectory: join(artifacts, 'screenshots'),
+                      },
+                  },
+              },
+              declared,
+          );
 
 const vitestConfig = (
     folder: string,
@@ -43,7 +64,7 @@ const vitestConfig = (
                   {
                       ...((suites.browser !== undefined || suites.workers !== undefined) && { node: {} }),
                       ...(suites.workers !== undefined && { workers: { plugins: [suites.workers], test: { include: ['**/*.workers.test.ts'] } } }),
-                      ...(suites.browser !== undefined && { browser: mergeConfig(suites.browser, { optimizeDeps: { entries: ['**/*.browser.test.ts'] }, test: { include: ['**/*.browser.test.ts'], browser: { enabled: true } } }) }),
+                      ...(suites.browser !== undefined && { browser: mergeConfig(suites.browser, { optimizeDeps: { force: true }, test: { include: ['**/*.browser.test.ts'], browser: { enabled: true, instances: browserInstances } } }) }),
                   },
                   suites.parts ?? {},
               );
@@ -68,7 +89,7 @@ const vitestConfig = (
         cacheDir: suite.cacheDir,
         test: {
             name: suite.name,
-            exclude: [...defaultExclude, '**/*.spec.ts'],
+            exclude: EXCLUDE,
             allowOnly: false,
             update: 'none',
             testTimeout: benchmarks === undefined ? BASE_TIMEOUT : Duration.toMillis('10 minutes'),
@@ -89,6 +110,10 @@ const vitestConfig = (
         },
     };
 };
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+process.env['RYUK_CONTAINER_IMAGE'] ??= containerImages.ryuk;
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -1,8 +1,11 @@
-import { getArrayCodec, getBitArrayDecoder, getConstantCodec, getHiddenPrefixCodec, getI32Codec, getStructCodec, getU8Codec, getU16Codec, getU32Codec, transformCodec } from '@solana/codecs';
-import { Array, Bytes, Effect, Match, Number, Option, Order, Schema, Struct } from 'effect';
+import { getArrayCodec, getConstantCodec, getHiddenPrefixCodec, getI32Codec, getStructCodec, getU8Codec, getU16Codec, getU32Codec, transformCodec } from '@solana/codecs';
+import { Array, Bytes, Effect, Match, Number, Option, Schema, Struct } from 'effect';
 import { encode, hasPngSignature } from 'fast-png';
-import { readPng } from '#/containers/read-png';
+import { Png } from '#/containers/png';
 import { IconographyError } from '#/errors';
+import type { IconFamily } from '#/family';
+import { Frame } from '#/rendering/frame';
+import { Renderer } from '#/rendering/renderer';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -10,142 +13,106 @@ const Byte = getU8Codec();
 const Word = getU16Codec();
 const Dword = getU32Codec();
 const Long = getI32Codec();
-const span = 2 ** (8 * Byte.fixedSize);
+const LARGEST = 2 ** (8 * Byte.fixedSize);
 const DimensionByte = transformCodec(
     Byte,
-    (dimension: number) => dimension % span,
-    (byte: number) => (byte === 0 ? span : byte),
+    (dimension: number) => dimension % LARGEST,
+    (byte: number) => (byte === 0 ? LARGEST : byte),
 );
-const IcoEntry = getStructCodec([
+const Entry = getStructCodec([
     ['width', DimensionByte],
     ['height', DimensionByte],
-    ['colorCount', Byte],
+    ['colorCount', DimensionByte],
     ['reserved', Byte],
     ['planes', Word],
     ['bitCount', Word],
     ['size', Dword],
     ['offset', Dword],
 ]);
-const IcoDirectory = getHiddenPrefixCodec(getArrayCodec(IcoEntry, { size: Word, requireSizePrefix: true }), [getConstantCodec(Uint8Array.fromHex('00000100'))]);
+const Directory = getHiddenPrefixCodec(getArrayCodec(Entry, { size: Word }), [getConstantCodec(Uint8Array.fromHex('00000100'))]);
 const DibHeader = getStructCodec([
     ['headerSize', Dword],
     ['width', Long],
     ['rawHeight', Long],
     ['planes', Word],
-    ['bpp', Word],
+    ['bitCount', Word],
     ['compression', Dword],
     ['imageSize', Dword],
-    ['xPpm', Long],
-    ['yPpm', Long],
+    ['xPixelsPerMeter', Long],
+    ['yPixelsPerMeter', Long],
     ['colorsUsed', Dword],
     ['colorsImportant', Dword],
 ]);
 
+const Image = Png.check(Schema.makeFilter(({ width, height }) => [width, height].every((side) => side > 0 && side <= LARGEST), { expected: `an image of 1 to ${LARGEST} pixels a side` }));
+
+class Ico extends Schema.Class<Ico, { readonly brand: unique symbol }>('Ico')({ images: Schema.Array(Image).check(Schema.isMinLength(1)) }) {
+    static readonly render = Effect.fn('Ico.render')(function* (icon: IconFamily, { sizes, frame = (width) => Frame.cases.PixelGrid.make({ width }), ...rendition }: Omit<typeof Renderer.Rendition.Type, 'frame'> & { readonly sizes: Array.NonEmptyReadonlyArray<number>; readonly frame?: (size: number) => Frame }) {
+        const { png } = yield* Renderer;
+        const images = yield* Effect.forEach(Array.dedupe(sizes), (size) => Effect.flatMap(png(icon, { ...rendition, frame: frame(size) }), (bytes) => Effect.fromResult(Png.decode(bytes, icon.select().subject))), { concurrency: 'unbounded' });
+        return Ico.make({ images });
+    });
+
+    static readonly decode = Effect.fn('Ico.decode')(function* (bytes: Uint8Array, subject: string = 'ico') {
+        const malformed = IconographyError.from({ _tag: 'Malformed', format: 'ico' }, subject);
+        const entries = yield* Effect.try({ try: () => Directory.decode(bytes), catch: malformed }).pipe(
+            Effect.filterOrFail(
+                (held) => held.every(({ size, offset }) => offset + size <= bytes.byteLength),
+                () => malformed(),
+            ),
+        );
+        const images = yield* Effect.forEach(entries, ({ size, offset }) => {
+            const image = bytes.slice(offset, offset + size);
+            return Effect.flatMap(hasPngSignature(image) ? Effect.succeed(image) : bitmap(image, subject), (png) => Effect.fromResult(Png.decode(png, subject)));
+        });
+        return yield* Effect.mapError(Ico.makeEffect({ images }), malformed);
+    });
+
+    encode(): Uint8Array {
+        const start = Directory.encode([]).byteLength + Entry.fixedSize * this.images.length;
+        const [, entries] = Array.mapAccum(this.images, start, (offset, { bytes, ...image }) => [offset + bytes.byteLength, { ...Struct.pick(image, ['width', 'height', 'colorCount', 'bitCount']), reserved: 0, planes: 1, size: bytes.byteLength, offset }] as const);
+        return Bytes.concat([new Uint8Array(Directory.encode(entries)), ...this.images.map(Struct.get('bytes'))]);
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isDimension = Schema.is(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: span })));
-const channelWidth = Match.type<number>().pipe(
+const channelBits = Match.type<number>().pipe(
     Match.when(16, () => 5),
     Match.whenOr(1, 2, 4, 8, 24, 32, () => 8),
     Match.option,
 );
 
-const uniqueSizes = (subject: string) => (entries: readonly { readonly width: number; readonly height: number }[]) => {
-    const packed = ({ width, height }: (typeof entries)[number]) => (width - 1) * span + height;
-    const first = new Map(entries.map((entry, index) => [packed(entry), index] as const).toReversed());
-    return Array.findFirst(entries, (entry, index) => first.get(packed(entry)) !== index).pipe(
-        Option.map(({ width, height }) => IconographyError.of({ _tag: 'Conflict', key: `${width}x${height}` }, subject)),
-        Effect.transposeOption,
-    );
-};
-
-const Ico = {
-    encode: Effect.fn('Ico.encode')(function* (images: Array.NonEmptyReadonlyArray<Uint8Array>, subject: string = 'ico') {
-        const headers = yield* Effect.forEach(
-            images,
-            (png) =>
-                readPng(png, subject).pipe(
-                    Effect.filterOrFail(
-                        ({ width, height }) => isDimension(width) && isDimension(height),
-                        ({ width, height }) => IconographyError.of({ _tag: 'Bounds', ...(isDimension(width) ? { quantity: 'height', received: height } : { quantity: 'width', received: width }), minimum: 1, maximum: span }, subject),
-                    ),
-                ),
-            { concurrency: 'unbounded' },
-        ).pipe(Effect.tap(uniqueSizes(subject)));
-        const [, entries] = Array.mapAccum(Array.zip(headers, images), IcoDirectory.getSizeFromValue([]) + IcoEntry.fixedSize * images.length, (offset, [{ width, height, depth, channels, palette }, png]) => [
-            offset + png.byteLength,
-            { width, height, colorCount: palette !== undefined && depth < 8 ? 1 << depth : 0, reserved: 0, planes: 1, bitCount: depth * channels, size: png.byteLength, offset },
-        ]);
-        const directory = yield* Effect.try({ try: () => IcoDirectory.encode(entries), catch: IconographyError.range('ico', subject) });
-        return Bytes.concat([new Uint8Array(directory), ...images]);
-    }),
-    decode: Effect.fn('Ico.decode')(function* (bytes: Uint8Array, subject: string = 'ico') {
-        const malformed = IconographyError.from({ _tag: 'Malformed', format: 'ico' }, subject);
-        const [entries] = yield* Effect.try({ try: () => IcoDirectory.read(bytes, 0), catch: malformed }).pipe(
-            Effect.filterOrFail(
-                ([held, end]) => Array.isReadonlyArrayNonEmpty(held) && held.every(({ size, offset }) => size > 0 && offset >= end && offset + size <= bytes.byteLength) && Array.window(Array.sortWith(held, Struct.get('offset'), Order.Number), 2).every(([left, right]) => right.offset >= left.offset + left.size),
-                () => malformed(),
+const bitmap = Effect.fnUntraced(function* (data: Uint8Array, subject: string) {
+    const malformed = IconographyError.from({ _tag: 'Malformed', format: 'bmp' }, subject);
+    const { headerSize, width, rawHeight, bitCount, compression, colorsUsed } = yield* Effect.try({ try: () => DibHeader.decode(data), catch: malformed });
+    const bits = yield* Effect.fromOption(compression === 0 ? channelBits(bitCount) : Option.none(), IconographyError.from({ _tag: 'Unsupported', format: 'bmp', variant: compression === 0 ? `${bitCount} bpp` : `compression ${compression}` }, subject));
+    const height = Math.abs(rawHeight) / 2;
+    const indexed = bitCount <= 8;
+    const colors = colorsUsed > 0 || !indexed ? colorsUsed : 2 ** bitCount;
+    const stride = (bitsPerPixel: number) => Math.ceil((width * bitsPerPixel) / 32) * 4;
+    const pixelsAt = headerSize + colors * Dword.fixedSize;
+    const maskAt = pixelsAt + stride(bitCount) * height;
+    yield* maskAt > data.byteLength ? malformed() : Effect.void;
+    const bitsAt = (start: number, count: number) => ((data[start >>> 3] ?? 0) >>> (8 - count - (start & 7))) & (2 ** count - 1);
+    const littleEndian = (start: number, count: number) => Number.sumAll(Array.makeBy(count, (index) => (data[start + index] ?? 0) * 256 ** index));
+    const swatch = (index: number) => (index < colors ? Option.some(littleEndian(headerSize + index * Dword.fixedSize, Dword.fixedSize)) : Option.none());
+    const channel = (color: number, place: number) => Math.round((((color >>> (place * bits)) & (2 ** bits - 1)) * 255) / (2 ** bits - 1));
+    const pixels = yield* Effect.fromOption(
+        Option.all(
+            Array.makeBy(height, (y) => (rawHeight < 0 ? y : height - 1 - y)).flatMap((row) =>
+                Array.makeBy(width, (x) => {
+                    const start = (pixelsAt + row * stride(bitCount)) * 8 + x * bitCount;
+                    return Option.map(indexed ? swatch(bitsAt(start, bitCount)) : Option.some(littleEndian(start / 8, bitCount / 8)), (color) => ({ color, masked: bitsAt((maskAt + row * stride(1)) * 8 + x, 1) === 1 }));
+                }),
             ),
-        );
-        return yield* Effect.forEach(
-            entries,
-            ({ width, height, size, offset }) => {
-                const data = bytes.subarray(offset, offset + size);
-                return hasPngSignature(data)
-                    ? readPng(data, subject).pipe(
-                          Effect.filterOrFail(
-                              (png) => png.width === width && png.height === height,
-                              () => malformed(),
-                          ),
-                          Effect.as({ width, height, png: data.slice() }),
-                      )
-                    : Effect.gen(function* () {
-                          const malformedBmp = IconographyError.from({ _tag: 'Malformed', format: 'bmp' }, subject);
-                          const { headerSize, rawHeight, bpp, compression, colorsUsed } = yield* Effect.try({ try: () => DibHeader.decode(data), catch: malformedBmp }).pipe(
-                              Effect.filterOrFail(
-                                  (header) => header.headerSize >= DibHeader.fixedSize && header.planes === 1 && header.width === width && Math.abs(header.rawHeight) === 2 * height,
-                                  () => malformedBmp(),
-                              ),
-                          );
-                          const bits = yield* (compression === 0 ? channelWidth(bpp) : Option.none()).pipe(Option.match({ onNone: () => IconographyError.of({ _tag: 'Unsupported', format: 'bmp', variant: compression === 0 ? `${bpp} bpp` : `compression ${compression}` }, subject), onSome: Effect.succeed }));
-                          const indexed = bpp <= 8;
-                          const palette = colorsUsed > 0 || !indexed ? colorsUsed : 2 ** bpp;
-                          const xorBase = headerSize + palette * Dword.fixedSize;
-                          const aligned = (bitsPerPixel: number) => Math.ceil((width * bitsPerPixel) / (8 * Dword.fixedSize)) * Dword.fixedSize;
-                          const xorStride = aligned(bpp);
-                          const andStride = aligned(1);
-                          const andBase = xorBase + xorStride * height;
-                          yield* andBase > data.byteLength ? malformedBmp() : Effect.void;
-                          const rows = Array.makeBy(height, (y) => (rawHeight < 0 ? y : height - 1 - y));
-                          const samples = rows.flatMap((row) =>
-                              Array.makeBy(width, (x) => {
-                                  const bit = (row * xorStride + xorBase) * 8 + x * bpp;
-                                  return indexed ? ((data[bit >>> 3] ?? 0) >>> (8 - bpp - (bit & 7))) & (2 ** bpp - 1) : Number.sumAll(Array.makeBy(bpp / 8, (index) => (data[(bit >>> 3) + index] ?? 0) * 2 ** (8 * index)));
-                              }),
-                          );
-                          const swatches = Array.makeBy(palette, (index) => Dword.decode(data, headerSize + index * Dword.fixedSize));
-                          const colors = indexed ? yield* Effect.fromOption(Option.all(samples.map((index) => Array.get(swatches, index))), () => malformedBmp()) : samples;
-                          const channel = (color: number, place: number) => Math.round((((color >>> (place * bits)) & (2 ** bits - 1)) * 255) / (2 ** bits - 1));
-                          const straight = colors.map((color) => channel(color, 3));
-                          const andMask = getBitArrayDecoder(andStride);
-                          const alphas =
-                              bpp === 4 * bits && straight.some((value) => value > 0)
-                                  ? straight
-                                  : rows.flatMap((row) =>
-                                        andBase + (row + 1) * andStride <= data.byteLength
-                                            ? andMask
-                                                  .decode(data, andBase + row * andStride)
-                                                  .slice(0, width)
-                                                  .map((transparent) => (transparent ? 0 : 255))
-                                            : Array.makeBy(width, () => 255),
-                                    );
-                          return { width, height, png: encode({ width, height, depth: 8, channels: 4, data: Uint8Array.from(Array.zip(colors, alphas).flatMap(([color, alpha]) => [channel(color, 2), channel(color, 1), channel(color, 0), alpha])) }) };
-                      });
-            },
-            { concurrency: 'unbounded' },
-        ).pipe(Effect.tap(uniqueSizes(subject)));
-    }),
-} as const;
+        ),
+        malformed,
+    );
+    const translucent = bitCount === 4 * bits && pixels.some(({ color }) => channel(color, 3) > 0);
+    const opacity = translucent ? ({ color }: (typeof pixels)[number]) => channel(color, 3) : ({ masked }: (typeof pixels)[number]) => (masked ? 0 : 255);
+    return encode({ width, height, depth: 8, channels: 4, data: Uint8Array.from(pixels.flatMap((pixel) => [channel(pixel.color, 2), channel(pixel.color, 1), channel(pixel.color, 0), opacity(pixel)])) });
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

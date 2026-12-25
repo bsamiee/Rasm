@@ -16,12 +16,12 @@ Panes are framed regions the surface places and the mod draws: a `render.Pane` r
 |  [06]   | `holdToasts`      | Every plugin's toasts wait undrawn while the pane shows                           |
 |  [07]   | `backgroundColor` | Paint under the body: a theme key, a raw color, or `transparent`                  |
 |  [08]   | `placement`       | `widget` asks the desktop app for the small form; other surfaces ignore it        |
-|  [09]   | `draw`            | `(e, state, next)` answering an `Element`, the row every pane redraw runs         |
+|  [09]   | `draw`            | `(e, state, next)` answering an `ModElement`, the row every pane redraw runs         |
 |  [10]   | `closes`          | `Effect<boolean>` deciding whether the person's close goes through                |
 
 - `Ui.panes.open({ id, ...override }, reveal?)` sends the row's fields under what the call names
 - Calls retitle with `{ id, title }`, and the manners stay declared once
-- Ids with no row fail `Ui.panes.open` with `HarnessError` reason `Unconfigured` on `pane <id>`
+- Ids with no row fail `Ui.panes.open` with `ModError` reason `Unconfigured` on `pane <id>`
 - Another plugin's id fails through the engine's refusal
 - Every open sets `focus`, `closeOnEscape`, `holdToasts`, `rows`, and `columns` anew, so a row's values return on each open
 - `Ui.panes.list` answers this plugin's open panes, placed ones first, from the engine's record, which outlives a module reload
@@ -41,7 +41,8 @@ Panes are framed regions the surface places and the mod draws: a `render.Pane` r
 
 Keys belong to one site at a time, and `focus` is a request the surface refuses wherever it would take keys from the person:
 - `focus` from a band press is refused, as the band holds the keys; the pane opens unfocused
-- `focus` from a pane Button is refused for the same reason: the pane the person holds keeps the keys
+- `focus` from a pane Button is refused for the same reason, and a pane it opens stands as a tab behind the one the person holds
+- Forms therefore open from a band press, which shows the newest pane, as `templates/pane.ts` does
 - `focus` opens from a hook holding a tool call while no surface is attached are refused, so a decision there is an `ask`
 - `ctrl+x tab` moves the keys into the band or a pane, a click on a pane focuses it, and `ctrl+x x` closes a focused pane
 - First Escape in a `closeOnEscape` pane returns the keys, and a second at an idle empty prompt closes it
@@ -67,7 +68,8 @@ Keys belong to one site at a time, and `focus` is a request the surface refuses 
 - `false` keeps the pane and hands the keys back, and `true` lets it close
 - Failures log `message="pane close handler failed"` with the `pane` id and close
 - Panes closed by their own plugin (`Ui.panes.close`) or by an unload raise no `closes` row
-- Work a pane started (a poll, a follow) stops in `closes`, as a closed pane's state no longer draws anywhere
+- `Ui.panes.open({ id, wait: true })` settles as the pane closes, with its `origin` and the `value` of `Ui.panes.close({ id, value })`
+- Work a pane started (a poll, a follow) stops in `closes`, as does a choice made for that pane alone (a filter)
 - `holdToasts` belongs to a dialog the person answers and leaves: on a standing pane it hides every plugin's toasts while it shows
 
 ## [06]-[SURFACES]

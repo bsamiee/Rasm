@@ -1,0 +1,117 @@
+import { spaces } from 'colorjs.io/fn';
+import { constrain } from 'colorjs.io/src/angles.js';
+import { Array, Function, Iterable, Number, Option, Order, Record, pipe } from 'effect';
+import { Color } from '#/color';
+import { Deficiency } from '#/vision/deficiency';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const CANDIDATES = { tones: 12, orders: 48, drifts: [0, 1 / 8, -1 / 8, 1 / 4, -1 / 4] };
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type Mark = { readonly faintest: Color; readonly strongest: Color; readonly reads: (color: Color) => boolean };
+
+type Settings = {
+    readonly count: number;
+    readonly hues?: Array.NonEmptyReadonlyArray<number> | undefined;
+    readonly gamut: typeof Color.Gamut.Type;
+    readonly chroma: { readonly minimum: number; readonly target: number };
+    readonly separation: { readonly normal: number; readonly deficient: number };
+    readonly deficiencies: readonly Deficiency[];
+    readonly anyOrder: number;
+    readonly spread: number;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const categoricalPalette = <Name extends string>(
+    seed: Color,
+    surfaces: Record.ReadonlyRecord<Name, { readonly backdrops: Array.NonEmptyReadonlyArray<Color>; readonly level?: typeof Color.Contrast.Type | undefined; readonly view?: Parameters<Color['margin']>[2] }>,
+    { hues, count = 8, gamut = 'sRGB', chroma = { minimum: 0.1, target: 0.17 }, separation = { normal: 0.15, deficient: 0.08 }, deficiencies = DICHROMACIES, anyOrder = 3, spread = 0.26 }: { readonly [Setting in keyof Settings]?: Settings[Setting] | undefined } = {},
+): readonly Record.ReadonlyRecord<Name, Color>[] => {
+    const { space } = Color.gamuts[gamut];
+    const names = Record.keys(surfaces);
+    const hue = Array.lastNonEmpty(seed.to(spaces.OKLCH).coords);
+    const marks = Record.values(surfaces).map(({ backdrops, level = Color.levels.ui, view }) => {
+        const ground = Array.headNonEmpty(backdrops);
+        const faintest = ground.withOklch({ chroma: Function.constant(0) }, space).withContrast(backdrops, { level, gamut: space, view });
+        return { faintest, strongest: faintest.luminance() > ground.luminance() ? Color.white : Color.black, reads: (color: Color) => color.meetsMinimum(backdrops, level, view) };
+    });
+    const settings = { count, hues, gamut, chroma, separation, deficiencies, anyOrder, spread };
+    const slots = hue === null && hues === undefined ? grays(marks, settings) : chromatic(hue ?? 0, marks, settings);
+    return slots.map((colors) => Record.map(surfaces, (_surface, name) => Array.getUnsafe(colors, names.indexOf(name))));
+};
+
+const grays = (marks: readonly Mark[], { count, gamut, separation }: Settings): readonly (readonly Color[])[] => {
+    const reach = Number.ReducerMin.combineAll(marks.map(({ faintest, strongest }) => faintest.deltaE(strongest, 'OK')));
+    const steps = Number.min(Math.floor(reach / separation.normal), count - 1);
+    return Array.makeBy(steps + 1, (step) => marks.map(({ faintest, strongest }) => faintest.mix(strongest, { ratio: step / Number.max(steps, 1) }).to(Color.gamuts[gamut].space)));
+};
+
+const chromatic = (hue: number, marks: readonly Mark[], { count, hues, gamut, chroma, separation, deficiencies, anyOrder, spread }: Settings): readonly (readonly Color[])[] => {
+    const visions = Function.memoize((color: Color) => [{ seen: oklab(color), minimum: separation.normal }, ...deficiencies.map((deficiency) => ({ seen: oklab(Deficiency.simulate(deficiency, color)), minimum: separation.deficient }))]);
+    const apart = Function.memoize((from: Color) => Function.memoize((into: Color) => Number.ReducerMin.combineAll(Array.zipWith(visions(from), visions(into), ({ seen: [l, a, b], minimum }, { seen: [x, y, z] }) => Math.hypot(l - x, a - y, b - z) / minimum))));
+    const candidates = (turn: number) =>
+        marks.map(({ faintest, strongest, reads }) =>
+            Array.makeBy(CANDIDATES.tones, (tone) => faintest.mix(strongest, { ratio: (spread * (tone + 0.5)) / CANDIDATES.tones }))
+                .map(({ coords: [lightness] }) => Color.of(spaces.OKLCH, [lightness, chroma.target, constrain(turn)]).withOklch({}, Color.gamuts[gamut].space))
+                .filter((color) => (color.coords[1] ?? 0) >= chroma.minimum)
+                .map((color) => color.quantize(Color.gamuts[gamut].space))
+                .filter(reads),
+        );
+    const turns = hues ?? Array.makeBy(count, (family) => hue + (family * 360) / count);
+    const families = Array.map(turns, (turn) =>
+        Option.getOrElse(
+            Iterable.findFirst(
+                Iterable.map(CANDIDATES.drifts, (drift) => candidates(turn + (drift * 360) / turns.length)),
+                (tones) => tones.every(Array.isArrayNonEmpty),
+            ),
+            () => marks.map(() => Array.empty<Color>()),
+        ),
+    );
+    const openings = families.map((family, at) => Array.getSomes(Array.makeBy(CANDIDATES.tones, (tone) => Option.map(Option.all(family.map((tones) => Array.get(tones, tone))), (first) => ({ used: [at], slots: [first], weakest: Number.Number.POSITIVE_INFINITY, total: 0 }))))).find((starts) => starts.length > 0);
+    const grown = Array.scan(Array.drop(families.keys(), 1), openings ?? [], (series, placed) =>
+        pipe(
+            Array.cartesian(series, [...families.entries()]),
+            Array.filter(([{ used }, [at]]) => (hues === undefined ? !used.includes(at) : at === placed)),
+            Array.flatMap(([{ used, slots, weakest, total }, [at, family]]) => {
+                const against = placed < anyOrder ? slots : slots.slice(-1);
+                return Option.all(
+                    family.map((tones, mark) =>
+                        Option.map(Option.liftPredicate(tones, Array.isArrayNonEmpty), (held) =>
+                            Array.max(
+                                Array.map(held, (color) => ({ color, gap: Number.ReducerMin.combineAll(against.map((slot) => apart(Array.getUnsafe(slot, mark))(color))) })),
+                                BY_GAP,
+                            ),
+                        ),
+                    ),
+                ).pipe(
+                    Option.map((next) => {
+                        const gaps = next.map(({ gap }) => gap);
+                        return { used: [...used, at], slots: [...slots, next.map(({ color }) => color)], weakest: Number.min(weakest, Number.ReducerMin.combineAll(gaps)), total: total + Number.sumAll(gaps.map(Number.clamp({ minimum: 0, maximum: 2 }))) };
+                    }),
+                    Option.toArray,
+                );
+            }),
+            Array.sort(BY_SEPARATION),
+            Array.take(CANDIDATES.orders),
+        ),
+    );
+    return Array.findLast(grown, (series) => series.some(({ weakest }) => weakest >= 1)).pipe(Option.flatMap(Array.head), Option.match({ onNone: () => [], onSome: ({ slots }) => slots }));
+};
+
+const oklab = (color: Color) => {
+    const [lightness, a, b] = color.to(spaces.OKLab).coords;
+    return [lightness ?? 0, a ?? 0, b ?? 0] as const;
+};
+
+const BY_GAP = Order.mapInput(Number.Order, ({ gap }: { readonly gap: number }) => gap);
+
+const BY_SEPARATION: Order.Order<{ readonly weakest: number; readonly total: number }> = Order.flip(Order.Struct({ weakest: Number.Order, total: Number.Order }));
+
+const DICHROMACIES = Array.map(['L', 'M'] as const, (cone) => Deficiency.cases.Anomaly.make({ cone, severity: 1 }));
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { categoricalPalette };

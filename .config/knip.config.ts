@@ -1,13 +1,13 @@
-import { basename, dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, matchesGlob, relative, resolve } from 'node:path';
 import { layer } from '@effect/platform-node/NodeServices';
 import { readCachedProjectGraph, type TargetConfiguration } from '@nx/devkit';
 import { findProjectForPath, globWithWorkspaceContext, readNxJsonFromDisk } from '@nx/devkit/internal';
-import { Mod } from '@rasm/claude-harness/plugin/mod';
-import { claudeCodePlugin } from '@rasm/claude-harness/plugin/vite.node';
+import { ModLayout } from '@rasm/claude-mods/plugin/layout';
+import { modVite } from '@rasm/claude-mods/plugin/vite.node';
 import { Generator } from '@rasm/nx/generator';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Manifest } from '@rasm/web-extension/manifest';
-import { chromeExtension } from '@rasm/web-extension/vite.node';
+import { ExtensionManifest } from '@rasm/web-extension/manifest';
+import { extensionVite } from '@rasm/web-extension/vite.node';
 import { Array, Cause, Effect, FileSystem, Formatter, Function, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
 import type { KnipConfiguration, WorkspaceProjectConfig } from 'knip';
 import { defineConfig } from 'knip/config';
@@ -41,7 +41,7 @@ const configuration = Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const workspaceRoot = dirname(import.meta.dirname);
     const [packageFile] = NxWorkspace.MANIFESTS;
-    const suffixes = { chromeManifests: Manifest.file, claudeManifests: Mod.manifest, generators: Generator.file, hostingConfigs: 'hosting.config.ts', packageDeclarations: 'package.d.json.ts', packageManifests: packageFile, vitestConfigs: 'vitest.config.ts' };
+    const suffixes = { chromeManifests: ExtensionManifest.file, claudeManifests: ModLayout.manifest, generators: Generator.file, hostingConfigs: 'hosting.config.ts', packageDeclarations: 'package.d.json.ts', packageManifests: packageFile, vitestConfigs: 'vitest.config.ts' };
     const [nxConfig, paths] = yield* Effect.all(
         [
             Effect.sync(() => readNxJsonFromDisk(workspaceRoot)),
@@ -62,12 +62,14 @@ const configuration = Effect.gen(function* () {
     // --- [SOURCES]
 
     const claudeEntries = yield* Effect.forEach(
-        claudeManifests.map((manifest) => join(manifest, relative(Mod.manifest, '.'))).filter((root) => workspaces.has(root)),
-        Effect.fnUntraced(function* (root) {
-            const directory = join(workspaceRoot, root);
-            const modules = yield* claudeCodePlugin.modules(directory).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Record.empty<string, string>())));
-            const entry = [...Record.values(modules).map((module) => NxWorkspace.relativize(directory, module)), ...(yield* claudeCodePlugin.files(directory))];
-            return [root, { entry }] as const;
+        claudeManifests,
+        Effect.fnUntraced(function* (manifest) {
+            const directory = join(workspaceRoot, manifest, relative(ModLayout.manifest, '.'));
+            const owner = workspaceOf(NxWorkspace.relativize(workspaceRoot, directory));
+            const modules = yield* modVite.entry(directory).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Record.empty<string, string>())));
+            const files = yield* modVite.files(directory);
+            const entry = [...Record.values(modules), ...files.map((file) => join(directory, file))].map((source) => NxWorkspace.relativize(join(workspaceRoot, owner), source));
+            return [owner, { entry }] as const;
         }),
         { concurrency: 'unbounded' },
     );
@@ -75,7 +77,7 @@ const configuration = Effect.gen(function* () {
         chromeManifests,
         (file) => {
             const owner = workspaceOf(dirname(file));
-            return Effect.map(chromeExtension.entries(join(workspaceRoot, dirname(file))), (sources) =>
+            return Effect.map(extensionVite.entries(join(workspaceRoot, dirname(file))), (sources) =>
                 Result.fromOption(sources, Function.constVoid).pipe(Result.map((found): readonly [string, WorkspaceProjectConfig] => [owner, { entry: found.map((source) => NxWorkspace.relativize(join(workspaceRoot, owner), source)) }])),
             );
         },
@@ -101,6 +103,11 @@ const configuration = Effect.gen(function* () {
             Effect.map((texts) => new Set(Array.getSomes(texts).flatMap((text) => ts.preProcessFile(text).importedFiles.flatMap(({ fileName }) => Array.fromNullishOr(PACKAGE.exec(fileName)?.groups?.['name']))))),
         );
     const sources = Array.groupBy(yield* Effect.promise(() => globWithWorkspaceContext(workspaceRoot, ['**/*.{ts,tsx,mts,cts}'])), workspaceOf);
+    const generatorEntries = projects.flatMap(({ data }) => {
+        const folders = (data.targets?.['codegen']?.inputs ?? []).filter(Predicate.isString).map((input) => input.replace('{workspaceRoot}/', ''));
+        const entry = folders.filter((folder) => folder.endsWith('/**/*') && sources[data.root]?.some((file) => matchesGlob(file, folder)) === true).map((folder) => `${NxWorkspace.relativize(data.root, folder)}.ts`);
+        return Array.isReadonlyArrayNonEmpty(entry) ? [[data.root, { entry }] as const] : [];
+    });
     const dependencyIgnores = yield* Effect.filterMapEffect(
         Record.toEntries(Array.groupBy(projects, ({ data }) => workspaceOf(data.root))),
         ([workspace, nodes]) => {
@@ -139,7 +146,7 @@ const configuration = Effect.gen(function* () {
         treatTagHintsAsErrors: true,
 
         ignoreBinaries: ['lsappinfo', 'osacompile', 'uv', 'xcode-select'],
-        ignoreDependencies: ['@effect/language-service', 'adobe', Mod.module],
+        ignoreDependencies: ['@effect/language-service', 'adobe', 'uxp', ModLayout.module],
         ignoreIssues: { 'products/apps/chrome/{mezrab,varaq}/package.json': ['subpaths'] },
 
         compilers: {
@@ -152,7 +159,7 @@ const configuration = Effect.gen(function* () {
 
         oxlint: { config: Array.fromNullishOr(oxlintConfig) },
         stylelint: { config: Array.fromNullishOr(stylelintConfig) },
-        wrangler: { entry: ['cloudflare.config.ts', '**/*.worker.ts', '**/*.entry.ts'] },
+        wrangler: { entry: ['**/cloudflare.config.ts', '**/*.worker.ts', '**/*.entry.ts'] },
 
         workspaces: Record.union(
             {
@@ -163,13 +170,11 @@ const configuration = Effect.gen(function* () {
                     project: [],
                 },
                 'libs/typescript/typography/harfbuzz': { entry: ['emscripten.d.ts'] },
-                'products/apps/adobe/atelier/server': { ignoreDependencies: ['es5-shim'] },
-                'tests/benchmarks/typescript/libraries/adobe': { ignoreDependencies: ['es5-shim'] },
                 'tests/libs/typescript/adobe/platform/object-model': { entry: ['press/index.d.ts'] },
                 'tests/support/typescript/bench': { entry: ['browser-provider.ts', 'provider.config.ts'] },
             },
             Record.map(
-                Array.groupBy([...claudeEntries, ...chromeEntries, ...hostingEntries, ...scriptEntries, ...dependencyIgnores, ...benchmarkProjects, ...moduleEntries], ([root]) => root),
+                Array.groupBy([...claudeEntries, ...chromeEntries, ...hostingEntries, ...scriptEntries, ...generatorEntries, ...dependencyIgnores, ...benchmarkProjects, ...moduleEntries], ([root]) => root),
                 (rows) => Array.reduce(rows, {}, (workspace: WorkspaceProjectConfig, [, derived]) => mergeWorkspace(workspace, derived)),
             ),
             mergeWorkspace,

@@ -2,7 +2,7 @@
 
 [build]
 target-dir = ".artifacts/cargo"
-build-dir  = "{workspace-root}/.cache/.build/cargo" # Under `trim-paths` every compile remaps this folder, so its path below the checkout enters each compiler cache key
+build-dir  = "{workspace-root}/.cache/.build/cargo"
 
 fingerprint = "content" # Read under `checksum-freshness`, where Cargo passes rustc BLAKE3 source checksums; build script inputs keep mtimes
 incremental = false     # Cargo never deletes superseded incremental sets, and each lock, feature, or toolchain change adds one per workspace crate

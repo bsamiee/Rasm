@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { executor } from '@rasm/nx/executor';
 import { UxpPackage } from '@rasm/uxp/package.node';
-import { serve as serveUxp } from '@rasm/uxp/serve.node';
+import { serveUxp } from '@rasm/uxp/serve.node';
 import { Effect, Schema } from 'effect';
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

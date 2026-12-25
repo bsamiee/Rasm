@@ -1,0 +1,30 @@
+id: no-nonisolated-unsafe
+snapshots:
+    final class Cache { nonisolated(unsafe) static let shared = Cache() }:
+        labels:
+            - source: nonisolated(unsafe)
+              style: primary
+              start: 20
+              end: 39
+            - source: shared
+              style: secondary
+              start: 51
+              end: 57
+            - source: nonisolated(unsafe) static let shared = Cache()
+              style: secondary
+              start: 20
+              end: 67
+    struct Version { nonisolated(unsafe) static var pattern = /v(\d+)/ }:
+        labels:
+            - source: nonisolated(unsafe)
+              style: primary
+              start: 17
+              end: 36
+            - source: pattern
+              style: secondary
+              start: 48
+              end: 55
+            - source: nonisolated(unsafe) static var pattern = /v(\d+)/
+              style: secondary
+              start: 17
+              end: 66

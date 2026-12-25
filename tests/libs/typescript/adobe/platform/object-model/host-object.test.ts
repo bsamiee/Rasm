@@ -1,6 +1,6 @@
 import { assert, describe, it } from '@effect/vitest';
 import { HostObject } from '@rasm/object-model/host-object';
-import { Schema } from 'effect';
+import { Predicate, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -31,6 +31,6 @@ describe(HostObject, () => {
         { holder: 'a function without its fields', value: () => 'render', accepted: false },
         { holder: 'an object', value: { status: 'ready' }, accepted: false },
     ])('answers $accepted to $holder where a callable with fields is declared', ({ value, accepted }) => {
-        assert.strictEqual(Schema.is(HostObject.callable({ status: Schema.String }))(value), accepted);
+        assert.strictEqual(Schema.is(HostObject({ status: Schema.String }, Predicate.isFunction))(value), accepted);
     });
 });

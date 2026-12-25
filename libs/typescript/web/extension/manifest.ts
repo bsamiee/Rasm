@@ -2,7 +2,7 @@ import { Array, Effect, Order, Schema } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>('Manifest')({
+class ExtensionManifest extends Schema.Class<ExtensionManifest, { readonly brand: unique symbol }>('ExtensionManifest')({
     manifest_version: Schema.Literal(3),
     version: Schema.String.check(
         Schema.isPattern(/^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){0,3}$/v),
@@ -13,14 +13,14 @@ class Manifest extends Schema.Class<Manifest, { readonly brand: unique symbol }>
     icons: Schema.Record(Schema.String, Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
 }) {
     static readonly file = 'manifest.json';
-    static readonly order = Order.mapInput(Array.makeOrder(Order.Number), (version: string) => Array.pad(version.split('.').map(Number), 4, 0));
-    static readonly Json = Schema.fromJsonString(Manifest);
+    static readonly Json = Schema.fromJsonString(ExtensionManifest);
+    static readonly versionOrder = Order.mapInput(Array.makeOrder(Order.Number), (version: string) => Array.pad(version.split('.').map(Number), 4, 0));
 
-    get display() {
+    get displayVersion() {
         return this.version_name ?? this.version;
     }
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Manifest };
+export { ExtensionManifest };

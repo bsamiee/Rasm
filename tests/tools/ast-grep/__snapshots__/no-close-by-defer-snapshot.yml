@@ -1,0 +1,104 @@
+id: no-close-by-defer
+snapshots:
+    func read() throws { let file = try FileDescriptor.open(path, .readOnly); defer { try? file.close() } }:
+        labels:
+            - source: defer { try? file.close() }
+              style: primary
+              start: 74
+              end: 101
+            - source: defer
+              style: secondary
+              start: 74
+              end: 79
+            - source: file
+              style: secondary
+              start: 87
+              end: 91
+            - source: close
+              style: secondary
+              start: 92
+              end: 97
+            - source: close
+              style: secondary
+              start: 92
+              end: 97
+            - source: file.close
+              style: secondary
+              start: 87
+              end: 97
+            - source: '{ try? file.close() }'
+              style: secondary
+              start: 80
+              end: 101
+            - source: '{ try? file.close() }'
+              style: secondary
+              start: 80
+              end: 101
+    'func read(file: FileDescriptor) async { defer { try? file.close() }; await copy(file) }':
+        labels:
+            - source: defer { try? file.close() }
+              style: primary
+              start: 40
+              end: 67
+            - source: defer
+              style: secondary
+              start: 40
+              end: 45
+            - source: file
+              style: secondary
+              start: 53
+              end: 57
+            - source: close
+              style: secondary
+              start: 58
+              end: 63
+            - source: close
+              style: secondary
+              start: 58
+              end: 63
+            - source: file.close
+              style: secondary
+              start: 53
+              end: 63
+            - source: '{ try? file.close() }'
+              style: secondary
+              start: 46
+              end: 67
+            - source: '{ try? file.close() }'
+              style: secondary
+              start: 46
+              end: 67
+    'func read(file: FileDescriptor) { defer { try? file.close() } }':
+        labels:
+            - source: defer { try? file.close() }
+              style: primary
+              start: 34
+              end: 61
+            - source: defer
+              style: secondary
+              start: 34
+              end: 39
+            - source: file
+              style: secondary
+              start: 47
+              end: 51
+            - source: close
+              style: secondary
+              start: 52
+              end: 57
+            - source: close
+              style: secondary
+              start: 52
+              end: 57
+            - source: file.close
+              style: secondary
+              start: 47
+              end: 57
+            - source: '{ try? file.close() }'
+              style: secondary
+              start: 40
+              end: 61
+            - source: '{ try? file.close() }'
+              style: secondary
+              start: 40
+              end: 61

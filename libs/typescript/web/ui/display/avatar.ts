@@ -1,19 +1,15 @@
-import { Array, Result, Schema, Struct } from 'effect';
+import { Array, Function, Result, Schema, Struct } from 'effect';
 import { Html } from 'effect/ui/html';
 import { AvatarProps, Avatar } from 'effect/ui/kit';
-import { BoundedCache } from '#/cache';
 import { Messages } from '#/messages';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const SEGMENTER_CACHE_LIMIT = 32;
+const runtime = new Intl.Locale(new Intl.Segmenter().resolvedOptions().locale);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const segmentersFor = BoundedCache.make(SEGMENTER_CACHE_LIMIT, (tag: string) => {
-    const resolved = tag === '' ? undefined : tag;
-    return { grapheme: new Intl.Segmenter(resolved, { granularity: 'grapheme' }), word: new Intl.Segmenter(resolved, { granularity: 'word' }) };
-});
+const segmentersOf = Function.memoize((locale: Intl.Locale) => ({ grapheme: new Intl.Segmenter(locale, { granularity: 'grapheme' }), word: new Intl.Segmenter(locale, { granularity: 'word' }) }));
 
 const DisplayAvatar = Html.component({ name: 'DisplayAvatar', props: Schema.Struct({ ...AvatarProps.fields, name: Schema.String }), model: Schema.Null, message: Schema.Never, reads: { locale: { provider: Messages.Locale, optional: true } } }).make({
     init: () => null,
@@ -21,7 +17,7 @@ const DisplayAvatar = Html.component({ name: 'DisplayAvatar', props: Schema.Stru
     view: (h) => {
         const { name } = h.props;
         const { locale } = h.reads;
-        const { grapheme, word } = segmentersFor(locale?.baseName ?? '');
+        const { grapheme, word } = segmentersOf(locale ?? runtime);
         const leads = Array.filterMap(Array.fromIterable(word.segment(name)), ({ isWordLike, segment }) => {
             const first = isWordLike === true ? grapheme.segment(segment).containing(0)?.segment : undefined;
             return first === undefined ? Result.failVoid : Result.succeed(first);

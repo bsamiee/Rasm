@@ -6,8 +6,8 @@ import { Cause, Deferred, Effect, Exit, Fiber, FileSystem, Option, Ref, Sink, St
 import { ChildProcessSpawner } from 'effect/process';
 import { TestClock } from 'effect/testing';
 import { processor } from 'sh-syntax/sync';
-import { installedDialects } from '#/installed-dialects';
-import { RealShell } from '#/real-shell';
+import { InstalledDialects } from '#/installed-dialects';
+import { InstalledShell } from '#/installed-shell';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -36,7 +36,7 @@ const hang = Effect.gen(function* () {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(installedDialects.layer, { excludeTestServices: true })('installed dialects', (suite) => {
+layer(InstalledDialects.layer, { excludeTestServices: true })('installed dialects', (suite) => {
     suite.effect.each<{ readonly shell: string; readonly startup: string; readonly probed: (dialect: Dialect) => unknown; readonly expected: unknown; readonly source: string; readonly args: readonly string[] }>([
         { shell: 'zsh', startup: String.raw`print -r -- '"'; printf '\0shell-probe\n\0'; setopt nonomatch`, probed: ({ options }) => options.nomatch, expected: false, source: 'rec zz*', args: ['zz*'] },
         { shell: 'zsh', startup: String.raw`print -r -- '"'; printf '\0shell-probe\n\0'; setopt nullglob`, probed: ({ options }) => options.nullglob, expected: true, source: 'rec zz*', args: [] },
@@ -49,9 +49,9 @@ layer(installedDialects.layer, { excludeTestServices: true })('installed dialect
     ])(
         '$shell probes $expected after $startup, and runs $source with $args',
         Effect.fnUntraced(function* ({ shell, startup, probed, expected, source, args }) {
-            const [realShell, { start }] = yield* Effect.all([RealShell, installedDialects.service]);
+            const [installedShell, { start }] = yield* Effect.all([InstalledShell, InstalledDialects]);
             const { dialect, environment } = yield* start(shell, { startup });
-            const ran = yield* realShell.runShell(shell, source, environment);
+            const ran = yield* installedShell.runShell(shell, source, environment);
             assert.deepStrictEqual([probed(dialect), ran.exit, ran.records.map(Struct.get('args'))], [expected, 0, [args]]);
         }),
     );
@@ -59,10 +59,10 @@ layer(installedDialects.layer, { excludeTestServices: true })('installed dialect
     suite.effect(
         'dash probes aliases defined in an explicitly sourced startup file',
         Effect.fnUntraced(function* () {
-            const [realShell, { start }] = yield* Effect.all([RealShell, installedDialects.service]);
-            const source = yield* realShell.write('sourced', `alias s='rec "s t"'`);
+            const [installedShell, { start }] = yield* Effect.all([InstalledShell, InstalledDialects]);
+            const source = yield* installedShell.write('sourced', `alias s='rec "s t"'`);
             const { dialect } = yield* start('dash', { source });
-            const ran = yield* realShell.run([dialect.binary, '-c', '. "$1"\ns', dialect.binary, source]);
+            const ran = yield* installedShell.run([dialect.binary, '-c', '. "$1"\ns', dialect.binary, source]);
             assert.deepStrictEqual([dialect.aliases.get('s'), ran.exit, ran.records.map(Struct.get('args'))], [{ text: 'rec "s t"', global: false }, 0, [['s t']]]);
         }),
     );
@@ -70,10 +70,10 @@ layer(installedDialects.layer, { excludeTestServices: true })('installed dialect
     suite.effect.each(['missing', 'false', 'true'])(
         'fails naming the program when %s answers no probe',
         Effect.fnUntraced(function* (program) {
-            const [shell, realShell] = yield* Effect.all([Shell, RealShell]);
-            const binary = yield* Effect.orElseSucceed(realShell.locate(program), () => program);
+            const [shell, installedShell] = yield* Effect.all([Shell, InstalledShell]);
+            const binary = yield* Effect.orElseSucceed(installedShell.locate(program), () => program);
             const { reason, subject } = yield* Effect.flip(shell.dialect({ shell: binary, environment: {} }));
-            assert.deepStrictEqual([reason, subject], [{ _tag: 'Host' }, binary]);
+            assert.deepStrictEqual([reason, subject], [{ _tag: 'Unavailable' }, binary]);
         }),
     );
 });
@@ -107,7 +107,7 @@ describe('dialect', () => {
             yield* TestClock.adjust('1 millis');
             assertDefined(fiber.pollUnsafe());
             const { reason, subject, cause } = yield* fiber.pipe(Fiber.join, Effect.flip);
-            assert.deepStrictEqual([reason, subject, Cause.isTimeoutError(cause), yield* released], [{ _tag: 'Host' }, 'hung', true, true]);
+            assert.deepStrictEqual([reason, subject, Cause.isTimeoutError(cause), yield* released], [{ _tag: 'Unavailable' }, 'hung', true, true]);
         }),
     );
 

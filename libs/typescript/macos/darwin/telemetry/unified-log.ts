@@ -11,7 +11,7 @@ const SEVERITIES = { Trace: OS_LOG_TYPE_DEBUG, Debug: OS_LOG_TYPE_DEBUG, Info: O
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const UnifiedLog = Effect.gen(function* () {
+const make = Effect.gen(function* () {
     const { darwin_unified_log_open: open, darwin_unified_log_close: close, darwin_unified_log_is_enabled: enabled, darwin_unified_log_write: write } = (yield* Ffi).functions;
     const handles = yield* Ffi.scopedStack;
     return {
@@ -33,7 +33,9 @@ const UnifiedLog = Effect.gen(function* () {
             };
         }),
     };
-}).pipe(Layer.effect(SystemLog));
+});
+
+const UnifiedLog = { layer: Layer.effect(SystemLog, make).pipe(Layer.provide(Ffi.layer)) };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

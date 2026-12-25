@@ -15,8 +15,8 @@ describe('media assets', () => {
         const image = { ...base, metadata: { captured: '2024-04-13T15:42:07.000+03:30', creator: 'Architect' } };
         const assets = [
             image,
-            { kind: 'video', mime: 'video/mp4', width: 1920, height: 1080, duration: 2500, codecs: ['avc1.640028'], dynamicRange: { _tag: 'High', transfer: 'pq' }, poster: [jpeg] },
-            { kind: 'audio', mime: 'audio/wav', duration: 750, codecs: ['pcm-s16'], peaks: 'AH+A/w==' },
+            { kind: 'video', mime: 'video/mp4', width: 1920, height: 1080, hasAudio: true, duration: 2500, type: 'video/mp4; codecs="avc1.640028"', dynamicRange: { _tag: 'High', transfer: 'pq' }, poster: [jpeg] },
+            { kind: 'audio', mime: 'audio/wav', duration: 750, type: 'audio/wav', peaks: 'AH+A/w==', poster: [] },
             { kind: 'model', mime: 'model/gltf-binary', poster: [jpeg], color: '#aabbcc' },
         ] as const satisfies readonly (typeof MediaAsset.Encoded)[];
         const codec = Schema.Array(MediaAsset);

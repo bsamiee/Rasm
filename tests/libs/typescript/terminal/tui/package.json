@@ -1,0 +1,19 @@
+{
+    "name": "@rasm/test-tui",
+    "private": true,
+    "description": "@rasm/tui suites for terminal themes, scoped key maps, overlays, and widget interaction",
+    "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "devDependencies": {
+        "@effect/ui-opentui": "catalog:",
+        "@effect/vitest": "catalog:",
+        "@opentui/core": "catalog:",
+        "@opentui/keymap": "catalog:",
+        "@rasm/tui": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "vitest": "catalog:"
+    }
+}

@@ -1,24 +1,30 @@
-import { PreferencesFolder } from '@rasm/adobe-installation/preferences-folder';
-import type { Installation } from '@rasm/macos-automation/application/installation';
-import { Effect, FileSystem, Function, Option, Path, Record, Schema, Struct } from 'effect';
+import { AdobeInstallation } from '@rasm/adobe-installation/installation';
+import { Effect, FileSystem, Option, Path, Record, Schema } from 'effect';
 import { Dictionary } from '#/dictionary.node';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-const Prefs = Dictionary.pipe(
-    Schema.decodeTo(Schema.Struct({ plugin: Schema.Struct({ KBSCShortcutFile: Schema.optionalKey(Schema.Struct({ IsPreset: Schema.Literals(['1', '0']).transform([true, false]), FileName: Schema.StringFromHex })), AIMCPServer: Schema.optionalKey(Schema.Struct({ AuthToken: Schema.StringFromHex })) }) })),
-);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeRunConfig = Schema.decodeEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)));
-const decodePreferences = Schema.decodeEffect(Prefs);
+const decodePreferences = Schema.decodeEffect(
+    Dictionary.pipe(
+        Schema.decodeTo(Schema.Struct({ plugin: Schema.Struct({ KBSCShortcutFile: Schema.optionalKey(Schema.Struct({ IsPreset: Schema.Literals(['1', '0']).transform([true, false]), FileName: Schema.StringFromHex })), AIMCPServer: Schema.optionalKey(Schema.Struct({ AuthToken: Schema.StringFromHex })) }) })),
+    ),
+);
 
-const readPreferences = Effect.fnUntraced(function* (product: Parameters<typeof PreferencesFolder.findFiles>[0] & Pick<Installation, 'version'>) {
-    const [path, files] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
-    const ran = Option.match(product.version, { onNone: () => Function.constFalse, onSome: (version) => Record.has(version) });
-    const configs = yield* Effect.filter(yield* PreferencesFolder.findFiles(product, '*/.runConfig'), (file) => files.readFileString(file).pipe(Effect.flatMap(decodeRunConfig), Effect.map(ran)));
-    return yield* Effect.forEach(configs, (file) => files.readFileString(path.join(path.dirname(file), 'Adobe Illustrator Prefs')).pipe(Effect.flatMap(decodePreferences), Effect.map(Struct.assign({ folder: path.dirname(file) }))));
+const readPreferences = Effect.fnUntraced(function* (product: Pick<typeof AdobeInstallation.Application.Type, 'url' | 'channel' | 'version'>) {
+    const [path, files, configs] = yield* Effect.all([Path.Path, FileSystem.FileSystem, AdobeInstallation.use(({ settings }) => settings(product, '*/.runConfig'))]);
+    const ran = yield* Effect.filter(configs, (file) =>
+        files.readFileString(file).pipe(
+            Effect.flatMap(decodeRunConfig),
+            Effect.map((versions) => Option.exists(product.version, (version) => Record.has(versions, version))),
+        ),
+    );
+    return yield* Effect.forEach(ran.map(path.dirname), (folder) =>
+        files.readFileString(path.join(folder, 'Adobe Illustrator Prefs')).pipe(
+            Effect.flatMap(decodePreferences),
+            Effect.map(({ plugin }) => ({ folder, plugin })),
+        ),
+    );
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

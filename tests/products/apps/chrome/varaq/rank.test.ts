@@ -136,7 +136,7 @@ it.each([
     const closed = [Rank.Closed.make({ sessionId: 's1', title: 'Closed Notes', url: 'https://closed.test/', ...Rank.parseUrl('https://closed.test/'), lastModified: 0 })];
 
     assert.deepStrictEqual(
-        Rank.search({ open, closed, hostWindowId: 1 }, query).map(({ entry }) => Rank.entryKey(entry)),
+        Rank.search({ open, closed, hostWindowId: 1 }, query).map(({ item }) => Rank.entryKey(item)),
         expected,
     );
 });
@@ -160,7 +160,7 @@ it.each([
     ];
 
     assert.deepStrictEqual(
-        Rank.search({ open, hostWindowId: 1 }, query).map(({ entry }) => Rank.entryKey(entry)),
+        Rank.search({ open, hostWindowId: 1 }, query).map(({ item }) => Rank.entryKey(item)),
         expected.map((id) => `tab:${id}`),
     );
 });

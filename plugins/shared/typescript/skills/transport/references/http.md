@@ -43,9 +43,9 @@ class Rates extends Context.Service<Rates>()('@app/Rates', {
             ),
         };
     }),
-}) {}
-
-const layer = Layer.effect(Rates, Rates.make);
+}) {
+    static readonly layer = Layer.effect(this, this.make);
+}
 ```
 
 - `timeout` inside `retryTransient` bounds one attempt, outside it the whole loop, and body reads need a deadline of their own
@@ -59,18 +59,20 @@ const layer = Layer.effect(Rates, Rates.make);
 
 `HttpRouter.middleware` applies each to its routes, and `HttpRouter.serve` to every route:
 
-| [INDEX] | [MIDDLEWARE]                                | [BEHAVIOR]                                                     |
-| :-----: | :------------------------------------------ | :------------------------------------------------------------- |
-|  [01]   | `HttpMiddleware.xForwardedHeaders`          | Client address from `X-Forwarded-*` of `trustedProxies`        |
-|  [02]   | `HttpMiddleware.baggage`                    | Incoming baggage as `HttpTraceContext.CurrentBaggage`          |
-|  [03]   | `HttpMiddleware.layerTracerDisabledForUrls` | No spans for health paths                                      |
-|  [04]   | `HttpMiddleware.withLoggerDisabled`         | No access log for one route                                    |
-|  [05]   | `HttpMiddleware.rateLimit`                  | `429` with quota headers, one store `key` per rule and caller  |
-|  [06]   | `HttpMiddleware.cors`                       | Preflight answers and allowlist headers                        |
-|  [07]   | `HttpMiddleware.decompression`              | `gzip` and `deflate` up to `maxDecompressedSize`, others `415` |
-|  [08]   | `HttpMiddleware.compression`                | Negotiated encoding, `zstd` once `algorithms` lists it         |
-|  [09]   | `HttpMiddleware.searchParamsParser`         | Query parameters as `HttpServerRequest.ParsedSearchParams`     |
+| [INDEX] | [MIDDLEWARE]                        | [BEHAVIOR]                                                     |
+| :-----: | :---------------------------------- | :------------------------------------------------------------- |
+|  [01]   | `HttpMiddleware.xForwardedHeaders`  | Client address from `X-Forwarded-*` of `trustedProxies`        |
+|  [02]   | `HttpMiddleware.baggage`            | Incoming baggage as `HttpTraceContext.CurrentBaggage`          |
+|  [03]   | `HttpMiddleware.TracerDisabledWhen` | No spans for requests its predicate matches                    |
+|  [04]   | `HttpMiddleware.withLoggerDisabled` | No access log for one route                                    |
+|  [05]   | `HttpMiddleware.rateLimit`          | `429` with quota headers, one store `key` per rule and caller  |
+|  [06]   | `HttpMiddleware.cors`               | Preflight answers and allowlist headers                        |
+|  [07]   | `HttpMiddleware.decompression`      | `gzip` and `deflate` up to `maxDecompressedSize`, others `415` |
+|  [08]   | `HttpMiddleware.compression`        | Negotiated encoding, `zstd` once `algorithms` lists it         |
+|  [09]   | `HttpMiddleware.searchParamsParser` | Query parameters as `HttpServerRequest.ParsedSearchParams`     |
 
+- `layerTracerDisabledForUrls` compares whole URLs, so a query string brings the span of a health path back, and a predicate over the path covers it
+- Compression on Node flushes each chunk of a stream, and hosts with `CompressionStream` can hold chunks back
 - Event streams and responses mixing secrets with caller input set `Cache-Control: no-transform`, which compression skips
 - `Headers.CurrentRedactedNames` hides header values in spans
 - `HttpStaticServer.layer` serves a folder with `Etag`, `304`, byte ranges, and a single-page fallback

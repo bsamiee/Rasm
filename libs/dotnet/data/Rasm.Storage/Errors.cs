@@ -111,6 +111,7 @@ public sealed partial class StorageReason : IFaultReason {
         => error.FoldM(static cause => cause switch {
             StorageFailure failure => Causes(failure.Cause),
             Fault<StorageReason> fault => Seq((cause, Some(fault))),
+            { IsExpected: true, Inner.IsSome: true } => cause.Inner.ToSeq().Bind(Causes),
             _ => Seq((cause, Option<Fault<StorageReason>>.None)),
         }).As();
 }

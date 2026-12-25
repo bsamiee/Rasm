@@ -1,11 +1,14 @@
 import { Cause, Effect } from 'effect';
-import { HtmlValidate, Rule } from 'html-validate';
+import { type DOMTree, HtmlValidate, Rule } from 'html-validate';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const CONDITIONAL = /^(?:if\s|endif$)/iv;
+const UNDRAWN = new Set(['link', 'meta', 'script', 'style', 'template']);
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+const pageOf = (document: DOMTree) => document.querySelector('body') ?? document.root;
 
 class ConditionalComment extends Rule {
     override setup() {
@@ -17,10 +20,29 @@ class ConditionalComment extends Rule {
     }
 }
 
+class EmptyDocument extends Rule {
+    override setup() {
+        this.on(
+            'dom:ready',
+            ({ document }) => pageOf(document).childElements.every(({ tagName }) => UNDRAWN.has(tagName)),
+            ({ document }) => this.report({ node: pageOf(document), message: 'Document draws no element' }),
+        );
+    }
+}
+
 const validator = new HtmlValidate({
     extends: ['html-validate:recommended'],
-    plugins: [{ name: 'html-validation', rules: { 'html/no-conditional-comment': ConditionalComment } }],
-    rules: { 'no-inline-style': 'off', 'no-conditional-comment': 'off', 'prefer-native-element': ['error', { exclude: ['radio', 'checkbox'] }], 'html/no-conditional-comment': 'error', 'valid-id': ['error', { relaxed: true }], 'id-pattern': ['error', { pattern: /^(?:--|-?[\p{L}_])[\p{L}\p{N}\-_]*$/v }] },
+    plugins: [{ name: 'html-validation', rules: { 'html/no-conditional-comment': ConditionalComment, 'html/no-empty-document': EmptyDocument } }],
+    rules: {
+        'no-inline-style': 'off',
+        'void-style': 'off',
+        'no-conditional-comment': 'off',
+        'prefer-native-element': ['error', { exclude: ['radio', 'checkbox'] }],
+        'html/no-conditional-comment': 'error',
+        'html/no-empty-document': 'error',
+        'valid-id': ['error', { relaxed: true }],
+        'id-pattern': ['error', { pattern: /^(?:--|-?[\p{L}_])[\p{L}\p{N}\-_]*$/v }],
+    },
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

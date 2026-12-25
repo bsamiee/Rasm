@@ -1,15 +1,15 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
-import { PreferencesFolder } from '@rasm/adobe-installation/preferences-folder';
+import { AdobeInstallation } from '@rasm/adobe-installation/installation';
 import { readPreferences } from '@rasm/illustrator/preferences.node';
 import { Effect, Schema, Struct } from 'effect';
-import { installIllustrator } from '#/install-illustrator';
+import { fakeInstallation } from '#/fake-installation';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const readPlugins = Effect.fnUntraced(function* (source: string) {
-    const { product, preferences } = yield* installIllustrator({ 'Adobe Illustrator Prefs': source });
-    return (yield* readPreferences(product).pipe(Effect.provideService(PreferencesFolder, preferences))).map(Struct.get('plugin'));
+    const { product, library } = yield* fakeInstallation({ 'Adobe Illustrator Prefs': source });
+    return (yield* readPreferences(product).pipe(Effect.provide(AdobeInstallation.layer({ library })))).map(Struct.get('plugin'));
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 {
     "name": "@rasm/testing",
     "private": true,
-    "description": "Shared test configs and environments for Vitest, Playwright, container images, temporary folders, web pages, synthetic fonts, and Adobe hosts",
+    "description": "Shared test configs and environments for Vitest, Playwright, container images, temporary folders, web pages, and synthetic fonts",
     "type": "module",
     "sideEffects": false,
     "imports": {
@@ -9,30 +9,36 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./adobe/host-emitter": "./adobe/host-emitter.ts",
-        "./adobe/host-require": "./adobe/host-require.ts",
-        "./adobe/host-value": "./adobe/host-value.ts",
-        "./adobe/run-ecmascript": "./adobe/run-ecmascript.ts",
         "./container-images": "./container-images.ts",
-        "./playwright/accessibility": "./playwright/accessibility.ts",
         "./playwright/chrome-extension": "./playwright/chrome-extension.ts",
         "./playwright/config": "./playwright/config.ts",
         "./playwright/layout-shift": "./playwright/layout-shift.ts",
         "./playwright/store-media": "./playwright/store-media.ts",
+        "./provide-scoped": "./provide-scoped.ts",
+        "./ssh/fake-control-master": "./ssh/fake-control-master.ts",
         "./synthetic-font": "./synthetic-font.ts",
         "./temporary-folder": "./temporary-folder.ts",
         "./vitest": "./vitest.ts",
-        "./web/accessibility": "./web/accessibility.ts",
+        "./web/animations-of": "./web/animations-of.ts",
         "./web/attach-element": "./web/attach-element.ts",
+        "./web/count-layouts": "./web/count-layouts.ts",
+        "./web/device-input": "./web/device-input.ts",
+        "./web/emulate-media": "./web/emulate-media.ts",
+        "./web/open-case": "./web/open-case.ts",
+        "./web/pixels-of": "./web/pixels-of.ts",
+        "./web/scan-accessibility": "./web/scan-accessibility.ts",
         "./web/start-app": "./web/start-app.ts",
+        "./web/start-worker": "./web/start-worker.ts",
         "./web/validate-html": "./web/validate-html.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
-        "acorn": "catalog:",
+        "@peculiar/ssh": "catalog:",
         "opentype.js": "catalog:"
     },
     "devDependencies": {
+        "@cloudflare/build-output-utils": "catalog:",
+        "@cloudflare/vite-plugin": "catalog:",
         "@nx/devkit": "catalog:",
         "@playwright/test": "catalog:",
         "@types/node": "catalog:",
@@ -45,6 +51,8 @@
         "vitest": "catalog:"
     },
     "peerDependencies": {
+        "@cloudflare/build-output-utils": "catalog:peers",
+        "@cloudflare/vite-plugin": "catalog:peers",
         "@nx/devkit": "catalog:peers",
         "@playwright/test": "catalog:peers",
         "@vitest/browser-playwright": "catalog:peers",
@@ -55,6 +63,12 @@
         "vitest": "catalog:peers"
     },
     "peerDependenciesMeta": {
+        "@cloudflare/build-output-utils": {
+            "optional": true
+        },
+        "@cloudflare/vite-plugin": {
+            "optional": true
+        },
         "@nx/devkit": {
             "optional": true
         },
@@ -84,6 +98,7 @@
                     "postgres": "postgres:19.0-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8",
                     "clickhouse": "clickhouse/clickhouse-server:26.12.4.14-alpine@sha256:98bd29193ce4f54df858458b814c2392219ad3a37e19c441b8928592adc50cd8",
                     "rustfs": "rustfs/rustfs:1.1.0@sha256:2b7ab5b97481d4670de29826b09999ec809ad94e1825cec39642023477742620",
+                    "ryuk": "testcontainers/ryuk:0.14.0@sha256:7c1a8a9a47c780ed0f983770a662f80deb115d95cce3e2daa3d12115b8cd28f0",
                     "sshd": "testcontainers/sshd:1.4.0@sha256:bdae17f702908bee93c877ab3e97eddd782e2fb5bdd23a9f29869b9a87b30acd",
                     "pg-bouncer": "edoburu/pgbouncer:v1.26.2-p0@sha256:001ba8507c02529935f25116d7ca678b95a1112c7b1d8b682f6d986b8c76f28c",
                     "valkey": "valkey/valkey:9.2.2@sha256:4f4df4329a2987d49cc51196136f523cbba2f8bd331cca23a7d85ca058e2d28d",

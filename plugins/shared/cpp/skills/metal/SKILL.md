@@ -64,6 +64,7 @@ static_assert(__builtin_offsetof(Record, image) == 88 && __builtin_offsetof(Reco
 - Aligned vector fields take a type holding its own alignment, as a binding generator can drop `alignas` on a field and shift every later offset
 - For direct encoding with Tier 2 argument buffers, assign `buffer.gpuAddress` to `weights` and copy the bytes of `texture.gpuResourceID` to `image`
 - Make both referenced resources resident
+- Assertions hold on each side apart, so a library loaded beside its host carries a digest of its headers, compared before the first pipeline
 
 Metal scalar and vector layouts map to these host types:
 
@@ -102,6 +103,13 @@ rg -n "$member" "$(xcrun metal -print-resource-dir)/include/metal"
 - Choose half precision where its range and rounding meet the error budget, then measure register pressure and occupancy
 - Keep a function constant and the binding layout it changes together when constructing the pipeline
 
+Loops and folds end by their own arithmetic whatever their buffers hold, as a command that never ends keeps every window of the Mac from drawing:
+- Bound each count from a buffer, texture, or function constant in the shader, as a record at a wrong offset holds billions
+- `subsat(end, first)` stops at 0, where `end - first` and `count - 1U` wrap near 2³² for an empty or reversed range
+- Limits of nested loops multiply with each other and the thread count, so their product decides each one
+- Loops ending on a state (`while (t < far)`) take a limit as well, as `t += 1` stops moving a `half` at 2¹¹ and a `float` at 2²⁴
+- Endless loops are undefined in MSL, so the compiler can delete one and the bounds checks around it
+
 Partitions reserve a contiguous range per SIMD-group at each end of the output, so every thread writes once. Initialize both counters to zero, size the output to the exact 1D grid, and synchronize before consuming the result. The order of SIMD-group reservations is unspecified.
 
 ```metal
@@ -124,6 +132,7 @@ Partitions reserve a contiguous range per SIMD-group at each end of the output, 
 
 - Whole-group collectives run before divergent branches. A reduction inside a branch includes only active lanes
 - Mask `simd_ballot` to `[[threads_per_simdgroup]]` before counting votes or selecting broadcast lanes. Bits above the group width are undefined
+- Kernels sizing arrays by their group state `[[required_threads_per_threadgroup(X, Y, Z)]]`, as a maximum lets a smaller group compute wrong values
 - Preserve a pipeline's nonzero `requiredThreadsPerThreadgroup` in every dimension, including indirect dispatches
 - Size flexible groups from the pipeline's `threadExecutionWidth`, `maxTotalThreadsPerThreadgroup`, and scratch requirements
 - Dispatch independent elements with `dispatchThreads:threadsPerThreadgroup:` where the device supports nonuniform groups
@@ -169,7 +178,32 @@ xcrun metal-objdump -h -s --section=__compute "$kernel.gpu"
 - Retain resources and keep their allocations resident until `MTL4CommandQueue` work completes
 - Encode barriers or fences for conflicting accesses within an `MTL4CommandQueue`
 
-## [06]-[VALIDATION]
+## [06]-[LONG_WORK_AND_FAULTS]
+
+Every app and the window server share one GPU, so the display waits behind a long command buffer. Metal cancels no committed buffer, macOS can let an endless kernel run on, and killing its process can leave it running until a restart, so limits act before the commit:
+- Split long work over command buffers shorter than a display refresh, as dispatches within one buffer share its time limit
+- Submit the smallest unit first, then size each buffer from the GPU interval in the last feedback, under a fixed limit
+- Cut one heavy dispatch into tiles spread over buffers, as a dispatch longer than the display waits fails in a buffer of its own
+- Clamp settings that multiply work (samples, iterations, substeps) where the host builds their record as well as in the shader
+- Copy indirect dispatch counts through a kernel that writes 0 for a grid past its limit, as the GPU runs whatever their buffer holds
+- Bound each CPU wait (`waitUntilSignaledValue:timeoutMS:`) and return an error its caller sees
+- Time the oldest unfinished commit on a dispatch timer and give the device up after 3 seconds, as the window server waits 5
+- Wait for an event on the host and commit after it, as a buffer waiting on one counts as running
+
+`MTL4CommitFeedback.error` reads `MTL4CommandQueueErrorTimeout` for every fault, so walk `underlyingErrors` to the code of domain `IOGPUCommandQueueErrorDomain`:
+
+| [INDEX] | [CODE]            | [FAULT]                                                        | [ANSWER]                                      |
+| :-----: | :---------------- | :------------------------------------------------------------- | :-------------------------------------------- |
+|  [01]   | 2, 3, 14          | Timeout, hang, display kept waiting                            | Smaller work, or none until its input changes |
+|  [02]   | 4                 | Submissions refused after repeated faults                      | GPU work of the process ends                  |
+|  [03]   | 5                 | Discarded beside a fault of other work                         | Same work submitted again                     |
+|  [04]   | 8                 | Out of memory                                                  | Caches freed, then one smaller attempt        |
+|  [05]   | 9, 10, 11, 16, 17 | Invalid resource or input, address, protection, or stack fault | Shader withdrawn and logged as a defect       |
+
+- One commit can hold a hang and buffers discarded behind it, so its work is blameless only where every leaf reads 5
+- Failed and refused work can leave its events unsignaled, so its feedback stores the error, then the CPU signals each event a waiter needs
+
+## [07]-[VALIDATION]
 
 Run shader tests under both validation layers, then without them:
 
@@ -186,7 +220,7 @@ MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_SHADER_VALIDATION_REPORT_TO_STDERR
 - Ordering errors, partial-group mistakes, and NaN propagation can survive both validation layers
 - `MTL_HUD_ENABLED=1` displays runtime GPU metrics during interactive profiling
 
-## [07]-[CAPTURES_AND_LOGGING]
+## [08]-[CAPTURES_AND_LOGGING]
 
 Use `metalperftrace collect --last "$window" "$directory"` for recent frame history and `metalperftrace overview --json "$trace"` to locate a slow interval. Metal System Trace shows CPU and GPU waits and overlap. Replay a scoped capture to inspect a dispatch's bindings, resource contents, and shader cost.
 
@@ -198,3 +232,4 @@ xcrun gpudebug --oneshot -q -t "$trace" -c "go commands/cb0/ce0/disp0" -c "fetch
 ```
 
 - For kernel `os_log_default` logging, compile with `-fmetal-enable-logging` and attach an `MTLLogState` with a handler to `MTL4CommandBufferOptions`
+- Metal refuses captures in a process once it made an `MTLLogState`, so one run takes shader logs or captures

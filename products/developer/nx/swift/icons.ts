@@ -1,4 +1,4 @@
-import { IconComposer } from '@rasm/iconography/platforms/apple';
+import { IconComposer } from '@rasm/iconography/containers/icon-composer';
 import { Effect, Record, Schema } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -22,6 +22,18 @@ export default (stated: unknown) => {
     const { documents, masters, stem, ...options } = decodeOptions(stated);
     return Record.fromIterableWith(documents, (document) => [
         `{workspaceRoot}/${document}`,
-        { sources: { folder: { file: masters } }, make: ({ folder }: { readonly folder: string }) => Effect.promise(() => import('@rasm/iconography/platforms/apple.node')).pipe(Effect.flatMap(({ AppleIcons }) => AppleIcons.files({ iconsDir: folder, stem, ...options }))) },
+        {
+            sources: { folder: { file: masters } },
+            make: ({ folder }: { readonly folder: string }) =>
+                Effect.promise(() => Promise.all([import('@rasm/iconography/family'), import('@rasm/iconography/rendering/resvg.node')])).pipe(
+                    Effect.flatMap(([{ IconFamily }, { Resvg }]) =>
+                        IconFamily.fromDirectory(folder, stem).pipe(
+                            Effect.flatMap((icon) => IconComposer.build(icon, options)),
+                            Effect.flatMap((composed) => composed.files()),
+                            Effect.provide(Resvg.layer()),
+                        ),
+                    ),
+                ),
+        },
     ]);
 };

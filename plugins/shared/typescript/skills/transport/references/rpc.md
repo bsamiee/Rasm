@@ -35,6 +35,7 @@ const ItemsClient = (url: string) =>
 ```
 
 - `layerHttp` serves a WebSocket for `RpcClient.layerProtocolSocket` unless `protocol` is `http`
+- `RpcServer.layerHandlersHttp` in place of `toLayer` lets handlers read `HttpServerRequest`, which over a WebSocket is the request that opened it
 - `RpcServer.layer(group)` serves over any protocol layer (`layerProtocolSocketServer`, `layerProtocolStdio`, `layerProtocolWorkerRunner`)
 - `disableFatalDefects: true` returns a defect to its caller and keeps the connection open
 - `Rpc.fork` runs a handler past the server's `concurrency`, and `Rpc.uninterruptible` finishes it once its caller leaves
@@ -57,20 +58,20 @@ class TenantMissing extends Schema.TaggedError<TenantMissing>()('TenantMissing',
 class Tenancy extends RpcMiddleware.Service<Tenancy, { provides: Tenant }>()('@app/Tenancy', {
     error: TenantMissing,
     requiredForClient: true,
-}) {}
-
-const layer = Layer.succeed(Tenancy, (handled, { headers }) =>
-    Effect.provideServiceEffect(
-        handled,
-        Tenant,
-        Effect.mapBoth(Effect.fromOption(Headers.get(headers, 'x-tenant')), {
-            onFailure: () => new TenantMissing(),
-            onSuccess: (id) => ({ id }),
-        }),
-    ),
-);
-const layerClient = (id: string) =>
-    RpcMiddleware.layerClient(Tenancy, ({ next, request }) => next({ ...request, headers: Headers.set(request.headers, 'x-tenant', id) }));
+}) {
+    static readonly layer = Layer.succeed(this, (handled, { headers }) =>
+        Effect.provideServiceEffect(
+            handled,
+            Tenant,
+            Effect.mapBoth(Effect.fromOption(Headers.get(headers, 'x-tenant')), {
+                onFailure: () => new TenantMissing(),
+                onSuccess: (id) => ({ id }),
+            }),
+        ),
+    );
+    static readonly layerClient = (id: string) =>
+        RpcMiddleware.layerClient(this, ({ next, request }) => next({ ...request, headers: Headers.set(request.headers, 'x-tenant', id) }));
+}
 ```
 
 - `group.middleware(Tenancy)` covers the procedures above it

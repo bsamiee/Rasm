@@ -64,7 +64,7 @@ const Marks = {
                 const object = page.getObject();
                 const [a, b, c, d, e, f] = page.getTransform();
                 const user = yield* Effect.fromOption(Transform.make({ a, b, c, d, e, f }).inverse(), () => PdfError.of({ _tag: 'Malformed' }, subject));
-                const read = (box: PageBox) => user.applyBox(Document.box.get(page.getBounds(box)));
+                const read = (box: PageBox) => Document.box.get(page.getBounds(box)).transform(user);
                 const media = read('MediaBox');
                 const derived = yield* Effect.fromOption(Option.fromUndefinedOr(bleed), () => PdfError.of({ _tag: 'Missing' }, `${subject} TrimBox`)).pipe(
                     Effect.flatMap((inset) => Effect.fromResult(boxes(media, { bleed: inset }))),

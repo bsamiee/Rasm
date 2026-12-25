@@ -1,0 +1,1 @@
+{ "name": "sample", "description": "Runs operations of @rasm/claude-mods for its suites", "userConfig": { "SHADE": { "type": "string", "title": "Shade", "description": "Read after the hook environment" }, "TONE": { "type": "string", "title": "Tone", "description": "Read before the process environment" } } }

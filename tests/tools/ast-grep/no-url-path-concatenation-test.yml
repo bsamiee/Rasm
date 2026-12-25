@@ -1,0 +1,10 @@
+id: no-url-path-concatenation
+valid:
+    - 'let file = root.appending(path: "notes/\(name)")'
+    - 'let staging = FilePath(".\(name).tmp")'
+    - 'let page = URL(string: "https://example.com/\(name)")'
+invalid:
+    - 'let file = URL(filePath: root.path + "/notes")'
+    - 'let file = URL(filePath: "\(root.path())/notes")'
+    - 'let file = FilePath("\(root)/notes")'
+    - 'let file = URL(string: "file:///tmp/notes")'

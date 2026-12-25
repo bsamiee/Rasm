@@ -1,5 +1,8 @@
 import { SearchError } from '@rasm/search/errors';
-import { Array, Effect, flow, Iterable, Match, Option, Predicate, Record, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, Function, flow, Inspectable, Iterable, Match, Option, Predicate, Random, Record, Schema, String, Struct, UndefinedOr } from 'effect';
+import { encode } from '#/encode.es5';
+import { ObjectModelError } from '#/errors';
+import { HostObject } from '#/host-object';
 import { Specifier } from '#/specifier';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -67,10 +70,9 @@ class Containment<const Name extends string = string> {
         this.kinds = kinds;
     }
 
-    readonly resolve = (specifier: Specifier): Effect.Effect<object, SearchError> => {
-        const query = Option.some(specifier.path);
-        return UndefinedOr.match(specifier.end, {
-            onDefined: () => SearchError.of({ subject: 'range', query }),
+    readonly resolve = (specifier: Specifier): Effect.Effect<object, SearchError> =>
+        UndefinedOr.match(specifier.end, {
+            onDefined: () => SearchError.from({ _tag: 'Missing' }, 'range', { query: specifier.path })(),
             onUndefined: () =>
                 Effect.reduce(
                     specifier.steps,
@@ -82,14 +84,47 @@ class Containment<const Name extends string = string> {
                             onUndefined: () => ({ found: defined?.property === undefined ? readProperty(container, kind.replace(/^@/v, '')) : UndefinedOr.liftThrowable(defined.property)(container), missed: absent }),
                             onDefined: (held) => defined?.find?.(container, held) ?? { found: undefined, missed: absent },
                         });
-                        return Effect.fromOption(Option.liftPredicate(found, Predicate.isObjectKeyword), () => SearchError.of({ subject: kind, query, ...missed(kind) }));
+                        return Effect.fromOption(Option.liftPredicate(found, Predicate.isObjectKeyword), () => {
+                            const { subject, candidates } = { subject: kind, candidates: [], ...missed(kind) };
+                            return SearchError.from({ _tag: 'Missing' }, subject, { query: specifier.path, candidates })();
+                        });
                     },
                 ),
         });
-    };
 
     reference(value: object): Option.Option<typeof Specifier.Reference.Type> {
         return Option.map(this.#steps([value]), (steps) => Specifier.Reference.make({ type: readTypeName(value), specifier: Specifier.make({ steps }).path, name: Option.liftPredicate(readProperty(value, 'name'), Predicate.isString), valid: true }));
+    }
+
+    evaluate<E = never, R = never>(
+        code: string,
+        { step = Function.identity, scope = {} }: { readonly step?: ((call: Effect.Effect<unknown, ObjectModelError>) => Effect.Effect<unknown, ObjectModelError | E, R>) | undefined; readonly scope?: Record.ReadonlyRecord<string, unknown> | undefined } = {},
+    ): Effect.Effect<Option.Option<Schema.Json>, ObjectModelError | E, R> {
+        return Effect.gen({ self: this }, function* () {
+            const url = `body-${yield* Random.nextIntBetween(0, Number.MAX_SAFE_INTEGER)}.js`;
+            const lines = new WeakMap<object, number | undefined>();
+            const previous: unknown = Reflect.get(Error, 'prepareStackTrace');
+            yield* Effect.acquireRelease(
+                Effect.sync(() =>
+                    Reflect.set(Error, 'prepareStackTrace', (error: Error, frames: readonly { readonly getScriptNameOrSourceURL: () => string | null; readonly getLineNumber: () => number | null; readonly toString: () => string }[]) => {
+                        lines.set(error, frames.find((frame) => frame.getScriptNameOrSourceURL() === url)?.getLineNumber() ?? undefined);
+                        return isCallable(previous) ? previous(error, frames) : [globalThis.String(error), ...frames.map((frame) => `    at ${frame.toString()}`)].join('\n');
+                    }),
+                ),
+                Function.constant(Effect.sync(() => Reflect.set(Error, 'prepareStackTrace', previous))),
+            );
+            const thrown = (cause: unknown): ObjectModelError => {
+                const line = Predicate.hasProperty(cause, 'stack') && Predicate.isString(cause.stack) ? Option.fromUndefinedOr(lines.get(cause)) : Option.none();
+                return ObjectModelError.thrown(Inspectable.toStringUnknown(Predicate.hasProperty(cause, 'message') ? cause.message : cause, 0), line)(cause);
+            };
+            const reachable = { ...scope, resolve: flow(Specifier.parse, Effect.flatMap(this.resolve), Effect.runSync) };
+            const body = yield* Effect.try({ try: (): unknown => Reflect.apply(new globalThis.Function(`{ ${Record.keys(reachable).join(', ')} }`, 'return eval(arguments[1])'), undefined, [reachable, `${code}\n//# sourceURL=${url}`]), catch: thrown }).pipe(
+                Effect.filterOrFail(Predicate.isFunction, (value) => ObjectModelError.invalid(`code evaluates to ${typeof value}, not a body function`)()),
+            );
+            const answer = yield* step(Effect.try({ try: (): unknown => Reflect.apply(body, undefined, []), catch: thrown }));
+            const result = yield* Effect.tryPromise({ try: (): Promise<unknown> => Promise.resolve(answer), catch: thrown });
+            return Option.fromUndefinedOr(yield* Effect.try({ try: () => encode(result, { describe: (object) => this.reference(object).pipe(Option.flatMap(Specifier.encodeReference), Option.getOrUndefined) }), catch: ObjectModelError.refused('result') }));
+        }).pipe(Effect.scoped);
     }
 
     #steps(path: Array.NonEmptyReadonlyArray<object>): Option.Option<typeof Specifier.fields.steps.Type> {
@@ -110,6 +145,7 @@ class Containment<const Name extends string = string> {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isCallable = Schema.is(HostObject.Callable);
 const decodeKeySelector = Schema.decodeUnknownOption(Specifier.Selector.cases.Key);
 
 const readProperty = UndefinedOr.liftThrowable((value: unknown, key: PropertyKey): unknown => (Predicate.isObjectKeyword(value) ? Reflect.get(value, key) : undefined));

@@ -1,6 +1,6 @@
 import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
 import { Icon } from '@rasm/web-ui/display/icon';
-import { Array, Function, Option, Record, Result, Schema, Struct } from 'effect';
+import { Array, Option, Record, Schema, Struct } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -28,7 +28,7 @@ const selection = ({ assets, assetId }: typeof PlaceFileProps.Type, order: reado
     const file = Option.fromNullOr(assetId).pipe(Option.flatMap((id) => Record.get(assets, id)));
     const placements = Option.toArray(file).flatMap(Placement.fromAsset);
     const pages = placements.filter((placement) => placement.kind === 'pdf');
-    return { file, pages, chosen: Array.isReadonlyArrayNonEmpty(pages) ? Array.filterMap(order, (number) => Result.fromOption(Array.get(pages, Number(number) - 1), Function.constVoid)) : placements };
+    return { file, pages, chosen: Array.isReadonlyArrayNonEmpty(pages) ? Array.getSomes(Array.map(order, (number) => Array.get(pages, Number(number) - 1))) : placements };
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

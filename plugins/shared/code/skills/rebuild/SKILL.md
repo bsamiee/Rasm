@@ -157,6 +157,7 @@ Criteria deciding a row:
 - Public API: exports, capabilities a plan names, setting rows, suite exports, and host entry points stay without readers, in their owner's shape
 - Tuples: values owning no invariant, case, or operation pass as a tuple with named elements, signatures included, and a type stays where it owns one
 - Entry: a guard, flag, arm, or default goes once its readers and history show no input reaching it, a named input keeping it
+- Refusal: a guard goes once the call behind it refuses the same input itself, as a fallback there accepts what the guard alone refused
 - Self-validation: a check proving a program's own code or configuration goes (a re-parse its type guarantees, a cap on recursion over its own data)
 - Divergence: behavior kept apart from its source names source, behavior, and a repository input triggering it, and no input means it goes
 - Cause: a guard, fallback, retry, clamp, lock, or wait names its cause from source at the installed release, fixed at its owner in the same change

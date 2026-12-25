@@ -1,12 +1,12 @@
 import { assert, it } from '@effect/vitest';
-import type { HttpSecurityError } from '@rasm/http/errors';
+import type { HttpError } from '@rasm/http/errors';
 import { OriginPolicy } from '@rasm/http/policy/origin';
 import { Effect, Function, type Record } from 'effect';
-import { HttpServerRequest } from 'effect/http';
+import { HttpEffect, HttpServerRequest, HttpServerResponse } from 'effect/http';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const refusal = (check: Effect.Effect<void, HttpSecurityError, HttpServerRequest.HttpServerRequest>, { method = 'GET', headers }: { readonly method?: string; readonly headers: Record.ReadonlyRecord<string, string> }) =>
+const refusal = (check: Effect.Effect<void, HttpError, HttpServerRequest.HttpServerRequest>, { method = 'GET', headers }: { readonly method?: string; readonly headers: Record.ReadonlyRecord<string, string> }) =>
     check.pipe(Effect.match({ onFailure: ({ reason }) => reason, onSuccess: Function.constUndefined }), Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(new Request('https://app.example/submit', { method, headers: { host: 'app.example', ...headers } }))));
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -68,5 +68,20 @@ it.effect.each([
     Effect.fnUntraced(function* ({ host, reason }) {
         const policy = OriginPolicy.make({ hosts: ['app.example', 'api.example:8443'] });
         assert.deepStrictEqual(yield* refusal(policy.checkAuthority(), { headers: { host } }), reason);
+    }),
+);
+
+it.effect.each([
+    { request: 'a form from a foreign page', init: { method: 'POST', headers: { host: 'app.example', origin: 'https://evil.example' } }, status: 403 },
+    { request: 'a WebSocket from a foreign page', init: { headers: { host: 'app.example', upgrade: 'WebSocket', origin: 'https://evil.example' } }, status: 403 },
+    { request: 'a WebSocket without an origin', init: { headers: { host: 'app.example', upgrade: 'websocket' } }, status: 403 },
+    { request: 'a page of another host', init: { headers: { host: 'rebind.example' } }, status: 403 },
+    { request: 'a page', init: { headers: { host: 'app.example', origin: 'https://evil.example' } }, status: 204 },
+    { request: 'a WebSocket of its own page', init: { headers: { host: 'app.example', upgrade: 'websocket', origin: 'https://app.example' } }, status: 204 },
+])(
+    'middleware answers $request with $status',
+    Effect.fnUntraced(function* ({ init, status }) {
+        const handle = HttpEffect.toWebHandler(OriginPolicy.make({ hosts: ['app.example'] }).middleware()(Effect.succeed(HttpServerResponse.empty())));
+        assert.strictEqual((yield* Effect.promise(() => handle(new Request('https://app.example/', init)))).status, status);
     }),
 );

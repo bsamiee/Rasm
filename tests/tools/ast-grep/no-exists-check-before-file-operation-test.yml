@@ -1,0 +1,11 @@
+id: no-exists-check-before-file-operation
+valid:
+    - 'func remove(_ file: URL) throws { try FileManager.default.removeItem(at: file); #expect(!FileManager.default.fileExists(atPath: file.path)); _ = try Data(contentsOf: file) }'
+    - 'func report(_ file: URL) { print(FileManager.default.fileExists(atPath: file.path)) }'
+    - 'func read(_ file: URL, other: URL) throws { print(FileManager.default.fileExists(atPath: other.path)); _ = try Data(contentsOf: file) }'
+invalid:
+    - 'func read(_ file: URL) throws -> Data? { FileManager.default.fileExists(atPath: file.path) ? try Data(contentsOf: file) : nil }'
+    - 'func read(_ file: URL) throws { switch FileManager.default.fileExists(atPath: file.path()) { case true: try FileManager.default.removeItem(at: file); case false: throw Missing() } }'
+    - 'func read(_ file: URL?) throws -> Data? { switch file { case let file? where FileManager.default.fileExists(atPath: file.path(percentEncoded: false)): return try Data(contentsOf: file); default: return nil } }'
+    - 'func move(_ file: URL) throws { let there = FileManager.default.fileExists(atPath: file.path); log(there); try FileManager.default.moveItem(at: file, to: kept) }'
+    - 'func start(_ path: String) async throws { _ = FileManager.default.isExecutableFile(atPath: path) ? try await run(.path(FilePath(path)), output: .discarded) : nil }'

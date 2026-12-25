@@ -1,6 +1,6 @@
 use core::borrow::Borrow;
+use core::mem;
 use core::ops::{ControlFlow, Range};
-use core::{iter, mem};
 use std::borrow::Cow;
 use std::io;
 use std::sync::Arc;
@@ -11,6 +11,7 @@ use clap::Args;
 use clap_builder::ValueHint;
 use fs_err::tokio::read_to_string;
 use futures::future;
+use itertools::Itertools as _;
 use nonempty_collections::NEVec;
 #[cfg(feature = "command")]
 use rasm_telemetry::process::Variable;
@@ -19,7 +20,6 @@ use serde_path_to_error::Segment;
 use toml::Spanned;
 use toml::de::{self, DeTable, DeValue, ValueDeserializer};
 use toml::map::Entry;
-use validated::Validated;
 use yoke::{Yoke, Yokeable};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -33,10 +33,19 @@ pub struct Layers {
     pub settings: Vec<Utf8PathBuf>,
 }
 
-#[derive(Debug)]
-pub struct Origin {
+#[derive(Clone, Debug)]
+pub struct Document {
     pub path: Utf8PathBuf,
     pub text: Arc<str>,
+}
+
+impl Document {
+    pub async fn read(path: Utf8PathBuf) -> io::Result<Self> { read_to_string(&path).await.map(|text| Self { path, text: text.into() }) }
+}
+
+#[derive(Debug)]
+pub struct Origin {
+    pub document: Document,
     pub span: Option<Range<usize>>,
 }
 
@@ -44,31 +53,30 @@ impl Origin {
     #[must_use]
     pub fn excerpt(&self, title: &str) -> String {
         Renderer::plain().render(&[Level::ERROR.no_name().primary_title(title).element(match &self.span {
-            Some(span) => Element::from(Snippet::source(&*self.text).path(self.path.as_str()).annotation(AnnotationKind::Primary.span(span.clone()))),
-            None => Element::from(annotate_snippets::Origin::path(self.path.as_str())),
+            Some(span) => Element::from(Snippet::source(&*self.document.text).path(self.document.path.as_str()).annotation(AnnotationKind::Primary.span(span.clone()))),
+            None => Element::from(annotate_snippets::Origin::path(self.document.path.as_str())),
         })])
     }
 }
 
 #[derive(Debug)]
 struct Layer {
-    path: Utf8PathBuf,
-    text: Arc<str>,
+    document: Document,
     start: usize,
 }
 
 impl Layer {
-    fn overlay<'text>(&'text self, root: &mut DeTable<'text>) -> Validated<(), LoadError> {
-        let (table, errors) = DeTable::parse_recoverable(&self.text);
+    fn overlay<'text>(&'text self, root: &mut DeTable<'text>) -> Result<(), NEVec<LoadError>> {
+        let (table, errors) = DeTable::parse_recoverable(&self.document.text);
         overlay(root, table.into_inner(), self.start);
         let failures = errors.into_iter().map(|mut source| {
             source.set_input(None);
             LoadError::Parse { origin: self.at(source.span()), source: Box::new(source) }
         });
-        NEVec::try_from_vec(failures.collect()).map_or(Validated::Good(()), Validated::Fail)
+        NEVec::try_from_vec(failures.collect()).map_or(Ok(()), Err)
     }
 
-    fn at(&self, span: Option<Range<usize>>) -> Origin { Origin { path: self.path.clone(), text: self.text.clone(), span } }
+    fn at(&self, span: Option<Range<usize>>) -> Origin { Origin { document: self.document.clone(), span } }
 }
 
 #[derive(Debug, Yokeable)]
@@ -79,34 +87,24 @@ pub struct Documents(Yoke<Effective<'static>, Box<[Layer]>>);
 
 impl Documents {
     pub async fn read(paths: impl IntoIterator<Item = Utf8PathBuf>) -> Result<Self, NEVec<LoadError>> {
-        let read = future::join_all(paths.into_iter().map(async |path| {
-            let contents = read_to_string(&path).await;
-            (path, contents)
-        }))
-        .await;
-        let (layers, unread): (Vec<_>, Vec<_>) = read
-            .into_iter()
-            .scan(1, |offset, (path, contents)| {
-                let (text, error) = match contents {
-                    Ok(text) => (Arc::<str>::from(text), None),
-                    Err(source) => (Arc::default(), Some(source)),
-                };
-                let start = *offset;
-                *offset += text.len() + 1;
-                Some((Layer { path, text, start }, error))
-            })
-            .unzip();
+        Self::parse(future::join_all(paths.into_iter().map(Document::read)).await.into_iter().map(|document| document.map_err(LoadError::File)))
+    }
 
-        Yoke::try_attach_to_cart(layers.into_boxed_slice(), |layers| {
+    pub fn parse<E>(documents: impl IntoIterator<Item = Result<Document, E>>) -> Result<Self, NEVec<E>>
+    where E: From<LoadError> {
+        let (documents, unread): (Vec<_>, Vec<_>) = documents.into_iter().partition_result();
+        let layers = documents
+            .into_iter()
+            .scan(1, |offset, document| {
+                let start = *offset;
+                *offset += document.text.len() + 1;
+                Some(Layer { document, start })
+            })
+            .collect::<Box<[_]>>();
+        Yoke::try_attach_to_cart(layers, |layers| {
             let mut root = DeTable::new();
-            iter::zip(layers, unread)
-                .map(|(layer, unread)| match unread {
-                    Some(source) => Validated::from(Err(LoadError::File(source))),
-                    None => layer.overlay(&mut root),
-                })
-                .collect::<Validated<(), _>>()
-                .ok()
-                .map(|()| Effective(Spanned::new(0..0, DeValue::Table(root))))
+            let refused = layers.iter().filter_map(|layer| layer.overlay(&mut root).err()).flatten().map(E::from);
+            NEVec::try_from_vec(unread.into_iter().chain(refused).collect()).map_or(Ok(Effective(Spanned::new(0..0, DeValue::Table(root)))), Err)
         })
         .map(Self)
     }

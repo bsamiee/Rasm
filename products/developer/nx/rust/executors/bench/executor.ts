@@ -2,11 +2,10 @@ import { dirname, join, resolve } from 'node:path';
 import process from 'node:process';
 import { hashArray } from '@nx/devkit';
 import { BenchmarkError } from '@rasm/benchmark/errors';
-import { BenchGate } from '@rasm/benchmark/gate';
-import { Suite } from '@rasm/benchmark/suite';
-import { checkouts } from '@rasm/nx/checkouts';
-import { executor } from '@rasm/nx/executor';
+import { benchmarkExecutor } from '@rasm/benchmark/executor';
+import type { Suite } from '@rasm/benchmark/suite';
 import { Runtime } from '@rasm/nx/runtime';
+import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Effect, FileSystem, Match, Option, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { UserDirectories } from 'effect/persistence';
@@ -24,15 +23,15 @@ const COUNTER_RULES = [
     ['energy_nj', 'latency', 'nJ'],
     ['cache_misses', 'latency'],
     ['branch_misses', 'latency'],
-] as const satisfies readonly (readonly [string, Metric['budget'], string?])[];
+] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Metric = Suite['benchmarks'][number]['metrics'][string];
+type Side = { readonly root: string; readonly at: string; readonly environment: Record.ReadonlyRecord<string, string>; readonly target: string };
+type Benchmark = (typeof Suite.Case)['Encoded'];
 
 const Harness = Schema.Literals(['timing', 'counters', 'instructions']);
 const NonNeg = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
-const Samples = Schema.NonEmptyArray(NonNeg);
 const CriterionSample = Schema.fromJsonString(
     Schema.Struct({ iters: Schema.NonEmptyArray(Schema.Int.check(Schema.isGreaterThan(0))), times: Schema.NonEmptyArray(Schema.Finite.check(Schema.isGreaterThan(0))) }).check(Schema.makeFilter(({ iters, times }) => iters.length === times.length || 'Criterion iteration and measurement counts differ')),
 );
@@ -48,7 +47,7 @@ const NativeRows = Schema.Struct({
     threads: Schema.Literals(['one', 'pool']),
     ...Struct.Record(
         COUNTER_RULES.map(([key]) => key),
-        Schema.optionalKey(Samples),
+        NonNeg.pipe(Schema.NonEmptyArray, Schema.optionalKey),
     ),
 }).pipe(Schema.NonEmptyArray, Schema.fromJsonString);
 const decodeArtifact = Schema.decodeOption(Schema.fromJsonString(Schema.Struct({ reason: Schema.Literal('compiler-artifact'), target: Schema.Struct({ kind: Schema.Tuple([Schema.Literal('bench')]) }), executable: Schema.NonEmptyString })));
@@ -56,180 +55,119 @@ const decodeArtifact = Schema.decodeOption(Schema.fromJsonString(Schema.Struct({
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const missing = (expected: string, subject: string) => () => BenchmarkError.of({ _tag: 'Missing', expected }, subject);
-const readJson = <S extends Schema.Top & { readonly DecodingServices: never }>(schema: S, file: string) => FileSystem.FileSystem.use((fs) => fs.readFileString(file)).pipe(Effect.flatMap(BenchmarkError.decode(schema, file)));
 const globFiles = (pattern: string, directory: string) =>
     FileSystem.FileSystem.use((fs) => fs.glob(pattern, { root: directory })).pipe(
         Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, missing(pattern, directory)),
         Effect.map((files) => files.toSorted().map((file) => join(directory, file))),
     );
 
+const compile = ({ at, environment, target }: Side, pkg: string) =>
+    run(['cargo', 'bench', '--locked', '--package', pkg, '--bench', target, '--no-run', '--message-format=json'], { cwd: at, stderr: 'inherit', env: environment }).pipe(
+        Effect.flatMap(({ stdout }) =>
+            Effect.fromOption(
+                Array.findFirst(stdout.split('\n'), (line) => decodeArtifact(line)),
+                missing('Cargo benchmark executable', at),
+            ),
+        ),
+        Effect.map(Struct.get('executable')),
+    );
+
+const installRunner = Effect.fnUntraced(function* ({ at, environment }: Side) {
+    const fs = yield* FileSystem.FileSystem;
+    const facts = yield* Effect.forEach([['cargo', 'pkgid', '--locked', 'gungraun-runner'] as const, ['rustc', '-vV'] as const, ['rustc', '--print', 'sysroot'] as const], (command) => Effect.map(run(command, { cwd: at, env: environment }), ({ stdout }) => stdout.trim()), { concurrency: 'unbounded' });
+    const runner = join(yield* UserDirectories.make().cache('gungraun'), hashArray(facts));
+    const binary = join(runner, 'bin', 'gungraun-runner');
+    const install = Effect.gen(function* () {
+        const staged = yield* fs.makeTempDirectoryScoped({ directory: dirname(runner), prefix: '.install-' });
+        yield* run(['cargo', 'install', '--locked', '--root', staged, facts[0]?.replace(/^[^#]*#/v, '') ?? ''], { cwd: at, stderr: 'inherit', env: environment });
+        yield* fs.remove(runner, { recursive: true, force: true });
+        yield* fs.rename(staged, runner);
+    });
+    yield* Runtime.hold(`${runner}.lock`).pipe(
+        Effect.andThen(
+            Effect.when(
+                install,
+                Effect.map(fs.exists(binary), (held) => !held),
+            ),
+        ),
+        Effect.scoped,
+    );
+    return binary;
+});
+
+const decodeCriterion = (file: string) =>
+    Effect.zipWith(NxWorkspace.decodeFile(CriterionSample, file), NxWorkspace.decodeFile(CriterionId, join(dirname(file), 'benchmark.json')), ({ iters, times }, { full_id }): Benchmark => ({ name: full_id, metrics: { wall_ns: { samples: Array.zipWith(times, iters, (time, count) => time / count), unit: 'ns' } } }));
+
+const decodeCallgrind = Effect.fnUntraced(function* (file: string, cases: readonly string[]) {
+    const { id, profiles } = yield* NxWorkspace.decodeFile(CallgrindSummary, file);
+    const name = yield* Effect.fromOption(Array.get(cases, globalThis.Number(CALLGRIND_CASE.exec(id)?.groups?.['index'])), missing(`timing case at ${id}`, file));
+    const { data } = yield* Effect.fromNullishOr(profiles.find(({ tool }) => tool === 'Callgrind')).pipe(Effect.mapError(missing('Callgrind profile', file)));
+    return { name, metrics: { instructions: { samples: [data.total.metrics.Ir.values.new], budget: 'instructions', sampling: 'exact' } } } satisfies Benchmark;
+});
+
+const counted = ({ name, digest, threads, ...values }: (typeof NativeRows.Type)[number]): Benchmark => {
+    const share = Option.zipWith(Option.fromUndefinedOr(values.p_cycles), Option.fromUndefinedOr(values.cycles), (fast, all) => ({ samples: Array.zipWith(fast, all, (part, whole) => part / whole), ...(threads === 'one' && { budget: 'residency' as const }) }));
+    return { name, digest, metrics: { ...Record.fromEntries(COUNTER_RULES.flatMap(([metric, budget, unit]) => Array.fromNullishOr(values[metric]).map((samples) => [metric, { samples, budget, ...(unit !== undefined && { unit }) }] as const))), ...Record.getSomes({ p_core_ratio: share }) } };
+};
+
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const bench = Object.assign(
-    executor(
-        Schema.Struct({
-            cwd: Schema.NonEmptyString.annotate({ description: 'Cargo workspace root relative to the Nx workspace root' }),
-            package: Schema.NonEmptyString.annotate({ description: 'Selected Cargo package' }),
-            targets: Schema.NonEmptyArray(Schema.Struct({ name: Schema.NonEmptyString.check(Schema.isPattern(/^(?!\.{1,2}$)[^\/\\]+$/v)), profile: Harness })).annotate({ description: 'Benchmark targets with the harness profile each one runs' }),
-            outputDir: Schema.NonEmptyString.annotate({ description: 'Directory relative to the workspace root where each suite report is written' }),
-            profile: Schema.optionalKey(Harness).annotate({ description: 'Harness profile run alone; absent runs paired timing and the counter profile of the host platform' }),
-            ...checkouts.options,
-            ...BenchGate.options({ alpha: 0.01, minDeltaRatio: 0.05, instructionMinDeltaRatio: 0.01, noiseFloorNs: 1, tailRatio: 0.1 }),
-        }).annotate({ description: 'Runs Criterion, counter, and Callgrind benchmarks in each of the merge-base and head trees and compares the two sides with @rasm/benchmark statistics' }),
-        function* ({ cwd, package: pkg, targets, outputDir, profile, base, __unparsed__, ...gating }, context) {
-            const { root, project } = context;
+    benchmarkExecutor(
+        {
+            description: 'Runs Criterion, counter, and Callgrind benchmarks in each of the merge-base and head trees and compares the two sides with @rasm/benchmark statistics',
+            options: {
+                cwd: Schema.NonEmptyString.annotate({ description: 'Cargo workspace root relative to the Nx workspace root' }),
+                package: Schema.NonEmptyString.annotate({ description: 'Selected Cargo package' }),
+                targets: Schema.NonEmptyArray(Schema.Struct({ name: Schema.NonEmptyString.check(Schema.isPattern(/^(?!\.{1,2}$)[^\/\\]+$/v)), profile: Harness })).annotate({ description: 'Benchmark targets with the harness profile each one runs' }),
+                profile: Schema.optionalKey(Harness).annotate({ description: 'Harness profile run alone; absent runs paired timing and the counter profile of the host platform' }),
+            },
+            thresholds: { alpha: 0.01, instructionMinDeltaRatio: 0.01, noiseFloorNs: 1, allocTolerance: 0 },
+        },
+        function* ({ cwd, package: pkg, targets, profile, __unparsed__: words }, { root, project }) {
             const directory = resolve(root, cwd);
-            const fs = yield* FileSystem.FileSystem;
-            const reports = resolve(root, outputDir);
             const modes: readonly (typeof Harness.Type)[] = UndefinedOr.match(profile, { onUndefined: () => ['timing', ...Array.fromNullishOr(INSTRUCTION_PROFILES[process.platform])], onDefined: Array.of });
-            const selected = targets.filter((target) => modes.includes(target.profile));
-            yield* Array.isReadonlyArrayNonEmpty(selected) ? Effect.void : Effect.fail(BenchmarkError.of({ _tag: 'Missing', expected: `${modes.join(', ')} benchmark targets` }, project.name));
-            const [toolchain, scratch, { build_directory }, { base: prior, head }] = yield* Effect.all(
-                [
-                    Effect.map(run(['rustc', '--version'], { cwd: directory }), ({ stdout }) => stdout.trim()),
-                    fs.makeTempDirectoryScoped({ prefix: 'bench-rust-' }),
-                    run(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd: directory }).pipe(Effect.flatMap(({ stdout }) => BenchmarkError.decode(CargoMetadata, directory)(stdout))),
-                    checkouts(context, { base }),
-                ],
+            const suiteOf = (target: { readonly name: string }) => `${project.name}-${target.name}`;
+            const [toolchain, { build_directory }] = yield* Effect.all(
+                [Effect.map(run(['rustc', '--version'], { cwd: directory }), ({ stdout }) => stdout.trim()), run(['cargo', 'metadata', '--format-version', '1', '--no-deps'], { cwd: directory }).pipe(Effect.flatMap(({ stdout }) => NxWorkspace.decode(CargoMetadata, directory)(stdout)))],
                 { concurrency: 'unbounded' },
             );
-            const suites = yield* Effect.forEach(
-                selected,
-                Effect.fnUntraced(function* ({ name, profile: targetProfile }) {
-                    const suite = `${project.name}-${name}`;
-                    return { name, targetProfile, suite, folder: join(scratch, name), gate: yield* BenchGate.open({ ecosystem: 'rust', suite, toolchain, artifact: join(reports, `${name}.json`), ...gating }) };
-                }),
-            );
-            const sides = { base: { ...prior, environment: { ...prior.environment, CARGO_BUILD_BUILD_DIR: build_directory } }, head };
-            const build = (side: (typeof sides)['head'], name: string) =>
-                run(['cargo', 'bench', '--locked', '--package', pkg, '--bench', name, '--no-run', '--message-format=json'], { cwd: resolve(side.root, cwd), stderr: 'inherit', env: side.environment }).pipe(
-                    Effect.flatMap(({ stdout }) =>
-                        Effect.fromOption(
-                            Array.findFirst(stdout.split('\n'), (line) => decodeArtifact(line)),
-                            missing('Cargo benchmark executable', side.root),
-                        ),
-                    ),
-                    Effect.map(({ executable }) => ({ ...side, binary: executable })),
-                );
-            const compile = (name: string) => Effect.all({ base: Effect.map(build(sides.base, name), (built) => ({ ...sides.base, ...built })), head: build(sides.head, name) });
-            yield* fs.remove(reports, { recursive: true, force: true });
-
-            const runSuite = Effect.fnUntraced(function* ({ name, targetProfile, suite, folder, gate }: (typeof suites)[number]) {
-                const command = ['cargo', 'bench', '--locked', '--package', pkg, '--bench', name] as const;
-                const measured = (benchmarks: Suite['benchmarks']) => BenchmarkError.decode(Suite, folder)({ ecosystem: 'rust', suite, benchmarks, host: { platform: process.platform, arch: process.arch } });
-                yield* fs.makeDirectory(folder, { recursive: true });
-
-                const runCriterion = Effect.fnUntraced(function* () {
-                    yield* gate.paired({
-                        ...(yield* compile(name)),
-                        measure: ({ root: at, environment, binary }, label) => {
-                            const home = join(folder, label);
-                            return run([binary, '--bench', ...__unparsed__], { cwd: resolve(at, cwd), env: { ...environment, CRITERION_HOME: home }, stdout: 'inherit', stderr: 'inherit' }).pipe(
-                                Effect.andThen(globFiles('**/new/sample.json', home)),
-                                Effect.flatMap(
-                                    Effect.forEach((file) =>
-                                        Effect.all([readJson(CriterionSample, file), readJson(CriterionId, join(dirname(file), 'benchmark.json'))]).pipe(
-                                            Effect.flatMap(([{ iters, times }, { full_id }]) =>
-                                                BenchmarkError.decode(Samples, file)(Array.zipWith(times, iters, (t, n) => t / n)).pipe(Effect.map((samples): Suite['benchmarks'][number] => ({ name: full_id, metrics: { wall_ns: { samples, unit: 'ns', polarity: 'lower', budget: 'latency' } } }))),
-                                            ),
-                                        ),
-                                    ),
-                                ),
-                                Effect.flatMap(measured),
-                            );
-                        },
-                    });
-                });
-
-                const runInstructions = Effect.fnUntraced(function* () {
-                    const timing = yield* Effect.fromNullishOr(targets.find((target) => target.profile === 'timing')).pipe(Effect.mapError(missing('timing benchmark target listing the cases', project.name)));
-                    const listing = yield* compile(timing.name);
-                    const runners = yield* UserDirectories.make().cache('gungraun');
-                    const prepare = Effect.fnUntraced(function* <S extends (typeof sides)['head'] & { readonly binary: string }>(side: S) {
-                        const at = resolve(side.root, cwd);
-                        const [{ stdout }, { stdout: compiler }, { stdout: sysroot }, { stdout: listed }] = yield* Effect.all(
-                            [
-                                run(['cargo', 'pkgid', '--locked', 'gungraun-runner'], { cwd: at, env: side.environment }),
-                                run(['rustc', '-vV'], { cwd: at, env: side.environment }),
-                                run(['rustc', '--print', 'sysroot'], { cwd: at, env: side.environment }),
-                                run([side.binary, '--bench', '--list'], { cwd: at, stderr: 'inherit', env: side.environment }),
-                            ],
-                            { concurrency: 'unbounded' },
-                        );
-                        const pkgid = stdout.trim();
-                        const runner = join(runners, hashArray([pkgid, compiler.trim(), sysroot.trim()]));
-                        const runnerBin = join(runner, 'bin', 'gungraun-runner');
-                        const install = Effect.gen(function* () {
-                            const staged = yield* fs.makeTempDirectoryScoped({ directory: dirname(runner), prefix: '.install-' });
-                            yield* run(['cargo', 'install', '--locked', '--root', staged, pkgid.replace(/^[^#]*#/v, '')], { cwd: at, stderr: 'inherit', env: side.environment });
-                            yield* fs.remove(runner, { recursive: true, force: true });
-                            yield* fs.rename(staged, runner);
-                        });
-                        yield* Runtime.hold(`${runner}.lock`).pipe(
-                            Effect.andThen(
-                                Effect.when(
-                                    install,
-                                    Effect.map(fs.exists(runnerBin), (held) => !held),
-                                ),
-                            ),
-                            Effect.scoped,
-                        );
-                        const ids = Array.filterMap(listed.split(/\r?\n/v), (line) => Result.fromNullishOr(/^(?<id>.+): benchmark$/v.exec(line)?.groups?.['id'], () => undefined));
-                        return { ...side, runnerBin, ids };
-                    });
-                    const prepared = yield* Effect.all({ base: prepare(listing.base), head: prepare(listing.head) });
-                    const measure = Effect.fnUntraced(function* ({ root: tree, environment, runnerBin, ids }: (typeof prepared)['head'], label: string) {
-                        const at = resolve(tree, cwd);
-                        const home = join(folder, label);
-                        yield* run([...command, '--', ...__unparsed__], { cwd: at, stdout: 'inherit', stderr: 'inherit', env: { ...environment, GUNGRAUN_RUNNER: runnerBin, GUNGRAUN_HOME: home, GUNGRAUN_SAVE_SUMMARY: 'json' } });
-                        const decodeSummary = Effect.fnUntraced(function* (file: string) {
-                            const { id, profiles } = yield* readJson(CallgrindSummary, file);
-                            const entry = yield* Effect.fromOption(Array.get(ids, globalThis.Number(CALLGRIND_CASE.exec(id)?.groups?.['index'])), missing(`timing case at ${id}`, file));
-                            const callgrind = yield* Effect.fromNullishOr(profiles.find(({ tool }) => tool === 'Callgrind')).pipe(Effect.mapError(missing('Callgrind profile', file)));
-                            return { name: entry, metrics: { instructions: { samples: [callgrind.data.total.metrics.Ir.values.new], polarity: 'lower', budget: 'instructions', sampling: 'exact' } } } satisfies Suite['benchmarks'][number];
-                        });
-                        return yield* measured(yield* Effect.forEach(yield* globFiles('**/summary.json', home), decodeSummary));
-                    });
-                    yield* gate.paired({ ...prepared, measure });
-                });
-
-                const runCounters = Effect.fnUntraced(function* () {
-                    yield* gate.paired({
-                        ...(yield* compile(name)),
-                        measure: Effect.fnUntraced(function* ({ root: at, environment, binary }, label) {
-                            const json = join(folder, `${label}.json`);
-                            yield* run([binary, '--output', json, ...__unparsed__], { cwd: resolve(at, cwd), env: environment, stdout: 'inherit', stderr: 'inherit' });
-                            const decoded = (yield* readJson(NativeRows, json)).map(({ name: entry, digest, threads, ...values }) => ({
-                                entry,
-                                digest,
-                                threads,
-                                values,
-                                ratio: Option.zipWith(Option.fromUndefinedOr(values.cycles), Option.fromUndefinedOr(values.p_cycles), (c, p) => Array.zipWith(p, c, (perf, all) => perf / all)),
-                            }));
-                            yield* BenchGate.resident(
-                                decoded.flatMap(({ entry, threads, ratio }) => (threads === 'one' ? Option.toArray(ratio).map((shares) => ({ name: entry, shares })) : [])),
-                                json,
-                            );
-                            return yield* measured(
-                                decoded.map(({ entry, digest, values, ratio }): Suite['benchmarks'][number] => ({
-                                    name: entry,
-                                    digest,
-                                    metrics: Record.fromEntries([
-                                        ...COUNTER_RULES.flatMap(([key, budget, unit]): readonly (readonly [string, Metric])[] => UndefinedOr.match(values[key], { onUndefined: () => [], onDefined: (samples) => [[key, { samples, polarity: 'lower', budget, ...(unit !== undefined && { unit }) }]] })),
-                                        ...ratio.pipe(
-                                            Option.map((samples): readonly [string, Metric] => ['p_core_ratio', { samples, polarity: 'higher', budget: 'latency' }]),
-                                            Option.toArray,
-                                        ),
-                                    ]),
-                                })),
-                            );
-                        }),
-                    });
-                });
-
-                yield* Match.value(targetProfile).pipe(Match.when('timing', runCriterion), Match.when('instructions', runInstructions), Match.when('counters', runCounters), Match.exhaustive);
+            const suites = yield* Effect.succeed(targets.filter((target) => modes.includes(target.profile)).map(suiteOf)).pipe(Effect.filterOrFail(Array.isArrayNonEmpty, missing(`${modes.join(', ')} benchmark targets`, project.name)));
+            const prepare = Effect.fnUntraced(function* ({ root: tree, environment }: { readonly root: string; readonly environment: Record.ReadonlyRecord<string, string> }, suite: string) {
+                const { name, profile: harness } = yield* Effect.fromNullishOr(targets.find((target) => suiteOf(target) === suite));
+                const side = { root: tree, at: resolve(tree, cwd), environment: { ...environment, ...(tree !== root && { CARGO_BUILD_BUILD_DIR: build_directory }) }, target: name };
+                return yield* harness === 'instructions'
+                    ? Effect.gen(function* () {
+                          const listing = yield* Effect.fromNullishOr(targets.find((target) => target.profile === 'timing')).pipe(Effect.mapError(missing('timing benchmark target listing the cases', project.name)));
+                          const binary = yield* compile({ ...side, target: listing.name }, pkg);
+                          const { stdout } = yield* run([binary, '--bench', '--list'], { cwd: side.at, stderr: 'inherit', env: side.environment });
+                          const cases = Array.filterMap(stdout.split(/\r?\n/v), (line) => Result.fromNullishOr(/^(?<id>.+): benchmark$/v.exec(line)?.groups?.['id'], () => undefined));
+                          return { ...side, harness, cases, runner: yield* installRunner(side) };
+                      })
+                    : Effect.map(compile(side, pkg), (binary) => ({ ...side, harness, binary }));
             });
-            yield* Effect.validate(suites, runSuite, { discard: true });
+            return {
+                ecosystem: 'rust',
+                suites,
+                host: { toolchain },
+                prepare,
+                measure: (side: Effect.Success<ReturnType<typeof prepare>>, { folder }) => {
+                    const { environment, target } = side;
+                    const inherited = { cwd: side.at, stdout: 'inherit', stderr: 'inherit' } as const;
+                    return Match.value(side).pipe(
+                        Match.when({ harness: 'timing' }, ({ binary }) => run([binary, '--bench', ...words], { ...inherited, env: { ...environment, CRITERION_HOME: folder } }).pipe(Effect.andThen(globFiles('**/new/sample.json', folder)), Effect.flatMap(Effect.forEach(decodeCriterion)))),
+                        Match.when({ harness: 'counters' }, ({ binary }) => run([binary, '--output', join(folder, 'counters.json'), ...words], { ...inherited, env: environment }).pipe(Effect.andThen(NxWorkspace.decodeFile(NativeRows, join(folder, 'counters.json'))), Effect.map(Array.map(counted)))),
+                        Match.when({ harness: 'instructions' }, ({ cases, runner }) =>
+                            run(['cargo', 'bench', '--locked', '--package', pkg, '--bench', target, '--', ...words], { ...inherited, env: { ...environment, GUNGRAUN_RUNNER: runner, GUNGRAUN_HOME: folder, GUNGRAUN_SAVE_SUMMARY: 'json' } }).pipe(
+                                Effect.andThen(globFiles('**/summary.json', folder)),
+                                Effect.flatMap(Effect.forEach((file) => decodeCallgrind(file, cases))),
+                            ),
+                        ),
+                        Match.exhaustive,
+                        Effect.map((benchmarks) => ({ benchmarks })),
+                    );
+                },
+            };
         },
     ),
     { Harness },

@@ -1,3 +1,7 @@
+#if !WINDOWS
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+#endif
 using CsCheck;
 using Rasm.Geometry.Fields;
 using Rasm.RhinoCommon.Documents;
@@ -13,6 +17,7 @@ public sealed class MeshFieldTests {
 
 #if !WINDOWS
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task IntegratedGaussianCurvatureCountsClosedShellsAcrossUnweldedSeams()
         => Gen.Int[1, 4].Select(Gen.Int[1, 5], ModelGrid.Size).SampleAsync(static async (count, divisions, side) => {
             using Mesh shells = new();

@@ -1,41 +1,44 @@
 {
     "name": "@rasm/illustrator",
     "private": true,
-    "description": "Illustrator object model for UXP plugins and ExtendScript: dialog suppression, script evaluation, PNG captures, declarations, preferences, and tools",
+    "description": "Illustrator object model for UXP plugins and ExtendScript: script evaluation, PNG captures, tools, dialog suppression, declarations, preferences, and shortcuts",
     "type": "module",
     "sideEffects": false,
     "imports": {
         "#/*": "./*.ts"
     },
     "exports": {
+        "./alert-suppression.es5": "./alert-suppression.es5.ts",
+        "./application": "./application.ts",
+        "./declarations.node": "./declarations.node.ts",
+        "./interface": "./interface.ts",
         "./preferences.node": "./preferences.node.ts",
-        "./render": "./render.ts",
-        "./scripting/alert-suppression.es5": "./scripting/alert-suppression.es5.ts",
-        "./scripting/application": "./scripting/application.ts",
-        "./scripting/declarations.node": "./scripting/declarations.node.ts",
-        "./workspace/shortcuts.node": "./workspace/shortcuts.node.ts",
-        "./workspace/toolbar": "./workspace/toolbar.ts",
+        "./shortcuts.node": "./shortcuts.node.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
         "@rasm/adobe-installation": "workspace:*",
         "@rasm/extendscript": "workspace:*",
-        "@rasm/macos-automation": "workspace:*",
         "@rasm/object-model": "workspace:*",
         "@rasm/search": "workspace:*",
         "@rasm/uxp": "workspace:*"
     },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",
+        "@rasm/macos-automation": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {
         "@adobe-uxp-types/uxp": "catalog:peers",
+        "@rasm/macos-automation": "workspace:^",
         "effect": "catalog:peers"
     },
     "peerDependenciesMeta": {
         "@adobe-uxp-types/uxp": {
+            "optional": true
+        },
+        "@rasm/macos-automation": {
             "optional": true
         }
     }

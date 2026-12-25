@@ -202,7 +202,7 @@ describe('usage', () => {
 });
 
 layer(
-    Layer.effect(Shell, Shell.make({ processor, programs })).pipe(
+    Shell.layer({ processor, programs }).pipe(
         Layer.provide(
             Layer.merge(
                 FileSystem.layerNoop({}),
@@ -261,7 +261,7 @@ layer(
     ])(
         'binds $source to flags $flags and operands $operands',
         Effect.fnUntraced(function* ({ source, flags, operands, subcommands = [], ambiguous = false }) {
-            const script = yield* Effect.flatMap(Shell, (shell) => shell.read(source, { dialect: Dialect.posix('sh', {}), cwd: '/' }));
+            const script = yield* Effect.flatMap(Shell, (shell) => shell.parse(source, { dialect: Dialect.posix('sh', {}), cwd: '/' }));
             const bound = Option.map(Array.head(yield* script.invocations), Struct.get('arguments'));
             const spell = ({ field }: Option.Option.Value<typeof bound>['subcommands'][number]) => Option.getOrElse(field.text, () => `${field.prefix}*${field.suffix}`);
             assert.deepStrictEqual(

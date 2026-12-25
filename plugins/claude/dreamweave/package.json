@@ -11,7 +11,7 @@
     },
     "devDependencies": {
         "@orama/stopwords": "catalog:",
-        "@rasm/claude-harness": "workspace:*",
+        "@rasm/claude-mods": "workspace:*",
         "@rasm/process": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",

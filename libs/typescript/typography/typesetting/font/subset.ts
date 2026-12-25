@@ -1,7 +1,8 @@
 import { Array, Context, Effect, Function, Option, Record, Schema, String, Struct } from 'effect';
 import { Buffer, shape } from 'harfbuzzjs';
 import source subsetModule from 'harfbuzzjs/engine/harfbuzz-subset.wasm';
-import { Subsetter } from 'harfbuzzjs/subset';
+import { SubsetFlags, SubsetSets } from 'harfbuzzjs/engine/types';
+import { Subsetter } from 'harfbuzzjs/subsetter';
 import { GeneralCategory, GeneralCategoryGroup, Script, ScriptWithExtensions } from 'icu';
 import { type Woff2Codec, createWoff2Codec } from 'woff2-codec';
 import { TypographyError } from '#/errors';
@@ -11,7 +12,7 @@ import { initial } from '#/style/initial';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const GLYPH_IDS = { renumber: Subsetter.Flag.DEFAULT, retain: Subsetter.Flag.RETAIN_GIDS } as const;
+const GLYPH_IDS = { renumber: SubsetFlags.DEFAULT, retain: SubsetFlags.RETAIN_GIDS } as const;
 const SHAPED = { substitution: ['morx', 'mort'], positioning: ['kerx', 'kern'] } as const;
 const CONTAINERS = { sfnt: (sfnt: Uint8Array) => sfnt, woff2: (sfnt: Uint8Array, codec: Woff2Codec): Uint8Array => codec.encode(sfnt).data } as const;
 const EXTENSIONS = new ScriptWithExtensions().asBorrowed;
@@ -42,12 +43,12 @@ class Subset extends Context.Service<Subset>()('@rasm/typography/font/subset', {
         const tables = new Set(face.font.face.tableTags());
         const sfnt = yield* Effect.scoped(
             Effect.gen(function* () {
-                const source = yield* owned(Effect.sync(() => subsetter.createFace(face.sfnt.data, face.sfnt.index)));
-                const input = yield* owned(Effect.fromOption(Option.fromUndefinedOr(subsetter.createInput()), () => TypographyError.of({ _tag: 'Unsupported' }, subject)));
-                const unicodes = input.set(Subsetter.Sets.UNICODE);
-                const glyphs = input.set(Subsetter.Sets.GLYPH_INDEX);
-                const features = input.set(Subsetter.Sets.LAYOUT_FEATURE_TAG);
-                const drops = input.set(Subsetter.Sets.DROP_TABLE_TAG);
+                const source = yield* Effect.acquireDisposable(Effect.sync(() => subsetter.createFace(face.sfnt.data, face.sfnt.index)));
+                const input = yield* Effect.acquireDisposable(Effect.fromOption(Option.fromUndefinedOr(subsetter.createInput()), () => TypographyError.of({ _tag: 'Unsupported' }, subject)));
+                const unicodes = input.set(SubsetSets.UNICODE);
+                const glyphs = input.set(SubsetSets.GLYPH_INDEX);
+                const features = input.set(SubsetSets.LAYOUT_FEATURE_TAG);
+                const drops = input.set(SubsetSets.DROP_TABLE_TAG);
                 const kept = Record.map(SHAPED, (tags) => tags.filter((tag) => tables.has(tag)));
                 const passed = Record.values(kept).flat();
                 Unicodes.match(plan.unicodes, {
@@ -83,7 +84,7 @@ class Subset extends Context.Service<Subset>()('@rasm/typography/font/subset', {
                     },
                 });
                 drops.delete(passed);
-                input.setFlags(GLYPH_IDS[plan.glyphIds] | (Array.isArrayNonEmpty(passed) ? Subsetter.Flag.RETAIN_GIDS | Subsetter.Flag.PASSTHROUGH_UNRECOGNIZED : Subsetter.Flag.DEFAULT));
+                input.setFlags(GLYPH_IDS[plan.glyphIds] | (Array.isArrayNonEmpty(passed) ? SubsetFlags.RETAIN_GIDS | SubsetFlags.PASSTHROUGH_UNRECOGNIZED : SubsetFlags.DEFAULT));
                 yield* Effect.forEach(
                     Record.toEntries(plan.axes),
                     ([tag, axis]) =>
@@ -140,10 +141,6 @@ class Subset extends Context.Service<Subset>()('@rasm/typography/font/subset', {
         );
     };
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const owned = <A extends { readonly destroy: () => void }>(acquire: Effect.Effect<A, TypographyError>) => Effect.acquireRelease(acquire, (held) => Effect.sync(held.destroy));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

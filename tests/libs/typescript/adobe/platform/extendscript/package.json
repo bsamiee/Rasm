@@ -8,11 +8,12 @@
         "@effect/vitest": "catalog:",
         "@rasm/extendscript": "workspace:*",
         "@rasm/object-model": "workspace:*",
-        "@rasm/search": "workspace:*",
         "@rasm/testing": "workspace:*",
+        "@rasm/testing-adobe": "workspace:*",
         "@types/node": "catalog:",
         "@vscode/debugprotocol": "catalog:",
         "effect": "catalog:",
+        "types-for-adobe": "catalog:",
         "vitest": "catalog:"
     }
 }

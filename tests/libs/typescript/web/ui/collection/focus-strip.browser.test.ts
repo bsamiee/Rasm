@@ -1,8 +1,8 @@
 import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/index.css';
 import { expect, it } from '@effect/vitest';
-import { Accessibility } from '@rasm/testing/web/accessibility';
 import { attachElement } from '@rasm/testing/web/attach-element';
+import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { FocusStrip } from '@rasm/web-ui/collection/focus-strip';
 import { Messages } from '@rasm/web-ui/messages';
 import { Effect, Schema } from 'effect';
@@ -44,17 +44,18 @@ const OpenTabs = Html.component({ name: 'OpenTabs', props: Schema.Struct({ local
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
-    { locale: 'en', orientation: 'horizontal', next: 'ArrowRight', edge: 'left', order: ['A', 'B', 'C'] },
-    { locale: 'fa', orientation: 'horizontal', next: 'ArrowLeft', edge: 'left', order: ['C', 'B', 'A'] },
-    { locale: 'fa', orientation: 'vertical', next: 'ArrowDown', edge: 'top', order: ['A', 'B', 'C'] },
+    { locale: 'en', orientation: 'horizontal', overflow: 'Next items', next: 'ArrowRight', edge: 'left', order: ['A', 'B', 'C'] },
+    { locale: 'fa', orientation: 'horizontal', overflow: 'موارد بعدی', next: 'ArrowLeft', edge: 'left', order: ['C', 'B', 'A'] },
+    { locale: 'fa', orientation: 'vertical', overflow: 'موارد بعدی', next: 'ArrowDown', edge: 'top', order: ['A', 'B', 'C'] },
 ] as const)(
     'lays a $orientation $locale strip out as $order by its $edge edge and selects the second tab on $next',
-    Effect.fnUntraced(function* ({ locale, orientation, next, edge, order }) {
+    Effect.fnUntraced(function* ({ locale, orientation, overflow, next, edge, order }) {
         yield* Effect.promise(() => page.viewport(1024, 720));
         const container = yield* attachElement('main');
         yield* BrowserHost.mountEffect(OpenTabs, { locale, orientation }, container, { head: false });
         yield* Effect.promise(() => expect.poll(() => ['A', 'B', 'C'].toSorted((one, other) => tab(one).element().getBoundingClientRect()[edge] - tab(other).element().getBoundingClientRect()[edge])).toStrictEqual(order));
-        yield* Accessibility.assert(container);
+
+        expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([{ rule: 'label-content-name-mismatch', outcome: 'incomplete', target: `button[aria-label="${overflow}"]`, reasons: ['Unable to determine if the visible text is part of the accessible name'] }]);
 
         yield* Effect.promise(() => userEvent.click(tab('A')));
         yield* Effect.promise(() => userEvent.keyboard(`{${next}}`));

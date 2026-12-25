@@ -1,9 +1,9 @@
-import { type Element, ElementShortcut } from '@rasm/macos-automation/interface/element';
+import { Shortcut } from '@rasm/macos-automation/interface/shortcut';
 import { Array, Filter, Option, Record, Schema, SchemaGetter } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const KEYS: Record.ReadonlyRecord<string, ElementShortcut['key']> = {
+const KEYS: Record.ReadonlyRecord<string, Shortcut['key']> = {
     'Up Arrow': 'up',
     'Down Arrow': 'down',
     'Left Arrow': 'left',
@@ -28,13 +28,13 @@ const KEYS: Record.ReadonlyRecord<string, ElementShortcut['key']> = {
     'Num -': 0x4e,
     'Num /': 0x4b,
 };
-const MODIFIERS: Record.ReadonlyRecord<string, typeof Element.Modifier.Type> = { Cmd: 'command', Shift: 'shift', Opt: 'option', Ctrl: 'control', Control: 'control' };
+const MODIFIERS: Record.ReadonlyRecord<string, typeof Shortcut.Modifier.Type> = { Cmd: 'command', Shift: 'shift', Opt: 'option', Ctrl: 'control', Control: 'control' };
 const SHORTCUT = new RegExp(`^(?<modifiers>(?:(?:${Record.keys(MODIFIERS).map(RegExp.escape).join('|')})\\+)*)(?:#Keyboard_)?(?<key>.+)$`, 'u');
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const ShortcutNotation: Schema.Codec<ElementShortcut, string> = Schema.String.pipe(
-    Schema.decodeTo(ElementShortcut, {
+const ShortcutNotation: Schema.Decoder<Shortcut> = Schema.String.pipe(
+    Schema.decodeTo(Shortcut, {
         decode: SchemaGetter.transform((text: string) => {
             const { modifiers = '', key = '' } = SHORTCUT.exec(text)?.groups ?? {};
             return {

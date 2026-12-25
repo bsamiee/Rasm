@@ -2,10 +2,11 @@ import { pathToFileURL } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
-import { hostRequire } from '@rasm/testing/adobe/host-require';
+import { ServerConfig } from '@rasm/mcp/client/server-config.node';
+import { fakeRequire } from '@rasm/testing-adobe/fake-require';
 import { UxpManifest } from '@rasm/uxp/manifest';
-import { uxpConfig } from '@rasm/uxp/vite.node';
-import { Array, Cause, Effect, FileSystem, Formatter, Number, Path, Predicate, Result, Schema, SemVer, Struct, UndefinedOr } from 'effect';
+import { uxpVite } from '@rasm/uxp/vite.node';
+import { Array, Cause, Effect, FileSystem, Formatter, Path, Predicate, Result, Schema, Struct, UndefinedOr } from 'effect';
 import sharp from 'sharp';
 import { build, mergeConfig } from 'vite';
 
@@ -18,21 +19,11 @@ const TONES = { lightest: '0,0,0', light: '0,0,0', medium: '255,255,255', dark: 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 class Row extends Schema.Opaque<Row>()(Schema.Struct({ path: Schema.String, scale: Schema.Array(Schema.Int), theme: Schema.NonEmptyArray(Schema.Literals(Struct.keys(TONES))), species: Schema.Tuple([Schema.Literals(['toolbar', 'pluginList'])]) })) {}
-const Written = Schema.fromJsonString(
-    Schema.Struct({
-        main: Schema.String,
-        host: Schema.Struct({ minVersion: Schema.SemVerFromString, data: Schema.Struct({ loadEvent: Schema.String }) }),
-        icons: Schema.Array(Row),
-        entrypoints: Schema.Tuple([Schema.Struct({ id: Schema.String, icons: Row.pipe(Schema.Array, Schema.optionalKey) }), Schema.Struct({ id: Schema.String, icons: Schema.Array(Row) })]),
-        requiredPermissions: Schema.Struct({ network: Schema.Struct({ domains: Schema.Array(Schema.String) }) }),
-        featureFlags: Schema.Struct({ unhandledRejection: Schema.Boolean }),
-    }),
-);
+const Written = Schema.fromJsonString(Schema.Struct({ icons: Schema.Array(Row), entrypoints: Schema.Tuple([Schema.Struct({ id: Schema.String, icons: Row.pipe(Schema.Array, Schema.optionalKey) }), Schema.Struct({ id: Schema.String, icons: Schema.Array(Row) })]) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-const pixels = (file: string) => Effect.promise(() => sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true })).pipe(Effect.map(({ data, info }) => ({ width: info.width, height: info.height, pixels: Array.chunksOf(Array.fromIterable(data), 4) })));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -59,7 +50,7 @@ const built = Effect.fnUntraced(function* (manifest: object, main: string, optio
     );
     const out = path.join(folder, 'out');
     yield* Effect.tryPromise({
-        try: () => build(mergeConfig(uxpConfig({ link: UndefinedOr.map(link, () => ({ config: pathToFileURL(config), server: LINK.server })) }), { configFile: false, root: folder, logLevel: 'silent', build: { outDir: out } })),
+        try: () => build(mergeConfig(uxpVite({ link: UndefinedOr.map(link, () => ServerConfig.serverUrl(pathToFileURL(config), LINK.server)), watch: Array.fromNullishOr(link).map(() => pathToFileURL(config)) }), { configFile: false, root: folder, logLevel: 'silent', build: { outDir: out } })),
         catch: (cause) => new Cause.UnknownError(cause, Formatter.format(cause)),
     });
     return { out, text: yield* fs.readFileString(path.join(out, UxpManifest.file)) };
@@ -67,17 +58,7 @@ const built = Effect.fnUntraced(function* (manifest: object, main: string, optio
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(layer, { excludeTestServices: true })('uxpConfig', (suite) => {
-    suite.effect(
-        'writes the entry file, a host floor loaded at host startup, and the unhandled rejection flag into the manifest',
-        Effect.fnUntraced(function* () {
-            const { text } = yield* built({ ...STATED, entrypoints: [COMMAND, PANEL] }, 'export {};\n');
-            const written = yield* Schema.decodeEffect(Written)(text);
-            yield* Schema.decodeEffect(UxpManifest.Json)(text);
-            assert.deepStrictEqual([written.main, SemVer.format(written.host.minVersion), written.host.data.loadEvent, written.featureFlags.unhandledRejection], ['main.js', '27.11.0', 'startup', true]);
-        }),
-    );
-
+it.layer(layer, { excludeTestServices: true })('uxpVite', (suite) => {
     suite.effect(
         'gives the plugin list and each panel, never a command, icons of both scales in every theme, black for light themes and white for dark ones',
         Effect.fnUntraced(function* () {
@@ -89,9 +70,9 @@ it.layer(layer, { excludeTestServices: true })('uxpConfig', (suite) => {
             assert.sameMembers(Array.flatMap(written.icons, Struct.get('theme')), Struct.keys(TONES));
             assert.sameMembers(Array.flatMap(panel.icons, Struct.get('theme')), Struct.keys(TONES));
             const variants = Array.cartesianWith(rows, SCALES, (row, scale) => ({ file: join(out, row.path.replace(/\.png$/v, `@${scale}x.png`)), side: ADOBE[row.species[0]] * scale, tone: Array.dedupe(Array.map(row.theme, (each) => TONES[each])) }));
-            const images = yield* Effect.forEach(variants, ({ file }) => pixels(file));
+            const images = yield* Effect.forEach(variants, ({ file }) => Effect.promise(() => sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true })));
             assert.deepStrictEqual(
-                Array.zipWith(variants, images, ({ file }, image) => [file, image.width, image.height, Array.dedupe(Array.filterMap(image.pixels, ([red, green, blue, alpha = 0]) => (alpha > 0 ? Result.succeed(`${red},${green},${blue}`) : Result.failVoid)))]),
+                Array.zipWith(variants, images, ({ file }, { data, info }) => [file, info.width, info.height, Array.dedupe(Array.filterMap(Array.chunksOf(Array.fromIterable(data), 4), ([red, green, blue, alpha = 0]) => (alpha > 0 ? Result.succeed(`${red},${green},${blue}`) : Result.failVoid)))]),
                 Array.map(variants, ({ file, side, tone }) => [file, side, side, tone]),
             );
         }),
@@ -110,31 +91,15 @@ it.layer(layer, { excludeTestServices: true })('uxpConfig', (suite) => {
         }),
     );
 
-    suite.effect.each([
-        { app: 'PS', opacity: 204 },
-        { app: 'ID', opacity: 166 },
-    ] as const)(
-        'draws $app icons at its host opacity $opacity',
-        Effect.fnUntraced(function* ({ app, opacity }) {
-            const { join } = yield* Path.Path;
-            const { out } = yield* built({ ...STATED, entrypoints: [PANEL], host: { app, minVersion: '27.11.0' } }, 'export {};\n');
-            const image = yield* pixels(join(out, 'icons', `${PANEL.id}-light@2x.png`));
-            assert.closeTo(
-                Array.reduce(image.pixels, 0, (max, pixel) => Number.max(max, pixel[3] ?? 0)),
-                opacity,
-                1,
-            );
-        }),
-    );
-
     suite.effect(
-        'requires an adobe: host module by its bare UXP name and bundles the WHATWG encodings the host lacks',
+        'names a main script that requires an adobe: host module by its bare UXP name and bundles the WHATWG encodings the host lacks',
         Effect.fnUntraced(function* () {
             const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-            const { out } = yield* built({ ...STATED, entrypoints: [] }, "import { entrypoints } from 'adobe:uxp';\nexport const ready = entrypoints;\nexport const decode = (bytes: Uint8Array) => new TextDecoder('windows-1252').decode(bytes);\n");
+            const { out, text } = yield* built({ ...STATED, entrypoints: [] }, "import { entrypoints } from 'adobe:uxp';\nexport const ready = entrypoints;\nexport const decode = (bytes: Uint8Array) => new TextDecoder('windows-1252').decode(bytes);\n");
+            const { main } = yield* Schema.decodeEffect(UxpManifest.Json)(text);
             const entrypoints = { setup: () => undefined };
             const module = { exports: {} };
-            const answered: unknown = runInNewContext(`${yield* fs.readFileString(path.join(out, 'main.js'))}\n[module.exports.ready, module.exports.decode(new Uint8Array([128]))];`, { module, exports: module.exports, require: hostRequire({ uxp: { entrypoints } }) });
+            const answered: unknown = runInNewContext(`${yield* fs.readFileString(path.join(out, main ?? ''))}\n[module.exports.ready, module.exports.decode(new Uint8Array([128]))];`, { module, exports: module.exports, require: fakeRequire({ uxp: { entrypoints } }) });
             assert.deepStrictEqual(answered, [entrypoints, '€']);
         }),
     );

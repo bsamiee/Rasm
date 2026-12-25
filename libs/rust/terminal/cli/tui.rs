@@ -3,7 +3,7 @@ use core::num::NonZero;
 use core::ops::ControlFlow;
 use core::time::Duration;
 use std::io::{self, IsTerminal as _};
-use std::process;
+use std::process::{ExitCode, Termination as _};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -20,14 +20,13 @@ use nonempty_collections::NEVec;
 use rasm_telemetry::process::Layer;
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use sysexits::ExitCode;
 use tokio::runtime::Builder;
 use tokio::task::JoinError;
 use tracing_log::AsLog as _;
 use tui_logger::TuiTracingSubscriberLayer;
 
 use self::session::Held;
-use crate::command::{self, Failure, Invocation};
+use crate::command::{self, Failure, Invocation, Signal};
 
 // --- [MODULES] -------------------------------------------------------------------------
 
@@ -100,7 +99,7 @@ pub enum ScreenError {
     Worker(#[source] JoinError),
 }
 
-impl From<ScreenError> for ExitCode {
+impl From<ScreenError> for sysexits::ExitCode {
     fn from(value: ScreenError) -> Self {
         match value {
             ScreenError::Terminal { source, .. } => source.into(),
@@ -111,6 +110,10 @@ impl From<ScreenError> for ExitCode {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+fn ended(signal: Option<Signal>) -> ExitCode { signal.map_or(ExitCode::SUCCESS, Signal::report) }
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 pub fn run<A, L, P, S>(
@@ -118,7 +121,7 @@ pub fn run<A, L, P, S>(
     layer: L,
     runtime: impl FnOnce(&A) -> Builder,
     start: impl AsyncFnOnce(Invocation<A>) -> Result<(P, S), NEVec<P::Error>> + Send + 'static,
-) -> process::ExitCode
+) -> ExitCode
 where
     A: CommandFactory + FromArgMatches + Send + 'static,
     L: Layer,
@@ -127,7 +130,7 @@ where
 {
     let held = Arc::new(Held::new(P::HISTORY, P::MODES));
     let subscriber = held.clone();
-    let interact = move |invocation: Invocation<A>, mut signals: BoxStream<'static, ()>| {
+    let interact = move |invocation: Invocation<A>, mut signals: BoxStream<'static, Signal>| {
         let styles = match AutoStream::choice(&io::stdout()) {
             ColorChoice::Never => Styles::plain(),
             ColorChoice::Auto | ColorChoice::AlwaysAnsi | ColorChoice::Always => invocation.styles.clone(),
@@ -137,7 +140,7 @@ where
         tui_logger::set_buffer_depth(P::HISTORY.get());
         match io::stdout().is_terminal().then(|| executor::block_on(select(Box::pin(start(invocation)), signals.next()))) {
             None => Err(NEVec::new(P::Error::from(ScreenError::Detached))),
-            Some(Either::Right(_)) => Ok(ExitCode::TempFail),
+            Some(Either::Right((signal, _))) => Ok(ended(signal)),
             Some(Either::Left((started, _))) => started.and_then(|(program, items)| held.interact(program, items, signals, &filter, level, styles)),
         }
     };

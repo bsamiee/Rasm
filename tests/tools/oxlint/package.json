@@ -1,0 +1,19 @@
+{
+    "name": "@rasm/test-oxlint",
+    "private": true,
+    "description": "Workspace Oxlint configuration over native, type-aware and plugin rules",
+    "type": "module",
+    "devDependencies": {
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "oxlint": "catalog:",
+        "vitest": "catalog:"
+    },
+    "nx": {
+        "targets": {
+            "test": {
+                "inputs": ["...", "{workspaceRoot}/oxlint.config.ts", { "input": "default", "projects": ["oxlint-plugin-taraz"] }]
+            }
+        }
+    }
+}

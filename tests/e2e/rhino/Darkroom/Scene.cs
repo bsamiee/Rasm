@@ -234,8 +234,6 @@ public static partial class Scene {
                     doc.AnimationProperties = animation;
                 }
 
-                using Rhino.FileIO.FileWriteOptions options = new() { UpdateDocumentPath = true, SuppressDialogBoxes = true };
-                Require(doc.WriteFile(scene, options), $"Rhino refused to save {scene}");
                 RhinoApp.Idle += Send;
             });
 
@@ -243,6 +241,7 @@ public static partial class Scene {
             RhinoApp.Idle -= Send;
             InHost(() => {
                 RhinoDoc doc = RhinoDoc.ActiveDoc ?? throw new InvalidOperationException("Missing saved scratch document");
+                Require(RhinoApp.RunScript(doc.RuntimeSerialNumber, $"_-SaveAs \"{scene}\"", echo: true), $"Rhino refused to save {scene}");
                 Require(File.Exists(scene) && !string.IsNullOrEmpty(doc.Path)
                     && string.Equals(Canonical(doc.Path), Canonical(scene), StringComparison.Ordinal), $"Rhino retained {doc.Path} after saving {scene}.");
                 ImageFile.Saved += ReadUnformed;

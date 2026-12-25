@@ -16,9 +16,9 @@
         aspect-ratio: 3 / 2;
         overflow: clip;
         cursor: pointer;
-        border: 1px solid var(--color-border);
+        border: 1px solid var(--color-separator-strong);
 
-        &[data-active] { border-color: var(--color-accent); }
+        &[data-active] { border-color: var(--color-accent-border); }
 
         img { inline-size: 100%; block-size: 100%; object-fit: cover; }
     }
@@ -31,5 +31,7 @@
         justify-content: center;
 
         > [role='group'] { display: flex; gap: var(--space-3xs); }
+
+        button { min-inline-size: 24px; min-block-size: 24px; }
     }
 }

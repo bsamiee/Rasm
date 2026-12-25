@@ -1,40 +1,36 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempDisposableSync } from 'node:fs';
-import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { extname, join } from 'node:path';
+import { copyFile, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { execPath } from 'node:process';
-import { pathToFileURL } from 'node:url';
 import { emitFiles } from '@rasm/vite/emit-files';
 import { singleExecutable } from '@rasm/vite/single-executable';
 import { Effect, Glob, Stream } from 'effect';
 import { Zip } from 'effect/encoding';
-import { build } from 'vite';
-import { assert, expect, it } from 'vitest';
+import { assert, expect } from 'vitest';
+import { test } from '#/project';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const test = it.extend('project', async ({}, { onCleanup }) => {
-    const folder = mkdtempDisposableSync(join(tmpdir(), 'rasm-vite-single-executable-'));
-    onCleanup(() => folder.remove());
-    await mkdir(join(folder.path, 'assets'));
-    await Promise.all([
-        writeFile(join(folder.path, 'package.json'), '{"name":"greeting","type":"module"}'),
-        writeFile(join(folder.path, 'main.js'), "import { readFileSync } from 'node:fs'; import { join } from 'node:path'; console.log(readFileSync(join(import.meta.dirname, 'assets/message.txt'), 'utf8'), readFileSync(join(import.meta.dirname, 'assets/icon[2].bin')).toString('hex'));"),
-        writeFile(join(folder.path, 'assets', 'message.txt'), 'a packaged message'),
-        writeFile(join(folder.path, 'assets', 'icon[2].bin'), Uint8Array.of(0, 128, 255)),
-        writeFile(join(folder.path, 'assets', 'icon2.bin'), Uint8Array.of(1, 2)),
-        writeFile(join(folder.path, 'assets', 'unreferenced.txt'), 'not packaged'),
-    ]);
-    return { root: folder.path, plugins: [singleExecutable('main.js', 'greeting'), emitFiles.plugin({ root: pathToFileURL(folder.path), include: ['assets/message.txt', Glob.escape('assets/icon[2].bin')], consumer: 'server' })] };
-});
+const FILES = {
+    'main.js': "import { readFileSync } from 'node:fs'; import { join } from 'node:path'; const { greet } = await import('./greet.js'); greet(readFileSync(join(import.meta.dirname, 'assets/message.txt'), 'utf8'), readFileSync(join(import.meta.dirname, 'assets/icon[2].bin')).toString('hex'));",
+    'greet.js': 'export const greet = (...words) => console.log(...words);',
+    'assets/message.txt': 'a packaged message',
+    'assets/icon[2].bin': Uint8Array.of(0, 128, 255),
+    'assets/icon2.bin': Uint8Array.of(1, 2),
+    'assets/unreferenced.txt': 'not packaged',
+};
+const PROGRAM = { entry: 'main.js', name: 'greeting' };
+const ASSETS = emitFiles({ files: { include: ['assets/message.txt', Glob.escape('assets/icon[2].bin')] }, consumer: 'server' });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-test('archives the source map and the files the entry reads beside it, and no other', async ({ project }) => {
-    const built = await build({ configFile: false, ...project, logLevel: 'silent', build: { write: false } });
-    assert('output' in built);
-    const archive = built.output.find(({ fileName }) => fileName === 'greeting.zip');
+test.for([
+    { stated: 'nothing', build: {}, packed: ['assets/icon[2].bin', 'assets/message.txt', 'greeting.mjs.map'] },
+    { stated: 'no source map', build: { sourcemap: false }, packed: ['assets/icon[2].bin', 'assets/message.txt'] },
+    { stated: 'a chunk per lazy import', build: { rolldownOptions: { output: { codeSplitting: true, chunkFileNames: '[name].js' } } }, packed: ['assets/icon[2].bin', 'assets/message.txt', 'greet.js', 'greet.js.map', 'greeting.mjs.map'] },
+])('archives the files its entry reads beside it, and no other, where the project states $stated', async ({ build, packed }, { project: { bundle } }) => {
+    const output = await bundle(FILES, { plugins: [singleExecutable(PROGRAM), ASSETS], build });
+    const archive = output.find(({ fileName }) => fileName === 'greeting.zip');
     assert(archive?.type === 'asset');
     assert(typeof archive.source !== 'string');
     const paths = await Stream.make(archive.source).pipe(
@@ -44,15 +40,27 @@ test('archives the source map and the files the entry reads beside it, and no ot
         Effect.runPromise,
     );
 
-    expect(paths.toSorted()).toStrictEqual(['assets/icon[2].bin', 'assets/message.txt', 'greeting.mjs.map']);
+    expect(paths).toStrictEqual(packed);
 });
 
-test('builds an executable that reads its packaged files far from the project', { timeout: 90_000 }, async ({ project }) => {
-    const executable = `greeting${extname(execPath)}`;
-    await build({ configFile: false, ...project, logLevel: 'silent' });
-    using elsewhere = mkdtempDisposableSync(join(tmpdir(), 'rasm-vite-single-executable-'));
-    await copyFile(join(project.root, 'dist', executable), join(elsewhere.path, executable));
-    await Promise.all([rm(join(project.root, 'assets'), { recursive: true }), rm(join(project.root, 'main.js'))]);
+test('refuses hidden source maps', async ({ project: { bundle } }) => {
+    await expect(bundle(FILES, { plugins: [singleExecutable(PROGRAM)], build: { sourcemap: 'hidden' } })).rejects.toThrow('sourcemap hidden');
+});
 
-    expect(execFileSync(join(elsewhere.path, executable), { cwd: elsewhere.path, encoding: 'utf-8', timeout: 15_000 }).trim()).toBe('a packaged message 0080ff');
+test('builds an executable from the Node named, finished by the given commands, that reads its packaged files far from the project', { timeout: 90_000 }, async ({ project: { top, root, add, bundle } }) => {
+    await add(FILES);
+    await writeFile(join(root, 'node.exe'), `#!/bin/sh\necho started > "$0.log"\nexec "${execPath}" "$@"\n`, { mode: 0o755 });
+    await bundle({}, { plugins: [singleExecutable({ ...PROGRAM, node: join(root, 'node.exe'), finish: [['chmod', '700']] }), ASSETS], build: { write: true, rolldownOptions: { output: { codeSplitting: true } } } });
+    const executable = join(root, 'dist', 'greeting.exe');
+    const elsewhere = join(top, 'greeting.exe');
+    const { mode } = await stat(executable);
+    const written = await readdir(join(root, 'dist'));
+    const log = await readFile(join(root, 'node.exe.log'), 'utf-8');
+    await copyFile(executable, elsewhere);
+    await rm(root, { recursive: true });
+
+    expect(log).toBe('started\n');
+    expect(written).toStrictEqual(['greeting.exe']);
+    expect(mode & 0o777).toBe(0o700);
+    expect(execFileSync(elsewhere, { cwd: top, encoding: 'utf-8', timeout: 15_000 }).trim()).toBe('a packaged message 0080ff');
 });

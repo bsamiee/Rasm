@@ -7,17 +7,19 @@ GitHub Actions applies cloud changes and publishes releases. Run checks and suit
 [Deploy](../.github/workflows/deploy.yml) applies cloud stacks from `main`.
 
 - Non-Markdown pushes, the daily run and manual applies share one queue. A new pending apply replaces the previous pending apply
-- Pushes compare with the latest successful push or scheduled deployment. A missing base or a force push that removed it selects every stack.
+- Pushes compare with the latest successful push or scheduled deployment. A missing base or a force push that removed it selects every stack
 - Runs that select no stack end after about a minute, the time the shell and the graph take
 - Scheduled and manual runs apply every stack. Only successful pushes and scheduled runs set the next comparison base
 - Daily runs copy new 1Password values to Doppler and GitHub, and restore declared settings changed by hand
 - Use `nx dry-run <project>` for a local preview
 - Runner labels come from repository variable `CI_RUNNERS`, which the infrastructure stack writes from the pinned Forge plan
 - When GitHub retires a label the variable holds, run `nx deploy @rasm/infra` locally
-- Infrastructure applies before the apps, which read its outputs. Tailscale repeats a webhook event for 24 hours, so a moved path loses none while its app deploys
+- Infrastructure applies before the apps, which read its outputs
+- Tailscale repeats a webhook event for 24 hours, so a path that moves loses none while its app deploys
 - `NX_ENABLED_PLUGINS` limits the graph to the plugins whose tools shell `deploy` holds
 - Google workload identity uses environment `deploy`
-- Daily runs push and pin flake package `generators`, which links each package code generation builds on Linux, as the Nix cache drops unpinned paths after 30 days
+- Daily runs push and pin flake package `generators`, which links each package code generation builds on Linux
+- Pins keep it in the Nix cache, which drops every other path after 30 days
 - Cloud previews and applies refresh provider state, and their log links the update in Pulumi Cloud
 
 ## [02]-[RELEASE]
@@ -39,11 +41,11 @@ GitHub environment `release` accepts `main`. Configure each publisher for the re
 
 - NuGet policy `Rasm release` belongs to `bsamiee` and allows new packages and versions from `bsamiee/Rasm`
 - `NuGet/login` exchanges GitHub identity for a one-hour key after packing. NuGet reads it from the publishing step alone
-- npm uses pnpm with direct publishing enabled on the trusted publisher. PyPI accepts a pending publisher for a new project
-- crates.io needs an initial Cargo publish before its trusted publisher can push updates
+- Trusted publishers of npm enable direct publishing, which pnpm uses. PyPI accepts a pending publisher for a new project
+- New crates need a first `cargo publish` before their trusted publisher on crates.io can push updates
 - Chrome takes a Google access token. Use `nx deploy <project>` to create a store listing and commit its item ID before release
 - Blender Extensions and Yak read tokens from Doppler through GitHub
-- macOS runners import Apple Development and Developer ID certificates, notarize releases and publish configured Sparkle feeds
+- Runners on macOS import Apple Development and Developer ID certificates, notarize releases and publish configured Sparkle feeds
 - Unreal plug-ins need an installed engine and a host project. Nx packs a Fab archive per engine on that host
 
 ### [02.2]-[INSTALLATION]
@@ -52,7 +54,8 @@ Quit all running Rhino instances before `nx install <plug-in>`, then reopen Rhin
 
 ## [03]-[RUNNERS]
 
-- Jobs run on GitHub's Linux and macOS runners. Forge's [Nix action](https://github.com/bsamiee/Parametric_Forge/blob/main/.github/actions/nix-env/action.yml) installs Nix, and `defaults.run.shell` runs each step in the workflow's flake shell. The template opens with `bash`, the shell Arbitre hands to ShellCheck
+- Jobs run on GitHub's Linux and macOS runners, where Forge's `nix-env` action installs Nix
+- `defaults.run.shell` runs each step in the workflow's flake shell, and its template opens with `bash`, the shell Arbitre hands to ShellCheck
 - Deploy reads and writes the Nx task cache, and Release builds without it
 - Run native, browser, Blender, and Rhino suites through `nx test` and `nx test-host` in the environment each suite declares
 

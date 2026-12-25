@@ -100,11 +100,13 @@ Object.assign(workerThreads, {
     },
 });
 
+const separators = import.meta.resolve('#/separators');
 const pendingImports = new Map<string, { readonly specifier: string; readonly at: string }>();
 registerHooks({
     resolve: (specifier, context, nextResolve) => {
-        const resolved = nextResolve(specifier, context);
-        pendingImports.set(resolved.url, { specifier, at: context.parentURL ?? '' });
+        const at = context.parentURL ?? '';
+        const resolved = specifier === 'node:path' && ownedBy(owners, at) ? nextResolve(separators, context) : nextResolve(specifier, context);
+        pendingImports.set(resolved.url, { specifier, at });
         return resolved;
     },
     load: (url, context, nextLoad) => {

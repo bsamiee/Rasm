@@ -61,7 +61,7 @@ const ActionMenu = {
                                           .positioner(h.div)
                                           .children(
                                               menu
-                                                  .popup(h.div.attr('data-surface', 'elevated'))
+                                                  .popup(h.div.attrs({ 'data-presence': '', 'data-surface': 'elevated' }))
                                                   .children(
                                                       entries.map((entry) =>
                                                           menu

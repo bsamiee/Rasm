@@ -56,15 +56,15 @@ class Carapace extends Schema.Opaque<Carapace>()(Schema.Struct({ version: Schema
     static readonly installed = Effect.all({ version: Effect.map(Carapace.#run(['--version']), (version) => version.trim()), completers: Effect.flatMap(Carapace.#run(['--list']), Schema.decodeEffect(Schema.fromJsonString(Carapace.fields.completers))) }, { concurrency: 'unbounded' }).pipe(
         Effect.asSome,
         Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeedNone),
-        Effect.mapError(ShellError.from({ _tag: 'Host' }, CommandLine.display(['carapace', '--version', '--list']))),
+        Effect.mapError(ShellError.from({ _tag: 'Unavailable' }, CommandLine.display(['carapace', '--version', '--list']))),
     );
 
     static readonly describe = (program: string) =>
-        Carapace.#run([program, 'export'], { XDG_CONFIG_HOME: '/' }).pipe(Effect.flatMap(flow(String.trim, Option.liftPredicate(String.isNonEmpty), Option.map(decodeExport), Effect.transposeOption)), Effect.mapError(ShellError.from({ _tag: 'Host' }, CommandLine.display(['carapace', program, 'export']))));
+        Carapace.#run([program, 'export'], { XDG_CONFIG_HOME: '/' }).pipe(Effect.flatMap(flow(String.trim, Option.liftPredicate(String.isNonEmpty), Option.map(decodeExport), Effect.transposeOption)), Effect.mapError(ShellError.from({ _tag: 'Unavailable' }, CommandLine.display(['carapace', program, 'export']))));
 
-    static readonly personal = (variants: Carapace['completers'][string]) =>
+    static readonly userSpecs = (variants: Carapace['completers'][string]) =>
         Effect.forEach(Array.dedupe(variants.flatMap(({ overlay, spec }) => [...Array.fromNullishOr(spec), ...Array.fromNullishOr(overlay)])), (at) =>
-            FileSystem.FileSystem.use((fs) => fs.readFileString(at)).pipe(Effect.flatMap(flow(Yaml.parse, Effect.fromResult)), Effect.flatMap(decodeSpec), Effect.mapError(ShellError.from({ _tag: 'Host' }, at))),
+            FileSystem.FileSystem.use((fs) => fs.readFileString(at)).pipe(Effect.flatMap(flow(Yaml.parse, Effect.fromResult)), Effect.flatMap(decodeSpec), Effect.mapError(ShellError.from({ _tag: 'Unavailable' }, at))),
         );
 
     static readonly groups = ({ completers }: Carapace): readonly string[] =>

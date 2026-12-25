@@ -165,10 +165,12 @@ nonisolated final class StreamContext: Sendable {
     init(_ continuation: AsyncStream<[UInt8]>.Continuation) {
         unsafe context = Unmanaged.passRetained(StreamContext(continuation)).toOpaque()
         unsafe data = { context, base, count in
-            _ = unsafe context.map { unsafe Unmanaged<StreamContext>.fromOpaque($0).takeUnretainedValue().continuation.yield(Array(UnsafeBufferPointer(start: base, count: count))) }
+            let stream = unsafe context.map { unsafe Unmanaged<StreamContext>.fromOpaque($0).takeUnretainedValue() }
+            unsafe stream?.continuation.yield(Array(UnsafeBufferPointer(start: base, count: count)))
         }
         unsafe finish = { context in
-            _ = unsafe context.map { unsafe Unmanaged<StreamContext>.fromOpaque($0).takeRetainedValue().continuation.finish() }
+            let stream = unsafe context.map { unsafe Unmanaged<StreamContext>.fromOpaque($0).takeRetainedValue() }
+            stream?.continuation.finish()
         }
     }
 }

@@ -30,7 +30,7 @@ const openSolution = Effect.fnUntraced(function* (root: string, compiler: string
                 ),
                 (parsed) => {
                     const next = Array.dedupe(parsed.flatMap(Struct.get('references'))).filter((path) => !seen.has(path));
-                    return [parsed, Option.liftPredicate({ paths: next, seen: seen.union(new Set(next)) }, () => Array.isReadonlyArrayNonEmpty(next))] as const;
+                    return [parsed, Array.isReadonlyArrayNonEmpty(next) ? Option.some({ paths: next, seen: seen.union(new Set(next)) }) : Option.none()] as const;
                 },
             ),
         ),

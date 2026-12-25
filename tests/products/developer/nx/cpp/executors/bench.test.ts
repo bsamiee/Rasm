@@ -58,7 +58,7 @@ int main(int count, char** words) {
             readFileSync(log, 'utf-8')
                 .split('\n')
                 .filter((line) => line.includes('run-many')),
-        published: () => Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(readFileSync(join(fileWorkspace.root, outputDir, 'kernels.suite.json'), 'utf-8')),
+        published: () => Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(readFileSync(join(fileWorkspace.root, outputDir ?? '', 'kernels.bench.json'), 'utf-8')),
     };
 });
 
@@ -66,15 +66,12 @@ int main(int count, char** words) {
 
 describe('bench executor', () => {
     it('builds the merge base through the bench task graph and lets a head matching it pass', async ({ measured }) => {
-        const comparisons: unknown = expect.arrayContaining([
-            expect.objectContaining({ benchmark: 'BM_Kernel', metric: 'wall_ns', baselineMedian: 1000, candidateMedian: 1000, status: 'unchanged' }),
-            expect.objectContaining({ benchmark: 'BM_Kernel', metric: 'alloc_count', baselineMedian: 0, candidateMedian: 0, status: 'unchanged' }),
-        ]);
+        const rows: unknown = expect.arrayContaining([expect.objectContaining({ benchmark: 'BM_Kernel', metric: 'wall_ns', baseMedian: 1000, headMedian: 1000, status: 'unchanged' }), expect.objectContaining({ benchmark: 'BM_Kernel', metric: 'alloc_count', baseMedian: 0, headMedian: 0, status: 'unchanged' })]);
 
         await expect(measured.run()).resolves.toStrictEqual({ success: true });
 
         expect(measured.restored()).toStrictEqual(['nx run-many --targets=build --projects=kernels --configuration=release']);
-        expect(measured.published()).toMatchObject({ comparisons });
+        expect(measured.published()).toMatchObject({ rows });
     });
 
     it.for([

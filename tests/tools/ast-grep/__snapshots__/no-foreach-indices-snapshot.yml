@@ -1,0 +1,110 @@
+id: no-foreach-indices
+snapshots:
+    'ForEach(0..<items.count, id: \.self) { index in Row(items[index]) }':
+        labels:
+            - source: 'ForEach(0..<items.count, id: \.self) { index in Row(items[index]) }'
+              style: primary
+              start: 0
+              end: 67
+            - source: ForEach
+              style: secondary
+              start: 0
+              end: 7
+            - source: 0..<items.count
+              style: secondary
+              start: 8
+              end: 23
+            - source: 0..<items.count
+              style: secondary
+              start: 8
+              end: 23
+            - source: '(0..<items.count, id: \.self)'
+              style: secondary
+              start: 7
+              end: 36
+            - source: '(0..<items.count, id: \.self) { index in Row(items[index]) }'
+              style: secondary
+              start: 7
+              end: 67
+            - source: index
+              style: secondary
+              start: 39
+              end: 44
+            - source: index
+              style: secondary
+              start: 39
+              end: 44
+            - source: index
+              style: secondary
+              start: 58
+              end: 63
+            - source: index
+              style: secondary
+              start: 58
+              end: 63
+            - source: '[index]'
+              style: secondary
+              start: 57
+              end: 64
+            - source: '{ index in Row(items[index]) }'
+              style: secondary
+              start: 37
+              end: 67
+            - source: '(0..<items.count, id: \.self) { index in Row(items[index]) }'
+              style: secondary
+              start: 7
+              end: 67
+    'ForEach(items.indices, id: \.self) { index in Row(items[index]) }':
+        labels:
+            - source: 'ForEach(items.indices, id: \.self) { index in Row(items[index]) }'
+              style: primary
+              start: 0
+              end: 65
+            - source: ForEach
+              style: secondary
+              start: 0
+              end: 7
+            - source: items.indices
+              style: secondary
+              start: 8
+              end: 21
+            - source: items.indices
+              style: secondary
+              start: 8
+              end: 21
+            - source: '(items.indices, id: \.self)'
+              style: secondary
+              start: 7
+              end: 34
+            - source: '(items.indices, id: \.self) { index in Row(items[index]) }'
+              style: secondary
+              start: 7
+              end: 65
+            - source: index
+              style: secondary
+              start: 37
+              end: 42
+            - source: index
+              style: secondary
+              start: 37
+              end: 42
+            - source: index
+              style: secondary
+              start: 56
+              end: 61
+            - source: index
+              style: secondary
+              start: 56
+              end: 61
+            - source: '[index]'
+              style: secondary
+              start: 55
+              end: 62
+            - source: '{ index in Row(items[index]) }'
+              style: secondary
+              start: 35
+              end: 65
+            - source: '(items.indices, id: \.self) { index in Row(items[index]) }'
+              style: secondary
+              start: 7
+              end: 65

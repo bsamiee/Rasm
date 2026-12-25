@@ -72,6 +72,16 @@ describe(Stroke, () => {
         );
     });
 
+    it('fits a whole number of dashes to each side, half a dash on either side of a corner', () => {
+        const stroke = Stroke.make({ pattern: Stroke.Dash.cases.Dashed.make({ array: [6, 4], offset: 1, alignment: 'corners' }) });
+        assert.deepStrictEqual(stroke.dash(Path.fromPolygons([[Point.zero, Point.of(20, 0), Point.of(20, 10)]], false)).toPolygons(), [
+            [Point.zero, Point.of(3, 0)],
+            [Point.of(7, 0), Point.of(13, 0)],
+            [Point.of(17, 0), Point.of(20, 0), Point.of(20, 3)],
+            [Point.of(20, 7), Point.of(20, 10)],
+        ]);
+    });
+
     it('widens a line along its profile', () => {
         const outline = TAPERED.outline(LINE);
         assert.deepStrictEqual(

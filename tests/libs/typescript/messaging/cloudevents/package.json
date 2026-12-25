@@ -4,6 +4,7 @@
     "description": "@rasm/cloudevents conformance and interoperability suites",
     "type": "module",
     "devDependencies": {
+        "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
         "@rasm/cloudevents": "workspace:*",
         "@types/node": "catalog:",

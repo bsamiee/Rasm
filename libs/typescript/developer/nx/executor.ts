@@ -1,7 +1,7 @@
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
-import type { ExecutorContext, ProjectGraphProjectNode, TaskGraph } from '@nx/devkit';
+import { type ExecutorContext, hashArray, type ProjectGraphProjectNode, type TaskGraph } from '@nx/devkit';
 import { type BatchExecutorTaskResult, createTaskId } from '@nx/devkit/internal';
-import { Array, Cause, Config, Console, Effect, type Layer, Option, Predicate, Pull, Record, Result, Schema, SchemaAST, Stream, String, Struct } from 'effect';
+import { Array, Cause, Config, Console, Effect, flow, Function, type Layer, Option, Predicate, Pull, Record, Result, Schema, SchemaAST, Stream, String, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 import type { Launch } from '#/launch';
 import { Runtime } from '#/runtime';
@@ -10,7 +10,10 @@ import { NxWorkspace } from '#/workspace';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type ExecutorOptions = Schema.Decoder<object> & { readonly fields: Record.ReadonlyRecord<string, Schema.Top> };
-type Launched = { readonly spawner: ChildProcessSpawner.ChildProcessSpawner['Service']; readonly seed: number | undefined; readonly channels: readonly string[] | undefined };
+
+const Positive = Schema.Int.check(Schema.isGreaterThan(0));
+const Shard = Schema.Struct({ shard: Schema.TemplateLiteralParser([Positive, '/', Positive]).pipe(Schema.withDecodingDefaultKey(Effect.succeed('1/1'))) });
+type Launched = { readonly spawner: ChildProcessSpawner.ChildProcessSpawner['Service']; readonly seed: number | undefined; readonly channels: readonly string[] | undefined } & typeof Shard.Type;
 type TaskContext = ExecutorContext & { readonly launch?: Launched };
 type Stated = { readonly id: string; readonly name: string; readonly target: string; readonly configuration: string | undefined };
 
@@ -22,6 +25,7 @@ type RunState = typeof Run.Type;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeRun = Schema.decodeUnknownEffect(Run);
+const decodeShard = Schema.decodeUnknownResult(Shard);
 const decodePolicy = Schema.decodeUnknownOption(Schema.Struct({ module: Schema.NonEmptyString, sampling: Schema.optionalKey(Schema.Unknown) }));
 
 const isBooleanAst = (ast: SchemaAST.AST): boolean =>
@@ -37,26 +41,31 @@ const decodeOptions = <S extends ExecutorOptions>(options: S) => {
     const decode = Schema.decodeUnknownEffect(options);
     const flags = Record.fromEntries(Record.toEntries(options.fields).flatMap(([k, s]) => [k, String.kebabCase(k)].map((name) => [name, { type: isBooleanAst(SchemaAST.toEncoded(s.ast)) ? ('boolean' as const) : ('string' as const) }] as const)));
     return Effect.fnUntraced(function* (raw: unknown, context: TaskContext, { id, name, target }: Stated) {
-        const [stated, base, project, spawner] = yield* Effect.all([decode(raw), decodeRun(raw), Effect.fromNullishOr(context.projectGraph.nodes[name]), ChildProcessSpawner.ChildProcessSpawner]);
+        const [stated, base, shard, project, spawner] = yield* Effect.all([decode(raw), decodeRun(raw), Effect.fromResult(decodeShard(raw)), Effect.fromNullishOr(context.projectGraph.nodes[name]), ChildProcessSpawner.ChildProcessSpawner]);
         const policy = Option.filter(decodePolicy(project.data.targets?.[target]?.metadata?.['launch']), () => context.launch === undefined);
-        const own: ParseArgsOptionsConfig = { ...flags, ...(Option.exists(policy, ({ sampling }) => sampling !== undefined) && { seed: { type: 'string' } }) };
+        const own: ParseArgsOptionsConfig = { ...flags, shard: { type: 'string' }, ...(Option.exists(policy, ({ sampling }) => sampling !== undefined) && { seed: { type: 'string' } }) };
         const { tokens, values } = parseArgs({ args: [...base.__unparsed__], options: own, strict: false, allowNegative: true, tokens: true });
         const taken = new Set(tokens.flatMap((token) => (token.kind === 'option' && Object.hasOwn(own, token.name) ? Array.range(token.index, token.index + Number(token.inlineValue === false)) : [])));
         const { sampled, ...launch } = yield* Option.match(policy, {
             onNone: () => Effect.succeed({ spawner, seed: undefined, channels: undefined, ...context.launch, sampled: Array.empty<string>() }),
             onSome: ({ module }) => Effect.promise((): Promise<{ readonly Launch: typeof Launch }> => import(module)).pipe(Effect.flatMap((loaded) => loaded.Launch.prepare({ id, target, project, context, seed: (Predicate.hasProperty(raw, 'seed') ? raw.seed : undefined) ?? values['seed'] }))),
         });
-        return { project, launch, options: { ...stated, __unparsed__: [...sampled, ...base.__unparsed__.filter((_, index) => !taken.has(index))] } };
+        return { project, launch: { ...launch, ...shard }, options: { ...stated, __unparsed__: [...sampled, ...base.__unparsed__.filter((_, index) => !taken.has(index))] } };
     });
 };
 
-const end = ({ projectGraph }: Pick<ExecutorContext, 'projectGraph'>, graph: TaskGraph | undefined, stated: Stated) => {
+const end = ({ projectGraph }: Pick<ExecutorContext, 'projectGraph'>, graph: TaskGraph | undefined, stated: Stated, raw: unknown, isSharded: Predicate.Predicate<unknown>) => {
     const placed = (project: string, target: string, configuration?: string) => NxWorkspace.runs(projectGraph.nodes[project]?.data.targets?.[target]?.metadata, configuration);
     const { on, systems } = placed(stated.name, stated.target, stated.configuration);
     const depended = new Set([graph?.dependencies ?? {}, graph?.continuousDependencies ?? {}].flatMap((edges) => Record.values(edges).flat().map(Struct.get('id'))));
     const requested = Array.match(Record.values(graph?.tasks ?? {}), { onEmpty: () => [{ project: stated.name, target: stated.target, configuration: stated.configuration }], onNonEmpty: (tasks) => tasks.filter(({ id }) => !depended.has(id)).map(Struct.get('target')) });
     const result: BatchExecutorTaskResult['result'] = { success: !requested.every(({ project, target, configuration }) => placed(project, target, configuration).on === 'none'), terminalOutput: `row: ${stated.id}\nruns on: ${systems.join(', ')}\n` };
-    return on === 'own' ? Option.none() : Option.some(result);
+    const apart = Result.getSuccess(decodeShard(raw)).pipe(
+        Option.map(({ shard: [index, , count] }) => ({ index, count, whole: 1 + Number(BigInt(hashArray([stated.id])) % BigInt(count)) })),
+        Option.filter(({ index, whole }) => whole !== index && !isSharded(raw)),
+        Option.map(({ whole, count }): typeof result => ({ success: true, terminalOutput: `row: ${stated.id}\nruns on shard: ${whole}/${count}\n` })),
+    );
+    return on === 'own' ? apart : Option.some(result);
 };
 
 const host = (root: string, metadata: unknown) => {
@@ -119,7 +128,7 @@ const executor = Object.assign(
                     const { configurationName, projectName = '' } = context;
                     const target = yield* Effect.fromNullishOr(context.targetName);
                     const stated = { id: createTaskId(projectName, target, configurationName), name: projectName, target, configuration: configurationName };
-                    return yield* Option.match(end(context, context.taskGraph, stated), { onNone: () => perform(raw, context, stated), onSome: ({ success, terminalOutput }) => Effect.as(Console.log(terminalOutput), { success }) });
+                    return yield* Option.match(end(context, context.taskGraph, stated, raw, Function.constFalse), { onNone: () => perform(raw, context, stated), onSome: ({ success, terminalOutput }) => Effect.as(Console.log(terminalOutput), { success }) });
                 },
                 (effect) => Runtime(effect),
             ),
@@ -133,8 +142,10 @@ const executor = Object.assign(
                 tasks: readonly { readonly id: string; readonly target: string; readonly options: S['Type'] & RunState; readonly project: ProjectGraphProjectNode; readonly launch: Launched }[],
                 context: ExecutorContext & { readonly parallel: number },
             ) => Stream.Stream<BatchExecutorTaskResult, Error | readonly Error[], Layer.Success<typeof Runtime.layer>>,
+            isSharded: Predicate.Predicate<S['Type']> = Function.constFalse,
         ) => {
             const decode = decodeOptions(options);
+            const sharded = flow(Schema.decodeUnknownOption(options), Option.exists(isSharded));
             return Object.assign(
                 (...call: readonly [raw: unknown, context: TaskContext] | readonly [graph: TaskGraph, raw: Record.ReadonlyRecord<string, unknown>, overrides: unknown, context: ExecutorContext]) => {
                     const singleTask = call.length === 2;
@@ -144,7 +155,7 @@ const executor = Object.assign(
                         call.length === 2
                             ? [{ id: createTaskId(projectName, targetName, configurationName), name: projectName, target: targetName, configuration: configurationName, raw: call[0] }]
                             : Record.values(call[0].tasks).map(({ id, target: { project, target, configuration } }) => ({ id, name: project, target, configuration, raw: call[1][id] }));
-                    const [running, kept] = Array.partition(stated, (task) => Option.match(end(context, call.length === 2 ? context.taskGraph : call[3].taskGraph, task), { onNone: () => Result.succeed(task), onSome: (result) => Result.fail({ task: task.id, result }) }));
+                    const [running, kept] = Array.partition(stated, (task) => Option.match(end(context, call.length === 2 ? context.taskGraph : call[3].taskGraph, task, task.raw, sharded), { onNone: () => Result.succeed(task), onSome: (result) => Result.fail({ task: task.id, result }) }));
                     return Effect.forEach(running, ({ raw, ...task }) => Effect.map(decode(raw, context, task), (decoded) => ({ ...Struct.pick(task, ['id', 'target']), ...decoded })), { concurrency: 'unbounded' })
                         .pipe(
                             Effect.map(

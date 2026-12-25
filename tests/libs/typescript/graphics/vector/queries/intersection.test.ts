@@ -2,6 +2,7 @@ import { assert, describe, it } from '@effect/vitest';
 import { Path } from '@rasm/vector/path';
 import { Point } from '@rasm/vector/primitives/point';
 import { Intersection } from '@rasm/vector/queries/intersection';
+import { Number } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -16,6 +17,18 @@ describe(Intersection, () => {
         { meeting: 'nothing for lines apart', a: line(0, 0, 10, 0), b: line(0, 20, 10, 20), found: [] },
     ] as const)('finds $meeting', ({ a, b, found }) => {
         assert.deepStrictEqual(Intersection.between(a, b), found);
+    });
+
+    it.each([
+        { passing: 'the corners of a square', a: line(-5, -5, 15, 15), b: Path.fromPolygons([[Point.zero, Point.of(10, 0), Point.of(10, 10), Point.of(0, 10)]]), points: [Point.zero, Point.of(10, 10)] },
+        { passing: 'the joints of a circle', a: line(-20, 0, 20, 0), b: Path.fromShape({ _tag: 'Circle', cx: 0, cy: 0, r: 10 }), points: [Point.of(-10, 0), Point.of(10, 0)] },
+        { passing: 'a bend at its own bend', a: Path.fromPolygons([[Point.of(-5, 5), Point.zero, Point.of(5, 5)]], false), b: Path.fromPolygons([[Point.of(-5, -5), Point.zero, Point.of(5, -5)]], false), points: [Point.zero] },
+    ])('meets $passing once each', ({ a, b, points }) => {
+        const met = Intersection.between(a, b).filter(Intersection.isAnyOf(['Crossing', 'Endpoint']));
+        assert.deepStrictEqual(
+            met.map(({ point }) => Point.of(Number.round(point.x, 9), Number.round(point.y, 9))),
+            points,
+        );
     });
 
     it('finds both ends of a run two lines share', () => {

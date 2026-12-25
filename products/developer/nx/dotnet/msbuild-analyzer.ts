@@ -8,6 +8,7 @@ import { Runtime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { spawn } from '@rasm/process/child/spawn';
+import { ExitError } from '@rasm/process/errors';
 import { Boolean, Cache, Config, Effect, FileSystem, Iterable, Option, Schema, Stream, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import { sharedDataDirectory } from 'nx/src/utils/cache-directory';
@@ -24,7 +25,7 @@ const sdkVersions = Cache.make({ lookup: (cwd: string) => Effect.map(run(['dotne
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Variables = Schema.Struct({ NX_DOTNET_MAX_CPU_COUNT: Schema.OptionFromOptionalKey(Schema.Int.check(Schema.isGreaterThan(0))), ROSLYN_CACHE_PATH: Schema.OptionFromOptionalKey(Schema.NonEmptyString) });
+const Variables = Schema.Struct({ NX_DOTNET_MAX_CPU_COUNT: Schema.OptionFromOptionalKey(Schema.Int.check(Schema.isGreaterThan(0))) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -53,7 +54,7 @@ const locate = Effect.fnUntraced(function* (workspaceRoot: string) {
         const publish = Effect.gen(function* () {
             const stage = yield* fs.makeTempDirectoryScoped({ directory: store });
             const output = join(stage, 'publish');
-            yield* run([dotnet, 'publish', PROJECT, '--artifacts-path', join(stage, 'artifacts'), '--output', output, ...options], { cwd, env: ENVIRONMENT });
+            yield* run([dotnet, 'publish', PROJECT, '--artifacts-path', join(stage, 'artifacts'), '--output', output, '-consoleLoggerParameters:ErrorsOnly;NoSummary', ...options], { cwd, env: ENVIRONMENT }).pipe(Effect.catchTag('ExitError', (failed) => ExitError.of({ ...failed, stderr: failed.stdout })));
             yield* fs.rename(output, directory);
         });
         yield* Runtime.hold(`${directory}.lock`).pipe(Effect.andThen(Effect.when(publish, absent)), Effect.when(absent));
@@ -66,7 +67,6 @@ const MsbuildAnalyzer = {
     environment: ENVIRONMENT,
     variables: Struct.keys(Variables.fields),
     maxCpuCount: Config.schema(Variables).pipe(Config.option, Config.map(Option.flatMap(Struct.get('NX_DOTNET_MAX_CPU_COUNT')))),
-    compilerCache: Config.schema(Variables).pipe(Config.option, Config.map(Option.flatMap(Struct.get('ROSLYN_CACHE_PATH')))),
     encode: (element: Xml.Element) => Stream.fromIterable(Xml.toEvents(element)).pipe(Stream.pipeThroughChannel(Xml.encodeString()), Stream.mkString),
     escape: (text: string) => text.replaceAll(/[$%'\(\)*;?@]/gv, (character) => `%${character.charCodeAt(0).toString(16)}`),
     settings,
@@ -83,7 +83,7 @@ const MsbuildAnalyzer = {
             ),
             Effect.flatMap(Effect.transposeOption),
             Effect.scoped,
-            Effect.when(Config.withDefault(Config.Boolean('UseSharedCompilation'), true)),
+            Effect.when(Config.map(Config.all([Config.withDefault(Config.Boolean('UseSharedCompilation'), true), Config.option(Config.NonEmptyString('SharedCompilationId'))]), ([shared, stated]) => shared && Option.isNone(stated))),
             Effect.map(Option.flatten),
         ),
     locate,

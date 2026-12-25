@@ -1,16 +1,17 @@
 {
     "name": "@rasm/test-hooks",
     "private": true,
-    "description": "@rasm/hooks Node bundle tests for webhook signatures, repeated deliveries, and SQLite queue processing",
+    "description": "@rasm/hooks tests of its built Node server and Worker for webhook signatures, repeated deliveries, and queue processing",
     "type": "module",
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
-        "@rasm/database": "workspace:*",
+        "@rasm/hooks": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@rasm/web-hosting": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
+        "miniflare": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:"
     },

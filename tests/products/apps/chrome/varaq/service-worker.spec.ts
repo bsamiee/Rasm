@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { expect } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import type { ChromeExtension } from '@rasm/testing/playwright/chrome-extension';
 import { SwitcherPage } from '#/switcher-page';
 
@@ -26,16 +26,17 @@ it('selects the previous tab on the first press after its service worker stopped
 
 (
     [
-        { worker: 'stopped', prepare: (extension: ChromeExtension) => extension.stop() },
-        { worker: 'running', prepare: (extension: ChromeExtension) => extension.liveWorker() },
+        { when: 'after its service worker stopped', prepare: ({ extension }: { readonly extension: ChromeExtension }) => extension.stop() },
+        { when: 'while its service worker runs', prepare: ({ extension }: { readonly extension: ChromeExtension }) => extension.liveWorker() },
+        { when: 'after the page loads again', prepare: ({ page }: { readonly page: Page }) => page.reload() },
     ] as const
-).forEach(({ worker, prepare }) =>
-    it(`opens the panel latched on the previous tab on a toolbar press while its service worker is ${worker}`, async ({ page, extension, switcher }) => {
+).forEach(({ when, prepare }) =>
+    it(`opens the panel latched on the previous tab on a toolbar press ${when}`, async ({ page, extension, switcher }) => {
         await switcher.site('https://wake.test/', 'Wake');
         await switcher.open();
         await switcher.act();
         await switcher.dismiss();
-        await prepare(extension);
+        await prepare({ page, extension });
 
         await extension.act(page);
 
@@ -137,13 +138,18 @@ it('switches to the next tab in recent order without drawing the panel when the 
     }),
 );
 
-(['chrome://version/', 'chrome://settings/'] as const).forEach((url) =>
-    it(`opens the latched popup listing the other tabs from ${url}, which takes no content script`, async ({ page, switcher }) => {
+(
+    [
+        { trigger: 'the toolbar button', press: (extension: ChromeExtension, page: Page) => extension.act(page) },
+        { trigger: 'the shortcut', press: (extension: ChromeExtension, page: Page) => extension.command('cycle-forward', page) },
+    ] as const
+).forEach(({ trigger, press }) =>
+    it(`opens the latched popup listing the other tabs on ${trigger} over a page Chrome keeps from extensions`, async ({ page, extension, switcher }) => {
         await switcher.site('https://open.test/', 'Open');
-        await page.goto(url);
+        await page.goto('chrome://version/');
         await page.bringToFront();
 
-        const popup = await switcher.popup();
+        const popup = await switcher.popup(() => press(extension, page));
 
         await expect(popup.locator('.monolith')).toHaveAttribute('data-mode', 'popup');
         await expect(popup.locator('.monolith')).toHaveAttribute('data-latched', 'true');
@@ -151,55 +157,18 @@ it('switches to the next tab in recent order without drawing the panel when the 
     }),
 );
 
-it('opens the popup inside the command event of a shortcut pressed on a page that takes no content script', async ({ page, context, extension, switcher }) => {
-    await page.goto('chrome://version/');
-    await page.bringToFront();
-    const opened = context.waitForEvent('page');
+it('opens the panel on the first press over a file: page after its service worker stopped', async ({ page, extension, switcher }, info) => {
+    await extension.allowFileAccess(true);
+    await switcher.site('https://open.test/', 'Open');
+    const file = info.outputPath('local.html');
+    writeFileSync(file, '<!doctype html><title>Local</title>');
+    await page.goto(pathToFileURL(file).href);
+    await extension.stop();
 
-    const inside = await switcher.dispatch(
-        (dispatch, command) =>
-            browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([held]) => {
-                const openPopup = browser.action.openPopup.bind(browser.action);
-                const calls = { during: true, inside: false };
-                Reflect.set(browser.action, 'openPopup', (options?: chrome.action.OpenPopupOptions) => {
-                    calls.inside ||= calls.during;
-                    return openPopup(options);
-                });
-                const dispatched = dispatch(command, held);
-                calls.during = false;
-                return dispatched
-                    .then(() => calls.inside)
-                    .finally(() => {
-                        Reflect.set(browser.action, 'openPopup', openPopup);
-                    });
-            }),
-        'cycle-forward',
-    );
+    const panel = await switcher.press();
 
-    expect(inside).toBe(true);
-    await expect(await opened).toHaveURL(`chrome-extension://${extension.id}/popup.html`);
+    await expect(SwitcherPage.selected(panel)).toHaveText('Open');
 });
-
-(
-    [
-        { fileAccess: false, mode: 'popup', open: (switcher: SwitcherPage) => switcher.popup() },
-        { fileAccess: true, mode: 'overlay', open: (switcher: SwitcherPage) => switcher.act() },
-    ] as const
-).forEach(({ fileAccess, mode, open }) =>
-    it(`opens the ${mode} from a file: page while access to file URLs is ${fileAccess ? 'on' : 'off'}`, async ({ page, extension, switcher }, info) => {
-        await extension.allowFileAccess(fileAccess);
-        await switcher.site('https://open.test/', 'Open');
-        const file = info.outputPath('local.html');
-        writeFileSync(file, '<!doctype html><title>Local</title>');
-        await page.goto(pathToFileURL(file).href);
-        await page.bringToFront();
-
-        const opened = await open(switcher);
-
-        await expect(opened.locator('.monolith')).toHaveAttribute('data-mode', mode);
-        await expect(opened.locator('.card-title', { hasText: 'Open' })).toBeVisible();
-    }),
-);
 
 // --- [INCOGNITO]
 

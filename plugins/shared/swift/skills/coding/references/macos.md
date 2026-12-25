@@ -1,6 +1,6 @@
 # [MACOS]
 
-macOS app services: peer validation, keychain secrets and `CryptoKit`, login items and agents, `AppIntents`, `Sparkle` updates, and `MetricKit` reports.
+macOS app services: peers and secrets, login items and intents, updates and metrics, screen capture, changes that outlive their process, event taps, and calls into other processes.
 
 ## [01]-[PEERS_AND_SECRETS]
 
@@ -98,7 +98,47 @@ func diagnosticEvents<Event>(from manager: MetricManager, as event: @escaping @S
 
 `SCStream` delivers screen samples backed by a `CVPixelBuffer`. Bound the time the consumer holds the capture surface. Copy pixels into a consumer-owned pool when asynchronous work or history would hold the capture queue's surfaces.
 
+- Set `queueDepth` (3 to 8) above the frames a reader holds at once, as a stream out of surfaces stalls
+- Filter by `excludingApplications:` with every other app, as a stream that includes an app's window adds a sharing overlay window to that app
 - Carry the buffer owner through every deferred image render or GPU use that reads its pixels
 - Convert `contentRect` from surface points with `scaleFactor`. Map `dirtyRects` from surface pixels through the same pixel-to-destination transform
+- Flip rectangles between AppKit and Core Graphics by one screen's `frame` and `CGDisplayBounds`, as each learns of a display change at its own time
 - Apply `contentScale` when relating original content to the captured surface. It describes a separate conversion from point-to-pixel scaling
 - Keep display time in its Mach host timebase for ordering. Project to wall time through one captured anchor when a timestamp needs a calendar date
+
+## [05]-[PERSISTENT_CHANGES]
+
+Changes to the login session or to another app can stay after a crash, and no handler runs after `SIGKILL`:
+
+| [INDEX] | [CHANGE]                                                               | [AFTER_ITS_PROCESS_DIES]                   |
+| :-----: | :--------------------------------------------------------------------- | :----------------------------------------- |
+|  [01]   | Key mapping (`kIOHIDUserKeyUsageMapKey`)                               | Stays until restart or its keyboard leaves |
+|  [02]   | Attribute set on another app or its window (`AXEnhancedUserInterface`) | Stays until that app changes it or quits   |
+|  [03]   | Pasteboard contents, `launchctl` jobs, defaults of another domain      | Stays                                      |
+|  [04]   | Event tap, power assertion, windows of the process                     | Ends                                       |
+
+- Write the former value and the value about to replace it to one file per user before the change, and delete it once undone
+- Undo from that file at launch before any new change, as the system then answers the process's own value in place of the person's
+- Undo at launch only what still reads as written, as the person can have changed it since
+- State that locks a person out goes to a child in its own session (`setsid`) that undoes it once its pipe closes, which every kind of exit does
+- Hold such state for one step under a time limit, as work inside it can wait on an app that hangs
+
+## [06]-[EVENT_TAPS]
+
+Active taps (`CGEventTapOptions.defaultTap`) hold each event of the session until their callback returns, so a slow callback freezes input in every app:
+- Use `.listenOnly` for events a callback never changes, pointer moves among them, and `RegisterEventHotKey` for a fixed shortcut
+- Run the tap on a thread with a run loop of its own, over values prepared elsewhere: no lock held across a call, no question to another process
+- Text input calls (`NSEvent.charactersIgnoringModifiers`, `TISGetInputSourceProperty`) assert the main queue and end the process in a callback
+- Copy layout data on the main thread, again on `kTISNotifySelectedKeyboardInputSourceChanged`, and translate key codes from that copy
+- Measure holds in the callback and disable a slow tap through `tapEnable(tap:enable:)`, as macOS steps in only after seconds of held input
+- Enable it again after a pause that grows, as enabling at every `tapDisabledByTimeout` repeats the freeze for as long as its cause lasts
+- Read `tapIsEnabled(tap:)` on a timer, as a tap can go off with no event to its callback
+
+## [07]-[CALLS_INTO_OTHER_PROCESSES]
+
+Accessibility reads, Apple events, `SecItemCopyMatching`, and window lists block their thread until another process answers:
+- Run them on a dispatch queue through `withTaskExecutorPreference`, as one hung app per pool thread stops every task of the process
+- `AXUIElementSetMessagingTimeout` holds for one element object, equal ones excluded, and for the whole process on `AXUIElementCreateSystemWide()`
+- `.cannotComplete` from `AXUIElementPerformAction` is no failure by itself, as an app opening a dialog answers once it closes
+- Read state after a change, as `NSRunningApplication.unhide()` can answer `false`, and writing `AXManualAccessibility` an error, though each worked
+- `NSWorkspace.runningApplications` omits an app until it checks in, while `NSRunningApplication(processIdentifier:)` finds one still launching

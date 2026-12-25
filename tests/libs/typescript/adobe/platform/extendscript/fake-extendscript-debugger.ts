@@ -1,21 +1,12 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type ConnectionHandler = { readonly handleDebugProtocolMessage: (id: number, message: { readonly sender: string; readonly body: string }) => boolean };
-type Settings = { specifier?: string; engines?: readonly string[]; running?: boolean; active?: readonly object[]; frames?: readonly object[]; properties?: Readonly<Record<string, readonly object[]>>; evaluations?: Readonly<Record<string, object>> };
+type Settings = { specifier?: string; engines?: readonly string[]; running?: boolean; active?: readonly object[]; frames?: readonly object[]; stop?: object; properties?: Readonly<Record<string, readonly object[]>>; evaluations?: Readonly<Record<string, object>> };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const opened = (settings: Settings = {}) => ({
-    calls: new Map<number, readonly unknown[]>(),
-    messages: new Map<string, { readonly name: string; readonly body: unknown }>(),
-    handlers: new Set<ConnectionHandler>(),
-    settings,
-    launch: Promise.withResolvers<void>(),
-    completion: Promise.withResolvers<unknown>(),
-    closing: Promise.withResolvers<void>(),
-});
-
-const session = opened();
+const settings: Settings = {};
+const session = { settings, calls: new Map<number, readonly unknown[]>(), messages: new Map<string, { readonly name: string; readonly body: unknown }>(), handlers: new Set<ConnectionHandler>(), launch: Promise.withResolvers<void>(), completion: Promise.withResolvers<unknown>(), closing: Promise.withResolvers<void>() };
 const recorded =
     <Arguments extends readonly unknown[], Answer>(name: string, answer: (...args: Arguments) => Answer) =>
     (...args: Arguments): Answer => {
@@ -37,6 +28,7 @@ const core = {
     Connect: recorded('connect', (_specifier: string, _timeout: number) => Promise.resolve({ engines: { engine: (session.settings.engines ?? []).map((name) => ({ '@name': name })) } })),
     SetBreakpoints: recorded('setBreakpoints', (_specifier: string, _breakpoints: unknown) => Promise.resolve()),
     GetBreakpoints: recorded('getBreakpoints', (_specifier: string, _engine: string) => Promise.resolve({ breakpoints: { breakpoint: session.settings.active ?? [] } })),
+    GetBreak: recorded('getBreak', (_specifier: string, _engine: string) => (session.settings.stop === undefined ? Promise.reject(new Error('Engine is running')) : Promise.resolve(session.settings.stop))),
     GetOrSetFrame: recorded('frame', (_specifier: string, _engine: string, _frame: unknown, index: number) => Promise.resolve(session.settings.frames?.[index])),
     GetProperties: recorded('properties', (_specifier: string, _engine: string, request: { readonly object: string }) => Promise.resolve({ property: session.settings.properties?.[request.object] })),
     SendDebugCommand: recorded('command', (_specifier: string, _engine: string, _command: string, _options?: unknown) => Promise.resolve()),
@@ -53,8 +45,7 @@ const core = {
         session.messages.set(key, { name, body });
         return [...session.handlers].every((handler) => handler.handleDebugProtocolMessage(1, { sender, body: key }));
     },
-    open: (settings: Settings) => Object.assign(session, opened(settings)),
-    configure: (settings: Settings) => Object.assign(session.settings, settings),
+    configure: (stated: Settings) => Object.assign(settings, stated),
     snapshot: () => structuredClone([...session.calls.values()]),
     launched: () => session.launch.promise,
     finish: (result: unknown) => {

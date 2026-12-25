@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Grasshopper2.Animation;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
@@ -89,6 +91,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
     // --- [ASSIGNMENTS]
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task AReopenedWidgetMatchesNativePathsAndFallsBackAtMissingSites()
         => RhinoHost.RunAsync((
             from paths in IO.lift(static () => Paths.CreateConsecutive(4, new Grasshopper2.Data.Path(8, 3), 1))
@@ -114,6 +117,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
             select unit).Bracket());
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task UndoingALinkAssignmentRestoresEachStoredValueAndRedoReappliesTheOverride()
         => RhinoHost.RunAsync((
             from graph in Definition.With<WidgetProbe>(Garden.TreeFromList([2]), Garden.TreeFromList<WidgetState>([new(2), new(7)]))

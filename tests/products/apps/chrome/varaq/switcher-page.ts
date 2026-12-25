@@ -46,11 +46,6 @@ class SwitcherPage {
         return worker.evaluate(() => browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => tab?.url));
     }
 
-    async popupPath() {
-        const worker = await this.#worker();
-        return worker.evaluate(() => browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => browser.action.getPopup({ tabId: tab?.id })));
-    }
-
     dispatch<A>(run: (dispatch: (command: string, tab: chrome.tabs.Tab | undefined) => Promise<unknown>, argument: A) => Promise<unknown>, argument: A) {
         return this.#worker().then((worker) => worker.evaluate(`(${run.toString()})((command, tab) => Promise.resolve(Reflect.apply(Reflect.get(browser.commands.onCommand, 'dispatch'), browser.commands.onCommand, [command, tab])), ${Formatter.formatJson(argument)})`));
     }
@@ -105,14 +100,12 @@ class SwitcherPage {
     }
 
     async act() {
-        await expect.poll(() => this.popupPath()).toBe('');
         await this.#extension.act(this.page);
         return this.panel();
     }
 
-    async popup() {
-        await expect.poll(() => this.popupPath()).toBe(`chrome-extension://${this.#extension.id}/popup.html`);
-        return this.#extension.popup(this.page);
+    popup(press = () => this.#extension.act(this.page)) {
+        return Promise.all([this.page.context().waitForEvent('page'), press()]).then(([popup]) => popup);
     }
 
     async dismiss() {

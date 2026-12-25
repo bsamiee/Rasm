@@ -14,7 +14,12 @@ const Payload = Schema.Union([
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Discord = Endpoint.make({ protocol: Scheme.discord, payload: Payload, eventType: Payload.match({ Ping: Function.constUndefined, Event: ({ event }) => event.type }), handshake: Payload.match({ Ping: () => HttpServerResponse.empty(), Event: Function.constUndefined }) });
+const Discord = Endpoint.make({
+    scheme: Scheme.ed25519('x-signature-ed25519', { timestamp: { header: 'x-signature-timestamp' }, content: { separator: '' } }),
+    payload: Payload,
+    eventType: Payload.match({ Ping: Function.constUndefined, Event: ({ event }) => event.type }),
+    handshake: Payload.match({ Ping: () => HttpServerResponse.empty(), Event: Function.constUndefined }),
+});
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

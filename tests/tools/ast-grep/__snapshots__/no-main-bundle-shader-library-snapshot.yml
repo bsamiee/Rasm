@@ -1,0 +1,48 @@
+id: no-main-bundle-shader-library
+snapshots:
+    let library = ShaderLibrary.default:
+        labels:
+            - source: ShaderLibrary.default
+              style: primary
+              start: 14
+              end: 35
+            - source: ShaderLibrary
+              style: secondary
+              start: 14
+              end: 27
+            - source: .default
+              style: secondary
+              start: 27
+              end: 35
+    let library = device.makeDefaultLibrary():
+        labels:
+            - source: device.makeDefaultLibrary()
+              style: primary
+              start: 14
+              end: 41
+            - source: ()
+              style: secondary
+              start: 39
+              end: 41
+            - source: ()
+              style: secondary
+              start: 39
+              end: 41
+            - source: device.makeDefaultLibrary
+              style: secondary
+              start: 14
+              end: 39
+    let shader = ShaderLibrary.ripple(.float(1)):
+        labels:
+            - source: ShaderLibrary.ripple
+              style: primary
+              start: 13
+              end: 33
+            - source: ShaderLibrary
+              style: secondary
+              start: 13
+              end: 26
+            - source: .ripple
+              style: secondary
+              start: 26
+              end: 33

@@ -1,0 +1,8 @@
+id: no-main-bundle-shader-library
+valid:
+    - 'let library = ShaderLibrary.bundle(.module)'
+    - 'let library = try device.makeDefaultLibrary(bundle: .module)'
+invalid:
+    - 'let library = ShaderLibrary.default'
+    - 'let shader = ShaderLibrary.ripple(.float(1))'
+    - 'let library = device.makeDefaultLibrary()'

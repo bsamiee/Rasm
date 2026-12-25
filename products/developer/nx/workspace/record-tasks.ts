@@ -1,27 +1,29 @@
 import { basename } from 'node:path';
+import { parseArgs } from 'node:util';
 import { detectPackageManager, getPackageManagerCommand, hashArray, type PostTasksExecution, readCachedProjectGraph, type TaskResult } from '@nx/devkit';
 import { isCacheableTask, nxVersion } from '@nx/devkit/internal';
 import { ATTR_PROCESS_COMMAND_ARGS, ATTR_PROCESS_CREATION_TIME, ATTR_PROCESS_WORKING_DIRECTORY } from '@opentelemetry/semantic-conventions/incubating';
-import { Operation } from '@rasm/metrics/operation';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { OtlpTelemetry } from '@rasm/telemetry/otlp';
-import { Array, Config, ConfigProvider, Console, Context, Duration, Effect, Exit, FileSystem, Layer, Logger, Metric, Number, Option, Order, Predicate, Record, Schema, Struct, type Tracer } from 'effect';
-import { Otlp } from 'effect/observability';
+import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
+import { Telemetry } from '@rasm/telemetry/telemetry';
+import { Array, Config, ConfigProvider, Console, Context, Duration, Effect, Exit, FileSystem, Layer, Metric, Number, Option, Order, Predicate, Record, Result, Schema, Struct, type Tracer, flow } from 'effect';
 import { CommandLine } from 'effect/process';
+import { computeWallClockMs } from 'nx/src/utils/perf-report';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const executed = ['failure', 'stopped', 'miss', 'uncacheable'] as const;
 const caches = { compiler: 'sccache', lint: 'clang-tidy-cache' } as const;
 const CLOCK_TICKS = 100;
+const SELECTING: ReadonlySet<string> = new Set(['affected', 'run-many']);
 const inputKinds = { packages: /^(?:npm|nuget):/v, environment: /^(?:env|runtime):/v, workspace: /^(?:file|json|workspace):/v };
 
 const tasks = Metric.counter('nx.tasks', { incremental: true, attributes: { unit: '{task}' } });
 const compilations = Metric.gauge('compiler.cache.requests', { attributes: { unit: '{request}' } });
 const levelRequests = Metric.gauge('compiler.cache.level.requests', { attributes: { unit: '{request}' } });
-const taskDuration = Operation.duration('nx.task.duration', []);
-const runDuration = Operation.duration('nx.run.duration', []);
+const taskMetrics = new OperationMetrics({ name: 'nx.task.duration', boundaries: [] });
+const runMetrics = new OperationMetrics({ name: 'nx.run.duration', boundaries: [] });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -40,6 +42,8 @@ const CompilerCache = Schema.fromJsonString(
 const LintCache = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Struct({ hit_count: Schema.optionalKey(Schema.Finite), miss_count: Schema.optionalKey(Schema.Finite) })));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeForwarded = flow(Schema.decodeUnknownSync(Schema.Struct({ __overrides_unparsed__: NxWorkspace.listOf(Schema.String) })), Struct.get('__overrides_unparsed__'));
 
 const nanos = (millis: number) => BigInt(Math.round(millis)) * 1_000_000n;
 
@@ -110,14 +114,10 @@ const measure = Effect.fnUntraced(function* (rows: Array.NonEmptyReadonlyArray<R
     yield* ran.length === 0 ? Effect.void : compilerCache;
     yield* Effect.forEach(
         Record.toEntries(Array.groupBy(ran, Struct.get('target'))),
-        ([target, members]) => {
-            const intervals = Array.sortWith(members.map(Struct.get('interval')), ([start]) => start, Order.Number);
-            const { total } = Array.reduce(intervals, { until: 0, total: 0 }, (covered, [start, end]) => ({ until: Math.max(covered.until, end), total: covered.total + Math.max(0, end - Math.max(start, covered.until)) }));
-            return taskDuration.pipe(Metric.withAttributes({ 'nx.task.target': target }), Metric.update(Duration.millis(total)));
-        },
+        ([target, members]) => taskMetrics.record(Duration.millis(computeWallClockMs(members.map(({ interval: [from, until] }) => ({ startTime: from, duration: until - from })))), { 'nx.task.target': target }),
         { discard: true },
     );
-    yield* runDuration.pipe(Metric.withAttributes({ 'nx.run.outcome': verdict }), Metric.update(Duration.millis(endTime - startTime)));
+    yield* runMetrics.record(Duration.millis(endTime - startTime), { 'nx.run.outcome': verdict });
     const tracer = yield* Effect.tracer;
     const record = (name: string, [start, end]: readonly [number, number], failure: string | undefined, attributes: Record.ReadonlyRecord<string, unknown>, parent?: Tracer.Span) => {
         const span = tracer.span({ name, parent: Option.fromUndefinedOr(parent), annotations: Context.empty(), links: [], startTime: nanos(start), kind: 'internal', root: parent === undefined, sampled: true });
@@ -143,25 +143,59 @@ const measure = Effect.fnUntraced(function* (rows: Array.NonEmptyReadonlyArray<R
 
 const handBack = Effect.fnUntraced(function* ({ argv, taskResults, workspaceRoot }: Parameters<PostTasksExecution>[1]) {
     const { nodes, dependencies } = readCachedProjectGraph();
-    const placed = Array.groupBy(
-        Record.values(taskResults).map(({ task: { id, target } }) => ({ id, project: target.project, ...NxWorkspace.runs(nodes[target.project]?.data.targets?.[target.target]?.metadata, target.configuration) })),
-        Struct.get('on'),
-    );
-    yield* Effect.forEach(placed.none ?? [], ({ id, systems }) => Console.log(`not run: ${id}, runs on ${systems.join(', ')}`), { discard: true });
-    const handed = Option.all({ caller: NxWorkspace.caller(workspaceRoot), rows: Option.liftPredicate(placed.caller ?? [], Array.isReadonlyArrayNonEmpty), call: Option.liftPredicate(argv.slice(2), Array.isArrayNonEmpty) });
-    yield* Option.match(handed, {
+    const caller = NxWorkspace.caller(workspaceRoot);
+    const reached = Option.match(caller, { onNone: () => [], onSome: Struct.get('remote') });
+    const words = argv.slice(2).flatMap((word) => word.split(/[,:=]/v));
+    const rows = Record.values(taskResults).map(({ task: { id, target, overrides } }) => ({
+        ...target,
+        id,
+        forwarded: decodeForwarded(overrides).filter((word) => word !== '--'),
+        requested: words.some((word) => target.target === word || target.target.startsWith(`${word}--`)),
+        ...NxWorkspace.runs(nodes[target.project]?.data.targets?.[target.target]?.metadata, target.configuration),
+    }));
+    const { own = [], caller: returned = [], remote = [], none = [] } = Array.groupBy(rows, Struct.get('on'));
+    const [asked, listed] = Array.partition(remote, (row) => (row.requested && words.includes(row.project) ? Result.succeed(row) : Result.fail(row)));
+    const reachable = (systems: readonly NodeJS.Platform[]) => systems.find((system) => reached.some((each) => each === system)) ?? '';
+    const sent = asked.filter(({ project, target }) => !asked.some((other) => other.project === project && target.startsWith(`${other.target}--`)));
+    yield* Effect.forEach(none, ({ id, systems }) => Console.log(`not run: ${id}, runs on ${systems.join(', ')}`), { discard: true });
+    yield* Effect.forEach(listed, ({ id, systems }) => Console.log(`not run: ${id}, runs with: run-on ${reachable(systems)} nx run ${id}`), { discard: true });
+    const called = Option.all({ caller, call: Option.liftPredicate(argv.slice(2), Array.isArrayNonEmpty) });
+    yield* Option.match(called, {
         onNone: () => Effect.void,
-        onSome: ({ caller, rows, call: [verb, ...words] }) => {
-            const edges = Record.values(dependencies).flatMap(Array.map(({ source, target }) => [source, target] as const));
-            const excluded = Array.difference(Record.keys(nodes), Reach(Record.keys(nodes), edges).reach(rows.map(Struct.get('project')), 'incoming'));
-            const { ciInstall } = getPackageManagerCommand(detectPackageManager(workspaceRoot), workspaceRoot);
-            return Effect.fromResult(CommandLine.join(['nx', verb, ...(excluded.length > 0 ? [`--exclude=${excluded.join(',')}`] : []), ...words])).pipe(Effect.flatMap((rerun) => caller.handBack(`${ciInstall} && ${rerun}`)));
-        },
+        onSome: Effect.fnUntraced(function* ({ caller: { handBack: hand }, call: [verb, ...rest] }) {
+            const ran = [...own, ...returned].some(Struct.get('requested'));
+            yield* Effect.forEach(
+                Record.values(Array.groupBy(sent, ({ target, configuration = '' }) => `${target}:${configuration}`)),
+                (group) => {
+                    const [{ target, configuration, forwarded, systems }] = group;
+                    const selected = ['-t', target, ...(configuration === undefined ? [] : ['-c', configuration]), '-p', group.map(Struct.get('project')).join(',')];
+                    return Effect.fromResult(CommandLine.join(['run-on', reachable(systems), 'nx', 'run-many', ...selected, ...(forwarded.length > 0 ? ['--', ...forwarded] : [])])).pipe(Effect.flatMap((line) => hand(ran ? `{ ${line}; s=$?; [ $s -eq 125 ] || (exit $s); }` : line)));
+                },
+                { discard: true },
+            );
+            yield* Array.match(returned, {
+                onEmpty: () => Effect.void,
+                onNonEmpty: (held) => {
+                    const { ciInstall } = getPackageManagerCommand(detectPackageManager(workspaceRoot), workspaceRoot);
+                    const names = Record.keys(nodes);
+                    const edges = Record.values(dependencies).flatMap(Array.map(({ source, target }) => [source, target] as const));
+                    const selected = Array.intersection(Reach(names, edges).reach(held.map(Struct.get('project')), 'incoming'), rows.map(Struct.get('project')));
+                    const excluded = Array.min(
+                        [Array.difference(names, selected), ['*', ...selected.map((name) => `!${name}`)]],
+                        Order.mapInput(Order.Number, (patterns: readonly string[]) => patterns.join().length),
+                    );
+                    const { tokens } = parseArgs({ args: rest, options: { exclude: { type: 'string' } }, strict: false, tokens: true });
+                    const stated = new Set(tokens.flatMap((token) => (token.kind === 'option' && token.name === 'exclude' ? Array.range(token.index, token.index + globalThis.Number(token.inlineValue === false)) : [])));
+                    const call = SELECTING.has(verb) ? [...excluded.slice(0, 1).map(() => `--exclude=${excluded.join()}`), ...rest.filter((_, index) => !stated.has(index))] : rest;
+                    return Effect.fromResult(CommandLine.join(['nx', verb, ...call])).pipe(Effect.flatMap((line) => hand(`${ciInstall} && ${line}`)));
+                },
+            });
+            yield* Effect.when(hand('false'), Effect.succeed(listed.some(Struct.get('requested')) && sent.length === 0 && !ran));
+        }),
     });
 });
 
-const exporter = Otlp.layerFromConfig({ resource: { serviceName: 'nx', serviceVersion: typeof nxVersion === 'string' ? nxVersion : undefined } }).pipe(
-    Layer.provide(OtlpTelemetry.environment),
+const exporter = Telemetry.layer({ resource: { serviceName: 'nx', serviceVersion: typeof nxVersion === 'string' ? nxVersion : undefined }, loggers: [] }).pipe(
     Layer.provide(ConfigProvider.layerAdd(ConfigProvider.fromEnvRecord({ OTEL_EXPORTER_OTLP_TIMEOUT: '500' }))),
     Layer.provide(ConfigProvider.layerAdd(ConfigProvider.fromEnvRecord({ OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE: 'delta' }), { asPrimary: true })),
 );
@@ -170,14 +204,11 @@ const recordTasks = (context: Parameters<PostTasksExecution>[1]) =>
     Array.match(Record.values(context.taskResults).map(classify), {
         onEmpty: () => Effect.void,
         onNonEmpty: (rows) =>
-            Effect.flatMap(Logger.CurrentLoggers, (terminal) =>
-                measure(rows, context).pipe(
-                    Effect.updateService(Logger.CurrentLoggers, (all) => all.difference(terminal)),
-                    Effect.provide(exporter, { local: true }),
-                    Effect.provideService(Metric.MetricRegistry, new Map()),
-                    Effect.catchCause((cause) => Effect.logWarning('Nx task telemetry export failed', cause)),
-                    Effect.andThen(handBack(context)),
-                ),
+            measure(rows, context).pipe(
+                Effect.provide(exporter, { local: true }),
+                Effect.provideService(Metric.MetricRegistry, new Map()),
+                Effect.catchCause((cause) => Effect.logWarning('Nx task telemetry export failed', cause)),
+                Effect.andThen(handBack(context)),
             ),
     });
 

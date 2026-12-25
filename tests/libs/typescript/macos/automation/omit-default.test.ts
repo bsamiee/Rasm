@@ -4,7 +4,7 @@ import { Schema } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Drawing = Schema.Struct({ enabled: omitDefault(Schema.Boolean, true), labels: omitDefault.list(Schema.String), count: omitDefault(Schema.Int, 3), tags: omitDefault.optional(Schema.Array(Schema.String), []) });
+const Drawing = Schema.Struct({ enabled: omitDefault(Schema.Boolean, true), labels: omitDefault(Schema.Array(Schema.String), []), count: omitDefault(Schema.Int, 3), tags: omitDefault.optional(Schema.Array(Schema.String), []) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

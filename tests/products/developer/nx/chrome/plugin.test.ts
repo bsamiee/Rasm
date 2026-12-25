@@ -6,7 +6,7 @@ import { packageArchive } from '@rasm/nx/executors/package/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
-import { expect, vi } from 'vitest';
+import { expect } from 'vitest';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -90,7 +90,6 @@ test.for([
 });
 
 test('attach uploads the archive with the visible images its media suites wrote', async ({ extension }) => {
-    vi.spyOn(console, 'log').mockReturnValue(undefined);
     extension
         .commands({ gh: `if [ "$1 $2" = "api graphql" ]; then echo '[{"data":{"repository":{"release":{"tagName":"clipper@1.2.4","releaseAssets":{"nodes":[]}}}}}]'; exit; fi\nprintf '%s\\n' "$@" > uploaded.txt` })
         .install(import.meta.resolve('@rasm/nx/package.json'))

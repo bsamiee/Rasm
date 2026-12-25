@@ -1,21 +1,21 @@
 import { assert, it } from '@effect/vitest';
-import { Act } from '@rasm/automation-tools/handlers/act';
-import { Applications } from '@rasm/automation-tools/handlers/applications';
-import { Inspect } from '@rasm/automation-tools/handlers/inspect';
-import { View } from '@rasm/automation-tools/handlers/view';
+import { act } from '@rasm/automation-tools/handlers/act';
+import { applications } from '@rasm/automation-tools/handlers/applications';
+import { inspect } from '@rasm/automation-tools/handlers/inspect';
+import { view } from '@rasm/automation-tools/handlers/view';
 import { Target } from '@rasm/automation-tools/target';
 import { Tools } from '@rasm/automation-tools/tools';
-import { Action, StepOutcome } from '@rasm/macos-automation/action';
+import { Action } from '@rasm/macos-automation/action';
 import { Duration, Effect, Result, Schema } from 'effect';
-import { SyntheticApplication } from '#/synthetic-application';
+import { FakeApplication } from '#/fake-application';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeView = Schema.decodeUnknownEffect(Tools.viewWithObject.parametersSchema);
+const decodeView = Schema.decodeUnknownEffect(Tools.view(true).parametersSchema);
 const decodeAct = Schema.decodeUnknownEffect(Tools.act.parametersSchema);
 const decodeInspect = Schema.decodeUnknownEffect(Tools.inspect.parametersSchema);
 const encodeApplications = Schema.encodeEffect(Tools.applications.successSchema);
-const encodeView = Schema.encodeEffect(Tools.view.successSchema);
+const encodeView = Schema.encodeEffect(Tools.view(false).successSchema);
 const encodeInspect = Schema.encodeEffect(Tools.inspect.successSchema);
 const encodeAct = Schema.encodeEffect(Tools.act.successSchema);
 const readChildren = Schema.decodeUnknownEffect(Schema.Struct({ children: Schema.Array(Schema.Unknown), _tag: Schema.optionalKey(Schema.Never), locator: Schema.optionalKey(Schema.Never) }));
@@ -23,7 +23,7 @@ const displayed = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ ref: S
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const { container, control, frame, installation, instance, open, window } = SyntheticApplication;
+const { container, control, frame, installation, instance, open, window } = FakeApplication;
 const drawing = Effect.fnUntraced(function* (client: NonNullable<Parameters<typeof open>[0]>['client'] = {}) {
     const main = container(1, '["AXWindow","Canvas"]', { title: 'Canvas', window: window.number, children: [control(2, '["AXWindow","Canvas","AXButton"]', { text: 'Fill', positional: true, frame: window.frame })] });
     const application = yield* open({ read: (scope) => Effect.succeed(scope._tag === 'menus' ? { sequence: 0, elements: [] } : { sequence: 1, elements: [main] }), client });
@@ -78,12 +78,17 @@ it.effect('allows zero rectangle origin, positive dimensions and a timed recordi
 );
 
 it.effect.each([
-    { given: { steps: [] }, label: 'empty steps' },
-    { given: { steps: [{ pointer: [1] }] }, label: '1-element pointer sample' },
-    { given: { steps: [{ pointer: [1, 2, 3, 4] }] }, label: '4-element pointer sample' },
-    { given: { steps: [{ pointer: [1, 2, 3, 4, 5, 6] }] }, label: '6-element pointer sample' },
-    { given: { steps: [{ modifiers: [], hold: 50 }] }, label: 'empty hold modifiers' },
-])('rejects invalid act input ($label)', ({ given }) => decodeAct(given).pipe(Effect.flip, Effect.asVoid));
+    { given: { steps: [] }, label: 'empty steps', at: '["steps"]' },
+    { given: { steps: [{ pointer: [1] }] }, label: '1-element pointer sample', at: '["steps"][0]["pointer"]' },
+    { given: { steps: [{ pointer: [1, 2, 3, 4] }] }, label: '4-element pointer sample', at: '["steps"][0]["pointer"]' },
+    { given: { steps: [{ pointer: [1, 2, 3, 4, 5, 6] }] }, label: '6-element pointer sample', at: '["steps"][0]["pointer"]' },
+    { given: { steps: [{ modifiers: [], hold: 50 }] }, label: 'empty hold modifiers', at: '["steps"][0]["modifiers"]' },
+])('rejects invalid act input ($label) at $at', ({ given, at }) =>
+    Effect.gen(function* () {
+        const error = yield* Effect.flip(decodeAct(given));
+        assert.include(error.message, `at ${at}`);
+    }),
+);
 
 it.effect.each([[1, 2] as const, [1, 2, 0.5] as const, [1, 2, 0.5, 0.1, -0.2] as const])('accepts valid pointer sample length: %j', (pointer) =>
     Effect.gen(function* () {
@@ -129,7 +134,7 @@ it.effect.each([{}, { find: 'Fill' }])('omits _tag, locator, and positional whil
         });
         const { run } = yield* open({ read: (scope) => Effect.succeed(scope._tag === 'menus' ? { sequence: 0, elements: [] } : { sequence: 1, elements: [main] }) });
         yield* run(Target.set({ row: installation, instance: instance.instance }));
-        const shown = yield* run(Inspect.run(given)).pipe(Effect.flatMap(({ value }) => encodeInspect(value)));
+        const shown = yield* run(inspect(given)).pipe(Effect.flatMap(({ value }) => encodeInspect(value)));
         const elements = yield* shown.items === undefined ? readChildren(shown.tree?.elements?.[0]).pipe(Effect.flatMap(({ children }) => displayed(children))) : displayed(shown.items);
         assert.deepStrictEqual(
             elements.toSorted((left, right) => left.ref - right.ref),
@@ -144,8 +149,8 @@ it.effect.each([{}, { find: 'Fill' }])('omits _tag, locator, and positional whil
 it.effect('hides the locator of the clipboard an act observes, its content kept', () =>
     Effect.gen(function* () {
         const pasteboard = Action.Pasteboard.make({ locator: 'clipboard', types: ['text/plain'], accessBehavior: 'default', content: { _tag: 'text', value: 'cobalt' } });
-        const { run } = yield* drawing({ act: () => Effect.succeed({ outcomes: [Result.succeed(StepOutcome.make({ proof: 'accepted' }))], state: instance.state, pasteboard: Result.succeed(pasteboard), released: [] }) });
-        const { value } = yield* run(Act.run(yield* decodeAct({ steps: [{ at: 2 }], observe: ['pasteboardText'] })));
+        const { run } = yield* drawing({ act: () => Effect.succeed({ outcomes: [Result.succeed(Action.StepOutcome.make({ proof: 'accepted' }))], state: instance.state, pasteboard: Result.succeed(pasteboard), released: [] }) });
+        const { value } = yield* run(act(yield* decodeAct({ steps: [{ at: 2 }], observe: ['pasteboardText'] })));
         const shown = yield* encodeAct(value);
         assert.deepStrictEqual(shown.pasteboard, { types: ['text/plain'], accessBehavior: 'default', content: { _tag: 'text', value: 'cobalt' } });
     }),
@@ -154,8 +159,8 @@ it.effect('hides the locator of the clipboard an act observes, its content kept'
 it.effect('leaves out launch facts and duplicate instances of an application already running, and elements of a view that opened no menu', () =>
     Effect.gen(function* () {
         const { run } = yield* drawing({ capture: () => Effect.succeed({ frames: [Result.succeed(frame)] }) });
-        const opened = yield* run(Applications.run({ action: 'open', application: instance.instance }));
-        const viewed = yield* run(View.run({ of: 2, frames: 6 }));
+        const opened = yield* run(applications({ action: 'open', application: instance.instance }));
+        const viewed = yield* run(view({ of: 2, frames: 6 }));
         const [application, image] = yield* Effect.all([encodeApplications(opened.value), encodeView(viewed.value)]);
         assert.deepStrictEqual([application.target, Object.hasOwn(application, 'launched'), Object.hasOwn(application, 'instances'), Object.hasOwn(image, 'captures'), Object.hasOwn(image, 'elements')], [instance.instance, false, false, true, false]);
     }),

@@ -1,7 +1,7 @@
 import '@rasm/web-media/view/bitmap-canvas.css';
 import { assert, expect, it } from '@effect/vitest';
-import { Accessibility } from '@rasm/testing/web/accessibility';
 import { attachElement } from '@rasm/testing/web/attach-element';
+import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { Alt } from '@rasm/web-media/view/alt';
 import { BitmapCanvas } from '@rasm/web-media/view/bitmap-canvas';
 import { Effect } from 'effect';
@@ -42,7 +42,8 @@ it.effect(
         const root = yield* BrowserHost.mountEffect(BitmapCanvas, { source: yield* solidImage(160, 100, 'red'), subject: 'first', alt }, container, { head: false });
         yield* hasStatus('loaded');
         assert.deepStrictEqual(yield* shownImage, { width: 160, height: 100, rgba: [255, 0, 0, 255] });
-        yield* Accessibility.assert(container);
+
+        expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([]);
 
         root.setProps({ source: yield* Effect.promise(() => replacement.arrayBuffer()), subject: 'second', alt });
         yield* Effect.promise(() => expect.poll(() => Effect.runPromiseWith(services)(shownImage)).toStrictEqual({ width: 80, height: 120, rgba: [0, 0, 255, 255] }));

@@ -76,6 +76,8 @@ xcrun metal-tt -gpu-family "$gpu_family" -L "$library_dir" "$pipeline_script" -o
 - Resolve relative script library paths from the working directory or `-L` search directories
 - Load archives through the pipeline device and order compatible `MTL4Archive` values by priority in `MTL4CompilerTaskOptions.lookupArchives`
 - For direct archive lookup, compile the same descriptor on a miss. Keep library changes and specialization changes in artifact identity
+- Treat an archive that fails to load as a miss, since a system update can invalidate its binaries
+- Write each run's archive to a file of its own, as a serializer holds its own compiler's pipelines and a file written over loses the rest
 
 ## [05]-[REFLECTION]
 

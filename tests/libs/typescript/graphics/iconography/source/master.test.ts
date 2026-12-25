@@ -1,11 +1,8 @@
-import { createHash } from 'node:crypto';
-import { layer } from '@effect/platform-node/NodeServices';
-import { assert, it } from '@effect/vitest';
+import { assert, describe, it } from '@effect/vitest';
 import { Master } from '@rasm/iconography/source/master';
 import { Path } from '@rasm/vector/path';
 import { Box } from '@rasm/vector/primitives/box';
-import { Effect, Layer, Option, Schema } from 'effect';
-import { Digest } from 'effect/crypto';
+import { Effect, Option, Schema } from 'effect';
 import { list, parse } from 'postcss';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -14,17 +11,21 @@ const svgOf = (content: string, attributes = 'viewBox="0 0 24 24" fill="currentC
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(Layer.merge(layer, Digest.layerWebCrypto))('Master', (suite) => {
-    suite.effect(
-        'reads a title, classes, and the hash of its source without a byte order mark',
+describe(Master, () => {
+    it.effect(
+        'reads a title, classes and its source without a byte order mark, from text and from bytes',
         Effect.fnUntraced(function* () {
             const source = svgOf('<title> Star </title><path class="rail accent" d="M0 0h24v24H0z"/><path class="accent" d="M0 0h1"/>');
-            const { title, classes, usesCurrentColor, digest, findings } = yield* Master.parse(`\uFEFF${source}`);
-            assert.deepStrictEqual({ title, classes, usesCurrentColor, digest, findings }, { title: Option.some('Star'), classes: ['accent', 'rail'], usesCurrentColor: true, digest: createHash('sha256').update(source).digest('hex'), findings: [] });
+            const read = yield* Effect.forEach([`\uFEFF${source}`, new TextEncoder().encode(`\uFEFF${source}`)], (input) => Master.parse(input));
+            const expected = { title: Option.some('Star'), classes: ['accent', 'rail'], source, findings: [] };
+            assert.deepStrictEqual(
+                read.map((master) => ({ title: master.title, classes: master.classes, source: master.source, findings: master.findings })),
+                [expected, expected],
+            );
         }),
     );
 
-    suite.effect(
+    it.effect(
         'sizes a drawing by its CSS lengths apart from its viewBox',
         Effect.fnUntraced(function* () {
             const { size, viewBox, preserveAspectRatio } = yield* Master.parse(svgOf('', 'width="1in" height="36pt" viewBox="-10 -5 20 10" preserveAspectRatio="xMinYMax slice"'));
@@ -32,7 +33,17 @@ it.layer(Layer.merge(layer, Digest.layerWebCrypto))('Master', (suite) => {
         }),
     );
 
-    suite.effect.each([
+    it.effect.each([
+        { lengths: 'physical', attributes: 'width="1in" height="36pt" viewBox="-10 -5 20 10"', size: { width: 300, height: 150 } },
+        { lengths: 'pixel', attributes: 'width="48" viewBox="0 0 24 12"', size: { width: 48, height: 24 } },
+    ])(
+        'scales $lengths lengths by resolution as the renderer does',
+        Effect.fnUntraced(function* ({ attributes, size }) {
+            assert.deepStrictEqual((yield* Master.parse(svgOf('', attributes))).canvas(300).size, size);
+        }),
+    );
+
+    it.effect.each([
         { content: 'a script', svg: '<script>alert(1)</script>', findings: [Master.Finding.cases.ScriptElement.make({})] },
         { content: 'an event handler', svg: '<rect onclick="boom()"/>', findings: [Master.Finding.cases.EventHandler.make({ attribute: 'onclick' })] },
         { content: 'a JavaScript link', svg: '<a xlink:href="javascript:void(0)"/>', findings: [Master.Finding.cases.ExecutableUrl.make({ scheme: 'javascript' })] },
@@ -53,20 +64,20 @@ it.layer(Layer.merge(layer, Digest.layerWebCrypto))('Master', (suite) => {
         }),
     );
 
-    suite.effect.each([
-        { root: 'without a viewBox', file: 'star.svg', attributes: 'width="24" height="24" fill="currentColor"', findings: [Master.Finding.cases.MissingViewBox.make({})] },
-        { root: 'wider than high', file: 'star.svg', attributes: 'viewBox="0 0 32 16" fill="currentColor"', findings: [Master.Finding.cases.NonSquare.make({ width: 32, height: 16 })] },
-        { root: 'of another size than its file names', file: 'star-16.svg', attributes: 'viewBox="0 0 32 32" fill="currentColor"', findings: [Master.Finding.cases.OpticalSize.make({ expected: 16, received: 32 })] },
-        { root: 'without paint', file: 'star.svg', attributes: 'viewBox="0 0 16 16"', findings: [Master.Finding.cases.DefaultPaint.make({})] },
-        { root: 'of the size its file names', file: 'star-16.svg', attributes: 'viewBox="0 0 16 16" fill="currentColor"', findings: [] },
+    it.effect.each([
+        { root: 'without a viewBox', opticalSize: 24, attributes: 'width="24" height="24" fill="currentColor"', findings: [Master.Finding.cases.MissingViewBox.make({})] },
+        { root: 'wider than high', opticalSize: 32, attributes: 'viewBox="0 0 32 16" fill="currentColor"', findings: [Master.Finding.cases.NonSquare.make({ width: 32, height: 16 })] },
+        { root: 'of another size than expected', opticalSize: 16, attributes: 'viewBox="0 0 32 32" fill="currentColor"', findings: [Master.Finding.cases.OpticalSize.make({ expected: 16, received: 32 })] },
+        { root: 'without paint', opticalSize: 16, attributes: 'viewBox="0 0 16 16"', findings: [Master.Finding.cases.DefaultPaint.make({})] },
+        { root: 'of the size expected', opticalSize: 16, attributes: 'viewBox="0 0 16 16" fill="currentColor"', findings: [] },
     ])(
         'audits a drawing $root',
-        Effect.fnUntraced(function* ({ file, attributes, findings }) {
-            assert.deepStrictEqual((yield* Master.parse(svgOf('<rect width="16" height="16"/>', attributes), { sourcePath: Option.some(`/icons/${file}`) })).findings, findings);
+        Effect.fnUntraced(function* ({ opticalSize, attributes, findings }) {
+            assert.deepStrictEqual((yield* Master.parse(svgOf('<rect width="16" height="16"/>', attributes), { opticalSize })).findings, findings);
         }),
     );
 
-    suite.effect(
+    it.effect(
         'normalizes paints to the text color, parts and transparent paints kept, and removes what executes',
         Effect.fnUntraced(function* () {
             const raw = yield* Master.parse(svgOf('<script>alert(1)</script><a xlink:href="javascript:void(0)" onclick="boom()"><rect fill="#ff0000" style="stroke:#00ff00"/></a><rect class="accent" fill="#339af0"/><rect fill="transparent" stroke="none"/>', 'width="24" height="24"'));
@@ -85,13 +96,13 @@ it.layer(Layer.merge(layer, Digest.layerWebCrypto))('Master', (suite) => {
         }),
     );
 
-    suite.effect.each([
-        { request: 'rounds coordinates and keeps the title', removeTitle: false, title: Option.some('Star') },
-        { request: 'rounds coordinates and removes the title', removeTitle: true, title: Option.none() },
+    it.effect.each([
+        { request: 'rounds coordinates and keeps the title', plugins: [], title: Option.some('Star') },
+        { request: 'rounds coordinates and runs the plugins of its caller', plugins: ['removeTitle' as const], title: Option.none() },
     ])(
         'optimizes a drawing: $request',
-        Effect.fnUntraced(function* ({ removeTitle, title }) {
-            const optimized = yield* (yield* Master.parse(svgOf('<title>Star</title><path d="M1.234567 2.345678L23 20"/>'))).optimize({ floatPrecision: 1, removeTitle });
+        Effect.fnUntraced(function* ({ plugins, title }) {
+            const optimized = yield* (yield* Master.parse(svgOf('<title>Star</title><path d="M1.234567 2.345678L23 20"/>'))).optimize({ floatPrecision: 1, plugins });
             const paths = Master.descendants(optimized.root).filter(({ localName }) => localName === 'path');
             assert.deepStrictEqual(optimized.title, title);
             assert.deepStrictEqual(
@@ -108,19 +119,16 @@ it.layer(Layer.merge(layer, Digest.layerWebCrypto))('Master', (suite) => {
         }),
     );
 
-    suite.effect(
-        'embeds its source in a CSS mask a URL parser reads back whole',
+    it.effect(
+        'embeds its source in a data URI that CSS strings and URL parsers read back whole',
         Effect.fnUntraced(function* () {
             const source = svgOf('<title>100% "sharp"</title>\n<rect fill="#123456"/>');
-            const mask = parse((yield* Master.parse(source)).toCssMask()).nodes.flatMap((node) => (node.type === 'decl' ? [{ property: node.prop, parts: list.space(node.value) }] : []));
-            assert.deepStrictEqual(
-                mask.map(({ property, parts: [image = '', ...placement] }) => ({ property, placement, source: decodeURIComponent(new URL(image.replace(/^url\("(?<uri>[^"]*)"\)$/v, '$<uri>')).pathname) })),
-                [{ property: 'mask', placement: ['center', '/', 'contain', 'no-repeat'], source: `image/svg+xml,${source}` }],
-            );
+            const [mask] = parse(`mask: url("${(yield* Master.parse(source)).toDataUri()}") center / contain`).nodes.flatMap((node) => (node.type === 'decl' ? list.space(node.value) : []));
+            assert.strictEqual(decodeURIComponent(new URL(String(mask).slice('url("'.length, -2)).pathname), `image/svg+xml,${source}`);
         }),
     );
 
-    suite.effect.each([
+    it.effect.each([
         { fault: 'another root element', input: '<html xmlns="http://www.w3.org/1999/xhtml"/>', reason: { _tag: 'Malformed', format: 'svg' } },
         { fault: 'an unclosed element', input: '<svg xmlns="http://www.w3.org/2000/svg"><g></svg>', reason: { _tag: 'Malformed', format: 'svg' } },
         { fault: 'no text', input: '', reason: { _tag: 'Malformed', format: 'svg' } },

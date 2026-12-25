@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-dotnet';
@@ -28,6 +28,20 @@ describe('task hashes', () => {
         const [first, ...rest] = await Array.fromAsync(sources, ([installer, unrelated]) => hashed(workspace, task, { HOST_INSTALLER: installer, ...(unrelated !== undefined && { OTHER_INSTALLER: unrelated }) }));
 
         expect(rest.map((value) => value === first)).toStrictEqual([false, true, true]);
+    });
+
+    test('hashes a folder an NxExternalPath item names by its entries, whenever they were installed', async ({ workspace, report, scratch }) => {
+        const installed = scratch('installed-');
+        workspace.write(report({ 'apps/App/App.csproj': { externalPaths: [installed] } }));
+        const keyed = async () => hashed(workspace, { graph: await workspace.graph(plugin), project: 'App', target: 'build' });
+        const first = await keyed();
+
+        utimesSync(installed, 1, 1);
+        const reinstalled = await keyed();
+        writeFileSync(join(installed, 'Host.dll'), '');
+        const added = await keyed();
+
+        expect([reinstalled === first, added === first]).toStrictEqual([true, false]);
     });
 
     test.for(['build', 'check--dotnet'])('hashes in %s the version of the SDK dotnet resolves', async (target, { workspace, analyzer, report }) => {
@@ -94,7 +108,7 @@ describe('task hashes', () => {
         const graph = await workspace
             .write(
                 report({
-                    'libs/SdkLib/SdkLib.csproj': { portable: true, platforms: ['macOS', 'Windows'], environment: ['DOTNET_HOST_PATH', 'DOTNET_ROOT', 'ROSLYN_CACHE_PATH', 'CUSTOM_FLAG'], runtime: ['usvg --version'] },
+                    'libs/SdkLib/SdkLib.csproj': { portable: true, platforms: ['macOS', 'Windows'], environment: ['DOTNET_HOST_PATH', 'DOTNET_ROOT', 'CUSTOM_FLAG'], runtime: ['usvg --version'] },
                     'libs/NativeLib/NativeLib.csproj': { portable: true, platforms: ['macOS'], nativeRuntimes: ['osx-arm64'] },
                     'libs/CompiledConsumer/CompiledConsumer.csproj': { portable: true, references: [{ root: 'libs/SdkLib', declared: 'libs/CompiledConsumer/CompiledConsumer.csproj', linked: true, copied: false, namedOutput: false }] },
                     'apps/App/App.csproj': { portable: true, publishable: true, references: [{ root: 'libs/SdkLib', declared: 'apps/App/App.csproj', linked: true, copied: true, namedOutput: false }] },

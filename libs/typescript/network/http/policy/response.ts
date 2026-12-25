@@ -1,38 +1,22 @@
-import { Array, Duration, Effect, Function, Match, Option, Predicate, Record, Schema, String, Struct } from 'effect';
+import { Array, type Config, Duration, Effect, Layer, Option, Predicate, Record, Schema, String } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Base64 } from 'effect/encoding';
-import { Headers, HttpEffect, HttpMiddleware, HttpServerRequest, HttpServerResponse } from 'effect/http';
-import { type InnerList, isValidKeyStr, serializeBoolean, serializeDictionary, Token } from 'structured-headers';
-import { CacheControl } from '#/message/cache-control';
+import { Headers, HttpEffect, HttpMiddleware, HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
+import { type InnerList, isValidKeyStr, serializeBoolean, serializeDictionary, serializeList, Token } from 'structured-headers';
+import { defaultField } from '#/default-field';
+import { isLifetime } from '#/lifetime';
+import { ContentSecurity } from '#/policy/content-security';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const nonceTargets = { script: { primary: 'script-src', candidates: ['script-src-elem', 'script-src'] }, style: { primary: 'style-src', candidates: ['style-src-elem'] } } as const;
 const contentSecurityHeaders = { 'Content-Security-Policy': 'contentSecurity', 'Content-Security-Policy-Report-Only': 'contentSecurityReportOnly' } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Nonces = { readonly [K in keyof typeof nonceTargets]: Option.Option<typeof Nonce.Type> };
+type Nonces = NonNullable<Parameters<typeof ContentSecurity.format>[1]>;
 
-const Sources = Schema.String.check(Schema.isPattern(/^[[!-~]--[,;]]+$/v)).pipe(Schema.Array, Schema.optionalKey);
-const Nonce = Schema.String.check(Schema.isPattern(/^[\w+\-\/]+={0,2}$/v)).pipe(Schema.brand('Nonce'));
 const DictionaryKey = Schema.String.check(Schema.makeFilter(isValidKeyStr, { expected: 'RFC 8941 dictionary key' }));
 const AllowlistKeyword = Schema.Literals(['self', '*']);
-const defaultField = <S extends Schema.Top & Schema.WithoutConstructorDefault>(schema: S, value: NoInfer<S['Encoded'] & S['~type.make.in']>) => {
-    const fallback = Effect.succeed(value);
-    return schema.pipe(Schema.withDecodingDefaultKey(fallback), Schema.withConstructorDefault(fallback));
-};
-
-const ContentSecurity = Schema.Struct({
-    ...Struct.Record(
-        ['default-src', 'script-src', 'script-src-elem', 'script-src-attr', 'style-src', 'style-src-elem', 'style-src-attr', 'img-src', 'font-src', 'connect-src', 'media-src', 'object-src', 'frame-src', 'child-src', 'worker-src', 'manifest-src', 'base-uri', 'form-action', 'frame-ancestors', 'trusted-types'],
-        Sources,
-    ),
-    'require-trusted-types-for': Sources,
-    sandbox: Schema.Union([Schema.Boolean, Schema.Array(Schema.String.check(Schema.isPattern(/^[\-a-z]+$/v)))]).pipe(Schema.optionalKey),
-    'upgrade-insecure-requests': Schema.Boolean.pipe(Schema.optionalKey),
-    'report-to': Schema.String.check(Schema.isPattern(/^[\w!#$%&'*+\-.^`\|~]+$/v)).pipe(Schema.optionalKey),
-});
 
 class ResponsePolicy extends Schema.Class<ResponsePolicy, { readonly brand: unique symbol }>('ResponsePolicy')({
     frameOptions: defaultField(Schema.Literals(['DENY', 'SAMEORIGIN', false]), 'DENY'),
@@ -41,69 +25,20 @@ class ResponsePolicy extends Schema.Class<ResponsePolicy, { readonly brand: uniq
     corp: defaultField(Schema.Literals(['same-origin', 'same-site', 'cross-origin', false]), false),
     coep: defaultField(Schema.Literals(['require-corp', 'credentialless', 'unsafe-none', false]), false),
     originAgentCluster: defaultField(Schema.Boolean, true),
-    hsts: defaultField(
-        Schema.Union([
-            Schema.Literal(false),
-            Schema.Struct({ maxAge: Schema.Duration.check(Schema.makeIsBetween({ order: Duration.Order })({ minimum: Duration.zero, maximum: Duration.infinity, exclusiveMaximum: true })), includeSubDomains: Schema.Boolean.pipe(Schema.optionalKey), preload: Schema.Boolean.pipe(Schema.optionalKey) }),
-        ]),
-        false,
-    ),
+    hsts: defaultField(Schema.Union([Schema.Literal(false), Schema.Struct({ maxAge: Schema.DurationFromString.check(isLifetime), includeSubDomains: Schema.Boolean.pipe(Schema.optionalKey), preload: Schema.Boolean.pipe(Schema.optionalKey) })]), false),
     permissionsPolicy: defaultField(Schema.Record(DictionaryKey, Schema.Array(Schema.Union([AllowlistKeyword, Schema.TemplateLiteral([Schema.Literals(['https', 'http']), '://', Schema.String])]))), {}),
     reportingEndpoints: defaultField(Schema.Record(DictionaryKey, Schema.URLFromString), {}),
     contentSecurity: Schema.optionalKey(ContentSecurity),
     contentSecurityReportOnly: Schema.optionalKey(ContentSecurity),
     nonceStyles: defaultField(Schema.Boolean, false),
 }) {
-    static readonly withNoStore = HttpServerResponse.setHeader('Cache-Control', Schema.encodeSync(CacheControl)(CacheControl.noStore));
+    static readonly layer = (policy: ConstructorParameters<typeof ResponsePolicy>[0]): Layer.Layer<never, never, HttpRouter.HttpRouter> => HttpRouter.middleware(ResponsePolicy.make(policy).middleware(), { global: true });
 
-    static readonly withClearSiteData = HttpServerResponse.setHeader('Clear-Site-Data', '"cookies", "storage", "cache"');
+    static readonly layerConfig = (policy: Config.Config<ResponsePolicy>): Layer.Layer<never, Config.ConfigError, HttpRouter.HttpRouter> => policy.pipe(Effect.map(ResponsePolicy.layer), Layer.unwrap);
 
-    static readonly mergeContentSecurity = (base: typeof ContentSecurity.Type, overrides: typeof ContentSecurity.Type): typeof ContentSecurity.Type => ({
-        ...base,
-        ...Record.fromIterableWith(Struct.keys(overrides), (directive) => [directive, Predicate.isObjectKeyword(base[directive]) && Predicate.isObjectKeyword(overrides[directive]) ? sources(base[directive], overrides[directive]) : overrides[directive]]),
-    });
+    static readonly clearSiteData = (kinds: readonly ('cache' | 'clientHints' | 'cookies' | 'executionContexts' | 'prefetchCache' | 'prerenderCache' | 'storage' | '*')[] = ['cookies', 'storage', 'cache']) => HttpServerResponse.setHeader('Clear-Site-Data', serializeList(kinds.map((kind) => [kind, new Map()])));
 
-    static readonly #nonce = SecureRandom.SecureRandom.use(({ randomBytes }) => randomBytes(16)).pipe(Effect.map((bytes) => Nonce.make(Base64.encode(bytes))));
-
-    static readonly #serialize = (directives: typeof ContentSecurity.Type, nonces: Nonces): string => {
-        const issued = {
-            ...directives,
-            ...Record.fromEntries(
-                Record.toEntries(nonceTargets).flatMap(([kind, { primary, candidates }]) =>
-                    Option.match(nonces[kind], {
-                        onNone: () => [],
-                        onSome: (nonce) =>
-                            Array.match(
-                                candidates.filter((directive) => directives[directive] !== undefined),
-                                { onEmpty: () => candidates.slice(-1), onNonEmpty: Function.identity },
-                            ).map((directive) => [directive, sources(directives[directive] ?? directives[primary] ?? directives['default-src'] ?? [], [`'nonce-${nonce}'`])] as const),
-                    }),
-                ),
-            ),
-        };
-        return Struct.keys(issued)
-            .flatMap((directive) =>
-                Match.value(issued[directive]).pipe(
-                    Match.when(true, () => directive),
-                    Match.whenOr(false, undefined, () => []),
-                    Match.when(Match.string, (group) => `${directive} ${group}`),
-                    Match.orElse((tokens) =>
-                        Array.match(sources(tokens, []), {
-                            onEmpty: () =>
-                                Match.value(directive).pipe(
-                                    Match.when('sandbox', () => directive),
-                                    Match.when('require-trusted-types-for', () => []),
-                                    Match.orElse(() => `${directive} 'none'`),
-                                ),
-                            onNonEmpty: (listed) => `${directive} ${listed.join(' ')}`,
-                        }),
-                    ),
-                ),
-            )
-            .join('; ');
-    };
-
-    static readonly #unissued: Nonces = { script: Option.none(), style: Option.none() };
+    static readonly #nonce = SecureRandom.SecureRandom.use(({ randomBytes }) => randomBytes(16)).pipe(Effect.map((bytes) => ContentSecurity.Nonce.make(Base64.encode(bytes))));
 
     static readonly #scheme = (request: Option.Option<HttpServerRequest.HttpServerRequest>) =>
         request.pipe(
@@ -131,15 +66,15 @@ class ResponsePolicy extends Schema.Class<ResponsePolicy, { readonly brand: uniq
         ),
     );
 
-    headers(scheme: NonNullable<HttpServerRequest.HttpServerRequest['protocol']>, nonces: Nonces = ResponsePolicy.#unissued): Record.ReadonlyRecord<string, string> {
-        return { ...this.#headers[scheme], ...Record.getSomes(Record.map(contentSecurityHeaders, (field) => Option.map(Option.fromUndefinedOr(this[field]), (directives) => ResponsePolicy.#serialize(directives, nonces)))) };
+    headers(scheme: NonNullable<HttpServerRequest.HttpServerRequest['protocol']>, nonces: Nonces = {}): Record.ReadonlyRecord<string, string> {
+        return { ...this.#headers[scheme], ...Record.getSomes(Record.map(contentSecurityHeaders, (field) => Option.map(Option.fromUndefinedOr(this[field]), (directives) => ContentSecurity.format(directives, nonces)))) };
     }
 
     issue(): Effect.Effect<{ readonly headers: Record.ReadonlyRecord<string, string>; readonly nonces: Nonces }, never, SecureRandom.SecureRandom> {
         return Effect.gen({ self: this }, function* () {
             const request = yield* Effect.serviceOption(HttpServerRequest.HttpServerRequest);
-            const script = yield* Record.some(contentSecurityHeaders, (field) => this[field] !== undefined) ? Effect.asSome(ResponsePolicy.#nonce) : Effect.succeedNone;
-            const nonces = { script, style: this.nonceStyles ? script : Option.none() };
+            const script = yield* Record.some(contentSecurityHeaders, (field) => this[field] !== undefined) ? ResponsePolicy.#nonce : Effect.undefined;
+            const nonces = { script, style: this.nonceStyles ? script : undefined };
             return { headers: this.headers(ResponsePolicy.#scheme(request), nonces), nonces };
         });
     }
@@ -148,10 +83,6 @@ class ResponsePolicy extends Schema.Class<ResponsePolicy, { readonly brand: uniq
         return HttpMiddleware.make(HttpEffect.withPreResponseHandler((request, response) => Effect.succeed(response.pipe(HttpServerResponse.setHeaders(Record.filter(this.headers(ResponsePolicy.#scheme(Option.some(request))), (_, name) => !Headers.has(response.headers, name)))))));
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const sources = (base: readonly string[], extra: readonly string[]): readonly string[] => (Array.isReadonlyArrayNonEmpty(extra) && extra.every((token) => String.toLowerCase(token) === "'none'") ? [] : Array.dedupe([...base, ...extra]).filter((token) => String.toLowerCase(token) !== "'none'"));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

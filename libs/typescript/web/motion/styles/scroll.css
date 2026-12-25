@@ -1,0 +1,29 @@
+/* --- [MOTION] ----------------------------------------------------------------------- */
+
+@layer motion {
+    [data-reveal='progress'] { animation: reveal linear both; animation-timeline: view(); animation-range: var(--reveal-range, entry 0% entry 100%); }
+
+    @supports (animation-trigger: --reveal play-forwards) {
+        [data-reveal='once'] { animation: reveal var(--motion-spatial) both; timeline-trigger: --reveal view() var(--reveal-range, entry 50% exit 100%); trigger-scope: --reveal; animation-delay: calc(var(--stagger-interval, 0s) * var(--stagger-index, calc(sibling-index() - 1))); animation-trigger: --reveal play-once; }
+    }
+
+    [data-scroll-progress] {
+        transform-origin: 0 50%;
+        animation: scroll-progress linear both;
+        animation-timeline: scroll(var(--scroll-source, root) block);
+
+        &:dir(rtl) { transform-origin: 100% 50%; }
+    }
+
+    @keyframes reveal {
+        0% {
+            opacity: var(--enter-opacity, 0);
+            filter: var(--enter-filter, none);
+            rotate: calc(var(--enter-rotate, 0deg) * var(--motion-travel));
+            scale: calc(1 + (var(--enter-scale, 1) - 1) * var(--motion-travel));
+            translate: calc(var(--enter-x, 0px) * var(--inline-direction, 1) * var(--motion-travel)) calc(var(--enter-y, 0px) * var(--motion-travel));
+        }
+    }
+
+    @keyframes scroll-progress { 0% { scale: 0 1; } }
+}

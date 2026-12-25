@@ -42,6 +42,7 @@ members = [
     "refurb-taraz",
     "refurb-taraz-tests",
 ]
+overrides = [{ name = "honeybee-openstudio", marker = "sys_platform != 'win32'" }]
 
 [[manifest.dependency-metadata]]
 name = "honeybee-radiance-postprocess"
@@ -1140,26 +1141,10 @@ wheels = [
 
 [[package]]
 name = "click"
-version = "8.1.7"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
-]
-dependencies = [
-    { name = "colorama" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/96/d3/f04c7bfcf5c1862a2a5b845c6b2b360488cf47af55dfa79c98f6a6bf98b5/click-8.1.7.tar.gz", hash = "sha256:ca9853ad459e787e2192211578cc907e7594e294c7ccc834310722b41b9ca6de", size = 336121, upload-time = "2023-08-17T17:29:11.868Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/00/2e/d53fa4befbf2cfa713304affc7ca780ce4fc1fd8710527771b58311a3229/click-8.1.7-py3-none-any.whl", hash = "sha256:ae74fb96c20a0277a1d615f1e4d73c8414f5a98db8b799a7931d1582f3390c28", size = 97941, upload-time = "2023-08-17T17:29:10.08Z" },
-]
-
-[[package]]
-name = "click"
 version = "8.3.3"
 source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
-    "platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
+dependencies = [
+    { name = "colorama", marker = "sys_platform == 'win32'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/bb/63/f9e1ea081ce35720d8b92acde70daaedace594dc93b693c869e0d5910718/click-8.3.3.tar.gz", hash = "sha256:398329ad4837b2ff7cbe1dd166a4c0f8900c3ca3a218de04466f38f6497f18a2", size = 328061, upload-time = "2026-04-22T15:11:27.506Z" }
 wheels = [
@@ -1171,8 +1156,7 @@ name = "click-plugins"
 version = "1.1.1.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "click", version = "8.1.7", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'win32'" },
-    { name = "click", version = "8.3.3", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'win32'" },
+    { name = "click" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/c3/a4/34847b59150da33690a36da3681d6bbc2ec14ee9a846bc30a6746e5984e4/click_plugins-1.1.1.2.tar.gz", hash = "sha256:d7af3984a99d243c131aa1a828331e7630f4a88a9741fd05c927b204bcf92261", size = 8343, upload-time = "2025-06-25T00:47:37.555Z" }
 wheels = [
@@ -1639,8 +1623,7 @@ name = "dask"
 version = "2026.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "click", version = "8.1.7", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'win32'" },
-    { name = "click", version = "8.3.3", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'win32'" },
+    { name = "click" },
     { name = "cloudpickle" },
     { name = "fsspec" },
     { name = "packaging" },
@@ -1847,7 +1830,7 @@ name = "dragonfly-comparison"
 version = "0.1.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "dragonfly-core", version = "1.77.48", source = { registry = "https://pypi.org/simple" } },
+    { name = "dragonfly-core" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/4e/e3/259fde3f01e8a755a8685972fc86cc4b2a67920fa1dfe465e1b1d7551232/dragonfly_comparison-0.1.4.tar.gz", hash = "sha256:a3f1be1049ad61eb96d50a9f990e01595448eef722e270e9a12dc9847ad218b3", size = 20680, upload-time = "2025-03-06T21:31:46.197Z" }
 wheels = [
@@ -1856,31 +1839,11 @@ wheels = [
 
 [[package]]
 name = "dragonfly-core"
-version = "1.62.20"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
-]
-dependencies = [
-    { name = "dragonfly-schema", version = "1.14.0", source = { registry = "https://pypi.org/simple" } },
-    { name = "honeybee-core", version = "1.61.12", source = { registry = "https://pypi.org/simple" } },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/ce/53/08e7120a7af2e488c773d95078f5b161bd9e67013864208567417a1f51a3/dragonfly_core-1.62.20.tar.gz", hash = "sha256:e3854bd4dab827f9c04b040313fde6a80f972f9c19c1a4b4533931a668f078ee", size = 767875, upload-time = "2025-04-08T18:15:10.617Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/a8/b6/73d1c91cfaa0e01bac8b4f3425cdd3920c7dc167095c9647e220ecb5dec3/dragonfly_core-1.62.20-py2.py3-none-any.whl", hash = "sha256:2ccb2b91183eb42f5334f2d351bff658a3d4cb7afc19cd7edaf8f90bc1f2ede4", size = 221351, upload-time = "2025-04-08T18:15:08.098Z" },
-]
-
-[[package]]
-name = "dragonfly-core"
 version = "1.77.48"
 source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
-    "platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-]
 dependencies = [
-    { name = "dragonfly-schema", version = "2.2.8", source = { registry = "https://pypi.org/simple" } },
-    { name = "honeybee-core", version = "1.64.94", source = { registry = "https://pypi.org/simple" } },
+    { name = "dragonfly-schema" },
+    { name = "honeybee-core" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/10/80/ed9726c3f1f4fe8dd0076c23a58820f47c04da317fec774a482f4769ae16/dragonfly_core-1.77.48.tar.gz", hash = "sha256:0b5b7abe4f173ebfae165d147388f3685ba9ac2e6b6be26bcc9a06d5e7c11cdf", size = 278390, upload-time = "2026-12-22T18:56:36.113Z" }
 wheels = [
@@ -1889,31 +1852,11 @@ wheels = [
 
 [[package]]
 name = "dragonfly-display"
-version = "0.3.5"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
-]
-dependencies = [
-    { name = "dragonfly-core", version = "1.62.20", source = { registry = "https://pypi.org/simple" } },
-    { name = "honeybee-display", version = "0.5.4", source = { registry = "https://pypi.org/simple" } },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/88/06/e73304c0cadb35a25adce50d65ea2dde0cf92c942fb70a76ed46920213cd/dragonfly_display-0.3.5.tar.gz", hash = "sha256:5b123f64221af87cc4b22376625ce3b8ea4a6a6c25ad50f0a5b590235d132b5f", size = 22179, upload-time = "2025-02-24T19:39:32.159Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/a3/b0/a983fa001a1ffbb9d1c158b0ef0469f19a8764fc7e446a052bdebada1e82/dragonfly_display-0.3.5-py2.py3-none-any.whl", hash = "sha256:a1b8c0973d76e07b0a20d4194e7cce53fcfeb6c58be57d22c8e092797b2a9107", size = 22226, upload-time = "2025-02-24T19:39:30.392Z" },
-]
-
-[[package]]
-name = "dragonfly-display"
 version = "0.6.3"
 source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
-    "platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-]
 dependencies = [
-    { name = "dragonfly-core", version = "1.77.48", source = { registry = "https://pypi.org/simple" } },
-    { name = "honeybee-display", version = "0.6.4", source = { registry = "https://pypi.org/simple" } },
+    { name = "dragonfly-core" },
+    { name = "honeybee-display" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/a3/25/b8822dece3ef10e3d429c0f4c66edc2787baf3644678fd390999021bf526/dragonfly_display-0.6.3.tar.gz", hash = "sha256:ed507ad6e4bd659e1343fe74bb5ca1739e226312d76c707ae1ef0893439f9a65", size = 28801, upload-time = "2026-11-18T19:32:56.009Z" }
 wheels = [
@@ -1925,7 +1868,7 @@ name = "dragonfly-doe2"
 version = "0.13.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "dragonfly-energy", version = "1.48.23", source = { registry = "https://pypi.org/simple" } },
+    { name = "dragonfly-energy" },
     { name = "honeybee-doe2" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/4a/3f/fabb980a77c66e5c138782192641b874f2e50fa2e3881e85aa3aec289f9b/dragonfly_doe2-0.13.0.tar.gz", hash = "sha256:151c328ed7c38c1ede76b53d5a4eb701fa5b317a7b3fd139b9c1581d11cad34f", size = 28916, upload-time = "2026-11-17T23:56:54.737Z" }
@@ -1935,31 +1878,11 @@ wheels = [
 
 [[package]]
 name = "dragonfly-energy"
-version = "1.32.11"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
-]
-dependencies = [
-    { name = "dragonfly-core", version = "1.62.20", source = { registry = "https://pypi.org/simple" } },
-    { name = "honeybee-energy", version = "1.113.1", source = { registry = "https://pypi.org/simple" } },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/3f/10/743f3598d48f2ec6dfa1b62c1de5988690b0f34ce246de329b8c5b8e7ef7/dragonfly_energy-1.32.11.tar.gz", hash = "sha256:487d82c42d0de8326ef2caeb86b14b4aee6e3ca4a49c6ba678e0cc76cd753218", size = 136548, upload-time = "2025-04-09T22:43:13.717Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/00/78/8f85ad6b014d117f40b04f79f423617de909bb0b5f228ee8c37d66e90122/dragonfly_energy-1.32.11-py2.py3-none-any.whl", hash = "sha256:f51c85c16f61fe6404c5d7cb8d7c0a4fd093252143a8cd5b9abf9e5afb90e42e", size = 159902, upload-time = "2025-04-09T22:43:10.405Z" },
-]
-
-[[package]]
-name = "dragonfly-energy"
 version = "1.48.23"
 source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
-    "platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-]
 dependencies = [
-    { name = "dragonfly-core", version = "1.77.48", source = { registry = "https://pypi.org/simple" } },
-    { name = "honeybee-energy", version = "1.128.17", source = { registry = "https://pypi.org/simple" } },
+    { name = "dragonfly-core" },
+    { name = "honeybee-energy" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/ee/24/a467bb84acb815fb8a0f7c502c652075bb0460aa4cc8e00a9d84da0dde14/dragonfly_energy-1.48.23.tar.gz", hash = "sha256:3db3e5912b4773f8c426f920290de552e3ad28ee8b8481d8365f51356e556daf", size = 197139, upload-time = "2026-12-22T19:12:43.661Z" }
 wheels = [
@@ -1971,8 +1894,8 @@ name = "dragonfly-openstudio"
 version = "0.2.5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "dragonfly-energy", version = "1.48.23", source = { registry = "https://pypi.org/simple" } },
-    { name = "honeybee-openstudio" },
+    { name = "dragonfly-energy" },
+    { name = "honeybee-openstudio", marker = "sys_platform != 'win32'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/bb/7d/7e318c6ad616441d8f5a6c48ee9f221f10af3729f6fb405ee3e4409e9927/dragonfly_openstudio-0.2.5.tar.gz", hash = "sha256:b4056209c655fdb847ad1cb3eecc2fd6f75f9b545eb15c7bd1abb40c1d904b83", size = 36024, upload-time = "2026-08-13T20:15:27.608Z" }
 wheels = [
@@ -1981,31 +1904,11 @@ wheels = [
 
 [[package]]
 name = "dragonfly-radiance"
-version = "0.3.267"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
-]
-dependencies = [
-    { name = "dragonfly-core", version = "1.62.20", source = { registry = "https://pypi.org/simple" } },
-    { name = "honeybee-radiance", version = "1.66.163", source = { registry = "https://pypi.org/simple" } },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/0e/61/2c2909e6281d48b5a8d65d19786d67908f98aed1f1216f77d75b6e518dea/dragonfly_radiance-0.3.267.tar.gz", hash = "sha256:675c81ac9cf23cef19d85154cdb3c071d4c370b3e4c42b1f2ad8188253c4dffa", size = 27783, upload-time = "2025-04-08T18:28:35.705Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/f7/81/1afc2ffde33077d259f3c51797118f648de29655017eb7f32f38b2031e5d/dragonfly_radiance-0.3.267-py2.py3-none-any.whl", hash = "sha256:2c208e3a541541e63dc9a3a70513a71696b7b8373cb72176d5be169849f9c4ce", size = 32786, upload-time = "2025-04-08T18:28:34.41Z" },
-]
-
-[[package]]
-name = "dragonfly-radiance"
 version = "0.4.269"
 source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
-    "platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-]
 dependencies = [
-    { name = "dragonfly-core", version = "1.77.48", source = { registry = "https://pypi.org/simple" } },
-    { name = "honeybee-radiance", version = "1.66.315", source = { registry = "https://pypi.org/simple" } },
+    { name = "dragonfly-core" },
+    { name = "honeybee-radiance" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/86/86/cdb65e2790a9f14e464b9d6996dcc08d5426dc1cc764ccc02ace54608cd9/dragonfly_radiance-0.4.269.tar.gz", hash = "sha256:86da1e5cdf4ef5392c74fc9c5bbde747e0fee010f876c665fd50c3b139dad14e", size = 32425, upload-time = "2026-12-22T19:05:16.192Z" }
 wheels = [
@@ -2014,29 +1917,10 @@ wheels = [
 
 [[package]]
 name = "dragonfly-schema"
-version = "1.14.0"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
-]
-dependencies = [
-    { name = "honeybee-schema", version = "1.58.6", source = { registry = "https://pypi.org/simple" } },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/b4/6a/034f0d81dd723f08b92a619ad65d3d84c40559395dff98c01a507f720812/dragonfly_schema-1.14.0.tar.gz", hash = "sha256:15ba54332257fd0642667b155f6d7e1d698ab11325035efbed0ad3bf5e29be61", size = 17246, upload-time = "2025-03-06T03:27:13.137Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/4f/be/e488936e592bb4017bcb1b1e819a5dfaaf771ca0c885c60fa7914d68758e/dragonfly_schema-1.14.0-py2.py3-none-any.whl", hash = "sha256:6716d4133d6467c27b6f074340bead881dbec4f0f4b55db68f87e1f40bbb6e5c", size = 19821, upload-time = "2025-03-06T03:27:11.381Z" },
-]
-
-[[package]]
-name = "dragonfly-schema"
 version = "2.2.8"
 source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
-    "platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-]
 dependencies = [
-    { name = "honeybee-schema", version = "2.4.1", source = { registry = "https://pypi.org/simple" } },
+    { name = "honeybee-schema" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/89/75/e265c3b64fde73d19ed55ef04372f2e37181f45113450245f55705a498e6/dragonfly_schema-2.2.8.tar.gz", hash = "sha256:672b87ec55d6c1bef0c3e9fc565a86f2c25db6d6a1a829adc2a0404484e6e1f8", size = 20269, upload-time = "2026-11-12T17:20:03.974Z" }
 wheels = [
@@ -2045,30 +1929,10 @@ wheels = [
 
 [[package]]
 name = "dragonfly-uwg"
-version = "0.5.672"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
-]
-dependencies = [
-    { name = "dragonfly-core", version = "1.62.20", source = { registry = "https://pypi.org/simple" } },
-    { name = "uwg" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/0b/3f/f8e58fa12dae265ae48b5af948786eeeffba24c79c0a613c374967c49ab2/dragonfly_uwg-0.5.672.tar.gz", hash = "sha256:480dbf4486e9358270164d2d1e4ea8e3bd51b42fa69e7ebffc16190fce77593a", size = 501305, upload-time = "2025-04-08T18:28:13.435Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/2e/09/34701a7a8af9e77c5ad0184103bceb57f31944e93c625882796e19f9ea83/dragonfly_uwg-0.5.672-py2.py3-none-any.whl", hash = "sha256:647fd265a38d3ee1ff58d70cdfb68919fefa0cf42289710449810dcfa8c71b25", size = 52325, upload-time = "2025-04-08T18:28:11.334Z" },
-]
-
-[[package]]
-name = "dragonfly-uwg"
 version = "0.5.743"
 source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
-    "platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-]
 dependencies = [
-    { name = "dragonfly-core", version = "1.77.48", source = { registry = "https://pypi.org/simple" } },
+    { name = "dragonfly-core" },
     { name = "uwg" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/0e/f8/34aab69a5e0ea2ab8bd2ad1344b40940df9ff6f32c7691815fb6f148ae15/dragonfly_uwg-0.5.743.tar.gz", hash = "sha256:892a0fd8bafe7677e565ecec47f12b4d12c25fb064b9617e1c812f4271fd197e", size = 501297, upload-time = "2025-08-19T23:47:44.38Z" }
@@ -2848,33 +2712,12 @@ httpx2 = [
 
 [[package]]
 name = "honeybee-core"
-version = "1.61.12"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
-]
-dependencies = [
-    { name = "honeybee-schema", version = "1.58.6", source = { registry = "https://pypi.org/simple" } },
-    { name = "ladybug-core", version = "0.44.9", source = { registry = "https://pypi.org/simple" } },
-    { name = "ladybug-geometry-polyskel", version = "1.7.23", source = { registry = "https://pypi.org/simple" } },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/12/73/030c45a5f824eed5beceb438b1eace748dead5538831c75e1f9f00d4b874/honeybee_core-1.61.12.tar.gz", hash = "sha256:809a443b9420c61a8555f52bc73df671fb142e442ed5dfe1d34a0b75256ce7ba", size = 363048, upload-time = "2025-03-31T22:07:21.292Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/b1/4d/f4dc6f21c973ba60d66e90043a51bf2b795041aa75ec0d60f467f2c96653/honeybee_core-1.61.12-py2.py3-none-any.whl", hash = "sha256:446801585b02db5039063c74d75b8c75a0b639e18db00a8179e2b29bb440d2f9", size = 175825, upload-time = "2025-03-31T22:07:19.065Z" },
-]
-
-[[package]]
-name = "honeybee-core"
 version = "1.64.94"
 source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
-    "platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-]
 dependencies = [
-    { name = "honeybee-schema", version = "2.4.1", source = { registry = "https://pypi.org/simple" } },
-    { name = "ladybug-core", version = "0.45.8", source = { registry = "https://pypi.org/simple" } },
-    { name = "ladybug-geometry-polyskel", version = "1.7.61", source = { registry = "https://pypi.org/simple" } },
+    { name = "honeybee-schema" },
+    { name = "ladybug-core" },
+    { name = "ladybug-geometry-polyskel" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/28/ee/73650188788e195335cdf8334d7d8b8b57a7cccf40e684c308d223c72794/honeybee_core-1.64.94.tar.gz", hash = "sha256:eacda5925c61b090bfe90039d2fa99a63b1e6b67f16fbb065a7507ad1c1a39ed", size = 181408, upload-time = "2026-12-22T18:52:53.822Z" }
 wheels = [
@@ -2883,31 +2726,11 @@ wheels = [
 
 [[package]]
 name = "honeybee-display"
-version = "0.5.4"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
-]
-dependencies = [
-    { name = "honeybee-core", version = "1.61.12", source = { registry = "https://pypi.org/simple" } },
-    { name = "ladybug-display", version = "0.13.2", source = { registry = "https://pypi.org/simple" } },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/cf/a7/f2e9e96c9c26c9dbba06b4fef50463e50bbea847d5f491d89f937154a2fa/honeybee_display-0.5.4.tar.gz", hash = "sha256:e6e84760f2c4c2f48f6aebf7a89c91d77c0796a060ca80698b3334993411aa6c", size = 34663, upload-time = "2025-02-24T19:13:47.279Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/58/58/7339da3e746b04030e22e8652ee293197fe86edf549c53f15649734e501c/honeybee_display-0.5.4-py2.py3-none-any.whl", hash = "sha256:78739ab3a3bf4d7f9ae03ee43f463bc6d2b702a47c2696ccac09665b618390ef", size = 41744, upload-time = "2025-02-24T19:13:44.991Z" },
-]
-
-[[package]]
-name = "honeybee-display"
 version = "0.6.4"
 source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
-    "platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-]
 dependencies = [
-    { name = "honeybee-core", version = "1.64.94", source = { registry = "https://pypi.org/simple" } },
-    { name = "ladybug-display", version = "0.14.5", source = { registry = "https://pypi.org/simple" } },
+    { name = "honeybee-core" },
+    { name = "ladybug-display" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/77/94/ae6c19667db464b64c6072a66731b3a56404c4c7e15718fcee646b823bd0/honeybee_display-0.6.4.tar.gz", hash = "sha256:024f3fb6595e08500bcec5041872c026d8e109d16144d0746d47df390086c5de", size = 37521, upload-time = "2026-09-22T19:14:02.423Z" }
 wheels = [
@@ -2919,7 +2742,7 @@ name = "honeybee-doe2"
 version = "0.26.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "honeybee-energy", version = "1.128.17", source = { registry = "https://pypi.org/simple" } },
+    { name = "honeybee-energy" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/67/f6/2d4df967e71afa743ca6140dfb65c84c7415137ebf10ea7d9a4f7e21dad3/honeybee_doe2-0.26.0.tar.gz", hash = "sha256:dfff20ed6d9283feea45f6d55ff94fe7378d5cea239c7e51ed71e802c87bfae1", size = 79100, upload-time = "2026-11-17T23:17:48.816Z" }
 wheels = [
@@ -2928,35 +2751,10 @@ wheels = [
 
 [[package]]
 name = "honeybee-energy"
-version = "1.113.1"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
-]
-dependencies = [
-    { name = "honeybee-core", version = "1.61.12", source = { registry = "https://pypi.org/simple" } },
-    { name = "honeybee-standards" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/bf/db/694f13212c0e13fd3e7ca0da473bc9e77e6457da27b9af6fa1da187845df/honeybee_energy-1.113.1.tar.gz", hash = "sha256:464d5beee9eaca1cdba6840750e7c2e1ab96096c52f11ef2951da27e3b57514a", size = 419863, upload-time = "2025-04-09T22:28:30.528Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/cb/c8/bbcf785d4657284dab109b22d8885254a0e80a76a80cc762cc226429a054/honeybee_energy-1.113.1-py2.py3-none-any.whl", hash = "sha256:4c0736b335d5773df5574dc2bc1869d8c1179dcf5b543589bad46e9433c23b32", size = 548373, upload-time = "2025-04-09T22:28:27.85Z" },
-]
-
-[package.optional-dependencies]
-standards = [
-    { name = "honeybee-energy-standards", version = "2.3.0", source = { registry = "https://pypi.org/simple" } },
-]
-
-[[package]]
-name = "honeybee-energy"
 version = "1.128.17"
 source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
-    "platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-]
 dependencies = [
-    { name = "honeybee-core", version = "1.64.94", source = { registry = "https://pypi.org/simple" } },
+    { name = "honeybee-core" },
     { name = "honeybee-standards" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/ac/dd/704be4a4137358e3610891d438f75e46058ab86452f74b0ba80e16b14040/honeybee_energy-1.128.17.tar.gz", hash = "sha256:f47d99971f77bc80578cb607630e0e9284f7a7e2fd64a44e05d9ddfe207f6d75", size = 482603, upload-time = "2026-12-22T18:57:14.597Z" }
@@ -2966,32 +2764,16 @@ wheels = [
 
 [package.optional-dependencies]
 openstudio = [
-    { name = "honeybee-openstudio" },
+    { name = "honeybee-openstudio", marker = "sys_platform != 'win32'" },
 ]
 standards = [
-    { name = "honeybee-energy-standards", version = "2.3.5", source = { registry = "https://pypi.org/simple" } },
-]
-
-[[package]]
-name = "honeybee-energy-standards"
-version = "2.3.0"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
-]
-sdist = { url = "https://files.pythonhosted.org/packages/71/ae/0e80522907aaf76b3f8928e9671f74e86c3df84ca33b30d3771316e5f49b/honeybee-energy-standards-2.3.0.tar.gz", hash = "sha256:59a1c7f9ba6b16d37038ef4995e0cedba43f3aadd1d263038700b04a3c9c77d5", size = 497736, upload-time = "2023-10-17T23:06:35.085Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/3a/a5/efbcea0099e64bb7f69e446425598d19aa82b5c437316e28b52e6faa9aaa/honeybee_energy_standards-2.3.0-py2.py3-none-any.whl", hash = "sha256:7694da8e4253b90bf02c41f54535cf51b3b26caab267087b743c9bfe89005fdb", size = 499853, upload-time = "2023-10-17T23:06:32.94Z" },
+    { name = "honeybee-energy-standards" },
 ]
 
 [[package]]
 name = "honeybee-energy-standards"
 version = "2.3.5"
 source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
-    "platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-]
 sdist = { url = "https://files.pythonhosted.org/packages/fd/eb/188a37a59166ba89c694e9a78ffb0a11c11961de760e5ac21555f5528ece/honeybee_energy_standards-2.3.5.tar.gz", hash = "sha256:41fc8e05d4a3c494e054e03e5fc15ecd9b0835cd1bfc9b26dc99faa3356be007", size = 542274, upload-time = "2026-09-28T18:49:43.954Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/7d/88/ca40b88197a4e9ef3f5db67ab03ddacc346980330a12b130f9499be74792/honeybee_energy_standards-2.3.5-py3-none-any.whl", hash = "sha256:6a06e99dfcd2be8ea39de9a188684bba0b5389c1d43d8882a2105533cf9e40d9", size = 543404, upload-time = "2026-09-28T18:49:42.687Z" },
@@ -3012,34 +2794,12 @@ wheels = [
 
 [[package]]
 name = "honeybee-radiance"
-version = "1.66.163"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
-]
-dependencies = [
-    { name = "honeybee-core", version = "1.61.12", source = { registry = "https://pypi.org/simple" } },
-    { name = "honeybee-radiance-command", version = "1.22.5", source = { registry = "https://pypi.org/simple" } },
-    { name = "honeybee-radiance-folder", version = "2.11.16", source = { registry = "https://pypi.org/simple" } },
-    { name = "honeybee-standards" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/d2/d9/ce73010b01b21869f64354feafc29b20b62dbd877c27c66fda08a384836d/honeybee_radiance-1.66.163.tar.gz", hash = "sha256:38bdbc2902f8544d6425141864a8af05cd123da6071d7ec3deb441985e214102", size = 236077, upload-time = "2025-04-07T09:25:51.615Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/78/9b/31d71da8113a55ece92a7fcdfdb32e7b2b6312a0e0572e1d81bc1c3f3a3d/honeybee_radiance-1.66.163-py2.py3-none-any.whl", hash = "sha256:46385b61f277ede4b92d08edd3799ca9c1327409f76ccdc2cfc1888446c0e5ce", size = 338962, upload-time = "2025-04-07T09:25:48.858Z" },
-]
-
-[[package]]
-name = "honeybee-radiance"
 version = "1.66.315"
 source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
-    "platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-]
 dependencies = [
-    { name = "honeybee-core", version = "1.64.94", source = { registry = "https://pypi.org/simple" } },
-    { name = "honeybee-radiance-command", version = "1.23.0", source = { registry = "https://pypi.org/simple" } },
-    { name = "honeybee-radiance-folder", version = "2.11.17", source = { registry = "https://pypi.org/simple" } },
+    { name = "honeybee-core" },
+    { name = "honeybee-radiance-command" },
+    { name = "honeybee-radiance-folder" },
     { name = "honeybee-standards" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/0a/dc/f4c522f1247ac0f080d18a94202e67ca0d38ffa215f78bd94f8a73ef54d3/honeybee_radiance-1.66.315.tar.gz", hash = "sha256:bf902d7729bc9e4bc4a234b06f168096c3fd61f8bd5f37cbc2df73f7ffe6ce78", size = 259475, upload-time = "2026-12-22T18:56:46.106Z" }
@@ -3049,24 +2809,8 @@ wheels = [
 
 [[package]]
 name = "honeybee-radiance-command"
-version = "1.22.5"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
-]
-sdist = { url = "https://files.pythonhosted.org/packages/b1/e9/21d2b2e648e70d7c76cd917a2e74cb7dc24d2e542b62b4ff8260a2f653ea/honeybee_radiance_command-1.22.5.tar.gz", hash = "sha256:3d255fd32b0bafd3686634515ca89ed04d69b61473e1f20fa7fb0e1f5ed6faa5", size = 115772, upload-time = "2025-03-18T22:46:15.256Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/98/79/40aa237c486dcaced3660f6f3dd9d8f4df82a490468c322e53b2bf120cf4/honeybee_radiance_command-1.22.5-py2.py3-none-any.whl", hash = "sha256:37f81732907c7451905e299c2689bdf30e583150a7e17cec2979a53c74d8e35e", size = 132330, upload-time = "2025-03-18T22:46:13.669Z" },
-]
-
-[[package]]
-name = "honeybee-radiance-command"
 version = "1.23.0"
 source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
-    "platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-]
 sdist = { url = "https://files.pythonhosted.org/packages/34/9e/4293d0819249e383931394a284d1d303708f076c40a17f8ba4386c4642d7/honeybee_radiance_command-1.23.0.tar.gz", hash = "sha256:7dd2acccabe0b429e89be4e6c430e4ba8df9dc6bb451f12ff55508555b5887ab", size = 116975, upload-time = "2026-01-08T00:10:56.215Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/12/c8/fb2d275feffe8987c8e9646b0e8f9efa3ab600c3045336338fd91dc7581a/honeybee_radiance_command-1.23.0-py3-none-any.whl", hash = "sha256:aaa268741636dd809c1fc146bd5771fa12528a0bac2560e8a8323ac40eb0db75", size = 134925, upload-time = "2026-01-08T00:10:55.009Z" },
@@ -3074,24 +2818,8 @@ wheels = [
 
 [[package]]
 name = "honeybee-radiance-folder"
-version = "2.11.16"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
-]
-sdist = { url = "https://files.pythonhosted.org/packages/78/91/f62d5760c081d0a2f4d719ed4c76003c8a08879bddbaaa37a9d6e6d1873c/honeybee_radiance_folder-2.11.16.tar.gz", hash = "sha256:93e6833ff06475780c5fd1b10f3c503fe3dd5410194f94a27579d4142fdd942e", size = 20998, upload-time = "2024-12-03T22:19:58.28Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/bb/d4/57f26aea6b515d7a69cdf87b86d89e6e11089c839a2b79fb4bedcd6bc7e4/honeybee_radiance_folder-2.11.16-py2.py3-none-any.whl", hash = "sha256:263675678e46e6ba1be0b32c37f1c43599b9f41f2f44a93048c4350a63206604", size = 21771, upload-time = "2024-12-03T22:19:56.575Z" },
-]
-
-[[package]]
-name = "honeybee-radiance-folder"
 version = "2.11.17"
 source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
-    "platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-]
 sdist = { url = "https://files.pythonhosted.org/packages/cc/3e/f495c28e376e0f37750b605f9d5cadb347f9c0fdc97147ed4679a87d2a73/honeybee_radiance_folder-2.11.17.tar.gz", hash = "sha256:cc009e91c7b8deeac5f04a65b6b26599d51e9443b8eb0b4b76d7bb8b72ce5542", size = 21278, upload-time = "2026-01-13T12:18:35.213Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/81/8e/f9e0978118b41913b5108b6d9bb0bf20c9a694d26d706db3f432f6515bd9/honeybee_radiance_folder-2.11.17-py3-none-any.whl", hash = "sha256:4e3583247f12059f3914d3dc36506d21188c7d0feb4046b2a4c40a6df8538454", size = 21954, upload-time = "2026-01-13T12:18:34.141Z" },
@@ -3099,32 +2827,11 @@ wheels = [
 
 [[package]]
 name = "honeybee-radiance-postprocess"
-version = "0.4.521"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
-]
-dependencies = [
-    { name = "cupy-cuda12x" },
-    { name = "honeybee-radiance", version = "1.66.163", source = { registry = "https://pypi.org/simple" } },
-    { name = "numpy" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/14/99/ded48395ccee3001b5e4831275d0fa7f55865945d97d495932be7b6f2367/honeybee_radiance_postprocess-0.4.521.tar.gz", hash = "sha256:fbb339c72a9433ef295bb70884cb0a5b7c9a2d932b78d4502b985b520cbd7f9e", size = 86166, upload-time = "2025-04-08T10:55:13.811Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/c9/6e/6b2b2055fe22eda7877927279ed860133a632c8a387d577b95c1614d5b3b/honeybee_radiance_postprocess-0.4.521-py2.py3-none-any.whl", hash = "sha256:704e17ab51bae548a1af25e1e7432ca99486009798f9f88b0116065893c2afdc", size = 108025, upload-time = "2025-04-08T10:55:11.836Z" },
-]
-
-[[package]]
-name = "honeybee-radiance-postprocess"
 version = "0.6.2"
 source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
-    "platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-]
 dependencies = [
-    { name = "cupy-cuda12x", marker = "sys_platform == 'linux'" },
-    { name = "honeybee-radiance", version = "1.66.315", source = { registry = "https://pypi.org/simple" } },
+    { name = "cupy-cuda12x", marker = "sys_platform == 'linux' or sys_platform == 'win32'" },
+    { name = "honeybee-radiance" },
     { name = "numpy" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/fc/d3/6233518dad1489eb88cd579493662aa748b94288370d2948359305406647/honeybee_radiance_postprocess-0.6.2.tar.gz", hash = "sha256:1fd52395c49564b2f7084d9a85882178d44ffa5bc9a3ddb5334341b746c44945", size = 100083, upload-time = "2026-12-22T19:07:07.315Z" }
@@ -3134,28 +2841,8 @@ wheels = [
 
 [[package]]
 name = "honeybee-schema"
-version = "1.58.6"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
-]
-dependencies = [
-    { name = "honeybee-standards" },
-    { name = "pydantic-openapi-helper" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/99/5b/01cd35252e11eb6f5f93559d91c8e9a7b0acde07c4cb9200104ab0e18604/honeybee_schema-1.58.6.tar.gz", hash = "sha256:459672c2d31e6077295e285d627fde2ab22685641f17b05917c931f7c4fb90b5", size = 65735, upload-time = "2025-01-29T00:36:27.76Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/1f/9c/1cd6d06a4d75d26369554782cfda82685fb3b14114de0a2c8c7a00c6be46/honeybee_schema-1.58.6-py2.py3-none-any.whl", hash = "sha256:9eab6088f411350c2e7ad2861224eb2761b10dba80347aacc64d0d21b5c4fcd4", size = 84144, upload-time = "2025-01-29T00:36:25.862Z" },
-]
-
-[[package]]
-name = "honeybee-schema"
 version = "2.4.1"
 source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
-    "platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-]
 dependencies = [
     { name = "honeybee-standards" },
     { name = "pydantic-openapi-helper" },
@@ -3722,29 +3409,10 @@ wheels = [
 
 [[package]]
 name = "ladybug-comfort"
-version = "0.18.77"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
-]
-dependencies = [
-    { name = "ladybug-core", version = "0.44.9", source = { registry = "https://pypi.org/simple" } },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/57/7b/aa39d1af7f5070500c8373e0fa2b968581a29b6895e5c53c149d7fa4cb8a/ladybug_comfort-0.18.77.tar.gz", hash = "sha256:9570925afba8c0dcf4ae59b8a44bb83a429ca3cab27f06f367886e91215e50b3", size = 151805, upload-time = "2025-03-31T22:07:43.911Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/43/5c/b1799ff4c0754b6226874ed60a05164c6ab5306254f7f4e80f5baa1081b0/ladybug_comfort-0.18.77-py2.py3-none-any.whl", hash = "sha256:1a295249d811b12aa5c85ffda3f16354f1b344cfbbcd8e3b44661ccf7b6e3993", size = 177642, upload-time = "2025-03-31T22:07:42.142Z" },
-]
-
-[[package]]
-name = "ladybug-comfort"
 version = "0.19.26"
 source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
-    "platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-]
 dependencies = [
-    { name = "ladybug-core", version = "0.45.8", source = { registry = "https://pypi.org/simple" } },
+    { name = "ladybug-core" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/e9/52/1e90c22023c5a764bcca85e793acee3484faef22e4dca882d99029606d51/ladybug_comfort-0.19.26.tar.gz", hash = "sha256:3533b4e81853891e420c321d69135dc5491eeed342d7fbf6053387d528f691b2", size = 156848, upload-time = "2026-12-16T19:52:17.469Z" }
 wheels = [
@@ -3753,31 +3421,11 @@ wheels = [
 
 [[package]]
 name = "ladybug-core"
-version = "0.44.9"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
-]
-dependencies = [
-    { name = "click", version = "8.1.7", source = { registry = "https://pypi.org/simple" } },
-    { name = "ladybug-geometry", version = "1.34.2", source = { registry = "https://pypi.org/simple" } },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/92/4f/688c5e4beff5fdcd8c625c0a51a105feadecfae74fe5e99a32b56de01347/ladybug_core-0.44.9.tar.gz", hash = "sha256:ffab2d300b613f0432a6d5b28191ebbc699f7ab968f4cea8972f032fffaa8a6e", size = 242225, upload-time = "2025-03-31T21:54:08.472Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/c3/3c/79c16347af4fa9c52345ddf355512ddffa8960e117ade44c795c1c94400c/ladybug_core-0.44.9-py2.py3-none-any.whl", hash = "sha256:f16941671cfe9f3353d744c2d756f49d2f90eb199386f330921837f228248bde", size = 272187, upload-time = "2025-03-31T21:54:06.996Z" },
-]
-
-[[package]]
-name = "ladybug-core"
 version = "0.45.8"
 source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
-    "platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-]
 dependencies = [
-    { name = "click", version = "8.3.3", source = { registry = "https://pypi.org/simple" } },
-    { name = "ladybug-geometry", version = "1.35.14", source = { registry = "https://pypi.org/simple" } },
+    { name = "click" },
+    { name = "ladybug-geometry" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/ee/fb/834a6affdb230d5b3951df00ed84f3affd686ddcaf346ca6bf083774e32d/ladybug_core-0.45.8.tar.gz", hash = "sha256:9882a745057e360c95243da6f8c5c5a7a0a460f862ef53124242ec4f4ab1f0e5", size = 253155, upload-time = "2026-12-16T19:38:57.111Z" }
 wheels = [
@@ -3786,29 +3434,10 @@ wheels = [
 
 [[package]]
 name = "ladybug-display"
-version = "0.13.2"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
-]
-dependencies = [
-    { name = "ladybug-core", version = "0.44.9", source = { registry = "https://pypi.org/simple" } },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/79/cd/6892d1df1f67d45f58735d71a49f2bdf19b4d5c6e732cd17bb6cd4bb2934/ladybug_display-0.13.2.tar.gz", hash = "sha256:a01eed6d15656c1da68b98c48f407650dfb4446f60bb656b0277e2ef2c3af8d4", size = 404612, upload-time = "2025-03-04T21:02:00.149Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/01/a5/dadc2f0785d829c835706647ca2c2d610bd81e3cde61b39ffdca75a328fa/ladybug_display-0.13.2-py2.py3-none-any.whl", hash = "sha256:1a28ffcb5e68e76f65557217a75f6964782252c7e54ac363fdc5edf7022fc037", size = 153653, upload-time = "2025-03-04T21:01:58.059Z" },
-]
-
-[[package]]
-name = "ladybug-display"
 version = "0.14.5"
 source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
-    "platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-]
 dependencies = [
-    { name = "ladybug-core", version = "0.45.8", source = { registry = "https://pypi.org/simple" } },
+    { name = "ladybug-core" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/7a/89/dfbcfbced7977c93784594ff50086755745d9ce34accfd59b1de98a119c0/ladybug_display-0.14.5.tar.gz", hash = "sha256:44ec66ee4b21611c5d732b6c0633a5358793252c1d1265bdd107ebbc7a64c82e", size = 433781, upload-time = "2026-09-22T18:50:36.522Z" }
 wheels = [
@@ -3817,24 +3446,8 @@ wheels = [
 
 [[package]]
 name = "ladybug-geometry"
-version = "1.34.2"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
-]
-sdist = { url = "https://files.pythonhosted.org/packages/14/03/cc25e1ce31f676f515c1040d8b2ab56acac0c9599e4ea53a7f5f51d99e99/ladybug_geometry-1.34.2.tar.gz", hash = "sha256:33c475edd3f826ef92069ecb1549720d96ddacb046150c82cafd772e2250f966", size = 611884, upload-time = "2025-03-31T19:39:30.943Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/19/8f/cfd9ff6b4f8d7fe411983fa42a1c5b572844e7aefa29cb5c97c0332c6ec9/ladybug_geometry-1.34.2-py2.py3-none-any.whl", hash = "sha256:05c9466a2d11f1195b622be6fd395610fd44b22b21b361a5cdeb6e002fbb63e4", size = 194679, upload-time = "2025-03-31T19:39:29.054Z" },
-]
-
-[[package]]
-name = "ladybug-geometry"
 version = "1.35.14"
 source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
-    "platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-]
 sdist = { url = "https://files.pythonhosted.org/packages/1d/cb/ec5983508ccd0c7e69915d24baeb56724886ea5ece23dc916f3cb14b4512/ladybug_geometry-1.35.14.tar.gz", hash = "sha256:f42f21e806449e2de1014f8bdc6d598dc6475eb1af94839c8c1f4b2952a1301d", size = 639866, upload-time = "2026-12-16T19:34:23.331Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/9b/ff/3dba10f20108d172d6cc2a91299672cfe9dd837fb9215e6e555a6ca38e1e/ladybug_geometry-1.35.14-py3-none-any.whl", hash = "sha256:5da9657265edab84619a7167a8c776fdd8ab1500574aa07d65c8c81e33876534", size = 215583, upload-time = "2026-12-16T19:34:21.387Z" },
@@ -3842,29 +3455,10 @@ wheels = [
 
 [[package]]
 name = "ladybug-geometry-polyskel"
-version = "1.7.23"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
-]
-dependencies = [
-    { name = "ladybug-geometry", version = "1.34.2", source = { registry = "https://pypi.org/simple" } },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/28/05/9ad6c42cbac50460d69ade6b169181a23a4f6bfc6a14a8cd7a7dd78987ba/ladybug_geometry_polyskel-1.7.23.tar.gz", hash = "sha256:71d7f6f80cefa0dba60dfcbe28b9d6cfebb5a38b5420af571d97081f19f777fc", size = 54989, upload-time = "2025-03-31T19:52:22.395Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/90/ca/88f4e87263a51d16bddbb71a2d5f7f5ff09202a57bb5cd1afe192a5343bd/ladybug_geometry_polyskel-1.7.23-py2.py3-none-any.whl", hash = "sha256:c3512c8c0267e575ec1cd8ae0f8ec7fb82a38278dbc6deea723c7cd6530aa37c", size = 38697, upload-time = "2025-03-31T19:52:18.438Z" },
-]
-
-[[package]]
-name = "ladybug-geometry-polyskel"
 version = "1.7.61"
 source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
-    "platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-]
 dependencies = [
-    { name = "ladybug-geometry", version = "1.35.14", source = { registry = "https://pypi.org/simple" } },
+    { name = "ladybug-geometry" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/e9/d6/973135f643ca1d407115f3238195ae9fa9d18034b6e15b5e232812aea8f2/ladybug_geometry_polyskel-1.7.61.tar.gz", hash = "sha256:a496f12884b333870456a58563d1dd5b6deecd2dcceb97979d1ab63686c0393e", size = 55852, upload-time = "2026-12-16T19:58:31.227Z" }
 wheels = [
@@ -3873,30 +3467,10 @@ wheels = [
 
 [[package]]
 name = "ladybug-radiance"
-version = "0.2.11"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
-]
-dependencies = [
-    { name = "ladybug-core", version = "0.44.9", source = { registry = "https://pypi.org/simple" } },
-    { name = "numpy" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/1e/04/a4c5c9d8baa180b6616698c40a5f1fccceee9a444154093ff78792e1af1f/ladybug_radiance-0.2.11.tar.gz", hash = "sha256:c16077d33a7fb3a9065e8561faef6859d7a8ad6c5e2b4a06ea762a5c7c771c1f", size = 40752, upload-time = "2025-01-20T21:45:27.831Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/f6/9d/6e0cf7ca3c9d1ef6962ee61c15fbce6f10386719f003453df6128a2fa875/ladybug_radiance-0.2.11-py2.py3-none-any.whl", hash = "sha256:6abaa5c7af1b0d66e0dc7fc702a1c1f83390b3b3803ec3cf19b75494914749de", size = 50914, upload-time = "2025-01-20T21:45:25.914Z" },
-]
-
-[[package]]
-name = "ladybug-radiance"
 version = "0.2.13"
 source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
-    "platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-]
 dependencies = [
-    { name = "ladybug-core", version = "0.45.8", source = { registry = "https://pypi.org/simple" } },
+    { name = "ladybug-core" },
     { name = "numpy" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/77/2d/a95a97aed9740f219a553b6b30565049518b9a1ce512ddb9906359e3827a/ladybug_radiance-0.2.13.tar.gz", hash = "sha256:41b0b53a6fb56f745fc78db500aceaf8850b5cd0cba625a5ae5ee7c15e94e76f", size = 41689, upload-time = "2026-11-09T22:03:33.867Z" }
@@ -3968,40 +3542,17 @@ wheels = [
 
 [[package]]
 name = "lbt-dragonfly"
-version = "0.11.700"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
-]
-dependencies = [
-    { name = "dragonfly-display", version = "0.3.5", source = { registry = "https://pypi.org/simple" } },
-    { name = "dragonfly-energy", version = "1.32.11", source = { registry = "https://pypi.org/simple" } },
-    { name = "dragonfly-radiance", version = "0.3.267", source = { registry = "https://pypi.org/simple" } },
-    { name = "dragonfly-uwg", version = "0.5.672", source = { registry = "https://pypi.org/simple" } },
-    { name = "lbt-honeybee", version = "0.8.570", source = { registry = "https://pypi.org/simple" } },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/4c/9e/4643ed4a9d22a07417288cf021bb7e7bb16b6aec5952839b26984d1a80f0/lbt_dragonfly-0.11.700.tar.gz", hash = "sha256:dc6f4e0ac8f4121780ecef29e61bc82ff1fcfc6d1f438689b0d991ac7ea66e29", size = 16494, upload-time = "2025-04-09T22:45:40.376Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/1c/44/8fea69cfbd4eee4968a19f36677e0573f0f5596d8fccffa05c87f9086a25/lbt_dragonfly-0.11.700-py2.py3-none-any.whl", hash = "sha256:e54663de158b938d4076ed5d65bc4aa040794520fea8c86c02f164fe4186b68b", size = 13909, upload-time = "2025-04-09T22:45:37.332Z" },
-]
-
-[[package]]
-name = "lbt-dragonfly"
 version = "0.13.361"
 source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
-    "platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-]
 dependencies = [
     { name = "dragonfly-comparison" },
-    { name = "dragonfly-display", version = "0.6.3", source = { registry = "https://pypi.org/simple" } },
+    { name = "dragonfly-display" },
     { name = "dragonfly-doe2" },
-    { name = "dragonfly-energy", version = "1.48.23", source = { registry = "https://pypi.org/simple" } },
+    { name = "dragonfly-energy" },
     { name = "dragonfly-openstudio" },
-    { name = "dragonfly-radiance", version = "0.4.269", source = { registry = "https://pypi.org/simple" } },
-    { name = "dragonfly-uwg", version = "0.5.743", source = { registry = "https://pypi.org/simple" } },
-    { name = "lbt-honeybee", version = "0.9.564", source = { registry = "https://pypi.org/simple" } },
+    { name = "dragonfly-radiance" },
+    { name = "dragonfly-uwg" },
+    { name = "lbt-honeybee" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/32/30/038dc4b7059b1366c2f1a78b7ac8a883a8f22b7e6c578a52db55edac27bb/lbt_dragonfly-0.13.361.tar.gz", hash = "sha256:2d2650c17d9489c283483033f0babeeef1a57c56f4a0bc2cb384b81cabec1844", size = 17033, upload-time = "2026-12-22T19:17:57.167Z" }
 wheels = [
@@ -4010,35 +3561,13 @@ wheels = [
 
 [[package]]
 name = "lbt-honeybee"
-version = "0.8.570"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
-]
-dependencies = [
-    { name = "honeybee-display", version = "0.5.4", source = { registry = "https://pypi.org/simple" } },
-    { name = "honeybee-energy", version = "1.113.1", source = { registry = "https://pypi.org/simple" }, extra = ["standards"] },
-    { name = "honeybee-radiance-postprocess", version = "0.4.521", source = { registry = "https://pypi.org/simple" } },
-    { name = "lbt-ladybug", version = "0.27.141", source = { registry = "https://pypi.org/simple" } },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/83/89/5c50aa1d1b2d5ebad9871a8169c0d4f0101c3c2f13cd68d240defb7308be/lbt_honeybee-0.8.570.tar.gz", hash = "sha256:891922e9624fc7b1c0c412deb0992eaabebeba6001d87ecf7b2c7e3f14ca7018", size = 17465, upload-time = "2025-04-09T22:42:18.735Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/41/13/cb4df1dc6dbc950695b6217c4b49330e87a292aa47aa0147667dfbef91d9/lbt_honeybee-0.8.570-py2.py3-none-any.whl", hash = "sha256:2576f13d1ec4cb29ca593df7652a649952516535e2bafe5fdfa7489fbc293073", size = 13967, upload-time = "2025-04-09T22:42:14.191Z" },
-]
-
-[[package]]
-name = "lbt-honeybee"
 version = "0.9.564"
 source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
-    "platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-]
 dependencies = [
-    { name = "honeybee-display", version = "0.6.4", source = { registry = "https://pypi.org/simple" } },
-    { name = "honeybee-energy", version = "1.128.17", source = { registry = "https://pypi.org/simple" }, extra = ["openstudio", "standards"] },
-    { name = "honeybee-radiance-postprocess", version = "0.6.2", source = { registry = "https://pypi.org/simple" } },
-    { name = "lbt-ladybug", version = "0.27.224", source = { registry = "https://pypi.org/simple" } },
+    { name = "honeybee-display" },
+    { name = "honeybee-energy", extra = ["openstudio", "standards"] },
+    { name = "honeybee-radiance-postprocess" },
+    { name = "lbt-ladybug" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/5f/39/f6378fd21adf06c513e441fe3673b0434830805f78a36b6b3734bb310055/lbt_honeybee-0.9.564.tar.gz", hash = "sha256:1eac708a26ee40653223be13ca2056f959f5977cda65f11e4697a0d32f2f3764", size = 17863, upload-time = "2026-12-22T19:14:21.878Z" }
 wheels = [
@@ -4047,33 +3576,12 @@ wheels = [
 
 [[package]]
 name = "lbt-ladybug"
-version = "0.27.141"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
-]
-dependencies = [
-    { name = "ladybug-comfort", version = "0.18.77", source = { registry = "https://pypi.org/simple" } },
-    { name = "ladybug-display", version = "0.13.2", source = { registry = "https://pypi.org/simple" } },
-    { name = "ladybug-radiance", version = "0.2.11", source = { registry = "https://pypi.org/simple" } },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/09/55/f3e5a57dca3508211301349ebdaadcbd7d5650c47955b982680866afe277/lbt_ladybug-0.27.141.tar.gz", hash = "sha256:244cc4603bae14009945802dd99d78437fa0765123eed27e26f7e86cc42cbda8", size = 16234, upload-time = "2025-03-31T22:19:14.768Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/2f/df/1059c929ff1038bfede89468929a8d36c8aea1296d28c6ec12ab5c9fb186/lbt_ladybug-0.27.141-py2.py3-none-any.whl", hash = "sha256:0b20a9c6a9e87ae9c8dd3b8f97fe9c8f9d07c2116fbf27461b5ba91a821b2ff8", size = 13703, upload-time = "2025-03-31T22:19:13.076Z" },
-]
-
-[[package]]
-name = "lbt-ladybug"
 version = "0.27.224"
 source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
-    "platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-]
 dependencies = [
-    { name = "ladybug-comfort", version = "0.19.26", source = { registry = "https://pypi.org/simple" } },
-    { name = "ladybug-display", version = "0.14.5", source = { registry = "https://pypi.org/simple" } },
-    { name = "ladybug-radiance", version = "0.2.13", source = { registry = "https://pypi.org/simple" } },
+    { name = "ladybug-comfort" },
+    { name = "ladybug-display" },
+    { name = "ladybug-radiance" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/a1/19/d872ad81cc409693197ac25a88115dcc087676c9554614117c82de4431de/lbt_ladybug-0.27.224.tar.gz", hash = "sha256:d3809b9e74a6cfbabff614faaeec031325ba1d0ec58c5d16f5bc01be76b3bff8", size = 16563, upload-time = "2026-12-16T20:04:01.789Z" }
 wheels = [
@@ -4082,31 +3590,10 @@ wheels = [
 
 [[package]]
 name = "lbt-recipes"
-version = "0.28.9"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'AMD64' and platform_python_implementation == 'CPython' and sys_platform == 'win32'",
-]
-dependencies = [
-    { name = "click", version = "8.1.7", source = { registry = "https://pypi.org/simple" } },
-    { name = "pollination-handlers" },
-    { name = "queenbee-local" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/2d/7d/f714c046b3f4a84cff01a2d8f944c3669c28261c55d07aeb97969d130f85/lbt_recipes-0.28.9.tar.gz", hash = "sha256:e1714ea35393cf64f415322f70c0808a0cf8a26c49f3e9304afc4a9bb589cf49", size = 326682, upload-time = "2026-08-12T16:05:38.961Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/9e/17/f4ffcf533a501f0e5d4e7b463c1bf3676ab5d608e462cfac0b446e272643/lbt_recipes-0.28.9-py3-none-any.whl", hash = "sha256:7b34811ccd1e70f1afd9b843c7483a02565416b930613a0c16da8ee5bd033ed4", size = 496273, upload-time = "2026-08-12T16:05:37.074Z" },
-]
-
-[[package]]
-name = "lbt-recipes"
 version = "0.29.1"
 source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",
-    "platform_machine == 'x86_64' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
-]
 dependencies = [
-    { name = "lbt-honeybee", version = "0.9.564", source = { registry = "https://pypi.org/simple" } },
+    { name = "lbt-honeybee" },
     { name = "pollination-handlers" },
     { name = "queenbee-local" },
 ]
@@ -4631,8 +4118,7 @@ version = "0.8.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cffi" },
-    { name = "click", version = "8.1.7", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'win32'" },
-    { name = "click", version = "8.3.3", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'win32'" },
+    { name = "click" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/6a/be/c25fe5397f67c5c0b1c5d522828864142a8eedfc1ead330f1d42db1ddb0c/multimark-0.8.0.tar.gz", hash = "sha256:6790d20bd6dc8316baec047aae866fc5aa402178cca62ddddf83494e0c783c5f", size = 1686759, upload-time = "2026-12-15T18:41:25.293Z" }
 wheels = [
@@ -4848,8 +4334,7 @@ name = "nokap"
 version = "0.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "click", version = "8.1.7", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'win32'" },
-    { name = "click", version = "8.3.3", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'win32'" },
+    { name = "click" },
     { name = "websockets" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/7d/ea/1bd4ea29ac5821d913e89806d38f7529f714d74afadc0f7f32143a273c58/nokap-0.3.0.tar.gz", hash = "sha256:bad588c242afd623d6b11b14d5905118ed420677568962dd2034faefb196546f", size = 249137, upload-time = "2026-12-15T00:04:17.039Z" }
@@ -5865,8 +5350,7 @@ name = "papermill"
 version = "2.7.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "click", version = "8.1.7", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'win32'" },
-    { name = "click", version = "8.3.3", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'win32'" },
+    { name = "click" },
     { name = "entrypoints" },
     { name = "nbclient" },
     { name = "nbformat" },
@@ -6148,8 +5632,7 @@ name = "planetary-computer"
 version = "1.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "click", version = "8.1.7", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'win32'" },
-    { name = "click", version = "8.3.3", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'win32'" },
+    { name = "click" },
     { name = "packaging" },
     { name = "pydantic" },
     { name = "pystac" },
@@ -6186,8 +5669,7 @@ name = "pointblank"
 version = "1.5.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "click", version = "8.1.7", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'win32'" },
-    { name = "click", version = "8.3.3", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'win32'" },
+    { name = "click" },
     { name = "commonmark" },
     { name = "great-tables" },
     { name = "importlib-metadata" },
@@ -6246,8 +5728,7 @@ name = "pollination-handlers"
 version = "0.10.17"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "lbt-dragonfly", version = "0.11.700", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'win32'" },
-    { name = "lbt-dragonfly", version = "0.13.361", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'win32'" },
+    { name = "lbt-dragonfly" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/1f/09/6ae4619cf8579c79b5e13464679149450e2dd849ba8a8d1a04826b7bd317/pollination_handlers-0.10.17.tar.gz", hash = "sha256:b28a89e81df640962d74cd4781aa3feefefe9d781de3fa302b7b165460c4f68c", size = 465406, upload-time = "2026-06-30T22:55:59.565Z" }
 wheels = [
@@ -6823,8 +6304,7 @@ version = "0.12.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cachetools" },
-    { name = "click", version = "8.1.7", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'win32'" },
-    { name = "click", version = "8.3.3", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'win32'" },
+    { name = "click" },
     { name = "fsspec" },
     { name = "mmh3" },
     { name = "pydantic" },
@@ -7810,8 +7290,7 @@ name = "queenbee-local"
 version = "1.0.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "click", version = "8.1.7", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'win32'" },
-    { name = "click", version = "8.3.3", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'win32'" },
+    { name = "click" },
     { name = "click-plugins" },
     { name = "luigi" },
     { name = "queenbee" },
@@ -8025,26 +7504,17 @@ documents = [
     { name = "xlsxwriter" },
 ]
 energy-simulation = [
-    { name = "dragonfly-core", version = "1.62.20", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'win32'" },
-    { name = "dragonfly-core", version = "1.77.48", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'win32'" },
-    { name = "dragonfly-energy", version = "1.32.11", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'win32'" },
-    { name = "dragonfly-energy", version = "1.48.23", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'win32'" },
-    { name = "honeybee-core", version = "1.61.12", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'win32'" },
-    { name = "honeybee-core", version = "1.64.94", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'win32'" },
-    { name = "honeybee-energy", version = "1.113.1", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'win32'" },
-    { name = "honeybee-energy", version = "1.128.17", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'win32'" },
-    { name = "honeybee-energy-standards", version = "2.3.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'win32'" },
-    { name = "honeybee-energy-standards", version = "2.3.5", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'win32'" },
+    { name = "dragonfly-core" },
+    { name = "dragonfly-energy" },
+    { name = "honeybee-core" },
+    { name = "honeybee-energy" },
+    { name = "honeybee-energy-standards" },
     { name = "honeybee-openstudio", marker = "sys_platform != 'win32'" },
     { name = "honeybee-standards" },
-    { name = "ladybug-comfort", version = "0.18.77", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'win32'" },
-    { name = "ladybug-comfort", version = "0.19.26", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'win32'" },
-    { name = "ladybug-core", version = "0.44.9", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'win32'" },
-    { name = "ladybug-core", version = "0.45.8", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'win32'" },
-    { name = "ladybug-geometry", version = "1.34.2", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'win32'" },
-    { name = "ladybug-geometry", version = "1.35.14", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'win32'" },
-    { name = "lbt-recipes", version = "0.28.9", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'win32'" },
-    { name = "lbt-recipes", version = "0.29.1", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'win32'" },
+    { name = "ladybug-comfort" },
+    { name = "ladybug-core" },
+    { name = "ladybug-geometry" },
+    { name = "lbt-recipes" },
     { name = "pollination-handlers" },
     { name = "pvlib" },
     { name = "queenbee" },
@@ -8525,8 +7995,7 @@ dependencies = [
     { name = "affine" },
     { name = "attrs" },
     { name = "certifi" },
-    { name = "click", version = "8.1.7", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'win32'" },
-    { name = "click", version = "8.3.3", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'win32'" },
+    { name = "click" },
     { name = "numpy" },
     { name = "pyparsing" },
 ]
@@ -9621,8 +9090,7 @@ version = "1.5.2.20261217"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "affine" },
-    { name = "click", version = "8.1.7", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform == 'win32'" },
-    { name = "click", version = "8.3.3", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'win32'" },
+    { name = "click" },
     { name = "numpy" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/5c/47/de7f1b8e24969b22363b28aef0c6cceaab974a8cf8d68ec9864ee1e9cdf9/types_rasterio-1.5.2.20261217.tar.gz", hash = "sha256:9fc5c3de4a2642a7383788a4d01d28480f9da2caa0fb19fc604a47f1763e069e", size = 28410, upload-time = "2026-12-17T07:53:04.316Z" }

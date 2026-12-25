@@ -1,6 +1,7 @@
 import { layer } from '@effect/vitest';
-import { AfterEffects } from '@rasm/aftereffects/scripting/application';
-import { hostRequire } from '@rasm/testing/adobe/host-require';
+import { AfterEffects } from '@rasm/aftereffects/application';
+import { fakeRequire } from '@rasm/testing-adobe/fake-require';
+import { fakeUxpHost } from '@rasm/testing-adobe/fake-uxp-host';
 import { Context, Effect, Layer } from 'effect';
 import { vi } from 'vitest';
 
@@ -44,11 +45,12 @@ class FakeAfterEffects extends Context.Service<FakeAfterEffects>()('@rasm/test-a
             beginUndoGroup: vi.fn<(label: string) => void>(),
             endUndoGroup: vi.fn<() => void>(),
         };
-        vi.stubGlobal('require', hostRequire({ aftereffects: { app, CompItem, FolderItem, FootageItem, ToolType: { Tool_Pen: 7, Tool_Arrow: 13 } } }));
+        vi.stubGlobal('require', fakeRequire({ aftereffects: { app, CompItem, FolderItem, FootageItem, ToolType: { Tool_Pen: 7, Tool_Arrow: 13 } } }));
         return { app, comp, other, folder, footage };
     }),
 }) {
-    static readonly suite = layer(Layer.effect(AfterEffects, AfterEffects.make).pipe(Layer.provideMerge(Layer.effect(this, this.make))), { buildPerTest: true });
+    static readonly layer: Layer.Layer<AfterEffects | FakeAfterEffects, Layer.Error<typeof AfterEffects.layer>> = AfterEffects.layer.pipe(Layer.provideMerge(Layer.merge(Layer.effect(this, this.make), fakeUxpHost)));
+    static readonly suite = layer(this.layer, { buildPerTest: true });
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

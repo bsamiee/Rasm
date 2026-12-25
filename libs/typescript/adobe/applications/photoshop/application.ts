@@ -1,0 +1,241 @@
+import { Containment } from '@rasm/object-model/containment';
+import { ObjectModelError } from '@rasm/object-model/errors';
+import { HostObject } from '@rasm/object-model/host-object';
+import { listen } from '@rasm/object-model/listen';
+import { preserve } from '@rasm/object-model/preserve';
+import { Specifier } from '@rasm/object-model/specifier';
+import { SearchError } from '@rasm/search/errors';
+import { UxpApplication } from '@rasm/uxp/application';
+import { UxpHost } from '@rasm/uxp/host';
+import type { File } from 'adobe:uxp';
+import { Array, Context, Deferred, Effect, Exit, Layer, Option, Predicate, Record, Ref, Schema, Stream, Struct } from 'effect';
+import type { action, app, constants, core, imaging } from 'photoshop';
+import type { ColorSampler } from 'photoshop/dom/ColorSampler';
+import type { ActionDescriptor, ActionReference, BatchPlayCommandOptions, ExecuteAsModalOptions, ExecutionContext } from 'photoshop/dom/CoreModules';
+import type { Document } from 'photoshop/dom/Document';
+import type { PNGSaveOptions } from 'photoshop/dom/objects/SaveOptions';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const ACTIVE = { _enum: 'ordinal', _value: 'targetEnum' } as const;
+const DOCUMENT_EVENTS = ['open', 'save', 'close'];
+const MODAL_EVENTS = ['toolModalStateChanged', 'modalStateChanged'];
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface Host {
+    readonly action: typeof action;
+    readonly app: typeof app;
+    readonly constants: typeof constants;
+    readonly core: typeof core;
+    readonly imaging: typeof imaging;
+}
+type ModalOptions = Omit<ExecuteAsModalOptions, 'commandName'>;
+
+const Module = Schema.declare((module): module is Host => Array.every(['action', 'app', 'constants', 'core', 'imaging'] satisfies readonly (keyof Host)[], (key) => Predicate.hasProperty(module, key)));
+const Identified = Schema.Struct({ id: Schema.Int });
+const Tool = Schema.Struct({ id: Schema.String, label: Schema.String, classId: Schema.String }).pipe(Schema.encodeKeys({ id: 'key', label: 'title' }));
+const View = Schema.Struct({ viewInfo: Schema.Struct({ activeView: Schema.Struct({ globalBounds: Schema.Struct(Struct.Record(['left', 'top', 'right', 'bottom'], Schema.Finite)) }) }), viewTransform: Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]) });
+
+class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/application/Photoshop', {
+    make: Effect.gen(function* () {
+        const host = yield* UxpHost.require('photoshop', Module);
+        const held = yield* Ref.make<Record.ReadonlyRecord<string, string>>({});
+        const notifications = yield* notificationsOf(host, [...DOCUMENT_EVENTS, 'select', ...MODAL_EVENTS]).pipe(
+            Stream.tap(({ name, event }) =>
+                decodeModalState(event).pipe(
+                    Option.filter(() => MODAL_EVENTS.includes(name)),
+                    Option.flatMap(({ level, kind, title }) => Option.map(Option.fromUndefinedOr(kind?.value ?? title), (operation) => held.pipe(Ref.update(level > 0 ? Record.set(name, operation) : Record.remove(name))))),
+                    Effect.transposeOption,
+                ),
+            ),
+            Stream.share({ capacity: 'unbounded' }),
+        );
+        yield* notifications.pipe(Stream.runDrain, Effect.tapCause(Effect.logError), Effect.forkScoped);
+        const channel = Containment.kind({ items: (document: Document) => document.channels, key: { fields: { name: Schema.String } }, by: { name: (document, name) => document.channels.getByName(String(name)) }, owner: Struct.get('parent') });
+        return {
+            ...host,
+            notifications,
+            operations: held.pipe(Ref.get, Effect.map(Record.values)),
+            containment: new Containment(host.app, {
+                document: Containment.kind({ items: (photoshop: Host['app']) => photoshop.documents, key: Identified }),
+                textFont: Containment.kind({ items: (photoshop: Host['app']) => photoshop.fonts, key: { fields: { postScriptName: Schema.String } }, by: { postScriptName: (photoshop, name) => photoshop.fonts.getByName(String(name)) } }),
+                layer: Containment.kind({ items: (owner: Document | Document['layers'][number]) => owner.layers, key: Identified, nested: true, owner: ({ document }) => document }),
+                artboard: Containment.kind({ items: (document: Document) => document.artboards, key: Identified }),
+                componentChannel: channel,
+                alphaChannel: channel,
+                colorSampler: Containment.kind({ items: (document: Document) => document.colorSamplers, owner: Struct.get<ColorSampler, 'parent'>('parent') }),
+                countItem: Containment.kind({ items: (document: Document) => document.countItems, owner: ({ parent }) => parent.parent }),
+                guide: Containment.kind({ items: (document: Document) => document.guides, key: Identified, owner: Struct.get('parent') }),
+                historyState: Containment.kind({ items: (document: Document) => document.historyStates, key: Identified, owner: Struct.get('parent') }),
+                layerComp: Containment.kind({ items: (document: Document) => document.layerComps, key: Identified, owner: Struct.get('parent') }),
+                pathItem: Containment.kind({ items: (document: Document) => document.pathItems, key: Identified, owner: Struct.get('parent') }),
+            }),
+        };
+    }),
+}) {
+    // --- [DESCRIPTORS]
+
+    static readonly play = (commands: readonly ActionDescriptor[], options: BatchPlayCommandOptions = {}) =>
+        Photoshop.use(({ action }) => Effect.tryPromise({ try: () => action.batchPlay([...commands], options), catch: ObjectModelError.refused(Array.map(commands, Struct.get('_obj')).join(', ')) })).pipe(
+            Effect.tap((replies) => Effect.transposeOption(Array.findFirst(Array.zip(commands, replies), ([{ _obj: command }, reply]) => Option.map(decodeRefusal(reply), (refusal) => Effect.fail(ObjectModelError.refused(command)(refusal)))))),
+        );
+    static readonly readProperties = <const Fields extends Schema.Struct.Fields>(properties: Schema.Struct<Fields>, target: 'application' | 'document' | ActionReference = 'application') =>
+        Photoshop.play(Array.map(Struct.keys(properties.fields), (_property) => ({ _obj: 'get', _target: [{ _property }, Predicate.isString(target) ? { _ref: target, ...ACTIVE } : target] }))).pipe(Effect.flatMap((replies) => Schema.decodeUnknownEffect(properties)(Object.assign({}, ...replies))));
+    static readonly multiGet = <const Fields extends Schema.Struct.Fields>(properties: Schema.Struct<Fields>, kind: string, owner?: ActionReference) =>
+        Photoshop.play([{ _obj: 'multiGet', _target: owner ?? { _ref: 'document', ...ACTIVE }, extendedReference: [Struct.keys(properties.fields), { _obj: kind, index: 1, count: -1 }], options: { failOnMissingProperty: false, failOnMissingElement: false } }]).pipe(
+            Effect.flatMap(Schema.decodeUnknownEffect(Schema.Tuple([Schema.Struct({ list: Schema.Array(properties) })]))),
+            Effect.map(([{ list }]) => list),
+        );
+    static readonly bundle = Effect.map(Photoshop.readProperties(Schema.Struct({ hostName: Schema.NonEmptyString })), Struct.get('hostName'));
+
+    // --- [EXECUTION]
+
+    static readonly suppressDialogs = Photoshop.use(({ app, constants }) => preserve(app, { displayDialogs: constants.DialogModes.ERROR }));
+    static readonly #cancelled = (context: ExecutionContext) =>
+        Effect.callback<never>((resume) => {
+            Object.assign(context, { onCancel: () => resume(Effect.interrupt) });
+            return Effect.sync(() => Object.assign(context, { onCancel: undefined }));
+        });
+    static readonly modal = Effect.fnUntraced(function* <A, E, R>(label: string, body: (context: ExecutionContext) => Effect.Effect<A, E, R>, options: ModalOptions = {}) {
+        const [{ core }, services, outcome] = yield* Effect.all([Photoshop, Effect.context<R>(), Deferred.make<A, E | ObjectModelError>()]);
+        yield* Effect.tryPromise({
+            try: (signal) =>
+                core.executeAsModal(
+                    (context) =>
+                        Effect.raceFirst(
+                            Photoshop.#cancelled(context),
+                            Effect.suspend(() => body(context)),
+                        ).pipe(Deferred.into(outcome), (work) => Effect.runPromiseWith(services)(work, { signal })),
+                    { ...options, commandName: label },
+                ),
+            catch: (cause) => Option.match(decodeRejected(cause), { onNone: () => ObjectModelError.refused(label), onSome: (reason) => ObjectModelError.from(reason, label) })(cause),
+        }).pipe(Effect.catch((error) => Deferred.fail(outcome, error)));
+        return yield* Deferred.await(outcome);
+    });
+    static readonly history = <A, E, R>(label: string, { hostControl }: ExecutionContext, body: Effect.Effect<A, E, R>) =>
+        Photoshop.use(({ action, app }) =>
+            app.documents.reduce<Effect.Effect<A, E | ObjectModelError, R>>(
+                (inner, { id }) =>
+                    Effect.acquireUseRelease(
+                        Effect.tryPromise({ try: () => hostControl.suspendHistory({ documentID: id, name: label }), catch: ObjectModelError.refused(`suspendHistory of document ${id}`) }),
+                        () => inner,
+                        (suspension, exit) =>
+                            Effect.when(
+                                Effect.tryPromise({ try: () => hostControl.resumeHistory(suspension, Exit.isSuccess(exit)), catch: ObjectModelError.refused(`resumeHistory of document ${id}`) }),
+                                Effect.sync(() => action.validateReference({ _ref: 'document', _id: id })),
+                            ),
+                    ),
+                body,
+            ),
+        );
+    static readonly commit = <A, E, R>(label: string, body: Effect.Effect<A, E, R> | ((context: ExecutionContext) => Effect.Effect<A, E, R>), options?: ModalOptions) => Photoshop.modal(label, (context) => Photoshop.history(label, context, Predicate.isFunction(body) ? body(context) : body), options);
+    static readonly execute = (code: string, label: string) =>
+        Photoshop.commit(
+            label,
+            Photoshop.use(({ containment }) => containment.evaluate(code)),
+        );
+
+    // --- [IMAGES]
+
+    static readonly #exportable = (target: Specifier) =>
+        Photoshop.use(({ app, containment }) =>
+            Effect.filterOrFail(
+                containment.resolve(target),
+                (found): found is Document | Document['layers'][number] => found instanceof app.Document || found instanceof app.Layer,
+                () => SearchError.from({ _tag: 'Missing' }, 'document, layer, or artboard', { query: target.path })(),
+            ),
+        );
+    static readonly render = Effect.fnUntraced(function* (target: Specifier, file: File, options: Partial<Pick<PNGSaveOptions, 'compression' | 'interlaced' | 'method'>> = {}) {
+        const [{ app }, found] = yield* Effect.all([Photoshop, Photoshop.#exportable(target)]);
+        return yield* Photoshop.modal(
+            `Render ${target.leaf}`,
+            Effect.fnUntraced(function* ({ hostControl }) {
+                const document = found instanceof app.Layer ? found.document : found;
+                const { registerAutoCloseDocument } = yield* Effect.mapError(decodeClosing(hostControl), ObjectModelError.refused('registerAutoCloseDocument'));
+                const copy = yield* Effect.tryPromise({ try: () => document.duplicate(), catch: ObjectModelError.refused(`duplicate of document ${document.id}`) });
+                yield* Effect.tryPromise({ try: () => Promise.resolve(Reflect.apply(registerAutoCloseDocument, hostControl, [copy.id])), catch: ObjectModelError.refused(`registerAutoCloseDocument of document ${copy.id}`) }).pipe(
+                    Effect.onError(() => Effect.orDie(Effect.try({ try: () => copy.closeWithoutSaving(), catch: ObjectModelError.refused(`closeWithoutSaving of document ${copy.id}`) }))),
+                );
+                yield* found instanceof app.Layer ? Effect.andThen(isolate(copy.layers, found.id, lineage(found.parent)), Effect.tryPromise({ try: () => copy.crop(found.bounds), catch: ObjectModelError.refused(`crop to layer ${found.id}`) })) : Effect.void;
+                const saving = yield* Effect.orDie(decodeSaving(copy.saveAs));
+                yield* Effect.tryPromise({ try: () => Promise.resolve(saving.png(file, options, true)), catch: ObjectModelError.refused(`saveAs.png to ${file.nativePath}`) });
+            }),
+        );
+    });
+    static readonly pixels = Effect.fnUntraced(function* (target: Specifier, options: Omit<Parameters<Host['imaging']['getPixels']>[0], 'documentID' | 'layerID'> = {}) {
+        const [host, found] = yield* Effect.all([Photoshop, Photoshop.#exportable(target)]);
+        const source = found instanceof host.app.Layer ? { documentID: found.document.id, layerID: found.id } : { documentID: found.id };
+        const refused = ObjectModelError.refused(`pixels of ${target.leaf}`);
+        return yield* Photoshop.modal(`Read pixels of ${target.leaf}`, () =>
+            Effect.acquireUseRelease(
+                Effect.tryPromise({ try: () => host.imaging.getPixels({ ...options, ...source }), catch: refused }),
+                ({ imageData, sourceBounds, level }) => {
+                    const { width, height, components, colorProfile } = imageData;
+                    return Effect.map(Effect.tryPromise({ try: () => imageData.getData({ chunky: true }), catch: refused }), (data) => ({ data, width, height, components, colorProfile, bounds: sourceBounds, level }));
+                },
+                ({ imageData }) => Effect.orDie(Effect.tryPromise({ try: () => Promise.resolve(imageData.dispose()), catch: refused })),
+            ),
+        );
+    });
+
+    // --- [EVENTS]
+
+    static readonly listen = (names: readonly string[], group?: 'OS' | 'UI') => Stream.unwrap(Photoshop.useSync((host) => notificationsOf(host, names, group)));
+    static readonly events = Photoshop.useSync(({ notifications }) =>
+        notifications.pipe(
+            Stream.filter(({ name }) => DOCUMENT_EVENTS.includes(name)),
+            Stream.map(({ name, event }) => ({ name, target: Option.map(decodeDocumentEvent(event), ({ documentID }) => Specifier.root.child('document' satisfies keyof Photoshop['Service']['containment']['kinds'], { id: documentID }).path), detail: Option.none() })),
+        ),
+    ).pipe(Stream.unwrap);
+
+    // --- [TOOLS]
+
+    static readonly activeTool = Photoshop.use(({ core }) => Effect.tryPromise({ try: () => core.getActiveTool(), catch: ObjectModelError.refused('active tool') })).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Tool)));
+    static readonly selectTool = (id: string) => Photoshop.modal(`tool ${id}`, () => Effect.asVoid(Photoshop.play([{ _obj: 'select', _target: [{ _ref: id }] }])));
+    static readonly viewport = Photoshop.readProperties(View, 'document').pipe(
+        Effect.when(Photoshop.useSync(({ app }) => Predicate.isNotNullish(app.activeDocument))),
+        Effect.map(
+            Option.map(({ viewInfo, viewTransform }) => {
+                const { left, top, right, bottom } = viewInfo.activeView.globalBounds;
+                return {
+                    frame: [
+                        [left, top],
+                        [right - left, bottom - top],
+                    ] as const,
+                    transform: viewTransform,
+                };
+            }),
+        ),
+    );
+
+    // --- [LAYER]
+
+    static readonly layer = UxpApplication.layer({ bundle: Photoshop.bundle, execute: Photoshop.execute, render: Photoshop.render, events: Photoshop.events, suppressDialogs: Photoshop.suppressDialogs }).pipe(Layer.provideMerge(Layer.effect(Photoshop, Photoshop.make)));
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodeRejected = Schema.decodeUnknownOption(Schema.Struct({ _tag: Schema.Literals([2, 9]).transform(['Cancelled', 'Unavailable']) }).pipe(Schema.encodeKeys({ _tag: 'number' })));
+const decodeRefusal = Schema.decodeUnknownOption(Schema.Struct({ _obj: Schema.Literal('error'), message: Schema.String, result: Schema.Int }));
+const decodeDocumentEvent = Schema.decodeUnknownOption(Schema.Struct({ documentID: Schema.Int }));
+const decodeModalState = Schema.decodeUnknownOption(Schema.Struct({ level: Schema.Int, kind: Schema.optionalKey(Schema.Struct({ _enum: Schema.String, value: Schema.String }).pipe(Schema.encodeKeys({ value: '_value' }))), title: Schema.optionalKey(Schema.String) }));
+const decodeClosing = Schema.decodeUnknownEffect(Schema.Struct({ registerAutoCloseDocument: HostObject.Callable }));
+const decodeSaving = Schema.decodeUnknownEffect(HostObject({ png: HostObject.Callable }));
+
+const notificationsOf = ({ action, core }: Pick<Host, 'action' | 'core'>, names: readonly string[], group?: 'OS' | 'UI') =>
+    listen<readonly [name: string, event: unknown]>(`notifications ${names.join(', ')}`, {
+        add: (listener) => (group === undefined ? action.addNotificationListener([...names], listener) : core.addNotificationListener(group, [...names], listener)),
+        remove: (listener) => (group === undefined ? action.removeNotificationListener([...names], listener) : core.removeNotificationListener(group, [...names], listener)),
+    }).pipe(Stream.map(([name, event]) => ({ name, event })));
+const lineage = (layer: Document['layers'][number] | null): readonly number[] => (layer === null ? [] : [layer.id, ...lineage(layer.parent)]);
+const isolate = (layers: readonly Document['layers'][number][], id: number, above: readonly number[]): Effect.Effect<void, ObjectModelError> =>
+    Effect.forEach(
+        layers.filter((layer) => layer.id !== id),
+        (layer) => (above.includes(layer.id) ? isolate(layer.layers ?? [], id, above) : Effect.try({ try: () => Object.assign(layer, { visible: false }), catch: ObjectModelError.refused(`visible of layer ${layer.id}`) })),
+        { discard: true },
+    );
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { Photoshop };

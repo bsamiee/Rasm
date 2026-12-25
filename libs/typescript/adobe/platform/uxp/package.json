@@ -1,7 +1,7 @@
 {
     "name": "@rasm/uxp",
     "version": "0.1.0",
-    "description": "Adobe UXP plugin manifests, host and peer runtimes, Spectrum controls, Vite configuration, log discovery, .ccx packaging, and live reload",
+    "description": "Adobe UXP plugin manifests, entry points, host files and secure storage, application contract, server links, Spectrum controls, Vite configuration, declarations, package installation, and live reload",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
@@ -14,15 +14,19 @@
     ],
     "imports": {
         "#/*": "./*.ts",
+        "#/*.json": "./*.json",
         "#/*.svg": "./*.svg"
     },
     "exports": {
+        "./application": "./application.ts",
+        "./declarations.node": "./declarations.node.ts",
         "./host": "./host.ts",
-        "./logs.node": "./logs.node.ts",
+        "./link": "./link.ts",
         "./manifest": "./manifest.ts",
         "./package.node": "./package.node.ts",
         "./peer": "./peer.ts",
         "./plugin": "./plugin.ts",
+        "./secure-storage": "./secure-storage.ts",
         "./serve.node": "./serve.node.ts",
         "./spectrum": "./spectrum.ts",
         "./vite.node": "./vite.node.ts",
@@ -32,18 +36,13 @@
     "dependencies": {
         "@effect/platform-node": "catalog:",
         "@exodus/bytes": "catalog:",
-        "@rasm/color": "workspace:*",
         "@rasm/http": "workspace:*",
         "@rasm/iconography": "workspace:*",
-        "@rasm/mcp": "workspace:*",
         "@rasm/object-model": "workspace:*",
         "@rasm/rpc": "workspace:*",
         "@rasm/search": "workspace:*",
-        "@rasm/telemetry": "workspace:*",
         "@rasm/vite": "workspace:*",
-        "colorjs.io": "catalog:",
         "core-js": "catalog:",
-        "image-size": "catalog:",
         "jsonc-parser": "catalog:"
     },
     "devDependencies": {

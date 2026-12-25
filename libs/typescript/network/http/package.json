@@ -1,7 +1,7 @@
 {
     "name": "@rasm/http",
     "version": "0.1.0",
-    "description": "Effect HTTP protocol SDK: outbound request policy with a check at every redirect hop and connect-time refusal of private and reserved addresses, and a reconnecting EventSource stream",
+    "description": "HTTP policies for clients and servers, message signatures, cache directives, problem responses and event streams over Effect HTTP",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -13,11 +13,14 @@
     },
     "exports": {
         "./errors": "./errors.ts",
-        "./event-source": "./event-source.ts",
+        "./events/decode": "./events/decode.ts",
+        "./events/subscribe": "./events/subscribe.ts",
+        "./message/body-bytes": "./message/body-bytes.ts",
         "./message/cache-control": "./message/cache-control.ts",
-        "./message/content": "./message/content.ts",
         "./message/problem": "./message/problem.ts",
+        "./message/redact-headers": "./message/redact-headers.ts",
         "./message/signature": "./message/signature.ts",
+        "./policy/content-security": "./policy/content-security.ts",
         "./policy/egress": "./policy/egress.ts",
         "./policy/egress.node": "./policy/egress.node.ts",
         "./policy/origin": "./policy/origin.ts",

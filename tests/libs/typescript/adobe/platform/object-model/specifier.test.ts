@@ -55,4 +55,19 @@ describe(Specifier, () => {
         const specifier = Schema.decodeSync(Specifier.FromString)(text);
         assert.deepStrictEqual({ name: specifier.name, idKind: specifier.idKind }, { name, idKind });
     });
+
+    it.each([
+        { built: Specifier.root.child('document', { id: 41 }).child('layer', { name: 'Ink "B"' }), path: String.raw`/document[@id=41]/layer[@name="Ink \"B\""]` },
+        { built: Specifier.root.child('document', -1).child('@color'), path: '/document[-1]/@color' },
+    ])('builds $path step by step', ({ built, path }) => {
+        assert.deepStrictEqual([built.path, built], [path, Schema.decodeSync(Specifier.FromString)(path)]);
+    });
+
+    it.each([
+        { text: '/document[2]/page[@name="i"]', collection: '/document[2]/page' },
+        { text: '/document[2]/@color', collection: '/document[2]/@color' },
+        { text: '/', collection: '/' },
+    ])('names $collection as the collection $text is selected from', ({ text, collection }) => {
+        assert.strictEqual(Schema.decodeSync(Specifier.FromString)(text).collection.path, collection);
+    });
 });

@@ -23,7 +23,7 @@ const PeerTools = {
                 return {
                     'tools/list': () => Effect.succeed(McpSchema.ListToolsResult.make({ tools: Record.collect(rows, (_, { tool }) => tool) })),
                     'tools/call': Effect.fnUntraced(function* ({ name, arguments: given, context, _meta }) {
-                        const registration = yield* Option.match(Record.get(rows, name), { onNone: () => McpSchema.InvalidParams.make({ message: SearchError.of({ subject: 'tool', query: Option.some(name), candidates: Record.keys(rows) }).message }), onSome: Effect.succeed });
+                        const registration = yield* Option.match(Record.get(rows, name), { onNone: () => McpSchema.InvalidParams.make({ message: SearchError.from({ _tag: 'Missing' }, 'tool', { query: name, candidates: Record.keys(rows) })().message }), onSome: Effect.succeed });
                         const blocks = yield* Ref.make(Array.empty<McpSchema.ContentBlock>());
                         const outcome = yield* registration.handle(given).pipe(
                             Effect.updateContext((request: Context.Context<McpSchema.McpRequestContext>) => Context.merge(registration.services ?? Context.empty(), request)),

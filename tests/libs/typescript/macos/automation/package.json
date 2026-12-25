@@ -4,7 +4,8 @@
     "description": "@rasm/macos-automation suites for actions, errors, application lookup, interface descriptions, SQLite interface maps, and a client of the Swift server's messages",
     "type": "module",
     "imports": {
-        "#/*.json": "./*.json"
+        "#/*.json": "./*.json",
+        "#/*": "./*.ts"
     },
     "devDependencies": {
         "@effect/platform-node": "catalog:",

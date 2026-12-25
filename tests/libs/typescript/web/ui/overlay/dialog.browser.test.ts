@@ -1,8 +1,8 @@
 import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/index.css';
 import { assert, expect, it } from '@effect/vitest';
-import { Accessibility } from '@rasm/testing/web/accessibility';
 import { attachElement } from '@rasm/testing/web/attach-element';
+import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { OverlayDialog } from '@rasm/web-ui/overlay/dialog';
 import { Effect, Schema } from 'effect';
 import { UiSchema } from 'effect/ui';
@@ -41,7 +41,8 @@ it.live(
 
         const dialog = page.getByRole('dialog', { name: 'Export drawing' });
         yield* Effect.promise(() => expect.element(dialog).toBeVisible());
-        yield* Accessibility.assert(container);
+
+        expect(yield* Effect.promise(() => scanAccessibility(container))).toStrictEqual([{ rule: 'aria-hidden-focus', outcome: 'incomplete', target: 'button[aria-hidden="true"]', reasons: ['Check that focusable elements are not tabbable in the current state'] }]);
 
         yield* Effect.promise(() => userEvent.keyboard('{Escape}'));
         yield* Effect.promise(() => expect.element(dialog).not.toBeInTheDocument());

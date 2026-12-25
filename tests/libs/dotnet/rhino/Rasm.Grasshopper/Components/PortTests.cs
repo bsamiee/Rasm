@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Linq.Expressions;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using CsCheck;
 using Eto.Drawing;
 using Grasshopper2.Components;
@@ -108,6 +110,7 @@ internal sealed class Stack : IDefined<ObjectDefinition> {
 [Collection(typeof(Grasshopper2PlugIn))]
 public sealed class PortTests {
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task ADelegateRestrictsBothInputsToTextEvenWhenItsMethodAcceptsAnyObject()
         => RhinoHost.RunAsync((
             from graph in Definition.With<MatchingText>(Garden.TreeFromList(["A", "B"]), Garden.TreeFromList(["A", "b"]))
@@ -119,6 +122,7 @@ public sealed class PortTests {
             select unit).Bracket());
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task AUnitPinScalesVolumeByTheCubeOfTheLengthConversion()
         => Gen.Int[1, 1000].Select(Gen.OneOf(
             (System: Rhino.UnitSystem.Millimeters, PerLitre: 1_000_000d),
@@ -136,6 +140,7 @@ public sealed class PortTests {
             });
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task AWholeSolutionUsesOneOriginAcrossBranchesAndReturnsEachOffsetToItsOwnSite()
         => Gen.Int[-5000, 5000].Select(Gen.Int[1, 1000], Gen.Int[1, 1000]).SampleAsync(static async (origin, rise, fall) => {
             Tree<int> values = Garden.TreeFromArrays([[origin, origin + rise], [origin - fall]]);
@@ -151,6 +156,7 @@ public sealed class PortTests {
     [Theory]
     [InlineData(Access.Item)]
     [InlineData(Access.Twig)]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task ATreeInputAcceptsTheUsersNarrowerAccessWithoutLosingTheValueOrItsMetadata(Access access)
         => RhinoHost.RunAsync((
             from graph in Definition.With<Quantities>(Garden.TreeFromList([3], [new(("Piece", 17))]))
@@ -164,6 +170,7 @@ public sealed class PortTests {
             select unit).Bracket());
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task RepairingATreeItemWarnsAndPreservesTheHoleAndMetadataBesideIt()
         => RhinoHost.RunAsync((
             from source in IO.lift(static () => Garden.TreeFromArrays(Paths.CreateConsecutive(2, new Grasshopper2.Data.Path(4), 0),
@@ -182,6 +189,7 @@ public sealed class PortTests {
             select unit).Bracket());
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task APointPayloadProducesOnlyItsLengthOnTheOtherUnionPort()
         => ModelGrid.Point.SampleAsync(static async point => {
             double distance = await RhinoHost.RunAsync((
@@ -198,6 +206,7 @@ public sealed class PortTests {
         });
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task SupplyingBothUnionAlternativesIsAnErrorInsteadOfChoosingTheFirst() {
         SolutionReport report = await RhinoHost.RunAsync((
             from graph in Definition.With<Reach>()
@@ -212,6 +221,7 @@ public sealed class PortTests {
     }
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task ChoosingACaseUpdatesVisibilityBeforeSolvingAndOneUndoRestoresThePriorAngle()
         => RhinoHost.RunAsync((
             from graph in Definition.With<Bend>()
@@ -244,6 +254,7 @@ public sealed class PortTests {
             select unit).Bracket());
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task FailedListItemsLeaveNullHolesAndWarningsAtTheirOriginalIndices()
         => RhinoHost.RunAsync((
             from graph in Definition.With<Reciprocal>(Garden.TreeFromList([0d, 4d, 0d, -2d]))
@@ -268,6 +279,7 @@ public sealed class PortTests {
         }).OnMainThread);
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task ASequenceMemberCanDeclareRepeatedInputsWithoutChangingItsElementType()
         => RhinoHost.RunAsync((
             from graph in Definition.With<Stack>(Garden.TreeFromList([13]), Garden.TreeFromList([-7]))
@@ -279,6 +291,7 @@ public sealed class PortTests {
             select unit).Bracket());
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task InsertingAMiddleDigitPreservesItsNeighboursAndBothLimitsThroughUndoAndRedo()
         => RhinoHost.RunAsync((
             from graph in Definition.With<OrderedDigits>(Garden.TreeFromList([2]), Garden.TreeFromList([7]))

@@ -81,7 +81,7 @@ fn independent_leaves_survive_while_last_writer_wins(
     leaves.try_for_each(|(name, index, number)| {
         let origin = documents.origin([Segment::Map { key: "db".into() }, Segment::Map { key: name.into() }]).ok_or(Failure::Missing(Location::caller()))?;
         let number = number.to_string();
-        prop_assert_eq!((&origin.path, origin.span.and_then(|span| origin.text.get(span))), (&paths[index], Some(number.as_str())), "origin of db.{}", name);
+        prop_assert_eq!((&origin.document.path, origin.span.and_then(|span| origin.document.text.get(span))), (&paths[index], Some(number.as_str())), "origin of db.{}", name);
         Ok(())
     })
 }
@@ -96,8 +96,8 @@ async fn provenance_points_to_effective_source(#[case] texts: &[&str], #[case] s
     let (_directory, paths) = layers(texts)?;
     let documents = Documents::read(paths.iter().cloned()).await?;
     let origin = documents.origin(&segments).ok_or(Location::caller())?;
-    assert_eq!(origin.path, paths[layer]);
-    assert_eq!(origin.span.and_then(|span| origin.text.get(span)), Some(expected));
+    assert_eq!(origin.document.path, paths[layer]);
+    assert_eq!(origin.span.and_then(|span| origin.document.text.get(span)), Some(expected));
     Ok(())
 }
 
@@ -111,7 +111,7 @@ async fn reading_and_parsing_failures_accumulate_with_source_paths() -> Result<(
     let parsed = errors
         .iter()
         .filter_map(|error| match error {
-            LoadError::Parse { origin, .. } => Some(origin.path.as_path()),
+            LoadError::Parse { origin, .. } => Some(origin.document.path.as_path()),
             LoadError::File(_) | LoadError::Decode { .. } => None,
         })
         .collect::<std::collections::BTreeSet<_>>();
@@ -128,7 +128,7 @@ async fn decode_diagnostic_identifies_bad_array_element() -> Result<(), Failure>
         error @ LoadError::Decode { origin: Some(origin), source } => {
             let segments = source.path().iter().collect::<Vec<_>>();
             assert_matches!(segments.as_slice(), [Segment::Map { key }, Segment::Seq { index: 1 }] if key == "ports");
-            assert_eq!((&origin.path, origin.span.clone().and_then(|span| origin.text.get(span))), (&paths[1], Some("70000")));
+            assert_eq!((&origin.document.path, origin.span.clone().and_then(|span| origin.document.text.get(span))), (&paths[1], Some("70000")));
             insta::assert_snapshot!(error.to_string().replace(paths[1].as_str(), "settings.toml"), @"
             cannot decode settings key `ports[1]`
              --> settings.toml:1:14

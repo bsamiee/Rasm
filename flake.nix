@@ -62,17 +62,18 @@
                 };
             };
             generators = {
+              aftereffects-reference = pkgs.linkFarm "aftereffects-reference" {
+                after-effects-api = "${inputs.aftereffects-reference}/src/pages/after-effects-api";
+              };
               typography-data = product ./libs/typescript/typography/typesetting/typography-data.nix { };
               harfbuzz = product ./libs/typescript/typography/harfbuzz/harfbuzz.nix { };
-              icu4x = product ./libs/typescript/typography/icu/icu4x.nix {
-                icu4x-datagen = pkgs.callPackage ./libs/typescript/typography/icu/icu4x-datagen.nix { };
-              };
+              icu4x = product ./libs/typescript/typography/icu/icu4x.nix { };
               page-validation = product ./libs/typescript/documents/pdf/page-validation.nix { };
             };
           in
           {
             packages = {
-              inherit (pkgs) claude-code;
+              inherit (inputs.platform.inputs.llm-agents.packages.${system}) claude-code;
               carapace-exports = product ./libs/typescript/system/shell/programs/carapace.nix { };
             }
             // lib.optionalAttrs (system == "x86_64-linux") (

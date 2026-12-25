@@ -155,10 +155,10 @@ static inline auto strongest(const metal::array<float3, 9> window, constant meta
 ```
 
 - Bound a count from a record, buffer, texture or float in the shader, and let the constant that bounds it state the control's range too
-- Expect any bits in a record a host laid out for another version. The `0.6` of a moved field reads as 1,058,642,330 octaves
 - Bound a walk over links by the number of links, and a walk along a ray by the cells it can cross
 - Multiply nested bounds and the grid they run over before the first dispatch, as each can be small and their product minutes
 - Derive static tap indices with `metal::integer_sequence` when the stencil follows one pattern
+- Derive positions from the step count, as a `half` or `float` counter stops moving once its spacing passes the step
 - Put termination on the state before the next step. A covered pixel can stop sampling early when the step has no collective operations
 - Write the fold as a loop, as a recursive one can consume GPU stack per element under instrumentation or a specialization that skips inlining
 - Use `simd_sum` for lane contributions and `simd_prefix_exclusive_sum` for ranks, and pick a stable winner by extremum, tie-break and one shuffle
@@ -334,4 +334,4 @@ Use the expression that represents the operation's meaning.
 |  [07]   | Derivative function, or taps beside a height for its slope    | One field over `Dual`                                               |
 |  [08]   | Struct or function per combination of layers                  | Callable record with a deduction guide                              |
 |  [09]   | Row of `bool` and `uint` template parameters                  | One struct value                                                    |
-|  [10]   | Loop to `record.count`, `UINT_MAX` or `uint(ceil(x))`         | `fold(Steps<Most>(count), start, step)`                             |
+|  [10]   | Loop to `record.count`, `UINT_MAX` or `end - first`           | `fold(Steps<Most>(count), start, step)`, `metal::subsat(end, first)` |

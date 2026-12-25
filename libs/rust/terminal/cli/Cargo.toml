@@ -31,8 +31,8 @@ command  = [
     "dep:clap_mangen",
     "dep:colorchoice-clap",
     "dep:derive_more",
-    "dep:dirs",
     "dep:enum-map",
+    "dep:etcetera",
     "dep:fs-err",
     "dep:futures",
     "dep:futures-core",
@@ -46,6 +46,7 @@ command  = [
     "dep:thiserror",
     "dep:tokio",
     "dep:tokio-stream",
+    "dep:windows",
     "tokio/rt",
     "tokio/signal",
     "tokio-stream/signal",
@@ -98,13 +99,13 @@ settings = [
     "dep:clap_builder",
     "dep:fs-err",
     "dep:futures",
+    "dep:itertools",
     "dep:nonempty-collections",
     "dep:serde_core",
     "dep:serde_path_to_error",
     "dep:sysexits",
     "dep:thiserror",
     "dep:toml",
-    "dep:validated",
     "dep:yoke",
 ]
 stdio    = ["dep:nix", "dep:rustix", "dep:tokio", "dep:tokio-util", "nix/fs", "nix/ioctl", "tokio/io-std", "tokio/net"]
@@ -144,8 +145,8 @@ comfy-table                        = { workspace = true, optional = true }
 crossterm                          = { workspace = true, optional = true, public = true }
 csv                                = { workspace = true, optional = true }
 derive_more                        = { workspace = true, optional = true }
-dirs                               = { workspace = true, optional = true }
 enum-map                           = { workspace = true, optional = true, public = true }
+etcetera                           = { workspace = true, optional = true }
 fs-err                             = { workspace = true, optional = true, features = ["tokio"] }
 futures                            = { workspace = true, optional = true, public = true }
 futures-channel                    = { workspace = true, optional = true, public = true }

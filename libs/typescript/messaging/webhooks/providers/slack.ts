@@ -26,7 +26,7 @@ const Payload = Schema.Union([
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Slack = Endpoint.make({
-    protocol: Scheme.slack,
+    scheme: Scheme.hmac('x-slack-signature', { label: 'v0', timestamp: { header: 'x-slack-request-timestamp' }, content: { separator: ':', prefix: 'v0' } }),
     payload: Payload,
     deliveryId: Payload.matchOrElse({ event_callback: Struct.get('event_id') }, Function.constUndefined),
     eventType: Payload.matchOrElse({ event_callback: ({ event }) => event.type }, ({ type }) => type),

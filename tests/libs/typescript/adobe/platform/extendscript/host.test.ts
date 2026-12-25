@@ -1,8 +1,7 @@
 import { assert, describe, it } from '@effect/vitest';
-import { Completion } from '@rasm/extendscript/completion';
+import { CompiledScript } from '@rasm/extendscript/compiled-script';
 import { ExtendScriptHost } from '@rasm/extendscript/host.es5';
 import { ObjectModelError } from '@rasm/object-model/errors';
-import { SearchError } from '@rasm/search/errors';
 import { Arbitrary, Effect, flow, Option, Schema, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -17,7 +16,7 @@ const Refusal = Schema.fromJsonString(Schema.Struct({ _tag: Schema.Literals(['Il
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const answered = flow(Schema.decodeEffect(Completion.Json), Effect.flatMap(Completion.decode(Schema.Json, SUBJECT)));
+const answered = flow(encodeURIComponent, new CompiledScript({ label: SUBJECT, program: { text: '', line: Option.some }, source: { text: '', line: Option.some } }).decode(Schema.Json));
 const raising = (error: unknown) => (): never => {
     throw error;
 };
@@ -53,7 +52,7 @@ describe(ExtendScriptHost.reply, () => {
     it.effect.each([
         { named: 'line it threw on as Thrown at that line, its error number typed', error: { message: 'No such element', number: 1302, line: 3, lineNumber: 17 }, expected: { reason: { _tag: 'Thrown', line: Option.some(3) }, subject: `${SUBJECT}: No such element`, number: Option.some(1302) } },
         { named: 'invalid line with a valid lineNumber fallback', error: { message: 'No such element', number: Number.POSITIVE_INFINITY, line: 0.5, lineNumber: 17 }, expected: { reason: { _tag: 'Thrown', line: Option.some(17) }, subject: `${SUBJECT}: No such element`, number: Option.none() } },
-        { named: 'throw holding no line as Refused', error: { message: 'Target is locked', line: Number.MAX_SAFE_INTEGER + 1 }, expected: { reason: { _tag: 'Refused' }, subject: SUBJECT, number: Option.none() } },
+        { named: 'throw holding no line as Thrown at none', error: { message: 'Target is locked', line: Number.MAX_SAFE_INTEGER + 1 }, expected: { reason: { _tag: 'Thrown', line: Option.none() }, subject: `${SUBJECT}: Target is locked`, number: Option.none() } },
     ] as const)(
         'answers $named',
         Effect.fnUntraced(function* ({ error, expected }) {
@@ -72,23 +71,8 @@ describe(ExtendScriptHost.reply, () => {
         }),
     );
 
-    it.effect.each([
-        { reason: { _tag: 'Ambiguous' }, candidates: ['Art', 'Guides'], query: 'Ink', expectedReason: 'Ambiguous' },
-        { reason: undefined, candidates: [], query: undefined, expectedReason: 'Missing' },
-    ] as const)(
-        'answers a $expectedReason lookup error preserving candidates and optional query',
-        Effect.fnUntraced(function* ({ reason, candidates, query, expectedReason }) {
-            const failed = yield* Effect.flip(answered(ExtendScriptHost.reply(raising({ _tag: 'SearchError', reason, subject: 'layer', query, candidates }))));
-            assert.instanceOf(failed, SearchError);
-            assert.deepStrictEqual(Struct.pick(failed, ['reason', 'subject', 'query', 'candidates']), { reason: { _tag: expectedReason }, subject: 'layer', query: Option.fromUndefinedOr(query), candidates });
-        }),
-    );
-
-    it.each([
-        { named: 'non-string argument message', error: { _tag: 'IllegalArgument', message: 7 }, message: '7' },
-        { named: 'unrecognized search reason', error: { _tag: 'SearchError', reason: { _tag: 'Unavailable' }, subject: 'layer', candidates: [], message: 'bad reason' }, message: 'bad reason' },
-    ])('treats an invalid structural error with $named as Thrown', ({ error, message }) => {
-        assert.deepStrictEqual(Schema.decodeSync(Refusal)(ExtendScriptHost.reply(raising(error))), { _tag: 'Thrown', message });
+    it('answers an illegal argument whose message is no text as Thrown', () => {
+        assert.deepStrictEqual(Schema.decodeSync(Refusal)(ExtendScriptHost.reply(raising({ _tag: 'IllegalArgument', message: 7 }))), { _tag: 'Thrown', message: '7' });
     });
 });
 

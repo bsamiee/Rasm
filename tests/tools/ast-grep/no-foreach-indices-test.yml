@@ -1,0 +1,7 @@
+id: no-foreach-indices
+valid:
+    - 'ForEach(items) { item in Row(item) }'
+    - 'ForEach(0..<columns.count, id: \.self) { column in Divider() }'
+invalid:
+    - 'ForEach(items.indices, id: \.self) { index in Row(items[index]) }'
+    - 'ForEach(0..<items.count, id: \.self) { index in Row(items[index]) }'

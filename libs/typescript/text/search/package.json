@@ -1,0 +1,32 @@
+{
+    "name": "@rasm/search",
+    "version": "0.1.0",
+    "description": "Ranked search over weighted fields by words, misspellings and initials, a query grammar, locale word matching, and failed lookups naming near matches",
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        "./errors": "./errors.ts",
+        "./grammar": "./grammar.ts",
+        "./lookup": "./lookup.ts",
+        "./matcher": "./matcher.ts",
+        "./package.json": "./package.json"
+    },
+    "dependencies": {
+        "@leeoniya/ufuzzy": "catalog:",
+        "@rasm/errors": "workspace:*",
+        "@rasm/format": "workspace:*"
+    },
+    "devDependencies": {
+        "effect": "catalog:"
+    },
+    "peerDependencies": {
+        "effect": "catalog:peers"
+    }
+}

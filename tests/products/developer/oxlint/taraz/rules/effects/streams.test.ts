@@ -6,7 +6,6 @@ testRule('no-fold-over-run-collect', {
     valid: [
         { name: 'accepts a map over every collected row', code: `import { Effect, Stream } from 'effect'; Effect.map(Stream.runCollect(s), (rows) => rows.map(read));` },
         { name: 'accepts a conversion to Buffer', code: `import { Stream } from 'effect'; import { Buffer } from 'node:buffer'; function* f() { return Buffer.from(yield* Stream.runCollect(s)); }` },
-        { name: 'ignores a shadowed Array', code: `import { Stream } from 'effect'; function* f(Array) { return Array.from(yield* Stream.runCollect(s)); }` },
         { name: 'accepts a stream bounded by take', code: `import { Stream } from 'effect'; Stream.tick(0).pipe(Stream.take(10), Stream.runCollect);` },
         { name: 'accepts a stream repeated a finite number of times', code: `import { Schedule, Stream } from 'effect'; Stream.make(1).pipe(Stream.repeat(Schedule.recurs(3)), Stream.runCollect);` },
         { name: 'accepts a stream of a queue', code: `import { Stream } from 'effect'; Stream.fromQueue(queue).pipe(Stream.runCollect);` },

@@ -1,0 +1,81 @@
+{
+    "name": "@rasm/web-effects",
+    "version": "0.1.0",
+    "description": "Decorative drawing for effect/ui in theme colors: fills, repeating patterns, SVG filters, scattered marks, connectors, and shader fields, with every quantity a parameter",
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts",
+        "styles/*.css"
+    ],
+    "type": "module",
+    "sideEffects": [
+        "./styles/*.css"
+    ],
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        "./connector": "./connector.ts",
+        "./pacing": "./pacing.ts",
+        "./paint": "./paint.ts",
+        "./paint-layer": "./paint-layer.ts",
+        "./pattern": "./pattern.ts",
+        "./programs/blobs": "./programs/blobs.ts",
+        "./programs/cells": "./programs/cells.ts",
+        "./programs/color-points": "./programs/color-points.ts",
+        "./programs/contours": "./programs/contours.ts",
+        "./programs/curtain": "./programs/curtain.ts",
+        "./programs/dissolve": "./programs/dissolve.ts",
+        "./programs/lattice": "./programs/lattice.ts",
+        "./programs/noise": "./programs/noise.ts",
+        "./programs/picture": "./programs/picture.ts",
+        "./programs/rays": "./programs/rays.ts",
+        "./programs/ridges": "./programs/ridges.ts",
+        "./programs/rings": "./programs/rings.ts",
+        "./programs/ripples": "./programs/ripples.ts",
+        "./programs/strands": "./programs/strands.ts",
+        "./programs/trail": "./programs/trail.ts",
+        "./programs/truchet": "./programs/truchet.ts",
+        "./programs/waves": "./programs/waves.ts",
+        "./quantity": "./quantity.ts",
+        "./rendering-context": "./rendering-context.ts",
+        "./scatter": "./scatter.ts",
+        "./shader": "./shader.ts",
+        "./shaders/program": "./shaders/program.gpu.ts",
+        "./shaders/random": "./shaders/random.gpu.ts",
+        "./shaders/records": "./shaders/records.gpu.ts",
+        "./shaders/site": "./shaders/site.gpu.ts",
+        "./styles/effects.css": "./styles/effects.css",
+        "./svg-filter": "./svg-filter.ts",
+        "./package.json": "./package.json"
+    },
+    "dependencies": {
+        "twgl.js": "catalog:"
+    },
+    "devDependencies": {
+        "@rasm/color": "workspace:*",
+        "@typegpu/color": "catalog:",
+        "@typegpu/gl": "catalog:",
+        "@typegpu/sdf": "catalog:",
+        "effect": "catalog:",
+        "typegpu": "catalog:",
+        "unplugin-typegpu": "catalog:"
+    },
+    "peerDependencies": {
+        "@rasm/color": "workspace:^",
+        "@typegpu/gl": "catalog:peers",
+        "effect": "catalog:peers",
+        "typegpu": "catalog:peers"
+    },
+    "peerDependenciesMeta": {
+        "@rasm/color": {
+            "optional": true
+        },
+        "@typegpu/gl": {
+            "optional": true
+        },
+        "typegpu": {
+            "optional": true
+        }
+    }
+}

@@ -1,6 +1,6 @@
-import { Array, Data, type Effect, Formatter, Inspectable, Option, Redactable, Redacted } from 'effect';
+import { Array, Data, type Effect, Formatter, Function, Inspectable, type Option, Redactable, Redacted } from 'effect';
 import type { CommandLine } from 'effect/process';
-import type { DblQuoted, Word } from 'sh-syntax';
+import type { ArithmExpr, DblQuoted, Node, Word } from 'sh-syntax';
 import type { Invocation } from '#/analysis/invocation';
 import type { ShellError } from '#/errors';
 import { Expansion } from '#/evaluation/expansion';
@@ -10,16 +10,21 @@ import type { Tree } from '#/syntax/tree';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Reading = { readonly scope?: Scope; readonly programs?: ReadonlyMap<Node, readonly string[]> };
+
 class Script extends Data.Class<{
     readonly source: string;
     readonly redacted: readonly { readonly start: number; readonly end: number; readonly shown: Redacted.Redacted<unknown> }[];
-    readonly dialect: Dialect;
     readonly scope: Scope;
     readonly tree: Tree;
-    readonly braces: ReadonlyMap<Word | DblQuoted, Word>;
+    readonly split: (node: Word | DblQuoted) => Option.Option<Word>;
     readonly invocations: Effect.Effect<readonly Invocation[], ShellError>;
 }> {
     // --- [SOURCE]
+
+    get dialect(): Dialect {
+        return this.scope.dialect;
+    }
 
     get isRedacted(): boolean {
         return Array.isReadonlyArrayNonEmpty(this.redacted);
@@ -31,12 +36,18 @@ class Script extends Data.Class<{
 
     // --- [EXPANSION]
 
-    expand(word: Word, scope: Scope = this.scope): { readonly expansion: Expansion; readonly scope: Scope } {
-        return Expansion.expand(word, this.dialect, { scope, braces: (node) => Option.fromUndefinedOr(this.braces.get(node)), role: this.tree.role(word), secret: (part) => this.redacted.some(({ start, end }) => this.tree.located(part.start) < end && this.tree.located(part.end) > start) });
+    expand(word: Word, at: Reading = {}): Expansion {
+        return Expansion.of(word, { ...this.#read(at), role: this.tree.role(word) });
     }
 
-    text(word: Word): Option.Option<string> {
-        return Expansion.text(this.expand(word).expansion);
+    calculate(expression: ArithmExpr | null, at: Reading = {}): ReturnType<typeof Expansion.calculate> {
+        return Expansion.calculate(expression, this.#read(at));
+    }
+
+    #read({ scope = this.scope, programs = new Map() }: Reading) {
+        const { redacted, split, tree } = this;
+        const secret = this.isRedacted ? (part: Node) => redacted.some(({ start, end }) => tree.sourceIndex(part.start) < end && tree.sourceIndex(part.end) > start) : Function.constFalse;
+        return { scope, programs, split, secret };
     }
 
     // --- [DISPLAY]

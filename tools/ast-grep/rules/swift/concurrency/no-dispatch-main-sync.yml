@@ -2,6 +2,6 @@ language: swift
 severity: error
 rule:
     kind: navigation_expression
-    regex: '^(Dispatch(\.|::))?DispatchQueue[\t-\r ]*\.main[\t-\r ]*\.sync$'
+    regex: '^(Dispatch(\.|::))?DispatchQueue[\t-\r ]*\.main[\t-\r ]*\.(asyncAndWait|sync)$'
     pattern: $CALL
 message: '`$CALL` blocks the calling thread on the main queue and deadlocks when called from or waited on by the main thread, hop with `@MainActor` or `await MainActor.run` instead'

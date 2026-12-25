@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Eto.Drawing;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
@@ -96,6 +98,7 @@ public sealed class SourceTests(Fixtures fixtures) {
     // --- [DOCUMENTS]
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task ACopyContainsTheUnsavedEditWithoutMovingTheOriginalOrClosingABorrowedDocument() {
         FilePath original = FilePath.From(await fixtures.PathAsync("balance.ghz")).ThrowIfFail();
         FilePath copy = FilePath.From(await fixtures.PathAsync("revision.ghz")).ThrowIfFail();
@@ -130,6 +133,7 @@ public sealed class SourceTests(Fixtures fixtures) {
     [Theory]
     [InlineData(1, 17d, true)]
     [InlineData(2, 5d, false)]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task RecoveryPrefersTheOriginalOnlyAfterItsTimestampPassesTheOneSecondMargin(int advance, double expected, bool modified) {
         string original = await fixtures.PathAsync("original.ghz");
         string autosave = await fixtures.PathAsync("unsaved.ghz");
@@ -194,6 +198,7 @@ public sealed class SourceTests(Fixtures fixtures) {
             select unit).Bracket().OnMainThread);
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task MergingTheSameDefinitionTwiceKeepsBothCopiesWiredLocallyAndUndoRemovesOnlyTheSecond()
         => RhinoHost.RunAsync((
             from source in Definition.With<Subtraction>(Garden.TreeFromList([13d]), Garden.TreeFromList([2d]))

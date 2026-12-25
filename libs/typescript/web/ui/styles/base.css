@@ -6,7 +6,7 @@
 
         font: var(--text-0) / var(--leading-0) var(--font-body);
         text-box-edge: var(--text-box-edge);
-        color: var(--color-foreground);
+        color: var(--color-neutral-text);
         letter-spacing: var(--tracking-0);
         tab-size: 4;
         background: var(--color-canvas);
@@ -14,11 +14,11 @@
 
     ::placeholder { color: var(--color-muted); }
 
-    :focus-visible { outline: var(--focus-ring) solid var(--color-border-focused); outline-offset: var(--focus-ring); }
+    :focus-visible { outline: var(--focus-ring) solid var(--color-accent-border); outline-offset: var(--focus-ring); }
 
     :is([data-disabled], [aria-disabled='true'], :disabled) { color: var(--color-disabled); cursor: not-allowed; }
 
-    [data-highlighted] { background: var(--color-highlight); }
+    [data-highlighted] { background: var(--color-accent-tint); }
 
     :is([data-visually-hidden]:not([data-visually-hidden='focusable']), [data-visually-hidden='focusable']:not(:focus)) { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; white-space: nowrap; clip-path: inset(50%); }
 }

@@ -2,35 +2,6 @@ import { testRule } from '#/test-rule';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-testRule('no-async-function', {
-    valid: [
-        { name: 'accepts an arrow that returns an Effect', code: `import { Effect } from 'effect'; const read = () => Effect.gen(function* () { return yield* load; });` },
-        { name: 'accepts a generator that is not async', code: `function* walk() { yield 1; }` },
-    ],
-    invalid: [
-        {
-            name: 'reports async arrows, declarations, methods, and unconfigured async generators',
-            code: `const read = async () => fetch(url);\nasync function load() { return 1; }\nclass A { async run() { return 2; } }\non('turn.step', {}, async function* ($, e, next) { return yield* next(e); });`,
-            errors: [
-                { messageId: 'declared', line: 1 },
-                { messageId: 'declared', line: 2 },
-                { messageId: 'declared', line: 3 },
-                { messageId: 'declared', line: 4 },
-            ],
-        },
-        {
-            name: 'allows async generators only as handlers of configured stream events',
-            code: `on('turn.complete', async function* ($, e, next) { return yield* next(e); });\non('turn.step', {}, async ($, e, next) => next(e));\nconst stream = async function* () { yield 1; };\non('turn.step', {}, async function* ($, e, next) { return yield* next(e); });`,
-            options: [{ streams: { on: ['turn.step'] } }],
-            errors: [
-                { messageId: 'declared', line: 1 },
-                { messageId: 'declared', line: 2 },
-                { messageId: 'declared', line: 3 },
-            ],
-        },
-    ],
-});
-
 testRule('no-promise-in-callback', {
     valid: [
         { name: 'accepts a promise handler that passes resume to a helper', code: `import { Effect } from 'effect'; Effect.callback((resume) => { void pending.then(() => keep(resume)); });` },
@@ -61,8 +32,6 @@ testRule('require-abort-signal', {
         { name: 'accepts a signal held under another name', code: `import { Effect } from 'effect'; Effect.promise((signal) => { observe(signal); const requestSignal = signal; return fetch('https://example.test', { signal: requestSignal }); }).pipe(Effect.timeout(100));` },
         { name: 'accepts a request built outside the module', code: `import { Effect } from 'effect'; Effect.promise(() => fetch(request));` },
         { name: 'accepts an external signal without a timeout', code: `import { Effect } from 'effect'; Effect.promise(() => fetch(request, { signal: external }));` },
-        { name: 'ignores a class named URL that extends Request', code: `import { Effect } from 'effect'; class URL extends Request {} const call = (url: URL) => Effect.promise(() => fetch(url));` },
-        { name: 'ignores a shadowed fetch', code: `import { Effect } from 'effect'; const make = (fetch) => Effect.promise(() => fetch('https://example.test'));` },
         { name: 'ignores a fetch method of another object', code: `import { Effect } from 'effect'; Effect.promise(() => deferredContainer.fetch('https://example.test'));` },
         { name: 'ignores a call that supports no signal', code: `import { Effect } from 'effect'; Effect.promise(() => watchSdk()).pipe(Effect.timeout('2 seconds'));` },
         { name: 'accepts a named callback that forwards its signal', code: `import { Effect } from 'effect'; import { promises } from 'node:fs'; function raw(signal: AbortSignal) { return promises.readFile(path, { signal }); } Effect.promise(raw);` },

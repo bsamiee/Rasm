@@ -1,38 +1,40 @@
 {
     "name": "@rasm/aftereffects",
     "private": true,
-    "description": "After Effects object model for UXP plugins: dialog suppression, undo groups, script evaluation, frame renders, active tool, and declarations",
+    "description": "After Effects object model for UXP plugins: script evaluation, undo groups, frame renders, tools, dialog suppression, and declarations",
     "type": "module",
     "sideEffects": false,
     "imports": {
-        "#/*": "./*.ts"
+        "#/*": "./*.ts",
+        "#/dist/*": "./dist/*.js"
     },
     "exports": {
-        "./render": "./render.ts",
-        "./scripting/application": "./scripting/application.ts",
-        "./scripting/declarations": "./scripting/declarations.ts",
-        "./scripting/reference.node": "./scripting/reference.node.ts",
-        "./toolbar": "./toolbar.ts",
+        "./application": "./application.ts",
+        "./declarations.node": "./declarations.node.ts",
+        "./interface": "./interface.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
-        "@effect/platform-node": "catalog:",
         "@rasm/object-model": "workspace:*",
-        "@rasm/process": "workspace:*",
         "@rasm/search": "workspace:*",
         "@rasm/uxp": "workspace:*"
     },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",
+        "@rasm/macos-automation": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {
         "@adobe-uxp-types/uxp": "catalog:peers",
+        "@rasm/macos-automation": "workspace:^",
         "effect": "catalog:peers"
     },
     "peerDependenciesMeta": {
         "@adobe-uxp-types/uxp": {
+            "optional": true
+        },
+        "@rasm/macos-automation": {
             "optional": true
         }
     }

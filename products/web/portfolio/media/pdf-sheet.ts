@@ -47,7 +47,7 @@ const PdfSheet = Html.component({ name: 'PdfSheet', props: PdfSheetProps, model:
         const { asset, page, expanded } = h.props;
         const reader = Reader(h, {
             key: `reader-${model.attempt}`,
-            props: { source: { url: asset.href }, page: page.number, mode: expanded ? Reader.Mode.cases.Full.make({ gestures: { wheel: 0.01, drawingDelay: Duration.millis(400) } }) : Reader.Mode.cases.Preview.make({}) },
+            props: { source: { url: asset.href }, page: page.number, mode: expanded ? Reader.Mode.cases.Full.make({ gestures: { drawingDelay: Duration.millis(400) } }) : Reader.Mode.cases.Preview.make({}) },
             onEmit: (event) => PdfSheetMessage.Received({ event }),
             slots: {
                 actions: expanded

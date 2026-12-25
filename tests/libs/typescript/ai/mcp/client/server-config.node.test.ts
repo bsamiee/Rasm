@@ -31,7 +31,7 @@ it.layer(layer, { excludeTestServices: true })('server configuration', (methods)
         'refuses %s, an entry without a URL, naming the servers that hold one',
         Effect.fnUntraced(function* (name) {
             const refused = yield* Effect.flip(ServerConfig.serverUrl(yield* written, name));
-            assert.deepInclude(refused, { _tag: 'SearchError', reason: { _tag: 'Missing' }, query: Option.some(name), candidates: ['notes'] });
+            assert.deepInclude(refused, { _tag: 'SearchError', reason: { _tag: 'Missing' }, query: name, candidates: ['notes'] });
         }),
     );
 });

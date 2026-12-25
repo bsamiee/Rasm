@@ -6,7 +6,7 @@
         "../../libs/typescript/data/database/dialects/sqlite/durable-object.ts",
         "../../libs/typescript/data/object-storage/providers/r2.ts",
         "../../libs/typescript/web/hosting/cloudflare",
-        "../../libs/typescript/web/hosting/server/worker.ts",
+        "../../libs/typescript/web/hosting/serve.worker.ts",
         "../../products/web/*/server",
         "../../tests/libs/typescript/data/database/cloudflare.config.ts",
         "../../tests/libs/typescript/data/database/durable-object.worker.ts",
@@ -14,6 +14,8 @@
         "../../tests/libs/typescript/data/object-storage/cloudflare.config.ts",
         "../../tests/libs/typescript/data/object-storage/storage-cases.ts",
         "../../tests/libs/typescript/network/http/message/signature-cases.ts",
+        "../../tests/libs/typescript/web/hosting/drawing/server",
+        "../../tests/libs/typescript/web/hosting/drawing/hosting.ts",
         "../../**/*.workers.test.ts"
     ],
     "exclude": ["../../**/*.node.ts", "../../**/codegen.ts"],

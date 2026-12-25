@@ -1,7 +1,7 @@
 import { hash } from 'node:crypto';
 import { assert, it, layer } from '@effect/vitest';
 import { assertNone, assertTrue } from '@effect/vitest/utils';
-import { Presigned } from '@rasm/object-storage/presigned';
+import { PresignedUrl } from '@rasm/object-storage/presigned-url';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { uploadObject } from '@rasm/object-storage/upload-object';
 import { Array, ByteSize, Effect, Number, Option, Ref, Schedule, Stream } from 'effect';
@@ -96,7 +96,7 @@ layer(rustfs, { excludeTestServices: true })('uploadObject to S3', (suite) => {
         Effect.fnUntraced(function* ({ name, options, resumed, status }) {
             const opened = resumed ? { resume: yield* cutOff({ key: name, file: FILE, abortOnError: false }) } : {};
             const uploadId = yield* cutOff({ key: name, file: FILE, ...options, ...opened });
-            const { url } = yield* ObjectStorage.use((storage) => storage.sign(Presigned.Request.cases.ListParts.make({ key: name, uploadId })));
+            const { url } = yield* ObjectStorage.use((storage) => storage.sign(PresignedUrl.Request.cases.ListParts.make({ key: name, uploadId })));
             assert.strictEqual((yield* HttpClient.get(url)).status, status);
         }),
     );
@@ -122,7 +122,7 @@ layer(rustfs, { excludeTestServices: true })('uploadObject to S3', (suite) => {
             const client = HttpClient.transform(yield* HttpClient.HttpClient, (response, request) => (request.method === 'PUT' ? Effect.map(response, ({ status }) => HttpClientResponse.fromWeb(request, new Response(null, { status }))) : response));
             const failure = yield* Stream.runDrain(upload({ key: 'untagged', file: FILE })).pipe(Effect.provideService(HttpClient.HttpClient, client), Effect.flip);
             assertTrue(failure._tag === 'ObjectStorageError');
-            assert.deepStrictEqual([failure.operation, failure.reason._tag, failure.key], ['put', 'Unavailable', Option.some('untagged')]);
+            assert.deepStrictEqual([failure.subject, failure.reason._tag, failure.key], ['put', 'Unavailable', 'untagged']);
             assertNone(yield* ObjectStorage.use((storage) => storage.head('untagged')));
         }),
     );
@@ -138,7 +138,7 @@ it.effect.each([
     'fails on a create answer $name',
     Effect.fnUntraced(function* ({ body }) {
         const client = HttpClient.make((request) => Effect.succeed(HttpClientResponse.fromWeb(request, new Response(body))));
-        const failure = yield* uploadObject({ key: 'k', file: FILE, sign: () => Effect.succeed(Presigned.make({ url: 'https://s3.example.test/k', headers: {} })) }).pipe(Stream.runDrain, Effect.provideService(HttpClient.HttpClient, client), Effect.flip);
+        const failure = yield* uploadObject({ key: 'k', file: FILE, sign: () => Effect.succeed(PresignedUrl.make({ method: 'POST', url: 'https://s3.example.test/k', headers: {} })) }).pipe(Stream.runDrain, Effect.provideService(HttpClient.HttpClient, client), Effect.flip);
         assertTrue(failure._tag === 'ObjectStorageError');
         assert.strictEqual(failure.reason._tag, 'Unavailable');
     }),
@@ -152,9 +152,9 @@ it.effect(
             `<ListPartsResult><IsTruncated>false</IsTruncated><Part><PartNumber>2</PartNumber><ETag>"b"</ETag><Size>${5 * MIB}</Size></Part><Part><PartNumber>4</PartNumber><ETag>"d"</ETag><Size>10</Size></Part></ListPartsResult>`,
         ];
         const client = HttpClient.make((request, url) => Effect.succeed(HttpClientResponse.fromWeb(request, new Response(request.method === 'GET' ? pages[globalThis.Number(url.searchParams.get('part-number-marker'))] : null, { headers: { etag: '"c"' } }))));
-        const progress = yield* Stream.runCollect(uploadObject({ key: 'k', file: FILE, resume: 'held', sign: (request) => Effect.succeed(Presigned.make({ url: `https://s3.example.test/k?part-number-marker=${request._tag === 'ListParts' ? (request.partNumberMarker ?? 0) : 0}`, headers: {} })) })).pipe(
-            Effect.provideService(HttpClient.HttpClient, client),
-        );
+        const progress = yield* Stream.runCollect(
+            uploadObject({ key: 'k', file: FILE, resume: 'held', sign: (request) => Effect.succeed(PresignedUrl.make({ method: PresignedUrl.methods[request._tag], url: `https://s3.example.test/k?part-number-marker=${request._tag === 'ListParts' ? (request.partNumberMarker ?? 0) : 0}`, headers: {} })) }),
+        ).pipe(Effect.provideService(HttpClient.HttpClient, client));
         assert.deepStrictEqual(
             progress.map(({ uploaded }) => ByteSize.toNumberUnsafe(uploaded)),
             [10 * MIB, 11 * MIB],

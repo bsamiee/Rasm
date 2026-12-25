@@ -1,0 +1,96 @@
+import { layer } from '@effect/platform-node/NodeCrypto';
+import { assert, it } from '@effect/vitest';
+import { Egress } from '@rasm/http/policy/egress';
+import { CloudEvents } from '@rasm/webhooks/providers/cloudevents';
+import { Effect, Layer, Option, Redacted } from 'effect';
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpRouter, HttpServerResponse } from 'effect/http';
+import { outcome } from '#/outcome';
+import { serve } from '#/serve';
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+const origin = 'events.sender.example';
+const secrets = [Redacted.make('token')] as const;
+const services = Layer.merge(layer, FetchHttpClient.layer);
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+// --- [RECEIVING]
+
+it.effect.each([
+    { required: true, headers: {}, status: 403 },
+    { required: false, headers: {}, status: 204 },
+    { required: false, headers: { 'webhook-request-origin': 'unlisted.example' }, status: 403 },
+    { required: true, headers: { 'webhook-request-origin': `${origin.toUpperCase()}.` }, status: 204 },
+])(
+    'answers a delivery from $headers with $status when an origin is required=$required',
+    Effect.fnUntraced(function* ({ required, headers, status }) {
+        const base = yield* serve(CloudEvents.layerReceiver({ path: '/in', secrets, abuseProtection: { allowedOrigins: [origin], requireOriginHeader: required }, handle: () => Effect.void }));
+        const response = yield* HttpClientRequest.post(new URL('/in', base), { headers: { authorization: 'Bearer token', ...headers } }).pipe(HttpClientRequest.bodyText('{"specversion":"1.0","id":"ce-1","source":"/orders","type":"com.example.order"}', CloudEvents.contentType), HttpClient.execute);
+        assert.strictEqual(response.status, status);
+    }, Effect.provide(services)),
+);
+
+it.effect.each([
+    { headers: { 'webhook-request-origin': origin, 'webhook-request-callback': 'https://callbacks.example/confirm' }, status: 200 },
+    { headers: { 'webhook-request-origin': origin, 'webhook-request-callback': 'https://unlisted.example/confirm' }, status: 403 },
+    { headers: { 'webhook-request-origin': 'unlisted.example' }, status: 403 },
+    { headers: {}, status: 403 },
+])(
+    'answers a validation request with $headers by $status',
+    Effect.fnUntraced(function* ({ headers, status }) {
+        const base = yield* serve(CloudEvents.layerReceiver({ path: '/in', secrets, abuseProtection: { allowedOrigins: [origin], callbacks: Egress.make({ hosts: ['callbacks.example'] }) }, handle: () => Effect.die('validation request reached the handler') }));
+        const response = yield* HttpClient.options(new URL('/in', base), { headers });
+        assert.strictEqual(response.status, status);
+    }, Effect.provide(services)),
+);
+
+it.effect.each([
+    { abuseProtection: undefined, allow: 'POST' },
+    { abuseProtection: { allowedOrigins: '*' } as const, allow: 'POST, OPTIONS' },
+])(
+    'refuses GET and names the methods it takes, $allow',
+    Effect.fnUntraced(function* ({ abuseProtection, allow }) {
+        const base = yield* serve(CloudEvents.layerReceiver({ path: '/in', secrets, abuseProtection, handle: () => Effect.die('GET reached the handler') }));
+        const response = yield* HttpClient.get(new URL('/in', base));
+        assert.deepStrictEqual([response.status, response.headers['allow']], [405, allow]);
+    }, Effect.provide(services)),
+);
+
+// --- [SENDING]
+
+it.effect.each([
+    { asked: 60, protection: { allowedOrigins: [origin], allowedRate: 120 } as const, granted: { allowedOrigin: origin, allowedRate: Option.some(60) } },
+    { asked: 200, protection: { allowedOrigins: [origin], allowedRate: 120 } as const, granted: { allowedOrigin: origin, allowedRate: Option.some(120) } },
+    { asked: 60, protection: { allowedOrigins: '*', allowedRate: '*' } as const, granted: { allowedOrigin: '*', allowedRate: Option.none() } },
+])(
+    'agrees on $granted for a sender asking for $asked requests per minute',
+    Effect.fnUntraced(function* ({ asked, protection, granted }) {
+        const base = yield* serve(CloudEvents.layerReceiver({ path: '/in', secrets, abuseProtection: protection, handle: () => Effect.die('validation request reached the handler') }));
+        const sender = yield* CloudEvents.sender({ secrets, egress: Egress.permissive, origin });
+        assert.deepStrictEqual(yield* sender.requestValidation(new URL('/in', base), { rate: asked }), { ...granted, allow: Option.some(['POST', 'OPTIONS'] as const) });
+    }, Effect.provide(services)),
+);
+
+it.effect.each([
+    { headers: { allow: 'GET', 'webhook-allowed-origin': origin, 'webhook-allowed-rate': '60' }, refusal: 'DisallowedMethod' },
+    { headers: { allow: 'POST', 'webhook-allowed-origin': 'unlisted.example', 'webhook-allowed-rate': '60' }, refusal: 'DisallowedOrigin' },
+    { headers: { allow: 'POST' }, refusal: 'DisallowedOrigin' },
+    { headers: { allow: 'POST', 'webhook-allowed-origin': origin }, refusal: 'DisallowedRate' },
+    { headers: { allow: 'POST', 'webhook-allowed-origin': origin, 'webhook-allowed-rate': '0' }, refusal: 'DisallowedRate' },
+])(
+    'takes the answer $headers for no consent, $refusal',
+    Effect.fnUntraced(function* ({ headers, refusal }) {
+        const base = yield* serve(HttpRouter.add('OPTIONS', '/in', HttpServerResponse.empty({ status: 200, headers })));
+        const sender = yield* CloudEvents.sender({ secrets, egress: Egress.permissive, origin });
+        assert.strictEqual(yield* outcome(sender.requestValidation(new URL('/in', base), { rate: 60 })), refusal);
+    }, Effect.provide(services)),
+);
+
+it.effect(
+    'asks for no agreement without an origin to name',
+    Effect.fnUntraced(function* () {
+        const sender = yield* CloudEvents.sender({ secrets, egress: Egress.permissive });
+        assert.strictEqual(yield* outcome(sender.requestValidation('https://hooks.test/in')), 'IllegalArgumentError');
+    }, Effect.provide(services)),
+);

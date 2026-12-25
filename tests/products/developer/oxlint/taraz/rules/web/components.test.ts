@@ -85,7 +85,7 @@ testRule('no-render-intl-allocation', {
     ],
 });
 
-testRule('pure-ui-callback', {
+testRule('no-impure-ui-callback', {
     valid: [
         { name: 'accepts a timer in an event handler', code: `import { Html } from 'effect/ui/html'; Html.component('ok').make({ view: (h) => h.button.on('click', () => setTimeout(run, 50)) });` },
         { name: 'accepts a location read in an event handler', code: `import { Html } from 'effect/ui/html'; Html.component('a').make({ view: (h) => h.button.on('click', () => ({ _tag: 'Opened', url: document.location.href })) });` },
@@ -100,6 +100,7 @@ testRule('pure-ui-callback', {
             name: 'accepts shortcuts that read a value derived from the model',
             code: `import { Html, HtmlKeyboard } from 'effect/ui/html'; Html.component('a').make({ parts: (p, model) => { const active = model.id; return { root: p.part((b) => b.on('keydown', HtmlKeyboard.shortcuts([{ key: 'Enter', message: Msg.Select({ id: active }) }]))) }; } });`,
         },
+        { name: 'accepts a constant table of a class no option names', code: `import { Html } from 'effect/ui/html'; import { Shortcuts } from 'keys'; Html.component('a').make({ view: (h) => h.div.on('keydown', new Shortcuts({ close: 'Escape' })) });` },
         { name: 'accepts shortcuts that read this', code: `import { Html, HtmlKeyboard } from 'effect/ui/html'; Html.component('a').make({ view: function (h) { return h.div.on('keydown', HtmlKeyboard.shortcuts([{ key: 'Escape', message: this.close() }])); } });` },
         { name: 'accepts a view a later spread can replace', code: `import { Html } from 'effect/ui/html'; const spec = { view: () => document.title, ...other }; Html.component('a').make(spec);` },
         { name: 'accepts a view replaced before make', code: `import { Html } from 'effect/ui/html'; const view = () => document.title; const spec = { view }; spec.view = other; Html.component('a').make(spec);` },
@@ -125,11 +126,17 @@ testRule('pure-ui-callback', {
             ],
         },
         {
+            name: 'reports a constant table of a class the options name',
+            code: `import { Html } from 'effect/ui/html';\nimport { Shortcuts } from 'keys';\nHtml.component('a').make({ view: (h) => h.div.on('keydown', new Shortcuts({ close: 'Escape' })) });`,
+            options: [{ tables: { keys: ['Shortcuts'] } }],
+            errors: [{ messageId: 'table', line: 3 }],
+        },
+        {
             name: 'reports constant HtmlKeyboard.shortcuts constructed inside view or parts even when strings or comments mention this',
             code: `import { Html, HtmlKeyboard } from 'effect/ui/html';\nHtml.component('a').make({\nview: (h) => h.div.on('keydown', HtmlKeyboard.shortcuts([{ /* this */ key: 'Escape', message: Msg.Note({ text: 'this' }) }])),\nparts: (p) => ({ root: p.part((b) => b.on('keydown', HtmlKeyboard.shortcuts([{ key: 'Enter', message: Msg.Submit() }]))) }) });`,
             errors: [
-                { messageId: 'shortcuts', line: 3 },
-                { messageId: 'shortcuts', line: 4 },
+                { messageId: 'table', line: 3 },
+                { messageId: 'table', line: 4 },
             ],
         },
         {

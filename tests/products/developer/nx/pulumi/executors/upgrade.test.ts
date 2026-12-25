@@ -125,6 +125,12 @@ describe('pulumi upgrade', () => {
         expect(result).toMatchObject({ status: 'rejected', reason: { message }, written: { project: project('{ "random": { "source": "random", "version": "4.16.0" }, "hostinger": { "source": "terraform-provider", "version": "1.5.1", "parameters": ["hostinger/hostinger", "0.1.25"] } }') } });
     });
 
+    test('refuses an asset no GitHub release holds in its own run, with the graph of the project still read', async ({ upgraded }) => {
+        const message: unknown = expect.stringMatching(/packages\/infra\/package\.json.*mirror/sv);
+
+        await expect(upgraded({ pinned: { manifest: manifest('{ "assets": { "mirror": { "url": "https://example.com/releases/cache.tar.gz" } } }') }, served: {} })).resolves.toMatchObject({ status: 'rejected', reason: { message } });
+    });
+
     test('keeps what another upgrade writes to Pulumi.json while gh lists releases', async ({ upgraded, workspace }) => {
         const file = join(workspace.root, 'packages/infra/Pulumi.json');
 

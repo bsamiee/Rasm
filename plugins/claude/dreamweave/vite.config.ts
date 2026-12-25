@@ -1,6 +1,6 @@
-import { claudeCodePlugin } from '@rasm/claude-harness/plugin/vite.node';
+import { modVite } from '@rasm/claude-mods/plugin/vite.node';
 import { defineConfig } from 'vite';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default defineConfig(claudeCodePlugin());
+export default defineConfig(modVite());

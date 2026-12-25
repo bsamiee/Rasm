@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Modeling.Intersections;
@@ -55,6 +57,7 @@ public sealed class SectionTests {
     }
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task ADocumentTrimMovesSectionStationsToRhinosThreadEvenWithADetachedPathAndSubject() {
         using PlaneSurface plane = new(Plane.WorldXY, new Interval(0, 8), new Interval(0, 4));
         using Brep sheet = plane.ToBrep();

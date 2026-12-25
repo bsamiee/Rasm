@@ -21,8 +21,9 @@ it.each([
     { name: 'drawing', env: { APP_ENVIRONMENT: App.Binding.Text({ value: 'preview' }) }, subject: 'env.APP_ENVIRONMENT' },
     { name: 'drawing', env: { APP_ASSETS_BINDING: App.Binding.Text({ value: 'assets' }) }, subject: 'env.APP_ASSETS_BINDING' },
     { name: 'drawing', env: { DATA__DB: App.Binding.Sqlite() }, subject: 'env.DATA__DB' },
-])('rejects invalid declaration $subject for $name', ({ name, env, subject }) => {
-    const failure = Result.try(() => App.make({ name, env })).pipe(Result.flip, Result.getOrThrow);
+    { name: 'drawing', domains: ['https://drawing.example'], subject: 'domains.https://drawing.example' },
+])('rejects invalid declaration $subject for $name', ({ name, env = {}, domains = [], subject }) => {
+    const failure = Result.try(() => App.make({ name, env, domains })).pipe(Result.flip, Result.getOrThrow);
     assertInstanceOf(failure, HostingError);
     assert.deepStrictEqual({ reason: failure.reason._tag, subject: failure.subject }, { reason: 'Invalid', subject });
 });

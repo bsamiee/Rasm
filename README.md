@@ -179,7 +179,8 @@ Suites under `tests/` separate unit and integration suites, end-to-end suites, b
 - Host suites bypass task caches and run through `test-host`
 
 Host prerequisites:
-- Blender suites install the built ZIP in an isolated profile. Use the Linux host from the Blender shell or set `BLENDER_BIN` to an installed host
+- Blender suites install the built ZIP in an isolated profile
+- Sandboxes and shell `blender` hold the Linux Blender, and `BLENDER_BIN` names an installed one elsewhere
 - Pass `-c headless` for windowless Rhino cases
 - Use the same Rhino major and at least the build at the lower bound of `RhinoSdkLine` in [Directory.Build.props](Directory.Build.props)
 - Metal tests and benchmarks run on Apple silicon alone as `metal` host projects
@@ -229,7 +230,7 @@ Build and test `refurb-taraz` in a separate uv workspace before consumers pin th
 ## [08]-[MACHINES]
 
 Pulumi programs in `infra/` declare repository settings, cloud resources, and local containers with untracked generated SDKs, and Forge declares the NixOS hosts:
-- Docker clients connect directly to Docker Engine on Linux. On macOS, `DOCKER_HOST` names the agent host's engine over the tailnet
+- Docker clients connect directly to Docker Engine on Linux, and container suites typed on a Mac run on their sandbox's engine
 - Tests that depend on a Docker client receive `DOCKER_*` and `TESTCONTAINERS_*` through the `containers` channel
 - Use `docs/Compute.md` for where a checkout's commands run, sandboxes, shared stores, and machine capacity
 - Use `docs/Infrastructure.md` for machine roles, secrets, networking, and reinstall procedures

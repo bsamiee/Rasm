@@ -112,6 +112,7 @@ xcodebuild test-without-building -testProductsPath <build>.xctestproducts -desti
 - `-enumerate-tests -test-enumeration-style flat` beside a `-destination` prints each identifier as `-only-testing` takes it, and runs nothing
 - `-only-testing:@<path>` and `-skip-testing:@<path>` read a file of identifiers, one a line, so a job reruns a failure list as given
 - `-resultBundlePath` fails for a path that exists, so each run names a new one
+- `-only-testing:` chooses what runs and still builds every target of its plan, so a suite built alone has a plan or scheme of its own
 
 ## [06]-[PLANS]
 
@@ -131,6 +132,7 @@ Test plans select test targets and cases and configure the test environment. Put
 ```
 
 - Each configuration runs the selected tests under the conditions it varies. Put settings common to all configurations in `defaultOptions`
+- `testTimeoutsEnabled` ends the test process at a test's allowance, 600 seconds until `defaultTestExecutionTimeAllowance` states less
 - `testInteropMode` (`none`, `limited` by default, `complete`, `strict`) decides if XCTest API in a Swift Testing test warns, fails, or traps
 - Pass one-run settings to the test runner with `TEST_RUNNER_<NAME>=<value>` on `xcodebuild`
 - Set `XCUIApplication.launchArguments` or `launchEnvironment` for per-launch app values

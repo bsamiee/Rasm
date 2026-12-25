@@ -1,7 +1,7 @@
 {
     "name": "@rasm/telemetry",
     "version": "0.1.0",
-    "description": "Logs, traces, and SDK bootstrap of Effect programs over OTLP, with log rotation and crash reports on Node",
+    "description": "Logs, traces and metrics of Effect programs over OTLP: Node and browser programs, operation timing, runtime and system metrics, log rotation and crash reports",
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts"
@@ -13,14 +13,18 @@
     },
     "exports": {
         "./logs/system": "./logs/system.ts",
-        "./otlp": "./otlp.ts",
-        "./sdk/browser": "./sdk/browser.ts",
-        "./sdk/node": "./sdk/node.ts",
+        "./metrics/observable": "./metrics/observable.ts",
+        "./metrics/operation": "./metrics/operation.ts",
+        "./metrics/runtime.node": "./metrics/runtime.node.ts",
+        "./metrics/system-statistics.node": "./metrics/system-statistics.node.ts",
+        "./telemetry": "./telemetry.ts",
+        "./telemetry.browser": "./telemetry.browser.ts",
+        "./telemetry.node": "./telemetry.node.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
         "@opentelemetry/semantic-conventions": "catalog:",
-        "@rasm/metrics": "workspace:*"
+        "@rasm/process": "workspace:*"
     },
     "devDependencies": {
         "@effect/opentelemetry": "catalog:",
@@ -29,6 +33,7 @@
         "@opentelemetry/browser-api": "catalog:",
         "@opentelemetry/browser-instrumentation": "catalog:",
         "@opentelemetry/browser-sdk": "catalog:",
+        "@opentelemetry/resources": "catalog:",
         "@opentelemetry/sdk-logs": "catalog:",
         "@opentelemetry/sdk-trace": "catalog:",
         "@types/node": "catalog:",
@@ -41,6 +46,7 @@
         "@opentelemetry/browser-api": "catalog:peers",
         "@opentelemetry/browser-instrumentation": "catalog:peers",
         "@opentelemetry/browser-sdk": "catalog:peers",
+        "@opentelemetry/resources": "catalog:peers",
         "@opentelemetry/sdk-logs": "catalog:peers",
         "@opentelemetry/sdk-trace": "catalog:peers",
         "effect": "catalog:peers"
@@ -62,6 +68,9 @@
             "optional": true
         },
         "@opentelemetry/browser-sdk": {
+            "optional": true
+        },
+        "@opentelemetry/resources": {
             "optional": true
         },
         "@opentelemetry/sdk-logs": {

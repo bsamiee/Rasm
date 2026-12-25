@@ -1,0 +1,72 @@
+id: no-raw-value-comparison
+snapshots:
+    let known = ["archive", "folder"].contains(kind.rawValue):
+        labels:
+            - source: '["archive", "folder"].contains(kind.rawValue)'
+              style: primary
+              start: 12
+              end: 57
+            - source: '"archive"'
+              style: secondary
+              start: 13
+              end: 22
+            - source: '["archive", "folder"]'
+              style: secondary
+              start: 12
+              end: 33
+            - source: '["archive", "folder"].contains'
+              style: secondary
+              start: 12
+              end: 42
+            - source: kind.rawValue
+              style: secondary
+              start: 43
+              end: 56
+            - source: kind.rawValue
+              style: secondary
+              start: 43
+              end: 56
+            - source: (kind.rawValue)
+              style: secondary
+              start: 42
+              end: 57
+            - source: (kind.rawValue)
+              style: secondary
+              start: 42
+              end: 57
+    let known = kind.rawValue == "archive":
+        labels:
+            - source: kind.rawValue == "archive"
+              style: primary
+              start: 12
+              end: 38
+            - source: kind.rawValue
+              style: secondary
+              start: 12
+              end: 25
+            - source: '"archive"'
+              style: secondary
+              start: 29
+              end: 38
+    'switch kind.rawValue { case "archive": first(); default: rest() }':
+        labels:
+            - source: kind.rawValue
+              style: primary
+              start: 7
+              end: 20
+            - source: '"archive"'
+              style: secondary
+              start: 28
+              end: 37
+            - source: '"archive"'
+              style: secondary
+              start: 28
+              end: 37
+            - source: 'case "archive": first();'
+              style: secondary
+              start: 23
+              end: 47
+            - source: 'switch kind.rawValue { case "archive": first(); default: rest() }'
+              style: secondary
+              start: 0
+              end: 65

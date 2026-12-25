@@ -1,48 +1,57 @@
 import type { ESTree } from '@oxlint/plugins';
-import { Members } from '#/ast/members';
-import { Nodes } from '#/ast/nodes';
-import { Scopes } from '#/ast/scopes';
-import { Rule } from '#/rule';
+import { Nodes, type Site } from '#/ast/nodes';
+import type { Program } from '#/ast/program';
+import { defineRules } from '#/define-rules';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const CONSTRUCTORS = { Effect: ['all', 'fail', 'gen', 'promise', 'succeed', 'suspend', 'sync', 'try', 'tryPromise'] };
-const BUILDS = { Layer: ['build', 'buildWithMemoMap', 'buildWithScope', 'forkMemoMap', 'launch'] };
-const CONSUMES = { Stream: /^(?:run[A-Z]\w*|mk(?:ArrayBuffer|String|Uint8Array)|run|to(?:AsyncIterableEffect|PubSub|PubSubTake|Pull|Queue|ReadableStreamEffect))$/v };
+const RETURNS_EFFECT = { Layer: ['build', 'buildWithMemoMap', 'buildWithScope', 'forkMemoMap', 'launch'], Stream: /^(?:run[A-Z]\w*|mk(?:ArrayBuffer|String|Uint8Array)|run|to(?:AsyncIterableEffect|PubSub|PubSubTake|Pull|Queue|ReadableStreamEffect))$/v };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const isBuilt = (program: Program, input: Site, reader: ESTree.Node): boolean => {
+    const { type, name, node } = program.definition(input) ?? {};
+    const declaration = Nodes.constant(node);
+    const origin = declaration?.init;
+    const isConstructed = origin?.type === 'CallExpression' ? program.is(origin.callee, CONSTRUCTORS) : program.is(origin, { Effect: ['void'] });
+    const block = declaration?.parent.parent;
+    const enclosing = Nodes.closest(reader, (ancestor): ancestor is typeof ancestor => ancestor.parent === block || !Nodes.isOwn(ancestor));
+    const isBefore = declaration?.id.type === 'Identifier' && Nodes.annotation(declaration.id) === undefined && block !== undefined && enclosing?.parent === block && Nodes.isOwn(enclosing) && declaration.range[1] <= enclosing.range[0];
+    const isParameter = type === 'Parameter' && Nodes.isCallable(node) && node.body !== null && Nodes.contains(node.body, reader) && program.isFixed(input) && program.is(Nodes.as(Nodes.annotation(name), 'TSTypeReference')?.typeName, { Effect: ['Effect'] });
+    return (isConstructed && isBefore) || isParameter;
+};
+
+const readsGenerator = (program: Program, node: ESTree.Node): boolean => program.isSuspended(node) || program.has(node, (held) => held.type === 'MetaProperty' || (held.type === 'Identifier' && (held.name === 'arguments' || held.name === 'eval')));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const generators = Rule.family(import.meta.url, {
+const generators = defineRules(import.meta.url, {
     'no-projection-generator': {
         type: 'suggestion',
         description: 'Report an Effect generator that only projects the result of an already constructed Effect',
         messages: { project: { fix: 'Map the result with `Effect.map` directly' }, identity: { fix: 'Use the Effect directly to return its result' } },
         uses: { Effect: ['gen'] },
-        member: (member, { sourceCode }) => {
-            const call = Nodes.call(member);
-            const generator = call?.arguments.length === 1 ? call.arguments[0] : undefined;
-            const body = generator?.type === 'FunctionExpression' && generator.generator && !generator.async && generator.id === null && generator.params.length === 0 && (generator.returnType ?? null) === null ? (generator.body?.body ?? []) : [];
-            const [first, last] = body;
-            const binding = first?.type === 'VariableDeclaration' && first.kind === 'const' && first.declarations.length === 1 ? first.declarations[0] : undefined;
-            const step = binding?.init;
-            const input = step?.type === 'YieldExpression' && step.delegate ? step.argument : null;
-            const result = body.length === 2 && last?.type === 'ReturnStatement' ? last.argument : null;
-            const variable = input?.type === 'Identifier' ? Scopes.resolve(sourceCode, input) : undefined;
-            const definition = Scopes.definition(variable);
-            const defined = definition?.node;
-            const declared = Nodes.constant(defined);
-            const declaration = declared?.id.type === 'Identifier' && (declared.id.typeAnnotation ?? null) === null ? declared.parent : undefined;
-            const origin = defined?.type === 'VariableDeclarator' ? defined.init : undefined;
-            const constructed = origin?.type === 'CallExpression' ? Members.is(sourceCode, origin.callee, CONSTRUCTORS) : Members.is(sourceCode, origin, { Effect: ['void'] });
-            const sameBlock = call === undefined || declaration === undefined ? undefined : Nodes.closest(call, (ancestor): ancestor is typeof ancestor => ancestor.parent === declaration.parent || Nodes.isCallable(ancestor) || Nodes.isClass(ancestor));
-            const initialized = constructed && declaration !== undefined && sameBlock?.parent === declaration.parent && !Nodes.isCallable(sameBlock) && !Nodes.isClass(sameBlock) && declaration.range[1] <= sameBlock.range[0];
-            const annotation = definition?.type === 'Parameter' ? definition.name.typeAnnotation?.typeAnnotation : undefined;
-            const parameter = annotation?.type === 'TSTypeReference' && Members.is(sourceCode, annotation.typeName, { Effect: ['Effect'] }) && Nodes.isCallable(defined) && defined.body !== null && call !== undefined && Nodes.contains(defined.body, call) && Scopes.isFixed(variable);
-            const readsGenerator = (node: ESTree.Node) => Nodes.isSuspended(sourceCode, node) || Nodes.has(sourceCode, node, { matches: (held) => held.type === 'MetaProperty' || (held.type === 'Identifier' && ['arguments', 'eval'].includes(held.name)) });
-            const isIdentity = result?.type === 'Identifier' && Scopes.definition(Scopes.resolve(sourceCode, result))?.node === binding;
-            return call !== undefined && input !== null && (initialized || parameter) && result !== null && binding !== undefined && !readsGenerator(binding.id) && !readsGenerator(result)
-                ? [{ node: call, messageId: isIdentity ? 'identity' : 'project', captures: { $effect: input, $binding: binding.id, $result: result }, to: isIdentity ? '$effect' : 'Effect.map($effect, ($binding) => $result)' }]
-                : [];
+        member: (member, program) => {
+            const node = Nodes.call(member);
+            const generator = node?.arguments.length === 1 ? Nodes.as(node.arguments[0], 'FunctionExpression') : undefined;
+            const isPlain = generator?.generator === true && !generator.async && generator.id === null && generator.params.length === 0 && (generator.returnType ?? null) === null;
+            const [first, last, ...others] = isPlain ? (generator.body?.body ?? []) : [];
+            const [binding, ...bindings] = first?.type === 'VariableDeclaration' && first.kind === 'const' ? first.declarations : [];
+            const step = Nodes.as(binding?.init, 'YieldExpression');
+            const result = others.length + bindings.length === 0 ? Nodes.as(last, 'ReturnStatement')?.argument : undefined;
+            const isIdentity = result?.type === 'Identifier' && program.definition(result)?.node === binding;
+            return (
+                node !== undefined &&
+                binding !== undefined &&
+                result !== null &&
+                result !== undefined &&
+                step?.delegate === true &&
+                step.argument?.type === 'Identifier' &&
+                isBuilt(program, step.argument, node) &&
+                !readsGenerator(program, binding.id) &&
+                !readsGenerator(program, result) && { node, messageId: isIdentity ? 'identity' : 'project', captures: { $effect: step.argument, $binding: binding.id, $result: result }, to: isIdentity ? '$effect' : 'Effect.map($effect, ($binding) => $result)' }
+            );
         },
     },
     'no-untraced-trailing-step': {
@@ -50,13 +59,12 @@ const generators = Rule.family(import.meta.url, {
         description: 'Report a trailing `Effect.fn` step returning no effect, which drops its span',
         messages: { untraced: '`{{step}}` returns a value outside `Effect`, so the span is dropped. Apply this step after the traced `Effect.fn` call.' },
         uses: { Effect: ['fn'] },
-        member: (member, { sourceCode }) => {
+        member: (member, program) => {
             const named = Nodes.call(member);
             const step = Nodes.call(named)?.arguments.at(-1);
-            const operation = Nodes.head(Scopes.origin(sourceCode, step));
-            const namedSpan = typeof Scopes.value(sourceCode, named?.arguments[0])?.value === 'string';
-            const returnsEffect = Members.is(sourceCode, operation, BUILDS) || Members.is(sourceCode, operation, CONSUMES);
-            return step !== undefined && namedSpan && Members.is(sourceCode, operation, { Layer: /./v, Stream: /./v }) && !returnsEffect ? [{ node: step, messageId: 'untraced', data: { step: sourceCode.getText(step) } }] : [];
+            const operation = Nodes.head(program.origin(step));
+            const isNamed = typeof program.value(named?.arguments[0])?.value === 'string';
+            return step !== undefined && isNamed && program.is(operation, { Layer: /./v, Stream: /./v }) && !program.is(operation, RETURNS_EFFECT) && { node: step, messageId: 'untraced', data: { step: program.text(step) } };
         },
     },
 });

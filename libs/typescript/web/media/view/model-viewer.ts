@@ -3,7 +3,7 @@ import { Cause, Effect, Function, Option, Schema, Stream, Struct } from 'effect'
 import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlMount, HtmlSubscription } from 'effect/ui/html';
 import { MediaAsset } from '#/asset';
-import { MediaError } from '#/errors';
+import { WebMediaError } from '#/errors';
 import { Load } from '#/view/media-load';
 import { Picture } from '#/view/picture';
 
@@ -15,7 +15,7 @@ const Message = UiSchema.TaggedEnum({ ...Load.cases, Revealed: { width: Schema.F
 
 const ModelViewerElement = Html.customElement({ tag: 'model-viewer', events: { load: Schema.Struct({}), error: Schema.Struct({}) } });
 
-const define = Effect.tryPromise({ try: () => import('@google/model-viewer'), catch: MediaError.from({ _tag: 'Unavailable' }, '@google/model-viewer') });
+const define = Effect.tryPromise({ try: () => import('@google/model-viewer'), catch: WebMediaError.from({ _tag: 'Unavailable' }, '@google/model-viewer') });
 
 const Viewing = Mount.makeStream('ModelViewing', {}, (node: HTMLElement) =>
     HtmlMount.onScreen(node, {}).pipe(
@@ -44,7 +44,7 @@ const ModelViewer = Html.component({
 }).make({
     init: () => ({ ...Load.initial, revealed: Option.none(), reduced: true }),
     onPropsChange: Load.reload(Struct.get('src')),
-    update: { ...Load.update, Revealed: ($, { width }) => $.evolve({ revealed: Option.some(width) }), PreferredMotion: ($, { reduced }) => $.evolve({ reduced }) },
+    update: ($, message) => Message.matchOrElse(message, { Revealed: ({ width }) => $.evolve({ revealed: Option.some(width) }), PreferredMotion: ({ reduced }) => $.evolve({ reduced }) }, (loading) => $.evolve(Load.next($.model, loading))),
     subscriptions: () => [HtmlSubscription.onMediaQuery('(prefers-reduced-motion: reduce)', (reduced) => Message.PreferredMotion({ reduced }))],
     view: (h, state) => {
         const { model, src, poster, alt, ar } = h.props;

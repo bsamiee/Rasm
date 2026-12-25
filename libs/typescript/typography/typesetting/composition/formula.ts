@@ -1,6 +1,6 @@
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
-import { Array, Data, Effect, Function, Match, Number, Option, Order, Predicate, Record, Result, Struct, UndefinedOr } from 'effect';
+import { Array, Data, Effect, Function, Match, Number, Option, Order, Predicate, Record, Struct, UndefinedOr } from 'effect';
 import { OperatorDictionary } from '#/composition/operator-dictionary';
 import { Paragraph } from '#/composition/paragraph';
 import { TypographyError } from '#/errors';
@@ -214,7 +214,7 @@ const attach = (scope: Scope, base: Laid, scripts: Record<'prescripts' | 'postsc
             },
         });
     });
-    const y = { sub: -largest(Array.filterMap(shifts, ({ sub }) => Result.fromOption(sub, Function.constVoid))), sup: largest(Array.filterMap(shifts, ({ sup }) => Result.fromOption(sup, Function.constVoid))) };
+    const y = { sub: -largest(Array.getSomes(Array.map(shifts, ({ sub }) => sub))), sup: largest(Array.getSomes(Array.map(shifts, ({ sup }) => sup))) };
     const place = (pair: Scripts<Laid>, at: (laid: Laid, key: keyof Scripts<Laid>) => number) => Array.getSomes(Record.collect(pair, (key, script) => Option.map(script, (laid) => ({ laid, x: at(laid, key), y: y[key] }))));
     const [start, before] = Array.mapAccum(scripts.prescripts, 0, (offset, pair) => {
         const end = offset + space + largest(Array.getSomes(Record.values(pair)).map(Struct.get('width')));

@@ -1,0 +1,181 @@
+import { Specifier } from '@rasm/object-model/specifier';
+import type indesign from 'adobe:indesign';
+import { Schema, SchemaTransformation, Struct } from 'effect';
+import type { Fields } from '#/fields';
+import { PreflightProcess } from '#/preflight-process';
+import { TextSettings } from '#/text-settings';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const Collection = Schema.Struct({ type: Schema.String, specifier: Schema.OptionFromOptionalKey(Schema.String), length: Schema.Int });
+const Count = Schema.Struct({ length: Schema.Int }).pipe(Schema.decodeTo(Schema.Int, SchemaTransformation.transform({ decode: Struct.get('length'), encode: (length) => ({ length }) })));
+
+// --- [DOCUMENT]
+
+const Layer = Schema.TaggedStruct('Layer', { index: Schema.Int, ...Struct.Record(['visible', 'locked', 'printable', 'ignoreWrap'] satisfies readonly (keyof indesign.Layer)[], Schema.Boolean), layerColor: Schema.Json, pageItems: Collection } satisfies Fields<indesign.Layer>);
+const Link = Schema.TaggedStruct('Link', { status: Schema.String, filePath: Schema.String, linkResourceURI: Schema.String, linkType: Schema.String, needed: Schema.Boolean, edited: Schema.Boolean, size: Schema.Finite, date: Schema.String, parent: Specifier.Reference } satisfies Fields<indesign.Link>);
+const Page = Schema.TaggedStruct('Page', {
+    documentOffset: Schema.Int,
+    side: Schema.String,
+    extent: Schema.Struct(Struct.Record(['top', 'left', 'bottom', 'right'], Schema.Finite)),
+    parent: Specifier.Reference,
+    appliedMaster: Schema.OptionFromOptionalKey(Specifier.Reference),
+    appliedSection: Specifier.Reference,
+    marginPreferences: Schema.Struct({ top: Schema.Finite, bottom: Schema.Finite, left: Schema.Finite, right: Schema.Finite, columnsPositions: Schema.Array(Schema.Finite) } satisfies Fields<indesign.MarginPreference>),
+    pageItems: Collection,
+    masterPageItems: Count,
+} satisfies Fields<indesign.Page, 'extent'>);
+const spreadFields = { index: Schema.Int, showMasterItems: Schema.Boolean, appliedMaster: Schema.OptionFromOptionalKey(Specifier.Reference), pages: Schema.Array(Specifier.Reference.mapFields(Struct.assign(Struct.pick(Page.fields, ['side', 'extent'])))), pageItems: Collection } satisfies Fields<
+    indesign.Spread | indesign.MasterSpread
+>;
+const Spread = Schema.TaggedStruct('Spread', { ...spreadFields, allowPageShuffle: Schema.Boolean } satisfies Fields<indesign.Spread>);
+const MasterSpread = Schema.TaggedStruct('MasterSpread', { ...spreadFields, namePrefix: Schema.String, baseName: Schema.String } satisfies Fields<indesign.MasterSpread>);
+const paragraphFields = {
+    nestedGrepStyles: Schema.Array(Schema.Struct({ grepExpression: Schema.String, appliedCharacterStyle: Specifier.Reference } satisfies Fields<indesign.NestedGrepStyle>)),
+    nestedStyles: Schema.Array(Schema.Struct({ appliedCharacterStyle: Specifier.Reference, delimiter: Schema.Json, repetition: Schema.Int, inclusive: Schema.Boolean } satisfies Fields<indesign.NestedStyle>)),
+    nestedLineStyles: Schema.Array(Schema.Struct({ appliedCharacterStyle: Specifier.Reference, lineCount: Schema.Int, repeatLast: Schema.Int } satisfies Fields<indesign.NestedLineStyle>)),
+    tabList: Schema.Array(Schema.Struct({ position: Schema.Finite, alignment: Schema.String, leader: Schema.String, alignmentCharacter: Schema.String } satisfies Fields<indesign.TabStop>)),
+    bulletsAndNumberingListType: Schema.String,
+    numberingLevel: Schema.Int,
+    bulletChar: Schema.Struct({ characterValue: Schema.Int } satisfies Fields<indesign.Bullet>),
+    numberingFormat: Schema.Json,
+    settings: TextSettings,
+} satisfies Fields<indesign.ParagraphStyle | indesign.Text | indesign.TextDefault, 'settings'>;
+const Document = Schema.TaggedStruct('Document', {
+    saved: Schema.Boolean,
+    modified: Schema.Boolean,
+    fullName: Schema.OptionFromOptionalKey(Schema.String),
+    windows: Schema.Array(Specifier.Reference),
+    documentPreferences: Schema.Struct({ intent: Schema.String, facingPages: Schema.Boolean, pageWidth: Schema.Finite, pageHeight: Schema.Finite } satisfies Fields<indesign.DocumentPreference>),
+    viewPreferences: Schema.Struct({ horizontalMeasurementUnits: Schema.String, verticalMeasurementUnits: Schema.String, rulerOrigin: Schema.String } satisfies Fields<indesign.ViewPreference>),
+    pages: Collection,
+    spreads: Collection,
+    masterSpreads: Schema.Array(Specifier.Reference.mapFields(Struct.assign({ pages: Collection } satisfies Fields<indesign.MasterSpread>))),
+    sections: Schema.Array(Specifier.Reference.mapFields(Struct.assign({ pageStart: Specifier.Reference, length: Schema.Int, pageNumberStart: Schema.Int, continueNumbering: Schema.Boolean } satisfies Fields<indesign.Section>))),
+    layers: Schema.Array(Specifier.Reference.mapFields(Struct.assign(Struct.pick(Layer.fields, ['visible', 'locked', 'printable'])))),
+    stories: Collection,
+    overset: Schema.Array(Schema.String),
+    links: Schema.Record(Schema.String, Schema.Int),
+    fonts: Schema.Array(Schema.Struct({ name: Schema.String, status: Schema.String } satisfies Fields<indesign.Font>)),
+    swatches: Schema.Array(Specifier.Reference),
+    placeGuns: Schema.Struct({ loaded: Schema.Boolean, pageItems: Collection } satisfies Fields<indesign.PlaceGun>),
+    ...Struct.Record(['allParagraphStyles', 'allCharacterStyles', 'allObjectStyles', 'allTableStyles', 'allCellStyles'] satisfies readonly (keyof indesign.Document)[], Count),
+    preflightOptions: Schema.Struct({
+        ...Struct.Record(['preflightOff', 'preflightIncludeObjectsOnPasteboard', 'preflightIncludeNonprintingObjects'] satisfies readonly (keyof indesign.PreflightOption)[], Schema.Boolean),
+        ...Struct.Record(['preflightProfilePolicy', 'preflightScope', 'preflightWhichLayers'] satisfies readonly (keyof indesign.PreflightOption)[], Schema.String),
+        preflightWorkingProfile: Schema.Union([Schema.String, Specifier.Reference]),
+    } satisfies Fields<indesign.PreflightOption>),
+    activeProcess: Schema.OptionFromOptionalKey(Specifier.Reference),
+    textDefaults: Schema.Struct(paragraphFields),
+} satisfies Fields<indesign.Document, 'overset'>);
+
+// --- [SWATCHES]
+
+const swatchFields = { parentColorGroup: Schema.OptionFromOptionalKey(Specifier.Reference) } satisfies Fields<indesign.AnySwatch>;
+const Swatch = Schema.TaggedStruct('Swatch', swatchFields);
+const Color = Schema.TaggedStruct('Color', { ...swatchFields, model: Schema.String, space: Schema.String, colorValue: Schema.Array(Schema.Finite) } satisfies Fields<indesign.Color>);
+const Tint = Schema.TaggedStruct('Tint', { ...swatchFields, baseColor: Specifier.Reference, tintValue: Schema.Finite } satisfies Fields<indesign.Tint>);
+const Gradient = Schema.TaggedStruct('Gradient', { ...swatchFields, type: Schema.String, gradientStops: Schema.Array(Schema.Struct({ stopColor: Specifier.Reference, location: Schema.Finite, midpoint: Schema.Finite } satisfies Fields<indesign.GradientStop>)) } satisfies Fields<indesign.Gradient>);
+const MixedInk = Schema.TaggedStruct('MixedInk', { ...swatchFields, baseColor: Specifier.Reference, inkPercentages: Schema.Array(Schema.Finite) } satisfies Fields<indesign.MixedInk>);
+const MixedInkGroup = Schema.TaggedStruct('MixedInkGroup', swatchFields);
+
+// --- [STYLES]
+
+const styleFields = { group: Schema.Array(Schema.String), basedOn: Schema.Array(Specifier.Reference), differing: Schema.JsonObject } satisfies Fields<indesign.ParagraphStyle | indesign.CharacterStyle | indesign.ObjectStyle | indesign.TableStyle | indesign.CellStyle, 'group' | 'differing'>;
+const ParagraphStyle = Schema.TaggedStruct('ParagraphStyle', { ...styleFields, nextStyle: Specifier.Reference, ...paragraphFields } satisfies Fields<indesign.ParagraphStyle, 'group' | 'differing'>);
+const CharacterStyle = Schema.TaggedStruct('CharacterStyle', styleFields);
+const ObjectStyle = Schema.TaggedStruct('ObjectStyle', styleFields);
+const TableStyle = Schema.TaggedStruct('TableStyle', styleFields);
+const CellStyle = Schema.TaggedStruct('CellStyle', styleFields);
+
+// --- [TEXT]
+
+const Story = Schema.TaggedStruct('Story', {
+    length: Schema.Int,
+    overflows: Schema.Boolean,
+    overset: Schema.Int,
+    textContainers: Schema.Array(
+        Specifier.Reference.mapFields(
+            Struct.assign({
+                parentPage: Schema.OptionFromOptionalKey(Specifier.Reference),
+                textFramePreferences: Schema.OptionFromOptionalKey(Schema.Struct({ textColumnCount: Schema.Int } satisfies Fields<indesign.TextFramePreference>)),
+                overflows: Schema.Boolean,
+                characters: Collection,
+            } satisfies Fields<indesign.TextFrame>),
+        ),
+    ),
+    styles: Schema.Array(Schema.String),
+} satisfies Fields<indesign.Story, 'overset' | 'styles'>);
+const Font = Schema.TaggedStruct('Font', {
+    ...Specifier.Reference.fields,
+    fontFamily: Schema.String,
+    status: Schema.String,
+    uses: Schema.Array(Schema.String),
+    installed: Schema.OptionFromOptionalKey(
+        Schema.Struct({
+            ...Struct.Record(['fontStyleName', 'postscriptName', 'fullName', 'version', 'fontType'] satisfies readonly (keyof indesign.Font)[], Schema.String),
+            location: Schema.String,
+            styles: Schema.Array(Schema.String),
+            axes: Schema.Struct({ name: Schema.String, value: Schema.Finite }).pipe(Schema.Array, Schema.OptionFromOptionalKey),
+            features: Schema.Array(Schema.String),
+            ...Struct.Record(['allowOutlines', 'allowPDFEmbedding', 'allowEditableEmbedding', 'restrictedPrinting'] satisfies readonly (keyof indesign.Font)[], Schema.Boolean),
+        } satisfies Fields<indesign.Font, 'styles' | 'axes' | 'features'>),
+    ),
+} satisfies Fields<indesign.Font, 'uses' | 'installed'>);
+const Text = Schema.TaggedStruct('Text', {
+    parentStory: Specifier.Reference,
+    contents: Schema.Json,
+    length: Schema.Int,
+    appliedParagraphStyle: Specifier.Reference,
+    appliedCharacterStyle: Specifier.Reference,
+    overrides: Schema.Struct(Struct.Record(['paragraph', 'character'], Schema.Boolean)),
+    textStyleRanges: Collection,
+    runs: Schema.Array(
+        Specifier.Reference.mapFields(
+            Struct.assign({
+                contents: Schema.Json,
+                length: Schema.Int,
+                appliedCharacterStyle: Specifier.Reference,
+                appliedFont: Specifier.Reference,
+                pointSize: Schema.Finite,
+                designAxes: Schema.Result(Schema.Array(Schema.Finite), Schema.Defect()),
+                opentypeFeatures: Schema.Array(Schema.Json),
+                kerningValue: Schema.OptionFromOptionalKey(Schema.Finite),
+                appliedConditions: Schema.Array(Specifier.Reference),
+                rubyFlag: Schema.Boolean,
+                rubyString: Schema.String,
+                settings: TextSettings,
+                differing: Schema.JsonObject,
+            } satisfies Fields<indesign.TextStyleRange, 'settings' | 'differing'>),
+        ),
+    ),
+    ...paragraphFields,
+} satisfies Fields<indesign.Text, 'overrides' | 'runs'>);
+
+// --- [VIEWS]
+
+const Application = Schema.TaggedStruct('Application', {
+    version: Schema.String,
+    toolBoxTools: Schema.Struct({ currentTool: Schema.String, currentToolName: Schema.String, currentToolHint: Schema.String, tools: Schema.Array(Schema.String) } satisfies Fields<indesign.ToolBox, 'tools'>),
+    panels: Schema.Array(Schema.String),
+    documents: Schema.Array(Specifier.Reference.mapFields(Struct.assign(Struct.pick(Document.fields, ['saved', 'modified', 'fullName', 'windows'])))),
+    current: Schema.OptionFromOptionalKey(
+        Schema.Struct({
+            document: Schema.String,
+            window: Schema.OptionFromOptionalKey(Schema.String),
+            selection: Schema.Array(Specifier.Reference.mapFields(Struct.assign({ contents: Schema.OptionFromOptionalKey(Schema.Json), parentStory: Schema.OptionFromOptionalKey(Specifier.Reference), overrides: Schema.OptionFromOptionalKey(Text.fields.overrides) }))),
+            overset: Document.fields.overset,
+            undo: Schema.Struct({ mode: Schema.String, name: Schema.String, history: Schema.Array(Schema.String) }),
+        }),
+    ),
+} satisfies Fields<indesign.Application, 'current'>);
+const Readings = Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.Result(Schema.Json, Schema.Defect()) }));
+const View = Schema.Union([Application, Document, Page, Spread, MasterSpread, Layer, Link, Story, Text, Font, ParagraphStyle, CharacterStyle, ObjectStyle, TableStyle, CellStyle, Swatch, Color, Tint, Gradient, MixedInk, MixedInkGroup, PreflightProcess]).pipe(Schema.toTaggedUnion('_tag'));
+const Inspection = Schema.TaggedUnion({
+    Object: { ...Specifier.Reference.fields, view: Schema.OptionFromOptionalKey(View), fields: Readings, collections: Schema.Array(Collection.mapFields(Struct.assign({ name: Schema.String }))) },
+    Items: { specifier: Schema.String, total: Schema.Int, items: Schema.Array(Specifier.Reference.mapFields(Struct.assign({ fields: Readings }))) },
+});
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { Inspection };

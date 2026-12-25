@@ -4,9 +4,9 @@ import dockerBuild from '@pulumi/docker-build';
 import { all, ComponentResource, type ComponentResourceOptions, secret } from '@pulumi/pulumi';
 import { Array, ByteSize, Config, Duration, Effect, Record, Redacted, Struct, UndefinedOr } from 'effect';
 import { Identity } from '#/auth/identity';
-import { planContainer } from '#/deploy/container.node';
-import { createR2BucketRules } from '#/deploy/r2-bucket-rules.node';
-import { createR2Credentials } from '#/deploy/r2-credentials.node';
+import { containerSpec } from '#/deploy/container-spec.node';
+import { createR2BucketRules } from '#/deploy/create-r2-bucket-rules.node';
+import { createR2Credentials } from '#/deploy/create-r2-credentials.node';
 import { HostingError } from '#/errors';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -16,10 +16,10 @@ const deployDocker = Effect.fn('deployDocker')(function* ({
     identity,
     options,
     ...planned
-}: Parameters<typeof planContainer>[0] & { readonly container?: Omit<ContainerArgs, 'image' | 'mounts' | 'name'>; readonly identity?: { readonly provider: Parameters<typeof Identity.encodeEnv>[0]; readonly allowedEmails?: readonly string[] }; readonly options?: ComponentResourceOptions }) {
+}: Parameters<typeof containerSpec>[0] & { readonly container?: Omit<ContainerArgs, 'image' | 'mounts' | 'name'>; readonly identity?: { readonly provider: Parameters<typeof Identity.encodeEnv>[0]; readonly allowedEmails?: readonly string[] }; readonly options?: ComponentResourceOptions }) {
     const { app, environment, storage } = planned;
     const name = app.resourceName(environment);
-    const { image, env, volumes, buckets } = yield* planContainer(planned);
+    const { image, env, volumes, buckets } = yield* containerSpec(planned);
     const access = yield* UndefinedOr.match(app.access, {
         onUndefined: () => Effect.succeed({}),
         onDefined: () =>

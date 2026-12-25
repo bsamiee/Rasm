@@ -11,7 +11,7 @@ const appFields = Struct.Record(['appUserId', 'oauthClientId'], Schema.String);
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Linear = Endpoint.make({
-    protocol: Scheme.linear,
+    scheme: Scheme.hmac('linear-signature', { idHeader: 'linear-delivery' }),
     payload: Schema.Union([
         Schema.Struct({ type: Schema.Literal('IssueSLA'), issueData: Schema.JsonObject, url: optionalString }),
         Schema.Struct({ type: Schema.Literal('OAuthApp'), oauthClientId: Schema.String }),

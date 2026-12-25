@@ -1,0 +1,12 @@
+id: no-close-by-defer
+valid:
+    - 'func read(gate: Gate) { defer { gate.close() } }'
+    - 'final class Log { let file: FileDescriptor; func read(file: Gate) { defer { try? file.close() } } }'
+    - 'final class Log { let file: FileDescriptor; func read() { let file = Gate(); defer { try? file.close() } } }'
+    - 'final class Log { let file: FileDescriptor; func read() { guard let file = next() else { return }; defer { try? file.close() } } }'
+    - 'func open(file: FileDescriptor) throws { var opened = false; defer { if !opened { try? file.close() } }; opened = try start(file) }'
+    - 'func test(file: FileDescriptor) { defer { do { try file.close() } catch { Issue.record(error) } } }'
+invalid:
+    - 'func read(file: FileDescriptor) { defer { try? file.close() } }'
+    - 'func read(file: FileDescriptor) async { defer { try? file.close() }; await copy(file) }'
+    - 'func read() throws { let file = try FileDescriptor.open(path, .readOnly); defer { try? file.close() } }'

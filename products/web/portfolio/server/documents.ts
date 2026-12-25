@@ -1,8 +1,9 @@
-import { Engine } from '@rasm/database/engine';
+import { Database } from '@rasm/database/database';
+import { ContentSecurity } from '@rasm/http/policy/content-security';
 import { ResponsePolicy } from '@rasm/http/policy/response';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { Identity } from '@rasm/web-hosting/auth/identity';
-import { Renderer } from '@rasm/web-hosting/html/renderer';
+import { HtmlRenderer } from '@rasm/web-hosting/html/renderer';
 import { Appearance } from '@rasm/web-ui/appearance';
 import { Array, Effect, Match, Record, Schema, SchemaGetter } from 'effect';
 import { HttpRouter, HttpServerRequest } from 'effect/http';
@@ -31,7 +32,7 @@ const SITE_CSP = {
     'img-src': ["'self'", 'data:', 'blob:'],
     'media-src': ["'self'", 'blob:'],
     'worker-src': ["'self'", 'blob:'],
-} as const satisfies NonNullable<ResponsePolicy['contentSecurity']>;
+} as const satisfies ContentSecurity;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -92,7 +93,7 @@ const storeDraft = SqlSchema.findOne({
             ELSE '[]'
         END AS unplaced
         FROM documents WHERE state = 'draft'`;
-            return Effect.map(Engine.atomic([save, ...(publish ? [published] : []), current]), Array.lastNonEmpty);
+            return Effect.map(Database.atomic([save, ...(publish ? [published] : []), current]), Array.lastNonEmpty);
         }),
 });
 const writeDocument = Effect.fn('writeDocument')(
@@ -124,8 +125,8 @@ const Documents = {
         Effect.fn('page')(function* () {
             const [{ data }, session] = yield* Effect.all([readDocument('published'), Identity.session], { concurrency: 'unbounded' });
             const request = yield* HttpServerRequest.HttpServerRequest;
-            const contentSecurity = import.meta.env.PROD && session === 'allowed' ? ResponsePolicy.mergeContentSecurity(SITE_CSP, { 'connect-src': [(yield* ObjectStorage.use(({ endpoint }) => endpoint)).origin] }) : SITE_CSP;
-            return yield* Renderer.render(Site, { published: data, session }, { includeProps: true, ...(import.meta.env.PROD && { responses: ResponsePolicy.make({ contentSecurity }) }) }).pipe(Effect.provide(AtomRegistry.layerOptions({ initialValues: [Appearance.initial(request)] })));
+            const contentSecurity = import.meta.env.PROD && session === 'allowed' ? ContentSecurity.merge(SITE_CSP, { 'connect-src': [(yield* ObjectStorage.use(({ endpoint }) => endpoint)).origin] }) : SITE_CSP;
+            return yield* HtmlRenderer.render(Site, { published: data, session }, import.meta.env.PROD ? { responses: ResponsePolicy.make({ contentSecurity }) } : {}).pipe(Effect.provide(AtomRegistry.layerOptions({ initialValues: [Appearance.initial(request)] })));
         }, guardStorage),
     ),
 } as const;

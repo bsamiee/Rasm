@@ -1,6 +1,7 @@
 internal import Darwin
 internal import Encoding
 public import Foundation
+internal import MemberwiseInit
 internal import Synchronization
 public import System
 
@@ -270,7 +271,9 @@ private final class Copying: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension FilePath {
-    @OptionSet<copyfile_flags_t> public struct CopyOptions {
+    @MemberwiseInit(.public) public struct CopyOptions: OptionSet, Hashable, Sendable {
+        public let rawValue: copyfile_flags_t
+
         public static let acl = Self(rawValue: copyfile_flags_t(COPYFILE_ACL))
         public static let stat = Self(rawValue: copyfile_flags_t(COPYFILE_STAT))
         public static let extendedAttributes = Self(rawValue: copyfile_flags_t(COPYFILE_XATTR))
@@ -295,7 +298,9 @@ extension FilePath {
         public static let verbose = Self(rawValue: copyfile_flags_t(COPYFILE_VERBOSE))
     }
 
-    @OptionSet<UInt32> public struct RenameOptions {
+    @MemberwiseInit(.public) public struct RenameOptions: OptionSet, Hashable, Sendable {
+        public let rawValue: UInt32
+
         public static let seclude = Self(rawValue: UInt32(RENAME_SECLUDE))
         public static let swap = Self(rawValue: UInt32(RENAME_SWAP))
         public static let exclusive = Self(rawValue: UInt32(RENAME_EXCL))

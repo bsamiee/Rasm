@@ -1,17 +1,23 @@
 import { ReasonError } from '@rasm/errors/reason';
-import { ErrorReporter, type LogLevel, Schema } from 'effect';
+import { problem } from '@rasm/http/message/problem';
+import { Effect, ErrorReporter, Schema } from 'effect';
+import { HttpServerRespondable, type HttpStatus } from 'effect/http';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class HostingError extends ReasonError.tagged<HostingError>()('HostingError', { Unavailable: { status: Schema.optionalKey(Schema.Int) }, Unconfigured: {}, Missing: {}, Invalid: {}, Unsupported: { fields: Schema.NonEmptyArray(Schema.String) }, Limited: {} }) {
-    static readonly #severities = { Unavailable: 'Error', Unconfigured: 'Error', Missing: 'Warn', Invalid: 'Warn', Unsupported: 'Warn', Limited: 'Warn' } as const satisfies Record<HostingError['reason']['_tag'], LogLevel.Severity>;
-
-    override get [ErrorReporter.severity](): LogLevel.Severity {
-        return HostingError.#severities[this.reason._tag];
-    }
+class HostingError extends ReasonError.tagged<HostingError>()(
+    'HostingError',
+    { Unavailable: { status: Schema.optionalKey(Schema.Int) }, Unconfigured: {}, Missing: {}, Invalid: {}, Unsupported: { fields: Schema.NonEmptyArray(Schema.String) }, RateLimited: {} },
+    { severity: { Missing: 'Warn', Invalid: 'Warn', Unsupported: 'Warn', RateLimited: 'Warn' } },
+) {
+    static readonly #statuses = { Unavailable: 'ServiceUnavailable', Unconfigured: 'ServiceUnavailable', Missing: 'InternalServerError', Invalid: 'InternalServerError', Unsupported: 'InternalServerError', RateLimited: 'TooManyRequests' } as const satisfies Record<HostingError['reason']['_tag'], HttpStatus.Literal>;
 
     override get [ErrorReporter.ignore](): boolean {
-        return this.reason._tag === 'Limited';
+        return this.reason._tag === 'RateLimited';
+    }
+
+    [HttpServerRespondable.symbol]() {
+        return Effect.succeed(problem(HostingError.#statuses[this.reason._tag]));
     }
 }
 

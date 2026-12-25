@@ -1,88 +1,76 @@
-import { mount } from '@rasm/claude-harness/mount';
-import type { Element } from '@rasm/claude-harness/session/element';
-import { Ledger } from '@rasm/claude-harness/session/ledger';
-import { Ui } from '@rasm/claude-harness/session/ui';
-import type { On } from 'claude-code';
-import { Array, DateTime, Effect, HashMap, Layer, Option, Order, Stream, SubscriptionRef } from 'effect';
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-const PANE = 'running';
-const BAND = 3;
+import { recordToolCalls } from '@rasm/claude-mods/hooks/record-tool-calls';
+import { Mod } from '@rasm/claude-mods/mod';
+import { registerMod } from '@rasm/claude-mods/register';
+import { ModElement } from '@rasm/claude-mods/session/element';
+import { ToolCalls } from '@rasm/claude-mods/session/tool-calls';
+import { Ui } from '@rasm/claude-mods/session/ui';
+import type { On, PluginOptions } from 'claude-code';
+import { Array, DateTime, Effect, HashMap, Option, Order, Stream, SubscriptionRef } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const openPane = (to?: { readonly key: string }) => Ui.use(({ panes }) => panes.open({ id: PANE }, to === undefined ? undefined : { to }));
+const openPane = (reveal?: { readonly to: { readonly key: string } }) => Ui.use(({ panes }) => panes.open({ id: 'running' }, reveal));
+
+const running = Stream.unwrap(ToolCalls.useSync(({ records }) => SubscriptionRef.changes(records))).pipe(
+    Stream.map((records) =>
+        records.pipe(
+            HashMap.values,
+            Array.filter(({ end }) => Option.isNone(end)),
+            Array.sort(Order.Struct({ start: DateTime.Order, call: Order.String })),
+        ),
+    ),
+);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const layer = Layer.effect(Ledger, Ledger.make);
-
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-function register(on: On) {
-    mount(on, {
-        layer,
-        hooks: {
-            'tool.call': (e, next) => Ledger.use((ledger) => ledger.track(e, next(e))),
-            'prompt.submit': (e, next) =>
-                Effect.andThen(
-                    Ledger.use((ledger) => ledger.settle(e)),
-                    next(e),
-                ),
-        },
-        render: {
-            state: Stream.unwrap(Ledger.useSync(({ uses }) => SubscriptionRef.changes(uses))).pipe(
-                Stream.map((uses) =>
-                    uses.pipe(
-                        HashMap.toValues,
-                        Array.filter((use) => Option.isNone(use.end)),
-                        Array.sort(Order.Struct({ start: DateTime.Order, call: Order.String })),
-                    ),
-                ),
-            ),
-            AbovePrompt: (e, running, next) =>
-                e.props.hasSurvey || !Array.isReadonlyArrayNonEmpty(running)
-                    ? next()
-                    : Effect.succeed({
-                          _tag: 'Box',
+const mod = new Mod({
+    layer: ToolCalls.layer,
+    render: {
+        state: running,
+        AbovePrompt: (e, calls, next) =>
+            e.props.hasSurvey || Array.isReadonlyArrayEmpty(calls)
+                ? next()
+                : Effect.sync(() => {
+                      const widths = Array.scan(calls, 0, (used, { tool }) => used + tool.length + 5).slice(1);
+                      const fitting = calls.filter((_, index) => (widths[index] ?? 0) <= e.props.bodyColumns - 6);
+                      return ModElement.Box({
                           flexDirection: 'row',
                           gap: 1,
                           children: [
-                              { _tag: 'Text', dimColor: true, children: PANE },
-                              ...running.slice(0, BAND).map((use): Element<Ui> => ({ _tag: 'Button', key: use.call, onPress: () => openPane({ key: use.call }), children: { _tag: 'Text', wrap: 'truncate-end', children: use.tool } })),
-                              ...(running.length > BAND ? [{ _tag: 'Button', key: PANE, label: `+${running.length - BAND}`, onPress: () => openPane() } as const] : []),
+                              ...fitting.map(({ call, tool }) => ModElement.Button({ key: call, label: tool, onPress: () => openPane({ to: { key: call } }) })),
+                              ...(fitting.length === calls.length ? [] : [ModElement.Button({ key: 'more', label: `+${calls.length - fitting.length}`, onPress: () => openPane() })]),
                           ],
-                      }),
-            PromptHint: (_e, running, next) => (Array.isReadonlyArrayNonEmpty(running) ? next({ tail: 'ctrl+x tab reaches the running calls' }) : next()),
-            Pane: {
-                [PANE]: {
-                    title: 'Running',
-                    rows: 8,
-                    closeOnEscape: true,
-                    draw: (_e, running) =>
-                        Effect.succeed({
-                            _tag: 'Box',
+                      });
+                  }),
+        PromptHint: (_e, calls, next) => (Array.isReadonlyArrayEmpty(calls) ? next() : next({ tail: `ctrl+x tab reaches ${calls.length} running` })),
+        Pane: {
+            running: {
+                title: 'Running',
+                rows: 8,
+                closeOnEscape: true,
+                draw: (_e, calls) =>
+                    Effect.succeed(
+                        ModElement.Box({
                             flexDirection: 'column',
-                            children: Array.match(running, {
-                                onEmpty: () => [{ _tag: 'Text', dimColor: true, children: 'no call runs now' }],
-                                onNonEmpty: (held) =>
-                                    held.map((use): Element => ({
-                                        _tag: 'Box',
-                                        key: use.call,
-                                        flexDirection: 'row',
-                                        gap: 2,
-                                        children: [
-                                            { _tag: 'Text', children: use.tool },
-                                            { _tag: 'Text', dimColor: true, children: Option.getOrElse(use.agent, () => 'main') },
-                                        ],
-                                    })),
+                            children: Array.match(calls, {
+                                onEmpty: () => [ModElement.Text({ dimColor: true, children: 'no call runs now' })],
+                                onNonEmpty: (rows) =>
+                                    rows.map(({ call, tool, agent, command }) =>
+                                        ModElement.Box({ key: call, flexDirection: 'row', gap: 2, children: [ModElement.Text({ children: tool }), ModElement.Text({ dimColor: true, wrap: 'truncate-end', children: [Option.getOrElse(agent, () => 'main'), ...Option.toArray(command)].join(' · ') })] }),
+                                    ),
                             }),
                         }),
-                },
+                    ),
             },
         },
-    });
+    },
+});
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+function register(on: On, options: PluginOptions) {
+    registerMod(on, options, mod);
+    recordToolCalls(on, mod);
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

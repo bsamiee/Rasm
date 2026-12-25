@@ -1,8 +1,6 @@
-import { HttpSecurityError } from '@rasm/http/errors';
-import { Problem } from '@rasm/http/message/problem';
 import type { OriginPolicy } from '@rasm/http/policy/origin';
-import { Array, Cause, Context, Deferred, Duration, Effect, Equivalence, Exit, Function, Iterable, Latch, Layer, Match, Number, Option, pipe, Predicate, Record, Ref, Schedule, Schema, Scope, Stream, Struct, TxRef, TxSubscriptionRef } from 'effect';
-import { Headers, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerRespondable, HttpServerResponse, HttpStatus, Url, UrlParams } from 'effect/http';
+import { Array, Cause, Context, Deferred, Duration, Effect, Equivalence, Exit, Function, Iterable, Latch, Layer, Match, Number, Option, Predicate, Record, Ref, Schedule, type Schema, Scope, Stream, Struct, TxRef, TxSubscriptionRef } from 'effect';
+import { HttpRouter, type HttpServerError, HttpServerRequest, HttpServerRespondable, HttpServerResponse, HttpStatus, Url, UrlParams } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import { type Rpc, RpcClient, type RpcClientError, type RpcGroup, type RpcSerialization, RpcServer } from 'effect/rpc';
 import { Socket, SocketServer } from 'effect/socket';
@@ -46,9 +44,6 @@ interface PeerListener<Rpcs extends Rpc.Any, Identity, Flatten extends boolean> 
 type RouteRequirements<Rpcs extends Rpc.Any, RD = never, EI = never, RAuth = never> = HttpRouter.HttpRouter | RpcSerialization.RpcSerialization | Rpc.MiddlewareClient<Rpcs> | RD | RAuth | HttpRouter.Request.From<'Error', HttpServerError.HttpServerError | EI>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const isHttpSecurityError = Schema.is(HttpSecurityError);
-const isRpcError = Schema.is(RpcError);
 
 const serves =
     <Sub extends Rpc.Any>(group: RpcGroup.RpcGroup<Sub>) =>
@@ -138,19 +133,7 @@ const register = Effect.fnUntraced(function* <Rpcs extends Rpc.Any, Identity, EI
             const request = yield* HttpServerRequest.HttpServerRequest;
             return yield* (origin?.checkUpgrade() ?? Effect.void).pipe(
                 Effect.andThen(() => authorize?.(request) ?? Effect.void),
-                Effect.matchEffect({
-                    onFailure: (failure) =>
-                        Match.value<unknown>(failure).pipe(
-                            Match.when(isHttpSecurityError, (error) => Effect.succeed(Problem.fromHttpSecurityError(error))),
-                            Match.when(isRpcError, ({ reason, status }) => {
-                                const response = Problem.blank(status, 'detail' in reason ? { detail: reason.detail } : undefined);
-                                const delay = 'retryAfter' in reason ? reason.retryAfter : undefined;
-                                return Effect.succeed(delay !== undefined && Duration.isFinite(delay) ? HttpServerResponse.setHeader(response, 'retry-after', pipe(delay, Headers.retryAfterDuration, Headers.formatRetryAfter)) : response);
-                            }),
-                            Match.orElse((other) => HttpServerRespondable.toResponseOrElse(other, HttpServerResponse.empty({ status: HttpStatus.fromLiteral('Forbidden') }))),
-                        ),
-                    onSuccess: () => upgradePeer(group, options, { links, identify: resolved }),
-                }),
+                Effect.matchEffect({ onFailure: (failure) => HttpServerRespondable.toResponseOrElse(failure, HttpServerResponse.empty({ status: HttpStatus.fromLiteral('Forbidden') })), onSuccess: () => upgradePeer(group, options, { links, identify: resolved }) }),
             );
         }).pipe(Effect.updateContext((context: Context.Context<HttpRouter.Provided>) => Context.merge(services, context))),
     );

@@ -36,6 +36,7 @@
         "@rasm/telemetry": "workspace:*",
         "@rasm/web-hosting": "workspace:*",
         "@rasm/web-media": "workspace:*",
+        "@rasm/web-motion": "workspace:*",
         "@rasm/web-ui": "workspace:*",
         "@uswriting/exiftool": "catalog:",
         "effect": "catalog:",

@@ -230,7 +230,7 @@ Object models come from each host's declared source:
 |  [03]   | Premiere Pro  | `@adobe/premierepro`, installed `ScriptingAPIManifest.json` as cross-check                         |
 |  [04]   | Media Encoder | Installed `ScriptingAPIManifest.json`, AdobeDocs `uxp-media-encoder`                               |
 |  [05]   | After Effects | AdobeDocs `uxp-after-effects` (omits enumerations)                                                 |
-|  [06]   | Illustrator   | Newest `Illustrator*/omv.xml` under `/Library/Application Support/Adobe/Scripting Dictionaries CC` |
+|  [06]   | Illustrator   | Newest `Illustrator*/omv.xml` under `/Library/Application Support/Adobe/Scripting Dictionaries CC`, `types-for-adobe` `shared/` for core JavaScript and ScriptUI |
 |  [07]   | Acrobat       | AdobeDocs `acrobat-pdfl-sdk` `jsapiref`, `acrohelp` parameter help                                 |
 
 - `OSACopyScriptingDefinitionFromURL` opens apps with dynamic dictionaries (InDesign, Illustrator) and can emit XInclude references

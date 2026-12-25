@@ -4,7 +4,7 @@ import { Dialect } from '@rasm/shell/syntax/dialect';
 import { Array, Context, Effect, Layer, Option, Record, Struct } from 'effect';
 import { processor } from 'sh-syntax/sync';
 import { inject } from 'vitest';
-import { RealShell } from '#/real-shell';
+import { InstalledShell } from '#/installed-shell';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -14,54 +14,48 @@ const PROGRAMS = ['sh', '/bin/sh', 'bash', 'zsh', 'dash'] as const;
 
 declare module 'vitest' {
     interface ProvidedContext {
-        readonly dialects: Record<'named' | keyof typeof RealShell.charsets, Record<(typeof PROGRAMS)[number], ReturnType<typeof dehydrate>>>;
+        readonly dialects: Record<'named' | keyof typeof InstalledShell.charsets, Record<(typeof PROGRAMS)[number], ReturnType<typeof dehydrate>>>;
     }
 }
 
 class InstalledDialects extends Context.Service<InstalledDialects>()('@rasm/test-shell/installed-dialects/InstalledDialects', {
     make: Effect.gen(function* () {
-        const [shell, realShell] = yield* Effect.all([Shell, RealShell]);
-        const installed = Record.map(inject('dialects'), (group) => Record.map(group, (payload) => new Dialect({ ...payload, variables: new Map(payload.variables.entries().map(([key, value]) => [key, Option.fromUndefinedOr(value)])) })));
+        const [shell, installedShell] = yield* Effect.all([Shell, InstalledShell]);
+        const installed = Record.map(inject('dialects'), (group) => Record.map(group, (payload) => new Dialect({ ...payload, variables: new Map(payload.variables.entries().map(([key, held]) => [key, { ...held, value: Option.fromUndefinedOr(held.value) }])) })));
         return {
             ...installed,
             start: Effect.fnUntraced(function* (program: string, { startup, environment, source }: { readonly startup?: string | undefined; readonly environment?: Readonly<Record<string, string>> | undefined; readonly source?: string }) {
-                const given = { ...(startup !== undefined && (yield* realShell.startup(program, startup))), ...environment };
+                const given = { ...(startup !== undefined && (yield* installedShell.startup(program, startup))), ...environment };
                 const ready = Array.findFirst(PROGRAMS, (name) => name === program && source === undefined && Record.isEmptyRecord(given));
-                return { environment: given, dialect: yield* Option.match(ready, { onNone: () => probe(shell, realShell, program, given, source), onSome: (name) => Effect.succeed(installed.named[name]) }) };
+                return { environment: given, dialect: yield* Option.match(ready, { onNone: () => probe(shell, installedShell, program, given, source), onSome: (name) => Effect.succeed(installed.named[name]) }) };
             }),
         };
     }),
-}) {}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const dehydrate = (dialect: Dialect) => ({ ...Struct.pick(dialect, ['binary', 'variant', 'environment', 'features', 'options', 'builtins', 'aliases', 'suffixes', 'parameters']), variables: new Map(dialect.variables.entries().map(([key, value]) => [key, Option.getOrUndefined(value)])) });
-
-const probe = (shell: Shell['Service'], realShell: RealShell['Service'], program: string, given: Readonly<Record<string, string>>, source?: string) =>
-    realShell.locate(program).pipe(Effect.flatMap((binary) => shell.dialect({ shell: binary, environment: { ...realShell.environment, ...given }, timeout: '2 minutes', ...(source !== undefined && { source }) })));
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-const shellLayers = Layer.mergeAll(Layer.effect(Shell, Shell.make({ processor })), Layer.effect(RealShell, RealShell.make)).pipe(Layer.provideMerge(layer));
-
-const installedDialects = {
-    service: InstalledDialects,
-    layer: Layer.effect(InstalledDialects, InstalledDialects.make).pipe(Layer.provideMerge(shellLayers)),
-    probeAll: Effect.gen(function* () {
-        const [shell, realShell] = yield* Effect.all([Shell, RealShell]);
-        const environments = { named: {}, ...RealShell.charsets };
+}) {
+    static readonly layerProbe = Layer.provideMerge(Layer.merge(Shell.layer({ processor }), InstalledShell.layer), layer);
+    static readonly layer = Layer.provideMerge(Layer.effect(this, this.make), InstalledDialects.layerProbe);
+    static readonly probeAll = Effect.gen(function* () {
+        const [shell, installedShell] = yield* Effect.all([Shell, InstalledShell]);
+        const environments = { named: {}, ...InstalledShell.charsets };
         return yield* Effect.all(
             Record.map(environments, (environment) =>
                 Effect.all(
-                    Record.map(Struct.Record(PROGRAMS, environment), (given, program) => Effect.map(probe(shell, realShell, program, given), dehydrate)),
+                    Record.map(Struct.Record(PROGRAMS, environment), (given, program) => Effect.map(probe(shell, installedShell, program, given), dehydrate)),
                     { concurrency: 'unbounded' },
                 ),
             ),
             { concurrency: 'unbounded' },
         );
-    }).pipe(Effect.provide(shellLayers)),
-};
+    }).pipe(Effect.provide(InstalledDialects.layerProbe));
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const dehydrate = (dialect: Dialect) => ({ ...Struct.pick(dialect, ['binary', 'variant', 'environment', 'features', 'settings', 'options', 'builtins', 'aliases', 'suffixes']), variables: new Map(dialect.variables.entries().map(([key, held]) => [key, { ...held, value: Option.getOrUndefined(held.value) }])) });
+
+const probe = (shell: Shell['Service'], installedShell: InstalledShell['Service'], program: string, given: Readonly<Record<string, string>>, source?: string) =>
+    installedShell.locate(program).pipe(Effect.flatMap((binary) => shell.dialect({ shell: binary, environment: { ...installedShell.environment, ...given }, timeout: '2 minutes', ...(source !== undefined && { source }) })));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { installedDialects };
+export { InstalledDialects };

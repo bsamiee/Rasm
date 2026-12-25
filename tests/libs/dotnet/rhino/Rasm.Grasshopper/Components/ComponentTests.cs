@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Eto.Drawing;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
@@ -115,6 +117,7 @@ public sealed class ComponentTests {
             select unit).Bracket());
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task ARejectedFrameStopsOnlyItsIterationAndLeavesSignedGridCountsAlone() {
         (SolutionReport report, int[] values) = await RhinoHost.RunAsync((
             from graph in Definition.With<Spacing>(Garden.TreeFromList([3, 0, 4]), Garden.TreeFromList([-2, 19, -7]))
@@ -126,6 +129,7 @@ public sealed class ComponentTests {
     }
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task AnAttachedPinSuppliesTheAllowanceUntilTheAttachmentIsUndone() {
         (int pinned, int unpinned, int reattached) = await RhinoHost.RunAsync((
             from graph in Definition.With<CutLength>(Garden.TreeFromList([23]))
@@ -145,6 +149,7 @@ public sealed class ComponentTests {
     }
 
     [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public Task ACompletedSolutionKeepsEachRefusalWithTheComponentThatProducedIt()
         => RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>(Garden.TreeFromList([3d]), Garden.TreeFromList([41d]))

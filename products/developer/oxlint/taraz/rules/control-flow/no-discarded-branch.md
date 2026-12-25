@@ -1,10 +1,10 @@
 # [NO_DISCARDED_BRANCH]
 
-`taraz/no-discarded-branch` reports a synchronous callback whose computed value or lazy effect is discarded.
+`taraz/no-discarded-branch` reports a match or projection in statement position, which drops its value or lazy effect.
 
 ## [01]-[REASON]
 
-Returning an `Effect` from a synchronous `forEach` or `tap` callback leaves it unevaluated. Compose it into the owning effect or sequence the callbacks with `Effect.forEach`. Remove unused value projections while preserving input evaluation.
+Dropping the result of a projection leaves an `Effect` built in one arm unevaluated. Compose it into the owning effect. Remove unused value projections while preserving input evaluation. `typescript/strict-void-return` reports an `Effect` returned to a callback typed `void`.
 
 ## [02]-[REFUSED]
 
@@ -12,7 +12,7 @@ Returning an `Effect` from a synchronous `forEach` or `tap` callback leaves it u
 import { Effect, Function, Option } from 'effect';
 
 Option.map(value, Function.identity);
-inputs.forEach((input) => Effect.sync(() => write(input)));
+Option.match(value, { onNone: () => undefined, onSome: (held) => Effect.sync(() => write(held)) });
 ```
 
 ## [03]-[ACCEPTED]
@@ -20,6 +20,5 @@ inputs.forEach((input) => Effect.sync(() => write(input)));
 ```ts
 import { Effect, Option } from 'effect';
 
-const writeAll = Effect.forEach(inputs, (input) => Effect.sync(() => write(input)), { discard: true });
-Option.tap(value, notify);
+yield* Option.match(value, { onNone: () => Effect.void, onSome: (held) => Effect.sync(() => write(held)) });
 ```
