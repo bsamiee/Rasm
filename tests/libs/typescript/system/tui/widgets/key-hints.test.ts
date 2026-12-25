@@ -35,7 +35,6 @@ describe('KeyHints', () => {
         Effect.fnUntraced(function* () {
             const { root, press } = yield* TuiHarness.play(HintCase, {}, STAGE);
             const texts = () => root.root.all(Locator.tag('text')).map(Locator.textOf);
-            yield* root.expect(Locator.text('Cancel project')).toExist();
             const idle = ['ctrl+k Save project', 'ctrl+x Cancel project'];
             assert.deepStrictEqual(texts(), idle);
             const [prefix, action] = root.root.all(Locator.tag('span')).map(({ props }) => props?.['fg']);

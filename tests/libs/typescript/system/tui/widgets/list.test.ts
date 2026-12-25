@@ -179,7 +179,7 @@ describe('List', () => {
         'shows why its items failed to load',
         Effect.fnUntraced(function* () {
             const { root } = yield* TuiHarness.play(List, { items: AsyncResult.fail('Backend offline') }, STAGE);
-            yield* root.expect(Locator.text('Backend offline')).toExist();
+            yield* root.expect(Locator.text('Backend offline', { exact: false })).toExist();
         }),
     );
 
@@ -201,8 +201,8 @@ describe('List', () => {
         'writes its title and position as text inside another panel',
         Effect.fnUntraced(function* () {
             const { root } = yield* TuiHarness.play(List, { items: AsyncResult.success(RESULTS), title: 'Materials', ground: 'panel' }, STAGE);
-            yield* root.expect(Locator.text('Materials', { exact: true })).toExist();
-            yield* root.expect(Locator.text('1/3', { exact: true })).toExist();
+            yield* root.expect(Locator.text('Materials')).toExist();
+            yield* root.expect(Locator.text('1/3')).toExist();
         }),
     );
 

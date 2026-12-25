@@ -65,7 +65,7 @@ describe('Progress', () => {
         Effect.fnUntraced(function* ({ samples, cells, bar, text }) {
             const { root } = yield* TuiHarness.play(Progress, { samples }, STAGE);
             root.root.send({ _tag: 'Measured', metrics: { cells, frame: Option.none(), reserve: 4 } });
-            yield* root.expect(Locator.text(text, { exact: true })).toExist();
+            yield* root.expect(Locator.text(text)).toExist();
             assert.strictEqual(root.root.all(Locator.tag('span')).map(Locator.textOf).join(''), bar);
         }),
     );

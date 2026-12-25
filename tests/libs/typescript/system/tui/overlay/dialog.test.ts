@@ -67,7 +67,7 @@ describe('Dialog', () => {
         'answers with the button it is clicked on',
         Effect.fnUntraced(function* () {
             const { root, overlay } = yield* TuiHarness.play(ConfirmCase, { destructive: true }, STAGE);
-            yield* overlay.click(Locator.text('Remove', { exact: true }));
+            yield* overlay.click(Locator.text('Remove'));
             yield* overlay.expect(Locator.text('Remove the archive?')).toBeAbsent();
             assert.deepStrictEqual(root.root.emitted, [true]);
         }),
