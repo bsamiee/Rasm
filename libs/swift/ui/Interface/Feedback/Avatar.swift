@@ -23,10 +23,10 @@ public enum Presence: String, CaseIterable, Codable, Sendable {
 
     fileprivate var traits: (role: SolvedColorScheme.Role, symbol: String, label: LocalizedStringResource) {
         switch self {
-        case .online: (.success, "circle.fill", LocalizedStringResource("Online", bundle: .module))
-        case .away: (.warning, "clock.fill", LocalizedStringResource("Away", bundle: .module))
-        case .busy: (.destructive, "minus.circle.fill", LocalizedStringResource("Busy", bundle: .module))
-        case .offline: (.muted, "circle", LocalizedStringResource("Offline", bundle: .module))
+        case .online: (.success, "circle.fill", LocalizedStringResource.online)
+        case .away: (.warning, "clock.fill", LocalizedStringResource.away)
+        case .busy: (.destructive, "minus.circle.fill", LocalizedStringResource.busy)
+        case .offline: (.muted, "circle", LocalizedStringResource.offline)
         }
     }
 }
@@ -100,7 +100,7 @@ public struct Avatar<Artwork: View>: View {
                     }
                 }.foregroundStyle(theme.colors.foreground(theme.colors[traits.role], on: theme.colors.surface, requirement: .ui)).frame(width: dot, height: dot)
             }
-        }.accessibilityElement(children: .ignore).accessibilityLabel(name.isEmpty ? Text("Avatar", bundle: .module) : Text(verbatim: name)).accessibilityValue(
+        }.accessibilityElement(children: .ignore).accessibilityLabel(name.isEmpty ? Text(.avatar) : Text(verbatim: name)).accessibilityValue(
             presence.map { presence in Text(presence.traits.label) } ?? Text(verbatim: ""), isEnabled: presence != nil)
     }
 }

@@ -192,10 +192,9 @@ public struct Carousel<Item: Identifiable, Content: View>: View where Item.ID: S
     private var arrows: some View {
         let isVisible = isEnabled && strip.items.count > 1 && (isHovered || isFocused)
         return AnyLayout(along: axis, spacing: theme.spacing.sm) {
-            Button(LocalizedStringResource("Previous page", bundle: .module), systemImage: axis.paging.previous) { turn(to: page(-1)) }.disabled(page(-1) == nil).help(
-                Text("Previous page", bundle: .module))
+            Button(LocalizedStringResource.previousPage, systemImage: axis.paging.previous) { turn(to: page(-1)) }.disabled(page(-1) == nil).help(Text(.previousPage))
             Spacer(minLength: 0)
-            Button(LocalizedStringResource("Next page", bundle: .module), systemImage: axis.paging.next) { turn(to: page(1)) }.disabled(page(1) == nil).help(Text("Next page", bundle: .module))
+            Button(LocalizedStringResource.nextPage, systemImage: axis.paging.next) { turn(to: page(1)) }.disabled(page(1) == nil).help(Text(.nextPage))
         }.labelStyle(.iconOnly).buttonStyle(.bordered).padding(theme.spacing.sm).opacity(isVisible ? 1 : 0).allowsHitTesting(isVisible).motionAnimation(.snappy, value: isVisible)
     }
 

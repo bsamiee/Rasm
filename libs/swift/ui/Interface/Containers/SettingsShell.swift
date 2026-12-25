@@ -123,8 +123,8 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
                     SettingsPage(item: entries[id].map { entry in (entry.pane, entry.subview) }, search: search)
                 }.toolbar {
                     ToolbarItemGroup(placement: .navigation) {
-                        historyButton(.back, key: "[", symbol: "chevron.backward", title: LocalizedStringResource("Back", bundle: .module))
-                        historyButton(.forward, key: "]", symbol: "chevron.forward", title: LocalizedStringResource("Forward", bundle: .module))
+                        historyButton(.back, key: "[", symbol: "chevron.backward", title: LocalizedStringResource.back)
+                        historyButton(.forward, key: "]", symbol: "chevron.forward", title: LocalizedStringResource.forward)
                     }
                 }
             }.onChange(of: selectionState, initial: true) { previous, current in

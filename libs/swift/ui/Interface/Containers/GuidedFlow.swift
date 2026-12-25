@@ -107,7 +107,7 @@ public struct GuidedFlow<ID: Hashable & Sendable, StepContent: View>: View {
         let skipped = step?.isOptional == true ? next : nil
 
         return VStack(alignment: .leading, spacing: theme.spacing.item) {
-            failure.map { reason in NoticeBanner(Notice(LocalizedStringResource("This Step Could Not Finish", bundle: .module), message: "\(reason)", severity: .failure)) { failure = nil } }
+            failure.map { reason in NoticeBanner(Notice(LocalizedStringResource.thisStepCouldNotFinish, message: "\(reason)", severity: .failure)) { failure = nil } }
             HStack(spacing: theme.spacing.sm) {
                 Button(.cancel, role: .cancel) { onFinish(.dismissed) }.keyboardShortcut(.cancelAction)
                 Spacer(minLength: 0)

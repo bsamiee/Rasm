@@ -237,8 +237,7 @@ public struct InlineTaskProgressViewStyle: ProgressViewStyle {
             }.spoken(as: configuration.fraction, label: configuration.label, value: configuration.currentValueLabel)
             Spacer(minLength: theme.spacing.sm)
             onCancel.map { cancel in
-                Button(LocalizedStringResource("Cancel", bundle: .module), systemImage: "xmark", action: cancel).labelStyle(.iconOnly).font(theme.typography.caption).buttonStyle(.borderless).help(
-                    Text("Cancel", bundle: .module))
+                Button(LocalizedStringResource.cancel, systemImage: "xmark", action: cancel).labelStyle(.iconOnly).font(theme.typography.caption).buttonStyle(.borderless).help(Text(.cancel))
             }
         }.accessibilityElement(children: .contain)
     }

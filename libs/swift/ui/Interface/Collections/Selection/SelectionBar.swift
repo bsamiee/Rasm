@@ -19,7 +19,7 @@ public struct SelectionBar<ID: Hashable & Sendable>: View {
     public var body: some View {
         HStack(spacing: theme.spacing.sm) {
             page.count < results.count ? toggle(page, select: .selectPage, deselect: .deselectPage) : nil
-            toggle(results, select: LocalizedStringResource("Select Results", bundle: .module), deselect: LocalizedStringResource("Deselect Results", bundle: .module))
+            toggle(results, select: LocalizedStringResource.selectResults, deselect: LocalizedStringResource.deselectResults)
             Spacer()
             Text("\(selection.count) selected", bundle: .module).font(theme.typography.callout).foregroundStyle(theme.colors.secondary)
         }

@@ -262,16 +262,16 @@ extension NSMenu {
         switch items.lazy.compactMap(\.submenu).first(where: { $0.items.contains { $0.action == #selector(NSText.copy(_:)) } }) {
         case .some: break
         case nil:
-            let title = String(localized: "Edit", bundle: .module)
+            let title = String(localized: LocalizedStringResource.edit)
             let menu = NSMenu(title: title)
             menu.items = [
-                NSMenuItem(title: String(localized: "Undo", bundle: .module), action: #selector((any StandardEditingActions).undo(_:)), keyEquivalent: "z"),
-                NSMenuItem(title: String(localized: "Redo", bundle: .module), action: #selector((any StandardEditingActions).redo(_:)), keyEquivalent: "Z"), .separator(),
-                NSMenuItem(title: String(localized: "Cut", bundle: .module), action: #selector(NSText.cut(_:)), keyEquivalent: "x"),
-                NSMenuItem(title: String(localized: "Copy", bundle: .module), action: #selector(NSText.copy(_:)), keyEquivalent: "c"),
-                NSMenuItem(title: String(localized: "Paste", bundle: .module), action: #selector(NSText.paste(_:)), keyEquivalent: "v"),
-                NSMenuItem(title: String(localized: "Delete", bundle: .module), action: #selector(NSText.delete(_:)), keyEquivalent: ""),
-                NSMenuItem(title: String(localized: "Select All", bundle: .module), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+                NSMenuItem(title: String(localized: LocalizedStringResource.undo), action: #selector((any StandardEditingActions).undo(_:)), keyEquivalent: "z"),
+                NSMenuItem(title: String(localized: LocalizedStringResource.redo), action: #selector((any StandardEditingActions).redo(_:)), keyEquivalent: "Z"), .separator(),
+                NSMenuItem(title: String(localized: LocalizedStringResource.cut), action: #selector(NSText.cut(_:)), keyEquivalent: "x"),
+                NSMenuItem(title: String(localized: LocalizedStringResource.copy), action: #selector(NSText.copy(_:)), keyEquivalent: "c"),
+                NSMenuItem(title: String(localized: LocalizedStringResource.paste), action: #selector(NSText.paste(_:)), keyEquivalent: "v"),
+                NSMenuItem(title: String(localized: LocalizedStringResource.delete), action: #selector(NSText.delete(_:)), keyEquivalent: ""),
+                NSMenuItem(title: String(localized: LocalizedStringResource.selectAll), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
             ]
             addItem(withTitle: title, action: nil, keyEquivalent: "").submenu = menu
         }

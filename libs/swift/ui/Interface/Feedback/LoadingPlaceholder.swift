@@ -19,7 +19,7 @@ private struct LoadingPlaceholder: ViewModifier {
 
     func body(content: Content) -> some View {
         content.redacted(reason: isActive ? .placeholder : []).disabled(isActive).accessibilityHidden(isActive).overlay { isActive ? sweep : nil }.background {
-            isActive ? Color.clear.accessibilityElement(children: .ignore).accessibilityLabel(Text("Loading", bundle: .module)).accessibilityAddTraits(.updatesFrequently) : nil
+            isActive ? Color.clear.accessibilityElement(children: .ignore).accessibilityLabel(Text(.loading)).accessibilityAddTraits(.updatesFrequently) : nil
         }
     }
 

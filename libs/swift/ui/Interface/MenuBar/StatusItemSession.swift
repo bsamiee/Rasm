@@ -425,7 +425,7 @@ enum SessionAnswer: Equatable {
     }
 
     private func updateAccessibilityActions(on button: NSStatusBarButton) {
-        let title = String(localized: "Show Menu", bundle: .module)
+        let title = String(localized: LocalizedStringResource.showMenu)
         let actions: [NSAccessibilityCustomAction] =
             isEnabled && contextMenu != nil ? [NSAccessibilityCustomAction(name: title) { [weak self] in MainActor.assumeIsolated { self?.showContextMenu() == true } }] : []
         button.setAccessibilityCustomActions(actions)

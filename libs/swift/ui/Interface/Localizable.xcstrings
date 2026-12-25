@@ -3236,6 +3236,7 @@
       }
     },
     "Avatar": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -3295,6 +3296,7 @@
     },
     "Away": {
       "comment": "Presence status for an away person.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -3772,6 +3774,7 @@
     },
     "Busy": {
       "comment": "Presence status for a busy person.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -8846,6 +8849,7 @@
     },
     "Edit": {
       "comment": "Standard application Edit menu title.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -10686,6 +10690,7 @@
       }
     },
     "Forward": {
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -13043,6 +13048,7 @@
     },
     "Loading": {
       "comment": "Accessibility status for a document tab loading its content.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -15120,6 +15126,7 @@
     },
     "Next page": {
       "comment": "Accessibility label for moving to the next page.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -16002,6 +16009,7 @@
     },
     "Offline": {
       "comment": "Presence status for an unavailable person.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -16237,6 +16245,7 @@
     },
     "Online": {
       "comment": "Presence status for an available person.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -17296,6 +17305,7 @@
     },
     "Per page": {
       "comment": "Choose how many items to display on each page.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -18246,6 +18256,7 @@
     },
     "Previous page": {
       "comment": "Accessibility label for moving to the previous page.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -19073,6 +19084,7 @@
     },
     "Redo": {
       "comment": "Standard Edit menu item to redo the previous undone action.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -21733,6 +21745,7 @@
     },
     "Show Menu": {
       "comment": "Accessibility action label for toggling a status item menu.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -23611,6 +23624,7 @@
     },
     "This Step Could Not Finish": {
       "comment": "Title of the message a guided flow shows when the work of a step failed.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
@@ -24957,6 +24971,7 @@
     },
     "Undo": {
       "comment": "Standard Edit menu item to undo the previous action.",
+      "extractionState": "manual",
       "localizations": {
         "de": {
           "stringUnit": {
