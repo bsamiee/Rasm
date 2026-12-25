@@ -9,7 +9,7 @@ import { Case } from 'effect/ui/testing';
 
 const Message = UiSchema.TaggedEnum({ Shown: { open: Schema.Boolean }, Edited: { editing: Schema.Boolean } });
 
-const PanelMessage = UiSchema.TaggedEnum({ Layers: { open: Schema.Boolean }, Styles: { open: Schema.Boolean } });
+const PanelMessage = UiSchema.TaggedEnum({ Layers: { open: Schema.Boolean }, Styles: { open: Schema.Boolean }, Merged: {} });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -43,18 +43,25 @@ const TitleEditor = Html.component({ name: 'TitleEditor', model: Schema.Struct({
         }),
 });
 
-const DockPanels = Html.component({ name: 'DockPanels', model: Schema.Struct({ layers: Schema.Boolean, styles: Schema.Boolean }), message: PanelMessage }).make({
-    init: () => ({ layers: false, styles: false }),
-    update: { Layers: ($, { open }) => $.evolve({ layers: open }), Styles: ($, { open }) => $.evolve({ styles: open }) },
-    view: (h, { layers, styles }) =>
+const DockPanels = Html.component({ name: 'DockPanels', props: Schema.Struct({ contain: Schema.Boolean }), model: Schema.Struct({ layers: Schema.Boolean, styles: Schema.Boolean, merged: Schema.Boolean }), message: PanelMessage }).make({
+    init: () => ({ layers: false, styles: false, merged: false }),
+    update: { Layers: ($, { open }) => $.evolve({ layers: open }), Styles: ($, { open }) => $.evolve({ styles: open }), Merged: ($) => $.evolve({ merged: true }) },
+    view: (h, { layers, styles, merged }) =>
         h.div.children(
             h.button.on('click', PanelMessage.Layers({ open: true })).children('Layers'),
             layers
                 ? h.div
                       .attrs({ role: 'group', 'aria-label': 'Layers', tabindex: '-1' })
-                      .onMount(FocusScope({ contain: false }))
-                      .children(h.button.on('click', PanelMessage.Styles({ open: true })).children('Layer styles'))
+                      .onMount(FocusScope({ contain: h.props.contain }))
+                      .children(
+                          h.button.on('click', PanelMessage.Styles({ open: true })).children('Layer styles'),
+                          h.button
+                              .attr('disabled', merged ? '' : undefined)
+                              .on('click', PanelMessage.Merged())
+                              .children('Merge layers'),
+                      )
                 : undefined,
+            h.input.attr('aria-label', 'Filter').on('input', PanelMessage.Layers({ open: false })),
             styles
                 ? h.div
                       .attrs({ role: 'group', 'aria-label': 'Styles', tabindex: '-1' })
@@ -66,7 +73,7 @@ const DockPanels = Html.component({ name: 'DockPanels', model: Schema.Struct({ l
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const FocusScopeCases = { ...Case.make(TitleEditor, { nested: {} } as const), ...Case.make(DockPanels, { side: {} } as const) };
+const FocusScopeCases = { ...Case.make(TitleEditor, { nested: {} } as const), ...Case.make(DockPanels, { side: { props: { contain: false } }, held: { props: { contain: true } } } as const) };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
