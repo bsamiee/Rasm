@@ -19,6 +19,22 @@ static inline auto turn_order(const float2 point, const float start, const float
     return metal::all(point == 0.0F) ? 0.0F : metal::fract(direction * (metal::precise::atan2(point.y, point.x) - start) / math_tau) * math_tau / span;
 }
 
+template <typename Read>
+static inline auto refracted(const Read read, const float2 uv, const float2 shift) -> float4 {
+    const auto bent = [&] {
+        const float4 moved = read(uv + shift);
+        return moved * metal::min(1.0F, safe_div(read(uv).a, moved.a));
+    };
+    return metal::any(shift != 0.0F) ? bent() : read(uv);
+}
+
+template <typename Sources>
+static inline auto refracted_pair(const Sources sources, const float2 uv, const float2 shift, const float weight) -> float4 {
+    const auto from = [&] { return refracted([&](const float2 at) { return sources.from(at); }, uv, shift); };
+    const auto to = [&] { return refracted([&](const float2 at) { return sources.to(at); }, uv, -shift); };
+    return weight <= 0.0F ? from() : weight >= 1.0F ? to() : metal::mix(from(), to(), weight);
+}
+
 static inline auto flow_order(const float2 uv, const float2 flow) -> float { return 0.5F + metal::dot(uv - 0.5F, flow); }
 
 template <typename Sources>
@@ -67,7 +83,7 @@ static inline auto paired(const shader_map_wipe wipe, const Pair_location locati
     const float d = lead - (wipe.inverted == 0U ? value : 1.0F - value);
     const float rim = wipe.edge > 0.0F ? 1.0F - metal::smoothstep(0.0F, wipe.edge, metal::abs(d)) : 0.0F;
     const float2 bend = wipe.refraction > 0.0F && rim > 0.0F ? bearing(wipe.map.angle) * (rim * wipe.refraction) / location.extent : float2(0.0F);
-    const float4 image = pair_mix(sources, location.uv + bend, location.uv - bend, feathered(d, wipe.softness));
+    const float4 image = refracted_pair(sources, location.uv, bend, feathered(d, wipe.softness));
     const auto band = [&] {
         const float u = metal::saturate(0.5F + d / (2.0F * wipe.edge));
         const float core = metal::fast::exp(-6.0F * (u - 0.5F) * (u - 0.5F));
@@ -86,8 +102,9 @@ static inline auto paired(const shader_liquid_wipe wipe, const Pair_location at,
     const float wave = wipe.amplitude * swell * metal::clamp(gradient_noise(uv * wipe.frequency, wipe.seed), -1.0F, 1.0F);
     const float distance = metal::dot(uv, weights) + wave - metal::mix(-wipe.feather, weights.x + weights.y + wipe.feather, p);
     const float normalized = distance / metal::max(wipe.band, FLT_EPSILON);
-    const float2 shift = wipe.flow * wipe.reach * metal::fast::exp(-normalized * normalized) * swell / at.extent;
-    const float4 image = pair_mix(sources, at.uv + shift, at.uv - shift, feathered(-distance, wipe.feather));
+    const float bend = wipe.reach * metal::fast::exp(-normalized * normalized) * swell;
+    const float2 shift = bend > 0x1p-8F ? wipe.flow * bend / at.extent : float2(0.0F);
+    const float4 image = refracted_pair(sources, at.uv, shift, feathered(-distance, wipe.feather));
     const float depth = -distance / metal::max(wipe.highlight_width, FLT_EPSILON) - 2.0F;
     const float glint = wipe.highlight.a * image.a * metal::fast::exp(-depth * depth) * metal::min(1.0F, 4.0F * swell);
     return float4(image.rgb + wipe.highlight.rgb * glint, image.a);

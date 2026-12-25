@@ -199,6 +199,19 @@ struct EffectsOracleTests {
         #expect(revealed[1] < black.width * black.height)
     }
 
+    @Test(.gpu) func aRefractingWipeLeavesTheClearPartsOfBothPicturesClear() async throws {
+        let device = try GPU.current.device
+        let ring = try FrameRing(device: device, depth: .double)
+        let gap = 16..<20
+        let card = try device.texture(.rgba8, 32, 8) { x, _ in gap.contains(x) ? .zero : SIMD4<UInt8>(repeating: 255) }
+        let output = try device.output(.rgba8, card.width, card.height)
+        let wipe = ImageTransition.LiquidWipe(amplitude: 0, refraction: 6, feather: .fraction(0), meniscus: .fraction(0.25))
+        let ticket = try await ring.submit { graph throws(RenderingError) in try wipe.encode(from: card, progress: 0.5, into: output, graph: &graph, to: card) }
+        _ = try await ticket.completion()
+        let raster = try output.raster(.rgba8)
+        #expect(gap.allSatisfy { column in raster[column, 4] == .zero })
+    }
+
     @MainActor @Test(
         .gpu,
         arguments: [
