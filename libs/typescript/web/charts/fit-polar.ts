@@ -240,7 +240,7 @@ const fitPolar = <D, X extends ChartValue, Y extends ChartValue, SX extends Char
                 const sectors = new Map(slices.map(({ point, sector }) => [point.key, sector]));
                 const places = walkOf((scene.points ?? []).map((point) => ({ point, key: point.key, series: `${point.markId} ${point.group}`, sector: sectors.get(point.key) ?? sectorOf([[point.x - center[0], point.y - center[1]]]) })));
                 const points = new Map(places.map(({ point, steps }) => [point.key, { ...point, ...(point.group === null && { groupLabel: name(point.datum) }), xValue: name(point.datum), yValue: value(point.datum), steps }] as const));
-                const labelOf = (point: ChartPoint, [x, y]: Place, text: string, fill: string, shape: Pick<SceneLabel, 'anchor' | 'rotate'>): SceneLabel => ({
+                const labelOf = (point: ChartPoint, [x, y]: Place, text: string, style: SceneLabel['style'], shape: Pick<SceneLabel, 'anchor' | 'rotate'>): SceneLabel => ({
                     kind: 'label',
                     key: `${point.key}:name`,
                     x,
@@ -250,13 +250,13 @@ const fitPolar = <D, X extends ChartValue, Y extends ChartValue, SX extends Char
                     fontSize,
                     fontWeight,
                     pointOwner: points.get(point.key) ?? point,
-                    style: { fill },
+                    ...(style !== undefined && { style }),
                     ...shape,
                 });
-                const inside = written.flatMap(({ point, sector, within }) => Option.toArray(within).map(({ text, turn }) => labelOf(point, placed(pointRadial(sector.middle, sector.center)), text, `contrast-color(${point.color})`, { anchor: 'middle', ...(turn !== 0 && { rotate: (turn * 360) / TURN }) })));
+                const inside = written.flatMap(({ point, sector, within }) => Option.toArray(within).map(({ text, turn }) => labelOf(point, placed(pointRadial(sector.middle, sector.center)), text, { fill: `contrast-color(${point.color})`, stroke: 'none' }, { anchor: 'middle', ...(turn !== 0 && { rotate: (turn * 360) / TURN }) })));
                 const outside = beside.flatMap(({ point, text, edge, at, hand, leader }): readonly SceneNode[] => [
-                    { kind: 'polyline', key: `${point.key}:leader`, points: leader.map(placed), pointOwner: points.get(point.key) ?? point, style: { fill: 'none', stroke: point.color, strokeWidth: LINE } },
-                    labelOf(point, placed([edge, at]), text, theme.foreground, { anchor: hand > 0 === rightToLeft ? 'end' : 'start' }),
+                    { kind: 'polyline', key: `${point.key}:leader`, points: leader.map(placed), pointOwner: points.get(point.key) ?? point, style: { fill: 'none', stroke: point.color, strokeWidth: LINE, strokeDasharray: '' } },
+                    labelOf(point, placed([edge, at]), text, { fill: theme.foreground }, { anchor: hand > 0 === rightToLeft ? 'end' : 'start' }),
                 ]);
                 const states = statesOf(scene.nodes);
                 return {

@@ -58,11 +58,14 @@ it.effect.each(
         const page = yield* Effect.fromResult(Color.parse(getComputedStyle(container.ownerDocument.documentElement).backgroundColor));
         const contrasts = yield* Effect.forEach(container.querySelectorAll<SVGTextElement>('svg text'), (text) => Effect.zipWith(paintOf(text), Effect.forEach(behind(text), paintOf), (ink, layers) => ink.contrast(Array.reduce(layers, page, (under, layer) => layer.compositeOver(under)))));
 
+        const outlined = [...container.querySelectorAll('svg text')].map((text) => getComputedStyle(text)).filter(({ stroke }) => stroke !== 'none');
+        const edges = yield* Effect.forEach(outlined, ({ fill, stroke }) => Effect.zipWith(Effect.fromResult(Color.parse(fill)), Effect.fromResult(Color.parse(stroke)), (ink, edge) => ink.contrast(edge)));
+
         assert.deepStrictEqual(
             found.filter(({ rule, outcome, target }) => !(rule === 'color-contrast' && outcome === 'incomplete' && target.startsWith('text'))),
             [],
         );
-        assert.isAtLeast(Number.ReducerMin.combineAll(contrasts), 4.5);
+        assert.isAtLeast(Number.ReducerMin.combineAll([...contrasts, ...edges]), 4.5);
     }),
 );
 

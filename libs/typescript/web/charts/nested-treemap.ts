@@ -141,7 +141,7 @@ const nestedTreemap = <Row extends object>(
                                               fontSize,
                                               fontWeight,
                                               pointOwner: point,
-                                              style: { fill: solid ? `contrast-color(${point.color})` : theme.foreground },
+                                              style: { fill: solid ? `contrast-color(${point.color})` : theme.foreground, stroke: 'none' },
                                           },
                                       ];
                             const lines = Math.floor((height - inset) / strip);

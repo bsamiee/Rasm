@@ -199,6 +199,19 @@ it.effect.each([
 );
 
 it.effect(
+    'leads from a name to its slice by an unbroken line, whatever dashes its series has',
+    Effect.fnUntraced(function* () {
+        const { container } = yield* drawChart(DonutCases.visits);
+        const leaders = [...container.querySelectorAll('.ts-chart__text [fill=none]')];
+
+        assert.deepStrictEqual(
+            leaders.map((leader) => leader.getAttribute('stroke-dasharray')),
+            [null, null, null],
+        );
+    }),
+);
+
+it.effect(
     'draws the dots a zoom shows alone, each of them whole at the edge of the plot',
     Effect.fnUntraced(function* () {
         const { marks, surface, valueAt, ticks } = yield* drawChart(ScatterCases.zoomed);
