@@ -145,6 +145,9 @@ Workspace configuration and operations for Nx plugins.
 - Playwright targets set `parallelism: false` where Playwright starts the `webServer` itself, as its address belongs to the whole machine
 - Playwright targets take `-c headed` for browsers on the display, a channel their default run keeps closed
 - SwiftPM locks its scratch directory, and Swift executors lock the DerivedData of each `xcodebuild` run
+- Tasks waiting 5 seconds for a file lock another task holds print its path once
+- `--verbose` lists the fibers of a task once none of them moved for 5 seconds, each with its `Effect.fn` name and what it waits on
+- Commands of a cancelled task end at `SIGTERM` in their own time, until Nx kills the task's process tree after `NX_PROCESS_KILL_GRACE_PERIOD`
 - `clean` removes outputs of every configuration and patterns a plugin states, tracked files excepted. Other files in shared folders stay
 - After `nx clean rasm -c cache` succeeds, `nx reset` clears this checkout's workspace data and daemon state
 - Task results, package stores and compiler servers serve every checkout and stay, as Forge maintains them

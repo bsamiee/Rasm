@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import process from 'node:process';
 import { run } from '@rasm/process/child/run';
-import { Array, Console, Effect, Function, Predicate, type Record, Schema, SchemaTransformation, UndefinedOr } from 'effect';
+import { Array, Console, Duration, Effect, Function, Predicate, type Record, Schema, SchemaTransformation, UndefinedOr } from 'effect';
 import { CommandLine } from 'effect/process';
 import { npmRunPathEnv } from 'npm-run-path';
 
@@ -36,7 +36,7 @@ class ExecutorCommand extends Schema.Opaque<ExecutorCommand>()(
                 };
             },
         });
-        return options.dryRun === true ? Console.log(`would run: ${planned}`) : run(command, { ...spawned, stdout: 'inherit', stderr: 'inherit' }).pipe(Effect.when(allowed), Effect.asVoid);
+        return options.dryRun === true ? Console.log(`would run: ${planned}`) : run(command, { ...spawned, stdout: 'inherit', stderr: 'inherit', forceKillAfter: Duration.infinity }).pipe(Effect.when(allowed), Effect.asVoid);
     };
 }
 
