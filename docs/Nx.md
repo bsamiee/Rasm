@@ -109,7 +109,7 @@ Workspace configuration and operations for Nx plugins.
 - Runtime and environment values change cache keys. Nx compares package and lockfile changes to find tasks that use the changed external dependencies
 - `pnpm-lock.yaml` alone decides what an edited override moved
 - Dependencies moved between installed versions or peer variants select their readers
-- Importers dropping a dependency select the readers of that package
+- Dependencies one project adds or drops select tasks by the edit of its `package.json`
 - Edits of `nx.json`, the file it extends or an ignore file select every task, and tasks whose key stays the same hit
 - `nx show projects --affected --withTarget=<target>` lists affected owners of a target, and `nx affected --explain --verbose` explains selection
 - Markdown is outside the default task inputs

@@ -36,10 +36,20 @@ test.for([
     expect([...affectedTaskIds].filter((id) => id.startsWith('site:'))).toStrictEqual(affected);
 });
 
+test.for([
+    { file: 'its own module', touched: 'packages/sourced/stacks.mjs', affected: ['sourced:deploy'] },
+    { file: 'a library module it imports', touched: 'packages/source/index.ts', affected: ['sourced:deploy'] },
+    { file: 'a module of that library it never imports', touched: 'packages/source/util.ts', affected: [] },
+])('affects the deploy of a program after an edit to $file: $affected', async ({ touched, affected }, { stacks: { workspace, graph }, released }) => {
+    const { affectedTaskIds } = await computeAffectedTasks({ projectGraph: released(graph, RELEASED), nxJson: readNxJson(new FsTree(workspace.root, false)) ?? {}, targets: ['deploy'], touchedFiles: calculateFileChanges([touched]) });
+
+    expect([...affectedTaskIds]).toStrictEqual(affected);
+});
+
 test('hashes for a hosted package the import closure of its hosting config and the packages its program imports, and no other package source', async ({ stacks: { workspace, graph }, released }) => {
     const { files } = await workspace.planned({ graph: released(graph, RELEASED), project: 'site', target: 'dry-run' });
 
-    expect(['packages/shared/package.json', 'packages/shared/hosting.ts', 'packages/source/util.ts'].map((file) => files.includes(file))).toStrictEqual([true, true, false]);
+    expect(['packages/shared/hosting.ts', 'packages/infra/stacks.mjs', 'packages/source/util.ts'].map((file) => files.includes(file))).toStrictEqual([true, true, false]);
 });
 
 test('hashes the program of a hosted package held in a folder with glob characters, and not the program its folder pattern also matches', async ({ workspace }) => {

@@ -58,7 +58,12 @@
                         "repository"
                     ]
                 },
-                "{workspaceRoot}/flake.lock",
+                {
+                    "json": "{workspaceRoot}/flake.lock",
+                    "fields": [
+                        "nodes.platform"
+                    ]
+                },
                 "{workspaceRoot}/.config/xcode/app.xcconfig"
             ]
         },

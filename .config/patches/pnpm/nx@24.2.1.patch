@@ -141,7 +141,7 @@ index 07a2118db70583bcde8a61f9d434c3ba2a4e625a..984f864aa6a6e7566937e07bf6ae8326
    continuous?: boolean
    /** The target's Ultracache settings, if declared */
 diff --git a/dist/src/plugins/js/project-graph/affected/lock-file-changes.js b/dist/src/plugins/js/project-graph/affected/lock-file-changes.js
-index 8303d87b125d0e4ee0ed1afe07a08cdf05b36a01..2b86156373b2ebfcdb1cd704fa4f8223341a5ad0 100644
+index 8303d87b125d0e4ee0ed1afe07a08cdf05b36a01..5ea5053e9f3703c5dc2b3ef94722059b512b5c3c 100644
 --- a/dist/src/plugins/js/project-graph/affected/lock-file-changes.js
 +++ b/dist/src/plugins/js/project-graph/affected/lock-file-changes.js
 @@ -8,6 +8,7 @@ const find_matching_projects_1 = require("../../../../utils/find-matching-projec
@@ -152,27 +152,46 @@ index 8303d87b125d0e4ee0ed1afe07a08cdf05b36a01..2b86156373b2ebfcdb1cd704fa4f8223
  const getTouchedProjectsFromLockFile = (fileChanges, projectGraphNodes, nxJson, packageJson, projectGraph) => {
      const { projectsAffectedByDependencyUpdates } = (0, config_1.jsPluginConfig)(nxJson);
      const changedLockFile = findChangedLockFile(fileChanges);
-@@ -107,6 +108,11 @@ function getChangedPackageNames(file, changes, packageJson) {
+@@ -102,6 +103,14 @@ function getChangedPackageNames(file, changes, packageJson) {
                      changed.add(name);
                  }
              }
 +            if (file.startsWith('pnpm-lock.')) {
-+                for (const edge of getPnpmEdges(change.baseContent).symmetricDifference(getPnpmEdges(change.headContent))) {
-+                    changed.add(edge.split(' ', 1)[0]);
++                for (const name of getMovedPnpmReaders(change)) {
++                    if (headFingerprints.has(name) || !baseFingerprints.has(name)) {
++                        changed.add(name);
++                    }
 +                }
++                continue;
 +            }
-         }
-         return changed;
-     }
-@@ -118,6 +124,12 @@ function getChangedPackageNames(file, changes, packageJson) {
+             for (const name of baseFingerprints.keys()) {
+                 if (!headFingerprints.has(name)) {
+                     changed.add(name);
+@@ -118,6 +127,28 @@ function getChangedPackageNames(file, changes, packageJson) {
          return null;
      }
  }
++/**
++ * Names whose resolved dependencies moved. A project adding or dropping a
++ * dependency changes its own package.json, so its edge counts only where both
++ * revisions hold it.
++ */
++function getMovedPnpmReaders({ baseContent, headContent }) {
++    const [base, head] = [baseContent, headContent].map(getPnpmEdges);
++    return [...new Set([...base.keys(), ...head.keys()])].flatMap((key) => {
++        const [before, after] = [base.get(key), head.get(key)];
++        const { name, isImporter } = before ?? after;
++        return before?.version === after?.version || (isImporter && !(before && after)) ? [] : [name];
++    });
++}
 +function getPnpmEdges(content) {
 +    const { importers, packages } = (0, pnpm_normalizer_1.parseAndNormalizePnpmLockfile)(content);
-+    return new Set(Object.entries({ ...importers, ...packages }).flatMap(([reader, { dependencies, devDependencies, optionalDependencies }]) => Object.entries({ ...dependencies, ...devDependencies, ...optionalDependencies })
-+        .filter(([, version]) => !version.startsWith('link:'))
-+        .map(([name, version]) => `${reader in importers ? name : reader.slice(0, reader.indexOf('@', 1))} ${reader} ${name} ${version}`)));
++    return new Map(Object.entries({ ...importers, ...packages }).flatMap(([reader, { dependencies, devDependencies, optionalDependencies }]) => {
++        const isImporter = reader in importers;
++        return Object.entries({ ...dependencies, ...devDependencies, ...optionalDependencies })
++            .filter(([, version]) => !version.startsWith('link:'))
++            .map(([name, version]) => [`${reader} ${name}`, { version, isImporter, name: isImporter ? name : reader.slice(0, reader.indexOf('@', 1)) }]);
++    }));
 +}
  /**
   * Build a map of packageName -> set of versions present in the
