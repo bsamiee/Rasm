@@ -19,9 +19,7 @@ extension CGEventField {
     package static let compoundSubtype = Self(rawValue: 83)
 }
 
-extension CGEventType {
-    package static let appKitDefined = Self(rawValue: UInt32(NSEvent.EventType.appKitDefined.rawValue))
-}
+extension CGEventType { package static let appKitDefined = Self(rawValue: UInt32(NSEvent.EventType.appKitDefined.rawValue)) }
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -214,7 +212,10 @@ public enum SpaceLayout: Equatable, Sendable {
 
     // --- [EVENTS]
 
-    func postFocusHandoff() throws(WindowServerError) { try WindowServerError.check(unsafe post(Self.eventRecord(kind: 0x0D, [(0x8A, [0x01])]))) }
+    func postKeyFocus(_ windowID: CGWindowID, gained isGained: Bool) throws(WindowServerError) {
+        let fields: [(offset: Int, bytes: [UInt8])] = [(0x8A, [isGained ? 0x01 : 0x02]), (0x3C, unsafe withUnsafeBytes(of: windowID, Array.init))]
+        try WindowServerError.check(unsafe post(Self.eventRecord(kind: 0x0D, fields)))
+    }
 
     package func focusKeyWindow(_ windowID: CGWindowID, options: FrontOptions = .causedByUser) throws(WindowServerError) {
         let fields: [(offset: Int, bytes: [UInt8])] = [

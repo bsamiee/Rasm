@@ -239,7 +239,7 @@ public struct DesktopPolicy: Hashable, Codable, Sendable {
     public var flashDurationPerWord = Duration.milliseconds(400)
     public var defaultLayoutMode = LayoutMode.float
     public var spaceSwitchTimeout = Duration.milliseconds(250)
-    public var focusHandoffDelay = Duration.milliseconds(12)
+    public var focusHandoffDelay = Duration.milliseconds(40)
     public var focusVerificationTimeout = FocusVerification.standard.timeout
     public var focusVerificationInterval = FocusVerification.standard.interval
     public var windowReadinessTimeout = Duration.seconds(15)

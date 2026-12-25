@@ -522,11 +522,12 @@ struct AccessibilityTests {
     @Test func focusTransfersToTheOwnerBeforeRaisingItsWindow() async throws {
         let double = TestAXWindowState()
         let owner = ProcessSerial(number: 153)
-        let handedOff = Mutex<ProcessSerial?>(nil)
+        let posts = Mutex<[String]>([])
         let driver = FocusDriver(
-            serial: { $0 == 99 ? owner : nil }, postHandoff: { serial in handedOff.withLock { $0 = serial } },
+            serial: { $0 == 99 ? owner : nil },
+            postKeyFocus: { serial, windowID, isGained in posts.withLock { posts in posts.append("\(serial.number) \(windowID) \(isGained ? "gained" : "lost")") } },
             focusKeyWindow: { serial, windowID, options in
-                expectNoDifference(handedOff.withLock { $0 }, .some(owner))
+                expectNoDifference(posts.withLock { posts in posts }, ["153 7 lost", "153 11 gained"])
                 expectNoDifference(serial, owner)
                 expectNoDifference(windowID, 11)
                 expectNoDifference(options, .causedByUser)
@@ -534,11 +535,11 @@ struct AccessibilityTests {
             })
         let settle = Duration.milliseconds(12)
         let clock = HeldClock { delay in
-            expectNoDifference(handedOff.withLock { $0 }, .some(owner))
+            expectNoDifference(posts.withLock { posts in posts }, ["153 7 lost"])
             expectNoDifference(delay, settle)
         }
         let start = clock.now
-        try await driver.focus(11, of: 99, through: double.makeAccess(), handoff: settle, clock: clock)
+        try await driver.focus(11, of: 99, through: double.makeAccess(), replacing: 7, handoff: settle, clock: clock)
         expectNoDifference(start.duration(to: clock.now), settle)
         expectNoDifference(double.state.withLock(\.raisedWindows), [11])
     }

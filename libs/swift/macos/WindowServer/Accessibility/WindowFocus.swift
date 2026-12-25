@@ -44,15 +44,15 @@ public struct FocusVerification: Hashable, Sendable {
 
 package struct FocusDriver: Sendable {
     package static let skyLight = Self(
-        serial: ProcessSerial.of, postHandoff: { serial throws(WindowServerError) in try serial.postFocusHandoff() },
+        serial: ProcessSerial.of, postKeyFocus: { serial, windowID, isGained throws(WindowServerError) in try serial.postKeyFocus(windowID, gained: isGained) },
         focusKeyWindow: { serial, windowID, options throws(WindowServerError) in try serial.focusKeyWindow(windowID, options: options) })
 
     package let serial: @Sendable (pid_t) -> ProcessSerial?
-    package let postHandoff: @Sendable (ProcessSerial) throws(WindowServerError) -> Void
+    package let postKeyFocus: @Sendable (ProcessSerial, CGWindowID, _ isGained: Bool) throws(WindowServerError) -> Void
     package let focusKeyWindow: @Sendable (ProcessSerial, CGWindowID, ProcessSerial.FrontOptions) throws(WindowServerError) -> Void
 
     package func focus(
-        _ windowID: CGWindowID, of pid: pid_t, through access: AXWindowAccess, handoff: Duration? = nil, options: ProcessSerial.FrontOptions = .causedByUser,
+        _ windowID: CGWindowID, of pid: pid_t, through access: AXWindowAccess, replacing previous: CGWindowID? = nil, handoff: Duration? = nil, options: ProcessSerial.FrontOptions = .causedByUser,
         clock: some Clock<Duration> = ContinuousClock()
     ) async throws(WindowServerError) {
         let remote: pid_t? = try await WindowServerError.catching {
@@ -81,8 +81,9 @@ package struct FocusDriver: Sendable {
                 try Task.checkCancellation()
                 switch handoff {
                 case let settle?:
-                    try postHandoff(serial)
+                    _ = try previous.map { previous in try postKeyFocus(serial, previous, false) }
                     try await clock.sleep(for: settle)
+                    try postKeyFocus(serial, windowID, true)
                 case nil: ()
                 }
                 try Task.checkCancellation()
@@ -124,7 +125,10 @@ extension ServerConnection {
         case let minimized?: try await windowAccess.perform(pid: pid) { [windowAccess] () throws(WindowServerError) in try windowAccess.writeFrameAttribute(.minimized, .bool(false), minimized, pid) }
         case nil: ()
         }
-        try await FocusDriver.skyLight.focus(id, of: pid, through: windowAccess, handoff: handoffDelay, options: raisingAllWindows ? [.allWindows, .causedByUser] : .causedByUser, clock: clock)
+        let previous = handoffDelay == nil ? nil : try? await focusedWindow(of: pid, within: nil)
+        try await FocusDriver.skyLight.focus(
+            id, of: pid, through: windowAccess, replacing: previous == id ? nil : previous, handoff: handoffDelay, options: raisingAllWindows ? [.allWindows, .causedByUser] : .causedByUser,
+            clock: clock)
         try await verification.confirm(clock: clock) { [self] remaining async throws(WindowServerError) -> Bool in
             await Self.isFrontmost(pid) ? (try await focusedWindow(of: pid, within: remaining) == id ? await Self.isFrontmost(pid) : false) : false
         }
@@ -133,7 +137,9 @@ extension ServerConnection {
     public func activateApplication(
         _ pid: pid_t, raisingAllWindows: Bool = false, verifying verification: FocusVerification = .standard, clock: some Clock<Duration> = ContinuousClock()
     ) async throws(WindowServerError) {
-        try NSRunningApplication.request(pid) { application in application.isActive || application.activate(options: raisingAllWindows ? .activateAllWindows : []) }
+        let options: ProcessSerial.FrontOptions = raisingAllWindows ? [.allWindows, .causedByUser] : .causedByUser
+        let isFronted = Result { () throws(WindowServerError) in try ProcessSerial.of(pid)?.setFront(options: options) }[case: \.success].flatMap(\.self) != nil
+        try NSRunningApplication.request(pid) { application in application.isActive || isFronted || application.activate(options: raisingAllWindows ? .activateAllWindows : []) }
         try await verification.confirm(clock: clock) { _ in await Self.isFrontmost(pid) }
     }
 
