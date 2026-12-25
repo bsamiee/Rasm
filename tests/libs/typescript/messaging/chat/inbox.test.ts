@@ -44,17 +44,17 @@ layer(ChatTest.layer(), { buildPerTest: true })('Inbox', (methods) => {
         Effect.fnUntraced(
             function* () {
                 const { fake, event } = yield* receive('request');
-                const named = yield* Ref.make<object>({});
+                const spanAttributes = yield* Ref.make<object>({});
                 const handle = () =>
                     Effect.currentSpan.pipe(
-                        Effect.flatMap(({ attributes }) => Ref.set(named, Object.fromEntries(attributes))),
+                        Effect.flatMap(({ attributes }) => Ref.set(spanAttributes, Object.fromEntries(attributes))),
                         Effect.andThen(Effect.sleep('250 millis')),
                     );
                 const delivery = yield* fake.deliver(event).pipe(Effect.provide(Inbox.layer(handle)), Effect.forkChild);
                 yield* TestClock.adjust('250 millis');
                 yield* Fiber.join(delivery);
                 const attributes = { 'chat.platform': 'test', 'chat.event': 'MessageCreated' };
-                assert.containSubset(yield* Ref.get(named), { ...attributes, 'messaging.operation.name': 'process' });
+                assert.containSubset(yield* Ref.get(spanAttributes), { ...attributes, 'messaging.operation.name': 'process' });
                 assert.containSubset(yield* Metric.snapshot, [
                     { id: 'messaging.process.duration', attributes, state: { count: 1, sum: 0.25 } },
                     { id: 'messaging.client.consumed.messages', attributes, state: { count: 1 } },
@@ -68,15 +68,15 @@ layer(ChatTest.layer(), { buildPerTest: true })('Inbox', (methods) => {
         'accepts an event before a slow handler ends, runs it once however often it is delivered, and lets a stop pass it',
         Effect.fnUntraced(function* () {
             const { fake, event } = yield* receive('long question');
-            const [stopped, handled] = yield* Effect.all([Deferred.make<void>(), Ref.make(Array.empty<string>())]);
-            const inbox = Inbox.layerQueued((received) => (received._tag === 'StopRequested' ? Deferred.succeed(stopped, undefined) : Deferred.await(stopped)).pipe(Effect.andThen(Ref.update(handled, Array.append(received._tag)))), { concurrency: 1 });
+            const [stopSignal, eventTags] = yield* Effect.all([Deferred.make<void>(), Ref.make(Array.empty<string>())]);
+            const inbox = Inbox.layerQueued((queuedEvent) => (queuedEvent._tag === 'StopRequested' ? Deferred.succeed(stopSignal, undefined) : Deferred.await(stopSignal)).pipe(Effect.andThen(Ref.update(eventTags, Array.append(queuedEvent._tag)))), { concurrency: 1 });
             yield* Effect.gen(function* () {
                 yield* Effect.replicateEffect(fake.deliver(event), 2, { discard: true });
-                assert.deepStrictEqual(yield* Ref.get(handled), []);
+                assert.deepStrictEqual(yield* Ref.get(eventTags), []);
                 yield* fake.deliver({ _tag: 'StopRequested', thread: event.thread, id: 'stop-1', userId: 'user', messageIds: [], raw: {} });
                 yield* TestClock.adjust('1 minute');
             }).pipe(Effect.provide(Layer.provide(inbox, queue)));
-            assert.sameMembers([...(yield* Ref.get(handled))], ['StopRequested', 'MessageCreated']);
+            assert.sameMembers([...(yield* Ref.get(eventTags))], ['StopRequested', 'MessageCreated']);
         }),
     );
 
@@ -84,16 +84,16 @@ layer(ChatTest.layer(), { buildPerTest: true })('Inbox', (methods) => {
         'works its queue again once the store of the queue answers',
         Effect.fnUntraced(function* () {
             const { fake, event } = yield* receive('request');
-            const [handled, outages] = yield* Effect.all([Ref.make(0), Ref.make(3)]);
+            const [handleCount, outages] = yield* Effect.all([Ref.make(0), Ref.make(3)]);
             const offline = Effect.fail(new PersistedQueue.PersistedQueueError({ message: 'store offline' }));
             const failing = Layer.effect(
                 PersistedQueue.PersistedQueueStore,
                 Effect.map(PersistedQueue.PersistedQueueStore, (store) => ({ ...store, take: (options) => Effect.flatMap(Ref.getAndUpdate(outages, Number.decrement), (left) => (left > 0 ? offline : store.take(options))) })),
             ).pipe(Layer.provide(PersistedQueue.layerStoreMemory));
-            const inbox = Inbox.layerQueued(() => Ref.update(handled, Number.increment), { concurrency: 1 }).pipe(Layer.provide(PersistedQueue.layer), Layer.provide(failing));
+            const inbox = Inbox.layerQueued(() => Ref.update(handleCount, Number.increment), { concurrency: 1 }).pipe(Layer.provide(PersistedQueue.layer), Layer.provide(failing));
             yield* Effect.andThen(fake.deliver(event), TestClock.adjust('1 minute')).pipe(Effect.provide([inbox, Logger.layer([Logger.consoleLogFmt])]));
             const lines = (yield* TestConsole.logLines).filter((line) => Formatter.format(line).includes('store offline'));
-            assert.deepStrictEqual([yield* Ref.get(handled), lines.length], [1, 3]);
+            assert.deepStrictEqual([yield* Ref.get(handleCount), lines.length], [1, 3]);
         }),
     );
 

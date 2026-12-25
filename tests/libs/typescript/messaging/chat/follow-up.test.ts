@@ -45,25 +45,25 @@ layer(Layer.merge(ChatTest.layer({ limits: { followUpAge: Duration.seconds(5) } 
             const followUp = yield* defer;
             yield* TestClock.adjust('4999 millis');
             const codec = Schema.fromJsonString(Schema.toCodecJson(FollowUp));
-            const received = yield* Effect.flatMap(Schema.encodeEffect(codec)(followUp), Schema.decodeEffect(codec));
-            assert.deepStrictEqual(yield* received.timeRemaining(), Duration.millis(1));
-            const sent = yield* Effect.forEach(['complete', 'duplicate'], (markdown) => received.send({ markdown }), { concurrency: 'unbounded' });
-            assert.deepStrictEqual([sent, yield* outcomes], [[true, false], ['ok']]);
+            const decodedFollowUp = yield* Effect.flatMap(Schema.encodeEffect(codec)(followUp), Schema.decodeEffect(codec));
+            assert.deepStrictEqual(yield* decodedFollowUp.timeRemaining(), Duration.millis(1));
+            const sendResults = yield* Effect.forEach(['complete', 'duplicate'], (markdown) => decodedFollowUp.send({ markdown }), { concurrency: 'unbounded' });
+            assert.deepStrictEqual([sendResults, yield* outcomes], [[true, false], ['ok']]);
             yield* TestClock.adjust('1 minute');
-            assert.deepStrictEqual(yield* received.timeRemaining(), Duration.zero);
+            assert.deepStrictEqual(yield* decodedFollowUp.timeRemaining(), Duration.zero);
         }),
     );
 
     methods.effect.each([
-        { reason: new ChatError.TooLarge({ subject: 'text' }), again: true, sent: ['TooLarge', 'ok'] },
-        { reason: new ChatError.Transport({ retry: 'uncertain' }), again: false, sent: ['Transport'] },
+        { reason: new ChatError.TooLarge({ subject: 'text' }), again: true, expectedOutcomes: ['TooLarge', 'ok'] },
+        { reason: new ChatError.Transport({ retry: 'uncertain' }), again: false, expectedOutcomes: ['Transport'] },
     ])(
         'may answer again after $reason._tag: $again',
-        Effect.fnUntraced(function* ({ reason, again, sent }) {
+        Effect.fnUntraced(function* ({ reason, again, expectedOutcomes }) {
             const followUp = yield* defer;
             yield* ChatTest.ChatTest.use(({ failNext }) => failNext('followUp', reason));
             const failure = yield* followUp.send({ markdown: 'first' }).pipe(Chat.withoutRetries, Effect.flip);
-            assert.deepStrictEqual([failure.reason, yield* followUp.send({ markdown: 'second' }), yield* outcomes], [reason, again, sent]);
+            assert.deepStrictEqual([failure.reason, yield* followUp.send({ markdown: 'second' }), yield* outcomes], [reason, again, expectedOutcomes]);
         }),
     );
 
