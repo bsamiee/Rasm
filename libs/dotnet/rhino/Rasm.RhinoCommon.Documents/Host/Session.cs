@@ -126,6 +126,7 @@ public static class Session {
     private static readonly System.Threading.AsyncLocal<ActiveRun?> s_active = new();
     private static readonly ThreadLocal<int> s_blockingDepth = new(static () => 0);
     private static readonly AsyncSemaphore s_headlessGate = new(1);
+    private static readonly System.Threading.AsyncLocal<TaskCompletionSource?> s_headlessTurn = new();
 
     // --- [ACCESS]
 
@@ -179,13 +180,13 @@ public static class Session {
             assembly,
             log);
 
+    public static IO<HostSession> Open(Guid product, Assembly assembly, ILogger log)
+        => IO.lift(Fault.Unless(product != Guid.Empty, RhinoReason.Invalid, product)).Bind(_ => OpenCore(None, product, assembly, log));
+
     public static IO<Unit> Bind(Either<Skin, PlugIn> host, Assembly assembly, ILogger log) => Open(host, assembly, log).Map(unit);
 
     public static IO<T> Use<T>(Guid product, Assembly assembly, ILogger log, IO<T> work)
-        => (from identity in IO.lift(Fault.Unless(product != Guid.Empty, RhinoReason.Invalid, product).Map(_ => product))
-            from session in Scopes.Acquired(OpenCore(None, identity, assembly, log), Release)
-            from result in With(session, work)
-            select result).Bracket();
+        => Scopes.Acquired(Open(product, assembly, log), Release).Bind(session => With(session, work)).Bracket();
 
     private static IO<HostSession> OpenCore(Option<Either<Skin, PlugIn>> host, Fin<Guid> product, Assembly assembly, ILogger log) {
         return Threading.Bind(OpenOnMainThread);
@@ -417,9 +418,19 @@ public static class Session {
         => new(IO.liftAsync(env => wait(env.Token)).Bind(static outcome => IO.lift(outcome)),
             IO.liftAsync(() => wait(CancellationToken.None)).Bind(static outcome => IO.lift(outcome)));
 
-    private static async ValueTask<T> HeadlessAsync<T>(IO<T> work, EnvIO environment) {
-        using AsyncSemaphore.Releaser held = await s_headlessGate.EnterAsync(environment.Token).ConfigureAwait(false);
-        return await work.RunAsync(environment).ConfigureAwait(false);
+    private static ValueTask<T> HeadlessAsync<T>(IO<T> work, EnvIO environment) {
+        return s_headlessTurn.Value is { Task.IsCompleted: false } ? work.RunAsync(environment) : EnteredAsync();
+
+        async ValueTask<T> EnteredAsync() {
+            using AsyncSemaphore.Releaser held = await s_headlessGate.EnterAsync(environment.Token).ConfigureAwait(false);
+            TaskCompletionSource turn = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            s_headlessTurn.Value = turn;
+            try {
+                return await work.RunAsync(environment).ConfigureAwait(false);
+            } finally {
+                turn.SetResult();
+            }
+        }
     }
 
     internal static Fin<T> Joined<T>(IO<T> work) => work.Blocking.RunSafe();
