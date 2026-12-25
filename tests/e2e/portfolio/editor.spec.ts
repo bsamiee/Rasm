@@ -4,7 +4,7 @@ import { Color } from '@rasm/color/color';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { parseMetadata, writeMetadata } from '@uswriting/exiftool';
 import { Number, Result, Schema } from 'effect';
-import { portfolio } from '#/portfolio';
+import { it } from '#/portfolio';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -72,7 +72,7 @@ const contrasts = async (owner: Page, targets: readonly string[]) => {
 
 // --- [ACCESS]
 
-portfolio('offers each identity its own action and opens the editor when the owner follows the visitor sign-in', async ({ page, owner, browser, app }) => {
+it('offers each identity its own action and opens the editor when the owner follows the visitor sign-in', async ({ page, owner, browser, app }) => {
     await using context = await browser.newContext({ extraHTTPHeaders: app.headers.signedIn, baseURL: app.origin });
     const signedIn = await context.newPage();
     await Promise.all([page, signedIn, owner].map((visitor) => visitor.goto('/')));
@@ -91,7 +91,7 @@ portfolio('offers each identity its own action and opens the editor when the own
     await expect(editing(owner)).toBeVisible();
 });
 
-portfolio('answers the draft only to the owner, and refuses the owner a write another site sends', async ({ request, app: { headers } }) => {
+it('answers the draft only to the owner, and refuses the owner a write another site sends', async ({ request, app: { headers } }) => {
     const read = (identity: Record<string, string>) => request.get('/api/draft', { headers: identity }).then((response) => response.status());
     const written = (fetchSite: Record<string, string>) => request.put('/api/draft', { headers: { ...headers.owner, 'if-match': '"1"', ...fetchSite }, data: {} }).then((response) => response.status());
 
@@ -106,7 +106,7 @@ portfolio('answers the draft only to the owner, and refuses the owner a write an
         { viewport: PHONE, extent: 'over the whole page', beside: false },
     ] as const
 ).forEach(({ viewport, extent, beside }) =>
-    portfolio(`docks the editor from top to bottom ${extent} at ${viewport.width} wide`, ENGINES, async ({ owner }) => {
+    it(`docks the editor from top to bottom ${extent} at ${viewport.width} wide`, ENGINES, async ({ owner }) => {
         await edit(owner, viewport);
 
         await expect
@@ -119,7 +119,7 @@ portfolio('answers the draft only to the owner, and refuses the owner a write an
     }),
 );
 
-portfolio('keeps the sequence beside the composition it edits on a wide page, and behind Choose on a phone', ENGINES, async ({ owner }) => {
+it('keeps the sequence beside the composition it edits on a wide page, and behind Choose on a phone', ENGINES, async ({ owner }) => {
     await edit(owner);
     await entries(owner)
         .getByRole('button', { name: /^Harbour Library/v })
@@ -138,7 +138,7 @@ portfolio('keeps the sequence beside the composition it edits on a wide page, an
     await expect(sequence).toBeVisible();
 });
 
-portfolio('turns from the entries to the profile, each focal point thumb standing at its value along its track', ENGINES, async ({ owner }) => {
+it('turns from the entries to the profile, each focal point thumb standing at its value along its track', ENGINES, async ({ owner }) => {
     await edit(owner);
 
     await editing(owner).getByRole('tab', { name: 'Profile and hero' }).click();
@@ -161,7 +161,7 @@ portfolio('turns from the entries to the profile, each focal point thumb standin
 (['light', 'dark'] as const)
     .flatMap((colorScheme) => ['Projects and studies', 'Files', 'Profile and hero'].map((tab) => ({ colorScheme, tab })))
     .forEach(({ colorScheme, tab }) =>
-        portfolio(`has no WCAG A or AA violation on its ${tab} tab in the ${colorScheme} scheme, with the text over its glass at 4.5:1 or more`, async ({ owner }) => {
+        it(`has no WCAG A or AA violation on its ${tab} tab in the ${colorScheme} scheme, with the text over its glass at 4.5:1 or more`, async ({ owner }) => {
             await owner.emulateMedia({ colorScheme });
             await edit(owner, { width: 1280, height: 2000 });
             await editing(owner).getByRole('tab', { name: tab }).click();
@@ -181,7 +181,7 @@ portfolio('turns from the entries to the profile, each focal point thumb standin
 
 // --- [LIBRARY]
 
-portfolio('walks the files by arrow and by letter with one stop for Tab, and chooses one by Enter', ENGINES, async ({ owner }) => {
+it('walks the files by arrow and by letter with one stop for Tab, and chooses one by Enter', ENGINES, async ({ owner }) => {
     await edit(owner);
     await editing(owner).getByRole('tab', { name: 'Files' }).click();
     const files = editing(owner).getByRole('listbox', { name: 'Source files' }).getByRole('option');
@@ -202,7 +202,7 @@ portfolio('walks the files by arrow and by letter with one stop for Tab, and cho
 
 // --- [MENUS]
 
-portfolio('offers a file to each entry in a menu over the editor, and opens the entry picked', ENGINES, async ({ owner }) => {
+it('offers a file to each entry in a menu over the editor, and opens the entry picked', ENGINES, async ({ owner }) => {
     await edit(owner);
     await editing(owner).getByRole('tab', { name: 'Files' }).click();
     await editing(owner).getByRole('option', { name: 'harbour-section.png' }).click();
@@ -216,7 +216,7 @@ portfolio('offers a file to each entry in a menu over the editor, and opens the 
     await expect(editing(owner).getByRole('heading', { name: 'Add to Timber Joints' })).toBeVisible();
 });
 
-portfolio('lists the library, the hero and each entry as destinations over the editor, and keeps the one picked', ENGINES, async ({ owner }) => {
+it('lists the library, the hero and each entry as destinations over the editor, and keeps the one picked', ENGINES, async ({ owner }) => {
     await edit(owner);
     await editing(owner).getByRole('tab', { name: 'Files' }).click();
     const destination = editing(owner).getByRole('combobox', { name: 'Destination for new files' });
@@ -228,7 +228,7 @@ portfolio('lists the library, the hero and each entry as destinations over the e
     await expect(destination).toContainText('Timber Joints · Study');
 });
 
-portfolio('asks before it removes an entry with Keep focused and Save out of reach, then publishes the page without it', ENGINES, async ({ page, owner }) => {
+it('asks before it removes an entry with Keep focused and Save out of reach, then publishes the page without it', ENGINES, async ({ page, owner }) => {
     await edit(owner);
     await entries(owner)
         .getByRole('listitem')
@@ -256,7 +256,7 @@ portfolio('asks before it removes an entry with Keep focused and Save out of rea
 
 // --- [FILES]
 
-portfolio('uploads a photograph dropped for an entry and shows it to visitors once published', ENGINES, async ({ page, owner }) => {
+it('uploads a photograph dropped for an entry and shows it to visitors once published', ENGINES, async ({ page, owner }) => {
     await edit(owner);
     const photograph = await owner.screenshot({ clip: { x: 0, y: 0, width: 160, height: 100 } });
     await editing(owner).getByRole('tab', { name: 'Files' }).click();
@@ -280,7 +280,7 @@ portfolio('uploads a photograph dropped for an entry and shows it to visitors on
     expect(served).toMatch(/"name":"joint\.png"[^<]*"placeholder":\{"hash":"/v);
 });
 
-portfolio('uploads photographs chosen from the device through one worker, each beside a smaller copy and without the place it was taken at', async ({ owner, request, app: { headers } }) => {
+it('uploads photographs chosen from the device through one worker, each beside a smaller copy and without the place it was taken at', async ({ owner, request, app: { headers } }) => {
     await edit(owner);
     const picture = await owner.evaluate(async () => {
         const context = new OffscreenCanvas(1200, 800).getContext('2d');
@@ -308,7 +308,7 @@ portfolio('uploads photographs chosen from the device through one worker, each b
     });
 });
 
-portfolio('sends a failed upload again as the same file, and leaves nothing of the first try to discard', async ({ owner, problems, request, app: { headers } }) => {
+it('sends a failed upload again as the same file, and leaves nothing of the first try to discard', async ({ owner, problems, request, app: { headers } }) => {
     const stored = (url: URL) => url.searchParams.has('X-Amz-Signature');
     const progress = editing(owner).getByRole('progressbar', { name: 'site.png upload progress' });
     problems.expect(/^PUT .*X-Amz-Signature/v);
@@ -329,7 +329,7 @@ portfolio('sends a failed upload again as the same file, and leaves nothing of t
     expect(await request.get('/api/assets/recovery', { headers: headers.owner }).then((response) => response.json())).toStrictEqual([]);
 });
 
-portfolio('deletes a library file no work places, and refuses to delete a file the published page places', async ({ app: { content, headers }, request }) => {
+it('deletes a library file no work places, and refuses to delete a file the published page places', async ({ app: { content, headers }, request }) => {
     const { placed, spare } = content.library;
     const deleted = (id: string) => request.delete(`/api/assets/${id}`, { headers: { ...headers.owner, ...headers.sameOrigin } }).then((response) => response.status());
     const read = (id: string) => request.get(`/api/assets/${id}`, { headers: headers.owner }).then((response) => response.status());
@@ -337,7 +337,7 @@ portfolio('deletes a library file no work places, and refuses to delete a file t
     expect({ placed: await deleted(placed.id), spare: await deleted(spare.id), kept: await read(placed.id), gone: await read(spare.id) }).toStrictEqual({ placed: 409, spare: 204, kept: 200, gone: 404 });
 });
 
-portfolio('lists an upload that never finished for recovery, and removes it once discarded', async ({ request, app: { content, headers } }) => {
+it('lists an upload that never finished for recovery, and removes it once discarded', async ({ request, app: { content, headers } }) => {
     const abandoned = { id: 'd4e5f6a7-b8c9-4d0e-9f1a-3b4c5d6e7f80', name: 'abandoned.png' } as const;
     const owned = { ...headers.owner, ...headers.sameOrigin };
     const listed = (): Promise<unknown> => request.get('/api/assets/recovery', { headers: headers.owner }).then((response) => response.json());
@@ -354,10 +354,10 @@ portfolio('lists an upload that never finished for recovery, and removes it once
 
 // --- [DRAFTS]
 
-portfolio.describe('first draft', () => {
-    portfolio.use({ work: 'blank' });
+it.describe('first draft', () => {
+    it.use({ work: 'blank' });
 
-    portfolio('keeps a saved draft with the owner across a reload while visitors see no work', async ({ page, owner }) => {
+    it('keeps a saved draft with the owner across a reload while visitors see no work', async ({ page, owner }) => {
         await create(owner, 'Harbour Library');
 
         await editing(owner).getByRole('button', { name: 'Save draft' }).click();
@@ -369,7 +369,7 @@ portfolio.describe('first draft', () => {
         await expect(entries(owner).getByRole('button', { name: /^Harbour Library/v })).toBeVisible();
     });
 
-    portfolio('saves an untitled entry as a draft, refuses to publish it, and moves to its title from the issue it names', async ({ page, owner }) => {
+    it('saves an untitled entry as a draft, refuses to publish it, and moves to its title from the issue it names', async ({ page, owner }) => {
         await create(owner, '');
         await editing(owner).getByRole('button', { name: 'Back to entries' }).click();
         await editing(owner).getByRole('button', { name: 'Save draft' }).click();
@@ -387,7 +387,7 @@ portfolio.describe('first draft', () => {
         await expect(editing(owner).getByRole('textbox', { name: 'Title' })).toBeFocused();
     });
 
-    portfolio('previews an unsaved draft on the page, and returns to the published page', async ({ owner }) => {
+    it('previews an unsaved draft on the page, and returns to the published page', async ({ owner }) => {
         await create(owner, 'Harbour Library');
 
         await editing(owner).getByRole('button', { name: 'Preview draft' }).click();
@@ -399,7 +399,7 @@ portfolio.describe('first draft', () => {
         await expect(owner.getByText('Private draft preview')).toBeHidden();
     });
 
-    portfolio('publishes a draft to the page of the owner at once and of a visitor on the next load', ENGINES, async ({ page, owner }) => {
+    it('publishes a draft to the page of the owner at once and of a visitor on the next load', ENGINES, async ({ page, owner }) => {
         await create(owner, 'Harbour Library');
 
         await editing(owner).getByRole('button', { name: 'Publish', exact: true }).click();
@@ -411,7 +411,7 @@ portfolio.describe('first draft', () => {
         await expect(chapters(page)).toHaveText(['Harbour Library']);
     });
 
-    portfolio('keeps edits when another tab saved a newer draft, and saves them over it on request', async ({ owner, request, problems, app: { headers } }) => {
+    it('keeps edits when another tab saved a newer draft, and saves them over it on request', async ({ owner, request, problems, app: { headers } }) => {
         problems.expect(/^PUT .*\/api\/draft 412$/v);
         await create(owner, 'Harbour Library');
         expect(await request.put('/api/draft', { headers: { ...headers.owner, ...headers.sameOrigin, ...UNREVISED }, data: { name: 'Second tab' } }).then((response) => response.status())).toBe(204);
@@ -430,7 +430,7 @@ portfolio.describe('first draft', () => {
         expect(stored).not.toHaveProperty('portfolio.name');
     });
 
-    portfolio('gives back the edits of a tab that went without saving, over a newer draft as well, until they are saved or discarded', { tag: ['@engines', '@webkit'] }, async ({ owner, request, app: { headers } }) => {
+    it('gives back the edits of a tab that went without saving, over a newer draft as well, until they are saved or discarded', { tag: ['@engines', '@webkit'] }, async ({ owner, request, app: { headers } }) => {
         const reopen = async (tab: Page) => {
             const next = await tab.context().newPage();
             await tab.close();
@@ -471,7 +471,7 @@ portfolio.describe('first draft', () => {
         await expect(editing(discarded).getByText('Private draft')).toBeVisible();
     });
 
-    portfolio('asks before signing out over unsaved edits, and stays or leaves as answered', { tag: ['@engines', '@webkit'] }, async ({ owner }) => {
+    it('asks before signing out over unsaved edits, and stays or leaves as answered', { tag: ['@engines', '@webkit'] }, async ({ owner }) => {
         const signOut = async (answer: string) => {
             await editing(owner).getByRole('link', { name: 'Sign out' }).click();
             await owner.getByRole('alertdialog', { name: 'Sign out without saving' }).getByRole('button', { name: answer }).click();
@@ -487,7 +487,7 @@ portfolio.describe('first draft', () => {
         await owner.waitForURL('/');
     });
 
-    portfolio('returns focus to the row of the entry it comes back from', { tag: ['@engines', '@webkit'] }, async ({ owner }) => {
+    it('returns focus to the row of the entry it comes back from', { tag: ['@engines', '@webkit'] }, async ({ owner }) => {
         await create(owner, 'Harbour Library');
 
         await editing(owner).getByRole('button', { name: 'Back to entries' }).click();
@@ -495,7 +495,7 @@ portfolio.describe('first draft', () => {
         await expect(entries(owner).getByRole('button', { name: /^Harbour Library/v })).toBeFocused();
     });
 
-    portfolio('opens, edits and saves in a browser that refuses the site its storage', { tag: ['@engines', '@webkit'] }, async ({ owner }) => {
+    it('opens, edits and saves in a browser that refuses the site its storage', { tag: ['@engines', '@webkit'] }, async ({ owner }) => {
         await owner.addInitScript(() =>
             Object.defineProperty(globalThis, 'localStorage', {
                 get: () => {

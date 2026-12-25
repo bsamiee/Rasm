@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { portfolio } from '#/portfolio';
+import { it } from '#/portfolio';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -20,7 +20,7 @@ const editing = (owner: Page) => owner.getByRole('dialog', { name: /Portfolio ed
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-portfolio('tells a reader without scripts what each address holds, in its status, title, description and picture', async ({ browser, app, problems }) => {
+it('tells a reader without scripts what each address holds, in its status, title, description and picture', async ({ browser, app, problems }) => {
     problems.expect(/^GET .*\.js csp$/v);
     problems.expect(/^GET .*\/works\/harbour 404$/v);
     problems.expect(new RegExp(`^GET .*project=${projects.removed} 404$`, 'v'));
@@ -68,7 +68,7 @@ portfolio('tells a reader without scripts what each address holds, in its status
         { link: 'an address with a composition nobody can read', from: `/?project=${projects.quay}&composition=not-an-id` },
     ] as const
 ).forEach(({ link, from }) =>
-    portfolio(`lands on the project of ${link}, under its own address`, ENGINES, async ({ page }) => {
+    it(`lands on the project of ${link}, under its own address`, ENGINES, async ({ page }) => {
         await page.goto(from);
         await expect.poll(() => place(page)).toStrictEqual({ address: `/?project=${projects.quay}`, arrived: true, top: false });
     }),
@@ -80,14 +80,14 @@ portfolio('tells a reader without scripts what each address holds, in its status
         { link: 'a link from before', from: `/#project=${projects.harbour}&composition=${compositions.fifth}` },
     ] as const
 ).forEach(({ link, from }) =>
-    portfolio(`shows the composition of ${link}`, async ({ page }) => {
+    it(`shows the composition of ${link}`, async ({ page }) => {
         await page.goto(from);
         await expect(page.getByRole('region', { name: 'Harbour Library compositions' }).locator('[data-carousel-slide]:not([inert])')).toHaveAttribute('aria-label', '5 of 10');
         await expect(page).toHaveURL(`/?project=${projects.harbour}&composition=${compositions.fifth}`);
     }),
 );
 
-portfolio('goes back, forward and over a reload to the place and composition of each address', ENGINES, async ({ page }) => {
+it('goes back, forward and over a reload to the place and composition of each address', ENGINES, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     const carousel = page.getByRole('region', { name: 'Harbour Library compositions' });
     const shown = carousel.locator('[data-carousel-slide]:not([inert])');
@@ -115,7 +115,7 @@ portfolio('goes back, forward and over a reload to the place and composition of 
     await expect(page).toHaveURL(`/?project=${projects.harbour}`);
 });
 
-portfolio('names in a link of the index the project it leads to, and the composition last shown there', async ({ page }) => {
+it('names in a link of the index the project it leads to, and the composition last shown there', async ({ page }) => {
     await page.goto('/');
     await page.getByRole('region', { name: 'Harbour Library compositions' }).getByRole('button', { name: 'Next slide' }).click();
     await expect(page).toHaveURL(`/?project=${projects.harbour}&composition=${compositions.second}`);
@@ -124,7 +124,7 @@ portfolio('names in a link of the index the project it leads to, and the composi
     expect({ harbour, timber }).toStrictEqual({ harbour: `/?project=${projects.harbour}&composition=${compositions.second}#entry-${projects.harbour}`, timber: `/?project=${projects.timber}#entry-${projects.timber}` });
 });
 
-portfolio('says that a project of an old link is not published, and leads to the work', async ({ page, problems }) => {
+it('says that a project of an old link is not published, and leads to the work', async ({ page, problems }) => {
     problems.expect(/^GET .* 404$/v);
     await page.goto(`/?project=${projects.removed}`);
     const notice = page.getByText('This project is not published');
@@ -134,7 +134,7 @@ portfolio('says that a project of an old link is not published, and leads to the
     await expect(page.getByRole('region', { name: 'Projects and studies' })).toBeFocused();
 });
 
-portfolio('leads from an unknown address to the work without loading the site again', async ({ page, problems }) => {
+it('leads from an unknown address to the work without loading the site again', async ({ page, problems }) => {
     problems.expect(/^GET .* 404$/v);
     await page.goto('/works/harbour');
     await expect(page.getByRole('heading', { level: 1, name: 'Page not found' })).toBeVisible();
@@ -144,7 +144,7 @@ portfolio('leads from an unknown address to the work without loading the site ag
     expect(await page.evaluate(() => 'kept' in globalThis)).toBe(true);
 });
 
-portfolio('moves focus past the header by the skip link', ENGINES, async ({ page }) => {
+it('moves focus past the header by the skip link', ENGINES, async ({ page }) => {
     await page.goto('/');
     await expect(page.getByRole('radiogroup', { name: 'Appearance' })).toBeAttached();
     await page.keyboard.press('Tab');
@@ -152,7 +152,7 @@ portfolio('moves focus past the header by the skip link', ENGINES, async ({ page
     await expect(page.getByRole('region', { name: 'Projects and studies' })).toBeFocused();
 });
 
-portfolio('keeps the page whole, its links working and its drawings open without what Safari 18.2 and Firefox 133 lack', ENGINES, async ({ page }) => {
+it('keeps the page whole, its links working and its drawings open without what Safari 18.2 and Firefox 133 lack', ENGINES, async ({ page }) => {
     await page.addInitScript(() => {
         const late: readonly (readonly [object, readonly string[]])[] = [
             [globalThis, ['navigation', 'CloseWatcher', 'cookieStore', 'scheduler', 'Temporal', 'DisposableStack', 'AsyncDisposableStack', 'SuppressedError']],
@@ -188,7 +188,7 @@ portfolio('keeps the page whole, its links working and its drawings open without
     await expect(page).toHaveURL(`/?project=${projects.harbour}`);
 });
 
-portfolio('says which chapter failed in its own place, keeps the others, and still leads to it from the index', ENGINES, async ({ page }) => {
+it('says which chapter failed in its own place, keeps the others, and still leads to it from the index', ENGINES, async ({ page }) => {
     await page.addInitScript((failing) => {
         IntersectionObserver.prototype.observe = new Proxy(IntersectionObserver.prototype.observe, { apply: (observe, observer, [target]: [Element]) => observe.call(target.id === failing ? null : observer, target) });
     }, `entry-${projects.timber}`);
@@ -200,7 +200,7 @@ portfolio('says which chapter failed in its own place, keeps the others, and sti
     await expect(page.getByRole('heading', { name: 'Timber Joints' })).toBeFocused();
 });
 
-portfolio('closes the editor on Back, and takes it out of the address when it closes', async ({ owner }) => {
+it('closes the editor on Back, and takes it out of the address when it closes', async ({ owner }) => {
     await owner.goto('/');
     const opener = owner.getByRole('button', { name: 'Edit portfolio' });
     await opener.click();
@@ -224,7 +224,7 @@ portfolio('closes the editor on Back, and takes it out of the address when it cl
     await expect(editing(owner)).toBeHidden();
 });
 
-portfolio('closes the contact sheet on Back, opens it from its address, and leaves no step behind once it closes', { tag: ['@engines', '@webkit'] }, async ({ page }) => {
+it('closes the contact sheet on Back, opens it from its address, and leaves no step behind once it closes', { tag: ['@engines', '@webkit'] }, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto('/');
     await page.goto(`/?project=${projects.harbour}`);
@@ -253,7 +253,7 @@ portfolio('closes the contact sheet on Back, opens it from its address, and leav
     await expect(page).toHaveURL(`/?project=${projects.harbour}&composition=${compositions.second}`);
 });
 
-portfolio('loads the contact sheet again on Retry, and offers the whole page once that fails too', ENGINES, async ({ page, problems }) => {
+it('loads the contact sheet again on Retry, and offers the whole page once that fails too', ENGINES, async ({ page, problems }) => {
     const chunk = /\/assets\/overview-[^\/]+\.js/v;
     problems.expect(chunk);
     await page.goto(`/?project=${projects.harbour}`);

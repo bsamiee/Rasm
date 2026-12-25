@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
-import { portfolio } from '#/portfolio';
+import { it } from '#/portfolio';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -41,7 +41,7 @@ const openSheet = async (page: Page) => {
 
 // --- [DOCUMENT]
 
-portfolio('serves one title, one description and every published entry in the document itself', async ({ request }) => {
+it('serves one title, one description and every published entry in the document itself', async ({ request }) => {
     const html = await request.get('/').then((response) => response.text());
     const read = (pattern: RegExp) => Array.from(html.matchAll(pattern), ({ groups }) => groups?.['text']);
 
@@ -52,7 +52,7 @@ portfolio('serves one title, one description and every published entry in the do
     });
 });
 
-portfolio('serves its landmarks and headings with no WCAG A or AA violation', async ({ page }) => {
+it('serves its landmarks and headings with no WCAG A or AA violation', async ({ page }) => {
     await visit(page);
     await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toBeVisible();
     await expect(page.getByRole('heading', { level: 2, name: 'Projects and studies' })).toBeVisible();
@@ -70,7 +70,7 @@ portfolio('serves its landmarks and headings with no WCAG A or AA violation', as
         { viewport: PHONE, form: 'one select', offered: (index: Locator) => index.getByRole('combobox'), withheld: (index: Locator) => index.getByRole('link', { name: 'Harbour Library' }) },
     ] as const
 ).forEach(({ viewport, form, offered, withheld }) =>
-    portfolio(`offers the work index as ${form} clear of the page title at ${viewport.width} wide`, ENGINES, async ({ page }) => {
+    it(`offers the work index as ${form} clear of the page title at ${viewport.width} wide`, ENGINES, async ({ page }) => {
         await visit(page, viewport);
         const index = page.getByRole('navigation', { name: 'Work index' });
 
@@ -83,7 +83,7 @@ portfolio('serves its landmarks and headings with no WCAG A or AA violation', as
     }),
 );
 
-portfolio('moves to the entry picked from the index, marks it current and keeps the one title', ENGINES, async ({ page }) => {
+it('moves to the entry picked from the index, marks it current and keeps the one title', ENGINES, async ({ page }) => {
     await visit(page);
     const picked = page.getByRole('navigation', { name: 'Work index' }).getByRole('link', { name: 'Timber Joints' });
 
@@ -98,13 +98,13 @@ portfolio('moves to the entry picked from the index, marks it current and keeps 
 
 // --- [MEDIA]
 
-portfolio('frames the hero photograph around its focus point of 20 across and 80 down', async ({ page }) => {
+it('frames the hero photograph around its focus point of 20 across and 80 down', async ({ page }) => {
     await visit(page);
 
     await expect(page.getByRole('main').getByRole('img', { name: 'Reading room' })).toHaveCSS('object-position', '20% 80%');
 });
 
-portfolio('holds the 1600 by 1000 shape of a cover from before its image arrives until after', ENGINES, async ({ page, app }) => {
+it('holds the 1600 by 1000 shape of a cover from before its image arrives until after', ENGINES, async ({ page, app }) => {
     const released = Promise.withResolvers<void>();
     await page.route(`**/api/assets/${app.content.library.placed.id}`, (route) => released.promise.then(() => route.continue()));
     await visit(page);
@@ -121,7 +121,7 @@ portfolio('holds the 1600 by 1000 shape of a cover from before its image arrives
 
 // --- [COMPOSITIONS]
 
-portfolio('shows one composition at a time, steps to the next and back, and never scrolls the page sideways', ENGINES, async ({ page }) => {
+it('shows one composition at a time, steps to the next and back, and never scrolls the page sideways', ENGINES, async ({ page }) => {
     await visit(page);
     await showComposition(page, 1);
     await expect(shown(page, 2)).not.toBeInViewport({ ratio: 0.01 });
@@ -136,7 +136,7 @@ portfolio('shows one composition at a time, steps to the next and back, and neve
     await expect(shown(page, 1)).toBeInViewport();
 });
 
-portfolio('fills the column at full scale, narrows at medium and again at small, and sets each to its own side', async ({ page }) => {
+it('fills the column at full scale, narrows at medium and again at small, and sets each to its own side', async ({ page }) => {
     await visit(page);
     await showComposition(page, 1);
 
@@ -163,7 +163,7 @@ portfolio('fills the column at full scale, narrows at medium and again at small,
         { viewport: PHONE, arrangement: 'one above the other', beside: false },
     ] as const
 ).forEach(({ viewport, arrangement, beside }) =>
-    portfolio(`sets a drawing and a photograph ${arrangement} at ${viewport.width} wide, each in the shape of its file`, ENGINES, async ({ page }) => {
+    it(`sets a drawing and a photograph ${arrangement} at ${viewport.width} wide, each in the shape of its file`, ENGINES, async ({ page }) => {
         await visit(page, viewport);
         await compositions(page).getByRole('button', { name: 'Overview' }).click();
         await page.getByRole('option', { name: 'Composition 10' }).click();
@@ -178,7 +178,7 @@ portfolio('fills the column at full scale, narrows at medium and again at small,
     }),
 );
 
-portfolio('scrolls the contact sheet to its last composition with Close in reach, and turns to the one picked', ENGINES, async ({ page }) => {
+it('scrolls the contact sheet to its last composition with Close in reach, and turns to the one picked', ENGINES, async ({ page }) => {
     await visit(page);
     await compositions(page).getByRole('button', { name: 'Overview' }).click();
     const contacts = page.getByRole('dialog', { name: 'Contact sheet' });
@@ -202,7 +202,7 @@ portfolio('scrolls the contact sheet to its last composition with Close in reach
         { viewport: PHONE, extent: 'over the whole page', bleeds: true },
     ] as const
 ).forEach(({ viewport, extent, bleeds }) =>
-    portfolio(`opens a photograph ${extent} at ${viewport.width} wide, takes focus, and gives it back on Escape`, ENGINES, async ({ page }) => {
+    it(`opens a photograph ${extent} at ${viewport.width} wide, takes focus, and gives it back on Escape`, ENGINES, async ({ page }) => {
         await visit(page, viewport);
         const expand = page.getByRole('main').getByRole('button', { name: 'Expand reading-room.png' }).first();
         await expand.click();
@@ -219,7 +219,7 @@ portfolio('scrolls the contact sheet to its last composition with Close in reach
     }),
 );
 
-portfolio('fits a sheet in the viewer with its text under the pointer and nothing to scroll', ENGINES, async ({ page }) => {
+it('fits a sheet in the viewer with its text under the pointer and nothing to scroll', ENGINES, async ({ page }) => {
     await openSheet(page);
 
     await sheet(page).getByText('Harbour section', { exact: true }).click({ trial: true });
@@ -231,7 +231,7 @@ portfolio('fits a sheet in the viewer with its text under the pointer and nothin
     ).toStrictEqual([0, 0]);
 });
 
-portfolio('opens a link of a sheet in a page of its own, and keeps the sheet open', ENGINES, async ({ page, context }) => {
+it('opens a link of a sheet in a page of its own, and keeps the sheet open', ENGINES, async ({ page, context }) => {
     await context.route('https://example.com/harbour', (route) => route.fulfill({ body: 'Harbour' }));
     await openSheet(page);
 
@@ -241,7 +241,7 @@ portfolio('opens a link of a sheet in a page of its own, and keeps the sheet ope
     await expect(sheet(page)).toBeVisible();
 });
 
-portfolio('moves a zoomed sheet under a dragging pointer with Pan on, and leaves the page where it was', ENGINES, async ({ page }) => {
+it('moves a zoomed sheet under a dragging pointer with Pan on, and leaves the page where it was', ENGINES, async ({ page }) => {
     await openSheet(page);
     const drawing = sheet(page).getByRole('region', { name: 'Document' });
     const room = () => drawing.evaluate(({ scrollWidth, clientWidth, scrollHeight, clientHeight }) => Math.min(scrollWidth - clientWidth, scrollHeight - clientHeight));
@@ -264,7 +264,7 @@ portfolio('moves a zoomed sheet under a dragging pointer with Pan on, and leaves
     await expect(drawing).toHaveCSS('touch-action', 'none');
 });
 
-portfolio('says that an enlarged sheet is loading, why it failed, and opens it on a second try', { tag: ['@engines', '@webkit'] }, async ({ app, page, problems }) => {
+it('says that an enlarged sheet is loading, why it failed, and opens it on a second try', { tag: ['@engines', '@webkit'] }, async ({ app, page, problems }) => {
     const file = `**/api/assets/${app.content.files[3].asset.id}`;
     const waiting = Promise.withResolvers<undefined>();
     problems.expect(/^GET .*\/api\/assets\//v);

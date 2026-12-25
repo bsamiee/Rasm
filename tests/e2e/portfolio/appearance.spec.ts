@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { portfolio } from '#/portfolio';
+import { it } from '#/portfolio';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -27,7 +27,7 @@ const choose = (page: Page, name: string) => page.getByRole('radio', { name, exa
         { chosen: { name: 'Light', scheme: 'light' }, next: { name: 'Dark', scheme: 'dark' } },
     ] as const
 ).forEach(({ chosen, next }) =>
-    portfolio(`draws the ${chosen.name} appearance a visitor chose from the first frame of the next visit on, against a ${next.scheme} system`, { tag: '@gecko' }, async ({ page, context }) => {
+    it(`draws the ${chosen.name} appearance a visitor chose from the first frame of the next visit on, against a ${next.scheme} system`, { tag: '@gecko' }, async ({ page, context }) => {
         await page.emulateMedia({ colorScheme: next.scheme });
         await page.goto('/');
         await choose(page, chosen.name);

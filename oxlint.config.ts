@@ -14,7 +14,7 @@ const replacedBy = (answer: string, entry: string): string => `\`${answer.replac
 export default defineConfig({
     plugins: ['typescript', 'unicorn', 'oxc', 'import', 'promise', 'node', 'effecttsgo'],
     jsPlugins: ['@e18e/eslint-plugin', 'eslint-plugin-regexp'],
-    settings: { playwright: { globalAliases: { test: ['it', 'portfolio'] } } },
+    settings: { playwright: { globalAliases: { test: ['it'] } } },
     extends: [taraz],
     categories: { correctness: 'error', suspicious: 'error', pedantic: 'error', perf: 'error', style: 'error', restriction: 'error', nursery: 'error' },
     options: { typeAware: true, denyWarnings: true, reportUnusedDisableDirectives: 'error', respectEslintDisableDirectives: false },
