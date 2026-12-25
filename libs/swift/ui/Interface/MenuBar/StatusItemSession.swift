@@ -158,10 +158,12 @@ enum SessionAnswer: Equatable {
             }
         }
     }
+
     public var isPinned: Bool {
         get { panel?.isPinned == true }
         set { panel?.isPinned = newValue }
     }
+
     public var isMenuTracking: Bool { !trackingMenus.isEmpty }
 
     private var panel: SurfacePanel<Content>? {

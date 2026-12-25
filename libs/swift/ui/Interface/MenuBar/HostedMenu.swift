@@ -234,7 +234,7 @@ final class HostedMenuCardRow<Label: View, Accessory: View>: NSHostingView<Hoste
 
     public func validateMenuItem(_: NSMenuItem) -> Bool { isAvailable() }
 
-    @objc private func run() { perform?() }
+    @objc func run() { perform?() }
 }
 
 @MainActor public final class HostedScenes<Content: Scene> {

@@ -99,7 +99,6 @@ struct MenuBarTests {
     }
 
     @MainActor @Test func cardItemRunsItsClosureOnlyWhileItIsAvailable() {
-        _ = NSApplication.shared
         var (isAvailable, runs) = (false, 0)
         let item = StatusMenuItem("Inspect", isAvailable: { isAvailable }, perform: { runs += 1 }) { Text("Inspect") }
         let menu = NSMenu()
@@ -109,7 +108,9 @@ struct MenuBarTests {
         isAvailable = true
         menu.update()
         #expect(item.isEnabled)
-        menu.performActionForItem(at: 0)
+        #expect(item.target === item)
+        #expect(item.action == #selector(StatusMenuItem.run))
+        item.run()
         expectNoDifference(runs, 1)
     }
 
