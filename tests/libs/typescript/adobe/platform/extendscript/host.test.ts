@@ -28,16 +28,11 @@ const PREFERENCES = ['userInteractionLevel', 'measurementUnit', 'enableRedraw', 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe(ExtendScriptHost.reply, () => {
-    it.prop(
-        'answers every JSON value as printable ASCII preserving its payload',
-        { value: Schema.Json.pipe(Arbitrary.schema, Arbitrary.map(structuredClone)) },
-        ({ value }) => {
-            const text = ExtendScriptHost.reply(() => value);
-            assert.match(text, /^[ -~]*$/v);
-            assert.deepStrictEqual(Schema.decodeSync(Json)(text), { _tag: 'Value', value });
-        },
-        { arbitrary: { seed: 2026 } },
-    );
+    it.prop('answers every JSON value as printable ASCII preserving its payload', { value: Schema.Json.pipe(Arbitrary.schema, Arbitrary.map(flow(Schema.encodeSync(Json), Schema.decodeSync(Json)))) }, ({ value }) => {
+        const text = ExtendScriptHost.reply(() => value);
+        assert.match(text, /^[ -~]*$/v);
+        assert.deepStrictEqual(Schema.decodeSync(Json)(text), { _tag: 'Value', value });
+    });
 
     it.for<{ readonly named: string; readonly value: unknown; readonly expected: string }>([
         { named: 'undefined top-level value', value: undefined, expected: '{"_tag":"Value"}' },
@@ -87,7 +82,10 @@ describe(ExtendScriptHost.preserve, () => {
 
         const refusal = Schema.decodeSync(Refusal)(reply);
         assert.strictEqual(refusal._tag, 'IllegalArgument');
-        assert.isTrue(['nested.locked', 'frozen', 'setter', 'inherited', '__proto__'].every((path) => refusal.message.includes(`${path}:`)));
+        assert.sameMembers(
+            [...refusal.message.matchAll(/(?<![\w.])(?<path>[\w.]+): /gv)].map(({ groups }) => groups?.['path']),
+            ['nested.locked', 'frozen', 'setter', 'inherited', '__proto__'],
+        );
         assert.strictEqual(held.kept, 0);
         assert.strictEqual(held.nested, nested);
         assert.deepStrictEqual(nested, { width: 2, locked: 7 });
@@ -125,22 +123,17 @@ describe(ExtendScriptHost.preserve, () => {
         assert.deepStrictEqual([target.fill === ink, ink.tint], [true, 80]);
     });
 
-    it.prop(
-        'holds any subset of preferences while the body runs, then restores each on return and throw',
-        { held: Schema.Struct(Struct.Record(PREFERENCES, Scalar)), values: Schema.Struct(Struct.Record(PREFERENCES, Schema.optionalKey(Scalar))) },
-        ({ held, values }) => {
-            const target = { ...held };
-            assert.deepStrictEqual(
-                ExtendScriptHost.preserve(target, values, () => ({ ...target })),
-                { ...held, ...values },
-            );
-            assert.deepStrictEqual(target, held);
-            const thrown = new Error('Body failed');
-            assert.throws(() => ExtendScriptHost.preserve(target, values, raising(thrown)), thrown);
-            assert.deepStrictEqual(target, held);
-        },
-        { arbitrary: { seed: 2026 } },
-    );
+    it.prop('holds any subset of preferences while the body runs, then restores each on return and throw', { held: Schema.Struct(Struct.Record(PREFERENCES, Scalar)), values: Schema.Struct(Struct.Record(PREFERENCES, Schema.optionalKey(Scalar))) }, ({ held, values }) => {
+        const target = { ...held };
+        assert.deepStrictEqual(
+            ExtendScriptHost.preserve(target, values, () => ({ ...target })),
+            { ...held, ...values },
+        );
+        assert.deepStrictEqual(target, held);
+        const thrown = new Error('Body failed');
+        assert.throws(() => ExtendScriptHost.preserve(target, values, raising(thrown)), thrown);
+        assert.deepStrictEqual(target, held);
+    });
 
     it('restores dependent settings in reverse order', () => {
         const target = {

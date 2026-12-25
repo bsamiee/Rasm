@@ -8,13 +8,17 @@ import { Effect, Path } from 'effect';
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.effect.each([
-    { form: 'with a name binds its exports to that name', name: 'swatches', read: 'swatches.label;' },
-    { form: 'without one runs its side effects', name: undefined, read: 'seen;' },
+    { form: 'under a name binds the exports of each entry to it', name: 'swatches', read: '[swatches.label, swatches.ink].join();', expected: 'ready,ready,1' },
+    { form: 'under none runs the side effects of each entry', name: undefined, read: '[seen, listed].join();', expected: 'ready,ready,1' },
 ])(
-    'an entry bundled $form in an ES3 script',
-    Effect.fnUntraced(function* ({ name, read }) {
+    'a bundle of two entries $form in an ES3 script',
+    Effect.fnUntraced(function* ({ name, read, expected }) {
         const path = yield* Path.Path;
-        const folder = yield* temporaryFolder({ 'package.json': '{}', 'ink.ts': "export const ink = ['ready'].map((word) => `${word}`);\n", 'swatches.ts': "import { ink } from './ink.ts';\n(globalThis as Record<string, unknown>)['seen'] = ink[0];\nexport const label = ink[0];\n" });
-        assert.strictEqual(runEcmaScript(`var globalThis = this;\n${yield* bundleScript([path.join(folder, 'swatches.ts')], name)}\n${read}`, 3), 'ready');
+        const folder = yield* temporaryFolder({
+            'package.json': '{}',
+            'ink.ts': "export const ink = ['ready'].concat(`${1}`);\n(globalThis as Record<string, unknown>)['listed'] = ink;\n",
+            'swatches.ts': "import { ink } from './ink.ts';\n(globalThis as Record<string, unknown>)['seen'] = ink[0];\nexport const label = ink[0];\n",
+        });
+        assert.strictEqual(runEcmaScript(`var globalThis = this;\n${yield* bundleScript([path.join(folder, 'swatches.ts'), path.join(folder, 'ink.ts')], name)}\n${read}`, 3), expected);
     }, Effect.provide(layer)),
 );

@@ -31,7 +31,8 @@
         "@swc/wasm": "catalog:",
         "acorn": "catalog:",
         "acorn-walk": "catalog:",
-        "extendscript-compat": "catalog:"
+        "extendscript-compat": "catalog:",
+        "magic-string": "catalog:"
     },
     "devDependencies": {
         "@effect/platform-node": "catalog:",

@@ -3,8 +3,7 @@ import { Containment } from '@rasm/object-model/containment';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { preserve } from '@rasm/object-model/preserve';
 import { Specifier } from '@rasm/object-model/specifier';
-import { watchedReads } from '@rasm/testing-adobe/watched-reads';
-import { Array, Effect, Fiber, Option, Record, Schema, Struct } from 'effect';
+import { Effect, Fiber, Option, Schema, Struct } from 'effect';
 import { vi } from 'vitest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -144,11 +143,13 @@ describe('Containment host reads', () => {
         const layers = ['Ink', 'Art', 'Type', 'Paper'].map((name) => ({ typename: 'Layer', name }));
         const read = vi.fn<(field: string) => void>();
         const root = {
-            layers: watchedReads(
-                Array.empty<(typeof layers)[number]>(),
-                Record.fromIterableWith(layers.entries(), ([index, layer]) => [`${index}`, layer]),
-                read,
-            ),
+            layers: new Proxy(layers, {
+                get: (held, field, receiver) => {
+                    read(String(field));
+                    const item: unknown = Reflect.get(held, field, receiver);
+                    return item;
+                },
+            }),
         };
         return { layers, read, containment: new Containment(root, { layer: Containment.kind({ items: (owner: typeof root) => owner.layers, key: NAMED }) }) };
     };
@@ -162,7 +163,10 @@ describe('Containment host reads', () => {
         Effect.fnUntraced(function* ({ specifier, items }) {
             const { read, containment } = listing();
             yield* resolve(containment, specifier);
-            assert.deepStrictEqual(read.mock.calls.flat(), items);
+            assert.deepStrictEqual(
+                read.mock.calls.flat().filter((field) => /^\d+$/v.test(field)),
+                items,
+            );
         }),
     );
 

@@ -9,12 +9,12 @@ import { Effect, Option, Schema, Struct } from 'effect';
 
 describe(ExtendScript, () => {
     it.effect(
-        'runs a TypeScript body under the wrapper it was given, as one ES3 script answering its result',
+        'runs a TypeScript body under the wrapper it was given, as one script an engine without ES5 built-ins answers',
         Effect.fnUntraced(function* () {
             const app = { level: 'interactive' };
             const engine = new ExtendScript({ around: ({ app: held }: { readonly app: object }, body, host) => host.preserve(held, { level: 'silent' }, body) });
-            const script = yield* engine.compile('const seen: string = app.level;\nreturn { seen, squares: [1, 2, 3].map((n) => n ** 2) };');
-            assert.deepStrictEqual(yield* script.decode(Schema.Json)(runEcmaScript(script.source.text, 3, { app })), Option.some({ seen: 'silent', squares: [1, 4, 9] }));
+            const script = yield* engine.compile('const seen: string = app.level;\nreturn { seen, squares: [1, 2, 3].map((n) => n ** 2), inks: Object.keys({ " cyan ": 1, spot: 2 }).filter((name) => name !== "spot").map((name) => name.trim()) };');
+            assert.deepStrictEqual(yield* script.decode(Schema.Json)(runEcmaScript(script.source.text, 3, { app })), Option.some({ seen: 'silent', squares: [1, 4, 9], inks: ['cyan'] }));
             assert.strictEqual(app.level, 'interactive');
         }),
     );

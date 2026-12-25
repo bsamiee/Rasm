@@ -9,13 +9,10 @@ import { SqlClient, SqlSchema } from 'effect/sql';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const BETA = /\bBeta\b/v;
-const WORDS = new Intl.Segmenter('en', { granularity: 'word' });
-const VersionOrder = Order.make<string>(
-    (left, right) =>
-        Iterator.zip([left.split('.').values().map(Number), right.split('.').values().map(Number)], { mode: 'longest', padding: [0, 0] })
-            .map(([a, b]) => Order.Number(a, b))
-            .find((ordering) => ordering !== 0) ?? 0,
-);
+const VersionOrder = Order.mapInput(Order.Array(Order.Number), (version: string) => {
+    const parts = version.split('.').map(Number);
+    return parts.slice(0, parts.findLastIndex((part) => part !== 0) + 1);
+});
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -23,12 +20,6 @@ type Tools = Parameters<typeof InterfaceDescription.applyTools>[1]['tools'];
 
 const Channel = Schema.Literals(['beta', 'release']);
 const Application = Schema.Struct({ ...Installation.fields, product: Schema.String, channel: Schema.OptionFromOptionalKey(Channel) });
-const Catalog = Schema.fromJsonString(
-    Schema.Struct({
-        meta: Schema.Struct({ host: Schema.String }),
-        items: Schema.Array(Schema.Struct({ name: Schema.String, itemId: Schema.String, context: Schema.optionalKey(Schema.Struct({ trigger: Schema.optionalKey(Schema.String) })), cmHelpXDetail: Schema.Struct({ id: Schema.String }).pipe(Schema.Array, Schema.optionalKey) })),
-    }),
-);
 
 class AdobeInstallation extends Context.Service<AdobeInstallation>()('@rasm/adobe-installation/installation/AdobeInstallation', {
     make: Effect.fnUntraced(function* ({
@@ -120,13 +111,15 @@ class AdobeInstallation extends Context.Service<AdobeInstallation>()('@rasm/adob
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeCatalog = Schema.decodeEffect(Catalog);
-const wordsOf = (text: string) =>
-    new Set(
-        Iterator.from(WORDS.segment(text))
-            .filter(({ isWordLike }) => isWordLike === true)
-            .map(({ segment }) => segment),
-    );
+const decodeCatalog = Schema.decodeEffect(
+    Schema.fromJsonString(
+        Schema.Struct({
+            meta: Schema.Struct({ host: Schema.String }),
+            items: Schema.Array(Schema.Struct({ name: Schema.String, itemId: Schema.String, context: Schema.optionalKey(Schema.Struct({ trigger: Schema.optionalKey(Schema.String) })), cmHelpXDetail: Schema.Struct({ id: Schema.String }).pipe(Schema.Array, Schema.optionalKey) })),
+        }),
+    ),
+);
+const wordsOf = (text: string) => new Set(text.match(/[\p{L}\p{N}]+/gv));
 const findProducts = SqlSchema.findAll({
     Request: Schema.Void,
     Result: Schema.Struct({ product: Schema.String, channel: Channel, executable: Schema.String, build: Schema.OptionFromNullOr(Schema.String) }),

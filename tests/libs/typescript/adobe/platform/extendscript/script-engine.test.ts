@@ -79,7 +79,6 @@ describe(ScriptEngine, () => {
             const { source } = yield* COMPILED.compile(`return ${printed(expression)};`);
             assert.deepStrictEqual(evaluated(source.text), evaluated(`${printed(expression)};`));
         }),
-        { arbitrary: { seed: 2026 } },
     );
 
     it.effect(
@@ -101,6 +100,19 @@ describe(ScriptEngine, () => {
                 throw new Error('host dialog');
             };
             assert.strictEqual(runEcmaScript(source.text, 3, { alert: shown, confirm: shown, prompt: shown }), 'true,false,');
+        }),
+    );
+
+    it.effect(
+        'names each regular expression that can hang ExtendScript or match wrongly there at its line of the body, and none for a modern engine',
+        Effect.fnUntraced(function* () {
+            const body = 'const names = [1].concat(2); const safe = /^(?:a|b)+$/;\nconst hanging = /(?:a?|b)+/;\nreturn /(a|(b|c))*/.test(String(names));';
+            const { risks = [] } = yield* COMPILED.compile(body);
+            assert.deepStrictEqual(risks.map(Struct.pick(['hangs', 'line'])), [
+                { hangs: true, line: Option.some(2) },
+                { hangs: false, line: Option.some(3) },
+            ]);
+            assert.deepStrictEqual((yield* new ScriptEngine({ ...ES3, targets: { chrome: '120' } }).compile(body)).risks, []);
         }),
     );
 

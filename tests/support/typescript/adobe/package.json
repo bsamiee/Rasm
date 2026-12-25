@@ -22,7 +22,6 @@
         "./fake-uxp-host": "./fake-uxp-host.ts",
         "./host-contract": "./host-contract.ts",
         "./run-ecmascript": "./run-ecmascript.ts",
-        "./watched-reads": "./watched-reads.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
@@ -31,7 +30,8 @@
         "@rasm/mcp": "workspace:*",
         "@rasm/search": "workspace:*",
         "@rasm/uxp": "workspace:*",
-        "acorn": "catalog:"
+        "acorn": "catalog:",
+        "types-for-adobe": "catalog:"
     },
     "devDependencies": {
         "@adobe-uxp-types/uxp": "catalog:",

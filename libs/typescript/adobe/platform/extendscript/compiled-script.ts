@@ -10,7 +10,7 @@ interface Numbered {
 
 const Reply = Schema.TaggedUnion({ Value: { value: Schema.Struct({ result: Schema.optionalKey(Schema.Json) }) }, IllegalArgument: { message: Schema.String }, Thrown: { message: Schema.String, number: Schema.optionalKey(Schema.Finite), line: Schema.optionalKey(Schema.Int) } });
 
-class CompiledScript extends Data.Class<{ readonly label: string; readonly program: Numbered; readonly source: Numbered }> {
+class CompiledScript extends Data.Class<{ readonly label: string; readonly program: Numbered; readonly source: Numbered; readonly risks?: readonly { readonly hangs: boolean; readonly message: string; readonly line: Option.Option<number> }[] | undefined }> {
     decode<S extends Schema.Constraint>(result: S) {
         const decodeResult = Schema.decodeEffect(result);
         const settle = Reply.match({

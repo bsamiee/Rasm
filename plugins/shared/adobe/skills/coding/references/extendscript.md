@@ -21,7 +21,8 @@ Rewrites run over swc output, all but the last by `protectCompatibility(code)` o
 4. `\x2D` in a regex class becomes `\-`, `in` inside a `for` initializer takes parentheses, and raw U+200C, U+200D, and U+FEFF in text become escapes
 5. Reserved words of Acorn `ecmaVersion` 3 or 5: `x.default` becomes `x["default"]`, and `{ default: 1 }` becomes `{ "default": 1 }`
 
-- Set `jsc.minify.format.comments: false`, as `protectCompatibility` throws on a raw U+200C, U+200D, or U+FEFF inside a comment
+- Keep only directive comments (`//@include`, `//@targetengine`) through a `jsc.minify.format.comments` regex, as `comments: false` drops the included file and `protectCompatibility` throws on a raw U+200C, U+200D, or U+FEFF inside a comment
+- `findRegExpRisks(code)` names each regular expression that hangs the engine or matches wrongly, by kind and line
 - Set `jsc.assumptions.iterableIsArray: true` to lower `for...of` into index loops in place of iterator helpers
 - `es5-shim` supplies `Array`, `Function`, `String`, and `Date` members with `Object.keys`, and `es5-sham` every other static member of `Object`
 
@@ -67,8 +68,10 @@ const SourceMapJson = Schema.fromJsonString(
 
 const MappedLine = Schema.Struct({ generatedLine: Schema.Int, originalLine: Schema.Int });
 
+const comments = { regex: String.raw`^@(include|includepath|script|strict|target|targetengine)\b` };
+
 const lower = Effect.fn('ExtendScript.lower')(function* (code: string, filename: string, rewrite: (js: string) => string) {
-    const jsc = { output: { charset: 'ascii' }, assumptions: { iterableIsArray: true }, minify: { compress: false, mangle: false, format: { comments: false } } } as const;
+    const jsc = { output: { charset: 'ascii' }, assumptions: { iterableIsArray: true }, minify: { compress: false, mangle: false, format: { comments } } } as const;
     const output = yield* Effect.try({
         try: () =>
             transformSync(code, {

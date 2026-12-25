@@ -27,7 +27,9 @@ class AtelierSession extends Context.Service<AtelierSession>()('@rasm/testing-ad
             view: (id: string) => client.callTool({ tool: view, arguments: { handle, of: 'object', id } }),
         };
     }),
-}) {}
+}) {
+    static readonly layer = (application: string) => Layer.effect(AtelierSession, AtelierSession.make(application));
+}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

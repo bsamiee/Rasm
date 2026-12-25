@@ -8,7 +8,6 @@
         "@effect/vitest": "catalog:",
         "@rasm/object-model": "workspace:*",
         "@rasm/testing": "workspace:*",
-        "@rasm/testing-adobe": "workspace:*",
         "@types/node": "catalog:",
         "@typescript/native": "catalog:",
         "effect": "catalog:",

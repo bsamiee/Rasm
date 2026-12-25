@@ -51,18 +51,11 @@ const stringify = (value: Schema.Json | undefined): string =>
         ? `[${value.map(stringify).join(',')}]`
         : typeof value === 'object' && value !== null
           ? `{${Object.keys(value)
-                .filter((key) => value[key] !== undefined)
                 .map((key) => `${quote(key)}:${stringify(value[key])}`)
                 .join(',')}}`
           : typeof value === 'string'
             ? quote(value)
-            : typeof value === 'number'
-              ? isFinite(value)
-                  ? String(value)
-                  : 'null'
-              : value === undefined
-                ? 'null'
-                : String(value);
+            : String(value);
 const writable = (owner: unknown, key: string): boolean => {
     const descriptor = isObject(owner) ? Object.getOwnPropertyDescriptor(owner, key) : undefined;
     const next: unknown = isObject(owner) && descriptor === undefined ? Object.getPrototypeOf(owner) : owner;
