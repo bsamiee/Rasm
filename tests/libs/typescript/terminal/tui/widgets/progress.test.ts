@@ -5,15 +5,18 @@ import { TuiHost } from '@rasm/tui/host';
 import { TuiTheme } from '@rasm/tui/theme';
 import { TuiProgress } from '@rasm/tui/widgets/progress';
 import { Deferred, Duration, Effect, Layer, Option, Result, Stream } from 'effect';
+import { TerminalCapabilities } from 'effect/cli';
 import { TestClock } from 'effect/testing';
 import { Renderer } from 'effect/ui';
 import { Locator } from 'effect/ui/testing';
 import { vi } from 'vitest';
-import { headlessApp } from '#/headless-app';
+import { TestApp } from '#/test-app';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const STAGE = { width: 30, height: 3 };
+const STAGE = { width: 30, height: 3, theme: {} };
+
+const tenths = (value: number) => ({ _tag: 'Determinate', value, max: 10 }) as const;
 
 const sampled = (sample: { readonly value: number; readonly max: number; readonly valueText?: string }) => Stream.concat(Stream.succeed({ _tag: 'Determinate', ...sample } as const), Stream.never);
 
@@ -54,7 +57,7 @@ describe('TuiProgress', () => {
 
     it.effect.each([
         { name: 'nothing done', samples: sampled({ value: 0, max: 64 }), cells: 8, bar: '░░░░░░░░', text: '0%' },
-        { name: 'a fraction to an eighth of a cell', samples: sampled({ value: 19, max: 64 }), cells: 8, bar: '██▍░░░░░', text: '29.69%' },
+        { name: 'a fraction to an eighth of a cell', samples: sampled({ value: 19, max: 64 }), cells: 8, bar: '██▍░░░░░', text: '30%' },
         { name: 'a value over its maximum as complete', samples: sampled({ value: 90, max: 64 }), cells: 8, bar: '████████', text: '100%' },
         { name: 'its own text beside the fill', samples: sampled({ value: 2, max: 8, valueText: '2 of 8' }), cells: 8, bar: '██░░░░░░', text: '2 of 8' },
         { name: 'a stream that ended without a sample as complete', samples: Stream.empty, cells: 8, bar: '████████', text: '100%' },
@@ -64,7 +67,7 @@ describe('TuiProgress', () => {
     ])(
         'draws $name',
         Effect.fnUntraced(function* ({ samples, cells, bar, text }) {
-            const { root } = yield* headlessApp(OpenTuiPlay.make(TuiProgress, { samples }), STAGE);
+            const { root } = yield* TestApp.headless(OpenTuiPlay.make(TuiProgress, { samples }), STAGE);
             root.root.send({ _tag: 'Measured', metrics: { cells, frame: Option.none(), widthMethod: 'unicode' } });
             yield* root.expect(Locator.text(text)).toExist();
             assert.strictEqual(root.root.all(Locator.tag('span')).map(Locator.textOf).join(''), bar);
@@ -73,16 +76,48 @@ describe('TuiProgress', () => {
 
     it.effect(
         'moves an indeterminate pulse a cell per frame and back from the end, claiming no percentage',
+        Effect.fnUntraced(
+            function* () {
+                const samples = Stream.concat(Stream.succeed({ _tag: 'Indeterminate' as const, valueText: 'Scanning' }), Stream.never);
+                const { root } = yield* TestApp.headless(OpenTuiPlay.make(TuiProgress, { samples }), STAGE);
+                root.root.send({ _tag: 'Measured', metrics: { cells: 8, frame: Option.some(Duration.millis(100)), widthMethod: 'unicode' } });
+                yield* root.expect(Locator.text('Scanning')).toExist();
+                const frames = yield* Effect.forEach([0, 99, 1, 100, 100, 100], (millis) => TestClock.adjust(Duration.millis(millis)).pipe(Effect.map(() => root.root.text())));
+                assert.deepStrictEqual(
+                    frames,
+                    ['░████░░░', '░████░░░', '░░████░░', '░░░████░', '░░░░████', '░░░████░'].map((bar) => `${bar}Scanning`),
+                );
+            },
+            Effect.provideService(TerminalCapabilities.TerminalCapabilities, { canColor: true, canAnimate: true, canPrompt: true }),
+        ),
+    );
+
+    it.effect(
+        'holds an indeterminate pulse still where the terminal shows no animation',
+        Effect.fnUntraced(
+            function* () {
+                const samples = Stream.concat(Stream.succeed({ _tag: 'Indeterminate' as const }), Stream.never);
+                const { root } = yield* TestApp.headless(OpenTuiPlay.make(TuiProgress, { samples }), STAGE);
+                root.root.send({ _tag: 'Measured', metrics: { cells: 8, frame: Option.some(Duration.millis(100)), widthMethod: 'unicode' } });
+                const first = root.root.text();
+                yield* TestClock.adjust(Duration.seconds(3));
+                assert.strictEqual(root.root.text(), first);
+            },
+            Effect.provideService(TerminalCapabilities.TerminalCapabilities, { canColor: true, canAnimate: false, canPrompt: true }),
+        ),
+    );
+
+    it.effect(
+        'starts over with the samples of the next job, and hears no more of the last one',
         Effect.fnUntraced(function* () {
-            const samples = Stream.concat(Stream.succeed({ _tag: 'Indeterminate' as const, valueText: 'Scanning' }), Stream.never);
-            const { root } = yield* headlessApp(OpenTuiPlay.make(TuiProgress, { samples }), STAGE);
-            root.root.send({ _tag: 'Measured', metrics: { cells: 8, frame: Option.some(Duration.millis(100)), widthMethod: 'unicode' } });
-            yield* root.expect(Locator.text('Scanning')).toExist();
-            const frames = yield* Effect.forEach([0, 99, 1, 100, 100, 100], (millis) => TestClock.adjust(Duration.millis(millis)).pipe(Effect.map(() => root.root.text())));
-            assert.deepStrictEqual(
-                frames,
-                ['░████░░░', '░████░░░', '░░████░░', '░░░████░', '░░░░████', '░░░████░'].map((bar) => `${bar}Scanning`),
-            );
+            const late = yield* Deferred.make<ReturnType<typeof tenths>>();
+            const { root } = yield* TestApp.headless(OpenTuiPlay.make(TuiProgress, { samples: Stream.concat(Stream.succeed(tenths(7)), Stream.fromEffect(Deferred.await(late))) }), STAGE);
+            yield* root.expect(Locator.text('70%')).toExist();
+            root.root.setProps({ samples: Stream.concat(Stream.succeed(tenths(2)), Stream.never) });
+            yield* root.expect(Locator.text('20%')).toExist();
+            yield* Deferred.succeed(late, tenths(9));
+            yield* TestClock.adjust(Duration.seconds(1));
+            yield* root.expect(Locator.text('20%')).toExist();
         }),
     );
 });

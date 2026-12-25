@@ -1,47 +1,47 @@
 import { OpenTui } from '@effect/ui-opentui';
 import { OpenTuiPlay } from '@effect/ui-opentui/testing';
 import { assert, describe, it } from '@effect/vitest';
-import { createTestKeymap } from '@opentui/keymap/testing';
 import { TuiKeymap } from '@rasm/tui/keymap';
-import { Array, Chunk, Context, Effect, Formatter, Function, Layer, MutableRef, Schema, String } from 'effect';
+import { TuiOverlay } from '@rasm/tui/overlay';
+import { Array, Effect, Fiber, Formatter, Function, Option, Schema, String } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import { TestConsole } from 'effect/testing';
-import { Locator } from 'effect/ui/testing';
-import { headlessApp } from '#/headless-app';
+import { TestApp } from '#/test-app';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const STAGE = { width: 60, height: 18 };
+const PRIORITIES = ['override', 'default', 'fallback'] as const;
 
-const Counter = OpenTui.component({ name: 'KeyCounter', model: Schema.Int, message: Schema.Int }).make({ init: () => 0, update: (_, value) => value, subscriptions: ({ model }) => [TuiKeymap.subscribe([{ on: 'next', title: 'Advance', message: model + 1 }])], view: (h, count) => h.text(`Count: ${count}`) });
-
-const setup = Effect.fnUntraced(function* (options: Pick<Parameters<typeof TuiKeymap.make>[0], 'bindings' | 'leader'> = {}) {
-    const context = yield* Layer.build(AtomRegistry.layer);
-    const registry = Context.get(context, AtomRegistry.AtomRegistry);
-    const { keymap, host } = yield* Effect.acquireRelease(
-        Effect.sync(() => createTestKeymap({ defaultKeys: true, metadata: { primaryModifier: 'ctrl' } })),
-        (opened) => Effect.sync(() => opened.cleanup()),
-    );
-    const keys = yield* TuiKeymap.make({ ...options, keymap }).pipe(Effect.provideContext(context));
-    const fired = MutableRef.make(Chunk.empty<string>());
-    return {
-        keys,
-        host,
-        registry,
-        record: (name: string) => () => {
-            MutableRef.update(fired, Chunk.append(name));
-            return true;
-        },
-        calls: () => fired.pipe(MutableRef.get, Chunk.toReadonlyArray),
-        register: (scope: number, shortcuts: Parameters<typeof keys.register>[0]['shortcuts'], priority?: Parameters<typeof keys.register>[0]['priority']) =>
-            Effect.acquireRelease(
-                Effect.sync(() => keys.register({ scope, priority, shortcuts })),
-                (detach) => Effect.sync(detach),
-            ),
-    };
+const Shortcut = Schema.Struct({
+    on: Schema.Union([Schema.Literals(['accept', 'toggle', 'dismiss', 'up', 'down']), Schema.Struct({ key: Schema.String })]),
+    message: Schema.String,
+    title: Schema.optional(Schema.String),
+    priority: Schema.Literals(PRIORITIES).pipe(Schema.withConstructorDefault(Effect.succeed('default'))),
 });
 
-const binding = (key: string, run: () => boolean, title?: string) => ({ on: { key }, title, run });
+const Bound = OpenTui.component({ name: 'Bound', props: Schema.Struct({ shortcuts: Schema.Array(Shortcut), editing: Schema.optional(Schema.Boolean) }), model: Schema.String, message: Schema.String, events: Schema.String }).make({
+    init: () => '',
+    update: ($, message) => (message.startsWith('typed ') ? message.slice(6) : $.emit(message)),
+    subscriptions: ({ props }) =>
+        PRIORITIES.map((level) =>
+            TuiKeymap.subscribe(
+                props.shortcuts.filter(({ priority }) => priority === level),
+                level,
+            ),
+        ),
+    view: (h, text) =>
+        h.box.children(
+            h.input
+                .style({ width: 12 })
+                .focused(h.props.editing === true)
+                .value(text)
+                .on('input', ({ value }) => `typed ${value}`),
+        ),
+});
+
+const bind = (key: string, message: string, options: Partial<Pick<typeof Shortcut.Type, 'title' | 'priority'>> = {}) => Shortcut.make({ on: { key }, message, ...options });
+
+const hints = AtomRegistry.AtomRegistry.useSync((registry) => registry.get(TuiKeymap.shared.hints.atom));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -60,118 +60,110 @@ describe('TuiKeymap', () => {
         ]);
     });
 
-    it.effect(
-        'sends the latest message of a subscription on the keys an action is given',
-        Effect.fnUntraced(function* () {
-            const play = yield* headlessApp(OpenTuiPlay.make(Counter, {}), { ...STAGE, bindings: { next: 'ctrl+n' } });
-            yield* play.root.expect(Locator.text('Count: 0')).toExist();
-            yield* play.press('ctrl+n');
-            yield* play.root.expect(Locator.text('Count: 1')).toExist();
-            yield* play.press('ctrl+n');
-            yield* play.root.expect(Locator.text('Count: 2')).toExist();
-        }),
-    );
-
-    it.effect(
+    it.live(
         'takes the keys a user gives an action, and none where the user turns it off',
         Effect.fnUntraced(function* () {
-            const { keys, host, register, record, calls } = yield* setup({ leader: { trigger: 'ctrl+x' }, bindings: { accept: ['<leader>s', 'f2'], toggle: false } });
-            yield* register(0, [
-                { on: 'accept', run: record('accept') },
-                { on: 'toggle', run: record('toggle') },
-            ]);
-            host.press('return');
-            host.press('space');
-            assert.deepStrictEqual(calls(), []);
-            host.press('x', { ctrl: true });
-            host.press('s');
-            host.press('f2');
-            assert.deepStrictEqual(calls(), ['accept', 'accept']);
-            assert.strictEqual(keys.format('accept'), 'ctrl+x s, f2');
+            const shortcuts = [Shortcut.make({ on: 'accept', message: 'accept' }), Shortcut.make({ on: 'toggle', message: 'toggle' })];
+            const { press, provide, emitted } = yield* TestApp.rendered(Bound, { shortcuts }, { leader: { trigger: 'ctrl+x' }, bindings: { accept: ['<leader>s', 'alt+f2'], toggle: false } });
+            yield* press('return space ctrl+x s alt+f2');
+            assert.deepStrictEqual(emitted(), ['accept', 'accept']);
+            assert.deepStrictEqual(yield* provide(TuiKeymap.keys('accept')), ['ctrl+x s', 'alt+f2']);
+            assert.strictEqual(yield* provide(TuiKeymap.format('accept')), 'ctrl+x s, alt+f2');
         }),
     );
 
     it.effect(
         'logs a key it cannot read and keeps the others',
         Effect.fnUntraced(function* () {
-            const { host, register, record, calls } = yield* setup({ bindings: { accept: ['<unknown>s', 'f2'] } });
-            yield* register(0, [{ on: 'accept', run: record('accept') }]);
-            host.press('f2');
-            yield* Effect.yieldNow;
-            assert.deepStrictEqual(calls(), ['accept']);
+            const { root, press } = yield* TestApp.headless(OpenTuiPlay.make(Bound, { shortcuts: [Shortcut.make({ on: 'accept', message: 'accept' })] }), { bindings: { accept: ['<unknown>s', 'f2'] } });
+            yield* press('f2');
+            assert.deepStrictEqual(root.root.emitted, ['accept']);
             assert.include(Formatter.format(yield* TestConsole.logLines), '<unknown>');
         }),
     );
 
-    it.effect(
-        'leaves printable keys and chords to an editor while typing, and keeps modified and control keys',
+    it.live(
+        'leaves printable keys, chords and the keys that move a cursor to a focused editor, and takes all of them once it blurs',
         Effect.fnUntraced(function* () {
-            const { host, register, registry, record, calls } = yield* setup();
-            yield* register(0, [binding('a', record('a')), binding('space', record('space')), binding('gg', record('gg')), binding('ctrl+b', record('ctrl+b')), binding('escape', record('escape'))]);
-            assert.isTrue(host.press('a').defaultPrevented);
-            assert.isTrue(host.press('space').defaultPrevented);
-            registry.set(TuiKeymap.typing, true);
-            assert.isFalse(host.press('a').defaultPrevented);
-            assert.isFalse(host.press('space').defaultPrevented);
-            assert.isFalse(host.press('g').defaultPrevented);
-            assert.isFalse(host.press('g').defaultPrevented);
-            assert.isTrue(host.press('b', { ctrl: true }).defaultPrevented);
-            assert.isTrue(host.press('escape').defaultPrevented);
-            registry.set(TuiKeymap.typing, false);
-            assert.isTrue(host.press('a').defaultPrevented);
-            assert.isTrue(host.press('g').defaultPrevented);
-            assert.isTrue(host.press('g').defaultPrevented);
-            assert.deepStrictEqual(calls(), ['a', 'space', 'ctrl+b', 'escape', 'a', 'gg']);
+            const keys = ['a', 'space', 'gg', 'home', 'delete', 'ctrl+b', 'ctrl+home', 'escape', 'kpenter'];
+            const shortcuts = keys.map((key) => bind(key, key));
+            const { root, press, type, frame, emitted } = yield* TestApp.rendered(Bound, { shortcuts, editing: true }, { width: 30, height: 2 });
+            yield* type('a gg');
+            yield* press('home');
+            yield* type('x');
+            yield* press('delete ctrl+b ctrl+home escape kpenter');
+            assert.strictEqual(yield* frame, 'x gg');
+            assert.deepStrictEqual(emitted(), ['ctrl+b', 'ctrl+home', 'escape', 'kpenter']);
+            root.setProps({ shortcuts, editing: false });
+            yield* frame;
+            yield* press('a space g g home delete');
+            assert.strictEqual(yield* frame, 'x gg');
+            assert.deepStrictEqual(emitted().slice(4), ['a', 'space', 'gg', 'home', 'delete']);
         }),
     );
 
     it.effect(
-        'runs the highest priority of the topmost scope, and the next one once it detaches',
+        'runs the strongest binding of a key, the next once that goes, and those of an open dialog alone',
         Effect.fnUntraced(function* () {
-            const { host, register, record, calls } = yield* setup();
-            const above = yield* register(4, [binding('x', record('fallback above'))], 'fallback');
-            const detached = yield* register(0, [binding('x', record('override'))], 'override');
-            yield* register(0, [binding('x', record('default'))]);
-            yield* register(Infinity, [binding('x', record('notification'))], 'fallback');
-            host.press('x');
-            above();
-            host.press('x');
-            detached();
-            host.press('x');
-            assert.deepStrictEqual(calls(), ['fallback above', 'override', 'default']);
+            const layers = PRIORITIES.map((priority) => bind('x', priority, { priority }));
+            const { root, press, provide } = yield* TestApp.headless(OpenTuiPlay.make(Bound, { shortcuts: layers }));
+            yield* press('x');
+            root.root.setProps({ shortcuts: layers.slice(1) });
+            yield* press('x');
+            root.root.setProps({ shortcuts: [...layers.slice(2), bind('y', 'beneath')] });
+            yield* press('x');
+            const answer = yield* provide(TuiOverlay.use(({ open }) => open({ content: Bound, props: { shortcuts: [bind('x', 'dialog', { priority: 'fallback' })] }, resolve: Option.some })).pipe(Effect.forkChild({ startImmediately: true })));
+            yield* press('y x');
+            assert.strictEqual(yield* Fiber.join(answer), 'dialog');
+            yield* press('y');
+            assert.deepStrictEqual(root.root.emitted, ['override', 'default', 'fallback', 'beneath']);
         }),
     );
 
     it.effect(
-        'titles a prefix with every action behind it, leaves untitled keys out, and steps back on Backspace and Escape',
+        "keeps its hints in the order they were declared, one per title with every key, those of an action last and in its host's words",
         Effect.fnUntraced(function* () {
-            const { host, register, registry, record, calls } = yield* setup();
-            yield* register(0, [binding('ctrl+k ctrl+s', record('save'), 'Save'), binding('ctrl+k ctrl+o', record('open'), 'Open'), binding('ctrl+k ctrl+d', record('duplicate'), 'Save'), binding('q', record('quiet'))]);
-            yield* register(0, [binding('ctrl+k ctrl+s', record('shadowed'), 'Shadowed')], 'fallback');
-            const idle = { active: [{ keys: 'ctrl+k', title: 'Save/Open', continues: true }], pending: '' };
-            assert.deepStrictEqual(registry.get(TuiKeymap.hints), idle);
-            host.press('k', { ctrl: true });
-            const { active, pending } = registry.get(TuiKeymap.hints);
-            assert.strictEqual(pending, 'ctrl+k');
-            assert.sameDeepMembers(
-                [...active],
-                [
-                    { keys: 'ctrl+s', title: 'Save', continues: false },
-                    { keys: 'ctrl+o', title: 'Open', continues: false },
-                    { keys: 'ctrl+d', title: 'Save', continues: false },
+            const shortcuts = [
+                Shortcut.make({ on: 'down', message: 'down' }),
+                Shortcut.make({ on: 'dismiss', message: 'dismiss' }),
+                Shortcut.make({ on: 'up', message: 'up' }),
+                bind('ctrl+k ctrl+s', 'save', { title: 'Save' }),
+                bind('ctrl+k ctrl+o', 'open', { title: 'Open' }),
+                bind('ctrl+k alt+s', 'save', { title: 'Save' }),
+                bind('ctrl+b', 'files', { title: 'Files' }),
+                bind('q', 'quiet'),
+                bind('ctrl+k ctrl+s', 'shadowed', { title: 'Shadowed', priority: 'fallback' }),
+            ];
+            const { root, press, provide, frame, emitted } = yield* TestApp.rendered(Bound, { shortcuts }, { titles: { dismiss: 'Schließen', up: undefined } });
+            const idle = {
+                active: [
+                    { keys: ['ctrl+k'], title: 'Save/Open', continues: true },
+                    { keys: ['ctrl+b'], title: 'Files', continues: false },
+                    { keys: ['escape'], title: 'Schließen', continues: false },
+                    { keys: ['down', 'j'], title: 'Down', continues: false },
                 ],
-            );
-            host.press('escape');
-            assert.deepStrictEqual(registry.get(TuiKeymap.hints), idle);
-            host.press('k', { ctrl: true });
-            host.press('backspace');
-            assert.deepStrictEqual(registry.get(TuiKeymap.hints), idle);
-            host.press('s', { ctrl: true });
-            assert.deepStrictEqual(calls(), []);
-            host.press('k', { ctrl: true });
-            host.press('s', { ctrl: true });
-            assert.deepStrictEqual(calls(), ['save']);
-            assert.deepStrictEqual(registry.get(TuiKeymap.hints), idle);
+                pending: [],
+            };
+            assert.deepStrictEqual(yield* provide(hints), idle);
+            root.setProps({ shortcuts: shortcuts.map((shortcut) => ({ ...shortcut, title: shortcut.title === 'Save' ? 'Store' : shortcut.title })) });
+            root.setProps({ shortcuts });
+            yield* frame;
+            assert.deepStrictEqual(yield* provide(hints), idle);
+            yield* press('ctrl+k');
+            assert.deepStrictEqual(yield* provide(hints), {
+                active: [
+                    { keys: ['ctrl+s', 'alt+s'], title: 'Save', continues: false },
+                    { keys: ['ctrl+o'], title: 'Open', continues: false },
+                ],
+                pending: ['ctrl+k'],
+            });
+            yield* press('escape');
+            assert.deepStrictEqual(yield* provide(hints), idle);
+            yield* press('ctrl+k backspace ctrl+s');
+            assert.deepStrictEqual(emitted(), []);
+            yield* press('ctrl+k ctrl+s');
+            assert.deepStrictEqual(emitted(), ['save']);
+            assert.deepStrictEqual(yield* provide(hints), idle);
         }),
     );
 });

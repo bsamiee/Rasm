@@ -3,11 +3,10 @@ import { OpenTuiPlay } from '@effect/ui-opentui/testing';
 import { assert, describe, it } from '@effect/vitest';
 import { TuiKeymap } from '@rasm/tui/keymap';
 import { TuiToasts } from '@rasm/tui/overlays/toasts';
-import { Deferred, Duration, Effect, Fiber, Schema } from 'effect';
+import { Cause, Deferred, Duration, Effect, Fiber, Schema } from 'effect';
 import { TestClock } from 'effect/testing';
 import { Locator } from 'effect/ui/testing';
-import { headlessApp } from '#/headless-app';
-import { renderedApp } from '#/rendered-app';
+import { TestApp } from '#/test-app';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -28,7 +27,7 @@ describe('TuiToasts', () => {
     it.live(
         'draws toasts in the lower right corner, a description under its title, and closes one on a click and the newest on Escape',
         Effect.fnUntraced(function* () {
-            const { provide, setup, frame, act, press } = yield* renderedApp(App, {}, STAGE);
+            const { provide, setup, frame, act, press } = yield* TestApp.rendered(App, {}, STAGE);
             yield* provide(add({ title: 'Loaded', description: '12 files' }));
             yield* provide(add({ title: 'Saved', tone: 'success' }));
             const rows = (yield* Effect.promise(() => setup.waitForFrame((drawn) => drawn.includes('Loaded') && drawn.includes('Saved')))).split('\n');
@@ -50,7 +49,7 @@ describe('TuiToasts', () => {
     it.effect(
         'shows the newest toasts up to its limit, replaces one in place, and reveals the next on a click',
         Effect.fnUntraced(function* () {
-            const { overlay, provide } = yield* headlessApp(OpenTuiPlay.make(App, {}), STAGE);
+            const { overlay, provide } = yield* TestApp.headless(OpenTuiPlay.make(App, {}), STAGE);
             yield* provide(add({ title: 'Index opened' }));
             const id = yield* provide(add({ title: 'Partial import', tone: 'warning' }));
             yield* provide(add({ title: 'Export complete' }));
@@ -69,7 +68,7 @@ describe('TuiToasts', () => {
     it.effect(
         'leaves Escape to content that claims it',
         Effect.fnUntraced(function* () {
-            const { root, overlay, provide, press } = yield* headlessApp(OpenTuiPlay.make(App, { claims: true }), STAGE);
+            const { root, overlay, provide, press } = yield* TestApp.headless(OpenTuiPlay.make(App, { claims: true }), STAGE);
             yield* provide(add({ title: 'Kept notice' }));
             yield* press('escape');
             yield* root.expect(Locator.text('claimed:1')).toExist();
@@ -78,32 +77,51 @@ describe('TuiToasts', () => {
     );
 
     it.effect(
-        'removes a toast once its duration passes since its last change, and keeps one without a duration',
+        'removes each toast once its duration passes since its last change, drawn or waiting behind newer ones, and keeps one without',
         Effect.fnUntraced(function* () {
-            const { overlay, provide } = yield* headlessApp(OpenTuiPlay.make(App, {}), STAGE);
-            yield* provide(add({ title: 'Needs attention' }));
+            const { overlay, provide } = yield* TestApp.headless(OpenTuiPlay.make(App, {}), STAGE);
+            const drawn = () => ['Lasting', 'Saving', 'Saved', 'First', 'Second', 'Third'].filter((title) => overlay.root.all(Locator.text(title)).length > 0);
+            yield* provide(add({ title: 'Lasting' }));
+            yield* provide(Effect.forEach(['First', 'Second', 'Third'], (title) => add({ title, duration: '2 seconds' }), { discard: true }));
             yield* provide(add({ id: 'timed', title: 'Saving', duration: '2 seconds' }));
             yield* overlay.expect(Locator.text('Saving')).toExist();
+            assert.deepStrictEqual(drawn(), ['Saving', 'Third']);
             yield* TestClock.adjust(Duration.millis(1500));
-            yield* provide(add({ id: 'timed', title: 'Completed', duration: '2 seconds' }));
-            yield* overlay.expect(Locator.text('Completed')).toExist();
-            yield* TestClock.adjust(Duration.millis(1999));
-            yield* overlay.expect(Locator.text('Completed')).toExist();
+            yield* provide(add({ id: 'timed', title: 'Saved', duration: '2 seconds' }));
+            yield* TestClock.adjust(Duration.millis(500));
+            yield* overlay.expect(Locator.text('Lasting')).toExist();
+            assert.deepStrictEqual(drawn(), ['Lasting', 'Saved']);
+            yield* TestClock.adjust(Duration.millis(1499));
+            assert.deepStrictEqual(drawn(), ['Lasting', 'Saved']);
             yield* TestClock.adjust(Duration.millis(1));
-            yield* overlay.expect(Locator.text('Completed')).toBeAbsent();
-            yield* overlay.expect(Locator.text('Needs attention')).toExist();
+            yield* overlay.expect(Locator.text('Saved')).toBeAbsent();
+            yield* provide(add({ id: 'timed', title: 'Saving' }));
+            yield* TestClock.adjust(Duration.minutes(1));
+            yield* overlay.expect(Locator.text('Saving')).toExist();
         }),
     );
 
     it.effect.each([
-        { name: 'its value', finish: (done: Deferred.Deferred<number, string>) => Deferred.succeed(done, 3), shown: 'Exported 3' },
-        { name: 'its error', finish: (done: Deferred.Deferred<number, string>) => Deferred.fail(done, 'disk full'), shown: 'Failed: disk full' },
+        { name: 'its value', finish: (done: Deferred.Deferred<number, Error>) => Deferred.succeed(done, 3), shown: 'Exported 3' },
+        { name: 'its error', finish: (done: Deferred.Deferred<number, Error>) => Deferred.fail(done, new Error('disk full')), shown: 'Failed: disk full' },
+        { name: 'its crash', finish: (done: Deferred.Deferred<number, Error>) => Deferred.die(done, new Error('out of memory')), shown: 'Failed: out of memory' },
     ])(
         'follows an effect from its start to $name in one toast',
         Effect.fnUntraced(function* ({ finish, shown }) {
-            const { overlay, provide } = yield* headlessApp(OpenTuiPlay.make(App, {}), STAGE);
-            const done = yield* Deferred.make<number, string>();
-            const tracked = Deferred.await(done).pipe(TuiToasts.track({ loading: { title: 'Exporting' }, success: (count) => ({ title: `Exported ${count}` }), failure: (error) => ({ title: `Failed: ${error}`, tone: 'danger' }) }));
+            const { overlay, provide } = yield* TestApp.headless(OpenTuiPlay.make(App, {}), STAGE);
+            const done = yield* Deferred.make<number, Error>();
+            const tracked = Deferred.await(done).pipe(
+                TuiToasts.track({
+                    loading: { title: 'Exporting' },
+                    success: (count) => ({ title: `Exported ${count}` }),
+                    failure: (cause) => ({
+                        title: `Failed: ${Cause.prettyErrors(cause)
+                            .map(({ message }) => message)
+                            .join(', ')}`,
+                        tone: 'danger',
+                    }),
+                }),
+            );
             const running = yield* provide(Effect.forkChild(tracked, { startImmediately: true }));
             yield* overlay.expect(Locator.text('Exporting')).toExist();
             yield* finish(done);
@@ -116,7 +134,7 @@ describe('TuiToasts', () => {
     it.effect(
         'closes the toast of an effect that is interrupted',
         Effect.fnUntraced(function* () {
-            const { overlay, provide } = yield* headlessApp(OpenTuiPlay.make(App, {}), STAGE);
+            const { overlay, provide } = yield* TestApp.headless(OpenTuiPlay.make(App, {}), STAGE);
             const running = yield* provide(Effect.never.pipe(TuiToasts.track({ loading: { title: 'Exporting' }, success: () => ({ title: 'Exported' }), failure: () => ({ title: 'Failed' }) }), Effect.forkChild({ startImmediately: true })));
             yield* overlay.expect(Locator.text('Exporting')).toExist();
             yield* Fiber.interrupt(running);

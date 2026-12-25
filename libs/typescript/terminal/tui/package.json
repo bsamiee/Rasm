@@ -20,6 +20,7 @@
         "./overlays/open-command-palette": "./overlays/open-command-palette.ts",
         "./overlays/question": "./overlays/question.ts",
         "./overlays/toasts": "./overlays/toasts.ts",
+        "./screen": "./screen.ts",
         "./theme": "./theme.ts",
         "./widgets/define-app-shell": "./widgets/define-app-shell.ts",
         "./widgets/define-form": "./widgets/define-form.ts",

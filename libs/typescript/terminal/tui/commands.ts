@@ -1,6 +1,7 @@
-import { Array, Data, Effect, FiberMap, Layer, Option, Record, ScopedRef, Stream } from 'effect';
+import { Array, Data, Effect, FiberMap, Layer, Option, Record, Schema, ScopedRef, Stream } from 'effect';
 import { Atom, AtomRegistry } from 'effect/reactivity';
-import type { Subscription } from 'effect/ui';
+import { type Subscription, UiAtom } from 'effect/ui';
+import { Keyboard } from '#/keyboard';
 import { TuiKeymap } from '#/keymap';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -10,7 +11,7 @@ interface Declaration {
     readonly description?: string | undefined;
     readonly group?: string | undefined;
     readonly keywords?: readonly string[] | undefined;
-    readonly shortcuts?: readonly string[] | undefined;
+    readonly shortcuts?: readonly (string | { readonly action: Extract<Parameters<typeof TuiKeymap.keys>[0], string> })[] | undefined;
     readonly recorded?: boolean | undefined;
     readonly searchable?: boolean | undefined;
 }
@@ -22,7 +23,7 @@ interface State {
 }
 
 class TuiCommands<const Name extends string> extends Data.Class<{ readonly prefix: string; readonly table: Record.ReadonlyRecord<Name, Declaration> }> {
-    static readonly shared = TuiKeymap.shared.commands;
+    static readonly shared = UiAtom.share(Keyboard.commands, { name: 'Commands', schema: Schema.Array(Keyboard.Command) });
 
     static readonly run = (id: string) => TuiKeymap.useSync((keymap) => keymap.run(id));
 
@@ -45,7 +46,7 @@ class TuiCommands<const Name extends string> extends Data.Class<{ readonly prefi
 
     handle<const Handlers extends Partial<Record.ReadonlyRecord<Name, State & { readonly message: unknown }>>>(handlers: Handlers & Record.ReadonlyRecord<Exclude<keyof Handlers & string, Name>, never>): Subscription.Subscription<NonNullable<Handlers[keyof Handlers & Name]>['message'], TuiKeymap> {
         const states: Record.ReadonlyRecord<string, State & { readonly message: NonNullable<Handlers[keyof Handlers & Name]>['message'] }> = handlers;
-        return TuiKeymap.attach(`@rasm/tui/Commands/${this.prefix}`, states, (run) => ({ commands: this.#declared(states, run) }));
+        return Keyboard.attach(TuiKeymap, `@rasm/tui/Commands/${this.prefix}`, states, (run) => ({ commands: this.#declared(states, run) }));
     }
 
     layer<R>(handlers: Partial<Record.ReadonlyRecord<Name, { readonly state?: State | Atom.Atom<State> | undefined; readonly run: Effect.Effect<unknown, never, R> }>>): Layer.Layer<never, never, TuiKeymap | AtomRegistry.AtomRegistry | R> {
@@ -55,21 +56,26 @@ class TuiCommands<const Name extends string> extends Data.Class<{ readonly prefi
         return Layer.effectDiscard(
             Effect.gen({ self: this }, function* () {
                 const keymap = yield* TuiKeymap;
+                const scope = yield* Keyboard.Scope;
                 const registry = yield* AtomRegistry.AtomRegistry;
                 const fork = yield* FiberMap.makeRuntime<R, string>();
                 const start = (name: string) => () => {
                     Array.fromNullishOr(effects[name]).forEach(({ run }) => {
-                        fork(name, run, { onlyIfMissing: true });
+                        fork(
+                            name,
+                            Effect.tapDefect(run, (defect) => Effect.logError(defect).pipe(Effect.annotateLogs('command', `${this.prefix}/${name}`))),
+                            { onlyIfMissing: true },
+                        );
                     });
                     return true;
                 };
                 const register = Effect.acquireRelease(
-                    Effect.sync(() => keymap.register({ commands: this.#declared(registry.get(states), start) })),
+                    Effect.sync(() => keymap.register({ scope, commands: this.#declared(registry.get(states), start) })),
                     (detach) => Effect.sync(detach),
                 );
-                const held = yield* ScopedRef.fromAcquire(register);
+                const registered = yield* ScopedRef.fromAcquire(register);
                 yield* AtomRegistry.toStream(registry, states).pipe(
-                    Stream.runForEach(() => ScopedRef.set(held, register)),
+                    Stream.runForEach(() => ScopedRef.set(registered, register)),
                     Effect.forkScoped({ startImmediately: true }),
                 );
             }),

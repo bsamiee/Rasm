@@ -3,7 +3,7 @@ import { ColorScheme } from '@rasm/color/theme/scheme';
 import { Array, Order, Schema } from 'effect';
 import { UiSchema, type View } from 'effect/ui';
 import { TuiKeymap } from '#/keymap';
-import { TuiOverlay } from '#/overlay';
+import { TuiScreen } from '#/screen';
 import { TuiTheme } from '#/theme';
 import { KeyHints } from '#/widgets/key-hints';
 
@@ -34,7 +34,7 @@ const defineAppShell = <const Names extends Array.NonEmptyReadonlyArray<string>>
         });
         return { all, shown, focused: shown.some(({ name }) => name === focus) ? focus : widest };
     };
-    return OpenTui.component({ name: 'AppShell', props: Props, model: Schema.Null, message: Event, events: Event, slots: [...names, 'header', 'status'], reads: { ...TuiTheme.reads, viewport: TuiOverlay.shared.viewport } }).make({
+    return OpenTui.component({ name: 'AppShell', props: Props, model: Schema.Null, message: Event, events: Event, slots: [...names, 'header', 'status'], reads: { ...TuiTheme.reads, viewport: TuiScreen.shared.viewport } }).make({
         init: () => null,
         update: ($, event) => $.emit(event),
         onPropsChange: (props) => {
@@ -69,7 +69,7 @@ const defineAppShell = <const Names extends Array.NonEmptyReadonlyArray<string>>
             return h.box.style({ flexDirection: 'column', ...viewport }).children(
                 h.box
                     .style(bar)
-                    .onMount(TuiOverlay.reserve({ side: 'top' }))
+                    .onMount(TuiScreen.reserve({ side: 'top' }))
                     .children(
                         h.box.style({ ...bars.stack('row', 'inset'), overflow: 'hidden' }).children(h.text.style({ ...bars.text('neutral-text', { bold: true }), ...line }).children(title), subtitle !== undefined && h.text.style({ ...bars.text('muted'), ...line }).children(subtitle)),
                         h.box.style({ flexShrink: 0 }).children(outlet('header')),
@@ -85,8 +85,8 @@ const defineAppShell = <const Names extends Array.NonEmptyReadonlyArray<string>>
                 ),
                 h.box
                     .style(bar)
-                    .onMount(TuiOverlay.reserve({ side: 'bottom' }))
-                    .children(h.box.style({ flexShrink: 0 }).children(outlet('status')), TuiTheme.Surface(h, { props: { ground }, view: () => KeyHints(h, {}) })),
+                    .onMount(TuiScreen.reserve({ side: 'bottom' }))
+                    .children(h.box.style({ flexShrink: 0 }).children(outlet('status')), TuiTheme.Surface(h, { props: { ground }, view: () => KeyHints(h, { props: { justifyContent: 'flex-end' } }) })),
             );
         },
     });

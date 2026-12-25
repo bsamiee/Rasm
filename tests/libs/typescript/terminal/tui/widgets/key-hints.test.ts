@@ -1,65 +1,58 @@
 import { OpenTui } from '@effect/ui-opentui';
-import { OpenTuiPlay } from '@effect/ui-opentui/testing';
 import { assert, describe, it } from '@effect/vitest';
-import { assertTrue } from '@effect/vitest/utils';
-import { RGBA } from '@opentui/core';
 import { TuiKeymap } from '@rasm/tui/keymap';
 import { KeyHints } from '@rasm/tui/widgets/key-hints';
-import { Effect, Schema } from 'effect';
-import { UiSchema } from 'effect/ui';
-import { Locator } from 'effect/ui/testing';
-import { headlessApp } from '#/headless-app';
-import { renderedApp } from '#/rendered-app';
+import { Array, Effect, Schema } from 'effect';
+import { TestApp } from '#/test-app';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const STAGE = { width: 100, height: 24, theme: { depth: 24 } } as const;
+const CHORDS = Array.map([...'abcdefghijklmn'], (key, index) => ({ on: { key: `ctrl+k ${key}` }, title: `Tool ${index}`, message: null }));
 
-const HintEvent = UiSchema.TaggedEnum({ Saved: {}, Cancelled: {} });
-
-const HintCase = OpenTui.component({ name: 'HintCase', model: Schema.Null, message: HintEvent, events: HintEvent }).make({
+const Bar = OpenTui.component({ name: 'Bar', props: Schema.Struct({ full: Schema.optional(Schema.Boolean) }), model: Schema.Null, message: Schema.Null }).make({
     init: () => null,
-    update: ($, event) => $.emit(event),
-    subscriptions: () => [
-        TuiKeymap.subscribe([
-            { on: { key: 'ctrl+k ctrl+s' }, title: 'Save project', message: HintEvent.Saved() },
-            { on: { key: 'ctrl+x' }, title: 'Cancel project', message: HintEvent.Cancelled() },
-        ]),
-    ],
-    view: (h) => h.box.style({ flexDirection: 'row', gap: 1 }).children(h.text.style({ flexShrink: 0 }).children('Ready'), KeyHints(h, {})),
+    update: ($) => $.model,
+    subscriptions: () => [TuiKeymap.subscribe([{ on: { key: 'ctrl+b' }, title: 'Files', message: null }, { on: { key: 'ctrl+f' }, title: 'Find', message: null }, { on: 'accept', title: 'Open', message: null }, { on: 'down', title: 'Next file', message: null }, ...CHORDS])],
+    view: (h) => h.box.style({ flexDirection: 'row', gap: 1 }).children(h.text.style({ flexShrink: 0 }).children('Ready'), KeyHints(h, { props: { full: h.props.full } })),
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('KeyHints', () => {
-    it.effect(
-        'distinguishes key prefixes from actions and restores idle hints after cancellation or completion',
+    it.live(
+        'draws whole hints as far as its line reaches and says that there are more, through a resize',
         Effect.fnUntraced(function* () {
-            const { root, press } = yield* headlessApp(OpenTuiPlay.make(HintCase, {}), STAGE);
-            const texts = () => root.root.all(Locator.tag('text')).map(Locator.textOf).slice(1);
-            const idle = ['ctrl+k Save project', 'ctrl+x Cancel project'];
-            assert.deepStrictEqual(texts(), idle);
-            const [prefix, action] = root.root.all(Locator.tag('span')).map(({ props }) => props?.['fg']);
-            assertTrue(prefix instanceof RGBA && action instanceof RGBA);
-            assert.isFalse(prefix.equals(action));
-            yield* press('ctrl+k');
-            assert.deepStrictEqual(texts(), ['ctrl+k', 'ctrl+s Save project']);
-            yield* press('escape');
-            assert.deepStrictEqual(texts(), idle);
-            assert.deepStrictEqual(root.root.emitted, []);
-            yield* press('ctrl+k');
-            yield* press('ctrl+s');
-            assert.deepStrictEqual(texts(), idle);
-            yield* press('ctrl+x');
-            assert.deepStrictEqual(root.root.emitted, [HintEvent.Saved(), HintEvent.Cancelled()]);
+            const { frame, act, setup } = yield* TestApp.rendered(Bar, {}, { width: 48, height: 4 });
+            assert.strictEqual(yield* frame, 'Ready ctrl+b Files  ctrl+f Find  enter Open  …');
+            yield* act(() => setup.resize(36, 4));
+            assert.strictEqual(yield* frame, 'Ready ctrl+b Files  ctrl+f Find  …');
+            yield* act(() => setup.resize(48, 4));
+            assert.strictEqual(yield* frame, 'Ready ctrl+b Files  ctrl+f Find  enter Open  …');
         }),
     );
 
     it.live(
-        'draws the hints its line has room for beside other text, and no part of the next',
+        'lists every key behind a prefix over as many lines as it takes, and one line again after it',
         Effect.fnUntraced(function* () {
-            const { frame } = yield* renderedApp(HintCase, {}, { ...STAGE, width: 40, height: 2 });
-            assert.strictEqual((yield* frame).trim(), 'Ready ctrl+k Save project');
+            const { frame, press } = yield* TestApp.rendered(Bar, {}, { width: 60, height: 6 });
+            const idle = yield* frame;
+            yield* press('ctrl+k');
+            const drawn = yield* frame;
+            assert.include(drawn, 'ctrl+k');
+            assert.deepStrictEqual(
+                CHORDS.filter(({ title }) => !drawn.includes(title)),
+                [],
+            );
+            yield* press('escape');
+            assert.strictEqual(yield* frame, idle);
+        }),
+    );
+
+    it.live(
+        'names every key of an action in its full form',
+        Effect.fnUntraced(function* () {
+            const { frame } = yield* TestApp.rendered(Bar, { full: true }, { width: 60, height: 6 });
+            assert.include(yield* frame, 'down, j Next file');
         }),
     );
 });
