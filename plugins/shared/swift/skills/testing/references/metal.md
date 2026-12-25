@@ -43,7 +43,7 @@ extension Trait where Self == MetalDevice {
 
 ## [02]-[DISPATCH]
 
-One helper owns upload, residency, completion, and readback, so every kernel and pass takes one line per test:
+One helper owns upload, residency, completion, and readback, so every kernel and pass takes one line per test, and a timer ends the run once a command passes its limit:
 
 ```swift
 struct GPU {
@@ -59,7 +59,10 @@ struct GPU {
         try #require(values.withUnsafeBytes { bytes in unsafe bytes.baseAddress.flatMap { unsafe device.makeBuffer(bytes: $0, length: bytes.count) } })
     }
 
-    func submit(_ buffers: [any MTLBuffer], resident textures: [any MTLTexture] = [], encode: (any MTL4CommandBuffer, any MTL4ArgumentTable) throws -> Void) async throws {
+    func submit(
+        _ buffers: [any MTLBuffer], resident textures: [any MTLTexture] = [], within limit: DispatchTimeInterval = .seconds(10),
+        encode: (any MTL4CommandBuffer, any MTL4ArgumentTable) throws -> Void
+    ) async throws {
         let allocator = try #require(device.makeCommandAllocator()), commands = try #require(device.makeCommandBuffer())
         let layout = MTL4ArgumentTableDescriptor(), residency = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
         layout.maxBufferBindCount = buffers.count
@@ -75,7 +78,9 @@ struct GPU {
             defer { commands.endCommandBuffer() }
             try encode(commands, table)
         }
-        let options = MTL4CommitOptions()
+        let options = MTL4CommitOptions(), overdue = DispatchWorkItem { fatalError("GPU command passed its limit") }
+        defer { overdue.cancel() }
+        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + limit, execute: overdue)
         let failure = await withCheckedContinuation { finished in
             options.addFeedbackHandler { finished.resume(returning: $0.error.map(String.init(describing:))) }
             queue.commit([commands], options: options)
@@ -106,6 +111,7 @@ extension MTLBuffer {
 }
 ```
 
+- Commands that never end keep the whole desktop from drawing, and `.timeLimit` cancels a task and no command, so a dispatch timer ends the run
 - Buffers read before commit feedback arrives hold contents from before the dispatch or partial results
 - Feedback errors report a timeout, memory, or revoked access, while loads from a bad address return zero and stores vanish with no error
 - Buffers missing from the residency set can still read correctly, so shader validation alone finds them
@@ -135,6 +141,8 @@ Cases stand at each side of the thread execution width, and an output filled wit
 - `#pragma METAL fp contract(off)` above a kernel keeps its multiply and add apart, and its reference writes `a * b + c`
 - `sin` and its family differ from the C library in the last bits, so their tolerance is a multiple of `reference.ulp`
 - Threadgroup kernels take counts below, at, and above one group, and a reduction takes one whose last group is partial
+- Each limit on a loop takes equal output at the limit and at ten times it, and other output at 1, over a grid that finishes with no limit at all
+- Code answering a GPU fault takes an `NSError` chain built by hand (`IOGPUCommandQueueErrorDomain` under `MTL4CommandQueueErrorDomain`)
 
 ## [04]-[IMAGES]
 

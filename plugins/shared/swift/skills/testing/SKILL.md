@@ -116,7 +116,7 @@ extension Trait where Self == TemporaryFolder { static var temporaryFolder: Self
 - `.tags(.<tag>)` on a suite reaches its tests, which `swift test --filter tag:<tag>` selects
 - Socket paths hold 104 bytes, and a folder from `.itemReplacementDirectory` takes nearly all of them, so sockets stand in a short folder under `/tmp`
 - Listeners bind port 0 and yield the port they received into a stream their client reads first, as another case can take a port probed free
-- Scope test-owned child processes to the fixture. Await their exit before removing resources they use
+- Children of a case end before their fixture's resources go, and each waits on a pipe the runner holds, as a killed runner cleans nothing up
 
 ## [03]-[EXPECTATIONS]
 
@@ -246,6 +246,7 @@ Streams a test fills and finishes fix what asynchronous code reads and in which 
 - Callbacks arriving later yield into an `AsyncStream` a test reads, as a continuation nobody resumes outlasts cancellation and `.timeLimit`
 - `weak let reference = owner` beside a cleared `owner` proves no task or stream captured it, through `#expect(reference == nil)`
 - Services stand in `async let` beside their client, which cancels and awaits them as a test returns, and drops an error no `await` reads
+- Services that can fail run in one throwing group with their client, which takes the first end, as a client waits on a dead one to its time limit
 - `Task` cancelled in `defer` is not awaited, so it can still write to a folder its fixture removes
 - Functions reading a date take it as a value (`at now: Date`), and one suite tests the deadline a second before and at its limit
 - Locale, time zone, and calendar come from the machine, so functions take them and a test passes `en_US_POSIX` and a fixed zone
@@ -297,7 +298,8 @@ Exit tests run their body in a child process and judge how it ends, so a precond
 - Release builds trap in `precondition` with no text and keep the text of `fatalError`, so a test compares the exit and leaves the message unread
 - `observing: [\.standardErrorContent]` fills that field of its result, and an unlisted stream is empty
 - `SWIFT_BACKTRACE=enable=yes` makes each exit test's child write a crash report before it ends, which adds seconds per test
-- Throwing and optional initializers take ordinary tests, so exit tests cover a caller's broken promise alone
+- Recursion over outside data takes an exit test at a depth past a task's 512 KB stack and one over a cycle, as an overflow ends every other test
+- Throwing and optional initializers take ordinary tests, and exit tests cover a caller's broken promise or a process that must survive
 
 ## [09]-[RUNS]
 

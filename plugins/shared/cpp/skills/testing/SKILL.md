@@ -262,7 +262,8 @@ TEST_CASE("doubled values fill their range and leave both guards untouched", "[g
 - Expected values come from the definition or its inverse in `double` on the CPU, as a port of the shader's formula shares its mistakes
 - Failures on images name coordinate, variant, wanted value, and read value, as printed ranges hide where they differ
 - Private resources are copied to shared storage, and the copy completes, before the CPU reads them
-- Waits for `MTL4CommitFeedback` are bounded, and a nil `error` precedes every read
+- Waits for `MTL4CommitFeedback` are bounded and end the process at their limit, and a nil `error` precedes every read
+- Each limit on a loop takes equal output at the limit and at ten times it, over a grid that finishes with no limit at all
 - Feedback handlers retain the state they write and each resource of the commit, as a case ending at its deadline releases what the GPU still reads
 - Dependent passes and a resource reused by the next commit run in one case, as a missing barrier leaves stale data in it
 - Use `cpp:metal` for devices, GPU families, validation layers, and synchronization
