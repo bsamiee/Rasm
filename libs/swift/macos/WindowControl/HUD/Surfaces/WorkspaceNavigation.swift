@@ -190,7 +190,7 @@ struct WorkspaceNavigationView: View {
             workspaceBand.map { workspaceBand in
                 Picker(
                     LocalizedStringResource("Workspace", bundle: .module),
-                    selection: Binding(get: { navigation.workspace }, set: { destination in send(.execute(command: .workspace(action: .switchTo(slot: destination.slot, on: destination.surface)))) })
+                    selection: Binding(get: { navigation.workspace }, set: { destination in send(.execute(command: .workspace(.switchTo(slot: destination.slot, on: destination.surface)))) })
                 ) { ForEach(navigation.workspaces, id: \.self) { workspace in Text(workspace.navigationTitle).tag(workspace) } }.labelsHidden().pickerStyle(.menu).environment(
                     \.layoutDirection, layoutDirection
                 ).frame(width: workspaceBand.width, height: workspaceBand.height).position(x: workspaceBand.midX, y: workspaceBand.midY)

@@ -245,7 +245,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
         case .switcher(let state): present(state, policy: policy, on: connection)
         case .zoneEditor(let edit):
             let editor = EditorPanel(source: ZoneEditorModel(layout: edit.layout, referenceSize: edit.displayBounds.size), title: LocalizedStringResource("Apply", bundle: .module)) { [send] edited in
-                send(.execute(command: .zones(action: .assign(layout: edited.layout, surface: edit.surface))))
+                send(.execute(command: .zones(.assign(layout: edited.layout, surface: edit.surface))))
             } cancel: { [send] in
                 send(.interactionCancelled)
             } editor: { model in
@@ -254,7 +254,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
             zoneEditor.show(at: .screen(displayID: edit.displayID.rawValue)) { editor }
         case .capture(let capture):
             let editor = EditorPanel(source: capture, title: LocalizedStringResource("Save", bundle: .module), canSave: \.canSave) { [send] edited in
-                send(.execute(command: .workspace(action: .save(layout: edited.snapshot))))
+                send(.execute(command: .workspace(.save(layout: edited.snapshot))))
             } cancel: { [send] in
                 send(.interactionCancelled)
             } editor: { model in
