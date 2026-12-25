@@ -205,11 +205,15 @@ extension FileDescriptor {
     // --- [CONTENT]
 
     public func readData(fromAbsoluteOffset offset: Int64, length: Int) throws(Errno) -> Data {
-        var data = Data(count: max(0, length))
-        data.count = try unsafe data.withUnsafeMutableBytes { buffer throws(Errno) in
-            try fileCall(retryingInterrupts: true) { unsafe Darwin.pread(rawValue, buffer.baseAddress, buffer.count, off_t(offset)) }
+        switch length {
+        case ..<0: throw .invalidArgument
+        default:
+            var data = Data(count: length)
+            data.count = try unsafe data.withUnsafeMutableBytes { buffer throws(Errno) in
+                try fileCall(retryingInterrupts: true) { unsafe Darwin.pread(rawValue, buffer.baseAddress, buffer.count, off_t(offset)) }
+            }
+            return data
         }
-        return data
     }
 
     public func chunks(ofSize chunkSize: Int = 64 << 10, queue: DispatchQueue = .global()) -> ResultStream<Data, Errno> {

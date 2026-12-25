@@ -42,6 +42,17 @@ private func open(_ path: FilePath) throws -> OwnedFileDescriptor { OwnedFileDes
         #expect(try String(contentsOf: path.url, encoding: .utf8) == "24")
     }
 
+    @Test(
+        arguments: [(2, 3, .success("cde")), (4, 9, .success("e")), (5, 1, .success("")), (0, 0, .success("")), (0, -1, .failure(.invalidArgument)), (-1, 1, .failure(.invalidArgument))]
+            as [(Int64, Int, Result<String, Errno>)]) func readsWhatTheRangeHoldsAndRefusesANegativeOne(offset: Int64, length: Int, text: Result<String, Errno>) throws
+    {
+        let path = try TemporaryFolder.current.path.appending("letters")
+        try Data("abcde".utf8).write(to: path.url)
+        let file = try open(path)
+        let read = Result { () throws(Errno) in try file.descriptor.readData(fromAbsoluteOffset: offset, length: length) }
+        #expect(read.map { data in String(decoding: data, as: UTF8.self) } == text)
+    }
+
     @Test func extendedAttributesReadBackAndEndWithTheirRemoval() throws {
         let path = try TemporaryFolder.current.path.appending("attributed")
         let file = try open(path)
