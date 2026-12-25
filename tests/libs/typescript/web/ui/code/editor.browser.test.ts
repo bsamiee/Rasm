@@ -22,7 +22,7 @@ const open = Effect.fnUntraced(function* (state: Parameters<typeof openCase>[0])
     yield* waitUntil(() => [opened.container.querySelector('.cm-content') !== null, opened.container.querySelector('textarea')], [true, null]);
     return {
         ...opened,
-        chord: (text: string) => opened.keyboard(`{${mod}>}${text}{/${mod}}`),
+        pressShortcut: (text: string) => opened.keyboard(`{${mod}>}${text}{/${mod}}`),
         text: (expected: string) => opened.expectStatus('Text', expected),
         end: (name: string) =>
             Effect.andThen(
