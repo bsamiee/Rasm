@@ -331,7 +331,7 @@ final class AXWindowIdentityCache: Sendable {
 
     deinit { invalidate() }
 
-    func element(for id: CGWindowID) -> AXUIElement? { state.withLock { current in current?.windows.value(forKey: id) } }
+    func element(for id: CGWindowID) -> AXUIElement? { state.withLock { current in current?.windows[id] } }
 
     func id(of element: AXUIElement) -> CGWindowID? { state.withLock { $0?.ids[element] } }
 

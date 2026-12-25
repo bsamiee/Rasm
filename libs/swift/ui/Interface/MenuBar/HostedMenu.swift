@@ -57,7 +57,7 @@ struct HostedMenuCardContent<Label: View, Accessory: View>: View {
     package func resolveHeight(for layout: Layout, in view: NSView, font: NSFont, width: CGFloat?, measure: () -> CGFloat) -> CGFloat {
         let key = Key(
             layout: layout, width: width, backingScale: unsafe view.window?.backingScaleFactor, font: font, appearance: view.effectiveAppearance.name, direction: view.userInterfaceLayoutDirection)
-        return storage.value(forKey: key)
+        return storage[key]
             ?? {
                 let measured = measure()
                 storage[key] = measured.isFinite && measured > 0 ? measured : nil

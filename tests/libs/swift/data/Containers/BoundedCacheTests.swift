@@ -19,7 +19,7 @@ private struct Item: Equatable, Sendable {
 }
 
 private struct Model {
-    let capacity: Int
+    let capacity: Int?
     let costLimit: Int?
     var entries: [(key: Int, item: Item)] = []
 
@@ -31,7 +31,7 @@ private struct Model {
         let unpinned = kept.filter { entry in !entry.item.isPinned }.map(\.key)
         let fitting = (0...unpinned.count).lazy.map { count in unpinned.prefix(count) }.first { victims in
             entries = kept.filter { entry in !victims.contains(entry.key) }
-            return entries.count <= capacity && costLimit.map { limit in cost > limit } != true
+            return capacity.map { limit in entries.count > limit } != true && costLimit.map { limit in cost > limit } != true
         }
         let evicted = Array(fitting ?? unpinned[...])
         switch evicted.last {
@@ -63,7 +63,7 @@ private let operations = Gen.oneOf(
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct BoundedCacheTests {
-    @Test(arguments: [(3, nil), (4, 15), (100, 20)] as [(Int, Int?)]) func keepsTheEntriesALeastRecentlyUsedListKeeps(capacity: Int, costLimit: Int?) async {
+    @Test(arguments: [(3, nil), (4, 15), (100, 20), (nil, 15), (nil, nil)] as [(Int?, Int?)]) func keepsTheEntriesALeastRecentlyUsedListKeeps(capacity: Int?, costLimit: Int?) async {
         await propertyCheck(
             input: operations,
             perform: { operations in
@@ -72,12 +72,12 @@ struct BoundedCacheTests {
                 operations.forEach { operation in
                     switch operation {
                     case .insert(let key, let cost): expectNoDifference(cache.insert(Item(cost: cost), forKey: key).map(\.key), model.insert(Item(cost: cost), forKey: key))
-                    case .read(let key): expectNoDifference(cache.value(forKey: key), model.read(key))
+                    case .read(let key): expectNoDifference(cache[key], model.read(key))
                     case .remove(let key):
                         let expected = model.entries.first { entry in entry.key == key }?.item
                         model.entries.removeAll { entry in entry.key == key }
                         expectNoDifference(cache.removeValue(forKey: key), expected)
-                    case .removeCosts(let limit): expectNoDifference(cache.removeAll { _, item in item.cost > limit }.map(\.key), model.removeAll { item in item.cost > limit })
+                    case .removeCosts(let limit): expectNoDifference(cache.removeAll { _, item in item.cost > limit }.map(\.key).sorted(), model.removeAll { item in item.cost > limit }.sorted())
                     }
                     expectNoDifference(cache.count, model.entries.count)
                     expectNoDifference(cache.totalCost, model.cost)
@@ -101,10 +101,20 @@ struct BoundedCacheTests {
         expectNoDifference(Result { () throws(Refusal) in try [cache.value(forKey: "a", orInsert: build), cache.value(forKey: "a", orInsert: build)] }, .success([2, 2]))
     }
 
-    @Test func aSubscriptReadLeavesTheOrderOfUse() {
+    @Test func sumsCostsNoIntegerHolds() {
+        var cache = BoundedCache<String, Int>(costLimit: .max) { _, cost in (cost: cost, pinned: false) }
+        expectNoDifference(cache.insert(.max, forKey: "a").map(\.key), [])
+        expectNoDifference(cache.insert(.max, forKey: "b").map(\.key), ["a"])
+        expectNoDifference(cache.totalCost, .max)
+        var unlimited = BoundedCache<String, Int> { _, cost in (cost: cost, pinned: false) }
+        (unlimited["a"], unlimited["b"]) = (.max, .max)
+        expectNoDifference([unlimited.count, unlimited.totalCost], [2, .max])
+    }
+
+    @Test func aPeekLeavesTheOrderOfUse() {
         var cache = BoundedCache<String, Int>(capacity: 2)
         (cache["a"], cache["b"]) = (1, 2)
-        expectNoDifference(cache["a"], 1)
+        expectNoDifference(cache.peek("a"), 1)
         expectNoDifference(cache.insert(3, forKey: "c").map(\.key), ["a"])
     }
 }

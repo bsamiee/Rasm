@@ -1,37 +1,47 @@
-internal import Algorithms
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private struct Entry<Value> {
-    let value: Value
-    let cost: Int
-    let pinned: Bool
-    var used: Int
+private struct Slot<Key, Value> {
+    var entry: (key: Key, value: Value, cost: Int, isPinned: Bool)?
+    var older: Int
+    var newer: Int
 }
 
-extension Entry: Sendable where Value: Sendable {}
+extension Slot: Sendable where Key: Sendable, Value: Sendable {}
 
 public struct BoundedCache<Key: Hashable, Value> {
-    public let capacity: Int
+    private enum Ring: Int, CaseIterable {
+        case evictable
+        case pinned
+    }
+
+    public let capacity: Int?
     public let costLimit: Int?
     private let policy: (@Sendable (Key, Value) -> (cost: Int, pinned: Bool))?
-    private var entries: [Key: Entry<Value>] = [:]
-    private var uses = 0
-    public private(set) var totalCost = 0
+    private var indices: [Key: Int] = [:]
+    private var slots = Ring.allCases.map { ring in Slot<Key, Value>(entry: nil, older: ring.rawValue, newer: ring.rawValue) }
+    private var cost: Int128 = 0
+    private var pinnedCost: Int128 = 0
 
-    public init(capacity: Int, costLimit: Int? = nil, policy: (@Sendable (Key, Value) -> (cost: Int, pinned: Bool))? = nil) {
-        self.capacity = max(1, capacity)
+    public init(capacity: Int? = nil, costLimit: Int? = nil, policy: (@Sendable (Key, Value) -> (cost: Int, pinned: Bool))? = nil) {
+        self.capacity = capacity.map { max(1, $0) }
         self.costLimit = costLimit.map { max(0, $0) }
         self.policy = policy
     }
 
-    public var count: Int { entries.count }
-    public var isEmpty: Bool { entries.isEmpty }
+    public var count: Int { indices.count }
+    public var isEmpty: Bool { indices.isEmpty }
+    public var totalCost: Int { Int(clamping: cost) }
 
     // --- [LOOKUPS]
 
     public subscript(key: Key) -> Value? {
-        get { entries[key]?.value }
+        mutating get {
+            indices[key].flatMap { index in
+                unlink(index)
+                link(index)
+                return slots[index].entry?.value
+            }
+        }
         set {
             switch newValue {
             case let value?: insert(value, forKey: key)
@@ -40,16 +50,10 @@ public struct BoundedCache<Key: Hashable, Value> {
         }
     }
 
-    public mutating func value(forKey key: Key) -> Value? {
-        uses += 1
-        return entries.index(forKey: key).map { index in
-            entries.values[index].used = uses
-            return entries.values[index].value
-        }
-    }
+    public func peek(_ key: Key) -> Value? { indices[key].flatMap { index in slots[index].entry?.value } }
 
     public mutating func value<Failure: Error>(forKey key: Key, orInsert make: () throws(Failure) -> Value) throws(Failure) -> Value {
-        switch value(forKey: key) {
+        switch self[key] {
         case let held?: return held
         case nil:
             let made = try make()
@@ -61,33 +65,73 @@ public struct BoundedCache<Key: Hashable, Value> {
     // --- [MUTATIONS]
 
     @discardableResult public mutating func insert(_ value: Value, forKey key: Key) -> [(key: Key, value: Value)] {
-        let (cost, pinned) = policy?(key, value) ?? (cost: 1, pinned: false)
-        uses += 1
-        let entry = Entry(value: value, cost: min(max(0, cost), .max / (capacity + 1)), pinned: pinned, used: uses)
-        totalCost += entry.cost - (entries.updateValue(entry, forKey: key)?.cost ?? 0)
-        let victims = victims()
-        return (victims.last?.key == key ? victims.suffix(1) : victims[...]).compactMap { victim in removeValue(forKey: victim.key).map { (victim.key, $0) } }
+        let (stated, isPinned) = policy?(key, value) ?? (cost: 1, pinned: false)
+        let cost = max(0, stated)
+        removeValue(forKey: key)
+        slots.append(Slot(entry: (key, value, cost, isPinned), older: 0, newer: 0))
+        indices[key] = slots.endIndex - 1
+        link(slots.endIndex - 1)
+        charge(slots.endIndex - 1, 1)
+        let victims = !isPinned && exceedsLimit(pinnedCost + Int128(cost)) ? [key] : excess
+        return victims.compactMap { victim in removeValue(forKey: victim).map { value in (victim, value) } }
     }
 
     @discardableResult public mutating func removeValue(forKey key: Key) -> Value? {
-        entries.removeValue(forKey: key).map { entry in
-            totalCost -= entry.cost
-            return entry.value
+        indices.removeValue(forKey: key).flatMap { index in
+            unlink(index)
+            charge(index, -1)
+            slots.swapAt(index, slots.endIndex - 1)
+            let removed = slots.removeLast()
+            switch index {
+            case slots.endIndex: ()
+            default:
+                (slots[slots[index].older].newer, slots[slots[index].newer].older) = (index, index)
+                slots[index].entry.map { moved in indices[moved.key] = index }
+            }
+            return removed.entry?.value
         }
     }
 
     @discardableResult public mutating func removeAll(where predicate: (Key, Value) -> Bool) -> [(key: Key, value: Value)] {
-        entries.filter { predicate($0.key, $0.value.value) }.sorted { $0.value.used < $1.value.used }.compactMap { key, _ in removeValue(forKey: key).map { (key, $0) } }
+        slots.compactMap(\.entry).filter { entry in predicate(entry.key, entry.value) }.compactMap { entry in removeValue(forKey: entry.key).map { value in (entry.key, value) } }
     }
 
-    public mutating func removeAll() { (entries, totalCost) = ([:], 0) }
+    public mutating func removeAll() { self = Self(capacity: capacity, costLimit: costLimit, policy: policy) }
 
-    private func victims() -> [Dictionary<Key, Entry<Value>>.Element] {
-        let (excess, excessCost) = (max(0, entries.count - capacity), costLimit.map { max(0, totalCost - $0) } ?? 0)
-        let candidates = excess == 0 && excessCost == 0 ? [:] : entries.filter { !$0.value.pinned }
-        let oldest = candidates.min(count: excessCost > 0 ? candidates.count : excess) { $0.value.used < $1.value.used }
-        let freed = oldest.reductions(0) { cost, victim in cost + victim.value.cost }
-        return Array(oldest.prefix(max(excess, freed.partitioningIndex { $0 >= excessCost })))
+    private func exceedsLimit(_ cost: Int128) -> Bool { costLimit.map { limit in cost > Int128(limit) } == true }
+
+    private var excess: [Key] {
+        Array(
+            sequence(state: (index: slots[Ring.evictable.rawValue].newer, count: count, cost: cost)) { rest in
+                let isOver = capacity.map { limit in rest.count > limit } == true || exceedsLimit(rest.cost)
+                return (isOver ? slots[rest.index].entry : nil).map { oldest in
+                    rest = (slots[rest.index].newer, rest.count - 1, rest.cost - Int128(oldest.cost))
+                    return oldest.key
+                }
+            })
+    }
+
+    private mutating func charge(_ index: Int, _ sign: Int) {
+        slots[index].entry.map { entry in
+            let change = Int128(sign) * Int128(entry.cost)
+            (cost, pinnedCost) = (cost + change, pinnedCost + (entry.isPinned ? change : 0))
+        }
+    }
+
+    // --- [ORDER_OF_USE]
+
+    private mutating func link(_ index: Int) {
+        let ring: Ring = slots[index].entry?.isPinned == true ? .pinned : .evictable
+        let newest = slots[ring.rawValue].older
+        (slots[index].older, slots[index].newer) = (newest, ring.rawValue)
+        slots[newest].newer = index
+        slots[ring.rawValue].older = index
+    }
+
+    private mutating func unlink(_ index: Int) {
+        let (older, newer) = (slots[index].older, slots[index].newer)
+        slots[older].newer = newer
+        slots[newer].older = older
     }
 }
 

@@ -157,7 +157,7 @@ let exported: [(target: Target, suite: Suite?)] = [
 
     // --- [DATA]
 
-    (library("Containers", "libs/swift/data/Containers", ["Encoding", "Algorithms", "CasePaths"]), ["CasePathsCore", "PropertyBased"]),
+    (library("Containers", "libs/swift/data/Containers", ["Encoding", "CasePaths"]), ["CasePathsCore", "PropertyBased"]),
 
     // --- [GRAPHICS]
 

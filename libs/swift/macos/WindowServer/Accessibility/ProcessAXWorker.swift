@@ -320,7 +320,7 @@ package final class ProcessAXWorker: Sendable {
         maxConcurrent: Int? = nil
     ) async -> [Result<AccessibilityElement.Read, WindowServerError>] {
         await access(elements, priority: priority, maxConcurrent: maxConcurrent) { [self] element throws(WindowServerError) in
-            let (read, facts) = element.snapshot(requesting: request(element), known: state.withLock { held in held.live?.facts.value(forKey: element) })
+            let (read, facts) = element.snapshot(requesting: request(element), known: state.withLock { held in held.live?.facts[element] })
             switch facts {
             case let facts?: state.withLock { held in held.live?.facts[element] = facts }
             case nil: ()

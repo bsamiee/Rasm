@@ -9,7 +9,7 @@ let workspaceIdentity = (workspace.pathExtension == "git" ? workspace.deletingPa
 
 let suites: KeyValuePairs<String, KeyValuePairs<String, [String]>> = [
     "AppearanceBenchmarks": [workspaceIdentity: ["Color", "Encoding"]], "ConcurrencyRPCBenchmarks": [workspaceIdentity: ["Concurrency", "Encoding", "JSONRPC"]],
-    "DataBenchmarks": [workspaceIdentity: ["Encoding", "Search"], "swift-case-paths": ["CasePaths"]], "InterfaceBenchmarks": [workspaceIdentity: ["Interface"]],
+    "DataBenchmarks": [workspaceIdentity: ["Containers", "Encoding", "Search"], "swift-case-paths": ["CasePaths"]], "InterfaceBenchmarks": [workspaceIdentity: ["Interface"]],
     "WindowLayoutBenchmarks": [workspaceIdentity: ["Desktop"]]
 ]
 

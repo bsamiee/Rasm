@@ -1,6 +1,7 @@
 internal import Benchmark
 internal import BenchmarkSupport
 internal import CasePaths
+internal import Containers
 internal import Encoding
 internal import Foundation
 internal import Search
@@ -135,6 +136,16 @@ let benchmarks: @Sendable () -> Void = {
             blackHole(Result { () throws(DataBenchmarkError) in try inputs.mapCollectingErrors(tripled) })
         } setup: {
             Array(0..<count)
+        }
+    }
+    [64, 1_024, 16_384].forEach { count in
+        Benchmark("BoundedCache.insert", configuration: .init(tags: ["entries": "\(count)"])) { benchmark, held in
+            var cache = held
+            benchmark.startMeasurement()
+            (count..<(count + 1_024)).forEach { key in blackHole(cache.insert(key, forKey: key)) }
+            benchmark.stopMeasurement()
+        } setup: {
+            (0..<count).reduce(into: BoundedCache<Int, Int>(capacity: count)) { cache, key in cache.insert(key, forKey: key) }
         }
     }
     let queries = [(regime: "prefix", query: "window sol"), (regime: "fuzzy", query: "shd cat"), (regime: "keywords", query: "tier-7 layout")]

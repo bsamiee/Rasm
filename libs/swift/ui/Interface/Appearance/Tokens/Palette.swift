@@ -366,7 +366,7 @@ public struct Palette: Equatable, Hashable, Sendable {
         }
 
         func resolved(in context: Context, solving solve: (UInt64) -> ResolvedPalette) -> ResolvedPalette {
-            cache.withLock { cache in cache.value(forKey: context) }
+            cache.withLock { cache in cache[context] }
                 ?? {
                     let revision = Self.nextRevision.wrappingAdd(1, ordering: .relaxed).oldValue
                     let solved = solve(revision)

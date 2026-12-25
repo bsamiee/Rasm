@@ -244,7 +244,7 @@ actor VectorPreparation {
     func binned(for scene: VectorScene, library: PipelineLibrary, owner: FrameHistory) async throws(RenderingError) -> VectorSceneBuffers {
         let geometry = try raster(for: scene)
         let tiles: VectorTileBuffers
-        switch bins.value(forKey: scene.tiles) {
+        switch bins[scene.tiles] {
         case let cached?: tiles = cached
         case nil:
             let pipeline = try await library.computePipeline(functionName: "vector_tile_bins", reflection: PipelineLibrary.bindingReflection)

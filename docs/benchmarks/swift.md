@@ -81,6 +81,7 @@ Each case group names the production change that turns it red and the metric tha
 - `Data` `RangeReplaceableCollection.init(hexEncoded:)`: `init(hexEncoded:)` copies the text in place of reading its contiguous span (`alloc_bytes`)
 - `Data` `EncodedError.encode`: `Error.causes` walks causes past `maximumDepth` (`instructions`)
 - `Data` `Sequence.mapCollectingErrors`: `mapCollectingErrors` concatenates a fresh array per visited item (`alloc_bytes`)
+- `Data` `BoundedCache.insert`: `insert` searches every entry for the one used longest ago in place of reading the end of its list (`instructions`)
 - `Data` `SearchMatcher.ranked`: `ranked` sorts every hit in place of keeping the `limit` best (`instructions`)
 - `Data` `SearchMatcher.rankedMatches`: `rankedMatches` highlights every candidate in place of the winners (`alloc_count`)
 - `Data` `SearchMatcher.match`: `traced` keeps an origin per character of the title and subtitle twice (`alloc_count`)
