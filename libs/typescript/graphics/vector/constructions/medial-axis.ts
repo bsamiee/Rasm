@@ -50,7 +50,7 @@ const BY_RADIUS = Order.mapInput(Number.Order, ({ radius }: typeof Disk.Type) =>
 const decodeOptions = Schema.decodeResult(Options);
 const decodeDisk = Schema.decodeResult(Disk);
 
-const refused = VectorError.from({ _tag: 'Refused' }, 'medial axis');
+const refused = VectorError.from({ _tag: 'InvalidArgument' }, 'medial axis');
 
 const transforms = Function.memoize((region: Region) => {
     const held = MutableHashMap.empty<object, readonly Mat[]>();

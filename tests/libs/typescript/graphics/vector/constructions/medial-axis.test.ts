@@ -35,7 +35,10 @@ describe(MedialAxis, () => {
     });
 
     it('ranks the spine of a rectangle above the branches into its corners', () => {
-        const saliences = axis.branches.flatMap(({ salience }) => Option.toArray(salience)).map((share) => Number.round(share, 6)).toSorted(Number.Order);
+        const saliences = axis.branches
+            .flatMap(({ salience }) => Option.toArray(salience))
+            .map((share) => Number.round(share, 6))
+            .toSorted(Number.Order);
         assert.deepStrictEqual(Array.dedupe(saliences), [Number.round(10 / (5 * Math.SQRT2), 6), (2 * 35 + 10) / 10]);
     });
 
@@ -72,6 +75,6 @@ describe(MedialAxis, () => {
     });
 
     it('refuses a scale that is not a number', () => {
-        assert.strictEqual(MedialAxis.of(Region.empty, { satScale: Number.Number.NaN }).pipe(Result.flip, Result.getOrThrow).reason._tag, 'Refused');
+        assert.strictEqual(MedialAxis.of(Region.empty, { satScale: Number.Number.NaN }).pipe(Result.flip, Result.getOrThrow).reason._tag, 'InvalidArgument');
     });
 });

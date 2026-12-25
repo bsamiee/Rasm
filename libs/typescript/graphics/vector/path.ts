@@ -102,7 +102,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
         Sector: (figure) => read(sector(figure) ?? '').map(({ x, y }) => Point.of(x + figure.cx, y + figure.cy)),
     });
     static readonly fromBox = ({ x, y, width, height }: Box, { radius = 0 }: { readonly radius?: typeof Box.Extent.Type } = {}): Path => Path.fromShape({ _tag: 'Rect', x, y, width, height, rx: radius, ry: radius });
-    static readonly through = (points: Iterable<Point>, curve: CurveFactory | CurveFactoryLineOnly = curveLinear): Path =>
+    static readonly fromPoints = (points: Iterable<Point>, curve: CurveFactory | CurveFactoryLineOnly = curveLinear): Path =>
         trace((context) => {
             plot(curve(context), points);
         });
@@ -127,7 +127,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
         const end = collapseTo(to, from);
         const closed = [start, end].every(({ contours }) => contours.every(Struct.get('closed')));
         const digits = Math.ceil(-Math.log10(globalThis.Number.EPSILON * (Path.concat(start, end).magnitude || 1)));
-        const matched =
+        const pair =
             options === undefined && Equal.equals(structure(start), structure(end))
                 ? Result.succeed([start, end] as const)
                 : Result.try({
@@ -136,9 +136,9 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
                           const [first, last] = equalize(toPathArray(start.contours), toPathArray(end.contours), { align: closed, close: closed, reverse: closed && 'auto', roundValues: digits, strategy, ...options });
                           return [fromPathArray(first), fromPathArray(last)] as const;
                       },
-                      catch: VectorError.from({ _tag: 'Refused' }, `equalized point count ${options?.points ?? 'auto'}`),
+                      catch: VectorError.from({ _tag: 'InvalidArgument' }, `equalized point count ${options?.points ?? 'auto'}`),
                   });
-        return Result.map(matched, ([first, last]) => {
+        return Result.map(pair, ([first, last]) => {
             const contours = Array.zipWith(first.contours, last.contours, (left, right) => ({ start: [left.start, right.start] as const, segments: Array.zipWith(left.segments, right.segments, (a, b) => Array.zip(points(a), points(b))), closed: left.closed }));
             return (factor) => {
                 const blend = ([a, b]: readonly [Point, Point]) => Point.lerp(a, b, factor);
@@ -262,11 +262,11 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
 
 // --- [READING]
 
-const drawing = ({ closed, cursor, subpath }: Pen, segments: readonly Segment[], to: Point): Pen => ({ subpath: closed ? { start: cursor } : subpath, segments, cursor: to, closed: false });
+const appendSegments = ({ closed, cursor, subpath }: Pen, segments: readonly Segment[], to: Point): Pen => ({ subpath: closed ? { start: cursor } : subpath, segments, cursor: to, closed: false });
 
 const advance = Match.fn((_: Pen, command: Command) => command).pipe(
     Match.withReturnType<Pen>(),
-    Match.tag('Line', 'Quadratic', 'Cubic', (segment, pen) => drawing(pen, [segment], segment.to)),
+    Match.tag('Line', 'Quadratic', 'Cubic', (segment, pen) => appendSegments(pen, [segment], segment.to)),
     Match.tagsExhaustive({
         Move: ({ to }) => ({ subpath: { start: to }, segments: [], cursor: to, closed: false }),
         Arc: ({ rx, ry, rotation, largeArc, sweep, to }, pen) => {
@@ -278,10 +278,10 @@ const advance = Match.fn((_: Pen, command: Command) => command).pipe(
             const quarter = Math.atan(((27 * Tolerance.binary32(Math.max(Math.abs(center.x), Math.abs(center.y)) + radius)) / (2 * radius)) ** (1 / 6));
             const count = Math.max(1, Math.ceil(Math.abs(turn) / (4 * quarter)));
             const arm = (4 / 3) * Math.tan(turn / count / 4);
-            const at = (step: number, x = center.x, y = center.y, lead = 0) => Point.fromTuple(arcTools.arcPoint(x, y, ellipse.rx, ellipse.ry, rotation, startAngle + (step * turn) / count + lead));
-            const along = (step: number) => Point.scale(at(step, 0, 0, Math.PI / 2), arm);
+            const pointAt = (step: number, x = center.x, y = center.y, lead = 0) => Point.fromTuple(arcTools.arcPoint(x, y, ellipse.rx, ellipse.ry, rotation, startAngle + (step * turn) / count + lead));
+            const along = (step: number) => Point.scale(pointAt(step, 0, 0, Math.PI / 2), arm);
             const straight = Point.distance(cursor, to) === 0 ? [] : [Command.Line({ to })];
-            return drawing(pen, turn === 0 ? straight : Array.makeBy(count, (step) => Command.Cubic({ control1: Point.add(at(step), along(step)), control2: Point.subtract(at(step + 1), along(step + 1)), to: step === count - 1 ? to : at(step + 1) })), to);
+            return appendSegments(pen, turn === 0 ? straight : Array.makeBy(count, (step) => Command.Cubic({ control1: Point.add(pointAt(step), along(step)), control2: Point.subtract(pointAt(step + 1), along(step + 1)), to: step === count - 1 ? to : pointAt(step + 1) })), to);
         },
         Close: (_, { subpath }) => ({ subpath, segments: [], cursor: subpath.start, closed: true }),
     }),

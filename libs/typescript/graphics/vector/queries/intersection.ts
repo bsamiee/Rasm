@@ -34,7 +34,7 @@ const Intersection = Object.assign(IntersectionUnion, {
         const index = SpatialIndex.of(drawn(b), Struct.get('box'));
         return distinct(drawn(a).flatMap((left) => index.search(left.box).map((right) => meet(left, right))));
     },
-    within: (path: Path): readonly Intersection[] => {
+    selfIntersections: (path: Path): readonly Intersection[] => {
         const curves = drawn(path);
         const index = SpatialIndex.of(curves, Struct.get('box'));
         return distinct(

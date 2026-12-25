@@ -2,7 +2,7 @@ import { ReasonError } from '@rasm/errors/reason';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class VectorError extends ReasonError.tagged<VectorError>()('VectorError', { Corrupt: {}, Refused: {} }, { severity: { Corrupt: 'Warn', Refused: 'Info' } }) {}
+class VectorError extends ReasonError.tagged<VectorError>()('VectorError', { Corrupt: {}, InvalidArgument: {} }, { severity: { Corrupt: 'Warn', InvalidArgument: 'Info' } }) {}
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
