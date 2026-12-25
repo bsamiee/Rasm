@@ -23,7 +23,7 @@ const paintedAt = ({ at, height }: Effect.Success<ReturnType<typeof pixelsOf>>, 
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.effect(
+it.live(
     'stands every bar of a logarithmic axis on one foot, each as long as its logarithm',
     Effect.fnUntraced(function* () {
         const { marks } = yield* drawChart(BarsCases.logarithmic);
@@ -36,7 +36,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'keeps bars of a date axis as wide as a day allows when two rows are a millisecond apart',
     Effect.fnUntraced(function* () {
         const widthsIn = (state: (typeof CandlesCases)['autumn' | 'corrected']) =>
@@ -52,7 +52,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'paints bars between the ends of a stated range alone',
     Effect.fnUntraced(function* () {
         const { marks, surface, ticks, valueAt } = yield* drawChart(BarsCases.cut);
@@ -69,7 +69,7 @@ it.effect(
     }),
 );
 
-it.effect.each([
+it.live.each([
     { stack: 'an upright', isUpright: true, drawn: drawChart(BarsCases.thin), at: (depth: number, inward: number) => ({ down: depth, right: inward }) },
     { stack: 'a lying', isUpright: false, drawn: drawChart(BarsCases.lying), at: (depth: number, inward: number) => ({ down: inward, right: -depth }) },
 ])(
@@ -100,7 +100,7 @@ it.effect.each([
     }),
 );
 
-it.effect(
+it.live(
     'leads a bar from value to value without a jump, also when the next value comes on its way',
     Effect.fnUntraced(function* () {
         const { act, container, hold, marks, surface, valueAt } = yield* drawChart(BarsCases.single);
@@ -125,7 +125,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'grows a new bar from its foot and takes a gone one back to it',
     Effect.fnUntraced(function* () {
         const { act, container, hold, marks, surface } = yield* drawChart(BarsCases.single);
@@ -147,7 +147,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'switches a series off and on, and leaves the others, their colors and the axis where they are',
     Effect.fnUntraced(function* () {
         const { act, container, marks, ticks, tooltips, point } = yield* drawChart(BarsCases.stacked);

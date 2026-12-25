@@ -24,7 +24,7 @@ const NOWHERE = { x: 0, left: 0, right: 0, top: 0, bottom: 0 };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.effect.each([
+it.live.each([
     { reading: 'left to right', drawn: drawChart(ScatterCases.symbols) },
     { reading: 'right to left', drawn: drawChart(ScatterCases.persian, { dir: 'rtl', lang: 'fa' }) },
 ])(
@@ -42,7 +42,7 @@ it.effect.each([
     }),
 );
 
-it.effect(
+it.live(
     'stacks each month to the sum its axis reads',
     Effect.fnUntraced(function* () {
         const { marks, valueAt } = yield* drawChart(StackedBarCases.sales);
@@ -53,7 +53,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'places marks with their axes at a new width, and fades the old ones out for new data',
     Effect.fnUntraced(function* () {
         const { act, container, hold, marks, ticks } = yield* drawChart(ScatterCases.few);
@@ -74,7 +74,7 @@ it.effect(
     }),
 );
 
-it.effect.each([
+it.live.each([
     {
         shape: 'bars from zero, gains up and losses down',
         opened: drawChart(StackedBarCases.empty).pipe(
@@ -119,7 +119,7 @@ it.effect.each([
     }),
 );
 
-it.effect(
+it.live(
     'runs one fade on over every value that comes meanwhile, and fades the next change after it',
     Effect.fnUntraced(function* () {
         const { act, container, hold, marks } = yield* drawChart(ScatterCases.few);
@@ -140,7 +140,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'keeps what did not change at full strength while the rest fades',
     Effect.fnUntraced(function* () {
         const { container, hold, marks, surface } = yield* drawChart(ScatterCases.few);
@@ -154,7 +154,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'slides a line whose window moves on by a day, with every day at its own value on the way',
     Effect.fnUntraced(function* () {
         const { act, container, hold, marks, surface } = yield* drawChart(LineCases.week);
@@ -181,7 +181,7 @@ it.effect(
     }),
 );
 
-it.effect.each([
+it.live.each([
     { cue: 'dashes', drawn: drawChart(LiveLineCases.dashed), series: 2 },
     { cue: 'patterns', drawn: drawChart(StackedBarCases.patterned), series: 3 },
     { cue: 'symbols', drawn: drawChart(ScatterCases.symbols), series: 2 },
@@ -212,7 +212,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'leads from a name to its slice by an unbroken line, whatever dashes its series has',
     Effect.fnUntraced(function* () {
         const { container } = yield* drawChart(DonutCases.visits);
@@ -225,7 +225,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'draws the dots a zoom shows alone, each of them whole at the edge of the plot',
     Effect.fnUntraced(function* () {
         const { marks, surface, valueAt, ticks } = yield* drawChart(ScatterCases.zoomed);
@@ -239,7 +239,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'breaks a line where a value is missing, and shows a reading that stands alone',
     Effect.fnUntraced(function* () {
         const { marks, surface, valueAt } = yield* drawChart(LineCases.gap);
@@ -253,7 +253,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'gives samples that are all equal a bar a person can see',
     Effect.fnUntraced(function* () {
         const { marks } = yield* drawChart(HistogramCases.equal);
@@ -263,7 +263,7 @@ it.effect(
     }),
 );
 
-it.effect.each([
+it.live.each([
     { chart: 'slices', drawn: drawChart(DonutCases.visits), table: ['Value', 'Chrome 6,400', 'Safari 1,900', 'Firefox 700'] },
     { chart: 'stacked bars', drawn: drawChart(StackedBarCases.sales), table: ['Desktop Mobile Partner', 'Jan €3,200 €1,800 €900'] },
 ])(

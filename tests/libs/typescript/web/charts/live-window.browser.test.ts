@@ -47,7 +47,7 @@ const drawLive = Effect.gen(function* () {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.effect(
+it.live(
     'glides a pixel or two at a time and never backwards while rows arrive early and late',
     Effect.fnUntraced(function* () {
         const { ends, feed, ticks } = yield* drawLive;
@@ -75,7 +75,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'stays with a feed that runs at half its speed',
     Effect.fnUntraced(function* () {
         const { ends, feed } = yield* drawLive;
@@ -86,7 +86,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'is back at the present as soon as it is in view again',
     Effect.fnUntraced(function* () {
         const { container, ends, feed, moves } = yield* drawLive;
@@ -106,7 +106,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'starts over for a feed that is more than its window ahead',
     Effect.fnUntraced(function* () {
         const { ends, feed } = yield* drawLive;
@@ -119,7 +119,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'moves its badge through the values between two prices and rests on the new one',
     Effect.fnUntraced(function* () {
         const { badge, feed } = yield* drawLive;
@@ -133,7 +133,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'stops for a reader who pauses it, says so, and goes on from there',
     Effect.fnUntraced(function* () {
         const { container, moves } = yield* drawLive;
@@ -152,7 +152,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'steps once a second for a reader who asks for less motion',
     Effect.fnUntraced(function* () {
         yield* emulateMedia({ reducedMotion: 'reduce' });
@@ -167,7 +167,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'says where the newest reading is heading, beside it and aloud, and says it of no earlier one',
     Effect.fnUntraced(function* () {
         const { container, keys, surface } = yield* drawChart(LiveLineCases.paused);

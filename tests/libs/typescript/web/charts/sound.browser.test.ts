@@ -21,7 +21,7 @@ const Recorder = new Proxy(OfflineAudioContext, {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.effect(
+it.live(
     'plays a line at the press of a button as it is drawn: height as pitch, place as time and side, a day without a reading as silence',
     Effect.fnUntraced(function* () {
         vi.stubGlobal('AudioContext', Recorder);

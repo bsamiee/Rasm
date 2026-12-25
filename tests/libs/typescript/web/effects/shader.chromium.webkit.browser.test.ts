@@ -433,7 +433,7 @@ layer(Layer.merge(RenderingContext.layer, unlimitedRates), { excludeTestServices
                 Array.unfold(performance.now(), (now) => (now < free ? Option.some([now, performance.now()]) : Option.none()));
                 Reflect.apply(drawImage, this, image);
             });
-            const page = yield* shown({ speed: 1, params: { octaves: 1 } }).pipe(Effect.provideService(Pacing.Tiers, { nominal: { rate: 60, scale: 1 }, fair: { rate: 10, scale: 0.5 }, serious: { rate: 10, scale: 0.5 }, critical: { rate: 10, scale: 0.5 } }));
+            const page = yield* shown({ speed: 1, params: { octaves: 1 } }).pipe(Effect.provideService(Pacing.Tiers, { nominal: { rate: 60, scale: 1 }, fair: { rate: 1, scale: 0.5 }, serious: { rate: 1, scale: 0.5 }, critical: { rate: 1, scale: 0.5 } }));
             const canvas = yield* Effect.fromNullishOr(page.querySelector('canvas'));
             yield* Effect.forEach([320, 160, 320], (width) => until(() => canvas.width === width), { discard: true });
         }),

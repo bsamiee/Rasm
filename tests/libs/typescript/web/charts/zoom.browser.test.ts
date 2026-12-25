@@ -25,7 +25,7 @@ const weeks = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'].flatMap((month) => [1, 
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.effect.prop(
+it.live.prop(
     'keeps a window of numbers inside its data through any gestures, and goes back whole by one key',
     [Gestures],
     Effect.fnUntraced(function* ([gestures]) {
@@ -44,7 +44,7 @@ it.effect.prop(
     { arbitrary: { runs: 5 } },
 );
 
-it.effect.prop(
+it.live.prop(
     'draws the whole categories of the window it reports, and no other, through any gestures',
     [Gestures],
     Effect.fnUntraced(function* ([gestures]) {
@@ -76,7 +76,7 @@ it.effect.prop(
     { arbitrary: { runs: 5 } },
 );
 
-it.effect(
+it.live(
     'moves its values with the mouse that drags them, and puts them back on Escape',
     Effect.fnUntraced(function* () {
         const chart = yield* drawChart(ScatterCases.symbols);
@@ -97,7 +97,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'reads, keeps, drags and enlarges the datum under the pointer in a plane that is scaled and turned',
     Effect.fnUntraced(function* () {
         const { act, container, keys, surface, reported, tooltips } = yield* drawChart(ScatterCases.symbols);
@@ -136,7 +136,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'walks and lists all data by keys while a part of it is in view',
     Effect.fnUntraced(function* () {
         const chart = yield* drawChart(StackedBarCases.zoomed);
@@ -156,7 +156,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'keeps the category it reads in view, however far keys zoom in on it',
     Effect.fnUntraced(function* () {
         const { keys, surface, reported, tooltips } = yield* drawChart(StackedBarCases.zoomed);
@@ -170,7 +170,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'offers the way in and out by its own buttons, each off where nothing is left to do',
     Effect.fnUntraced(function* () {
         const { act, container, ticks } = yield* drawChart(StackedBarCases.zoomed);

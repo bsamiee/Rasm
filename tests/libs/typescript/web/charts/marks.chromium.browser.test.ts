@@ -16,7 +16,7 @@ const moving = Effect.map(drawChart(BarsCases.stacked), (chart) => ({ ...chart, 
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.effect.each([
+it.live.each([
     { change: 'old marks fade into new ones', drawn: fading },
     { change: 'bars move to their new values', drawn: moving },
 ])(

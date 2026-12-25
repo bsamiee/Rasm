@@ -34,7 +34,7 @@ const behind = (text: SVGTextElement) => {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.effect.each(
+it.live.each(
     (['light', 'dark'] as const).flatMap((colorScheme) => [
         { colorScheme, chart: 'candles', drawn: drawChart(CandlesCases.autumn) },
         { colorScheme, chart: 'slices', drawn: drawChart(DonutCases.visits) },
@@ -69,7 +69,7 @@ it.effect.each(
     }),
 );
 
-it.effect.each([serveChart(CandlesCases.autumn), serveChart(DonutCases.visits), serveChart(HeatmapCases.activity), serveChart(LiveLineCases.paused), serveChart(ScatterCases.symbols), serveChart(StackedBarCases.patterned)])(
+it.live.each([serveChart(CandlesCases.autumn), serveChart(DonutCases.visits), serveChart(HeatmapCases.activity), serveChart(LiveLineCases.paused), serveChart(ScatterCases.symbols), serveChart(StackedBarCases.patterned)])(
     'adopts every element a server drew for $name',
     Effect.fnUntraced(function* ({ rendered, adopt }) {
         const { html, state } = yield* rendered;

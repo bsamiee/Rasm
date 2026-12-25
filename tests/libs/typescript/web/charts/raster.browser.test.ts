@@ -26,7 +26,7 @@ const drawnAsSvg = Effect.gen(function* () {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.effect(
+it.live(
     'paints marks over the element budget as SVG shows them, and again once the page turns dark',
     Effect.fnUntraced(function* () {
         const expected = yield* drawnAsSvg;
@@ -45,7 +45,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'draws marks over the element budget as SVG where a browser gives no canvas',
     Effect.fnUntraced(function* () {
         yield* Effect.acquireRelease(

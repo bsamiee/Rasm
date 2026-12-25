@@ -26,7 +26,7 @@ const march = 'Mar | Desktop €5,800 | Mobile €4,900 | Partner €4,000';
 
 // --- [POINTER]
 
-it.effect(
+it.live(
     'reads every series of the month under the pointer, and nothing once it leaves',
     Effect.fnUntraced(function* () {
         const { act, container, middle, point, tooltips } = yield* drawChart(StackedBarCases.sales);
@@ -38,7 +38,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'names the same month in a viewport that is zoomed and turned, for the pointer and for its press',
     Effect.fnUntraced(function* () {
         const { act, container, middle, point, surface, tooltips } = yield* drawChart(StackedBarCases.sales);
@@ -63,7 +63,7 @@ it.effect(
     }),
 );
 
-it.effect.each([
+it.live.each([
     { reading: 'left to right', drawn: drawChart(StackedBarCases.sales) },
     { reading: 'right to left', drawn: drawChart(StackedBarCases.persian, { dir: 'rtl', lang: 'fa' }) },
 ])(
@@ -83,7 +83,7 @@ it.effect.each([
     }),
 );
 
-it.effect(
+it.live(
     'keeps its tooltip inside the plot of a narrow chart, at every month and height',
     Effect.fnUntraced(function* () {
         const { act, container, marks, point, surface, ticks } = yield* drawChart(StackedBarCases.sales);
@@ -141,7 +141,7 @@ it.effect.each([
     }),
 );
 
-it.effect(
+it.live(
     'draws the key of a series alike in the legend and in the tooltip',
     Effect.fnUntraced(function* () {
         const { container, point, surface } = yield* drawChart(LiveLineCases.dashed);
@@ -153,7 +153,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'reads the datum of a mark under the pointer and none far from every mark',
     Effect.fnUntraced(function* () {
         const { marks, point, surface, tooltips } = yield* drawChart(ScatterCases.few);
@@ -166,7 +166,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'reads the slice under the pointer, and keeps a pressed one',
     Effect.fnUntraced(function* () {
         const { marks, point, press, tooltips } = yield* drawChart(DonutCases.visits);
@@ -182,7 +182,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'keeps a pressed datum open until the next press',
     Effect.fnUntraced(function* () {
         const { middle, point, press, reported, tooltips } = yield* drawChart(StackedBarCases.sales);
@@ -195,7 +195,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'puts the part of a bar under the pointer first, though the end of the next part is nearer',
     Effect.fnUntraced(function* () {
         const { marks, press, reported } = yield* drawChart(StackedBarCases.sales);
@@ -206,7 +206,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'shows the same month in a chart that shares the cursor',
     Effect.fnUntraced(function* () {
         const { middle, point, tooltips } = yield* drawChart(StackedBarCases.shared);
@@ -216,7 +216,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'says that a day has no reading while the pointer is over it, and marks the day',
     Effect.fnUntraced(function* () {
         const { container, middle, point, tooltips } = yield* drawChart(LineCases.gap);
@@ -231,7 +231,7 @@ it.effect(
     }),
 );
 
-it.effect.each([
+it.live.each([
     { target: 'a month it does not hold', drawn: drawChart(StackedBarCases.elsewhere) },
     { target: 'a date after its last', drawn: drawChart(LineCases.elsewhere) },
 ])(
@@ -246,7 +246,7 @@ it.effect.each([
 
 // --- [KEYBOARD]
 
-it.effect.each([
+it.live.each([
     { chart: 'bars', drawn: drawChart(StackedBarCases.sales), names: '{Home}{ArrowRight}{ArrowRight}', reading: 'Mar: Desktop €5,800, Mobile €4,900 and Partner €4,000' },
     { chart: 'bars', drawn: drawChart(StackedBarCases.sales), names: '{End}', reading: 'Jun: Desktop €7,000, Mobile €6,100 and Partner €3,900' },
     { chart: 'slices', drawn: drawChart(DonutCases.visits), names: '{Home}{ArrowRight}', reading: 'Safari: 1,900' },
@@ -272,7 +272,7 @@ it.effect.each([
     }),
 );
 
-it.effect.each([
+it.live.each([
     { scale: 'a line', drawn: drawChart(LineCases.gap), later: ({ x, end }: Record<'x' | 'half' | 'end', number>) => [x, end] },
     { scale: 'a reversed line', drawn: drawChart(LineCases.reversed), later: ({ x }: Record<'x' | 'half' | 'end', number>) => [0, x] },
     { scale: 'candles, past the whole one it reads', drawn: drawChart(CandlesCases.autumn), later: ({ x, half, end }: Record<'x' | 'half' | 'end', number>) => [x + half, end] },
@@ -297,7 +297,7 @@ it.effect.each([
     }),
 );
 
-it.effect(
+it.live(
     'closes what keys opened once focus leaves, keeps it once pinned, and leaves Escape to the dialog around it when nothing is open',
     Effect.fnUntraced(function* () {
         const { act, container, keys, surface, tooltips } = yield* drawChart(StackedBarCases.sales);
@@ -324,7 +324,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'closes a kept reading on Escape from anywhere and on a press outside, and on no press inside',
     Effect.fnUntraced(function* () {
         const { act, container, keys, middle, press, tooltips } = yield* drawChart(StackedBarCases.sales);
@@ -354,7 +354,7 @@ it.effect(
 
 // --- [INTERVALS]
 
-it.effect(
+it.live(
     'selects the months a drag crosses, moves that selection from inside it, and selects by keys',
     Effect.fnUntraced(function* () {
         const { drag, keys, middle, surface, reported } = yield* drawChart(StackedBarCases.brushed);
@@ -369,7 +369,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'keeps the value under the pointer in place while it zooms',
     Effect.fnUntraced(function* () {
         const { act, container, middle, point, surface, ticks } = yield* drawChart(ScatterCases.symbols);
@@ -387,7 +387,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'zooms by keys in the steps the page sets, and pans by what one of them leaves out',
     Effect.fnUntraced(function* () {
         const { keys, surface, reported } = yield* drawChart(ScatterCases.stepped);
@@ -413,7 +413,7 @@ it.effect(
 
 // --- [LEGEND]
 
-it.effect(
+it.live(
     'dims every other series while a legend entry is hovered, and reports a pressed one',
     Effect.fnUntraced(function* () {
         const { act, container, marks, reported } = yield* drawChart(ScatterCases.few);
@@ -427,7 +427,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'rings the reading of a line it tells, and no other',
     Effect.fnUntraced(function* () {
         const { container, keys, surface } = yield* drawChart(LineCases.fine);
@@ -440,7 +440,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'keeps its tooltip inside the plot for a reading beyond the range of its axis',
     Effect.fnUntraced(function* () {
         const { container, keys, surface, tooltips } = yield* drawChart(BarsCases.cut);

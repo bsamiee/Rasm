@@ -8,7 +8,7 @@ import { StackedBarCases } from '#/stacked-bar.cases';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.effect(
+it.live(
     'keeps its parts apart and its tooltip opaque on a page with no other stylesheet',
     Effect.fnUntraced(function* () {
         const { container, middle, point } = yield* drawChart(StackedBarCases.sales);
@@ -31,7 +31,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'gives texts the ink of the system in forced colors, and keeps each series in the color of its entry',
     Effect.fnUntraced(function* () {
         yield* emulateMedia({ forcedColors: 'active' });
@@ -47,7 +47,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'draws its axes twice as strong for a reader who asks for more contrast',
     Effect.fnUntraced(function* () {
         const strokeOf = Effect.fnUntraced(function* () {
@@ -61,7 +61,7 @@ it.effect(
     }),
 );
 
-it.effect(
+it.live(
     'keeps the newest value and its arrow on one line, inside the plot',
     Effect.fnUntraced(function* () {
         const { container } = yield* drawChart(LiveLineCases.paused);
