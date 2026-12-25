@@ -363,10 +363,10 @@ private struct OverlayCard: View {
             ) { previous, current in
                 hasFocus = current.isFront && current.takesKeys
                 hasVoiceOver = current.isFront && (hasVoiceOver || !previous.isFront || previous == current)
-            }.onChange(of: hasFocus) { _, focused in (focused ? nil : controller)?.disarmEscape(card.id) }.onGeometryChange(for: CGRect.self) { proxy in
-                proxy.frame(in: .named(OverlaySpace.canvas))
+            }.onChange(of: hasFocus) { _, focused in (focused ? nil : controller)?.disarmEscape(card.id) }.onGeometryChange(for: CGRect.self) { [isInPanel = card.isInPanel] proxy in
+                isInPanel ? proxy.frame(in: .global) : proxy.frame(in: .named(OverlaySpace.canvas))
             } action: { frame in
-                (card.isInPanel ? nil : controller)?.place(card.id, at: frame)
+                controller.place(card.id, at: frame)
             }.opacity(card.isLeaving && card.handoff?.fadesLeavingCard == true ? 0 : 1).transition(transition).environment(\.overlayPresentation, presentation)
     }
 }

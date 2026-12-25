@@ -1054,7 +1054,7 @@ private struct EditingRegionReader: ViewModifier {
 
     private func allowsPointer(at point: CGPoint, in bounds: CGRect) -> Bool {
         let inOutline = contentBox.notchBehavior.map { $0.scene.contains(point, in: $0.stage, of: $0.envelope) } ?? true
-        let onCard = !profile.takesClicksOnCardsAlone || overlays.cardFrames.values.contains { $0.contains(point) }
+        let onCard = !profile.takesClicksOnCardsAlone || overlays.hasCard(at: point)
         return inOutline && onCard && (hitRegion?(point, bounds) ?? true)
     }
 

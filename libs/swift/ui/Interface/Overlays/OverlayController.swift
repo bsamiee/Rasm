@@ -76,7 +76,7 @@ extension Overlay {
     @ObservationIgnored private var sharedPanels: [Overlay.Lane.ID: SurfacePanel<OverlayPanelStack>] = [:]
     @ObservationIgnored private var standing: Set<Overlay.Presentation.ID> = []
     @ObservationIgnored private var departing: Set<Overlay.Presentation.ID> = []
-    @ObservationIgnored private(set) var cardFrames: [Overlay.Presentation.ID: CGRect] = [:] { didSet { onCardsMoved?() } }
+    @ObservationIgnored private(set) var cardFrames: [Overlay.Presentation.ID: CGRect] = [:] { didSet { reportCards() } }
     @ObservationIgnored var onCardsMoved: (@MainActor () -> Void)?
     @ObservationIgnored private var closing: [Overlay.Presentation.ID: Task<Void, Never>] = [:]
     @ObservationIgnored private var inbox: ArraySlice<OverlaySchedule.Input> = []
@@ -214,6 +214,15 @@ extension Overlay {
     func expose(_ exposure: OverlaySchedule.Exposure, panel id: Overlay.Presentation.ID) { send(.exposed(id, exposure)) }
 
     func place(_ id: Overlay.Presentation.ID, at frame: CGRect) { cardFrames[id] = standing.contains(id) ? frame : nil }
+
+    func hasCard(at point: CGPoint, inPanelOf lane: Overlay.Lane.ID? = nil) -> Bool {
+        cards.contains { card in (card.isInPanel ? card.lane.id : nil) == lane && cardFrames[card.id]?.contains(point) == true }
+    }
+
+    private func reportCards() {
+        onCardsMoved?()
+        sharedPanels.values.forEach { panel in panel.overlays.onCardsMoved?() }
+    }
 
     func renew(_ id: Overlay.Presentation.ID) { send(.renewed(id)) }
 
@@ -418,12 +427,13 @@ extension Overlay {
         case .panel(let base, let placement, let size):
             let lane = entry.overlay.lane.id
             var profile = base.admitting(entry.overlay)
-            profile.dismissal = .manual
+            (profile.dismissal, profile.takesClicksOnCardsAlone) = (.manual, false)
             let panel = makePanel(profile, transition: .instant) { [weak self] in OverlayPanelStack(controller: self, lane: lane, placement: placement.edge) }
             panel.onDismiss = { [weak self] _ in
                 self?.sharedPanels[lane] = nil
                 self?.dismiss(in: entry.overlay.lane, animated: false)
             }
+            (base.takesClicksOnCardsAlone ? panel : nil)?.setHitRegion { [weak self] point, _ in self?.hasCard(at: point, inPanelOf: lane) == true }
             sharedPanels[lane] = panel
             panel.show(at: placement, size: size)
         case .window, .inline: break

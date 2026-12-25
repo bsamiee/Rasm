@@ -102,6 +102,16 @@ internal import Testing
     expectNoDifference(calls.withLock(\.self), Array(repeating: "present", count: count) + Array(repeating: "dismiss", count: count))
 }
 
+@MainActor @Test func sharedPanelTakesClicksWhereItsCardsAre() {
+    let controller = attachedController(host: PanelHost(offscreen: .detached, present: { _, _ in }, dismiss: { _ in }))
+    let notice = Overlay(.toast) { ($0.placement, $0.lane.panels) = (.panel(.hud, at: .screen(.top)), .shared) }
+    let card = controller.present(notice, animated: false) { Text("Saved") }
+    controller.place(card.id, at: CGRect(x: 0, y: 0, width: 100, height: 40))
+    let (over, below) = (CGPoint(x: 50, y: 20), CGPoint(x: 50, y: 60))
+    expectNoDifference([over, below].map { point in controller.hasCard(at: point, inPanelOf: notice.lane.id) }, [true, false])
+    expectNoDifference(controller.hasCard(at: over), false)
+}
+
 @MainActor @Test(.timeLimit(.minutes(1))) func cardDrawnByItsReaderIsPresentedAndOpensNoPanel() async {
     let controller = attachedController(host: PanelHost(offscreen: .detached, present: { _, _ in Issue.record("A panel opened") }))
     let presentation = controller.present(.peek, animated: false) { Text("Volume") }
