@@ -152,7 +152,7 @@ auto Pipelines::prepare(std::span<const Kernel> kernels) -> std::expected<void, 
             return found != nil ? found : [archive newComputePipelineStateWithDescriptor:descriptor error:nil];
         };
         const auto task = tasks.emplace_back(std::make_shared<Task>(Task{.state = std::ranges::fold_left(archives_, id<MTLComputePipelineState>{nil}, stored)}));
-        const auto compile = [&] {
+        const auto compile = [&, task] {
             dispatch_group_enter(compiling);
             [compiler_ newComputePipelineStateWithDescriptor:descriptor
                                          compilerTaskOptions:nil
