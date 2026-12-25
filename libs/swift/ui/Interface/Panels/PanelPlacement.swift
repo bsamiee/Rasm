@@ -108,35 +108,27 @@ public enum PanelPlacement: Equatable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Edge {
-    fileprivate func candidateFrame(anchorRect: CGRect, size: CGSize, alignment: UnitPoint, margin: CGFloat) -> CGRect {
-        let x = anchorRect.minX + (anchorRect.width - size.width) * alignment.x
-        let y = anchorRect.minY + (anchorRect.height - size.height) * (1 - alignment.y)
-        return switch self {
-        case .bottom: CGRect(x: x, y: anchorRect.minY - margin - size.height, width: size.width, height: size.height)
-        case .top: CGRect(x: x, y: anchorRect.maxY + margin, width: size.width, height: size.height)
-        case .leading: CGRect(x: anchorRect.minX - margin - size.width, y: y, width: size.width, height: size.height)
-        case .trailing: CGRect(x: anchorRect.maxX + margin, y: y, width: size.width, height: size.height)
+    private func reach(of frame: CGRect) -> CGFloat {
+        switch self {
+        case .bottom: -frame.minY
+        case .top: frame.maxY
+        case .leading: -frame.minX
+        case .trailing: frame.maxX
         }
     }
 
-    fileprivate func overflow(of frame: CGRect, beyond bounds: CGRect) -> CGFloat {
-        let distance =
-            switch self {
-            case .bottom: bounds.minY - frame.minY
-            case .top: frame.maxY - bounds.maxY
-            case .leading: bounds.minX - frame.minX
-            case .trailing: frame.maxX - bounds.maxX
-            }
-        return max(0, distance)
+    fileprivate func candidateFrame(anchorRect: CGRect, size: CGSize, alignment: UnitPoint, margin: CGFloat) -> CGRect {
+        let over = CGRect(
+            x: anchorRect.minX + (anchorRect.width - size.width) * alignment.x, y: anchorRect.minY + (anchorRect.height - size.height) * (1 - alignment.y), width: size.width, height: size.height)
+        let travel = reach(of: anchorRect) + margin + (isHorizontal ? size.width : size.height) - reach(of: over)
+        return over.offsetBy(dx: outwardNormal.dx * travel, dy: -outwardNormal.dy * travel)
     }
+
+    fileprivate func overflow(of frame: CGRect, beyond bounds: CGRect) -> CGFloat { max(0, reach(of: frame) - reach(of: bounds)) }
 
     fileprivate func space(beyond anchor: CGRect, margin: CGFloat, within bounds: CGRect) -> CGSize {
-        switch self {
-        case .bottom: CGSize(width: bounds.width, height: min(bounds.height, max(0, anchor.minY - margin - bounds.minY)))
-        case .top: CGSize(width: bounds.width, height: min(bounds.height, max(0, bounds.maxY - anchor.maxY - margin)))
-        case .leading: CGSize(width: min(bounds.width, max(0, anchor.minX - margin - bounds.minX)), height: bounds.height)
-        case .trailing: CGSize(width: min(bounds.width, max(0, bounds.maxX - anchor.maxX - margin)), height: bounds.height)
-        }
+        let room = max(0, reach(of: bounds) - reach(of: anchor) - margin)
+        return isHorizontal ? CGSize(width: min(bounds.width, room), height: bounds.height) : CGSize(width: bounds.width, height: min(bounds.height, room))
     }
 }
 

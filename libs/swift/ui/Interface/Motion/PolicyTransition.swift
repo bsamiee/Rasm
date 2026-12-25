@@ -126,8 +126,7 @@ extension Transition where Self == TurnTransition {
     public static func unfold(from edge: Edge, angle: Angle = .degrees(90), perspective: CGFloat = 0.5) -> Self {
         let outward = edge.outwardNormal
         let folded = angle * Double(outward.dy - outward.dx)
-        return Self(
-            arrival: folded, departure: folded, axis: edge.isHorizontal ? .vertical : .horizontal, anchor: UnitPoint(x: (1 + outward.dx) / 2, y: (1 + outward.dy) / 2), perspective: perspective)
+        return Self(arrival: folded, departure: folded, axis: edge.isHorizontal ? .vertical : .horizontal, anchor: edge.unitPoint, perspective: perspective)
     }
 }
 

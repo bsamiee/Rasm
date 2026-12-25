@@ -24,5 +24,7 @@ extension Edge {
         }
     }
 
+    public var unitPoint: UnitPoint { UnitPoint(x: (1 + outwardNormal.dx) / 2, y: (1 + outwardNormal.dy) / 2) }
+
     public func physical(in direction: LayoutDirection) -> Self { direction == .rightToLeft && isHorizontal ? opposite : self }
 }

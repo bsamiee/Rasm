@@ -50,6 +50,14 @@ private func session(onConsole: Bool = true, locked: Bool = false, asleep: Bool 
     expectNoDifference(fitting.frame(CGSize(width: 300, height: 200)), CGRect(origin: origin, size: CGSize(width: 300, height: 200)))
 }
 
+@MainActor @Test(arguments: [(.bottom, CGPoint(x: 400, y: 274)), (.top, CGPoint(x: 400, y: 436)), (.leading, CGPoint(x: 244, y: 355)), (.trailing, CGPoint(x: 556, y: 355))] as [(Edge, CGPoint)])
+func aPanelStandsBeyondTheSideOfItsControl(edge: Edge, origin: CGPoint) {
+    let size = CGSize(width: 200, height: 120)
+    let frame = PanelPlacementResolver.resolveAnchored(
+        anchorRect: CGRect(x: 450, y: 400, width: 100, height: 30), size: size, edge: edge, margin: 6, flipIfOverflow: true, visibleBounds: CGRect(x: 0, y: 0, width: 1000, height: 800))
+    expectNoDifference(frame, CGRect(origin: origin, size: size))
+}
+
 @MainActor @Test(arguments: [(true, 46), (false, 0)] as [(Bool, CGFloat)]) func aPanelWithoutRoomBelowItsControlOpensAboveIt(flips: Bool, bottom: CGFloat) {
     let frame = PanelPlacementResolver.resolveAnchored(
         anchorRect: CGRect(x: 450, y: 10, width: 100, height: 30), size: CGSize(width: 200, height: 120), edge: .bottom, margin: 6, flipIfOverflow: flips,
