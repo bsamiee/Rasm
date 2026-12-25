@@ -8,11 +8,11 @@ class Placeholder extends Schema.Class<Placeholder, { readonly brand: unique sym
         return thumbHashToDataURL(this.hash);
     }
 
-    ratio(): number {
+    aspectRatio(): number {
         return thumbHashToApproximateAspectRatio(this.hash);
     }
 
-    average(): string {
+    averageColor(): string {
         const { r, g, b, a } = thumbHashToAverageRGBA(this.hash);
         return `color(srgb ${r} ${g} ${b} / ${a})`;
     }

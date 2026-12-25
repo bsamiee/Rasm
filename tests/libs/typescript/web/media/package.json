@@ -18,6 +18,7 @@
         "@uswriting/exiftool": "catalog:",
         "axe-core": "catalog:",
         "effect": "catalog:",
+        "fast-png": "catalog:",
         "html-validate": "catalog:",
         "mediabunny": "catalog:",
         "vite": "catalog:",

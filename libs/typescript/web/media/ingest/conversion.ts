@@ -1,0 +1,23 @@
+import { Array, Schema } from 'effect';
+import { Transferable } from 'effect/workers';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+const extent = Schema.Int.check(Schema.isGreaterThan(0));
+
+class Conversion extends Schema.Class<Conversion, { readonly brand: unique symbol }>('Conversion')({
+    target: Schema.TaggedUnion({
+        File: { mime: Schema.Literals(['video/mp4', 'video/webm', 'video/quicktime', 'audio/aac', 'audio/flac', 'audio/mpeg', 'audio/ogg', 'audio/wav']), width: Schema.optionalKey(extent) },
+        Hls: { widths: Schema.NonEmptyArray(extent), segment: Schema.optionalKey(Schema.DurationFromMillis) },
+    }),
+    quality: Schema.optionalKey(Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }))),
+    frameRate: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
+    muted: Schema.optionalKey(Schema.Boolean),
+    trim: Schema.optionalKey(Schema.Struct({ start: Schema.optionalKey(Schema.DurationFromMillis), end: Schema.optionalKey(Schema.DurationFromMillis) })),
+}) {
+    static readonly Event = Schema.TaggedUnion({ Progressed: { progress: Schema.Finite }, Written: { file: Schema.File.pipe(Transferable.schema(Array.empty)), isRoot: Schema.Boolean } });
+}
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { Conversion };

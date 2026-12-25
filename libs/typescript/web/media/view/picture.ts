@@ -25,7 +25,7 @@ const Still = Schema.Struct({
     src: Schema.String,
     sources: Schema.Array(Schema.Struct({ ...Struct.pick(Rendition.fields, ['width', 'mime']), src: Schema.String })),
     alt: Alt,
-    focus: Schema.optionalKey(Rendition.Focus),
+    focalPoint: Schema.optionalKey(Rendition.FocalPoint),
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -75,7 +75,7 @@ const Picture = Object.assign(
                   )
                 : [],
         view: (h, { attempt, status }) => {
-            const { image, src, alt, focus, sizes, priority } = h.props;
+            const { image, src, alt, focalPoint, sizes, priority } = h.props;
             const { lazy, fetchpriority, decoding } = loads[priority];
             const pending = status === 'pending';
             const sized = lazy ? `auto, ${sizes}` : sizes;
@@ -88,7 +88,7 @@ const Picture = Object.assign(
                           ...sourced(h.props).sources.map(({ media, mime, srcset }) => h.source.attrs({ media, type: mime, srcset, sizes: sized })),
                           h.img
                               .attrs({ src, alt: Alt.match(alt, { Decorative: () => '', Described: ({ text }) => text }), width: `${image.width}`, height: `${image.height}`, loading: lazy ? 'lazy' : undefined, fetchpriority, decoding })
-                              .style({ '--media-focus': focus === undefined ? undefined : `${focus.x * 100}% ${focus.y * 100}%`, '--media-color': pending ? image.color : undefined, '--media-placeholder': pending && image.placeholder !== undefined ? `url("${image.placeholder.dataUrl()}")` : undefined })
+                              .style({ '--media-focus': focalPoint === undefined ? undefined : `${focalPoint.x * 100}% ${focalPoint.y * 100}%`, '--media-color': pending ? image.color : undefined, '--media-placeholder': pending && image.placeholder !== undefined ? `url("${image.placeholder.dataUrl()}")` : undefined })
                               .onMount(Ready()),
                       );
         },

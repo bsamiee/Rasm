@@ -13,6 +13,7 @@
         "@rasm/testing": "workspace:*",
         "@rasm/web-hosting": "workspace:*",
         "@types/node": "catalog:",
+        "@uswriting/exiftool": "catalog:",
         "effect": "catalog:",
         "miniflare": "catalog:"
     },

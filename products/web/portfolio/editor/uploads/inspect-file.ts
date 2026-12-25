@@ -1,6 +1,5 @@
 import { MediaAsset } from '@rasm/web-media/asset';
-import { MediaError } from '@rasm/web-media/errors';
-import { MetadataEngine } from '@rasm/web-media/ingest/file-metadata';
+import { WebMediaError } from '@rasm/web-media/errors';
 import { IngestWorker } from '@rasm/web-media/ingest/worker';
 import { Rendition } from '@rasm/web-media/rendition';
 import { Array, ByteSize, Effect, Function, Schema, Struct } from 'effect';
@@ -14,19 +13,16 @@ const decodeAsset = Schema.decodeUnknownEffect(Asset.Stored);
 const inspectFile = Effect.fn('inspectFile')(function* (file: File, id: string) {
     const { mime } = Asset.Stored.cases.image.fields.renditions.schema.value.fields;
     const { asset, encoded, original } = yield* isPdf(file.type)
-        ? Effect.tryPromise({ try: () => import('@rasm/pdf/viewer/pdfjs'), catch: MediaError.from({ _tag: 'Unavailable' }, file.name) }).pipe(
+        ? Effect.tryPromise({ try: () => import('@rasm/pdf/viewer/pdfjs'), catch: WebMediaError.from({ _tag: 'Unavailable' }, file.name) }).pipe(
               Effect.flatMap(({ Pdfjs }) => Pdfjs.pages(file, { concurrency: 8 })),
               Effect.map((pages) => ({ asset: { kind: 'pdf', mime: file.type, pages }, encoded: [], original: file })),
           )
-        : MetadataEngine.use((engine) => engine.strip(file)).pipe(
-              Effect.catchReason('MediaError', 'Unsupported', () => Effect.succeed(file)),
-              Effect.flatMap(
-                  Effect.fnUntraced(function* (stripped) {
-                      const ingest = yield* IngestWorker.make;
-                      const probed = yield* ingest.probe(stripped, { ladder: Rendition.Ladder.make({ widths: { _tag: 'Bytes', minimum: 256, step: ByteSize.kilobytes(20), limit: 5 }, formats: [{ mime: Schema.is(mime)(file.type) ? file.type : Array.lastNonEmpty(mime.literals) }] }), concurrency: 8, buckets: 1800 });
-                      return { ...probed, asset: MediaAsset.matchOrElse(probed.asset, { image: (image) => Struct.omit(image, ['renditions']) }, Function.identity), original: stripped };
-                  }, Effect.scoped),
-              ),
+        : IngestWorker.use(
+              Effect.fnUntraced(function* ({ ingest, stripMetadata }) {
+                  const stripped = yield* Effect.catchReason(stripMetadata(file), 'WebMediaError', 'Unsupported', () => Effect.succeed(file));
+                  const ingested = yield* ingest(stripped, { ladder: Rendition.Ladder.make({ widths: { _tag: 'Bytes', minimum: 256, step: ByteSize.kilobytes(20), limit: 5 }, formats: [{ mime: Schema.is(mime)(file.type) ? file.type : Array.lastNonEmpty(mime.literals) }] }), concurrency: 8 });
+                  return { ...ingested, asset: MediaAsset.matchOrElse(ingested.asset, { image: (image) => Struct.omit(image, ['renditions']) }, Function.identity), original: stripped };
+              }),
           );
     return {
         original,

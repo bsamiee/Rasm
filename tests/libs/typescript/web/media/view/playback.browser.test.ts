@@ -1,7 +1,7 @@
 import { assert, expect, it } from '@effect/vitest';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { MediaAsset } from '@rasm/web-media/asset';
-import { probe } from '@rasm/web-media/ingest/probe';
+import { ingestFile } from '@rasm/web-media/ingest/file';
 import { Rendition } from '@rasm/web-media/rendition';
 import { AudioPlayer } from '@rasm/web-media/view/audio-player';
 import { VideoPlayer } from '@rasm/web-media/view/video-player';
@@ -13,7 +13,7 @@ import { sampleMedia } from '#/sample-media';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const options = { ladder: Rendition.Ladder.make({ widths: { _tag: 'Layout', slots: [{ minimum: 32, maximum: 32 }], density: { minimum: 1, maximum: 1 } }, formats: [{ mime: 'image/png' }] }), concurrency: 1, buckets: 8 } as const;
+const options = { ladder: Rendition.Ladder.make({ widths: { _tag: 'Layout', slots: [{ minimum: 32, maximum: 32 }], density: { minimum: 1, maximum: 1 } }, formats: [{ mime: 'image/png' }] }), peakCount: 8 } as const;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -26,7 +26,7 @@ it.effect.each([new WavOutputFormat(), new Mp3OutputFormat(), new Mp4OutputForma
             Effect.sync(() => URL.createObjectURL(file)),
             (url) => Effect.sync(() => URL.revokeObjectURL(url)),
         );
-        const asset = yield* Effect.flatMap(probe(file, options), ({ asset: probed }) => Effect.fromOption(Option.liftPredicate(probed, MediaAsset.isAnyOf(['audio', 'video']))));
+        const asset = yield* Effect.flatMap(ingestFile(file, options), ({ asset: described }) => Effect.fromOption(Option.liftPredicate(described, MediaAsset.isAnyOf(['audio', 'video']))));
         yield* MediaAsset.guards.audio(asset)
             ? BrowserHost.mountEffect(AudioPlayer, { audio: asset, src, label: file.name }, container, { head: false })
             : BrowserHost.mountEffect(VideoPlayer, { video: asset, source: VideoPlayer.Source.cases.Progressive.make({ src }), playback: VideoPlayer.Playback.cases.Inline.make({ label: file.name, controls: 'native' }), active: true, tracks: [] }, container, { head: false });

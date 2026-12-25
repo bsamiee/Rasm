@@ -279,7 +279,7 @@ Each row names who waits, and the production change that turns it red in `wall_n
 |  [39]   | `opticalKerning.kerns`                      | Display type                                 | Outlines measured per pair                                      |
 |  [40]   | `Face.open`, `Subset.file`                  | First use of a face, site builds             | Second WOFF2 decode                                             |
 |  [41]   | `HtmlRenderer.render`                       | Visitor of a portfolio                       | Page rendered or serialized twice                               |
-|  [42]   | `probe`                                     | Person uploading a photograph                | Second decode of the whole picture                              |
+|  [42]   | `ingestFile`                                | Person uploading a photograph                | Second decode of the whole picture                              |
 |  [43]   | `listbox.mount`, `listbox.setProps`         | Opening and reordering a list                | Nodes replaced in place of moved                                |
 |  [44]   | `Chart.of` as SVG, as canvas                | Dashboard whose data changed                 | Unchanged marks drawn again                                     |
 |  [45]   | `Chart.live`                                | Each frame a person watches a live price     | Scene compiled twice a frame                                    |

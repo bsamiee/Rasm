@@ -1,13 +1,13 @@
 import { Workload } from '@rasm/bench/workload';
 import { MediaAsset } from '@rasm/web-media/asset';
-import { probe } from '@rasm/web-media/ingest/probe';
+import { ingestFile } from '@rasm/web-media/ingest/file';
 import { Rendition } from '@rasm/web-media/rendition';
 import { Array, Effect, Option, Schema, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const INGEST = { ladder: Schema.decodeSync(Rendition.Ladder)({ widths: { _tag: 'Layout', slots: [{ minimum: 16, maximum: 16 }], density: { minimum: 1, maximum: 1 } }, formats: [{ mime: 'image/png' }] }), concurrency: 1, buckets: 0 };
+const LADDER = Schema.decodeSync(Rendition.Ladder)({ widths: { _tag: 'Layout', slots: [{ minimum: 16, maximum: 16 }], density: { minimum: 1, maximum: 1 } }, formats: [{ mime: 'image/png' }] });
 const THUMBHASH_COLOR_ERROR = 0.06;
 const GRAIN_MEAN = (96 + 31.5) / 255;
 const PHOTOGRAPHS = [
@@ -18,7 +18,7 @@ const PHOTOGRAPHS = [
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/web-media', () => {
-    it('image probe with its placeholder', async ({ bench, random }) => {
+    it('photograph described with its placeholder', async ({ bench, random }) => {
         const inputs = await Promise.all(
             PHOTOGRAPHS.map(async ({ width, height }) => {
                 const draw = random.fork(`photograph ${width}`);
@@ -34,8 +34,8 @@ describe('@rasm/web-media', () => {
             }),
         );
         await Workload.measure(bench, inputs, (workload) => [
-            workload('probe pixels', {
-                work: ({ file }) => Effect.runPromise(probe(file, INGEST)),
+            workload('ingestFile pixels', {
+                work: ({ file }) => Effect.runPromise(ingestFile(file, { ladder: LADDER })),
                 verify: ({ asset, encoded }, { width, height }) => {
                     assert.deepInclude(asset, { kind: 'image', width, height });
                     assert.deepStrictEqual(
@@ -43,7 +43,7 @@ describe('@rasm/web-media', () => {
                         [[16, 'image/png', 'image/png']],
                     );
                     const placeholder = Option.liftPredicate(asset, MediaAsset.guards.image).pipe(Option.flatMapNullishOr(Struct.get('placeholder')), Option.getOrThrow);
-                    const [red, green, blue, alpha] = Array.fromIterable(placeholder.average().matchAll(/\d+(?:\.\d+)?/gv)).map(([channel]) => Number(channel));
+                    const [red, green, blue, alpha] = Array.fromIterable(placeholder.averageColor().matchAll(/\d+(?:\.\d+)?/gv)).map(([channel]) => Number(channel));
                     [red, green, blue].forEach((channel) => assert.closeTo(channel ?? 0, GRAIN_MEAN, THUMBHASH_COLOR_ERROR));
                     assert.strictEqual(alpha, 1);
                 },

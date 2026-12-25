@@ -1,38 +1,46 @@
 import { registerMp3Encoder } from '@mediabunny/mp3-encoder';
-import { Array, Effect } from 'effect';
-import { AudioSample, AudioSampleSource, BufferTarget, CanvasSource, getFirstEncodableAudioCodec, getFirstEncodableVideoCodec, Output, Quality, type OutputFormat } from 'mediabunny';
+import { Array, Effect, Function } from 'effect';
+import { AudioSample, AudioSampleSource, BufferTarget, CanvasSource, getFirstEncodableAudioCodec, getFirstEncodableVideoCodec, type MetadataTags, Output, type OutputFormat, Quality } from 'mediabunny';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const SECONDS = 0.5;
-const FRAMES = 10;
+const SECONDS = 1;
 const RATE = 48_000;
+const PIECES = 50;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const sampleMedia = Effect.fnUntraced(function* (format: OutputFormat) {
+const sampleMedia = Effect.fnUntraced(function* (format: OutputFormat, { colors = ['red', 'lime', 'lime', 'blue'], tags = {} }: { readonly colors?: readonly string[]; readonly tags?: MetadataTags } = {}) {
     registerMp3Encoder();
     const quality = new Quality('high');
     const target = new BufferTarget();
     const output = new Output({ format, target });
+    output.setMetadataTags(tags);
     const [audioCodec, videoCodec] = yield* Effect.promise(() => Promise.all([getFirstEncodableAudioCodec(format.getSupportedAudioCodecs(), { numberOfChannels: 1, sampleRate: RATE }), getFirstEncodableVideoCodec(format.getSupportedVideoCodecs(), { width: 64, height: 48 })]));
     const audio = new AudioSampleSource({ codec: yield* Effect.fromNullishOr(audioCodec), quality });
     output.addAudioTrack(audio);
     const context = yield* Effect.fromNullishOr(new OffscreenCanvas(64, 48).getContext('2d'));
-    const video = Array.fromNullishOr(videoCodec).map((codec) => new CanvasSource(context.canvas, { codec, quality }));
+    const video = Array.fromNullishOr(videoCodec).map((codec) => new CanvasSource(context.canvas, { codec, quality, keyFrameInterval: 0.25 }));
     video.forEach((source) => {
         output.addVideoTrack(source);
     });
     yield* Effect.promise(() => output.start());
-    using tone = new AudioSample({ data: Float32Array.from({ length: SECONDS * RATE }, (_, frame) => Math.sin((2 * Math.PI * 440 * frame) / RATE) / 2), format: 'f32', numberOfChannels: 1, sampleRate: RATE, timestamp: 0 });
-    yield* Effect.promise(() => audio.add(tone));
     yield* Effect.forEach(
-        Array.cartesian(video, Array.range(0, FRAMES - 1)),
-        ([source, frame]) =>
+        Array.makeBy(SECONDS * PIECES, Function.identity),
+        (piece) =>
+            Effect.promise(async () => {
+                using tone = new AudioSample({ data: Float32Array.from({ length: RATE / PIECES }, (_, frame) => Math.sin(2 * Math.PI * 440 * (piece / PIECES + frame / RATE)) / 2), format: 'f32', numberOfChannels: 1, sampleRate: RATE, timestamp: piece / PIECES });
+                await audio.add(tone);
+            }),
+        { discard: true },
+    );
+    yield* Effect.forEach(
+        Array.cartesian(video, Array.map(colors, (color, index) => ({ color, index }))),
+        ([source, { color, index }]) =>
             Effect.promise(() => {
-                context.fillStyle = `hsl(${(360 * frame) / FRAMES} 100% 50%)`;
+                context.fillStyle = color;
                 context.fillRect(0, 0, 64, 48);
-                return source.add((frame * SECONDS) / FRAMES, SECONDS / FRAMES);
+                return source.add((index * SECONDS) / colors.length, SECONDS / colors.length);
             }),
         { discard: true },
     );

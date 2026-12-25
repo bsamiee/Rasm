@@ -4,7 +4,7 @@ import { Array, Cause, Effect, Function, Match, Number, Option, Order, Queue, Sc
 import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlMount, HtmlSubscription } from 'effect/ui/html';
 import { MediaAsset } from '#/asset';
-import { MediaError } from '#/errors';
+import { WebMediaError } from '#/errors';
 import { Load } from '#/view/media-load';
 import { Picture } from '#/view/picture';
 
@@ -49,10 +49,10 @@ const Playing = Mount.makeStream('VideoPlaying', { args: { source: Source, skin:
                 Progressive: () => Stream.empty,
                 Hls: ({ src }) =>
                     node.canPlayType('application/vnd.apple.mpegurl') === ''
-                        ? Stream.callback<{ readonly fatal: boolean }, MediaError>((queue) =>
+                        ? Stream.callback<{ readonly fatal: boolean }, WebMediaError>((queue) =>
                               Effect.gen(function* () {
-                                  const { default: Hls } = yield* Effect.tryPromise({ try: () => import('hls.js'), catch: MediaError.from({ _tag: 'Unavailable' }, 'hls.js') });
-                                  yield* Effect.filterOrFail(Effect.sync(Hls.isSupported), Function.identity, () => MediaError.of({ _tag: 'Unsupported' }, src));
+                                  const { default: Hls } = yield* Effect.tryPromise({ try: () => import('hls.js'), catch: WebMediaError.from({ _tag: 'Unavailable' }, 'hls.js') });
+                                  yield* Effect.filterOrFail(Effect.sync(Hls.isSupported), Function.identity, () => WebMediaError.of({ _tag: 'Unsupported' }, src));
                                   const player = yield* Effect.acquireRelease(
                                       Effect.sync(() => new Hls()),
                                       (held) => Effect.sync(() => held.destroy()),
@@ -73,7 +73,7 @@ const Playing = Mount.makeStream('VideoPlaying', { args: { source: Source, skin:
                         : Stream.sync(() => node.setAttribute('src', src)).pipe(Stream.drain),
             });
             const skinned = Effect.all(
-                [Effect.tryPromise({ try: () => import('@videojs/html/video/player'), catch: MediaError.from({ _tag: 'Unavailable' }, '@videojs/html/video/player') }), Effect.tryPromise({ try: () => import('@videojs/html/video/skin'), catch: MediaError.from({ _tag: 'Unavailable' }, '@videojs/html/video/skin') })],
+                [Effect.tryPromise({ try: () => import('@videojs/html/video/player'), catch: WebMediaError.from({ _tag: 'Unavailable' }, '@videojs/html/video/player') }), Effect.tryPromise({ try: () => import('@videojs/html/video/skin'), catch: WebMediaError.from({ _tag: 'Unavailable' }, '@videojs/html/video/skin') })],
                 { concurrency: 'unbounded' },
             ).pipe(
                 Effect.map(() => (node.played.length > 0 ? Message.DeclinedSkin() : Message.LoadedSkin())),
@@ -86,7 +86,7 @@ const Playing = Mount.makeStream('VideoPlaying', { args: { source: Source, skin:
                     node.muted = true;
                     return node.play();
                 },
-                catch: MediaError.from({ _tag: 'Unavailable' }, source.src),
+                catch: WebMediaError.from({ _tag: 'Unavailable' }, source.src),
             }).pipe(
                 Effect.as<typeof Message.Type | Component.Noop>(Component.noop),
                 Effect.catch((error) => error.pipe(Cause.fail, Effect.logInfo, Effect.as(Message.Blocked()))),

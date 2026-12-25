@@ -5,7 +5,7 @@ import { nxTask } from '@rasm/vite/nx-task';
 import { workspace } from '@rasm/vite/workspace';
 import { hostedApp } from '@rasm/web-hosting/vite/hosted-app.node';
 import { siteIcons } from '@rasm/web-hosting/vite/site-icons.node';
-import { ingest } from '@rasm/web-media/ingest/vite.node';
+import { ingestVite } from '@rasm/web-media/ingest/vite.node';
 import { ThemePlugin } from '@rasm/web-ui/theme.node';
 import { defineConfig, type PluginOption } from 'vite';
 import hosting from '#/hosting.config';
@@ -26,7 +26,7 @@ export default defineConfig({
         ThemePlugin(theme),
         devTools,
         pdfViewerAssets,
-        ingest,
+        ingestVite,
         nxTask({ readySignal: true }),
         siteIcons({ fill: theme.color.colors['accent-text'], background: theme.color.colors.canvas, icon: 'icons/mark.svg', manifest: { name: Labels.siteName } }),
         hostedApp(hosting, { server: './server/main.ts', worker: { compatibilityDate: '2026-11-27', observability: { enabled: true, traces: { enabled: true } } } }),

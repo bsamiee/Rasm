@@ -1,5 +1,5 @@
 import { assert, it, vi } from '@effect/vitest';
-import { captureModel } from '@rasm/web-media/ingest/capture-model';
+import { renderModel } from '@rasm/web-media/ingest/render-model.browser';
 import { Effect, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -20,7 +20,7 @@ const triangle = {
 it.effect(
     'paints a glTF triangle into a transparent PNG',
     Effect.fnUntraced(function* () {
-        const captured = yield* captureModel(new File([yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(triangle)], 'triangle.gltf', { type: 'model/gltf+json' }), 64);
+        const captured = yield* renderModel(new File([yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(triangle)], 'triangle.gltf', { type: 'model/gltf+json' }), { width: 64 });
         const bitmap = yield* Effect.acquireRelease(
             Effect.promise(() => createImageBitmap(captured)),
             (image) => Effect.sync(() => image.close()),
@@ -41,7 +41,7 @@ it.effect(
     'refuses a file that holds no model and removes the viewer it opened',
     Effect.fnUntraced(function* () {
         using logged = vi.spyOn(console, 'error').mockReturnValue(undefined);
-        const refused = yield* Effect.flip(captureModel(new File(['no model'], 'broken.glb', { type: 'model/gltf-binary' }), 64));
+        const refused = yield* Effect.flip(renderModel(new File(['no model'], 'broken.glb', { type: 'model/gltf-binary' }), { width: 64 }));
 
         assert.deepInclude(refused, { reason: { _tag: 'Unreadable' }, subject: 'broken.glb' });
         assert.strictEqual(logged.mock.calls.length, 1);
