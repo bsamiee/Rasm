@@ -29,11 +29,12 @@ const Options = Schema.Struct({
 const measure = (node: HTMLElement, select = ':scope > *') => {
     const origin = node.getBoundingClientRect();
     const panels = Array.fromIterable(node.querySelectorAll<HTMLElement>('[data-collapse]')).filter((panel) => panel.parentElement?.closest('[data-layout-transition]') === node);
+    const lifted = new Set(node.querySelectorAll(':scope [popover], :scope [popover] *'));
     return new Map(
         Array.dedupe([...node.querySelectorAll<HTMLElement>(select), ...panels]).flatMap((element) => {
             const { left, top, width, height } = element.getBoundingClientRect();
             const shown = element.matches('[data-collapse][data-pinned]') ? 0 : height;
-            return element.checkVisibility() ? [[element.dataset['layoutId'] ?? element, { element, shown, box: new DOMRect(left - origin.left, top - origin.top, width, height) }] as const] : [];
+            return element.checkVisibility() && !lifted.has(element) ? [[element.dataset['layoutId'] ?? element, { element, shown, box: new DOMRect(left - origin.left, top - origin.top, width, height) }] as const] : [];
         }),
     );
 };

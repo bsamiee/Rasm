@@ -72,6 +72,25 @@ it.effect(
 );
 
 it.effect(
+    'moves the marker of the chosen tile on while a copy of that tile stands in the top layer, also in a list that is a popover',
+    Effect.fnUntraced(function* () {
+        const { box, list, tile, moves } = yield* open(LayoutTransitionCases.reorder, 'system');
+        const copy = Object.assign(document.createElement('li'), { popover: 'manual', innerHTML: tile('Plan').innerHTML });
+        copy.style.cssText = 'position:fixed;inset:300px auto auto 20px;margin:0';
+        list.setAttribute('popover', 'manual');
+        Object.assign(list.style, { inset: '100px auto auto 0', border: '0' });
+        list.append(copy);
+        copy.parentElement?.showPopover();
+        copy.showPopover();
+        yield* press('Detail');
+        yield* moves.seek({ elapsed: 0 });
+
+        assert.deepStrictEqual(box(tile('Detail').querySelector('[role="img"]') ?? list), [0, 56, 100, 4]);
+        assert.deepStrictEqual(copy.getAnimations({ subtree: true }), []);
+    }),
+);
+
+it.effect(
     'holds a leaving tile where it stood while the others close the gap',
     Effect.fnUntraced(function* () {
         const { list, box, tile, moves } = yield* open(LayoutTransitionCases.reorder, 'system');
