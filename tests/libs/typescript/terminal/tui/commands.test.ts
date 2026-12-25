@@ -22,7 +22,7 @@ const Editor = OpenTui.component({ name: 'Editor', props: Schema.Struct({ busy: 
     view: (h, count) => h.text(`count:${count}`),
 });
 
-const listed = AtomRegistry.AtomRegistry.useSync((registry) =>
+const listCommands = AtomRegistry.AtomRegistry.useSync((registry) =>
     registry
         .get(TuiCommands.shared.atom)
         .filter(({ id }) => id.startsWith('draft/'))
@@ -42,7 +42,7 @@ describe('TuiCommands', () => {
             assert.isFalse(yield* provide(TuiCommands.run('draft/publish')));
             assert.deepStrictEqual(root.root.emitted, [2, 4, 8]);
             yield* press('delete');
-            assert.deepStrictEqual(yield* provide(listed), [
+            assert.deepStrictEqual(yield* provide(listCommands), [
                 { id: 'draft/remove', title: 'Remove entry', keys: ['ctrl+d', 'delete'], enabled: true, checked: false, reachable: true },
                 { id: 'draft/save', title: 'Save draft', keys: ['ctrl+s'], enabled: true, checked: false, reachable: true },
                 { id: 'draft/confirm', title: 'Confirm', keys: ['enter'], enabled: true, checked: false, reachable: true },
@@ -59,7 +59,7 @@ describe('TuiCommands', () => {
             yield* press('delete');
             yield* press('ctrl+s');
             assert.deepStrictEqual(
-                (yield* provide(listed)).map(({ id }) => id),
+                (yield* provide(listCommands)).map(({ id }) => id),
                 ['draft/remove', 'draft/save', 'draft/confirm'],
             );
             assert.deepStrictEqual(root.root.emitted, [0]);
@@ -86,7 +86,7 @@ describe('TuiCommands', () => {
             const answer = yield* provide(TuiQuestion.ask({ description: 'Wait', answers: [{ label: 'Go on', value: true }] }).pipe(Effect.forkChild({ startImmediately: true })));
             assert.isFalse(yield* provide(TuiCommands.run('draft/save')));
             assert.deepStrictEqual(
-                (yield* provide(listed)).map(({ reachable }) => reachable),
+                (yield* provide(listCommands)).map(({ reachable }) => reachable),
                 [false, false, false],
             );
             yield* press('return');
@@ -103,7 +103,7 @@ describe('TuiCommands', () => {
             const answer = yield* provide(TuiOverlay.use(({ open }) => open({ content: Editor, props: {}, resolve: Option.some })).pipe(Effect.forkChild({ startImmediately: true })));
             yield* overlay.expect(Locator.text('count:1')).toExist();
             assert.deepStrictEqual(
-                (yield* provide(listed)).map(({ id, reachable }) => [id, reachable]),
+                (yield* provide(listCommands)).map(({ id, reachable }) => [id, reachable]),
                 [
                     ['draft/save', true],
                     ['draft/remove', true],
@@ -133,7 +133,7 @@ describe('TuiCommands', () => {
             yield* root.expect(Locator.text('count:2')).toExist();
             assert.isFalse(yield* run);
             assert.deepStrictEqual(
-                (yield* provide(listed)).find(({ id }) => id === 'draft/publish'),
+                (yield* provide(listCommands)).find(({ id }) => id === 'draft/publish'),
                 { id: 'draft/publish', title: 'Published', keys: [], enabled: false, checked: true, reachable: true },
             );
         }),
@@ -147,9 +147,9 @@ describe('TuiCommands', () => {
             yield* provide(Layer.build(Draft.layer({ publish: { run: Effect.sync(() => MutableRef.increment(starts)).pipe(Effect.andThen(Effect.die(new Error('no printer')))) } })));
             const run = provide(TuiCommands.run('draft/publish')).pipe(Effect.tap(Effect.yieldNow));
             assert.deepStrictEqual([yield* run, yield* run, MutableRef.get(starts)], [true, true, 2]);
-            const logged = Formatter.format(yield* TestConsole.logLines);
-            assert.include(logged, 'no printer');
-            assert.include(logged, 'draft/publish');
+            const logOutput = Formatter.format(yield* TestConsole.logLines);
+            assert.include(logOutput, 'no printer');
+            assert.include(logOutput, 'draft/publish');
         }),
     );
 });

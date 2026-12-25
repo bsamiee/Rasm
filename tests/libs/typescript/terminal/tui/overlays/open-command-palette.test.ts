@@ -26,10 +26,10 @@ const Report = new TuiCommands({ prefix: 'report', table: { export: { title: 'Ex
 
 const Sheet = OpenTui.component({ name: 'Sheet', model: Schema.Null, message: Schema.String }).make({ init: () => null, update: ($) => $.model, subscriptions: () => [Report.handle({ export: { message: 'export' } })], view: (h) => h.text('sheet') });
 
-const Screens = OpenTui.component({ name: 'Screens', props: Schema.Struct({ covered: Schema.Boolean }), model: Schema.Null, message: Schema.String }).make({
+const Screens = OpenTui.component({ name: 'Screens', props: Schema.Struct({ isCovered: Schema.Boolean }), model: Schema.Null, message: Schema.String }).make({
     init: () => null,
     update: ($) => $.model,
-    view: (h) => h.box.children(h.box.style({ visible: !h.props.covered }).children(App(h, { props: { populated: true }, onEmit: (name) => name })), h.props.covered && Sheet(h, {})),
+    view: (h) => h.box.children(h.box.style({ visible: !h.props.isCovered }).children(App(h, { props: { populated: true }, onEmit: (name) => name })), h.props.isCovered && Sheet(h, {})),
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -40,7 +40,7 @@ describe('openCommandPalette', () => {
         Effect.fnUntraced(function* () {
             const { press, setup } = yield* TestApp.rendered(App, { populated: true }, STAGE);
             yield* press('ctrl+p');
-            const frame = yield* Effect.promise(() => setup.waitForFrame((drawn) => drawn.includes('Reload')));
+            const frame = yield* Effect.promise(() => setup.waitForFrame((currentFrame) => currentFrame.includes('Reload')));
             assert.include(frame, 'Project: Archive');
             assert.match(frame, /✓ +Project: Publish/v);
             assert.match(frame, /Quit +ctrl\+c/v);
@@ -107,22 +107,22 @@ describe('openCommandPalette', () => {
     it.live(
         'offers neither the commands nor the keys of a screen that another one covers, and both once it is back',
         Effect.fnUntraced(function* () {
-            const { root, press, frame, provide } = yield* TestApp.rendered(Screens, { covered: false }, STAGE);
-            const offered = Effect.gen(function* () {
-                const hinted = yield* provide(AtomRegistry.AtomRegistry.useSync((registry) => registry.get(TuiKeymap.shared.hints.atom).active.map(({ title }) => title)));
+            const { root, press, frame, provide } = yield* TestApp.rendered(Screens, { isCovered: false }, STAGE);
+            const readCommands = Effect.gen(function* () {
+                const hintTitles = yield* provide(AtomRegistry.AtomRegistry.useSync((registry) => registry.get(TuiKeymap.shared.hints.atom).active.map(({ title }) => title)));
                 yield* press('ctrl+p');
-                const drawn = yield* frame;
+                const currentFrame = yield* frame;
                 yield* press('escape');
-                return { hints: ['Reload', 'Export'].filter((title) => hinted.includes(title)), palette: ['Reload', 'Export'].filter((title) => drawn.includes(title)) };
+                return { hints: ['Reload', 'Export'].filter((title) => hintTitles.includes(title)), palette: ['Reload', 'Export'].filter((title) => currentFrame.includes(title)) };
             });
-            const shown = yield* offered;
-            root.setProps({ covered: true });
+            const uncoveredCommands = yield* readCommands;
+            root.setProps({ isCovered: true });
             yield* frame;
-            const covered = yield* offered;
-            root.setProps({ covered: false });
+            const coveredCommands = yield* readCommands;
+            root.setProps({ isCovered: false });
             yield* frame;
             assert.deepStrictEqual(
-                [shown, covered, yield* offered],
+                [uncoveredCommands, coveredCommands, yield* readCommands],
                 [
                     { hints: ['Reload'], palette: ['Reload'] },
                     { hints: ['Export'], palette: ['Export'] },

@@ -1,7 +1,8 @@
 import type { OpenTuiHost } from '@effect/ui-opentui';
-import { type BaseRenderable, BoxRenderable, InputRenderable, type MouseEvent, type OptimizedBuffer, type RenderContext, Renderable, RenderableEvents, type TextOptions, TextRenderable } from '@opentui/core';
-import { Number } from 'effect';
+import { BoxRenderable, InputRenderable, type MouseEvent, type OptimizedBuffer, type RenderContext, Renderable, RenderableEvents, type TextOptions, TextRenderable } from '@opentui/core';
+import { Number, UndefinedOr } from 'effect';
 import type { AtomRegistry } from 'effect/reactivity';
+import { TuiScreen } from '#/screen';
 import { TuiTheme } from '#/theme';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -13,19 +14,16 @@ class PressableBox extends BoxRenderable {
 
     #pressed: Pick<MouseEvent, 'button' | 'x' | 'y'> | undefined;
 
-    #holds(node: BaseRenderable | null | undefined): boolean {
-        return node === this || (node !== null && node !== undefined && this.#holds(node.parent));
-    }
-
     override processMouseEvent(event: MouseEvent): void {
         const { button, isDragging = false, type, x, y } = event;
         const pressed = this.#pressed;
-        const released = type === 'up' ? undefined : pressed;
-        const clicked = type === 'up' && pressed?.button === 0 && button === 0 && (!isDragging || (pressed.x === x && pressed.y === y)) && this.#holds(Renderable.renderablesByNumber.get(this.ctx.nativeScene.hitTest(x, y)));
+        const isRelease = type === 'up';
+        const activePress = isRelease ? undefined : pressed;
+        const clicked = isRelease && pressed?.button === 0 && button === 0 && (!isDragging || (pressed.x === x && pressed.y === y)) && UndefinedOr.map(Renderable.renderablesByNumber.get(this.ctx.nativeScene.hitTest(x, y)), TuiScreen.pathToRoot)?.includes(this) === true;
         const beneath = this.through ? Renderable.renderablesByNumber.get(this.ctx.nativeScene.hitTest(x, y, this.num)) : undefined;
-        this.#pressed = type === 'down' ? { button, x, y } : released;
+        this.#pressed = type === 'down' ? { button, x, y } : activePress;
         beneath?.processMouseEvent(event);
-        const handle = this.clicks && type === 'up' && !clicked ? this.parent?.processMouseEvent.bind(this.parent) : super.processMouseEvent.bind(this);
+        const handle = this.clicks && isRelease && !clicked ? this.parent?.processMouseEvent.bind(this.parent) : super.processMouseEvent.bind(this);
         handle?.(event);
     }
 }

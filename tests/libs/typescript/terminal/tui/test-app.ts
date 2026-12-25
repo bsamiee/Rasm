@@ -60,7 +60,7 @@ const TestApp = {
                 .split('\n')
                 .map((row) => row.trimEnd()),
         );
-        const find = (text: string) => Effect.map(rows, (drawn) => drawn.flatMap((row, y) => Array.filter([{ x: row.indexOf(text), y }], ({ x }) => x >= 0)));
+        const find = (text: string) => Effect.map(rows, (currentRows) => currentRows.flatMap((row, y) => Array.filter([{ x: row.indexOf(text), y }], ({ x }) => x >= 0)));
         const root = yield* provide(
             Renderer.mount(component, props, setup.renderer.root, {
                 onEmit: (event) => {
@@ -76,7 +76,7 @@ const TestApp = {
             act,
             rows,
             find,
-            frame: Effect.map(rows, (drawn) => drawn.join('\n').trimEnd()),
+            frame: Effect.map(rows, (currentRows) => currentRows.join('\n').trimEnd()),
             emitted: () => Chunk.toReadonlyArray(MutableRef.get(events)),
             copied: () => clipboard.get('clipboard'),
             type: (text: string) => act(() => setup.mockInput.typeText(text)),

@@ -12,7 +12,9 @@ import { TuiTheme } from '#/theme';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const ALIGNMENTS = { start: { at: 0, flex: 'flex-start' }, center: { at: 0.5, flex: 'center' }, end: { at: 1, flex: 'flex-end' } } as const satisfies Record.ReadonlyRecord<Positioning.Align, { readonly at: number; readonly flex: string }>;
+const ALIGNMENTS = { start: { share: 0, flex: 'flex-start' }, center: { share: 0.5, flex: 'center' }, end: { share: 1, flex: 'flex-end' } } as const satisfies Record.ReadonlyRecord<Positioning.Align, { readonly share: number; readonly flex: string }>;
+
+const KINDS = { dialog: { modal: true, stacked: true }, popover: { modal: false, stacked: true }, toast: { modal: false, stacked: false } } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -25,7 +27,7 @@ const Placement = Schema.TaggedUnion({
     Anchored: { anchor: Positioning.Rect, ...Struct.pick(Positioning.PositionerFields, ['side', 'align', 'sideOffset', 'alignOffset', 'collisionAvoidance', 'collisionPadding', 'sticky']) },
 });
 
-const Presentation = Schema.Struct({ kind: Schema.optional(Schema.Literals(['dialog', 'popover', 'toast'])), placement: Schema.optional(Placement) });
+const Presentation = Schema.Struct({ kind: Schema.optional(Schema.Literals(Struct.keys(KINDS))), placement: Schema.optional(Placement) });
 
 const Reason = Schema.Literals(['escape-key', 'outside-press']);
 
@@ -34,7 +36,9 @@ const Answer = Schema.declare((value): value is Effect.Effect<unknown> => Effect
 const Message = UiSchema.TaggedEnum({ Answered: { answer: Answer }, Measured: { size: Size } });
 
 interface Entry {
-    readonly kind: NonNullable<(typeof Presentation)['Type']['kind']>;
+    readonly kind: keyof typeof KINDS;
+    readonly modal: boolean;
+    readonly stacked: boolean;
     readonly placement: (typeof Placement)['Type'];
     readonly id: number;
     readonly box?: (Omit<NonNullable<Parameters<TuiTheme['box']>[0]>, 'focused' | 'maxWidth'> & { readonly wide?: boolean | undefined }) | undefined;
@@ -69,15 +73,18 @@ const make = Effect.fnUntraced(function* (focused: () => Renderable | null) {
     };
     return {
         open: Effect.fn('TuiOverlay.open')(function* <A, P, E, R = never>({ content, props, resolve, close, kind = 'dialog', placement = Placement.cases.Aligned.make({}), box, lane }: Request<A, P, E, R>) {
+            const { modal, stacked } = KINDS[kind];
             const context = yield* Effect.context<R>();
             const asker = yield* Keyboard.Scope;
             const turn = lane ?? lanes.getOrInsertComputed(asker, () => Semaphore.makeUnsafe(1));
-            yield* Effect.when(turn.takeScoped(1), Effect.succeed(kind === 'dialog'));
+            yield* Effect.when(turn.takeScoped(1), Effect.succeed(modal));
             const id = yield* Ref.updateAndGet(counter, Number.increment);
             const done = yield* Deferred.make<A>();
             const entry: Entry = {
                 id,
                 kind,
+                modal,
+                stacked,
                 placement,
                 box,
                 close: UndefinedOr.map(close, (request) => (reason) => request(reason).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: (value) => Deferred.succeed(done, value) })), Effect.provideContext(Context.add(context, Keyboard.Scope, id)))),
@@ -93,7 +100,7 @@ const make = Effect.fnUntraced(function* (focused: () => Renderable | null) {
             };
             yield* Effect.acquireRelease(
                 Effect.sync(() => {
-                    const opener = Array.fromNullishOr(kind === 'dialog' ? focused() : null);
+                    const opener = Array.fromNullishOr(modal ? focused() : null);
                     opener.forEach((node) => host.blur(node));
                     updateStack(Array.append(entry));
                     return opener;
@@ -112,7 +119,7 @@ const make = Effect.fnUntraced(function* (focused: () => Renderable | null) {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const topDialog = Array.findLast<Entry>(({ kind }) => kind === 'dialog');
+const topDialog = Array.findLast<Entry>(({ modal }) => modal);
 
 const answerOverlay = Command.make('@rasm/tui/Overlay/Answer', { args: { answer: Answer } }, ({ answer }) => Effect.as(answer, Component.noop));
 
@@ -120,8 +127,8 @@ const trapFocus = Mount.make('@rasm/tui/Overlay/TrapFocus', { args: { id: Schema
     Effect.gen(function* () {
         const registry = yield* AtomRegistry.AtomRegistry;
         const position = (target: BaseRenderable) => {
-            const ancestors = Array.unfold<BaseRenderable | null, BaseRenderable>(target, (at) => Option.map(Option.fromNullishOr(at), (ancestor) => [ancestor, ancestor.parent]));
-            return (node.parent?.getChildren() ?? []).findIndex((child) => ancestors.includes(child));
+            const path = TuiScreen.pathToRoot(target);
+            return (node.parent?.getChildren() ?? []).findIndex((child) => path.includes(child));
         };
         const beneath = (target: BaseRenderable) => position(target) < position(node);
         const reclaim = (target: Renderable | null, previous: Renderable | null) =>
@@ -155,7 +162,7 @@ const Panel = Component.provide(
             const placedView = Placement.match(entry.placement, {
                 Aligned: ({ horizontal, vertical }) =>
                     h.box
-                        .style({ position: 'absolute', left: inner.x, top: inner.y + Math.floor(inner.height * ALIGNMENTS[vertical].at), width: inner.width, height: 0, flexDirection: 'column', alignItems: ALIGNMENTS[horizontal].flex, justifyContent: ALIGNMENTS[vertical].flex })
+                        .style({ position: 'absolute', left: inner.x, top: inner.y + Math.floor(inner.height * ALIGNMENTS[vertical].share), width: inner.width, height: 0, flexDirection: 'column', alignItems: ALIGNMENTS[horizontal].flex, justifyContent: ALIGNMENTS[vertical].flex })
                         .children(content.style({ position: 'absolute' })),
                 Anchored: ({ anchor, ...options }) => {
                     const boundary = { x: 0, y: 0, ...viewport };
@@ -166,7 +173,7 @@ const Panel = Component.provide(
                         .children(content);
                 },
             });
-            return entry.kind === 'dialog'
+            return entry.modal
                 ? h.box
                       .style({ position: 'absolute', top: 0, left: 0 })
                       .onMount(trapFocus({ id: entry.id }))
@@ -174,7 +181,7 @@ const Panel = Component.provide(
                 : placedView;
         },
     }),
-    ({ entry }) => Layer.succeed(Keyboard.Scope, entry.kind === 'toast' ? Infinity : entry.id),
+    ({ entry }) => Layer.succeed(Keyboard.Scope, entry.stacked ? entry.id : Infinity),
 );
 
 const KeyPresses = Component.define({ name: 'KeyPresses', props: Schema.Struct({ press: Schema.declare((value): value is (key: OpenTui.KeyPayload) => boolean => Predicate.isFunction(value)) }), model: Schema.Null, message: Schema.Literal('pressed') }).logic({
@@ -188,7 +195,7 @@ class TuiOverlay extends Context.Service<TuiOverlay, Effect.Success<ReturnType<t
 
     static readonly shared = {
         entries: UiAtom.share(
-            Atom.make((get) => get(stack).flatMap(({ id, kind }) => (kind === 'toast' ? [] : [{ id, kind }]))),
+            Atom.make((get) => get(stack).flatMap(({ id, kind, stacked }) => (stacked ? [{ id, kind }] : []))),
             { name: 'Overlays' },
         ),
     };
@@ -204,14 +211,14 @@ class TuiOverlay extends Context.Service<TuiOverlay, Effect.Success<ReturnType<t
             const { press, stack: entries, viewport } = h.reads;
             const { literals } = ColorScheme.ElevatedBackground;
             const top = topDialog(entries);
-            const layers = entries.filter(({ kind }) => kind !== 'toast');
+            const layers = entries.filter(({ stacked }) => stacked);
             const beneath = layers.filter(({ id }) => Option.exists(top, (dialog) => id < dialog.id));
             const panel = (entry: Entry) => Panel(h, { key: String(entry.id), props: { entry, ground: Array.getUnsafe(literals, Number.clamp(layers.indexOf(entry), { minimum: 0, maximum: literals.length - 1 })), focused: Option.contains(top, entry) } });
-            const cover = ({ close, kind }: Entry) =>
+            const cover = ({ close, kind, modal }: Entry) =>
                 h.box
                     .key(kind)
-                    .style({ position: 'absolute', top: 0, left: 0, ...viewport, backgroundColor: kind === 'dialog' ? Option.getOrUndefined(TuiTheme.from(h.reads).scrim()) : undefined })
-                    .props({ clicks: true, through: kind === 'popover' })
+                    .style({ position: 'absolute', top: 0, left: 0, ...viewport, backgroundColor: modal ? Option.getOrUndefined(TuiTheme.from(h.reads).scrim()) : undefined })
+                    .props({ clicks: true, through: !modal })
                     .on('mouseup', () => UndefinedOr.map(close, (request) => Message.Answered({ answer: request('outside-press') })));
             return h.box.style({ position: 'absolute', top: 0, left: 0, zIndex: 2 ** 31 - 1 }).children(
                 press !== undefined && KeyPresses(h, { props: { press } }),
@@ -219,10 +226,10 @@ class TuiOverlay extends Context.Service<TuiOverlay, Effect.Success<ReturnType<t
                 Option.toArray(top).map(cover),
                 layers
                     .slice(beneath.length)
-                    .filter(({ close, kind }) => kind === 'popover' && close !== undefined)
+                    .filter(({ close, modal }) => !modal && close !== undefined)
                     .slice(-1)
                     .map(cover),
-                entries.filter(({ kind }) => kind === 'toast').map(panel),
+                entries.filter(({ stacked }) => !stacked).map(panel),
                 layers.slice(beneath.length).map(panel),
             );
         },

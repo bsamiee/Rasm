@@ -55,7 +55,7 @@ describe('TuiQuestion', () => {
         'answers $answer to $keys, starting away from danger and passing over a disabled answer',
         Effect.fnUntraced(function* ({ keys, answer }) {
             const { overlay, provide, press } = yield* TestApp.headless(empty);
-            const answered = yield* provide(
+            const answerFiber = yield* provide(
                 askInBackground(
                     TuiQuestion.ask({
                         title: 'Archive',
@@ -72,7 +72,7 @@ describe('TuiQuestion', () => {
             yield* overlay.expect(Locator.text(DESCRIPTION)).toExist();
             yield* Effect.forEach(keys, press, { discard: true });
             yield* overlay.expect(Locator.text(DESCRIPTION)).toBeAbsent();
-            assert.strictEqual(yield* Fiber.join(answered), answer);
+            assert.strictEqual(yield* Fiber.join(answerFiber), answer);
         }),
     );
 
@@ -91,11 +91,11 @@ describe('TuiQuestion', () => {
         'cannot be left without an answer when it states none for that',
         Effect.fnUntraced(function* () {
             const { overlay, provide, press } = yield* TestApp.headless(empty);
-            const answered = yield* provide(askInBackground(TuiQuestion.ask({ description: DESCRIPTION, answers: [{ label: 'Keep', value: 'kept' }] })));
+            const answerFiber = yield* provide(askInBackground(TuiQuestion.ask({ description: DESCRIPTION, answers: [{ label: 'Keep', value: 'kept' }] })));
             yield* press('escape');
             yield* overlay.expect(Locator.text(DESCRIPTION)).toExist();
             yield* press('return');
-            assert.strictEqual(yield* Fiber.join(answered), 'kept');
+            assert.strictEqual(yield* Fiber.join(answerFiber), 'kept');
         }),
     );
 
@@ -107,7 +107,7 @@ describe('TuiQuestion', () => {
         'answers a form with $name',
         Effect.fnUntraced(function* ({ keys, answer }) {
             const { overlay, provide, press } = yield* TestApp.headless(empty);
-            const answered = yield* provide(
+            const answerFiber = yield* provide(
                 askInBackground(
                     TuiQuestion.ask({
                         title: 'New drawing',
@@ -120,24 +120,24 @@ describe('TuiQuestion', () => {
             yield* overlay.type('Atlas');
             yield* press('tab');
             yield* Effect.forEach(keys, press, { discard: true });
-            assert.deepStrictEqual(yield* Fiber.join(answered), answer);
+            assert.deepStrictEqual(yield* Fiber.join(answerFiber), answer);
         }),
     );
 
     it.effect.each([
-        { name: 'the row a keyword finds', typed: 'blue', keys: ['return'], answer: 'cobalt' },
-        { name: 'the row the arrow keys reach', typed: '', keys: ['down', 'down', 'return'], answer: 'cobalt' },
-        { name: 'nothing for a disabled row', typed: 'bronze', keys: ['return', 'escape'], answer: 'none' },
-        { name: 'the row it starts on', typed: '', keys: ['return'], focus: 2, answer: 'cobalt' },
+        { name: 'the row a keyword finds', query: 'blue', keys: ['return'], answer: 'cobalt' },
+        { name: 'the row the arrow keys reach', query: '', keys: ['down', 'down', 'return'], answer: 'cobalt' },
+        { name: 'nothing for a disabled row', query: 'bronze', keys: ['return', 'escape'], answer: 'none' },
+        { name: 'the row it starts on', query: '', keys: ['return'], focus: 2, answer: 'cobalt' },
     ])(
         'answers a searchable list with $name',
-        Effect.fnUntraced(function* ({ typed, keys, focus, answer }) {
+        Effect.fnUntraced(function* ({ query, keys, focus, answer }) {
             const { overlay, provide, press } = yield* TestApp.headless(empty);
-            const answered = yield* provide(askInBackground(TuiQuestion.ask({ title: 'Material', filter: { placeholder: 'Find material', empty: 'No material' }, answers: MATERIALS, focus, dismissed: 'none' })));
+            const answerFiber = yield* provide(askInBackground(TuiQuestion.ask({ title: 'Material', filter: { placeholder: 'Find material', empty: 'No material' }, answers: MATERIALS, focus, dismissed: 'none' })));
             yield* overlay.expect(Locator.tag('input')).toBeFocused();
-            yield* Effect.when(overlay.type(typed), Effect.succeed(typed !== ''));
+            yield* Effect.when(overlay.type(query), Effect.succeed(query !== ''));
             yield* Effect.forEach(keys, press, { discard: true });
-            assert.strictEqual(yield* Fiber.join(answered), answer);
+            assert.strictEqual(yield* Fiber.join(answerFiber), answer);
         }),
     );
 
@@ -152,17 +152,17 @@ describe('TuiQuestion', () => {
             const { rows, provide } = yield* TestApp.rendered(Archive, {}, { width, ...stage });
             const answers = ['Save as a draft', 'Discard changes', 'Keep editing'];
             yield* provide(askInBackground(TuiQuestion.ask({ title: 'Close without saving the archive?', description: 'Type the name of the archive to continue. LAST WORDS', answers: answers.map((label) => ({ label, value: label })) })));
-            const drawn = yield* rows;
-            const text = drawn.join(' ').replaceAll(/[\s│┃]+/gv, ' ');
+            const currentRows = yield* rows;
+            const text = currentRows.join(' ').replaceAll(/[\s│┃]+/gv, ' ');
             assert.deepStrictEqual(
                 ['LAST WORDS', ...answers].filter((part) => !text.includes(part)),
                 [],
             );
             assert.deepStrictEqual(
-                drawn.filter((row) => row.length > width || (/[│┃]/v.test(row) && !/^ *[│┃].*[│┃]$/v.test(row))),
+                currentRows.filter((row) => row.length > width || (/[│┃]/v.test(row) && !/^ *[│┃].*[│┃]$/v.test(row))),
                 [],
             );
-            assert.strictEqual(drawn.filter((row) => /^ *[│┃] *[│┃]$/v.test(row)).length, 1);
+            assert.strictEqual(currentRows.filter((row) => /^ *[│┃] *[│┃]$/v.test(row)).length, 1);
         }),
     );
 
@@ -172,7 +172,7 @@ describe('TuiQuestion', () => {
             const { rows, press, act, setup, provide } = yield* TestApp.rendered(Archive, {}, { width: 40, height: 12, theme: { depth: 24, aspect: 1 } });
             const answers = Array.makeBy(40, (index) => ({ label: `Row ${index.toString().padStart(2, '0')}`, value: index }));
             yield* provide(askInBackground(TuiQuestion.ask({ title: 'Bay', filter: {}, answers })));
-            const borders = Effect.map(rows, (drawn) => ['┌', '┐', '└', '┘'].map((corner) => drawn.flatMap((row, y) => Array.filter([[row.indexOf(corner), y]], ([x = -1]) => x >= 0))));
+            const borders = Effect.map(rows, (currentRows) => ['┌', '┐', '└', '┘'].map((corner) => currentRows.flatMap((row, y) => Array.filter([[row.indexOf(corner), y]], ([x = -1]) => x >= 0))));
             const corners = [[[1, 1]], [[38, 1]], [[1, 10]], [[38, 10]]];
             assert.deepStrictEqual(yield* borders, corners);
             yield* press('ctrl+end');
@@ -192,14 +192,14 @@ describe('TuiQuestion', () => {
         Effect.fnUntraced(function* ({ layout }) {
             const { frame, press, provide } = yield* TestApp.rendered(Archive, {}, { width: 60, height: 12 });
             const answers = Array.makeBy(30, (index) => ({ label: `Bay ${index}`, detail: `${index} crates`, value: index }));
-            const answered = yield* provide(askInBackground(TuiQuestion.ask({ title: 'Bay', layout, answers })));
+            const answerFiber = yield* provide(askInBackground(TuiQuestion.ask({ title: 'Bay', layout, answers })));
             yield* frame;
             yield* press(layout === 'list' ? 'j end' : 'shift+tab');
-            const drawn = yield* frame;
-            assert.include(drawn, 'Bay 29');
-            assert.strictEqual(drawn.includes('29 crates'), layout === 'list');
+            const currentFrame = yield* frame;
+            assert.include(currentFrame, 'Bay 29');
+            assert.strictEqual(currentFrame.includes('29 crates'), layout === 'list');
             yield* press('return');
-            assert.strictEqual(yield* Fiber.join(answered), 29);
+            assert.strictEqual(yield* Fiber.join(answerFiber), 29);
         }),
     );
 
@@ -226,10 +226,10 @@ describe('TuiQuestion', () => {
             assert.include(yield* frame, 'Keep');
             yield* click('Keep');
             assert.strictEqual(yield* Fiber.join(buttons), 'kept');
-            const listed = yield* provide(askInBackground(TuiQuestion.ask({ filter: {}, answers: MATERIALS })));
+            const listAnswer = yield* provide(askInBackground(TuiQuestion.ask({ filter: {}, answers: MATERIALS })));
             yield* click('Bronze clay');
             yield* click('Cobalt glass');
-            assert.strictEqual(yield* Fiber.join(listed), 'cobalt');
+            assert.strictEqual(yield* Fiber.join(listAnswer), 'cobalt');
         }),
     );
 
@@ -242,7 +242,7 @@ describe('TuiQuestion', () => {
         '$name on a click outside it, and leaves on Escape',
         Effect.fnUntraced(function* ({ form, pointer, left }) {
             const { act, setup, press, type, frame, provide } = yield* TestApp.rendered(Archive, {});
-            const answered = yield* provide(
+            const answerFiber = yield* provide(
                 askInBackground(TuiQuestion.ask({ disablePointerDismissal: pointer, dismissed: 'left', ...(form ? { form: { fields: { name: { label: 'Name' } }, submit: { label: 'Create', value: () => 'created' } } } : { description: 'Atlas', answers: [{ label: 'Create', value: 'created' }] }) })),
             );
             yield* frame;
@@ -250,7 +250,7 @@ describe('TuiQuestion', () => {
             yield* act(() => setup.mockMouse.click(0, 20));
             assert.strictEqual((yield* frame).includes('Atlas'), !left);
             yield* press('escape');
-            assert.strictEqual(yield* Fiber.join(answered), 'left');
+            assert.strictEqual(yield* Fiber.join(answerFiber), 'left');
         }),
     );
 
@@ -274,7 +274,7 @@ describe('TuiQuestion', () => {
             const leaving = yield* provide(askInBackground(TuiOverlay.use(({ open }) => open({ content: Archive, props: {}, resolve: Option.none<string>, close: () => Effect.asSome(ask('Leave the draft?')) }))));
             const waiting = yield* provide(askInBackground(ask('Update now?')));
             const last = yield* provide(askInBackground(ask('Rate this?')));
-            const titles = Effect.map(frame, (drawn) => ['Leave the draft?', 'Update now?', 'Rate this?'].filter((title) => drawn.includes(title)));
+            const titles = Effect.map(frame, (currentFrame) => ['Leave the draft?', 'Update now?', 'Rate this?'].filter((title) => currentFrame.includes(title)));
             assert.deepStrictEqual(yield* titles, []);
             yield* press('escape');
             assert.deepStrictEqual(yield* titles, ['Leave the draft?']);

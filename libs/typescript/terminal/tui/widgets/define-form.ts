@@ -70,23 +70,25 @@ const defineForm = <const F extends Record.ReadonlyRecord<string, Field>>(fields
         focus: Schema.optional(Schema.Int),
     });
     const stopsOf = ({ answers = [], filter, layout = filter === undefined ? 'row' : 'list', submit }: (typeof Props)['Type']) => {
-        const start = rows.length + (layout === 'list' ? 1 : 0);
+        const isList = layout === 'list';
+        const controls = [...rows.keys(), ...(isList ? [rows.length] : [])];
+        const start = controls.length;
         const buttons: readonly { readonly label: string; readonly message: typeof Message.Type; readonly tone?: (typeof ColorScheme.Tone)['Type'] | undefined; readonly disabled?: boolean | undefined }[] = [
-            ...(layout === 'row' ? answers.map((answer, index) => ({ ...answer, message: Message.Answered({ index }) })) : []),
+            ...(isList ? [] : answers.map((answer, index) => ({ ...answer, message: Message.Answered({ index }) }))),
             ...Array.fromNullishOr(submit).map((label) => ({ label, message: Message.Submitted() })),
         ];
         const pressable = buttons.flatMap(({ disabled }, index) => (disabled === true ? [] : [start + index]));
-        return { layout, start, buttons, pressable, stops: [...Array.makeBy(start, Function.identity).slice(0, start), ...pressable] };
+        return { isList, start, buttons, pressable, stops: [...controls, ...pressable] };
     };
-    const validated = (form: (typeof validation.State)['Type']) =>
+    const validate = (form: (typeof validation.State)['Type']) =>
         validation.validate(
             form,
             Record.intersection(form.values, decoders, (text, decodeField) => AsyncResult.success(String.isEmpty(text) ? [] : decodeField(text).pipe(Result.match({ onSuccess: () => [], onFailure: ({ issue }) => issues(issue).issues.map(({ message }) => message) })))),
         );
     return OpenTui.component({ name: 'Form', props: Props, model: Schema.Struct({ focus: Schema.Int, form: validation.State }), message: Message, events: Event, reads: { ...TuiTheme.reads, viewport: TuiScreen.shared.viewport } }).make({
         init: ({ props }) => {
-            const { layout, start, buttons } = stopsOf(props);
-            const opening = layout === 'row' ? props.focus : undefined;
+            const { isList, start, buttons } = stopsOf(props);
+            const opening = isList ? undefined : props.focus;
             const safe = buttons.findIndex(({ tone, disabled }) => tone !== 'danger' && disabled !== true);
             return { focus: start > 0 && opening === undefined ? 0 : start + (opening ?? Math.max(0, safe)), form: validation.init({ ...Record.map(fields, () => ''), ...props.initial }) };
         },
@@ -96,7 +98,7 @@ const defineForm = <const F extends Record.ReadonlyRecord<string, Field>>(fields
             Scrolled: ($, { pages }) => $.run(OpenTuiCommand.ScrollBy.make({ ref: BODY, delta: Math.round(pages * $.reads.viewport.height) }).pipe(Command.asNoop)),
             Submitted: ($) => {
                 const form = validation.submit($.model.form);
-                const { value, fields: checked } = validated(form);
+                const { value, fields: fieldStates } = validate(form);
                 return value.pipe(
                     Option.flatMap((values) => decode(Record.filter(values, String.isNonEmpty))),
                     Option.match({
@@ -105,7 +107,7 @@ const defineForm = <const F extends Record.ReadonlyRecord<string, Field>>(fields
                                 form,
                                 focus: pipe(
                                     rows,
-                                    Array.findFirstIndex(({ name }) => checked[name]?._tag === 'Invalid'),
+                                    Array.findFirstIndex(({ name }) => fieldStates[name]?._tag === 'Invalid'),
                                     Option.getOrElse(() => $.model.focus),
                                 ),
                             }),
@@ -120,8 +122,8 @@ const defineForm = <const F extends Record.ReadonlyRecord<string, Field>>(fields
             const { start, buttons, pressable, stops } = stopsOf(props);
             const move = { message: (index: number) => Message.Focused({ index }) };
             const current = Array.get(rows, focus);
-            const pressed = Array.findFirst(buttons, ({ message }, index) => (Option.isSome(current) ? message._tag === 'Submitted' : start + index === focus));
-            const accept = Option.match(Array.get(rows, focus + 1), { onNone: () => Option.map(pressed, ({ message, label }) => ({ on: 'accept', message, title: label }) as const), onSome: ({ label }) => Option.some({ on: 'accept', message: Message.Focused({ index: focus + 1 }), title: label } as const) });
+            const pressedButton = Array.findFirst(buttons, ({ message }, index) => (Option.isSome(current) ? message._tag === 'Submitted' : start + index === focus));
+            const accept = Option.match(Array.get(rows, focus + 1), { onNone: () => Option.map(pressedButton, ({ message, label }) => ({ on: 'accept', message, title: label }) as const), onSome: ({ label }) => Option.some({ on: 'accept', message: Message.Focused({ index: focus + 1 }), title: label } as const) });
             return [
                 TuiKeymap.subscribe([{ on: 'dismiss', message: Message.Cancelled() }]),
                 TuiKeymap.subscribe(
@@ -139,9 +141,9 @@ const defineForm = <const F extends Record.ReadonlyRecord<string, Field>>(fields
         view: (h, { focus, form }) => {
             const theme = TuiTheme.from(h.reads);
             const danger = theme.text('danger-text');
-            const { fields: checked } = validated(form);
+            const { fields: fieldStates } = validate(form);
             const { description, answers = [], filter, focus: opening } = h.props;
-            const { layout, start, buttons } = stopsOf(h.props);
+            const { isList, start, buttons } = stopsOf(h.props);
             const step = theme.stack('column', 'item');
             const control = ({ name, required, placeholder, secret, lines, choices }: (typeof rows)[number], index: number, invalid: boolean) => {
                 const value = form.values[name] ?? '';
@@ -197,7 +199,7 @@ const defineForm = <const F extends Record.ReadonlyRecord<string, Field>>(fields
                         .children(
                             description !== undefined && h.text.style({ ...theme.text(), wrapMode: 'word', flexShrink: 0 }).children(description),
                             rows.map((row, index) => {
-                                const field = checked[row.name];
+                                const field = fieldStates[row.name];
                                 const errors = field?._tag === 'Invalid' ? field.errors : [];
                                 return h.box
                                     .key(row.name)
@@ -217,7 +219,7 @@ const defineForm = <const F extends Record.ReadonlyRecord<string, Field>>(fields
                             }),
                             !docked && footer,
                         ),
-                layout === 'list' &&
+                isList &&
                     TuiList(h, {
                         props: { items: toListItems(answers), filter, empty: filter?.empty, framed: false, focused: focus === rows.length, singleClickActivate: true, initial: { highlighted: opening?.toString() } },
                         onEmit: { Activated: ({ item }) => Message.Answered({ index: Number(item.id) }), Highlighted: () => undefined, Selected: () => undefined, Queried: () => undefined },

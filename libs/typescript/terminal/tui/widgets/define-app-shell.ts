@@ -23,8 +23,8 @@ const defineAppShell = <const Names extends Array.NonEmptyReadonlyArray<string>>
             const pane: typeof Pane.Type | undefined = panes?.[name];
             return { name, ...pane };
         });
-        const shown = all.filter(({ hidden }) => hidden !== true);
-        const widest = Array.match(shown, {
+        const visiblePanes = all.filter(({ hidden }) => hidden !== true);
+        const widestPane = Array.match(visiblePanes, {
             onEmpty: () => focus,
             onNonEmpty: (some) =>
                 Array.max(
@@ -32,7 +32,7 @@ const defineAppShell = <const Names extends Array.NonEmptyReadonlyArray<string>>
                     Order.mapInput(Order.Number, ({ grow = 1 }) => grow),
                 ).name,
         });
-        return { all, shown, focused: shown.some(({ name }) => name === focus) ? focus : widest };
+        return { all, visiblePanes, focused: visiblePanes.some(({ name }) => name === focus) ? focus : widestPane };
     };
     return OpenTui.component({ name: 'AppShell', props: Props, model: Schema.Null, message: Event, events: Event, slots: [...names, 'header', 'status'], reads: { ...TuiTheme.reads, viewport: TuiScreen.shared.viewport } }).make({
         init: () => null,
@@ -42,13 +42,13 @@ const defineAppShell = <const Names extends Array.NonEmptyReadonlyArray<string>>
             return focused === props.focus ? undefined : Event.Focused({ pane: focused });
         },
         subscriptions: ({ props }) => {
-            const { all, shown, focused } = paneLayout(props);
+            const { all, visiblePanes, focused } = paneLayout(props);
             return [
-                Array.isReadonlyArrayNonEmpty(shown) &&
-                    shown.length > 1 &&
+                Array.isReadonlyArrayNonEmpty(visiblePanes) &&
+                    visiblePanes.length > 1 &&
                     TuiKeymap.subscribe(
                         TuiKeymap.navigationShortcuts(
-                            Array.map(shown, ({ name }) => name),
+                            Array.map(visiblePanes, ({ name }) => name),
                             focused,
                             { message: (pane) => Event.Focused({ pane }), title: (pane) => props.panes?.[pane]?.title },
                         ),
@@ -61,8 +61,8 @@ const defineAppShell = <const Names extends Array.NonEmptyReadonlyArray<string>>
             const theme = TuiTheme.from(h.reads);
             const { viewport } = h.reads;
             const { title, subtitle, breakpoint = theme.measure, barGround = 'panel' } = h.props;
-            const { all, shown, focused } = paneLayout(h.props);
-            const visibleNames = viewport.width < breakpoint ? [focused] : shown.map(({ name }) => name);
+            const { all, visiblePanes, focused } = paneLayout(h.props);
+            const visibleNames = viewport.width < breakpoint ? [focused] : visiblePanes.map(({ name }) => name);
             const bars = theme.on(barGround);
             const bar = { ...bars.stack('row', 'group'), ...bars.inset('inset'), ...bars.paint({ backgroundColor: barGround }), justifyContent: 'space-between', flexShrink: 0, overflow: 'hidden' } as const;
             const line = { wrapMode: 'none', truncate: true } as const;

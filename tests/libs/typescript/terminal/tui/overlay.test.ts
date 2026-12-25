@@ -106,8 +106,8 @@ describe('Overlay', () => {
             yield* act(() => setup.mockMouse.click(1, 0));
             assert.include(yield* frame, 'count:1');
             const dialog = yield* openOverlay(open({ ...panel('Dialog'), placement: Aligned.make({ vertical: 'start' }) }));
-            const covered = yield* frame;
-            assert.deepStrictEqual([covered.includes('Notice'), covered.includes('Dialog')], [false, true]);
+            const coveredFrame = yield* frame;
+            assert.deepStrictEqual([coveredFrame.includes('Notice'), coveredFrame.includes('Dialog')], [false, true]);
             yield* press('return');
             assert.strictEqual(yield* Fiber.join(dialog), 'Dialog');
             yield* click('Notice');
@@ -135,9 +135,9 @@ describe('Overlay', () => {
             assert.strictEqual(yield* Fiber.join(closing), reason);
             yield* app.frame;
             yield* leave(app);
-            const drawn = yield* app.frame;
-            assert.include(drawn, 'Vetoing');
-            assert.include(drawn, 'count:0');
+            const currentFrame = yield* app.frame;
+            assert.include(currentFrame, 'Vetoing');
+            assert.include(currentFrame, 'count:0');
             yield* Fiber.interrupt(vetoing);
         }),
     );
@@ -170,20 +170,20 @@ describe('Overlay', () => {
             const titled = (title: string, vertical: 'start' | 'end') => open({ ...panel(title), box: { title: `${title} the production database` }, placement: Aligned.make({ vertical }) });
             const beneath = yield* openOverlay(titled('Drop', 'end'));
             const top = yield* openOverlay(titled('Keep', 'start'));
-            const heavy = Effect.map(rows, (drawn) => drawn.filter((row) => row.includes('┏')));
-            const drawn = yield* rows;
+            const heavyBorders = Effect.map(rows, (currentRows) => currentRows.filter((row) => row.includes('┏')));
+            const currentRows = yield* rows;
             assert.deepStrictEqual(
-                drawn.filter((row) => row.length > 24 || (/[┌┏]/v.test(row) && !/[┐┓]$/v.test(row))),
+                currentRows.filter((row) => row.length > 24 || (/[┌┏]/v.test(row) && !/[┐┓]$/v.test(row))),
                 [],
             );
             assert.deepStrictEqual(
-                (yield* heavy).map((row) => /Drop|Keep/v.exec(row)?.[0]),
+                (yield* heavyBorders).map((row) => /Drop|Keep/v.exec(row)?.[0]),
                 ['Keep'],
             );
             yield* press('return');
             yield* Fiber.join(top);
             assert.deepStrictEqual(
-                (yield* heavy).map((row) => /Drop|Keep/v.exec(row)?.[0]),
+                (yield* heavyBorders).map((row) => /Drop|Keep/v.exec(row)?.[0]),
                 ['Drop'],
             );
             yield* Fiber.interrupt(beneath);
@@ -306,13 +306,13 @@ describe('Overlay', () => {
         Effect.fnUntraced(function* () {
             const { provide, frame } = yield* TestApp.rendered(App, {}, STAGE);
             const { open } = yield* provide(TuiOverlay);
-            const grounded = { ...panel(''), content: GroundName, props: {}, resolve: Option.none<string> };
-            yield* openOverlay(open({ ...grounded, placement: Aligned.make({ vertical: 'start' }) }));
+            const overlayRequest = { ...panel(''), content: GroundName, props: {}, resolve: Option.none<string> };
+            yield* openOverlay(open({ ...overlayRequest, placement: Aligned.make({ vertical: 'start' }) }));
             const first = yield* frame;
-            yield* openOverlay(open({ ...grounded, lane: Semaphore.makeUnsafe(1), placement: Aligned.make({ vertical: 'end' }) }));
+            yield* openOverlay(open({ ...overlayRequest, lane: Semaphore.makeUnsafe(1), placement: Aligned.make({ vertical: 'end' }) }));
             const both = yield* frame;
             assert.deepStrictEqual(
-                [first, both].map((drawn) => ['overlay', 'elevated'].filter((ground) => drawn.includes(ground))),
+                [first, both].map((currentFrame) => ['overlay', 'elevated'].filter((ground) => currentFrame.includes(ground))),
                 [['overlay'], ['overlay', 'elevated']],
             );
         }),

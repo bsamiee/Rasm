@@ -68,7 +68,7 @@ describe('TuiProgress', () => {
         'draws $name',
         Effect.fnUntraced(function* ({ samples, cells, bar, text }) {
             const { root } = yield* TestApp.headless(OpenTuiPlay.make(TuiProgress, { samples }), STAGE);
-            root.root.send({ _tag: 'Measured', metrics: { cells, frame: Option.none(), widthMethod: 'unicode' } });
+            root.root.send({ _tag: 'Measured', metrics: { cells, frame: Option.none() } });
             yield* root.expect(Locator.text(text)).toExist();
             assert.strictEqual(root.root.all(Locator.tag('span')).map(Locator.textOf).join(''), bar);
         }),
@@ -82,7 +82,7 @@ describe('TuiProgress', () => {
         Effect.fnUntraced(function* ({ canAnimate, bars }) {
             const samples = Stream.concat(Stream.succeed({ _tag: 'Indeterminate' as const, valueText: 'Scanning' }), Stream.never);
             const { root } = yield* TestApp.headless(OpenTuiPlay.make(TuiProgress, { samples }).pipe(Effect.provideService(TerminalCapabilities.TerminalCapabilities, { canColor: true, canAnimate, canPrompt: true })), STAGE);
-            root.root.send({ _tag: 'Measured', metrics: { cells: 8, frame: Option.some(Duration.millis(100)), widthMethod: 'unicode' } });
+            root.root.send({ _tag: 'Measured', metrics: { cells: 8, frame: Option.some(Duration.millis(100)) } });
             yield* root.expect(Locator.text('Scanning')).toExist();
             const frames = yield* Effect.forEach([0, 99, 1, 100, 100, 100], (millis) => TestClock.adjust(Duration.millis(millis)).pipe(Effect.map(() => root.root.text())));
             assert.deepStrictEqual(

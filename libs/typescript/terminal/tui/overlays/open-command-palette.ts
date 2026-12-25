@@ -13,7 +13,7 @@ const openCommandPalette = Effect.fnUntraced(function* ({ title, placeholder, em
         registry.refresh(Keyboard.commands);
         return registry.get(Keyboard.commands);
     });
-    const chosen = yield* TuiQuestion.ask({
+    const commandId = yield* TuiQuestion.ask({
         title,
         filter: { placeholder, empty },
         placement: TuiOverlay.Placement.cases.Aligned.make({ vertical: 'start' }),
@@ -29,7 +29,7 @@ const openCommandPalette = Effect.fnUntraced(function* ({ title, placeholder, em
             })),
         dismissed: Option.none<string>(),
     });
-    return Option.filter(chosen, run);
+    return Option.filter(commandId, run);
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
