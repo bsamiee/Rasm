@@ -82,6 +82,7 @@ Rules failing a condition, each found by asking what an author does to silence i
 |  [07]   | Rule requiring a declaration, annotation, or comment  | Text no reader needs              | Type failing without the fact         |
 |  [08]   | Rule below error severity, or with suppressions       | Nothing, its report stays         | Error, or row off with its reason     |
 |  [09]   | Rule whose fix adds names                             | Names no reader needs             | Fix adding none, or no fix            |
+|  [10]   | Rule claiming a cost no one measured                  | Longer form that takes more time  | Both forms timed, the claim dropped   |
 
 Rust's `NESTED_LOGIC` counts nested closures, branches, match arms and loops. `SINGLE_READER` targets a private expression its only caller can absorb. Keep a named algorithm, resource scope or recovery decision even with one caller.
 

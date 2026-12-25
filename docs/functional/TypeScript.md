@@ -99,7 +99,7 @@ Each loop shape has one member that threads its state or ends it:
 |  [05]   | Stop at first hit or miss     | `Array.findFirst` with an `Option` mapper over thunks or `Iterable.makeBy`, `Iterable.filterMapWhile` |
 |  [06]   | Lazy, lockstep, or host pull  | `Iterator.from`, `concat`, `zipKeyed` off browsers, then `.filter`, `.flatMap`, `.take`, `.toArray`   |
 |  [07]   | Plain test, then projection   | `xs.values().filter(test).map(project).toArray()`, or `flatMap` to `[]` for zero or more items        |
-|  [08]   | Rule returning `Result`       | `Array.filterMap` over a `Filter` or `Result` step (`fromPredicateOption`, `Result.liftPredicate`)    |
+|  [08]   | Rule returning a carrier      | `Array.filterMap` over a `Filter` or `Result` step, `Array.getSomes(xs.map(f))` for an `Option`       |
 |  [09]   | One append per event          | `Chunk.append`, read once by `Chunk.toReadonlyArray`, as an array append copies the list              |
 |  [10]   | Tokens of delimited text      | `text.replaceAll(Item, rewrite)` or `matchAll`, one pattern matching an item with its escapes         |
 |  [11]   | Groups between delimiters     | Delimiter indices zipped into bounds (`Array.zip([-1, ...cuts], [...cuts, n])`), each `slice`d        |
