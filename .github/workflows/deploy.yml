@@ -54,7 +54,7 @@ jobs:
                   ref: ${{ github.ref }}
             - id: nix
               name: Set up Nix
-              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@a7b6396034485d7b5deddd81520defa75c7ae5ca # main
+              uses: bsamiee/Parametric_Forge/.github/actions/nix-env@e363d688a1584cdcd868e4bab243c2ef16113250 # main
             - name: Install workspace dependencies
               run: dev-setup pnpm
 
