@@ -3,6 +3,7 @@ internal import Applications
 internal import Encoding
 public import Foundation
 public import Logging
+internal import MemberwiseInit
 internal import Processes
 public import ServiceLifecycle
 public import Sparkle
@@ -10,18 +11,13 @@ public import Sparkle
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public struct SoftwareUpdate: Service {
-    public struct Configuration: Equatable, Sendable {
+    @MemberwiseInit(.public) public struct Configuration: Equatable, Sendable {
         public static let automatic = Self(startsWithoutFeed: false)
 
-        public var startsWithoutFeed: Bool
-        public var reopenReplacedBundleInBackground: Bool
-        public var promotesAccessoryPolicyForUpdates: Bool
-
-        public init(startsWithoutFeed: Bool = true, reopenReplacedBundleInBackground: Bool = true, promotesAccessoryPolicyForUpdates: Bool = true) {
-            self.startsWithoutFeed = startsWithoutFeed
-            self.reopenReplacedBundleInBackground = reopenReplacedBundleInBackground
-            self.promotesAccessoryPolicyForUpdates = promotesAccessoryPolicyForUpdates
-        }
+        public var startsWithoutFeed = true
+        public var reopenReplacedBundleInBackground = true
+        public var promotesAccessoryPolicyForUpdates = true
+        public var channels: Set<String> = []
     }
 
     @MainActor private final class Delegate: NSObject, SPUUpdaterDelegate, @MainActor SPUStandardUserDriverDelegate {
@@ -36,7 +32,13 @@ public struct SoftwareUpdate: Service {
 
         var supportsGentleScheduledUpdateReminders: Bool { NSApplication.shared.activationPolicy() == .accessory || restore != nil }
 
+        func allowedChannels(for _: SPUUpdater) -> Set<String> { configuration.channels }
+
         func updater(_: SPUUpdater, didFinishUpdateCycleFor _: SPUUpdateCheck, error: (any Error)?) {
+            switch error.flatMap(SoftwareUpdate.failure) {
+            case let failure?: logger.error("Software update check failed", error: failure)
+            case nil: ()
+            }
             let installed = Bundle.main.bundleURL.resolvingSymlinksInPath()
             let eligible = configuration.reopenReplacedBundleInBackground && error == nil && !reopenRequested && bundle.bundleURL.resolvingSymlinksInPath() == installed
             switch eligible {
@@ -124,6 +126,12 @@ public struct SoftwareUpdate: Service {
 
     public static var automatic: Self { Self(bundle: .main, configuration: .automatic, logger: nil, configure: { _ in }) }
 
+    static func failure(_ error: any Error) -> (any Error)? {
+        let answers: [SUError] = [.noUpdateError, .installationCanceledError, .installationAuthorizeLaterError]
+        let ended = error as NSError
+        return ended.domain == SUSparkleErrorDomain && answers.contains { answer in Int(answer.rawValue) == ended.code } ? nil : error
+    }
+
     @MainActor public func run() async throws(HostingError) {
         let logger = logger ?? Logger(label: String(reflecting: Self.self))
         let delegate = Delegate(bundle: bundle, logger: logger, configuration: configuration)
@@ -141,5 +149,20 @@ public struct SoftwareUpdate: Service {
             }
         report?()
         try await HostingError.catching { try await gracefulShutdown() }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension SPUUpdater {
+    public enum Automation: CaseIterable, Hashable, Sendable {
+        case off
+        case check
+        case download
+    }
+
+    public var automation: Automation {
+        get { automaticallyChecksForUpdates ? (automaticallyDownloadsUpdates ? .download : .check) : .off }
+        set { (automaticallyChecksForUpdates, automaticallyDownloadsUpdates) = (newValue != .off, newValue == .download) }
     }
 }
