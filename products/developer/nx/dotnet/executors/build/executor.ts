@@ -35,7 +35,7 @@ const build = executor.batch(
             Stream.flattenIterable,
             Stream.mergeEffect(
                 Effect.gen(function* () {
-                    const [maxCpuCount, analyzer, compilerPipe] = yield* Effect.all([MsbuildAnalyzer.maxCpuCount, Effect.cached(MsbuildAnalyzer.locate(root)), MsbuildAnalyzer.startCompilerServer(root), restore.prepare(context)]);
+                    const [maxCpuCount, analyzer, compilerPipe] = yield* Effect.all([MsbuildAnalyzer.maxCpuCount, Effect.cached(MsbuildAnalyzer.locateEvaluator(root)), MsbuildAnalyzer.startCompilerServer(root), restore.prepare(context)]);
                     const execute = Effect.fnUntraced(function* (group: Array.NonEmptyReadonlyArray<Member>) {
                         const fs = yield* FileSystem.FileSystem;
                         const {
@@ -58,16 +58,16 @@ const build = executor.batch(
                             { discard: true },
                         );
                         const single = group.length === 1;
-                        const modes = Record.fromEntries(group.flatMap(({ options }) => Record.toEntries(options.solution ?? {})));
-                        const subject = yield* single && Array.dedupe(Record.values(modes).map(Struct.get('configuration'))).length < 2
+                        const configurations = Record.fromEntries(group.flatMap(({ options }) => Record.toEntries(options.solution ?? {})));
+                        const subject = yield* single && Array.dedupe(Record.values(configurations).map(Struct.get('configuration'))).length < 2
                             ? Effect.succeed([file])
                             : Effect.gen(function* () {
                                   const built = new Set(group.map(({ options }) => options.project));
                                   const solution = yield* restore.writeSolution(yield* fs.makeTempDirectoryScoped(), [
-                                      ...group.map((each) => ({ path: each.file, requires: Array.dedupe((required.get(each) ?? []).filter((dependency) => dependency.file !== each.file && built.has(dependency.options.project)).map(Struct.get('file'))), mode: modes[each.options.project] })),
+                                      ...group.map((each) => ({ path: each.file, requires: Array.dedupe((required.get(each) ?? []).filter((dependency) => dependency.file !== each.file && built.has(dependency.options.project)).map(Struct.get('file'))), buildConfiguration: configurations[each.options.project] })),
                                       ...Record.collect(
-                                          Record.filter(modes, (_, reached) => !built.has(reached)),
-                                          (reached, mode) => ({ path: resolve(root, reached), mode, built: false }),
+                                          Record.filter(configurations, (_, reached) => !built.has(reached)),
+                                          (reached, buildConfiguration) => ({ path: resolve(root, reached), buildConfiguration, built: false }),
                                       ),
                                   ]);
                                   return [solution, `-logger:Outcomes,${(yield* analyzer).binary}`, '-p:OnlyReferenceAndBuildProjectsEnabledInSolutionConfiguration=false'];

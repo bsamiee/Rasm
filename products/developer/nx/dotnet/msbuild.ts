@@ -55,11 +55,11 @@ const decodeVersion = Effect.fnUntraced(function* ({ text, file }: { readonly te
 const MSBuild = {
     evaluate: ({ workspaceRoot, configFiles, glob, answers }: Pick<Plugin['Context'], 'workspaceRoot' | 'configFiles' | 'glob' | 'answers'>) => {
         const evaluated = Effect.gen(function* () {
-            const analyzer = yield* MsbuildAnalyzer.locate(workspaceRoot);
+            const analyzer = yield* MsbuildAnalyzer.locateEvaluator(workspaceRoot);
             const files = Array.dedupe([...configFiles, ...(yield* glob(['**/*.{sln,slnx}'])).flat()]);
             const track = (answer: typeof Answer.Type, file: string) => {
                 const own = 'members' in answer ? { files: [...answer.members, ...answer.inputs, ...answer.upgrade], installed: [] } : { files: [...answer.imports, ...answer.locks], installed: [...answer.externalPaths, ...answer.restored.map((at) => resolve(workspaceRoot, at))] };
-                return { sources: [...MsbuildAnalyzer.settings(posix.dirname(file)), ...[file, ...own.files, ...answer.lookups.missing].map(escapeGlob), ...analyzer.sources], listings: answer.lookups.present.map(escapeGlob), installed: [...analyzer.installed, ...own.installed], executables: ['dotnet'] };
+                return { sources: [...MsbuildAnalyzer.settingsGlobs(posix.dirname(file)), ...[file, ...own.files, ...answer.lookups.missing].map(escapeGlob), ...analyzer.sources], listings: answer.lookups.present.map(escapeGlob), installed: [...analyzer.installed, ...own.installed], executables: ['dotnet'] };
             };
             const environmentOf = (variables: readonly string[]) => [
                 'DOTNET_ROOT',
@@ -91,7 +91,7 @@ const MSBuild = {
                     return { ...own, sources: [...own.sources, ...read.map(escapeGlob)], listings: [...own.listings, ...listings.map(escapeGlob)], installed: [...own.installed, ...installed], environment };
                 },
                 solutions: Record.fromEntries(solutions),
-                nodes: projects.map((node) => ({ ...node, limits: Record.fromEntries(node.declared.filter(({ platforms }) => platforms.length > 0).map(({ configuration, platforms }) => [configuration.toLowerCase(), platforms] as const)) })),
+                nodes: projects.map((node) => ({ ...node, configurationPlatforms: Record.fromEntries(node.declared.filter(({ platforms }) => platforms.length > 0).map(({ configuration, platforms }) => [configuration.toLowerCase(), platforms] as const)) })),
                 refuse: (file: string) => Effect.fail(errors.get(file) ?? NxError.of({ _tag: 'Missing', expected: file }, 'MSBuild')),
             };
         });

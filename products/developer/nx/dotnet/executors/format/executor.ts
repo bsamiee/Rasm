@@ -34,8 +34,8 @@ const format = executor.batch(
                         onDefined: Effect.fnUntraced(function* ({ name }) {
                             const props = join(directory, 'configuration.props');
                             const declaring = Array.dedupe(group.flatMap(({ options }) => options.configuration?.projects ?? []));
-                            const groups = declaring.map((file) => ({ name: 'PropertyGroup', attributes: { Condition: `'$(MSBuildProjectFullPath)' == '${MsbuildAnalyzer.escape(resolve(root, file))}'` }, children: [{ name: 'Configuration', attributes: {}, children: [name] }] }));
-                            yield* fs.writeFileString(props, yield* MsbuildAnalyzer.encode({ name: 'Project', attributes: {}, children: groups }));
+                            const groups = declaring.map((file) => ({ name: 'PropertyGroup', attributes: { Condition: `'$(MSBuildProjectFullPath)' == '${MsbuildAnalyzer.escapeMSBuild(resolve(root, file))}'` }, children: [{ name: 'Configuration', attributes: {}, children: [name] }] }));
+                            yield* fs.writeFileString(props, yield* MsbuildAnalyzer.encodeXml({ name: 'Project', attributes: {}, children: groups }));
                             return { CustomBeforeDirectoryBuildProps: props };
                         }),
                     });

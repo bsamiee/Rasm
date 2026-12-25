@@ -28,7 +28,7 @@ const plugin = Plugin({
         const { nodes, refuse, stamp } = yield* MSBuild.evaluate(context);
         const packName = context.targetName('pack');
         const results = Record.fromIterableWith(nodes, (node) => {
-            const { file, name, targetExt, publishable, version, platforms, declared, limits } = node;
+            const { file, name, targetExt, publishable, version, platforms, declared, configurationPlatforms } = node;
             const root = posix.dirname(file);
             const released = version !== null;
             const outputPath = context.resolveOutput(options.outputPath, root, name).replaceAll('{version}', version ?? '');
@@ -40,7 +40,7 @@ const plugin = Plugin({
                 technology: 'yak',
                 release: released,
                 platforms,
-                configurations: limits,
+                configurations: configurationPlatforms,
                 target: { ...target, executor: context.executor('pack'), options: { ...source, outputPath, platform: Predicate.isTupleOf(hosts, 1) ? YAK_PLATFORMS[hosts[0]] : 'any', outputs: [posix.join(escapeGlob(outputPath), '[!.]*.yak')] }, metadata: { description: `Packs ${name} into a Rhino Yak archive` } },
             };
             const rhinoTargets = [
@@ -48,10 +48,10 @@ const plugin = Plugin({
                     verb: 'install',
                     technology: 'yak',
                     platforms: hosts,
-                    configurations: limits,
+                    configurations: configurationPlatforms,
                     target: { ...target, executor: context.executor('install'), dependsOn: [packName], inputs: [{ dependentTasksOutputFiles: '**/[!.]*.yak' }], parallelism: false, metadata: { description: `Installs ${name} into Rhino through yak install` } },
                 },
-                { verb: 'dev', platforms: hosts, configurations: limits, target: { ...target, executor: context.executor('dev'), options: source, metadata: { description: `Prepares ${name} publish directory for RHINO_PACKAGE_DIRS development loading` } } },
+                { verb: 'dev', platforms: hosts, configurations: configurationPlatforms, target: { ...target, executor: context.executor('dev'), options: source, metadata: { description: `Prepares ${name} publish directory for RHINO_PACKAGE_DIRS development loading` } } },
             ];
             const publish = {
                 ...context.publish({

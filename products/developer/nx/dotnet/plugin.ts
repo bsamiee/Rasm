@@ -62,7 +62,7 @@ const plugin = Plugin({
         });
         const runnable = nodes.some(({ benches }) => benches.length > 0) ? yield* Effect.promise(() => import('#/executors/bench/executor')).pipe(Effect.map(({ bench }) => bench.runnable)) : undefined;
         const roots = Record.fromIterableWith(nodes, (node) => [node.root, node] as const);
-        const selected = (node: (typeof nodes)[number], configuration: string) => node.declared.find((mode) => mode.configuration.toLowerCase() === configuration.toLowerCase());
+        const selected = (node: (typeof nodes)[number], configuration: string) => node.declared.find((buildConfiguration) => buildConfiguration.configuration.toLowerCase() === configuration.toLowerCase());
         const rootsByName = new Map([...context.configFiles.filter(isProject).map((file) => [posix.parse(file).name, posix.dirname(file)] as const), ...nodes.map(({ name, root }) => [name, root] as const)]);
         const projectReferences = nodes.flatMap((node) => node.references.flatMap((reference) => Array.fromNullishOr(roots[reference.root]).map((target) => ({ ...reference, node, target }))));
         const projectReferencesOf = Map.groupBy(projectReferences, Struct.get('node'));
@@ -173,11 +173,11 @@ const plugin = Plugin({
                         ...runtimeInputs(node.runtime),
                     ];
                     const readInputs = (files: readonly string[], ...rows: NonNullable<TargetConfiguration['inputs']>): NonNullable<TargetConfiguration['inputs']> => [...rows, ...baseInputs, ...Array.dedupe(files).map((input) => posix.join('{workspaceRoot}', input))];
-                    const configure = (settings: (mode: (typeof node)['evaluated']) => object) => ({ options: settings(node.evaluated), configurations: Record.fromIterableWith(node.declared, (mode) => [mode.configuration.toLowerCase(), settings(mode)] as const) });
-                    const compile = (hashed: NonNullable<TargetConfiguration['inputs']>, command: (mode: (typeof node)['evaluated']) => object): TargetConfiguration => ({
+                    const configure = (settings: (buildConfiguration: (typeof node)['evaluated']) => object) => ({ options: settings(node.evaluated), configurations: Record.fromIterableWith(node.declared, (buildConfiguration) => [buildConfiguration.configuration.toLowerCase(), settings(buildConfiguration)] as const) });
+                    const compile = (hashed: NonNullable<TargetConfiguration['inputs']>, command: (buildConfiguration: (typeof node)['evaluated']) => object): TargetConfiguration => ({
                         executor: context.executor('build'),
                         weight: buildWeight,
-                        ...configure((mode) => ({ project: node.file, buildProjectReferences: false, solution: Record.fromIterableWith(closure, (each) => [each.file, { configuration: (selected(each, mode.configuration) ?? each.evaluated).configuration, platform: each.platform }] as const), ...command(mode) })),
+                        ...configure((buildConfiguration) => ({ project: node.file, buildProjectReferences: false, solution: Record.fromIterableWith(closure, (each) => [each.file, { configuration: (selected(each, buildConfiguration.configuration) ?? each.evaluated).configuration, platform: each.platform }] as const), ...command(buildConfiguration) })),
                         cache: true,
                         inputs: hashed,
                     });
@@ -327,7 +327,7 @@ const plugin = Plugin({
                                                   : []),
                                           ]
                                         : []),
-                                ].map((row) => ({ ...row, configurations: node.limits })),
+                                ].map((row) => ({ ...row, configurations: node.configurationPlatforms })),
                             },
                         },
                         externalNodes: Record.fromIterableBy(external, Struct.get('name')),
