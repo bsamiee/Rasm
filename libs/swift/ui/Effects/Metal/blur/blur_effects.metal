@@ -12,7 +12,6 @@
 
 namespace {
 
-constexpr metal::sampler corner_clamp(metal::coord::normalized, metal::address::clamp_to_edge);
 constexpr metal::sampler linear_clamp(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
 constexpr metal::sampler mip_clamp(metal::coord::normalized, metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_edge);
 
@@ -34,37 +33,6 @@ template <typename Tap, typename Response>
     case Blur_pass::upsample:
         return blur_kawase<true>(tap, position, spacing);
     }
-}
-
-static inline auto blur_corners(const metal::texture2d<float> image, const float2 uv, const shader_texture_channel channel) -> float4 {
-    switch (channel) {
-    case shader_texture_channel_red:
-        return image.gather(corner_clamp, uv, int2(0), metal::component::x);
-    case shader_texture_channel_green:
-        return image.gather(corner_clamp, uv, int2(0), metal::component::y);
-    case shader_texture_channel_blue:
-        return image.gather(corner_clamp, uv, int2(0), metal::component::z);
-    case shader_texture_channel_alpha:
-        return image.gather(corner_clamp, uv, int2(0), metal::component::w);
-    }
-}
-
-static inline auto blur_raster_coverage(const metal::texture2d<float> image, const float2 uv, const float2 extent, const shader_blur_raster field) -> float {
-    const float2 size = field.extent.zw;
-    const float2 local = fitted_coverage_uv(field.fit, uv, extent, size) * size - 0.5F;
-    const auto interpolated = [&]() {
-        const float2 corner = metal::floor(local);
-        const float2 share = local - corner;
-        const float2 low = (1.0F - share) * float2(corner >= 0.0F);
-        const float2 high = share * float2(corner + 1.0F < size);
-        const float4 weights = float4(low.x, high.x, high.x, low.x) * float4(high.y, high.y, low.y, low.y);
-        const float4 corners = blur_corners(image, (field.extent.xy + corner + 1.0F) / float2(texture_extent(image)), field.channel);
-        const float value = metal::dot(corners, weights);
-        const float covered = metal::dot(weights, float4(1.0F));
-        const float edge = field.feather * 0.5F;
-        return edge > 0.0F ? covered * metal::smoothstep(-edge, edge, -value / metal::max(covered, FLT_MIN)) : metal::saturate(value);
-    };
-    return metal::all(local > -1.0F) && metal::all(local < size) ? interpolated() : 0.0F;
 }
 
 static inline auto blur_linear_source(const float4 color, const metal_display_encoding encoding) -> float4 {
@@ -132,9 +100,9 @@ struct Blur_surface {
     auto draw(const uint) const -> float4 { return copied(); }
 
     auto draw(const shader_field_blur record) const -> float4 {
-        const shader_blur_raster raster = frame.radius_field;
+        const shader_coverage_raster raster = frame.radius_field;
         const shader_varying radius = record.radius;
-        const auto rastered = [&] { return coverage_value(radius.coverage, blur_raster_coverage(radius_field, uv, frame.extent, raster)); };
+        const auto rastered = [&] { return coverage_value(radius.coverage, raster_coverage(radius_field, uv, frame.extent, raster)); };
         const float reach = metal::abs(raster.extent.z > 0.0F ? varied(radius.value, radius.least, rastered()) : varied(radius, place(), [&] { return half4(original()); }));
         return reach >= 0.25F ? rendered(smoothed(reach * 0.5F, record.edge)) : copied();
     }
@@ -227,7 +195,7 @@ template <typename Record, Blur_pass... Pass>
     const device Record* const record [[buffer(1)]],
     const uint2 gid [[thread_position_in_grid]]) {
     const float2 uv = (float2(gid) + 0.5F) / float2(texture_extent(output));
-    const float mask = frame.application_mask.extent.z > 0.0F ? blur_raster_coverage(application_mask, uv, frame.extent, frame.application_mask) : 1.0F;
+    const float mask = frame.application_mask.extent.z > 0.0F ? raster_coverage(application_mask, uv, frame.extent, frame.application_mask) : 1.0F;
     const Blur_surface surface{frame, input, source_image, radius_field, gid, uv, mask};
     const auto copied = [&] { return surface.copied(); };
     const auto drawn = [&](const Record value) { return surface.draw(value, Pass...); };

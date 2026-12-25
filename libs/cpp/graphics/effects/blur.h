@@ -152,16 +152,9 @@ typedef struct shader_blur_import {
     metal_display_encoding encoding;
 } shader_blur_import;
 
-typedef struct shader_blur_raster {
-    simd_float4 extent;
-    shader_coverage_kind fit;
-    shader_texture_channel channel;
-    float feather;
-} shader_blur_raster;
-
 typedef struct shader_surface_blur {
-    shader_blur_raster radius_field;
-    shader_blur_raster application_mask;
+    shader_coverage_raster radius_field;
+    shader_coverage_raster application_mask;
     simd_float4 tint;
     simd_float2 extent;
     simd_uint2 origin;
@@ -176,7 +169,6 @@ typedef struct shader_surface_blur {
 
 static_assert(sizeof(shader_blur_stage) == 8U && alignof(shader_blur_stage) == 4U);
 static_assert(sizeof(shader_blur_import) == 16U && alignof(shader_blur_import) == 8U);
-static_assert(sizeof(shader_blur_raster) == 32U && alignof(shader_blur_raster) == 16U);
 static_assert(sizeof(shader_surface_blur) == 128U && alignof(shader_surface_blur) == 16U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)

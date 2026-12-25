@@ -91,7 +91,7 @@ extension BlurEffect {
     public func encode(
         source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
-        let field = image.map { texture in Coverage.Raster(texture, pixelExtent: CGRect(x: 0, y: 0, width: texture.width, height: texture.height)) }
+        let field = image.map { texture in Coverage.Raster(texture) }
         try encode(source: .texture(source), destination: destination, budget: budget, session: session, into: &graph, context: context, radiusField: field)
     }
 
@@ -141,15 +141,15 @@ extension BlurEffect {
         let input = pyramid?.texture ?? texture
 
         let (stages, intermediates) = try Self.filterStages(recipe, format: format, destination: destination, pixelLength: pixelLength, session: session, into: &graph)
-        let field = try radiusField?.shaderField(fit: coverageFit) ?? BlurRasterRecord()
-        let mask = try applicationMask?.shaderField() ?? BlurRasterRecord()
+        let field = try radiusField?.record(fit: coverageFit) ?? CoverageRasterRecord()
+        let mask = try applicationMask?.record() ?? CoverageRasterRecord()
         let path = [input] + intermediates + [destination]
         let filtering = zip(stages, path.adjacentPairs()).enumerated().map { index, pair in
             let (stage, (input, output)) = pair
             let final = index == stages.count - 1
             let direct = final && aligned
             let frame = SurfaceBlurRecord(
-                radiusField: field, applicationMask: final ? mask : BlurRasterRecord(), tint: recipe.tint, extent: points, origin: crop.origin, aligned: direct ? 1 : 0,
+                radiusField: field, applicationMask: final ? mask : CoverageRasterRecord(), tint: recipe.tint, extent: points, origin: crop.origin, aligned: direct ? 1 : 0,
                 size: Int32(stage.record.count), pixelLength: sampleLength, maxLOD: Float(targetLevel), edge: recipe.edge, sourceEncoding: direct ? encoding : working,
                 destinationEncoding: final ? context.destination.stored(in: destination.pixelFormat).displayEncoding : working)
             return EffectLibrary.pass(
@@ -275,28 +275,10 @@ extension MTLTexture {
     }
 }
 
-extension Coverage.Raster {
-    fileprivate func shaderField(fit override: Coverage.ImageFit? = nil) throws(RenderingError) -> BlurRasterRecord {
-        try RenderingError.require(
-            texture.pixelFormat.isBlurColor || [.r8Unorm, .r16Unorm, .r16Float, .r32Float, .rg8Unorm, .rg16Unorm, .rg16Float, .rg32Float, .a8Unorm].contains(texture.pixelFormat),
-            .pixelFormat(texture.pixelFormat))
-        try RenderingError.require(texture.storageMode != .memoryless, .storageMode(texture.storageMode))
-        try RenderingError.require((texture.usage.isEmpty || texture.usage.contains(.shaderRead)) && !texture.isFramebufferOnly, .textureUsage(texture.usage))
-        let feather: Float =
-            switch values {
-            case .coverage: 0
-            case .signedDistance where ![.r16Float, .r32Float, .rg16Float, .rg32Float, .rgba16Float, .rgba32Float].contains(texture.pixelFormat): throw .unmet(.pixelFormat(texture.pixelFormat))
-            case .signedDistance(let width) where width.isFinite && width > 0: width
-            case .signedDistance: throw .unmet(.parameters)
-            }
-        return BlurRasterRecord(extent: try geometry(), fit: (override ?? fit).kind, channel: channel, feather: feather)
-    }
-}
-
 extension MTLPixelFormat {
     internal func blurIntermediate(on device: any MTLDevice) -> Self { self == .rgba32Float && device.supports32BitFloatFiltering ? .rgba32Float : PixelContract.sdr.pixelFormat(for: .intermediate) }
 
-    fileprivate var isBlurColor: Bool {
+    internal var isBlurColor: Bool {
         switch self {
         case .rgba8Unorm, .rgba8Unorm_srgb, .bgra8Unorm, .bgra8Unorm_srgb, .rgb10a2Unorm, .bgr10a2Unorm, .rgba16Unorm, .rgba16Float, .rgba32Float, .bgr10_xr, .bgr10_xr_srgb, .bgra10_xr,
             .bgra10_xr_srgb:

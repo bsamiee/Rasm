@@ -118,7 +118,9 @@ template <typename At>
 [[gnu::always_inline]] static inline auto share_of(const At at, const shader_limit limit, const metal::texture2d<half> mask) -> Limit_share {
     const Coverage_place place = at.place();
     const Coverage_place coverage{place.bounds, place.position, place.pixel, place.encoding, mask};
-    return {limit.mix * covered(limit.coverage, coverage, [&] { return at.center(); }), limit.mode};
+    const auto rastered = [&] { return coverage_value(limit.coverage, raster_coverage(mask, swiftui_normalized_uv(place.position, place.bounds), place.bounds.zw, limit.raster)); };
+    const float covering = limit.raster.extent.z > 0.0F ? rastered() : covered(limit.coverage, coverage, [&] { return at.center(); });
+    return {varied(limit.mix, limit.least, covering), limit.mode};
 }
 
 template <typename Effect, typename At>

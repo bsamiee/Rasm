@@ -51,13 +51,23 @@ public struct EffectDraw: Sendable {
         var usage: Shader.UsageType { .colorEffect }
     }
 
+    private struct Stated: EffectFunction {
+        static let allCases: [Self] = []
+
+        let name: String
+        let usage: Shader.UsageType
+        let dithersColor: Bool
+        let moves: Bool
+    }
+
     internal static let unchanged = Self(Unchanged.unchanged, UInt32.zero)
-    private static let whole = EffectLimit(coverage: .whole, mix: 1, blend: .normal).record(at: 0)
+    private static let whole = EffectLimit().record(at: 0)
     private static let blank =
         unsafe CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(alpha: .premultipliedLast))?.makeImage()
         .map { image in Image(decorative: image, scale: 1) } ?? Image(systemName: "square")
     internal static let destinationColorProbes = [Color(.sRGBLinear, white: 0.25), Color(.sRGBLinear, red: 1, green: 0, blue: 0)]
 
+    private let library: ShaderLibrary
     internal let function: any EffectFunction
     internal let record: Data
     private let colors: [SIMD4<Float>]
@@ -65,14 +75,24 @@ public struct EffectDraw: Sendable {
     private let reach: CGSize
     private let limit: (record: LimitRecord, image: Image?)?
 
-    internal init(_ function: some EffectFunction, _ record: some BitwiseCopyable, payload: Data = Data(), colors: [SIMD4<Float>] = [], images: [Image?] = [], reach: CGSize = .zero) {
-        let bytes = Data(elements: [record])
+    public init(
+        _ name: String, in library: ShaderLibrary, usage: Shader.UsageType, record: some BitwiseCopyable, payload: Data = Data(), colors: [SIMD4<Float>] = [], images: [Image] = [],
+        reach: CGSize = .zero, dithersColor: Bool = false, movesPixels: Bool = false
+    ) {
         self.init(
-            function: function, record: payload.isEmpty ? bytes : bytes + Data(count: (16 - bytes.count % 16) % 16) + payload, colors: colors, images: images.compactMap(\.self), reach: reach,
-            limit: nil)
+            library: library, function: Stated(name: name, usage: usage, dithersColor: dithersColor, moves: movesPixels), record: Self.bytes(of: record, before: payload), colors: colors,
+            images: images, reach: reach, limit: nil)
     }
 
-    private init(function: any EffectFunction, record: Data, colors: [SIMD4<Float>], images: [Image], reach: CGSize, limit: (record: LimitRecord, image: Image?)?) {
+    internal init(_ function: some EffectFunction, _ record: some BitwiseCopyable, payload: Data = Data(), colors: [SIMD4<Float>] = [], images: [Image?] = [], reach: CGSize = .zero) {
+        self.init(
+            library: EffectLibrary.shaderLibrary, function: function, record: Self.bytes(of: record, before: payload), colors: colors, images: images.compactMap(\.self), reach: reach, limit: nil)
+    }
+
+    private init(
+        library: ShaderLibrary, function: any EffectFunction, record: Data, colors: [SIMD4<Float>], images: [Image], reach: CGSize, limit: (record: LimitRecord, image: Image?)?
+    ) {
+        self.library = library
         self.function = function
         self.record = record
         self.colors = colors
@@ -81,10 +101,17 @@ public struct EffectDraw: Sendable {
         self.limit = limit
     }
 
+    private static func bytes(of record: some BitwiseCopyable, before payload: Data) -> Data {
+        let bytes = Data(elements: [record])
+        return payload.isEmpty ? bytes : bytes + Data(count: (16 - bytes.count % 16) % 16) + payload
+    }
+
     private var shareImage: Bool { images.dropFirst().allSatisfy { $0 == images.first } }
 
-    internal func limited(by limit: EffectLimit, at time: Double) -> Self {
-        Self(function: function, record: record, colors: colors, images: images, reach: reach, limit: (limit.record(at: time), limit.coverage.picture?.image))
+    internal func limited(by limit: EffectLimit, at time: Double, in size: CGSize, raster: CoverageRasterRecord = CoverageRasterRecord()) -> Self {
+        Self(
+            library: library, function: function, record: record, colors: colors, images: images, reach: reach,
+            limit: (limit.record(at: time, raster: raster), limit.coverage.picture(in: size)?.image))
     }
 
     // --- [DRAWING]
@@ -97,7 +124,7 @@ public struct EffectDraw: Sendable {
             case nil: (function.name, [])
             }
         var shader = Shader(
-            function: ShaderFunction(library: EffectLibrary.shaderLibrary, name: stitched.name),
+            function: ShaderFunction(library: library, name: stitched.name),
             arguments: [.boundingRect, .data(record), .colorArray(palette), .image(images.first ?? limit?.image ?? Self.blank)] + stitched.limit)
         shader.dithersColor = function.dithersColor
         return shader

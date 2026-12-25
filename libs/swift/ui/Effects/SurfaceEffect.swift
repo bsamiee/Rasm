@@ -458,7 +458,13 @@ struct EffectPassModifier: ViewModifier {
                 ).environment(\.showsSurfaces, layer.enabled).opacity(layer.enabled ? layer.limit?.mix ?? 1 : 0)
                 switch layer.limit?.coverage {
                 case nil: surface
-                case let coverage?: surface.mask { Rectangle().visualEffect { [context] view, proxy in view.surfaceEffect(coverage, in: proxy, context: context) } }
+                case let coverage?:
+                    surface.mask {
+                        ZStack {
+                            Rectangle().opacity(layer.limit?.least ?? 0)
+                            Rectangle().visualEffect { [context] view, proxy in view.surfaceEffect(coverage, in: proxy, context: context) }
+                        }
+                    }
                 }
             }
         }

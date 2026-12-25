@@ -13,6 +13,7 @@ Tags:
     - { Name: shader_coverage, SwiftName: CoverageRecord }
     - { Name: shader_varying, SwiftName: VaryingRecord }
     - { Name: shader_scatter, SwiftName: ScatterRecord }
+    - { Name: shader_coverage_raster, SwiftName: CoverageRasterRecord }
     - { Name: shader_limit, SwiftName: LimitRecord }
     - { Name: shader_luma_sampling, SwiftName: LumaSamplingRecord }
     - Name: shader_luma_reduce_result
@@ -141,7 +142,6 @@ Tags:
     - { Name: shader_chromatic_fringe, SwiftName: ChromaticFringeRecord }
     - { Name: shader_blur_stage, SwiftName: BlurStageRecord }
     - { Name: shader_blur_import, SwiftName: BlurImportRecord }
-    - { Name: shader_blur_raster, SwiftName: BlurRasterRecord }
     - Name: shader_surface_blur
       SwiftName: SurfaceBlurRecord
       Fields:

@@ -231,6 +231,26 @@ struct EffectsOracleTests {
         #expect(center.maximumDifference(from: expected) <= 1)
     }
 
+    // --- [LIMITS]
+
+    @Test(.gpu) func aLimitReadsTheCropAndChannelOfItsPictureAndKeepsItsFloor() async throws {
+        let device = try GPU.current.device
+        let ring = try FrameRing(device: device, depth: .double)
+        let source = try device.texture(.rgba32, 2, 1) { _, _ in SIMD4<Float>(1, 1, 1, 1) }
+        let mask = try device.texture(.r8, 4, 1) { x, _ in [255, 0, 255, 0][x] }
+        let output = try device.output(.rgba32, 2, 1)
+        let effect = ColorGradeEffect.blend(color: .black, opacity: 1).limited(least: 0.25)
+        let coverage = Coverage.Raster(mask, pixelExtent: CGRect(x: 1, y: 0, width: 2, height: 1))
+        let ticket = try await ring.submit { graph throws(RenderingError) in
+            try effect.encode(
+                source: source, image: nil, coverage: coverage, destination: output, context: .idle, budget: .full, session: ComputeEffectSession(device: device), into: &graph)
+        }
+        _ = try await ticket.completion()
+        let light = try output.raster(.rgba32).values.map(\.x)
+        #expect(abs(light[0] - 0.75) < 0.002)
+        #expect(abs(light[1]) < 0.002)
+    }
+
     // --- [LUMINANCE]
 
     @Test(
