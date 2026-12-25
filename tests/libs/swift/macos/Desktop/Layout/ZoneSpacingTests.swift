@@ -1,11 +1,34 @@
 internal import CoreGraphics
 internal import CustomDump
 internal import Desktop
+internal import PropertyBased
 internal import Testing
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct ZoneSpacingTests {
+    private static let area = CGRect(x: 0, y: 0, width: 1000, height: 1000)
+    private static let wideTop = GridZoneModel(rowsPercents: [0.5, 0.5], columnsPercents: [0.5, 0.5], cellChildMap: [[0, 0], [1, 2]])
+
+    private func rects(_ kind: ZoneLayoutKind) -> [CGRect] {
+        ZoneLayout(name: "Zones", kind: kind, showSpacing: false).resolvedZoneRects(in: Self.area).map { rect in rect.pixelAligned(scale: 1_000) }
+    }
+
+    private func expectWhole(_ zones: [CGRect], line: UInt = #line, column: UInt = #column) {
+        let overlapping = zones.indices.flatMap { first in
+            zones.indices.dropFirst(first + 1).filter { second in
+                let shared = zones[first].intersection(zones[second])
+                return shared.width * shared.height > 0.01
+            }.map { second in [first, second] }
+        }
+        let covered = zones.reduce(CGFloat(0)) { total, zone in total + zone.width * zone.height }
+        expectNoDifference(overlapping, [], line: line, column: column)
+        expectNoDifference(zones.filter { zone in !Self.area.insetBy(dx: -0.001, dy: -0.001).contains(zone) }, [], line: line, column: column)
+        expectNoDifference(covered.rounded(), Self.area.width * Self.area.height, line: line, column: column)
+    }
+
+    // --- [SPACING]
+
     @Test func layoutSpacingOverridesEveryGeometryAndLegacyDefaultsRemainUsable() {
         let bounds = CGRect(x: 100, y: 200, width: 600, height: 400)
         let grid = GridZoneModel(rowsPercents: [1], columnsPercents: [0.5, 0.5], cellChildMap: [[0, 1]])
@@ -23,34 +46,20 @@ struct ZoneSpacingTests {
         expectNoDifference(customCanvas.resolvedZoneRects(in: bounds), [CGRect(x: 110, y: 210, width: 280, height: 380), CGRect(x: 410, y: 210, width: 280, height: 380)])
     }
 
-    @Test func priorityGridMatchesCanonicalFiveAndElevenZoneTemplates() {
-        let bounds = CGRect(x: 0, y: 0, width: 1000, height: 1000)
-        let five = ZoneLayout(name: "Five", kind: .priorityGrid(count: 5), showSpacing: false)
-        expectNoDifference(
-            five.resolvedZoneRects(in: bounds),
-            [
-                CGRect(x: 0, y: 0, width: 250, height: 500), CGRect(x: 250, y: 0, width: 500, height: 1000), CGRect(x: 750, y: 0, width: 250, height: 500),
-                CGRect(x: 0, y: 500, width: 250, height: 500), CGRect(x: 750, y: 500, width: 250, height: 500)
-            ])
-        let eleven = ZoneLayout(name: "Eleven", kind: .priorityGrid(count: 11), showSpacing: false)
-        let rects = eleven.resolvedZoneRects(in: bounds)
-        let eps: CGFloat = 1e-6
-        expectNoDifference(rects.count, 11)
-        let rect1HeightDelta: CGFloat = abs(rects[1].height - 666.7)
-        #expect(rect1HeightDelta < eps)
-        expectNoDifference(rects[1].minX, 250)
-        expectNoDifference(rects[1].minY, 0)
-        expectNoDifference(rects[1].width, 250)
-        let rect10MinYDelta: CGFloat = abs(rects[10].minY - 666.7)
-        #expect(rect10MinYDelta < eps)
-        let rect10HeightDelta: CGFloat = abs(rects[10].height - 333.3)
-        #expect(rect10HeightDelta < eps)
-        expectNoDifference(rects[10].minX, 750)
-        expectNoDifference(rects[10].width, 250)
+    // --- [PRIORITY]
 
-        let twelve = ZoneLayout(name: "Twelve", kind: .priorityGrid(count: 12), showSpacing: false)
-        expectNoDifference(twelve.resolvedZoneRects(in: bounds).count, 12)
+    @Test(arguments: 1...30) func aPriorityGridOfAnyCountCoversTheWholeAreaOnce(count: Int) {
+        let zones = rects(.priorityGrid(count: count))
+        expectNoDifference(zones.count, count)
+        expectWhole(zones)
     }
+
+    @Test(arguments: 3...11) func noZoneOfAPriorityGridIsLargerThanTheOneWithPriority(count: Int) {
+        let areas = rects(.priorityGrid(count: count)).map { zone in zone.width * zone.height }
+        expectNoDifference(areas.max(), areas[1])
+    }
+
+    // --- [FOCUS]
 
     @Test func focusCascadeUsesEqualSizedZonesAndConfiguredOffsets() {
         let bounds = CGRect(x: 30, y: 50, width: 1000, height: 800)
@@ -63,27 +72,54 @@ struct ZoneSpacingTests {
             ])
     }
 
-    @Test func gridEditingSplitsMergedCellsPreservesOtherZonesAndRejectsNonrectangularMerge() {
-        let model = GridZoneModel(rowsPercents: [0.5, 0.5], columnsPercents: [0.5, 0.5], cellChildMap: [[0, 0], [1, 2]])
-        let bounds = CGRect(x: 0, y: 0, width: 800, height: 400)
-        let split = model.splittingCell(0, along: .horizontal, fraction: 0.25)
-        let rects = ZoneLayout(name: "Split", kind: .grid(split), showSpacing: false).resolvedZoneRects(in: bounds)
-        expectNoDifference(
-            rects,
-            [CGRect(x: 0, y: 0, width: 200, height: 200), CGRect(x: 0, y: 200, width: 400, height: 200), CGRect(x: 400, y: 200, width: 400, height: 200), CGRect(x: 200, y: 0, width: 600, height: 200)]
-        )
-        expectNoDifference(split.mergingZones([0, 2]), split)
-        let merged = split.mergingZones([0, 3])
-        expectNoDifference(
-            ZoneLayout(name: "Merge", kind: .grid(merged), showSpacing: false).resolvedZoneRects(in: bounds),
-            [CGRect(x: 0, y: 0, width: 800, height: 200), CGRect(x: 0, y: 200, width: 400, height: 200), CGRect(x: 400, y: 200, width: 400, height: 200)])
-        let moved = model.movingDivider(along: .horizontal, dividerIndex: 0, normalizedPosition: 0.75)
-        expectNoDifference(ZoneLayout(name: "Move", kind: .grid(moved), showSpacing: false).resolvedZoneRects(in: bounds)[1], CGRect(x: 0, y: 200, width: 600, height: 200))
-        let deleted = model.deletingZone(1)
-        expectNoDifference(
-            ZoneLayout(name: "Delete", kind: .grid(deleted), showSpacing: false).resolvedZoneRects(in: bounds),
-            [CGRect(x: 0, y: 0, width: 800, height: 200), CGRect(x: 400, y: 200, width: 400, height: 200)])
+    // --- [EDITING]
+
+    @Test func splittingAZoneMovesNoOtherAndMergingItsPartsReturnsIt() async {
+        await propertyCheck(
+            input: Gen.int(in: 1...12), Gen.int(in: 0...11), Gen.bool, Gen.int(in: 1...99),
+            perform: { count, pick, isHorizontal, percent in
+                let (grid, zone) = (GridZoneModel.priorityGrid(count: count), pick % count)
+                let split = grid.splittingCell(zone, along: isHorizontal ? .horizontal : .vertical, fraction: Double(percent) / 100)
+                let (before, after) = (rects(.grid(grid)), rects(.grid(split)))
+                expectWhole(after)
+                expectNoDifference(after.dropLast().enumerated().map { index, rect in index == zone ? rect.union(after.last ?? .null).pixelAligned(scale: 1_000) : rect }, before)
+                expectNoDifference(rects(.grid(split.mergingZones([zone, count]))), before)
+            }, sourceLocation: #Testing::sourceLocation)
     }
+
+    @Test(
+        arguments: [
+            ([1, 2], [CGRect(x: 0, y: 0, width: 1000, height: 500), CGRect(x: 0, y: 500, width: 1000, height: 500)]), ([0, 1, 2], [CGRect(x: 0, y: 0, width: 1000, height: 1000)]),
+            ([0, 1], [CGRect(x: 0, y: 0, width: 1000, height: 500), CGRect(x: 0, y: 500, width: 500, height: 500), CGRect(x: 500, y: 500, width: 500, height: 500)])
+        ] as [([Int], [CGRect])]) func onlyZonesThatFormARectangleMerge(zones: [Int], expected: [CGRect])
+    { expectNoDifference(rects(.grid(Self.wideTop.mergingZones(zones))), expected) }
+
+    @Test func aMovedDividerResizesTheZonesOnItsTwoSides() {
+        expectNoDifference(
+            rects(.grid(Self.wideTop.movingDivider(along: .horizontal, dividerIndex: 0, normalizedPosition: 0.75))),
+            [CGRect(x: 0, y: 0, width: 1000, height: 500), CGRect(x: 0, y: 500, width: 750, height: 500), CGRect(x: 750, y: 500, width: 250, height: 500)])
+    }
+
+    @Test func noPlaceOfADividerClosesAZoneOrOpensAHole() async {
+        await propertyCheck(
+            input: Gen.int(in: 2...12), Gen.bool, Gen.int(in: 0...3), Gen.int(in: -50...150),
+            perform: { count, isHorizontal, divider, percent in
+                let grid = GridZoneModel.priorityGrid(count: count)
+                let moved = rects(.grid(grid.movingDivider(along: isHorizontal ? .horizontal : .vertical, dividerIndex: divider, normalizedPosition: Double(percent) / 100)))
+                expectNoDifference(moved.count { zone in !zone.isEmpty }, count)
+                expectWhole(moved)
+            }, sourceLocation: #Testing::sourceLocation)
+    }
+
+    @Test(arguments: 2...12) func aDeletedZoneLeavesItsPlaceFreeAndTheOthersWhereTheyAre(count: Int) {
+        let grid = GridZoneModel.priorityGrid(count: count)
+        (0..<count).forEach { zone in
+            let remaining = rects(.grid(grid)).enumerated().filter { index, _ in index != zone }.map(\.element)
+            expectNoDifference(rects(.grid(grid.deletingZone(zone))), remaining)
+        }
+    }
+
+    // --- [LIMITS]
 
     @Test func excessiveSpacingPreservesZoneIndicesAndSparseIDsCanBeSplitWithoutOverflow() {
         let grid = GridZoneModel(rowsPercents: [1], columnsPercents: [0.1, 0.9], cellChildMap: [[0, 1]])
