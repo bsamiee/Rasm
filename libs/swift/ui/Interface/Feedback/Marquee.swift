@@ -133,9 +133,7 @@ private struct MarqueeModifier: ViewModifier {
             }
         }.background { content.lineLimit(1).fixedSize().hidden().onGeometryChange(for: CGFloat.self, of: \.size.width) { width in contentWidth = width } }.onGeometryChange(
             for: CGFloat.self, of: \.size.width
-        ) { width in containerWidth = width }.onRestFilteredHover(suppress: !isEnabled) { isHovered = $0 != .ended }.onChange(of: isHovered || trigger == .active(true)) { _, isWanted in
-            laps.ask(isWanted)
-        }.task(id: current) {
+        ) { width in containerWidth = width }.onHoverIntent { isHovered = $0 }.onChange(of: isHovered || trigger == .active(true)) { _, isWanted in laps.ask(isWanted) }.task(id: current) {
             switch (current, marquee.repeats) {
             case (let run?, let repeats?):
                 switch await Result(catching: { () async throws(any Error) in try await clock.sleep(for: run.lap * repeats) }) {

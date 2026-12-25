@@ -34,7 +34,7 @@ struct NotchHover: Equatable, Sendable {
         switch (event, dwell) {
         case (.moved(let place, let isOverOwnWindow), let dwell?): point(inside: regions.contains { $0.includes(place) } || (wasOpen && isOverOwnWindow), dwell)
         case (.regionChanged(let place), let dwell?): point(inside: intent.isInside || regions.contains { $0.includes(place) }, dwell)
-        case (.dwelled(let target), let dwell?): intent = intent.next(on: .dwellCompleted(target: target), dwell: dwell).state
+        case (.dwelled(let target), .some): intent.complete(target)
         case (.moved, nil), (.regionChanged, nil), (.dwelled, nil): break
         case (.clicked, _), (.opened, _): (mustLeave, isOpened) = (false, true)
         case (.closed, _): (mustLeave, isOpened, intent) = (intent.isInside, false, HoverIntentState())
@@ -52,7 +52,7 @@ struct NotchHover: Equatable, Sendable {
 
     private mutating func point(inside: Bool, _ dwell: HoverDwell) {
         mustLeave = mustLeave && inside
-        intent = intent.next(on: .pointerChanged(inside: inside && !mustLeave), dwell: inside && isOpened ? .immediate : dwell).state
+        intent.move(inside: inside && !mustLeave, dwell: inside && isOpened ? .immediate : dwell)
         isOpened = isOpened && !inside
     }
 }

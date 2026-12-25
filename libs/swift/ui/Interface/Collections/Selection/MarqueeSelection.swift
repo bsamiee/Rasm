@@ -56,8 +56,8 @@ private struct MarqueeSelectionModifier<ID: Hashable & Sendable, Space: Coordina
     func body(content: Content) -> some View {
         let activeEnabled = isEnabled && environmentEnabled
         content.pointerDrag(
-            Drag.Configuration(minimumDistance: minimumDistance, axisLock: .free, button: .left, isCancellableByScrollGesture: false, cancelsOnEscape: true), coordinateSpace: coordinateSpace,
-            isEnabled: activeEnabled, shouldBegin: shouldBegin, onTransition: handleDrag
+            Drag.Configuration(minimumDistance: minimumDistance, axisLock: .free, button: .left, isCancellableByScrollGesture: false, cancelsOnEscape: true, scrollsAtEdges: true),
+            coordinateSpace: coordinateSpace, isEnabled: activeEnabled, shouldBegin: shouldBegin, onTransition: handleDrag
         ).overlay {
             SwiftUI.Color.clear.overlay(alignment: .topLeading) {
                 marquee.map(\.rect).flatMap { rect in rect.isEmpty ? nil : rect }.map { rect in

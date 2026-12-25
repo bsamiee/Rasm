@@ -93,67 +93,49 @@ struct DragAndInputTests {
         expectNoDifference(Drag.Event(mouse, for: .left, location: location, since: 1, mouseNumber: nil), expected)
     }
 
-    // --- [PRESSURE]
+    // --- [CONTACT]
+
+    @Test(
+        arguments: [(2, [1, 2, 3, 1, 0], [.possible, .began, .changed, .changed, .ended]), (2, [1, 0], [.possible, .failed]), (1, [1, 0, 1], [.began, .ended, .ended])]
+            as [(Int, [Int], [NSGestureRecognizer.State])]) func aFirmPressBeginsAtItsStageAndEndsOnceAtItsRelease(minimum: Int, stages: [Int], states: [NSGestureRecognizer.State])
+    {
+        let reached = stages.reductions(NSGestureRecognizer.State.possible) { state, stage in
+            ContactPress.held.next(from: state, on: stage > 0 ? .dragged : .up, isOwn: true, isMet: stage >= minimum) ?? state
+        }
+        #expect(Array(reached.dropFirst()) == states)
+    }
 
     @Test(
         arguments: [
-            (2, [1, 2, 3, 1], .ended, [.possible, .began, .changed, .changed, .ended]), (2, [1], .ended, [.possible, .failed]), (2, [1], .cancelled, [.possible, .failed]),
-            (2, [2], .cancelled, [.began, .cancelled]), (1, [1, 0, 1], .cancelled, [.began, .ended, .ended, .ended])
-        ] as [(Int, [Int], NSEvent.Phase, [PressureStageMachine.Phase])]) func aForcePressBeginsAtItsStageAndEndsOnce(
-            minimum: Int, stages: [Int], finish: NSEvent.Phase, phases: [PressureStageMachine.Phase]
-        )
-    {
-        let events = stages.map { stage in (phase: NSEvent.Phase.changed, stage: Int?.some(stage)) } + [(phase: finish, stage: nil)]
-        let states = events.reductions(PressureStageMachine.Phase.possible) { state, event in
-            PressureStageMachine.transition(from: state, isCancelled: event.phase == .cancelled, isEnded: event.phase == .ended, stage: event.stage, minimumStage: minimum) ?? state
-        }
-        expectNoDifference(Array(states.dropFirst()), phases)
-    }
+            (Contact.Rule(), false, 0), (Contact.Rule(stage: 2), true, 0), (Contact.Rule(stage: 2), false, 0.6), (Contact.Rule(stage: 2, duration: 1), false, 1),
+            (Contact.Rule(stage: 2, pressureFallback: nil), false, nil), (Contact.Rule(duration: 0.5), true, 0.5)
+        ] as [(Contact.Rule, Bool, TimeInterval?)]) func aMouseReachesAFirmPressByHoldingItsButton(rule: Contact.Rule, hasStages: Bool, delay: TimeInterval?)
+    { #expect(rule.delay(hasStages: hasStages) == delay) }
 
     // --- [TABLET]
 
+    @MainActor
     @Test(
         arguments: [
-            ([(.eraser, true, 1), (.eraser, false, 2)], [false, true]), ([(.eraser, true, 1), (.pen, true, 2)], [false, true]), ([(.eraser, true, 2), (.eraser, false, 1)], [false, false]),
-            ([(.eraser, true, 1), (.pen, false, 2)], [false, false])
-        ] as [([(TabletPointingDevice, Bool, TimeInterval)], [Bool])]) func aToolThatIsNotAcceptedIsRefusedUntilItLeaves(moves: [(TabletPointingDevice, Bool, TimeInterval)], allowed: [Bool])
+            ([(.eraser, true), (.eraser, false)], [.eraser, nil]), ([(.pen, true), (.eraser, true)], [.pen, .eraser]), ([(.pen, true), (.eraser, true), (.pen, false)], [.pen, .eraser, .eraser]),
+            ([(.eraser, true), (.unknown, false)], [.eraser, nil])
+        ] as [([(NSEvent.PointingDeviceType, Bool)], [NSEvent.PointingDeviceType?])]) func aToolIsNearUntilItLeavesOrAnotherTakesItsPlace(
+            moves: [(NSEvent.PointingDeviceType, Bool)], near: [NSEvent.PointingDeviceType?]
+        )
     {
-        let trackers = moves.reductions(into: TabletProximityTracker(acceptedDevices: [.pen, .unknown])) { tracker, move in
-            tracker.receive(TabletProximity(deviceID: 7, isEntering: move.1, tool: .init(deviceType: move.0), timestamp: move.2))
+        let tablet = Tablet()
+        let tools = moves.map { type, isEntering in
+            tablet.receive(Tablet.Tool(deviceType: type), of: 7, isEntering: isEntering)
+            return tablet.tools[7]?.deviceType
         }
-        expectNoDifference(trackers.map { tracker in tracker.isAllowed(.tablet(deviceID: 7)) }, [true] + allowed)
+        #expect(tools == near)
     }
 
-    @Test(arguments: [(-0.5, 2, 0, 1), (0.25, -0.5, 0.25, -0.5), (1.5, -2.5, 1, -1)] as [(CGFloat, CGFloat, CGFloat, CGFloat)]) func thePressureOfAPenStaysInItsRange(
-        pressure: CGFloat, tangential: CGFloat, expectedPressure: CGFloat, expectedTangential: CGFloat
-    ) {
-        let sample = TabletSample(source: .tablet(deviceID: 7), location: .zero, timestamp: 0, pressure: pressure, tangentialPressure: tangential)
-        expectNoDifference(sample?.pressure, expectedPressure)
-        expectNoDifference(sample?.tangentialPressure, expectedTangential)
-    }
-
-    @Test(
-        arguments: [
-            (.zero, .zero, nil, CGFloat.pi / 2), (CGPoint(x: 0.5, y: 0), CGPoint(x: 1, y: 0), 0, CGFloat.pi / 4), (CGPoint(x: 0, y: 1), CGPoint(x: 0, y: -1), CGFloat.pi * 1.5, 0),
-            (CGPoint(x: 1, y: 1), CGPoint(x: 0, y: 1), CGFloat.pi / 2, 0)
-        ] as [(CGPoint, CGPoint, CGFloat?, CGFloat)]) func aTiltedPenPointsAroundTheCircleAndDownToTheTablet(tilt: CGPoint, vector: CGPoint, azimuth: CGFloat?, altitude: CGFloat)
-    {
-        let sample = TabletSample(source: .tablet(deviceID: 7), location: .zero, timestamp: 0, tilt: tilt, azimuthVector: vector)
-        expectNoDifference(sample?.azimuth, azimuth)
-        expectNoDifference(sample?.altitude, altitude)
-    }
-
-    @Test func aMouseDrawsAsAnUprightPenPressedInFull() {
-        let point = CGPoint(x: 10, y: 20)
-        let mouse = TabletSample(
-            source: .primaryMouse, location: point, timestamp: 1, pressure: 0.25, tilt: CGPoint(x: 1, y: 0), azimuthVector: CGPoint(x: 1, y: 0), rotation: 12, tangentialPressure: 0.5)
-        expectNoDifference(mouse, TabletSample(source: .primaryMouse, location: point, timestamp: 1))
-        expectNoDifference(mouse?.pressure, 1)
-    }
-
-    @Test(arguments: [(CGPoint(x: CGFloat.nan, y: 0), 0, 1), (.zero, -1, 1), (.zero, .infinity, 1), (.zero, 0, .nan)] as [(CGPoint, TimeInterval, CGFloat)])
-    func aSampleWithoutAPlaceATimeOrAPressureIsNone(location: CGPoint, timestamp: TimeInterval, pressure: CGFloat) {
-        expectNoDifference(TabletSample(source: .tablet(deviceID: 7), location: location, timestamp: timestamp, pressure: pressure), nil)
+    @Test(arguments: [(.zero, nil, .pi / 2), (CGPoint(x: 0.5, y: 0), 0, .pi / 4), (CGPoint(x: 0, y: -1), .pi * 1.5, 0), (CGPoint(x: 0, y: 1), .pi / 2, 0)] as [(CGPoint, CGFloat?, CGFloat)])
+    func aTiltedPenPointsAroundTheCircleAndDownToTheTablet(tilt: CGPoint, azimuth: CGFloat?, altitude: CGFloat) {
+        let pen = Contact.Pen(device: 7, tilt: tilt)
+        expectNoDifference(pen.azimuth, azimuth)
+        expectNoDifference(pen.altitude, altitude)
     }
 
     // --- [TRACKPAD]

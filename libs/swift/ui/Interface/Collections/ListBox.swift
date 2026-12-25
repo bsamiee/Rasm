@@ -94,10 +94,10 @@ public struct ListBox<Item: Identifiable, Row: View>: View where Item.ID: Sendab
                     true
                 ).frame(width: theme.spacing.lg).opacity(entry.isBranch ? 1 : 0).accessibilityHidden(true)
             row(entry.item, highlighted == entry.id)
-        }.padding(.leading, CGFloat(entry.depth) * theme.spacing.lg).contentShape(.rect).onTapGesture { choose(entry) }.allowsWindowActivationEvents().onRestFilteredHover(
-            suppress: isScrolling || !isReachable
-        ) { phase in
-            hovered = phase == .ended ? nil : entry.id
+        }.padding(.leading, CGFloat(entry.depth) * theme.spacing.lg).contentShape(.rect).onTapGesture { choose(entry) }.allowsWindowActivationEvents().onHoverIntent(
+            isPaused: isScrolling || !isReachable || (hovered == entry.id && highlighted != entry.id)
+        ) { isInside in
+            hovered = isInside ? entry.id : nil
             highlighted = hovered ?? highlighted
         }.accessibilityElement(children: .contain).accessibilityAddTraits(.isButton).accessibilityAction { choose(entry) }.accessibilityValue(state, isEnabled: entry.isBranch).disabled(
             !isReachable && !isLocked(entry.item)

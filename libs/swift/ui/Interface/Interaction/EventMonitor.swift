@@ -60,6 +60,24 @@ internal import Keyboard
     }
 }
 
+@MainActor final class UncoalescedMovement {
+    private static weak var active: UncoalescedMovement?
+    private let wasCoalescing = NSEvent.isMouseCoalescingEnabled
+
+    private init() { NSEvent.isMouseCoalescingEnabled = false }
+
+    isolated deinit { NSEvent.isMouseCoalescingEnabled = wasCoalescing }
+
+    static func acquire() -> UncoalescedMovement {
+        active
+            ?? {
+                let movement = UncoalescedMovement()
+                active = movement
+                return movement
+            }()
+    }
+}
+
 enum WindowInputInterruption {
     case window
     case visibility

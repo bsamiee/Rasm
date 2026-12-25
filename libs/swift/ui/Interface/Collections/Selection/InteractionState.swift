@@ -1,5 +1,6 @@
 public import CasePaths
 internal import MemberwiseInit
+internal import Pointer
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -88,11 +89,11 @@ private struct InteractiveControlModifier<Failure: Sendable, Outline: Shape>: Vi
             case (true, false, true): .pressed
             }
         let pointer: SurfaceInteraction.Phase = allowed && isHovered && held == .idle ? .hovered : held
-        let hover = onStateChange.map { _ in PointerHoverResponse.Intent(dwell: { [dwell] in dwell }) { isHovered = $0 } }
-        let press: PointerHoverResponse.Press? = isPressed == nil ? PointerHoverResponse.Press(changed: onStateChange == nil ? nil : .some({ sampledPress = $0 })) : nil
-        return content.modifier(SurfaceInteractionScope(shape: shape, phase: held, intent: hover, press: press)).pointerStyle(allowed ? pointerStyle : nil).selectionCue(
-            selection == .selected, in: shape
-        ).background {
+        let isRead = onStateChange != nil
+        return content.modifier(
+            SurfaceInteractionScope(
+                shape: shape, phase: held, dwell: dwell, followsPress: isPressed == nil, onHover: isRead ? { isHovered = $0 } : nil, onPress: isRead && isPressed == nil ? { sampledPress = $0 } : nil)
+        ).pointerStyle(allowed ? pointerStyle : nil).selectionCue(selection == .selected, in: shape).background {
             onStateChange.map { report in InteractionStateReporter(pointer: pointer, selection: selection, execution: execution, validation: validation, report: report).windowFocusScope() }
         }
     }
@@ -135,22 +136,26 @@ private struct SurfaceInteractionDemand: PreferenceKey {
 private struct SurfaceInteractionScope<Outline: Shape>: ViewModifier {
     let shape: Outline
     let phase: SurfaceInteraction.Phase
-    var intent: PointerHoverResponse.Intent?
-    var press: PointerHoverResponse.Press?
+    let dwell: HoverDwell
+    let followsPress: Bool
+    let onHover: (@MainActor (Bool) -> Void)?
+    var onPress: (@MainActor (Bool) -> Void)? = nil
 
     @State private var channel: SurfaceInteractionChannel?
 
     func body(content: Content) -> some View {
-        let response = PointerHoverResponse(intent: intent, sampling: channel.map { PointerHoverResponse.Sampling(channel: $0) { _ in } }, press: press)
-        return content.modifier(PointerHoverModifier(shape: shape, coordinateSpace: .local, response: response)).transformEnvironment(\.surfaceInteractionChannel) { inherited in
-            inherited = channel ?? inherited
-        }.onPreferenceChange(SurfaceInteractionDemand.self) { isDemanded in channel = isDemanded ? channel ?? SurfaceInteractionChannel(initial: SurfaceInteraction(phase: phase)) : nil }
-            .transformPreference(SurfaceInteractionDemand.self) { isDemanded in isDemanded = false }.onChange(of: phase) { _, held in
-                switch channel {
-                case let channel?: channel.update(SurfaceInteraction(phase: held, normalizedLocation: channel.current.normalizedLocation, velocity: channel.current.velocity))
-                case nil: break
-                }
+        content.modifier(HoverIntent(outline: shape, dwell: { dwell }, action: onHover)).modifier(
+            PointerSampling(outline: shape, space: .local, channel: channel, isEnabled: channel != nil || onPress != nil, followsPress: followsPress) { sample in
+                onPress?(sample.pressedButtons.contains(MouseButton.left))
             }
+        ).transformEnvironment(\.surfaceInteractionChannel) { inherited in inherited = channel ?? inherited }.onPreferenceChange(SurfaceInteractionDemand.self) { isDemanded in
+            channel = isDemanded ? channel ?? SurfaceInteractionChannel(initial: SurfaceInteraction(phase: phase)) : nil
+        }.transformPreference(SurfaceInteractionDemand.self) { isDemanded in isDemanded = false }.onChange(of: phase) { _, held in
+            switch channel {
+            case let channel?: channel.update(SurfaceInteraction(phase: held, normalizedLocation: channel.current.normalizedLocation, velocity: channel.current.velocity))
+            case nil: break
+            }
+        }
     }
 }
 
@@ -200,12 +205,7 @@ extension View {
 
     public func surfaceInteractionScope(
         in shape: some Shape = Rectangle(), phase: SurfaceInteraction.Phase = .idle, followsPress: Bool = true, dwell: HoverDwell = .immediate, onHover: (@MainActor (Bool) -> Void)? = nil
-    ) -> some View {
-        modifier(
-            SurfaceInteractionScope(
-                shape: shape, phase: phase, intent: onHover.map { PointerHoverResponse.Intent(dwell: { [dwell] in dwell }, action: $0) },
-                press: followsPress ? PointerHoverResponse.Press(changed: nil) : nil))
-    }
+    ) -> some View { modifier(SurfaceInteractionScope(shape: shape, phase: phase, dwell: dwell, followsPress: followsPress, onHover: onHover)) }
 
     public func surfaceInteractionDemand(_ isDemanded: Bool = true) -> some View { preference(key: SurfaceInteractionDemand.self, value: isDemanded) }
 

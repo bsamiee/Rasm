@@ -15,18 +15,18 @@ struct GestureEndTests {
                 var state = NSGestureRecognizer.State.possible
                 var isPressed = false
                 var down: Set<Bool> = []
-                func send(_ isOwn: Bool, isReadable: Bool, hasCrossed: Bool, phase: MouseButton.Phase) {
-                    let press: DragPress = !isPressed ? .absent : isReadable ? .held : .foreign
+                func send(_ isOwn: Bool, isReadable: Bool, isMet: Bool, phase: MouseButton.Phase) {
+                    let press: ContactPress = !isPressed ? .absent : isReadable ? .held : .foreign
                     let isRunning = [.possible, .began, .changed].contains(state)
                     isPressed = isPressed || (isRunning && isOwn && phase == .down && isReadable)
-                    state = isRunning && (phase != .down || isReadable) ? press.next(from: state, on: phase, isOwn: isOwn, hasCrossed: hasCrossed) ?? state : state
+                    state = isRunning && (phase != .down || isReadable) ? press.next(from: state, on: phase, isOwn: isOwn, isMet: isMet) ?? state : state
                 }
                 steps.forEach { step in
                     let isOwn = step.isMultiple(of: 2)
-                    send(isOwn, isReadable: !(step / 2).isMultiple(of: 3), hasCrossed: (step / 6).isMultiple(of: 2), phase: !down.contains(isOwn) ? .down : step / 12 == 0 ? .dragged : .up)
+                    send(isOwn, isReadable: !(step / 2).isMultiple(of: 3), isMet: (step / 6).isMultiple(of: 2), phase: !down.contains(isOwn) ? .down : step / 12 == 0 ? .dragged : .up)
                     down = !down.contains(isOwn) ? down.union([isOwn]) : step / 12 == 0 ? down : down.subtracting([isOwn])
                 }
-                down.sorted { own, _ in own }.enumerated().forEach { index, isOwn in send(isOwn, isReadable: releases >> index & 1 == 0, hasCrossed: true, phase: .up) }
+                down.sorted { own, _ in own }.enumerated().forEach { index, isOwn in send(isOwn, isReadable: releases >> index & 1 == 0, isMet: true, phase: .up) }
                 #expect([.ended, .cancelled, .failed].contains(state), "\(state)")
             }, sourceLocation: #Testing::sourceLocation)
     }
