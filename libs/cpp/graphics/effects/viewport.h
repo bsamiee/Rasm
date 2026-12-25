@@ -236,22 +236,41 @@ typedef struct shader_reflection_lines {
     float opacity;
 } shader_reflection_lines;
 
+typedef struct shader_ray_tracing {
+    float lift MEANING("Meters a ray starts above its surface");
+    float reach MEANING("Meters after which nothing hides light");
+    uint32_t mask MEANING("Bits of the instances that hide light in the low 8. Any above them where curves are among those");
+    uint32_t sequence MEANING("First sample taken, so passes add up");
+} shader_ray_tracing;
+
 typedef struct shader_sun_shadow {
-    simd_float4 sun;
-    simd_float4 tracing;
-    simd_float4 up;
+    packed_float3 sun MEANING("Unit direction toward the sun");
+    float edge MEANING("Cosine of half the angle the sun covers");
+    shader_ray_tracing tracing;
+    packed_float3 up;
 } shader_sun_shadow;
 
+typedef struct shader_sun_position {
+    packed_float3 direction MEANING("Unit direction toward the sun");
+    float light MEANING("Hours it stands there, or the energy it sends in them");
+} shader_sun_position;
+
 typedef struct shader_sunlight {
-    simd_float4 tracing;
+    shader_ray_tracing tracing;
     uint32_t count;
 } shader_sunlight;
 
 typedef struct shader_sky_exposure {
-    simd_float4 sky;
-    simd_float4 tracing;
-    simd_float4 sampling;
+    packed_float3 up;
+    float contrast MEANING("Brightening of the sky from the horizon to the zenith, over their mean");
+    shader_ray_tracing tracing;
+    uint32_t rays;
 } shader_sky_exposure;
+
+typedef struct shader_daylight_ramp {
+    packed_float2 range MEANING("Values at the first and last color of the ramp");
+    uint32_t relative MEANING("1 for the share of the sky that is seen, 0 for a sum of light");
+} shader_daylight_ramp;
 
 static_assert(sizeof(shader_line_segment) == 44U && alignof(shader_line_segment) == 4U);
 static_assert(sizeof(shader_mesh_vertex) == 32U && alignof(shader_mesh_vertex) == 8U);
@@ -276,6 +295,5 @@ static_assert(sizeof(shader_surface_angle) == 48U && alignof(shader_surface_angl
 static_assert(sizeof(shader_angle_bands) == 20U && alignof(shader_angle_bands) == 4U);
 static_assert(sizeof(shader_cool_warm) == 240U && alignof(shader_cool_warm) == 16U);
 static_assert(sizeof(shader_reflection_lines) == 240U && alignof(shader_reflection_lines) == 16U);
-static_assert(sizeof(shader_sun_shadow) == 48U && alignof(shader_sun_shadow) == 16U);
-static_assert(sizeof(shader_sunlight) == 32U && alignof(shader_sunlight) == 16U);
-static_assert(sizeof(shader_sky_exposure) == 48U && alignof(shader_sky_exposure) == 16U);
+static_assert(sizeof(shader_ray_tracing) == 16U && sizeof(shader_sun_position) == 16U && sizeof(shader_daylight_ramp) == 12U);
+static_assert(sizeof(shader_sun_shadow) == 44U && sizeof(shader_sunlight) == 20U && sizeof(shader_sky_exposure) == 36U);

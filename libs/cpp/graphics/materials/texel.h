@@ -11,8 +11,8 @@
 #define EXCHANGE(color, first, last)
 #define STORED(member)
 #else
-#define EXCHANGE(color, first, last) [[clang::annotate("exchange", color, first, last)]]
-#define CHANNEL(source, lanes) [[clang::annotate("channel", source, lanes)]]
+#define EXCHANGE(color, first, last) ANNOTATED("exchange", color, first, last)
+#define CHANNEL(source, lanes) ANNOTATED("channel", source, lanes)
 #define STORED(member) CHANNEL(__builtin_offsetof(material_texel, member) / sizeof(float), sizeof(((material_texel*)nullptr)->member) / sizeof(float))
 #endif
 

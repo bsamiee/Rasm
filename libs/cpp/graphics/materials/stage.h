@@ -19,7 +19,7 @@ typedef enum material_role : uint32_t {
     material_role_join MEANING("Makes one surface of two")
 } material_role;
 
-#define ROLE(role, width) [[clang::annotate("role", material_role_##role, width)]]
+#define ROLE(role, width) ANNOTATED("role", material_role_##role, width)
 
 #ifdef __METAL_VERSION__
 struct Surface_state;

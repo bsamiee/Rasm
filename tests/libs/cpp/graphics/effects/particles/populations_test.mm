@@ -116,19 +116,18 @@ TEST_CASE("Farther layers are stored first, in the same order every time", "[gpu
 TEST_CASE("Elements kept in contact never overlap", "[gpu][effects][populations]") {
     imaging::with_image(1, 1, [](const imaging::Image& image) {
         const auto held = emitted(image, clustered(0.012F), 32, 1);
-        const auto gap = [](const auto& pair) static {
-            const auto& [one, other] = pair;
+        const auto gap = [](const population_element& one, const population_element& other) static {
             return std::hypot(one.site.x - other.site.x, one.site.y - other.site.y) - one.size - other.size;
         };
-        const auto apart = [](const auto& pair) static { return std::get<0>(pair).key < std::get<1>(pair).key; };
-        CHECK(std::ranges::min(std::views::cartesian_product(held, held) | std::views::filter(apart) | std::views::transform(gap)) >= -1e-6F);
+        const auto nearest = [&](std::size_t at) { return std::ranges::min(held | std::views::drop(at + 1U) | std::views::transform([&](const population_element& other) { return gap(held[at], other); })); };
+        CHECK(std::ranges::min(std::views::indices(held.size() - 1U) | std::views::transform(nearest)) >= -1e-6F);
     });
 }
 
 TEST_CASE("Pixels carry the light of the stored elements at any resolution", "[gpu][effects][populations]") {
     const auto population = clustered(0.0015F);
     const auto stored = imaging::with_image(1, 1, [&](const imaging::Image& image) {
-        const auto light = [](const population_element& element) static { return std::numbers::pi * element.size * element.size * element.gain * element.share; };
+        const auto light = [](const population_element& element) static { return std::numbers::pi * double(element.size * element.size * element.gain * element.share); };
         return std::ranges::fold_left(emitted(image, population, 32) | std::views::transform(light), 0.0, std::plus{});
     });
     std::ranges::for_each(std::array{24UZ, 96UZ, 384UZ}, [&](std::size_t side) {
@@ -142,7 +141,7 @@ TEST_CASE("Pixels carry the light of the stored elements at any resolution", "[g
             layer.sprite.colors = 1;
             return image.pass("population_layer", {image.solid({1, 1, 1, 1})}, {image.uniform(layer)});
         });
-        const auto total = std::ranges::fold_left(seen | std::views::transform([](const auto& texel) static { return static_cast<double>(texel[0]); }), 0.0, std::plus{}) * pixel * pixel;
+        const auto total = std::ranges::fold_left(seen | std::views::transform([](const auto& texel) static { return static_cast<double>(texel[0]); }), 0.0, std::plus{}) * double(pixel * pixel);
         CAPTURE(side);
         CHECK_THAT(total, Catch::Matchers::WithinRel(stored, 0.01));
     });

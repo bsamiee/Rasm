@@ -2,7 +2,7 @@
 
 #include "primitives.h"
 #ifdef __METAL_VERSION__
-#include "procedural.h"
+#include "gradient_noise.h"
 #include "sampling.h"
 #endif
 
@@ -378,8 +378,10 @@ static inline auto corner_extent(const float2 half_size, const float radius) -> 
 
 template <typename Number>
 static inline auto rounded_rectangle(const Number x, const Number y, const float2 half_size, const float radius, const bool continuous) -> Number {
-    const auto drawn = [&](const float corner, const float exponent) { return rounded_box(half_size, corner_extent(half_size, corner), exponent)(x, y).distance; };
-    return continuous ? drawn(radius * squircle_extent, squircle_exponent) : drawn(radius, 2.0F);
+    const float sides = safe_div(metal::min(half_size.x, half_size.y), radius, squircle_extent);
+    const float circular = continuous ? metal::saturate((squircle_extent - sides) / (squircle_extent - 1.0F)) : 1.0F;
+    const float corner = corner_extent(half_size, radius * metal::mix(squircle_extent, 1.0F, circular));
+    return rounded_box(half_size, corner, metal::mix(squircle_exponent, 2.0F, circular))(x, y).distance;
 }
 
 static inline auto sdf_shape_contour(const float2 local, const float2 half_size, const float radius, const bool continuous) -> Field_contour {

@@ -30,19 +30,18 @@
     metal::texture2d<float, metal::access::read> spread [[texture(1)]]) {
     const uint2 position = grid_position();
     const int side = int(spread.get_width());
-    const Steps<star_instrument_rings> rings(uint(side / 2 + 1) - metal::min(position.x, uint(side / 2)));
+    constexpr uint widest = uint(star_instrument_rings) + 1U;
+    const int middle = side / 2;
+    const uint span = metal::min(uint(middle) + 1U, widest);
     const auto brightest = [&] {
-        const auto level = [&](const int across, const int down) {
-            const int2 at = int2(across, down) + side / 2;
-            const float3 light = metal::all(at >= 0 && at < side) ? spread.read(uint2(at)).rgb : float3(0.0F);
-            return metal::max3(light.r, light.g, light.b);
-        };
-        return fold(rings, 0.0F, [&](const uint outward, const float held) {
-            const int edge = int(position.x + outward);
-            return fold(Steps<2 * star_instrument_rings + 1>(2U * uint(edge) + 1U), held, [&](const uint along, const float most) {
-                const int step = int(along) - edge;
-                return metal::max(most, metal::max(metal::max(level(step, -edge), level(step, edge)), metal::max(level(-edge, step), level(edge, step))));
-            });
+        return fold(Steps<widest * widest>(span * span), 0.0F, [&](const uint index, const float held) {
+            const int2 away(int(index % span), int(index / span));
+            const auto level = [&](const int across, const int down) {
+                const float3 light = spread.read(uint2(metal::min(middle + int2(across, down), side - 1))).rgb;
+                return metal::max3(light.r, light.g, light.b);
+            };
+            const auto beside = [&] { return metal::max(metal::max(level(away.x, away.y), level(-away.x, away.y)), metal::max(level(away.x, -away.y), level(-away.x, -away.y))); };
+            return metal::max(away.x, away.y) >= int(position.x) ? metal::max(held, beside()) : held;
         });
     };
     output.write(float4(spread.read(position).rgb, position.y == 0U && int(position.x) < side / 2 ? brightest() : 0.0F), position);

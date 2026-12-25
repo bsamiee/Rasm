@@ -1,6 +1,7 @@
 #include "graphics/imaging/relief/domain.h"
 #include "graphics/shading/distance_transform.h"
 #include "graphics/shading/grid.h"
+#include "graphics/shading/instantiation.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -28,8 +29,9 @@
     });
 }
 
-[[kernel]] void chart_padding(metal::array<metal::texture2d<float, metal::access::write>, relief_planes> outputs [[texture(0)]],
-    metal::array<metal::texture2d<float, metal::access::sample>, relief_planes> sources [[texture(8)]],
+template <typename Channel>
+[[kernel]] void chart_padding(metal::array<metal::texture2d<Channel, metal::access::write>, relief_planes> outputs [[texture(0)]],
+    metal::array<metal::texture2d<Channel, metal::access::read>, relief_planes> sources [[texture(8)]],
     const device uint* donors [[buffer(2)]]) {
     const uint2 pixel = grid_position();
     const uint width = sources[0].get_width();
@@ -37,3 +39,6 @@
     const uint2 from = donor == UINT_MAX ? pixel : uint2(donor % width, donor / width);
     each(Steps<relief_planes>(), [&](const uint plane) { write_bound(outputs[plane], sources[plane].read(from), pixel); });
 }
+
+INSTANTIATE_KERNEL("chart_padding", chart_padding, float);
+INSTANTIATE_KERNEL("chart_padding_counts", chart_padding, uint);

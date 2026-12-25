@@ -524,7 +524,7 @@ struct Outline_source {
         const uint own = index - contour.first_curve;
         const uint others = contour.closed != 0U ? contour.curve_count : ahead ? contour.curve_count - own - 1U : own;
         return fold(
-            Steps<vector_curve_limit>(others),
+            Steps<vector_contour_limit / 2U>(others),
             uint(vector_none),
             [&](const uint step, const uint) {
                 const uint at = contour.first_curve + (ahead ? own + step + 1U : own + contour.curve_count - step - 1U) % contour.curve_count;

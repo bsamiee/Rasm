@@ -1,6 +1,5 @@
 #pragma once
 
-#include "../structure/fractures.h"
 #include "../../shading/primitives.h"
 #include "../stage.h"
 
@@ -26,6 +25,8 @@ typedef struct ROLE(finish, 0.1F) material_stone_finish {
     float bruising PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Light scattered by the crushed skin over that of the sound stone");
     float easing PARAMETER(parameter_unit_meter, 0.000001F, 0.01F, "Distance over which the rim of a crystal rounds off");
     float fracture PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Steepest slope of the planes crystals break along, 0 cutting them flat");
+    float chip PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Width of the splinters an abrasive tears out where crystals meet, 0 for none") USUAL(0.0F, 0.0005F);
+    float chipping PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the borders torn open") USUAL(0.0F, 0.4F);
     uint32_t seed MEANING("Draw of the undulation");
 #ifdef __METAL_VERSION__
     auto dressed(const struct Surface_state held, const struct Stone_grain grain) const -> Surface_state;
@@ -50,6 +51,7 @@ PRESET material_stone_finish material_stone_finish_bush_hammered = {.roughness =
 
 #ifdef __METAL_VERSION__
 
+#include "../structure/fractures.h"
 #include "../../shading/pigment.h"
 #include "../../shading/strewing.h"
 
@@ -93,12 +95,18 @@ inline auto material_stone_finish::dressed(const Surface_state held, const Stone
     const float coated = float(held.surface.coat.a > 0.0F);
     const auto crushed = [&](const float4 color) { return float4(bruised(color.rgb, bruising), color.a); };
     const auto worn_smooth = [&](const float own, const float reached) { return metal::mix(own, metal::sqrt(metal::length(float2(own * own, roughness * roughness))), reached); };
+    const auto torn = [&] {
+        constexpr uint splinters = 1U;
+        constexpr float run = 6.0F;
+        return saturate(grain.edge * (1.0F / chip) + undulation(held.stock, float3(run * chip), branch(seed, splinters)) + normal_quantile(chipping));
+    };
+    const Dual<2> open = chip > 0.0F && chipping > 0.0F && grain.edge.value > -INFINITY ? torn() : Dual<2>(0.0F);
     const auto surface = with<&metal_surface_properties::base, &metal_surface_properties::subsurface, &metal_surface_properties::subsurface_radius, &metal_surface_properties::roughness, &metal_surface_properties::coat_roughness>(held.surface,
         crushed(held.surface.base),
         crushed(held.surface.subsurface),
         held.surface.subsurface_radius / float4(float3(1.0F + bruising), 1.0F),
-        worn_smooth(held.surface.roughness, 1.0F - coated),
-        worn_smooth(held.surface.coat_roughness, coated));
+        metal::mix(worn_smooth(held.surface.roughness, 1.0F - coated), 1.0F, (1.0F - coated) * open.value),
+        metal::mix(worn_smooth(held.surface.coat_roughness, coated), 1.0F, coated * open.value));
     const auto swelled = [&] { return along(broken_face({.amplitude = swell, .reach = swell_pitch, .hurst = 1.0F, .ductility = 1.0F}, held.stock, seed), held.stock); };
     const auto struck = [&] {
         const float rise = safe_div(2.0F * swell, swell_pitch);
@@ -114,7 +122,7 @@ inline auto material_stone_finish::dressed(const Surface_state held, const Stone
         return grain.plane * metal::rsqrt(1.0F + steepness * steepness / (fracture * fracture));
     };
     const auto receded = [&] { return saturate(grain.edge * (-1.0F / easing)) * (-grain.softness * wear); };
-    const Dual<2> dressed_face = (grain.softness * wear > 0.0F ? receded() : Dual<2>(0.0F)) + (swell <= 0.0F ? Dual<2>(0.0F) : blows > 0.0F ? struck() : swelled()) + (fracture > 0.0F ? spalled() : Dual<2>(0.0F));
+    const Dual<2> dressed_face = (grain.softness * wear > 0.0F ? receded() : Dual<2>(0.0F)) + (swell <= 0.0F ? Dual<2>(0.0F) : blows > 0.0F ? struck() : swelled()) + (fracture > 0.0F ? spalled() : Dual<2>(0.0F)) - open * chip;
     return held.with<&Surface_state::surface>(surface).raised(held.height * (relief - 1.0F) + dressed_face);
 }
 

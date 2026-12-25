@@ -177,10 +177,10 @@ typedef struct shader_container_transition {
 
 typedef struct shader_genie_transition {
     shader_transition_frame frame;
-    float target PARAMETER("1", 0.0F, 1.0F, "Point across the bottom edge the picture leaves through");
+    float target PARAMETER("1", 0.0F, 1.0F, "Point across that edge the picture leaves through");
     float pinch PARAMETER("1", 0.0F, 0.99F, "Width lost at the neck");
-    float lift PARAMETER("1", 0.0F, 0.99F, "Share of the height the top edge falls");
-    uint32_t reserved;
+    float lift PARAMETER("1", 0.0F, 0.99F, "Share of the way the far edge falls");
+    uint32_t edge PARAMETER("1", 0U, 3U, "Quarter turns clockwise from the bottom edge to the one the picture leaves through");
     TRANSITION(1U, 2U)
 } shader_genie_transition;
 

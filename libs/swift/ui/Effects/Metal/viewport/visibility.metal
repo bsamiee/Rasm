@@ -73,11 +73,19 @@ static inline auto reflection_distance(const metal::texture2d<float, metal::acce
 [[kernel]] void viewport_ambient_occlusion(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::read> positions [[texture(1)]],
     const metal::texture2d<float, metal::access::read> normals [[texture(2)]],
+    const metal::texture2d<float, metal::access::read> lighting [[texture(3)]],
+    const metal::texture2d<float, metal::access::write> bounced [[texture(4)]],
     const constant shader_occlusion& settings [[buffer(0)]],
     const uint2 p [[thread_position_in_grid]]) {
     const viewport::View view = viewport::View::from(settings.camera);
     const float3 facing = -view.ray(shading::sample_position(p)).direction;
-    output.write(float4(shading::ambient_occlusion(positions, p, safe_normalize(normals.read(p).xyz), facing, settings.occlusion, view.record)), p);
+    const auto sent = [&](const int2 texel, const float3 toward) {
+        const auto lit = [&] { return metal::dot(normals.read(uint2(texel)).xyz, toward) > 0.0F ? lighting.read(uint2(texel)).rgb : float3(0.0F); };
+        return metal::is_null_texture(lighting) ? float3(0.0F) : lit();
+    };
+    const shading::Sky_view seen = shading::sky_view(positions, p, safe_normalize(normals.read(p).xyz), facing, settings.occlusion, view.record, sent);
+    output.write(float4(seen.occlusion, seen.open), p);
+    each(Steps<1U>(uint(!metal::is_null_texture(bounced))), [&](const uint) { bounced.write(float4(seen.bounced, 1.0F), p); });
 }
 
 [[kernel]] void viewport_occlusion_filter(const metal::texture2d<float, metal::access::write> output [[texture(0)]],

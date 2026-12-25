@@ -63,8 +63,8 @@ TEST_CASE("Every level of a pyramid keeps the light, the peak and the pit of a s
             CHECK_THAT(sum / static_cast<double>(level.size()), Catch::Matchers::WithinRel(light, 1e-4));
         });
         const auto lit = [](const auto& texel) static { return texel[0]; };
-        std::ranges::for_each(reduced(image, "pyramid_maximum", source, levels), [&](const auto& level) { CHECK(std::ranges::max(level, {}, lit)[0] == 1.0F); });
-        std::ranges::for_each(reduced(image, "pyramid_minimum", marked(-1, 0), levels), [&](const auto& level) { CHECK(std::ranges::min(level, {}, lit)[0] == -1.0F); });
+        std::ranges::for_each(reduced(image, "pyramid_maximum", source, levels), [&](const auto& level) { CHECK_THAT(std::ranges::max(level, {}, lit)[0], Catch::Matchers::WithinULP(1.0F, 0)); });
+        std::ranges::for_each(reduced(image, "pyramid_minimum", marked(-1, 0), levels), [&](const auto& level) { CHECK_THAT(std::ranges::min(level, {}, lit)[0], Catch::Matchers::WithinULP(-1.0F, 0)); });
     });
 }
 

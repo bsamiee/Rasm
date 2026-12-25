@@ -148,7 +148,7 @@ public closed class PixelPass {
                 PositionalOperation.Unpremultiply => pass.Input.Content.WithAlpha(AlphaConvention.Straight),
             },
             Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap
-                or ProceduralField.Normals or ProceduralField.GlitchOffsets or ProceduralField.Surface
+                or ProceduralField.Normals or ProceduralField.Surface
                 or ProceduralField.FilmTable or ProceduralField.FlickerStops or Effects.Finishing.EncodeGain or Effects.Reprojection.Flow or Effects.Reprojection.Velocity ? s_values : s_colors,
             InputPass pass when pass is Filtered or Warped or Convolved or Upscaled => pass.Input.Content.WithAlpha(AlphaConvention.Associated),
             InputPass pass => pass.Input.Content,

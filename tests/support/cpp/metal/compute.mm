@@ -185,7 +185,8 @@ auto attachments(const Compiled_render& render) {
 auto with_allocations(const Compiled_command& command, auto consume) {
     const auto bindings = [](const auto& buffers, const auto& textures) static {
         return std::views::concat(buffers | std::views::transform([](const Buffer_binding& binding) static -> id<MTLAllocation> { return binding.buffer; }),
-            textures | std::views::transform([](const Texture_binding& binding) static -> id<MTLAllocation> { return binding.texture; }));
+            textures | std::views::filter([](const Texture_binding& binding) static { return binding.texture != nil; })
+                | std::views::transform([](const Texture_binding& binding) static -> id<MTLAllocation> { return binding.texture; }));
     };
     return command.visit(Overloaded{
         [&](const Kernel& kernel) {
@@ -271,7 +272,7 @@ auto Compute_harness::open(const std::filesystem::path& library_path, id<MTLDevi
             .and_then([](id<MTLDevice> _Nonnull device) {
                 return supporting(device, "MTLGPUFamilyMetal4 command queues", [device supportsFamily:MTLGPUFamilyMetal4]).transform([device] { return device; });
             })
-            .and_then([&library_path](id<MTLDevice> _Nonnull device) -> std::expected<Compute_harness, Compute_error> {
+            .and_then([&](id<MTLDevice> _Nonnull device) -> std::expected<Compute_harness, Compute_error> {
                 const auto make_table = [device] -> std::expected<id<MTL4ArgumentTable>, Compute_error> {
                     MTL4ArgumentTableDescriptor* const bindings = [MTL4ArgumentTableDescriptor new];
                     bindings.maxBufferBindCount = buffer_slots;
@@ -419,10 +420,13 @@ auto required_bindings(NSArray<id<MTLBinding>>* _Nullable bindings,
         const auto invalid_texture = [&] {
             const auto found = std::ranges::find(textures, binding.index, &Texture_binding::index);
             const auto layout = static_cast<id<MTLTextureBinding>>(binding);
-            return found == textures.end() || found->texture.textureType != layout.textureType
-                   || (found->texture.usage != MTLTextureUsageUnknown
-                       && ((binding.access != MTLBindingAccessWriteOnly && (found->texture.usage & MTLTextureUsageShaderRead) == 0U)
-                           || (binding.access != MTLBindingAccessReadOnly && (found->texture.usage & MTLTextureUsageShaderWrite) == 0U)));
+            const auto unfit = [&](id<MTLTexture> texture) {
+                return texture.textureType != layout.textureType
+                       || (texture.usage != MTLTextureUsageUnknown
+                           && ((binding.access != MTLBindingAccessWriteOnly && (texture.usage & MTLTextureUsageShaderRead) == 0U)
+                               || (binding.access != MTLBindingAccessReadOnly && (texture.usage & MTLTextureUsageShaderWrite) == 0U)));
+            };
+            return found == textures.end() || (found->texture != nil && unfit(found->texture));
         };
         const auto invalid_memory = [&] {
             const auto found = std::ranges::find(memory, binding.index, &Threadgroup_memory::index);

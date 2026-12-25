@@ -149,6 +149,18 @@ PRESET material_embroidery material_embroidery_satin_stitch = {
     .seed = 2U
 };
 
+PRESET material_embroidery material_embroidery_lace MEANING("Solid figures of lace, over material_knit_net") = {
+    .yarn = {.color = {0.76F, 0.73F, 0.66F}, .fiber = material_fiber_cotton, .diameter = 0.0002F, .plies = 2U, .ply_press = 0.35F, .ply_twist = -300.0F, .reach = 0.012F, .drift = 5.3F, .shade = 0.02F, .wander = 0.05F, .twist = 450.0F, .unevenness = 0.05F, .looseness = 0.1F},
+    .figure = {.rows = {0xE0000FF0U, 0x70000FF0U, 0x3C0007F8U, 0xE0001FCU, 0x78001FFU, 0x1C003FFU, 0xE003FFU, 0x7003FFU, 0x3801FFU, 0x1C00E7U, 0xE0007U, 0xF0003U, 0x70000U, 0x78000U, 0x40038000U, 0xE003C000U, 0xF003C000U, 0xF001C000U, 0xF8E1E000U, 0xFBF0E000U, 0xFFE8F000U, 0xFFDC7000U, 0xFFBC3800U, 0xFF7C1C00U, 0xFEF80E00U, 0x1DF80700U, 0x3F00380U, 0xE3FC01E0U, 0xE3FF0070U, 0xD9FF803CU, 0xB9FFC00EU, 0x79FF8007U}, .extent = {0.06F, 0.06F}},
+    .spacing = 0.00024F,
+    .stitch = 0.002F,
+    .stagger = 0.5F,
+    .loft = 0.0001F,
+    .compression = 0.2F,
+    .unevenness = 0.4F,
+    .seed = 4U
+};
+
 PRESET material_embroidery material_embroidery_fill_stitch = {
     .yarn = {.color = {0.03F, 0.09F, 0.35F}, .fiber = material_fiber_polyester, .diameter = 0.00023F, .plies = 2U, .ply_press = 0.35F, .ply_twist = -300.0F, .reach = 0.012F, .drift = 5.3F, .shade = 0.02F, .wander = 0.02F, .twist = 450.0F, .unevenness = 0.02F},
     .figure = {.rows = {0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0xC0000000U, 0xFE000000U, 0xFFC00000U, 0xFFF00000U, 0xFFFC0000U, 0xFFFE0000U, 0xFFFF8000U, 0xFFFFC000U, 0xFFFFE000U, 0xFFFFF000U, 0xFFFFF000U, 0xFFFFF800U, 0xFFFFFC00U, 0xFFFFFC00U, 0xFFFFFE00U, 0xFFFFFE00U, 0xFFFFFF00U, 0xFFFFFF00U, 0xFFFFFF00U, 0xFFFFFF80U, 0xFFFFFF80U, 0xFFFFFF80U, 0xFFFFFF80U, 0xFFFFFF80U, 0xFFFFFFC0U, 0xFFFFFFC0U}, .extent = {0.05F, 0.05F}},

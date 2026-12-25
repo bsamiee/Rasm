@@ -320,9 +320,24 @@ public closed record ProceduralField {
 
     // --- [VIDEO]
 
-    public sealed record GlitchOffsets(PointScatter Blocks, float Aspect, Vector2 Shift, float Jitter, float Tear, float TearPeriod) : ProceduralField;
-
-    public sealed record GlitchCorruption(PixelPass Planes, PointScatter Blocks, float Aspect, float Luma, float Chroma, float Stops) : ProceduralField;
+    public sealed record DamagedSignal(PixelPass Codes, PointScatter Blocks, float Aspect, float Band, float Strip, WrapMode Wrap, Vector3 Luminance) : ProceduralField {
+        public Vector2 Shift { get; init; }
+        public Vector2 Freeze { get; init; }
+        public Vector2 Heading { get; init; } = Vector2.UnitX;
+        public Vector2 Split { get; init; }
+        public Vector3 Lean { get; init; }
+        public Vector3 Follow { get; init; } = Vector3.One;
+        public float Snap { get; init; }
+        public float Tear { get; init; }
+        public float Drift { get; init; }
+        public float Torn { get; init; }
+        public float Ragged { get; init; }
+        public float Jitter { get; init; }
+        public float Smear { get; init; }
+        public float Luma { get; init; }
+        public float Chroma { get; init; }
+        public float Stops { get; init; }
+    }
 
     public sealed record VideoReception(PixelPass Picture, Video_path Path, int Copies) : ProceduralField;
 

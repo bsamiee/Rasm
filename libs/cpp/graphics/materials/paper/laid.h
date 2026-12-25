@@ -88,8 +88,8 @@ static inline auto wire_marks(const Surface_location at, const float2 across, co
 
 inline auto material_paper::operator()(const Surface_state held) const -> Surface_state {
     const float2 heading = bearing(mold.direction);
-    const Dual<2> flocs = swelled(held.stock, 0.0F, float2(formation, floc), settled_pulp, branch(seed, 0U));
-    const Dual<2> grain = swelled(held.stock, 0.0F, float2(tooth, felt), settled_pulp, branch(seed, 1U));
+    const Dual<2> flocs = swelled(held.stock, 0.0F, material_swell{.height = formation, .width = floc}, settled_pulp, branch(seed, 0U));
+    const Dual<2> grain = swelled(held.stock, 0.0F, material_swell{.height = tooth, .width = felt}, settled_pulp, branch(seed, 1U));
     const Dual<2> wires = (wire_marks(held.stock, float2(-heading.y, heading.x), mold.laid, mold.wire) + wire_marks(held.stock, heading, mold.chain, mold.wire)) * mold.mark;
     const Strand_sample web = fibers(straight_guide(held.stock, mold.direction));
     const float pulp = metal::max(1.0F + flocs.value - wires.value / thickness, 0.0F);

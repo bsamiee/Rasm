@@ -34,10 +34,9 @@ TEST_CASE("A spherical pit sees the sky through its opening alone, equally from 
             return std::array{static_cast<float>(texel * (radius - depth - std::sqrt((radius * radius) - (at * at)))), 0.0F, 0.0F, 1.0F};
         });
         const auto pitch = static_cast<float>(texel);
-        const Relief_exposure settings{
-            .domain = {.texel_size = {pitch, pitch}, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp}, .radius = 64.0F * pitch, .slices = slices, .steps = 24U
-        };
-        const auto sky = image.pass("relief_exposure", {heights}, {image.uniform(settings)});
+        const Relief_domain domain{.texel_size = {pitch, pitch}, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp};
+        const Relief_exposure settings{.radius = 64.0F * pitch, .slices = slices, .steps = 24U};
+        const auto sky = image.pass("relief_exposure", {heights}, {image.uniform(settings), image.uniform(domain)});
         image.each_pixel(sky, [&](std::size_t x, std::size_t y, const auto& observed) {
             const double at = reach(x, y);
             CAPTURE(depth, texel, slices, x, y);
@@ -53,10 +52,9 @@ TEST_CASE("Sheets with nothing to hide the sky, no size or no height at a texel 
     const auto [texel, radius, slices] = GENERATE(table<float, float, std::uint32_t>({{1.0F, 8.0F, 4U}, {1.0F, 0.0F, 4U}, {0.0F, 8.0F, 4U}, {1.0F, 8.0F, 0U}}));
     with_image(8U, 8U, [&](const Image& image) {
         const auto sheet = image.plane(8U, 8U, [](std::size_t x, std::size_t y) static { return std::array{x == 3U && y == 4U ? std::numeric_limits<float>::quiet_NaN() : 0.25F, 0.0F, 0.0F, 1.0F}; });
-        const Relief_exposure settings{
-            .domain = {.texel_size = {texel, texel}, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_periodic}, .radius = radius, .slices = slices, .steps = 8U
-        };
-        const auto sky = image.pass("relief_exposure", {sheet}, {image.uniform(settings)});
+        const Relief_domain domain{.texel_size = {texel, texel}, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_periodic};
+        const Relief_exposure settings{.radius = radius, .slices = slices, .steps = 8U};
+        const auto sky = image.pass("relief_exposure", {sheet}, {image.uniform(settings), image.uniform(domain)});
         image.each_pixel(sky, [&](std::size_t x, std::size_t y, const auto& observed) {
             CAPTURE(texel, radius, slices, x, y);
             CHECK_THAT(observed, Catch::Matchers::RangeEquals(std::array{0.0, 0.0, 1.0, 1.0}, test::Tolerance{1e-5}));
@@ -75,7 +73,7 @@ TEST_CASE("Walls hide the sky through a periodic or mirrored edge and none stand
             return std::array{at == 1U || at == 13U ? 1000.0F : 0.0F, 0.0F, 0.0F, 1.0F};
         });
         const Relief_domain domain{.texel_size = {1.0F, 1.0F}, .across = turned ? metal_wrap_mode_code_clamp : across, .down = turned ? across : metal_wrap_mode_code_clamp};
-        const auto sky = image.pass("relief_exposure", {walls}, {image.uniform(Relief_exposure{.domain = domain, .radius = 4.0F, .slices = 16U, .steps = 24U})});
+        const auto sky = image.pass("relief_exposure", {walls}, {image.uniform(Relief_exposure{.radius = 4.0F, .slices = 16U, .steps = 24U}), image.uniform(domain)});
         const auto seen = sky[turned ? ((side - 1U) * side) + (side / 2U) : ((side / 2U) * side) + side - 1U][3];
         CAPTURE(across, turned, seen);
         CHECK((seen < 0.4F) == hidden);
@@ -94,8 +92,9 @@ TEST_CASE("Principal curvatures of a quadric come back in order and point along 
             const double down = (v * std::cos(angle)) - (u * std::sin(angle));
             return std::array{static_cast<float>(-0.5 * ((first * across * across) + (second * down * down))), 0.0F, 0.0F, 1.0F};
         });
-        const Relief_curvature settings{.domain = {.texel_size = {1.0F, 1.0F}, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp}, .radius = 1.0F};
-        const auto [most, least, x, y] = image.pass("relief_curvature", {heights}, {image.uniform(settings)})[(side * side) / 2];
+        const Relief_domain domain{.texel_size = {1.0F, 1.0F}, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp};
+        const Relief_curvature settings{.radius = 1.0F};
+        const auto [most, least, x, y] = image.pass("relief_curvature", {heights}, {image.uniform(settings), image.uniform(domain)})[(side * side) / 2];
         CAPTURE(first, second, angle);
         CHECK_THAT((std::array{most, least}), Catch::Matchers::RangeEquals(std::array{first, second}, test::Tolerance{1e-5}));
         CHECK((first - second < 1e-9 || std::abs((double{x} * std::cos(angle)) + (double{y} * std::sin(angle))) > 0.999));

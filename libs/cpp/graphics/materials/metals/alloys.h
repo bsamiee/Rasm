@@ -112,6 +112,7 @@ PRESET material_tarnish material_tarnish_fresh = {.matter = material_matter_cupr
 PRESET material_tarnish material_tarnish_handled = {.matter = material_matter_cuprite, .thickness = 2.2e-8F, .spread = 0.5F, .size = 0.09F, .rubbed = 2.0e-4F, .seed = 2U};
 PRESET material_tarnish material_tarnish_brass = {.matter = material_matter_brass_oxide, .thickness = 1.6e-9F, .spread = 0.24F, .size = 0.12F, .rubbed = 8.0e-4F, .seed = 3U};
 PRESET material_tarnish material_tarnish_aged_brass = {.matter = material_matter_brass_oxide, .thickness = 2.6e-8F, .spread = 0.5F, .size = 0.09F, .rubbed = 2.0e-4F, .seed = 4U};
+PRESET material_tarnish material_tarnish_anodic_blue = {.matter = {.fresh = {.color = {0.8F, 0.8F, 0.8F}, .roughness = 0.3F}, .aged = {.color = {0.8F, 0.8F, 0.8F}, .roughness = 0.3F}, .scattering = 100.0F, .ior = 2.35F}, .thickness = 4.6e-8F, .spread = 0.05F, .size = 0.08F, .seed = 6U};
 PRESET material_tarnish material_tarnish_silver = {.matter = material_matter_acanthite, .thickness = 1.4e-8F, .spread = 0.7F, .size = 0.07F, .rubbed = 1.5e-4F, .seed = 5U};
 
 // --- [ALLOYS]
@@ -132,6 +133,7 @@ PRESET material_alloy material_alloy_aged_silver = {.metal = conductor_silver, .
 PRESET material_alloy material_alloy_stainless_steel = {.metal = conductor_austenitic_steel, .grains = material_grains_annealed};
 PRESET material_alloy material_alloy_ferritic_steel = {.metal = conductor_ferritic_steel, .grains = material_grains_wrought};
 PRESET material_alloy material_alloy_titanium = {.metal = conductor_titanium_evaporated, .grains = material_grains_wrought};
+PRESET material_alloy material_alloy_anodized_titanium = {.metal = conductor_titanium_evaporated, .grains = material_grains_wrought, .tarnish = material_tarnish_anodic_blue};
 PRESET material_alloy material_alloy_zinc = {.metal = conductor_zinc, .grains = material_grains_coarse};
 
 // --- [HANDLING]
@@ -168,6 +170,7 @@ PRESET material_metal material_metal_rolled_aluminum = {.alloy = material_alloy_
 PRESET material_metal material_metal_plated_chromium = {.alloy = material_alloy_chromium, .finish = material_finish_mirror, HANDLED};
 PRESET material_metal material_metal_satin_nickel = {.alloy = material_alloy_nickel, .finish = material_finish_satin, HANDLED};
 PRESET material_metal material_metal_angel_hair_titanium = {.alloy = material_alloy_titanium, .finish = material_finish_angel_hair, HANDLED};
+PRESET material_metal material_metal_anodized_titanium = {.alloy = material_alloy_anodized_titanium, .finish = material_finish_satin, HANDLED};
 PRESET material_metal material_metal_polished_gold = {.alloy = material_alloy_gold, .finish = material_finish_mirror};
 PRESET material_metal material_metal_satin_silver = {.alloy = material_alloy_silver, .finish = material_finish_satin};
 PRESET material_metal material_metal_antique_silver = {.alloy = material_alloy_aged_silver, .finish = material_finish_hammered};

@@ -35,77 +35,49 @@ namespace {
 
 using test::metal::Compute_error;
 using test::metal::Compute_harness;
-using test::metal::Texture_binding;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr std::array<std::int64_t, 2> palette_sizes{16, 64};
-constexpr std::array<std::int64_t, 2> jpeg_generations{1, 4};
-
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-auto threshold_tile_of(const Compute_harness& harness) -> std::expected<id<MTLTexture>, Compute_error> {
-    constexpr std::uint32_t side = 8U;
-    constexpr auto area = side * side;
-    constexpr auto entries = [] static {
-        std::array<std::array<float, 4>, area> samples{};
-        std::ranges::transform(std::views::indices(area), samples.begin(), [](std::uint32_t index) static {
-            const float value = (static_cast<float>((index * 37U + 13U) % area) + 0.5F) / static_cast<float>(area);
-            return std::array{value, value, value, 1.0F};
-        });
-        return samples;
-    }();
-    return texels_of(harness, MTLSizeMake(side, side, 1U), entries);
-}
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-auto wavefront_of(const Compute_harness& harness, Extent extent, id<MTLTexture> _Nonnull weights, id<MTLTexture> _Nullable palette) -> std::expected<Gpu_workload, Compute_error> {
-    const Dither_parameters dither{.thresholds = {}, .weights = table_handle(weights), .offset = static_cast<std::int32_t>(weights.width / 2U), .period = 0U, .frames = 1U, .reserved = 0U};
-    const std::size_t tiles_x = (extent.width + dither_tile_width - 1U) / dither_tile_width;
-    const std::size_t tiles_y = (extent.height + dither_tile_height - 1U) / dither_tile_height;
-    const auto diffuse = [&](std::string entry, const auto& settings, std::vector<Texture_binding> textures, std::size_t comparisons) {
-        return harness.upload(std::views::single(settings)).and_then([&](id<MTLBuffer> record) {
-            return filter_of(harness,
-                extent,
-                {.entry = std::move(entry),
-                    .buffers = {{.index = 0, .buffer = record}},
-                    .textures = std::move(textures),
-                    .threadgroup_memory = {{.index = 0, .length = std::min<NSUInteger>(dither_tile_rows, weights.height) * dither_tile_span * sizeof(packed_float3)}},
-                    .threadgroup = MTLSizeMake(32U, 1U, 1U),
-                    .indirect_resources = {weights},
-                    .threadgroups = MTLSizeMake(tiles_x, tiles_y, 1U)},
-                {.alpha = metal_pixel_alpha_premultiplied});
-        });
+auto quantizing(const Compute_harness& harness, Extent extent, test::metal::Dispatch shape, id<MTLTexture> _Nullable palette, Dither_parameters dither) -> std::expected<Gpu_workload, Compute_error> {
+    const Quantized settings{
+        .max_code = 15.0F, .amount = 1.0F, .evenness = 0.0F, .kept_hue = 0.0F, .curve = {.kind = code_curve_code_power, .exponent = 2.4F, .offset = 0.055F}, .mixture = 0U, .dither = dither
     };
-    return palette != nil ? diffuse("palette_diffusion_kernel", Palette_parameters{.strength = 1.0F, .dither = dither}, {{.index = 2, .texture = palette}}, palette.width * palette.height)
-                          : diffuse("uniform_diffusion_kernel", Uniform_parameters{.max_code = 15.0F, .amount = 1.0F, .evenness = 0.0F, .curve = {.kind = code_curve_code_power, .exponent = 2.4F, .offset = 0.055F}, .dither = dither}, {}, 1U);
-}
-
-auto diffusion(const Compute_harness& harness, const benchmark::State& state, bool palette) -> std::expected<Gpu_workload, Compute_error> {
-    const Extent extent = extent_of(state);
-    constexpr auto weights = std::to_array<std::array<float, 4>>({{}, {}, {7.0F / 16.0F}, {3.0F / 16.0F}, {5.0F / 16.0F}, {1.0F / 16.0F}});
-    return texels_of(harness, MTLSizeMake(3U, weights.size() / 3U, 1U), weights).and_then([&](id<MTLTexture> stencil) {
-        return palette ? ramp_of(harness, static_cast<std::uint32_t>(state.range(2)), 0U).and_then([&](id<MTLTexture> entries) { return wavefront_of(harness, extent, stencil, entries); })
-                       : wavefront_of(harness, extent, stencil, nil);
+    return harness.upload(std::views::single(settings)).and_then([&](id<MTLBuffer> record) {
+        shape.buffers = {{.index = 0, .buffer = record}};
+        shape.textures = {{.index = 2, .texture = palette}};
+        return filter_of(harness, extent, std::move(shape), {.alpha = metal_pixel_alpha_premultiplied});
     });
 }
 
-auto palette_blue_noise(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
+auto diffusion(const Compute_harness& harness, const benchmark::State& state, bool named) -> std::expected<Gpu_workload, Compute_error> {
+    constexpr auto shares = std::to_array<std::array<float, 4>>({{}, {}, {7.0F / 16.0F}, {3.0F / 16.0F}, {5.0F / 16.0F}, {1.0F / 16.0F}});
+    constexpr NSUInteger reach = 3U;
+    constexpr NSUInteger rows = shares.size() / reach;
     const Extent extent = extent_of(state);
-    const auto colors = static_cast<std::uint32_t>(state.range(2));
+    const auto tiles = [](std::uint32_t length, std::uint32_t side) static { return (length + side - 1U) / side; };
     return lift(
-        [&](id<MTLTexture> thresholds, id<MTLTexture> entries) {
-            const Palette_parameters settings{.strength = 0.85F, .dither = {.thresholds = table_handle(thresholds), .weights = {}, .offset = 0, .period = 0U, .frames = 1U, .reserved = 0U}};
-            return harness.upload(std::views::single(settings)).and_then([&](id<MTLBuffer> record) {
-                return filter_of(harness,
-                    extent,
-                    {.entry = "palette_blue_noise", .buffers = {{.index = 0, .buffer = record}}, .textures = {{.index = 2, .texture = entries}}, .indirect_resources = {thresholds}},
-                    {.alpha = metal_pixel_alpha_premultiplied});
-            });
+        [&](id<MTLTexture> weights, id<MTLTexture> palette) {
+            return quantizing(harness,
+                extent,
+                {.entry = "diffused",
+                    .threadgroup_memory = {{.index = 0, .length = rows * dither_tile_span * sizeof(packed_float3)}},
+                    .indirect_resources = {weights},
+                    .threadgroups = MTLSizeMake(tiles(extent.width, dither_tile_width), tiles(extent.height, dither_tile_height), 1U)},
+                palette,
+                {.weights = table_handle(weights), .offset = reach / 2U});
         },
-        threshold_tile_of(harness),
-        ramp_of(harness, colors, 0U));
+        texels_of(harness, MTLSizeMake(reach, rows, 1U), shares),
+        named ? ramp_of(harness, static_cast<std::uint32_t>(state.range(2)), 0U) : std::expected<id<MTLTexture>, Compute_error>{nil});
+}
+
+auto palette_mapped(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
+    return ramp_of(harness, static_cast<std::uint32_t>(state.range(2)), 0U).and_then([&](id<MTLTexture> palette) {
+        return quantizing(harness, extent_of(state), {.entry = "palette_mapped"}, palette, {.doublings = 3U, .source = threshold_code_dispersed, .cell = 1.0F});
+    });
 }
 
 auto picture_damage(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
@@ -138,16 +110,8 @@ auto picture_damage(const Compute_harness& harness, const benchmark::State& stat
 }
 
 auto jpeg(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
-    const Extent extent = extent_of(state);
-    const Extent coded = reduced(extent, 1U);
-    const Jpeg_parameters settings{
-        .quality = 25, .color = jpeg_color_code_ratio420, .generations = static_cast<std::int32_t>(state.range(2)), .has_coded = 1U, .width = coded.width, .height = coded.height
-    };
-    return harness.upload(std::views::single(settings)).and_then([&](id<MTLBuffer> record) {
-        return filter_of(harness,
-            extent,
-            {.entry = "jpeg", .buffers = {{.index = 0, .buffer = record}}},
-            {.alpha = metal_pixel_alpha_premultiplied});
+    return harness.upload(std::views::single(Jpeg_parameters{.quality = 25, .color = jpeg_color_code_ratio420})).and_then([&](id<MTLBuffer> record) {
+        return filter_of(harness, extent_of(state), {.entry = "jpeg_generation", .buffers = {{.index = 0, .buffer = record}}}, {.alpha = metal_pixel_alpha_premultiplied});
     });
 }
 
@@ -193,8 +157,8 @@ auto camera_noise(const Compute_harness& harness, const benchmark::State& state)
         std::move(grain_draws));
 }
 
-auto signal(std::string entry) {
-    return [entry = std::move(entry)](const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
+auto signal(std::string name) {
+    return [entry = std::move(name)](const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
         const Extent extent = extent_of(state);
         return harness.upload(std::views::single(video_path_vhs)).and_then([&](id<MTLBuffer> record) {
             return filter_of(harness, extent, {.entry = entry, .buffers = {{.index = 0, .buffer = record}}}, {.alpha = metal_pixel_alpha_opaque});
@@ -210,9 +174,9 @@ auto register_finish(const std::expected<std::shared_ptr<Bench_context>, std::st
     const Parameter colors{.name = "colors", .values = palette_sizes};
     register_workload(context, "imaging/finish/uniform_diffusion", std::bind_back(diffusion, false));
     register_workload(context, "imaging/finish/palette/diffusion", std::bind_back(diffusion, true), colors);
-    register_workload(context, "imaging/finish/palette/blue_noise", palette_blue_noise, colors);
+    register_workload(context, "imaging/finish/palette/dispersed", palette_mapped, colors);
     register_workload(context, "imaging/media/picture_damage", picture_damage);
-    register_workload(context, "imaging/media/jpeg", jpeg, Parameter{.name = "generations", .values = jpeg_generations});
+    register_workload(context, "imaging/media/jpeg", jpeg);
     register_workload(context, "imaging/finish/camera_noise", camera_noise);
     register_workload(context, "imaging/media/tape_play", signal("tape_play"));
     register_workload(context, "imaging/media/video_demodulate", signal("video_demodulate"));

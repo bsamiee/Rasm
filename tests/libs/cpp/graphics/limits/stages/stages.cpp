@@ -1,0 +1,47 @@
+#include <metal_stdlib>
+
+#include "graphics/materials/program.h"
+
+#include "subject.hpp"
+
+namespace limits {
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <typename Stage>
+static auto form(const std::span<const std::byte> record, const Site& site, const std::span<float> texel) -> void {
+    const Stage& stage = *reinterpret_cast<const Stage*>(record.data());
+    const Surface_state before = unformed(Surface_location{float3(site.at[0], site.at[1], site.at[2]), float3(site.texel, 0.0F, 0.0F), float3(0.0F, site.texel, 0.0F)});
+    const Surface_state after = [&] {
+        if constexpr (requires { stage(before); }) {
+            return stage(before);
+        } else {
+            return stage(before, before, Dual<2>(0.5F));
+        }
+    }();
+    const material_texel seen = texel_of(after, 1.0F);
+    __builtin_memcpy(texel.data(), &seen, sizeof(seen));
+}
+
+auto texel_lanes() -> std::size_t { return sizeof(material_texel) / sizeof(float); }
+
+}
+
+// --- [TABLES] --------------------------------------------------------------------------
+
+#undef MATERIAL_STAGE
+#undef MATERIAL_JOIN
+#define MATERIAL_STAGE(stage) static_assert(sizeof(stage) > 0U)
+#define MATERIAL_JOIN(stage) static_assert(sizeof(stage) > 0U)
+
+#include STAGES
+
+#include ROWS
+
+namespace limits {
+
+auto subjects() -> std::span<const Subject> { return listed_subjects; }
+
+auto properties() -> std::span<const Property> { return listed_properties; }
+
+}

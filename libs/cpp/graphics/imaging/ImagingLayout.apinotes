@@ -254,15 +254,12 @@ Tags:
     - { Name: Code_curve_code, SwiftName: CodeCurveKind, EnumKind: CFClosedEnum }
     - { Name: Code_curve, SwiftName: CodeCurve }
     - { Name: Dither_parameters, SwiftName: DitherParameters }
-    - Name: Uniform_parameters
-      SwiftName: UniformQuantizationParameters
+    - { Name: Threshold_code, SwiftName: ThresholdSource, EnumKind: CFClosedEnum }
+    - Name: Quantized
+      SwiftName: QuantizationParameters
       Fields:
           - { Name: max_code, SwiftName: maxCode }
-    - Name: Posterized_parameters
-      SwiftName: PosterizationParameters
-      Fields:
-          - { Name: preserve_hue, SwiftName: preserveHue }
-    - { Name: Palette_parameters, SwiftName: PaletteParameters }
+          - { Name: kept_hue, SwiftName: keptHue }
     - { Name: film_stock_code, SwiftName: FilmStockCode, EnumKind: CFClosedEnum }
     - { Name: film_stage_code, SwiftName: FilmStage, EnumKind: CFClosedEnum }
     - { Name: film_spread_code, SwiftName: FilmSpreadCause, EnumKind: CFClosedEnum }
@@ -275,19 +272,23 @@ Tags:
       Fields:
           - { Name: toe_width, SwiftName: toeWidth }
           - { Name: shoulder_width, SwiftName: shoulderWidth }
-    - Name: Film_layer
-      SwiftName: FilmLayer
+    - Name: Film_coating
+      SwiftName: FilmCoating
       Fields:
           - { Name: push_contrast, SwiftName: pushContrast }
     - Name: Film_stock
       SwiftName: MeasuredFilm
       Fields:
           - { Name: middle_exposure, SwiftName: middleExposure }
+    - Name: Film_family
+      SwiftName: FilmFamily
+      Fields:
           - { Name: size_spread, SwiftName: sizeSpread }
           - { Name: cloud_density, SwiftName: cloudDensity }
           - { Name: inhibitor_reach, SwiftName: inhibitorReach }
           - { Name: push_speed, SwiftName: pushSpeed }
           - { Name: base_index, SwiftName: baseIndex }
+    - { Name: Film_layer, SwiftName: FilmLayer }
     - Name: Film_development
       SwiftName: FilmDevelopment
       Fields:

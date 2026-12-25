@@ -173,6 +173,9 @@ typedef struct material_domain {
     metal_wrap_mode_code down MEANING("What lies past the top and bottom edges, periodic for a tile");
     float overlap MEANING("Meters over which a tile may cut from one end of the surface to the other, 0 where every stage repeats by itself");
     float feather MEANING("Meters the surfaces blend over along that cut");
+    uint32_t padding PARAMETER(parameter_unit_one, 0, 32767, "Texels the planes carry the edge of each chart past the coverage of positions, in every plane but coverage itself, 0 for none")
+        USUAL(0, 32);
+    uint32_t reserved;
 } material_domain;
 
 typedef struct material_grouping {
@@ -226,7 +229,7 @@ typedef struct material_passes {
 
 typedef struct material_environment {
     material_given given MEANING("What the caller holds already. A picture given takes the place of its pass");
-    material_passes passes MEANING("What the bake finds from the relief. Every domain in these records is that of the bake");
+    material_passes passes MEANING("What the bake finds from the relief");
 } material_environment;
 
 typedef struct material_plane {

@@ -107,6 +107,11 @@ static inline auto filtered_radiance(const metal_filtered_texture map, const flo
     return map.sample(smooth, at, metal::level(level)).rgb;
 }
 
+static inline auto mirrored_slope(const float roughness) -> float {
+    const float alpha = roughness * roughness;
+    return 2.0F * alpha / (1.0F + alpha * alpha);
+}
+
 // --- [OCTAHEDRAL_MAP]
 
 static inline auto octahedral_position(const float3 direction) -> float2 {
@@ -222,6 +227,7 @@ struct Light {
     metal_light held;
 
     static constexpr constant uint disc_sides = 24U;
+    static constexpr constant float sharpest_slope = 0x1p-8F;
 
     struct Face {
         float3 middle;
@@ -285,38 +291,50 @@ struct Light {
         return distance > 0.0F && covered ? shone(face, at) : Light_sample::absent(direction);
     }
 
-    auto irradiance(const float3 point, const float3 normal) const -> float3 {
+    auto filled(const Face face, const float3 axis, const float width) const -> float {
         struct Outline {
             float flux;
             float3 leaving;
             float3 entering;
         };
-        const Face face = seen_from(point);
         const Steps<disc_sides> corners(round() ? disc_sides : 4U);
         const float turn = math_tau / float(corners.count);
         const float reach = round() ? metal::sqrt(turn / metal::sin(turn)) : M_SQRT2_F;
-        const auto corner = [&](const uint index) { return face.at(reach * bearing((float(index) + 0.5F) * turn)); };
+        const auto corner = [&](const uint index) {
+            const float3 at = face.at(reach * bearing((float(index) + 0.5F) * turn));
+            return at + (width - 1.0F) * metal::dot(at, axis) * axis;
+        };
         const auto edge = [&](const float3 from, const float3 to) {
             const float3 swept = metal::cross(from, to);
             const float sine = metal::length(swept);
-            return sine > 0.0F ? metal::dot(normal, swept) / sine * metal::precise::atan2(sine, metal::dot(from, to)) : 0.0F;
+            return sine > 0.0F ? metal::dot(axis, swept) / sine * metal::precise::atan2(sine, metal::dot(from, to)) : 0.0F;
         };
         const Outline outline = fold(corners, Outline{0.0F, float3(0.0F), float3(0.0F)}, [&](const uint index, const Outline sum) {
             const float3 from = corner(index);
             const float3 to = corner(index + 1U);
-            const float2 rise(metal::dot(from, normal), metal::dot(to, normal));
+            const float2 rise(metal::dot(from, axis), metal::dot(to, axis));
             const float3 crossing = metal::mix(from, to, metal::saturate(safe_div(rise.x, rise.x - rise.y)));
             const bool2 above = rise > 0.0F;
             return Outline{sum.flux + (metal::any(above) ? edge(above.x ? from : crossing, above.y ? to : crossing) : 0.0F),
                 above.x && !above.y ? crossing : sum.leaving,
                 !above.x && above.y ? crossing : sum.entering};
         });
-        const float flux = -0.5F * (outline.flux + edge(outline.leaving, outline.entering));
-        const float cosine = -metal::dot(safe_normalize(face.normal()), safe_normalize(face.middle));
-        return flux > 0.0F ? flux * emitted(metal::max(cosine, 0.0F), float2(0.0F), float(Environment::most_halvings)) : float3(0.0F);
+        return metal::saturate(-(outline.flux + edge(outline.leaving, outline.entering)) / math_tau);
     }
+
+    auto gathered(const float3 point, const float3 axis, const float width) const -> float3 {
+        const Face face = seen_from(point);
+        const float share = filled(face, axis, width);
+        const float cosine = -metal::dot(safe_normalize(face.normal()), safe_normalize(face.middle));
+        return share > 0.0F ? share * emitted(metal::max(cosine, 0.0F), float2(0.0F), float(Environment::most_halvings)) : float3(0.0F);
+    }
+
+    auto reflected(const float3 point, const float3 direction, const float roughness) const -> float3 { return gathered(point, direction, metal::max(mirrored_slope(roughness), sharpest_slope)); }
+
+    auto irradiance(const float3 point, const float3 normal) const -> float3 { return M_PI_F * gathered(point, normal, 1.0F); }
 };
 
+template <uint Most = metal_most_lamps>
 struct Lamps {
     struct Choice {
         Light_sample light;
@@ -325,8 +343,6 @@ struct Lamps {
 
     constant metal_light* held;
     uint count;
-
-    static constexpr constant uint most = metal_most_lamps;
 
     // --- [CHANCES]
 
@@ -352,7 +368,7 @@ struct Lamps {
             float draw;
             uint lamp;
         };
-        const Reservoir chosen = fold(Steps<most>(count), Reservoir{0.0F, 0.0F, random.z, 0U}, [&](const uint lamp, const Reservoir kept) {
+        const Reservoir chosen = fold(Steps<Most>(count), Reservoir{0.0F, 0.0F, random.z, 0U}, [&](const uint lamp, const Reservoir kept) {
             const float weight = strength(lamp, point);
             const float total = kept.total + weight;
             const float reached = kept.draw * total;
@@ -364,11 +380,21 @@ struct Lamps {
     }
 
     auto balanced(const float3 point, const float3 direction, const float2 interval, const float density, const float whole) const -> float3 {
-        return fold(Steps<most>(count), float3(0.0F), [&](const uint lamp, const float3 sum) {
+        return fold(Steps<Most>(count), float3(0.0F), [&](const uint lamp, const float3 sum) {
             const Light_sample light = Light{held[lamp]}.found(point, direction);
             const auto weighed = [&] { return density / (density + light.density * safe_div(strength(lamp, point), whole)) * light.radiance; };
             return light.distance > interval.x && light.distance <= interval.y ? sum + weighed() : sum;
         });
+    }
+
+    // --- [GATHERED]
+
+    auto reflected(const float3 point, const float3 direction, const float roughness) const -> float3 {
+        return fold(Steps<Most>(count), float3(0.0F), [&](const uint lamp, const float3 sum) { return sum + Light{held[lamp]}.reflected(point, direction, roughness); });
+    }
+
+    auto irradiance(const float3 point, const float3 normal) const -> float3 {
+        return fold(Steps<Most>(count), float3(0.0F), [&](const uint lamp, const float3 sum) { return sum + Light{held[lamp]}.irradiance(point, normal); });
     }
 };
 

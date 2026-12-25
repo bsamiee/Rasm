@@ -11,7 +11,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { convolution_tap_limit = 1 << 14, convolution_filter_limit = 64, convolution_tile_bytes = 1 << 14 };
+enum { convolution_tap_limit = 1 << 14, convolution_tile_bytes = 1 << 14 };
 enum { fourier_tile_side = 256, fourier_samples_per_lane = 16, fourier_lines_per_group = 512 / fourier_tile_side };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -28,7 +28,7 @@ typedef struct Convolution {
 typedef struct Convolution_edges {
     Convolution window;
     Edge_response_parameters response;
-    uint32_t count;
+    uint32_t count MEANING("Filters, whose taps together stay within the limit of one convolution");
 } Convolution_edges;
 
 typedef struct Fourier_tiles {

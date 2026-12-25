@@ -92,13 +92,19 @@ struct Flooded {
     std::uint32_t key{};
 };
 
+struct Ruled {
+    Relief_domain domain;
+    Region_rule rule;
+};
+
 struct Flooding {
     std::vector<std::size_t> labels;
     std::vector<Flooded> regions = std::vector<Flooded>(1U);
 
-    Flooding(const Field& field, const Region_rule& rule)
+    Flooding(const Field& field, const Ruled& ruled)
         : labels(field.values.size()) {
-        const bool periodic = rule.domain.across == metal_wrap_mode_code_periodic;
+        const auto& [domain, rule] = ruled;
+        const bool periodic = domain.across == metal_wrap_mode_code_periodic;
         const auto wrapped = [](int at, int size) static { return ((at % size) + size) % size; };
         const auto inside = [&](std::size_t at) { return field.values[at] >= rule.low && field.values[at] <= rule.high; };
         const auto joined = [&](std::size_t a, std::size_t b) { return inside(a) && inside(b) && std::abs(field.values[a] - field.values[b]) <= rule.step && field.elements[a] == field.elements[b]; };
@@ -148,7 +154,8 @@ struct Labeling {
 
 constexpr std::uint32_t soiled = 0xDEAD'BEEFU;
 
-auto labeled(const Image& image, const Field& field, const Region_rule& rule, std::size_t rounds) -> Labeling {
+auto labeled(const Image& image, const Field& field, const Ruled& ruled, std::size_t rounds) -> Labeling {
+    const auto& [domain, rule] = ruled;
     const Relief_passes passes{image};
     const auto storage = [&](std::size_t bytes) { return checked(image.gpu.upload(std::vector(bytes / sizeof(std::uint32_t), soiled))); };
     const auto lines = std::max(image.extent.width, image.extent.height);
@@ -161,13 +168,14 @@ auto labeled(const Image& image, const Field& field, const Region_rule& rule, st
     const auto regions = storage((rule.capacity + 1U) * sizeof(Region));
     const std::vector<test::metal::Buffer_binding> buffers{
         {.index = 0U, .buffer = image.uniform(rule)},
+        {.index = 1U, .buffer = image.uniform(domain)},
         {.index = 2U, .buffer = tallies},
         {.index = 3U, .buffer = storage(rule.capacity * sizeof(Region_piece))},
         {.index = 4U, .buffer = storage(lines * region_seam_lines * sizeof(Region_link))},
         {.index = 5U, .buffer = regions}
     };
     auto framing = buffers;
-    framing.front().buffer = image.uniform(Region_stock{.domain = rule.domain, .spread = {}, .turn = 0.0F, .seed = 0U});
+    framing.front().buffer = image.uniform(Region_stock{});
     const std::vector<test::metal::Texture_binding> textures{{.index = 0U, .texture = values}, {.index = 1U, .texture = elements}, {.index = 2U, .texture = labels}};
     const auto rows = MTLSizeMake(image.extent.height, 1U, 1U);
     const auto entries = MTLSizeMake(rule.capacity, 1U, 1U);
@@ -193,15 +201,10 @@ auto labeled(const Image& image, const Field& field, const Region_rule& rule, st
     };
 }
 
-auto ruled(metal_wrap_mode_code wrap, bool diagonal, std::uint32_t capacity) -> Region_rule {
+auto ruled(metal_wrap_mode_code wrap, bool diagonal, std::uint32_t capacity) -> Ruled {
     return {
         .domain = {.texel_size = {region_texel, 2.0F * region_texel}, .across = wrap, .down = wrap},
-        .low = 0.1F,
-        .high = 0.9F,
-        .step = 0.35F,
-        .channel = 1U,
-        .diagonal = diagonal ? 1U : 0U,
-        .capacity = capacity
+        .rule = {.low = 0.1F, .high = 0.9F, .step = 0.35F, .channel = 1U, .diagonal = diagonal ? 1U : 0U, .capacity = capacity}
     };
 }
 
@@ -215,9 +218,9 @@ TEST_CASE("Regions match a flood fill on a sheet and a torus in membership, key,
     const bool diagonal = GENERATE(false, true);
     const auto field = draw();
     with_image(static_cast<std::size_t>(field.width), static_cast<std::size_t>(field.height), [&](const Image& image) {
-        const auto rule = ruled(wrap, diagonal, static_cast<std::uint32_t>(field.values.size()) + 1U);
-        const Flooding expected{field, rule};
-        const auto found = labeled(image, field, rule, diagonal ? 2U : 1U);
+        const auto given = ruled(wrap, diagonal, static_cast<std::uint32_t>(field.values.size()) + 1U);
+        const Flooding expected{field, given};
+        const auto found = labeled(image, field, given, diagonal ? 2U : 1U);
         const auto pairs = std::views::zip(expected.labels, found.numbers) | std::ranges::to<std::set<std::pair<std::size_t, std::uint32_t>>>();
         const auto numbers = pairs | std::views::values | std::ranges::to<std::set>();
         REQUIRE(found.tally.unfinished == 0U);
@@ -227,7 +230,7 @@ TEST_CASE("Regions match a flood fill on a sheet and a torus in membership, key,
         std::ranges::for_each(pairs | std::views::filter([](const auto& pair) static { return pair.first != 0U; }), [&](const auto& pair) {
             const auto& flooded = expected.regions[pair.first];
             const auto& region = found.regions[pair.second];
-            const std::array texel{double{rule.domain.texel_size.x}, double{rule.domain.texel_size.y}};
+            const std::array texel{double{given.domain.texel_size.x}, double{given.domain.texel_size.y}};
             const auto count = static_cast<double>(flooded.places.size());
             const auto mean = [&](auto term) { return std::ranges::fold_left(flooded.places | std::views::transform(term), 0.0, std::plus{}) / count; };
             const auto own =
@@ -260,9 +263,9 @@ TEST_CASE("A diagonal crack one texel wide keeps its width at any length", "[gpu
     constexpr int side = 512;
     with_image(side, side, [](const Image& image) static {
         const auto field = drawn(side, side, [](int x, int y) static { return x == y ? 0.5F : 0.0F; });
-        const auto rule = ruled(metal_wrap_mode_code_clamp, true, 3U);
-        const auto found = labeled(image, field, rule, 2U);
-        const std::array squared{std::pow(double{rule.domain.texel_size.x}, 2.0), std::pow(double{rule.domain.texel_size.y}, 2.0)};
+        const auto given = ruled(metal_wrap_mode_code_clamp, true, 3U);
+        const auto found = labeled(image, field, given, 2U);
+        const std::array squared{std::pow(double{given.domain.texel_size.x}, 2.0), std::pow(double{given.domain.texel_size.y}, 2.0)};
         constexpr double run = ((side * side) - 1.0) / 12.0;
         constexpr double texel = 1.0 / 12.0;
         const double longest = 0.5 * (((run + texel) * (squared[0] + squared[1])) + std::hypot((run + texel) * (squared[0] - squared[1]), 2.0 * run * std::sqrt(squared[0] * squared[1])));
@@ -278,9 +281,9 @@ TEST_CASE("Regions past the capacity are counted, leave their texels empty and w
     with_image(width, height, [&](const Image& image) {
         constexpr std::uint32_t capacity = 9U;
         const auto field = noise();
-        const auto rule = ruled(metal_wrap_mode_code_clamp, false, capacity);
-        const Flooding expected{field, rule};
-        const auto found = labeled(image, field, rule, 1U);
+        const auto given = ruled(metal_wrap_mode_code_clamp, false, capacity);
+        const Flooding expected{field, given};
+        const auto found = labeled(image, field, given, 1U);
         CHECK(found.tally.regions == expected.regions.size());
         CHECK(std::ranges::equal(found.numbers, expected.labels, {}, {}, [](std::size_t label) static { return label < capacity ? label : 0U; }));
         CHECK(found.regions[capacity].key == soiled);

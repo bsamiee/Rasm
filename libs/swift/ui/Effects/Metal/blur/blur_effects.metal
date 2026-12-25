@@ -195,6 +195,5 @@ INSTANTIATE_KERNEL("blur_surface_copy", blur_surface, uint);
 INSTANTIATE_KERNEL("blur_surface_field", blur_surface, shader_field_blur);
 INSTANTIATE_KERNEL("blur_surface_backdrop", blur_surface, shader_backdrop_blur);
 INSTANTIATE_KERNEL("blur_surface_directional", blur_surface, shader_directional_blur);
-INSTANTIATE_KERNEL("blur_surface_gaussian", blur_surface, shader_gaussian_blur);
 INSTANTIATE_KERNEL("blur_surface_downsample", blur_surface, shader_blur_stage, Blur_pass::downsample);
 INSTANTIATE_KERNEL("blur_surface_upsample", blur_surface, shader_blur_stage, Blur_pass::upsample);

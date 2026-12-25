@@ -87,7 +87,7 @@ inline auto material_spin::operator()(const Surface_location at) const -> Dual<2
 inline auto material_wires::operator()(const Surface_state held) const -> Surface_state {
     const auto meshed = [&] {
         const float2 mesh(spacing);
-        const Dual<2> bent = swelled(held.stock, 0.0F, float2(stray, 4.0F * metal::max(mesh.x, mesh.y)), leveled_melt, seed);
+        const Dual<2> bent = swelled(held.stock, 0.0F, material_swell{.height = stray, .width = 4.0F * metal::max(mesh.x, mesh.y)}, leveled_melt, seed);
         const auto strand = [&](const float angle, const float gap) {
             const Dual<2> place = plane_axis(held.stock, bearing(turn + angle)) + bent;
             const Dual<2> away = place - metal::rint(place.value / gap) * gap;
@@ -170,7 +170,7 @@ PRESET material_glass material_glass_reeded = {.sheet = {.matrix = material_medi
 PRESET material_glass material_glass_fluted = {.sheet = {.matrix = material_medium_low_iron_glass, .faces = {material_face_fluted, material_face_rolled}, .thickness = 0.008F}};
 PRESET material_glass material_glass_hammered = {.sheet = {.matrix = material_medium_clear_glass, .faces = {material_face_hammered, material_face_rolled}, .thickness = 0.004F}};
 PRESET material_glass material_glass_rain = {.sheet = {.matrix = material_medium_clear_glass, .faces = {material_face_rain, material_face_rolled}, .thickness = 0.004F}};
-PRESET material_glass material_glass_cathedral = {.sheet = {.matrix = {.absorption = {95.0F, 22.0F, 48.0F}, .ior = 1.5234F, .dispersion = 0.0156F}, .inclusions = {material_inclusions_drawn_seeds}, .faces = {material_face_wavy, material_face_rolled}, .cords = {3.0e-5F, 0.004F}, .thickness = 0.003F}};
+PRESET material_glass material_glass_cathedral = {.sheet = {.matrix = {.absorption = {95.0F, 22.0F, 48.0F}, .ior = 1.5234F, .dispersion = 0.0156F}, .inclusions = {material_inclusions_drawn_seeds}, .faces = {material_face_wavy, material_face_rolled}, .cords = {.height = 3.0e-5F, .width = 0.004F}, .thickness = 0.003F}};
 PRESET material_glass material_glass_bubbled = {.sheet = {.matrix = material_medium_low_iron_glass, .inclusions = {material_inclusions_seeds}, .faces = {material_face_wavy, material_face_wavy}, .thickness = 0.008F}};
 PRESET material_glass material_glass_crackle = {.sheet = {.matrix = material_medium_clear_glass, .clefts = {material_clefts_quenched}, .faces = {material_face_wavy, material_face_wavy}, .thickness = 0.006F}};
 PRESET material_glass material_glass_wired = {.sheet = {.matrix = material_medium_clear_glass, .faces = {material_face_rolled, material_face_rolled}, .thickness = 0.006F}, .wires = material_wires_georgian};
@@ -186,4 +186,4 @@ PRESET material_glass material_glass_crown = {
     .sheet = {.matrix = {.absorption = {48.0F, 16.0F, 26.0F}, .ior = 1.5234F, .dispersion = 0.0156F}, .inclusions = {material_inclusions_drawn_seeds}, .faces = {material_face_rolled, material_face_rolled}, .thickness = 0.0025F},
     .spin = {.center = {0.15F, 0.15F}, .ring = 3.0e-4F, .ring_pitch = 0.014F, .wobble = 0.0014F, .bullion = 0.009F, .bullion_radius = 0.045F, .punty = 0.0025F, .punty_radius = 0.014F}
 };
-PRESET material_glass material_glass_cast = {.sheet = {.matrix = {.absorption = {32.0F, 9.0F, 13.0F}, .ior = 1.5234F, .dispersion = 0.0156F}, .inclusions = {material_inclusions_seeds, material_inclusions_stones}, .faces = {material_face_cast, material_face_wavy}, .cords = {1.0e-4F, 0.012F}, .thickness = 0.022F}};
+PRESET material_glass material_glass_cast = {.sheet = {.matrix = {.absorption = {32.0F, 9.0F, 13.0F}, .ior = 1.5234F, .dispersion = 0.0156F}, .inclusions = {material_inclusions_seeds, material_inclusions_stones}, .faces = {material_face_cast, material_face_wavy}, .cords = {.height = 1.0e-4F, .width = 0.012F}, .thickness = 0.022F}};

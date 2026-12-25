@@ -23,6 +23,7 @@ using namespace shading;
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant uint shaded_rows = __builtin_offsetof(material_texel, pores) / sizeof(float4);
+constexpr constant uint seen_rows = __builtin_offsetof(material_texel, convexity) / sizeof(float4);
 constexpr constant uint opacity_row = material_property_opacity / 4U;
 constexpr constant uint opacity_lane = material_property_opacity % 4U;
 constexpr constant uint certain_bounces = 3U;
@@ -187,6 +188,17 @@ auto forward_cosine(const float asymmetry, const float random) -> float {
     return metal::abs(asymmetry) > 0x1p-10F ? (1.0F + asymmetry * asymmetry - ratio * ratio) / (2.0F * asymmetry) : 1.0F - 2.0F * random;
 }
 
+struct Camera_ray {
+    float3 origin;
+    float3 direction;
+
+    static auto through(const material_camera camera, const float2 pixel, const metal_grid_origin size) -> Camera_ray {
+        const float2 screen = clip_to_ndc(pixel, float2(uint2(size.x, size.y)));
+        const float3 aside = screen.x * float3(camera.across) + screen.y * float3(camera.up);
+        return {float3(camera.eye) + (1.0F - camera.perspective) * aside, safe_normalize(float3(camera.forward) + camera.perspective * aside)};
+    }
+};
+
 // --- [PATHS]
 
 struct Scene {
@@ -232,7 +244,7 @@ struct Scene {
 
     // --- [LIGHTS]
 
-    auto lamps() const -> Lamps { return {lights, metal::min(view->light_count, uint(metal_most_lamps))}; }
+    auto lamps() const -> Lamps<> { return {lights, metal::min(view->light_count, uint(metal_most_lamps))}; }
 
     auto gained(const material_path path, const float3 light) const -> material_path {
         const float3 carried = float3(path.throughput) * light;
@@ -317,7 +329,7 @@ struct Scene {
 
     template <typename Response>
     auto left(const thread Lit_surface<Response>& lit, const material_path path, const Shading_point at, const bool emerging, const float distance, const metal::float3x4 random) const -> material_path {
-        const Lamps::Choice lamp = lamps().sample(at.patch.point, float3(random[1].zw, random[2].w));
+        const Lamps<>::Choice lamp = lamps().sample(at.patch.point, float3(random[1].zw, random[2].w));
         const float3 direct = illuminated(lit, at, Environment{view->environment}.sample(at.patch.point, random[1].xy), lamp.light);
         const float3 emitted = safe_div(lit.response.emitted(), float3(view->shot.white_luminance));
         const Leaving leaving{at, lit.sample(random[2].xyz), emerging};
@@ -369,14 +381,12 @@ struct Scene {
 
     auto opened(const uint2 pixel) const -> material_path {
         const material_shot shot = view->shot;
-        const material_camera camera = shot.camera;
         const float2 shift = metal::any(metal::isnan(float2(shot.jitter))) ? draws(pixel)(0U).xy - 0.5F : float2(shot.jitter);
-        const float2 screen = clip_to_ndc(sample_position(pixel) + shift, float2(uint2(view->size.x, view->size.y)));
-        const float3 aside = screen.x * float3(camera.across) + screen.y * float3(camera.up);
+        const Camera_ray ray = Camera_ray::through(shot.camera, sample_position(pixel) + shift, view->size);
         return {
-            .origin = float3(camera.eye) + (1.0F - camera.perspective) * aside,
+            .origin = ray.origin,
             .density = INFINITY,
-            .direction = safe_normalize(float3(camera.forward) + camera.perspective * aside),
+            .direction = ray.direction,
             .throughput = float3(1.0F),
             .state = material_path_state_alive,
         };
@@ -499,6 +509,30 @@ OPENING auto material_shadow_pane(const uint geometry [[geometry_id]],
     };
     const material_path held = view.round == 0U ? scene.opened(pixel) : material_path(stored);
     holds(held, material_path_state_alive) ? advanced(held) : void();
+}
+
+[[kernel]] void material_look(metal::texture2d<float, metal::access::read_write> picture [[texture(0)]],
+    const device material_part& part [[buffer(1)]],
+    constant material_view& view [[buffer(2)]],
+    constant metal_light* lights [[buffer(3)]]) {
+    const uint2 pixel = grid_position();
+    const float2 shift(view.shot.jitter);
+    const Camera_ray ray = Camera_ray::through(view.shot.camera, sample_position(pixel) + metal::select(shift, float2(0.0F), metal::isnan(shift)), view.size);
+    const bool opens = view.round == 0U;
+    const float2 extent(part.extent);
+    const float reach = safe_div(-ray.origin.z, ray.direction.z, -1.0F);
+    const float3 point = ray.origin + reach * ray.direction;
+    const float2 place = float2(point.x, -point.y) + 0.5F * extent;
+    const auto lit = [&] {
+        const material_texel texel = texel_at(part, place, metal::make_integer_sequence<uint, seen_rows>{});
+        const Tangent_plane level{.across = {1.0F, 0.0F, 0.0F}, .down = {0.0F, -1.0F, 0.0F}, .outward = {0.0F, 0.0F, 1.0F}};
+        const uint before = view.round * material_look_lamps;
+        const Surroundings<material_look_lamps> around{opens ? Environment{view.environment} : Environment{with<&metal_environment::gain>(view.environment, float3(0.0F))}, {lights + before, metal::subsat(view.light_count, before)}, point};
+        const material_texel seen = opens ? texel : with<&material_texel::surface>(texel, with<&metal_surface_properties::emission>(texel.surface, float4(0.0F)));
+        return texel.surface.opacity * float4(Lit_texel::facing(seen, level, -ray.direction).lit(around, -ray.direction, view.shot.exterior_ior, view.shot.white_luminance), float(opens));
+    };
+    const float4 found = reach > 0.0F && metal::all(place >= 0.0F && place <= extent) ? lit() : float4(0.0F);
+    picture.write(opens ? found : picture.read(pixel) + found, pixel);
 }
 
 [[kernel]] void material_rows_compared(const metal::texture2d_array<float, metal::access::read> rows [[texture(0)]],

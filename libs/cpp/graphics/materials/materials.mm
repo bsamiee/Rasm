@@ -237,18 +237,16 @@ struct Baking {
     }
 
     auto ran(std::string kernel, MTLSize grid, std::vector<id<MTLTexture> _Nullable> textures, std::vector<Argument> arguments) -> void {
+        std::ranges::none_of(arguments, [](const Argument& argument) static { return argument.slot == 1U; }) ? arguments.push_back({.slot = 1U, .value = bytes(domain)}) : void();
         work.add({.kernel = {.name = std::move(kernel)}, .grid = grid, .textures = std::move(textures), .arguments = std::move(arguments)});
     }
 
     auto relieved(std::string kernel, std::vector<id<MTLTexture> _Nullable> textures, const auto&... settings) -> id<MTLTexture> {
         const id<MTLTexture> output = textures.front();
-        ran(std::move(kernel), MTLSizeMake(output.width, output.height, 1U), std::move(textures), {Argument{.slot = 0U, .value = bytes(settings)}...});
+        std::vector<Argument> arguments{};
+        (arguments.push_back({.slot = arguments.size(), .value = bytes(settings)}), ...);
+        ran(std::move(kernel), MTLSizeMake(output.width, output.height, 1U), std::move(textures), std::move(arguments));
         return output;
-    }
-
-    auto metric(auto settings) const {
-        settings.domain = domain;
-        return settings;
     }
 
     auto kept(const std::string& name, std::size_t size) -> id<MTLBuffer> {
@@ -313,16 +311,21 @@ struct Baking {
         const auto state = [&](std::size_t surface) {
             return kept("state " + std::to_string(continued.x + 2U * continued.y) + ' ' + std::to_string(program.slots[surface]), state_size * tile_texels);
         };
-        work.add(pass("material_placed", tile, {borrowed(bake.domain.positions), borrowed(bake.domain.charts), begun.relief, begun.distances, begun.units, begun.cuts, begun.lifts},
+        work.add(pass("material_placed",
+            tile,
+            {borrowed(bake.domain.positions), borrowed(bake.domain.charts), begun.relief, begun.distances, begun.units, begun.cuts, begun.lifts},
             {{4U, state(0U)}, {5U, begun.regions}},
             region(tile, continued)));
         auto surrounded = region(tile);
         surrounded.finest = passes.finest;
         surrounded.lane = passes.wash != nullptr ? passes.wash->lane : 0U;
         const auto surround = [&](std::size_t surface) {
-            around != nullptr&& surface == program.surfaces.formed
-                ? work.add(pass("material_surrounded", tile, {around->sky, around->curvature, around->ground, around->runoff, around->regions, around->heights, around->washed}, {{4U, state(surface)}}, surrounded))
-                : void();
+            around != nullptr&& surface == program.surfaces.formed ? work.add(pass("material_surrounded",
+                                                                         tile,
+                                                                         {around->sky, around->curvature, around->ground, around->runoff, around->regions, around->heights, around->washed},
+                                                                         {{4U, state(surface)}},
+                                                                         surrounded))
+                                                                   : void();
         };
         surround(0U);
         std::ranges::for_each(std::views::indices(count), [&](std::size_t index) {
@@ -423,7 +426,7 @@ struct Baking {
     }
 
     auto risen(id<MTLTexture> normals) -> id<MTLTexture> {
-        std::vector rises{relieved("relief_rises", {image(MTLPixelFormatRG32Float, raster.width, raster.height), normals}, domain)};
+        std::vector rises{relieved("relief_rises", {image(MTLPixelFormatRG32Float, raster.width, raster.height), normals})};
         std::ranges::for_each(std::views::indices(std::bit_width(std::max(raster.width, raster.height) - 1U)), [&](auto) {
             const id<MTLTexture> finer = rises.back();
             rises.push_back(relieved("relief_rises_reduced", {image(MTLPixelFormatRG32Float, (finer.width + 1U) / 2U, (finer.height + 1U) / 2U), finer}));
@@ -431,7 +434,7 @@ struct Baking {
         const auto solved = std::ranges::fold_left(rises | std::views::reverse, id<MTLTexture>{nil}, [&](id<MTLTexture> _Nullable coarse, id<MTLTexture> rise) {
             return relieved("relief_heights", {image(MTLPixelFormatR32Float, rise.width, rise.height), rise, coarse});
         });
-        const auto settings = metric(passes.relaxation != nullptr ? *passes.relaxation : usual_relaxation);
+        const auto settings = passes.relaxation != nullptr ? *passes.relaxation : usual_relaxation;
         return std::ranges::fold_left(std::views::indices(settings.passes), solved, [&](id<MTLTexture> held, auto) {
             return relieved("relief_relaxation", {image(MTLPixelFormatR32Float, raster.width, raster.height), rises.front(), held}, settings);
         });
@@ -442,21 +445,17 @@ struct Baking {
         const auto reach = reach_share * std::min(domain.texel_size.x * static_cast<float>(raster.width), domain.texel_size.y * static_cast<float>(raster.height));
         return relieved("relief_exposure",
             {image(MTLPixelFormatRGBA16Float, relief.width, relief.height), relief},
-            Relief_exposure{.domain = domain,
-                .radius = radius > 0.0F ? radius : reach,
-                .slices = stated.slices > 0U ? stated.slices : usual_directions,
-                .steps = stated.steps > 0U ? stated.steps : usual_directions});
+            Relief_exposure{.radius = radius > 0.0F ? radius : reach, .slices = stated.slices > 0U ? stated.slices : usual_directions, .steps = stated.steps > 0U ? stated.steps : usual_directions});
     }
 
     auto curved(id<MTLTexture> relief, float radius) -> id<MTLTexture> {
-        return relieved("relief_curvature", {image(MTLPixelFormatRGBA32Float, relief.width, relief.height), relief}, Relief_curvature{.domain = domain, .radius = radius});
+        return relieved("relief_curvature", {image(MTLPixelFormatRGBA32Float, relief.width, relief.height), relief}, Relief_curvature{.radius = radius});
     }
 
     // --- [REGIONS]
 
     auto grouped(id<MTLTexture> values, Region_rule rule) -> Grouped {
         const auto texels = raster.width * raster.height;
-        rule = metric(rule);
         rule.step = rule.step > 0.0F ? rule.step : INFINITY;
         rule.capacity = 1U + static_cast<std::uint32_t>(std::min(texels, rule.capacity > 0U ? std::size_t{rule.capacity} : texels / texels_a_region + 1U));
         const auto lines = std::max(raster.width, raster.height);
@@ -479,11 +478,14 @@ struct Baking {
         run(std::pair{"region_runs", rows});
         std::ranges::for_each(joined, run);
         std::ranges::for_each(joined, run);
-        std::ranges::for_each(std::array{std::pair{"region_numbers", rows},
-                                  std::pair{"region_seams", MTLSizeMake(lines, rule.diagonal != 0U ? std::size_t{region_seam_lines} : 2UZ, 1U)},
-                                  std::pair{"region_places", entries},
-                                  std::pair{"region_measures", rows},
-                                  std::pair{"region_shapes", entries}},
+        std::ranges::for_each(
+            std::array{
+                std::pair{"region_numbers", rows},
+                std::pair{"region_seams", MTLSizeMake(lines, rule.diagonal != 0U ? std::size_t{region_seam_lines} : 2UZ, 1U)},
+                std::pair{"region_places", entries},
+                std::pair{"region_measures", rows},
+                std::pair{"region_shapes", entries}
+            },
             run);
         return made;
     }
@@ -493,7 +495,7 @@ struct Baking {
         ran("region_frames",
             raster,
             {numbers, nil, groups.labels, cut_from, lifts},
-            {{.slot = 0U, .value = bytes(metric(stock))}, {.slot = 3U, .value = Range{.buffer = groups.pieces}}, {.slot = 5U, .value = Range{.buffer = groups.regions}}});
+            {{.slot = 0U, .value = bytes(stock)}, {.slot = 3U, .value = Range{.buffer = groups.pieces}}, {.slot = 5U, .value = Range{.buffer = groups.regions}}});
         return numbers;
     }
 
@@ -503,16 +505,19 @@ struct Baking {
         const id<MTLTexture> mask = borrowed(outline.mask);
         const id<MTLTexture> distances = image(MTLPixelFormatRGBA32Float, raster.width, raster.height);
         const std::vector<Argument> arguments{
-            {.slot = 0U, .value = bytes(Relief_boundary{.domain = domain, .level = level, .channel = outline.channel})},
+            {.slot = 0U, .value = bytes(Relief_boundary{.level = level, .channel = outline.channel})},
             {.slot = 2U, .value = Range{.buffer = work.memory(texels * 2U * sizeof(std::uint16_t))}},
             {.slot = 3U, .value = Range{.buffer = work.memory(texels * 8U * sizeof(std::uint16_t))}},
             {.slot = 4U, .value = Range{.buffer = work.memory(texels * sizeof(std::uint32_t))}},
             {.slot = 5U, .value = Range{.buffer = work.memory(texels * sizeof(std::uint16_t))}}
         };
-        std::ranges::for_each(std::array{std::pair{"boundary_edges", raster},
-                                  std::pair{"boundary_rows", MTLSizeMake(raster.height, 2U, 1U)},
-                                  std::pair{"boundary_columns", MTLSizeMake(raster.width, 2U, 1U)},
-                                  std::pair{"boundary_distances", raster}},
+        std::ranges::for_each(
+            std::array{
+                std::pair{"boundary_edges", raster},
+                std::pair{"boundary_rows", MTLSizeMake(raster.height, 2U, 1U)},
+                std::pair{"boundary_columns", MTLSizeMake(raster.width, 2U, 1U)},
+                std::pair{"boundary_distances", raster}
+            },
             [&](const auto& step) { ran(step.first, step.second, {mask, distances}, arguments); });
         const auto groups = grouped(mask, {.low = level, .high = INFINITY, .channel = outline.channel, .diagonal = outline.diagonal, .capacity = outline.capacity});
         const id<MTLTexture> cut_from = image(MTLPixelFormatRGBA32Float, raster.width, raster.height);
@@ -538,37 +543,33 @@ struct Baking {
         const auto smoothed = std::min(levels - 1U, static_cast<std::size_t>(std::log2(std::max(1.0F, stated.scale / texel))));
         const bool windy = simd_length_squared(simd_make_float2(stated.wind.x, stated.wind.y)) > 0.0F;
         const auto sized = [&](MTLPixelFormat format, std::size_t level) { return image(format, std::max(1UZ, raster.width >> level), std::max(1UZ, raster.height >> level)); };
-        const auto rated = [&](std::size_t level) {
-            auto rates = metric(stated);
-            rates.domain.texel_size = domain.texel_size * static_cast<float>(1U << level);
-            return rates;
-        };
+        const auto spread = [&](std::size_t level) { return Relief_domain{.texel_size = domain.texel_size * static_cast<float>(1U << level), .across = domain.across, .down = domain.down}; };
         const id<MTLTexture> runoff = sized(MTLPixelFormatRGBA16Float, smoothed);
         const auto settled = [&](id<MTLTexture> _Nullable coarse, std::size_t level) {
             const std::array grounds{sized(MTLPixelFormatRGBA32Float, level), sized(MTLPixelFormatRGBA32Float, level)};
             const id<MTLTexture> shares = sized(MTLPixelFormatRGBA32Float, level);
-            const auto rates = rated(level);
-            const id<MTLTexture> winds = windy ? relieved("weathering_wind", {sized(MTLPixelFormatR16Float, level), levels_from(relief, level)}, rates) : nil;
-            relieved("weathering_begin", {grounds[0], relief, coarse}, rates);
+            const auto over = spread(level);
+            const id<MTLTexture> winds = windy ? relieved("weathering_wind", {sized(MTLPixelFormatR16Float, level), levels_from(relief, level)}, stated, over) : nil;
+            relieved("weathering_begin", {grounds[0], relief, coarse}, stated, over);
             std::ranges::for_each(std::views::indices(steps), [&](std::size_t step) {
                 const id<MTLTexture> held = grounds[step % 2U];
-                relieved("weathering_shares", {shares, held, winds}, rates);
-                relieved("weathering_step", {grounds[(step + 1U) % 2U], held, shares, hardness, supply, sky, level == smoothed ? runoff : nil, winds}, rates);
+                relieved("weathering_shares", {shares, held, winds}, stated, over);
+                relieved("weathering_step", {grounds[(step + 1U) % 2U], held, shares, hardness, supply, sky, level == smoothed ? runoff : nil, winds}, stated, over);
             });
             return grounds[steps % 2U];
         };
         const auto ground = std::ranges::fold_left(std::views::iota(smoothed, levels) | std::views::reverse, id<MTLTexture>{nil}, settled);
-        return {smoothed > 0U ? relieved("weathering_begin", {sized(MTLPixelFormatRGBA32Float, 0U), relief, ground}, rated(0U)) : ground, runoff};
+        return {smoothed > 0U ? relieved("weathering_begin", {sized(MTLPixelFormatRGBA32Float, 0U), relief, ground}, stated) : ground, runoff};
     }
 
     auto washed(id<MTLTexture> relief, const material_wash& wash) -> id<MTLTexture> {
         constexpr auto sources = std::size_t{relief_planes};
-        const id<MTLTexture> flow = relieved("relief_downslope", {image(MTLPixelFormatRG16Float, raster.width, raster.height), relief}, metric(wash.slope));
+        const id<MTLTexture> flow = relieved("relief_downslope", {image(MTLPixelFormatRG16Float, raster.width, raster.height), relief}, wash.slope);
         std::vector<id<MTLTexture> _Nullable> textures(2U * sources + 1U, nil);
         textures[0] = image(MTLPixelFormatRGBA32Float, raster.width, raster.height);
         textures[sources] = pictured(wash.property);
         textures[2U * sources] = flow;
-        auto path = metric(wash.path);
+        auto path = wash.path;
         path.channel = wash.lane;
         path.steps = path.steps > 0U ? path.steps : usual_directions;
         return relieved("relief_transport", std::move(textures), path);
@@ -577,11 +578,8 @@ struct Baking {
     auto surroundings() -> std::optional<Surroundings> {
         const auto fields = bake.domain.placement.texel > 0.0F ? program.fields(material_field_kind_cavity, material_field_kind_curvature) : std::vector<material_field>{};
         const auto divided = [&](const material_grouping& rule) {
-            return framed(grouped(pictured(rule.property),
-                              {.low = rule.low, .high = rule.high, .step = rule.step, .channel = rule.lane, .diagonal = rule.diagonal, .capacity = rule.capacity}),
-                {},
-                nil,
-                nil);
+            return framed(
+                grouped(pictured(rule.property), {.low = rule.low, .high = rule.high, .step = rule.step, .channel = rule.lane, .diagonal = rule.diagonal, .capacity = rule.capacity}), {}, nil, nil);
         };
         auto found = Surroundings{
             .sky = borrowed(given.sky),
@@ -639,8 +637,37 @@ struct Baking {
         work.add(pass(std::ranges::contains(counted_formats, output.pixelFormat) ? "material_export_counts" : "material_export", tile, {output, rows}, {}, settings));
     }
 
+    auto padded(id<MTLTexture> donors_of, std::span<const material_plane> planes, std::span<const id<MTLTexture>> exports) -> void {
+        const auto texels = raster.width * raster.height * sizeof(std::uint32_t);
+        const std::vector<Argument> arguments{
+            {.slot = 0U, .value = Range{.buffer = work.memory(texels)}},
+            {.slot = 1U, .value = Range{.buffer = work.memory(texels)}},
+            {.slot = 2U, .value = Range{.buffer = work.memory(texels)}},
+            {.slot = 3U, .value = bytes(bake.domain.padding * bake.domain.padding)}
+        };
+        ran("atlas_rows", MTLSizeMake(raster.height, 2U, 1U), {donors_of}, arguments);
+        ran("atlas_nearest", MTLSizeMake(raster.width, 1U, 1U), {donors_of}, arguments);
+        std::ranges::for_each(
+            std::views::zip(planes, exports) | std::views::filter([](const auto& pair) static { return std::get<0>(pair).property != material_property_coverage; }), [&](const auto& pair) {
+                const auto& [plane, made] = pair;
+                std::vector<id<MTLTexture> _Nullable> textures(relief_planes + 1U, nil);
+                textures.front() = borrowed(plane.texture);
+                textures.back() = made;
+                ran(std::ranges::contains(counted_formats, made.pixelFormat) ? "chart_padding_counts" : "chart_padding", raster, std::move(textures), arguments);
+            });
+    }
+
     auto complete() -> void {
-        const auto planes = viewed(bake.planes, bake.plane_count);
+        const auto stated = viewed(bake.planes, bake.plane_count);
+        const bool pads = bake.domain.padding > 0U && bake.domain.positions != nullptr;
+        const auto exports = stated | std::views::transform([&](const material_plane& plane) {
+            const id<MTLTexture> output = borrowed(plane.texture);
+            return pads && plane.property != material_property_coverage ? image(output.pixelFormat, raster.width, raster.height) : output;
+        }) | std::ranges::to<std::vector>();
+        const auto planes = std::views::zip(stated, exports) | std::views::transform([](const auto& pair) static {
+            const auto& [plane, made] = pair;
+            return material_plane{.texture = (__bridge void*)made, .property = plane.property, .least = plane.least, .most = plane.most, .reserved = 0U};
+        }) | std::ranges::to<std::vector>();
         const auto wanted = std::ranges::fold_left(planes, 0U, [](std::uint32_t held, const material_plane& plane) static { return held | property_rows(plane.property); });
         const id<MTLTexture> rows = borrowed(bake.rows);
         const id<MTLTexture> read =
@@ -654,6 +681,7 @@ struct Baking {
             wanted != 0U ? stored(tile, state, read, wanted, false) : void();
             std::ranges::for_each(planes, [&](const material_plane& plane) { exported(tile, plane, read, wanted); });
         });
+        pads ? padded(borrowed(bake.domain.positions), stated, exports) : void();
     }
 };
 
@@ -665,7 +693,9 @@ auto valid(const material_program& program, const material_bake& bake, float foo
     const auto matches = [&](void* _Nullable texture) { return borrowed(texture).width == domain.width && borrowed(texture).height == domain.height; };
     const auto& [given, passes] = bake.environment;
     const auto* const outline = passes.outline;
-    const std::array optional{domain.positions, domain.charts, given.relief, given.normals, given.sky, given.curvature, given.ground, given.runoff, given.regions, outline != nullptr ? outline->mask : nullptr, bake.rows};
+    const std::array optional{
+        domain.positions, domain.charts, given.relief, given.normals, given.sky, given.curvature, given.ground, given.runoff, given.regions, outline != nullptr ? outline->mask : nullptr, bake.rows
+    };
     const bool sampled = footprint > 0.0F;
     const auto search = passes.exposure != nullptr ? *passes.exposure : Relief_exposure{};
     const bool relief = passes.exposure != nullptr || passes.finest > 0.0F || passes.weathering != nullptr || passes.wash != nullptr || passes.outline != nullptr || passes.grouping != nullptr
@@ -676,11 +706,9 @@ auto valid(const material_program& program, const material_bake& bake, float foo
             domain.width > 0U && domain.height > 0U && domain.width <= most && domain.height <= most, "the domain takes 1 to 16,384 texels a side, or 32,768 from the tenth family of Apple GPUs"
         },
         std::pair{domain.placement.texel > 0.0F || (domain.positions != nullptr && !relief), "the domain states no meters per texel"},
-        std::pair{
-            search.slices <= relief_slices && search.steps <= relief_steps && search.steps != 1U,
-            "sky exposure takes up to 64 slices and 2 to 256 steps, 0 for the usual count"
-        },
+        std::pair{search.slices <= relief_slices && search.steps <= relief_steps && search.steps != 1U, "sky exposure takes up to 64 slices and 2 to 256 steps, 0 for the usual count"},
         std::pair{passes.weathering == nullptr || passes.weathering->steps <= std::max(domain.width, domain.height), "water travels at most the longer side of the domain"},
+        std::pair{domain.padding <= 32767U, "padding reaches at most 32,767 texels"},
         std::pair{outline == nullptr || outline->mask != nullptr, "an outline states no mask"},
         std::pair{
             outline == nullptr || std::max(domain.width, domain.height) <= (domain.across == metal_wrap_mode_code_periodic || domain.down == metal_wrap_mode_code_periodic ? 16384U : 32767U),

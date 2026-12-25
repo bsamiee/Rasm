@@ -145,12 +145,12 @@ typedef struct metal_line_spectrum {
 typedef struct metal_sampled_spectrum {
     float shortest PARAMETER(parameter_unit_micrometer, 0.1F, 10.0F, "Wavelength of the first value");
     float interval PARAMETER(parameter_unit_micrometer, 0.001F, 1.0F, "Step between values");
-    float values[16];
+    float values PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Quantity at each wavelength, evenly spaced from the first")[16];
     SPECTRAL_TABLE
 } metal_sampled_spectrum;
 
 typedef struct metal_color_spectrum {
-    packed_float3 coefficients MEANING("Quadratic in wavelength under a sigmoid, constant first");
+    packed_float3 coefficients PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Quadratic in wavelength under a sigmoid, constant first");
     SPECTRUM
 } metal_color_spectrum;
 
@@ -175,8 +175,8 @@ typedef struct metal_dielectric {
 typedef struct metal_conductor {
     metal_sampled_spectrum index;
     metal_sampled_spectrum extinction;
-    packed_float3 reflectance MEANING("Color of the bare metal seen head-on, linear Rec.709, where gold and copper pass 1 in red");
-    packed_float3 edge MEANING("Factor on Schlick's reflectance at 82 degrees, linear Rec.709");
+    packed_float3 reflectance PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Color of the bare metal seen head-on, linear Rec.709, where gold and copper pass 1 in red");
+    packed_float3 edge PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Factor on Schlick's reflectance at 82 degrees, linear Rec.709");
 } metal_conductor;
 
 // --- [INTERFERENCE]

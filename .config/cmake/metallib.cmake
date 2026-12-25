@@ -41,6 +41,22 @@ function(compile_metal units includes)
     return(PROPAGATE air_files)
 endfunction()
 
+function(stamp_units units folder)
+    set(script "${CMAKE_SOURCE_DIR}/.config/cmake/digest.cmake")
+    list(TRANSFORM units REPLACE "^([^/].*)$" "${CMAKE_CURRENT_SOURCE_DIR}/\\1")
+    add_custom_command(
+        OUTPUT "${folder}/digest" "${folder}/layout.metal"
+        COMMAND
+            "${CMAKE_COMMAND}" "-Dinterface_root=${CMAKE_SOURCE_DIR}" "-Dinterface_include=${CMAKE_SOURCE_DIR}/libs/cpp" "-Dinterface_headers=${units}" "-Dinterface_depfile=${folder}/dependencies"
+            "-Dinterface_output=${folder}/digest;${folder}/layout.metal" "-Dinterface_content=@digest@;[[visible]] void layout_@digest@() {}" -P "${script}"
+        DEPENDS ${units} "${script}"
+        DEPFILE "${folder}/dependencies"
+        VERBATIM
+    )
+    compile_metal("${folder}/layout.metal" "")
+    return(PROPAGATE air_files)
+endfunction()
+
 function(target_metallib target)
     cmake_parse_arguments(PARSE_ARGN library "" "INTERFACE" "SOURCES;INCLUDE_TARGETS;OPTIONS;EMBEDDED_IN")
     set(debug_info "$<NOT:$<CONFIG:Release>>")
@@ -80,6 +96,13 @@ function(target_metallib target)
             list(APPEND library_DIGEST "${interface_digest}")
         endif()
     endforeach()
+    get_property(type TARGET ${target} PROPERTY TYPE)
+    if(type STREQUAL EXECUTABLE)
+        set(own "${CMAKE_BINARY_DIR}/interface/${target}")
+        stamp_units("${units}" "${own}")
+        target_link_options(${target} PRIVATE "LINKER:-sectcreate,__TEXT,__layout,${own}/digest")
+        set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${own}/digest")
+    endif()
     list(REMOVE_DUPLICATES air_files)
     list(POP_FRONT library_DIGEST library_DIGEST)
 
@@ -96,18 +119,7 @@ function(target_metallib target)
         list(PREPEND published ${library_INTERFACE})
         list(TRANSFORM published REPLACE "^([^/].*)$" "${CMAKE_CURRENT_SOURCE_DIR}/\\1")
         set(sources "${CMAKE_BINARY_DIR}/interface/${target}/listing")
-        set(script "${CMAKE_SOURCE_DIR}/.config/cmake/digest.cmake")
-        add_custom_command(
-            OUTPUT "${sources}/digest" "${sources}/layout.metal"
-            COMMAND
-                "${CMAKE_COMMAND}" "-Dinterface_root=${CMAKE_SOURCE_DIR}" "-Dinterface_include=${CMAKE_SOURCE_DIR}/libs/cpp" "-Dinterface_headers=${published}"
-                "-Dinterface_depfile=${sources}/dependencies" "-Dinterface_output=${sources}/digest;${sources}/layout.metal" "-Dinterface_content=@digest@;[[visible]] void layout_@digest@() {}" -P
-                "${script}"
-            DEPENDS ${published} "${script}"
-            DEPFILE "${sources}/dependencies"
-            VERBATIM
-        )
-        compile_metal("${sources}/layout.metal" "")
+        stamp_units("${published}" "${sources}")
         set(listing "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${target}.json")
         set(folder "${CMAKE_SOURCE_DIR}/libs/cpp/graphics/materials")
         file(GLOB_RECURSE records CONFIGURE_DEPENDS "${folder}/*.h" "${folder}/*.json")
@@ -131,5 +143,8 @@ function(target_metallib target)
         set_property(SOURCE ${library_EMBEDDED_IN} APPEND PROPERTY OBJECT_DEPENDS "${output}")
     else()
         add_custom_target(${target}_metallib ALL DEPENDS "${output}")
+        if(type STREQUAL EXECUTABLE)
+            add_dependencies(${target} ${target}_metallib)
+        endif()
     endif()
 endfunction()

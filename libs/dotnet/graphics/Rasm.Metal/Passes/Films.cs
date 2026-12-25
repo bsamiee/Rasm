@@ -84,7 +84,7 @@ internal static class Films {
                                 + Stage(film_stage_code.print, Film.Frame.PrintGrain, Film.Frame.PrintWear)
                             : [])
                         + Seq<Func<MPSImage, MPSImage, IO<Unit>>>((dyes, screen) => Run(Formatted("film_projection", Shown), screen, dyes)))
-                    .FoldM(light, (held, step) => Target.Scope.Chain(Target.Extent, held, (from, into) => step(from, into), MPSImageFeatureChannelFormat.Float16))
+                    .FoldM(light, (held, step) => Target.Scope.Chain(Target.Extent, held, (prior, next) => step(prior, next), MPSImageFeatureChannelFormat.Float16))
                 from focused in Spread(projected, Target.Destination, film_spread_code.lens, Shown)
                 select focused).Bracket();
 
@@ -121,11 +121,11 @@ internal static class Films {
 
         // --- [LIGHT]
 
-        private IO<Unit> Spread(MPSImage light, MPSImage into, film_spread_code cause, film_stage_code stage) {
+        private IO<Unit> Spread(MPSImage light, MPSImage output, film_spread_code cause, film_stage_code stage) {
             Film_spread across = new() { format = Format(Film.Frame, Film.Extent, stage), cause = cause };
             return (from middle in Plane(light.FeatureChannelFormat)
                     from first in Run(across, middle, light)
-                    from second in Run(across with { vertical = 1u }, into, middle)
+                    from second in Run(across with { vertical = 1u }, output, middle)
                     select second).Bracket();
         }
 
@@ -148,11 +148,11 @@ internal static class Films {
 
         private KernelDispatch Formatted(string entry, film_stage_code stage, long taps = 1L) => Parameters.Of(Format(Film.Frame, Film.Extent, stage)).Called(entry, taps);
 
-        private IO<Unit> Run<T>(T record, MPSImage into, MPSImage input) where T : unmanaged => Run(KernelPrograms.Kernel(record), into, input);
+        private IO<Unit> Run<T>(T record, MPSImage output, MPSImage input) where T : unmanaged => Run(KernelPrograms.Kernel(record), output, input);
 
-        private IO<Unit> Run(KernelDispatch dispatch, MPSImage into, params Seq<MPSImage> inputs) => Target.Scope.Dispatch(dispatch, into, inputs.Add(Table));
+        private IO<Unit> Run(KernelDispatch dispatch, MPSImage output, params Seq<MPSImage> inputs) => Target.Scope.Dispatch(dispatch, output, inputs.Add(Table));
 
-        private IO<Unit> Run(KernelDispatch dispatch, Seq<MPSTemporaryImage> into, params Seq<MPSImage> inputs)
-            => Target.Scope.Dispatch(dispatch, into[0], inputs.Add(Table), additionalDestinations: into.Tail.Map<MPSImage>(static image => image));
+        private IO<Unit> Run(KernelDispatch dispatch, Seq<MPSTemporaryImage> output, params Seq<MPSImage> inputs)
+            => Target.Scope.Dispatch(dispatch, output[0], inputs.Add(Table), additionalDestinations: output.Tail.Map<MPSImage>(static image => image));
     }
 }

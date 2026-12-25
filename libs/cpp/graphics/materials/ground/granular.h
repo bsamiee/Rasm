@@ -5,6 +5,7 @@
 #include "../aggregates/minerals.h"
 #include "../aggregates/packing.h"
 #include "../structure/relief.h"
+#include "../structure/solids.h"
 #include "../stage.h"
 #include "../structure/fractures.h"
 

@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using NodaTime.Serialization.SystemTextJson;
+using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using Rasm.Skia.Editing.Values;
 using Thinktecture.Text.Json.Serialization;

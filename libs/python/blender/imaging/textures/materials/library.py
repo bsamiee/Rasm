@@ -23,13 +23,12 @@ from rasm.rasters.color.processors import space_processor
 from rasm.rasters.files.images import ImageFile, read_file
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.textures.errors import TextureReason
-from rasm.textures.materials.listing import Control, Field, found, Image, Interface, Listing, Plane, Role, Stage, Varying
+from rasm.textures.materials.listing import Control, Field, found, Image, Interface, Listing, packaged_listing, Plane, Role, SHIPPED, Stage, Varying
 from rasm.textures.materials.maps import COVERAGE, MaterialMaps
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 TILE_TEXELS: Final = 2048
-_SHIPPED: Final = Path(__file__).with_name("shaders")
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -217,10 +216,7 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
         Returns:
             Library, or a fault for an unreadable file, shaders built from another interface or a host they refuse.
         """
-        native_path = library or next(_SHIPPED.glob("*.dylib"), None)
-        paths = tuple(shaders) or tuple(_SHIPPED.glob("*.metallib"))
-        if native_path is None or not paths:
-            return Error(Fault.of(Reason.ABSENT, _SHIPPED, member="material library, which Macs with Apple silicon alone have"))
+        native_path, paths = library or SHIPPED.with_name(f"lib{SHIPPED.stem}.dylib"), tuple(shaders) or (SHIPPED,)
 
         def opened(listing: Listing, native: ctypes.CDLL, metal: ModuleType, objc: ModuleType, records: Mapping[str, type[ctypes.Structure]], /) -> Outcome[Self]:
             device, handle = metal.MTLCreateSystemDefaultDevice(), ctypes.c_void_p()
@@ -277,7 +273,7 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
                 getattr(native, f"material_{name}").restype = kind
             return opened(listing, native, metal, objc, records)
 
-        return Listing.read(path.with_suffix(".json") for path in paths).bind(loaded)
+        return (packaged_listing() if paths == (SHIPPED,) else Listing.read(path.with_suffix(".json") for path in paths)).bind(loaded)
 
     def material(self, stage: str, preset: str | None = None, /, **changes: object) -> Material:
         """Forms a material by one stage, `changes` those of `Part.preset`."""
@@ -317,7 +313,14 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
         return found(self.listing.parts, name, "listing").preset(preset, **changes)
 
     def bake(
-        self, material: Material | Design, /, *, texels: int | tuple[int, int] = TILE_TEXELS, positions: Plane | None = None, charts: NDArray[numpy.uint32] | None = None, **options: Unpack[MaterialBake]
+        self,
+        material: Material | Design,
+        /,
+        *,
+        texels: int | tuple[int, int] = TILE_TEXELS,
+        positions: Plane | None = None,
+        charts: NDArray[numpy.uint32] | None = None,
+        **options: Unpack[MaterialBake],
     ) -> Outcome[MaterialMaps]:
         """Evaluates a material or design on a top-first raster in short commands that leave the screen responsive.
 
@@ -336,7 +339,7 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
         wraps, edge = self.listing.interface.cases["metal_wrap_mode_code"], "periodic" if positions is None else "clamp"
 
         def baked(program: ctypes.c_void_p, graph: ctypes.Structure, rasters: dict[int, _Raster], /) -> Outcome[MaterialMaps]:
-            found_from: ReliefPasses = {"exposure": {}, "finest": span / 1024.0} if 0 < graph.formed < graph.count else {}
+            searched: ReliefPasses = {"exposure": {}, "finest": span / 1024.0} if 0 < graph.formed < graph.count else {}
             outputs = {name: self._held(rasters, (rows, columns), "f", channel.lanes).address for name, channel in properties.items()}
             record = self._record(
                 "material_bake",
@@ -354,7 +357,7 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
                     },
                     "environment": {
                         "given": {name: plane for name, plane in options.items() if name in GivenPlanes.__annotations__},
-                        "passes": {**found_from, **{name: choice for name, choice in options.items() if name in ReliefPasses.__annotations__}},
+                        "passes": {**searched, **{name: choice for name, choice in options.items() if name in ReliefPasses.__annotations__}},
                     },
                     "planes": tuple({"texture": address, "property": properties[name].property} for name, address in outputs.items()),
                     "plane_count": len(outputs),
@@ -386,9 +389,7 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
 
     # --- [GRAPHS]
 
-    def _formed[T](
-        self, material: Material | Design, relief: Material | None, use: Callable[[ctypes.c_void_p, ctypes.Structure, dict[int, _Raster]], Outcome[T]], /
-    ) -> Outcome[T]:
+    def _formed[T](self, material: Material | Design, relief: Material | None, use: Callable[[ctypes.c_void_p, ctypes.Structure, dict[int, _Raster]], Outcome[T]], /) -> Outcome[T]:
         """Lends a compiled program, and after a command that never ended keeps every texture it may still write."""
         program, rasters = ctypes.c_void_p(), dict[int, _Raster]()
         with self._pool():

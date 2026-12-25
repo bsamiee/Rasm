@@ -41,18 +41,31 @@ typedef struct Film_characteristic {
     float shoulder_width PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Log exposure over which the shoulder bends");
 } Film_characteristic;
 
-typedef struct Film_layer {
+typedef struct Film_coating {
     Film_band dye MEANING("Density of a unit of dye, as the sum of two bands")[2];
-    Film_band sensitivity MEANING("Sensitivity to energy, 1 at its peak, as the sum of two bands")[2];
-    Film_characteristic curve;
-    packed_float3 crystals MEANING("Dye one crystal forms times its area in um2, for the fast, medium and slow crystals");
     packed_float3 inhibition MEANING("Log exposure the red, green and blue layers lose for a unit of dye formed here, negative in a reversal stock");
-    float fog MEANING("Variance of the clear layer times its area in um2, which fades as the layer fills");
-    float scatter PARAMETER(parameter_unit_micrometer, 0.0F, 100.0F, "Deviation of the light spread inside the layer");
     float depth PARAMETER(parameter_unit_micrometer, 0.0F, 200.0F, "Depth of its underside below the surface");
     float halation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its light that a clear base returns to it");
     float push_contrast PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Contrast gained for a stop of longer development");
+} Film_coating;
+
+typedef struct Film_layer {
+    Film_coating coating MEANING("Dye and place of the layer, alike in the stocks of one family");
+    Film_band sensitivity MEANING("Sensitivity to energy, 1 at its peak, as the sum of two bands")[2];
+    Film_characteristic curve;
+    packed_float3 crystals MEANING("Dye one crystal forms times its area in um2, for the fast, medium and slow crystals");
+    float fog MEANING("Variance of the clear layer times its area in um2, which fades as the layer fills");
+    float scatter PARAMETER(parameter_unit_micrometer, 0.0F, 100.0F, "Deviation of the light spread inside the layer");
 } Film_layer;
+
+typedef struct Film_family {
+    float size_spread PARAMETER(parameter_unit_one, 0.0F, 1.5F, "Deviation of the logarithm of crystal area among crystals of one speed");
+    float cloud_density PARAMETER(parameter_unit_one, 0.01F, 4.0F, "Density at the center of one dye cloud, which sets its radius");
+    float inhibitor_reach PARAMETER(parameter_unit_micrometer, 0.0F, 100.0F, "Deviation of the inhibitor that spreads from developing crystals");
+    float push_speed PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Log exposure of speed gained for a stop of longer development");
+    float base PARAMETER(parameter_unit_micrometer, 10.0F, 500.0F, "Thickness of the base");
+    float base_index PARAMETER(parameter_unit_one, 1.0F, 2.0F, "Refractive index of the base");
+} Film_family;
 
 typedef struct Film_stock {
     Film_layer layers MEANING("Layers that record red, green and blue and form cyan, magenta and yellow dye")[3];
@@ -61,12 +74,7 @@ typedef struct Film_stock {
     float middle_exposure MEANING("Log exposure in lux seconds a meter gives an 18 percent gray");
     float balance PARAMETER(parameter_unit_kelvin, 2000.0F, 25000.0F, "Light under which the layers record gray alike");
     float antihalation PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Density of the backing that light crosses before it returns");
-    float size_spread PARAMETER(parameter_unit_one, 0.0F, 1.5F, "Deviation of the logarithm of crystal area among crystals of one speed");
-    float cloud_density PARAMETER(parameter_unit_one, 0.01F, 4.0F, "Density at the center of one dye cloud, which sets its radius");
-    float inhibitor_reach PARAMETER(parameter_unit_micrometer, 0.0F, 100.0F, "Deviation of the inhibitor that spreads from developing crystals");
-    float push_speed PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Log exposure of speed gained for a stop of longer development");
-    float base PARAMETER(parameter_unit_micrometer, 10.0F, 500.0F, "Thickness of the base");
-    float base_index PARAMETER(parameter_unit_one, 1.0F, 2.0F, "Refractive index of the base");
+    Film_family family MEANING("Crystals, developer and base the stocks of one family share");
     uint32_t reversal MEANING("1 for a stock whose dye falls as exposure rises, its curves stated over the negative of log exposure");
 } Film_stock;
 
@@ -115,7 +123,7 @@ typedef struct Film_parameters {
     metal_table_texture table MEANING("Output of film_tables");
 } Film_parameters;
 
-static_assert(sizeof(Film_band) == 16U && sizeof(Film_characteristic) == 20U && sizeof(Film_layer) == 128U);
+static_assert(sizeof(Film_band) == 16U && sizeof(Film_characteristic) == 20U && sizeof(Film_coating) == 56U && sizeof(Film_layer) == 128U && sizeof(Film_family) == 24U);
 static_assert(sizeof(Film_stock) == 460U && alignof(Film_stock) == 4U);
 static_assert(sizeof(Film_development) == 12U && sizeof(Film_tables) == 160U && alignof(Film_tables) == 4U);
 static_assert(sizeof(Film_format) == 8U && sizeof(Film_spread) == 16U && sizeof(Film_exposure) == 4U && sizeof(Film_parameters) == 8U);
@@ -184,19 +192,19 @@ struct Film_curve {
 
     auto depths() const -> float3 {
         const float3 states = used();
-        return layered([&](const int channel) { return stock->layers[states[channel] > 0.0F ? channel : 0].depth; });
+        return layered([&](const int channel) { return stock->layers[states[channel] > 0.0F ? channel : 0].coating.depth; });
     }
 
     auto mean(const float3 dye) const -> float3 { return metal::dot(dye, used()) / metal::max(metal::dot(used(), float3(1.0F)), 1.0F); }
 
     auto contrast() const -> float3 {
-        const float3 gain = layered([&](const int layer) { return stock->layers[layer].push_contrast; });
+        const float3 gain = layered([&](const int layer) { return stock->layers[layer].coating.push_contrast; });
         return metal::max(1.0F + gain * development.push, 0.0F) * term<&Film_characteristic::contrast>();
     }
 
     auto ceiling() const -> float3 { return contrast() * (term<&Film_characteristic::shoulder>() - term<&Film_characteristic::toe>()); }
 
-    auto speed() const -> float { return stock->push_speed * development.push; }
+    auto speed() const -> float { return stock->family.push_speed * development.push; }
 
     auto sense() const -> float { return stock->reversal != 0U ? -1.0F : 1.0F; }
 
@@ -225,7 +233,7 @@ struct Film_curve {
     // --- [INHIBITION]
 
     auto inhibition() const -> metal::float3x3 {
-        const auto lost = [&](const int layer) { return development.inhibition * float3(stock->layers[layer].inhibition); };
+        const auto lost = [&](const int layer) { return development.inhibition * float3(stock->layers[layer].coating.inhibition); };
         return {lost(0), lost(1), lost(2)};
     }
 
@@ -239,7 +247,7 @@ struct Film_curve {
     // --- [SPECTRA]
 
     auto transmission(const float3 dye, const float wavelength) const -> float {
-        const float3 absorbed = layered([&](const int layer) { return band_sum(stock->layers[layer].dye, wavelength); });
+        const float3 absorbed = layered([&](const int layer) { return band_sum(stock->layers[layer].coating.dye, wavelength); });
         return metal::exp10(-(stock->floor + band_sum(stock->masks, wavelength) + metal::dot(absorbed, dye) + development.retained_silver * mean(dye).x));
     }
 
@@ -263,7 +271,7 @@ struct Film_crystals {
         const constant Film_layer* const layers = film.stock->layers;
         const float3 gain = safe_div(film.contrast(), film.term<&Film_characteristic::contrast>());
         const auto mass = [&](const int speed) { return gain * layered([&](const int layer) { return layers[layer].crystals[speed]; }); };
-        return {{mass(0), mass(1), mass(2)}, film.ceiling(), gain * gain * layered([&](const int layer) { return layers[layer].fog; }), film.stock->size_spread, film.stock->cloud_density};
+        return {{mass(0), mass(1), mass(2)}, film.ceiling(), gain * gain * layered([&](const int layer) { return layers[layer].fog; }), film.stock->family.size_spread, film.stock->family.cloud_density};
     }
 
     static auto developed(const float3 filled) -> metal::float3x3 {

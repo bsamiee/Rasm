@@ -3,10 +3,12 @@
 #include "../../imaging/procedural/shapes.h"
 #include "../../shading/aperture.h"
 #include "../../shading/fields.h"
-#include "../../shading/instantiation.h"
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 #include "../../shading/scatter.h"
+#ifdef __METAL_VERSION__
+#include "../../shading/instantiation.h"
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

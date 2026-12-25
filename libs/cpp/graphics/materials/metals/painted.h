@@ -8,6 +8,7 @@
 #include "../stage.h"
 #include "../weathering/fronts.h"
 #include "finishes.h"
+#include "treated.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -49,5 +50,11 @@ PRESET material_painted_metal material_painted_metal_peeling_steel = {.metal = {
     .leaks = material_leaks_rust,
     .failure = {.preference = {.edge = 1.0F, .seam = 2.0F, .runoff = 1.0F, .reach = 0.01F, .clustering = 1.0F, .cluster = 0.3F}, .sites = {.spacing = 0.2F, .delay = 12.0F, .speed = 0.003F, .speed_spread = 1.5F, .raggedness = 0.35F, .generations = 5U}, .seed = 61U},
     .age = 8.0F, .primer = 0.9F, .bare = 0.75F};
+PRESET material_painted_metal material_painted_metal_chipped_enamel = {.metal = {.alloy = material_alloy_carbon_steel, .finish = material_finish_rolled},
+    .paint = {.primer = material_coating_ground_enamel, .color = material_coating_white_enamel},
+    .corrosion = {.system = material_corrosion_system_steel, .climate = material_climate_indoor},
+    .leaks = material_leaks_rust,
+    .failure = {.preference = {.edge = 3.0F, .seam = 2.0F, .reach = 0.006F, .clustering = 1.0F, .cluster = 0.4F}, .sites = {.spacing = 0.25F, .delay = 60.0F, .speed = 0.0012F, .speed_spread = 1.5F, .raggedness = 0.5F, .generations = 4U}, .grain = 0.012F, .seed = 67U},
+    .age = 12.0F, .primer = 0.75F, .bare = 0.6F};
 
 #endif

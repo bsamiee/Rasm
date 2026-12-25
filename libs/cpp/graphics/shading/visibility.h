@@ -72,6 +72,12 @@ struct Occlusion_texel {
     float3 normal;
 };
 
+struct Sky_view {
+    float occlusion;
+    float3 open;
+    float3 bounced;
+};
+
 struct Blocker {
     float depth;
     float opacity;
@@ -104,7 +110,7 @@ static inline auto sectors(const float2 angles) -> uint {
     return metal::insert_bits(0U, ~0U, metal::min(bins.x, bins.y), metal::absdiff(bins.x, bins.y));
 }
 
-static inline auto occlusion_flux(const uint mask, const float2 normal) -> float2 {
+static inline auto occlusion_flux(const uint mask, const float2 normal) -> float4 {
     const float angle = metal::any(normal != 0.0F) ? metal::precise::atan2(normal.x, normal.y) : 0.0F;
     const float2 hemisphere = metal::clamp(angle + float2(-M_PI_2_F, M_PI_2_F), -M_PI_2_F, M_PI_2_F);
     const auto primitive = [&](const float at) {
@@ -115,12 +121,14 @@ static inline auto occlusion_flux(const uint mask, const float2 normal) -> float
     };
     const auto flux = [&](const float2 span) {
         const float2 ends = metal::clamp(span, hemisphere.x, hemisphere.y);
-        return metal::max(primitive(ends.y) - primitive(ends.x), 0.0F);
+        const float2 first = bearing(ends.x);
+        const float2 last = bearing(ends.y);
+        return float3(metal::max(primitive(ends.y) - primitive(ends.x), 0.0F), first.x - last.x, last.y - first.y);
     };
 
     struct Covered {
         uint mask;
-        float flux;
+        float3 flux;
     };
 
     const auto integrate = [&](const uint, const Covered held) {
@@ -128,16 +136,30 @@ static inline auto occlusion_flux(const uint mask, const float2 normal) -> float
         const uint end = first + metal::ctz(~(held.mask >> first));
         return Covered{held.mask & (held.mask + (1U << first)), held.flux + flux(float2(first, end) * occlusion_sector_angle - M_PI_2_F)};
     };
-    const Covered covered = fold(Steps<occlusion_sector_count / 2U>(), Covered{mask, 0.0F}, integrate, [](const Covered held) { return held.mask != 0U; });
-    return float2(covered.flux, flux(hemisphere));
+    const Covered covered = fold(Steps<occlusion_sector_count / 2U>(), Covered{mask, float3(0.0F)}, integrate, [](const Covered held) { return held.mask != 0U; });
+    const float3 whole = flux(hemisphere);
+    return float4(covered.flux.x, whole.x, whole.yz - covered.flux.yz);
 }
 
-static inline auto ambient_occlusion(const metal::texture2d<float, metal::access::read> positions,
+template <typename Radiance>
+static inline auto sky_view(const metal::texture2d<float, metal::access::read> positions,
     const uint2 position,
     const float3 normal,
     const float3 facing,
     const metal_occlusion_parameters parameters,
-    const metal_depth_view view) -> float {
+    const metal_depth_view view,
+    const Radiance radiance) -> Sky_view {
+    struct Searched {
+        uint mask;
+        float3 light;
+    };
+
+    struct Gathered {
+        float2 flux;
+        float3 open;
+        float3 light;
+    };
+
     const float4 center = positions.read(position);
     const auto shade = [&] {
         const auto sequence = sample_sequence(position, parameters.frame, parameters.seed, parameters.slices);
@@ -147,32 +169,38 @@ static inline auto ambient_occlusion(const metal::texture2d<float, metal::access
         const metal::float2x3 screen(place(pixel + float2(1.0F, 0.0F)) - anchor, place(pixel + float2(0.0F, 1.0F)) - anchor);
         const float3 origin = lifted(center.xyz, normal, 0.0F);
         const float diagonal = metal::length(float2(texture_extent(positions)));
-        const auto slice = [&](const uint index, const float2 held) {
+        const auto slice = [&](const uint index, const Gathered held) {
             const float angle = sequence(index).square.x;
             const float2 axis(metal::cospi(angle), metal::sinpi(angle));
             const float3 across = safe_normalize(metal::cross(metal::cross(facing, screen * axis), facing));
+            const float2 leaning(metal::dot(normal, across), metal::dot(normal, facing));
             const auto [dither, offset] = sequence(index, 1U).square;
-            const auto march = [&, dither = dither, offset = offset](const float side, const uint initial) {
+            const auto march = [&, dither = dither, offset = offset](const float side, const Searched initial) {
                 const float projected = metal::length(camera_pixel(view, float4(center.xyz + side * parameters.radius * across, 1.0F)).point - pixel);
                 const float reach = metal::isfinite(projected) ? metal::clamp(projected, 1.0F, diagonal) : diagonal;
                 const Steps<metal_occlusion_most_steps> steps(metal::ceil(metal::min(reach, float(parameters.steps))));
-                const auto blocked = [&](const uint at, const uint mask, const float, const float distance, const float) {
-                    const float4 hit = placed(positions, int2(metal::floor(pixel + side * distance * axis)));
+                const auto blocked = [&](const uint at, const Searched found, const float, const float distance, const float) {
+                    const int2 texel = int2(metal::floor(pixel + side * distance * axis));
+                    const float4 hit = placed(positions, texel);
                     const float3 delta = hit.xyz - origin;
                     const float x = metal::dot(delta, across);
                     const float z = metal::dot(delta, facing);
                     const bool solid = hit.w > metal::fract(dither + float(at) * (math_golden_angle / math_tau));
                     const bool front = metal::dot(delta, normal) > 0.0F && metal::length_squared(delta) < parameters.radius * parameters.radius;
-                    return solid && front ? mask | sectors(metal::precise::atan2(float2(x), float2(z, z - parameters.thickness))) : mask;
+                    const uint hidden = solid && front ? sectors(metal::precise::atan2(float2(x), float2(z, z - parameters.thickness))) & ~found.mask : 0U;
+                    return hidden != 0U ? Searched{found.mask | hidden, found.light + occlusion_flux(hidden, leaning).x * radiance(texel, -delta)} : found;
                 };
-                return marched({{1.0F, 1.0F + reach}}, steps, 2.0F, offset, initial, blocked, [](const uint mask) { return mask != ~0U; });
+                return marched({{1.0F, 1.0F + reach}}, steps, 2.0F, offset, initial, blocked, [](const Searched found) { return found.mask != ~0U; });
             };
-            return held + occlusion_flux(march(1.0F, march(-1.0F, 0U)), float2(metal::dot(normal, across), metal::dot(normal, facing)));
+            const Searched found = march(1.0F, march(-1.0F, Searched{0U, float3(0.0F)}));
+            const float4 flux = occlusion_flux(found.mask, leaning);
+            return Gathered{held.flux + flux.xy, held.open + flux.z * across + flux.w * facing, held.light + found.light};
         };
-        const float2 flux = fold(Steps<metal_occlusion_most_slices>(parameters.slices), float2(0.0F), slice);
-        return 1.0F - metal::powr(metal::saturate(1.0F - safe_div(flux.x, flux.y)), parameters.power);
+        const Gathered seen = fold(Steps<metal_occlusion_most_slices>(parameters.slices), Gathered{float2(0.0F), float3(0.0F), float3(0.0F)}, slice);
+        const float open = metal::powr(metal::saturate(1.0F - safe_div(seen.flux.x, seen.flux.y)), parameters.power);
+        return Sky_view{1.0F - open, safe_normalize(seen.open), seen.light * safe_div(1.0F, seen.flux.y)};
     };
-    return covered(center) && metal::min3(parameters.radius, parameters.thickness, parameters.power) > 0.0F ? shade() : 0.0F;
+    return covered(center) && metal::min3(parameters.radius, parameters.thickness, parameters.power) > 0.0F ? shade() : Sky_view{0.0F, normal, float3(0.0F)};
 }
 
 template <typename Read>
@@ -212,7 +240,7 @@ static inline auto position_blocker(const metal::texture2d<float, metal::access:
     };
 }
 
-template <typename Read>
+template <uint Most = metal_shadow_most_steps, typename Read>
 static inline auto contact_occlusion(const metal_depth_view view,
     const uint2 extent,
     const uint2 origin,
@@ -242,7 +270,7 @@ static inline auto contact_occlusion(const metal_depth_view view,
         return clear && inside_extent(ahead.point, extent) ? sampled() : held;
     };
     const Ray_path path{{0.0F, float(contact.thickness > contact.bias)}};
-    return marched(path, Steps<metal_shadow_most_steps>(contact.steps), contact.growth, offset, Hit{origin, {}, 0.0F}, march, [](const Hit held) { return held.opacity < 1.0F; }).opacity;
+    return marched(path, Steps<Most>(contact.steps), contact.growth, offset, Hit{origin, {}, 0.0F}, march, [](const Hit held) { return held.opacity < 1.0F; }).opacity;
 }
 
 }

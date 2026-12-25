@@ -292,7 +292,11 @@ inline auto shader_order_transition::operator()(const Transition_location at, co
         return float4(stained + side.emission.rgb * (state.light * color.a * metal::mix(1.0F, 2.0F * noise * noise, side.breakup)), color.a);
     };
     const float2 travel = travel_of(flow, frame.seed, at, front.heading, pictures);
-    const auto moved = [&](const float time, const float bend) { return flowed(flow, at, travel, time) + front.heading * bend / at.extent; };
+    const auto refracted = [&](const auto picture, const float time, const float bend) {
+        const float2 place = flowed(flow, at, travel, time);
+        const float4 color = picture(place + front.heading * bend / at.extent);
+        return bend != 0.0F ? color * metal::min(1.0F, safe_div(picture(place).a, color.a)) : color;
+    };
     const bool relieved = trailing.relief > 0.0F;
     const auto raised = [&](const float4 color) {
         const float slope = trailing.relief * front.speed / trailing.ahead;
@@ -307,11 +311,11 @@ inline auto shader_order_transition::operator()(const Transition_location at, co
     };
     const float share = front.trailing.changed;
     const auto held = [&] {
-        const float4 color = marked(leading, front.leading, metal::max(front.leading.singed, front.leading.changed), 7U, pictures.first(moved(share, front.leading.light * leading.refraction)));
+        const float4 color = marked(leading, front.leading, metal::max(front.leading.singed, front.leading.changed), 7U, refracted(pictures.first, share, front.leading.light * leading.refraction));
         return relieved && front.trailing.bevel > 0.0F ? raised(color) : color;
     };
     const auto opened = [&] {
-        const float4 color = pictures.second(moved(share - 1.0F, front.trailing.light * trailing.refraction));
+        const float4 color = refracted(pictures.second, share - 1.0F, front.trailing.light * trailing.refraction);
         return relieved ? shaded(color) : color;
     };
     return marked(trailing, front.trailing, front.trailing.light, 8U, shading::mixed(share, held, opened));

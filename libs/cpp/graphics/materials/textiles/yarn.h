@@ -332,8 +332,8 @@ static inline auto fibers_seen(const material_fiber fiber, const Yarn_section se
         const float t = (2.0F * (place - whole) - 1.0F) * limb(2.0F * width);
         const float4 draw = unit_draws(pcg(uint4(section.key, as_type<uint>(int(whole)), layer, 5U)));
         const float dome = metal::sqrt(1.0F - t * t);
-        const float rise = fiber.diameter * (0.5F * dome + draw.x);
-        return rise > held.rise ? Fiber_bundle{rise, -t / dome * (section.rates[0] + (side * fiber.disorder + bend * sway.slope.x) * section.rates[1]), 2.0F * draw.y - 1.0F, draw.z} : held;
+        const float rise = fiber.diameter * (0.5F * fiber.roundness * dome + draw.x);
+        return rise > held.rise ? Fiber_bundle{rise, -fiber.roundness * t / dome * (section.rates[0] + (side * fiber.disorder + bend * sway.slope.x) * section.rates[1]), 2.0F * draw.y - 1.0F, draw.z} : held;
     });
 }
 
@@ -440,10 +440,10 @@ inline auto material_hairs::operator()(const Surface_state held) const -> Surfac
 
 // --- [PRESETS] -------------------------------------------------------------------------
 
-PRESET material_fiber material_fiber_cotton = {.diameter = 0.0000179F, .roughness = 0.3F, .ior = 1.549F, .passing = 0.1F, .disorder = 0.16F, .mottle = 0.06F, .relief = 0.16F, .clumping = 0.75F, .tuft = 4.0F, .run = 60.0F, .roundness = 0.6F};
-PRESET material_fiber material_fiber_flax = {.diameter = 0.000018F, .roughness = 0.54F, .ior = 1.551F, .passing = 0.1F, .disorder = 0.08F, .mottle = 0.07F, .relief = 0.12F, .clumping = 0.85F, .tuft = 4.0F, .run = 140.0F, .roundness = 0.5F};
-PRESET material_fiber material_fiber_jute = {.diameter = 0.000045F, .roughness = 0.5F, .ior = 1.55F, .passing = 0.06F, .disorder = 0.18F, .mottle = 0.16F, .relief = 0.2F, .clumping = 0.88F, .tuft = 4.0F, .run = 120.0F, .roundness = 0.5F};
-PRESET material_fiber material_fiber_wool = {.diameter = 0.000025F, .roughness = 0.2F, .ior = 1.55F, .passing = 0.08F, .disorder = 0.32F, .mottle = 0.14F, .relief = 0.25F, .clumping = 0.7F, .tuft = 4.0F, .run = 40.0F, .roundness = 0.75F};
+PRESET material_fiber material_fiber_cotton = {.diameter = 0.0000179F, .roughness = 0.3F, .ior = 1.549F, .passing = 0.1F, .disorder = 0.16F, .mottle = 0.06F, .relief = 0.1F, .clumping = 0.55F, .tuft = 4.0F, .run = 60.0F, .roundness = 0.45F};
+PRESET material_fiber material_fiber_flax = {.diameter = 0.000018F, .roughness = 0.54F, .ior = 1.551F, .passing = 0.1F, .disorder = 0.08F, .mottle = 0.07F, .relief = 0.08F, .clumping = 0.6F, .tuft = 4.0F, .run = 140.0F, .roundness = 0.4F};
+PRESET material_fiber material_fiber_jute = {.diameter = 0.000045F, .roughness = 0.5F, .ior = 1.55F, .passing = 0.06F, .disorder = 0.18F, .mottle = 0.16F, .relief = 0.1F, .clumping = 0.6F, .tuft = 4.0F, .run = 120.0F, .roundness = 0.35F};
+PRESET material_fiber material_fiber_wool = {.diameter = 0.000025F, .roughness = 0.2F, .ior = 1.55F, .passing = 0.08F, .disorder = 0.32F, .mottle = 0.14F, .relief = 0.12F, .clumping = 0.5F, .tuft = 4.0F, .run = 40.0F, .roundness = 0.5F};
 PRESET material_fiber material_fiber_silk = {
     .diameter = 0.0000121F,
     .roughness = 0.11F,
@@ -510,7 +510,7 @@ PRESET material_hairs material_hairs_jute = {
     .fuzz = 0.12F,
     .lie = 0.5F
 };
-PRESET material_yarn material_yarn_jute = {.color = {0.43F, 0.29F, 0.15F}, .blend = {0.5F, 0.36F, 0.2F}, .blend_share = 0.35F, .fiber = material_fiber_jute, .diameter = 0.00098F, .reach = 0.02F, .drift = 5.3F, .shade = 0.05F, .wander = 0.06F, .twist = 150.0F, .unevenness = 0.12F, .slubs = 2.0F, .looseness = 0.45F, .slub_length = 0.012F, .slub_swell = 0.3F};
+PRESET material_yarn material_yarn_jute = {.color = {0.43F, 0.29F, 0.15F}, .blend = {0.5F, 0.36F, 0.2F}, .blend_share = 0.35F, .fiber = material_fiber_jute, .diameter = 0.00098F, .reach = 0.02F, .drift = 5.3F, .shade = 0.05F, .wander = 0.06F, .twist = 150.0F, .unevenness = 0.07F, .slubs = 2.0F, .looseness = 0.35F, .slub_length = 0.012F, .slub_swell = 0.3F};
 PRESET material_yarn material_yarn_linen = {.color = {0.25F, 0.4F, 0.68F}, .fiber = material_fiber_flax, .diameter = 0.00031F, .reach = 0.015F, .drift = 5.3F, .shade = 0.05F, .wander = 0.06F, .twist = 560.0F, .unevenness = 0.2F, .slubs = 5.0F, .looseness = 0.28F, .slub_length = 0.012F, .slub_swell = 0.8F};
 PRESET material_yarn material_yarn_tweed = {.color = {0.62F, 0.59F, 0.52F}, .blend = {0.35F, 0.25F, 0.2F}, .blend_share = 0.06F, .fiber = material_fiber_wool, .diameter = 0.00082F, .plies = 2U, .ply_press = 0.35F, .ply_twist = -120.0F, .reach = 0.012F, .drift = 5.3F, .shade = 0.05F, .wander = 0.06F, .twist = 180.0F, .unevenness = 0.16F, .looseness = 0.6F};
 PRESET material_yarn material_yarn_worsted = {.color = {0.3F, 0.012F, 0.015F}, .fiber = material_fiber_wool, .diameter = 0.00041F, .plies = 2U, .ply_press = 0.35F, .ply_twist = -300.0F, .reach = 0.012F, .drift = 5.3F, .shade = 0.05F, .wander = 0.06F, .twist = 440.0F, .unevenness = 0.1F, .looseness = 0.4F};

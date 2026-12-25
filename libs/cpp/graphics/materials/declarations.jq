@@ -35,7 +35,7 @@ def roles: declared("RecordDecl") | map(select(.completeDefinition) | {key: .nam
 
 def enumerations: declared("EnumDecl") | map({key: .name, value: [.inner[]? | select(.kind == "EnumConstantDecl")]}) | from_entries;
 
-def presets: declared("VarDecl") | map({name, type: (.type.qualType | sub("^const "; ""))});
+def presets: declared("VarDecl") | map({name, type: (.type.qualType | sub("^const "; ""))} + (annotations(1) | if . == null then {} else {source: (.[0] | literal)} end));
 
 def interface($records): [declared("FunctionDecl")[] | select(.name | startswith("material_")) | .inner[]? | select(.kind == "ParmVarDecl") | held.name] | unique
     | until(. as $names | ([.[] | $records[.] // [] | .[] | held.name] - $names) == []; . + [.[] | $records[.] // [] | .[] | held.name] | unique)
@@ -43,9 +43,13 @@ def interface($records): [declared("FunctionDecl")[] | select(.name | startswith
 
 def meaning: (annotations(5) // annotations(4) // annotations(1)) as $words | if $words == null then "" else $words | map(select(.. | objects | .kind == "StringLiteral")) | last | literal end;
 
+def range_of: {uint32: 4294967295, uint16: 65535, uint8: 255, int32: 2147483647}[. // ""] as $most | if $most == null then {} else {least: (if . == "int32" then -1 - $most else 0 end), most: $most} end;
+
 def fields: records as $records | enumerations as $enumerations | scalars as $scalars | $records | map_values(map(select(.name != null and .name != "reserved")
     | held as $held | (annotations(5) // annotations(4)) as $limits | $scalars[$held.name] as $scalar | {key: .name, value: (
         {type: $held.name, meaning: meaning, count: ($held.count | if . == null then null else tonumber end)}
         + if $scalar != null then {scalar: $scalar[0], lanes: ($scalar[1] * ($held.count // "1" | tonumber)), least: ($limits | if . == null then null else .[1] | constant end), most: ($limits | if . == null then null else .[2] | constant end)}
           elif $enumerations[$held.name] != null then {cases: ($enumerations[$held.name] | map(.name | ltrimstr("\($held.name)_")))}
           else {} end)}) | from_entries);
+
+def book($documents): {fields: fields, constants: (presets | group_by(.type) | map({key: .[0].type, value: (map({key: .name, value: true}) | from_entries)}) | from_entries), documents: (reduce $documents[] as $document ({}; . * $document))};

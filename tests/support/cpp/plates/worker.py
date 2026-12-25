@@ -3,6 +3,7 @@
 import base64
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -43,7 +44,7 @@ def drawn(packed: bytes) -> int:
     return streamed(["bash", str(tools / "build.sh"), *folders]) or streamed([sys.executable, str(tools / "plates.py"), str(JOB / "jobs.json")])
 
 
-said(ready=True)
+said(ready=os.environ["BOATPARTY_MEMBER"])
 while size := sys.stdin.buffer.readline():
     try:
         status = drawn(sys.stdin.buffer.read(int(size)))

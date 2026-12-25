@@ -4,7 +4,6 @@
 #include "discs.h"
 #include "gradient_noise.h"
 #include "numerics/iteration.h"
-#include "procedural.h"
 #include "random/draws.h"
 #include "surface_location.h"
 
@@ -83,7 +82,7 @@ static inline auto strewn(const Strewing law, const Surface_location at, const u
     struct Opened {
         Strewn_level sieve;
         Lattice<L> lattice;
-        metal::vec<uint, L> extent;
+        Cell_window<L> window;
         float side;
         float reach;
         float chance;
@@ -107,13 +106,12 @@ static inline auto strewn(const Strewing law, const Surface_location at, const u
         const uint members = Steps<most_members>(metal::ceil(count)).count;
         const float reach = metal::min((0.5F * size * widened + margin) / side, 0.5F * float(most_cells - 1U));
         const auto lattice = lattice_at(lanes_of<L, float>([&](const int axis) { return at.point[axis] / side - reach; }));
-        const auto extent = metal::min(metal::vec<uint, L>(lattice.local + 2.0F * reach) + 1U, most_cells);
-        const uint cells = unrolled<0, L>(1U, [&](const int axis, const uint held) { return held * extent[axis]; });
-        return Opened{sieve, lattice, extent, side, reach, metal::min(count / float(members), 1.0F), branch(field, level), members, sieve.seen > 0.0F ? cells * members + 1U : 1U};
+        const auto window = Cell_window<L>::between(metal::vec<int, L>(0), metal::vec<int, L>(lattice.local + 2.0F * reach), most_cells);
+        return Opened{sieve, lattice, window, side, reach, metal::min(count / float(members), 1.0F), branch(field, level), members, sieve.seen > 0.0F ? window.count() * members + 1U : 1U};
     };
     const auto visited = [&](const Opened open, const uint index, const Laid laid) {
         const auto placed = [&] {
-            const auto corner = cell_at(index / open.members, open.extent);
+            const auto corner = open.window[index / open.members];
             const auto cell = open.lattice.neighbor(corner);
             const uint4 words = hashed(int4(cell[0], cell[1], L > 2 ? cell[L - 1] : 0, int(index % open.members)), open.stream);
             const float4 draw = unit_draws(words);

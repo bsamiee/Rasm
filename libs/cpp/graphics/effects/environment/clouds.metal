@@ -1,6 +1,7 @@
 #include "graphics/effects/environment/clouds.h"
 
 #include "graphics/shading/accumulation.h"
+#include "graphics/shading/grid.h"
 #include "graphics/shading/random/sequences.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -21,8 +22,8 @@ auto pixel_angle(const metal_camera_parameters camera, const float2 pixel, const
 
 [[kernel]] void cloud_shading(metal::texture3d<float, metal::access::write> output [[texture(0)]],
     constant metal_cloud_layer& layer [[buffer(0)]],
-    constant shader_sky_air& air [[buffer(1)]],
-    const uint3 voxel [[thread_position_in_grid]]) {
+    constant shader_sky_air& air [[buffer(1)]]) {
+    const uint3 voxel = grid_index();
     const float3 size(output.get_width(), output.get_height(), output.get_depth());
     const Cloud_shell shell = Cloud_shell::around(layer, air.medium.planet_radius, 0.0F, size.x);
     const float3 point = shell.round(shell.grid.point((float3(voxel) + 0.5F) / size));
@@ -38,8 +39,8 @@ auto pixel_angle(const metal_camera_parameters camera, const float2 pixel, const
     metal::texture2d<float, metal::access::read> surfaces [[texture(4)]],
     constant metal_cloud_layer& layer [[buffer(0)]],
     constant shader_sky_air& air [[buffer(1)]],
-    constant metal_depth_view& scene [[buffer(2)]],
-    const uint2 pixel [[thread_position_in_grid]]) {
+    constant metal_depth_view& scene [[buffer(2)]]) {
+    const uint2 pixel = grid_position();
     const float2 place = shading::sample_position(pixel) - float2(scene.jitter);
     const Ray view{float3(0.0F, air.altitude, 0.0F), world_ray(scene.camera, place).direction};
     const Cloud_shell shell = shell_of(layer, air, pixel_angle(scene.camera, place, view.direction), stored);
@@ -90,8 +91,8 @@ auto pixel_angle(const metal_camera_parameters camera, const float2 pixel, const
     metal::texture3d<float> stored [[texture(6)]],
     constant metal_cloud_layer& layer [[buffer(0)]],
     constant shader_sky_air& air [[buffer(1)]],
-    constant metal_depth_view& scene [[buffer(2)]],
-    const uint2 pixel [[thread_position_in_grid]]) {
+    constant metal_depth_view& scene [[buffer(2)]]) {
+    const uint2 pixel = grid_position();
     const Ray view{float3(0.0F, air.altitude, 0.0F), world_ray(scene.camera, shading::sample_position(pixel) - float2(scene.jitter)).direction};
     const Cloud_shell shell = shell_of(layer, air, 0.0F, stored);
     const Cloud_shade shade{shell, stored};
@@ -114,15 +115,16 @@ auto pixel_angle(const metal_camera_parameters camera, const float2 pixel, const
     metal::texture2d<float, metal::access::read> current [[texture(1)]],
     metal::texture2d<float> history [[texture(2)]],
     constant metal_accumulation& settings [[buffer(0)]],
-    constant float2& offset [[buffer(1)]],
-    const uint2 pixel [[thread_position_in_grid]]) {
+    constant float2& offset [[buffer(1)]]) {
+    const uint2 pixel = grid_position();
     const float2 moved = (shading::sample_position(pixel) / float2(texture_extent(current)) + offset) * float2(texture_extent(history));
     const auto agreement = [](const uint2) { return 1.0F; };
     output.write(shading::accumulated(settings, current, history, metal::texture2d<float>{}, pixel, moved, agreement).mean, pixel);
 }
 
 [[kernel]] void cloud_resolve(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], const metal::texture2d<float, metal::access::sample> cloud [[texture(1)]], const uint2 pixel [[thread_position_in_grid]]) {
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], const metal::texture2d<float, metal::access::sample> cloud [[texture(1)]]) {
+    const uint2 pixel = grid_position();
     constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     output.write(cloud.sample(smooth, shading::sample_position(pixel) / float2(output.get_width(), output.get_height())), pixel);
 }

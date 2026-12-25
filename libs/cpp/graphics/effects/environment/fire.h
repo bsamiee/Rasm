@@ -5,9 +5,11 @@
 #include "../../shading/parameter.h"
 #include "../../shading/projections.h"
 #include "../../shading/transport.h"
-#include "../simulation/combustion.h"
 #include "../../shading/primitives.h"
 #include "../simulation/domain.h"
+#ifdef __METAL_VERSION__
+#include "../simulation/combustion.h"
+#endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 

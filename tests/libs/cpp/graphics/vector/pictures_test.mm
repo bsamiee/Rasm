@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "catch2/tolerance.hpp"
+#include "graphics/shading/blend.h"
 #include "graphics/vector/pictures/pictures.h"
 
 namespace {
@@ -122,12 +123,15 @@ auto view(simd_float2 shift = {0, 0}) -> vector_viewport {
 }
 
 struct Bench {
-    id<MTLDevice> device{MTLCreateSystemDefaultDevice()};
-    id<MTLCommandQueue> queue{[device newCommandQueue]};
-    Library library{made<vector_library>([&](auto value, auto error) {
-        const vector_shaders shaders{.path = VECTOR_SHADERS, .bytes = nullptr, .size = 0U};
-        return vector_library_open(vector_interface_digest(), (__bridge void*)device, &shaders, nullptr, scheduling_pace_shared, value, error);
-    })};
+    explicit Bench(id<MTLDevice> owner = MTLCreateSystemDefaultDevice())
+        : device{owner}, queue{[owner newCommandQueue]}, library{made<vector_library>([&](auto value, auto error) {
+              const vector_shaders shaders{.path = VECTOR_SHADERS, .bytes = nullptr, .size = 0U};
+              return vector_library_open(vector_interface_digest(), (__bridge void*)owner, &shaders, nullptr, scheduling_pace_shared, value, error);
+          })} {}
+
+    id<MTLDevice> device;
+    id<MTLCommandQueue> queue;
+    Library library;
 
     auto picture(const Sketch& sketch) const -> Picture {
         const auto drawing = sketch.drawing();

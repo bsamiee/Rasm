@@ -39,6 +39,7 @@ typedef struct Coherent_lines {
     float threshold MEANING("Least difference in light between a line of that width and its surroundings, as a share of white");
     float softness MEANING("Rise in that difference from paper to full ink");
     float coherence MEANING("Reach of the smoothing each way along a line in line widths, 0 to keep every break");
+    float fill PARAMETER(parameter_unit_one, 0.0F, 65504.0F, "Light below which the paper fills with ink, 0 for lines alone") USUAL(0.0F, 0.5F);
 } Coherent_lines;
 
 typedef struct Edge_matte {
@@ -50,7 +51,7 @@ static_assert(sizeof(Edge_source_luma_parameters) == 12U && alignof(Edge_source_
 static_assert(sizeof(Edge_fold) == 8U && alignof(Edge_fold) == 4U);
 static_assert(sizeof(Edge_response_parameters) == 8U && alignof(Edge_response_parameters) == 4U);
 static_assert(sizeof(Lines_parameters) == 24U && alignof(Lines_parameters) == 8U);
-static_assert(sizeof(Coherent_lines) == 48U && alignof(Coherent_lines) == 4U);
+static_assert(sizeof(Coherent_lines) == 52U && alignof(Coherent_lines) == 4U);
 static_assert(sizeof(Edge_matte) == 56U && alignof(Edge_matte) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

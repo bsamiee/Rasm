@@ -10,7 +10,7 @@ typedef enum material_leaf_constituent : uint32_t { material_leaf_constituent_bl
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_outline {
+typedef struct material_leaf_outline {
     packed_float2 foot PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Place where the blade meets its stalk");
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction from there to the tip");
     float length PARAMETER(parameter_unit_meter, 0.001F, 5.0F, "Length of the blade") USUAL(0.02F, 0.3F);
@@ -20,7 +20,7 @@ typedef struct material_outline {
     float bow PARAMETER(parameter_unit_meter, -1.0F, 1.0F, "Sideways bend of the midrib at half its length");
     float stalk PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Length of the stalk, 0 for none");
     float tooth PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height of the tooth where a side vein meets the margin, 0 for a smooth one");
-} material_outline;
+} material_leaf_outline;
 
 typedef struct material_venation {
     float midrib PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Diameter of the midrib at the foot") USUAL(0.0005F, 0.004F);
@@ -40,7 +40,7 @@ typedef struct material_venation {
 } material_venation;
 
 typedef struct ROLE(substance, 0.25F) material_leaf {
-    material_outline outline;
+    material_leaf_outline outline;
     material_venation veins;
     material_medium blade MEANING("Tissue of the blade");
     material_medium withered MEANING("The same once its green has gone");
@@ -194,13 +194,13 @@ PRESET material_medium material_medium_chestnut_leaf = {.absorption = {5421.0F, 
 PRESET material_medium material_medium_laurel_leaf = {.absorption = {3307.0F, 2344.0F, 8903.0F}, .scattering = {2002.0F, 2931.0F, 342.0F}, .ior = 1.45F};
 PRESET material_medium material_medium_yellowed_leaf = {.absorption = {1102.0F, 1400.0F, 5568.0F}, .scattering = {3691.0F, 3610.0F, 642.0F}, .ior = 1.45F};
 
-PRESET material_outline material_outline_chestnut = {.foot = {0.125F, 0.225F}, .direction = -1.5708F, .length = 0.2F, .width = 0.068F, .widest = 0.52F, .slimness = 0.75F, .bow = 0.004F, .stalk = 0.02F, .tooth = 0.0035F};
-PRESET material_outline material_outline_laurel = {.foot = {0.125F, 0.2F}, .direction = -1.5708F, .length = 0.15F, .width = 0.052F, .widest = 0.55F, .slimness = 0.7F, .bow = -0.002F, .stalk = 0.012F, .tooth = 4.0e-4F};
+PRESET material_leaf_outline material_leaf_outline_chestnut = {.foot = {0.125F, 0.225F}, .direction = -1.5708F, .length = 0.2F, .width = 0.068F, .widest = 0.52F, .slimness = 0.75F, .bow = 0.004F, .stalk = 0.02F, .tooth = 0.0035F};
+PRESET material_leaf_outline material_leaf_outline_laurel = {.foot = {0.125F, 0.2F}, .direction = -1.5708F, .length = 0.15F, .width = 0.052F, .widest = 0.55F, .slimness = 0.7F, .bow = -0.002F, .stalk = 0.012F, .tooth = 4.0e-4F};
 
 PRESET material_venation material_venation_chestnut = {.midrib = 0.0018F, .spacing = 0.0095F, .side = 6.0e-4F, .angle = 0.9F, .curl = 12.0F, .alternation = 0.8F, .rung = 0.0024F, .cross = 1.4e-4F, .mesh = 0.0011F, .net = 6.0e-5F, .meshes = 2U, .ratio = 0.45F, .disorder = 0.25F, .seed = 3U};
 PRESET material_venation material_venation_laurel = {.midrib = 0.0021F, .spacing = 0.0125F, .side = 4.0e-4F, .angle = 1.05F, .curl = 38.0F, .alternation = 0.6F, .rung = 0.004F, .cross = 1.2e-4F, .mesh = 0.0019F, .net = 8.0e-5F, .meshes = 2U, .ratio = 0.45F, .disorder = 0.45F, .seed = 5U};
 
-PRESET material_leaf material_leaf_chestnut = {.outline = material_outline_chestnut, .veins = material_venation_chestnut, .blade = material_medium_chestnut_leaf, .withered = material_medium_yellowed_leaf, .wood = material_medium_leaf_wood, .thickness = 2.0e-4F, .grading = 0.3F, .cushion = 5.0e-4F, .relief = -0.12F, .relief_beneath = 0.75F, .roughness = 0.38F, .roughness_beneath = 0.62F};
-PRESET material_leaf material_leaf_chestnut_beneath = {.outline = material_outline_chestnut, .veins = material_venation_chestnut, .blade = material_medium_chestnut_leaf, .withered = material_medium_yellowed_leaf, .wood = material_medium_leaf_wood, .thickness = 2.0e-4F, .grading = 0.3F, .cushion = 5.0e-4F, .relief = -0.12F, .relief_beneath = 0.75F, .roughness = 0.38F, .roughness_beneath = 0.62F, .beneath = 1U};
-PRESET material_leaf material_leaf_chestnut_autumn = {.outline = material_outline_chestnut, .veins = material_venation_chestnut, .blade = material_medium_chestnut_leaf, .withered = material_medium_yellowed_leaf, .wood = material_medium_leaf_wood, .thickness = 2.0e-4F, .grading = 0.3F, .fading = 0.8F, .guard = 0.0012F, .mottling = 0.5F, .mottle = 0.03F, .cushion = 6.0e-4F, .relief = -0.12F, .relief_beneath = 0.75F, .roughness = 0.45F, .roughness_beneath = 0.65F};
-PRESET material_leaf material_leaf_laurel = {.outline = material_outline_laurel, .veins = material_venation_laurel, .blade = material_medium_laurel_leaf, .withered = material_medium_yellowed_leaf, .wood = material_medium_leaf_wood, .thickness = 3.4e-4F, .grading = 0.3F, .cushion = 3.0e-4F, .relief = -0.1F, .relief_beneath = 0.5F, .roughness = 0.16F, .roughness_beneath = 0.5F};
+PRESET material_leaf material_leaf_chestnut = {.outline = material_leaf_outline_chestnut, .veins = material_venation_chestnut, .blade = material_medium_chestnut_leaf, .withered = material_medium_yellowed_leaf, .wood = material_medium_leaf_wood, .thickness = 2.0e-4F, .grading = 0.3F, .cushion = 5.0e-4F, .relief = -0.12F, .relief_beneath = 0.75F, .roughness = 0.38F, .roughness_beneath = 0.62F};
+PRESET material_leaf material_leaf_chestnut_beneath = {.outline = material_leaf_outline_chestnut, .veins = material_venation_chestnut, .blade = material_medium_chestnut_leaf, .withered = material_medium_yellowed_leaf, .wood = material_medium_leaf_wood, .thickness = 2.0e-4F, .grading = 0.3F, .cushion = 5.0e-4F, .relief = -0.12F, .relief_beneath = 0.75F, .roughness = 0.38F, .roughness_beneath = 0.62F, .beneath = 1U};
+PRESET material_leaf material_leaf_chestnut_autumn = {.outline = material_leaf_outline_chestnut, .veins = material_venation_chestnut, .blade = material_medium_chestnut_leaf, .withered = material_medium_yellowed_leaf, .wood = material_medium_leaf_wood, .thickness = 2.0e-4F, .grading = 0.3F, .fading = 0.8F, .guard = 0.0012F, .mottling = 0.5F, .mottle = 0.03F, .cushion = 6.0e-4F, .relief = -0.12F, .relief_beneath = 0.75F, .roughness = 0.45F, .roughness_beneath = 0.65F};
+PRESET material_leaf material_leaf_laurel = {.outline = material_leaf_outline_laurel, .veins = material_venation_laurel, .blade = material_medium_laurel_leaf, .withered = material_medium_yellowed_leaf, .wood = material_medium_leaf_wood, .thickness = 3.4e-4F, .grading = 0.3F, .cushion = 3.0e-4F, .relief = -0.1F, .relief_beneath = 0.5F, .roughness = 0.16F, .roughness_beneath = 0.5F};

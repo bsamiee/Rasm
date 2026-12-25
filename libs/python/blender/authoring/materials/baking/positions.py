@@ -1,7 +1,8 @@
 """Domain and surroundings of an unwrapped mesh, on which a material bakes."""
 
 from contextlib import ExitStack
-from itertools import chain
+from functools import partial
+from itertools import chain, product
 from typing import Literal
 
 import bpy
@@ -84,6 +85,9 @@ def surface_domain(context: bpy.types.Context, receiver: bpy.types.Object, shape
                     .map(lambda _: ShaderField(value=geometry_attribute(held)))
                 )
 
+            def planned(count: int, source: ShaderField, /) -> Bake:
+                return Bake(image=(columns, rows), source=source, clear=True, margin=0, field_samples=count)
+
             def read(images: tuple[bpy.types.Image, ...], /) -> Outcome[SurfaceDomain]:
                 scope.callback(bpy.data.batch_remove, ids=images)
                 return completed(map(pixels, images)).map(arranged)
@@ -92,13 +96,9 @@ def surface_domain(context: bpy.types.Context, receiver: bpy.types.Object, shape
             charts = numpy.empty(len(mesh.polygons), numpy.float32)
             charts[list(chain.from_iterable(islands))] = numpy.repeat(numpy.arange(1, len(islands) + 1), tuple(map(len, islands)))
             around = () if reach is None else (stored("convexity", "POINT", lane) for lane in _convexity(mesh, numpy.array(scale, numpy.float32)).T)
-            fields = (
-                (Ok(ShaderField(value=metric)), 1),
-                (stored("chart", "FACE", charts), 1),
-                *(((Ok(ShaderField(value=AmbientOcclusion(distance=reach / unit).node())), samples),) if reach is not None else ()),
-                *((field, 1) for field in around),
-            )
-            bakes = completed(field.map(lambda source, count=count: Bake(image=(columns, rows), source=source, clear=True, margin=0, field_samples=count)) for field, count in fields)
+            hidden = () if reach is None else (Ok(ShaderField(value=AmbientOcclusion(distance=reach / unit).node())),)
+            fields = (*product((Ok(ShaderField(value=metric)), stored("chart", "FACE", charts)), (1,)), *product(hidden, (samples,)), *product(around, (1,)))
+            bakes = completed(field.map(partial(planned, count)) for field, count in fields)
             return bakes.bind(lambda passes: bake_maps(context, receiver, passes, uv_map=uv_map)).bind(read)
 
     return attempt(receiver, baked).bind(identity)

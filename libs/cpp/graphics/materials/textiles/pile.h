@@ -205,9 +205,9 @@ PRESET material_pile material_pile_carpet_loop = {
 };
 
 PRESET material_pile material_pile_carpet_cut = {
-    .yarn = {.color = {0.075F, 0.062F, 0.048F}, .blend = {0.17F, 0.135F, 0.095F}, .blend_share = 0.3F, .fiber = material_fiber_wool, .diameter = 0.00055F, .reach = 0.012F, .drift = 5.3F, .shade = 0.14F, .wander = 0.06F, .twist = 60.0F, .unevenness = 0.1F, .looseness = 0.4F},
-    .tufts = {.pitch = {0.0008F, 0.0008F}, .trodden = 0.3F, .stagger = 0.5F, .scatter = 0.95F, .gathering = 0.7F, .height_spread = 0.12F, .bow = 1.0F},
-    .nap = {.direction = -1.2F, .lean = 0.75F, .disorder = 0.75F, .strokes = 0.2F, .stroke_length = 0.25F, .stroke_width = 0.08F, .length = 0.006F, .clump = 0.0088F, .hollow = 0.3F, .cover = 1.0F, .seed = 7U},
+    .yarn = {.color = {0.075F, 0.062F, 0.048F}, .blend = {0.17F, 0.135F, 0.095F}, .blend_share = 0.3F, .fiber = material_fiber_wool, .diameter = 0.0009F, .reach = 0.012F, .drift = 5.3F, .shade = 0.14F, .wander = 0.06F, .twist = 60.0F, .unevenness = 0.1F, .looseness = 0.4F},
+    .tufts = {.pitch = {0.00095F, 0.00095F}, .trodden = 0.3F, .stagger = 0.5F, .scatter = 0.6F, .gathering = 0.5F, .height_spread = 0.12F, .bow = 0.6F},
+    .nap = {.direction = -1.2F, .lean = 0.75F, .disorder = 0.45F, .strokes = 0.2F, .stroke_length = 0.25F, .stroke_width = 0.08F, .length = 0.006F, .clump = 0.006F, .hollow = 0.3F, .cover = 1.0F, .seed = 7U},
     .hairs = material_hairs_wool,
     .backing = {0.045F, 0.037F, 0.029F},
     .heather = {0.26F, 0.2F, 0.03F}, .heather_share = 0.04F,

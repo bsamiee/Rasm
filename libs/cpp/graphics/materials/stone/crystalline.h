@@ -79,8 +79,8 @@ typedef struct ROLE(substance, 0.3F) material_crystalline {
     {.body = {.rim = {red, green, blue}}, .spread = 0.35F, .free_path = {5.0e-5F, 5.0e-5F, 5.0e-5F}, .luster = {.rim = {0.35F, 0.3F, 0.24F}}, .glance = 0.3F, .grain = {.mottle = 0.35F, .pitch = 0.0005F, .hurst = 0.6F, .length = 3.0F}, .cleavage = {.pitch = 0.0004F, .variation = 0.8F, .width = 3.0e-5F, .tone = 1.2F}, .luster_roughness = 0.25F, .ior = 1.6F, .gloss = 0.16F, .softness = 1.0F}
 #define PYROXENE(red, green, blue) \
     {.body = {.rim = {red, green, blue}}, .spread = 0.35F, .free_path = {5.0e-5F, 5.0e-5F, 5.0e-5F}, .luster = {.rim = {0.3F, 0.28F, 0.25F}}, .glance = 0.08F, .grain = {.mottle = 0.25F, .pitch = 0.0005F, .hurst = 0.6F, .length = 2.0F}, .cleavage = {.pitch = 0.0005F, .variation = 0.8F, .width = 2.0e-5F, .tone = 0.5F}, .luster_roughness = 0.25F, .ior = 1.69F, .gloss = 0.06F, .softness = 0.4F}
-#define QUARTZ(red, green, blue, spread) \
-    {.body = {.rim = {red, green, blue}, .core = {1.45F * red, 1.45F * green, 1.45F * blue}, .zoning = 0.4F}, .spread = spread, .free_path = {0.003F, 0.003F, 0.0028F}, .scattering = 0.6F, .grain = {.mottle = 0.45F, .pitch = 0.0022F, .hurst = 0.6F, .length = 1.0F}, .cleavage = {.pitch = 0.0016F, .variation = 0.8F, .width = 3.0e-5F, .tone = 0.5F, .bend = 0.3F}, .crossing = {.pitch = 0.0021F, .variation = 0.8F, .width = 3.0e-5F, .tone = 0.5F, .bend = 0.3F}, .ior = 1.544F, .gloss = 0.03F, .rim = 0.35F, .rim_width = 8.0e-5F}
+#define QUARTZ(red, green, blue, variety) \
+    {.body = {.rim = {red, green, blue}, .core = {1.45F * red, 1.45F * green, 1.45F * blue}, .zoning = 0.4F}, .spread = variety, .free_path = {0.005F, 0.005F, 0.0047F}, .scattering = 0.5F, .grain = {.mottle = 0.45F, .pitch = 0.0022F, .hurst = 0.6F, .length = 1.0F}, .cleavage = {.pitch = 0.0016F, .variation = 0.8F, .width = 5.0e-5F, .tone = 1.3F, .bend = 0.55F}, .crossing = {.pitch = 0.0021F, .variation = 0.8F, .width = 4.0e-5F, .tone = 1.1F, .bend = 0.55F}, .ior = 1.544F, .gloss = 0.03F, .rim = 0.35F, .rim_width = 8.0e-5F}
 #define PLAGIOCLASE(red, green, blue, inner_red, inner_green, inner_blue) \
     {.body = {.rim = {red, green, blue}, .core = {inner_red, inner_green, inner_blue}, .zoning = 0.6F}, .spread = 0.14F, .free_path = {9.0e-4F, 8.0e-4F, 7.0e-4F}, .scattering = 0.5F, .luster = {.rim = {0.8F, 0.8F, 0.78F}}, .glance = 0.1F, .grain = {.mottle = 0.35F, .pitch = 0.0009F, .hurst = 0.6F, .length = 1.5F, .strings = -0.18F, .width = 0.12F}, .cleavage = {.pitch = 0.0012F, .variation = 0.8F, .width = 5.0e-5F, .tone = -0.15F}, .crossing = {.pitch = 0.0004F, .variation = 0.8F, .turn = 0.12F}, .luster_roughness = 0.25F, .ior = 1.54F, .gloss = 0.05F, .softness = 0.15F, .rim = -0.18F, .rim_width = 8.0e-5F}
 #define ORTHOCLASE(red, green, blue, inner_red, inner_green, inner_blue) \
@@ -91,7 +91,7 @@ typedef struct ROLE(substance, 0.3F) material_crystalline {
 #define GARNET(red, green, blue) {.body = {.rim = {red, green, blue}}, .spread = 0.35F, .free_path = {4.0e-4F, 1.0e-4F, 1.0e-4F}, .scattering = 0.4F, .grain = {.mottle = 0.6F, .pitch = 0.0009F, .hurst = 0.6F, .length = 1.0F, .strings = -0.6F, .width = 0.12F}, .ior = 1.8F, .gloss = 0.05F, .rim = -0.5F, .rim_width = 2.5e-4F}
 #define GROUNDMASS(red, green, blue) {.body = {.rim = {red, green, blue}}, .spread = 0.35F, .free_path = {1.5e-4F, 6.0e-5F, 6.0e-5F}, .scattering = 0.3F, .ior = 1.56F, .gloss = 0.05F, .softness = 0.1F}
 
-#define POLISHED .finish = {.roughness = 0.03F, .swell_pitch = 0.02F, .easing = 0.0002F}
+#define POLISHED .finish = {.roughness = 0.03F, .swell_pitch = 0.02F, .easing = 0.0002F, .chip = 1.5e-4F, .chipping = 0.12F}
 #define FOLIATED(contrast_, thickness_, folding, lean, trend, block) \
     .layering = {.folds = {{.amplitude = 0.012F * folding, .wavelength = 0.11F, .hinge = 0.35F, .persistence = 0.08F, .vergence = 0.8F, .roughness = 0.45F, .octaves = 3U}, {.amplitude = 0.05F * folding, .wavelength = 0.55F, .hinge = 1.2F, .persistence = 0.5F, .bearing = 0.4F, .vergence = 0.6F, .roughness = 0.4F, .octaves = 2U}}, \
         .beds = {.thickness = 1.0F, .extent = 1.0F}, \
@@ -313,8 +313,9 @@ static inline auto sectioned(const material_rock_mineral mineral, const Crystall
     const float3 pole = crystal.frame[2];
     const float rise = metal::dot(pole, safe_normalize(metal::cross(at.dx, at.dy)));
     const Dual<2> breaking = along(crystal.along_axis(float3(0.0F, 0.0F, 1.0F)) * (-1.0F / metal::copysign(metal::max(metal::abs(rise), FLT_EPSILON), rise)), at);
-    const Stone_grain cut{mineral.softness, along(crystal.edge, at), distinct ? breaking : Dual<2>(0.0F)};
+    const Stone_grain cut{.softness = mineral.softness, .edge = along(crystal.edge, at), .plane = distinct ? breaking : Dual<2>(0.0F)};
 
+    const Rock_section plain{.surface = rock, .grain = cut, .buried = 0.0F, .phase = crystal.phase, .key = crystal.key};
     const auto lustrous = [&] {
         const float escape = ior - metal::sqrt(ior * ior - 1.0F) + mineral.luster_roughness * mineral.luster_roughness;
         const Facet planes = crystal.facet(metal::normalize(float3(broad.turn, cross.turn, 1.0F)), escape, at);
@@ -325,9 +326,9 @@ static inline auto sectioned(const material_rock_mineral mineral, const Crystall
         const float3 luster = zoned(mineral.luster, cores.y);
         const auto inner = with<&metal_surface_properties::coat, &metal_surface_properties::coat_ior, &metal_surface_properties::coat_roughness, &metal_surface_properties::coat_darkening, &metal_surface_properties::specular, &metal_surface_properties::conductor, &metal_surface_properties::edge, &metal_surface_properties::roughness>(
             rock, float4(1.0F), ior, mineral.gloss, 0.0F, float4(rock.specular.rgb, 0.0F), float4(luster, returned), luster, mineral.luster_roughness);
-        return Rock_section{inner, cut, returned > 0.0F ? planes.plane * mirrored : Dual<2>(0.0F), crystal.phase, crystal.key};
+        return with<&Rock_section::surface, &Rock_section::buried>(plain, inner, returned > 0.0F ? planes.plane * mirrored : Dual<2>(0.0F));
     };
-    return mineral.glance > 0.0F ? lustrous() : Rock_section{rock, cut, 0.0F, crystal.phase, crystal.key};
+    return mineral.glance > 0.0F ? lustrous() : plain;
 }
 
 inline auto material_crystalline::operator()(const Surface_state held) const -> Surface_state {
@@ -336,11 +337,11 @@ inline auto material_crystalline::operator()(const Surface_state held) const -> 
         const Layer lamina = layering(restored(layering, at), Gradings::of(), Gradings::of(foliation)).lamina;
         return Crystal_setting{lamina.normal, Dual<3>(banding * metal::log(metal::max(lamina.grade.x, FLT_EPSILON))), fabric_pole(layering.inclination, layering.azimuth)};
     };
-    const Rock_section bare{held.surface, {0.0F, -INFINITY, 0.0F}, 0.0F, held.constituent, 0U};
+    const Rock_section bare{.surface = held.surface, .grain = {.softness = 0.0F, .edge = -INFINITY, .plane = 0.0F}, .buried = 0.0F, .phase = held.constituent, .key = 0U};
     const Rock_section rock = grown<3, material_crystal_phases>(growth, [&](const uint index) { return phases[index].habit; }, at, banding > 0.0F ? banded() : fabric_setting(growth), bare, [&](const Rock_section before, const Crystallite crystal, const Dual<2> share) {
         const Rock_section next = sectioned(phases[crystal.phase].mineral, crystal, at, held.surface);
         const Rock_section most = share.value > 0.5F ? next : before;
-        return share.value < 1.0F ? Rock_section{phase_mixed(before.surface, next.surface, share.value), most.grain, mix(before.buried, next.buried, share.value), most.phase, most.key} : next;
+        return share.value < 1.0F ? with<&Rock_section::surface, &Rock_section::buried>(most, phase_mixed(before.surface, next.surface, share.value), mix(before.buried, next.buried, share.value)) : next;
     });
     const Surface_state faced = finish.dressed(held.with<&Surface_state::surface, &Surface_state::constituent>(rock.surface, rock.phase), rock.grain);
     return faced.with<&Surface_state::height, &Surface_state::element>(faced.height + rock.buried, held.element ^ rock.key);

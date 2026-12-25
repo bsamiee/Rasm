@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
-using Rasm.Imaging.Color;
+using System.Text;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Materials;
 using Rasm.Imaging.Pixels;
@@ -15,6 +14,7 @@ using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.UI;
+using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Editing;
@@ -69,21 +69,30 @@ public sealed record MaterialCatalog(RhinoDoc Document, Seq<Guid> Selected, Seq<
         => new(identity, new(
             new Tool<MaterialCatalog>("Materials", new Group<MaterialCatalog> {
                 Content = static (snapshot, _, _, query) => snapshot.Targets.Head.ToSeq().Bind(catalog => Offered(query.Value.IfNone(""), snapshot.Format.Culture)),
-            }),
+            }) {
+                Actions = [Row.Run<MaterialCatalog>("Open Design", static catalog => Asked(FileChoice.Open, "Open Design", catalog.Document).Bind(static file => IO.lift(() => Opened(file.To()))).Bind(catalog.Assign))],
+            },
             new Tool<MaterialCatalog>("This File", new Group<MaterialCatalog> { Content = static (snapshot, _, _, _) => snapshot.Targets.Head.ToSeq().Bind(static catalog => catalog.Listed) }),
             new Tool<MaterialCatalog>("Edit", MaterialForm.Steps.Under<MaterialCatalog>(static catalog => catalog.Design, static (catalog, design) => catalog with { Design = Some(design) })) {
                 Shown = static catalog => catalog.Design.IsSome,
+                Actions = [Row.Run<MaterialCatalog>("Save Design", static catalog => IO.lift(catalog.Design.ToFin(Fault.Of(RhinoReason.Missing, nameof(Design)))).Bind(design =>
+                    Asked(FileChoice.Save, "Save Design", catalog.Document).Bind(file => FilePublication.Write(file, stream => IO.lift(() => stream.Write(Encoding.UTF8.GetBytes(design.To())))))))],
             }) {
             Switcher = new Arrangement.Tabs(),
             LivePictures = new() { Concurrency = 1 },
             Dropped = Some<Func<MaterialCatalog, Seq<FileSystemInfo>, Fin<IO<Unit>>>>(static (catalog, files) =>
-                files.Traverse(static file => MaterialDesign.From(File.ReadAllText(file.FullName))).As().Map(designs => designs.IterM(catalog.Assign))),
+                files.Traverse(static file => Opened(file.FullName)).As().Map(designs => designs.IterM(catalog.Assign))),
         }, Of) {
             Clock = clock,
             Observe = static (doc, _) => new ViewConduit {
                 Binding = new ConduitBinding.Bound(doc, [new ViewportSet.Every(ViewTypeFilter.All, Details: true)]), LiveOnly = true, Looks = Some(Looks(doc)),
             }.Enable(new Redraw.AllViews(Deferred: true)),
         };
+
+    private static IO<FilePath> Asked(FileChoice choice, string title, RhinoDoc doc)
+        => new ValueDialog<FilePath>(LocalText.Of(title), ValueKind.File(new FileRules(choice) { Kinds = [("Design", ["json"])] })).Ask(Some(doc));
+
+    private static Fin<MaterialDesign> Opened(string path) => MaterialDesign.From(File.ReadAllText(path));
 
     private static Atom<Seq<ObjectLook>> Looks(RhinoDoc doc) => s_looks.GetValue(doc, static _ => Atom(Seq<ObjectLook>()));
 
@@ -131,17 +140,11 @@ public sealed record MaterialCatalog(RhinoDoc Document, Seq<Guid> Selected, Seq<
            from drawn in unless(File.Exists(file.To()),
                from library in MaterialLibrary.Default
                from picture in library.Pictured(design, side)
-               from encoded in IO.lift(Encoded(picture))
+               from encoded in IO.lift(MaterialTexture.Displayed(picture))
                from written in FilePublication.Write(file, stream => new ImageFile.Raster(encoded, Alpha: true, new RasterCodec.Png(Wide: false)).Write(FileMetadata.Empty, stream), durability: Durability.Atomic)
                select written).As()
            from source in IO.lift(() => ImageSource.Encoded.Validated(SKData.Create(file.To())))
            select (ImageSource)source;
-
-    private static Fin<PixelFrame> Encoded(PixelFrame light) {
-        Vector4[] shown = new Vector4[light.Extent.Width * light.Extent.Height];
-        return light.CopyStraightTo(shown, ColorEncoding.Srgb).Map(_ => new PixelFrame(default, light.Extent, light.Extent, new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb),
-            block => shown.AsSpan().CopyTo(MemoryMarshal.Cast<float, Vector4>(block))));
-    }
 
     // --- [WALL]
 
@@ -174,7 +177,7 @@ public sealed record MaterialCatalog(RhinoDoc Document, Seq<Guid> Selected, Seq<
             commit => from current in Read(doc)
                       from next in IO.lift(() => commit.Change(current))
                       from written in when(next.Design != current.Design, Commits.Commit(doc, commit.Name,
-                          current.Edited.Traverse(material => next.Design.Traverse(design => material.Binding.Change(_ => design)).As()).As())).As()
+                          current.Edited.Traverse(material => next.Design.Traverse(design => material.Binding.Change(_ => design)).As()).As()).Map(static _ => unit)).As()
                       select unit);
 
     private static IO<MaterialCatalog> Read(RhinoDoc doc)

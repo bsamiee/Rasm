@@ -36,7 +36,6 @@ public static class GlyphFonts {
 
 internal static class CoreImageRendering {
     private const int ClusterPasses = 20;
-    private const int MostHysteresisPasses = 20;
 
     private static readonly Option<int> s_clusters = Clusters();
 
@@ -61,7 +60,7 @@ internal static class CoreImageRendering {
                 PaletteSource.Mapped mapped => scope.Image(mapped.Lights),
             }
             let colors = (long)entries.Width * (long)entries.Height
-            from held in IO.lift(Fault.Unless(colors <= (long)Palette_limit.entries, ImagingReason.Range, colors))
+            from held in IO.lift(Fault.Unless(colors <= (long)(dither.Exists(static held => held.GroupLimit.IsSome) ? Palette_limit.cached : Palette_limit.entries), ImagingReason.Range, colors))
             from written in dither.Match(
                 Some: dispatch => scope.Dispatch(dispatch with {
                     WorkUnits = dispatch.WorkUnits + colors * dispatch.Block.Width * dispatch.Block.Height,
@@ -173,7 +172,7 @@ internal static class CoreImageRendering {
     internal static IO<Unit> Canny(Target target, ImageFilter.Canny settings)
         => IO.lift(Fault.Unless(
                 settings.Low is >= 0f and <= 1f && settings.High >= settings.Low && settings.High <= 1f
-                    && settings.Sigma.ForAll(static sigma => sigma is >= 0f and < float.PositiveInfinity) && settings.HysteresisPasses.ForAll(static passes => passes is >= 0 and <= MostHysteresisPasses),
+                    && settings.Sigma.ForAll(static sigma => sigma is >= 0f and <= ImageFilter.Canny.GreatestSigma) && settings.HysteresisPasses.ForAll(static passes => passes is >= 0 and <= ImageFilter.Canny.MostHysteresisPasses),
                 ImagingReason.Range, settings))
             .Bind(_ => Filter(target.Scope, target.Source, target.Destination, long.CreateSaturating(
                 (double)target.Extent.Width * target.Extent.Height * (16d + 12d * settings.Sigma.IfNone(0f) + settings.HysteresisPasses.IfNone(1))), image => {

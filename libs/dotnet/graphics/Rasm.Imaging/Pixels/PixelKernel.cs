@@ -39,7 +39,7 @@ public record PixelKernel {
     public Option<PixelExtent> Group { get; init; }
     public bool SupportsRegions { get; init; }
 
-    public PixelKernel(Assembly library, string entry, ReadOnlyMemory<byte> parameters = default) : this(library, entry, parameters.ToArray()) { }
+    public PixelKernel(Assembly library, string entry, long taps, ReadOnlyMemory<byte> parameters = default) : this(library, entry, parameters.ToArray()) => Taps = taps;
 
     private protected PixelKernel(Assembly library, string entry, byte[] parameters)
         => (Library, Entry, _parameters) = (library, entry, parameters);
@@ -50,6 +50,6 @@ public record PixelKernel {
 }
 
 public sealed record PixelKernel<TParameters> : PixelKernel where TParameters : unmanaged {
-    public PixelKernel(TParameters values)
-        : base(typeof(TParameters).Assembly, DefaultEntry<TParameters>(), MemoryMarshal.AsBytes(new ReadOnlySpan<TParameters>(in values)).ToArray()) { }
+    public PixelKernel(TParameters values, long taps = 1L)
+        : base(typeof(TParameters).Assembly, DefaultEntry<TParameters>(), MemoryMarshal.AsBytes(new ReadOnlySpan<TParameters>(in values)).ToArray()) => Taps = taps;
 }

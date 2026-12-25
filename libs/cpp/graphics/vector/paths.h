@@ -5,8 +5,13 @@
 #include "../shading/primitives.h"
 
 #ifndef __METAL_VERSION__
-#include <math.h>
-#include <simd/simd.h>
+#include <simd/common.h>
+#include <simd/conversion.h>
+#include <simd/geometry.h>
+#include <simd/logic.h>
+#include <simd/matrix.h>
+#include <simd/types.h>
+#include <simd/vector_make.h>
 #include <stdint.h>
 #endif
 
@@ -15,12 +20,14 @@
 enum : uint32_t {
     vector_none = ~0U,
     vector_pixel_steps = 1U << 11U,
-    vector_shape_limit = 1U << 20U,
+    vector_shape_limit = 1U << 17U,
     vector_curve_limit = 1U << 24U,
+    vector_contour_limit = 1U << 19U,
     vector_mask_limit = 1U << 8U,
     vector_dash_limit = 1U << 6U,
     vector_grid_limit = 1U << 12U,
-    vector_tile_segment_limit = 1U << 16U
+    vector_tile_segment_limit = 1U << 16U,
+    vector_ring_limit = 1U << 8U
 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -248,13 +255,13 @@ static inline vector_tile_range vector_tiles_between(const simd_uint2 first, con
     return range;
 }
 
-static inline vector_tile_range vector_tiles_joined(const vector_tile_range a, const vector_tile_range b) {
-    const vector_tile_range joined = vector_tiles_between(simd_min(a.first, b.first), simd_max(a.first + a.extent, b.first + b.extent));
-    return a.extent.x == 0U ? b : b.extent.x == 0U ? a : joined;
+static inline vector_tile_range vector_tiles_joined(const vector_tile_range one, const vector_tile_range other) {
+    const vector_tile_range joined = vector_tiles_between(simd_min(one.first, other.first), simd_max(one.first + one.extent, other.first + other.extent));
+    return one.extent.x == 0U ? other : other.extent.x == 0U ? one : joined;
 }
 
-static inline vector_tile_range vector_tiles_shared(const vector_tile_range a, const vector_tile_range b) {
-    return vector_tiles_between(simd_max(a.first, b.first), simd_min(a.first + a.extent, b.first + b.extent));
+static inline vector_tile_range vector_tiles_shared(const vector_tile_range one, const vector_tile_range other) {
+    return vector_tiles_between(simd_max(one.first, other.first), simd_min(one.first + one.extent, other.first + other.extent));
 }
 
 #pragma clang unsafe_buffer_usage begin

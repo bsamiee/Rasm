@@ -42,8 +42,8 @@ struct Wander {
 
     auto uneven(const int lane) const -> Unevenness { return {shift[lane] / deviation, seen}; }
 
-    auto relief(const int lane, const Surface_location at) const -> Dual<3> {
-        return {shift[lane], float3(rate[0][lane], rate[1][lane], rate[2][lane]), metal::float3x3(0.0F), 0.0F, at.hidden(2.0F * unseen_slope).slope_variance};
+    auto relief(const int lane) const -> Dual<3> {
+        return {shift[lane], float3(rate[0][lane], rate[1][lane], rate[2][lane]), metal::float3x3(0.0F), 0.0F, 3.0F * unseen_slope};
     }
 };
 
@@ -94,7 +94,8 @@ static inline auto wander(const float3 at, const float reach, const float hurst,
     constexpr float crossed = 5.0F / 14.0F;
     constexpr float smooth = 181.0F / 462.0F;
     constexpr float smooth_steepness = 10.0F / 7.0F;
-    const float drawable = metal::min(1.0F + metal::max(metal::log2(reach / finest_relief), 0.0F), float(Most));
+    const float stated = 1.0F + metal::max(metal::log2(reach / finest_relief), 0.0F);
+    const float drawable = metal::min(stated, float(Most));
     const float drawn_octaves = metal::clamp(metal::log2(reach / metal::max(blur, FLT_MIN)), 0.0F, drawable);
     const float2 ratios = metal::exp2(float2(-2.0F * hurst, 2.0F - 2.0F * hurst));
     const float averaged = 2.0F * metal::mix(metal::mix(straight, crossed, ductility), metal::mix(crossed, smooth, ductility), ductility);
@@ -104,7 +105,7 @@ static inline auto wander(const float3 at, const float reach, const float hurst,
         .rate = metal::matrix<float, 3, 4>(0.0F),
         .deviation = metal::sqrt(corner_variance * averaged * averaged * averaged * whole_energy),
         .seen = summed_octaves(ratios.x, drawn_octaves) / whole_energy,
-        .unseen_slope = safe_div(corner_variance * averaged * averaged * steepness * (summed_octaves(ratios.y, drawable) - summed_octaves(ratios.y, drawn_octaves)), reach * reach)};
+        .unseen_slope = safe_div(corner_variance * averaged * averaged * steepness * (summed_octaves(ratios.y, stated) - summed_octaves(ratios.y, drawn_octaves)), reach * reach)};
     return fold(Steps<Most>(metal::ceil(drawn_octaves)), none, [&](const uint octave, const Wander held) {
         const float frequency = metal::exp2(float(octave)) / reach;
         const uint3 words = pcg(uint3(seed, octave, 0U));
@@ -128,7 +129,7 @@ static inline auto wander(const float3 at, const float reach, const float hurst,
 
 template <uint Most = wander_octaves>
 static inline auto broken_face(const material_fracture_walls walls, const Surface_location at, const uint seed) -> Dual<3> {
-    return wander<Most>(at.point, walls.reach, walls.hurst, walls.ductility, at.footprint(), seed).relief(0, at) * walls.amplitude;
+    return wander<Most>(at.point, walls.reach, walls.hurst, walls.ductility, at.footprint(), seed).relief(0) * walls.amplitude;
 }
 
 static inline auto uneven(const float3 at, const float size, const float hurst, const float deviation, const float blur, const uint seed) -> float {

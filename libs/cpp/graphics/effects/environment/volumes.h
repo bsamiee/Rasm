@@ -1,16 +1,19 @@
 #pragma once
 
 #include "../../shading/hash.h"
-#include "../../shading/medium.h"
 #include "../../shading/noise.h"
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 #include "../../shading/projections.h"
 #include "../../shading/transport.h"
+#include "../../shading/visibility.h"
+#ifdef __METAL_VERSION__
+#include "../../shading/medium.h"
+#endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { volume_most_lights = 64, volume_most_shadow_samples = 256 };
+enum { volume_most_lights = 64, volume_most_shadow_samples = 256, volume_most_screen_samples = 16384 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -38,13 +41,17 @@ typedef struct Volume_layer {
     uint32_t lights PARAMETER("1", 0, volume_most_lights, "Lamps bound");
     uint32_t frame MEANING("Index that moves every sample, so frames average");
     float shadow_growth PARAMETER("1", 0.125F, 8.0F, "Exponent of distance over the steps toward a light") USUAL(1.0F, 3.0F);
+    metal_contact_parameters screen MEANING("How surfaces in the picture cut shafts into the light. Equal bias and thickness cut none");
+    float screen_reach PARAMETER("m", 0.0F, 1.0e6F, "Distance over which such a surface throws its shaft");
+    metal_depth_view sunward MEANING("Camera at the sun, for the depth of the scene drawn from there. It cuts shafts by what the picture does not show");
 } Volume_layer;
 
 static_assert(5 * metal_march_most_samples * metal_octaves_limit_count <= metal_march_most_noise && 4 * volume_most_shadow_samples * metal_octaves_limit_count <= metal_march_most_noise);
 static_assert(sizeof(Volume_density) == 176U && alignof(Volume_density) == 8U);
 static_assert(__builtin_offsetof(Volume_density, noise) == 56U && __builtin_offsetof(Volume_density, variation) == 172U);
-static_assert(sizeof(Volume_layer) == 440U && alignof(Volume_layer) == 8U);
+static_assert(sizeof(Volume_layer) == 648U && alignof(Volume_layer) == 8U);
 static_assert(__builtin_offsetof(Volume_layer, march) == 176U && __builtin_offsetof(Volume_layer, view) == 240U && __builtin_offsetof(Volume_layer, reach) == 416U);
+static_assert(__builtin_offsetof(Volume_layer, screen) == 436U && __builtin_offsetof(Volume_layer, sunward) == 472U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -83,13 +90,50 @@ struct Volume {
 struct Volume_budget {
     uint lights;
     uint shadow_samples;
+    uint screen_samples;
 
     static auto within(constant Volume_layer& layer, const uint samples, const bool stored) -> Volume_budget {
         const uint octaves = layer.density.variation != 0.0F ? Steps<metal_octaves_limit_count>(metal::ceil(layer.density.noise.octaves.detail) + 1.0F).count : 1U;
         const uint densities = metal_march_most_noise / (metal::max(Steps<metal_march_most_samples>(samples).count, 1U) * metal::max(octaves, 1U)) - 1U;
         const uint fixed = stored ? 0U : 4U;
         const uint lights = metal::min3(layer.lights, uint(volume_most_lights), (densities - fixed) / 2U);
-        return {lights, metal::clamp(densities / metal::max(2U * lights + fixed, 1U), 1U, metal::max(layer.shadow_samples, 1U))};
+        const uint screen = volume_most_screen_samples / (metal::max(Steps<metal_march_most_samples>(samples).count, 1U) * (lights + 1U));
+        return {lights, metal::clamp(densities / metal::max(2U * lights + fixed, 1U), 1U, metal::max(layer.shadow_samples, 1U)), metal::min(layer.screen.steps, screen)};
+    }
+};
+
+struct Scene_shade {
+    metal_depth_view view;
+    metal_depth_view sunward;
+    metal_contact_parameters contact;
+    float reach;
+    metal::texture2d<float, metal::access::read> surfaces;
+    metal::texture2d<float, metal::access::read> sunlit;
+    uint2 pixel;
+    float draw;
+
+    auto passed(const float3 point, const float3 toward, const float distance) const -> float {
+        const auto read = [&](const uint2 at) { return shading::Blocker{view.depth(surfaces.read(at).r), 1.0F}; };
+        const auto open = [&] { return 1.0F - shading::contact_occlusion(view, texture_extent(surfaces), pixel, contact, draw, point, toward * metal::min(distance, reach), read); };
+        return metal::is_null_texture(surfaces) || contact.thickness <= contact.bias || contact.steps == 0U ? 1.0F : open();
+    }
+
+    auto sunned(const float3 point) const -> float {
+        const auto compared = [&] {
+            const Projected at = camera_pixel(sunward, float4(point, 1.0F));
+            const float2 foot = at.point - 0.5F;
+            const float2 phase = metal::fract(foot);
+            const auto lit = [&](const uint corner) {
+                const uint2 offset(corner & 1U, corner >> 1U);
+                const int2 texel = int2(metal::floor(foot)) + int2(offset);
+                const float2 share = metal::mix(1.0F - phase, phase, float2(offset));
+                const bool inside = metal::all(texel >= 0 && texel < int2(texture_extent(sunlit)));
+                return share.x * share.y * float(!inside || at.depth <= sunward.depth(sunlit.read(uint2(texel)).r) + contact.bias);
+            };
+            const auto summed = [&](const auto... corner) { return (... + lit(corner)); };
+            return present(at.point) ? summed(0U, 1U, 2U, 3U) : 1.0F;
+        };
+        return metal::is_null_texture(sunlit) ? 1.0F : compared();
     }
 };
 

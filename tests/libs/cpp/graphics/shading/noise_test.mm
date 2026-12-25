@@ -264,7 +264,7 @@ TEST_CASE_METHOD(shading::Probes, "Dual operations carry the slope, curvature an
     [&]<std::size_t... At>(std::index_sequence<At...>) { (examined.template operator()<operations[At]>(), ...); }(std::make_index_sequence<operations.size()>{});
 }
 
-TEST_CASE_METHOD(shading::Probes, "Patterns report the slope, mean and variance a pixel holds, and repeat over their period", "[gpu][shading][noise]") {
+TEST_CASE_METHOD(shading::Probes, "Patterns keep the mean, the variance and the energy of their slopes at any distance, and repeat over their period", "[gpu][shading][noise]") {
     constexpr auto patterns = magic_enum::enum_values<shading_pattern_case>();
     constexpr float step = 0x1p-11F;
     constexpr int period = 7;
@@ -281,8 +281,10 @@ TEST_CASE_METHOD(shading::Probes, "Patterns report the slope, mean and variance 
             std::ranges::sort(sorted);
             return sorted[std::size_t(share * double(sorted.size() - 1U))];
         };
-        const double steepness = std::sqrt(averaged([](const auto& item) { return std::pow(double(item.slope.x), 2) + std::pow(double(item.slope.y), 2); }));
+        const auto energy = [](const packed_float2& slope) { return std::pow(double(slope.x), 2) + std::pow(double(slope.y), 2); };
+        const double steepness = std::sqrt(averaged([&](const auto& item) { return energy(item.slope); }));
         CHECK(quantile([](const auto& item) { return std::hypot(double(item.slope.x - item.difference.x), double(item.slope.y - item.difference.y)); }, 0.95) <= 0.02 * steepness);
+        CHECK_THAT(averaged([&](const auto& item) { return energy(item.seen_slope) + double(item.slope_variance); }), Catch::Matchers::WithinRel(steepness * steepness, 0.3));
         CHECK(quantile([](const auto& item) { return std::abs(double(item.tiled - item.shifted)); }, 1.0) <= 1e-3);
         const double mean = averaged([](const auto& item) { return double(item.mean); });
         const double total = averaged([=](const auto& item) { return std::pow(double(item.mean) - mean, 2) + double(item.spread); });

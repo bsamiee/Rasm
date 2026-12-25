@@ -2,15 +2,16 @@
 
 from collections.abc import Callable, Iterable, Mapping
 from enum import IntEnum, StrEnum
-from functools import cached_property, partial, reduce
+from functools import cache, cached_property, partial, reduce
 from itertools import chain, groupby, takewhile
 from keyword import iskeyword
 from operator import getitem, or_
 from pathlib import Path
 import re
 from types import GenericAlias
-from typing import Annotated, Self
+from typing import Annotated, Final, Self
 
+from expression import Error
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -18,6 +19,10 @@ from numpy.typing import NDArray
 
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Case, words
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+SHIPPED: Final = Path(__file__).parent / "shaders" / "materials.metallib"
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -345,6 +350,13 @@ class Listing(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+@cache
+def packaged_listing() -> Outcome[Listing]:
+    """Reads the listing of the shaders this package holds, which Macs with Apple silicon alone have."""
+    path = SHIPPED.with_suffix(".json")
+    return Listing.read((path,)) if path.exists() else Error(Fault.of(Reason.ABSENT, SHIPPED, member="material library, which Macs with Apple silicon alone have"))
+
+
 def found[T](held: Mapping[str, T], name: str, subject: str, /) -> T:
     """Reads an entry by name.
 
@@ -386,4 +398,4 @@ def _folded[T](rows: Iterable[tuple[tuple[str | int, ...], T]], join: Callable[[
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Cavity", "Channel", "Control", "Curvature", "Image", "Listing", "Noise", "Part", "Plane", "Property", "Role", "Stage", "Varying", "found"]
+__all__ = ["SHIPPED", "Cavity", "Channel", "Control", "Curvature", "Image", "Listing", "Noise", "Part", "Plane", "Property", "Role", "Stage", "Varying", "found", "packaged_listing"]

@@ -52,7 +52,7 @@ public sealed record MaterialPreset(string Name, ImmutableDictionary<string, Imm
     public Option<string> Source { get; init; }
     public ImmutableDictionary<string, string> Names { get; init; } = ImmutableDictionary<string, string>.Empty;
 
-    public Option<Arr<double>> Lanes(string path) => Values.TryGetValue(path, out ImmutableArray<double> lanes) ? Some(toArr(lanes)) : None;
+    public Option<Arr<double>> Lanes(string path) => Values.TryGetValue(path, out ImmutableArray<double> lanes) ? Some(toArray(lanes)) : None;
 }
 
 public sealed record MaterialMember(string Path, int Offset, string Part);

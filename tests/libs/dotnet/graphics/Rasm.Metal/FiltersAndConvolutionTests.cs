@@ -166,12 +166,12 @@ public sealed class FiltersAndConvolutionTests {
         PixelExtent extent = PixelExtent.Validated(24, 9).ThrowIfFail();
         Vector4[] impulses = PixelSamples.Create(extent.Width, extent.Height, static p => p.Y is 4 && p.X is 5 or 18 ? Vector4.One : Vector4.UnitW);
         PixelPass map = TextureSamples.Pass([Vector4.UnitW, Vector4.One], PixelExtent.Validated(2, 1).ThrowIfFail());
-        PixelPass filtered = Kuwahara.Quadrants(TextureSamples.Pass(impulses, extent), new VaryingNumber(2f, Coverage: Some(map)));
+        PixelPass filtered = Kuwahara.Sectors(TextureSamples.Pass(impulses, extent), new VaryingNumber(2f, Coverage: Some(map)), 0d, 16f, 0f, 0f).ThrowIfFail();
 
         PixelFrame image = PassEncoder.Rendered(filtered, extent).Run();
 
         Assert.Equal(Vector4.One, image.View.Span[4, 5]);
-        Assert.Equal(1f / 9f, image.View.Span[4, 18].X, 1e-5f);
+        Assert.InRange(image.View.Span[4, 18].X, 0f, 0.5f);
     }
 
     [Fact]

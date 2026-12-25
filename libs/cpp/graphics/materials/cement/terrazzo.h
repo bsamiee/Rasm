@@ -68,7 +68,7 @@ inline auto material_terrazzo::operator()(const Surface_state held) const -> Sur
 #define GRID(side, strip) {.size = {(side) - (strip), (side) - (strip)}, .joint = {strip, strip}, .cell = material_cell_stack, .cut = {1.0F, 1.0F, 1.0F}, .tolerance = {.reach = 0.1F, .span = 1.0F}, .edge = material_edge_square, .turns = 1U}
 #define GROUND(depth) {.cut = depth, .hold_spread = 0.02F}
 #define PINHOLES(amount) {.grading = {.sieves = {{.opening = 0.0012F, .passing = 1.0F}, {.opening = 0.0008F, .passing = 0.6F}, {.opening = 0.0005F, .passing = 0.3F}, {.opening = 0.0003F, .passing = 0.1F}}, .finest = 0.0002F}, .shape = material_particle_shape_bubble, .volume = amount, .patch = 0.08F, .segregation = 0.7F, .seed = 5U}
-#define BRASS {.color = {0.9097F, 0.7783F, 0.4228F, 1.0F}, .roughness = 0.12F, .ior = 1.5F, .metalness = 1.0F}
+#define BRASS {.color = {0.9097F, 0.7783F, 0.4228F}, .roughness = 0.12F, .ior = 1.5F, .metalness = 1.0F}
 #define CEMENT(red, green, blue) .binder = {.color = {red, green, blue}, .roughness = 0.12F, .ior = 1.52F}, .mottling = 0.06F, .mottle = 0.12F, .wear = 0.00001F
 #define RESIN(red, green, blue) .binder = {.color = {red, green, blue}, .roughness = 0.03F, .ior = 1.55F}, .mottling = 0.03F, .mottle = 0.2F, .strip = BRASS
 

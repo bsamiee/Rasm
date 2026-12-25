@@ -100,9 +100,9 @@ struct Scatter_lattice {
 };
 
 struct Scatter_band {
-    float4 axes;
-    int4 cells;
     Scatter_lattice lattice;
+    Cell_window<2> window;
+    float2 target;
     float slope;
     float across;
     float reach;
@@ -110,18 +110,18 @@ struct Scatter_band {
     uint width;
     uint count;
 
-    static auto of(const Scatter_lattice lattice, const float4 axes, const int4 cells, const float reach, const bool major_x = false, const float slope = 0.0F, const float across = INFINITY) -> Scatter_band {
-        const uint2 extent = uint2(metal::clamp(cells.yw - cells.xz + 1, 0, int(metal_scatter_cells)));
-        const uint width = metal::min(extent.y, Steps<metal_scatter_cells>(2.0F * across + 2.0F).count);
-        return {axes, cells, lattice, slope, across, reach, major_x, width, lattice.share > 0.0F ? extent.x * width : 0U};
+    static auto of(const Scatter_lattice lattice, const float2 at, const int2 first, const int2 last, const float reach, const bool major_x = true, const float slope = 0.0F, const float across = INFINITY) -> Scatter_band {
+        const auto window = Cell_window<2>::between(major_x ? first : first.yx, major_x ? last : last.yx, metal_scatter_cells);
+        const float2 target = (at - lattice.origin) / lattice.cell - 0.5F;
+        const uint width = metal::min(window.extent.y, Steps<metal_scatter_cells>(2.0F * across + 2.0F).count);
+        return {lattice, window, major_x ? target : target.yx, slope, across, reach, major_x, width, lattice.share > 0.0F ? window.extent.x * width : 0U};
     }
 
     auto cell(const uint index) const -> int2 {
         const int2 step = cell_at(index, uint2(width, metal_scatter_cells));
-        const int column = cells.x + step.y;
-        const float2 target = (axes.zw - axes.xy) / lattice.cell - 0.5F;
+        const int column = window.low.x + step.y;
         const float low = metal::ceil(metal::nextafter(metal::fma(float(column) - target.x, slope, target.y) - across, -INFINITY));
-        const int2 found(column, metal::max(cells.z, int(metal::max(low, float(cells.z)))) + step.x);
+        const int2 found(column, metal::max(window.low.y, int(metal::max(low, float(window.low.y)))) + step.x);
         return major_x ? found : found.yx;
     }
 };
@@ -445,27 +445,25 @@ template <typename T, typename Read, typename Paint, typename Near = Scatter_eve
 }
 
 [[gnu::always_inline]] static inline auto scatter_window(
-    const Scatter_lattice lattice, const float2 at, const float4 bounds, const float jitter, const float2 axis, const float width, const float reach) -> Scatter_band {
+    const Scatter_lattice lattice, const float2 at, const float2 low, const float2 high, const float jitter, const float2 axis, const float width, const float reach) -> Scatter_band {
     const float2 point = (at - lattice.origin) / lattice.cell - 0.5F;
     const float margin = 0.5F * jitter + lattice.margin / lattice.cell;
-    const int2 first = int2(metal::ceil(metal::nextafter(point + bounds.xy / lattice.cell - margin, float2(-INFINITY))));
-    const int2 last = int2(metal::floor(metal::nextafter(point + bounds.zw / lattice.cell + margin, float2(INFINITY))));
-    const bool oriented = metal::any(axis != 0.0F);
-    const bool major_x = metal::abs(axis.x) > metal::abs(axis.y);
-    const float2 major = major_x ? axis : axis.yx;
-    const float4 axes = float4(lattice.origin, at);
-    const int4 cells(first.x, last.x, first.y, last.y);
-    const float across = width / lattice.cell + margin * (metal::abs(axis.x) + metal::abs(axis.y));
-    const float4 framed = major_x ? axes : axes.yxwz;
-    const int4 spanned = major_x ? cells : cells.zwxy;
-    return oriented ? Scatter_band::of(lattice, framed, spanned, reach, major_x, major.y / major.x, across / metal::abs(major.x)) : Scatter_band::of(lattice, framed, spanned, reach, major_x);
+    const int2 first = int2(metal::ceil(metal::nextafter(point + low / lattice.cell - margin, float2(-INFINITY))));
+    const int2 last = int2(metal::floor(metal::nextafter(point + high / lattice.cell + margin, float2(INFINITY))));
+    const auto swept = [&] {
+        const bool major_x = metal::abs(axis.x) > metal::abs(axis.y);
+        const float2 major = major_x ? axis : axis.yx;
+        const float across = width / lattice.cell + margin * (metal::abs(axis.x) + metal::abs(axis.y));
+        return Scatter_band::of(lattice, at, first, last, reach, major_x, major.y / major.x, across / metal::abs(major.x));
+    };
+    return metal::any(axis != 0.0F) ? swept() : Scatter_band::of(lattice, at, first, last, reach);
 }
 
 template <typename Reach>
 [[gnu::always_inline]] static inline auto scatter_window(const Scatter_population drawn, const Scatter_lattice lattice, const float2 at, const Reach reach, const float finest) -> Scatter_band {
     const float2 most = scatter_attribute_bound(drawn, lattice);
     const float spread = reach(metal::max(most.x, finest), most.y, lattice);
-    return scatter_window(lattice, at, float4(-spread, -spread, spread, spread), drawn.jitter, float2(0.0F), 0.0F, spread);
+    return scatter_window(lattice, at, float2(-spread), float2(spread), drawn.jitter, float2(0.0F), 0.0F, spread);
 }
 
 template <typename T, typename Read, typename Plan, typename Paint, typename Near = Scatter_everywhere>
@@ -558,8 +556,9 @@ struct Cluster {
         const float near = (reach + lattice.margin) / slimmest();
         const float width = metal::min(near * stretch(metal::max(radius - near, 0.0F)), enclosed(radius) + enclosed(radius + near)) + 0.5F * jitter * lattice.cell;
         const float2 even = place * stretch(radius);
-        const int4 cells(int2(metal::floor((metal::max(even - width, -1.0F) - lattice.origin) / lattice.cell)), int2(metal::floor((metal::min(even + width, 1.0F) - lattice.origin) / lattice.cell)));
-        return Scatter_band::of(lattice, float4(lattice.origin, at), radius > 1.0F + near ? int4(0, -1, 0, -1) : cells.xzyw, reach, true);
+        const int2 first = int2(metal::floor((metal::max(even - width, -1.0F) - lattice.origin) / lattice.cell));
+        const int2 last = int2(metal::floor((metal::min(even + width, 1.0F) - lattice.origin) / lattice.cell));
+        return Scatter_band::of(lattice, at, first, radius > 1.0F + near ? first - 1 : last, reach);
     }
 };
 
@@ -638,8 +637,7 @@ template <uint Most = metal_scatter_visits, typename T, typename Reach, typename
         const Scatter_lattice lattice = scatter_lattice(field.scatter, scatter_start(field.scatter) + int(held.stratum));
         const float reached = spread_at(lattice);
         const float2 swept = sweep(lattice);
-        const float4 bounds(metal::min(swept, 0.0F) - reached, metal::max(swept, 0.0F) + reached);
-        const auto window = [&](const Scatter_lattice lit) { return scatter_window(lit, view.at, bounds, field.jitter, safe_normalize(swept), reached, reached); };
+        const auto window = [&](const Scatter_lattice lit) { return scatter_window(lit, view.at, metal::min(swept, 0.0F) - reached, metal::max(swept, 0.0F) + reached, field.jitter, safe_normalize(swept), reached, reached); };
         return opened(with<&Population_cursor::stratum>(held, held.stratum + 1U), lattice, dense / (lattice.cell * lattice.cell), Cluster{}, window);
     };
     const auto gathered = [&](const Population_cursor held) __attribute__((always_inline)) {

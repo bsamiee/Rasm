@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using CommunityToolkit.HighPerformance;
 using Metal;
+using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
@@ -36,9 +37,9 @@ internal static class QuantizationKernels {
             Left: thresholds => Parameters.Of(bind => record(Screened(thresholds, period, bind)))
                 .Called(operation, thresholds is ThresholdMap.Mask ? new ThresholdMap.BlueNoise() : thresholds),
             Right: diffusion => {
-                int rows = int.Min(diffusion.Weights.Height, (int)Dither_tile.rows);
-                int columns = int.Min(diffusion.Weights.Width, (int)Dither_tile.span);
-                return Parameters.Of(bind => record(new() { weights = bind(Texels(diffusion, diffusion.Weights)), offset = diffusion.Offset })).Called(operation, diffusion) with {
+                (int rows, int columns) = (diffusion.Weights.Height, diffusion.Weights.Width);
+                return Parameters.Of(bind => record(new() { weights = bind(Fault.Unless(diffusion.Weights.Length <= (long)Palette_limit.weights && diffusion.Weights.Height <= (int)Dither_tile.rows && diffusion.Weights.Width <= (int)Dither_tile.span,
+                    ImagingReason.Range, (diffusion.Weights.Height, diffusion.Weights.Width)).Bind(_ => Texels(diffusion, diffusion.Weights))), offset = diffusion.Offset })).Called(operation, diffusion) with {
                     GroupLimit = Some(new MTLSize((nint)Dither_tile.rows, 1, 1)),
                     Block = ((int)Dither_tile.width, (int)Dither_tile.height),
                     ThreadgroupMemory = Some((nuint)(rows * (int)Dither_tile.span * Unsafe.SizeOf<Vector3>())),

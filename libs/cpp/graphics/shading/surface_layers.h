@@ -316,6 +316,19 @@ struct Base_lobes {
         return view.z > 0.0F && light.z != 0.0F ? lit() : Scattered{};
     }
 
+    template <typename Surroundings>
+    auto lit(const Surroundings around) const -> float3 {
+        const auto arriving = [&](const Hazy_facets facets, const float3 toward) { return facets.over([&](const Microfacets lobe) { return around.reflected(frame * toward, metal::sqrt(lobe.alpha())); }); };
+        const auto mirror = [&] { return mixed(retroreflection, [&] { return arriving(substance.facets, returning()); }, [&] { return arriving(substance.facets, view); }); };
+        const auto beyond = [&] {
+            const float bend = 0.5F * (1.0F - 1.0F / substance.index);
+            const float3 bent = metal::refract(-view, float3(0.0F, 0.0F, 1.0F), 1.0F / substance.index);
+            return mixed(substance.walled, [&] { return arriving(substance.facets.scaled(bend * bend), bent); }, [&] { return arriving(substance.wall_facets(), -view); });
+        };
+        const float3 spread = outgoing.upward * around.irradiance(normal()) + (metal::any(outgoing.downward > 0.0F) ? outgoing.downward * around.irradiance(-normal()) : float3(0.0F));
+        return M_1_PI_F * spread + outgoing.mirrored * mirror() + (metal::any(outgoing.passed > 0.0F) ? outgoing.passed * beyond() : float3(0.0F));
+    }
+
     auto sample(const float3 random) const -> float3 {
         const Choice above = chosen(random.x, safe_div(rec709_luma(outgoing.mirrored), rec709_luma(outgoing.glossy())));
         const auto mirror = [&] {
@@ -422,14 +435,35 @@ struct Trap {
     }
 };
 
+template <typename Lobe, typename Surroundings>
+struct Covered_surroundings {
+    Surroundings around;
+    Layer<Lobe> top;
+    float index;
+    float3 outward;
+
+    auto reflected(const float3 direction, const float roughness) const -> float3 {
+        const float slope = metal::dot(direction, top.frame[2]);
+        const auto leaving = [&] {
+            const float cosine = refraction_cosine(slope, 1.0F / index);
+            const float freed = 1.0F - top.lobe.trapped(roughness * roughness, cosine);
+            return freed * top.passed(index, cosine) * around.reflected(refracted(direction, top.frame[2], 1.0F / index), metal::min(roughness * metal::sqrt(index), 1.0F));
+        };
+        return slope > 0.0F ? leaving() : around.reflected(direction, roughness);
+    }
+
+    auto irradiance(const float3 normal) const -> float3 { return metal::select(float3(1.0F), outward, bool3(metal::dot(normal, top.frame[2]) > 0.0F)) * around.irradiance(normal); }
+};
+
 template <typename Lobe, typename Below>
 struct Over_lobes {
     Layer<Lobe> top;
     metal::array<Below, Lobe::media> below;
     float3 view;
     float coverage;
-    float mirrored;
+    Energy own;
     float3 through;
+    float3 outward;
     Sheet repeated;
     Trap trap;
     Energy mean;
@@ -450,10 +484,10 @@ struct Over_lobes {
         const float3 inside = refracted(light, top.frame[2], index);
         const float measure = safe_div(cosine, index * index * metal::dot(inside, top.frame[2]), 1.0F);
         const float3 crossing = above ? top.lobe.entered(cosine) * top.passed(index, cosine) : float3(1.0F);
-        const auto reflected = [&]() -> Scattered {
-            const Scattered own = top.lobe.evaluate(view * top.frame, light * top.frame, radius);
-            const float3 returned = M_1_PI_F * cosine * trap.held(top.lobe, below[0], cosine) * crossing * repeated.reflected;
-            return {coverage * top.underside * own.value + returned, mirrored * own.density};
+        const auto returned = [&]() -> Scattered {
+            const Scattered reflected = top.lobe.evaluate(view * top.frame, light * top.frame, radius);
+            const float3 repeating = M_1_PI_F * cosine * trap.held(top.lobe, below[0], cosine) * crossing * repeated.reflected;
+            return {coverage * top.underside * reflected.value + repeating, rec709_luma(own.mirrored) * reflected.density};
         };
         const auto passed = [&](const uint medium, const Scattered sum) {
             const float bends = float(medium == 0U);
@@ -465,13 +499,28 @@ struct Over_lobes {
             };
             return metal::any(share > 0.0F) ? seen() : sum;
         };
-        return fold(Steps<uint(Lobe::media)>(), above ? reflected() : Scattered{.value = M_1_PI_F * metal::abs(cosine) * repeated.transmitted}, passed);
+        return fold(Steps<uint(Lobe::media)>(), above ? returned() : Scattered{.value = M_1_PI_F * metal::abs(cosine) * repeated.transmitted}, passed);
+    }
+
+    template <typename Surroundings>
+    auto lit(const Surroundings around) const -> float3 {
+        const auto covered = [&] {
+            const float3 spread = own.upward * around.irradiance(top.frame[2]) + (metal::any(own.downward > 0.0F) ? own.downward * around.irradiance(-top.frame[2]) : float3(0.0F));
+            const float3 passed = M_1_PI_F * spread + through * below[0].lit(Covered_surroundings<Lobe, Surroundings>{around, top, trap.index, outward});
+            if constexpr (Lobe::mirrors == 1U) {
+                return passed + own.mirrored * around.reflected(metal::reflect(-view, top.frame[2]), metal::sqrt(top.lobe.facets.alpha()));
+            } else {
+                return passed;
+            }
+        };
+        return (coverage > 0.0F ? covered() : float3(0.0F)) + (coverage < 1.0F ? (1.0F - coverage) * below[Lobe::media - 1U].lit(around) : float3(0.0F));
     }
 
     auto sample(const float3 random) const -> float3 {
         const float glossy = rec709_luma(outgoing.glossy());
-        const Choice own = chosen(random.x, safe_div(mirrored, glossy));
-        const Choice covered = chosen(own.rest, safe_div(rec709_luma(reaching(0U, through, coverage) * below[0].outgoing.glossy()), glossy - mirrored));
+        const float mirrored = rec709_luma(own.mirrored);
+        const Choice mirror = chosen(random.x, safe_div(mirrored, glossy));
+        const Choice covered = chosen(mirror.rest, safe_div(rec709_luma(reaching(0U, through, coverage) * below[0].outgoing.glossy()), glossy - mirrored));
         const auto leaving = [&] {
             const uint medium = uint(!covered.first) * (Lobe::media - 1U);
             const float3 inside = below[medium].sample(float3(covered.rest, random.yz));
@@ -480,7 +529,7 @@ struct Over_lobes {
             return float(refraction_cosine(slope, rarity) > 0.0F) * refracted(inside, top.frame[2], rarity);
         };
         if constexpr (Lobe::mirrors == 1U) {
-            return own.first ? top.frame * top.lobe.facets.reflection(view * top.frame, random.yz) : leaving();
+            return mirror.first ? top.frame * top.lobe.facets.reflection(view * top.frame, random.yz) : leaving();
         } else {
             return leaving();
         }
@@ -537,8 +586,9 @@ struct Over<Layer<Lobe>, Below> {
                 .below = seen,
                 .view = passage.view,
                 .coverage = coverage,
-                .mirrored = rec709_luma(own.mirrored),
+                .own = own + repeated * Sheet{leaving, float3(1.0F)},
                 .through = through,
+                .outward = outward,
                 .repeated = {repeated.upward / (trap.mean * open), repeated.downward},
                 .trap = trap,
                 .mean = layer.own(coverage * (1.0F - crossing), passage.variance) + base * first + exchanged(inward * trap.mean, leaving),
@@ -602,6 +652,11 @@ struct Response {
 
     auto sample(const float3 random) const -> Sampled {
         return sample(random, [&](const float3 light) { return evaluate(light); });
+    }
+
+    template <typename Surroundings>
+    auto lit(const Surroundings around) const -> float3 {
+        return lobes.lit(around);
     }
 
     template <uint Taps = 16U, typename Radiance, typename Sequence>

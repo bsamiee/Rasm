@@ -1,9 +1,9 @@
 #pragma once
 
-#include "medium.h"
 #include "parameter.h"
 #include "primitives.h"
 #ifdef __METAL_VERSION__
+#include "medium.h"
 #include "projections.h"
 #endif
 

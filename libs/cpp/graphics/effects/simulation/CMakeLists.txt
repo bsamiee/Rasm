@@ -16,7 +16,7 @@ file(GLOB implementations CONFIGURE_DEPENDS "*.mm")
 add_library(${PROJECT_NAME} SHARED ${implementations})
 target_sources(
     ${PROJECT_NAME}
-    PUBLIC FILE_SET HEADERS BASE_DIRS ../../.. FILES ${interface} ../environment/fire.h ../../scheduling/pace.h
+    PUBLIC FILE_SET HEADERS BASE_DIRS ../../.. FILES ${interface} ../environment/clouds.h ../environment/fire.h ../environment/sky.h ../environment/volumes.h ../../scheduling/pace.h
     PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../../.. FILES ${private_headers}
 )
 target_link_libraries(${PROJECT_NAME} PUBLIC rasm-effects-layouts PRIVATE rasm-scheduling)
@@ -27,7 +27,7 @@ target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal)
 
 target_metallib(
     ${PROJECT_NAME}
-    SOURCES combustion.metal fluids.metal neighbor_grid.metal ocean.metal particles.metal picture.metal potential.metal pressure.metal waves.metal ../environment/fire.metal
+    SOURCES combustion.metal fluids.metal neighbor_grid.metal ocean.metal particles.metal picture.metal potential.metal pressure.metal waves.metal ../environment/clouds.metal ../environment/fire.metal ../environment/sky.metal ../environment/volumes.metal
     INCLUDE_TARGETS rasm-effects-layouts
 )
 

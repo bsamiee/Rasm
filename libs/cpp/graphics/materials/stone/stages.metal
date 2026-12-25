@@ -2,6 +2,7 @@
 #include "graphics/materials/stone/banded.h"
 #include "graphics/materials/stone/crystalline.h"
 #include "graphics/materials/stone/finish.h"
+#include "graphics/materials/stone/rubble.h"
 #include "graphics/materials/stone/veined.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -15,3 +16,4 @@ MATERIAL_STAGE(material_stone_finish);
 MATERIAL_STAGE(material_ground);
 MATERIAL_STAGE(material_flecks);
 MATERIAL_STAGE(material_veined);
+MATERIAL_STAGE(material_rubble);

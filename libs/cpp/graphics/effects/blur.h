@@ -27,14 +27,6 @@ typedef enum shader_blur_edge : uint32_t { shader_blur_edge_transparent = 0U, sh
 
 // --- [BLURS]
 
-typedef struct shader_gaussian_blur {
-    simd_float2 direction;
-    float radius;
-    float sigma;
-    float taps;
-    shader_blur_edge edge;
-} shader_gaussian_blur;
-
 typedef struct shader_kawase_blur {
     float radius;
     float stages;
@@ -44,6 +36,8 @@ typedef struct shader_kawase_blur {
 
 typedef struct shader_field_blur {
     shader_varying radius;
+    simd_float2 direction MEANING("Axis one of two passes blurs along, zero to blur a disc in one pass");
+    float deviation PARAMETER(parameter_unit_one, 0.01F, INFINITY, "Standard deviation as a share of the radius") USUAL(0.3F, 0.5F);
     float taps;
     shader_blur_edge edge;
 } shader_field_blur;
@@ -76,9 +70,8 @@ typedef struct shader_bokeh_blur {
     float taps;
 } shader_bokeh_blur;
 
-static_assert(sizeof(shader_gaussian_blur) == 24U && alignof(shader_gaussian_blur) == 8U);
 static_assert(sizeof(shader_kawase_blur) == 16U && alignof(shader_kawase_blur) == 4U);
-static_assert(sizeof(shader_field_blur) == 80U && alignof(shader_field_blur) == 16U);
+static_assert(sizeof(shader_field_blur) == 96U && alignof(shader_field_blur) == 16U);
 static_assert(sizeof(shader_backdrop_blur) == 20U && alignof(shader_backdrop_blur) == 4U);
 static_assert(sizeof(shader_directional_blur) == 48U && alignof(shader_directional_blur) == 8U);
 static_assert(__builtin_offsetof(shader_directional_blur, zoom) == 16U && __builtin_offsetof(shader_directional_blur, edge) == 44U);
@@ -161,7 +154,6 @@ constexpr constant float least_blur = 0.25F;
 constexpr constant float least_dispersion = 0.2F;
 constexpr constant float level_deviation = 16.0F;
 constexpr constant float kawase_reach = 0.45F;
-constexpr constant float field_deviation = 0.5F;
 
 // --- [SAMPLING]
 
@@ -255,18 +247,23 @@ static inline auto blur_tint(const float4 color, const shader_backdrop_blur back
 // --- [PICTURES]
 
 template <typename Picture>
-static inline auto blurred(const shader_gaussian_blur record, const Picture picture) {
-    return picture.resolved(record.radius >= least_blur, [&] {
-        const Blur_footprint footprint{picture.position(), record.radius, record.taps, record.sigma};
-        return metal::all(record.direction == 0.0F) ? picture.soft(record.radius, record.sigma / record.radius, record.taps, record.edge)
-                                                    : blur_gaussian(picture.taps(record.edge), footprint, Blur_axis{record.direction, picture.step(record.direction), picture.stride()});
+static inline auto smoothed(const Picture picture, const Blur_footprint footprint, const float2 direction, const shader_blur_edge edge) {
+    return picture.resolved(footprint.radius >= least_blur, [&] {
+        return metal::all(direction == 0.0F) ? picture.soft(footprint.radius, footprint.sigma / footprint.radius, footprint.taps, edge)
+                                             : blur_gaussian(picture.taps(edge), footprint, Blur_axis{direction, picture.step(direction), picture.stride()});
     });
 }
 
 template <typename Picture>
 static inline auto blurred(const shader_field_blur record, const Picture picture) {
     const float radius = metal::abs(picture.measured(record.radius));
-    return picture.resolved(radius >= least_blur, [&] { return picture.soft(radius, field_deviation, record.taps, record.edge); });
+    return picture.resolved(radius >= least_blur, [&] {
+        const auto along = [&] {
+            const Blur_axis axis{record.direction, picture.step(record.direction), picture.stride()};
+            return blur_gaussian(picture.taps(record.edge), Blur_footprint{picture.position(), radius, record.taps, record.deviation * radius}, axis);
+        };
+        return present(record.direction) ? along() : picture.soft(radius, record.deviation, record.taps, record.edge);
+    });
 }
 
 template <typename Picture>

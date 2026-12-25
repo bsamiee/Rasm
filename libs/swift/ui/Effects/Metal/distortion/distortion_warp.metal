@@ -120,7 +120,7 @@ struct Emboss {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-INSTANTIATE_IMAGE_EFFECT("warp", SwiftUI::Layer, Warp);
+INSTANTIATE_EFFECT("warp", SwiftUI::Layer, Warp);
 INSTANTIATE_IMAGE_EFFECT("displacement", SwiftUI::Layer, Displacement);
 INSTANTIATE_IMAGE_EFFECT("ripple", SwiftUI::Layer, Ripple);
 INSTANTIATE_IMAGE_EFFECT("emboss", SwiftUI::Layer, Emboss);

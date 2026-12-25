@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../aggregates/matrix.h"
 #include "../aggregates/minerals.h"
 #include "../layouts/joints.h"
 #include "../layouts/units.h"
@@ -122,22 +123,14 @@ static inline auto line_noise(const Dual<2> place, const uint field) -> Dual<2> 
     return place.mapped(seen * noise.w, seen * noise.x);
 }
 
-struct Patches {
-    float share;
-    float contrast;
-    float reach;
-    float hurst;
-
-    auto operator()(const Wander field, const uint lane, const float pixel) const -> float {
-        const auto bordered = [&] {
-            constexpr float softest = 0.2F;
-            const float blend = softest * (1.0F - contrast) * (1.0F - contrast);
-            const float hidden = metal::powr(metal::min(pixel / reach, 1.0F), 2.0F * hurst);
-            return 1.0F - normal_survival((normal_quantile(share) * metal::sqrt(1.0F + blend) + field.standard()[lane]) * metal::rsqrt(blend + hidden + FLT_EPSILON));
-        };
-        return share > 0.0F && share < 1.0F ? bordered() : share;
-    }
-};
+static inline auto patched(const Unevenness field, const float share, const float contrast) -> float {
+    const auto bordered = [&] {
+        constexpr float softest = 0.2F;
+        const float blend = softest * (1.0F - contrast) * (1.0F - contrast);
+        return normal_survival(-(normal_quantile(share) * metal::sqrt(1.0F + blend) + field.standard) * metal::rsqrt(blend + 1.0F - field.seen + FLT_EPSILON));
+    };
+    return share > 0.0F && share < 1.0F ? bordered() : share;
+}
 
 // --- [CASTING]
 
@@ -152,11 +145,10 @@ inline auto material_paste::operator()(const Surface_state held) const -> Surfac
     constexpr float porous = 0.5F;
     const Surface_location at = held.site * float3(1.0F, 1.0F / stretch, 1.0F);
     const Wander clouds = wander(at.point, cloud, hurst, 1.0F, at.footprint(), seed);
-    const auto patched = [&](const float mean, const uint lane) { return Patches{.share = mean, .contrast = contrast, .reach = cloud, .hurst = hurst}(clouds, lane, at.footprint()); };
-    const float share = patched(shaded, 0U);
-    const float milk = laitance * patched(laitance, 1U);
+    const float share = patched(clouds.uneven(0), shaded, contrast);
+    const float milk = laitance * patched(clouds.uneven(1), laitance, contrast);
     const Dual<2> speck = flour + relief > 0.0F ? ruggedness(held.site, grain * coarsest, persistence, branch(seed, 1U)) : Dual<2>();
-    const float3 tone = metal::mix(float3(cement.color), float3(shade), share) * metal::exp(flour * speck.value + mottling * clouds.shift.z * share);
+    const float3 tone = metal::mix(float3(cement.color), float3(shade), share) * (uneven(speck)(flour) * clouds.uneven(2)(mottling * share));
     const auto skin = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(
         recolored(surfaced(cement), metal::mix(tone, metal::sqrt(tone), bleached * milk)), metal::saturate(cement.roughness * (1.0F - densified * share) + powdered * milk), porous);
     return held.with<&Surface_state::surface, &Surface_state::constituent>(skin, 0U).raised(speck * relief);
@@ -321,7 +313,7 @@ inline auto material_dressing::operator()(const Surface_state held) const -> Sur
     const auto struck = [&](const Surface_location place) -> Struck {
         constexpr float hurst = 0.5F;
         constexpr float ragged = 0.8F;
-        const auto worn = [&] { return Patches{.share = share, .contrast = ragged, .reach = patch, .hurst = hurst}(wander(place.point, patch, hurst, 1.0F, place.footprint(), branch(seed, 1U)), 0U, place.footprint()); };
+        const auto worn = [&] { return patched(wander(place.point, patch, hurst, 1.0F, place.footprint(), branch(seed, 1U)).uneven(0), share, ragged); };
         const float bare = share > 0.0F && share < 1.0F ? worn() : share;
         const Dual<2> blow = relief > 0.0F ? ruggedness(place, pitch, persistence, seed) * relief : Dual<2>();
         return {bare, blow, min(blow - depth, 0.0F) * bare};

@@ -7,7 +7,7 @@
 
 typedef struct ROLE(finish, 0.1F) material_sequins {
     packed_float3 color COLOR("Color of the disc, the metal behind a clear one, linear Rec.709");
-    float metal PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the disc that mirrors as metal, plain plastic at 0");
+    float metallic PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the disc that mirrors as metal, plain plastic at 0");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the disc") USUAL(0.05F, 0.4F);
     float film PARAMETER(parameter_unit_meter, 0.0F, 0.00001F, "Thickness of a film that gives colors changing with the view, 0 for none") USUAL(0.0F, 0.0000006F);
     float film_ior PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Refractive index of that film");
@@ -28,7 +28,7 @@ typedef struct ROLE(finish, 0.1F) material_sequins {
 
 #include "../../shading/dual.h"
 #include "../../shading/noise.h"
-#include "../../shading/procedural.h"
+#include "../../shading/gradient_noise.h"
 #include "../structure/strands.h"
 
 struct Sequin {
@@ -69,17 +69,17 @@ inline auto material_sequins::operator()(const Surface_state held) const -> Surf
             return facets > 0U ? u * metal::cos(middle) + v * metal::sin(middle) : reach;
         };
         const auto lying = [&]() -> Sequin {
-            const Dual<2> rise = u * (lean * draw.x) + v * (overlap + lean * draw.y) + (cup != 0.0F ? walled() * cup : Dual<2>(0.0F)) + thickness;
+            const Dual<2> rise = u * (lean * draw.x) + v * (lean * draw.y - overlap) + (cup != 0.0F ? walled() * cup : Dual<2>(0.0F)) + thickness;
             return {rise, cover, row, key};
         };
         return cover > 0.0F && row > over.order ? lying() : over;
     });
-    const float2 filled = M_PI_F * radius * radius * (1.0F - hole * hole) / (pitch.x * pitch.y);
-    const float cover = metal::mix(1.0F - metal::exp(-filled.x), top.cover, seen);
+    const float filled = M_PI_F * radius * radius * (1.0F - hole * hole) / (pitch.x * pitch.y);
+    const float cover = metal::mix(1.0F - metal::exp(-filled), top.cover, seen);
     const float hidden = 2.0F * lean * lean + cup * cup;
     const float tone = metal::exp(shade * seen * normal_quantile(unit_draws(pcg(top.key))).x);
     const auto plain = dielectric_surface(metal::saturate(float3(color) * tone), roughness);
-    const auto disc = with<&metal_surface_properties::conductor, &metal_surface_properties::film_weight, &metal_surface_properties::film_thickness, &metal_surface_properties::film_ior>(plain, float4(plain.base.rgb, metal), float(film > 0.0F), film, film_ior);
+    const auto disc = with<&metal_surface_properties::conductor, &metal_surface_properties::film_weight, &metal_surface_properties::film_thickness, &metal_surface_properties::film_ior>(plain, float4(plain.base.rgb, metallic), float(film > 0.0F), film, film_ior);
     const Dual<2> leaned(top.rise.value * seen, top.rise.slope * seen, top.rise.curvature * seen, 0.0F, (1.0F - seen * seen) * hidden * 0.5F * (metal::length_squared(at.dx) + metal::length_squared(at.dy)));
     const Surface_state sewn = held.replaced(disc, cover, held.constituent + 1U).raised(leaned * cover);
     return sewn.with<&Surface_state::element>(cover > 0.5F ? top.key.x : held.element);
@@ -89,7 +89,7 @@ inline auto material_sequins::operator()(const Surface_state held) const -> Surf
 
 // --- [PRESETS] -------------------------------------------------------------------------
 
-PRESET material_sequins material_sequins_gold = {.color = {0.94F, 0.66F, 0.28F}, .metal = 1.0F, .roughness = 0.16F, .film_ior = 1.5F, .radius = 0.0025F, .pitch = {0.0046F, 0.0026F}, .hole = 0.16F, .seat = 0.6F, .lean = 0.09F, .shade = 0.06F, .thickness = 0.0001F, .seed = 1U};
-PRESET material_sequins material_sequins_cupped = {.color = {0.78F, 0.8F, 0.82F}, .metal = 1.0F, .roughness = 0.12F, .film_ior = 1.5F, .radius = 0.003F, .pitch = {0.0062F, 0.0054F}, .hole = 0.18F, .cup = 0.32F, .facets = 12U, .lean = 0.07F, .shade = 0.05F, .thickness = 0.0001F, .seed = 2U};
-PRESET material_sequins material_sequins_iridescent = {.color = {0.9F, 0.9F, 0.92F}, .metal = 0.35F, .roughness = 0.1F, .film = 0.00000038F, .film_ior = 1.6F, .radius = 0.0025F, .pitch = {0.0046F, 0.0026F}, .hole = 0.16F, .seat = 0.6F, .lean = 0.12F, .thickness = 0.0001F, .seed = 3U};
+PRESET material_sequins material_sequins_gold = {.color = {0.94F, 0.66F, 0.28F}, .metallic = 1.0F, .roughness = 0.16F, .film_ior = 1.5F, .radius = 0.0025F, .pitch = {0.0046F, 0.0026F}, .hole = 0.16F, .seat = 0.6F, .lean = 0.09F, .shade = 0.06F, .thickness = 0.0001F, .seed = 1U};
+PRESET material_sequins material_sequins_cupped = {.color = {0.78F, 0.8F, 0.82F}, .metallic = 1.0F, .roughness = 0.12F, .film_ior = 1.5F, .radius = 0.003F, .pitch = {0.0062F, 0.0054F}, .hole = 0.18F, .cup = 0.32F, .facets = 12U, .lean = 0.07F, .shade = 0.05F, .thickness = 0.0001F, .seed = 2U};
+PRESET material_sequins material_sequins_iridescent = {.color = {0.9F, 0.9F, 0.92F}, .metallic = 0.35F, .roughness = 0.1F, .film = 0.00000038F, .film_ior = 1.6F, .radius = 0.0025F, .pitch = {0.0046F, 0.0026F}, .hole = 0.16F, .seat = 0.6F, .lean = 0.12F, .thickness = 0.0001F, .seed = 3U};
 PRESET material_sequins material_sequins_paillette = {.color = {0.02F, 0.02F, 0.022F}, .roughness = 0.08F, .film_ior = 1.5F, .radius = 0.009F, .pitch = {0.0165F, 0.0105F}, .hole = 0.1F, .seat = 0.82F, .lean = 0.12F, .thickness = 0.00018F, .seed = 4U};

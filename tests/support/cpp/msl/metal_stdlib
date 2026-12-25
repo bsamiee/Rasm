@@ -22,9 +22,6 @@
 #define threadgroup_imageblock
 #define object_data
 #define ray_data
-#define kernel
-#define vertex
-#define fragment
 #define coherent(...)
 
 #define M_PI_F 3.14159265358979323846F

@@ -7,20 +7,17 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Relief_exposure {
-    Relief_domain domain;
     float radius PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance within which relief shades a point") USUAL(0.001F, 0.1F);
     uint32_t slices PARAMETER(parameter_unit_one, 1, relief_slices, "Directions the horizon is traced along, 4 for a draft and 12 for a final") USUAL(4, 12);
     uint32_t steps PARAMETER(parameter_unit_one, 2, relief_steps, "Samples along each direction, 6 for a draft and 8 to 16 for a final") USUAL(6, 16);
 } Relief_exposure;
 
 typedef struct Relief_curvature {
-    Relief_domain domain;
     float radius PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Radius of the disc the surface is averaged over before it is measured") USUAL(0.0005F, 0.02F);
 } Relief_curvature;
 
-static_assert(sizeof(Relief_exposure) == 28U && alignof(Relief_exposure) == 4U);
-static_assert(sizeof(Relief_curvature) == 20U && alignof(Relief_curvature) == 4U);
-static_assert(__builtin_offsetof(Relief_exposure, radius) == 16U && __builtin_offsetof(Relief_curvature, radius) == 16U);
+static_assert(sizeof(Relief_exposure) == 12U && alignof(Relief_exposure) == 4U);
+static_assert(sizeof(Relief_curvature) == 4U && alignof(Relief_curvature) == 4U);
 
 #ifdef __METAL_VERSION__
 
@@ -58,23 +55,28 @@ static inline auto sky_exposure(const float2 slope, const uint slices, const Hor
     return present(sky) ? float4(safe_normalize(bent), metal::saturate(sky.w)) : float4(0.0F, 0.0F, 1.0F, 1.0F);
 }
 
-static inline auto horizon_slope(
-    const metal::texture2d<float, metal::access::sample> heights, const Relief_exposure settings, const float2 at, const float height, const float2 along, const float tangent) -> float {
+static inline auto horizon_slope(const metal::texture2d<float, metal::access::sample> heights,
+    const Relief_domain domain,
+    const Relief_exposure settings,
+    const float2 at,
+    const float height,
+    const float2 along,
+    const float tangent) -> float {
     struct Horizon {
         float slope;
         float octave;
     };
 
-    const float2 texel_size = settings.domain.texel_size;
+    const float2 texel_size = domain.texel_size;
     const float spacing = metal::sqrt(texel_size.x * texel_size.y);
     const float2 ray = along * spacing / texel_size;
-    const float reach = metal::min(texels(settings.domain, settings.radius), float(relief_side));
+    const float reach = metal::min(texels(domain, settings.radius), float(relief_side));
     const Steps<relief_steps> steps(reach >= 1.0F ? settings.steps : 0U);
     const float pace = metal::log2(reach) / float(metal::max(steps.count, 2U) - 1U);
     const float breadth = metal::log2(M_LN2_F * pace);
     const auto steeper = [&](const Horizon held, const float octave, const float halvings) {
         const float distance = metal::fast::exp2(octave);
-        const float rise = domain_sample(heights, settings.domain, at + distance * ray, metal::max(0.0F, octave + breadth - halvings)).r - height;
+        const float rise = domain_sample(heights, domain, at + distance * ray, metal::max(0.0F, octave + breadth - halvings)).r - height;
         const float slope = rise / (distance * spacing);
         return slope > held.slope ? Horizon{slope, octave} : held;
     };

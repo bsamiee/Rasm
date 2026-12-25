@@ -50,10 +50,17 @@ template <typename Read>
 
 template <typename Read>
 [[gnu::always_inline]] inline auto convolved(const Convolution_edges record, const Read read, const Weights weights) -> float4 {
-    const auto strongest = [&](const uint filter, const float3 held) {
-        return edge_folded(held, convolved(record.window, read, weights + ulong(filter) * record.window.width * record.window.height).rgb, record.response.strongest);
+    struct Responses {
+        float3 sum;
+        float3 held;
     };
-    return edge_resolved(fold(Steps<uint(convolution_filter_limit)>(record.count), float3(0.0F), strongest), record.response);
+    const uint taps = record.window.width * record.window.height;
+    const auto responded = [&](const uint index, const Responses state) {
+        const uint tap = index % taps;
+        const float3 sum = metal::fma(read(uint2(tap % record.window.width, tap / record.window.width)).rgb, float3(weights[index]), state.sum);
+        return tap + 1U < taps ? Responses{sum, state.held} : Responses{float3(0.0F), edge_folded(state.held, sum, record.response.strongest)};
+    };
+    return edge_resolved(fold(Steps<uint(convolution_tap_limit)>(record.count * taps), Responses{float3(0.0F), float3(0.0F)}, responded).held, record.response);
 }
 
 // --- [TILES]

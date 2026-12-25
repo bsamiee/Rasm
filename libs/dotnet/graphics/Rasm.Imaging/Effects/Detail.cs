@@ -94,20 +94,7 @@ public sealed record Sharpen(float Sharpness = 0.5f) : IEffect<Sharpen>, IDomain
     }
 }
 
-public closed record Painterly : IEffect<Painterly>, IDomains<Painterly> {
-    public sealed record Classic : Painterly {
-        [Description("Integrate fractional borders of the brush footprint")]
-        public bool Fractional { get; init; }
-    }
-
-    public sealed record Anisotropic(float Sharpness = 8f, float Eccentricity = 1f) : Painterly {
-        public ShortSideLength Uniformity { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(10d));
-
-        [Description("Relief of brush strokes drawn along the flow of the picture, in stops of reflected light")]
-        [Range(0d, 4d)]
-        public float Impasto { get; init; } = 0.5f;
-    }
-
+public sealed record Painterly : IEffect<Painterly>, IDomains<Painterly> {
     public static Seq<DomainRule<Painterly>> Domains { get; } = [
         DomainRule.Of(static (Painterly state) => state.Size.Value, static _ => Scale.Free with { Usual = Some((0.004d, 0.035d)) }),
     ];
@@ -125,15 +112,30 @@ public closed record Painterly : IEffect<Painterly>, IDomains<Painterly> {
     [Range(0d, 1d)]
     public float CanvasRelief { get; init; }
 
+    [Description("Power by which the calmest side of the brush outweighs the others")]
+    [Range(0d, 64d)]
+    public float Sharpness { get; init; } = 8f;
+
+    [Description("Stretch of the brush along the form, 0 for a round one")]
+    [Range(-0.9d, 4d)]
+    public float Eccentricity { get; init; } = 1f;
+
+    [Description("Length over which the form is averaged")]
+    public ShortSideLength Uniformity { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(10d));
+
+    [Description("Relief of brush strokes drawn along the flow of the picture, in stops of reflected light")]
+    [Range(0d, 4d)]
+    public float Impasto { get; init; } = 0.5f;
+
     public ShortSideLength CanvasPitch { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(8d));
 
     public CanvasWeave Weave { get; init; } = new();
 
-    public static Painterly Default { get; } = new Anisotropic();
+    public static Painterly Default { get; } = new();
 
     public static Seq<EffectLook<Painterly>> Looks { get; } = [
-        new(nameof(Anisotropic), Default),
-        new(nameof(Classic), new Classic()),
+        new("Anisotropic", Default),
+        new("Classic", Default with { Sharpness = 16f, Eccentricity = 0f, Uniformity = ShortSideLength.Create(0f), Impasto = 0f }),
         new("Canvas", Default with { StrokeHold = 0.25f, CanvasRelief = 0.12f }),
     ];
 
@@ -144,10 +146,7 @@ public closed record Painterly : IEffect<Painterly>, IDomains<Painterly> {
            from finish in this is { StrokeHold: 0f, CanvasRelief: 0f }
                ? Option<KuwaharaFinish>.None
                : KuwaharaFinish.Validated(StrokeHold, EdgeBand, CanvasRelief, (float)CanvasPitch.Pixels(context.Extent), Weave).Map(Some)
-           from pass in this switch {
-               Classic classic => Kuwahara.Quadrants(input, radius, finish, classic.Fractional),
-               Anisotropic brush => Kuwahara.Sectors(input, radius, brush.Uniformity.Pixels(context.Extent) / 3d, brush.Sharpness, brush.Eccentricity, brush.Impasto, finish),
-           }
+           from pass in Kuwahara.Sectors(input, radius, Uniformity.Pixels(context.Extent) / 3d, Sharpness, Eccentricity, Impasto, finish)
            select ReferenceEquals(pass, input) ? Option<EffectResult>.None : Some<EffectResult>(pass);
 }
 
@@ -160,7 +159,7 @@ public sealed record EdgeDetect : IEffect<EdgeDetect> {
     public float LowThreshold { get; init; } = new ImageFilter.Canny().Low;
     [Range(0d, 1d)]
     public float HighThreshold { get; init; } = new ImageFilter.Canny().High;
-    [Range(0, 20)]
+    [Range(0, ImageFilter.Canny.MostHysteresisPasses)]
     public Option<int> HysteresisPasses { get; init; }
     public bool Perceptual { get; init; }
 

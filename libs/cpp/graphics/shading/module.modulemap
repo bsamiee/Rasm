@@ -16,6 +16,7 @@ module ShadingLayout {
     header "hash.h"
     header "lights.h"
     header "lines.h"
+    header "measured_colors.h"
     header "medium.h"
     header "neural_network.h"
     header "neural_texture.h"

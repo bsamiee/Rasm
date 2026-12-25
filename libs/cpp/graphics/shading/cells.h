@@ -1,7 +1,8 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-#include "procedural.h"
+#include "gradient_noise.h"
+#include "numerics/iteration.h"
 #include "random/draws.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -136,10 +137,10 @@ struct Cells {
 
 template <int L>
 struct Cell_site {
+    uint4 words;
     metal::vec<int, L> cell;
     metal::vec<int, L> offset;
     metal::vec<float, L> from;
-    uint4 words;
     float weight;
     float order;
 };
@@ -190,7 +191,7 @@ struct Cellular {
         const metal::vec<float, L> placed = lanes_of<L, float>([&](const int axis) { return axis < Rank ? 0.5F + cells.jitter * (draw[axis] - 0.5F) : 0.0F; });
         const metal::vec<float, L> from = metal::vec<float, L>(offset) + placed - lattice.local;
         const float drawn = cells.weight > 0.0F ? cells.weight * unit_draws(pcg(words)).x : 0.0F;
-        return {cell, offset, from, words, drawn, order(from, words) - drawn};
+        return {words, cell, offset, from, drawn, order(from, words) - drawn};
     }
 
     auto reach(const float level) const -> float {
@@ -209,13 +210,12 @@ struct Cellular {
         const float margin = 0.5F * (1.0F - cells.jitter);
         const auto low = ranked(metal::vec<int, L>(metal::ceil(around - radius - 1.0F + margin)));
         const auto high = ranked(metal::vec<int, L>(metal::floor(around + radius - margin)));
-        const auto count = metal::vec<uint, L>(metal::clamp(high - low + 1, 0, int(widest)));
-        const auto stride = [&](const int axis) { return unrolled<0, Rank>(1U, [&](const int before, const uint held) { return before < axis ? held * count[before] : held; }); };
+        const auto window = Cell_window<L>::between(low, high, widest);
         const auto outer = [&](const uint index, const T held) {
-            const auto offset = lanes_of<L, int>([&](const int axis) { return low[axis] + int(index / stride(axis) % count[axis]); });
+            const auto offset = window[index];
             return metal::all(metal::abs(offset - middle) <= 1) ? held : step(held, offset);
         };
-        return metal::any(low < middle - 1 || high > middle + 1) ? fold(Steps<most>(stride(Rank)), inner, outer) : inner;
+        return metal::any(low < middle - 1 || high > middle + 1) ? fold(Steps<most>(window.count()), inner, outer) : inner;
     }
 
     // --- [DISTANCES]
@@ -387,7 +387,7 @@ auto Cells<Norm>::operator()(const At at) const -> Cellular<Norm, At> {
         Cell_site<L> other;
     };
 
-    const Cell_site<L> none{metal::vec<int, L>(0), metal::vec<int, L>(0), metal::vec<float, L>(0.0F), uint4(0U), 0.0F, INFINITY};
+    const Cell_site<L> none{uint4(0U), metal::vec<int, L>(0), metal::vec<int, L>(0), metal::vec<float, L>(0.0F), 0.0F, INFINITY};
     const Cellular<Norm, At> start{*this, at, Lattice<At::rank>::at(at.at.value(), at.period), none, none};
     const Nearest found = start.searched(start.lattice.local, Nearest{none, none}, [&](const Nearest held, const metal::vec<int, L> offset) {
         const auto met = start.site(offset);

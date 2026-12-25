@@ -31,6 +31,8 @@ Tags:
           - { Name: coat_slope, SwiftName: coatSlope }
           - { Name: coat_slope_variance, SwiftName: coatSlopeVariance }
           - { Name: edge_distance, SwiftName: edgeDistance }
+    - { Name: material_knot, SwiftName: MaterialKnot }
+    - { Name: material_curve, SwiftName: MaterialCurve }
     - { Name: material_field, SwiftName: MaterialField }
     - { Name: material_varying, SwiftName: MaterialVarying }
     - { Name: material_case, SwiftName: MaterialCase }
@@ -57,14 +59,12 @@ Tags:
           - { Name: varying_count, SwiftName: varyingCount }
     - { Name: material_graph, SwiftName: MaterialGraph }
     - { Name: material_domain, SwiftName: MaterialDomain }
-    - Name: material_environment
-      SwiftName: MaterialEnvironment
-      Fields:
-          - { Name: weathering_steps, SwiftName: weatheringSteps }
-          - { Name: sky_radius, SwiftName: skyRadius }
-          - { Name: curvature_radius, SwiftName: curvatureRadius }
-          - { Name: sky_slices, SwiftName: skySlices }
-          - { Name: sky_steps, SwiftName: skySteps }
+    - { Name: material_environment, SwiftName: MaterialEnvironment }
+    - { Name: material_given, SwiftName: MaterialGiven }
+    - { Name: material_passes, SwiftName: MaterialPasses }
+    - { Name: material_grouping, SwiftName: MaterialGrouping }
+    - { Name: material_outline, SwiftName: MaterialOutline }
+    - { Name: material_wash, SwiftName: MaterialWash }
     - { Name: material_plane, SwiftName: MaterialPlane }
     - Name: material_bake
       SwiftName: MaterialBake
@@ -160,6 +160,7 @@ Tags:
     - Name: material_fracture_filling
       SwiftName: MaterialFractureFilling
       Fields:
+          - { Name: alteration_strength, SwiftName: alterationStrength }
           - { Name: core_share, SwiftName: coreShare }
           - { Name: margin_width, SwiftName: marginWidth }
           - { Name: margin_spread, SwiftName: marginSpread }
@@ -209,6 +210,7 @@ Tags:
     - { Name: material_years, SwiftName: MaterialYears }
     - { Name: material_layering, SwiftName: MaterialLayering }
     - { Name: material_medium, SwiftName: MaterialMedium }
+    - { Name: material_swell, SwiftName: MaterialSwell }
     - { Name: material_figure, SwiftName: MaterialFigure }
     - { Name: material_face, SwiftName: MaterialFace }
     - { Name: material_zoning, SwiftName: MaterialZoning }
@@ -319,6 +321,7 @@ Tags:
     - { Name: material_mottling, SwiftName: MaterialMottling }
     - { Name: material_inclusion, SwiftName: MaterialInclusion }
     - { Name: material_cleft, SwiftName: MaterialCleft }
+    - { Name: material_grain, SwiftName: MaterialGrain }
     - { Name: material_porosity, SwiftName: MaterialPorosity }
     - { Name: material_banded, SwiftName: MaterialBanded }
     - { Name: material_filling, SwiftName: MaterialFilling }
@@ -784,6 +787,7 @@ Globals:
     - { Name: material_banded_stone_travertine_noce, SwiftName: MaterialBandedStone.travertineNoce }
     - { Name: material_banded_stone_travertine_giallo, SwiftName: MaterialBandedStone.travertineGiallo }
     - { Name: material_banded_stone_travertine_classico, SwiftName: MaterialBandedStone.travertineClassico }
+    - { Name: material_banded_stone_limestone_oolitic, SwiftName: MaterialBandedStone.limestoneOolitic }
     - { Name: material_banded_stone_onyx, SwiftName: MaterialBandedStone.onyx }
     - { Name: material_banded_stone_onyx_amber, SwiftName: MaterialBandedStone.onyxAmber }
     - { Name: material_banded_stone_travertine_navona, SwiftName: MaterialBandedStone.travertineNavona }
@@ -812,6 +816,9 @@ Globals:
     - { Name: material_veined_calacatta_gold, SwiftName: MaterialVeined.calacattaGold }
     - { Name: material_veined_calacatta_viola, SwiftName: MaterialVeined.calacattaViola }
     - { Name: material_veined_arabescato, SwiftName: MaterialVeined.arabescato }
+    - { Name: material_veined_thassos, SwiftName: MaterialVeined.thassos }
+    - { Name: material_veined_volakas, SwiftName: MaterialVeined.volakas }
+    - { Name: material_veined_crema_marfil, SwiftName: MaterialVeined.cremaMarfil }
     - { Name: material_veined_nero_marquina, SwiftName: MaterialVeined.neroMarquina }
     - { Name: material_veined_nero_saint_laurent, SwiftName: MaterialVeined.neroSaintLaurent }
     - { Name: material_veined_portoro, SwiftName: MaterialVeined.portoro }

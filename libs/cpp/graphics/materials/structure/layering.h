@@ -63,6 +63,9 @@ typedef struct material_layering {
 #include "../../shading/noise.h"
 #include "../../shading/surface_location.h"
 
+constexpr constant float2 laguerre_nodes = 2.0F + float2(-M_SQRT2_F, M_SQRT2_F);
+constexpr constant float2 laguerre_weights = 0.25F * float2(2.0F + M_SQRT2_F, 2.0F - M_SQRT2_F);
+
 struct Gradings {
     float4 contrast;
     float4 coherence;
@@ -158,8 +161,8 @@ static inline auto unfolded(const material_fold wave, const Strata_point held, c
             const auto cusped = [&] { return (noise_deviation * metal::sqrt(M_2_PI_F) - at.magnitude(level)) * metal::copysign(metal::rsqrt(1.0F - M_2_PI_F), cuspation); };
             return cuspation != 0.0F ? mix(level, cusped(), metal::abs(cuspation)) : level;
         });
-        const Cascade cascade{{float(steps.count) - 1.0F, wave.roughness, lacunarity}, {metal_fractal_code_fbm, 0.0F, 0.0F}, 0.0F, 0.0F, math_golden_angle};
-        const Dual<3> swell = crests.octaves(cascade)(place) * (wave.amplitude * octave_weight(steps, wave.roughness));
+        const Octaves<> octaves{.spectrum = {.detail = float(steps.count) - 1.0F, .roughness = wave.roughness, .lacunarity = lacunarity}, .turn = math_golden_angle};
+        const Dual<3> swell = crests.octaves(octaves)(place) * (wave.amplitude * octave_weight(steps, wave.roughness));
         const auto zoned = [&] {
             const float still = noise_deviation * normal_quantile(wave.calm);
             return swell * gradient_noise(field).scaled(1.0F / lacunarity).shaped(smooth_step(still, still + noise_deviation))(place);
@@ -246,7 +249,7 @@ static inline auto grouped(const material_rhythm sequence, const Gradings gradin
         const float resolved = shown(body.value);
         return Layer_group{.base = select(held.base, contact, upper),
             .roof = select(contact, held.roof, upper),
-            .grade = held.grade * (1.0F + resolved * enriched * (lower - mean)),
+            .grade = metal::max(held.grade * (1.0F + resolved * enriched * (lower - mean)), 0.0F),
             .unseen = held.unseen - mineral * (resolved * resolved * (1.0F - gain * gain * change.variance)),
             .resolved = resolved,
             .index = 2 * held.index + int(upper),

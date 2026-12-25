@@ -22,6 +22,7 @@ typedef struct ROLE(substance, 0.3F) material_culm {
     float thinning PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of them missing at the inner face of the wall") USUAL(0.4F, 0.8F);
     float hollow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a strand its open vessels take") USUAL(0.05F, 0.3F);
     float node_spacing PARAMETER(parameter_unit_meter, 0.0F, 2.0F, "Distance from one node to the next, 0 for a stalk without") USUAL(0.1F, 0.4F);
+    float node_stray PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Farthest a node stands from an even distance, in distances") USUAL(0.05F, 0.3F);
     float node_width PARAMETER(parameter_unit_meter, 0.0001F, 0.1F, "Width of a node along the stalk") USUAL(0.002F, 0.01F);
     float node_rise PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Height the skin swells at a node") USUAL(0.0F, 0.002F);
     float node_sway PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Distance the strands stray sideways as they cross it") USUAL(0.0005F, 0.004F);
@@ -41,13 +42,13 @@ inline auto material_culm::operator()(const Surface_state held) const -> Surface
     const auto crossed = [&]() -> Dual<2> {
         const float level = at.point.x / node_spacing;
         const float number = metal::rint(level);
-        const float stray = 0.15F * (2.0F * unit_draws(int4(int(number), 1, 0, 0), stalk).x - 1.0F);
+        const float stray = node_stray * (2.0F * unit_draws(int4(int(number), 1, 0, 0), stalk).x - 1.0F);
         const Dual<2> beyond = (axis(0) - (number + stray) * node_spacing) * (2.0F / node_width);
         return exp(-(beyond * beyond));
     };
-    const Dual<2> node = node_spacing > 0.0F ? crossed() : Dual<2>(0.0F);
+    const Dual<2> crossing = node_spacing > 0.0F ? crossed() : Dual<2>(0.0F);
     const float2 sway = node_sway * (2.0F * unit_draws(int4(int2(metal::floor(at.point.yz / metal::max(node_width, FLT_MIN))), 2, 0), stalk).xy - 1.0F);
-    const Grain_point grain{length(axis(1), axis(2)), axis(0), axis(1) + node * sway.x, axis(2) + node * sway.y};
+    const Grain_point grain{length(axis(1), axis(2)), axis(0), axis(1) + crossing * sway.x, axis(2) + crossing * sway.y};
     const Dual<2> bundle = ruggedness(grain.location(), float3(fibers.length, fibers.bundle, fibers.bundle), fibers.persistence, branch(stalk, 3U));
 
     const float full = metal::length(grain.section());
@@ -64,7 +65,7 @@ inline auto material_culm::operator()(const Surface_state held) const -> Surface
     const float piece = fibers.variety * triangular_quantile(unit_draws(int4(as_type<int>(held.element), 0, 0, 0), seed).x);
     const float shade = metal::exp(piece + cloud + fibers.contrast * bundle.value);
     const auto toned = [&](const float3 color) { return deep_reflectance(absorption_ratio(color) * shade, float3(1.0F)); };
-    const float3 tissue = metal::mix(toned(float3(ground)), toned(float3(node)), node.value);
+    const float3 tissue = metal::mix(toned(float3(ground)), toned(float3(node)), crossing.value);
     const float open = share * hollow;
     const float mouth = lumen_mouth(metal::length(facing), 1.0F);
     const float dive = metal::abs(normal.x);
@@ -75,8 +76,8 @@ inline auto material_culm::operator()(const Surface_state held) const -> Surface
     const auto lumen = with<&metal_surface_properties::base, &metal_surface_properties::specular, &metal_surface_properties::roughness>(
         face, float4(lumen_light(toned(float3(strand)), mouth), 1.0F), float4(face.specular.rgb, face.specular.a * mouth), 1.0F);
     const auto finished = phase_mixed(roughened(face, walls * walls * (1.0F - dive) * float3(climb * climb, climb.x * climb.y), at), lumen, open);
-    const Dual<2> relief = node * node_rise + bundle * (fibers.swelling * (1.0F - share)) - cut.depth * (hollow * float(share > 0.0F));
-    return held.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores>(finished, uint(node.value > 0.5F ? material_stalk_node : material_stalk_internode), open).raised(relief);
+    const Dual<2> relief = crossing * node_rise + bundle * (fibers.swelling * (1.0F - share)) - cut.depth * (hollow * float(share > 0.0F));
+    return held.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores>(finished, uint(crossing.value > 0.5F ? material_stalk_node : material_stalk_internode), open).raised(relief);
 }
 
 #endif
@@ -85,13 +86,13 @@ inline auto material_culm::operator()(const Surface_state held) const -> Surface
 
 PRESET material_fibers material_fibers_bamboo = {.bundle = 0.0004F, .length = 0.05F, .persistence = 0.6F, .contrast = 0.05F, .swelling = 0.000008F, .roughness = 0.38F, .diffuse_roughness = 0.35F, .slope = 0.2F, .luster = 0.4F, .variety = 0.1F, .clouding = 0.05F, .cloud = 0.03F, .cloud_length = 6.0F};
 PRESET material_culm material_culm_moso MEANING("Phyllostachys edulis, bleached. Strands crowd toward the skin") = {
-    .ground = {0.74F, 0.56F, 0.33F}, .strand = {0.52F, 0.32F, 0.15F}, .node = {0.50F, 0.31F, 0.15F}, .fibers = material_fibers_bamboo, .radius = 0.05F, .wall = 0.011F, .size = 0.0005F, .spread = 0.4F, .disorder = 0.22F, .crowding = 2.6F, .thinning = 0.72F, .hollow = 0.15F, .node_spacing = 0.27F, .node_width = 0.005F, .node_rise = 0.0F, .node_sway = 0.0015F, .seed = 1U};
+    .ground = {0.74F, 0.56F, 0.33F}, .strand = {0.52F, 0.32F, 0.15F}, .node = {0.50F, 0.31F, 0.15F}, .fibers = material_fibers_bamboo, .radius = 0.05F, .wall = 0.011F, .size = 0.0005F, .spread = 0.4F, .disorder = 0.22F, .crowding = 2.6F, .thinning = 0.72F, .hollow = 0.15F, .node_spacing = 0.27F, .node_stray = 0.15F, .node_width = 0.005F, .node_sway = 0.0015F, .seed = 1U};
 PRESET material_culm material_culm_carbonized MEANING("Phyllostachys edulis, steamed until its sugars brown") = {
-    .ground = {0.42F, 0.24F, 0.105F}, .strand = {0.25F, 0.12F, 0.045F}, .node = {0.22F, 0.105F, 0.04F}, .fibers = material_fibers_bamboo, .radius = 0.05F, .wall = 0.011F, .size = 0.0005F, .spread = 0.4F, .disorder = 0.22F, .crowding = 2.6F, .thinning = 0.72F, .hollow = 0.15F, .node_spacing = 0.27F, .node_width = 0.005F, .node_sway = 0.0015F, .seed = 2U};
+    .ground = {0.42F, 0.24F, 0.105F}, .strand = {0.25F, 0.12F, 0.045F}, .node = {0.22F, 0.105F, 0.04F}, .fibers = material_fibers_bamboo, .radius = 0.05F, .wall = 0.011F, .size = 0.0005F, .spread = 0.4F, .disorder = 0.22F, .crowding = 2.6F, .thinning = 0.72F, .hollow = 0.15F, .node_spacing = 0.27F, .node_stray = 0.15F, .node_width = 0.005F, .node_sway = 0.0015F, .seed = 2U};
 PRESET material_culm material_culm_rattan MEANING("Calamus manan, peeled, a solid stalk with even strands") = {
-    .ground = {0.68F, 0.50F, 0.28F}, .strand = {0.45F, 0.28F, 0.13F}, .node = {0.42F, 0.26F, 0.12F}, .fibers = material_fibers_bamboo, .radius = 0.015F, .wall = 0.015F, .size = 0.0004F, .spread = 0.2F, .disorder = 0.25F, .crowding = 2.0F, .thinning = 0.3F, .hollow = 0.4F, .node_spacing = 0.3F, .node_width = 0.004F, .node_sway = 0.0005F, .seed = 3U};
+    .ground = {0.68F, 0.50F, 0.28F}, .strand = {0.45F, 0.28F, 0.13F}, .node = {0.42F, 0.26F, 0.12F}, .fibers = material_fibers_bamboo, .radius = 0.015F, .wall = 0.015F, .size = 0.0004F, .spread = 0.2F, .disorder = 0.25F, .crowding = 2.0F, .thinning = 0.3F, .hollow = 0.4F, .node_spacing = 0.3F, .node_stray = 0.15F, .node_width = 0.004F, .node_sway = 0.0005F, .seed = 3U};
 PRESET material_culm material_culm_palm MEANING("Cocos nucifera, outer wood, dark strands in pale ground") = {
     .ground = {0.55F, 0.36F, 0.20F}, .strand = {0.12F, 0.05F, 0.022F}, .node = {0.55F, 0.36F, 0.20F}, .fibers = material_fibers_bamboo, .radius = 0.15F, .wall = 0.12F, .size = 0.0009F, .spread = 0.5F, .disorder = 0.28F, .crowding = 0.45F, .thinning = 0.75F, .hollow = 0.12F, .node_width = 0.004F, .seed = 4U};
 
-PRESET material_sawing material_sawing_strip MEANING("Strip split from the wall of a stalk of 100 mm") = {.distance = 0.045F, .stem_scatter = 5.0F, .face_scatter = 0.0F, .pith_scatter = 0.006F, .turn_scatter = 6.2832F, .seed = 5U};
+PRESET material_sawing material_sawing_strip MEANING("Strip split from the wall of a stalk of 100 mm") = {.distance = 0.045F, .stem_scatter = 5.0F, .pith_scatter = 0.006F, .turn_scatter = 6.2832F, .seed = 5U};
 PRESET material_sawing material_sawing_strip_edge MEANING("Edge of such a strip") = {.distance = 0.045F, .angle = 1.5708F, .stem_scatter = 5.0F, .pith_scatter = 0.004F, .turn_scatter = 6.2832F, .seed = 5U};

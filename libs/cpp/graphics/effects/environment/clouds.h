@@ -1,13 +1,13 @@
 #pragma once
 
 #include "../../shading/hash.h"
-#include "../../shading/medium.h"
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
-#include "../../shading/projections.h"
 #include "../../shading/transport.h"
-#include "sky.h"
 #ifdef __METAL_VERSION__
+#include "../../shading/medium.h"
+#include "../../shading/projections.h"
+#include "sky.h"
 #include "../../shading/fields.h"
 #include "../../shading/gradient_noise.h"
 #include "../../shading/procedural.h"
@@ -69,7 +69,7 @@ typedef struct metal_cloud_parameters {
 typedef struct metal_cloud_layer {
     metal_cloud_parameters cloud;
     metal_march_parameters march;
-    packed_float2 travel MEANING("Meters the wind has carried the cloud along x and z");
+    packed_float2 travel MEANING("Meters from the eye to the origin of the cloud along x and z, which wind and a moving camera change");
     float diameter PARAMETER("m", 1.5e-6F, 50.0e-6F, "Width of a drop. Large ones narrow the silver rim") USUAL(8.0e-6F, 30.0e-6F);
     float reach PARAMETER("m", 1.0F, 1.0e6F, "Farthest distance drawn") USUAL(20000.0F, 150000.0F);
     uint32_t shadow_steps PARAMETER("1", 1, cloud_most_shadow_steps, "Steps through the whole cloud toward the light, for the stored depths") USUAL(12, 32);

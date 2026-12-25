@@ -183,6 +183,7 @@ struct Winding_counts {
 struct Shape_outlines {
     static constexpr constant uint shallowest = 5U;
     static constexpr constant uint deepest = 8U;
+    static constexpr constant uint crowded = 1U << 13U;
 
     constant vector_view& view;
     const device vector_shape* shapes;
@@ -218,8 +219,20 @@ struct Shape_outlines {
         return counts.within(int(metal::floor(winding.mean))) ? winding.area(rule) : counts.filled(rule).area();
     }
 
+    auto winding(const vector_tile tile, const float2 pixel) const -> Pixel_winding {
+        return over_segments(tile, Pixel_winding{float(tile.backdrop), 0U, 0U, 0U, float2(0.0F), float2(0.0F)}, [&](const vector_segment segment, const Pixel_winding held) {
+            return held.with(Pixel_segment(segment, pixel));
+        });
+    }
+
     [[gnu::noinline]] auto samples(const vector_tile_reference at, const uint2 pixel) const -> Pixel_samples {
-        return counted<deepest>(tiles[at.tile], float2(pixel)).filled(shapes[at.shape].fill_rule);
+        const vector_tile tile = tiles[at.tile];
+        const vector_fill_rule rule = shapes[at.shape].fill_rule;
+        const auto spread = [&] {
+            const float bare = 1.0F - winding(tile, float2(pixel)).area(rule);
+            return Pixel_samples::of([&](const uint group) { return Pixel_samples::beyond(float4(bare), group); });
+        };
+        return tile.count > crowded ? spread() : counted<deepest>(tile, float2(pixel)).filled(rule);
     }
 
     auto area(const vector_tile_reference at, const uint2 pixel) const -> float {
@@ -227,12 +240,10 @@ struct Shape_outlines {
         const vector_fill_rule rule = shapes[at.shape].fill_rule;
         const auto edged = [&] {
             const float2 origin = float2(pixel);
-            const auto winding = over_segments(tile, Pixel_winding{float(tile.backdrop), 0U, 0U, 0U, float2(0.0F), float2(0.0F)}, [&](const vector_segment segment, const Pixel_winding held) {
-                return held.with(Pixel_segment(segment, origin));
-            });
-            return rule == vector_fill_rule_disjoint || winding.divided_once()   ? winding.area(rule)
-                   : winding.unsettled < uint(Winding_counts<shallowest>::limit) ? overlapped<shallowest>(tile, winding, rule, origin)
-                                                                                 : overlapped<deepest>(tile, winding, rule, origin);
+            const Pixel_winding held = winding(tile, origin);
+            return rule == vector_fill_rule_disjoint || tile.count > crowded || held.divided_once() ? held.area(rule)
+                   : held.unsettled < uint(Winding_counts<shallowest>::limit)                       ? overlapped<shallowest>(tile, held, rule, origin)
+                                                                                                    : overlapped<deepest>(tile, held, rule, origin);
         };
         return tile.count != 0U ? edged() : float(winding_filled(tile.backdrop, rule));
     }

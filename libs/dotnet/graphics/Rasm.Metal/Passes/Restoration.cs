@@ -109,8 +109,29 @@ internal static class Restoration {
             from marked in target.Scope.Dispatch(Parameters.Of(filter.Parameters(filter.Working.Luminance)).Called("defects_found", 96L), found, [target.Source, bounds.Previous, bounds.Next])
             from grown in target.Scope.Scratch(target.Extent, format: MPSImageFeatureChannelFormat.Float16)
             from widened in Extreme(new Target(target.Scope, found, grown, target.Extent), new ImageFilter.Extremum(filter.Growth, ExtremumShape.Square))
-            from repaired in target.Scope.Dispatch("defects_repaired", target.Destination, [target.Source, bounds.Previous, bounds.Next, grown], 4L)
+            from repaired in filter.Bounds is DefectBounds.Small ? Filled(target, grown)
+                : target.Scope.Dispatch("defects_repaired", target.Destination, [target.Source, bounds.Previous, bounds.Next, grown], 4L)
             select repaired).Bracket();
+
+    internal static IO<Unit> Filled(Target target, MPSImage holes) {
+        int levels = BitOperations.Log2((uint)int.Max(target.Extent.Width, target.Extent.Height));
+        return (from surround in target.Scope.Scratch(target.Extent)
+                from parted in target.Scope.Dispatch("hole_surround", surround, [target.Source, holes], 2L)
+                from pyramid in Resampling.Pyramid(target.Extent, (MPSImage)surround, levels, levels, Reduced)
+                from spread in toSeq(Range(0, levels)).Rev().FoldM(pyramid[^1].Image, (coarse, level) => Joined(pyramid[level], coarse))
+                from filled in target.Scope.Dispatch("holes_filled", target.Destination, [target.Source, spread, holes], 3L)
+                select filled).Bracket();
+
+        IO<MPSImage> Reduced(MPSImage finer, PixelExtent extent, int level)
+            => from coarse in target.Scope.Scratch(extent)
+               from reduced in target.Scope.Dispatch("interpolation_reduced", coarse, [finer], 25L)
+               select (MPSImage)coarse;
+
+        IO<MPSImage> Joined((PixelExtent Extent, MPSImage Image) fine, MPSImage coarse)
+            => from output in target.Scope.Scratch(fine.Extent)
+               from joined in target.Scope.Dispatch("interpolation_joined", output, [fine.Image, coarse], 18L)
+               select (MPSImage)output;
+    }
 
     internal static IO<Unit> Defringed(Target target, ImageFilter.FringeRemoval filter)
         => IO.lift(Fault.Unless(filter.Radius is > 0f and < float.PositiveInfinity && filter.Contrast is > 0f and < float.PositiveInfinity && filter.Amount is >= 0f and <= 1f

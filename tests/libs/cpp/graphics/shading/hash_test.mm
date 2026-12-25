@@ -74,7 +74,7 @@ TEST_CASE_METHOD(shading::Probes, "Stepping a seed moves no pattern by a cell, a
             CHECK(std::ranges::none_of(std::views::zip(after, before | std::views::drop(step)), [](const auto& pair) static { return std::get<0>(pair) == std::get<1>(pair); }));
             CHECK(std::ranges::none_of(std::views::zip(before, after | std::views::drop(step)), [](const auto& pair) static { return std::get<0>(pair) == std::get<1>(pair); }));
         });
-        CHECK(std::ranges::none_of(before, [](const Draws& draws) static { return std::ranges::all_of(draws, [&](float draw) { return draw == draws.front(); }); }));
+        CHECK(std::ranges::none_of(before, [](const Draws& draws) static { return std::ranges::max(draws) <= std::ranges::min(draws); }));
     };
     [&]<std::size_t... At>(std::index_sequence<At...>) { (examined.template operator()<hashes[At]>(), ...); }(std::make_index_sequence<hashes.size()>{});
 }

@@ -24,6 +24,28 @@ public sealed record MaterialAtlas(IMTLTexture Positions, Option<IMTLTexture> Ch
     public float Gutter { get; init; } = 8f;
 }
 
+public sealed record MaterialGiven {
+    public Option<IMTLTexture> Relief { get; init; }
+    public Option<IMTLTexture> Normals { get; init; }
+    public Option<IMTLTexture> Sky { get; init; }
+    public Option<IMTLTexture> Curvature { get; init; }
+    public Option<IMTLTexture> Ground { get; init; }
+    public Option<IMTLTexture> Runoff { get; init; }
+    public Option<IMTLTexture> Regions { get; init; }
+    public Option<IMTLTexture> Hardness { get; init; }
+    public Option<IMTLTexture> Supply { get; init; }
+}
+
+public sealed record MaterialPasses {
+    public Option<Relief_relaxation> Relaxation { get; init; }
+    public Option<Relief_exposure> Exposure { get; init; }
+    public Option<Relief_weathering> Weathering { get; init; }
+    public Option<material_wash> Wash { get; init; }
+    public Option<material_grouping> Grouping { get; init; }
+    public Option<(material_outline Outline, IMTLTexture Mask)> Outline { get; init; }
+    public UnitsNet.Length Finest { get; init; }
+}
+
 public sealed record MaterialBaking(material_placement Placement) {
     public Seq<MaterialPlane> Planes { get; init; }
     public Option<(IMTLTexture Texture, uint Mask)> Rows { get; init; }
@@ -31,16 +53,8 @@ public sealed record MaterialBaking(material_placement Placement) {
     public (metal_wrap_mode_code Across, metal_wrap_mode_code Down) Edges { get; init; } = (metal_wrap_mode_code.clamp, metal_wrap_mode_code.clamp);
     public UnitsNet.Length Overlap { get; init; }
     public UnitsNet.Length Feather { get; init; }
-    public Option<IMTLTexture> Sky { get; init; }
-    public (UnitsNet.Length Radius, uint Slices, uint Steps) SkySearch { get; init; }
-    public Option<IMTLTexture> Curvature { get; init; }
-    public UnitsNet.Length CurvatureRadius { get; init; }
-    public Option<IMTLTexture> Ground { get; init; }
-    public Option<IMTLTexture> Runoff { get; init; }
-    public Option<IMTLTexture> Regions { get; init; }
-    public Option<IMTLTexture> Hardness { get; init; }
-    public Option<IMTLTexture> Supply { get; init; }
-    public Option<(Relief_weathering Rates, uint Steps)> Weathering { get; init; }
+    public MaterialGiven Given { get; init; } = new();
+    public MaterialPasses Passes { get; init; } = new();
     public GpuPace Pace { get; init; } = GpuPace.Default;
 }
 
@@ -155,7 +169,8 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
         UnitsNet.Length reach = graph->formed is 0 || graph->formed == graph->count ? UnitsNet.Length.Zero : span / 16d;
         metal_wrap_mode_code edge = atlas.IsSome ? metal_wrap_mode_code.clamp : metal_wrap_mode_code.periodic;
         return new(new material_placement { texel = atlas.IsSome ? 0f : (float)(span.Meters / extent.Width), turn = Quaternion.Identity }) {
-            Atlas = atlas, Edges = (edge, edge), Overlap = span / 8d, SkySearch = (reach, 8u, 8u), CurvatureRadius = reach / 4d,
+            Atlas = atlas, Edges = (edge, edge), Overlap = span / 8d,
+            Passes = new() { Exposure = reach == UnitsNet.Length.Zero ? None : Some(new Relief_exposure { radius = (float)reach.Meters }), Finest = reach / 256d },
         };
     }
 
@@ -217,7 +232,12 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
                 material_plane[] planes = baking.Planes.Map(static plane => new material_plane {
                     texture = (void*)(nint)plane.Texture.Handle, property = plane.Property, least = plane.Least, most = plane.Most,
                 }).ToArray();
-                (Relief_weathering rates, uint steps) = baking.Weathering.IfNone((default(Relief_weathering), 0u));
+                Relief_relaxation relaxation = baking.Passes.Relaxation.IfNone(default(Relief_relaxation));
+                Relief_exposure exposure = baking.Passes.Exposure.IfNone(default(Relief_exposure));
+                Relief_weathering weathering = baking.Passes.Weathering.IfNone(default(Relief_weathering));
+                material_wash wash = baking.Passes.Wash.IfNone(default(material_wash));
+                material_grouping grouping = baking.Passes.Grouping.IfNone(default(material_grouping));
+                material_outline outline = baking.Passes.Outline.Map(static held => held.Outline with { mask = (void*)(nint)held.Mask.Handle }).IfNone(default(material_outline));
                 fixed (material_plane* first = planes) {
                     material_bake bake = new() {
                         domain = new() {
@@ -232,19 +252,26 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
                             feather = (float)baking.Feather.Meters,
                         },
                         environment = new() {
-                            sky = Pointer(baking.Sky),
-                            curvature = Pointer(baking.Curvature),
-                            ground = Pointer(baking.Ground),
-                            runoff = Pointer(baking.Runoff),
-                            regions = Pointer(baking.Regions),
-                            hardness = Pointer(baking.Hardness),
-                            supply = Pointer(baking.Supply),
-                            weathering = baking.Weathering.IsSome ? &rates : null,
-                            weathering_steps = steps,
-                            sky_radius = (float)baking.SkySearch.Radius.Meters,
-                            curvature_radius = (float)baking.CurvatureRadius.Meters,
-                            sky_slices = baking.SkySearch.Slices,
-                            sky_steps = baking.SkySearch.Steps,
+                            given = new() {
+                                relief = Pointer(baking.Given.Relief),
+                                normals = Pointer(baking.Given.Normals),
+                                sky = Pointer(baking.Given.Sky),
+                                curvature = Pointer(baking.Given.Curvature),
+                                ground = Pointer(baking.Given.Ground),
+                                runoff = Pointer(baking.Given.Runoff),
+                                regions = Pointer(baking.Given.Regions),
+                                hardness = Pointer(baking.Given.Hardness),
+                                supply = Pointer(baking.Given.Supply),
+                            },
+                            passes = new() {
+                                relaxation = baking.Passes.Relaxation.IsSome ? &relaxation : null,
+                                exposure = baking.Passes.Exposure.IsSome ? &exposure : null,
+                                weathering = baking.Passes.Weathering.IsSome ? &weathering : null,
+                                wash = baking.Passes.Wash.IsSome ? &wash : null,
+                                grouping = baking.Passes.Grouping.IsSome ? &grouping : null,
+                                outline = baking.Passes.Outline.IsSome ? &outline : null,
+                                finest = (float)baking.Passes.Finest.Meters,
+                            },
                         },
                         planes = first,
                         plane_count = (nuint)planes.Length,

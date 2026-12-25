@@ -5,6 +5,7 @@ using Rasm.Imaging;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
+using Rasm.Metal.Commands;
 using Rasm.Metal.Pipelines;
 
 namespace Rasm.Metal.Passes;
@@ -70,7 +71,7 @@ internal static class LocalContrast {
     internal static IO<Unit> Equalized(Target target, ImageFilter.Equalized filter)
         => (from valid in IO.lift(Fault.Unless(
                 filter.Columns is >= 1 and <= 64 && filter.Rows is >= 1 and <= 64 && filter.Columns <= target.Extent.Width && filter.Rows <= target.Extent.Height
-                    && filter.Range.High > filter.Range.Low && filter.Limit is >= 1f and < float.PositiveInfinity && float.IsFinite(filter.Amount), ImagingReason.Range, filter))
+                    && filter.Range.High > filter.Range.Low && (long)target.Extent.Width * target.Extent.Height <= (long)filter.Columns * filter.Rows * CommandStream.GroupBudget && filter.Limit is >= 1f and < float.PositiveInfinity && float.IsFinite(filter.Amount), ImagingReason.Range, filter))
             let record = new Equalization {
                 luminance = filter.Working.Luminance, darkest = filter.Range.Low + float.Log2(Metering.MiddleGray), range = filter.Range.High - filter.Range.Low,
                 limit = filter.Limit, amount = filter.Amount, columns = (uint)filter.Columns, rows = (uint)filter.Rows,

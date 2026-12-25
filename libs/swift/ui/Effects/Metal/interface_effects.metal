@@ -353,7 +353,7 @@ INSTANTIATE_IMAGE_EFFECT("content_merge", SwiftUI::Layer, Content_merge);
 INSTANTIATE_IMAGE_EFFECT("pointer_light", half4, Pointer_light);
 INSTANTIATE_IMAGE_EFFECT("contrast_veil", SwiftUI::Layer, Contrast_veil);
 INSTANTIATE_IMAGE_EFFECT("spotlight", SwiftUI::Layer, Spotlight);
-INSTANTIATE_IMAGE_EFFECT("selection_ants", half4, Selection_ants);
+INSTANTIATE_EFFECT("selection_ants", half4, Selection_ants);
 INSTANTIATE_IMAGE_EFFECT("voice_orb", half4, Voice_orb);
 INSTANTIATE_IMAGE_EFFECT("pixel_loupe", SwiftUI::Layer, Pixel_loupe);
 INSTANTIATE_IMAGE_EFFECT("liquid_level", half4, Liquid_level);

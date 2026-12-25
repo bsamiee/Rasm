@@ -68,7 +68,8 @@ class Textured(Case, frozen=True, kw_only=True):
         relief = self.displacement
         deforms = relief is not None and MapKind.DISPLACEMENT in bindings
         placed = _placed(self, self.normal_base or ("ORIGINAL" if deforms else "DISPLACED"))
-        maps = {member: placed(member, source) for member, source in bindings.items()}
+        colors = {member: placed(member, source) for member, source in bindings.items()}
+        maps = {role: color[lane] for member, color in colors.items() for lane, role in member.lanes.items()} | colors
         normal = maps.get(MapKind.NORMAL) or maps.get(MapKind.NORMAL_DX)
         height, gloss, displaced = map(maps.get, (MapKind.BUMP, MapKind.GLOSS, MapKind.DISPLACEMENT))
         kind = bpy.types.ShaderNodeBsdfOpenPBR if self.openpbr else bpy.types.ShaderNodeBsdfPrincipled

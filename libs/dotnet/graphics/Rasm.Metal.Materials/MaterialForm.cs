@@ -126,7 +126,7 @@ public static class MaterialForm {
 
     // --- [NAMES]
 
-    private static string Titled(string name)
+    public static string Titled(string name)
         => string.Join(' ', name.Split(['_', '[', ']'], StringSplitOptions.RemoveEmptyEntries).Where(static word => word is not "material")
             .Select(static (word, index) => int.TryParse(word, CultureInfo.InvariantCulture, out int place) ? $"{place + 1}" : index is 0 ? $"{char.ToUpperInvariant(word[0])}{word[1..]}" : word));
 }

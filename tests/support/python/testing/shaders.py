@@ -35,7 +35,7 @@ def material_listing(target: Path, /) -> Path:
 
 def material_library() -> tuple[Path, Path] | None:
     """Finds the native library built last and the shaders beside it."""
-    built = max(_ROOT.glob(".artifacts/cmake/*/*-material-shaders.metallib"), key=lambda path: path.stat().st_mtime, default=None)
+    built = max(_ROOT.glob(".artifacts/cmake/*/rasm-material-shaders/*.metallib"), key=lambda path: path.stat().st_mtime, default=None)
     return None if built is None else (built.with_name(f"lib{built.stem}.dylib"), built)
 
 

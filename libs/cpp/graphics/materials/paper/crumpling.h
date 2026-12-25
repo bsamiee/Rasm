@@ -13,7 +13,7 @@ typedef struct ROLE(finish, 0.3F) material_crumpling {
     float size PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance between the first and widest creases") USUAL(0.03F, 0.3F);
     float ratio PARAMETER(parameter_unit_one, 0.2F, 0.95F, "Distance between the creases of one crushing over that of the one before") USUAL(0.5F, 0.85F);
     uint32_t generations PARAMETER(parameter_unit_one, 0U, material_crumpling_generations, "Crushings, each folding the sheet as the ones before left it, 0 for a flat one");
-    float tilt PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Mean slope of a facet once the sheet is opened again") USUAL(0.05F, 0.5F);
+    float tilt PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Root mean square slope each crushing leaves in a facet once the sheet is opened again") USUAL(0.05F, 0.5F);
     float opening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that slope lost where a sheet is smoothed out, its creases staying");
     float spread PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Departure of the creases of one crushing from even distances") USUAL(0.3F, 0.8F);
     float radius PARAMETER(parameter_unit_meter, 0.00001F, 0.02F, "Radius a crease keeps") USUAL(0.0001F, 0.002F);
@@ -29,7 +29,6 @@ typedef struct ROLE(finish, 0.3F) material_crumpling {
 #include "../../shading/gradient_noise.h"
 #include "../../shading/noise.h"
 #include "../../shading/pigment.h"
-#include "../../shading/procedural.h"
 #include "../structure/strands.h"
 
 struct Crushed_sheet {
@@ -44,6 +43,8 @@ struct Crushed_sheet {
 inline auto material_crumpling::operator()(const Surface_state held) const -> Surface_state {
     const Surface_location at = held.stock;
     const float footprint = at.footprint();
+    const float bend = metal::max(radius, footprint);
+    const float steepness = tilt * (1.0F - opening);
     const float spacing = 0.5F * (metal::length_squared(at.dx) + metal::length_squared(at.dy));
     const auto crushed = [&](const uint generation, const Crushed_sheet sheet) -> Crushed_sheet {
         const uint field = branch(seed, generation);
@@ -54,18 +55,18 @@ inline auto material_crumpling::operator()(const Surface_state held) const -> Su
         const Dual<2> across = sheet.across * heading.x - sheet.along * heading.y;
         const Dual<2> even = along * (1.0F / span) + whole.y;
         const float turn = math_tau * even.value;
-        const Dual<2> place = even + even.mapped(metal::sin(turn), math_tau * metal::cos(turn), -math_tau * turn * 0.0F) * (spread / math_tau) + whole.z;
+        const Dual<2> place = even + even.mapped(metal::sin(turn), math_tau * metal::cos(turn), -math_tau * math_tau * metal::sin(turn)) * (spread / math_tau) + whole.z;
         const float cell = metal::floor(place.value);
         const Dual<2> middle = place - cell - 0.5F;
-        const float round = radius / span;
+        const float round = bend / span;
         const Dual<2> bent = sqrt(middle * middle + round * round);
         const Dual<2> fallen = max(0.5F - bent, 0.0F);
         const float seen = noise_visibility(footprint / span);
-        const float slope = 1.4142F * tilt * (1.0F - opening) * normal_quantile(unit_draws(hashed(int4(int(cell), 0, 0, 0), field)).x) * M_SQRT1_2_F;
-        const Dual<2> nearest = min(abs(middle), 0.5F - abs(middle)) * (span / radius);
-        const Dual<2> pinched = exp(-(nearest * nearest)) * seen;
+        const float slope = steepness * normal_quantile(unit_draws(hashed(int4(int(cell), 0, 0, 0), field)).x);
+        const Dual<2> nearest = min(abs(middle), 0.5F - abs(middle)) * (span / bend);
+        const Dual<2> pinched = exp(-(nearest * nearest)) * (seen * radius / bend);
         const Dual<2> roof = fallen * (slope * span * seen);
-        const Dual<2> lost(0.0F, float2(0.0F), metal::float2x2(0.0F), 0.0F, (1.0F - seen * seen) * tilt * tilt * (1.0F - opening) * (1.0F - opening) * spacing);
+        const Dual<2> lost(0.0F, float2(0.0F), metal::float2x2(0.0F), 0.0F, (1.0F - seen * seen) * steepness * steepness * spacing);
         return {across, bent * span, sheet.rise + roof + lost, max(sheet.crease, pinched)};
     };
     const Crushed_sheet flat{plane_axis(at, float2(0.0F, 1.0F)), plane_axis(at, float2(1.0F, 0.0F))};

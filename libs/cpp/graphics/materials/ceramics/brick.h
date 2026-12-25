@@ -177,21 +177,23 @@ inline auto material_forming::operator()(const Surface_state held) const -> Surf
     const float formed = 1.0F - held.wear;
     const Strand_guide face = straight_guide(held.stock, 0.0F);
     const auto drawn = [&](const material_strands strands, const uint stream) {
-        const Dual<2> stray = ruggedness(held.stock, strands.length, raggedness, branch(stream, 1U)) * tear;
+        const Dual<2> stray = ruggedness(held.stock, 2.0F * farthest_deviation * strands.length, raggedness, branch(stream, 1U)) * tear;
         const Strand_sample mark = strands(face.steered(stray));
         return Strand_sample{mark.height * exp(undulation(held.stock, strands.length, branch(stream, 2U))), mark.spread, mark.clear, mark.tangent, mark.place, mark.order, mark.element};
     };
+    const float4 dried = unit_draws(int4(int(held.element), 1, 0, 0), seed);
     const auto split = [&] {
-        const Dual<2> field = ruggedness(held.stock, farthest_deviation * reach, raggedness, branch(seed, 4U));
-        const float pixel = held.stock.footprint();
-        const Dual<2> distance = field * (pixel / metal::max(metal::length(field.slope), pixel / (farthest_deviation * reach)));
+        constexpr float bent = 0.25F;
+        const float apart = 2.0F * farthest_deviation * reach;
+        const Dual<2> across = plane_axis(held.stock, bearing(math_tau * dried.y));
+        const Dual<2> distance = across - apart * metal::rint(across.value / apart) + ruggedness(held.stock, farthest_deviation * reach, raggedness, branch(seed, 4U)) * (bent * reach);
         return swept([width = gape](const float at) { return metal::min(farthest_deviation * (metal::abs(at) - 0.5F * width), 0.0F); }, distance);
     };
-    const bool broke = unit_draws(int4(int(held.element), 1, 0, 0), seed).x < cracked;
+    const bool broke = dried.x < cracked;
     const Strand_sample tooled = (marks.density > 0.0F ? drawn(marks, marks.seed) : empty_strands()) + (creases.density > 0.0F ? drawn(creases, creases.seed) : empty_strands());
     const Dual<2> skin = undulation(held.stock, reach, branch(seed, 1U)) * swell + tooled.height * formed + (broke ? split() : Dual<2>());
     const Surface_state shaped = held.with<&Surface_state::surface>(roughened(held.surface, tooled.spread * formed, held.stock)).raised(skin);
-    const float patch = formed * metal::smoothstep(-1.0F, 1.0F, ruggedness(held.stock, reach, raggedness, branch(seed, 5U)).value);
+    const float patch = formed * exceeding(ruggedness(held.stock, reach, raggedness, branch(seed, 5U)), 0.0F, 2.0F).value;
     return sand.settled(pores.settled(shaped, patch), patch);
 }
 
@@ -202,7 +204,7 @@ inline auto material_firing::operator()(const Surface_state held) const -> Surfa
     const float2 kiln = normal_quantile(draw.xy);
     const float between = spread * kiln.x + float(draw.z < strays);
     const float across = drift * ruggedness(held.stock, reach, raggedness, branch(seed, 1U)).value;
-    const auto licked = [&] { return flash * metal::smoothstep(0.0F, front, reach * (ruggedness(held.stock, reach, raggedness, branch(seed, 2U)).value + kiln.y)); };
+    const auto licked = [&] { return flash * exceeding(ruggedness(held.stock, reach, raggedness, branch(seed, 2U)), 0.5F * front / reach - kiln.y, front / reach).value; };
     const auto scorched = [&] { return rim * metal::exp(metal::min(held.edge.value, 0.0F) / margin + undulation(held.stock, farthest_deviation * margin, branch(seed, 3U)).value); };
     const float skinned = (draw.w < flashed ? licked() : 0.0F) + (rim != 0.0F && held.edge.value > -2.0F * farthest_deviation * margin ? scorched() : 0.0F);
     const float hotter = metal::clamp(heat + between + across + skinned * (1.0F - held.wear), -1.0F, 1.0F);

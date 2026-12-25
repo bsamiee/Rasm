@@ -142,11 +142,10 @@ struct Starburst {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-INSTANTIATE_EFFECT("gaussian_blur", SwiftUI::Layer, Layer_blur<shader_gaussian_blur>);
 INSTANTIATE_EFFECT("kawase_blur", SwiftUI::Layer, Layer_blur<shader_kawase_blur>);
 INSTANTIATE_EFFECT("field_blur", SwiftUI::Layer, Layer_blur<shader_field_blur>);
 INSTANTIATE_EFFECT("backdrop_blur", SwiftUI::Layer, Backdrop_blur);
-INSTANTIATE_IMAGE_EFFECT("directional_blur", SwiftUI::Layer, Layer_blur<shader_directional_blur>);
+INSTANTIATE_EFFECT("directional_blur", SwiftUI::Layer, Layer_blur<shader_directional_blur>);
 INSTANTIATE_EFFECT("bokeh_blur", SwiftUI::Layer, Layer_blur<shader_bokeh_blur>);
 INSTANTIATE_EFFECT("kuwahara", SwiftUI::Layer, Kuwahara);
 INSTANTIATE_EFFECT("sharpen", SwiftUI::Layer, Sharpen);

@@ -97,9 +97,9 @@ PRESET material_coating material_coating_red_oxide = {.film = {.colorants = {{pi
     .seed = 62U};
 PRESET material_coating material_coating_enamel = {.film = {.colorants = {{pigment_chrome_oxide_green, 0.3F}, {pigment_viridian, 0.3F}, {pigment_ivory_black, 0.13F}}, .thickness = 0.00018F, .leveling = 0.002F, .cling = 0.3F, .unevenness = 0.12F, .reach = 0.4F, .roughness = 0.42F, .ior = 1.5F, .chalking = 0.12F},
     .strokes = material_strokes_spray,
-    .cracks = {.curl = 0.0006F, .curl_reach = 0.004F},
+    .cracks = {.walls = {.amplitude = 0.0008F, .reach = 0.012F, .hurst = 0.8F}, .across = 0.018F, .along = 0.026F, .turn = 0.7F, .spread = 0.8F, .bend = 0.4F, .share = 1.0F, .aperture = 0.0003F, .aperture_spread = 0.7F, .scaling = 0.8F, .divisions = 8U, .division = 0.85F, .curl = 0.0011F, .curl_reach = 0.004F, .seed = 66U},
     .blisters = {.spacing = 0.03F, .share = 0.12F, .radius = 0.006F, .rise = 0.0009F, .spread = 3.0F, .mouth = 0.8F, .burst = 0.2F},
-    .loss = {.fronts = {.preference = {.reach = 0.01F, .clustering = 1.0F, .cluster = 0.5F}, .sites = {.spacing = 0.3F, .delay = 9.0F, .speed = 0.02F, .speed_spread = 1.5F, .raggedness = 0.35F, .generations = 5U}, .seed = 61U}, .dose = 1.8F},
+    .loss = {.fronts = {.preference = {.reach = 0.01F, .clustering = 1.0F, .cluster = 0.5F}, .sites = {.spacing = 0.3F, .delay = 9.0F, .speed = 0.02F, .speed_spread = 1.5F, .raggedness = 0.35F, .generations = 5U}, .seed = 61U}, .dose = 1.8F, .breakage = 0.45F, .scatter = 0.006F, .crazing = 0.02F},
     .seed = 63U};
 
 // --- [FLAKES]

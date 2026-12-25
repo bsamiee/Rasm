@@ -28,6 +28,7 @@ extern "C" {
 #include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/imaging/filters/edges.h"
 #include "graphics/imaging/filters/kuwahara.h"
+#include "graphics/imaging/painting/region_mask.h"
 #include "graphics/imaging/filters/outlines.h"
 #include "graphics/imaging/filters/local_tone.h"
 #include "graphics/imaging/filters/convolution.h"
@@ -68,7 +69,6 @@ constexpr std::array<std::int64_t, 2> ghost_copy_counts{2, 4};
 constexpr std::array<std::int64_t, 3> bokeh_caps{4, 16, 48};
 constexpr std::array<std::int64_t, 2> diffraction_blade_counts{5, 9};
 constexpr std::array<std::int64_t, 2> flare_ghost_counts{4, 12};
-constexpr std::array<std::int64_t, 2> quadrant_radii{4, 16};
 constexpr std::array<std::int64_t, 3> sector_radii{4, 8, 12};
 constexpr std::array<std::int64_t, 2> warp_sample_counts{1, 4};
 
@@ -462,40 +462,6 @@ auto rays_workload(const Compute_harness& harness, const benchmark::State& state
         image_of(harness, extent, 0U, Content::depth));
 }
 
-auto kuwahara_quadrants_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
-    const Extent extent = extent_of(state);
-    const auto radius = static_cast<std::uint32_t>(state.range(2));
-    const auto reach = static_cast<std::int32_t>(radius);
-    const Extent wide{.width = extent.width + radius, .height = extent.height};
-    const Extent grown{.width = extent.width + radius, .height = extent.height + radius};
-    return lift(
-        [&](id<MTLBuffer> rows,
-            id<MTLBuffer> columns,
-            id<MTLBuffer> choice,
-            id<MTLTexture> row_means,
-            id<MTLTexture> row_squares,
-            id<MTLTexture> means,
-            id<MTLTexture> squares,
-            id<MTLTexture> output) {
-            const auto frame = [&](id<MTLTexture> source) -> std::vector<Step> {
-                return {
-                    kernel({.entry = "box_moments"}, wide, row_means, {row_squares, source, source}, {rows}),
-                    kernel({.entry = "box_moments"}, grown, means, {squares, row_means, row_squares}, {columns}),
-                    kernel({.entry = "kuwahara_quadrants"}, extent, output, {means, squares, source}, {choice})
-                };
-            };
-            return sampled_workload(harness, extent, output, {.alpha = metal_pixel_alpha_premultiplied}, frame);
-        },
-        harness.upload(std::views::single(Box_moments_parameters{.reach = reach, .across = 1, .down = 0, .square_values = 1U})),
-        harness.upload(std::views::single(Box_moments_parameters{.reach = reach, .across = 0, .down = 1, .square_values = 0U})),
-        harness.upload(std::views::single(Kuwahara_quadrants_parameters{.reach = reach, .finish = {}})),
-        plane_of(harness, wide, MTLPixelFormatRGBA32Float),
-        plane_of(harness, wide, MTLPixelFormatRGBA32Float),
-        plane_of(harness, grown, MTLPixelFormatRGBA32Float),
-        plane_of(harness, grown, MTLPixelFormatRGBA32Float),
-        plane_of(harness, extent, MTLPixelFormatRGBA32Float));
-}
-
 auto kuwahara_sectors_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
     const auto radius = static_cast<float>(state.range(2));
@@ -518,11 +484,10 @@ auto kuwahara_sectors_workload(const Compute_harness& harness, const benchmark::
                     kernel({.entry = "structure_tensor"}, extent, tensor, {source}),
                     kernel({.entry = "convolution", .buffers = {{.index = 2, .buffer = blur}}, .threadgroup = tile_group}, extent, row, {tensor}, {across_window}),
                     kernel({.entry = "convolution", .buffers = {{.index = 2, .buffer = blur}}, .threadgroup = tile_group}, extent, smooth, {row}, {down_window}),
-                    kernel({.entry = "kuwahara_sectors"}, extent, paint, {source, smooth}, {settings}),
+                    kernel({.entry = "kuwahara_sectors", .constants = {{.index = region_constant_numbers, .value = 0U}, {.index = region_constant_labels, .value = 0U}}}, extent, paint, {source, smooth}, {settings}),
                     kernel({.entry = "brush_resolve"}, extent, output, {source, paint, smooth}, {brush})
                 };
             };
-            const auto taps = static_cast<std::size_t>(2.0F * radius + 1.0F);
             return sampled_workload(harness, extent, output, {.alpha = metal_pixel_alpha_premultiplied}, frame);
         },
         harness.upload(std::views::single(across)),
@@ -711,7 +676,6 @@ auto register_optics(const std::expected<std::shared_ptr<Bench_context>, std::st
     register_workload(context, "imaging/optics/diffraction", diffraction_workload, Parameter{.name = "blades", .values = diffraction_blade_counts});
     register_workload(context, "imaging/optics/flare", flare_workload, Parameter{.name = "ghosts", .values = flare_ghost_counts});
     register_workload(context, "imaging/optics/rays", rays_workload);
-    register_workload(context, "imaging/optics/kuwahara/quadrants", kuwahara_quadrants_workload, Parameter{.name = "radius", .values = quadrant_radii});
     full_hd("imaging/optics/kuwahara/sectors", kuwahara_sectors_workload, {.name = "radius", .values = sector_radii});
     register_workload(context, "imaging/optics/outlines", outlines_workload);
     register_workload(context, "imaging/optics/local_tone", local_tone_workload);

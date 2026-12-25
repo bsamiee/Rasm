@@ -1,11 +1,13 @@
 #include <metal_stdlib>
 
+#include "color/views.h"
 #include "effect.h"
 #include "graphics/effects/media.h"
 #include "graphics/imaging/color/dither.h"
 #include "graphics/imaging/media/film_damage.h"
 #include "graphics/imaging/media/glitch.h"
 #include "graphics/imaging/media/grain.h"
+#include "graphics/imaging/print/spot_colors.h"
 #include "graphics/imaging/procedural/cells.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"
@@ -13,8 +15,6 @@
 #include "graphics/shading/random/sequences.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-enum class Threshold : uint { dispersed, white, blue, mask };
 
 struct Mosaic_cell {
     float2 center;
@@ -130,43 +130,29 @@ struct Glitched {
 
 // --- [SCREENS]
 
-template <Threshold Mode>
 struct Dither {
     shader_dither record;
 
     auto threshold(const uint2 pixel, const metal::texture2d<half> map) const -> float3 {
         const uint2 shift = pcg(uint3(record.seed, record.frame, 0U)).xy >> 16U;
-        switch (Mode) {
-        case Threshold::dispersed:
+        switch (record.threshold) {
+        case shader_threshold_dispersed:
             return float3(dispersed_threshold(pixel + shift, record.doublings));
-        case Threshold::white:
+        case shader_threshold_white:
             return unit_draws(pcg(uint3(pixel, pcg(uint3(record.seed, record.frame, 0U)).x)));
-        case Threshold::blue:
+        case shader_threshold_blue:
             return sample_sequence(pixel, record.frame, record.seed).triple(0U);
-        case Threshold::mask:
+        case shader_threshold_mask:
             return float3(map.read((pixel + shift) % texture_extent(map)).rgb);
         }
     }
 
     auto operator()(const Site at) const -> half4 {
         return map_straight(at.color, [&](const half3 rgb) {
-            const uint2 pixel = as_type<uint2>(int2(metal::floor((at.position - at.bounds.xy) / at.pixel)));
+            const uint2 pixel = as_type<uint2>(int2(metal::floor(at.texel())));
             const auto light = [encoding = at.encoding](const float3 code) { return transferred(encoding) ? srgb_decoded(code) : code; };
             return quantized(float3(rgb), metal::max(1.0F, record.levels - 1.0F), record.spread * (threshold(pixel, at.image) - 0.5F), light);
         });
-    }
-};
-
-struct Halftone_screen {
-    Halftone_plates record;
-
-    auto operator()(const Site at) const -> half4 {
-        const float4 source = at.linear(at.color);
-        const float4 straight = unpremultiply(source);
-        const float3 ink = unpremultiply(at.linear(at.colors[0])).rgb;
-        const float4 stock = unpremultiply(at.linear(at.colors[1]));
-        const float3 paper = stock.a > 0.0F ? metal::mix(straight.rgb, stock.rgb, stock.a) : record.separation == separation_code_mono ? straight.rgb : float3(1.0F);
-        return at.shown(premultiply(float4(halftone_applied(straight.rgb, at.centered() / at.pixel, ink, paper, record), source.a)));
     }
 };
 
@@ -234,10 +220,7 @@ INSTANTIATE_EFFECT("film_damage", half4, Damaged);
 INSTANTIATE_EFFECT("phosphor", SwiftUI::Layer, Phosphor);
 INSTANTIATE_EFFECT("tape_static", SwiftUI::Layer, Tape_static);
 INSTANTIATE_EFFECT("glitch", SwiftUI::Layer, Glitched);
-INSTANTIATE_IMAGE_EFFECT("dither_dispersed", half4, Dither<Threshold::dispersed>);
-INSTANTIATE_IMAGE_EFFECT("dither_white", half4, Dither<Threshold::white>);
-INSTANTIATE_IMAGE_EFFECT("dither_blue", half4, Dither<Threshold::blue>);
-INSTANTIATE_IMAGE_EFFECT("dither_mask", half4, Dither<Threshold::mask>);
-INSTANTIATE_IMAGE_EFFECT("halftone_screen", half4, Halftone_screen);
+INSTANTIATE_EFFECT("dither", half4, Dither);
+INSTANTIATE_EFFECT("halftone", half4, Layer_view<halftone_from<Table_texels>>);
 INSTANTIATE_EFFECT("mosaic", SwiftUI::Layer, Mosaic);
 INSTANTIATE_EFFECT("glyph_mosaic", SwiftUI::Layer, Glyph_mosaic);

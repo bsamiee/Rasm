@@ -77,13 +77,15 @@ inline auto shader_container_transition::operator()(const Transition_location at
 
 template <typename Pictures>
 inline auto shader_genie_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
+    const metal::float2x2 turned = rotation(metal::rint(float2(metal::cospi(0.5F * float(edge)), metal::sinpi(0.5F * float(edge)))));
     const auto profile = [&](const float along) -> Funnel_section {
         const float share = at.progress * metal::smoothstep(0.0F, 1.0F, along);
         return {metal::mix(0.5F, target, share), 1.0F - pinch * share};
     };
-    const Funnel_sample source = funnel_source(at.uv, float2(at.progress * lift, 1.0F), 0.5F, profile);
-    const float left = metal::max(1.0F - framed(source.point, source.scale * at.extent / at.pixel), ramp(at.progress - lift, 1.0F - lift));
-    return dissolved(pictures, metal::saturate(source.point), at.uv, left);
+    const Funnel_sample source = funnel_source((at.uv - 0.5F) * turned + 0.5F, float2(at.progress * lift, 1.0F), 0.5F, profile);
+    const float2 extent = metal::abs((at.extent / at.pixel) * turned);
+    const float left = metal::max(1.0F - framed(source.point, source.scale * extent), ramp(at.progress - lift, 1.0F - lift));
+    return dissolved(pictures, turned * (metal::saturate(source.point) - 0.5F) + 0.5F, at.uv, left);
 }
 
 // --- [MORPH]

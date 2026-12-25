@@ -1,23 +1,13 @@
 #pragma once
 
-#include "../../shading/diffuse.h"
-#include "../../shading/optics.h"
-#include "../../shading/pigment.h"
-#include "../weathering/handling.h"
 #include "fractures.h"
 #include "layering.h"
-#include "strands.h"
 #include "../../shading/primitives.h"
 #include "../stage.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { material_solid_figures = 3, material_solid_inclusions = 2, material_solid_clefts = 2 };
-
-#ifdef __METAL_VERSION__
-constexpr constant float leveled_melt = 2.0F;
-constexpr constant float transport_share = 0.75F;
-#endif
 
 typedef enum material_solid_constituent : uint32_t { material_solid_constituent_matrix, material_solid_constituent_inclusion, material_solid_constituent_crack, material_solid_constituents } material_solid_constituent;
 
@@ -30,6 +20,11 @@ typedef struct material_medium {
     float ior PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Index of refraction") USUAL(1.3F, 1.8F);
     float dispersion PARAMETER(parameter_unit_one, 0.0F, 0.2F, "Reciprocal of the Abbe number") USUAL(0.0F, 0.04F);
 } material_medium;
+
+typedef struct material_swell {
+    float height PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Height of a wave, or the path it adds inside a body") USUAL(0.0F, 0.002F);
+    float width PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance from wave to wave") USUAL(0.0F, 0.3F);
+} material_swell;
 
 typedef struct material_figure {
     packed_float2 pitch PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width and length of one cut, 0 wide for none and 0 long for one that runs on without end") USUAL(0.0F, 0.03F);
@@ -47,7 +42,7 @@ typedef struct material_figure {
 
 typedef struct ROLE(finish, 0.2F) material_face {
     material_figure figures MEANING("Cuts of a roller, a hammer, an acid or a blast, added to each other")[material_solid_figures];
-    packed_float2 swell PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Height and width of the waves left where the face set");
+    material_swell swell MEANING("Waves left where the face set");
     float draw PARAMETER(parameter_unit_one, 0.0F, 200.0F, "Further length of a wave down the face over its width, 0 for round ones");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness between the cuts");
     uint32_t seed MEANING("Draw of the face");
@@ -74,14 +69,16 @@ typedef struct ROLE(finish, 0.2F) material_zoning {
 } material_zoning;
 
 typedef struct ROLE(finish, 0.1F) material_inclusions {
-    simd_float4 color COLOR("Color of a solid, linear Rec.709, and the share of it that is matter, 0 for gas");
+    packed_float3 color COLOR("Color of a solid, linear Rec.709");
+    float matter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of it that is matter, 0 for gas");
     float content PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Share of the volume they take") USUAL(0.0F, 0.02F);
     float diameter PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Median breadth") USUAL(0.0001F, 0.01F);
     float spread PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Octaves from the median breadth to the finest and coarsest") USUAL(0.0F, 2.0F);
     float elongation PARAMETER(parameter_unit_one, 0.0F, 50.0F, "Further length over breadth, 0 for round ones");
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction they are drawn out in");
     float disorder PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Largest turn from that direction");
-    packed_float2 depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Depth of the first and the last over the thickness");
+    float shallowest PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Depth of the first over the thickness");
+    float deepest PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Depth of the last over the thickness");
     float clustering PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Spread of the logarithm of the content between rich and poor places");
     float cluster PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of a rich place");
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of an outline over its radius");
@@ -107,12 +104,25 @@ typedef struct ROLE(substance, 0.2F) material_solid {
     material_inclusions inclusions MEANING("What hangs in it: bubbles, stones, matter it swallowed")[material_solid_inclusions];
     material_clefts clefts MEANING("Cracks seen through it")[material_solid_clefts];
     material_face faces MEANING("Near face and far face")[2];
-    packed_float2 cords PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Path that streaks of unequal melt add through the body, and their width");
+    material_swell cords MEANING("Streaks of unequal melt and the path they add through the body");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Thickness between the faces") USUAL(0.002F, 0.1F);
     STAGE
 } material_solid;
 
 #ifdef __METAL_VERSION__
+
+#include "../../shading/diffuse.h"
+#include "../../shading/optics.h"
+#include "../../shading/pigment.h"
+#include "../weathering/handling.h"
+#include "strands.h"
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant float leveled_melt = 2.0F;
+constexpr constant float transport_share = 0.75F;
+
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Figure_relief {
     Dual<2> height;
@@ -198,11 +208,11 @@ static inline auto immersed(const Surface_state held, const Immersed found, cons
 
 // --- [FACES]
 
-static inline auto swelled(const Surface_location at, const float draw, const float2 swell, const float hurst, const uint seed) -> Dual<2> {
+static inline auto swelled(const Surface_location at, const float draw, const material_swell swell, const float hurst, const uint seed) -> Dual<2> {
     constexpr uint octaves = 6U;
     const Surface_location drawn_out = at * (1.0F / float3(1.0F, 1.0F + draw, 1.0F));
-    const auto waved = [&] { return along(broken_face<octaves>({.amplitude = swell.x, .reach = swell.y, .hurst = hurst, .ductility = 1.0F}, drawn_out, seed), drawn_out); };
-    return swell.x > 0.0F && swell.y > 0.0F ? waved() : Dual<2>(0.0F);
+    const auto waved = [&] { return along(broken_face<octaves>({.amplitude = swell.height, .reach = swell.width, .hurst = hurst, .ductility = 1.0F}, drawn_out, seed), drawn_out); };
+    return swell.height > 0.0F && swell.width > 0.0F ? waved() : Dual<2>(0.0F);
 }
 
 inline auto material_figure::operator()(const Surface_location at, const uint field) const -> Figure_relief {
@@ -241,7 +251,7 @@ inline auto material_figure::operator()(const Surface_location at, const uint fi
 }
 
 inline auto material_face::operator()(const Surface_location at, const uint field) const -> Figure_relief {
-    return fold(Steps<material_solid_figures>(), Figure_relief{swelled(at, draw, float2(swell), leveled_melt, field), float3(0.0F)}, [&](const uint index, const Figure_relief held) {
+    return fold(Steps<material_solid_figures>(), Figure_relief{swelled(at, draw, swell, leveled_melt, field), float3(0.0F)}, [&](const uint index, const Figure_relief held) {
         return held + figures[index](at, branch(field, index + 1U));
     });
 }
@@ -292,23 +302,23 @@ inline auto material_inclusions::operator()(const Surface_state held) const -> S
         const float pixel = at.footprint();
         const float falloff = metal::exp2(spread);
         const float largest = diameter * falloff;
-        const float filling = content / float(grades) * metal::max(depth.y - depth.x, 0.0F) * uneven(at.point, cluster, brownian, clustering, pixel, branch(seed, 2U));
+        const float filling = content / float(grades) * metal::max(deepest - shallowest, 0.0F) * uneven(at.point, cluster, brownian, clustering, pixel, branch(seed, 2U));
         const float share = shadow_of_ball * filling * body * drawn_out * bounded * bounded / (ripened_volume * largest) * (1.0F + falloff + falloff * falloff);
         const float2 strayed = raggedness > 0.0F ? raggedness * wander(at.point, diameter, brownian, 1.0F, pixel, branch(seed, 3U)).standard().xy : float2(0.0F);
         const float reflected = 1.0F - critical * critical;
-        const float3 turned = metal::mix(float3(reflected * (reflected + refracted)), color.rgb, color.a);
+        const float3 turned = metal::mix(float3(reflected * (reflected + refracted)), float3(color), matter);
         const auto swallowed = [&](const Immersed over, const Strewn<2> place) {
             const auto lying = rotation(-direction - disorder * (2.0F * place.draw.y - 1.0F)) * place.local;
             const float ripe = bounded * metal::rsqrt(metal::max(1.0F - place.draw.x * place.draw.x, FLT_EPSILON));
             const Dual<2> rim = length(lying[0] * ripe + strayed.x, lying[1] * (ripe * drawn_out) + strayed.y);
-            const float clear = (1.0F - color.a) * coverage(rim - critical).value;
+            const float clear = (1.0F - matter) * coverage(rim - critical).value;
             const float gone = 2.0F * place.radius / (ripe * drawn_out) * metal::sqrt(metal::max(1.0F - rim.value * rim.value, 0.0F));
-            const float4 passed = absorbed(host, 2.0F * body * metal::mix(depth.x, depth.y, place.draw.z));
-            return with<&Immersed::chord>(over.behind(metal::mix(float3(1.0F), color.rgb, color.a) * passed.rgb, (coverage(rim - 1.0F).value - clear) * passed.a), over.chord - clear * gone);
+            const float4 passed = absorbed(host, 2.0F * body * metal::mix(shallowest, deepest, place.draw.z));
+            return with<&Immersed::chord>(over.behind(metal::mix(float3(1.0F), float3(color), matter) * passed.rgb, (coverage(rim - 1.0F).value - clear) * passed.a), over.chord - clear * gone);
         };
         const Immersed found = strewn<2>(Strewing{.share = share, .size = largest * drawn_out * bounded, .ratio = 1.0F / falloff, .falloff = falloff, .levels = grades}, at, branch(seed, 4U), Immersed{}, swallowed, [&](const Immersed over, const Immersed drawn_in, const Strewn_level sieve) {
             const float stopped = (1.0F - sieve.seen) * sieve.share * ripened_area / (drawn_out * bounded * bounded * body);
-            return over.within(with<&Immersed::absorption, &Immersed::scattering>(drawn_in, stopped * color.a * (1.0F - color.rgb), stopped * turned), sieve.seen);
+            return over.within(with<&Immersed::absorption, &Immersed::scattering>(drawn_in, stopped * matter * (1.0F - float3(color)), stopped * turned), sieve.seen);
         });
         return immersed(held, found, material_solid_constituent_inclusion);
     };
@@ -364,7 +374,7 @@ inline auto material_clefts::operator()(const Surface_state held) const -> Surfa
 inline auto material_solid::operator()(const Surface_state held) const -> Surface_state {
     const auto part = [&](const uint index) { return branch(faces[0].seed, uint(material_solid_figures) + index); };
     const Surface_state faced = held.with<&Surface_state::surface, &Surface_state::constituent>(dielectric_surface(float3(1.0F)), uint(material_solid_constituent_matrix)) >> faces[0];
-    const float whole = thickness + (faced.height - held.height).value + faces[1](held.site, part(1U)).height.value + swelled(held.stock, faces[1].draw, float2(cords), leveled_melt, part(2U)).value;
+    const float whole = thickness + (faced.height - held.height).value + faces[1](held.site, part(1U)).height.value + swelled(held.stock, faces[1].draw, cords, leveled_melt, part(2U)).value;
     return faced.with<&Surface_state::surface>(filled(faced.surface, matrix, metal::max(whole, 0.0F))) >> zoning >> inclusions >> clefts;
 }
 
@@ -380,21 +390,21 @@ PRESET material_medium material_medium_ice = {.absorption = {0.209F, 0.042F, 0.0
 PRESET material_medium material_medium_white_ice = {.absorption = {0.209F, 0.042F, 0.001F}, .scattering = {130.0F, 130.0F, 130.0F}, .ior = 1.3098F, .dispersion = 0.0188F};
 PRESET material_medium material_medium_water = {.absorption = {0.312F, 0.042F, 0.023F}, .ior = 1.3334F, .dispersion = 0.0179F};
 
-PRESET material_face material_face_floated = {.swell = {8.0e-7F, 0.06F}, .draw = 5.0F};
-PRESET material_face material_face_rolled = {.swell = {2.0e-5F, 0.03F}, .draw = 1.0F};
-PRESET material_face material_face_reeded = {.figures = {{.pitch = {0.0127F, 0.0F}, .depth = 0.0016F, .rounding = 0.1F, .spread = 0.01F}}, .swell = {2.0e-5F, 0.03F}};
-PRESET material_face material_face_fluted = {.figures = {{.pitch = {0.025F, 0.0F}, .depth = -0.0022F, .rounding = 0.15F, .spread = 0.01F}}, .swell = {2.0e-5F, 0.03F}};
-PRESET material_face material_face_hammered = {.figures = {{.pitch = {0.0085F, 0.0085F}, .depth = -4.5e-4F, .rounding = 0.35F, .scatter = 0.85F, .spread = 0.35F}}, .swell = {4.0e-5F, 0.03F}};
-PRESET material_face material_face_rain = {.figures = {{.pitch = {0.0042F, 0.024F}, .depth = 4.2e-4F, .stagger = 0.5F, .rounding = 0.45F, .scatter = 0.95F, .spread = 0.5F}, {.pitch = {0.0021F, 0.0036F}, .depth = 6.0e-5F, .rounding = 0.6F, .scatter = 1.0F, .spread = 0.8F}}, .swell = {5.0e-5F, 0.03F}};
-PRESET material_face material_face_wavy = {.swell = {2.2e-4F, 0.024F}, .draw = 0.6F};
+PRESET material_face material_face_floated = {.swell = {.height = 8.0e-7F, .width = 0.06F}, .draw = 5.0F};
+PRESET material_face material_face_rolled = {.swell = {.height = 2.0e-5F, .width = 0.03F}, .draw = 1.0F};
+PRESET material_face material_face_reeded = {.figures = {{.pitch = {0.0127F, 0.0F}, .depth = 0.0016F, .rounding = 0.1F, .spread = 0.01F}}, .swell = {.height = 2.0e-5F, .width = 0.03F}};
+PRESET material_face material_face_fluted = {.figures = {{.pitch = {0.025F, 0.0F}, .depth = -0.0022F, .rounding = 0.15F, .spread = 0.01F}}, .swell = {.height = 2.0e-5F, .width = 0.03F}};
+PRESET material_face material_face_hammered = {.figures = {{.pitch = {0.0085F, 0.0085F}, .depth = -4.5e-4F, .rounding = 0.35F, .scatter = 0.85F, .spread = 0.35F}}, .swell = {.height = 4.0e-5F, .width = 0.03F}};
+PRESET material_face material_face_rain = {.figures = {{.pitch = {0.0042F, 0.024F}, .depth = 4.2e-4F, .stagger = 0.5F, .rounding = 0.45F, .scatter = 0.95F, .spread = 0.5F}, {.pitch = {0.0021F, 0.0036F}, .depth = 6.0e-5F, .rounding = 0.6F, .scatter = 1.0F, .spread = 0.8F}}, .swell = {.height = 5.0e-5F, .width = 0.03F}};
+PRESET material_face material_face_wavy = {.swell = {.height = 2.2e-4F, .width = 0.024F}, .draw = 0.6F};
 PRESET material_face material_face_acid_etched = {.figures = {{.pitch = {4.0e-5F, 4.0e-5F}, .depth = -2.2e-6F, .rounding = 0.2F, .scatter = 1.0F, .spread = 0.4F}, {.pitch = {6.0e-4F, 6.0e-4F}, .depth = -4.0e-6F, .rounding = 0.5F, .scatter = 1.0F, .spread = 0.6F}}, .roughness = 0.1F};
 PRESET material_face material_face_sandblasted = {.figures = {{.pitch = {1.3e-4F, 1.3e-4F}, .depth = -1.4e-5F, .flattening = -0.5F, .scatter = 1.0F, .spread = 0.6F}, {.pitch = {9.0e-4F, 9.0e-4F}, .depth = -4.0e-5F, .flattening = -0.6F, .scatter = 1.0F, .spread = 0.9F}}, .roughness = 0.2F};
-PRESET material_face material_face_cast = {.figures = {{.pitch = {0.03F, 0.045F}, .depth = -9.0e-4F, .rounding = 0.6F, .scatter = 1.0F, .spread = 0.8F}, {.pitch = {0.004F, 0.0055F}, .depth = -6.0e-5F, .rounding = 0.6F, .scatter = 1.0F, .spread = 0.9F}}, .swell = {8.0e-4F, 0.07F}};
-PRESET material_face material_face_scalloped = {.figures = {{.pitch = {0.16F, 0.13F}, .depth = -0.022F, .rounding = 0.12F, .scatter = 0.8F, .spread = 0.35F}, {.pitch = {0.011F, 0.011F}, .depth = -2.5e-4F, .rounding = 0.4F, .scatter = 1.0F, .spread = 0.8F}}, .swell = {0.02F, 0.7F}, .roughness = 0.09F};
+PRESET material_face material_face_cast = {.figures = {{.pitch = {0.03F, 0.045F}, .depth = -9.0e-4F, .rounding = 0.6F, .scatter = 1.0F, .spread = 0.8F}, {.pitch = {0.004F, 0.0055F}, .depth = -6.0e-5F, .rounding = 0.6F, .scatter = 1.0F, .spread = 0.9F}}, .swell = {.height = 8.0e-4F, .width = 0.07F}};
+PRESET material_face material_face_scalloped = {.figures = {{.pitch = {0.16F, 0.13F}, .depth = -0.022F, .rounding = 0.12F, .scatter = 0.8F, .spread = 0.35F}, {.pitch = {0.011F, 0.011F}, .depth = -2.5e-4F, .rounding = 0.4F, .scatter = 1.0F, .spread = 0.8F}}, .swell = {.height = 0.02F, .width = 0.7F}, .roughness = 0.09F};
 
-PRESET material_inclusions material_inclusions_seeds = {.content = 0.015F, .diameter = 0.0016F, .spread = 1.3F, .elongation = 0.15F, .disorder = 3.1416F, .depth = {0.15F, 0.85F}, .clustering = 0.6F, .cluster = 0.05F};
-PRESET material_inclusions material_inclusions_drawn_seeds = {.content = 2.6e-4F, .diameter = 4.0e-4F, .spread = 0.8F, .elongation = 1.2F, .direction = 1.5708F, .disorder = 0.1F, .depth = {0.1F, 0.9F}, .clustering = 1.0F, .cluster = 0.06F};
-PRESET material_inclusions material_inclusions_stones = {.color = {0.75F, 0.72F, 0.66F, 1.0F}, .content = 3.0e-5F, .diameter = 0.001F, .spread = 0.8F, .elongation = 0.2F, .disorder = 3.1416F, .depth = {0.1F, 0.9F}, .raggedness = 0.25F, .seed = 1U};
+PRESET material_inclusions material_inclusions_seeds = {.content = 0.015F, .diameter = 0.0016F, .spread = 1.3F, .elongation = 0.15F, .disorder = 3.1416F, .shallowest = 0.15F, .deepest = 0.85F, .clustering = 0.6F, .cluster = 0.05F};
+PRESET material_inclusions material_inclusions_drawn_seeds = {.content = 2.6e-4F, .diameter = 4.0e-4F, .spread = 0.8F, .elongation = 1.2F, .direction = 1.5708F, .disorder = 0.1F, .shallowest = 0.1F, .deepest = 0.9F, .clustering = 1.0F, .cluster = 0.06F};
+PRESET material_inclusions material_inclusions_stones = {.color = {0.75F, 0.72F, 0.66F}, .matter = 1.0F, .content = 3.0e-5F, .diameter = 0.001F, .spread = 0.8F, .elongation = 0.2F, .disorder = 3.1416F, .shallowest = 0.1F, .deepest = 0.9F, .raggedness = 0.25F, .seed = 1U};
 
 PRESET material_clefts material_clefts_quenched = {
     .cracks = {.walls = {.amplitude = 0.002F, .reach = 0.03F, .hurst = 0.8F, .ductility = 0.4F}, .across = 0.05F, .along = 0.05F, .down = 0.03F, .turn = 0.7F, .spread = 0.8F, .bend = 0.5F, .share = 1.0F, .aperture = 4.0e-4F, .aperture_spread = 0.5F, .scaling = 0.7F, .divisions = 8U, .division = 0.85F},

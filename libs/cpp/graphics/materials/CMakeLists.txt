@@ -14,7 +14,7 @@ file(GLOB implementations CONFIGURE_DEPENDS "*.mm")
 file(GLOB filters CONFIGURE_DEPENDS "*.jq")
 file(GLOB_RECURSE kernels CONFIGURE_DEPENDS "*.metal")
 get_target_property(relief rasm-imaging-shaders SOURCE_SET_kernels)
-list(FILTER relief INCLUDE REGEX "/relief/(conversion|exposure|profiles|regions|transport|weathering)\\.metal$")
+list(FILTER relief INCLUDE REGEX "/relief/(conversion|exposure|padding|profiles|regions|transport|weathering)\\.metal$")
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

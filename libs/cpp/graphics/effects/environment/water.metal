@@ -1,3 +1,4 @@
+#include "graphics/effects/environment/clouds.h"
 #include "graphics/effects/environment/sky.h"
 #include "graphics/effects/environment/water.h"
 #include "graphics/shading/cells.h"
@@ -113,8 +114,10 @@ template <bool Sky>
     metal::texture2d_array<float, metal::access::sample> foam_map [[texture(3)]],
     metal::texture2d<float> depth [[texture(4)]],
     const metal::texture2d_array<float, metal::access::read> spectrum [[texture(5)]],
+    const metal::texture3d<float> clouds [[texture(6)]],
     constant shader_ocean_surface& sea [[buffer(0)]],
-    constant shader_sky_air& air [[buffer(1)]]) {
+    constant shader_sky_air& air [[buffer(1)]],
+    constant metal_cloud_layer& layer [[buffer(2)]]) {
     constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     constexpr float2 resolved(0.65F, 3.6F);
     constexpr float level = 1e-4F;
@@ -130,9 +133,14 @@ template <bool Sky>
         return Sky ? sky.sample(smooth, sky_coordinate(heading, sun, horizon)).rgb : shading::studio_radiance(metal_studio_photographic, heading.xzy, roughness * roughness);
     };
     const auto sun_at_surface = [&] { return air.irradiance * solar_transport(float3(0.0F, air.medium.planet_radius, 0.0F), sun, air.medium, depth, air.solar_radius); };
-    const float3 sunlight = Sky ? sun_at_surface() : float3(sea.sunlight);
     const auto crossing = [&](const float3 bearing) { return sea.observer.xy + bearing.xz * (metal::abs(sea.observer.z) / metal::max(facing * bearing.y, level)); };
     const float2 point = crossing(ray);
+    const auto open = [&] {
+        const float2 beside = point - sea.observer.xy;
+        const auto shaded = [&] { return Cloud_shade{Cloud_shell::around(layer, air.medium.planet_radius, 0.0F, float(clouds.get_width())), clouds}.passed(float3(beside.x, 0.0F, beside.y), sun); };
+        return metal::is_null_texture(clouds) ? 1.0F : shaded();
+    };
+    const float3 sunlight = Sky ? sun_at_surface() * open() : float3(sea.sunlight);
     const float footprint = metal::max(metal::distance(crossing(direction(float2(1.0F, 0.0F))), point), metal::distance(crossing(direction(float2(0.0F, 1.0F))), point));
     const float3 close = 1.0F - metal::smoothstep(resolved.x, resolved.y, footprint * float(wave.get_width()) / sea.sizes);
     const float2 origin = fold(Steps<ocean_bands>(), point, [&](const uint band, const float2 held) { return held - close[band] * wave.sample(tiled, point / sea.sizes[band], band, metal::level(0.0F)).yz; });

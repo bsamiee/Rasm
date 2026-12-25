@@ -13,7 +13,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { warp_sample_limit = 256, warp_map_limit = 32, warp_axis_limit = 33 };
+enum { warp_sample_limit = 256, warp_map_limit = 32, warp_axis_limit = 33, warp_trace_limit = 1 << 14 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -156,6 +156,7 @@ struct Warp_frame {
 struct Mapped {
     float3 point;
     const device uchar* last;
+    uint maps;
 };
 
 // --- [COORDINATES]
@@ -307,9 +308,9 @@ template <typename Maps>
             const float2 delta = valid.z > 0.0F ? shortest_way(valid.xy - still, frame.source, cyclic(map)) : float2(0.0F);
             return float3(still + share * delta, map.kind == coordinate_map_code_gradient ? valid.z : metal::mix(1.0F, valid.z, share));
         };
-        return Cursor{{!last ? bounded_point(valid, frame.output, map) : share == 1.0F ? valid : blended(), record}, next};
+        return Cursor{{!last ? bounded_point(valid, frame.output, map) : share == 1.0F ? valid : blended(), record, held.mapped.maps + 1U}, next};
     };
-    return fold(Steps<uint(warp_map_limit)>(), Cursor{{float3(point, 1.0F), nullptr}, first}, step, [&](const Cursor held) { return held.next < end; }).mapped;
+    return fold(Steps<uint(warp_map_limit)>(), Cursor{{float3(point, 1.0F), nullptr, 0U}, first}, step, [&](const Cursor held) { return held.next < end; }).mapped;
 }
 
 // --- [LIGHT]
@@ -340,7 +341,7 @@ static inline auto shaded(const Gradient_map_parameters record, const Picture pi
 }
 
 template <uint Most, typename Trace, typename Shade>
-static inline auto footprint_light(const Map_parameters map, const float3 center, const float2 point, const Warp_frame frame, const Trace trace, const Shade shade) -> float4 {
+static inline auto footprint_light(const Map_parameters map, const float3 center, const float2 point, const Warp_frame frame, const Trace trace, const Shade shade, const uint traces = Most * Most) -> float4 {
     const auto spanned = [&](const float2 axis) {
         const float3 before = trace(point - 0.5F * frame.pixel * axis);
         const float3 after = trace(point + 0.5F * frame.pixel * axis);
@@ -350,7 +351,7 @@ static inline auto footprint_light(const Map_parameters map, const float3 center
         const float edge = metal::max(metal::abs(before.z - center.z), metal::abs(after.z - center.z));
         return edge > metal::sqrt(FLT_EPSILON) ? metal::max(reach, 2.0F) : reach;
     };
-    const float most = metal::min(2.0F * float(metal::max(1, map.reach)) + 1.0F, float(Most));
+    const float most = metal::min3(2.0F * float(metal::max(1, map.reach)) + 1.0F, float(Most), metal::floor(metal::sqrt(float(traces))));
     const auto covered = [&] { return uint2(metal::clamp(metal::ceil(float2(spanned(float2(1.0F, 0.0F)), spanned(float2(0.0F, 1.0F))) - metal::sqrt(FLT_EPSILON)), 1.0F, most)); };
     const uint2 taps = map.sampling == metal_sampling_code_nearest ? uint2(1U) : covered();
     const auto averaged = [&] {
@@ -363,7 +364,7 @@ static inline auto footprint_light(const Map_parameters map, const float3 center
 }
 
 template <typename Maps, uint Most, typename Share, typename Picture>
-static inline auto resampled(const device uchar* const first, const device uchar* const end, const float2 point, const Warp_frame frame, const Share share_at, const Picture picture) -> float4 {
+static inline auto resampled(const device uchar* const first, const device uchar* const end, const float2 point, const Warp_frame frame, const Share share_at, const Picture picture, const uint traces = Most * Most) -> float4 {
     const Mapped center = mapped<Maps>(first, end, point, frame, share_at(point));
     const auto filtered = [&] {
         const auto map = parameters_of<Map_parameters>(center.last);
@@ -371,7 +372,7 @@ static inline auto resampled(const device uchar* const first, const device uchar
         const auto shade = [&](const float3 at, const float2 tap) {
             return Maps::with(center.last, [&](const auto parameters) { return shaded(parameters, picture, map, at, tap * (frame.source / frame.output), share_at(tap)); });
         };
-        return footprint_light<Most>(map, center.point, point, frame, trace, shade);
+        return footprint_light<Most>(map, center.point, point, frame, trace, shade, traces / center.maps);
     };
     return center.last != nullptr ? filtered() : float4(0.0F);
 }

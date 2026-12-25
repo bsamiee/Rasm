@@ -51,6 +51,15 @@ typedef struct ROLE(wear, 1.0F) material_liquid {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+static inline auto submerged(const metal_surface_properties bed, const material_medium body, const float roughness, const float depth) -> metal_surface_properties {
+    const float3 absorption = 2.0F * float3(body.absorption);
+    const float3 scattering = transport_share * (1.0F - body.asymmetry) * float3(body.scattering);
+    const float3 deep = deep_reflectance(absorption, scattering);
+    const float hidden = metal::dot(safe_div(layer_reflectance(absorption * depth, scattering * depth, float3(0.0F)), deep), float3(1.0F / 3.0F));
+    const auto beheld = [&](const metal_surface_properties below, const float3 passed) { return overlaid(below, passed, body.ior, roughness, depth); };
+    return phase_mixed(beheld(bed, metal::exp(-absorption * depth)), beheld(dielectric_surface(deep, 1.0F), float3(1.0F)), hidden);
+}
+
 inline auto material_foam::operator()(const Surface_state wet, const float depth) const -> Surface_state {
     constexpr float ripened_area = 2.0F / 3.0F;
     const auto floating = [&] {
@@ -81,18 +90,13 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
     const float lifted = 2.0F * capillary * metal::sin(0.5F * (metal::atan(steepness) - contact));
     const Dual<2> meniscus = exp(min((ground - lifted) * (1.0F / metal::max(capillary * steepness, FLT_EPSILON)), 0.0F)) * lifted;
     const Dual<2> standing = meniscus - ground;
-    const Dual<2> waves = swelled(held.site, 0.0F, float2(wave, wavelength), wind_waves, seed) * saturate(standing * safe_div(0.5F, wave));
+    const Dual<2> waves = swelled(held.site, 0.0F, material_swell{.height = wave, .width = wavelength}, wind_waves, seed) * saturate(standing * safe_div(0.5F, wave));
     const Dual<2> depth = max(standing + waves, film);
     const bool flooded = standing.value > film;
     const float damp = metal::max(float(flooded), 1.0F - smootherstep(metal::saturate(safe_div(ground.value, rise, INFINITY))));
     const Surface_state soaked = held.with<&Surface_state::surface, &Surface_state::moisture>(porosity * damp > 0.0F ? wetted(held.surface, porosity, damp, body.ior) : held.surface, metal::max(held.moisture, damp));
     const auto poured = [&] {
-        const float3 absorption = 2.0F * float3(body.absorption);
-        const float3 scattering = transport_share * (1.0F - body.asymmetry) * float3(body.scattering);
-        const float3 deep = deep_reflectance(absorption, scattering);
-        const float hidden = metal::dot(safe_div(layer_reflectance(absorption * depth.value, scattering * depth.value, float3(0.0F)), deep), float3(1.0F / 3.0F));
-        const auto beheld = [&](const metal_surface_properties bed, const float3 passed) { return overlaid(bed, passed, body.ior, roughness, depth.value); };
-        const auto liquid = phase_mixed(beheld(soaked.surface, metal::exp(-absorption * depth.value)), beheld(dielectric_surface(deep, 1.0F), float3(1.0F)), hidden);
+        const auto liquid = submerged(soaked.surface, body, roughness, depth.value);
         const Dual<2> top = held.coat + depth;
         const Surface_state wet = soaked.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::coat>(
             phase_mixed(soaked.surface, liquid, metal::max(float(film > 0.0F), coverage(-depth).value)), flooded ? uint(material_liquid_constituent_liquid) : held.constituent, select(top, Dual<2>(top.value, top.slope), flooded));

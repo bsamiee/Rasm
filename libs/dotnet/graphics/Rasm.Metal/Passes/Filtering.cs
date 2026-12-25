@@ -132,26 +132,10 @@ internal static class Filtering {
             ImageFilter.Extremum extremum => Pass(target => Restoration.Extreme(target, extremum)),
             ImageFilter.NoiseReduction noise => Pass(target => Restoration.Quieted(target, noise)),
             ImageFilter.DefectRepair defects => Pass(target => Restoration.Repaired(target, defects)),
+            ImageFilter.HoleFill fill => Pass(target => target.Scope.Image(fill.Holes).Bind(holes => Restoration.Filled(target, holes))),
             ImageFilter.FringeRemoval fringes => Pass(target => Restoration.Defringed(target, fringes)),
             ImageFilter.FlickerRemoval flicker => Pass(target => Restoration.Steadied(target, flicker)),
             ImageFilter.Foreground foreground => Pass(target => Restoration.Parted(target, foreground)),
-            ImageFilter.KuwaharaQuadrants quadrants => Pass(target =>
-                from valid in IO.lift(Fault.Unless(
-                    quadrants.Radius.Value >= 0f && (double)quadrants.Radius.Magnitude + int.Max(target.Extent.Width, target.Extent.Height) < int.MaxValue,
-                    ImagingReason.Range, quadrants.Radius))
-                let reach = (int)quadrants.Radius.Value
-                let varied = quadrants.Radius.IsVarying
-                let fractional = quadrants.Fractional && (varied || quadrants.Radius.Value != reach)
-                let width = target.Extent.Width + reach
-                let height = target.Extent.Height + reach
-                from chosen in (varied, fractional, reach) switch {
-                    (false, false, 0) => target.Dispatch(
-                        Parameters.Of(new Kuwahara_quadrants_parameters { finish = Finish(quadrants.Finish) }).Called(quadrants, taps: 9L),
-                        [target.Source, target.Source, target.Source]),
-                    (false, false, _) when int.Max(width, height) <= TexturePool.MaximumExtent => SummedQuadrants(target, quadrants, reach, width, height),
-                    _ => IntegralQuadrants(target, quadrants, varied, fractional),
-                }
-                select chosen),
             ImageFilter.KuwaharaSectors sectors => Pass(target => Sectors(target, sectors)),
             ImageFilter.EdgeResponse response => Pass(target => Respond(target, response.Operator)),
             ImageFilter.Canny canny => Pass(target => CoreImageRendering.Canny(target, canny)),
@@ -278,36 +262,6 @@ internal static class Filtering {
 
     // --- [KUWAHARA]
 
-    private static IO<Unit> IntegralQuadrants(Target target, ImageFilter.KuwaharaQuadrants quadrants, bool varied, bool fractional)
-        => (from sums in target.Scope.Temporary(target.Extent, 1, 4)
-            from squares in target.Scope.Temporary(target.Extent, 1, 4)
-            from first in Integral(target with { Destination = sums }, squares: false)
-            from second in Integral(target with { Destination = squares }, squares: true)
-            let finish = Finish(quadrants.Finish)
-            let prefixReads = 4L * 2L * 4L * 4L
-            from chosen in target.Dispatch(
-                Parameters.Of(bind => new Kuwahara_quadrants_varied_parameters {
-                    reach = quadrants.Radius.Parameters(plane => bind(plane)), finish = finish, fractional = fractional.Flag,
-                }).Called("kuwahara_quadrants_varied",
-                    prefixReads + (varied ? 4L : 0L) + (finish.hold > 0f ? 5L : 0L)), [sums, squares, target.Source])
-            select chosen).Bracket();
-
-    private static IO<Unit> SummedQuadrants(Target target, ImageFilter.KuwaharaQuadrants quadrants, int reach, int width, int height) {
-        Seq<bool> axes = [true, false];
-        return axes.FoldM((Means: target.Source, Squares: target.Source),
-                (previous, across) => from extent in IO.lift(PixelExtent.Validated(width, across ? target.Extent.Height : height))
-                                      from means in target.Scope.Temporary(extent, 1, 4)
-                                      from squares in target.Scope.Temporary(extent, 1, 4)
-                                      from encoded in target.Scope.Dispatch(Parameters.Of(new Box_moments_parameters {
-                                          reach = reach, across = across ? 1 : 0, down = across ? 0 : 1, square_values = across.Flag,
-                                      }).Called("box_moments") with { WorkUnits = reach + 1L }, means,
-                                          [previous.Means, previous.Squares], additionalDestinations: [squares])
-                                      select (Means: (MPSImage)means, Squares: (MPSImage)squares))
-            .Bind(moments => target.Dispatch(
-                Parameters.Of(new Kuwahara_quadrants_parameters { reach = reach, finish = Finish(quadrants.Finish) }).Called(quadrants),
-                [moments.Means, moments.Squares, target.Source])).Bracket();
-    }
-
     private static IO<Unit> Sectors(Target target, ImageFilter.KuwaharaSectors sectors) {
         int levels = sectors.Radius.Coverage.IsSome ? 0 : Decimation(sectors.Radius.Magnitude / 2d, target.Extent.ShortSide, WrapMode.Clamp);
         return (from reduced in Reduced(target, levels, levels)
@@ -359,11 +313,11 @@ internal static class Filtering {
 
     private static IO<Unit> Inked(Target target, ImageFilter.CoherentLines lines) {
         Coherent_lines settings = new() {
-            ink = lines.Ink, paper = lines.Paper, width = lines.Width, threshold = lines.Threshold, softness = lines.Softness, coherence = lines.Coherence,
+            ink = lines.Ink, paper = lines.Paper, width = lines.Width, threshold = lines.Threshold, softness = lines.Softness, coherence = lines.Coherence, fill = lines.Fill,
         };
         return (from valid in IO.lift(Fault.Unless(
                     lines.Width is > 0f and < float.PositiveInfinity && float.IsFinite(lines.Threshold) && lines.Softness is >= 0f and < float.PositiveInfinity
-                        && lines.Coherence is >= 0f and < float.PositiveInfinity, ImagingReason.Range, lines))
+                        && lines.Coherence is >= 0f and < float.PositiveInfinity && lines.Fill is >= 0f and <= 65504f, ImagingReason.Range, lines))
                 from response in target.Scratch
                 from structure in Structure(target, lines.Smoothing)
                 from measured in target.Scope.Dispatch(

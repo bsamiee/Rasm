@@ -1,4 +1,8 @@
-project(rasm-viewport-shaders VERSION 0.1.0 DESCRIPTION "Metal kernels that keep and reproject what a viewport drew before" LANGUAGES C)
+if(APPLE)
+    project(rasm-viewport-shaders VERSION 0.1.0 DESCRIPTION "Metal kernels that keep and reproject what a viewport drew before" LANGUAGES C)
+else()
+    project(rasm-viewport-shaders DESCRIPTION "Metal kernels that keep and reproject what a viewport drew before" LANGUAGES C)
+endif()
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 

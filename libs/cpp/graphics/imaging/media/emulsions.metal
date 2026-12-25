@@ -127,7 +127,6 @@ struct Film_chain {
     auto stage(const Film_curve film, const float backing, const uint at) const -> float4 {
         const constant Film_stock& stock = *film.stock;
         const Film_crystals crystals = Film_crystals::of(film);
-        const auto held = [&](const auto member) { return layered([&](const int layer) { return stock.layers[layer].*member; }); };
         const metal::float3x3 lost = film.inhibition();
         const float4 rows[film_stage_entry_count] = {
             float4(film.span(), crystals.cloud_density, crystals.size_spread),
@@ -139,11 +138,11 @@ struct Film_chain {
             float4(lost[0], 0.0F),
             float4(lost[1], 0.0F),
             float4(lost[2], 0.0F),
-            float4(held(&Film_layer::scatter), 0.0F),
-            float4(float3(stock.inhibitor_reach), 0.0F),
+            float4(layered([&](const int layer) { return stock.layers[layer].scatter; }), 0.0F),
+            float4(float3(stock.family.inhibitor_reach), 0.0F),
             float4(float3(settings.lens), lens_foot),
-            float4(held(&Film_layer::halation) * metal::exp10(-2.0F * backing * stock.antihalation), stock.base),
-            float4(film.depths(), stock.base_index)};
+            float4(layered([&](const int layer) { return stock.layers[layer].coating.halation; }) * metal::exp10(-2.0F * backing * stock.antihalation), stock.family.base),
+            float4(film.depths(), stock.family.base_index)};
         return rows[at];
     }
 

@@ -4,7 +4,7 @@ include "presets";
 records as $records
 | roles as $roles
 | enumerations as $enumerations
-| {fields: fields, documents: (reduce $documents[] as $document ({}; . * $document))} as $book
+| book($documents) as $book
 | [resolved($book)] as $resolved
 | (presets + ($resolved | map({type: .record, name: "\(.record)_\(.name)", source, names: (.record as $record | [.value | called($book.fields; $record; "")] | from_entries)}))) as $presets
 | scalars as $scalars
@@ -20,9 +20,11 @@ def controls($root; $type; $path): ($records[$type] // error("no record \($type)
     | (if $held.count == null then "" else range($held.count | tonumber) | "[\(.)]" end) as $index
     | "\($path)\(.name)\($index)" as $place
     | if .name == "reserved" then empty
+      elif .name | IN("base", "name", "source", "stage", "with", "on") then error("\($type).\(.name) is a word of the preset documents")
       elif $scalars[$held.name] == null and $enumerations[$held.name] == null then controls($root; $held.name; "\($place).")
+      elif $scalars[$held.name][0] == "float32" and (annotations(5) // annotations(4)) == null then error("\($type).\(.name) states no limits")
       else ($scalars[$held.name] // ["uint32", 1]) as $scalar | annotations(2) as $usual
-          | {path: $place, offset: ("offsetof(\($root), \($place))" | measured), scalar: $scalar[0], lanes: $scalar[1], cases: ($enumerations[$held.name] // [] | cases), color: (annotations(5) != null)} + limits
+          | ($scalars[$held.name][0] | range_of) + {path: $place, offset: ("offsetof(\($root), \($place))" | measured), scalar: $scalar[0], lanes: $scalar[1], cases: ($enumerations[$held.name] // [] | cases), color: (annotations(5) != null)} + limits
               + (if $enumerations[$held.name] == null then {} else {enumeration: $held.name} end)
               + (if $usual == null then {} else {usual_least: ($usual[0] | constant), usual_most: ($usual[1] | constant)} | with_entries(select(.value != null)) end)
       end;

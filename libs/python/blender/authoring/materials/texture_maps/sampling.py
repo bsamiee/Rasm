@@ -91,7 +91,7 @@ def exr_fields(file: Multilayer, bindings: Mapping[str, tuple[Layer, str]], /, *
         fields = {
             channel: term
             for pack, plane in zip(packs, planes, strict=True)
-            for channel, term in zip(pack, image_fields(ImagePlane(f"{file.path.stem} {' / '.join(name for _, name in pack)}", plane), coordinates=coordinates)[1:])
+            for channel, term in zip(pack, image_fields(ImagePlane(f"{file.path.stem} {', '.join(name for _, name in pack)}", plane), coordinates=coordinates)[1:])
         }
         return {key: fields[channel] for key, channel in keys.items()}
 

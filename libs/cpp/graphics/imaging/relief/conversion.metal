@@ -52,7 +52,7 @@ struct Block_rise {
 [[kernel]] void height_normals(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> heights [[texture(1)]],
     metal::texture2d<float, metal::access::write> moments [[texture(2)]],
-    constant Relief_domain& domain [[buffer(0)]]) {
+    constant Relief_domain& domain [[buffer(1)]]) {
     const uint2 pixel = grid_position();
     const uint2 extent = texture_extent(heights);
     const float2 ratio = float2(extent) / float2(texture_extent(output));
@@ -125,7 +125,7 @@ struct Block_rise {
 }
 
 [[kernel]] void relief_rises(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> normals [[texture(1)]], constant Relief_domain& domain [[buffer(0)]]) {
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> normals [[texture(1)]], constant Relief_domain& domain [[buffer(1)]]) {
     const uint2 pixel = grid_position();
     const auto slope = [&](const int2 offset) {
         const float3 normal = raster_up(texel(normals, int2(pixel) + offset, domain.across, domain.down).xyz);
@@ -157,12 +157,13 @@ struct Block_rise {
 [[kernel]] void relief_relaxation(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> rises [[texture(1)]],
     metal::texture2d<float, metal::access::read> heights [[texture(2)]],
-    constant Relief_relaxation& settings [[buffer(0)]]) {
+    constant Relief_relaxation& settings [[buffer(0)]],
+    constant Relief_domain& domain [[buffer(1)]]) {
     const uint2 pixel = grid_position();
     const float height = heights.read(pixel).r;
-    const float2 stiffness = float2(settings.domain.texel_size).yx * float2(settings.domain.texel_size).yx;
+    const float2 stiffness = float2(domain.texel_size).yx * float2(domain.texel_size).yx;
     const auto pulled = [&](const int2 step) {
-        const int2 at = texel_index(settings.domain, int2(pixel) + step, texture_extent(rises));
+        const int2 at = texel_index(domain, int2(pixel) + step, texture_extent(rises));
         const auto met = [&] {
             const float rise = metal::dot(rises.read(step.x + step.y > 0 ? pixel : uint2(at)).xy, float2(step));
             return metal::dot(stiffness, metal::abs(float2(step))) * float2(heights.read(uint2(at)).r - height - rise, 1.0F);

@@ -16,7 +16,11 @@ namespace Rasm.Imaging.Effects;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public interface IEffect<TSelf> where TSelf : class, IEffect<TSelf> {
+public interface IEffect {
+    public Option<Effect> Placed(EffectCatalog catalog, Guid id);
+}
+
+public interface IEffect<TSelf> : IEffect where TSelf : class, IEffect<TSelf> {
     public static abstract TSelf Default { get; }
 
     public static virtual Seq<EffectLook<TSelf>> Looks
@@ -33,6 +37,9 @@ public interface IEffect<TSelf> where TSelf : class, IEffect<TSelf> {
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context);
 
     public EffectContext After(float mix, EffectContext context) => context;
+
+    Option<Effect> IEffect.Placed(EffectCatalog catalog, Guid id)
+        => catalog.Kinds.Choose(kind => kind is EffectKind<TSelf> held && this is TSelf state ? Some<Effect>(held.First with { Id = id, State = state }) : None).Head;
 }
 
 public sealed record EffectLook<T>(string Key, T State) where T : class, IEffect<T> {

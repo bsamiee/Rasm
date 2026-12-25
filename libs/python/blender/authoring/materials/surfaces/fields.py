@@ -433,7 +433,7 @@ def _sampled(colors: _Planes, data: _Planes, whole: frozenset[str], name: str, c
     )
 
     def placed(pack: tuple[str, ...], interpolation: str, /) -> tuple[Mapping[str, Expr], Mapping[str, Scalar]]:
-        plane = ImagePlane(f"{name} {' / '.join(map(label, pack))}", numpy.dstack([planes[key] for key in pack]).astype(numpy.float32))
+        plane = ImagePlane(f"{name} {', '.join(map(label, pack))}", numpy.dstack([planes[key] for key in pack]).astype(numpy.float32))
         image, *lanes = image_fields(plane, coordinates=coordinates, tag=_SCENE_TAG if pack[0] in colors else DATA_TAG, members={"interpolation": interpolation})
         return ({pack[0]: image}, dict(zip(pack[1:], lanes[3:], strict=False))) if pack[0] in tinted else ({}, dict(zip(pack, lanes, strict=False)))
 

@@ -155,7 +155,7 @@ internal static class ProceduralKernels {
                         tiles.Input, atlas, means, new PixelPass.Sorted(new PixelPass.Kernel(Unary("glyph_inks"), [atlasMeans], ranks), s_byInk),
                         ColorKernels.Table(tiles.Encoding, tiles.Text, tiles.Background),
                     ]),
-            ProceduralField.DepthMeters depth => Dispatch(new Depth_meters { meters = depth.Meters }, [depth.Distances]),
+            ProceduralField.DepthMeters depth => new Work.Kernel(Parameters.Of(new metal_depth_coding { scale = depth.Meters }).Called("depth_meters"), [depth.Distances]),
             ProceduralField.UnitNormals normals => new Work.Kernel(Parameters.NoArguments.Called(normals), [normals.Sums]),
             ProceduralField.ReferenceScene scene =>
                 from table in PixelTable.Row([.. scene.Highlights.Bind(static highlight => Seq(new Vector4(highlight.Center,
@@ -297,8 +297,7 @@ internal static class ProceduralKernels {
                     frame = bolt.Frame, gain = Gain(bolt.Glow),
                     reach = bolt.GlowReach,
                 }, [new PixelPass.Kernel(new PixelKernel<Bolt_path>(bolt.Parameters()), [], paths)], taps: (long)paths.Width * paths.Height),
-            ProceduralField.GlitchOffsets offsets => Dispatch(bind => offsets.Parameters(Scattering(offsets.Blocks, bind)), [], taps: offsets.Blocks.Cells),
-            ProceduralField.GlitchCorruption corruption => Dispatch(bind => corruption.Parameters(Scattering(corruption.Blocks, bind)), [corruption.Planes], taps: corruption.Blocks.Cells),
+            ProceduralField.DamagedSignal signal => Dispatch(bind => signal.Parameters(Scattering(signal.Blocks, bind)), [signal.Codes], taps: signal.Blocks.Cells + 3L * (long)Glitch_limit.smear),
             ProceduralField.VideoReception video => Received(video, generated.Extent),
             ProceduralField.DisplayResponse cells => Kernel(Media(cells.Response, "display_respond", 256L), [cells.Picture, .. cells.Prior.ToSeq()]),
             ProceduralField.DisplayFace display => Displayed(display, generated.Extent),

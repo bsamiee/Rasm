@@ -40,14 +40,12 @@ TEST_CASE("Distances reach a disc's edge through the nearest tile seam, inside a
         };
         const Relief_passes passes{image};
         const auto mask = image.plane(width, height, [&](std::size_t x, std::size_t y) { return std::array{0.0F, covered(x, y), 0.0F, 1.0F}; });
-        const Relief_boundary boundary{
-            .domain = {.texel_size = {static_cast<float>(texel[0]), static_cast<float>(texel[1])}, .across = metal_wrap_mode_code_periodic, .down = metal_wrap_mode_code_periodic},
-            .level = level,
-            .channel = 1U
-        };
+        const Relief_domain domain{.texel_size = {static_cast<float>(texel[0]), static_cast<float>(texel[1])}, .across = metal_wrap_mode_code_periodic, .down = metal_wrap_mode_code_periodic};
+        const Relief_boundary boundary{.level = level, .channel = 1U};
         const auto distances = passes.target();
         const std::vector<test::metal::Buffer_binding> buffers{
             {.index = 0U, .buffer = image.uniform(boundary)},
+            {.index = 1U, .buffer = image.uniform(domain)},
             {.index = 2U, .buffer = passes.storage(width * height * 4U)},
             {.index = 3U, .buffer = passes.storage(width * height * 16U)},
             {.index = 4U, .buffer = passes.storage(width * height * 4U)},

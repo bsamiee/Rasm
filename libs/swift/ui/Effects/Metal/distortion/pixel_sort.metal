@@ -175,4 +175,4 @@ struct Pixel_sort {
     output.write(encoding == destination ? color : display_encoded_premultiplied(display_decoded_premultiplied(color, encoding), destination), pixel);
 }
 
-INSTANTIATE_IMAGE_EFFECT("pixel_sort", SwiftUI::Layer, Pixel_sort);
+INSTANTIATE_EFFECT("pixel_sort", SwiftUI::Layer, Pixel_sort);

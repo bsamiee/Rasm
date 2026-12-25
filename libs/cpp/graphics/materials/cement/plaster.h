@@ -23,7 +23,7 @@ typedef struct ROLE(finish, 1.0F) material_plaster_coat {
 } material_plaster_coat;
 
 typedef struct ROLE(substance, 1.0F) material_plaster {
-    material_plaster_coat base;
+    material_plaster_coat undercoat;
     material_plaster_coat top;
     STAGE
 } material_plaster;
@@ -51,28 +51,28 @@ PRESET material_plaster_coat material_plaster_coat_skimmed = {
 
 // --- [PLASTERS]
 
-PRESET material_plaster material_plaster_gypsum_skim = {.base = material_plaster_coat_skimmed};
-PRESET material_plaster material_plaster_sand_float = {.base = material_plaster_coat_floated};
-PRESET material_plaster material_plaster_skip_trowel = {.base = FLOATED(0.46F, 0.41F, 0.34F),
+PRESET material_plaster material_plaster_gypsum_skim = {.undercoat = material_plaster_coat_skimmed};
+PRESET material_plaster material_plaster_sand_float = {.undercoat = material_plaster_coat_floated};
+PRESET material_plaster material_plaster_skip_trowel = {.undercoat = FLOATED(0.46F, 0.41F, 0.34F),
     .top = {.mix = SANDED(0.48F, 0.43F, 0.355F, 0.25F, 41U, 0.0006F, 0.5F, 0.35F, .relief = 0.0009F, .pitch = 0.3F, .persistence = 0.55F, .mottle = 0.03F, .patch = 0.3F),
         .tool = PASSES(0.34F, 42U, .missed = 0.18F, .swing = 3.1416F, .bow = 4.0F, .feather = 0.014F, .bead = 0.0018F, .load = 0.45F, .marks = material_strands_trowel_edge, .stipple = {0.004F, 0.0025F}, .relief = 0.00008F), .thickness = 0.004F, .struck = 0.0044F, .tear = 0.004F, .burnish = 0.1F}};
-PRESET material_plaster material_plaster_knockdown = {.base = material_plaster_coat_skimmed,
+PRESET material_plaster material_plaster_knockdown = {.undercoat = material_plaster_coat_skimmed,
     .top = {.mix = MIX(0.47F, 0.464F, 0.442F, 0.3F, 51U, .grit = LUMPS(0.012F, 0.35F, 0.35F, 1U), .relief = 0.0016F, .pitch = 0.045F, .persistence = 0.5F, .mottle = 0.03F, .patch = 0.25F),
         .tool = PASSES(0.45F, 52U, .swing = 0.3F, .feather = 0.02F, .marks = material_strands_trowel_edge), .thickness = 0.0003F, .struck = 0.0067F, .burnish = 0.25F}};
-PRESET material_plaster material_plaster_dragged_stucco = {.base = material_plaster_coat_floated,
+PRESET material_plaster material_plaster_dragged_stucco = {.undercoat = material_plaster_coat_floated,
     .top = {.mix = SANDED(0.514F, 0.454F, 0.367F, 0.28F, 61U, 0.002F, 0.5F, 0.4F, .relief = 0.0005F, .pitch = 0.02F, .persistence = 0.6F, .mottle = 0.05F, .patch = 0.2F),
         .tool = PASSES(1.2F, 62U, .direction = 1.5708F, .swing = 0.06F, .feather = 0.03F, .load = 0.1F, .marks = material_strands_dragged_stones), .thickness = 0.0035F, .struck = 0.002F, .tear = 0.003F}};
-PRESET material_plaster material_plaster_rough_cast = {.base = material_plaster_coat_floated,
+PRESET material_plaster material_plaster_rough_cast = {.undercoat = material_plaster_coat_floated,
     .top = {.mix = SANDED(0.464F, 0.438F, 0.417F, 0.3F, 71U, 0.003F, 0.6F, 0.4F, .grit = LUMPS(0.015F, 0.85F, 0.34F, 2U), .relief = 0.0006F, .pitch = 0.15F, .persistence = 0.7F, .mottle = 0.12F, .patch = 0.02F), .thickness = 0.004F}};
-PRESET material_plaster material_plaster_stucco_coarse = {.base = FLOATED(0.415F, 0.392F, 0.364F),
+PRESET material_plaster material_plaster_stucco_coarse = {.undercoat = FLOATED(0.415F, 0.392F, 0.364F),
     .top = {.mix = MIX(0.428F, 0.405F, 0.377F, 0.25F, 81U, .grit = LUMPS(0.03F, 0.8F, 0.42F, 2U), .relief = 0.0014F, .pitch = 0.4F, .persistence = 0.65F, .mottle = 0.02F, .patch = 0.3F),
         .tool = PASSES(0.4F, 82U, .direction = 0.5F, .swing = 0.5F, .bow = 1.0F, .feather = 0.02F), .thickness = 0.004F, .struck = 0.0102F, .burnish = 0.15F}};
-PRESET material_plaster material_plaster_stucco_fine = {.base = FLOATED(0.415F, 0.396F, 0.375F),
+PRESET material_plaster material_plaster_stucco_fine = {.undercoat = FLOATED(0.415F, 0.396F, 0.375F),
     .top = {.mix = MIX(0.425F, 0.407F, 0.386F, 0.25F, 91U, .grit = LUMPS(0.014F, 0.7F, 0.42F, 1U), .relief = 0.0006F, .pitch = 0.16F, .persistence = 0.65F, .mottle = 0.02F, .patch = 0.3F),
         .tool = PASSES(0.4F, 92U, .direction = 0.5F, .swing = 0.5F, .bow = 1.0F, .feather = 0.02F), .thickness = 0.0002F, .struck = 0.0042F, .burnish = 0.15F}};
-PRESET material_plaster material_plaster_venetian = {.base = BURNISHED(0.47F, 0.42F, 0.34F, 101U, 0.001F, 0.0F), .top = BURNISHED(0.66F, 0.62F, 0.54F, 111U, 0.0004F, 0.0003F)};
+PRESET material_plaster material_plaster_venetian = {.undercoat = BURNISHED(0.47F, 0.42F, 0.34F, 101U, 0.001F, 0.0F), .top = BURNISHED(0.66F, 0.62F, 0.54F, 111U, 0.0004F, 0.0003F)};
 PRESET material_plaster material_plaster_tadelakt = {
-    .base = {.mix = SANDED(0.339F, 0.262F, 0.188F, 0.25F, 121U, 0.0008F, 0.12F, 0.0F, .relief = 0.0004F, .pitch = 0.05F, .persistence = 0.5F, .mottle = 0.12F, .patch = 0.08F),
+    .undercoat = {.mix = SANDED(0.339F, 0.262F, 0.188F, 0.25F, 121U, 0.0008F, 0.12F, 0.0F, .relief = 0.0004F, .pitch = 0.05F, .persistence = 0.5F, .mottle = 0.12F, .patch = 0.08F),
         .tool = PASSES(0.14F, 122U, .swing = 3.1416F, .bow = 5.0F, .feather = 0.03F, .load = 0.08F, .marks = material_strands_burnisher), .thickness = 0.006F, .struck = 0.002F, .burnish = 0.75F}};
 
 #undef MIX
@@ -121,6 +121,6 @@ inline auto material_plaster_coat::over(const Surface_state ground, const Dual<2
 
 inline auto material_plaster_coat::operator()(const Surface_state held) const -> Surface_state { return over(held, held.coat); }
 
-inline auto material_plaster::operator()(const Surface_state held) const -> Surface_state { return top.over(base(held), held.coat + base.thickness); }
+inline auto material_plaster::operator()(const Surface_state held) const -> Surface_state { return top.over(undercoat(held), held.coat + undercoat.thickness); }
 
 #endif

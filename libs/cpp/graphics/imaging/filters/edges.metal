@@ -114,7 +114,7 @@ inline auto hexcone_saturation(const float3 rgb) -> float {
         return held + weighted(distance) + weighted(-distance);
     });
     const float2 light = safe_div(sum.xy, sum.zw);
-    output.write(float4(line_response_gain * (light.y - light.x), Orientation::doubled(form), 1.0F), position);
+    output.write(float4(line_response_gain * (light.y - light.x), Orientation::doubled(form), light.y), position);
 }
 
 [[kernel]] void coherent_lines(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -122,7 +122,7 @@ inline auto hexcone_saturation(const float3 rgb) -> float {
     metal::texture2d<float> response [[texture(2)]],
     constant Coherent_lines& lines [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const float3 local = response.read(position).xyz;
+    const float4 local = response.read(position);
     const Orientation form = Orientation::of(local.yz);
     const float reach = lines.width * lines.coherence * form.coherence;
     const Steps<line_trace_taps> taps(metal::ceil(reach));
@@ -141,6 +141,6 @@ inline auto hexcone_saturation(const float3 rgb) -> float {
         }).sum;
     };
     const float2 mean = traced(-1.0F, traced(1.0F, float2(local.x, 1.0F)));
-    const float ink = metal::smoothstep(0.0F, 1.0F, (mean.x / mean.y - lines.threshold) / metal::max(lines.softness, FLT_MIN));
-    output.write(metal::mix(float4(lines.paper), float4(lines.ink), ink) * source.read(position).a, position);
+    const float2 marks = metal::smoothstep(0.0F, 1.0F, float2(mean.x / mean.y - lines.threshold, lines.fill - local.w) / metal::max(lines.softness, FLT_MIN));
+    output.write(metal::mix(float4(lines.paper), float4(lines.ink), metal::max(marks.x, marks.y)) * source.read(position).a, position);
 }

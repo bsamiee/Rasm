@@ -286,7 +286,7 @@ PRESET material_weave material_weave_organza = {
 
 PRESET material_weave material_weave_denim = {
     .warp = {.yarn = {.color = {0.019F, 0.027F, 0.047F}, .blend = {0.045F, 0.062F, 0.1F}, .blend_share = 0.1F, .core = {0.34F, 0.36F, 0.37F}, .core_share = 0.03F, .fiber = material_fiber_cotton, .diameter = 0.00041F, .reach = 0.018F, .drift = 5.3F, .shade = 0.1F, .wander = 0.06F, .twist = 477.0F, .unevenness = 0.13F, .slubs = 3.0F, .looseness = 0.3F, .slub_length = 0.03F, .slub_swell = 0.25F}, .pitch = 0.000368F, .crimp = 0.8F, .compression = 0.5F, .squeeze = 0.05F, .bloom = 0.6F},
-    .weft = {.yarn = {.color = {0.36F, 0.36F, 0.34F}, .fiber = material_fiber_cotton, .diameter = 0.00038F, .reach = 0.012F, .drift = 5.3F, .shade = 0.05F, .wander = 0.06F, .twist = 433.0F, .unevenness = 0.18F, .looseness = 0.3F}, .pitch = 0.000508F, .crimp = 0.2F, .compression = 0.35F, .squeeze = 0.1F},
+    .weft = {.yarn = {.color = {0.30F, 0.30F, 0.285F}, .fiber = material_fiber_cotton, .diameter = 0.00038F, .reach = 0.012F, .drift = 5.3F, .shade = 0.12F, .wander = 0.12F, .twist = 433.0F, .unevenness = 0.18F, .looseness = 0.3F}, .pitch = 0.000508F, .crimp = 0.2F, .compression = 0.35F, .squeeze = 0.1F},
     .ground = {.crossings = {0xBDE7U}, .ends = 4U, .picks = 4U},
     .hairs = material_hairs_cotton,
     .rise = 0.04F,
@@ -297,7 +297,7 @@ PRESET material_weave material_weave_denim = {
 
 PRESET material_weave material_weave_denim_back = {
     .warp = {.yarn = {.color = {0.019F, 0.027F, 0.047F}, .blend = {0.045F, 0.062F, 0.1F}, .blend_share = 0.1F, .core = {0.34F, 0.36F, 0.37F}, .core_share = 0.03F, .fiber = material_fiber_cotton, .diameter = 0.00041F, .reach = 0.018F, .drift = 5.3F, .shade = 0.1F, .wander = 0.06F, .twist = 477.0F, .unevenness = 0.13F, .slubs = 3.0F, .looseness = 0.3F, .slub_length = 0.03F, .slub_swell = 0.25F}, .pitch = 0.000368F, .crimp = 0.8F, .compression = 0.5F, .squeeze = 0.05F, .bloom = 0.6F},
-    .weft = {.yarn = {.color = {0.36F, 0.36F, 0.34F}, .fiber = material_fiber_cotton, .diameter = 0.00038F, .reach = 0.012F, .drift = 5.3F, .shade = 0.05F, .wander = 0.06F, .twist = 433.0F, .unevenness = 0.18F, .looseness = 0.3F}, .pitch = 0.000508F, .crimp = 0.2F, .compression = 0.35F, .squeeze = 0.1F},
+    .weft = {.yarn = {.color = {0.30F, 0.30F, 0.285F}, .fiber = material_fiber_cotton, .diameter = 0.00038F, .reach = 0.012F, .drift = 5.3F, .shade = 0.12F, .wander = 0.12F, .twist = 433.0F, .unevenness = 0.18F, .looseness = 0.3F}, .pitch = 0.000508F, .crimp = 0.2F, .compression = 0.35F, .squeeze = 0.1F},
     .ground = {.crossings = {0xBDE7U}, .ends = 4U, .picks = 4U},
     .hairs = material_hairs_cotton,
     .rise = 0.04F,
@@ -309,7 +309,7 @@ PRESET material_weave material_weave_denim_back = {
 
 PRESET material_weave material_weave_denim_washed = {
     .warp = {.yarn = {.color = {0.019F, 0.027F, 0.047F}, .blend = {0.045F, 0.062F, 0.1F}, .blend_share = 0.1F, .core = {0.34F, 0.36F, 0.37F}, .core_share = 0.5F, .fiber = material_fiber_cotton, .diameter = 0.00041F, .reach = 0.018F, .drift = 5.3F, .shade = 0.1F, .wander = 0.06F, .twist = 477.0F, .unevenness = 0.13F, .slubs = 3.0F, .looseness = 0.3F, .slub_length = 0.03F, .slub_swell = 0.25F}, .pitch = 0.000368F, .crimp = 0.8F, .compression = 0.5F, .squeeze = 0.05F, .bloom = 0.6F},
-    .weft = {.yarn = {.color = {0.36F, 0.36F, 0.34F}, .fiber = material_fiber_cotton, .diameter = 0.00038F, .reach = 0.012F, .drift = 5.3F, .shade = 0.05F, .wander = 0.06F, .twist = 433.0F, .unevenness = 0.18F, .looseness = 0.3F}, .pitch = 0.000508F, .crimp = 0.2F, .compression = 0.35F, .squeeze = 0.1F},
+    .weft = {.yarn = {.color = {0.30F, 0.30F, 0.285F}, .fiber = material_fiber_cotton, .diameter = 0.00038F, .reach = 0.012F, .drift = 5.3F, .shade = 0.12F, .wander = 0.12F, .twist = 433.0F, .unevenness = 0.18F, .looseness = 0.3F}, .pitch = 0.000508F, .crimp = 0.2F, .compression = 0.35F, .squeeze = 0.1F},
     .ground = {.crossings = {0xBDE7U}, .ends = 4U, .picks = 4U},
     .hairs = material_hairs_cotton,
     .rise = 0.04F,
@@ -399,4 +399,20 @@ PRESET material_weave material_weave_basket = {
     .hairs = material_hairs_lint,
     .rise = 0.08F,
     .seed = 1U
+};
+
+PRESET material_weave material_weave_wicker MEANING("Round willow rods over stakes") = {
+    .warp = {.yarn = {.color = {0.40F, 0.23F, 0.10F}, .fiber = {.diameter = 0.00025F, .roughness = 0.35F, .ior = 1.53F, .disorder = 0.02F, .mottle = 0.08F, .relief = 0.04F, .clumping = 0.6F, .tuft = 2.0F, .run = 300.0F, .roundness = 0.35F}, .diameter = 0.006F, .reach = 0.08F, .drift = 5.3F, .shade = 0.12F, .wander = 0.03F, .unevenness = 0.05F}, .pitch = 0.028F, .crimp = 0.08F},
+    .weft = {.yarn = {.color = {0.46F, 0.27F, 0.12F}, .fiber = {.diameter = 0.00025F, .roughness = 0.35F, .ior = 1.53F, .disorder = 0.02F, .mottle = 0.08F, .relief = 0.04F, .clumping = 0.6F, .tuft = 2.0F, .run = 300.0F, .roundness = 0.35F}, .diameter = 0.0042F, .reach = 0.08F, .drift = 5.3F, .shade = 0.16F, .wander = 0.05F, .unevenness = 0.08F}, .pitch = 0.0042F, .crimp = 0.92F, .compression = 0.05F},
+    .ground = {.crossings = {0x9U}, .ends = 2U, .picks = 2U},
+    .distortion = 0.0006F,
+    .distortion_reach = 0.08F,
+    .seed = 1U
+};
+
+PRESET material_weave material_weave_rattan MEANING("Flat strips of peel in a twill of two over two") = {
+    .warp = {.yarn = {.color = {0.60F, 0.42F, 0.21F}, .fiber = {.diameter = 0.00025F, .roughness = 0.35F, .ior = 1.53F, .disorder = 0.02F, .mottle = 0.08F, .relief = 0.04F, .clumping = 0.6F, .tuft = 2.0F, .run = 300.0F, .roundness = 0.35F}, .diameter = 0.0022F, .reach = 0.1F, .drift = 5.3F, .shade = 0.08F, .wander = 0.02F, .unevenness = 0.03F}, .pitch = 0.0056F, .crimp = 0.5F, .compression = 0.85F},
+    .weft = {.yarn = {.color = {0.60F, 0.42F, 0.21F}, .fiber = {.diameter = 0.00025F, .roughness = 0.35F, .ior = 1.53F, .disorder = 0.02F, .mottle = 0.08F, .relief = 0.04F, .clumping = 0.6F, .tuft = 2.0F, .run = 300.0F, .roundness = 0.35F}, .diameter = 0.0022F, .reach = 0.1F, .drift = 5.3F, .shade = 0.08F, .wander = 0.02F, .unevenness = 0.03F}, .pitch = 0.0056F, .crimp = 0.5F, .compression = 0.85F},
+    .ground = {.crossings = {0x9C63U}, .ends = 4U, .picks = 4U},
+    .seed = 2U
 };

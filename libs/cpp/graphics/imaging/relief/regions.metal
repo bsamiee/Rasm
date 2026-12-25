@@ -207,6 +207,7 @@ inline auto gram_determinant(const long3 moments) -> float {
     metal::texture2d<uint, metal::access::read> elements [[texture(1)]],
     metal::texture2d<uint, metal::access::read> labels [[texture(2)]],
     constant Region_rule& rule [[buffer(0)]],
+    constant Relief_domain& domain [[buffer(1)]],
     device Region_tally* tallies [[buffer(2)]],
     coherent(device) device Region_piece* pieces [[buffer(3)]],
     coherent(device) device Region_link* links [[buffer(4)]]) {
@@ -253,7 +254,7 @@ inline auto gram_determinant(const long3 moments) -> float {
         const Region_link second = crossed(links, seams.y, Region_link{held.pieces.y, 0, 0});
         return Meeting{uint2(first.piece, second.piece), int2(first.across - second.across, first.down - second.down)};
     };
-    const bool meets = metal::all(from < extent) && (at.y < 2U || rule.diagonal != 0U) && metal::all(turn == 0 || wraps(rule.domain, metal_wrap_mode_code_periodic))
+    const bool meets = metal::all(from < extent) && (at.y < 2U || rule.diagonal != 0U) && metal::all(turn == 0 || wraps(domain, metal_wrap_mode_code_periodic))
                        && joining.joined(joining.member(uint2(from)), joining.member(uint2(to)));
     const Meeting left = fold(
         Steps<region_seam_walk>(),
@@ -322,8 +323,11 @@ inline auto gram_determinant(const long3 moments) -> float {
     closed(last, extent.x);
 }
 
-[[kernel]] void region_shapes(
-    constant Region_rule& rule [[buffer(0)]], constant Region_tally* tallies [[buffer(2)]], const device Region_piece* pieces [[buffer(3)]], device Region* regions [[buffer(5)]]) {
+[[kernel]] void region_shapes(constant Region_rule& rule [[buffer(0)]],
+    constant Relief_domain& domain [[buffer(1)]],
+    constant Region_tally* tallies [[buffer(2)]],
+    const device Region_piece* pieces [[buffer(3)]],
+    device Region* regions [[buffer(5)]]) {
     const uint number = grid_position().x;
     const device Region_piece& piece = pieces[number];
     const auto shaped = [&](const uint) {
@@ -335,7 +339,7 @@ inline auto gram_determinant(const long3 moments) -> float {
         const long3 centered(
             sum(3U) + middle.x * (count * middle.x - 2 * sums.x), sum(4U) + middle.x * (count * middle.y - sums.y) - middle.y * sums.x, sum(5U) + middle.y * (count * middle.y - 2 * sums.y));
         constexpr float texel_variance = 1.0F / 12.0F;
-        const float2 texel_size = rule.domain.texel_size;
+        const float2 texel_size = domain.texel_size;
         const float3 spread = float3(centered) / float(count) - float3(share.x * share, share.y * share.y) + float3(texel_variance, 0.0F, texel_variance);
         const float3 covariance = spread * float3(texel_size.x * texel_size, texel_size.y * texel_size.y);
         const float drift = metal::dot(float3(centered), float3(share.y * share.y, -2.0F * share.x * share.y, share.x * share.x));
@@ -366,6 +370,7 @@ inline auto gram_determinant(const long3 moments) -> float {
     metal::texture2d<float, metal::access::write> positions [[texture(3)]],
     metal::texture2d<float, metal::access::write> lifts [[texture(4)]],
     constant Region_stock& stock [[buffer(0)]],
+    constant Relief_domain& domain [[buffer(1)]],
     const device Region_piece* pieces [[buffer(3)]],
     const device Region* regions [[buffer(5)]]) {
     struct Frame {
@@ -381,7 +386,7 @@ inline auto gram_determinant(const long3 moments) -> float {
         const Region_link whole = region_place(pieces, number);
         const Region region = regions[whole.piece];
         const float2 at = shading::sample_position(pixel) + float2(int2(whole.across, whole.down) * int2(texture_extent(labels)));
-        const float2 offset = at * float2(stock.domain.texel_size) - float2(region.centroid);
+        const float2 offset = at * float2(domain.texel_size) - float2(region.centroid);
         const float2 local = offset * rotation(float2(region.axis));
         const float4 draws = normal_draws(int4(int(region.key), 0, 0, 0), stock.seed);
         const float3 cut = float3(rotation(stock.turn * draws.w) * local, 0.0F) + draws.xyz * float3(stock.spread);

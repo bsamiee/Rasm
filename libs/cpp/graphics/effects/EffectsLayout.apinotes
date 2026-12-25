@@ -232,11 +232,18 @@ Tags:
           - { Name: limb_darkening, SwiftName: limbDarkening }
           - { Name: observer_radius, SwiftName: observerRadius }
           - { Name: output_limit, SwiftName: outputLimit }
-    - Name: shader_clouds
-      SwiftName: CloudsRecord
+    - Name: metal_cloud_parameters
+      SwiftName: CloudParameters
+      Fields:
+          - { Name: condensation_spread, SwiftName: condensationSpread }
+          - { Name: growth_spread, SwiftName: growthSpread }
+          - { Name: mixing_depth, SwiftName: mixingDepth }
+    - Name: metal_cloud_layer
+      SwiftName: CloudLayerRecord
       Fields:
           - { Name: shadow_steps, SwiftName: shadowSteps }
-          - { Name: scattering_albedo, SwiftName: scatteringAlbedo }
+          - { Name: near_steps, SwiftName: nearSteps }
+          - { Name: shadow_growth, SwiftName: shadowGrowth }
     - Name: shader_weather
       SwiftName: WeatherRecord
       Fields:
@@ -483,6 +490,9 @@ Tags:
     - { Name: shader_sun_shadow, SwiftName: SunShadowRecord }
     - { Name: shader_sunlight, SwiftName: SunlightRecord }
     - { Name: shader_sky_exposure, SwiftName: SkyExposureRecord }
+    - { Name: shader_ray_tracing, SwiftName: RayTracingRecord }
+    - { Name: shader_sun_position, SwiftName: SunPositionRecord }
+    - { Name: shader_daylight_ramp, SwiftName: DaylightRampRecord }
 
     # --- [VISUALIZATION]
 
@@ -665,6 +675,7 @@ Tags:
     - Name: Volume_layer
       SwiftName: VolumeLayer
       Fields:
+          - { Name: screen_reach, SwiftName: screenReach }
           - { Name: shadow_samples, SwiftName: shadowSamples }
           - { Name: shadow_growth, SwiftName: shadowGrowth }
 

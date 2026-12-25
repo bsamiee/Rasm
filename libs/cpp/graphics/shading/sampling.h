@@ -3,6 +3,7 @@
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 
+#include "dual.h"
 #include "primitives.h"
 #else
 #include <stdint.h>
@@ -227,66 +228,78 @@ static inline auto bilinear(const Texture texture, const float2 point, const met
     return opacity > 0.0F ? interpolated() * opacity : float4(0.0F);
 }
 
-struct Filter_taps {
-    int4 texels;
-    float4 weights;
-};
-
 struct Texture_filter {
     metal_sampling_code sampling;
     int reach;
     metal_wrap_mode_code across;
     metal_wrap_mode_code down;
+};
 
-    auto radius() const -> int { return sampling == metal_sampling_code_lanczos ? metal::clamp(reach, 1, int(metal_sampling_limit_reach)) : int(sampling); }
+template <metal_sampling_code Kernel>
+struct Sampling_kernel {
+    static constexpr constant int lanes = Kernel == metal_sampling_code_nearest ? 1 : Kernel == metal_sampling_code_linear ? 2 : 4;
+    static constexpr constant uint blocks = Kernel == metal_sampling_code_lanczos ? uint(metal_sampling_limit_reach) / 2U : 1U;
+    int radius;
+
+    struct Taps {
+        int4 texels;
+        float4 weights;
+    };
+
+    explicit Sampling_kernel(const int reach) : radius(Kernel == metal_sampling_code_lanczos ? metal::clamp(reach, 1, int(metal_sampling_limit_reach)) : int(Kernel)) {}
 
     auto weights(const float share, const int4 offset) const -> float4 {
 #pragma METAL fp math_mode(safe)
         const float4 distance = share - float4(offset);
         const float4 span = metal::abs(distance);
-        switch (sampling) {
-        case metal_sampling_code_nearest:
+        if constexpr (Kernel == metal_sampling_code_nearest) {
             return float4(offset == 0);
-        case metal_sampling_code_linear:
+        } else if constexpr (Kernel == metal_sampling_code_linear) {
             return metal::max(1.0F - span, 0.0F);
-        case metal_sampling_code_cubic: {
+        } else if constexpr (Kernel == metal_sampling_code_cubic) {
             const float4 tail = metal::max(2.0F - span, 0.0F);
             return metal::select(-0.75F * (span - 1.0F) * tail * tail, (1.0F - span) * (1.0F + span - 1.25F * span * span), span < 1.0F);
-        }
-        case metal_sampling_code_lanczos: {
-            const float4 window = distance / float(radius());
+        } else {
+            const float4 window = distance / float(radius);
             const float4 lobes = safe_div(float4(share), distance, float4(1.0F)) * float4(1 - 2 * (offset & 1));
             return metal::select(float4(0.0F), lobes * safe_div(metal::precise::sinpi(window), M_PI_F * window, float4(1.0F)), metal::abs(window) < 1.0F);
         }
-        }
     }
 
-    auto taps(const metal_wrap_mode_code wrap, const float at, const int extent, const int block) const -> Filter_taps {
+    auto taps(const metal_wrap_mode_code wrap, const float at, const int extent, const uint block) const -> Taps {
         const float period = wrap_period(wrap, float(extent));
-        const float pad = float(radius()) + 1.0F;
+        const float pad = float(radius) + 1.0F;
         const float place = period > 0.0F ? coordinate_remainder(at, period) : metal::clamp(at, -pad, float(extent) + pad);
         const float center = metal::floor(place);
         const float share = place - center - 0.5F;
-        const int4 offsets = metal::min(int(share >= 0.0F) - radius(), 0) + 4 * block + int4(0, 1, 2, 3);
+        const int4 offsets = metal::min(int(share >= 0.0F) - radius, 0) + 4 * int(block) + int4(0, 1, 2, 3);
         return {wrapped_index(wrap, int(center) + offsets, extent), weights(share, offsets)};
+    }
+
+    template <typename Read>
+    static auto weighted(const float4 weights, const Read read) -> float4 {
+        return unrolled<0, lanes>(float4(0.0F), [&](const int tap, const float4 sum) { return weights[tap] != 0.0F ? sum + weights[tap] * read(tap) : sum; });
+    }
+
+    template <typename Texture, typename Map>
+    auto operator()(const Texture texture, const float2 point, const Texture_filter filter, const Map map) const -> float4 {
+        const int2 size = int2(texture_extent(texture));
+        const uint side = uint(metal::max(radius + 1, 2)) / 2U;
+        const bool readable = present(point) && metal::all(size > 0);
+        const auto sum = fold(Steps<blocks * blocks>(readable ? side * side : 0U), metal::float2x4(0.0F), [&](const uint index, const metal::float2x4 held) {
+            const Taps across = taps(filter.across, point.x, size.x, index % side);
+            const Taps down = taps(filter.down, point.y, size.y, index / side);
+            const auto row = [&](const int y) { return weighted(across.weights, [&](const int tap) { return fetched(texture, int2(across.texels[tap], y), map); }); };
+            return held + metal::float2x4(weighted(down.weights, [&](const int tap) { return row(down.texels[tap]); }), float4(metal::dot(across.weights, float4(1.0F)) * metal::dot(down.weights, float4(1.0F))));
+        });
+        return safe_div(sum[0], sum[1]);
     }
 };
 
 template <typename Texture, typename Map = Sample_identity>
 static inline auto sampled(const Texture texture, const float2 point, const Texture_filter filter, const Map map = {}) -> float4 {
-    const int2 size = int2(texture_extent(texture));
-    const uint blocks = uint(metal::max(filter.radius() + 1, 2)) / 2U;
-    const bool readable = present(point) && metal::all(size > 0);
-    const auto sum = fold(Steps<metal_sampling_limit_reach * metal_sampling_limit_reach / 4U>(readable ? blocks * blocks : 0U), metal::float2x4(0.0F), [&](const uint index, const metal::float2x4 held) {
-        const Filter_taps across = filter.taps(filter.across, point.x, size.x, int(index % blocks));
-        const Filter_taps down = filter.taps(filter.down, point.y, size.y, int(index / blocks));
-        const auto row = [&](const int y, const auto... tap) {
-            return metal::float4x4((across.weights[tap] != 0.0F ? fetched(texture, int2(across.texels[tap], y), map) : float4(0.0F))...) * across.weights;
-        };
-        const auto rows = [&](const auto... tap) { return metal::float4x4((down.weights[tap] != 0.0F ? row(down.texels[tap], 0, 1, 2, 3) : float4(0.0F))...) * down.weights; };
-        return held + metal::float2x4(rows(0, 1, 2, 3), float4(metal::dot(across.weights, float4(1.0F)) * metal::dot(down.weights, float4(1.0F))));
-    });
-    return safe_div(sum[0], sum[1]);
+    return chosen<metal_sampling_code_nearest, metal_sampling_code_linear, metal_sampling_code_cubic, metal_sampling_code_lanczos>(
+        filter.sampling, [&](const auto known) { return Sampling_kernel<decltype(known)::value>(filter.reach)(texture, point, filter, map); });
 }
 
 template <typename Texture, typename Map = Sample_identity>

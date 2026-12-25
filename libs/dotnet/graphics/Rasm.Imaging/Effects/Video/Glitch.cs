@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Warping;
@@ -64,6 +65,28 @@ public sealed record Glitch(
     [Description("Range of signal corruption in stops")]
     public float CorruptionStops { get; init; } = 4f;
 
+    [Description("Share of its picture a block replaces across and down by the line through its center")]
+    public Vector2 Freeze { get; init; }
+
+    [Description("Direction lines run along and slide in")]
+    public Angle Heading { get; init; }
+
+    [Description("Grid blocks and lines move on")]
+    public Option<ShortSideLength> Snap { get; init; }
+
+    [Description("Farthest lines drift smoothly from band to band")]
+    public Option<ShortSideLength> Drift { get; init; }
+
+    [Description("Share of bands that come apart into strips")]
+    [Range(0f, 1f)]
+    public float Torn { get; init; }
+
+    [Description("Farthest a strip of a torn band slides")]
+    public ShortSideLength Ragged { get; init; } = ShortSideLength.Create(0.05f);
+
+    [Description("Mean height of those strips")]
+    public ShortSideLength Strip { get; init; } = ShortSideLength.Create(0.02f);
+
     public EffectClock Clock { get; init; } = EffectClock.Default with { Hold = Hold.Create(NodaTime.Duration.FromSeconds(1d / 12d)) };
 
     public static EffectLook<Glitch> Corruption
@@ -79,7 +102,7 @@ public sealed record Glitch(
             Split = ShortSideLength.Create(0.06f),
         }) { Motions = Corruption.Motions.Add(new Motion(Property.Of(static (Glitch state) => state.Split).Key, MotionCurve.Bursts.Default)) };
 
-    private bool Moves => (!Blocks.IsEmpty && (BlockShift.IsSome || BlockLift.IsSome)) || Tear.IsSome;
+    private bool Moves => (!Blocks.IsEmpty && (BlockShift.IsSome || BlockLift.IsSome || Freeze != Vector2.Zero)) || Tear.IsSome || Drift.IsSome || Torn > 0f;
     private bool Corrupts => !Blocks.IsEmpty && CorruptionStops is not 0f && (LumaCorruption is not 0f || ChromaCorruption is not 0f);
 
     public EffectNeeds Needs => (Moves, Corrupts, Split > 0f) switch {
@@ -91,41 +114,20 @@ public sealed record Glitch(
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => !Moves && !Corrupts && Split <= 0f ? Option<EffectResult>.None
             : from sized in Fault.Unless(
-                  (Tear.IsNone || TearPeriod > 0f) && CorruptionStops is >= 0f and <= 16f && SplitJitter is >= 0f and <= 1f && Slide is >= 0f and <= 1f
+                  TearPeriod > 0f && Strip > 0f && Torn is >= 0f and <= 1f && CorruptionStops is >= 0f and <= 16f && SplitJitter is >= 0f and <= 1f && Slide is >= 0f and <= 1f
                   && float.IsFinite(LumaCorruption) && float.IsFinite(ChromaCorruption) && float.IsFinite(RedSplit) && float.IsFinite(BlueSplit),
                   ImagingReason.Range, (TearPeriod, CorruptionStops, RedSplit, BlueSplit))
               let sample = Clock.At(context)
               from blocks in context.Scattered<Glitch>(input, Blocks with { Seed = Seed ^ Blocks.Seed }, sample.Time, period: sample.Period)
-              from result in Moves || Split > 0f
-                  ? Some<EffectResult>(new EffectResult.Movement(Displaced(context, blocks)) {
-                      Finish = Corrupts ? Some<Func<PixelPass, Fin<PixelPass>>>(warped => Corrupted(warped, context, blocks)) : None,
-                  })
-                  : Corrupted(input, context, blocks).Map(static pass => Some<EffectResult>(pass))
-              select result;
-
-    private Fin<PixelPass> Corrupted(PixelPass input, EffectContext context, PointScatter blocks)
-        => Matrix.Decomposed(input, context,
-            signal => context.Field(new ProceduralField.GlitchCorruption(signal, blocks, (float)Aspect, LumaCorruption, ChromaCorruption, CorruptionStops)));
-
-    private Seq<WarpSample> Displaced(EffectContext context, PointScatter blocks) {
-        PixelExtent extent = context.Extent;
-        PixelPass plane = context.Field(new ProceduralField.GlitchOffsets(
-            blocks, (float)Aspect, new Vector2((float)BlockShift.Pixels(extent), (float)BlockLift.Pixels(extent)),
-            SplitJitter, (float)Tear.Pixels(extent), (float)TearPeriod.Pixels(extent)));
-        CoordinateMap moved = new CoordinateMap.Offsets(plane, Matrix4x4.CreateScale(1f, 1f, 0f), Sampling.Nearest, (Wrap, Wrap));
-        Vector2 reach = Vector2.TransformNormal(new Vector2(-(float)Split.Pixels(extent), 0f), Matrix3x2.CreateRotation(-(float)SplitDirection.Radians));
-        return Split <= 0f ? [new WarpSample(moved, Vector4.One)]
-            : (Samples(RedSplit * reach, Vector4.UnitX) + Samples(-BlueSplit * reach, Vector4.UnitZ)).Add(Sample(Vector2.Zero, new Vector4(0f, 1f, 0f, 1f)));
-
-        Seq<WarpSample> Samples(Vector2 shift, Vector4 gains)
-            => Slide is 0f || shift == Vector2.Zero ? [Sample(shift, gains)]
-                : CoordinateMap.Integrated(context.Integration, tau => Sample(shift * (float)(1d - Slide + Slide * tau), gains));
-
-        WarpSample Sample(Vector2 shift, Vector4 gains) {
-            CoordinateMap split = SplitJitter is 0f || shift == Vector2.Zero
-                ? new CoordinateMap.Planar(Matrix3x2.CreateTranslation(shift), Sampling.Linear, (Wrap, Wrap))
-                : new CoordinateMap.Offsets(plane, Matrix4x4.Create(Vector4.Zero, Vector4.Zero, new Vector4(shift, 0f, 0f), Vector4.UnitW), Sampling.Linear, (Wrap, Wrap));
-            return new WarpSample(Moves ? new CoordinateMap.Composed(moved, split) : split, gains);
-        }
-    }
+              let transfer = VideoStandard.Encoding(context)
+              let codes = transfer is Transfer.Linear ? input : new PixelPass.Point(context.Decoded(input), transfer.Encode)
+              let damaged = context.Field(new ProceduralField.DamagedSignal(
+                  codes, blocks, (float)Aspect, (float)TearPeriod.Pixels(context.Extent), (float)Strip.Pixels(context.Extent), Wrap, Matrix.Luminance) {
+                  Shift = new Vector2((float)BlockShift.Pixels(context.Extent), (float)BlockLift.Pixels(context.Extent)), Freeze = Freeze,
+                  Heading = Vector2.TransformNormal(Vector2.UnitX, Matrix3x2.CreateRotation((float)Heading.Radians)),
+                  Split = Vector2.TransformNormal(new Vector2(-(float)Split.Pixels(context.Extent), 0f), Matrix3x2.CreateRotation(-(float)SplitDirection.Radians)),
+                  Lean = new Vector3(RedSplit, 0f, -BlueSplit), Snap = (float)Snap.Pixels(context.Extent), Tear = (float)Tear.Pixels(context.Extent), Drift = (float)Drift.Pixels(context.Extent),
+                  Torn = Torn, Ragged = (float)Ragged.Pixels(context.Extent), Jitter = SplitJitter, Smear = Slide, Luma = LumaCorruption, Chroma = ChromaCorruption, Stops = CorruptionStops,
+              })
+              select Some<EffectResult>(transfer is Transfer.Linear ? damaged : context.Encoded(new PixelPass.Point(damaged, transfer.Decode)));
 }

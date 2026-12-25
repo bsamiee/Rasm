@@ -12,6 +12,7 @@ from expression import NOTHING, Option, Some
 import PyOpenColorIO
 
 from rasm.image_data.sources.tags import Tag
+from rasm.nodes.expressions.terms import Component
 from rasm.records.fields import words
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -22,7 +23,7 @@ DATA_TAG: Final = Tag(space=Some(PyOpenColorIO.ROLE_DATA), alpha=Some("CHANNEL_P
 
 
 class MapKind(IntEnum):
-    """A texture channel with filename aliases and its direct shader input, if any."""
+    """A texture map with filename aliases and its direct shader input, or the roles its channels pack."""
 
     BASE_COLOR = 1, ("basecolor", "base_color", "albedo", "diffuse", "diff", "colour", "color", "col"), "Base Color"
     METALLIC = 2, ("metallic", "metalness", "metal"), "Base Metalness"
@@ -36,16 +37,33 @@ class MapKind(IntEnum):
     TRANSMISSION = 10, ("transmission", "transmissive"), "Transmission Weight"
     EMISSION = 11, ("emission", "emissive", "emit"), "Emission Color"
     ALPHA = 12, ("alpha", "opacity"), "Geometry Opacity"
+    OCCLUSION_ROUGHNESS_METALLIC = 13, ("occlusion_roughness_metallic", "orm", "arm"), None, None, (("Green", "ROUGHNESS"), ("Blue", "METALLIC"))
+    ROUGHNESS_METALLIC_OCCLUSION = 14, ("roughness_metallic_occlusion", "rma"), None, None, (("Red", "ROUGHNESS"), ("Green", "METALLIC"))
+    METALLIC_ROUGHNESS_OCCLUSION = 15, ("metallic_roughness_occlusion", "mra"), None, None, (("Red", "METALLIC"), ("Green", "ROUGHNESS"))
+    MASK = 16, ("mask_map",), None, None, (("Red", "METALLIC"), ("Alpha", "GLOSS"))
 
     aliases: tuple[str, ...]
     socket: str | None
     convention: Literal["OPENGL", "DIRECTX"] | None
+    packed: tuple[tuple[Component, str], ...]
 
-    def __new__(cls, value: int, aliases: tuple[str, ...], socket: str | None = None, convention: Literal["OPENGL", "DIRECTX"] | None = None) -> Self:
-        """Associates a persistent map role with its aliases, shader input and axis convention."""
+    def __new__(
+        cls,
+        value: int,
+        aliases: tuple[str, ...],
+        socket: str | None = None,
+        convention: Literal["OPENGL", "DIRECTX"] | None = None,
+        packed: tuple[tuple[Component, str], ...] = (),
+    ) -> Self:
+        """Associates a persistent map role with its aliases, shader input, axis convention and the roles its channels hold."""
         member = int.__new__(cls, value)
-        member._value_, member.aliases, member.socket, member.convention = value, aliases, socket, convention
+        member._value_, member.aliases, member.socket, member.convention, member.packed = value, aliases, socket, convention, packed
         return member
+
+    @property
+    def lanes(self) -> Mapping[Component, "MapKind"]:
+        """Roles of the channels of a packed map. Occlusion is left out, as renders find their own."""
+        return {channel: MapKind[name] for channel, name in self.packed}
 
     @property
     def tag(self) -> Tag:

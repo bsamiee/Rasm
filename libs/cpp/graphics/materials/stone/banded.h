@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../structure/grain.h"
 #include "../structure/layering.h"
 #include "../structure/solids.h"
 #include "finish.h"
@@ -15,14 +16,6 @@ enum { material_banded_minerals = 4, material_banded_partings = 2, material_band
 typedef enum material_contact : uint32_t { material_contact_lamina, material_contact_bed } material_contact;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-typedef struct material_banded_grain {
-    float size PARAMETER(parameter_unit_meter, 0.000001F, 0.1F, "Mean width of a crystal across the pole of the undeformed layers, crystals growing anew after the folds") USUAL(0.0001F, 0.003F);
-    float elongation PARAMETER(parameter_unit_one, 0.05F, 50.0F, "Length of a crystal along that pole over its width");
-    float purity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the crystals holding one mineral, the rest being too fine to tell apart");
-    float shade PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of tone between crystals of one mineral");
-    float relief PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Spread of height between crystals");
-} material_banded_grain;
 
 typedef struct material_banded_mineral {
     material_constituent body MEANING("Substance it is");
@@ -81,7 +74,8 @@ typedef struct ROLE(substance, 1.0F) material_banded {
     material_layering layering;
     material_banded_mineral minerals[material_banded_minerals];
     material_porosity porosity;
-    material_banded_grain grain;
+    float purity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the crystals holding one mineral, the rest being too fine to tell apart");
+    material_grain grain;
     material_parting partings[material_banded_partings];
     material_mottling mottling;
     material_inclusion inclusions[material_banded_inclusions];
@@ -113,12 +107,6 @@ typedef struct ROLE(substance, 1.0F) material_banded_stone {
 #ifdef __METAL_VERSION__
 
 #include "../../shading/cells.h"
-
-struct Crystal {
-    float3 travel;
-    float4 draw;
-    float deviation;
-};
 
 struct Rock_texture {
     float4 parts;
@@ -197,23 +185,9 @@ static inline auto apportioned(const float4 amounts, const float4 unseen) -> Roc
 
 template <typename Layers>
 static inline auto glimpsed(const Layers layers, const Strata_point at, const float3 inward) -> Layered {
-    constexpr float2 laguerre_nodes = 2.0F + float2(-M_SQRT2_F, M_SQRT2_F);
-    constexpr float2 laguerre_weights = 0.25F * float2(2.0F + M_SQRT2_F, 2.0F - M_SQRT2_F);
     const Layered near = layers(at.displaced(inward * laguerre_nodes.x));
     const Layered far = layers(at.displaced(inward * laguerre_nodes.y));
     return with<&Layered::point, &Layered::grade>(near, at, near.grade * laguerre_weights.x + far.grade * laguerre_weights.y);
-}
-
-static inline auto crystal(const material_banded_grain grain, const Strata_point block, const uint field) -> Crystal {
-    constexpr float nyquist = 2.0F;
-    const float3 habit = grain.size * float3(1.0F, grain.elongation, 1.0F);
-    const metal::float3x3 axes(block.along.slope, block.depth.slope, block.strike.slope);
-    const metal::float2x3 steps(block.pixel[0] * axes / habit, block.pixel[1] * axes / habit);
-    const float3 reach = metal::sqrt(steps[0] * steps[0] + steps[1] * steps[1]);
-    const float span = metal::max(metal::max3(reach.x, reach.y, reach.z), FLT_MIN);
-    const float cluster = metal::exp2(metal::max(0.0F, metal::ceil(metal::log2(nyquist * span))));
-    const auto near = Cells<>{{}, 1.0F, 0.0F}(placed(block.position() / (cluster * habit)).branched(field));
-    return {.travel = axes * (near.first.from * cluster * habit), .draw = unit_draws(near.first.cell, branch(field, 1U)), .deviation = metal::saturate(0.5F + near.wall(near.other, INFINITY).value * cluster / span) / cluster};
 }
 
 static inline auto crystallized(const Rock_texture rock, const float draw, const float share) -> Rock_texture {
@@ -332,7 +306,7 @@ inline auto material_banded::operator()(const Surface_state held) const -> Surfa
     const auto kind_stream = [&](const uint index) { return stream(3U + uint(material_banded_partings) + index); };
     const Strata_point laid = fold(Steps<material_banded_inclusions>(), point, [&](const uint index, const Strata_point at) { return draped(inclusions[index], at, kind_stream(index)); });
     const Crystal lump = crystal(grain, undeformed(layering, face), stream(1U));
-    const Strata_point sampled = laid.displaced(lump.travel * (lump.deviation * grain.purity));
+    const Strata_point sampled = laid.displaced(lump.travel * (lump.deviation * purity));
     const Gradings bedded = Gradings::of(minerals[1].beds, minerals[2].beds, minerals[3].beds, porosity.beds);
     const Gradings laminated = Gradings::of(minerals[1].laminae, minerals[2].laminae, minerals[3].laminae, porosity.laminae);
     const auto layered_at = [&](const Strata_point at) { return layering(at, bedded, laminated); };
@@ -342,7 +316,7 @@ inline auto material_banded::operator()(const Surface_state held) const -> Surfa
     const float4 stops = M_LN2_F * float4(minerals[1].swing, minerals[2].swing, minerals[3].swing, porosity.swing);
     const float4 grade = layers.grade * metal::exp(stops * patch.value);
     const Rock_texture layered = apportioned(shares * float4(0.0F, grade.xyz), float4(0.0F, (layers.unseen + stops * stops * patch.variance).xyz));
-    const float coarse = grain.purity * metal::min(grade.w, 1.0F);
+    const float coarse = purity * metal::min(grade.w, 1.0F);
     const Rock_texture crystalline = crystallized(layered, lump.draw.x, coarse * lump.deviation);
     const Rock_texture filmed = fold(Steps<material_banded_partings>(), crystalline, [&](const uint index, const Rock_texture rock) {
         return veneered(rock, partings[index], layers, face, stream(3U + index));
@@ -351,21 +325,20 @@ inline auto material_banded::operator()(const Surface_state held) const -> Surfa
         const material_inclusion kind = inclusions[index];
         const float porous = kind.draping > 0.0F ? 1.0F : grade.w;
         const bool present = kind.spacing > 0.0F && kind.occupancy > 0.0F;
-        return Inclusion_brood{kind, porous, filled_share(kind, porous), kind_stream(index), present ? Steps<material_inclusion_scales>(kind.scales).count : 0U};
+        return Inclusion_brood{.kind = kind, .porosity = porous, .share = filled_share(kind, porous), .field = kind_stream(index), .count = present ? Steps<material_inclusion_scales>(kind.scales).count : 0U};
     };
     const Rock_texture texture = fold_groups(Steps<material_banded_bodies>(), material_banded_inclusions, filmed, sown, [&](const Inclusion_brood brood, const uint scale, const Rock_texture rock) {
         return included(rock, brood, scale, point, face);
     });
 
     const float unmixed = 1.0F - (1.0F - texture.segregation) * (1.0F - coarse * (1.0F - lump.deviation * lump.deviation));
-    const material_constituent mean = aggregated(minerals, texture.parts, unmixed);
-    const float2 varied_crystal = lump.deviation * (2.0F * lump.draw.yz - 1.0F);
-    const auto made = with<&material_constituent::color, &material_constituent::roughness>(mean, packed_float3(metal::saturate(mean.color * (1.0F + grain.shade * varied_crystal.x))), metal::max(mean.roughness, texture.roughness));
+    const material_constituent mean = grained(grain, lump, aggregated(minerals, texture.parts, unmixed));
+    const auto made = with<&material_constituent::roughness>(mean, metal::max(mean.roughness, texture.roughness));
     const Layer lamina = layers.lamina;
     const auto tread = [&] { return rise + along((saturate((lamina.place - 1.0F) / metal::max(riser, FLT_EPSILON) + 1.0F) - lamina.place) * lamina.thickness, face); };
     return held.replaced(surfaced(made, held.surface), 1.0F, texture.dominant())
         .with<&Surface_state::pores, &Surface_state::element>(texture.pores, branch(held.element, lamina.key))
-        .raised((split ? tread() : Dual<2>(0.0F)) - texture.depth + Dual<2>(mean.relief + 0.5F * grain.relief * varied_crystal.y));
+        .raised((split ? tread() : Dual<2>(0.0F)) - texture.depth + Dual<2>(mean.relief));
 }
 
 inline auto material_filling::operator()(const Surface_state held) const -> Surface_state {
@@ -399,7 +372,7 @@ inline auto material_banded_stone::operator()(const Surface_state held) const ->
 #define EVEN .variation = 1.0F, .pinching = 1.0F
 #define MINED(red, green, blue, path, shine) {.color = {red, green, blue}, .free_path = {path, 0.8F * (path), 0.7F * (path)}, .scattering = 1.0F, .roughness = shine, .ior = 1.6F}
 #define FINISHED(shine) .finish = {.roughness = shine, .relief = 1.0F, .swell_pitch = 0.02F, .easing = 0.0002F}
-#define SEALED(opening, red, green, blue) .filling = {.body = MINED(red, green, blue, 4.0e-4F, 0.1F), .margin = MINED(0.4F * (red), 0.3F * (green), 0.2F * (blue), 1.0e-4F, 0.14F), .alteration = {0.86F, 0.66F, 0.42F, 0.5F}, .alteration_reach = 0.004F, .alteration_spread = 1.0F, .opacity = 0.8F, .band = 0.001F, .batter = 0.2F, .margin_width = 0.2F * (opening), .margin_spread = 1.0F}, .aperture = opening, .aperture_spread = 0.7F, .scaling = 0.5F, .spread = 0.8F, .share = 0.7F, .sheets = 2U, .ratio = 0.5F, .taper = 0.5F, .segment = 0.2F, .zone = 1.0F, .curl_reach = 0.01F
+#define SEALED(opening, red, green, blue) .filling = {.body = MINED(red, green, blue, 4.0e-4F, 0.1F), .margin = MINED(0.4F * (red), 0.3F * (green), 0.2F * (blue), 1.0e-4F, 0.14F), .alteration = {0.86F, 0.66F, 0.42F}, .alteration_strength = 0.5F, .alteration_reach = 0.004F, .alteration_spread = 1.0F, .opacity = 0.8F, .band = 0.001F, .batter = 0.2F, .margin_width = 0.2F * (opening), .margin_spread = 1.0F}, .aperture = opening, .aperture_spread = 0.7F, .scaling = 0.5F, .spread = 0.8F, .share = 0.7F, .sheets = 2U, .ratio = 0.5F, .taper = 0.5F, .segment = 0.2F, .zone = 1.0F, .curl_reach = 0.01F
 
 // --- [LAYERS]
 
@@ -469,19 +442,20 @@ PRESET material_inclusion material_inclusion_reed = {.spacing = 0.03F, .elongati
 PRESET material_inclusion material_inclusion_valve = {.spacing = 0.012F, .elongation = 2.2F, .size = 0.5F, .occupancy = 0.35F, .gathering = 1.5F, .cluster = 8.0F, .raggedness = 0.15F, .tilt = 1.2F, .shell = 0.25F, .opening = 0.5F, .concentration = 0.85F, .scales = 3U, .mineral = 3U};
 PRESET material_inclusion material_inclusion_crinoid = {.spacing = 0.02F, .elongation = 1.0F, .size = 0.32F, .occupancy = 0.2F, .gathering = 1.0F, .cluster = 8.0F, .raggedness = 0.08F, .tilt = 1.5F, .shell = 0.3F, .concentration = 0.8F, .scales = 2U, .mineral = 3U};
 PRESET material_inclusion material_inclusion_hash = {.spacing = 0.006F, .elongation = 1.7F, .size = 0.5F, .occupancy = 0.5F, .raggedness = 0.8F, .tilt = 1.2F, .concentration = 0.6F, .scales = 2U, .mineral = 1U};
+PRESET material_inclusion material_inclusion_ooid = {.spacing = 0.0011F, .elongation = 1.0F, .size = 0.95F, .occupancy = 4.0F, .raggedness = 0.06F, .tilt = 0.6F, .concentration = 0.8F, .scales = 1U, .mineral = 1U};
 PRESET material_inclusion material_inclusion_lens = {.spacing = 0.03F, .elongation = 2.8F, .size = 0.4F, .occupancy = 0.10F, .gathering = 2.0F, .cluster = 8.0F, .raggedness = 0.4F, .draping = 1.0F, .rim = 0.0004F, .concentration = 0.8F, .scales = 1U, .mineral = 1U};
 
 // --- [MARBLES]
 
 PRESET material_banded_stone material_banded_stone_cipollino = {
     .rock = {.layering = material_layering_schist, .minerals = {{.body = MINED(0.72F, 0.74F, 0.69F, 4.6e-4F, 0.1F)}, {.body = MINED(0.065F, 0.115F, 0.08F, 7.0e-5F, 0.17F), .share = 0.27F, .swing = 1.4F, .laminae = {.contrast = 1.6F, .coherence = 0.16F}}, {.body = MINED(0.27F, 0.25F, 0.055F, 8.0e-5F, 0.12F), .share = 0.09F, .swing = -1.8F, .laminae = {.contrast = 3.0F, .coherence = 0.2F}}, {.body = MINED(0.34F, 0.45F, 0.47F, 2.0e-4F, 0.12F), .share = 0.30F, .swing = -1.2F, .laminae = {.contrast = 1.6F, .coherence = 0.3F}}}, .porosity = {.laminae = {.contrast = 0.5F, .coherence = 0.3F}},
-        .grain = {.size = 0.0011F, .elongation = 0.9F, .purity = 1.0F, .shade = 0.3F}, .mottling = {.wavelength = 0.012F, .elongation = {5.0F, 5.0F}, .roughness = 0.75F, .octaves = 4U}},
+        .purity = 1.0F, .grain = {.size = 0.0011F, .elongation = 0.9F, .shade = 0.3F}, .mottling = {.wavelength = 0.012F, .elongation = {5.0F, 5.0F}, .roughness = 0.75F, .octaves = 4U}},
     FINISHED(0.0F)
 };
 
 PRESET material_banded_stone material_banded_stone_palissandro = {
     .rock = {.layering = material_layering_gneiss, .minerals = {{.body = MINED(0.64F, 0.47F, 0.4F, 4.6e-4F, 0.12F)}, {.body = MINED(0.036F, 0.023F, 0.026F, 5.0e-5F, 0.09F), .share = 0.42F, .swing = 3.0F, .laminae = {.contrast = 2.8F, .coherence = 0.3F}}, {.body = MINED(0.42F, 0.24F, 0.17F, 2.0e-4F, 0.13F), .share = 0.16F, .swing = -3.0F, .laminae = {.contrast = 2.0F, .coherence = 0.3F}}, {.body = {.color = {0.66F, 0.38F, 0.1F}, .free_path = {2.0e-4F, 1.0e-4F, 5.0e-5F}, .scattering = 1.0F, .roughness = 0.24F, .ior = 1.6F, .metalness = 0.7F}}},
-        .grain = {.size = 0.0006F, .elongation = 0.5F, .purity = 0.5F, .shade = 0.2F},
+        .purity = 0.5F, .grain = {.size = 0.0006F, .elongation = 0.5F, .shade = 0.2F},
         .partings = {{.thickness = 0.0007F, .occupancy = 0.22F, .reach = 0.1F, .swelling = 3.0F, .mineral = 1U}, {.thickness = 0.005F, .occupancy = 0.02F, .reach = 0.03F, .swelling = 4.0F, .mineral = 3U}},
         .mottling = {.wavelength = 0.025F, .elongation = {10.0F, 10.0F}, .roughness = 0.75F, .octaves = 7U}},
     .cracks = {SEALED(0.0018F, 0.62F, 0.4F, 0.3F), .walls = {.amplitude = 0.02F, .reach = 0.4F, .hurst = 0.8F}, .across = 0.6F, .along = 0.9F, .down = 0.9F, .attitude = {.strike = 1.7F, .lean = 0.2F}, .turn = 0.3F, .slip = 3.0F, .seed = 5U},
@@ -490,12 +464,12 @@ PRESET material_banded_stone material_banded_stone_palissandro = {
 
 PRESET material_banded material_banded_quartzite = {
     .layering = material_layering_marl, .minerals = {{.body = MINED(0.52F, 0.45F, 0.35F, 1.2e-3F, 0.3F)}, {.body = MINED(0.15F, 0.15F, 0.11F, 1.0e-4F, 0.38F), .share = 0.08F, .swing = 2.6F, .beds = {.contrast = 0.4F, .coherence = 0.3F}, .laminae = {.contrast = 0.5F, .coherence = 0.3F}}, {.body = MINED(0.42F, 0.31F, 0.19F, 2.0e-4F, 0.34F), .share = 0.2F, .swing = -1.0F, .beds = {.contrast = 0.4F, .coherence = 0.3F}, .laminae = {.contrast = 0.5F, .coherence = 0.3F}}, {.body = MINED(0.66F, 0.63F, 0.56F, 2.0e-3F, 0.26F), .share = 0.25F, .swing = 1.6F, .beds = {.contrast = 0.3F, .coherence = 0.3F}, .laminae = {.contrast = 0.5F, .coherence = 0.3F}}}, .porosity = {.beds = {.contrast = 0.8F, .coherence = 0.3F}, .laminae = {.contrast = 0.6F, .coherence = 0.3F}},
-    .grain = {.size = 0.001F, .elongation = 0.9F, .purity = 0.4F, .shade = 0.12F}, .mottling = {.wavelength = 0.016F, .elongation = {2.5F, 2.5F}, .roughness = 0.75F, .octaves = 6U}, .inclusions = {material_inclusion_lens}, .clarity = 0.0015F
+    .purity = 0.4F, .grain = {.size = 0.001F, .elongation = 0.9F, .shade = 0.12F}, .mottling = {.wavelength = 0.016F, .elongation = {2.5F, 2.5F}, .roughness = 0.75F, .octaves = 6U}, .inclusions = {material_inclusion_lens}, .clarity = 0.0015F
 };
 
 // --- [TRAVERTINES]
 
-#define TRAVERTINE(pitch, taken, crust, shrub, silt, spar) .layering = material_layering_crust, .minerals = {{.body = crust}, {.body = shrub, .share = 0.34F, .swing = 2.4F, .laminae = {.contrast = 1.3F, .coherence = 0.32F}}, {.body = silt, .share = 0.22F, .swing = -2.0F, .laminae = {.contrast = 1.8F, .coherence = 0.4F}}, {.body = spar, .share = 0.10F, .swing = 1.2F, .laminae = {.contrast = 1.4F, .coherence = 0.35F}}}, .porosity = {.swing = 1.5F, .laminae = {.contrast = 3.0F, .coherence = 0.5F}}, .grain = {.size = 0.0006F, .elongation = 1.3F, .purity = 0.35F, .shade = 0.2F}, .mottling = {.wavelength = 0.03F, .elongation = {3.0F, 3.0F}, .roughness = 0.74F, .octaves = 8U}, .inclusions = {VOIDS(pitch, taken), material_inclusion_pisoid}
+#define TRAVERTINE(pitch, taken, crust, shrub, silt, spar) .layering = material_layering_crust, .minerals = {{.body = crust}, {.body = shrub, .share = 0.34F, .swing = 2.4F, .laminae = {.contrast = 1.3F, .coherence = 0.32F}}, {.body = silt, .share = 0.22F, .swing = -2.0F, .laminae = {.contrast = 1.8F, .coherence = 0.4F}}, {.body = spar, .share = 0.10F, .swing = 1.2F, .laminae = {.contrast = 1.4F, .coherence = 0.35F}}}, .porosity = {.swing = 1.5F, .laminae = {.contrast = 3.0F, .coherence = 0.5F}}, .purity = 0.35F, .grain = {.size = 0.0006F, .elongation = 1.3F, .shade = 0.2F}, .mottling = {.wavelength = 0.03F, .elongation = {3.0F, 3.0F}, .roughness = 0.74F, .octaves = 8U}, .inclusions = {VOIDS(pitch, taken), material_inclusion_pisoid}
 
 PRESET material_banded_stone material_banded_stone_travertine_noce = {
     .rock = {TRAVERTINE(0.014F, 0.5F, MINED(0.62F, 0.42F, 0.36F, 5.0e-4F, 0.42F), MINED(0.105F, 0.04F, 0.033F, 1.0e-4F, 0.48F), MINED(0.26F, 0.2F, 0.2F, 1.0e-4F, 0.45F), MINED(0.75F, 0.6F, 0.48F, 6.0e-4F, 0.38F))},
@@ -516,14 +490,14 @@ PRESET material_banded_stone material_banded_stone_travertine_navona = {
 };
 PRESET material_banded_stone material_banded_stone_tufa = {
     .rock = {.layering = material_layering_crust, .minerals = {{.body = MINED(0.52F, 0.43F, 0.31F, 3.0e-4F, 0.8F)}, {.body = MINED(0.27F, 0.18F, 0.1F, 1.0e-4F, 0.85F), .share = 0.3F, .swing = 2.0F, .laminae = {.contrast = 1.3F, .coherence = 0.32F}}, {.body = MINED(0.36F, 0.32F, 0.25F, 1.0e-4F, 0.85F), .share = 0.25F, .swing = 1.0F, .laminae = {.contrast = 1.8F, .coherence = 0.4F}}, {.body = MINED(0.62F, 0.55F, 0.44F, 5.0e-4F, 0.75F), .share = 0.1F, .swing = -1.0F, .laminae = {.contrast = 1.4F, .coherence = 0.35F}}}, .porosity = {.swing = 2.0F, .laminae = {.contrast = 3.0F, .coherence = 0.5F}},
-        .grain = {.size = 0.0009F, .elongation = 1.0F, .purity = 0.5F, .shade = 0.25F, .relief = 2.5e-4F}, .mottling = {.wavelength = 0.03F, .elongation = {1.6F, 1.6F}, .roughness = 0.75F, .octaves = 7U},
+        .purity = 0.5F, .grain = {.size = 0.0009F, .elongation = 1.0F, .shade = 0.25F, .relief = 2.5e-4F}, .mottling = {.wavelength = 0.03F, .elongation = {1.6F, 1.6F}, .roughness = 0.75F, .octaves = 7U},
         .inclusions = {VOIDS(0.024F, 1.6F), material_inclusion_reed, material_inclusion_pisoid}, .cleft = {.amplitude = 0.008F, .reach = 0.12F, .hurst = 0.7F}, .riser = 0.8F, .quarry = {43.0F, 2.0F, 8.0F}},
     FINISHED(0.8F)
 };
 
 // --- [LIMESTONES]
 
-#define SHELLY(ground, clay, residue, spar) .layering = material_layering_marl, .minerals = {{.body = ground}, {.body = clay, .share = 0.22F, .swing = 1.6F, .beds = {.contrast = 0.4F, .coherence = 0.3F}, .laminae = {.contrast = 0.5F, .coherence = 0.3F}}, {.body = residue, .share = 0.1F, .swing = 1.0F, .beds = {.contrast = 0.4F, .coherence = 0.3F}, .laminae = {.contrast = 0.5F, .coherence = 0.3F}}, {.body = spar, .share = 0.06F, .swing = -0.8F, .beds = {.contrast = 0.3F, .coherence = 0.3F}, .laminae = {.contrast = 0.5F, .coherence = 0.3F}}}, .porosity = {.swing = 1.2F, .beds = {.contrast = 0.8F, .coherence = 0.3F}, .laminae = {.contrast = 0.6F, .coherence = 0.3F}}, .grain = {.size = 0.0005F, .elongation = 1.0F, .purity = 0.3F, .shade = 0.12F}, .mottling = {.wavelength = 0.05F, .elongation = {2.0F, 2.0F}, .roughness = 0.72F, .octaves = 7U}
+#define SHELLY(ground, clay, residue, spar) .layering = material_layering_marl, .minerals = {{.body = ground}, {.body = clay, .share = 0.22F, .swing = 1.6F, .beds = {.contrast = 0.4F, .coherence = 0.3F}, .laminae = {.contrast = 0.5F, .coherence = 0.3F}}, {.body = residue, .share = 0.1F, .swing = 1.0F, .beds = {.contrast = 0.4F, .coherence = 0.3F}, .laminae = {.contrast = 0.5F, .coherence = 0.3F}}, {.body = spar, .share = 0.06F, .swing = -0.8F, .beds = {.contrast = 0.3F, .coherence = 0.3F}, .laminae = {.contrast = 0.5F, .coherence = 0.3F}}}, .porosity = {.swing = 1.2F, .beds = {.contrast = 0.8F, .coherence = 0.3F}, .laminae = {.contrast = 0.6F, .coherence = 0.3F}}, .purity = 0.3F, .grain = {.size = 0.0005F, .elongation = 1.0F, .shade = 0.12F}, .mottling = {.wavelength = 0.05F, .elongation = {2.0F, 2.0F}, .roughness = 0.72F, .octaves = 7U}
 
 PRESET material_banded_stone material_banded_stone_limestone_shell = {
     .rock = {SHELLY(MINED(0.45F, 0.4F, 0.35F, 5.0e-4F, 0.45F), MINED(0.29F, 0.25F, 0.21F, 2.0e-4F, 0.5F), MINED(0.2F, 0.18F, 0.16F, 1.0e-4F, 0.5F), MINED(0.62F, 0.58F, 0.52F, 9.0e-4F, 0.35F)), .inclusions = {material_inclusion_valve, material_inclusion_crinoid, material_inclusion_hash}},
@@ -534,10 +508,22 @@ PRESET material_banded_stone material_banded_stone_limestone_stylolite = {
     .cracks = {SEALED(0.0008F, 0.62F, 0.57F, 0.5F), .walls = {.amplitude = 0.006F, .reach = 0.15F, .hurst = 0.8F}, .across = 0.25F, .along = 0.3F, .down = 0.3F, .attitude = {.strike = 1.3F, .lean = 0.3F}, .turn = 0.7F, .seed = 8U},
     FINISHED(0.0F)
 };
+PRESET material_banded_stone material_banded_stone_limestone_oolitic = {
+    .rock = {.layering = material_layering_marl,
+        .minerals = {{.body = {.color = {0.52F, 0.475F, 0.4F}, .free_path = {9.0e-4F, 7.2e-4F, 6.3e-4F}, .scattering = 1.0F, .roughness = 0.5F, .ior = 1.6F}},
+            {.body = {.color = {0.7F, 0.665F, 0.59F}, .free_path = {4.0e-4F, 3.2e-4F, 2.8e-4F}, .scattering = 1.0F, .roughness = 0.62F, .ior = 1.6F}, .share = 0.12F, .swing = 0.4F, .beds = {.contrast = 0.3F, .coherence = 0.3F}, .laminae = {.contrast = 0.3F, .coherence = 0.3F}},
+            {.body = {.color = {0.4F, 0.33F, 0.24F}, .free_path = {2.0e-4F, 1.6e-4F, 1.4e-4F}, .scattering = 1.0F, .roughness = 0.6F, .ior = 1.6F}, .share = 0.08F, .swing = 1.2F, .beds = {.contrast = 0.5F, .coherence = 0.3F}, .laminae = {.contrast = 0.4F, .coherence = 0.3F}},
+            {.body = {.color = {0.74F, 0.71F, 0.65F}, .free_path = {9.0e-4F, 7.2e-4F, 6.3e-4F}, .scattering = 1.0F, .roughness = 0.4F, .ior = 1.6F}, .share = 0.05F, .swing = -0.6F}},
+        .porosity = {.swing = 0.8F, .beds = {.contrast = 0.6F, .coherence = 0.3F}, .laminae = {.contrast = 0.5F, .coherence = 0.3F}},
+        .purity = 0.2F, .grain = {.size = 0.0004F, .elongation = 1.0F, .shade = 0.08F, .relief = 5.0e-5F},
+        .mottling = {.wavelength = 0.08F, .elongation = {2.5F, 2.5F}, .roughness = 0.7F, .octaves = 6U},
+        .inclusions = {material_inclusion_ooid, material_inclusion_valve}, .quarry = {17.0F, 3.0F, 9.0F}},
+    .finish = {.roughness = 0.55F, .relief = 1.0F, .swell_pitch = 0.02F, .easing = 0.0002F}
+};
 
 // --- [ONYXES]
 
-#define CRUSTED(clear, second, third, milk, second_share, third_share, milk_share) .layering = material_layering_agate, .minerals = {{.body = clear}, {.body = second, .share = second_share, .swing = 1.4F, .laminae = {.contrast = 1.6F, .coherence = 0.34F}}, {.body = third, .share = third_share, .swing = -0.8F, .laminae = {.contrast = 2.2F, .coherence = 0.3F}}, {.body = milk, .share = milk_share, .swing = -2.4F, .laminae = {.contrast = 2.4F, .coherence = 0.34F}}}, .porosity = {.swing = 1.5F, .laminae = {.contrast = 1.0F, .coherence = 0.5F}}, .grain = {.size = 0.0016F, .elongation = 3.0F, .purity = 0.3F, .shade = 0.12F}, .partings = {{.thickness = 0.0006F, .occupancy = 0.06F, .reach = 0.2F, .swelling = 2.0F, .mineral = 3U}}, .mottling = {.wavelength = 0.04F, .elongation = {5.0F, 5.0F}, .roughness = 0.72F, .octaves = 6U}, .clarity = 0.004F
+#define CRUSTED(clear, second, third, milk, second_share, third_share, milk_share) .layering = material_layering_agate, .minerals = {{.body = clear}, {.body = second, .share = second_share, .swing = 1.4F, .laminae = {.contrast = 1.6F, .coherence = 0.34F}}, {.body = third, .share = third_share, .swing = -0.8F, .laminae = {.contrast = 2.2F, .coherence = 0.3F}}, {.body = milk, .share = milk_share, .swing = -2.4F, .laminae = {.contrast = 2.4F, .coherence = 0.34F}}}, .porosity = {.swing = 1.5F, .laminae = {.contrast = 1.0F, .coherence = 0.5F}}, .purity = 0.3F, .grain = {.size = 0.0016F, .elongation = 3.0F, .shade = 0.12F}, .partings = {{.thickness = 0.0006F, .occupancy = 0.06F, .reach = 0.2F, .swelling = 2.0F, .mineral = 3U}}, .mottling = {.wavelength = 0.04F, .elongation = {5.0F, 5.0F}, .roughness = 0.72F, .octaves = 6U}, .clarity = 0.004F
 
 PRESET material_banded_stone material_banded_stone_onyx = {
     .rock = {CRUSTED(MINED(0.7F, 0.69F, 0.67F, 6.0e-3F, 0.05F), MINED(0.4F, 0.375F, 0.36F, 1.6e-2F, 0.04F), MINED(0.42F, 0.47F, 0.52F, 1.2e-2F, 0.04F), MINED(0.9F, 0.89F, 0.88F, 2.0e-3F, 0.06F), 0.42F, 0.08F, 0.28F)},
@@ -551,7 +537,7 @@ PRESET material_banded_stone material_banded_stone_onyx_amber = {
 
 // --- [SANDSTONES]
 
-#define SANDY(quartz, iron, silt, feldspar) .layering = material_layering_dune, .minerals = {{.body = quartz}, {.body = iron, .share = 0.24F, .swing = 0.7F, .beds = {.contrast = 0.5F, .coherence = 0.3F}, .laminae = {.contrast = 0.8F, .coherence = 0.2F}}, {.body = silt, .share = 0.07F, .swing = 0.5F, .beds = {.contrast = 0.5F, .coherence = 0.3F}, .laminae = {.contrast = 0.9F, .coherence = 0.3F}}, {.body = feldspar, .share = 0.18F, .swing = -0.4F, .beds = {.contrast = 0.4F, .coherence = 0.3F}, .laminae = {.contrast = 0.8F, .coherence = 0.3F}}}, .grain = {.size = 0.0003F, .elongation = 0.9F, .purity = 0.8F, .shade = 0.4F, .relief = 1.6e-4F}, .mottling = {.wavelength = 0.05F, .elongation = {6.0F, 6.0F}, .roughness = 0.65F, .octaves = 6U}
+#define SANDY(quartz, iron, silt, feldspar) .layering = material_layering_dune, .minerals = {{.body = quartz}, {.body = iron, .share = 0.24F, .swing = 0.7F, .beds = {.contrast = 0.5F, .coherence = 0.3F}, .laminae = {.contrast = 0.8F, .coherence = 0.2F}}, {.body = silt, .share = 0.07F, .swing = 0.5F, .beds = {.contrast = 0.5F, .coherence = 0.3F}, .laminae = {.contrast = 0.9F, .coherence = 0.3F}}, {.body = feldspar, .share = 0.18F, .swing = -0.4F, .beds = {.contrast = 0.4F, .coherence = 0.3F}, .laminae = {.contrast = 0.8F, .coherence = 0.3F}}}, .purity = 0.8F, .grain = {.size = 0.0003F, .elongation = 0.9F, .shade = 0.4F, .relief = 1.6e-4F}, .mottling = {.wavelength = 0.05F, .elongation = {6.0F, 6.0F}, .roughness = 0.65F, .octaves = 6U}
 #define BUFF SANDY(MINED(0.56F, 0.44F, 0.31F, 3.0e-4F, 0.72F), MINED(0.27F, 0.135F, 0.07F, 1.0e-4F, 0.8F), MINED(0.2F, 0.15F, 0.11F, 1.0e-4F, 0.75F), MINED(0.74F, 0.68F, 0.57F, 6.0e-4F, 0.6F))
 
 PRESET material_banded_stone material_banded_stone_sandstone = {.rock = {BUFF}, FINISHED(0.7F)};
@@ -574,7 +560,7 @@ PRESET material_banded_stone material_banded_stone_sandstone_chiseled = {
 
 // --- [SLATES]
 
-#define CLEAVED(clay, carbon, rust, silt) .layering = material_layering_cleavage, .minerals = {{.body = clay}, {.body = carbon, .share = 0.45F, .swing = -1.2F, .laminae = {.contrast = 0.9F, .coherence = 0.2F}}, {.body = rust, .share = 0.02F, .swing = 2.6F, .laminae = {.contrast = 1.8F, .coherence = 0.2F}}, {.body = silt, .share = 0.12F, .swing = 1.6F, .laminae = {.contrast = 1.2F, .coherence = 0.2F}}}, .grain = {.size = 0.0004F, .elongation = 0.2F, .purity = 0.8F, .shade = 0.35F, .relief = 6.0e-5F}, .mottling = {.wavelength = 0.05F, .elongation = {9.0F, 1.0F}, .roughness = 0.75F, .octaves = 6U}, .inclusions = {{.spacing = 0.02F, .elongation = 3.0F, .size = 0.35F, .occupancy = 0.3F, .gathering = 1.0F, .cluster = 8.0F, .raggedness = 0.8F, .concentration = 0.8F, .scales = 3U, .mineral = 3U}}
+#define CLEAVED(clay, carbon, rust, silt) .layering = material_layering_cleavage, .minerals = {{.body = clay}, {.body = carbon, .share = 0.45F, .swing = -1.2F, .laminae = {.contrast = 0.9F, .coherence = 0.2F}}, {.body = rust, .share = 0.02F, .swing = 2.6F, .laminae = {.contrast = 1.8F, .coherence = 0.2F}}, {.body = silt, .share = 0.12F, .swing = 1.6F, .laminae = {.contrast = 1.2F, .coherence = 0.2F}}}, .purity = 0.8F, .grain = {.size = 0.0004F, .elongation = 0.2F, .shade = 0.35F, .relief = 6.0e-5F}, .mottling = {.wavelength = 0.05F, .elongation = {9.0F, 1.0F}, .roughness = 0.75F, .octaves = 6U}, .inclusions = {{.spacing = 0.02F, .elongation = 3.0F, .size = 0.35F, .occupancy = 0.3F, .gathering = 1.0F, .cluster = 8.0F, .raggedness = 0.8F, .concentration = 0.8F, .scales = 3U, .mineral = 3U}}
 #define BLUESTONE CLEAVED(MINED(0.108F, 0.1F, 0.093F, 5.0e-5F, 0.46F), MINED(0.058F, 0.06F, 0.064F, 5.0e-5F, 0.42F), MINED(0.24F, 0.125F, 0.055F, 5.0e-5F, 0.7F), MINED(0.23F, 0.215F, 0.19F, 5.0e-5F, 0.36F))
 #define RUSTING .cracks = {SEALED(0.0013F, 0.42F, 0.39F, 0.33F), .walls = {.amplitude = 0.02F, .reach = 0.3F, .hurst = 0.75F}, .across = 0.5F, .along = 0.8F, .down = 0.6F, .attitude = {.strike = 1.2F, .lean = 0.2F}, .turn = 0.5F, .slip = 2.0F, .seed = 15U}
 

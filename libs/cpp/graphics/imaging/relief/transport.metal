@@ -6,10 +6,12 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void relief_downslope(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> heights [[texture(1)]], constant Relief_downslope& settings [[buffer(0)]]) {
+[[kernel]] void relief_downslope(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::sample> heights [[texture(1)]],
+    constant Relief_downslope& settings [[buffer(0)]],
+    constant Relief_domain& domain [[buffer(1)]]) {
     const uint2 pixel = grid_position();
-    const float2 pull = float2(settings.drift) - relief_slope(heights, settings.domain, shading::sample_position(pixel), settings.radius);
+    const float2 pull = float2(settings.drift) - relief_slope(heights, domain, shading::sample_position(pixel), settings.radius);
     output.write(float4(safe_div(pull, float2(metal::length(pull) + settings.steepness)), 0.0F, 1.0F), pixel);
 }
 
@@ -17,7 +19,8 @@
     metal::array<metal::texture2d<float, metal::access::sample>, relief_planes> sources [[texture(8)]],
     metal::texture2d<float, metal::access::sample> flow [[texture(16)]],
     metal::texture2d<float, metal::access::read> controls [[texture(17)]],
-    constant Relief_transport& settings [[buffer(0)]]) {
+    constant Relief_transport& settings [[buffer(0)]],
+    constant Relief_domain& domain [[buffer(1)]]) {
     struct Path {
         float2 at;
         float length;
@@ -42,13 +45,13 @@
     const float step = safe_div(settings.distance * control.y, float(steps.count));
     const float2 scale = float2(texture_extent(flow)) / float2(texture_extent(sources[0]));
     const auto turn = rotation(settings.angle + control.x);
-    const auto velocity = [&](const float2 at) { return safe_div(turn * domain_sample(flow, settings.domain, at * scale, 0.0F).xy, float2(settings.domain.texel_size)); };
+    const auto velocity = [&](const float2 at) { return safe_div(turn * domain_sample(flow, domain, at * scale, 0.0F).xy, float2(domain.texel_size)); };
     const auto advanced = [&](const Path path) {
         const float2 moved = step * velocity(path.at - 0.5F * step * velocity(path.at));
-        return Path{path.at - moved, path.length + metal::length(moved * float2(settings.domain.texel_size)), span_level(metal::length(moved))};
+        return Path{path.at - moved, path.length + metal::length(moved * float2(domain.texel_size)), span_level(metal::length(moved))};
     };
     const auto weight = [&](const Path path) { return metal::exp(-safe_div(path.length, settings.decay, INFINITY)); };
-    const auto sampled = [&](const uint plane, const Path path) { return domain_sample(sources[plane], settings.domain, path.at, path.level); };
+    const auto sampled = [&](const uint plane, const Path path) { return domain_sample(sources[plane], domain, path.at, path.level); };
     const auto planes = [&](const auto plane) {
         return collected([&](const uint index) { return metal::is_null_texture(outputs[index]) ? float4(0.0F) : plane(index); }, metal::make_integer_sequence<uint, relief_planes>{});
     };

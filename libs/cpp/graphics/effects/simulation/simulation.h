@@ -4,6 +4,8 @@
 
 #include "../../scheduling/pace.h"
 #include "../environment/fire.h"
+#include "../environment/volumes.h"
+#include "atmosphere.h"
 #include "combustion.h"
 #include "fluids.h"
 #include "neighbor_grid.h"
@@ -14,6 +16,7 @@
 #include "waves.h"
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
+#include "../../shading/transport.h"
 #include "domain.h"
 
 #ifdef __cplusplus
@@ -113,6 +116,28 @@ typedef struct simulation_drawing {
     void* _Nullable deflection MEANING("Image that receives how far hot air bends each ray, in radians across and up");
 } simulation_drawing;
 
+typedef struct simulation_atmosphere {
+    atmosphere_scene scene;
+    void* _Nullable sky MEANING("Picture that receives the sky and the sun, in W/(m2 sr)");
+    void* _Nullable clouds MEANING("Picture that receives the clouds with the air before them, premultiplied");
+    void* _Nullable radiance MEANING("Picture that receives the light of the air before a scene");
+    void* _Nullable transmission MEANING("Picture that receives the share of light that air lets pass");
+    void* _Nullable sunlight MEANING("Picture that receives the share of the sun that reaches each surface through air and clouds");
+    void* _Nullable panorama MEANING("Picture two to one that receives the sky with the sun, for environment_map");
+    void* _Nullable depth MEANING("Picture of depth, coded as the view states");
+} simulation_atmosphere;
+
+typedef struct simulation_fog {
+    atmosphere_fog fog;
+    const metal_local_light* _Nullable lamps;
+    size_t lamp_count PARAMETER("1", 0, volume_most_lights, "Lamps given");
+    void* _Nullable density MEANING("Volume texture of density across the box, null to fill it by the record alone");
+    void* _Nullable depth MEANING("Picture of depth, coded as the view states, that cuts shafts and hides what lies beyond");
+    void* _Nullable sunward MEANING("Picture of depth drawn from the sun, coded as its view states, that cuts shafts by the whole scene");
+    void* radiance MEANING("Picture that receives the light of the fog");
+    void* transmission MEANING("Picture that receives the share of light behind it that passes");
+} simulation_fog;
+
 typedef struct simulation_foam {
     packed_float2 breaking PARAMETER("1", 0.0F, 10.0F, "Squeeze of the surface at which foam starts and is full");
     packed_float2 drift PARAMETER("m/s", -100.0F, 100.0F, "Way foam travels over the water");
@@ -164,6 +189,10 @@ typedef struct simulation_potential {
 // --- [PICTURE]
 
 [[gnu::nothrow]] MEANING("Draws a fluid, its fire and grains in one picture, any of them left out") simulation_status simulation_draw(simulation_library* library, const simulation_drawing* drawing, const simulation_error* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] MEANING("Draws the sky, its clouds, the air before a scene and a panorama that lights materials, each where a picture is given") simulation_status simulation_atmosphere_draw(simulation_library* library, const simulation_atmosphere* atmosphere, const simulation_error* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] MEANING("Draws fog or smoke lit by lamps, the sun and the sky, with shafts cut by a scene") simulation_status simulation_fog_draw(simulation_library* library, const simulation_fog* fog, const simulation_error* _Nullable* _Nullable error);
 
 // --- [PARTICLES]
 

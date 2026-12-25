@@ -1,6 +1,5 @@
 #pragma once
 
-#include "fractures.h"
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 
@@ -51,6 +50,7 @@ typedef struct material_dendrite {
 
 #ifdef __METAL_VERSION__
 
+#include "fractures.h"
 #include "../../shading/geometry.h"
 #include "../../shading/gradient_noise.h"
 
@@ -264,16 +264,24 @@ static inline auto bred(const material_crystals& crystals, const Habits habits, 
     const uint generation = habits(first).generation;
     const Crystal_brood kin = fold(
         Steps<material_crystal_siblings>(count - first),
-        Crystal_brood{0.0F, INFINITY, 0.0F, 0.0F, 0.0F, first, first, false, false},
+        Crystal_brood{.share = 0.0F, .finest = INFINITY, .covering = 0.0F, .richness = 0.0F, .affinity = 0.0F, .first = first, .last = first, .confluent = false, .mantled = false},
         [&](const uint, const Crystal_brood held) {
             const material_crystal_phase phase = habits(held.last);
             const float rich = phase.share * enriched(phase, richness);
-            return Crystal_brood{held.share + phase.share, phase.share > 0.0F ? metal::min(held.finest, phase.size) : held.finest, 0.0F, held.richness + rich, held.affinity + rich * phase.affinity, held.first, held.last + 1U, false, held.mantled || phase.mantle > 0.0F};
+            return Crystal_brood{.share = held.share + phase.share,
+                .finest = phase.share > 0.0F ? metal::min(held.finest, phase.size) : held.finest,
+                .covering = 0.0F,
+                .richness = held.richness + rich,
+                .affinity = held.affinity + rich * phase.affinity,
+                .first = held.first,
+                .last = held.last + 1U,
+                .confluent = false,
+                .mantled = held.mantled || phase.mantle > 0.0F};
         },
         [&](const Crystal_brood held) { return habits(held.last).generation == generation; });
-    return kin.last == count && crystals.confluent != 0U
-        ? Crystal_brood{kin.share, kin.finest, float(kin.share > 0.0F), safe_div(kin.richness, kin.share, 1.0F), safe_div(kin.affinity, kin.richness), first, kin.last, true, kin.mantled}
-        : Crystal_brood{kin.share, kin.finest, metal::min(kin.share / left, densest), 1.0F, 0.0F, first, kin.last, false, kin.mantled};
+    const bool confluent = kin.last == count && crystals.confluent != 0U;
+    return with<&Crystal_brood::covering, &Crystal_brood::richness, &Crystal_brood::affinity, &Crystal_brood::confluent>(
+        kin, confluent ? float(kin.share > 0.0F) : metal::min(kin.share / left, densest), confluent ? safe_div(kin.richness, kin.share, 1.0F) : 1.0F, confluent ? safe_div(kin.affinity, kin.richness) : 0.0F, confluent);
 }
 
 static inline auto clustered(const material_crystals& crystals, const float standard) -> float { return float(crystals.domain > 0.0F) * crystals.clustering * standard; }
@@ -421,7 +429,7 @@ static inline auto grown(const material_crystals& crystals, const Habits habits,
         const Crystal_brood brood = bred(crystals, habits, first, count, before.left, richness);
         const float resolved = brood.covering > 0.0F ? 1.0F - metal::smoothstep(fading.x, fading.y, pixel / brood.finest) : 0.0F;
         const Wander outline = resolved > 0.0F ? wander<outline_octaves>(at.point, brood.finest, outline_exponent, 1.0F, pixel, stream_of(brood)) : Wander{float4(0.0F), metal::matrix<float, 3, 4>(0.0F)};
-        return Progress{before.state, before.open, before.left, resolved, brood, outline, Crystal_contest{}};
+        return Progress{.state = before.state, .open = before.open, .left = before.left, .resolved = resolved, .brood = brood, .outline = outline, .contest = {}};
     };
 
     const auto settled = [&](const Progress before) {
@@ -492,7 +500,7 @@ static inline auto grown(const material_crystals& crystals, const Habits habits,
         return with<&Progress::open, &Progress::left>(shared, brood.confluent ? Dual<2>(0.0F) : shared.open, before.left * (1.0F - brood.covering));
     };
 
-    return fold(Steps<Phases>(count), Progress{ground, 1.0F, 1.0F, 0.0F, Crystal_brood{}, Wander{}, Crystal_contest{}}, [&](const uint index, const Progress held) {
+    return fold(Steps<Phases>(count), Progress{.state = ground, .open = 1.0F, .left = 1.0F, .resolved = 0.0F, .brood = {}, .outline = {}, .contest = {}}, [&](const uint index, const Progress held) {
         const Progress grouped = index == held.brood.last ? nucleating(index, held) : held;
         const auto raced = [&] { return with<&Progress::contest>(grouped, contested<Rank>(crystals, kind_of(grouped.brood, index), index, grouped.brood.confluent, at, grouped.outline, setting, grouped.contest)); };
         const Progress met = grouped.resolved > 0.0F && habits(index).share > 0.0F ? raced() : grouped;

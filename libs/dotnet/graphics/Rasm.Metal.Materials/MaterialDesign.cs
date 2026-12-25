@@ -102,7 +102,7 @@ public sealed unsafe class MaterialDesign : DomainType<MaterialDesign, string>, 
             .Map(parameter => (step, parameter))).Head;
 
     public Option<Arr<double>> Lanes(MaterialStep step, MaterialParameter parameter)
-        => step.Varying.Exists(varying => varying.offset == (uint)parameter.Offset) ? None : Some(toArr(parameter.Read(step.Controls.AsSpan())));
+        => step.Varying.Exists(varying => varying.offset == (uint)parameter.Offset) ? None : Some(toArray(parameter.Read(step.Controls.AsSpan())));
 
     public Arr<double> Standard(MaterialStep step, MaterialParameter parameter)
         => (toSeq(step.Stage.Parts).Filter(part => parameter.Path.StartsWith($"{part.Path}.", StringComparison.Ordinal)).OrderByDescending(static part => part.Path.Length).AsIterable().ToSeq()
@@ -111,7 +111,7 @@ public sealed unsafe class MaterialDesign : DomainType<MaterialDesign, string>, 
                                 from preset in stage.Preset(name)
                                 from lanes in preset.Lanes(parameter.Path[(part.Path.Length + 1)..])
                                 select lanes).Head
-            || step.Standing.Bind(preset => preset.Lanes(parameter.Path))).IfNone(() => toArr(Enumerable.Repeat(0d, parameter.Lanes)));
+            || step.Standing.Bind(preset => preset.Lanes(parameter.Path))).IfNone(() => toArray(Enumerable.Repeat(0d, parameter.Lanes)));
 
     // --- [EDITING]
 

@@ -4,10 +4,14 @@
 #include <simd/simd.h>
 
 #include <atomic>
+#include <functional>
+#include <memory>
 
 #include "graphics/scheduling/schedule.hpp"
 #include "graphics/scheduling/transients.hpp"
+#include "graphics/shading/blend.h"
 #include "graphics/shading/grid.h"
+#include "graphics/vector/contours.h"
 #include "graphics/vector/pictures/interface_digest.h"
 
 #pragma clang assume_nonnull begin
@@ -104,7 +108,7 @@ struct Storing {
 }
 
 struct vector_picture {
-    vector_library& library;
+    std::reference_wrapper<vector_library> library;
     std::vector<vector_shape> shapes{};
     std::vector<vector_stroke> strokes{};
     std::vector<vector_paint> paints{};
@@ -192,7 +196,7 @@ auto painted(vector_picture& picture, const vector_palette& palette) -> Outcome<
     const bool inked = inks.size() == picture.shapes.size() && std::ranges::all_of(inks, [&](const vector_ink& ink) { return ink.paint == vector_none || ink.paint < paints.size(); });
     const bool whole = std::ranges::all_of(std::views::indices(paints.size()), filled);
     const auto store = [&] {
-        Storing storing{.device = picture.library.device()};
+        Storing storing{.device = picture.library.get().device()};
         const auto stops = storing.copy(viewed(palette.stops, palette.stop_count));
         const auto mesh = storing.copy(viewed(palette.mesh_points, palette.mesh_point_count));
         return storing.outcome.transform([&] {
@@ -238,7 +242,7 @@ auto assembled(vector_library& library, const vector_drawing& drawing) -> Outcom
         const vector_layer& layer = layers[index];
         return spans(layer.first_subpath, layer.subpath_count, subpaths.size()) && earlier(layer.stroke, strokes.size()) && earlier(layer.mask, index) && earlier(layer.over, layers.size()) && layer.over != index;
     });
-    const bool held = curves.size() <= vector_curve_limit && layers.size() <= vector_shape_limit;
+    const bool held = curves.size() <= vector_curve_limit && layers.size() <= vector_shape_limit && std::ranges::all_of(subpaths, [](const vector_subpath& subpath) { return subpath.curve_count <= vector_contour_limit; });
     const auto build = [&] -> Outcome<std::unique_ptr<vector_picture>> {
         const auto hulls = contours | std::views::transform([&](const vector_contour& contour) { return hull(curves.subspan(contour.first_curve, contour.curve_count)); }) | std::ranges::to<std::vector>();
         std::vector<bool> joined(layers.size());
@@ -277,7 +281,7 @@ auto assembled(vector_library& library, const vector_drawing& drawing) -> Outcom
         picture->widths = storing.copy(viewed(drawing.widths, drawing.width_count));
         return storing.outcome.and_then([&] { return painted(*picture, drawing.palette); }).transform([&] { return std::move(picture); });
     };
-    return !held                      ? failure(Cause::invalid, std::format("a picture holds {} layers and {} curves", +vector_shape_limit, +vector_curve_limit))
+    return !held                      ? failure(Cause::invalid, std::format("a picture holds {} layers, {} curves and {} of them in one subpath", +vector_shape_limit, +vector_curve_limit, +vector_contour_limit))
            : taken != curves.size()   ? failure(Cause::invalid, std::format("the subpaths take {} of {} curves", taken, curves.size()))
            : !(stroked && layered)    ? failure(Cause::invalid, "a layer names subpaths, strokes, dashes or widths the drawing lacks, or a mask that is no earlier layer")
                                       : build();
@@ -286,7 +290,7 @@ auto assembled(vector_library& library, const vector_drawing& drawing) -> Outcom
 // --- [PREPARATION]
 
 auto traced(vector_picture& picture, const vector_viewport& viewport) -> Outcome<Outlines> {
-    auto& library = picture.library;
+    auto& library = picture.library.get();
     const vector_view view{
         .transform = viewport.transform,
         .background = viewport.background,
@@ -383,7 +387,7 @@ auto resident(id<MTLDevice> device, std::span<const id<MTLBuffer>> buffers, std:
 }
 
 auto sorted(vector_picture& picture, const vector_viewport& viewport, Outlines outlines, bool pending, id<MTLCommandBuffer> _Nullable commands) -> Outcome<> {
-    auto& library = picture.library;
+    auto& library = picture.library.get();
     auto& view = outlines.view;
     view.background = viewport.background;
     view.dither = viewport.dither;
@@ -523,7 +527,7 @@ auto blended(const vector_picture& picture, const Prepared& prepared, id<MTLRend
     const auto& view = prepared.outlines.view;
     const auto draw = [&](auto pass) {
         [pass setRenderPipelineState:state];
-        [pass setDepthStencilState:picture.library.untested];
+        [pass setDepthStencilState:picture.library.get().untested];
         [pass setViewport:MTLViewport{.originX = 0.0, .originY = 0.0, .width = static_cast<double>(view.width), .height = static_cast<double>(view.height), .znear = 0.0, .zfar = 1.0}];
         [pass setCullMode:MTLCullModeNone];
         [pass setTriangleFillMode:MTLTriangleFillModeFill];
@@ -553,7 +557,7 @@ auto blended(const vector_picture& picture, const Prepared& prepared, id<MTLRend
 auto written(vector_picture& picture, const Prepared& prepared, id<MTLTexture> target, id<NSObject> encoder) -> Outcome<> {
     constexpr auto side = 8UZ;
     const auto grid = MTLSizeMake(target.width, target.height, 1U);
-    return picture.library.machine->pipelines().find({.name = resolve_kernel}).and_then([&](const auto* pipeline) {
+    return picture.library.get().machine->pipelines().find({.name = resolve_kernel}).and_then([&](const auto* pipeline) {
         const auto group = MTLSizeMake(pipeline->state.threadExecutionWidth, std::min(side, pipeline->state.maxTotalThreadsPerThreadgroup / pipeline->state.threadExecutionWidth), 1U);
         const auto third = [&] -> Outcome<> {
             const auto pass = static_cast<id<MTLComputeCommandEncoder>>(encoder);
@@ -578,7 +582,7 @@ auto written(vector_picture& picture, const Prepared& prepared, id<MTLTexture> t
 }
 
 auto finished(vector_picture& picture, const Prepared& prepared, id<MTLTexture> target) -> Outcome<> {
-    auto& library = picture.library;
+    auto& library = picture.library.get();
     const std::vector<id<MTLAllocation>> images{std::from_range, picture.images};
     const auto write = [&] {
         Schedule schedule{*library.machine, library.queue, library.pace};
@@ -693,7 +697,7 @@ auto vector_interface_digest() noexcept -> uint64_t { return vector_pictures_int
 
 auto vector_error_message_read(const vector_error* _Nullable error) noexcept -> const char* { return error != nullptr ? error->message.c_str() : ""; }
 
-auto vector_error_destroy(const vector_error* _Nullable error) noexcept -> void { delete error; }
+auto vector_error_destroy(const vector_error* _Nullable error) noexcept -> void { std::default_delete<const vector_error>{}(error); }
 
 // --- [LIBRARY]
 
@@ -713,7 +717,7 @@ auto vector_library_open(uint64_t interface_digest,
                 .and_then([&] { return required([gpu newMTL4CommandQueue], nil, "the device opened no command queue"); })
                 .transform([&](id<MTL4CommandQueue> queue) {
                     const id<MTLDepthStencilState> untested = [gpu newDepthStencilStateWithDescriptor:[MTLDepthStencilDescriptor new]];
-                    *library = new vector_library{.machine = std::move(machine), .queue = queue, .untested = untested, .pace = pace};
+                    *library = std::make_unique<vector_library>(std::move(machine), queue, untested, pace).release();
                 });
         };
         return interface_digest != vector_interface_digest()
@@ -722,7 +726,7 @@ auto vector_library_open(uint64_t interface_digest,
     }));
 }
 
-auto vector_library_destroy(vector_library* _Nullable library) noexcept -> void { delete library; }
+auto vector_library_destroy(vector_library* _Nullable library) noexcept -> void { std::default_delete<vector_library>{}(library); }
 
 // --- [PICTURE]
 
@@ -764,7 +768,7 @@ auto vector_picture_write(vector_picture* picture, void* target, void* encoder, 
 
 auto vector_picture_residency_read(const vector_picture* picture) noexcept -> void* _Nullable { return picture->prepared ? (__bridge void*)picture->prepared->resident : nullptr; }
 
-auto vector_picture_destroy(vector_picture* _Nullable picture) noexcept -> void { delete picture; }
+auto vector_picture_destroy(vector_picture* _Nullable picture) noexcept -> void { std::default_delete<vector_picture>{}(picture); }
 
 // --- [DISTANCE]
 
@@ -775,12 +779,15 @@ auto vector_distance_draw(vector_picture* picture, const vector_viewport* viewpo
             const vector_distance_request request{.shape = layer, .reach = reach};
             auto arguments = bindings(std::span{held->bound}.first<slot_bins>());
             arguments.push_back({.slot = slot_bins, .value = bytes(request)});
-            auto& library = picture->library;
+            auto& library = picture->library.get();
             Schedule schedule{*library.machine, library.queue, library.pace};
             const auto grid = MTLSizeMake(std::min<NSUInteger>(texture.width, viewport->width), std::min<NSUInteger>(texture.height, viewport->height), 1U);
             return schedule.run(Pass{.kernel = {.name = "vector_distance"}, .grid = grid, .textures = {texture}, .arguments = std::move(arguments)}).and_then([&] { return schedule.finish(); });
         };
-        return (layer < picture->shapes.size() ? writable(texture) : failure(Cause::invalid, std::format("the picture has {} layers", picture->shapes.size())))
+        const auto farthest = static_cast<float>(vector_ring_limit * tile_side);
+        return (layer >= picture->shapes.size() ? failure(Cause::invalid, std::format("the picture has {} layers", picture->shapes.size()))
+                   : reach > farthest           ? failure(Cause::invalid, std::format("a distance ends at {} pixels", farthest))
+                                                : writable(texture))
             .and_then([&] { return prepared(*picture, *viewport, nil); })
             .and_then([&] { return current(*picture); })
             .and_then(measured);
@@ -803,6 +810,6 @@ auto vector_contours_read(const vector_contours* contours) noexcept -> vector_li
     };
 }
 
-auto vector_contours_destroy(vector_contours* _Nullable contours) noexcept -> void { delete contours; }
+auto vector_contours_destroy(vector_contours* _Nullable contours) noexcept -> void { std::default_delete<vector_contours>{}(contours); }
 
 #pragma clang assume_nonnull end

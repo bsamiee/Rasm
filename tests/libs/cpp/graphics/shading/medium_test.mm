@@ -16,6 +16,7 @@
 #include "dispatch.hpp"
 
 extern "C" {
+#include "graphics/shading/medium.h"
 #include "graphics/shading/transport.h"
 }
 

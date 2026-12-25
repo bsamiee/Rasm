@@ -3,9 +3,7 @@
 #include <stddef.h>
 
 #include "../../scheduling/pace.h"
-#include "../../shading/blend.h"
 #include "../../shading/color.h"
-#include "../contours.h"
 #include "../paints.h"
 #include "../paths.h"
 #include "../../shading/parameter.h"
@@ -187,7 +185,7 @@ vector_picture_write(vector_picture* picture, void* target, void* encoder, const
 
 // --- [DISTANCE]
 
-[[gnu::nothrow]] MEANING("Writes the signed distance in pixels to the outline of one layer, negative inside, the offset to its nearest point and the coverage, and waits for them. Distances end at reach and see the outline within the view alone. target is an MTLTexture of four float channels that shaders write") vector_status
+[[gnu::nothrow]] MEANING("Writes the signed distance in pixels to the outline of one layer, negative inside, the offset to its nearest point and the coverage, and waits for them. Distances end at reach, at most vector_ring_limit tiles of 16 pixels, and see the outline within the view alone. target is an MTLTexture of four float channels that shaders write") vector_status
 vector_distance_draw(vector_picture* picture, const vector_viewport* viewport, uint32_t layer, float reach, void* target, const vector_error* _Nullable* _Nullable error);
 
 // --- [FIELDS]

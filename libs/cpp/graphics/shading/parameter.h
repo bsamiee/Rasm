@@ -26,17 +26,19 @@ typedef enum parameter_unit : uint32_t {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-#define PARAMETER(unit, least, most, meaning) [[clang::annotate("parameter", unit, least, most, meaning)]]
-#define USUAL(least, most) [[clang::annotate("usual", least, most)]]
-#define COLOR(meaning) [[clang::annotate("color", parameter_unit_one, 0.0F, 1.1F, meaning, 3)]]
-#define TINT(meaning) [[clang::annotate("color", parameter_unit_one, 0.0F, 16.0F, meaning, 3)]]
-#define MEANING(text) [[clang::annotate("meaning", text)]]
-
 #ifdef __METAL_VERSION__
+#define ANNOTATED(...)
 #define PRESET constant
 #else
+#define ANNOTATED(...) [[clang::annotate(__VA_ARGS__)]]
 #define PRESET static const
 #endif
+
+#define PARAMETER(unit, least, most, meaning) ANNOTATED("parameter", unit, least, most, meaning)
+#define USUAL(least, most) ANNOTATED("usual", least, most)
+#define COLOR(meaning) ANNOTATED("color", parameter_unit_one, 0.0F, 1.1F, meaning, 3)
+#define TINT(meaning) ANNOTATED("color", parameter_unit_one, 0.0F, 16.0F, meaning, 3)
+#define MEANING(text) ANNOTATED("meaning", text)
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

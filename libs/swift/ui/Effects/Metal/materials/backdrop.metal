@@ -289,7 +289,7 @@ struct Ridges {
                 const float depth = float(behind) / count;
                 const float rate = 1.0F + record.parallax * depth;
                 const float2 place = float2((uv.x * rate + record.travel / rate) * record.frequency, float(index));
-                const float height = gradient_noise(branch(record.seed, index)).octaves(Cascade{{2.0F, record.roughness, 2.0F}, {metal_fractal_code_ridged_multifractal, 1.0F, 1.0F}})(place).value;
+                const float height = gradient_noise(branch(record.seed, index)).octaves(Octaves<metal_fractal_code_ridged_multifractal>{.spectrum = {.detail = 2.0F, .roughness = record.roughness, .lacunarity = 2.0F}, .offset = 1.0F, .gain = 1.0F})(place).value;
                 const float ridge = record.horizon - depth * record.rise - record.relief * height;
                 const float coverage = field_coverage(ridge - uv.y, band);
                 const auto rock = [&]() -> float4 {

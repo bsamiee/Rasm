@@ -1,6 +1,7 @@
 #include "graphics/effects/environment/sky.h"
 
 #include "graphics/shading/aperture.h"
+#include "graphics/shading/grid.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -25,7 +26,8 @@ static inline auto endpoints(const uint2 pixel, const Table table) -> float2 {
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void atmosphere_optical_depth(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], constant shader_sky_medium& medium [[buffer(0)]], const uint2 pixel [[thread_position_in_grid]]) {
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], constant shader_sky_medium& medium [[buffer(0)]]) {
+    const uint2 pixel = grid_position();
     const float3 path = Transmittance_mapping::covering(medium).path(endpoints(pixel, output));
     const auto air = [&](const float place, const float) { return air_sample(altitude_along(path.x, path.y, place, medium.planet_radius), medium).medium(); };
     output.write(float4(shading::optical_depth(air_path(path.y, {0.0F, path.z}), Steps<64U>(), 2.0F, 0.5F, air), 0.0F), pixel);
@@ -33,8 +35,8 @@ static inline auto endpoints(const uint2 pixel, const Table table) -> float2 {
 
 [[kernel]] void atmosphere_multiple_scattering(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float> depth [[texture(1)]],
-    constant shader_sky_medium& medium [[buffer(0)]],
-    const uint2 pixel [[thread_position_in_grid]]) {
+    constant shader_sky_medium& medium [[buffer(0)]]) {
+    const uint2 pixel = grid_position();
     constexpr uint directions = 32U;
     const float2 uv = endpoints(pixel, output);
     const float turn = 2.0F * uv.x - 1.0F;
@@ -54,8 +56,8 @@ static inline auto endpoints(const uint2 pixel, const Table table) -> float2 {
 [[kernel]] void clear_sky_scattering(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float> depth [[texture(1)]],
     metal::texture2d<float> scattered [[texture(2)]],
-    constant shader_sky_air& air [[buffer(0)]],
-    const uint2 pixel [[thread_position_in_grid]]) {
+    constant shader_sky_air& air [[buffer(0)]]) {
+    const uint2 pixel = grid_position();
     const float2 uv = shading::sample_position(pixel) / float2(output.get_width(), output.get_height());
     const float radius = air.medium.planet_radius + air.altitude;
     const float3 ray = sky_direction(uv, horizon_angle(radius, air.medium.planet_radius));
@@ -67,8 +69,8 @@ static inline auto endpoints(const uint2 pixel, const Table table) -> float2 {
 [[kernel]] void sky_panorama(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float> lookup [[texture(1)]],
     metal::texture2d<float> depth [[texture(2)]],
-    constant shader_sky_air& air [[buffer(0)]],
-    const uint2 pixel [[thread_position_in_grid]]) {
+    constant shader_sky_air& air [[buffer(0)]]) {
+    const uint2 pixel = grid_position();
     constexpr metal::sampler interpolate(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const float2 extent(output.get_width(), output.get_height());
     const float2 turn = (0.5F - shading::sample_position(pixel) / extent) * float2(2.0F, 1.0F);
@@ -90,8 +92,8 @@ static inline auto endpoints(const uint2 pixel, const Table table) -> float2 {
     metal::texture2d<float> mask [[texture(2)]],
     metal::texture2d<float> depth [[texture(3)]],
     constant shader_clear_sky& sky [[buffer(0)]],
-    constant shader_sky_medium& medium [[buffer(1)]],
-    const uint2 pixel [[thread_position_in_grid]]) {
+    constant shader_sky_medium& medium [[buffer(1)]]) {
+    const uint2 pixel = grid_position();
     constexpr metal::sampler interpolate(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const float2 extent(output.get_width(), output.get_height());
     const float2 uv = shading::sample_position(pixel) / extent;

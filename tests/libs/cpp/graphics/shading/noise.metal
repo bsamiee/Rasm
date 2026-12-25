@@ -30,6 +30,8 @@ typedef struct shading_pattern_sample {
     float variance;
     packed_float2 slope;
     packed_float2 difference;
+    packed_float2 seen_slope;
+    float slope_variance;
     float mean;
     float spread;
     float tiled;
@@ -68,7 +70,7 @@ typedef struct shading_cell_sample {
     packed_float2 site;
 } shading_cell_sample;
 
-static_assert(sizeof(shading_pattern_sample) == 40U && alignof(shading_pattern_sample) == 4U);
+static_assert(sizeof(shading_pattern_sample) == 52U && alignof(shading_pattern_sample) == 4U);
 static_assert(sizeof(shading_dual) == 32U && alignof(shading_dual) == 4U);
 static_assert(sizeof(shading_cell_sample) == 16U && alignof(shading_cell_sample) == 4U);
 
@@ -187,6 +189,8 @@ static inline auto combined(const shading_dual_case operation, const Dual<2> x, 
             seen.variance,
             packed_float2(level.slope),
             packed_float2(across(float2(1.0F, 0.0F)), across(float2(0.0F, 1.0F))),
+            packed_float2(seen.slope),
+            seen.slope_variance,
             sums.x,
             sums.y - sums.x * sums.x,
             tiles(point).value,

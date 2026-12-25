@@ -8,11 +8,8 @@
 #include <array>
 #include <bit>
 #include <cstddef>
-#include <cstdint>
-#include <functional>
 #include <ranges>
 #include <span>
-#include <utility>
 #include <vector>
 
 #include "catch2/tolerance.hpp"
@@ -20,6 +17,7 @@
 
 extern "C" {
 #include "graphics/imaging/filters/kuwahara.h"
+#include "graphics/imaging/painting/region_mask.h"
 }
 
 namespace imaging {
@@ -44,74 +42,6 @@ struct Brush {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Variable quadrants select the least variable clamped neighbourhood at each integer reach", "[gpu][optics]") {
-    constexpr int width = 7;
-    constexpr int height = 5;
-    constexpr int maximum_reach = 9;
-    with_image(width, height, [](const Image& image) static {
-        const auto value = [](int x, int y) static {
-            const int u = std::clamp(x, 0, width - 1);
-            const int v = std::clamp(y, 0, height - 1);
-            return (u * (u + 2)) + (v * (v + 3));
-        };
-        const auto color = [](int level) static { return std::array{static_cast<float>(level), 0.0F, 0.0F, static_cast<float>(level)}; };
-        const auto integral = [&](auto transform) {
-            return image.plane(width, height, [&](std::size_t x, std::size_t y) {
-                const int columns = static_cast<int>(x) + 1;
-                const int rows = static_cast<int>(y) + 1;
-                const auto terms = std::views::indices(columns * rows) | std::views::transform([&](int at) { return transform(value(at / rows, at % rows)); });
-                return color(std::ranges::fold_left(terms, 0, std::plus{}));
-            });
-        };
-        const auto reach = [](std::size_t x, std::size_t y) static { return static_cast<int>((5 * (y * width + x) + 2 * y) % maximum_reach); };
-        const auto mask = image.plane(width, height, [&](std::size_t x, std::size_t y) { return std::array{(static_cast<float>(reach(x, y)) + 0.75F) / maximum_reach, 0.0F, 0.0F, 1.0F}; });
-        const auto original = image.plane(width, height, [&](std::size_t x, std::size_t y) { return color(value(static_cast<int>(x), static_cast<int>(y))); });
-        const Kuwahara_quadrants_varied_parameters settings{.reach = {.coverage = std::bit_cast<metal_table_texture>(mask.gpuResourceID), .value = maximum_reach, .least = 0}, .finish = {}, .fractional = 0, .reserved = 0};
-        const auto actual = image.pass("kuwahara_quadrants_varied", {integral(std::identity{}), integral([](int v) static { return v * v; }), original}, {image.uniform(settings)}, {mask});
-        image.each_pixel(actual, [&](std::size_t x, std::size_t y, const auto& observed) {
-            const int side = reach(x, y) + 1;
-            const int count = side * side;
-            const auto quadrant = [&](int dx, int dy) {
-                const auto [sum, squares] = std::ranges::fold_left(std::views::indices(count), std::pair{0, 0}, [&](auto total, int offset) {
-                    const int sample = value(static_cast<int>(x) + dx * (offset / side), static_cast<int>(y) + dy * (offset % side));
-                    return std::pair{total.first + sample, total.second + sample * sample};
-                });
-                return std::pair{(count * squares) - (sum * sum), static_cast<double>(sum) / count};
-            };
-            const std::array quadrants{quadrant(-1, -1), quadrant(-1, 1), quadrant(1, -1), quadrant(1, 1)};
-            const int variation = std::ranges::min(quadrants).first;
-            CAPTURE(x, y, side, variation, observed);
-            CHECK(std::ranges::any_of(quadrants, [&](const auto& candidate) {
-                const auto [spread, mean] = candidate;
-                return spread == variation && Catch::Matchers::RangeEquals(std::array{mean, 0.0, 0.0, mean}, test::Tolerance{1e-5}).match(observed);
-            }));
-        });
-    });
-}
-
-TEST_CASE("Box moments average and square the clamped window at the deepest reach a host allows", "[gpu][optics]") {
-    const auto square_values = GENERATE(0U, 1U);
-    const auto [across, down] = GENERATE(table<std::int32_t, std::int32_t>({{1, 0}, {0, 1}}));
-    CAPTURE(square_values, across, down);
-    constexpr auto side = 2UZ;
-    with_image(side, side, [&](const Image& image) {
-        constexpr auto input = [] static {
-            std::array<std::array<float, 4>, side * side> pixels{};
-            pixels.fill({0.5F, 0.5F, 0.5F, 0.5F});
-            return pixels;
-        }();
-        const auto values = image.plane(input, side);
-        const auto previous = square_values != 0U ? values : image.solid({0.25F, 0.25F, 0.25F, 0.25F}, side, side);
-        const auto squares = checked(image.gpu.texture(image.extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite, std::as_bytes(std::span{input})));
-        const Box_moments_parameters window{.reach = static_cast<std::int32_t>(Image::table_width - 1U), .across = across, .down = down, .square_values = square_values};
-        const auto means = image.pass("box_moments", {squares, values, previous}, {image.uniform(window)});
-        const auto moments = checked(image.gpu.read_texture<std::array<float, 4>>(squares));
-        const auto channels = input.size() * input.front().size();
-        CHECK_THAT(means | std::views::join, Catch::Matchers::RangeEquals(std::views::repeat(0.5F, channels), test::Tolerance{1e-6}));
-        CHECK_THAT(moments | std::views::join, Catch::Matchers::RangeEquals(std::views::repeat(0.25F, channels), test::Tolerance{1e-6}));
-    });
-}
-
 TEST_CASE("Circular sectors spread a point only within the local radius and preserve its coverage", "[gpu][optics]") {
     constexpr int side = 9;
     with_image(side, side, [](const Image& image) static {
@@ -124,7 +54,7 @@ TEST_CASE("Circular sectors spread a point only within the local radius and pres
         const Kuwahara_sectors_parameters settings{
             .radius = {.coverage = std::bit_cast<metal_table_texture>(mask.gpuResourceID), .value = 2.25F, .least = 0}, .sharpness = 1, .eccentricity = 0, .finish = {}
         };
-        const auto actual = image.pass("kuwahara_sectors", {image.plane(side, side, point), image.solid({}, side, side)}, {image.uniform(settings)}, {mask});
+        const auto actual = image.pass("kuwahara_sectors", {image.plane(side, side, point), image.solid({}, side, side)}, {image.uniform(settings)}, {mask}, {}, {{.index = region_constant_numbers, .value = 0U}, {.index = region_constant_labels, .value = 0U}});
         image.each_pixel(actual, [&](std::size_t column, std::size_t row, const std::array<float, 4>& texel) {
             const int x = static_cast<int>(column) - side / 2;
             const int y = static_cast<int>(row) - side / 2;

@@ -6,6 +6,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Grade;
+using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Tone;
@@ -358,9 +359,13 @@ public static partial class ShaderTypes {
     [MapProperty(nameof(ProceduralField.Bolt.BranchAngle), nameof(Bolt_path.spread))]
     internal static partial Bolt_path Parameters(this ProceduralField.Bolt source);
 
-    internal static partial Glitch_offsets Parameters(this ProceduralField.GlitchOffsets source, metal_scatter_parameters blocks);
-
-    internal static partial Glitch_corruption Parameters(this ProceduralField.GlitchCorruption source, metal_scatter_parameters blocks);
+    internal static Glitch Parameters(this ProceduralField.DamagedSignal source, metal_scatter_parameters blocks)
+        => new() {
+            blocks = blocks, shift = source.Shift, freeze = source.Freeze, heading = source.Heading, split = source.Split, lean = source.Lean, follow = source.Follow,
+            weights = new Vector2(source.Luminance.X, source.Luminance.Z), aspect = source.Aspect, snap = source.Snap, band = source.Band, tear = source.Tear, drift = source.Drift,
+            torn = source.Torn, ragged = source.Ragged, strip = source.Strip, jitter = source.Jitter, smear = source.Smear, luma = source.Luma, chroma = source.Chroma, stops = source.Stops,
+            wrap = source.Wrap.Code,
+        };
 
     internal static partial Shape_layer Parameters(this ProceduralField.ShapeLayer source, metal_noise_source_parameters gate, uint inverted);
 

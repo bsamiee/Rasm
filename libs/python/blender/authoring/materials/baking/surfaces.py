@@ -12,6 +12,7 @@ from rasm.datablocks.rna.units import length_scale
 from rasm.materials.baking.positions import surface_domain, SurfaceDomain, Surroundings
 from rasm.materials.surfaces.fields import REFERENCE_WHITE, SurfaceFields
 from rasm.materials.surfaces.outputs import install_surface
+from rasm.nodes.trees.editing import emptied
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import label
 from rasm.textures.materials.library import Design, Material, MaterialBake, texel_pitch, TILE_TEXELS
@@ -65,7 +66,7 @@ def baked_material(
         def shaded(held: bpy.types.Material, /) -> Outcome[bpy.types.Material]:
             return install_surface(held, terms["surface"], namespace, displacement=terms["displacement"], thickness=terms.get("thickness"), method="BOTH")
 
-        return shaded(into) if into is not None else kept_block(Ok(bpy.data.materials.new(title)), shaded)
+        return shaded(into) if into is not None else kept_block(Ok(bpy.data.materials.new(title)), lambda made: emptied(made).bind(lambda _: shaded(made)))
 
     def placed(at: SurfaceDomain, item: bpy.types.Object, /) -> Outcome[bpy.types.Material]:
         here = partial(baked, positions=at.positions, charts=at.charts)

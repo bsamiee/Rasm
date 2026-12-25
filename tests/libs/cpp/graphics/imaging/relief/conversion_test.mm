@@ -36,7 +36,7 @@ TEST_CASE("Heights return from the normals they shaded on a tile of any size, an
         };
         const Relief_passes passes{image};
         const Relief_domain domain{.texel_size = {pitch, pitch}, .across = metal_wrap_mode_code_periodic, .down = metal_wrap_mode_code_periodic};
-        const std::vector<test::metal::Buffer_binding> metric{{.index = 0U, .buffer = image.uniform(domain)}};
+        const std::vector<test::metal::Buffer_binding> metric{{.index = 1U, .buffer = image.uniform(domain)}};
         const auto normals = passes.target();
         const auto heights = image.plane(width, height, [&](std::size_t x, std::size_t y) { return std::array{static_cast<float>(signal(x, y)), 0.0F, 0.0F, 1.0F}; });
         std::vector rises{passes.target()};
@@ -56,11 +56,13 @@ TEST_CASE("Heights return from the normals they shaded on a tile of any size, an
             steps.push_back(step("relief_heights", extent, {{.index = 0U, .texture = made}, {.index = 1U, .texture = rise}, {.index = 2U, .texture = coarse}}));
             return made;
         });
-        const auto relaxation = image.uniform(Relief_relaxation{.domain = domain, .relaxation = 0.8F});
+        const auto relaxation = image.uniform(Relief_relaxation{.relaxation = 0.8F, .passes = 8U});
         const auto relaxed = std::ranges::fold_left(std::views::indices(8), solved, [&](id<MTLTexture> held, int) {
             const auto made = passes.target();
-            steps.push_back(step(
-                "relief_relaxation", image.extent, {{.index = 0U, .texture = made}, {.index = 1U, .texture = rises.front()}, {.index = 2U, .texture = held}}, {{.index = 0U, .buffer = relaxation}}));
+            steps.push_back(step("relief_relaxation",
+                image.extent,
+                {{.index = 0U, .texture = made}, {.index = 1U, .texture = rises.front()}, {.index = 2U, .texture = held}},
+                {{.index = 0U, .buffer = relaxation}, metric.front()}));
             return made;
         });
         const auto observed = image.read(relaxed, steps);
@@ -83,7 +85,7 @@ TEST_CASE("Normals report the slope variance a coarser texel hides", "[gpu][reli
         const std::array steps{step("height_normals",
             image.extent,
             {{.index = 0U, .texture = normals}, {.index = 1U, .texture = ridged}, {.index = 2U, .texture = moments}},
-            {{.index = 0U, .buffer = image.uniform(settings)}})};
+            {{.index = 1U, .buffer = image.uniform(settings)}})};
         const auto variance = image.read(moments, steps);
         const auto facing = checked(image.gpu.read_texture<std::array<float, 4>>(normals));
         image.each_pixel(variance, [&](std::size_t x, std::size_t y, const auto& observed) {

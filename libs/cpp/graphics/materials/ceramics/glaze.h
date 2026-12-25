@@ -102,7 +102,7 @@ PRESET material_glaze material_glaze_hare_fur = {
     .spots = material_spots_hare_fur};
 PRESET material_glaze material_glaze_crackle = {
     .melt = {.film = {.colorants = {{{{0.6F, 0.62F, 0.52F}, 1500.0F}, 1.0F}}, .thickness = 0.0009F, .leveling = 0.012F, .cling = 0.3F, .unevenness = 0.1F, .reach = 0.05F, .batch = 0.08F, .drainage = 0.003F, .gathering = 0.25F, .roughness = 0.09F, .ior = 1.52F},
-        .cracks = {.filling = {.body = {.color = {0.035F, 0.022F, 0.013F, 1.0F}, .roughness = 0.6F, .ior = 1.5F}, .alteration = {0.62F, 0.5F, 0.36F, 0.7F}, .opacity = 1.0F, .alteration_reach = 0.0012F, .alteration_spread = 0.6F},
+        .cracks = {.filling = {.body = {.color = {0.035F, 0.022F, 0.013F}, .roughness = 0.6F, .ior = 1.5F}, .alteration = {0.62F, 0.5F, 0.36F}, .alteration_strength = 0.7F, .opacity = 1.0F, .alteration_reach = 0.0012F, .alteration_spread = 0.6F},
             .walls = {.amplitude = 0.0016F, .reach = 0.03F, .hurst = 0.75F, .ductility = 0.6F}, .across = 0.09F, .along = 0.09F, .turn = 1.3F, .spread = 0.6F, .bend = 0.7F, .share = 1.0F,
             .aperture = 0.00042F, .aperture_spread = 0.35F, .scaling = 0.9F, .zone = 0.06F, .zoning = 0.4F, .divisions = 9U, .division = 0.93F, .seed = 50U},
         .loss = {.cut = 0.0007F},

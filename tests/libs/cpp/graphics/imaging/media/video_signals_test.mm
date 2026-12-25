@@ -1,12 +1,15 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
-#include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <array>
-#include <cmath>
+#include <ranges>
+#include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "catch2/tolerance.hpp"
 #include "metal/image.hpp"
 #include "relief/passes.hpp"
 
@@ -26,11 +29,9 @@ auto received(const Image& image, id<MTLTexture> picture, const Video_path& path
     std::vector<Step> steps;
     const auto then = [&](std::string entry, std::vector<id<MTLTexture>> reads, MTLSize grid) {
         const auto output = passes.target();
-        std::vector<test::metal::Texture_binding> textures{{.index = 0U, .texture = output}};
-        for (const auto read : reads) {
-            textures.push_back({.index = textures.size(), .texture = read});
-        }
-        steps.push_back(step(std::move(entry), grid, std::move(textures), {record}));
+        reads.insert(reads.begin(), output);
+        const auto bind = [](NSUInteger index, id<MTLTexture> texture) static { return test::metal::Texture_binding{.index = index, .texture = texture}; };
+        steps.push_back(step(std::move(entry), grid, std::views::zip_transform(bind, std::views::indices(reads.size()), reads) | std::ranges::to<std::vector>(), {record}));
         return output;
     };
     const auto whole = image.extent;
@@ -58,13 +59,9 @@ TEST_CASE("Every color system and wiring returns a flat color it was sent", "[gp
         auto receiver = video_receiver_pal;
         receiver.gamma = 2.2F;
         const Video_path path{.standard = standard, .wiring = wiring, .receiver = receiver, .seed = 1U};
-        image.each_pixel(received(image, image.solid(color), path), [&](NSUInteger x, NSUInteger y, const auto& pixel) {
-            if (x >= margin && x < width - margin) {
-                CAPTURE(x, y);
-                CHECK_THAT(pixel[0], Catch::Matchers::WithinAbs(color[0], 0.02F));
-                CHECK_THAT(pixel[1], Catch::Matchers::WithinAbs(color[1], 0.02F));
-                CHECK_THAT(pixel[2], Catch::Matchers::WithinAbs(color[2], 0.02F));
-            }
+        image.each_pixel(received(image, image.solid(color), path), [&](NSUInteger x, NSUInteger y, const std::array<float, 4>& pixel) {
+            CAPTURE(x, y);
+            CHECK((x < margin || x >= width - margin || Catch::Matchers::RangeEquals(std::span{color}.first<3>(), test::Tolerance{0.02}).match(std::span{pixel}.first<3>())));
         });
     });
 }

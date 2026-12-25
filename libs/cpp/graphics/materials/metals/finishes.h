@@ -273,30 +273,30 @@ PRESET material_undulation material_undulation_uneven = {.amplitude = 1.5e-4F, .
 
 // --- [GROOVES]
 
-PRESET material_strands material_strands_belt = {.length = 0.06F, .length_spread = 1.0F, .width = 1.2e-4F, .width_spread = 1.0F, .depth = -3.0e-6F, .depth_spread = 1.2F, .curvature_spread = 0.1F, .orientation_spread = 0.03F, .density = 0.12F, .density_spread = 1.0F, .taper = 0.5F, .displaced = 0.5F, .seed = 1U};
-PRESET material_strands material_strands_long_belt = {.length = 0.3F, .length_spread = 1.0F, .width = 1.4e-4F, .width_spread = 1.0F, .depth = -3.6e-6F, .depth_spread = 1.2F, .orientation_spread = 0.002F, .density = 0.12F, .density_spread = 1.0F, .taper = 0.4F, .displaced = 0.5F, .seed = 1U};
-PRESET material_strands material_strands_roll = {.length = 0.8F, .length_spread = 1.0F, .width = 8.0e-5F, .width_spread = 1.0F, .depth = -2.6e-6F, .depth_spread = 1.0F, .orientation_spread = 5.0e-4F, .density = 0.12F, .density_spread = 0.5F, .taper = 0.5F, .displaced = 0.3F, .seed = 1U};
-PRESET material_strands material_strands_pad = {.length = 0.02F, .length_spread = 1.0F, .width = 1.0e-4F, .width_spread = 1.0F, .depth = -2.4e-6F, .depth_spread = 1.2F, .curvature = 10.0F, .curvature_spread = 40.0F, .orientation_spread = 3.1416F, .density = 0.1F, .density_spread = 0.5F, .taper = 0.7F, .displaced = 0.5F, .seed = 1U};
-PRESET material_strands material_strands_wheel = {.length = 0.035F, .length_spread = 1.0F, .width = 1.2e-4F, .width_spread = 1.0F, .depth = -3.2e-6F, .depth_spread = 1.2F, .orientation_spread = 0.01F, .density = 0.12F, .density_spread = 1.0F, .taper = 0.5F, .displaced = 0.5F, .seed = 1U};
-PRESET material_strands material_strands_crossed = {.length = 0.05F, .length_spread = 1.0F, .width = 1.4e-4F, .width_spread = 1.0F, .depth = -3.2e-6F, .depth_spread = 1.2F, .curvature_spread = 0.3F, .orientation_spread = 0.03F, .crossing = 1.5708F, .density = 0.14F, .density_spread = 1.5F, .taper = 0.5F, .displaced = 0.5F, .seed = 1U};
+PRESET material_strands material_strands_belt = {.length = 0.06F, .length_spread = 1.0F, .width = 1.2e-4F, .width_spread = 1.0F, .depth = -3.0e-6F, .depth_spread = 1.2F, .curvature_spread = 0.1F, .orientation_spread = 0.03F, .density = 0.14F, .density_spread = 0.5F, .taper = 0.5F, .displaced = 0.5F, .effaced = 0.7F, .seed = 1U};
+PRESET material_strands material_strands_long_belt = {.length = 0.3F, .length_spread = 1.0F, .width = 1.4e-4F, .width_spread = 1.0F, .depth = -3.6e-6F, .depth_spread = 1.2F, .orientation_spread = 0.002F, .density = 0.14F, .density_spread = 0.5F, .taper = 0.4F, .displaced = 0.5F, .effaced = 0.7F, .seed = 1U};
+PRESET material_strands material_strands_roll = {.length = 0.8F, .length_spread = 1.0F, .width = 8.0e-5F, .width_spread = 1.0F, .depth = -2.6e-6F, .depth_spread = 1.0F, .orientation_spread = 5.0e-4F, .density = 0.14F, .density_spread = 0.5F, .taper = 0.5F, .displaced = 0.3F, .effaced = 0.7F, .seed = 1U};
+PRESET material_strands material_strands_pad = {.length = 0.02F, .length_spread = 1.0F, .width = 1.0e-4F, .width_spread = 1.0F, .depth = -2.4e-6F, .depth_spread = 1.2F, .curvature = 10.0F, .curvature_spread = 40.0F, .orientation_spread = 3.1416F, .density = 0.1F, .density_spread = 0.5F, .taper = 0.7F, .displaced = 0.5F, .effaced = 0.7F, .seed = 1U};
+PRESET material_strands material_strands_wheel = {.length = 0.035F, .length_spread = 1.0F, .width = 1.2e-4F, .width_spread = 1.0F, .depth = -3.2e-6F, .depth_spread = 1.2F, .orientation_spread = 0.01F, .density = 0.14F, .density_spread = 0.5F, .taper = 0.5F, .displaced = 0.5F, .effaced = 0.7F, .seed = 1U};
+PRESET material_strands material_strands_crossed = {.length = 0.05F, .length_spread = 1.0F, .width = 1.4e-4F, .width_spread = 1.0F, .depth = -3.2e-6F, .depth_spread = 1.2F, .curvature_spread = 0.3F, .orientation_spread = 0.03F, .crossing = 1.5708F, .density = 0.14F, .density_spread = 0.5F, .taper = 0.5F, .displaced = 0.5F, .effaced = 0.7F, .seed = 1U};
 PRESET material_strands material_strands_sleeks = {.length = 0.012F, .length_spread = 1.5F, .width = 8.0e-6F, .width_spread = 1.0F, .depth = -8.0e-8F, .depth_spread = 1.5F, .curvature_spread = 40.0F, .orientation_spread = 3.1416F, .density = 0.005F, .density_spread = 1.0F, .taper = 0.8F, .displaced = 0.5F, .seed = 1U};
 
 // --- [FINISHES]
 
 PRESET material_finish material_finish_mirror = {.undulations = {material_undulation_sheet, material_undulation_buffed}, .abrasion = {.grooves = material_strands_sleeks, .pass = 1.0F, .grades = 1U},
     .roughness = 0.055F, .mottle = 0.3F, .mottle_size = 0.03F, .haze = 0.03F, .haze_spread = 0.38F, .seed = 11U};
-PRESET material_finish material_finish_rolled = {.undulations = {material_undulation_cladding, material_undulation_buffed}, .abrasion = {.grooves = material_strands_roll, .abundance = 3.0F, .pressure = 0.3F, .pass = 0.03F, .grades = 2U},
+PRESET material_finish material_finish_rolled = {.undulations = {material_undulation_sheet, material_undulation_buffed}, .abrasion = {.grooves = material_strands_roll, .abundance = 3.0F, .pressure = 0.3F, .pass = 0.03F, .grades = 3U},
     .roughness = 0.2F, .mottle = 0.1F, .mottle_size = 0.04F, .haze = 0.1F, .haze_spread = 0.2F, .etch = 0.1F, .seed = 12U};
-PRESET material_finish material_finish_satin = {.undulations = {material_undulation_sheet}, .abrasion = {.grooves = material_strands_belt, .abundance = 2.5F, .pressure = 0.2F, .pass = 0.09F, .grades = 3U},
-    .roughness = 0.22F, .mottle = 0.12F, .mottle_size = 0.012F, .haze = 0.1F, .haze_spread = 0.3F, .seed = 13U};
-PRESET material_finish material_finish_hairline = {.undulations = {material_undulation_sheet}, .abrasion = {.grooves = material_strands_long_belt, .abundance = 2.5F, .pressure = 0.2F, .pass = 0.12F, .grades = 3U},
-    .roughness = 0.2F, .mottle = 0.1F, .mottle_size = 0.012F, .haze = 0.1F, .haze_spread = 0.3F, .seed = 14U};
-PRESET material_finish material_finish_radial = {.undulations = {material_undulation_sheet}, .abrasion = {.grooves = material_strands_wheel, .abundance = 2.5F, .pressure = 0.4F, .pass = 0.006F, .grades = 3U},
-    .lay = {.center = {0.15F, 0.15F}, .spot = 100.0F}, .roughness = 0.2F, .mottle = 0.08F, .mottle_size = 0.03F, .haze = 0.1F, .haze_spread = 0.3F, .seed = 15U};
-PRESET material_finish material_finish_crosshatched = {.undulations = {material_undulation_sheet}, .abrasion = {.grooves = material_strands_crossed, .abundance = 2.5F, .pressure = 0.2F, .pass = 0.05F, .grades = 3U},
-    .roughness = 0.2F, .mottle = 0.1F, .mottle_size = 0.02F, .haze = 0.1F, .haze_spread = 0.3F, .seed = 16U};
-PRESET material_finish material_finish_angel_hair = {.undulations = {material_undulation_sheet}, .abrasion = {.grooves = material_strands_pad, .abundance = 2.5F, .pass = 1.0F, .grades = 3U},
-    .roughness = 0.22F, .mottle = 0.1F, .mottle_size = 0.03F, .haze = 0.1F, .haze_spread = 0.3F, .seed = 17U};
+PRESET material_finish material_finish_satin = {.undulations = {material_undulation_sheet}, .abrasion = {.grooves = material_strands_belt, .abundance = 2.5F, .pressure = 0.2F, .pass = 0.09F, .grades = 4U},
+    .roughness = 0.18F, .mottle = 0.12F, .mottle_size = 0.012F, .haze = 0.1F, .haze_spread = 0.3F, .seed = 13U};
+PRESET material_finish material_finish_hairline = {.undulations = {material_undulation_sheet}, .abrasion = {.grooves = material_strands_long_belt, .abundance = 2.5F, .pressure = 0.2F, .pass = 0.12F, .grades = 4U},
+    .roughness = 0.16F, .mottle = 0.1F, .mottle_size = 0.012F, .haze = 0.1F, .haze_spread = 0.3F, .seed = 14U};
+PRESET material_finish material_finish_radial = {.undulations = {material_undulation_sheet}, .abrasion = {.grooves = material_strands_wheel, .abundance = 2.5F, .pressure = 0.4F, .pass = 0.006F, .grades = 4U},
+    .lay = {.center = {0.15F, 0.15F}, .spot = 100.0F}, .roughness = 0.16F, .mottle = 0.08F, .mottle_size = 0.03F, .haze = 0.1F, .haze_spread = 0.3F, .seed = 15U};
+PRESET material_finish material_finish_crosshatched = {.undulations = {material_undulation_sheet}, .abrasion = {.grooves = material_strands_crossed, .abundance = 2.5F, .pressure = 0.2F, .pass = 0.05F, .grades = 4U},
+    .roughness = 0.16F, .mottle = 0.1F, .mottle_size = 0.02F, .haze = 0.1F, .haze_spread = 0.3F, .seed = 16U};
+PRESET material_finish material_finish_angel_hair = {.undulations = {material_undulation_sheet}, .abrasion = {.grooves = material_strands_pad, .abundance = 2.5F, .pass = 1.0F, .grades = 4U},
+    .roughness = 0.18F, .mottle = 0.1F, .mottle_size = 0.03F, .haze = 0.1F, .haze_spread = 0.3F, .seed = 17U};
 PRESET material_finish material_finish_bead_blasted = {.undulations = {material_undulation_sheet}, .blows = {{.share = 3.0F, .size = 1.6e-4F, .least = 0.35F, .slope = 0.22F, .spread = 0.6F, .softness = 8.0e-7F, .abundance = 1.0F, .grades = 2U}},
     .roughness = 0.26F, .mottle = 0.08F, .mottle_size = 0.03F, .haze = 0.15F, .haze_spread = 0.3F, .etch = 0.15F, .seed = 18U};
 PRESET material_finish material_finish_grit_blasted = {.undulations = {material_undulation_sheet}, .blows = {{.share = 3.0F, .size = 8.0e-4F, .least = 0.3F, .slope = 0.36F, .spread = 0.7F, .softness = 5.0e-6F, .abundance = 0.9F, .grades = 4U}},
@@ -314,5 +314,5 @@ PRESET material_finish material_finish_turned = {.cut = {.feed = 2.0e-4F, .nose 
 PRESET material_finish material_finish_knurled = {.cut = {.feed = 0.0016F, .nose = 8.0e-5F, .flank = 1.0F, .land = 6.0e-4F, .crossing = 1.0472F, .runout = 2.0e-5F, .burr = 2.0e-5F, .burr_width = 7.0e-5F},
     .abrasion = {.grooves = material_strands_sleeks, .pass = 1.0F, .grades = 1U}, .lay = {.waver = {.amplitude = 6.0e-5F, .wavelength = 0.012F, .stretch = 1.0F}},
     .roughness = 0.24F, .mottle = 0.2F, .mottle_size = 0.006F, .haze = 0.1F, .haze_spread = 0.3F, .seed = 22U};
-PRESET material_finish material_finish_engine_turned = {.abrasion = {.grooves = material_strands_wheel, .abundance = 2.5F, .pressure = 0.5F, .pass = 0.0015F, .grades = 3U}, .lay = {.spot = 0.0095F, .pitch = 0.0125F, .wander = 0.035F, .tilt = 0.004F},
-    .roughness = 0.18F, .mottle = 0.08F, .mottle_size = 0.02F, .haze = 0.1F, .haze_spread = 0.3F, .seed = 23U};
+PRESET material_finish material_finish_engine_turned = {.abrasion = {.grooves = material_strands_wheel, .abundance = 2.5F, .pressure = 0.5F, .pass = 0.0015F, .grades = 4U}, .lay = {.spot = 0.0095F, .pitch = 0.0125F, .wander = 0.035F, .tilt = 0.004F},
+    .roughness = 0.15F, .mottle = 0.08F, .mottle_size = 0.02F, .haze = 0.1F, .haze_spread = 0.3F, .seed = 23U};

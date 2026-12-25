@@ -172,6 +172,14 @@ PRESET material_sheet material_sheet_quick = {
     scheduling_pace pace,
     const material_error* _Nullable* _Nullable error);
 
+[[gnu::nothrow]] material_status material_maps_show(material_library* library,
+    const material_maps* maps MEANING("Surface seen flat, its middle at 0 and its face toward +z. A program is baked on each call, given rows are not"),
+    const material_studio* studio,
+    const material_shot* shot MEANING("Camera, jitter, white and index. No ray is traced, so bounces and samples stay unread"),
+    void* output MEANING("16 or 32-bit float texture receiving linear light, coverage in alpha"),
+    scheduling_pace pace,
+    const material_error* _Nullable* _Nullable error);
+
 [[gnu::nothrow]] void material_scene_destroy(material_scene* _Nullable scene);
 
 // --- [SHEET]

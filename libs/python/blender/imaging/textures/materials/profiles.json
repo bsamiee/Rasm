@@ -1,0 +1,29 @@
+{
+    "gltf": [
+        { "suffix": "basecolor", "channels": ["color.0", "color.1", "color.2", "geometry_opacity"], "color": true },
+        { "suffix": "orm", "channels": ["visibility", "resolved_roughness", "base_metalness"] },
+        { "suffix": "normal", "channels": ["geometry_normal.0", "geometry_normal.1", "geometry_normal.2"] },
+        { "suffix": "emissive", "channels": ["emission_color.0", "emission_color.1", "emission_color.2"], "color": true }
+    ],
+    "unreal": [
+        { "suffix": "BaseColor", "channels": ["color.0", "color.1", "color.2", "geometry_opacity"], "color": true },
+        { "suffix": "OcclusionRoughnessMetallic", "channels": ["visibility", "resolved_roughness", "base_metalness"] },
+        { "suffix": "Normal", "channels": ["geometry_normal.0", "-geometry_normal.1", "geometry_normal.2"] },
+        { "suffix": "Height", "channels": ["height"], "depth": "UINT16" }
+    ],
+    "unity": [
+        { "suffix": "BaseMap", "channels": ["color.0", "color.1", "color.2", "geometry_opacity"], "color": true },
+        { "suffix": "MaskMap", "channels": ["base_metalness", "visibility", "wear", "-resolved_roughness"] },
+        { "suffix": "Normal", "channels": ["geometry_normal.0", "geometry_normal.1", "geometry_normal.2"] },
+        { "suffix": "HeightMap", "channels": ["height"], "depth": "UINT16" }
+    ],
+    "separate": [
+        { "suffix": "basecolor", "channels": ["color.0", "color.1", "color.2"], "color": true },
+        { "suffix": "metalness", "channels": ["base_metalness"] },
+        { "suffix": "roughness", "channels": ["resolved_roughness"] },
+        { "suffix": "normal", "channels": ["geometry_normal.0", "geometry_normal.1", "geometry_normal.2"], "depth": "UINT16" },
+        { "suffix": "occlusion", "channels": ["visibility"] },
+        { "suffix": "opacity", "channels": ["geometry_opacity"] },
+        { "suffix": "height", "channels": ["height"], "depth": "UINT16" }
+    ]
+}

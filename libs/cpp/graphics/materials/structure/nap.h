@@ -28,7 +28,6 @@ typedef struct ROLE(finish, 0.1F) material_nap {
 #ifdef __METAL_VERSION__
 
 #include "../../shading/gradient_noise.h"
-#include "../../shading/procedural.h"
 
 struct Nap_lie {
     float2 lean;

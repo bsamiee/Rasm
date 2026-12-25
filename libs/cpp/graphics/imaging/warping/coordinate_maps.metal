@@ -39,11 +39,12 @@ struct Picture {
     const Warp_frame frame{float2(texture_extent(output)), float2(texture_extent(input)), 1.0F, nullptr};
     const Picture picture{input, frame.source};
     const auto share_at = [&](const float2 at) { return varied(record.share, at / frame.output); };
+    const Steps<uint(warp_sample_limit)> samples(record.samples);
     const auto contribution = [&](const device uchar* const sample) {
-        return resampled<Coordinate_maps, uint(warp_axis_limit)>(payload_after<Warp_sample_parameters>(sample), next_record(sample), pixel, frame, share_at, picture);
+        return resampled<Coordinate_maps, uint(warp_axis_limit)>(payload_after<Warp_sample_parameters>(sample), next_record(sample), pixel, frame, share_at, picture, uint(warp_trace_limit) / samples.count);
     };
     const Samples start{float4(0.0F), float4(0.0F), step_after<Warped_parameters>(buffer)};
-    const Samples total = fold(Steps<uint(warp_sample_limit)>(record.samples), start, [&](const uint, const Samples held) {
+    const Samples total = fold(samples, start, [&](const uint, const Samples held) {
         const float4 gains(parameters_of<Warp_sample_parameters>(held.record).gains);
         const bool4 active = gains != 0.0F;
         return Samples{held.light + (metal::any(active) ? metal::select(float4(0.0F), gains * contribution(held.record), active) : float4(0.0F)), held.weight + gains, next_record(held.record)};

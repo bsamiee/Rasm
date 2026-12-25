@@ -17,12 +17,13 @@ dependencies = [
     "openimageio",
     "rasm-addons",
     "rasm-datablocks",
+    "rasm-editors",
     "rasm-image-data",
     "rasm-nodes",
     "rasm-rasters",
     "rasm-records",
     "rasm-scene-editing",
-    "rasm-textures",
+    "rasm-textures[bake]",
 ]
 
 [project.optional-dependencies]

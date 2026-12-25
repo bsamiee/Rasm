@@ -104,7 +104,7 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
 
         PixelFrame Scalar(Func<material_texel, float> value) => maps.Evaluate(new PixelContent.Values(), texel => new Vector4(new Vector3(value(texel)), 1f));
     }
-    private static Fin<PixelFrame> Displayed(PixelFrame light) {
+    internal static Fin<PixelFrame> Displayed(PixelFrame light) {
         Vector4[] shown = new Vector4[light.Extent.Width * light.Extent.Height];
         return light.CopyStraightTo(shown, ColorEncoding.Srgb).Map(_ => new PixelFrame(default, light.Extent, light.Extent, new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb),
             block => shown.AsSpan().CopyTo(MemoryMarshal.Cast<float, Vector4>(block))));

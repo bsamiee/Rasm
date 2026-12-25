@@ -109,7 +109,7 @@
                 const auto planned = [&](const Scatter_lattice lattice) __attribute__((always_inline)) {
                     const float width = metal::max(scatter_attribute_bound(drops, lattice).x, pixel);
                     const float2 reach = metal::abs(dir) * trail(lattice) + width;
-                    return scatter_window(lattice, point, float4(-reach, reach), drops.jitter, trail(lattice) > width ? dir : float2(0.0F), width, width);
+                    return scatter_window(lattice, point, -reach, reach, drops.jitter, trail(lattice) > width ? dir : float2(0.0F), width, width);
                 };
                 const auto near = [&](const Scatter_band plan, const float2 site) __attribute__((always_inline)) {
                     const float2 delta = site - point;

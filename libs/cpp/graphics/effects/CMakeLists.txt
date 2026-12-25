@@ -37,6 +37,7 @@ target_sources(
                 particles.h
                 particles/populations.h
                 procedural.h
+                simulation/atmosphere.h
                 simulation/combustion.h
                 simulation/domain.h
                 simulation/fluids.h

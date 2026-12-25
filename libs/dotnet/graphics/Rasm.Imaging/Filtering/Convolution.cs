@@ -78,20 +78,23 @@ public closed record ImageFilter {
         public float Bright { get; init; } = 1f;
         public double Growth { get; init; } = 2d;
     }
+    public sealed record HoleFill(PixelPass Holes) : ImageFilter;
     public sealed record FringeRemoval(float Radius, float Contrast, float Amount, float Hue, float HueWidth, Gamut Working) : ImageFilter;
     public sealed record FlickerRemoval(PixelPass Levels, PixelPass Steady, float Amount, float Limit) : ImageFilter;
     public sealed record Foreground(PixelPass Matte, float Smoothness = 0.005f, float EdgeWeight = 0.1f, int Sweeps = 3) : ImageFilter;
-    public sealed record KuwaharaQuadrants(VaryingNumber Radius, Option<KuwaharaFinish> Finish = default) : ImageFilter {
-        public bool Fractional { get; init; }
-    }
     public sealed record KuwaharaSectors(
         VaryingNumber Radius, double Uniformity, float Sharpness, float Eccentricity, float Impasto, Option<KuwaharaFinish> Finish = default) : ImageFilter;
     public sealed record EdgeResponse(EdgeOperator Operator) : ImageFilter;
-    public sealed record Canny(float Low = 0.05f, float High = 0.1f, Option<float> Sigma = default, Option<int> HysteresisPasses = default, bool Perceptual = false) : ImageFilter;
+    public sealed record Canny(float Low = 0.05f, float High = 0.1f, Option<float> Sigma = default, Option<int> HysteresisPasses = default, bool Perceptual = false) : ImageFilter {
+        public const int MostHysteresisPasses = 20;
+        public const float GreatestSigma = 16f;
+    }
     public sealed record Lines(
         float Threshold, VaryingNumber Width, SignalLight Line, SignalLight Under, float Floor, float WidthByStrength = 0f,
         Option<PixelPass> Strength = default, Option<PixelPass> Underlay = default) : ImageFilter;
-    public sealed record CoherentLines(float Width, float Threshold, float Softness, float Coherence, Vector4 Ink, Vector4 Paper, double Smoothing = 1.5d) : ImageFilter;
+    public sealed record CoherentLines(float Width, float Threshold, float Softness, float Coherence, Vector4 Ink, Vector4 Paper, double Smoothing = 1.5d) : ImageFilter {
+        [Description("Light below which the paper fills with ink, 0 for lines alone")][Range(0d, 65504d)] public float Fill { get; init; }
+    }
     public sealed record EdgeMatte(PositionalOperation.ThresholdMatte Matte, [property: Description("Pixels each way over which the slope of light is measured")] float Reach = 1f) : ImageFilter;
     public sealed record Hatched(Seq<HatchLayer> Layers, Vector4 Ink, Vector4 Paper, Gamut Working) : ImageFilter {
         [Description("Direction of the hand")] public Angle Hand { get; init; } = Angle.FromDegrees(45d);
@@ -246,11 +249,6 @@ public static class Kuwahara {
             ? Gaussian.Taps(radius.Magnitude * double.Max(stretch, 1d / stretch))
             : Fault.Of(ImagingReason.Range, eccentricity);
     }
-
-    public static PixelPass Quadrants(PixelPass input, VaryingNumber radius, Option<KuwaharaFinish> finish = default, bool fractional = false)
-        => (fractional ? radius.Magnitude is 0f : radius.Magnitude < 1f) && finish.ForAll(static paper => paper.Relief is 0f)
-            ? input
-            : input.Recolored(new PixelPass.Filtered(input.Straight, new ImageFilter.KuwaharaQuadrants(radius, finish) { Fractional = fractional }));
 
     public static Fin<PixelPass> Sectors(
         PixelPass input, VaryingNumber radius, double uniformity, float sharpness, float eccentricity, float impasto, Option<KuwaharaFinish> finish = default)

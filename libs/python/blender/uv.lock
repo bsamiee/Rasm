@@ -1706,12 +1706,13 @@ dependencies = [
     { name = "openimageio" },
     { name = "rasm-addons" },
     { name = "rasm-datablocks" },
+    { name = "rasm-editors" },
     { name = "rasm-image-data" },
     { name = "rasm-nodes" },
     { name = "rasm-rasters" },
     { name = "rasm-records" },
     { name = "rasm-scene-editing" },
-    { name = "rasm-textures" },
+    { name = "rasm-textures", extra = ["bake"] },
 ]
 
 [package.optional-dependencies]
@@ -1981,6 +1982,11 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+bake = [
+    { name = "pyobjc-core", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
+    { name = "pyobjc-framework-cocoa", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
+    { name = "pyobjc-framework-metal", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
+]
 materialx = [
     { name = "materialx" },
 ]
@@ -1989,6 +1995,11 @@ metal = [
     { name = "pyobjc-core", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
     { name = "pyobjc-framework-cocoa", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
     { name = "pyobjc-framework-metal", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
+]
+
+[package.dev-dependencies]
+build = [
+    { name = "hatchling" },
 ]
 
 [[package]]

@@ -1,10 +1,12 @@
 #pragma once
 
-#include "../../shading/numerics/bessel.h"
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 #include "../../shading/stars.h"
+#ifdef __METAL_VERSION__
+#include "../../shading/numerics/bessel.h"
 #include "../particles/populations.h"
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

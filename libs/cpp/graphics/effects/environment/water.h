@@ -3,8 +3,10 @@
 #include "../../shading/color.h"
 #include "../../shading/parameter.h"
 #include "../../shading/projections.h"
+#ifdef __METAL_VERSION__
 #include "../simulation/ocean.h"
 #include "sky.h"
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

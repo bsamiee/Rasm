@@ -4,9 +4,11 @@
 #include "graphics/materials/metals/finishes.h"
 #include "graphics/materials/metals/painted.h"
 #include "graphics/materials/metals/liquid.h"
+#include "graphics/materials/metals/mail.h"
 #include "graphics/materials/metals/pattern_welding.h"
 #include "graphics/materials/metals/sheet.h"
 #include "graphics/materials/metals/spangle.h"
+#include "graphics/materials/metals/treated.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -27,3 +29,6 @@ MATERIAL_STAGE(material_weld);
 MATERIAL_STAGE(material_sheet_metal);
 MATERIAL_STAGE(material_pattern_weld);
 MATERIAL_STAGE(material_pattern_welded_steel);
+MATERIAL_STAGE(material_glow);
+MATERIAL_STAGE(material_treated_metal);
+MATERIAL_STAGE(material_mail);

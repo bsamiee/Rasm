@@ -90,24 +90,18 @@ static_assert(sizeof(Film_damage) == 80U && sizeof(Picture_damage) == 84U && siz
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-#define ANY_WAY .angle_spread = 3.1415927F
-#define MARKS(name, kind, ...) PRESET Film_marks film_marks_##name = {.shape = film_mark_code_##kind, __VA_ARGS__}
-
-MARKS(dust, particle, .density = 25.0F, .gathering = 0.3F, .burst = 9.0E+3F, .size = 14.0F, .size_spread = 0.9F, .roughness = 0.75F, .opacity = 1.6F, .height = 14.0F, .shadow = 0.25F, ANY_WAY);
-MARKS(lint, fiber, .density = 0.5F, .gathering = 0.2F, .burst = 9.0E+3F, .size = 700.0F, .size_spread = 0.6F, .width = 9.0F, .curl = 4.5F, .opacity = 1.7F, .height = 28.0F, .shadow = 0.3F, ANY_WAY);
-MARKS(gate_hair, fiber, .place = film_place_code_gate, .density = 0.12F, .size = 3200.0F, .size_spread = 0.5F, .width = 34.0F, .curl = 2.4F, .opacity = 2.2F, .height = 90.0F, .shadow = 0.1F, ANY_WAY);
-MARKS(scratches, stroke, .density = 0.25F, .gathering = 0.6F, .burst = 6.0E+4F, .size = 2.6E+4F, .size_spread = 0.9F, .width = 11.0F, .taper = 0.2F, .angle_spread = 0.012F, .curl = 0.02F, .depth = 6.0F, .depth_spread = 0.95F, .opacity = 0.2F);
-MARKS(abrasion, stroke, .density = 14.0F, .gathering = 0.7F, .burst = 5.0E+3F, .size = 1500.0F, .size_spread = 0.7F, .width = 7.0F, .taper = 0.2F, .angle = 0.25F, .angle_spread = 0.35F, .curl = 0.25F, .depth = 3.0F, .depth_spread = 1.0F, .opacity = 0.12F);
-MARKS(cinch, stroke, .density = 60.0F, .gathering = 0.88F, .burst = 7.0E+3F, .size = 2600.0F, .size_spread = 0.45F, .width = 9.0F, .taper = 0.2F, .angle = 0.05F, .angle_spread = 0.03F, .depth = 4.0F, .depth_spread = 0.9F, .opacity = 0.12F);
-MARKS(chips, particle, .density = 1.2F, .gathering = 0.5F, .burst = 1.5E+4F, .size = 60.0F, .size_spread = 0.8F, .roughness = 0.75F, .depth = 24.0F, .depth_spread = 0.6F, ANY_WAY);
-MARKS(mold, mold, .density = 0.35F, .gathering = 0.5F, .burst = 1.2E+4F, .size = 4200.0F, .size_spread = 0.5F, .width = 13.0F, .depth = 9.0F, .depth_spread = 0.7F, .opacity = 0.18F, ANY_WAY);
-MARKS(water, water, .density = 0.2F, .gathering = 0.2F, .burst = 2.0E+4F, .size = 4200.0F, .size_spread = 0.6F, .width = 26.0F, .roughness = 0.45F, .angle_spread = 0.6F, .opacity = 0.3F);
-MARKS(tear, stroke, .place = film_place_code_frame, .size = 1.8E+4F, .width = 420.0F, .taper = 1.0F, .roughness = 0.12F, .angle = 1.4F, .depth = 1.0E+4F, .shadow = 0.5F);
-MARKS(splice, stroke, .place = film_place_code_frame, .size = 1.0E+5F, .width = 900.0F, .angle = 1.5708F, .opacity = 0.25F);
-MARKS(tape, stroke, .place = film_place_code_frame, .size = 1.0E+5F, .width = 7000.0F, .angle = 1.5708F, .opacity = 0.08F);
-
-#undef ANY_WAY
-#undef MARKS
+PRESET Film_marks film_marks_dust = {.shape = film_mark_code_particle, .density = 25.0F, .gathering = 0.3F, .burst = 9.0E+3F, .size = 14.0F, .size_spread = 0.9F, .roughness = 0.75F, .angle_spread = 3.1415927F, .opacity = 1.6F, .height = 14.0F, .shadow = 0.25F};
+PRESET Film_marks film_marks_lint = {.shape = film_mark_code_fiber, .density = 0.5F, .gathering = 0.2F, .burst = 9.0E+3F, .size = 700.0F, .size_spread = 0.6F, .width = 9.0F, .angle_spread = 3.1415927F, .curl = 4.5F, .opacity = 1.7F, .height = 28.0F, .shadow = 0.3F};
+PRESET Film_marks film_marks_gate_hair = {.shape = film_mark_code_fiber, .place = film_place_code_gate, .density = 0.12F, .size = 3200.0F, .size_spread = 0.5F, .width = 34.0F, .angle_spread = 3.1415927F, .curl = 2.4F, .opacity = 2.2F, .height = 90.0F, .shadow = 0.1F};
+PRESET Film_marks film_marks_scratches = {.shape = film_mark_code_stroke, .density = 0.25F, .gathering = 0.6F, .burst = 6.0E+4F, .size = 2.6E+4F, .size_spread = 0.9F, .width = 11.0F, .taper = 0.2F, .angle_spread = 0.012F, .curl = 0.02F, .depth = 6.0F, .depth_spread = 0.95F, .opacity = 0.2F};
+PRESET Film_marks film_marks_abrasion = {.shape = film_mark_code_stroke, .density = 14.0F, .gathering = 0.7F, .burst = 5.0E+3F, .size = 1500.0F, .size_spread = 0.7F, .width = 7.0F, .taper = 0.2F, .angle = 0.25F, .angle_spread = 0.35F, .curl = 0.25F, .depth = 3.0F, .depth_spread = 1.0F, .opacity = 0.12F};
+PRESET Film_marks film_marks_cinch = {.shape = film_mark_code_stroke, .density = 60.0F, .gathering = 0.88F, .burst = 7.0E+3F, .size = 2600.0F, .size_spread = 0.45F, .width = 9.0F, .taper = 0.2F, .angle = 0.05F, .angle_spread = 0.03F, .depth = 4.0F, .depth_spread = 0.9F, .opacity = 0.12F};
+PRESET Film_marks film_marks_chips = {.shape = film_mark_code_particle, .density = 1.2F, .gathering = 0.5F, .burst = 1.5E+4F, .size = 60.0F, .size_spread = 0.8F, .roughness = 0.75F, .angle_spread = 3.1415927F, .depth = 24.0F, .depth_spread = 0.6F};
+PRESET Film_marks film_marks_mold = {.shape = film_mark_code_mold, .density = 0.35F, .gathering = 0.5F, .burst = 1.2E+4F, .size = 4200.0F, .size_spread = 0.5F, .width = 13.0F, .angle_spread = 3.1415927F, .depth = 9.0F, .depth_spread = 0.7F, .opacity = 0.18F};
+PRESET Film_marks film_marks_water = {.shape = film_mark_code_water, .density = 0.2F, .gathering = 0.2F, .burst = 2.0E+4F, .size = 4200.0F, .size_spread = 0.6F, .width = 26.0F, .roughness = 0.45F, .angle_spread = 0.6F, .opacity = 0.3F};
+PRESET Film_marks film_marks_tear = {.shape = film_mark_code_stroke, .place = film_place_code_frame, .size = 1.8E+4F, .width = 420.0F, .taper = 1.0F, .roughness = 0.12F, .angle = 1.4F, .depth = 1.0E+4F, .shadow = 0.5F};
+PRESET Film_marks film_marks_splice = {.shape = film_mark_code_stroke, .place = film_place_code_frame, .size = 1.0E+5F, .width = 900.0F, .angle = 1.5708F, .opacity = 0.25F};
+PRESET Film_marks film_marks_tape = {.shape = film_mark_code_stroke, .place = film_place_code_frame, .size = 1.0E+5F, .width = 7000.0F, .angle = 1.5708F, .opacity = 0.08F};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -1,8 +1,8 @@
 #pragma once
 
 #include "parameter.h"
-#include "primitives.h"
 #ifdef __METAL_VERSION__
+#include "primitives.h"
 #include "color.h"
 #include "projections.h"
 #include "sampling.h"

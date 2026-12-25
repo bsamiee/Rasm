@@ -267,7 +267,7 @@ static inline auto patch_hit(const Bicubic_patch patch, const uint2 cell, const 
     };
 
     return fold(
-        Steps<8U>(),
+        Steps<7U>(),
         Descent{nearest, true},
         [&](const uint, const Descent held) {
             const Patch_hit next = tried(patch.approached(held.hit.uv, target));

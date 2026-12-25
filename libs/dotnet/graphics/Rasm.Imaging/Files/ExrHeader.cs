@@ -29,7 +29,7 @@ internal static class ExrHeader {
                 .. metadata.Software.Map(static software => Attribute(Software, software)).ToSeq(),
                 .. (colored ? encoding.Bind(static held => held.Gamut.InteropId) : Some(InteropData)).Map(static id => Attribute(InteropId, id)).ToSeq(),
                 .. metadata.Fields.ToSeq().Map(static field => field.Key is CapDate or Software or InteropId or UtcOffset or XDensity
-                    ? throw new ArgumentException(field.Key) : Attribute(field.Key, field.Value)),
+                    ? throw new NotSupportedException(field.Key) : Attribute(field.Key, field.Value)),
             ]);
         metadata.Fields.ToSeq().Iter(field => ignore(header.WithIntAttribute(field.Key, default)));
         return (metadata.Created.Map(static created => (Name: UtcOffset, Value: (float)-created.Offset.TotalSeconds)).ToSeq()

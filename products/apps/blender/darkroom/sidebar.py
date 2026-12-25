@@ -44,6 +44,7 @@ from rasm.editors.resources.icons import Icon
 from rasm.editors.screens.areas import Located
 from rasm.editors.screens.arrangements import Arrangement, Editor, EditorState
 from rasm.materials.shading.commands import import_texture_set
+from rasm.materials.shading.designs import DesignRows
 from rasm.materials.shading.registration import MaterialRegistration
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render_outputs.framing.overscan import camera_border, Framed, FrameSize, selection_border
@@ -362,7 +363,7 @@ def strip_pages(extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]], /) ->
         StripMode.LOOKS: (comparison(proof, "Compare Looks", "ARROW_LEFTRIGHT"), effect_chain.stack_editor.look, film_controls),
         StripMode.STYLES: (
             Layout(
-                rows=(styles, OperatorButton(target=import_texture_set, keywords={"text": "Import Texture Set"}), *extensions.get(WorkflowSlot.STYLE_SLICES, ())),
+                rows=(styles, OperatorButton(target=import_texture_set, keywords={"text": "Import Texture Set"}), DesignRows(), *extensions.get(WorkflowSlot.STYLE_SLICES, ())),
                 visible=Some(VIEW_SPACE),
                 prerequisites=(MaterialRegistration(),),
             ),

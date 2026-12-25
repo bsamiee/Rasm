@@ -1,6 +1,7 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
+#include "../shading/lights.h"
 #include "../shading/surface_layers.h"
 #include "texel.h"
 
@@ -20,11 +21,50 @@ struct Tangent_plane {
     }
 };
 
+template <uint Most = metal_most_lamps>
+struct Surroundings {
+    Environment environment;
+    Lamps<Most> lamps;
+    float3 point;
+
+    auto reflected(const float3 direction, const float roughness) const -> float3 { return environment.reflected(direction, roughness) + lamps.reflected(point, direction, roughness); }
+
+    auto irradiance(const float3 normal) const -> float3 { return environment.irradiance(normal) + lamps.irradiance(point, normal); }
+};
+
+template <typename Around>
+struct Sheltered_surroundings {
+    Around around;
+    float3 outward;
+    float3 open;
+    float seen;
+    float3 returned;
+
+    auto sheltered(const float3 direction) const -> bool { return seen < 1.0F && metal::dot(direction, outward) > 0.0F; }
+
+    auto reflected(const float3 direction, const float roughness) const -> float3 {
+        const auto shared = [&] {
+            const float rim = metal::acos(metal::sqrt(1.0F - seen));
+            const float away = metal::acos(metal::clamp(metal::dot(direction, open), -1.0F, 1.0F));
+            const float spread = metal::atan(metal::max(mirrored_slope(roughness), FLT_EPSILON));
+            return metal::smoothstep(-spread, spread, rim - away);
+        };
+        const float share = sheltered(direction) ? shared() : 1.0F;
+        return mixed(share, [&] { return M_1_PI_F * returned * irradiance(outward); }, [&] { return around.reflected(direction, roughness); });
+    }
+
+    auto irradiance(const float3 normal) const -> float3 {
+        return sheltered(normal) ? seen / (1.0F - returned * (1.0F - seen)) * around.irradiance(safe_normalize(metal::mix(open, normal, seen))) : around.irradiance(normal);
+    }
+};
+
 struct Lit_texel {
     metal_surface_properties surface;
     metal::float3x3 frame;
     metal::float3x3 coat_frame;
     float3 outward;
+    float3 open;
+    float seen;
     float variance;
     bool front;
 
@@ -49,6 +89,8 @@ struct Lit_texel {
             .frame = framed(float2(texel.slope)),
             .coat_frame = framed(float2(texel.coat_slope)),
             .outward = outward,
+            .open = safe_normalize(metal::float3x3(plane.across, plane.down, plane.outward) * float3(texel.sky)),
+            .seen = side > 0.0F && metal::any(float3(texel.sky) != 0.0F) ? metal::saturate(texel.visibility) : 1.0F,
             .variance = texel.coat_slope_variance,
             .front = side > 0.0F,
         };
@@ -80,6 +122,13 @@ struct Lit_texel {
     auto pane() const -> bool {
         const float covered = metal::max3(surface.coat.a, surface.fuzz.a, surface.film_weight) + surface.haze + surface.conductor.a;
         return covered <= 0.0F && metal::min(surface.thin_wall, surface.transmission.a) >= 1.0F && metal::powr(surface.roughness, 4.0F) + variance <= clearest_variance;
+    }
+
+    template <typename Around>
+    auto lit(const Around around, const float3 toward, const float exterior_ior, const float white_luminance) const -> float3 {
+        const auto response = viewed(layered(surface, frame, coat_frame), with<&Passage::walked>(passage(toward, exterior_ior), false));
+        const metal::float2x3 colors = reflectances();
+        return response.lit(Sheltered_surroundings<Around>{around, outward, open, seen, metal::saturate(colors[0] + colors[1])}) + safe_div(response.emitted(), float3(white_luminance));
     }
 
     auto reflectances() const -> metal::float2x3 {

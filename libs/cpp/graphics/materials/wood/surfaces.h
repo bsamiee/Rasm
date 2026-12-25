@@ -42,7 +42,7 @@ typedef struct material_greying {
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of its loose fibers") USUAL(0.6F, 1.0F);
     packed_float3 mildew COLOR("Color of the mildew in open wood");
     float mildew_share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the wood mildew takes");
-    material_rays checks MEANING("Cracks that open along the rays as the face dries");
+    material_rays checks MEANING("Cracks that open along the rays as the face dries, on fresh wood too");
     float degree PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the color sun and rain took, soft wood giving it up first");
     float erosion PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Depth washed out of the softest wood, the grain standing up as ridges") USUAL(0.0F, 0.002F);
     float opening PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Depth of a check over its width") USUAL(1.0F, 10.0F);
@@ -116,6 +116,7 @@ PRESET material_greying material_greying_silver MEANING("Color of spruce after a
     .checks = {.pitch = 0.05F, .height = 0.019F, .width = 0.0009F, .spread = 1.0F}, .degree = 0.94F, .erosion = 0.0007F, .opening = 4.0F, .patch = 0.08F, .patch_length = 4.0F, .unevenness = 0.35F};
 PRESET material_greying material_greying_fresh MEANING("Color of larch after a year outdoors, Maderas 19(2) 2017") = {.color = {0.197F, 0.172F, 0.155F}, .roughness = 0.7F, .mildew = {0.06F, 0.05F, 0.04F}, .mildew_share = 0.05F,
     .checks = {.pitch = 0.1F, .height = 0.018F, .width = 0.0005F, .spread = 1.0F}, .degree = 0.35F, .erosion = 0.00018F, .opening = 4.0F, .patch = 0.12F, .patch_length = 4.0F, .unevenness = 0.4F};
+PRESET material_greying material_greying_seasoned MEANING("Fresh color, split along the rays by drying") = {.mildew = {0.05F, 0.035F, 0.025F}, .checks = {.pitch = 0.045F, .height = 0.16F, .width = 0.0011F, .spread = 1.4F}, .opening = 6.0F, .patch = 0.1F, .patch_length = 4.0F};
 PRESET material_oiling material_oiling_linseed = {.tint = {0.97F, 0.86F, 0.66F}, .uptake = 0.8F, .deepening = 1.2F, .roughness = 0.34F, .haze = 0.75F, .haze_spread = 1.0F};
 PRESET material_oiling material_oiling_hardwax = {.tint = {0.99F, 0.94F, 0.83F}, .uptake = 0.55F, .deepening = 0.9F, .roughness = 0.4F, .haze = 0.83F, .haze_spread = 1.0F};
 PRESET material_oiling material_oiling_limed = {.tint = {1.0F, 0.98F, 0.94F}, .filler = {0.72F, 0.70F, 0.66F}, .filling = 0.7F, .uptake = 0.35F, .deepening = 0.5F, .roughness = 0.45F, .haze = 0.83F, .haze_spread = 1.0F};
@@ -227,7 +228,7 @@ inline auto material_timber::operator()(const Surface_state held) const -> Surfa
     const Surface_state board = laid.state.with<&Surface_state::stock, &Surface_state::element>(exposed, whole ? held.element : key).raised(shape);
     const Grown planed = worked(tooling, wood.grown(sawing(board)), face);
     const Grown burnt = charring.degree > 0.0F ? charred(charring, planed, face) : planed;
-    const Grown weathered = greying.degree > 0.0F ? greyed(greying, burnt, branch(key, 3U)) : burnt;
+    const Grown weathered = metal::max(greying.degree, greying.checks.pitch) > 0.0F ? greyed(greying, burnt, branch(key, 3U)) : burnt;
     const Grown soaked = oiling.uptake > 0.0F ? oiled(oiling, weathered) : weathered;
     const Surface_state finished = soaked.state.with<&Surface_state::element>(key);
     const auto gathered = [&] { return pointed(finished, profile.bedded(laid.state).with<&Surface_state::surface, &Surface_state::constituent>(dielectric_surface(float3(joint), joint_roughness), uint(material_wood_joint))); };

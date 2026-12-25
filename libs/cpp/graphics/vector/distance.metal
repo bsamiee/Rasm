@@ -11,9 +11,12 @@ namespace {
 struct Nearest_edge {
     float2 offset;
     float distance;
+    uint visited;
 };
 
 struct Outline_distance {
+    static constexpr constant uint most_visited = 1U << 18U;
+
     Shape_outlines outlines;
     uint shape;
     float2 point;
@@ -41,7 +44,9 @@ struct Outline_distance {
         return found <= probes ? narrowed() : NAN;
     }
 
-    auto nearer(const vector_segment segment, const float2 low, const float2 high, const Nearest_edge held) const -> Nearest_edge {
+    auto nearer(const vector_segment segment, const uint crowd, const float2 low, const float2 high, const Nearest_edge held) const -> Nearest_edge {
+        constexpr uint sides = 2U;
+        constexpr uint probed = 33U * sides;
         const Quadratic_arc whole{float2(segment.start) - point, float2(segment.control) - point, float2(segment.end) - point};
         const float4 cuts = Quadratic_arc::parameters(whole.start.xyxy, whole.control.xyxy, whole.end.xyxy, float4(low - point, high - point));
         const bool2 level = whole.start == whole.end;
@@ -54,11 +59,12 @@ struct Outline_distance {
             const auto candidate = [&](const float t, const Nearest_edge best) {
                 const float2 offset = arc.at(t);
                 const float distance = metal::length(offset);
-                return distance < best.distance ? Nearest_edge{offset, distance} : best;
+                return distance < best.distance ? Nearest_edge{offset, distance, best.visited} : best;
             };
-            const auto around = [&] { return candidate(exposed(arc, nearest.parameter, 1.0F), candidate(exposed(arc, nearest.parameter, 0.0F), held)); };
+            const auto around = [&] { return candidate(exposed(arc, nearest.parameter, 1.0F), candidate(exposed(arc, nearest.parameter, 0.0F), {held.offset, held.distance, held.visited + probed * crowd})); };
             const float distance = metal::length(nearest.offset);
-            return distance >= held.distance ? held : divides(arc, nearest.parameter) ? Nearest_edge{nearest.offset, distance} : around();
+            const bool affordable = held.visited + probed * crowd <= most_visited;
+            return distance >= held.distance ? held : !affordable || divides(arc, nearest.parameter) ? Nearest_edge{nearest.offset, distance, held.visited + sides * crowd} : around();
         };
         return range.x <= range.y ? measured() : held;
     }
@@ -82,16 +88,17 @@ struct Outline_distance {
             const float2 corner = float2(tile) * side;
             const float2 gap = metal::max(metal::max(corner - point, point - corner - side), 0.0F);
             const auto searched = [&] {
-                return outlines.over_segments(
-                    outlines.tiles[outline_tile(placement, tile)], held, [&](const vector_segment segment, const Nearest_edge best) { return nearer(segment, corner, corner + side, best); });
+                const vector_tile own = outlines.tiles[outline_tile(placement, tile)];
+                const Nearest_edge begun{held.offset, held.distance, held.visited + own.count};
+                return outlines.over_segments(own, begun, [&](const vector_segment segment, const Nearest_edge best) { return nearer(segment, own.count, corner, corner + side, best); });
             };
-            return metal::length(gap) < held.distance ? searched() : held;
+            return metal::length(gap) < held.distance && held.visited < most_visited ? searched() : held;
         };
         const uint first = uint(metal::max3(nearest.x, nearest.y, 0));
         const uint limit = uint(metal::max3(farthest.x, farthest.y, -1) + 1);
         return fold(
-            Steps<vector_grid_limit>(metal::subsat(limit, first)),
-            Search{{float2(0.0F), reach}, (float(first) - 1.0F) * side + margin},
+            Steps<vector_ring_limit>(metal::subsat(limit, first)),
+            Search{{float2(0.0F), reach, 0U}, (float(first) - 1.0F) * side + margin},
             [&](const uint step, const Search held) {
                 const uint ring = first + step;
                 const int radius = int(ring);
@@ -107,7 +114,7 @@ struct Outline_distance {
                 });
                 return Search{edge, float(radius) * side + margin};
             },
-            [](const Search held) { return held.cleared < held.edge.distance; })
+            [](const Search held) { return held.cleared < held.edge.distance && held.edge.visited < most_visited; })
             .edge;
     }
 };
