@@ -5,6 +5,7 @@ use core::{future, iter, mem};
 use std::collections::VecDeque;
 use std::error::Report;
 use std::io::{self, Write};
+use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::nonpoison::Mutex;
 use std::{panic, thread};
@@ -17,7 +18,7 @@ use crossterm::event::{KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, Pu
 use crossterm::queue;
 use crossterm::terminal::{self, EnterAlternateScreen, LeaveAlternateScreen};
 use futures::future::Either;
-use futures::{Stream, StreamExt as _, executor, stream};
+use futures::{FutureExt as _, Stream, StreamExt as _, executor, stream};
 use futures_channel::mpsc;
 use futures_core::stream::BoxStream;
 use itertools::Itertools as _;
@@ -32,7 +33,6 @@ use ratatui::{DefaultTerminal, Terminal};
 use ratatui_core::style::Style;
 #[cfg(unix)]
 use rustix::process::{Signal, kill_current_process_group};
-use sysexits::ExitCode;
 use tokio::time::{self, MissedTickBehavior};
 use tokio_stream::wrappers::IntervalStream;
 use tracing_log::AsTrace as _;
@@ -41,6 +41,7 @@ use validated::Validated;
 
 use super::keymap::{self, Action, Pane};
 use super::{Effects, Input, Mode, Operation, Program, ScreenError};
+use crate::command;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -62,7 +63,7 @@ impl Held {
         self: &Arc<Self>,
         program: P,
         items: impl Stream<Item = Result<P::Item, P::Error>>,
-        mut signals: BoxStream<'static, ()>,
+        signals: BoxStream<'static, command::Signal>,
         filter: &Filter,
         level: LevelFilter,
         styles: Styles,
@@ -73,6 +74,7 @@ impl Held {
         const BATCH: usize = 256;
         let mut ticks = time::interval(P::REFRESH);
         ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        let stop = signals.into_future().map(|(signal, _)| signal).boxed().shared();
         let (mut screen, entering) = self.open(filter, level);
         let outcome = entering.map_err(|source| NEVec::new(P::Error::from(failed(Operation::Enter)(source)))).and_then(|terminal| {
             let (effects, requested) = mpsc::unbounded();
@@ -85,7 +87,7 @@ impl Held {
                         IntervalStream::new(ticks).map(|instant| Ok(Input::Tick(instant.into_std()))),
                     ),
                 )
-                .take_until(signals.next())
+                .take_until(stop.clone())
                 .ready_chunks(BATCH)
             );
             Session {
@@ -102,11 +104,11 @@ impl Held {
                 failures: Vec::new(),
             }
             .run(inputs.as_mut())
-            .map(|()| inputs.get_ref().is_stopped())
+            .map(|()| super::ended(stop.peek().copied().flatten()))
         });
 
         let released = screen.close().map_err(|sources| sources.into_nonempty_iter().map(P::Error::from).collect());
-        outcome.map_or_else(Validated::Fail, Validated::Good).map2(released.map_or_else(Validated::Fail, Validated::Good), |stopped, ()| if stopped { ExitCode::TempFail } else { ExitCode::Ok }).ok()
+        outcome.map_or_else(Validated::Fail, Validated::Good).map2(released.map_or_else(Validated::Fail, Validated::Good), |status, ()| status).ok()
     }
 
     fn open<'held>(self: &'held Arc<Self>, filter: &'held Filter, level: LevelFilter) -> (Screen<'held>, io::Result<DefaultTerminal>) {
