@@ -1,4 +1,5 @@
 import { Format } from '@rasm/intl/format';
+import { translate } from '@rasm/intl/translate';
 import { Array, DateTime, Duration, Number, Option, Schema } from 'effect';
 import { Command, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
@@ -7,6 +8,15 @@ import { InputField } from '#/input/field';
 import { LocaleProvider } from '#/localization';
 
 // --- [VALUES] --------------------------------------------------------------------------
+
+const texts = translate(
+    'en',
+    { earliest: (time: string) => `Choose ${time} or later`, latest: (time: string) => `Choose ${time} or earlier`, between: ({ start, end }: { readonly start: string; readonly end: string }) => `Choose a time from ${start} to ${end}` },
+    {
+        ar: { earliest: (time) => `اختر ${time} أو بعده`, latest: (time) => `اختر ${time} أو قبله`, between: ({ start, end }) => `اختر وقتًا من ${start} إلى ${end}` },
+        fa: { earliest: (time) => `${time} یا پس از آن را انتخاب کنید`, latest: (time) => `${time} یا پیش از آن را انتخاب کنید`, between: ({ start, end }) => `ساعتی از ${start} تا ${end} انتخاب کنید` },
+    },
+);
 
 const secondsPerDay = Duration.toSeconds('1 day');
 
@@ -77,24 +87,34 @@ const TimeInput = Html.ref('InputTime', 'input');
 const EditableTime = Html.component({
     name: 'InputTime',
     props: Schema.Struct({ value: Schema.NullOr(TimeOfDay), minimum: Schema.optional(TimeOfDay), maximum: Schema.optional(TimeOfDay), step: Schema.optional(Schema.Duration), disabled: Schema.optional(Schema.Boolean), readOnly: Schema.optional(Schema.Boolean) }),
-    model: Schema.Null,
+    model: Schema.Struct({ refused: Schema.Boolean }),
     message: Messages,
     events: Events,
     reads: { locale: { provider: LocaleProvider, optional: true } },
     restore: false,
 }).make({
-    init: () => null,
-    update: { Committed: ($, { time }) => $.emit(Events.Committed({ time })), Stepped: ($, { time, start, end }) => $.run(Command.asNoop(HtmlCommand.Select.make({ ref: TimeInput, options: { start, end } }))).emit(Events.Stepped({ time })) },
-    parts: (p) => {
+    init: () => ({ refused: false }),
+    update: {
+        Committed: ($, { time }) => (time === null || isWithinLimits(time, $.props) ? $.evolve({ refused: false }).emit(Events.Committed({ time })) : $.evolve({ refused: true })),
+        Stepped: ($, { time, start, end }) =>
+            $.evolve({ refused: false })
+                .run(Command.asNoop(HtmlCommand.Select.make({ ref: TimeInput, options: { start, end } })))
+                .emit(Events.Stepped({ time })),
+    },
+    parts: (p, { refused }) => {
         const { value, minimum, maximum, step, disabled, readOnly } = p.props;
-        const locale = p.reads.locale ?? LocaleProvider.text(p.reads.locale).locale;
+        const words = texts(p.reads.locale);
+        const { locale = words.locale } = p.reads;
         const clock = resolveClock(locale, step !== undefined && Duration.toSeconds(step) < unitSeconds.minute);
         const isLocked = disabled === true || readOnly === true;
+        const [earliest, latest] = [minimum, maximum].map((limit) => (limit === undefined ? undefined : formatTimeOfDay(limit, clock)));
+        const bound = earliest === undefined ? Option.map(Option.fromUndefinedOr(latest), words.latest) : Option.some(latest === undefined ? words.earliest(earliest) : words.between({ start: earliest, end: latest }));
         return p.child(TimeField, {
             props: { value, disabled, readOnly, ...clock },
             onEmit: { Committed: ({ time }) => Messages.Committed({ time }) },
             parts: (time) => ({
                 pattern: time.pattern,
+                errors: refused ? Option.toArray(bound) : [],
                 input: p.part(time.input, (b) =>
                     b.ref(TimeInput).on(
                         'keydown',
@@ -122,18 +142,20 @@ const EditableTime = Html.component({
 const draw = <Msg, R = never>(h: Html.H<Msg>, { minimum, maximum, step, presentation = 'field', value, onUpdate, onCommit, onClear, ...frame }: Options<Msg, R>) => {
     const commit = (time: TimeOfDay | null) => (time === null ? onClear : (onCommit ?? onUpdate)?.(time));
     const stepSeconds = step === undefined ? undefined : Duration.fromInputUnsafe(step);
-    return InputField(h, { ...frame, named: 'label', framed: true, filled: value !== null }, (field) =>
-        presentation === 'wheels'
-            ? field
+    const fieldProps = { ...frame, named: 'label', framed: true, filled: value !== null } as const;
+    return presentation === 'wheels'
+        ? InputField(h, fieldProps, (field) =>
+              field
                   .control(h.input.attrs({ type: 'time', min: minimum, max: maximum, step: stepSeconds === undefined ? undefined : `${Duration.toSeconds(stepSeconds)}` }))
                   .value(value ?? '')
-                  .on('change', ({ value: text }) => commit(Option.getOrNull(Schema.decodeOption(TimeOfDay)(text))))
-            : EditableTime(h, {
-                  props: { value, minimum, maximum, step: stepSeconds, disabled: field.disabled, readOnly: frame.busy },
-                  onEmit: { Stepped: ({ time }) => (onUpdate ?? onCommit)?.(time), Committed: ({ time }) => commit(time) },
-                  view: (time) => time.input(field.control(h.input)).attr('placeholder', time.pattern),
-              }),
-    );
+                  .on('change', ({ value: text }) => commit(Option.getOrNull(Schema.decodeOption(TimeOfDay)(text)))),
+          )
+        : EditableTime(h, {
+              key: frame.key,
+              props: { value, minimum, maximum, step: stepSeconds, disabled: frame.disabled !== undefined && frame.disabled !== false, readOnly: frame.busy },
+              onEmit: { Stepped: ({ time }) => (onUpdate ?? onCommit)?.(time), Committed: ({ time }) => commit(time) },
+              view: (time) => InputField(h, { ...fieldProps, errors: [...(frame.errors ?? []), ...time.errors] }, (field) => time.input(field.control(h.input)).attr('placeholder', time.pattern)),
+          });
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

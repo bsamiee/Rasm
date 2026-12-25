@@ -256,7 +256,7 @@ const DatePicker = Html.component({ name: 'InputDate', props: DatePickerProps, m
                       onSuccess: (dates) => {
                           const selectedDays = Array.sort(dates.filter(Predicate.isNotNull), DateTime.Order);
                           const isComplete = selectedDays.length === 0 || selectedDays.length === dates.length;
-                          const nextModel = $.evolve({ drafts: replaceAt($.model.drafts, index, null), partialDates: isComplete ? null : dates });
+                          const nextModel = $.evolve({ drafts: replaceAt($.model.drafts, index, null), partialDates: isComplete ? null : dates, month: selectedDays[0] ?? $.model.month });
                           return isComplete && !Array.makeEquivalence(DateTime.Equivalence)(selectedDays, $.props.days) ? nextModel.emit(Events.Picked({ days: selectedDays })) : nextModel;
                       },
                   })

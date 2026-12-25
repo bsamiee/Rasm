@@ -98,6 +98,17 @@ it.live(
 );
 
 it.live(
+    'opens the calendar at the day just typed',
+    Effect.fnUntraced(function* () {
+        const { keys, reads } = yield* openCase(DateCases.english);
+        yield* type('Meets', '05/02/2027');
+        yield* keys('{Alt>}{ArrowDown}{/Alt}');
+        yield* reads('Value', '2027-02-04T21:00:00.000Z');
+        yield* Effect.promise(() => expect.element(page.getByRole('heading', { name: 'February 2027' })).toBeVisible());
+    }),
+);
+
+it.live(
     'refuses a typed day that is taken or past the last one, and says why',
     Effect.fnUntraced(function* () {
         const { keys, reads } = yield* openCase(DateCases.english);
