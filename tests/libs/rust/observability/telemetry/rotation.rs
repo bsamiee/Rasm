@@ -44,7 +44,9 @@ fn utf8(folder: &TempDir) -> Result<&Utf8Path, Failure> { Utf8Path::from_path(fo
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-fn rotation(bytes: u64, files: usize) -> Result<Rotation, Failure> { Ok(Rotation { bytes: NonZero::new(bytes).ok_or(Location::caller())?, files: NonZero::new(files).ok_or(Location::caller())?, .. }) }
+fn rotation(bytes: u64, files: usize) -> Result<Rotation, Failure> {
+    Ok(Rotation { bytes: Some(NonZero::new(bytes).ok_or(Location::caller())?), files: Some(NonZero::new(files).ok_or(Location::caller())?), .. })
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -66,7 +68,7 @@ fn rotation_age_requires_positive_duration(#[case] seconds: i64, #[case] accepte
 fn rotates_before_exceeding_size_without_splitting_a_record(#[case] first: &str, #[case] next: &str, #[case] want: &[(&str, &str)]) -> Result<(), Failure> {
     let folder = directory()?;
     let path = utf8(&folder)?;
-    let mut file = RotatingFile::open(path, "fixture", rotation(8, 3)?)?;
+    let mut file = RotatingFile::open(path.join("fixture.log"), rotation(8, 3)?)?;
     file.write_all(first.as_bytes())?;
     file.write_all(next.as_bytes())?;
     assert_contents(path, want)
@@ -77,7 +79,7 @@ fn aged_active_log_is_rotated_instead_of_discarded() -> Result<(), Failure> {
     let folder = directory()?;
     let path = utf8(&folder)?;
     let age = Age::try_new(SignedDuration::from_nanos(1)).map_err(|_| Failure::Missing(Location::caller()))?;
-    let mut file = RotatingFile::open(path, "fixture", Rotation { age, ..rotation(1024, 3)? })?;
+    let mut file = RotatingFile::open(path.join("fixture.log"), Rotation { age: Some(age), ..rotation(1024, 3)? })?;
     file.write_all(b"previous\n")?;
     let active = OpenOptions::new().write(true).open(path.join("fixture.log"))?;
     active.set_times(FileTimes::new().set_modified(SystemTime::UNIX_EPOCH))?;
@@ -91,7 +93,7 @@ fn aged_active_log_is_rotated_instead_of_discarded() -> Result<(), Failure> {
 fn oldest_backup_is_removed_when_count_is_exhausted() -> Result<(), Failure> {
     let folder = directory()?;
     let path = utf8(&folder)?;
-    let mut file = RotatingFile::open(path, "fixture", rotation(3, 2)?)?;
+    let mut file = RotatingFile::open(path.join("fixture.log"), rotation(3, 2)?)?;
     ["aa\n", "bb\n", "cc\n", "dd\n"].into_iter().try_for_each(|line| file.write_all(line.as_bytes()))?;
     assert_contents(path, &[("fixture.log", "dd\n"), ("fixture.log.1", "cc\n"), ("fixture.log.2", "bb\n")])
 }
@@ -107,7 +109,7 @@ fn opening_expires_backups_across_gap(#[case] files: usize, #[case] expired_at: 
     fs_err::write(&expired, "expired\n")?;
     expired_at.into_iter().try_for_each(|modified| OpenOptions::new().write(true).open(&expired)?.set_times(FileTimes::new().set_modified(modified)))?;
     retained.into_iter().try_for_each(|(name, text)| fs_err::write(path.join(name), text))?;
-    drop(RotatingFile::open(path, "fixture", rotation(1024, files)?)?);
+    drop(RotatingFile::open(path.join("fixture.log"), rotation(1024, files)?)?);
     assert_contents(path, &iter::chain([("fixture.log", ""), ("fixture.log.1", "keep\n")], retained).collect::<Vec<_>>())
 }
 
@@ -116,7 +118,7 @@ fn rotation_shifts_surviving_backup_across_gap() -> Result<(), Failure> {
     let folder = directory()?;
     let path = utf8(&folder)?;
     fs_err::write(path.join("fixture.log.3"), "older\n")?;
-    let mut file = RotatingFile::open(path, "fixture", rotation(4, 4)?)?;
+    let mut file = RotatingFile::open(path.join("fixture.log"), rotation(4, 4)?)?;
     file.write_all(b"aaa\n")?;
     file.write_all(b"bbb\n")?;
     assert_contents(path, &[("fixture.log", "bbb\n"), ("fixture.log.1", "aaa\n"), ("fixture.log.4", "older\n")])
@@ -128,7 +130,7 @@ fn rotation_shifts_surviving_backup_across_gap() -> Result<(), Failure> {
 fn replaced_active_inode_is_not_written_again() -> Result<(), Failure> {
     let folder = directory()?;
     let path = utf8(&folder)?;
-    let mut file = RotatingFile::open(path, "fixture", rotation(1024, 3)?)?;
+    let mut file = RotatingFile::open(path.join("fixture.log"), rotation(1024, 3)?)?;
     file.write_all(b"before\n")?;
     fs_err::rename(path.join("fixture.log"), path.join("fixture.log.1"))?;
     fs_err::write(path.join("fixture.log"), "external\n")?;
@@ -144,7 +146,7 @@ fn concurrent_writers_do_not_lose_or_duplicate_records() -> Result<(), Failure> 
 
     let barrier = &Barrier::new(4);
     let write = |worker| -> io::Result<()> {
-        let file = RotatingFile::open(path, "fixture", bounds);
+        let file = RotatingFile::open(path.join("fixture.log"), bounds);
         barrier.wait();
         let mut file = file?;
         (0..80).try_for_each(|row| file.write_all(format!("{worker}-{row:02}\n").as_bytes()))

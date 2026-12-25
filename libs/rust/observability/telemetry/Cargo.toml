@@ -9,7 +9,7 @@ edition.workspace    = true
 license.workspace    = true
 repository.workspace = true
 publish              = false
-description          = "Telemetry over tracing and OpenTelemetry: measured call spans, an environment carrier, a panic record, a JSON log record formatter, one rotating log file every process of a program appends to, its rotated files expiring by count and age, OTLP providers with their resource, process metrics, and the settings rows running them for a process"
+description          = "Telemetry over tracing and OpenTelemetry: measured call spans, an environment carrier, a panic record, a JSON log record formatter, rotating files several processes append to, bounded by size, age and count, OTLP providers with their resource, process metrics, and the settings rows running them for a process"
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
