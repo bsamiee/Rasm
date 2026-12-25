@@ -44,7 +44,7 @@ Cli.run(
                 Effect.gen(function* () {
                     const [path, applications] = yield* Effect.all([Path.Path, Applications]);
                     const links = yield* UxpPeer.listen({ protocols: [InterfaceRpcs, PeerTools.Rpcs] });
-                    type Connected = Effect.Success<typeof links.peers>[number];
+                    type Connected = Effect.Success<typeof links.current>[number];
                     yield* Upstream.serve(
                         [
                             Upstream.fromPeers(links.changes, { label: ({ identity }: Connected) => `${identity.plugin} in ${Predicate.isString(identity.application) ? identity.application : path.parse(fileURLToPath(identity.application)).name}`, events: ({ client }) => client.events() }),
@@ -68,12 +68,12 @@ Cli.run(
                             run: yield* makeScriptRunner(links, identifier),
                         },
                         render: Effect.fnUntraced(function* (row, id) {
-                            const [target, { client }] = yield* Effect.all([decodeSpecifier(id), links.peers.pipe(Effect.flatMap((peers) => lookup(peers.filter(matching(row, UxpPeer.Render)), { subject: `linked plugin of ${row.name} rendering objects`, names: ({ key }) => [key] })))]);
+                            const [target, { client }] = yield* Effect.all([decodeSpecifier(id), links.current.pipe(Effect.flatMap((peers) => lookup(peers.filter(matching(row, UxpPeer.Render)), { subject: `linked plugin of ${row.name} rendering objects`, names: ({ key }) => [key] })))]);
                             return { image: (yield* client.render({ target })).image, title: target.leaf };
                         }),
                         logs: applications.logs,
                         source: (row) =>
-                            Effect.map(links.peers, (peers) =>
+                            Effect.map(links.current, (peers) =>
                                 Option.map(Array.findFirst(peers, matching(row, InterfaceRpcs)), ({ client }) => ({
                                     describe: (payload) => Effect.map(Effect.all([client.describe(payload), applications.toolSpecs(row)], { concurrency: 'unbounded' }), Function.tupled(InterfaceDescription.applyTools)),
                                     operate: client.operate,

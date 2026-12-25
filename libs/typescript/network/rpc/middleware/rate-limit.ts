@@ -1,14 +1,14 @@
-import { Duration, Effect } from 'effect';
+import { Duration, Effect, Layer } from 'effect';
 import { RateLimiter } from 'effect/persistence';
 import { RpcMiddleware } from 'effect/rpc';
 import { RpcError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class RateLimit extends RpcMiddleware.Service<RateLimit>()('@rasm/rpc/middleware/rate-limit/RateLimit', { error: RpcError }) {
-    static readonly make = ({ key, ...limiterOptions }: Omit<Parameters<RateLimiter.RateLimiter['consume']>[0], 'key'> & { readonly key?: ((context: Parameters<RateLimit['Service']>[1]) => string) | undefined }): Effect.Effect<RateLimit['Service'], never, RateLimiter.RateLimiter> =>
+class RateLimit extends RpcMiddleware.Service<RateLimit>()('@rasm/rpc/middleware/rate-limit/RateLimit', { error: RpcError.JsonRpc }) {
+    static readonly layer = ({ key, ...limiterOptions }: Omit<Parameters<RateLimiter.RateLimiter['consume']>[0], 'key'> & { readonly key?: ((context: Parameters<RateLimit['Service']>[1]) => string) | undefined }): Layer.Layer<RateLimit, never, RateLimiter.RateLimiter> =>
         RateLimiter.RateLimiter.useSync((limiter) =>
-            RateLimit.of(
+            this.of(
                 Effect.fnUntraced(function* (effect, context) {
                     const { _tag: subject } = context.rpc;
                     const { delay } = yield* Effect.catchReasons(limiter.consume({ ...limiterOptions, key: key?.(context) ?? subject }), 'RateLimiterError', {
@@ -18,7 +18,7 @@ class RateLimit extends RpcMiddleware.Service<RateLimit>()('@rasm/rpc/middleware
                     return yield* Duration.isZero(delay) ? effect : Effect.delay(effect, delay);
                 }),
             ),
-        );
+        ).pipe(Layer.effect(this));
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

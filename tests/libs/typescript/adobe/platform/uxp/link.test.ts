@@ -49,7 +49,7 @@ const linked = (domains: Array.NonEmptyReadonlyArray<string>, contract: Layer.La
 
 const dialed = Effect.fnUntraced(function* ({ suppressDialogs, events = Stream.empty }: { readonly suppressDialogs?: Effect.Effect<never, ObjectModelError>; readonly events?: Stream.Stream<never, ObjectModelError> } = {}) {
     yield* fakeUxpRuntime();
-    const { url, changes, peers } = yield* listening();
+    const { url, changes, current } = yield* listening();
     const host = { level: 'interactive' };
     const observed = yield* Ref.make<readonly string[]>([]);
     const observe = Effect.suspend(() => Ref.updateAndGet(observed, Array.append(host.level))).pipe(Effect.map(() => host.level));
@@ -57,7 +57,7 @@ const dialed = Effect.fnUntraced(function* ({ suppressDialogs, events = Stream.e
     const contract = yield* Layer.build(UxpApplication.layer({ bundle: Effect.succeed('Suite Host'), execute: () => Effect.asSome(observe), suppressDialogs: suppressDialogs ?? preserve(host, { level: 'suppressed' }), events }).pipe(Layer.provide(UxpHost.layer)));
     const link = yield* linked(['https://example.com', url], Layer.succeedContext(contract), { protocols: [source.protocol()] });
     const [{ client, identity, disconnect }] = yield* changes.pipe(Stream.filter(Array.isReadonlyArrayNonEmpty), Stream.runHead, Effect.flatMap(Effect.fromOption));
-    return { client, identity, disconnect, link, peers, url, exclusive: Context.get(contract, UxpApplication).exclusive, seen: Ref.get(observed) };
+    return { client, identity, disconnect, link, current, url, exclusive: Context.get(contract, UxpApplication).exclusive, seen: Ref.get(observed) };
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -66,9 +66,9 @@ it.layer(layer, { excludeTestServices: true })('UxpLink', (suite) => {
     suite.effect(
         'dials the first WebSocket origin of its manifest as its plug-in and application, and offers what they state',
         Effect.fnUntraced(function* () {
-            const { identity, link, peers, url } = yield* dialed();
+            const { identity, link, current, url } = yield* dialed();
             assert.deepStrictEqual([link.url.href, identity, yield* link.peer], [`${url}/`, UxpPeer.make({ application: 'Suite Host', plugin: 'app.rasm.suite' }), identity]);
-            assert.deepStrictEqual(Array.map(yield* peers, Struct.get('requests')), [new Set(['events', 'evaluate', 'describe', 'operate'])]);
+            assert.deepStrictEqual(Array.map(yield* current, Struct.get('requests')), [new Set(['events', 'evaluate', 'describe', 'operate'])]);
         }),
     );
 

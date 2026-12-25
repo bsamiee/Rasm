@@ -1,4 +1,4 @@
-import { Duration, Effect, Function, Option, Schema, SchemaTransformation } from 'effect';
+import { Duration, Effect, Function, Layer, Option, Schema, SchemaTransformation } from 'effect';
 import { Headers } from 'effect/http';
 import { RpcMiddleware } from 'effect/rpc';
 import { RpcError } from '#/errors';
@@ -9,16 +9,17 @@ const HEADER = 'rpc-deadline-ms';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class Deadline extends RpcMiddleware.Service<Deadline>()('@rasm/rpc/middleware/deadline/Deadline', { error: RpcError }) {
-    static readonly make = (options?: { readonly default?: Duration.Input | undefined; readonly max?: Duration.Input | undefined }): Deadline['Service'] => {
-        const within = enforce(Duration.fromInputUnsafe(options?.default ?? Duration.infinity), Duration.fromInputUnsafe(options?.max ?? Duration.infinity));
-        return (effect, { headers, rpc }) => within(headers, rpc._tag, () => effect);
+class Deadline extends RpcMiddleware.Service<Deadline>()('@rasm/rpc/middleware/deadline/Deadline', { error: RpcError.JsonRpc }) {
+    static readonly layer = ({ default: fallback = Duration.infinity, max = Duration.infinity }: { readonly default?: Duration.Input | undefined; readonly max?: Duration.Input | undefined } = {}): Layer.Layer<Deadline> => {
+        const within = enforce(Duration.fromInputUnsafe(fallback), Duration.fromInputUnsafe(max));
+        return Layer.succeed(this, (effect, { headers, rpc }) => within(headers, rpc._tag, () => effect));
     };
 
-    static readonly client = (timeout: Duration.Input): RpcMiddleware.RpcMiddlewareClient<RpcError, never, never> => {
+    static readonly layerClient = (timeout: Duration.Input): Layer.Layer<RpcMiddleware.ForClient<Deadline>> => {
         const within = enforce(Duration.fromInputUnsafe(timeout));
-        return ({ rpc, request, next }) =>
-            within(request.headers, rpc._tag, (duration) => next(Duration.isFinite(duration) ? { ...request, headers: Headers.set(request.headers, HEADER, `${Math.ceil(Duration.toMillis(duration))}`) } : request).pipe(request.discard === true ? Function.identity : Effect.andThen(Effect.never)));
+        return RpcMiddleware.layerClient(this, ({ rpc, request, next }) =>
+            within(request.headers, rpc._tag, (duration) => next(Duration.isFinite(duration) ? { ...request, headers: Headers.set(request.headers, HEADER, `${Math.ceil(Duration.toMillis(duration))}`) } : request).pipe(request.discard === true ? Function.identity : Effect.andThen(Effect.never))),
+        );
     };
 }
 

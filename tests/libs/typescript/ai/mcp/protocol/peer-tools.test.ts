@@ -43,8 +43,7 @@ const linked = Effect.fnUntraced(function* ({ silent = [], route = (offered) => 
                 ),
             ),
         );
-        const peer: Peer<RpcGroup.Rpcs<typeof PeerTools.Rpcs | typeof EventRpcs>, string> = { key: `ext in ${identity}`, identity, requests, client, serves: (group) => Peer.serves(group)({ requests }), disconnect: () => Effect.void };
-        return peer;
+        return new Peer<RpcGroup.Rpcs<typeof PeerTools.Rpcs | typeof EventRpcs>, string>({ key: `ext in ${identity}`, identity, requests, client, disconnect: () => Effect.void });
     });
     const first = yield* connect('own');
     const peers = yield* SubscriptionRef.make<readonly (typeof first)[]>([first]);

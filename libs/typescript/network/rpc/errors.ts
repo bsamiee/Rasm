@@ -1,13 +1,13 @@
 import { ReasonError } from '@rasm/errors/reason';
 import { problem } from '@rasm/http/message/problem';
-import { Duration, Effect, ErrorReporter, type LogLevel, Record, Schema, String } from 'effect';
-import { Headers, HttpServerRespondable, HttpServerResponse, HttpStatus } from 'effect/http';
-import type { OpenRpc } from 'effect/rpc';
+import { Duration, Effect, type Record, Schema, SchemaGetter, SchemaTransformation, String, Struct } from 'effect';
+import { Headers, HttpServerRespondable, HttpServerResponse, type HttpStatus } from 'effect/http';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class RpcError extends Schema.TaggedError<RpcError, { readonly brand: unique symbol }>()('RpcError', {
-    reason: Schema.TaggedUnion({
+class RpcError extends ReasonError.tagged<RpcError>()(
+    'RpcError',
+    {
         Unauthorized: { detail: Schema.optionalKey(Schema.String) },
         Forbidden: { detail: Schema.optionalKey(Schema.String) },
         NotFound: { resource: Schema.optionalKey(Schema.String) },
@@ -15,11 +15,9 @@ class RpcError extends Schema.TaggedError<RpcError, { readonly brand: unique sym
         DeadlineExceeded: { duration: Schema.Duration },
         RateLimited: { retryAfter: Schema.Duration },
         Unavailable: { detail: Schema.optionalKey(Schema.String), retryAfter: Schema.optionalKey(Schema.Duration) },
-    }),
-    subject: Schema.String,
-    message: Schema.String,
-    code: Schema.Int,
-}) {
+    },
+    { severity: { Unauthorized: 'Info', Forbidden: 'Info', NotFound: 'Info', InvalidArgument: 'Info', RateLimited: 'Info' }, fields: { cause: Schema.optionalKey(Schema.Unknown).pipe(Schema.decodeTo(Schema.optionalKey(Schema.Unknown), { decode: SchemaGetter.omit(), encode: SchemaGetter.omit() })) } },
+) {
     static readonly #byReason = {
         Unauthorized: { code: -32_001, status: 'Unauthorized' },
         Forbidden: { code: -32_003, status: 'Forbidden' },
@@ -30,31 +28,21 @@ class RpcError extends Schema.TaggedError<RpcError, { readonly brand: unique sym
         Unavailable: { code: -32_053, status: 'ServiceUnavailable' },
     } as const satisfies Record<RpcError['reason']['_tag'], { readonly code: number; readonly status: HttpStatus.Literal }>;
 
-    static readonly openRpcErrors: readonly OpenRpc.OpenRPCError[] = Record.collect(RpcError.#byReason, (tag, { code }) => ({ code, message: String.noCase(tag, { transform: String.capitalize }) }));
+    static readonly #title = (tag: RpcError['reason']['_tag']): string => String.noCase(tag, { transform: String.capitalize });
 
-    static readonly of = (reason: RpcError['reason'], subject: string): RpcError => RpcError.make({ reason, subject, message: ReasonError.format(reason, subject), code: RpcError.#byReason[reason._tag].code });
+    static readonly JsonRpc: Schema.Codec<RpcError, { readonly code: number; readonly message: string; readonly data: unknown }> = Schema.Union(
+        Struct.keys(RpcError.#byReason).map((tag): Schema.Codec<{ readonly code: number; readonly message: string; readonly data: Pick<RpcError, 'subject' | 'reason'> }, { readonly code: number; readonly message: string; readonly data: unknown }> =>
+            Schema.Struct({ code: Schema.Literal(RpcError.#byReason[tag].code), message: Schema.Literal(RpcError.#title(tag)), data: Schema.Struct({ subject: Schema.String, reason: RpcError.fields.reason.cases[tag] }) }),
+        ),
+    ).pipe(Schema.decodeTo(Schema.toType(RpcError), SchemaTransformation.transform({ decode: ({ data }) => RpcError.of(data.reason, data.subject), encode: ({ code, reason, subject }) => ({ code, message: RpcError.#title(reason._tag), data: { subject, reason } }) })));
 
-    static readonly from = (reason: RpcError['reason'], subject: string) => () => RpcError.of(reason, subject);
-
-    override get [ErrorReporter.ignore](): boolean {
-        return HttpStatus.fromLiteral(this.status) < 500;
-    }
-
-    override get [ErrorReporter.severity](): LogLevel.Severity {
-        return this[ErrorReporter.ignore] ? 'Warn' : 'Error';
-    }
-
-    override get [ErrorReporter.attributes]() {
-        return { ...ReasonError.attributes(this), code: this.code };
-    }
-
-    get status(): HttpStatus.Literal {
-        return RpcError.#byReason[this.reason._tag].status;
+    get code(): number {
+        return RpcError.#byReason[this.reason._tag].code;
     }
 
     [HttpServerRespondable.symbol]() {
         const { detail, retryAfter } = { detail: undefined, retryAfter: undefined, ...this.reason };
-        const response = problem(this.status, detail === undefined ? {} : { detail });
+        const response = problem(RpcError.#byReason[this.reason._tag].status, detail === undefined ? {} : { detail });
         return Effect.succeed(retryAfter !== undefined && Duration.isFinite(retryAfter) ? HttpServerResponse.setHeader(response, 'retry-after', retryAfter.pipe(Headers.retryAfterDuration, Headers.formatRetryAfter)) : response);
     }
 }

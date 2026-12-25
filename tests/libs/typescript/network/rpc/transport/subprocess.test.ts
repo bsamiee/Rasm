@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { Subprocess } from '@rasm/rpc/transport/subprocess';
-import { Array, type Cause, Deferred, Effect, Layer, Number, PlatformError, Predicate, Queue, Ref, Schema, Sink, Stdio, Stream } from 'effect';
+import { Array, type Cause, Deferred, Effect, Exit, Fiber, Layer, Number, PlatformError, Predicate, Queue, Ref, Schedule, Schema, Scope, Sink, Stdio, Stream } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 import { Rpc, RpcClient, RpcGroup, RpcSerialization } from 'effect/rpc';
 import { Socket } from 'effect/socket';
@@ -14,12 +14,7 @@ const Request = Schema.TaggedStruct('Request', { id: Schema.Int, tag: Schema.Str
 
 const Worker = RpcGroup.make(Rpc.make('run', { success: Schema.Int }), Rpc.make('crash'));
 
-const connect = <E>(spawn: Parameters<typeof Subprocess.layerProtocol<E, never>>[0]) =>
-    Subprocess.layerProtocol(spawn).pipe(
-        Layer.provide(RpcSerialization.layerNdjson),
-        Layer.build,
-        Effect.flatMap((protocol) => Worker.pipe(RpcClient.make, Effect.provide(protocol))),
-    );
+const connect = <E>(spawn: Parameters<typeof Subprocess.makeProtocol<E, never>>[0], options?: Parameters<typeof Subprocess.makeProtocol>[1]) => RpcClient.make(Worker).pipe(Effect.provideServiceEffect(RpcClient.Protocol, Subprocess.makeProtocol(spawn, options)), Effect.provide(RpcSerialization.layerNdjson));
 
 const worker = Effect.fnUntraced(function* (generation: number) {
     const requests = yield* Queue.unbounded<unknown, Cause.Done>();
@@ -68,6 +63,21 @@ it.effect(
     }),
 );
 
+it.effect(
+    'fails a call whose request the child never reads once no further child starts',
+    Effect.fnUntraced(function* () {
+        const [reading, crash] = yield* Effect.all([Deferred.make<void>(), Deferred.make<ChildProcessSpawner.ExitCode>()]);
+        const exitCode = Deferred.await(crash);
+        const stalled = { stdin: Deferred.succeed(reading, undefined).pipe(Effect.andThen(Effect.never), Sink.fromEffect), stdout: Stream.make('{"_tag":"Pong"}\n').pipe(Stream.encodeText, Stream.concat(Stream.fromEffectDrain(exitCode))), exitCode };
+        const client = yield* connect(Effect.succeed(stalled), { retryPolicy: Schedule.recurs(0) });
+        const blocked = yield* client.run().pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(reading);
+        yield* Deferred.succeed(crash, ChildProcessSpawner.ExitCode(3));
+        const expected = Socket.SocketCloseError.make({ code: 1006, closeReason: 'exit code 3' });
+        assert.deepStrictEqual([(yield* Fiber.join(blocked)).reason, (yield* Effect.flip(client.run())).reason], [expected, expected]);
+    }),
+);
+
 it.effect.each([
     { limit: 0, closeReason: 'exit code 2' },
     { limit: 6, closeReason: 'exit code 2: tail' },
@@ -77,7 +87,7 @@ it.effect.each([
     Effect.fnUntraced(function* ({ limit, closeReason }) {
         const stderr = ['prefix', '🌞tail'].map((text) => new TextEncoder().encode(text));
         const seen = yield* Ref.make<readonly Uint8Array[]>([]);
-        const socket = yield* Subprocess.socket(Effect.succeed({ stdin: Sink.drain, stdout: Stream.empty, stderr: Stream.fromIterable(stderr), exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(2)) }), { stderrTailBytes: limit, onStderr: (chunk) => Ref.update(seen, Array.append(chunk)) });
+        const socket = yield* Subprocess.make(Effect.succeed({ stdin: Sink.drain, stdout: Stream.empty, stderr: Stream.fromIterable(stderr), exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(2)) }), { stderrTail: limit, onStderr: (chunk) => Ref.update(seen, Array.append(chunk)) });
         const { pull } = yield* socket.reader;
         assert.deepStrictEqual((yield* Effect.flip(pull)).reason, Socket.SocketCloseError.make({ code: 1006, closeReason }));
         assert.deepStrictEqual(yield* Ref.get(seen), stderr);
@@ -88,7 +98,7 @@ it.effect(
     'fails a write with the error that ended the stdin of the child',
     Effect.fnUntraced(function* () {
         const cause = PlatformError.systemError({ _tag: 'WriteZero', module: 'ChildProcessSpawner', method: 'stdin' });
-        const socket = yield* Subprocess.socket(Effect.succeed({ stdin: Sink.fail(cause), stdout: Stream.never, exitCode: Effect.never }));
+        const socket = yield* Subprocess.make(Effect.succeed({ stdin: Sink.fail(cause), stdout: Stream.never, exitCode: Effect.never }));
         yield* socket.reader;
         const { write } = yield* socket.writer;
         assert.deepStrictEqual((yield* Effect.flip(write('request'))).reason, Socket.SocketWriteError.make({ cause }));
@@ -99,9 +109,26 @@ it.effect(
     'stdio reads stdin to its end, then closes normally',
     Effect.fnUntraced(function* () {
         const chunk = new TextEncoder().encode('request');
-        const socket = yield* Effect.provide(Subprocess.stdio, Stdio.layerTest({ stdin: Stream.make(chunk) }));
+        const socket = yield* Effect.provide(Socket.Socket, Subprocess.layerStdio.pipe(Layer.provide(Stdio.layerTest({ stdin: Stream.make(chunk) }))));
         const { pull } = yield* socket.reader;
         assert.deepStrictEqual(yield* pull, [chunk]);
         assert.deepStrictEqual((yield* Effect.flip(pull)).reason, Socket.SocketCloseError.make({ code: 1000 }));
+    }),
+);
+
+it.effect(
+    'ends a read and a write the child never took normally once the scope of its reader ends',
+    Effect.fnUntraced(function* () {
+        const reading = yield* Scope.make();
+        const socket = yield* Subprocess.make(Effect.succeed({ stdin: Sink.fromEffect(Effect.never), stdout: Stream.never, exitCode: Effect.never }));
+        const { pull } = yield* Scope.provide(socket.reader, reading);
+        const { write } = yield* socket.writer;
+        const ended = yield* Effect.all([Effect.flip(pull), Effect.flip(write('request'))], { concurrency: 2 }).pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Scope.close(reading, Exit.void);
+        const expected = Socket.SocketCloseError.make({ code: 1000 });
+        assert.deepStrictEqual(
+            (yield* Fiber.join(ended)).map(({ reason }) => reason),
+            [expected, expected],
+        );
     }),
 );

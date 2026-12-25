@@ -1,7 +1,7 @@
 import { OriginPolicy } from '@rasm/http/policy/origin';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
-import { Peer } from '@rasm/rpc/transport/peer';
+import { Peers } from '@rasm/rpc/transport/peers';
 import { SearchError } from '@rasm/search/errors';
 import { Effect, Predicate, Schema } from 'effect';
 import { Rpc, RpcGroup, RpcMiddleware, RpcSerialization } from 'effect/rpc';
@@ -34,7 +34,7 @@ class UxpPeer extends Schema.Class<UxpPeer, { readonly brand: unique symbol }>('
         ({ application }: { readonly application: { readonly href: string } | string }) =>
             Predicate.isString(application) ? application === name : application.href === url.href;
     static readonly listen = <const Groups extends readonly RpcGroup.Any[]>({ protocols, origin = 'file://' }: { readonly protocols: Groups; readonly origin?: string | undefined }) =>
-        Peer.listen(Events.merge(Evaluate.merge(Render, ...protocols).middleware(Exclusive)), { path: UxpPeer.path, origin: OriginPolicy.make({ trustedOrigins: [origin] }), peer: UxpPeer, key: ({ key }) => key }).pipe(Effect.provide(RpcSerialization.layerJson));
+        Peers.make(Events.merge(Evaluate.merge(Render, ...protocols).middleware(Exclusive)), { path: UxpPeer.path, origin: OriginPolicy.make({ trustedOrigins: [origin] }), identity: { schema: UxpPeer, key: ({ key }) => key } }).pipe(Effect.provide(RpcSerialization.layerJson));
 
     get key(): string {
         return `${this.plugin} in ${Predicate.isString(this.application) ? this.application : this.application.href}`;

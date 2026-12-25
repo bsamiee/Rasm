@@ -7,7 +7,7 @@ import { Peer } from '@rasm/rpc/transport/peer';
 import { Array, Context, Duration, Effect, Layer, Match, MutableRef, Number, Option, Queue, Record, Ref, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { McpProtocol, McpSchema, McpServer, type McpTest, Tool, Toolkit } from 'effect/ai';
 import { FetchHttpClient, HttpRouter, HttpServerRequest, HttpServerResponse } from 'effect/http';
-import { type Rpc, type RpcGroup, RpcTest } from 'effect/rpc';
+import { type RpcGroup, RpcTest } from 'effect/rpc';
 import { TestClock } from 'effect/testing';
 import { SampleServer } from '#/sample-server';
 
@@ -141,7 +141,7 @@ const proxied = Effect.fnUntraced(function* (
 const ping = (identity: string) =>
     RpcTest.makeClient(PeerTools.Rpcs).pipe(
         Effect.provide(PeerTools.toLayer(Ping).pipe(Layer.provide(Ping.toLayer({ ping_peer: () => Effect.succeed(identity) })))),
-        Effect.map((client) => ({ key: `peer:${identity}`, identity, serves: <Sub extends Rpc.Any>(group: RpcGroup.RpcGroup<Sub>) => Peer.serves(group)({ requests: new Set(PeerTools.Rpcs.requests.keys()) }), client })),
+        Effect.map((client) => new Peer<RpcGroup.Rpcs<typeof PeerTools.Rpcs>, string>({ key: `peer:${identity}`, identity, requests: new Set(PeerTools.Rpcs.requests.keys()), client, disconnect: () => Effect.void })),
     );
 
 // --- [TESTS] ---------------------------------------------------------------------------
