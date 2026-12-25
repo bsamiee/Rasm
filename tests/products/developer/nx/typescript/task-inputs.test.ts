@@ -38,6 +38,7 @@ const LAYERED = {
     'libs/apart/package.json': '{ "name": "apart" }',
     'libs/apart/index.ts': 'export const apart = 1;\n',
 };
+const listing = (...exclude: readonly string[]) => Formatter.formatJson({ extends: ['./tsconfig.base.json', 'preset/tsconfig.preset.json'], include: ['libs'], exclude });
 const RULES = ['x', 'y', 'z'].map((name) => `eslint-plugin-${name}`);
 const PLUGINS = Record.fromEntries(
     RULES.flatMap((name) => [
@@ -83,6 +84,10 @@ it.for<{ readonly edit: string; readonly file: keyof typeof LAYERED; readonly te
     { edit: 'a body two packages up', file: 'libs/base/index.ts', text: "import size from './size.json';\n\nexport const width: number = size.width * 2;\n", changes: false },
     { edit: 'an exported type two packages up', file: 'libs/base/index.ts', text: "import size from './size.json';\n\nexport const width: number | undefined = size.width;\n", changes: true },
     { edit: 'the editor settings of the compiler plugin', file: 'libs/preset/tsconfig.preset.json', text: '{ "compilerOptions": { "allowUnreachableCode": false, "plugins": [{ "name": "service" }] } }', changes: false },
+    { edit: 'the files a config lists of a project apart', file: 'tsconfig.node.json', text: listing('libs/apart/index.ts'), changes: false },
+    { edit: 'the files a config lists of the project', file: 'tsconfig.node.json', text: listing('libs/lib/client.d.ts'), changes: true },
+    { edit: 'the files a config lists of a project two packages up', file: 'tsconfig.node.json', text: listing('libs/base/client.d.ts'), changes: true },
+    { edit: 'the files a config lists by their names in every project', file: 'tsconfig.node.json', text: listing('**/client.d.ts'), changes: true },
     { edit: 'a compiler option', file: 'libs/preset/tsconfig.preset.json', text: '{ "compilerOptions": { "allowUnreachableCode": false, "strict": false } }', changes: true },
     { edit: 'the description of an upstream manifest, which the manifest named input leaves out', file: 'libs/up/package.json', text: Formatter.formatJson({ ...UP, description: './edited.js' }), changes: false },
     { edit: 'the exports of an upstream manifest', file: 'libs/up/package.json', text: Formatter.formatJson({ ...UP, exports: './edited.js' }), changes: true },
