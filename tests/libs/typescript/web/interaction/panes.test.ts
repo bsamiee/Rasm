@@ -40,6 +40,20 @@ describe('separator after the first pane', () => {
     });
 });
 
+describe('separator before the last pane', () => {
+    it.each([
+        { delta: -10, next: [30, 35, 35] },
+        { delta: -17, next: [30, 30, 40] },
+        { delta: 12, next: [30, 57, 13] },
+    ])('moved by $delta leaves $next', ({ delta, next }) => {
+        assert.deepStrictEqual(Panes.resize(sizes, panes, 1, delta), next);
+    });
+
+    it('takes from the pane beyond once the nearer one is at its smallest', () => {
+        assert.deepStrictEqual(Panes.resize([50, 35, 15], panes, 1, -20), [35, 30, 35]);
+    });
+});
+
 it.prop('keeps the whole length and every pane within its limits', { separator: Schema.Literals([0, 1]), delta: Schema.Int.check(Schema.isBetween({ minimum: -120, maximum: 120 })) }, ({ separator, delta }) => {
     const next = Panes.resize(sizes, panes, separator, delta);
     assert.approximately(Number.sumAll(next), 100, 1e-6);

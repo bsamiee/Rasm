@@ -107,6 +107,49 @@ it.live(
 );
 
 it.live(
+    'ends a drag the moment it is disabled, with the pointer at rest',
+    Effect.fnUntraced(function* () {
+        const { at, clicked, point, reads } = yield* open(MoveCases.reach);
+        yield* point({ ...at(100, 50), keys: '[MouseLeft>]' }, at(170, 50));
+        yield* reads('Reports', 'from 100,50 | by 70,0 | disabled');
+        yield* Effect.promise(() => expect.element(board).not.toHaveAttribute('data-moving'));
+        yield* point(at(200, 50), { keys: '[/MouseLeft]' });
+
+        yield* reads('Reports', 'from 100,50 | by 70,0 | disabled');
+        yield* clicked(1);
+    }),
+);
+
+it.live.each([
+    { button: 'middle', state: MoveCases.middle, held: '[MouseMiddle>]', released: '[/MouseMiddle]' },
+    { button: 'right', state: MoveCases.right, held: '[MouseRight>]', released: '[/MouseRight]' },
+])('drags with the $button button alone', ({ state, held, released }) =>
+    Effect.gen(function* () {
+        const { at, point, reads } = yield* open(state);
+        yield* point({ ...at(100, 50), keys: '[MouseLeft>]' }, at(140, 50), { keys: '[/MouseLeft]' });
+        yield* point({ ...at(100, 50), keys: held }, at(130, 60), { keys: released });
+
+        yield* reads('Reports', 'from 100,50 | by 30,10 | to 30,10');
+    }),
+);
+
+it.live(
+    'opens no menu over a drag with the right button, and leaves the next one alone',
+    Effect.fnUntraced(function* () {
+        const { at, heard, point, reads } = yield* open(MoveCases.right);
+        const menus = yield* heard('contextmenu');
+        yield* point({ ...at(100, 50), keys: '[MouseRight>]' }, at(130, 60), { keys: '[/MouseRight]' });
+        yield* reads('Reports', 'from 100,50 | by 30,10 | to 30,10');
+        yield* point({ coords: { x: 700, y: 600 }, keys: '[MouseRight]' });
+
+        assert.deepStrictEqual(
+            menus().map(({ defaultPrevented }) => defaultPrevented),
+            [true, false],
+        );
+    }),
+);
+
+it.live(
     'reports nothing and lets the page scroll by touch while disabled',
     Effect.fnUntraced(function* () {
         const { at, clicked, point, reads } = yield* open(MoveCases.disabled);

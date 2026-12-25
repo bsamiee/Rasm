@@ -36,7 +36,7 @@ const resting = (node: HTMLElement, { item, ids, axis = 'block', requested }: ty
             const rect = element.getBoundingClientRect();
             return { id, start: (mirrored ? box[side.end] - rect[side.end] : rect[side.start] - box[side.start]) - origin - pixels(getComputedStyle(element)[side.margin], extent) };
         });
-        const seen = placed.filter(({ start }) => start > -1 && start < extent);
+        const seen = placed.filter(({ start }) => start > -1 && start < extent - 1);
         const arrived = Array.sortWith(
             placed.filter(({ start }) => start < 1),
             ({ start }) => start,

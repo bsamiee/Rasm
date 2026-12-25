@@ -8,21 +8,21 @@ import { DrawingListCases } from '#/selection/drawing-list.cases';
 
 const canvas = page.getByTestId('canvas');
 
-const press = (name: string, modifiers: readonly ('Shift' | 'ControlOrMeta')[] = []) => Effect.promise(() => userEvent.click(page.getByRole('option', { name }), { modifiers: [...modifiers] }));
+const press = (name: string, modifiers: readonly ('Shift' | 'Control' | 'Meta')[] = []) => Effect.promise(() => userEvent.click(page.getByRole('option', { name }), { modifiers: [...modifiers] }));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.live(
     'selects by press with Shift and Ctrl, and by arrow with Shift',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* openCase(DrawingListCases.short);
+        const { keys, mod, reads } = yield* openCase(DrawingListCases.short);
         yield* press('Section');
         yield* reads('Reports', 'Section');
         yield* press('Schedule', ['Shift']);
         yield* reads('Reports', 'Section Elevation Detail Schedule');
         yield* press('Detail', ['Shift']);
         yield* reads('Reports', 'Section Elevation Detail');
-        yield* press('Elevation', ['ControlOrMeta']);
+        yield* press('Elevation', [mod]);
         yield* reads('Reports', 'Section Detail');
         yield* press('Plan');
         yield* keys('{Shift>}{ArrowDown}{ArrowDown}{ArrowUp}{/Shift}');
@@ -35,9 +35,9 @@ it.live(
 it.live(
     'takes every row on Ctrl with A and none on Escape',
     Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* openCase(DrawingListCases.short);
+        const { chord, keys, reads } = yield* openCase(DrawingListCases.short);
         yield* press('Section');
-        yield* keys('{ControlOrMeta>}a{/ControlOrMeta}');
+        yield* chord('a');
         yield* reads('Reports', 'Plan Section Elevation Detail Schedule');
         yield* keys('{Escape}');
         yield* reads('Reports', '');

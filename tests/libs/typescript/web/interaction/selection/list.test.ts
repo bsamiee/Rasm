@@ -27,8 +27,23 @@ describe('extension', () => {
         assert.deepStrictEqual(after([press('elevation'), press('schedule', { shift: true }), press('section', { shift: true })]), ['section', 'elevation']);
     });
 
-    it('keeps rows picked apart from it', () => {
-        assert.deepStrictEqual(after([press('plan'), press('elevation', { ctrl: true }), press('schedule', { shift: true }), press('detail', { shift: true })]), ['plan', 'elevation', 'detail']);
+    it.each([
+        { by: 'Shift', held: { shift: true }, selected: ['elevation', 'detail'] },
+        { by: 'Shift and Ctrl', held: { shift: true, ctrl: true }, selected: ['plan', 'elevation', 'detail'] },
+    ])('by $by leaves $selected of a row picked apart', ({ held, selected }) => {
+        assert.deepStrictEqual(after([press('plan'), press('elevation', { ctrl: true }), press('schedule', held), press('detail', held)]), selected);
+    });
+
+    it('fills from its anchor up to the limit', () => {
+        assert.deepStrictEqual(after([press('detail'), press('plan', { shift: true })], { ...rules, limit: 2 }), ['elevation', 'detail']);
+    });
+
+    it('starts at the first row still selected once its anchor was picked off', () => {
+        assert.deepStrictEqual(after([press('section'), press('schedule', { ctrl: true }), press('schedule', { ctrl: true }), press('elevation', { shift: true })]), ['section', 'elevation']);
+    });
+
+    it('starts where the pointer was last after everything was cleared', () => {
+        assert.deepStrictEqual(after([press('section'), Action.Replaced({ ids: [] }), press('elevation', { shift: true })]), ['section', 'elevation']);
     });
 
     it('starts at the pressed row where its anchor left the list', () => {
@@ -57,6 +72,10 @@ describe('press', () => {
     it('keeps the last row where one is required', () => {
         assert.deepStrictEqual(after([press('plan'), press('plan', { ctrl: true })], { ...rules, required: true }), ['plan']);
         assert.deepStrictEqual(after([press('plan'), press('plan', { ctrl: true })]), []);
+    });
+
+    it('selects the row last used where one is required and the selection leaves', () => {
+        assert.deepStrictEqual(after([press('detail'), Action.Replaced({ ids: [] })], { ...rules, required: true }), ['detail']);
     });
 });
 

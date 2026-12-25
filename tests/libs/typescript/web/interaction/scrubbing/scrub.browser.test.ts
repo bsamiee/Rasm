@@ -23,7 +23,41 @@ it.live(
         yield* shows('15');
         yield* reads('Reports', '');
         yield* point({ keys: '[/MouseLeft]' });
-        yield* reads('Reports', 'set 15');
+        yield* reads('Reports', '10 to 15');
+    }),
+);
+
+it.live(
+    'counts a new pace from where the drag stands',
+    Effect.fnUntraced(function* () {
+        const { keys, point, reads, within } = yield* openCase(ScrubCases.offset);
+        const at = within(field);
+        yield* point({ ...at(20, 20), keys: '[MouseLeft>]' }, at(40, 20));
+        yield* shows('12.5');
+        yield* keys('{Shift>}');
+        yield* point(at(44, 20));
+        yield* shows('17.5');
+        yield* keys('{/Shift}');
+        yield* point(at(48, 20), { keys: '[/MouseLeft]' });
+        yield* reads('Reports', '10 to 18');
+    }),
+);
+
+it.live(
+    'leaves a value written by someone else during a drag',
+    Effect.fnUntraced(function* () {
+        const { point, reads, within } = yield* openCase(ScrubCases.shared);
+        const at = within(field);
+        yield* point({ ...at(20, 20), keys: '[MouseLeft>]' }, at(40, 20));
+        yield* shows('12.5');
+        page.getByRole('button', { name: 'Write from elsewhere' })
+            .element()
+            .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        yield* shows('70');
+        yield* Effect.sleep('50 millis');
+        yield* point(at(60, 20), { keys: '[/MouseLeft]' });
+        yield* point({ ...at(20, 20), keys: '[MouseLeft>]' }, at(24, 20), { keys: '[/MouseLeft]' });
+        yield* reads('Reports', '70 to 70.5');
     }),
 );
 
@@ -46,7 +80,7 @@ it.live(
     Effect.fnUntraced(function* () {
         const { keys, reads } = yield* openCase(ScrubCases.offset);
         yield* keys('{Tab}{ArrowRight}{Shift>}{ArrowUp}{/Shift}{Alt>}{ArrowDown}{/Alt}{End}{Home}');
-        yield* reads('Reports', 'set 10.5 | set 15.5 | set 15.45 | set 100 | set 0');
+        yield* reads('Reports', '10 to 10.5 | 10.5 to 15.5 | 15.5 to 15.45 | 15.45 to 100 | 100 to 0');
     }),
 );
 
@@ -56,9 +90,9 @@ it.live(
         const { keys, point, reads, within } = yield* openCase(ScrubCases.mirrored);
         const at = within(field);
         yield* keys('{Tab}{ArrowLeft}');
-        yield* reads('Reports', 'set 10.5');
+        yield* reads('Reports', '10 to 10.5');
         yield* point({ ...at(60, 20), keys: '[MouseLeft>]' }, at(40, 20), { keys: '[/MouseLeft]' });
-        yield* reads('Reports', 'set 10.5 | set 13');
+        yield* reads('Reports', '10 to 10.5 | 10.5 to 13');
     }),
 );
 
@@ -68,19 +102,30 @@ it.live(
         const { point, reads, within } = yield* openCase(ScrubCases.open);
         const at = within(field);
         yield* point({ ...at(20, 10), keys: '[MouseLeft>]' }, at(20, 30), { keys: '[/MouseLeft]' });
-        yield* reads('Reports', 'set -5');
+        yield* reads('Reports', '0 to -5');
     }),
 );
 
 it.live(
-    'turns with the wheel only while it holds focus',
+    'turns with the wheel only while it holds focus, and commits once it rests',
     Effect.fnUntraced(function* () {
         const { keys, reads } = yield* openCase(ScrubCases.wheel);
-        const turn = Effect.promise(() => userEvent.wheel(field, { delta: { y: -64 } }));
+        const turn = Effect.promise(() => userEvent.wheel(field, { delta: { y: -64 }, times: 3 }));
         yield* turn;
         yield* reads('Reports', '');
         yield* keys('{Tab}');
         yield* turn;
-        yield* reads('Reports', /set 1[1-4]/v);
+        yield* reads('Reports', /^10 to 1[\d.]+$/v);
+    }),
+);
+
+it.live(
+    'leaves the wheel to the page at the end of its scale',
+    Effect.fnUntraced(function* () {
+        const { keys, reads } = yield* openCase(ScrubCases.lowest);
+        yield* keys('{Tab}');
+        yield* Effect.promise(() => userEvent.wheel(field, { delta: { y: 120 } }));
+        yield* Effect.promise(() => expect.poll(() => window.scrollY).toBeGreaterThan(0));
+        yield* reads('Reports', '');
     }),
 );

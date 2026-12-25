@@ -11,7 +11,7 @@ const Message = UiSchema.TaggedEnum({ Ran: { command: Schema.String }, Toggled: 
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const keys = defineAppHotkeys({ search: { hotkey: 'Mod+K' }, layers: { hotkey: ['G', 'L'] }, note: { hotkey: 'N' }, help: { hotkey: '?' }, redo: { hotkey: { default: 'Mod+Y', mac: 'Mod+Shift+Z' } } });
+const keys = defineAppHotkeys({ search: { hotkey: 'Mod+K' }, layers: { hotkey: ['G', 'L'] }, note: { hotkey: 'N' }, help: { hotkey: '?' }, all: { hotkey: 'Mod+A' }, save: { hotkey: 'Mod+S' }, redo: { hotkey: { default: 'Mod+Y', mac: 'Mod+Shift+Z' } } });
 
 const CommandKeys = Html.component({ name: 'CommandKeys', model: Schema.Struct({ log: Schema.Array(Schema.String), pressed: Schema.Int }), message: Message }).make({
     init: () => ({ log: [], pressed: 0 }),

@@ -30,7 +30,7 @@ const cover = (node: Element, item: string, known: MutableHashMap.MutableHashMap
         const at = inContent(node, { x: rect.left, y: rect.top });
         MutableHashMap.set(known, element.getAttribute(item) ?? '', new DOMRect(at.x, at.y, rect.width, rect.height));
     });
-    return Array.fromIterable(known).flatMap(([id, rect]) => (rect.left < x + width && rect.right > x && rect.top < y + height && rect.bottom > y ? [id] : []));
+    return Array.fromIterable(known).flatMap(([id, rect]) => (Math.round(rect.left) < x + width && Math.round(rect.right) > x && Math.round(rect.top) < y + height && Math.round(rect.bottom) > y ? [id] : []));
 };
 
 const combine = ({ shift, ctrl, meta }: { readonly shift: boolean; readonly ctrl: boolean; readonly meta: boolean }) => {

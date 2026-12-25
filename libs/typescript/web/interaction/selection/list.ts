@@ -10,7 +10,7 @@ const State = Schema.Struct({ selected: Ids, anchor: Schema.Option(Schema.String
 const Action = UiSchema.TaggedEnum({
     Replaced: { ids: Schema.Array(Schema.String) },
     Toggled: { ids: Schema.Array(Schema.String) },
-    Extended: { id: Schema.String },
+    Extended: { id: Schema.String, adds: Schema.Boolean },
     Covered: { ids: Schema.Array(Schema.String), combine: Schema.Literals(['replace', 'add', 'invert']) },
     Settled: {},
     Restored: {},
@@ -46,18 +46,24 @@ const ListSelection = {
         const admit = (kept: HashSet.HashSet<string>, added: readonly string[]) => HashSet.union(kept, HashSet.fromIterable(added.filter((id) => !HashSet.has(kept, id)).slice(0, Number.max(0, room - HashSet.size(kept)))));
         const replace = (replacement: readonly string[]) => marked(admit(HashSet.empty(), room === 1 ? replacement.slice(-1) : replacement), Array.last(replacement));
         const next = Action.match(action, {
-            Replaced: (replacement) => replace(replacement.ids),
+            Replaced: (replacement) => {
+                const replaced = replace(replacement.ids);
+                return { ...replaced, lead: Option.orElse(replaced.lead, () => state.lead) };
+            },
             Toggled: ({ ids: scope }) => {
                 const others = HashSet.difference(state.selected, HashSet.fromIterable(scope));
-                return scope.every((id) => HashSet.has(state.selected, id)) ? { ...state, selected: others } : marked(admit(room === 1 ? HashSet.empty() : state.selected, scope), Array.last(scope));
+                const left = Option.exists(state.anchor, (id) => scope.includes(id)) ? Array.findFirst(ids, (id) => HashSet.has(others, id)) : state.anchor;
+                const lead = Array.last(scope);
+                return scope.every((id) => HashSet.has(state.selected, id)) ? { selected: others, anchor: left, lead, before: Option.none() } : marked(admit(room === 1 ? HashSet.empty() : state.selected, scope), lead);
             },
-            Extended: ({ id }) => {
-                const anchor = state.anchor.pipe(
+            Extended: ({ id, adds }) => {
+                const anchor = Option.firstSomeOf([state.anchor, state.lead]).pipe(
                     Option.filter((from) => ids.includes(from)),
                     Option.getOrElse(() => id),
                 );
                 const last = Option.match(state.lead, { onNone: () => [], onSome: (lead) => (ids.includes(lead) ? range(ids, anchor, lead) : []) });
-                return room === 1 ? replace([id]) : { ...marked(admit(HashSet.difference(state.selected, HashSet.fromIterable(last)), range(ids, anchor, id)), Option.some(anchor)), lead: Option.some(id) };
+                const kept = adds ? HashSet.difference(state.selected, HashSet.fromIterable(last)) : HashSet.empty<string>();
+                return room === 1 ? replace([id]) : { ...marked(admit(kept, range(ids, anchor, id)), Option.some(anchor)), lead: Option.some(id) };
             },
             Covered: ({ ids: covered, combine }) => {
                 const before = Option.getOrElse(state.before, () => state.selected);
@@ -66,22 +72,23 @@ const ListSelection = {
             },
             Settled: () => ({ ...state, before: Option.none() }),
             Restored: () => ({ ...state, selected: Option.getOrElse(state.before, () => state.selected), before: Option.none() }),
-            All: () => (room === 1 ? state : { ...state, selected: admit(state.selected, ids) }),
+            All: () => (room === 1 ? state : { selected: admit(state.selected, ids), anchor: Array.head(ids), lead: Array.last(ids), before: Option.none() }),
             Reconciled: () => {
                 const listed = new Set(ids);
                 const present = Option.filter<string>((id) => listed.has(id));
                 return { ...state, selected: HashSet.filter(state.selected, (id) => listed.has(id) || exists(id)), anchor: present(state.anchor), lead: present(state.lead) };
             },
         });
-        return required && HashSet.isEmpty(next.selected) && !HashSet.isEmpty(state.selected) ? state : next;
+        const least = Option.firstSomeOf([next.lead, next.anchor, Array.head(ids)]);
+        return required && HashSet.isEmpty(next.selected) && !HashSet.isEmpty(state.selected) ? marked(least.pipe(Array.fromOption, HashSet.fromIterable), least) : next;
     },
     ofPress: (id: string, { shift, ctrl = false, meta = false, pointerType = '' }: { readonly shift: boolean; readonly ctrl?: boolean; readonly meta?: boolean; readonly pointerType?: string }, { behavior }: Pick<Rules, 'behavior'>): typeof Action.Type => {
         const alone = behavior === 'toggle' || ctrl !== meta || pointerType === 'touch' || pointerType === '' ? Action.Toggled({ ids: [id] }) : Action.Replaced({ ids: [id] });
-        return shift ? Action.Extended({ id }) : alone;
+        return shift ? Action.Extended({ id, adds: behavior === 'toggle' || ctrl !== meta }) : alone;
     },
     ofMove: ({ id, shift, keep }: { readonly id: string; readonly shift: boolean; readonly keep: boolean }, { behavior }: Pick<Rules, 'behavior'>): typeof Action.Type => {
         const alone = behavior === 'replace' && !keep ? Action.Replaced({ ids: [id] }) : Action.Settled();
-        return shift ? Action.Extended({ id }) : alone;
+        return shift ? Action.Extended({ id, adds: behavior === 'toggle' || keep }) : alone;
     },
 } as const;
 

@@ -16,7 +16,7 @@ const describe = RovingFocus.Event.match({ Moved: ({ id, shift, keep }) => `${sh
 
 const SheetGrid = Html.component({
     name: 'SheetGrid',
-    props: Schema.Struct({ ...RovingFocus.Args.fields, sheets: Schema.Array(Sheet), dir: Schema.optional(Schema.Literals(['ltr', 'rtl'])) }),
+    props: Schema.Struct({ ...RovingFocus.Args.fields, sheets: Schema.Array(Sheet), dir: Schema.optional(Schema.Literals(['ltr', 'rtl'])), gap: Schema.optional(Schema.Finite) }),
     model: Schema.Struct({ sheets: Schema.Array(Sheet), at: Schema.Option(Schema.String), log: Schema.Array(Schema.String) }),
     message: Message,
 }).make({
@@ -27,7 +27,7 @@ const SheetGrid = Html.component({
         Removed: ($) => $.evolve({ sheets: $.model.sheets.filter(({ id }) => !Option.contains($.model.at, id)) }),
     },
     view: (h, { sheets, log }) => {
-        const { sheets: _, dir = 'ltr', ...args } = h.props;
+        const { sheets: _, dir = 'ltr', gap = 8, ...args } = h.props;
         return h.div.attr('dir', dir).children(
             h.button.on('click', Message.Added()).children('Add cover'),
             h.div
@@ -38,13 +38,13 @@ const SheetGrid = Html.component({
                 .children(
                     h.div
                         .attr('role', 'row')
-                        .style({ display: 'flex', flexWrap: 'wrap', gap: '8px' })
+                        .style({ display: 'flex', flexWrap: 'wrap' })
                         .children(
                             sheets.map(({ id, controls = [] }) =>
                                 h.div
                                     .key(id)
                                     .attrs({ role: 'gridcell', 'aria-label': id, [RovingFocus.item]: id })
-                                    .style({ inlineSize: '100px', minBlockSize: '48px' })
+                                    .style({ inlineSize: '100px', minBlockSize: '48px', margin: `${gap / 2}px` })
                                     .children(
                                         id,
                                         controls.map((control) =>
@@ -99,6 +99,8 @@ const Register = Html.component({ name: 'Register', props: Schema.Struct({ count
 const RovingCases = Case.make(SheetGrid, {
     wrappedRows: { props: { sheets } },
     mirrored: { props: { sheets, dir: 'rtl' } },
+    rounded: { props: { sheets, gap: -0.04 } },
+    stacked: { props: { sheets, gap: -8 } },
     laps: { props: { sheets, wrap: true } },
     typeahead: { props: { sheets, typeahead: true, current: 'Elevation' } },
     controls: {

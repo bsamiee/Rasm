@@ -19,11 +19,16 @@ const describe = Move.Event.match({
     Cancelled: ({ reason }) => reason,
 });
 
-const SheetBoard = Html.component({ name: 'SheetBoard', props: Schema.Struct({ ...Move.Args.fields, dir: Schema.optional(Schema.Literals(['ltr', 'rtl'])) }), model: Schema.Struct({ log: Schema.Array(Schema.String), clicks: Schema.Int }), message: Message }).make({
-    init: () => ({ log: [], clicks: 0 }),
-    update: { Reported: ($, { event }) => $.evolve({ log: [...$.model.log, describe(event)] }), Clicked: ($) => $.evolve({ clicks: (count) => count + 1 }) },
-    view: (h, { log, clicks }) => {
-        const { dir = 'ltr', ...args } = h.props;
+const SheetBoard = Html.component({
+    name: 'SheetBoard',
+    props: Schema.Struct({ ...Move.Args.fields, dir: Schema.optional(Schema.Literals(['ltr', 'rtl'])), reach: Schema.optional(Schema.Finite) }),
+    model: Schema.Struct({ log: Schema.Array(Schema.String), clicks: Schema.Int, locked: Schema.Boolean }),
+    message: Message,
+}).make({
+    init: () => ({ log: [], clicks: 0, locked: false }),
+    update: { Reported: ($, { event }) => $.evolve({ log: [...$.model.log, describe(event)], locked: Move.Event.guards.Moved(event) && event.offset.inline > ($.props.reach ?? Infinity) }), Clicked: ($) => $.evolve({ clicks: (count) => count + 1 }) },
+    view: (h, { log, clicks, locked }) => {
+        const { dir = 'ltr', reach: _, disabled = locked, ...args } = h.props;
         return h.div
             .attr('dir', dir)
             .style({ padding: '40px', minBlockSize: '1800px' })
@@ -31,7 +36,7 @@ const SheetBoard = Html.component({ name: 'SheetBoard', props: Schema.Struct({ .
                 h.div
                     .attr('data-testid', 'board')
                     .style({ inlineSize: '400px', blockSize: '200px', outline: '1px solid' })
-                    .onMount(Move(args).pipe(Mount.map((event) => Message.Reported({ event }))))
+                    .onMount(Move({ ...args, disabled }).pipe(Mount.map((event) => Message.Reported({ event }))))
                     .on('click', Message.Clicked())
                     .children(h.button.attr('type', 'button').children('Rotate sheet')),
                 h.output.attr('aria-label', 'Reports').children(log.join(' | ')),
@@ -50,6 +55,9 @@ const MoveCases = Case.make(SheetBoard, {
     hover: { props: { hover: true, threshold: 5 } },
     held: { props: { hold: Duration.millis(200), threshold: 5 } },
     disabled: { props: { disabled: true } },
+    reach: { props: { reach: 60 } },
+    middle: { props: { button: 1 } },
+    right: { props: { button: 2, threshold: 5 } },
 } as const);
 
 // --- [EXPORTS] -------------------------------------------------------------------------

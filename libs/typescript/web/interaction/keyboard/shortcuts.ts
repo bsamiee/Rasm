@@ -1,6 +1,10 @@
-import { type AppHotkeys, getAppHotkeyRegistrationOptions, getHotkeyManager } from '@tanstack/hotkeys';
+import { type AppHotkeys, areHotkeysEqual, getAppHotkeyRegistrationOptions, getHotkeyManager, resolveHotkeys } from '@tanstack/hotkeys';
 import { Array, Effect, Formatter, Queue, Record, Stream } from 'effect';
 import { Subscription } from 'effect/ui';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const edits = ['Mod+A', 'Mod+C', 'Mod+X', 'Mod+V', 'Mod+Z', 'Mod+Shift+Z', 'Mod+Y'] as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -25,7 +29,21 @@ const stream = <const Keys extends AppHotkeys>(keys: Keys, { target, exclusive =
             ),
             Effect.forEach(
                 Record.toEntries(keys).flatMap(([id, key]) =>
-                    key.hotkey === null ? [] : [{ id, hotkey: key.hotkey, options: { requireReset: true, enabled: () => whileModal || target instanceof HTMLElement || document.querySelector(':modal') === null, ...getAppHotkeyRegistrationOptions(key), ...(target !== undefined && { target }) } }],
+                    key.hotkey === null
+                        ? []
+                        : [
+                              {
+                                  id,
+                                  hotkey: key.hotkey,
+                                  options: {
+                                      requireReset: true,
+                                      ignoreInputs: resolveHotkeys(key.hotkey).some((resolved) => edits.some((edit) => areHotkeysEqual(resolved, edit))) || ('auto' as const),
+                                      enabled: () => whileModal || target instanceof HTMLElement || document.querySelector(':modal') === null,
+                                      ...getAppHotkeyRegistrationOptions(key),
+                                      ...(target !== undefined && { target }),
+                                  },
+                              },
+                          ],
                 ),
                 ({ id, hotkey, options }) =>
                     Effect.acquireRelease(

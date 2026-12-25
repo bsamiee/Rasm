@@ -30,3 +30,19 @@ it.live(
         yield* Effect.promise(() => expect.element(page.getByRole('dialog')).not.toBeInTheDocument());
     }),
 );
+
+it.live(
+    'gives focus back past a panel that closed before the one it opened',
+    Effect.fnUntraced(function* () {
+        const { focused, keys } = yield* openCase(FocusScopeCases.side);
+        yield* keys('{Tab}{Enter}');
+        yield* focused(button('Layer styles'));
+        yield* keys('{Enter}');
+        yield* focused(button('Close layers'));
+        yield* keys('{Enter}');
+        yield* Effect.promise(() => expect.element(button('Layer styles')).not.toBeInTheDocument());
+        yield* focused(button('Close layers'));
+        yield* keys('{Tab}{Enter}');
+        yield* focused(button('Layers'));
+    }),
+);

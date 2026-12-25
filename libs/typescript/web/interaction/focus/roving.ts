@@ -55,6 +55,11 @@ interface Held {
 
 // --- [GEOMETRY]
 
+const shared = (one: DOMRect, other: DOMRect, low: 'left' | 'top', high: 'right' | 'bottom') => {
+    const smaller = Number.min(one[high] - one[low], other[high] - other[low]);
+    return smaller > 0 ? Number.max(0, Number.min(one[high], other[high]) - Number.max(one[low], other[low])) / smaller : 0;
+};
+
 const nearest = ({ placed }: Search, distance: (rect: DOMRect) => number): Option.Option<HTMLElement> => {
     const reached = placed.map(([element, rect]) => ({ element, score: distance(rect) })).filter(({ score }) => score < Infinity);
     const closest = Order.mapInput(Number.Order, ({ score }: (typeof reached)[number]) => score);
@@ -71,8 +76,9 @@ const toward =
         return nearest(search, (rect) => {
             const gap = sign * ((sign > 0 ? rect[start] : rect[end]) - edge);
             const apart = Number.max(0, Number.max(rect[low] - origin[high], origin[low] - rect[high]));
-            const shared = Number.max(0, Number.min(rect[high], origin[high]) - Number.max(rect[low], origin[low]));
-            return gap < 0 || (sameRow && shared === 0) ? Infinity : Math.hypot(gap, apart) + apart * 2 - (size === 0 ? 0 : (shared / size) * 5);
+            const beside = shared(rect, origin, low, high);
+            const behind = gap < Number.min(origin[end] - origin[start], rect[end] - rect[start]) / -2;
+            return behind || (sameRow && beside < 0.5) ? Infinity : Math.hypot(Number.max(0, gap), apart) + apart * 2 - beside * 5;
         });
     };
 
@@ -83,7 +89,7 @@ const listEdge =
 
 const rowEdge = (edge: 'start' | 'end') => (search: Search) => {
     const { origin, placed, rtl } = search;
-    const row = placed.filter(([, rect]) => Number.min(rect.bottom, origin.bottom) > Number.max(rect.top, origin.top));
+    const row = placed.filter(([, rect]) => shared(rect, origin, 'top', 'bottom') >= 0.5);
     return row.length > 1 ? nearest({ ...search, placed: row }, (rect) => ((edge === 'start') === rtl ? -rect.right : rect.left)) : listEdge(edge)(search);
 };
 

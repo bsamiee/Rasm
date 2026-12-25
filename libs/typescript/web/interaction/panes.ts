@@ -22,8 +22,8 @@ const draw = (sizes: readonly number[], panes: readonly (typeof Pane.Type)[], or
 const Panes = {
     Pane,
     resize: (sizes: readonly number[], panes: readonly (typeof Pane.Type)[], separator: number, delta: number): readonly number[] => {
-        const before = Array.range(separator, 0);
-        const after = Array.range(separator + 1, sizes.length - 1);
+        const before = Array.makeBy(separator + 1, (index) => separator - index);
+        const after = Array.makeBy(sizes.length - separator - 1, (index) => separator + 1 + index);
         const [growing, shrinking] = delta > 0 ? [before, after] : [after, before];
         const room = draw(sizes, panes, growing, -Math.abs(delta)).taken;
         const shrunk = draw(sizes, panes, shrinking, -room);

@@ -40,6 +40,21 @@ it.live.each([
     }),
 );
 
+it.live.each([
+    { state: RovingCases.rounded, by: 'a part of a pixel' },
+    { state: RovingCases.stacked, by: '8 px' },
+])('steps through rows whose cells overlap by $by', ({ state }) =>
+    Effect.gen(function* () {
+        const { keys, focused } = yield* enter(state);
+        yield* keys('{ArrowDown}');
+        yield* focused(cell('Elevation'));
+        yield* keys('{ArrowRight}{ArrowUp}');
+        yield* focused(cell('Plan'));
+        yield* keys('{End}');
+        yield* focused(cell('Section'));
+    }),
+);
+
 it.live(
     'steps to the left through right-to-left rows',
     Effect.fnUntraced(function* () {
