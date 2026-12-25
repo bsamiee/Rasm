@@ -54,6 +54,11 @@ local dependent: Mapping<String, Step> = new {
     fix = writes("stylelint --config .config/stylelint.config.ts --fix {{files}}")
   }
 
+  ["dprint"] = (Builtins.dprint) {
+    glob = "**/*.{css,html}"
+    depends = "stylelint"
+  }
+
   // --- [PYTHON]
 
   local scripts = new Step {
@@ -170,11 +175,6 @@ local configured: Mapping<String, Step> = new {
   }
 
   // --- [FORMATS]
-
-  ["dprint"] = (Builtins.dprint) {
-    glob = "**/*.{css,html}"
-    depends = "stylelint"
-  }
 
   ["nix-fmt"] = Builtins.nix_fmt
 
