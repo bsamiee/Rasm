@@ -8,6 +8,7 @@ import { Effect, Layer, Schema } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import { Router } from 'effect/ui';
 import { HtmlServer } from 'effect/ui/html';
+import { Story } from 'effect/ui/testing';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -46,5 +47,20 @@ it.effect(
             ],
         });
         expect(roundTrip).toStrictEqual(published);
+    }),
+);
+
+it.effect(
+    'keeps the address a person went on to while the page still says where it came to rest before',
+    Effect.fnUntraced(function* () {
+        const { props } = SitePageCases.project;
+        const { route, ...page } = yield* Effect.fromNullishOr(Effect.isEffect(props) ? undefined : props);
+        const opened = Story.start(SitePage, { ...page, route: SiteRoute.Work({ search: {} }) });
+        const top = opened.current.pending.reduce((story, { command }) => story.keepPending(command), opened);
+        const rest = { _tag: 'LeftEntry', current: undefined, visibleId: undefined } as const;
+        const waiting = top.current.pending.length;
+
+        expect(top.send({ _tag: 'Navigated', route }).send(rest).current.pending).toHaveLength(waiting);
+        expect(top.send({ _tag: 'Navigated', route: SiteRoute.Work({ search: {} }) }).send(rest).current.pending).toHaveLength(waiting + 1);
     }),
 );
