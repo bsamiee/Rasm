@@ -82,17 +82,21 @@ const plugin = Plugin({
         const buildName = context.targetName('build');
         const packName = context.targetName('pack');
         const prerequisites = [`^${buildName}`];
-        const restore = (project: string, configurations: readonly string[], files: readonly string[], environment: readonly string[] = []) => ({
-            verb: 'restore',
-            target: {
-                executor: context.executor('restore'),
-                weight: context.cores,
-                options: { project },
-                configurations: Record.fromIterableWith(configurations, (configuration) => [configuration.toLowerCase(), { configuration }] as const),
-                inputs: [...Array.dedupe([project, ...files]).map((file) => NxWorkspace.fileset(file)), ...environment.map((env) => ({ env })), SDK_VERSION],
-                metadata: { description: `Restores NuGet packages for ${posix.basename(project)}, writing its lock files outside CI` },
-            },
-        });
+        const restore = (project: string, configurations: readonly string[], files: readonly string[], restored: readonly (typeof nodes)[number][], environment: readonly string[] = []) => {
+            const stated = restored.flatMap(Struct.get('workloads'));
+            const workloads = Array.match(Array.dedupe(stated.map(Struct.get('id'))), { onEmpty: Array.empty<never>, onNonEmpty: (ids) => [{ ids, sources: Array.dedupe(stated.flatMap(Struct.get('sources'))), pins: Array.fromNullishOr(options.workloads) }] });
+            return {
+                verb: 'restore',
+                target: {
+                    executor: context.executor('restore'),
+                    weight: context.cores,
+                    options: { project, ...Record.fromIterableWith(workloads, (request) => ['workloads', request] as const) },
+                    configurations: Record.fromIterableWith(configurations, (configuration) => [configuration.toLowerCase(), { configuration }] as const),
+                    inputs: [...Array.dedupe([project, ...files, ...workloads.flatMap(Struct.get('pins'))]).map((file) => NxWorkspace.fileset(file)), ...environment.map((env) => ({ env })), SDK_VERSION],
+                    metadata: { description: [`Restores NuGet packages for ${posix.basename(project)}, writing its lock files outside CI`, ...workloads.map(({ ids }) => `installs ${ids.join(', ')}`)].join(' and ') },
+                },
+            };
+        };
         const results = {
             ...Record.map(evaluation.solutions, (answer, file) => () => {
                 const { members: solutionMembers, inputs, upgrade, configurations } = answer;
@@ -107,7 +111,7 @@ const plugin = Plugin({
                             name: context.readProjectName(root, posix.parse(file).name),
                             ...(compilerCache.length > 0 && { clean: { cachePatterns: compilerCache } }),
                             targets: [
-                                restore(file, configurations, [...inputs, ...members]),
+                                restore(file, configurations, [...inputs, ...members], references.reachable(nodes.filter((node) => members.includes(node.file)))),
                                 context.upgrade({
                                     weight: context.cores,
                                     options: { cwd: root, commands: [{ executor: context.executor('upgrade'), options: { solution: file, ...(rollbackFile !== undefined && { workloads: rollbackFile }) } }, { apply: ['dotnet', 'restore', solution, '--force-evaluate'] }] },
@@ -222,7 +226,7 @@ const plugin = Plugin({
                                 ...(cleanPatterns.length > 0 && { clean: { patterns: cleanPatterns } }),
                                 ...(node.released && { release: { version: { versionActionsOptions: { manifests: [posix.basename(node.file)], releases } } } }),
                                 targets: [
-                                    restore(node.file, node.declared.map(Struct.get('configuration')), [...closure.flatMap(({ file, locks, assets }) => [file, ...locks, assets]), ...ownImports], Array.dedupe(closure.flatMap(Struct.get('environment')))),
+                                    restore(node.file, node.declared.map(Struct.get('configuration')), [...closure.flatMap(({ file, locks, assets }) => [file, ...locks, assets]), ...ownImports], closure, Array.dedupe(closure.flatMap(Struct.get('environment')))),
                                     {
                                         verb: 'build',
                                         target: {

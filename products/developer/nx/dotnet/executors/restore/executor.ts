@@ -17,9 +17,13 @@ const SOLUTIONS: ReadonlySet<string> = new Set(['.sln', '.slnx']);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Options = Schema.Struct({ project: Schema.NonEmptyString.annotate({ description: 'Project or solution file, relative to the workspace root' }), configuration: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'MSBuild configuration to restore in' }) }).annotate({
-    description: 'Restores the NuGet packages of the batched projects and of every project they reference in one run, writing their lock files outside CI',
-});
+const Options = Schema.Struct({
+    project: Schema.NonEmptyString.annotate({ description: 'Project or solution file, relative to the workspace root' }),
+    configuration: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'MSBuild configuration to restore in' }),
+    workloads: Schema.optionalKey(Schema.Struct({ ids: Schema.NonEmptyArray(Schema.NonEmptyString), ...Struct.Record(['sources', 'pins'], Schema.Array(Schema.NonEmptyString)) })).annotate({
+        description: 'Workloads the projects need, the feeds holding their packs, and the files pinning their manifests, relative to the workspace root',
+    }),
+}).annotate({ description: 'Restores the NuGet packages of the batched projects and of every project they reference in one run, writing their lock files outside CI, after installing the workloads they state once per SDK and pin' });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -86,6 +90,18 @@ const prepare = Effect.fnUntraced(function* ({ root, projectGraph, projectName, 
     };
     const stale = pending(find(own));
     const rows = Record.isEmptyRecord(stale) || words !== undefined ? stale : pending(find([...own, ...planned]));
+    const needed = Array.flatMapNullishOr(Record.values(rows), ({ subject }) => subject.workloads);
+    const workloads = { ids: Array.dedupe(needed.flatMap(Struct.get('ids'))), sources: Array.dedupe(needed.flatMap(Struct.get('sources'))), pins: Array.dedupe(needed.flatMap(Struct.get('pins'))) };
+    const installed = Formatter.formatJson(workloads);
+    const pinned = hashObject([sdk, workloads.pins.map((file) => hashFile(resolve(root, file)))]);
+    const installs = workloads.ids.length > 0 && (words !== undefined || restored[installed] !== pinned);
+    yield* installs
+        ? Effect.scoped(
+              Effect.flatMap(fs.makeTempDirectoryScoped(), (TMPDIR) =>
+                  runProcess(['dotnet', 'workload', 'install', ...workloads.ids, ...workloads.pins.flatMap((file) => ['--from-rollback-file', file]), ...workloads.sources.flatMap((source) => ['--source', source])], { cwd: root, env: { ...MsbuildAnalyzer.environment, TMPDIR }, stdout: 'inherit', stderr: 'inherit' }),
+              ),
+          )
+        : Effect.void;
     yield* Effect.forEach(
         Record.values(Array.groupBy(Record.values(rows).map(Struct.get('subject')), ({ project, configuration = '' }) => Formatter.formatJson([configuration, SOLUTIONS.has(posix.extname(project)) ? project : '']))),
         Effect.fnUntraced(function* (group) {
@@ -109,7 +125,7 @@ const prepare = Effect.fnUntraced(function* ({ root, projectGraph, projectName, 
         }, Effect.scoped),
         { discard: true },
     );
-    yield* Record.isEmptyRecord(rows) ? Effect.void : fs.writeFileString(record, Formatter.formatJson({ ...restored, ...read(rows) }));
+    yield* Record.isEmptyRecord(rows) ? Effect.void : fs.writeFileString(record, Formatter.formatJson({ ...restored, ...read(rows), ...(installs && { [installed]: pinned }) }));
 }, NxRuntime.provide);
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

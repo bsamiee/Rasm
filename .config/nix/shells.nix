@@ -217,16 +217,6 @@
           }
           // lib.optionalAttrs isLinux { RhinoApplication = "${pkgs.local.rhino-linux}/lib/rhino3d"; };
           links.".cache/nuget-local" = "${config.packages.nuget-local}";
-          setup = lib.optionalAttrs isDarwin {
-            workloads = ''
-              TMPDIR=$(mktemp -d)
-              export TMPDIR
-              trap 'rm -rf -- "$TMPDIR"' EXIT
-              dotnet workload install macos wasm-tools-net11 --from-rollback-file .config/dotnet/workloads.json \
-                --source https://api.nuget.org/v3/index.json \
-                --source https://pkgs.dev.azure.com/dnceng/public/_packaging/dotnet${lib.versions.major (builtins.head versions.dotnet)}/nuget/v3/index.json
-            '';
-          };
         };
 
         dotnet-diagnostics = {

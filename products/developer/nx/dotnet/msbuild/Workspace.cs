@@ -27,6 +27,7 @@ internal sealed record Lookups(ImmutableArray<string> Missing, ImmutableArray<st
 
 internal sealed record Mode(string Configuration, ImmutableArray<string> Outputs, ImmutableArray<string> Documents, string Packed, ImmutableArray<string> Platforms);
 internal sealed record Check(string Target, ImmutableArray<string> Platforms);
+internal sealed record Workload(string Id, ImmutableArray<string> Sources);
 
 internal sealed record Benchmark(string Configuration, string Framework, string Platform, bool Host, ImmutableArray<string> Arguments, string Suite);
 
@@ -68,6 +69,7 @@ internal sealed record Node(
     ImmutableArray<string> Runtime,
     ImmutableArray<string> ExternalPaths,
     ImmutableArray<Check> Checks,
+    ImmutableArray<Workload> Workloads,
     string Artifacts,
     string ArtifactsName,
     Tracking? Releases,
@@ -391,6 +393,12 @@ internal sealed partial class Workspace(string root, ILookup<string, string> inh
                     .AsEnumerable()
                     .DistinctBy(static check => check.Target, StringComparer.Ordinal)
                     .OrderBy(static check => check.Target, StringComparer.Ordinal)],
+                [.. instances
+                    .Bind(static instance => toSeq(instance.GetItems("NxWorkload")))
+                    .Map(static item => new Workload(item.EvaluatedInclude, [.. item.GetMetadataValue("Sources").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)]))
+                    .AsEnumerable()
+                    .DistinctBy(static workload => workload.Id, StringComparer.Ordinal)
+                    .OrderBy(static workload => workload.Id, StringComparer.Ordinal)],
                 Relative(root, outer.ExpandString("$([MSBuild]::NormalizeDirectory($(MSBuildProjectDirectory), $([MSBuild]::ValueOrDefault('$(ArtifactsPath)', '$(BaseOutputPath)'))))")),
                 Flag(outer, "IncludeProjectNameInArtifactsPaths") ? outer.GetPropertyValue("ArtifactsProjectName") : "",
                 Seq("Shipped", "Unshipped").Map(kept => Path.Combine(folder, $"AnalyzerReleases.{kept}.md")).Filter(reads.FileExists).Map(at => Relative(root, at)) is [var shipped, var unshipped] ? new Tracking(shipped, unshipped) : null,

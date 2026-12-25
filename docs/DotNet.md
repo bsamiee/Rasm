@@ -91,7 +91,7 @@ Shells and workloads:
 - `libSkiaSharp.so` links fontconfig, which the Linux `dotnet` host finds on its library path and app hosts on the path of the NixOS loader
 - Shell `rhino` adds `dotnet-diagnostics` and `cpp` to `dotnet`
 - `nx upgrade rasm` updates each manifest in `.config/dotnet/workloads.json` to the newest release in its feature band
-- `dev-setup workloads` installs the selected macOS workload, and Forge maintenance removes older packs
+- Restores install the workloads their projects state as `NxWorkload`, once per checkout, SDK and pin, and Forge maintenance removes older packs
 - Hosted Metal projects derive their target platform version from that workload and their minimum runtime version from `xcode.xcconfig`
 
 Nix and NuGet ownership:
@@ -104,7 +104,7 @@ Nix and NuGet ownership:
 - Nix SDK is read-only, and `dotnet workload` writes into `DOTNET_CLI_HOME` for each feature band holding a `userlocal` marker
 - Test and benchmark tasks run without `DOTNET_CLI_HOME`, so the SDK reads user-local workloads from `.dotnet` in their temporary `HOME`
 - `@rasm/nx-dotnet` links installed packs and manifests into that folder and copies the install state selecting manifest versions
-- Install `wasm-tools-net11` from Microsoft's daily feed for the .NET 12 preview SDK's `Microsoft.NET.Runtime.MonoTargets.Sdk.net11` import on macOS
+- `MacOSHost.props` states `wasm-tools-net11` from Microsoft's daily feed for the preview SDK's `Microsoft.NET.Runtime.MonoTargets.Sdk.net11` import
 - Metal apps run on CoreCLR
 - Forge's ClangSharp patches bind `flag_enum` as `[Flags]` and escape keyword enum members
 - Each binding set writes `<Set>.inputs` from the resolved path of each tool, its arguments, interface headers and digest entry
@@ -184,6 +184,7 @@ Contracts the shared MSBuild files and `MsbuildAnalyzer` read:
 |  [16]   | `NxBenchArguments`, `NxBenchSuite`                    | BenchmarkDotNet arguments and suite suffix of one configuration             |
 |  [17]   | `MetalValidation`                                     | Metal validation variables on a host other than `metal`, which sets them    |
 |  [18]   | `NxPlatforms`                                         | Systems that run the configuration it is set in (`macOS` for `xcode-asan`)  |
+|  [19]   | `NxWorkload` (`Sources`)                              | Workload a restore of the project installs from the feeds it names          |
 
 Catalog rules (`Directory.Packages.props`):
 - Rows sit under `ItemGroup` labels named by field, each with one comment stating what the package supplies
@@ -510,10 +511,10 @@ Cases that cost sessions time:
 - `HintPath` into `Rhino <major>.app` -> compile against SDK or reference packs and bind run-time types late
 - `RhinoApplication` read outside `RhinoHost.props` -> read it through the harness, which alone couples a build to the installed app
 - `NUGET_PACKAGES` in the shell -> activate a Forge generation without it, as it overrides `globalPackagesFolder` and splits the package folder
-- `dev-setup workloads` fails writing into `/nix/store` -> update `flake.lock` to a Forge SDK holding a `userlocal` marker
+- Workload install fails writing into `/nix/store` -> update `flake.lock` to a Forge SDK holding a `userlocal` marker
 - `NETSDK1064` for a package removed from the NuGet store -> run `nx restore <project>`, as runs skip a restore whose inputs still match
 - `dotnet test` lists a test project under the VSTest test runner -> its assets name a deleted package folder, so run `nx restore <project>`
-- `NETSDK1147` or `XCODE_27_0_PREVIEW` on a macOS app project -> run `dev-setup workloads`, which installs the pinned macOS workload
+- `NETSDK1147` or `XCODE_27_0_PREVIEW` on a macOS app project -> run `nx restore <project>`, which installs its pinned workloads again
 - Package needing assemblies of the next .NET major on `RepoTargetFramework` -> add a `Runtime Line` row at `DotNetRuntimeLineMinimum`
 - `AnalysisLevel` `preview-all` -> keep `latest`, as the SDK holds no `all` configuration for the preview level
 - `EnforceCodeStyleInBuild` set -> leave it unset, as `check` owns `IDE*` rules and a build would report them twice
