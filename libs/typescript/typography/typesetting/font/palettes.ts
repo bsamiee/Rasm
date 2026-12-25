@@ -1,8 +1,8 @@
 import { Color } from '@rasm/color/color';
-import { Array, Match, Number, Option, Predicate, Record, Schema } from 'effect';
+import { Array, Data, Match, Number, Option, Predicate, Record } from 'effect';
 import { ColorPaletteFlags } from 'harfbuzzjs/engine/types';
 import type { Face } from 'harfbuzzjs/face';
-import type { Names } from '#/font/names';
+import type { FontNames } from '#/font/names';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -13,13 +13,10 @@ const CHANNEL = 0xff;
 
 type Selection = { readonly base?: number | keyof typeof USABLE; readonly overrides?: ReadonlyMap<number, Color>; readonly mix?: never } | { readonly mix: Array.NonEmptyReadonlyArray<{ readonly palette: Selection; readonly weight?: number }>; readonly method?: Omit<NonNullable<Parameters<Color['mix']>[1]>, 'ratio'> };
 
-class Palettes extends Schema.Class<Palettes, { readonly brand: unique symbol }>('Palettes')({
-    palettes: Schema.Array(Schema.Struct({ name: Schema.OptionFromOptionalKey(Schema.String), colors: Schema.Array(Color), usable: Schema.Struct(Record.map(USABLE, () => Schema.Boolean)) })),
-    entries: Schema.Array(Schema.Struct({ name: Schema.OptionFromOptionalKey(Schema.String) })),
-}) {
-    static readonly of = (handle: Face, names: Names) => {
+class FontPalettes extends Data.Class<{ readonly palettes: readonly { readonly name: Option.Option<string>; readonly colors: readonly Color[]; readonly usable: Record<keyof typeof USABLE, boolean> }[]; readonly entries: readonly { readonly name: Option.Option<string> }[] }> {
+    static readonly of = (handle: Face, names: FontNames) => {
         const palettes = handle.getColorPalettes();
-        return Palettes.make({
+        return new FontPalettes({
             palettes: palettes.map(({ nameId, colors, flags }) => ({ name: names.findById(nameId), colors: colors.map(({ red, green, blue, alpha }) => Color.of(Color.gamuts.sRGB.space, [red / CHANNEL, green / CHANNEL, blue / CHANNEL], alpha / CHANNEL)), usable: Record.map(USABLE, (flag) => (flags & flag) !== 0) })),
             entries: palettes.slice(0, 1).flatMap(({ colors }) => colors.map(({ nameId }) => ({ name: names.findById(nameId) }))),
         });
@@ -51,4 +48,4 @@ class Palettes extends Schema.Class<Palettes, { readonly brand: unique symbol }>
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Palettes };
+export { FontPalettes };

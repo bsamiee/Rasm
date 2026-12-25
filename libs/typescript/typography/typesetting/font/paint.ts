@@ -7,14 +7,13 @@ import { Array, Chunk, Data, Effect, Equal, Option, Order, pipe, Record, Schema,
 import { type ColorLine, type ColorStop, type GlyphExtents, PaintFuncs } from 'harfbuzzjs';
 import { PaintCompositeMode, PaintExtend } from 'harfbuzzjs/engine/types';
 import { TypographyError } from '#/errors';
-import type { Face } from '#/font/face';
-import { Outline } from '#/shaping/outline';
+import type { FontFace } from '#/font/face';
+import type { FontInstance } from '#/font/instance';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const DEPTH = 8;
 const CHANNEL = 2 ** DEPTH - 1;
-const IDENTITY = Transform.make({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -48,7 +47,8 @@ const Paint = Object.assign(
         (child) => Schema.TaggedUnion({ ...fills, Glyph: { path: Path, child }, Clip: { box: Box, child }, Transform: { matrix: Transform, child }, Group: { mode: Mode, children: Schema.Array(child) } }),
     ),
     {
-        of: Effect.fnUntraced(function* (face: Face, glyph: number, { palette, foreground, font = face.font }: { readonly palette?: Parameters<Face['palettes']['select']>[0]; readonly foreground: Color; readonly font?: Face['font'] }) {
+        of: Effect.fnUntraced(function* (instance: FontInstance, glyph: number, { palette, foreground }: { readonly palette?: Parameters<FontFace['palettes']['select']>[0]; readonly foreground: Color }) {
+            const { face, font } = instance;
             const document = yield* Option.liftPredicate(glyph, (id) => !font.face.glyphHasColorPaint(id) && Array.isArrayEmpty(font.face.getGlyphColorLayers(id))).pipe(
                 Option.flatMapNullishOr((id) => font.face.glyphSvg(id)),
                 Option.map((stored) =>
@@ -59,12 +59,12 @@ const Paint = Object.assign(
                 ),
                 Effect.transposeOption,
             );
-            const painting = new Painting({ face, font, glyph, colors: face.palettes.select(palette), foreground, document });
+            const painting = new Painting({ instance, glyph, colors: face.palettes.select(palette), foreground, document });
             return font.paintGlyphOrFail(glyph, PAINTER, painting) ? painting.paint() : Option.none();
         }),
     },
 );
-class Painting extends Data.Class<{ readonly face: Face; readonly font: Face['font']; readonly glyph: number; readonly colors: readonly Color[]; readonly foreground: Color; readonly document: Option.Option<string> }> {
+class Painting extends Data.Class<{ readonly instance: FontInstance; readonly glyph: number; readonly colors: readonly Color[]; readonly foreground: Color; readonly document: Option.Option<string> }> {
     readonly #steps: ((stack: Frames) => Frames)[] = [];
 
     static readonly record = (data: unknown, capture: (painting: Painting) => void): void => (data instanceof Painting ? capture(data) : undefined);
@@ -81,10 +81,10 @@ class Painting extends Data.Class<{ readonly face: Face; readonly font: Face['fo
         this.#steps.push((stack) => adopt(stack, paint));
     }
     point(x: number, y: number) {
-        return Point.of(this.face.em(x), this.face.em(y));
+        return Point.of(this.instance.fromPosition(x), this.instance.fromPosition(y));
     }
     box(bounds: Record.ReadonlyRecord<'minX' | 'minY' | 'maxX' | 'maxY', number>) {
-        return Box.fromBounds(Record.map(bounds, (units) => this.face.em(units)));
+        return Box.fromBounds(Record.map(bounds, (units) => this.instance.fromPosition(units)));
     }
     color(isForeground: boolean, { red, green, alpha }: ColorStop['color']) {
         const base = isForeground ? this.foreground : Option.getOrElse(Array.get(this.colors, red | (green << DEPTH)), () => Color.of(Color.gamuts.sRGB.space, [0, 0, 0], 0));
@@ -111,11 +111,11 @@ class Painter extends PaintFuncs {
         super();
         this.setPushTransformFunc((xx, yx, xy, yy, dx, dy, data) =>
             Painting.record(data, (painting) => {
-                const matrix = Transform.make({ a: xx, b: yx, c: xy, d: yy, e: painting.face.em(dx), f: painting.face.em(dy) });
-                painting.open(Equal.equals(matrix, IDENTITY) ? layer : frame((child) => Paint.cases.Transform.make({ matrix, child })));
+                const matrix = Transform.make({ a: xx, b: yx, c: xy, d: yy, e: painting.instance.fromPosition(dx), f: painting.instance.fromPosition(dy) });
+                painting.open(Equal.equals(matrix, Transform.identity) ? layer : frame((child) => Paint.cases.Transform.make({ matrix, child })));
             }),
         );
-        this.setPushClipGlyphFunc((glyph, _font, data) => Painting.record(data, (painting) => painting.open(frame((child) => Paint.cases.Glyph.make({ path: Outline.glyph({ font: painting.font }, glyph), child })))));
+        this.setPushClipGlyphFunc((glyph, _font, data) => Painting.record(data, (painting) => painting.open(frame((child) => Paint.cases.Glyph.make({ path: painting.instance.outline(glyph), child })))));
         this.setPushClipRectangleFunc((minX, minY, maxX, maxY, data) => Painting.record(data, (painting) => painting.open(frame((child) => Paint.cases.Clip.make({ box: painting.box({ minX, minY, maxX, maxY }), child })))));
         this.setPushGroupFunc((data) => Painting.record(data, (painting) => painting.open(layer)));
         this.setPopTransformFunc((data) => Painting.record(data, (painting) => painting.close()));
@@ -124,7 +124,7 @@ class Painter extends PaintFuncs {
         this.setColorFunc((isForeground, color, data) => Painting.record(data, (painting) => painting.draw(Paint.cases.Solid.make({ color: painting.color(isForeground, color) }))));
         this.setLinearGradientFunc((line, x0, y0, x1, y1, x2, y2, data) => Painting.record(data, (painting) => painting.draw(Paint.cases.Linear.make({ ...painting.line(line), start: painting.point(x0, y0), end: painting.point(x1, y1), rotation: painting.point(x2, y2) }))));
         this.setRadialGradientFunc((line, x0, y0, r0, x1, y1, r1, data) =>
-            Painting.record(data, (painting) => painting.draw(Paint.cases.Radial.make({ ...painting.line(line), inner: { center: painting.point(x0, y0), radius: painting.face.em(r0) }, outer: { center: painting.point(x1, y1), radius: painting.face.em(r1) } }))),
+            Painting.record(data, (painting) => painting.draw(Paint.cases.Radial.make({ ...painting.line(line), inner: { center: painting.point(x0, y0), radius: painting.instance.fromPosition(r0) }, outer: { center: painting.point(x1, y1), radius: painting.instance.fromPosition(r1) } }))),
         );
         this.setSweepGradientFunc((line, x0, y0, start, end, data) => Painting.record(data, (painting) => painting.draw(Paint.cases.Sweep.make({ ...painting.line(line), center: painting.point(x0, y0), start, end }))));
         this.setImageFunc(
@@ -158,7 +158,7 @@ const frame =
 const adopt = ([top, ...rest]: Frames, paint: Paint): Frames => [{ ...top, children: Chunk.append(top.children, paint) }, ...rest];
 const IMAGES: Record.ReadonlyRecord<string, (painting: Painting, image: Uint8Array, extents: Option.Option<GlyphExtents>) => Option.Option<Paint>> = {
     'png ': (painting, image, extents) => Option.map(extents, ({ xBearing, yBearing, width, height }) => Paint.cases.Image.make({ png: image.slice(), extents: painting.box({ minX: xBearing, minY: yBearing + height, maxX: xBearing + width, maxY: yBearing }) })),
-    'svg ': (painting) => Option.map(painting.document, (document) => Paint.cases.Transform.make({ matrix: Transform.make({ ...IDENTITY, a: painting.face.em(1), d: -painting.face.em(1) }), child: Paint.cases.Svg.make({ document, glyph: painting.glyph }) })),
+    'svg ': (painting) => Option.map(painting.document, (document) => Paint.cases.Transform.make({ matrix: Transform.scale(Point.of(1 / painting.instance.face.unitsPerEm, -1 / painting.instance.face.unitsPerEm)), child: Paint.cases.Svg.make({ document, glyph: painting.glyph }) })),
 };
 
 const PAINTER = new Painter();

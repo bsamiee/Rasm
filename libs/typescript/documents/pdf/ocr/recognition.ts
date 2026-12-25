@@ -1,8 +1,8 @@
-import { BidiInfo } from '@rasm/typography/text/bidi';
+import { BidiLevels } from '@rasm/typography/text/bidi-levels';
 import { Span } from '@rasm/typography/text/span';
 import { Box } from '@rasm/vector/primitives/box';
 import { Quad } from '@rasm/vector/primitives/quad';
-import { Array, Option, Schema, Struct } from 'effect';
+import { Array, Schema, Struct } from 'effect';
 import { Raster } from '#/content/raster';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -38,7 +38,7 @@ class Recognition extends Schema.Class<Recognition, { readonly brand: unique sym
         const graphemes = Span.graphemes(text);
         const units = graphemes.flatMap((span) => Array.replicate(span, span.length));
         const visual = new Set(
-            BidiInfo.of(text, Option.none())
+            BidiLevels.of(text)
                 .visual(Span.of(text))
                 .values()
                 .map((unit) => Array.getUnsafe(units, unit)),

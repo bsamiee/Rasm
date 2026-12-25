@@ -2798,6 +2798,9 @@ importers:
       '@rasm/vector':
         specifier: workspace:*
         version: link:../../graphics/vector
+      '@solana/codecs':
+        specifier: 'catalog:'
+        version: 8.8.0-canary-20261223171427(@typescript/typescript6@6.0.2)
       harfbuzzjs:
         specifier: 'catalog:'
         version: link:../harfbuzz
@@ -2823,9 +2826,6 @@ importers:
       effect:
         specifier: 'catalog:'
         version: 4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b)
-      parse5:
-        specifier: 'catalog:'
-        version: 8.1.1
 
   libs/typescript/web/charts:
     dependencies:
@@ -6162,15 +6162,15 @@ importers:
       '@fontsource-variable/inter':
         specifier: 'catalog:'
         version: 5.3.2
+      '@fontsource-variable/noto-naskh-arabic':
+        specifier: 'catalog:'
+        version: 5.3.1
+      '@fontsource-variable/source-serif-4':
+        specifier: 'catalog:'
+        version: 5.3.2
       '@rasm/color':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/graphics/color
-      '@rasm/format':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/data/format
-      '@rasm/search':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/text/search
       '@rasm/testing':
         specifier: workspace:*
         version: link:../../../../support/typescript/testing

@@ -1,28 +1,30 @@
-import { SearchError } from '@rasm/search/errors';
-import { lookup } from '@rasm/search/lookup';
-import { SearchMatcher } from '@rasm/search/matcher';
-import { Array, Cache, Context, Data, Duration, Effect, Equal, Exit, Function, Hash, Layer, Number, Option, Order, Record, Schema, SchemaGetter, Struct } from 'effect';
-import { Digest } from 'effect/crypto';
+import { Path } from '@rasm/vector/path';
+import { Array, Data, Effect, Function, Number, Option, Record, Result, Schema, Struct } from 'effect';
 import { Buffer, shape, Variation } from 'harfbuzzjs';
-import type { Direction } from 'harfbuzzjs/engine/buffer';
-import { AxisFlags, StyleTag } from 'harfbuzzjs/engine/types';
+import { Direction } from 'harfbuzzjs/engine/buffer';
+import { StyleTag } from 'harfbuzzjs/engine/types';
+import type { Face } from 'harfbuzzjs/face';
 import { Font } from 'harfbuzzjs/font';
-import { CodePointSetData } from 'icu';
-import { woff2Decode, woffDecode } from 'woff-lib/decode';
+import { CodePointSetData, GeneralCategory, GeneralCategoryGroup, Script, ScriptWithExtensions } from 'icu';
 import { TypographyError } from '#/errors';
-import { Layout } from '#/font/layout';
-import { Metrics } from '#/font/metrics';
-import { Names } from '#/font/names';
-import { Palettes } from '#/font/palettes';
-import { Tables } from '#/font/tables';
+import { CharacterSets } from '#/font/character-sets';
+import { FontFallback } from '#/font/fallback';
+import { FontInstance } from '#/font/instance';
+import { FontLayout } from '#/font/layout';
+import { FontMetrics } from '#/font/metrics';
+import type { FontNames } from '#/font/names';
+import { FontPalettes } from '#/font/palettes';
+import type { StyleAttributes } from '#/font/style-attributes';
+import { FontTables } from '#/font/tables';
 import { Tag } from '#/font/tag';
-import { Variations } from '#/font/variations';
 import { CharacterStyle } from '#/style/character';
+import { withDefault } from '#/with-default';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const CONTAINERS: Record.ReadonlyRecord<string, (data: Uint8Array) => Promise<Uint8Array>> = { wOFF: woffDecode, wOF2: woff2Decode };
-const IDENTITY = ['digest', 'selection', 'instance'] as const;
+const EXTENSIONS = new ScriptWithExtensions().asBorrowed;
+const LETTERS = GeneralCategoryGroup.letter();
+const SHARED = new Set([Script.Common, Script.Inherited]);
 const PRESENTATIONS: ReadonlyMap<number, Presentation> = new Map([
     [0xfe_0e, 'text'],
     [0xfe_0f, 'emoji'],
@@ -31,216 +33,211 @@ const PRESENTATIONS: ReadonlyMap<number, Presentation> = new Map([
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Presentation = 'text' | 'emoji';
-type Aspect = Option.Option.Value<CharacterStyle['sizeAdjust']>['metric'];
+type Coordinates = Record.ReadonlyRecord<string, number>;
 
-class Identity extends Data.Class<{ readonly digest: string; readonly selection: (typeof Face.Source.Type)['postscriptName']; readonly instance: typeof Face.Instance.Type; readonly data: Uint8Array }> {
-    [Equal.symbol](that: Equal.Equal) {
-        return that instanceof Identity && this.pipe(Struct.pick(IDENTITY), Equal.equals(Struct.pick(that, IDENTITY)));
+const CodePoints = Schema.Array(Schema.Finite.check(Schema.isUint32())).pipe(withDefault(Effect.succeed([])));
+const Unicodes = Schema.TaggedUnion({ All: {}, Text: { text: Schema.String }, Set: { codePoints: CodePoints } });
+const Axis = Schema.TaggedUnion({ Pinned: { value: Schema.Finite }, Range: Struct.Record(['min', 'default', 'max'], Schema.OptionFromOptionalKey(Schema.Finite)) });
+const Features = Schema.TaggedUnion({ Default: { added: Schema.Array(Tag).pipe(withDefault(Effect.succeed([]))) }, Retain: {}, Only: { tags: Schema.Array(Tag) } });
+const SubsetPlan = Schema.Struct({
+    unicodes: Unicodes.pipe(withDefault(Effect.succeed(Unicodes.cases.All.make({})))),
+    glyphs: CodePoints,
+    glyphIds: Schema.Literals(['renumber', 'retain']).pipe(withDefault(Effect.succeed('renumber'))),
+    axes: Schema.Record(Tag, Axis).pipe(withDefault(Effect.succeed({}))),
+    features: Features.pipe(withDefault(Effect.succeed(Features.cases.Default.make({})))),
+    container: Schema.Literals(['sfnt', 'woff2']).pipe(withDefault(Effect.succeed('woff2'))),
+});
+class FontFace extends Data.Class<
+    Record.ReadonlyRecord<'family' | 'style' | 'fullName' | 'version' | 'postscriptName', Option.Option<string>> & {
+        readonly handle: Face;
+        readonly names: FontNames;
+        readonly sfnt: { readonly data: Uint8Array; readonly index: number };
+        readonly tables: Effect.Success<ReturnType<typeof FontTables.read>>;
+        readonly styles: StyleAttributes;
+        readonly axes: readonly (Record.ReadonlyRecord<'min' | 'default' | 'max' | 'value', number> & { readonly tag: string; readonly name: Option.Option<string>; readonly hidden: boolean })[];
+        readonly namedInstances: readonly { readonly style: Option.Option<string>; readonly postscriptName: Option.Option<string>; readonly variations: Coordinates }[];
     }
-    [Hash.symbol]() {
-        return Hash.structureKeys(this, IDENTITY);
-    }
-}
-const Omitted = Schema.optionalKey(Schema.Never);
-const omitFontData = <S extends Schema.Top>(schema: S) => Omitted.pipe(Schema.decodeTo(schema, { decode: SchemaGetter.forbidden(() => 'Encoded face omits font data'), encode: SchemaGetter.omit() }));
-class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')({
-    ...Record.map(Struct.omit(Names.ids, ['prefix']), () => Schema.OptionFromOptionalKey(Schema.String)),
-    ...Struct.Record(['unitsPerEm', 'glyphCount'], Schema.Int),
-    codePoints: Schema.ReadonlySet(Schema.Int),
-    outlines: Schema.OptionFromOptionalKey(Tables.Outlines),
-    embedding: Schema.OptionFromOptionalKey(Tables.Embedding),
-    ...Struct.Record(['weight', 'width', 'italic'], Schema.Finite),
-    monospace: Schema.Boolean,
-    metrics: Metrics,
-    layout: Layout,
-    palettes: Palettes,
-    languages: Tables.Languages,
-    stat: Schema.Struct({ values: Schema.Array(Tables.AxisValue.mapFields((fields) => ({ ...Struct.omit(fields, ['nameId']), name: Schema.String }))), fallback: Schema.OptionFromOptionalKey(Schema.String) }),
-    axes: Schema.Array(Schema.Struct({ tag: Schema.String, name: Schema.OptionFromOptionalKey(Schema.String), ...Struct.Record(['min', 'default', 'max', 'value'], Schema.Finite), hidden: Schema.Boolean })),
-    namedInstances: Schema.Array(Schema.Struct({ ...Struct.Record(['style', 'postscriptName'], Schema.OptionFromOptionalKey(Schema.String)), variations: Schema.Record(Schema.String, Schema.Finite) })),
-    sfnt: omitFontData(Schema.Struct({ data: Schema.Uint8Array, index: Schema.Int })),
-    font: omitFontData(Schema.instanceOf(Font)),
-}) {
-    static readonly Source = Schema.Struct({ data: Schema.Uint8Array, postscriptName: Schema.OptionFromOptionalKey(Schema.String).pipe(Schema.withConstructorDefault(Effect.succeedNone)) });
-    static readonly Instance = Schema.Struct({
-        coordinates: Schema.Array(Schema.Finite).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
-        variations: Schema.Record(Tag, Schema.Finite).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed({}))),
-        size: Schema.OptionFromOptionalKey(Schema.Finite.check(Schema.isGreaterThan(0))).pipe(Schema.withConstructorDefault(Effect.succeedNone)),
-    });
-    static readonly Synthesis = Schema.Struct({ bold: Schema.Boolean.pipe(Schema.withConstructorDefault(Effect.succeed(false))), slant: Schema.OptionFromOptionalKey(CharacterStyle.fields.slope.schema.cases.Oblique.fields.angle.schema).pipe(Schema.withConstructorDefault(Effect.succeedNone)) });
-    static readonly #aspects: Record.ReadonlyRecord<Aspect, (face: Face) => number> = {
-        'ex-height': (face) => Option.getOrElse(Option.firstSomeOf([face.metrics.xHeight, face.height(0x78)]), () => 0.5),
-        'cap-height': (face) => Option.getOrElse(Option.firstSomeOf([face.metrics.capHeight, face.height(0x48)]), () => face.metrics.extents.horizontal.ascender),
-        'ch-width': (face) => Option.getOrElse(face.advance(0x30), () => 0.5),
-        'ic-width': (face) => Option.getOrElse(face.advance(0x6c_34), () => 1),
-        'ic-height': (face) => Option.getOrElse(face.glyph(0x6c_34).pipe(Option.map((glyph) => face.em(Math.abs(face.font.glyphVAdvance(glyph))))), () => 1),
-    };
-    static readonly layer = (capacity: number) => Layer.effect(Faces, Effect.all({ digest: Digest.Digest, faces: Cache.makeWith(Face.#read, { capacity, timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero) }) }));
-    static readonly open = Effect.fn('Face.open')(function* ({ data, postscriptName }: typeof Face.Source.Type, instance: typeof Face.Instance.Type = Face.Instance.make({})) {
-        const { digest, faces } = yield* Faces;
-        return yield* Cache.get(faces, new Identity({ digest: yield* digest.digestHex(Digest.sha256, data), selection: postscriptName, instance, data }));
-    });
-    static readonly #read = Effect.fnUntraced(function* ({ data, selection, instance }: Identity) {
-        const subject = Option.getOrElse(selection, () => 'default face');
-        const sfnt = yield* Option.match(Record.get(CONTAINERS, String.fromCodePoint(...data.subarray(0, 4))), { onNone: () => Effect.succeed(data), onSome: (decode) => Effect.tryPromise({ try: () => decode(data), catch: TypographyError.from({ _tag: 'Unreadable' }, subject) }) });
-        const members = yield* Effect.forEach(yield* Tables.members(sfnt, subject), (handle, index) =>
-            Effect.gen(function* () {
-                const names = Names.of(handle, yield* Tables.names(handle));
-                const axisInfos = Array.sortWith(Record.values(handle.getAxisInfos()), Struct.get('axisIndex'), Order.Number);
-                const postscriptName = names.find('postscriptName');
-                return {
-                    index,
-                    handle,
-                    names,
-                    axisInfos,
-                    base: { names: { postscriptName, fullName: names.find('fullName'), style: names.find('style') }, keys: Option.toArray(postscriptName), variations: Record.fromIterableWith(axisInfos, ({ tag, default: fallback }) => [tag, fallback]) },
-                    namedInstances: yield* Effect.forEach(yield* Tables.instances(handle), (record) => Effect.map(names.namedInstance(record), (named) => ({ ...named, variations: Record.fromEntries(Array.zip(axisInfos.map(Struct.get('tag')), record.coordinates)) }))),
-                };
-            }),
-        );
-        const rows = members.flatMap((member) => [member.base, ...member.namedInstances].map((row) => ({ ...row, member })));
-        const named = Option.flatMap(selection, (wanted) => Array.findFirst(rows, (row) => Array.containsWith(SearchMatcher.default.equivalence)(row.keys, wanted)));
-        const generated = selection.pipe(
-            Option.flatMap(decodeGenerated),
-            Option.flatMap(({ prefix, variations }) =>
-                Array.findFirst(members, (member) => Option.contains(member.names.prefix(), prefix) && new Set(Record.keys(variations)).isSubsetOf(new Set(Record.keys(member.base.variations)))).pipe(Option.map((member) => ({ member, variations: { ...member.base.variations, ...variations } }))),
-            ),
-        );
-        const { member, variations } = yield* Option.match(selection, {
-            onNone: () => Effect.map(lookup(members, { subject: 'face in collection', names: ({ base, index }) => [Option.getOrElse(base.names.postscriptName, () => `face ${index}`)] }), (single) => ({ member: single, variations: single.base.variations })),
-            onSome: () =>
-                named.pipe(
-                    Option.orElse(Function.constant(generated)),
-                    Effect.fromOption(() => SearchError.from({ _tag: 'Missing' }, 'face or instance', { query: Option.getOrUndefined(selection), candidates: Array.getSomes(Array.map(rows, (row) => row.names.postscriptName)) })()),
-                ),
-        });
-        const tables = yield* Tables.of(member.handle, subject);
-        const requested = { ...variations, ...Record.getSomes({ [Variations.registered.size]: instance.size }), ...Record.fromEntries(Array.zip(member.axisInfos.map(Struct.get('tag')), instance.coordinates)), ...instance.variations };
-        const axes = member.axisInfos.map(({ tag, nameId, flags, min, default: fallback, max }) => ({
-            tag,
-            name: member.names.findById(nameId),
-            min,
-            default: fallback,
-            max,
-            value: Record.get(requested, tag).pipe(Option.getOrElse(Function.constant(fallback)), Number.clamp({ minimum: min, maximum: max })),
-            hidden: (flags & AxisFlags.HIDDEN) !== 0,
-        }));
-        const spelled = Record.fromIterableWith(axes, ({ tag, value }) => [tag, Names.spelled(value)]);
-        const identity = yield* Option.match(
-            Array.findFirst([...Option.toArray(named), member.base, ...member.namedInstances], (row) => Equal.equals(Record.map(row.variations, Names.spelled), spelled)),
-            {
-                onSome: (row) => Effect.succeed(row.names),
-                onNone: () =>
-                    member.names
-                        .generated(Record.fromEntries(axes.filter(({ value, default: fallback }) => Names.spelled(value) !== Names.spelled(fallback)).map(({ tag, value }) => [tag, value] as const)))
-                        .pipe(Effect.map((postscriptName) => ({ postscriptName, fullName: Option.none<string>(), style: Option.none<string>() }))),
-            },
-        );
-        const font = new Font(member.handle);
-        font.setVariations(axes.map(({ tag, value }) => new Variation(tag, value)));
-        return Face.make({
-            ...identity,
-            family: member.names.find('family'),
-            version: member.names.find('version'),
-            unitsPerEm: member.handle.upem,
-            glyphCount: member.handle.glyphCount(),
-            codePoints: new Set(member.handle.collectUnicodes()),
-            outlines: tables.outlines,
-            embedding: tables.fsType,
-            ...Record.map({ weight: StyleTag.WEIGHT, width: StyleTag.WIDTH }, (tag, style) => Option.getOrElse(Option.liftPredicate(font.style(tag), Schema.is(CharacterStyle.fields[style])), () => CharacterStyle.make({})[style])),
-            italic: font.style(StyleTag.ITALIC),
-            monospace: tables.fixedPitch,
-            metrics: Metrics.of({ font, tables }),
-            layout: Layout.of(member.handle, member.names, tables),
-            palettes: Palettes.of(member.handle, member.names),
-            languages: tables.languages,
-            stat: { values: tables.stat.values.flatMap(({ nameId, ...value }) => Option.match(member.names.findById(nameId), { onNone: Array.empty, onSome: (name) => [{ ...value, name }] })), fallback: Option.flatMap(tables.stat.fallbackNameId, (id) => member.names.findById(id)) },
-            axes,
-            namedInstances: member.namedInstances.map((row) => ({ style: row.names.style, postscriptName: row.names.postscriptName, variations: row.variations })),
-            sfnt: { data: sfnt, index: member.index },
-            font,
-        });
-    });
+> {
+    static readonly SubsetPlan = SubsetPlan;
+    readonly unitsPerEm = this.handle.upem;
+    readonly glyphCount = this.handle.glyphCount();
+    readonly scale = this.unitsPerEm * Number.nextPow2(1 / Path.Tolerance.binary32(this.unitsPerEm));
+    readonly #opened = this.#instance(CharacterStyle.of(), {}, { bold: false, slant: 0 });
+    readonly layout = new FontLayout({ handle: this.handle, names: this.names });
+    readonly palettes = FontPalettes.of(this.handle, this.names);
+    readonly languages = FontTables.languages(this.handle);
+    readonly outlines = FontTables.outlines(this.handle);
 
-    glyph(codePoint: number) {
-        return Option.fromUndefinedOr(this.font.nominalGlyph(codePoint));
+    get codePoints() {
+        return CODE_POINTS(this);
     }
-    covers(cluster: string, presentation?: Presentation) {
-        return Array.match(
-            Iterator.from(cluster)
-                .map((character) => character.codePointAt(0) ?? 0)
-                .toArray(),
-            {
-                onEmpty: Function.constTrue,
-                onNonEmpty: ([base, ...marks]) => {
-                    const selector = Option.filter(Array.head(marks), (point) => CodePointSetData.variationSelectorForChar(point));
-                    const composed = cluster.normalize('NFC');
-                    const single = composed.codePointAt(0) ?? 0;
-                    return (
-                        (((CodePointSetData.defaultIgnorableCodePointForChar(base) || this.font.glyph(base, Option.getOrUndefined(selector)) !== undefined || (Option.exists(selector, (point) => PRESENTATIONS.has(point) || Option.isSome(this.glyph(point))) && Option.isSome(this.glyph(base)))) &&
-                            marks.every((point) => CodePointSetData.defaultIgnorableCodePointForChar(point) || Option.isSome(this.glyph(point)))) ||
-                            (String.fromCodePoint(single) === composed && Option.isSome(this.glyph(single)))) &&
-                        !selector.pipe(
-                            Option.flatMapNullishOr((point) => PRESENTATIONS.get(point)),
-                            Option.orElse(() => Option.fromUndefinedOr(presentation)),
-                            Option.exists((wanted) => {
-                                const buffer = new Buffer();
-                                buffer.addText(cluster);
-                                buffer.guessSegmentProperties();
-                                shape(this.font, buffer);
-                                const { face } = this.font;
-                                return wanted !== (buffer.getGlyphInfos().some(({ codepoint }) => face.glyphHasColorPaint(codepoint) || Array.isArrayNonEmpty(face.getGlyphColorLayers(codepoint)) || this.font.getGlyphColorPng(codepoint) !== undefined || face.glyphSvg(codepoint) !== undefined) ? 'emoji' : 'text');
-                            }),
-                        )
-                    );
-                },
-            },
-        );
+    get embedding() {
+        return this.tables.embedding;
     }
-    advance(codePoint: number) {
-        return Option.map(this.glyph(codePoint), (glyph) => this.em(this.font.glyphHAdvance(glyph)));
+    get monospace() {
+        return this.tables.monospace;
     }
-    em(units: number) {
-        return units / this.unitsPerEm;
+    get weight() {
+        return this.#style('weight', StyleTag.WEIGHT);
+    }
+    get width() {
+        return this.#style('width', StyleTag.WIDTH);
+    }
+    get italic() {
+        return this.font.style(StyleTag.ITALIC);
+    }
+    get font() {
+        return this.#opened.font;
+    }
+    get metrics() {
+        return this.#opened.metrics;
+    }
+    #instance(character: CharacterStyle, coordinates: Coordinates, synthesis: FontInstance['synthesis']) {
+        const { bold, slant } = synthesis;
+        const font = new Font(this.handle);
+        const strength = bold ? 1 / 24 : 0;
+        font.setScale(this.scale, this.scale);
+        font.setVariations(this.axes.map(({ tag, value }) => new Variation(tag, coordinates[tag] ?? value)));
+        font.setSyntheticBold(strength, strength, true);
+        font.setSyntheticSlant(Math.tan((slant * Math.PI) / 180));
+        return new FontInstance({ face: this, character, synthesis, font, metrics: FontMetrics.of(font, (position) => position / this.scale, this.tables) });
+    }
+    #style(field: 'weight' | 'width', tag: string) {
+        const value = this.font.style(tag);
+        return Schema.is(CharacterStyle.fields[field])(value) ? value : CharacterStyle.of()[field];
     }
     name() {
         return Option.getOrElse(Option.firstSomeOf([this.postscriptName, this.fullName, this.family]), () => 'unnamed face');
     }
-    instance(variations: Record.ReadonlyRecord<string, number>, synthesis: typeof Face.Synthesis.Type = Face.Synthesis.make({})) {
-        const font = new Font(this.font.face);
-        const strength = synthesis.bold ? 1 / 24 : 0;
-        font.setVariations(this.axes.map(({ tag, value }) => new Variation(tag, Option.getOrElse(Record.get(variations, tag), Function.constant(value)))));
-        font.setSyntheticBold(strength, strength, true);
-        font.setSyntheticSlant(Math.tan((Option.getOrElse(synthesis.slant, () => 0) * Math.PI) / 180));
-        return font;
+    em(units: number) {
+        return units / this.unitsPerEm;
+    }
+    glyph(codePoint: number) {
+        return Option.fromUndefinedOr(this.font.nominalGlyph(codePoint));
+    }
+    advance(codePoint: number) {
+        return Option.map(this.glyph(codePoint), (glyph) => this.#opened.fromPosition(this.font.glyphHAdvance(glyph)));
     }
     height(codePoint: number) {
-        return Option.flatMap(this.glyph(codePoint), (glyph) => Option.map(Option.fromUndefinedOr(this.font.glyphExtents(glyph)), ({ yBearing }) => this.em(yBearing)));
+        return this.#opened.height(codePoint);
+    }
+    aspect(metric: Parameters<FontInstance['aspect']>[0]) {
+        return this.#opened.aspect(metric);
+    }
+    baseline(tag: string, { script, language, direction }: { readonly script: string; readonly language?: string; readonly direction: Exclude<keyof typeof Direction, 'INVALID'> }) {
+        return this.#opened.fromPosition(this.font.baseline(tag, Direction[direction], script, language));
+    }
+    covers(cluster: string, presentation?: Presentation) {
+        const [base = 0, ...marks] = Array.fromIterable(cluster).map((character) => character.codePointAt(0) ?? 0);
+        const selector = marks.slice(0, 1).find((point) => CodePointSetData.variationSelectorForChar(point));
+        const wanted = PRESENTATIONS.get(selector ?? 0) ?? presentation;
+        const composed = cluster.normalize('NFC');
+        const single = composed.codePointAt(0) ?? 0;
+        const holds = (point: number) => this.font.nominalGlyph(point) !== undefined;
+        const ignored = (point: number) => CodePointSetData.defaultIgnorableCodePointForChar(point);
+        const selected = this.font.glyph(base, selector) !== undefined || (selector !== undefined && holds(base) && (PRESENTATIONS.has(selector) || holds(selector)));
+        const mapped = ((ignored(base) || selected) && marks.every((point) => ignored(point) || holds(point))) || (String.fromCodePoint(single) === composed && holds(single));
+        return cluster.length === 0 || (mapped && (wanted === undefined || this.#colors(cluster) === (wanted === 'emoji')));
+    }
+    #colors(cluster: string) {
+        const buffer = new Buffer();
+        buffer.addText(cluster);
+        buffer.guessSegmentProperties();
+        shape(this.font, buffer);
+        return buffer.getGlyphInfos().some(({ codepoint }) => this.handle.glyphHasColorPaint(codepoint) || this.handle.getGlyphColorLayers(codepoint).length > 0 || this.font.getGlyphColorPng(codepoint) !== undefined || this.handle.glyphSvg(codepoint) !== undefined);
     }
     colorFormats() {
-        const { face } = this.font;
-        return { layers: face.hasColorLayers(), paint: face.hasColorPaint(), png: face.hasColorPng(), svg: face.hasColorSvg() };
+        return { layers: this.handle.hasColorLayers(), paint: this.handle.hasColorPaint(), png: this.handle.hasColorPng(), svg: this.handle.hasColorSvg() };
     }
-    baseline(tag: string, { script, language, direction }: { readonly script: string; readonly language: Option.Option<string>; readonly direction: Direction }) {
-        return this.em(this.font.baseline(tag, direction, script, Option.getOrUndefined(language)));
+    coordinates(settings?: Parameters<typeof CharacterStyle.of>[0]): Coordinates {
+        const character = CharacterStyle.of(settings);
+        const axes = Record.fromIterableWith(this.axes, (axis) => [axis.tag, axis]);
+        const { WEIGHT, WIDTH, ITALIC, SLANT_ANGLE, OPTICAL_SIZE } = StyleTag;
+        const slope = CharacterStyle.Slope.match(character.slope, {
+            Normal: (): Coordinates => ({ [ITALIC]: 0, [SLANT_ANGLE]: 0 }),
+            Italic: (): Coordinates => (Record.has(axes, ITALIC) ? { [ITALIC]: 1 } : { [SLANT_ANGLE]: -character.angle() }),
+            Oblique: ({ angle }): Coordinates => (Record.has(axes, SLANT_ANGLE) ? { [ITALIC]: 0, [SLANT_ANGLE]: -angle } : { [ITALIC]: angle > 0 ? 1 : 0 }),
+        });
+        const sized: Coordinates = character.opticalSizing === 'auto' ? { [OPTICAL_SIZE]: character.size } : {};
+        const wanted: Coordinates = { [WEIGHT]: character.weight, [WIDTH]: character.width, ...slope, ...sized, ...character.variations };
+        return Record.filterMap(wanted, (value, tag) =>
+            Record.get(axes, tag).pipe(
+                Option.map(({ min, max }) => Number.clamp(value, { minimum: min, maximum: max })),
+                Result.fromOption(Function.constVoid),
+            ),
+        );
     }
-    aspect(metric: Aspect) {
-        return Face.#aspects[metric](this);
+    at(settings?: Parameters<typeof CharacterStyle.of>[0], { bold = false, slant = 0 }: Partial<FontInstance['synthesis']> = {}) {
+        return settings === undefined && !bold && slant === 0 ? this.#opened : this.#instance(CharacterStyle.of(settings), settings === undefined ? {} : this.coordinates(settings), { bold, slant });
     }
-    [Equal.symbol](that: Equal.Equal): boolean {
-        return this === that;
+    instanceName(coordinates: Coordinates) {
+        const at = (axis: string) => coordinates[axis] ?? this.font.style(axis);
+        return Array.findFirst(this.namedInstances, ({ variations }) => this.axes.every(({ tag }) => Option.exists(Record.get(variations, tag), (held) => this.styles.same(held, at(tag))))).pipe(
+            Option.flatMap(Struct.get('style')),
+            Option.orElse(() => this.styles.name(at)),
+        );
     }
-    [Hash.symbol](): number {
-        return Hash.random(this);
+    fallback(local: FontFace, { language, text, size = 16 }: { readonly language: string; readonly text?: string; readonly size?: number }) {
+        return Effect.gen({ self: this }, function* () {
+            const subject = `${language} fallback of ${local.name()} for ${this.name()}`;
+            const character = yield* Effect.mapError(CharacterStyle.makeEffect({ language: Option.some(language), size }), TypographyError.from({ _tag: 'Unsupported' }, `language ${language}`));
+            const listed = text === undefined ? [...((yield* CharacterSets.exemplars(language)).sets['main'] ?? [])] : [];
+            const sample = text ?? listed.filter((cluster) => this.covers(cluster) && local.covers(cluster)).join('');
+            const shaped = (face: FontFace, opticalSize: number) => face.at(CharacterStyle.make({ ...character, variations: { [StyleTag.OPTICAL_SIZE]: opticalSize } })).shape(sample);
+            const web = shaped(this, size);
+            const missing = Array.dedupe([...web.missing(), ...shaped(local, size).missing()]);
+            yield* Array.isArrayNonEmpty(missing) ? TypographyError.of({ _tag: 'Unmapped', characters: missing }, `sample of ${this.name()} in ${local.name()}`) : Effect.void;
+            const settle = (ratio: number, held: ReadonlySet<number>): Option.Option<number> =>
+                Number.divide(web.advance(), shaped(local, ratio * size).advance()).pipe(
+                    Option.map((quotient) => Number.round(quotient, 2)),
+                    Option.filter(Number.isGreaterThan(0)),
+                    Option.flatMap((next) => (held.has(next) ? Option.some(next) : settle(next, new Set([...held, next])))),
+                );
+            const sizeAdjust = yield* Effect.fromOption(settle(1, new Set()), () => TypographyError.of({ _tag: 'Unsupported' }, subject));
+            const { ascender, descender, lineGap } = web.font.metrics.horizontal;
+            const fallback = Schema.decodeUnknownEffect(FontFallback)({ local: Array.dedupe(Array.getSomes([local.fullName, local.postscriptName])), sizeAdjust, ascentOverride: ascender / sizeAdjust, descentOverride: -descender / sizeAdjust, lineGapOverride: lineGap / sizeAdjust });
+            return yield* Effect.mapError(fallback, TypographyError.from({ _tag: 'Unsupported' }, subject));
+        }).pipe(Effect.withSpan('FontFace.fallback'));
+    }
+    slices() {
+        const codePoints = Array.fromIterable(this.codePoints);
+        const letters = codePoints.filter((codePoint) => LETTERS.contains(GeneralCategory.forChar(codePoint))).map((codePoint) => Script.forChar(codePoint));
+        const named = (script: Script) => Array.fromNullishOr(script.shortName());
+        const owners = Array.fromIterable(new Set(letters).difference(SHARED)).flatMap((script) => named(script).map((code) => ({ code, value: script.toIntegerValue() })));
+        const owned = codePoints.flatMap((codePoint) => {
+            const held = owners.flatMap(({ value, code }) => (EXTENSIONS.hasScript(codePoint, value) ? [code] : []));
+            return (held.length > 0 ? held : named(Script.Common)).map((script) => ({ script, codePoint }));
+        });
+        return Record.collect(Array.groupBy(owned, Struct.get('script')), (script, held) => {
+            const points = Array.map(held, Struct.get('codePoint'));
+            const ranges = Array.groupWith(
+                Array.map(points, (codePoint, position) => ({ codePoint, run: codePoint - position })),
+                (left, right) => left.run === right.run,
+            );
+            const unicodeRange = ranges.map((run) => {
+                const [first, last] = [Array.headNonEmpty(run), Array.lastNonEmpty(run)].map(({ codePoint }) => codePoint.toString(16).toUpperCase().padStart(4, '0'));
+                return first === last ? `U+${first}` : `U+${first}-${last}`;
+            });
+            return { script, unicodeRange: unicodeRange.join(', '), codePoints: points };
+        });
+    }
+    descriptors() {
+        const { WEIGHT, WIDTH, SLANT_ANGLE } = StyleTag;
+        const range = (tag: string, otherwise: number) => this.axes.find((axis) => axis.tag === tag) ?? { min: otherwise, max: otherwise };
+        const spelled = ({ min, max }: { readonly min: number; readonly max: number }, unit: string) =>
+            Array.dedupe([min, max])
+                .map((value) => `${value}${unit}`)
+                .join(' ');
+        const { min, max } = range(SLANT_ANGLE, this.metrics.italicAngle);
+        const slanted = min === 0 && max === 0 ? 'normal' : `oblique ${spelled({ min: 0 - max, max: 0 - min }, 'deg')}`;
+        return { 'font-weight': spelled(range(WEIGHT, this.weight), ''), 'font-stretch': spelled(range(WIDTH, this.width), '%'), 'font-style': this.italic > 0 ? 'italic' : slanted };
     }
 }
 
-class Faces extends Context.Service<Faces, { readonly digest: Digest.Digest['Service']; readonly faces: Cache.Cache<Identity, Face, TypographyError | SearchError | Schema.SchemaError> }>()('@rasm/typography/font/face/Faces') {}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const decodeGenerated = Schema.decodeUnknownOption(Names.Generated);
+const CODE_POINTS = Function.memoize(({ handle }: FontFace): ReadonlySet<number> => new Set(handle.collectUnicodes()));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Face, Faces };
+export { FontFace };

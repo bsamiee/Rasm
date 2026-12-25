@@ -1,12 +1,10 @@
 import { assert, it } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
-import { Face } from '@rasm/typography/font/face';
-import { Effect, Layer, Option, Struct } from 'effect';
-import { Digest } from 'effect/crypto';
+import { Fonts } from '@rasm/typography/fonts';
+import { Effect, Option, Struct } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const FACE_LAYER = Layer.provideMerge(Face.layer(16), Digest.layerWebCrypto);
 const SUBSTITUTIONS = sampleFont({
     tables: {
         GSUB: [
@@ -111,22 +109,22 @@ const SUBSTITUTIONS = sampleFont({
 });
 const BOUNDS_EXAMPLE = sampleFont({ tables: { opbd: [1, 0, 0, 0, 0, 16, 24, 0, -50, 5, 55, -5, -10, 15, 0, 0], lcar: [1, 0, 0, 8, 1, 1, 16, 0, 2, 250, 500] } });
 
-const opened = (data: Uint8Array) => Face.open(Face.Source.make({ data }));
+const opened = (data: Uint8Array) => Fonts.use((fonts) => fonts.open(data));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(FACE_LAYER, { excludeTestServices: true })('Layout', (methods) => {
+it.layer(Fonts.layer, { excludeTestServices: true })('Layout', (methods) => {
     methods.effect(
         'pairs registered exclusive features and stylistic sets sharing coverage as rivals',
         Effect.fnUntraced(function* () {
             const { layout } = yield* opened(SUBSTITUTIONS);
-            assert.deepStrictEqual(layout.features.map(Struct.pick(['tag', 'rivals'])), [
-                { tag: 'lnum', rivals: ['onum'] },
-                { tag: 'onum', rivals: ['lnum'] },
-                { tag: 'salt', rivals: [] },
-                { tag: 'ss01', rivals: ['ss02'] },
-                { tag: 'ss02', rivals: ['ss01'] },
-                { tag: 'ss03', rivals: [] },
+            assert.deepStrictEqual(layout.features().map(Struct.pick(['tag', 'mutuallyExclusive'])), [
+                { tag: 'lnum', mutuallyExclusive: ['onum'] },
+                { tag: 'onum', mutuallyExclusive: ['lnum'] },
+                { tag: 'salt', mutuallyExclusive: [] },
+                { tag: 'ss01', mutuallyExclusive: ['ss02'] },
+                { tag: 'ss02', mutuallyExclusive: ['ss01'] },
+                { tag: 'ss03', mutuallyExclusive: [] },
             ]);
         }),
     );
@@ -151,7 +149,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Layout', (methods) => {
     ] as const)(
         'unsets the rivals of each enabled feature in $features unless the caller sets them',
         Effect.fnUntraced(function* ({ features, settings }) {
-            assert.deepStrictEqual((yield* opened(SUBSTITUTIONS)).layout.exclusive(features), settings);
+            assert.deepStrictEqual((yield* opened(SUBSTITUTIONS)).layout.unsetMutuallyExclusive(features), settings);
         }),
     );
 
@@ -166,7 +164,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Layout', (methods) => {
         'offers glyph $glyph the $tag alternates $variants',
         Effect.fnUntraced(function* ({ tag, glyph, variants, covered }) {
             const { layout } = yield* opened(SUBSTITUTIONS);
-            assert.deepStrictEqual([layout.variants(tag, glyph), layout.covers(tag, glyph)], [variants, covered]);
+            assert.deepStrictEqual([layout.alternates(tag, glyph), layout.coverage(tag).has(glyph)], [variants, covered]);
         }),
     );
 
@@ -193,7 +191,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Layout', (methods) => {
         'reads opbd distances through an AAT lookup of format $format as em-relative outward bounds',
         Effect.fnUntraced(function* ({ lookup }) {
             const face = yield* opened(sampleFont({ tables: { opbd: [1, 0, 0, ...lookup, -50, 5, 55, -5] } }));
-            assert.deepStrictEqual([face.layout.opticalBound(face.font, 1, 'left'), face.layout.opticalBound(face.font, 1, 'right')], [Option.some(-50 / 1000), Option.some(-55 / 1000)]);
+            assert.deepStrictEqual([face.at().opticalBound(1, 'left'), face.at().opticalBound(1, 'right')], [Option.some(-50 / 1000), Option.some(-55 / 1000)]);
         }),
     );
 
@@ -207,7 +205,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Layout', (methods) => {
         "reads the $side bound of glyph $glyph from Apple's opbd example, a zero distance holding the edge",
         Effect.fnUntraced(function* ({ glyph, side, bound }) {
             const face = yield* opened(BOUNDS_EXAMPLE);
-            assert.deepStrictEqual(face.layout.opticalBound(face.font, glyph, side), bound);
+            assert.deepStrictEqual(face.at().opticalBound(glyph, side), bound);
         }),
     );
 
@@ -215,7 +213,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Layout', (methods) => {
         'reports no optical bound for a face lacking opbd and lfbd or rtbd',
         Effect.fnUntraced(function* () {
             const face = yield* opened(sampleFont());
-            assert.deepStrictEqual([face.layout.opticalBound(face.font, 1, 'left'), face.layout.opticalBound(face.font, 1, 'right')], [Option.none(), Option.none()]);
+            assert.deepStrictEqual([face.at().opticalBound(1, 'left'), face.at().opticalBound(1, 'right')], [Option.none(), Option.none()]);
         }),
     );
 
@@ -227,7 +225,15 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Layout', (methods) => {
         Effect.fnUntraced(function* ({ glyph, carets }, testContext) {
             const face = yield* opened(BOUNDS_EXAMPLE);
 
-            testContext.expect(face.layout.ligatureCarets(face.font, glyph)).toStrictEqual(carets);
+            testContext.expect(face.at().ligatureCarets(glyph)).toStrictEqual(carets);
+        }),
+    );
+
+    methods.effect(
+        'leaves the other features alone when a request turns on one the font lacks',
+        Effect.fnUntraced(function* () {
+            const { layout } = yield* opened(SUBSTITUTIONS);
+            assert.deepStrictEqual([layout.mutuallyExclusive('tnum'), layout.unsetMutuallyExclusive({ c2sc: 1 })], [[], { c2sc: 1 }]);
         }),
     );
 });

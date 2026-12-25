@@ -96,11 +96,11 @@ const kashida = Schema.Struct({ kashidas: Schema.Literals(['DEFAULT_KASHIDAS', '
     Schema.decodeTo(Schema.toType(ParagraphStyle.fields.kashida), {
         decode: SchemaGetter.transform(({ kashidas, paragraphJustification = 'DEFAULT_JUSTIFICATION', paragraphKashidaWidth }) =>
             kashidas === 'KASHIDAS_OFF' || paragraphKashidaWidth === kashidaWidths.None
-                ? ParagraphStyle.fields.kashida.schema.cases.None.make({})
-                : ParagraphStyle.fields.kashida.schema.cases[JUSTIFICATIONS[paragraphJustification]._tag].make({ fractional: JUSTIFICATIONS[paragraphJustification].fractional, lower: paragraphKashidaWidth, upper: paragraphKashidaWidth }),
+                ? ParagraphStyle.Kashida.cases.None.make({})
+                : ParagraphStyle.Kashida.cases[JUSTIFICATIONS[paragraphJustification]._tag].make({ fractional: JUSTIFICATIONS[paragraphJustification].fractional, lower: paragraphKashidaWidth, upper: paragraphKashidaWidth }),
         ),
         encode: SchemaGetter.transformEffect(
-            ParagraphStyle.fields.kashida.schema.matchOrElse({ None: () => Effect.succeed({ kashidas: 'KASHIDAS_OFF' as const, paragraphKashidaWidth: kashidaWidths.None }) }, ({ _tag, fractional, lower, upper }) =>
+            ParagraphStyle.Kashida.matchOrElse({ None: () => Effect.succeed({ kashidas: 'KASHIDAS_OFF' as const, paragraphKashidaWidth: kashidaWidths.None }) }, ({ _tag, fractional, lower, upper }) =>
                 Effect.all({
                     kashidas: Effect.succeed('DEFAULT_KASHIDAS' as const),
                     paragraphJustification: inverse(JUSTIFICATIONS, Equal.equals({ _tag, fractional }), `No paragraphJustification for ${_tag}`),
@@ -148,7 +148,7 @@ const hostSettings = {
         ),
         kashida,
         spacing,
-        space: ParagraphStyle.fields.space.schema.pipe(Schema.encodeKeys({ before: 'spaceBefore', after: 'spaceAfter' } as const satisfies Record<'before' | 'after', keyof TextDefault>)),
+        space: ParagraphStyle.Space.pipe(Schema.encodeKeys({ before: 'spaceBefore', after: 'spaceAfter' } as const satisfies Record<'before' | 'after', keyof TextDefault>)),
     }),
     character: Schema.Struct({
         size: Schema.Struct({ pointSize: Schema.toType(CharacterStyle.fields.size) }).pipe(Schema.decodeTo(Schema.toType(CharacterStyle.fields.size), { decode: SchemaGetter.transform(Struct.get('pointSize')), encode: SchemaGetter.transform((pointSize) => ({ pointSize })) })),
@@ -165,7 +165,7 @@ const hostSettings = {
             Schema.decodeTo(Schema.toType(CharacterStyle.fields.leading), {
                 decode: SchemaGetter.transform((line) => (line.leading === 'AUTO' ? { _tag: 'Auto' as const, ratio: line.autoLeading } : { _tag: 'Fixed' as const, length: line.leading })),
                 encode: SchemaGetter.transformEffect(
-                    CharacterStyle.fields.leading.schema.match({
+                    CharacterStyle.Leading.match({
                         Auto: ({ ratio }) => Effect.succeed({ leading: 'AUTO' as const, autoLeading: ratio }),
                         Fixed: ({ length }) => Effect.succeed({ leading: length }),
                         Normal: () => Effect.fail(new SchemaIssue.InvalidValue({ message: 'No leading member for Normal' })),
@@ -225,7 +225,7 @@ const sections = ({ paragraphDirection, side = 'SINGLE_SIDED' }: typeof Placemen
                 return _tag === 'Aligned' ? { _tag, side: sided[edge] } : { _tag, last: sided[edge], single: sided[SINGLE_WORDS[singleWordJustification]] };
             }),
             encode: SchemaGetter.transformEffect(
-                ParagraphStyle.fields.alignment.schema.match({
+                ParagraphStyle.Alignment.match({
                     Aligned: (aligned) => Effect.all({ justification: inverse(justifications, Equal.equals(aligned), `No justification member for ${aligned._tag} ${aligned.side}`) }),
                     Justified: ({ _tag, last, single }) =>
                         Effect.all({ justification: inverse(justifications, Equal.equals({ _tag, side: last }), `No justification member for ${_tag} ${last}`), singleWordJustification: inverse(SINGLE_WORDS, (word) => sided[word] === single, `No singleWordJustification member for ${single}`) }),

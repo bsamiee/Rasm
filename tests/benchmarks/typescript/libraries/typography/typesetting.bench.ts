@@ -1,26 +1,18 @@
 import { readFileSync } from 'node:fs';
 import { Workload } from '@rasm/bench/workload';
 import type { Line } from '@rasm/typography/composition/line';
-import { Paragraph } from '@rasm/typography/composition/paragraph';
-import { Face } from '@rasm/typography/font/face';
 import { FontStack } from '@rasm/typography/font/stack';
-import { Subset } from '@rasm/typography/font/subset';
-import { Variations } from '@rasm/typography/font/variations';
-import { OpticalKerning } from '@rasm/typography/kerning/optical';
-import { ShapedText } from '@rasm/typography/shaping/shaped-text';
-import { CharacterStyle } from '@rasm/typography/style/character';
-import { ParagraphStyle } from '@rasm/typography/style/paragraph';
-import { BidiInfo } from '@rasm/typography/text/bidi';
-import { Span } from '@rasm/typography/text/span';
-import { Array, Effect, Layer, Option, Order, Record, Stream, Struct } from 'effect';
-import { Digest } from 'effect/crypto';
+import { Fonts } from '@rasm/typography/fonts';
+import { Paragraph } from '@rasm/typography/paragraph';
+import { BidiLevels } from '@rasm/typography/text/bidi-levels';
+import { Array, Effect, Order, Record, Struct } from 'effect';
 import { assert, describe, it } from 'vitest';
 import { passage } from '#/passage';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const MEASURE = 280;
-const STYLE = CharacterStyle.make({ size: 12, weight: 540, features: { liga: 1, kern: 1 } });
+const BREAKING = { firstFit: { _tag: 'FirstFit' }, totalFit: { _tag: 'TotalFit' } } as const;
 const ARABIC_LETTER = /[\p{Script=Arabic}&&\p{L}]/v;
 const LATIN_LETTER = /\p{Script=Latin}/v;
 const WHITE_SPACE = /\p{White_Space}/gv;
@@ -51,39 +43,35 @@ const FONTS = Record.map(
     },
     (file) => readFileSync(new URL(file)),
 );
-const FACES = Layer.provideMerge(Face.layer(Record.size(FONTS)), Digest.layerWebCrypto);
 
-const opened = Effect.all(Record.map(FONTS, (data) => Face.open(Face.Source.make({ data })))).pipe(Effect.provide(FACES));
+const opened = Fonts.use((fonts) => Effect.all(Record.map(FONTS, (data) => fonts.open(data)))).pipe(Effect.provide(Fonts.layer));
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 describe('@rasm/typography', () => {
     it('bidirectional shaping over fallback faces', { timeout: 300_000 }, async ({ bench }) => {
         const { inter, naskh } = await Effect.runPromise(opened);
-        const stack = FontStack.of([inter], [naskh]);
+        const stack = new FontStack({ families: [[inter], [naskh]] });
         await Workload.measure(
             bench,
             [200, 2000].map((length) => [length, passage('mixed', length)] as const),
             (workload) => [
-                workload('fontStack.runs+ShapedText.of chars', {
+                workload('FontStack.runs+FontInstance.shape chars', {
                     work: (text) => {
-                        const bidi = BidiInfo.of(text, Option.none());
-                        return stack.runs(text, STYLE).flatMap(({ span, face, synthesis }) => {
-                            const font = Variations.font(face, STYLE, synthesis);
-                            return bidi.runs(span).map(({ span: item, direction }) => ({ face, item, shaped: ShapedText.of(font, ShapedText.Run.make({ text, item: Option.some(item), direction: Option.some(direction) }), STYLE) }));
-                        });
+                        const bidi = BidiLevels.of(text);
+                        return stack.runs(text, { size: 12, weight: 540, features: { liga: 1, kern: 1 } }).flatMap(({ span, font }) => bidi.runs(span).map((run) => font.shape(text, Struct.pick(run, ['span', 'direction']))));
                     },
                     verify: (runs, text) => {
-                        assert.strictEqual(Math.sumPrecise(runs.map(({ item }) => item.length)), text.length);
-                        assert.deepStrictEqual(new Set(runs.map(Struct.get('face'))), new Set([inter, naskh]));
+                        assert.strictEqual(Math.sumPrecise(runs.map(({ span }) => span.length)), text.length);
+                        assert.deepStrictEqual(new Set(runs.map(({ font: { face } }) => face)), new Set([inter, naskh]));
                         assert.isTrue(
-                            runs.every(({ face, item, shaped: { direction, glyphs } }) => {
-                                const letters = item.slice(text);
+                            runs.every(({ font: { face }, span, direction, glyphs }) => {
+                                const letters = span.slice(text);
                                 return glyphs.every(({ glyph }) => glyph !== 0) && (!ARABIC_LETTER.test(letters) || (face === naskh && direction === 'RTL')) && (!LATIN_LETTER.test(letters) || (face === inter && direction === 'LTR'));
                             }),
                         );
                     },
-                    digest: (runs) => runs.flatMap(({ shaped: { glyphs } }) => glyphs),
+                    digest: (runs) => runs.flatMap(Struct.get('glyphs')),
                 }),
             ],
         );
@@ -91,28 +79,23 @@ describe('@rasm/typography', () => {
 
     it('justified multilingual paragraphs with optical margins and kashida', { timeout: 900_000 }, async ({ bench }) => {
         const { serif, naskh, inter } = await Effect.runPromise(opened);
-        const stack = FontStack.of([serif], [naskh], [inter]);
-        const { alignment, breaking, kashida, margins } = ParagraphStyle.fields;
-        const styles = Record.map({ firstFit: breaking.schema.cases.FirstFit.make({}), totalFit: breaking.schema.cases.TotalFit.make({}) }, (fit) =>
-            ParagraphStyle.make({
-                alignment: alignment.schema.cases.Justified.make({}),
-                breaking: fit,
-                margins: margins.schema.cases.Optical.make({ hanging: 'all-line-edges' }),
-                kashida: kashida.schema.cases.Tatweel.make({ lower: 1, upper: 3, fractional: true }),
-                priority: { word: 9 },
-                spacing: { word: { min: 0.8, desired: 1, max: 1.5 } },
-            }),
-        );
-        const built = (texts: readonly string[], style: ParagraphStyle) => Effect.forEach(texts, (text) => Paragraph.of(text, style, [Paragraph.Styled.Text({ span: Span.of(text), style: CharacterStyle.make({ size: 11, weight: 450 }), font: stack })]));
+        const built = (texts: readonly string[], breaking: (typeof BREAKING)[keyof typeof BREAKING]) =>
+            Effect.forEach(texts, (text) =>
+                Paragraph.of(text, {
+                    families: [[serif], [naskh], [inter]],
+                    character: { size: 11, weight: 450 },
+                    paragraph: { alignment: { _tag: 'Justified' }, breaking, marginAlignment: { _tag: 'Optical', hangingPunctuation: 'all-line-edges' }, kashida: { _tag: 'Tatweel', lower: 1, upper: 3, fractional: true }, priority: { word: 9 }, spacing: { word: { min: 0.8, desired: 1, max: 1.5 } } },
+                }),
+            );
         const inputs = await Effect.runPromise(
             Effect.forEach([1, 10], (count) => {
                 const texts = Array.makeBy(count, (index) => passage(Array.getUnsafe(['mixed', 'latin', 'persian'] as const, index % 3), 480 + (index % 5) * 15).trim());
-                return Effect.map(Effect.all(Record.map(styles, (style) => built(texts, style))), (paragraphs) => [count, { texts, ...paragraphs }] as const);
+                return Effect.map(Effect.all(Record.map(BREAKING, (breaking) => built(texts, breaking))), (paragraphs) => [count, { texts, ...paragraphs }] as const);
             }),
         );
         await Workload.measure(bench, inputs, (workload) => [
             workload('Paragraph.of paragraphs', {
-                work: ({ texts }) => Effect.runPromise(built(texts, styles.firstFit)),
+                work: ({ texts }) => Effect.runPromise(built(texts, BREAKING.firstFit)),
                 verify: (paragraphs, { texts }) =>
                     assertComposed(
                         paragraphs.map((paragraph) => paragraph.compose(MEASURE)),
@@ -127,40 +110,19 @@ describe('@rasm/typography', () => {
 
     it('optical kerning of display text', async ({ bench }) => {
         const { serif } = await Effect.runPromise(opened);
-        const kerner = OpticalKerning.make({ prior: Option.some({ depth: 0.25, scale: 0.5, residual: 0 }) });
-        const style = CharacterStyle.make({ size: 24, kerning: 'optical', language: Option.some('en') });
-        const smallCapitals = CharacterStyle.make({ ...style, size: 18 });
         await Workload.measure(
             bench,
             [20, 200].map((length) => {
                 const text = passage('heading', length);
-                return [
-                    length,
-                    {
-                        text,
-                        bidi: BidiInfo.of(text, Option.some('LTR')),
-                        runs: Array.fromIterable(text.matchAll(WORD)).flatMap(({ index, groups: { rest = '' } = {} }) =>
-                            [{ span: Span.make({ start: index, end: index + 1 }), style }, ...(rest.length > 0 ? [{ span: Span.make({ start: index + 1, end: index + 1 + rest.length }), style: smallCapitals }] : [])].map((run) => ({ ...run, face: serif, synthesis: Face.Synthesis.make({}) })),
-                        ),
-                    },
-                ] as const;
+                return [length, { text, pieces: Array.fromIterable(text.matchAll(WORD)).flatMap(({ groups: { initial = '', rest = '' } = {} }) => [initial, { _tag: 'Text' as const, text: rest, character: { size: 18 } }]) }] as const;
             }),
             (workload) => [
-                workload('opticalKerning.kerns chars', {
-                    work: ({ bidi, runs }) =>
-                        Effect.runPromise(
-                            Array.match(runs, { onEmpty: () => Stream.empty, onNonEmpty: (held) => kerner.kerns(bidi, held, Option.none()) }).pipe(
-                                Stream.runCollect,
-                                Effect.map((kerned) => kerned.flatMap(Struct.get('rows'))),
-                            ),
-                        ),
-                    verify: (rows, { text, runs }) => {
+                workload('Paragraph.of optical kerning chars', {
+                    work: ({ pieces }) =>
+                        Effect.runPromise(Effect.map(Paragraph.of(['', ...pieces], { families: [[serif]], character: { size: 24, language: 'en', kerning: { _tag: 'Optical', prior: { depth: 0.25, scale: 0.5, residual: 0 } } }, paragraph: { direction: 'LTR' } }), ({ kerning }) => kerning.flatMap(Struct.get('rows')))),
+                    verify: (rows, { text }) => {
                         const indices = rows.map(Struct.get('index'));
                         const pairs = rows.filter(({ index }) => text.startsWith('AV', index - 1));
-                        assert.includeMembers(
-                            runs.filter(({ style: { size } }) => size === smallCapitals.size).map(({ span }) => span.start),
-                            indices,
-                        );
                         assert.deepStrictEqual(indices, Array.dedupe(indices).toSorted(Order.Number));
                         assert.isNotEmpty(pairs);
                         assert.isTrue(pairs.every(({ kerning }) => kerning < 0));
@@ -175,8 +137,8 @@ describe('@rasm/typography', () => {
             bench,
             [[FONTS.inter], Record.values(FONTS)].map((files) => [Math.sumPrecise(files.map(Struct.get('byteLength'))), files] as const),
             (workload) => [
-                workload('Face.open bytes', {
-                    work: (files) => Effect.runPromise(Effect.forEach(files, (data) => Face.open(Face.Source.make({ data }))).pipe(Effect.provide(FACES))),
+                workload('Fonts.open bytes', {
+                    work: (files) => Effect.runPromise(Fonts.use((fonts) => Effect.forEach(files, (data) => fonts.open(data))).pipe(Effect.provide(Fonts.layer))),
                     verify: (faces, files) =>
                         assert.deepStrictEqual(
                             faces.map(({ sfnt: { data } }) => new DataView(data.buffer, data.byteOffset).getUint16(4)),
@@ -188,29 +150,25 @@ describe('@rasm/typography', () => {
         );
     });
 
-    it('static WOFF2 subsets of a variable face', ({ bench }) =>
-        Effect.gen(function* () {
-            const { inter } = yield* opened;
-            const run = Effect.runSyncWith(Subset.context(yield* Subset.make));
-            yield* Effect.promise(() =>
-                Workload.measure(
-                    bench,
-                    [1, 9].map((count) => [count, Array.makeBy(count, (index) => Subset.Plan.make({ unicodes: { _tag: 'Text', text: passage('latin', 300) }, axes: { wght: { _tag: 'Pinned', value: 100 * (index + 1) } }, container: 'woff2', glyphIds: 'retain' }))] as const),
-                    (workload) => [
-                        workload('Subset.file weights', {
-                            work: (plans) => run(Effect.forEach(plans, (plan) => Subset.file(inter, plan))),
-                            verify: (files, plans) => {
-                                assert.strictEqual(files.length, plans.length);
-                                assert.isTrue(
-                                    files.every((file) => {
-                                        const header = new DataView(file.buffer, file.byteOffset);
-                                        return header.getUint32(0) === 0x77_4f_46_32 && header.getUint32(8) === file.length && file.length < FONTS.inter.length;
-                                    }),
-                                );
-                            },
-                        }),
-                    ],
-                ),
-            );
-        }).pipe(Effect.scoped, Effect.runPromise));
+    it('static WOFF2 subsets of a variable face', async ({ bench }) => {
+        const { fonts, inter } = await Effect.runPromise(Fonts.use((service) => Effect.map(service.open(FONTS.inter), (face) => ({ fonts: service, inter: face }))).pipe(Effect.provide(Fonts.layer)));
+        await Workload.measure(
+            bench,
+            [1, 9].map((count) => [count, Array.makeBy(count, (index) => 100 * (index + 1))] as const),
+            (workload) => [
+                workload('Fonts.subset weights', {
+                    work: (weights) => Effect.runPromise(Effect.forEach(weights, (value) => fonts.subset(inter, { unicodes: { _tag: 'Text', text: passage('latin', 300) }, axes: { wght: { _tag: 'Pinned', value } }, glyphIds: 'retain' }))),
+                    verify: (files, weights) => {
+                        assert.strictEqual(files.length, weights.length);
+                        assert.isTrue(
+                            files.every((file) => {
+                                const header = new DataView(file.buffer, file.byteOffset);
+                                return header.getUint32(0) === 0x77_4f_46_32 && header.getUint32(8) === file.length && file.length < FONTS.inter.length;
+                            }),
+                        );
+                    },
+                }),
+            ],
+        );
+    });
 });

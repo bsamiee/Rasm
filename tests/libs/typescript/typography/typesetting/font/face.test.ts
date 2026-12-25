@@ -1,101 +1,120 @@
 import { readFileSync } from 'node:fs';
 import { assert, it } from '@effect/vitest';
-import { SearchError } from '@rasm/search/errors';
 import { sampleFont } from '@rasm/testing/sample-font';
-import { TypographyError } from '@rasm/typography/errors';
-import { Face } from '@rasm/typography/font/face';
-import { Array, Effect, ErrorReporter, Layer, Option, Record, Schema } from 'effect';
-import { Digest } from 'effect/crypto';
-import { woff2Decode } from 'woff-lib/decode';
+import { Fonts } from '@rasm/typography/fonts';
+import { Effect, Option, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const INTER_WOFF2 = readFileSync(new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')));
-const FACE_LAYER = Layer.provideMerge(Face.layer(64), Digest.layerWebCrypto);
+const INTER = readFileSync(new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')));
+const GOOGLE_SANS_FLEX = readFileSync(new URL(import.meta.resolve('@fontsource-variable/google-sans-flex/files/google-sans-flex-latin-full-normal.woff2')));
+const AXIS_VALUES = sampleFont({
+    names: { 1: 'Axis Values', 2: 'Regular', 6: 'AxisValues-Regular', 256: 'Weight', 257: 'Italic', 260: 'Regular', 261: 'Bold', 262: 'Roman', 263: 'Bold Italic', 264: 'Light', 299: 'Normal' },
+    tables: { STAT: [1, 1, 8, 2, 0, 20, 5, 0, 36, 299, 'wght', 256, 0, 'ital', 257, 1, 10, 22, 42, 58, 78, 1, 0, 2, 260, 400, 0, 2, 0, 0, 261, 700, 0, 650, 0, 750, 0, 3, 1, 2, 262, 0, 0, 1, 0, 4, 2, 0, 263, 0, 700, 0, 1, 1, 0, 1, 0, 1, 264, 300, 0] },
+});
+const opened = (data: Uint8Array) => Fonts.use((fonts) => fonts.open(data));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(FACE_LAYER, { excludeTestServices: true })('Face table decoding and opening', (methods) => {
+it.layer(Fonts.layer, { excludeTestServices: true })('FontFace', (methods) => {
+    methods.effect.prop(
+        'maps any CSS font-weight onto the wght axis of Inter, clamped to its fvar range 100 to 900, and no other axis',
+        { weight: Schema.Finite.check(Schema.isBetween({ minimum: 1, maximum: 1000 })) },
+        Effect.fnUntraced(function* ({ weight }) {
+            assert.deepStrictEqual((yield* opened(INTER)).coordinates({ weight }), { wght: weight < 100 ? 100 : Math.min(weight, 900) });
+        }),
+    );
+
     methods.effect.each([
-        { label: 'installable', fsType: 0x00_00, expected: { permission: 'installable', subsetting: true, outlines: true } },
-        { label: 'editable + no subsetting', fsType: 0x01_08, expected: { permission: 'editable', subsetting: false, outlines: true } },
-        { label: 'preview + bitmap only', fsType: 0x02_04, expected: { permission: 'preview', subsetting: true, outlines: false } },
-        { label: 'restricted', fsType: 0x00_02, expected: { permission: 'restricted', subsetting: true, outlines: true } },
+        { settings: { weight: 700, width: 10, slope: { _tag: 'Oblique', angle: 12 }, size: 24 }, coordinates: { wght: 700, wdth: 25, slnt: -10, opsz: 24 } },
+        { settings: { slope: { _tag: 'Oblique', angle: 6 }, size: 12 }, coordinates: { wght: 400, wdth: 100, slnt: -6, opsz: 12 } },
+        { settings: { slope: { _tag: 'Italic' }, size: 12 }, coordinates: { wght: 400, wdth: 100, slnt: -10, opsz: 12 } },
+        { settings: { size: 200 }, coordinates: { wght: 400, wdth: 100, slnt: 0, opsz: 144 } },
+        { settings: { size: 12, opticalSizing: 'none' }, coordinates: { wght: 400, wdth: 100, slnt: 0 } },
+        { settings: { weight: 700, size: 12, variations: { wght: 250, GRAD: 50 } }, coordinates: { wght: 250, wdth: 100, slnt: 0, opsz: 12 } },
     ] as const)(
-        'decodes OS/2 fsType flags and typo metrics for $label through Face.open',
-        Effect.fnUntraced(function* ({ fsType, expected }) {
-            const face = yield* Face.open(Face.Source.make({ data: sampleFont({ tables: { 'OS/2': Array.makeBy(39, (at) => ({ 4: fsType, 34: 760, 35: -240 })[at] ?? 0) } }) }));
-            assert.deepStrictEqual(Option.getOrUndefined(face.embedding), expected);
-            assert.deepStrictEqual(Option.getOrUndefined(face.metrics.extents.typo), { ascender: 0.76, descender: -0.24 });
+        'resolves $settings to Google Sans Flex coordinates $coordinates',
+        Effect.fnUntraced(function* ({ settings, coordinates }) {
+            assert.deepStrictEqual((yield* opened(GOOGLE_SANS_FLEX)).coordinates(settings), coordinates);
+        }),
+    );
+
+    methods.effect.each([
+        { data: AXIS_VALUES, coordinates: { wght: 400, ital: 0 }, name: Option.some('Normal') },
+        { data: AXIS_VALUES, coordinates: { wght: 700, ital: 0 }, name: Option.some('Bold') },
+        { data: AXIS_VALUES, coordinates: { wght: 650, ital: 0 }, name: Option.some('Bold') },
+        { data: AXIS_VALUES, coordinates: { wght: 649, ital: 0 }, name: Option.none() },
+        { data: AXIS_VALUES, coordinates: { wght: 700, ital: 1 }, name: Option.some('Bold Italic') },
+        { data: AXIS_VALUES, coordinates: { wght: 300, ital: 0 }, name: Option.none() },
+        { data: INTER, coordinates: { wght: 100 }, name: Option.some('Thin') },
+        { data: INTER, coordinates: { wght: 700 }, name: Option.some('Bold') },
+    ])(
+        'names $coordinates $name from its fvar named instances, then from STAT axis values with elidable ones left out, the elided fallback name, and older-sibling values ignored',
+        Effect.fnUntraced(function* ({ data, coordinates, name }) {
+            assert.deepStrictEqual((yield* opened(data)).instanceName(coordinates), name);
+        }),
+    );
+
+    methods.effect.each([
+        { cluster: 'A', covered: true },
+        { cluster: 'e\u{0301}', covered: true },
+        { cluster: 'A', presentation: 'emoji', covered: false },
+        { cluster: '\u{0628}', covered: false },
+    ] as const)(
+        'answers $covered for Inter covering $cluster in presentation $presentation',
+        Effect.fnUntraced(function* ({ cluster, covered, ...given }) {
+            assert.strictEqual((yield* opened(INTER)).covers(cluster, 'presentation' in given ? given.presentation : undefined), covered);
         }),
     );
 
     methods.effect(
-        'parses STAT formats 1-4 with fallback, meta dlng/slng, Mac Shift_JIS names, and Adobe TN#5902 >127-char truncation',
+        'states a variable face as the ranges and unicode-range slices a font-face rule takes',
         Effect.fnUntraced(function* () {
-            const face = yield* Face.open(
-                Face.Source.make({
-                    data: sampleFont({
-                        names: { 1: 'TablesProbe', 2: 'Regular', 6: 'TablesProbe-Regular', 256: 'Weight', 257: 'Italic', 260: 'Regular', 261: 'Bold', 262: 'Roman', 263: 'Bold Italic', 264: 'Light', 299: 'Fallback' },
-                        tables: {
-                            STAT: [1, 1, 8, 2, 0, 20, 5, 0, 36, 299, 'wght', 256, 0, 'ital', 257, 1, 10, 22, 42, 58, 78, 1, 0, 2, 260, 400, 0, 2, 0, 0, 261, 700, 0, 650, 0, 750, 0, 3, 1, 2, 262, 0, 0, 1, 0, 4, 2, 0, 263, 0, 700, 0, 1, 1, 0, 1, 0, 1, 264, 300, 0],
-                            meta: [0, 1, 0, 0, 0, 40, 0, 2, 'dlng', 0, 40, 0, 6, 'slng', 0, 46, 0, 10, 'en, fa', 'Latn, Arab'],
-                        },
-                    }),
+            const probe = yield* opened(
+                sampleFont({
+                    glyphs: [
+                        { name: 'A', unicode: 0x41, advance: 500, right: 400, top: 700 },
+                        { name: 'B', unicode: 0x42, advance: 500, right: 400, top: 700 },
+                        { name: 'D', unicode: 0x44, advance: 500, right: 400, top: 700 },
+                        { name: 'one', unicode: 0x31, advance: 500, right: 400, top: 700 },
+                        { name: 'beh', unicode: 0x06_28, advance: 500, right: 400, top: 700 },
+                    ],
                 }),
             );
-            const japanese = yield* Face.open(Face.Source.make({ data: sampleFont({ tables: { name: [0, 1, 18, 1, 1, 11, 4, 2, 0, Uint8Array.of(0x82, 0xa0)] } }) }));
-            assert.strictEqual(Option.getOrUndefined(japanese.fullName), 'あ');
-            assert.deepStrictEqual(face.languages, { design: ['en', 'fa'], supported: ['Latn', 'Arab'] });
-            assert.strictEqual(Option.getOrUndefined(face.stat.fallback), 'Fallback');
-            assert.strictEqual(face.stat.values.length, 5);
-            const [firstStat, secondStat, thirdStat, fourthStat, fifthStat] = face.stat.values;
-            assert.isDefined(firstStat);
-            assert.isDefined(secondStat);
-            assert.isDefined(thirdStat);
-            assert.isDefined(fourthStat);
-            assert.isDefined(fifthStat);
-            assert.strictEqual(firstStat.elidable, true);
-            assert.deepStrictEqual(secondStat.values['wght'], { _tag: 'Range', min: 650, nominal: 700, max: 750 });
-            assert.strictEqual(thirdStat.elidable, true);
-            assert.deepStrictEqual(thirdStat.values['ital'], { _tag: 'Point', value: 0, linked: Option.some(1) });
-            assert.deepStrictEqual(Record.keys(fourthStat.values), ['wght', 'ital']);
-            assert.strictEqual(fifthStat.olderSibling, true);
-
-            const interSfnt = yield* Effect.promise(() => woff2Decode(INTER_WOFF2));
-            const longInter = sampleFont({ source: interSfnt, names: { 1: 'InterLong', 2: 'Regular', 6: 'InterLong-Regular', 25: 'A'.repeat(120) } });
-            const truncated = yield* Face.open(Face.Source.make({ data: longInter }), Face.Instance.make({ variations: { wght: 512.25 } }));
-            const spelled = Option.getOrThrow(truncated.postscriptName);
-            assert.strictEqual(spelled.length, 127);
-            assert.isTrue(spelled.endsWith('...'));
-
-            const customInstance = yield* Face.open(Face.Source.make({ data: INTER_WOFF2 }), Face.Instance.make({ variations: { wght: 412.25 } }));
-            const generatedName = Option.getOrThrow(customInstance.postscriptName);
-            assert.isTrue(generatedName.endsWith('_412.25wght'));
-            const reopened = yield* Face.open(Face.Source.make({ data: INTER_WOFF2, postscriptName: Option.some(generatedName) }));
-            assert.strictEqual(reopened.weight, customInstance.weight);
+            assert.deepStrictEqual((yield* opened(INTER)).descriptors(), { 'font-weight': '100 900', 'font-stretch': '100%', 'font-style': 'normal' });
+            assert.sameDeepMembers(probe.slices(), [
+                { script: 'Latn', unicodeRange: 'U+0041-0042, U+0044', codePoints: [0x41, 0x42, 0x44] },
+                { script: 'Arab', unicodeRange: 'U+0628', codePoints: [0x06_28] },
+                { script: 'Zyyy', unicodeRange: 'U+0031', codePoints: [0x31] },
+            ]);
         }),
     );
 
     methods.effect(
-        'opens variable WOFF2 faces with cache identity, rejects corrupt bytes and unknown selections, and checks NFC/presentation coverage',
+        'solves the size-adjust at which a local face advances like this one, and the metric overrides that keep its line box',
         Effect.fnUntraced(function* () {
-            const interA = yield* Face.open(Face.Source.make({ data: INTER_WOFF2 }));
-            const interB = yield* Face.open(Face.Source.make({ data: INTER_WOFF2 }));
-            assert.strictEqual(interA, interB);
-            assert.isAbove(interA.axes.length, 0);
-            assert.isTrue(interA.covers('A'));
-            assert.isTrue(interA.covers('e\u{0301}'));
-            assert.isFalse(interA.covers('A', 'emoji'));
-            assert.isAbove(interA.aspect('cap-height'), 0.5);
-            assert.isAbove(interA.aspect('ex-height'), 0.3);
+            const probe = yield* opened(sampleFont());
+            const local = yield* opened(
+                sampleFont({
+                    family: 'FallbackProbe',
+                    glyphs: [
+                        { name: 'A', unicode: 0x41, advance: 300, right: 250, top: 700 },
+                        { name: 'B', unicode: 0x42, advance: 450, right: 400, top: 700 },
+                    ],
+                }),
+            );
+            const { sizeAdjust, ascentOverride, descentOverride, lineGapOverride } = yield* probe.fallback(local, { language: 'en', text: 'AB' });
+            const { ascender, descender, lineGap } = probe.metrics.horizontal;
+            assert.deepStrictEqual({ sizeAdjust, ascentOverride, descentOverride, lineGapOverride }, { sizeAdjust: 1.6, ascentOverride: ascender / 1.6, descentOverride: -descender / 1.6, lineGapOverride: lineGap / 1.6 });
+        }),
+    );
 
-            const bad = yield* Effect.flip(Face.open(Face.Source.make({ data: Uint8Array.of(1, 2, 3, 4) })));
-            const unreadable = yield* Option.liftPredicate(bad, Schema.is(TypographyError)).pipe(Effect.fromOption);
-            assert.deepStrictEqual([unreadable.reason._tag, unreadable[ErrorReporter.severity], unreadable[ErrorReporter.ignore]], ['Unreadable', 'Warn', false]);
-
-            const missing = yield* Effect.flip(Face.open(Face.Source.make({ data: INTER_WOFF2, postscriptName: Option.some('NoSuchInstance-Bold') })));
-            assert.isTrue(Schema.is(SearchError)(missing));
+    methods.effect(
+        'refuses a fallback over text either face leaves unmapped, naming its characters',
+        Effect.fnUntraced(function* () {
+            const [inter, probe] = yield* Effect.all([opened(INTER), opened(sampleFont())]);
+            const failure = yield* Effect.flip(inter.fallback(probe, { language: 'en', text: 'xyz' }));
+            assert.deepStrictEqual(failure.reason, { _tag: 'Unmapped', characters: ['x', 'y', 'z'] });
         }),
     );
 });

@@ -1,14 +1,13 @@
 import { assert, it } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
-import { Caret } from '@rasm/typography/composition/caret';
-import { Paragraph } from '@rasm/typography/composition/paragraph';
-import { Face } from '@rasm/typography/font/face';
-import { FontStack } from '@rasm/typography/font/stack';
-import { CharacterStyle } from '@rasm/typography/style/character';
-import { ParagraphStyle } from '@rasm/typography/style/paragraph';
+import type { Line } from '@rasm/typography/composition/line';
+import { Fonts } from '@rasm/typography/fonts';
+import { Paragraph } from '@rasm/typography/paragraph';
 import { Span } from '@rasm/typography/text/span';
-import { Effect, Layer, Schema } from 'effect';
-import { Digest } from 'effect/crypto';
+import { Path } from '@rasm/vector/path';
+import { Point } from '@rasm/vector/primitives/point';
+import { Transform } from '@rasm/vector/primitives/transform';
+import { Effect, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -27,16 +26,22 @@ const GLYPHS = [
 const LIGATURE_SUBSTITUTION = [1, 0, 10, 30, 44, 1, 'DFLT', 8, 4, 0, 0, 0xff_ff, 1, 0, 1, 'liga', 8, 0, 1, 0, 1, 4, 4, 0, 1, 8, 1, 8, 1, 14, 1, 1, 7, 1, 4, 9, 2, 8];
 const LIGATURE_CARET = [1, 0, 0, 0, 12, 0, 6, 1, 12, 1, 1, 9, 1, 4, 1, 250];
 
-const caretOf = Effect.fnUntraced(function* (text: string, options?: Parameters<typeof sampleFont>[0]) {
-    const face = yield* Face.open(Face.Source.make({ data: sampleFont({ glyphs: GLYPHS, ...options }) }));
-    const paragraph = yield* Paragraph.of(text, ParagraphStyle.make({}), [Paragraph.Styled.Text({ span: Span.of(text), style: CharacterStyle.make({ size: 8 }), font: FontStack.of([face]) })]);
-    const [line] = paragraph.compose(100);
-    return Caret.of(paragraph, line);
+const lineOf = Effect.fnUntraced(function* (text: string, options?: Pick<NonNullable<Parameters<typeof sampleFont>[0]>, 'tables'>) {
+    const face = yield* Fonts.use((fonts) => fonts.open(sampleFont({ glyphs: GLYPHS, ...options })));
+    const paragraph = yield* Paragraph.of(text, { families: [[face]], character: { size: 8 } });
+    return paragraph.compose(100)[0];
+});
+const FONT = sampleFont({ glyphs: [{ name: 'A', unicode: 0x41, advance: 500, right: 400, top: 700 }] });
+
+const setOnPath = Effect.fnUntraced(function* (points: readonly Point[], options?: Parameters<Line['along']>[1]) {
+    const face = yield* Fonts.use((fonts) => fonts.open(FONT));
+    const paragraph = yield* Paragraph.of('AA', { families: [[face]], character: { size: 8 } });
+    return paragraph.compose(100)[0].along(Path.fromPolygons([points], false), options);
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTestServices: true })('Caret', (methods) => {
+it.layer(Fonts.layer, { excludeTestServices: true })('Line', (methods) => {
     methods.effect.each([
         {
             text: 'ABA',
@@ -78,7 +83,7 @@ it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTes
     ])(
         'places one caret per UAX #29 grapheme boundary of $text, two where UAX #9 embedding levels meet',
         Effect.fnUntraced(function* ({ text, positions }, testContext) {
-            testContext.expect((yield* caretOf(text)).positions).toStrictEqual(positions);
+            testContext.expect((yield* lineOf(text)).carets()).toStrictEqual(positions);
         }),
     );
 
@@ -89,7 +94,7 @@ it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTes
     ] as const)(
         'puts the caret between f and i at $x with $name',
         Effect.fnUntraced(function* ({ options, x }) {
-            assert.deepStrictEqual((yield* caretOf('fi', options)).positions, [
+            assert.deepStrictEqual((yield* lineOf('fi', options)).carets(), [
                 { offset: 0, x: 0, level: 0 },
                 { offset: 1, x, level: 0 },
                 { offset: 2, x: 5, level: 0 },
@@ -106,7 +111,7 @@ it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTes
     ] as const)(
         'resolves a hit at x $x on a left-to-right line ending in right-to-left text to the nearest grapheme edge',
         Effect.fnUntraced(function* ({ x, hit }) {
-            assert.deepStrictEqual((yield* caretOf('AB \u05D0\u05D1')).hit(x), hit);
+            assert.deepStrictEqual((yield* lineOf('AB \u05D0\u05D1')).hit(x), hit);
         }),
     );
 
@@ -124,7 +129,7 @@ it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTes
     ])(
         'highlights the logical selection [$start, $end) as visual ranges across a UAX #9 direction change',
         Effect.fnUntraced(function* ({ start, end, ranges }) {
-            assert.deepStrictEqual((yield* caretOf('AB \u05D0\u05D1')).selection(Span.make({ start, end })), ranges);
+            assert.deepStrictEqual((yield* lineOf('AB \u05D0\u05D1')).selection(Span.between(start, end)), ranges);
         }),
     );
 
@@ -132,10 +137,58 @@ it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTes
         'resolves a hit at any caret of a left-to-right line back to that caret offset',
         { letters: Schema.NonEmptyArray(Schema.Literals(['A', 'B'])).check(Schema.isMaxLength(12)) },
         Effect.fnUntraced(function* ({ letters }) {
-            const caret = yield* caretOf(letters.join(''));
+            const line = yield* lineOf(letters.join(''));
+            const carets = line.carets();
             assert.deepStrictEqual(
-                caret.positions.map(({ x }) => caret.hit(x).offset),
-                caret.positions.map(({ offset }) => offset),
+                carets.map(({ x }) => line.hit(x).offset),
+                carets.map(({ offset }) => offset),
+            );
+        }),
+    );
+
+    methods.effect.each([
+        { side: 'left' as const, transforms: [Transform.make({ a: 8, b: 0, c: 0, d: -8, e: 0, f: 0 }), Transform.make({ a: 8, b: 0, c: 0, d: -8, e: 4, f: 0 })] },
+        { side: 'right' as const, transforms: [Transform.make({ a: -8, b: 0, c: 0, d: 8, e: 8, f: 0 }), Transform.make({ a: -8, b: 0, c: 0, d: 8, e: 4, f: 0 })] },
+    ])(
+        'orients each glyph along the tangent of a straight path on its $side side',
+        Effect.fnUntraced(function* ({ side, transforms }) {
+            assert.deepStrictEqual(
+                (yield* setOnPath([Point.of(0, 0), Point.of(8, 0)], { side })).map(({ transform }) => transform),
+                transforms,
+            );
+        }),
+    );
+
+    methods.effect.each([
+        { start: 2, origins: [2, 6] },
+        { start: 3, origins: [3] },
+        { start: -3, origins: [1] },
+    ])(
+        'drops each glyph whose advance midpoint falls off an 8 px path at startOffset $start',
+        Effect.fnUntraced(function* ({ start, origins }) {
+            assert.deepStrictEqual(
+                (yield* setOnPath([Point.of(0, 0), Point.of(8, 0)], { start })).map(({ transform }) => [transform.e, transform.f]),
+                origins.map((e) => [e, 0]),
+            );
+        }),
+    );
+
+    methods.effect.each([
+        {
+            name: 'around a corner',
+            points: [Point.of(0, 0), Point.of(4, 0), Point.of(4, 64)],
+            warped: [
+                [Point.of(0, 0), Point.of(4, 4), Point.of(4, -8)],
+                [Point.of(4, 0), Point.of(4, 8), Point.of(12, 4)],
+            ],
+        },
+        { name: 'past the path end along its end tangent', points: [Point.of(0, 0), Point.of(4, 0)], warped: [[Point.of(0, 0), Point.of(8, 0), Point.of(4, -8)]] },
+    ])(
+        'warps glyph outline points $name',
+        Effect.fnUntraced(function* ({ points, warped }) {
+            assert.deepStrictEqual(
+                (yield* setOnPath(points)).map(({ warp }) => [Point.of(0, 0), Point.of(1, 0), Point.of(1 / 2, 1)].map(warp)),
+                warped,
             );
         }),
     );

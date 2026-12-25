@@ -1,16 +1,9 @@
 import { it } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
 import { Line } from '@rasm/typography/composition/line';
-import { Paragraph } from '@rasm/typography/composition/paragraph';
-import { Ruby } from '@rasm/typography/composition/ruby';
-import { Face } from '@rasm/typography/font/face';
-import { FontStack } from '@rasm/typography/font/stack';
-import { CharacterStyle } from '@rasm/typography/style/character';
-import { ParagraphStyle } from '@rasm/typography/style/paragraph';
-import { BidiInfo } from '@rasm/typography/text/bidi';
-import { Span } from '@rasm/typography/text/span';
-import { Array, Effect, Layer, Option, Order, Struct } from 'effect';
-import { Digest } from 'effect/crypto';
+import { Fonts } from '@rasm/typography/fonts';
+import { Paragraph } from '@rasm/typography/paragraph';
+import { Array, Effect, Order, Struct } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -21,16 +14,12 @@ const RUBY_FONT = sampleFont({
         ...[0x6f_22, 0x5b_57, 0x30_4b, 0x30_93, 0x31_0f].map((unicode) => ({ name: `uni${unicode.toString(16).toUpperCase()}`, unicode, advance: 1000, right: 1000, top: 800, bottom: -100 })),
     ],
 });
-const FACE_LAYER = Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto);
-const RUBY_FACE = Face.open(Face.Source.make({ data: RUBY_FONT }));
-const OBJECT = '\u{FFFC}';
+const RUBY_FACE = Fonts.use((fonts) => fonts.open(RUBY_FONT));
 const POSITION_ORDER = Order.Struct({ x: Order.Number, y: Order.Number });
-
-const paragraph = (font: FontStack, size: number) => (text: string) => Paragraph.of(text, ParagraphStyle.make({}), [Paragraph.Styled.Text({ span: Span.of(text), style: CharacterStyle.make({ size }), font })]);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(FACE_LAYER, { excludeTestServices: true })('Ruby', (methods) => {
+it.layer(Fonts.layer, { excludeTestServices: true })('Ruby', (methods) => {
     methods.effect.each([
         {
             layout: 'alternating levels stacked over, under, then over the base',
@@ -52,8 +41,8 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Ruby', (methods) => {
             layout: 'a wide annotation overhanging letters on both sides',
             bases: ['A'],
             levels: [{ annotations: ['BBB'], position: 'over' }],
-            text: `x${OBJECT}y`,
-            object: 1,
+            before: 'x',
+            after: 'y',
             expected: {
                 width: 10,
                 overhang: { start: 2.5, end: 2.5 },
@@ -79,8 +68,8 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Ruby', (methods) => {
             layout: 'a wide annotation refusing to overhang an adjacent object replacement character',
             bases: ['A'],
             levels: [{ annotations: ['BBB'], position: 'over' }],
-            text: `${OBJECT}${OBJECT}y`,
-            object: 1,
+            before: { _tag: 'Inline', width: 0, ascent: 0, descent: 0 },
+            after: 'y',
             expected: {
                 width: 12.5,
                 overhang: { start: 0, end: 2.5 },
@@ -195,23 +184,30 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Ruby', (methods) => {
         },
     ] as const)(
         'lays out $layout',
-        Effect.fnUntraced(function* ({ bases, levels, text = OBJECT, object = 0, direction = 'LTR' as const, expected }, testContext) {
-            const font = FontStack.of([yield* RUBY_FACE]);
-            const [primary, ruby] = yield* Effect.all([Effect.forEach(bases, paragraph(font, 20)), Effect.forEach(levels, (level) => Effect.map(Effect.forEach(level.annotations, paragraph(font, 10)), (annotations) => ({ ...level, annotations })))]);
-            const { width, ascent, descent, overhang, runs } = Ruby.of(primary, ruby).inline(BidiInfo.of(text, Option.some(direction)), object);
-
+        Effect.fnUntraced(function* ({ bases, levels, before = '', after = '', direction = 'LTR' as const, expected }, testContext) {
+            const paragraph = yield* Paragraph.of([before, { _tag: 'Ruby', bases, levels }, after], { families: [[yield* RUBY_FACE]], character: { size: 20 }, paragraph: { direction } });
+            const placed = paragraph.compose()[0].runs.flatMap(Line.Run.$match({ Shaped: () => [], Inline: ({ box }) => [box] }));
             testContext
-                .expect({
-                    width,
-                    ascent,
-                    descent,
-                    overhang,
-                    runs: Array.sort(
-                        runs.map(({ run, x, y }) => ({ x, y, advances: Line.Run.match(run, { Shaped: ({ shaped }) => shaped.glyphs.map(Struct.get('xAdvance')), Inline: () => [] }) })),
-                        POSITION_ORDER,
+                .expect(
+                    placed.flatMap(({ runs = [], width, ascent, descent, overhang }) =>
+                        Array.match(runs, {
+                            onEmpty: Array.empty,
+                            onNonEmpty: (held) => [
+                                {
+                                    width,
+                                    ascent,
+                                    descent,
+                                    overhang,
+                                    runs: Array.sort(
+                                        held.map(({ run, x, y }) => ({ x, y, advances: Line.Run.$match(run, { Shaped: ({ shaped }) => shaped.glyphs.map(Struct.get('xAdvance')), Inline: () => [] }) })),
+                                        POSITION_ORDER,
+                                    ),
+                                },
+                            ],
+                        }),
                     ),
-                })
-                .toStrictEqual({ ascent: 26, descent: 4, overhang: { start: 0, end: 0 }, ...expected });
+                )
+                .toStrictEqual([{ ascent: 26, descent: 4, overhang: { start: 0, end: 0 }, ...expected }]);
         }),
     );
 });

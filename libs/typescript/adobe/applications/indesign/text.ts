@@ -34,7 +34,7 @@ class InDesignText extends Data.Class<{ readonly text: indesign.Text | indesign.
         const written = Effect.flatMap(
             this.#held(),
             Effect.fnUntraced(function* ({ placed, held, settings }) {
-                const merged = yield* Effect.all({ paragraph: ParagraphStyle.merge(ParagraphStyle.make(settings.paragraph), paragraph), character: CharacterStyle.merge(CharacterStyle.make(settings.character), character) });
+                const merged = yield* Effect.all({ paragraph: ParagraphStyle.make(settings.paragraph).merge(paragraph), character: CharacterStyle.make(settings.character).merge(character) });
                 const { meanings, schema } = TextSettings.codec({ ...placed, paragraphDirection: Option.getOrElse(merged.paragraph.direction, () => placed.paragraphDirection) });
                 const optional = Schema.Struct({ paragraph: schema.fields.paragraph.mapFields(Struct.map(Schema.optionalKey)), character: schema.fields.character.mapFields(Struct.map(Schema.optionalKey)), preferences: schema.fields.preferences.mapFields(Struct.map(Schema.optionalKey)) });
                 const encoded = yield* Schema.encodeEffect(optional)({

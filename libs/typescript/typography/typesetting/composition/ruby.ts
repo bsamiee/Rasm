@@ -1,11 +1,12 @@
-import { Array, Data, Filter, Function, Iterable, Option, Order, Struct } from 'effect';
+import { Path } from '@rasm/vector/path';
+import { Point } from '@rasm/vector/primitives/point';
+import { Array, Data, Function, Number, Option, type Record, Struct } from 'effect';
 import { Script } from 'icu';
 import { Line } from '#/composition/line';
-import { Paragraph } from '#/composition/paragraph';
-import { ShapedText } from '#/shaping/shaped-text';
-import type { BidiInfo } from '#/text/bidi';
+import type { Paragraph } from '#/paragraph';
+import type { BidiLevels } from '#/text/bidi-levels';
 import { TextDirection } from '#/text/direction';
-import { ScriptRun } from '#/text/script';
+import { ScriptRun } from '#/text/script-run';
 import { Span } from '#/text/span';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -31,7 +32,6 @@ const ALIGNS = {
 type Align = keyof typeof ALIGNS;
 type Merge = 'separate' | 'merge' | 'auto';
 type Level = { readonly annotations: Array.NonEmptyReadonlyArray<Paragraph>; readonly align: Align } & ({ readonly position: keyof typeof SIDES; readonly merge: Merge } | { readonly position: 'inter-character' });
-type Laid = { readonly paragraph: Paragraph; readonly line: Line };
 
 class Ruby extends Data.Class<{ readonly bases: Array.NonEmptyReadonlyArray<Paragraph>; readonly levels: Array.NonEmptyReadonlyArray<Level>; readonly align: Align }> {
     static readonly of = (bases: Array.NonEmptyReadonlyArray<Paragraph>, levels: Array.NonEmptyReadonlyArray<Pick<Level, 'annotations'> & { readonly position?: Level['position'] | 'alternate'; readonly merge?: Merge; readonly align?: Align }>, align: Align = 'space-around') =>
@@ -44,56 +44,50 @@ class Ruby extends Data.Class<{ readonly bases: Array.NonEmptyReadonlyArray<Para
             })[1],
         });
 
-    inline(context: BidiInfo, at: number) {
+    inline(context: BidiLevels, at: number) {
         const { bases, levels, align } = this;
         const direction = context.directionAt(at);
         const count = levels.reduce((widest, { annotations }) => Math.max(widest, annotations.length), bases.length);
         const order = Array.makeBy(count, Function.identity);
         const visual = TextDirection.reorder(direction, order);
-        const based = Array.makeBy(count, (column) => Option.map(Array.get(bases, column), laid));
+        const based = Array.makeBy(count, (column) => Option.map(Array.get(bases, column), single));
         const interlinear = levels
             .filter((level) => level.position !== 'inter-character')
             .map((level) => {
-                const pieces = Array.map(level.annotations, laid);
-                return { ...level, pieces, size: Array.max(Array.map(level.annotations, sized), Order.Number), merged: (pieces.length === 1 && count > 1) || level.merge === 'merge' || (level.merge === 'auto' && pieces.some(({ line }, column) => line.advance() > advance(Array.getUnsafe(based, column)))) };
+                const pieces = Array.map(level.annotations, single);
+                return { ...level, pieces, size: Number.ReducerMax.combineAll(pieces.map(sized)), merged: (pieces.length === 1 && count > 1) || level.merge === 'merge' || (level.merge === 'auto' && pieces.some((line, column) => line.advance() > advance(Array.getUnsafe(based, column)))) };
             });
-        const uprights = levels
+        const interCharacter = levels
             .filter((level) => level.position === 'inter-character')
-            .flatMap(({ annotations, align: own }) => annotations.map((paragraph, index) => ({ ...laid(paragraph), align: own, width: sized(paragraph), column: annotations.length === 1 && count > 1 ? Array.lastNonEmpty(visual) : index })))
-            .map(({ paragraph, line, ...upright }) => {
-                const [height, stack] = Array.mapAccum(line.runs, 0, (depth, run) => {
-                    const turned = Line.Run.match(run, {
-                        Inline: (inline) => inline,
-                        Shaped: (held) => ({
-                            ...held,
-                            shaped: Option.match(
-                                Array.findFirst(paragraph.items.filter(Paragraph.Item.$is('Text')), ({ span }) => span.contains(held.shaped.span.start)),
-                                { onNone: () => held.shaped, onSome: ({ shaping }) => ShapedText.of(shaping.font, { ...shaping.run, item: Option.some(held.shaped.span), vertical: true }, shaping.style) },
-                            ),
-                        }),
+            .flatMap(({ annotations, align: own }) =>
+                annotations.map((paragraph, index) => {
+                    const line = single(paragraph);
+                    const [height, stack] = Array.mapAccum(line.runs, 0, (depth, run) => {
+                        const turned = Line.Run.$is('Shaped')(run) ? { ...run, shaped: run.shaped.reshape({ vertical: true }) } : run;
+                        return [depth + Line.Run.$match(turned, { Shaped: ({ shaped }) => shaped.advance(), Inline: ({ box }) => box.ascent + box.descent }), { run: turned, depth }] as const;
                     });
-                    return [depth + Line.Run.match(turned, { Shaped: ({ shaped }) => shaped.advance(), Inline: ({ ascent, descent }) => ascent + descent }), { run: turned, depth }] as const;
-                });
-                return { ...upright, height, stack };
-            });
-        const byColumn = Map.groupBy(uprights, Struct.get('column'));
-        const gutters = Array.makeBy(count, (column) => Math.sumPrecise((byColumn.get(column) ?? []).values().map(Struct.get('width'))));
-        const spanned = (widths: readonly number[]) => Math.sumPrecise(widths) + Math.sumPrecise(gutters) - Array.getUnsafe(gutters, Array.lastNonEmpty(visual));
-        const [separate, merged] = Array.partition(interlinear, Filter.fromPredicate(Struct.get('merged')));
+                    return { align: own, width: sized(line), column: annotations.length === 1 && count > 1 ? Array.lastNonEmpty(visual) : index, height, stack };
+                }),
+            );
+        const byColumn = Map.groupBy(interCharacter, Struct.get('column'));
+        const interCharacterWidths = Array.makeBy(count, (column) => Math.sumPrecise((byColumn.get(column) ?? []).values().map(Struct.get('width'))));
+        const spanned = (widths: readonly number[]) => Math.sumPrecise(widths) + Math.sumPrecise(interCharacterWidths) - Array.getUnsafe(interCharacterWidths, Array.lastNonEmpty(visual));
+        const merged = interlinear.filter((level) => level.merged);
+        const separate = interlinear.filter((level) => !level.merged);
         const widths = merged.reduce(
             (held, { pieces }) => {
-                const deficit = Math.sumPrecise(pieces.map(({ line }) => line.advance())) - spanned(held);
+                const deficit = Math.sumPrecise(pieces.map((line) => line.advance())) - spanned(held);
                 return deficit > 0 ? Array.map(held, (column) => column + deficit / count) : held;
             },
             Array.makeBy(count, (column) => separate.reduce((width, { pieces }) => Math.max(width, advance(Array.get(pieces, column))), advance(Array.getUnsafe(based, column)))),
         );
-        const lefts = Array.makeBy(count, (column) => Math.sumPrecise(visual.slice(0, visual.indexOf(column)).map((prior) => Array.getUnsafe(widths, prior) + Array.getUnsafe(gutters, prior))));
+        const lefts = Array.makeBy(count, (column) => Math.sumPrecise(visual.slice(0, visual.indexOf(column)).map((prior) => Array.getUnsafe(widths, prior) + Array.getUnsafe(interCharacterWidths, prior))));
         const settled = Array.map(based, (held, column) => Option.map(held, (base) => distribute([base], { width: Array.getUnsafe(widths, column), align, cap: Infinity })));
-        const bodies = Array.map(based, (held) => content(Option.toArray(held).map(Struct.get('line'))));
-        const beside = Array.map(uprights, ({ column, align: own, height, width, ...upright }, index) => {
+        const bodies = Array.map(based, (held) => held.pipe(Option.toArray, content));
+        const beside = Array.map(interCharacter, ({ column, align: own, height, width, ...upright }, index) => {
             const body = Array.getUnsafe(bodies, column);
             const offset = Math.sumPrecise(
-                uprights
+                interCharacter
                     .slice(0, index)
                     .filter((prior) => prior.column === column)
                     .map(Struct.get('width')),
@@ -105,7 +99,7 @@ class Ruby extends Data.Class<{ readonly bases: Array.NonEmptyReadonlyArray<Para
             interlinear,
             beside.reduce(({ over, under }, { y, height }) => ({ over: Math.max(over, y), under: Math.max(under, height - y) }), edges),
             (held, level) => {
-                const metrics = content(level.pieces.map(Struct.get('line')));
+                const metrics = content(level.pieces);
                 const { sign, near, far } = SIDES[level.position];
                 const boxes = level.merged
                     ? [{ x: 0, box: distribute(level.pieces, { width: spanned(widths), align: level.align, cap: 2 * level.size }) }]
@@ -114,67 +108,61 @@ class Ruby extends Data.Class<{ readonly bases: Array.NonEmptyReadonlyArray<Para
             },
         );
         const inset = (column: number, side: 'left' | 'right') => Option.match(Array.getUnsafe(settled, column), { onNone: () => Array.getUnsafe(widths, column), onSome: (box) => box[side] });
-        const [start, end] = TextDirection.toVisual(direction, inset(Array.headNonEmpty(visual), 'left'), Array.getUnsafe(gutters, Array.lastNonEmpty(visual)) > 0 ? 0 : inset(Array.lastNonEmpty(visual), 'right'));
+        const [start, end] = TextDirection.toVisual(direction, inset(Array.headNonEmpty(visual), 'left'), Array.getUnsafe(interCharacterWidths, Array.lastNonEmpty(visual)) > 0 ? 0 : inset(Array.lastNonEmpty(visual), 'right'));
         const half = interlinear.reduce((size, level) => Math.max(size, level.size), 0) / 2;
         const hung = (offset: number, hang: number, allowed: boolean) => (allowed && Option.exists(Option.fromUndefinedOr(context.text.codePointAt(offset)), (point) => !UNHUNG.test(String.fromCodePoint(point))) ? Math.min(hang, half) : 0);
         const overhang = { start: hung(at - 1, start, ALIGNS[align].hangs.start), end: hung(at + 1, end, ALIGNS[align].hangs.end) };
         const [left, right] = TextDirection.toVisual(direction, overhang.start, overhang.end);
-        return Object.assign(
-            Paragraph.Styled.Inline({
-                span: Span.make({ start: at, end: at + 1 }),
-                width: Math.sumPrecise(Iterable.appendAll(widths, gutters)) - left - right,
-                ...Array.getSomes(based).reduce(({ ascent, descent }, { line }) => ({ ascent: Math.max(ascent, line.ascent), descent: Math.max(descent, line.descent) }), { ascent: reach.over, descent: reach.under }),
-                overhang,
-            }),
-            {
-                runs: [
-                    ...[...settled.flatMap((held, column) => Option.toArray(held).flatMap(({ placed }) => placed.map((piece) => ({ ...piece, x: Array.getUnsafe(lefts, column) + piece.x, y: 0 })))), ...stacked.flat()].flatMap(({ line, x, y }) =>
-                        line.placed().map((placed) => ({ run: placed.run, x: x + placed.left - left, y })),
-                    ),
-                    ...beside.flatMap(({ stack, x, y }) => stack.map(({ run, depth }) => ({ run, x: x - left, y: y - depth }))),
-                ],
+        const runs = [
+            ...[...settled.flatMap((held, column) => Option.toArray(held).flatMap(({ placed }) => placed.map((piece) => ({ ...piece, x: Array.getUnsafe(lefts, column) + piece.x, y: 0 })))), ...stacked.flat()].flatMap(({ line, x, y }) =>
+                line.placed().map((placed) => ({ run: placed.run, x: x + placed.left - left, y })),
+            ),
+            ...beside.flatMap(({ stack, x, y }) => stack.map(({ run, depth }) => ({ run, x: x - left, y: y - depth }))),
+        ];
+        return {
+            width: Math.sumPrecise([...widths, ...interCharacterWidths]) - left - right,
+            ...Line.tallest.combineAll([{ ascent: reach.over, descent: reach.under }, ...Array.getSomes(based)]),
+            overhang,
+            runs,
+            get outline() {
+                return Path.concat(...runs.map(({ run, x, y }) => Line.outline(run, Point.of(x, y))));
             },
-        );
+        };
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const laid = (paragraph: Paragraph): Laid => ({ paragraph, line: Array.headNonEmpty(paragraph.compose(paragraph.measure(Infinity).width)) });
-const sized = ({ items }: Paragraph) => Option.match(Array.findFirst(items, Paragraph.Item.$is('Text')), { onNone: () => 0, onSome: ({ shaping }) => shaping.style.size });
-const advance = (held: Option.Option<Laid>) => Option.match(held, { onNone: () => 0, onSome: ({ line }) => line.advance() });
-const content = (lines: readonly Line[]) => {
-    const areas = lines.flatMap((line) =>
-        line.runs.map(
-            Line.Run.match({
-                Inline: Struct.pick(['ascent', 'descent']),
-                Shaped: ({ face, font, shaped }) => {
-                    const metrics = face.metrics.at(font);
-                    return { ascent: Math.min(metrics.extents.horizontal.ascender, metrics.emBox().ascender) * shaped.size, descent: -Math.max(metrics.extents.horizontal.descender, metrics.emBox().descender) * shaped.size };
-                },
-            }),
+const single = (paragraph: Paragraph) => Array.headNonEmpty(paragraph.compose());
+const sized = (line: Line) => line.runs.find(Line.Run.$is('Shaped'))?.shaped.size ?? 0;
+const advance = (held: Option.Option<Line>) => Option.match(held, { onNone: () => 0, onSome: (line) => line.advance() });
+const content = (lines: readonly Line[]) =>
+    Line.tallest.combineAll([
+        { ascent: 0, descent: 0 },
+        ...lines.flatMap((line) =>
+            line.runs.map(
+                Line.Run.$match({
+                    Inline: ({ box }) => ({ ascent: box.ascent, descent: box.descent }),
+                    Shaped: ({ shaped: { font, size } }) => {
+                        const { ascender, descender } = font.metrics.content();
+                        return { ascent: ascender * size, descent: -descender * size };
+                    },
+                }),
+            ),
         ),
-    );
-    return areas.reduce(({ ascent, descent }, area) => ({ ascent: Math.max(ascent, area.ascent), descent: Math.max(descent, area.descent) }), { ascent: 0, descent: 0 });
-};
-const distribute = (pieces: Array.NonEmptyReadonlyArray<Laid>, { width, align, cap }: { readonly width: number; readonly align: Align; readonly cap: number }) => {
-    const direction = Array.headNonEmpty(pieces).paragraph.bidi.base();
-    const graphed = Array.map(pieces, ({ paragraph: { text }, line }) => {
-        const blocks = ScriptRun.of(text)
-            .filter(({ spacing, code }) => spacing === 'block' && code !== BOPOMOFO)
-            .map(Struct.get('span'));
-        return { line, graphemes: Span.graphemes(text).map(({ start }) => ({ start, block: blocks.some((block) => block.contains(start)) })) };
+    ]);
+const distribute = (lines: Array.NonEmptyReadonlyArray<Line>, { width, align, cap }: { readonly width: number; readonly align: Align; readonly cap: number }) => {
+    const { direction } = Array.headNonEmpty(lines);
+    const graphed = Array.map(lines, ({ paragraph: { text } }) => {
+        const blocks = Span.locate(ScriptRun.of(text).filter(({ spacing, code }) => spacing === 'block' && code !== BOPOMOFO));
+        return Span.graphemes(text).map(({ start }) => ({ start, block: Option.isSome(blocks.at(start)) }));
     });
-    const joints = Array.window(graphed, 2).map(([before, after]) => Option.exists(Array.last(before.graphemes), Struct.get('block')) && Option.exists(Array.head(after.graphemes), Struct.get('block')));
-    const inner = Array.map(graphed, ({ graphemes }) =>
-        Array.window(graphemes, 2)
-            .filter((pair) => pair.every(Struct.get('block')))
-            .map(([, after]) => after.start),
-    );
+    const joints = Array.window(graphed, 2).map(([before, after]) => before.at(-1)?.block === true && after[0]?.block === true);
+    const inner = Array.map(graphed, (graphemes) => Array.window(graphemes, 2).flatMap(([before, after]) => (before.block && after.block ? [after.start] : [])));
     const gaps = inner.flat().length + joints.filter(Function.identity).length;
-    const extra = width - Math.sumPrecise(pieces.map(({ line }) => line.advance()));
+    const extra = width - Math.sumPrecise(lines.map((line) => line.advance()));
     const { lead, gap } = ALIGNS[align].place(extra, gaps, cap);
-    const widened = Array.zipWith(pieces, inner, ({ line }, boundaries) => Line.make({ ...line, runs: Array.map(line.runs, Line.Run.match({ Inline: (inline) => inline, Shaped: (held) => ({ ...held, shaped: held.shaped.space(boundaries.map((boundary) => [boundary, gap] as const)) }) })) }));
+    const widened = Array.zipWith(lines, inner, (line, boundaries) => new Line({ ...line, runs: Array.map(line.runs, (run) => (Line.Run.$is('Shaped')(run) ? { ...run, shaped: run.shaped.space(boundaries.map((boundary) => [boundary, gap] as const)) } : run)) }));
     const [, starts] = Array.mapAccum(widened, lead, (offset, line, index) => [offset + line.advance() + (joints[index] === true ? gap : 0), offset] as const);
     const [left, right] = TextDirection.toVisual(direction, lead, extra - lead - gap * gaps);
     return { left, right, placed: Array.zipWith(widened, starts, (line, start) => ({ line, x: TextDirection.toVisual(direction, start, width - start - line.advance())[0] })) };

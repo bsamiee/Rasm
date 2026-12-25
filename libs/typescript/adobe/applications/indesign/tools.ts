@@ -74,7 +74,7 @@ class InDesignTools extends Toolkit.make(
                 kerning: Schema.optionalKey(Schema.Finite.annotate({ description: 'Em added to kerning of the gap after text, negative tightens' })),
                 tracking: Schema.optionalKey(Schema.Finite.annotate({ description: 'Em added to each style run, negative tightens' })),
                 baselineShift: Schema.optionalKey(Schema.Finite.annotate({ description: 'Em of point size added to each style run, up positive' })),
-                marks: Schema.optionalKey(CharacterStyle.fields.marks.schema),
+                marks: Schema.optionalKey(CharacterStyle.Marks),
             }).check(Schema.isMinProperties(1)),
         }),
         success: Written,

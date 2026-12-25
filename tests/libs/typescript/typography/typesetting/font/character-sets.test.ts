@@ -1,14 +1,12 @@
 import { assert, it } from '@effect/vitest';
 import { sampleFont } from '@rasm/testing/sample-font';
 import { CharacterSets } from '@rasm/typography/font/character-sets';
-import { Face } from '@rasm/typography/font/face';
-import { Effect, Layer, Schema } from 'effect';
-import { Digest } from 'effect/crypto';
+import { Fonts } from '@rasm/typography/fonts';
+import { Array, Effect, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const FACE_LAYER = Layer.provideMerge(Face.layer(8), Digest.layerWebCrypto);
-const LATIN_SMALL = Array.from({ length: 26 }, (_, offset) => String.fromCodePoint(0x61 + offset));
+const LATIN_SMALL = Array.makeBy(26, (offset) => String.fromCodePoint(0x61 + offset));
 const BENGALI_MAIN = [
     ...'\u09BC\u0985\u0986\u0987\u0988\u0989\u098A\u098B\u09E0\u098C\u09E1\u098F\u0990\u0993\u0994\u0982\u0983\u0981\u0995\u0996\u0997\u0998\u0999\u099A\u099B\u099C\u099D\u099E\u099F\u09A0\u09A1\u09A2\u09A3\u09A4\u09CE\u09A5\u09A6\u09A7\u09A8\u09AA\u09AB\u09AC\u09AD\u09AE\u09AF\u09B0\u09B2\u09B6\u09B7\u09B8\u09B9\u09BD\u09BE\u09BF\u09C0\u09C1\u09C2\u09C3\u09C4\u09E2\u09E3\u09C7\u09C8\u09CB\u09CC\u09CD\u09D7',
     '\u0995\u09CD\u09B7',
@@ -19,7 +17,7 @@ const BENGALI_MAIN = [
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(FACE_LAYER, { excludeTestServices: true })('CharacterSets', (methods) => {
+it.layer(Fonts.layer, { excludeTestServices: true })('CharacterSets', (methods) => {
     methods.effect.each([
         { cell: 'U+10FFFF', characters: ['\u{10FFFF}'] },
         { cell: 'U+D7FF', characters: ['\u{D7FF}'] },
@@ -84,7 +82,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('CharacterSets', (methods) =
     ] as const)(
         'partitions $characters into clusters the face covers whole and the rest',
         Effect.fnUntraced(function* ({ characters, covered, missing }) {
-            const { covered: held, missing: lacking } = CharacterSets.make({ sets: { Latin: new Set(characters) } }).coverage(yield* Face.open(Face.Source.make({ data: sampleFont() })));
+            const { covered: held, missing: lacking } = CharacterSets.make({ sets: { Latin: new Set(characters) } }).coverage(yield* Fonts.use((fonts) => fonts.open(sampleFont())));
             assert.deepStrictEqual([held.sets, lacking.sets], [{ Latin: new Set(covered) }, { Latin: new Set(missing) }]);
         }),
     );

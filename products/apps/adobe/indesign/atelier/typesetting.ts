@@ -10,7 +10,7 @@ import { Array, Cause, Effect, Match, Number, Option, Predicate, Record, Stream,
 
 type Requested = Option.Option<Parameters<InDesignText['change']>[0]>;
 
-const isElongated = ParagraphStyle.fields.kashida.schema.elongated;
+const isElongated = ParagraphStyle.Kashida.isAnyOf(['Tatweel', 'Stretched']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -27,7 +27,7 @@ const typesetting = Effect.fnUntraced(function* (root: HTMLElement) {
     );
     const elongation = Spectrum.picker(
         'Elongation',
-        Array.map(Struct.keys(ParagraphStyle.fields.kashida.schema.cases), (tag) => [tag, tag] as const),
+        Array.map(Struct.keys(ParagraphStyle.Kashida.cases), (tag) => [tag, tag] as const),
     );
     const width = Spectrum.picker<number>('Width', Record.toEntries(Struct.omit(TextSettings.kashidaWidths, ['None'])));
     const sets = Array.map(TextSettings.stylisticSets, (tag) => [tag, Spectrum.element('sp-checkbox', { textContent: tag })] as const);
@@ -85,8 +85,8 @@ const typesetting = Effect.fnUntraced(function* (root: HTMLElement) {
                         Option.map(Option.all([elongation.read(), width.read()]), ([tag, lower]) => ({
                             paragraph: {
                                 kashida: Match.value(tag).pipe(
-                                    Match.when('None', () => ParagraphStyle.fields.kashida.schema.cases.None.make({})),
-                                    Match.orElse((stretch) => ParagraphStyle.fields.kashida.schema.cases[stretch].make({ ...(isElongated(kashida) && Struct.omit(kashida, ['_tag'])), lower, upper: lower })),
+                                    Match.when('None', () => ParagraphStyle.Kashida.cases.None.make({})),
+                                    Match.orElse((stretch) => ParagraphStyle.Kashida.cases[stretch].make({ ...(isElongated(kashida) && Struct.omit(kashida, ['_tag'])), lower, upper: lower })),
                                 ),
                             },
                         })),
