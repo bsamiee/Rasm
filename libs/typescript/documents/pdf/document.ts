@@ -349,7 +349,9 @@ class Document {
                         rebuilt.delete(key);
                     });
                 });
-                removed.forEach(emptied);
+                removed.forEach((object) => {
+                    emptied(object);
+                });
             });
             const kept = StructureElement.relocate(tags, { page: (index) => Option.liftPredicate(order.indexOf(index), (at) => at >= 0), object: Function.identity });
             yield* Effect.forEach(Option.toArray(Option.liftPredicate(kept, Array.isReadonlyArrayNonEmpty)), (roots) => StructureElement.write(this, roots));

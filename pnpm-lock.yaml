@@ -5644,6 +5644,9 @@ importers:
 
   tests/libs/typescript/documents/pdf:
     devDependencies:
+      '@effect/platform-browser':
+        specifier: 'catalog:'
+        version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.2(effect@4.2.2(patch_hash=7f4dac840de0d7c635eec74813ac3cdb1cf7e323c73e33ed63bf9358ca3d1d5b))(redis@6.3.1(@opentelemetry/api@1.10.0))
@@ -5659,6 +5662,9 @@ importers:
       '@rasm/pdf':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/documents/pdf
+      '@rasm/testing':
+        specifier: workspace:*
+        version: link:../../../../support/typescript/testing
       '@rasm/vector':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/graphics/vector
