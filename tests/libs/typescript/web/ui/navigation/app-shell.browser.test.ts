@@ -17,15 +17,15 @@ import { AppShellCases } from '#/navigation/app-shell.cases';
 
 const Page = Route.union({ First: Route.make('/'), Slow: Route.make('/slow') });
 
-const Message = UiSchema.TaggedEnum({ Navigated: { page: Page }, Answered: {} });
+const Message = UiSchema.TaggedEnum({ Navigated: { page: Page }, Answered: {}, Hurried: {} });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const Album = Html.component({ name: 'Album', model: Schema.Struct({ page: Page, isWaiting: Schema.Boolean }), message: Message, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
-    init: () => ({ page: Page.First(), isWaiting: false }),
+const Album = Html.component({ name: 'Album', model: Schema.Struct({ page: Page, isWaiting: Schema.Boolean, isPatient: Schema.Boolean }), message: Message, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+    init: () => ({ page: Page.First(), isWaiting: false, isPatient: true }),
     subscriptions: ({ model }) => [Router.subscription(Page, model.page, (next) => Message.Navigated({ page: next })), model.isWaiting && Router.unsettled],
-    update: { Navigated: ($, { page: next }) => $.set({ page: next, isWaiting: next._tag === 'Slow' }), Answered: ($) => $.evolve({ isWaiting: false }) },
-    view: (h) => AppShell(h, { path: 'own', loadingDelay: '50 millis', header: h.a.attr('href', Page.Slow.href()).children('Slow'), main: h.button.on('click', Message.Answered()).children('Answer') }),
+    update: { Navigated: ($, { page: next }) => $.evolve({ page: () => next, isWaiting: next._tag === 'Slow' }), Answered: ($) => $.evolve({ isWaiting: false }), Hurried: ($) => $.evolve({ isPatient: false }) },
+    view: (h, { isPatient }) => AppShell(h, { path: 'own', loadingDelay: isPatient ? '1 hour' : '50 millis', header: h.a.attr('href', Page.Slow.href()).children('Slow'), main: [h.button.on('click', Message.Answered()).children('Answer'), h.button.on('click', Message.Hurried()).children('Hurry')] }),
 });
 
 const openShell = (state: keyof typeof AppShellCases, width = 900, height = 700) => openCase(AppShellCases[state], { width, height, tag: 'div' });
@@ -226,12 +226,13 @@ it.live(
 );
 
 it.live(
-    'draws a line over a page that takes long to come, and takes it away once the page is there',
+    'draws a line over a page that takes longer than the page now says, and takes it away once the page is there',
     Effect.fnUntraced(
         function* () {
             const container = yield* attachElement('div');
             yield* BrowserHost.mountEffect(Album, {}, container, { head: false });
             const line = page.getByRole('progressbar', { name: 'Loading page' });
+            yield* click(page.getByRole('button', { name: 'Hurry' }));
             yield* click(page.getByRole('link', { name: 'Slow' }));
             yield* Effect.promise(() => expect.element(line).toBeInTheDocument());
             yield* click(page.getByRole('button', { name: 'Answer' }));

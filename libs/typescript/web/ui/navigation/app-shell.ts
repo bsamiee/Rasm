@@ -183,8 +183,8 @@ const followLoading = (delay: Duration.Duration) =>
         Stream.unwrap,
     );
 
-const Follow = Mount.makeStream('AppShellFollow', { args: { path: Props.fields.path, loadingDelay: Props.fields.loadingDelay } }, (node: HTMLElement, { path, loadingDelay }) =>
-    Stream.mergeAll([followLayout(node), followKeyboard(node), followScroll(node), followFocus(node), followPresses(node, path), followLoading(loadingDelay)], { concurrency: 'unbounded' }),
+const Follow = Mount.makeStream('AppShellFollow', { args: { path: Props.fields.path, loadingDelay: Props.fields.loadingDelay } }, (node: HTMLElement, _args, changes) =>
+    Stream.mergeAll([followLayout(node), followKeyboard(node), followScroll(node), followFocus(node), Stream.switchMap(changes, ({ path, loadingDelay }) => Stream.merge(followPresses(node, path), followLoading(loadingDelay)))], { concurrency: 'unbounded' }),
 );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
