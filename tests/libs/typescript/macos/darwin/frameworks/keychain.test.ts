@@ -24,7 +24,7 @@ const answering = Effect.fnUntraced(function* (response: Parameters<CoreFoundati
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(Layer.effect(Keychain, Keychain.make).pipe(Layer.provideMerge(Layer.effect(CoreFoundation, CoreFoundation.make)), Layer.provideMerge(Layer.effect(Ffi, Ffi.make))))('Keychain', (suite) => {
+layer(Layer.mergeAll(Keychain.layer, CoreFoundation.layer, Ffi.layer))('Keychain', (suite) => {
     suite.effect.each([
         { name: 'a generic password type equal to a key algorithm as a type', raw: { class: 'genp', type: 42, labl: 'account metadata', unmapped: false }, expected: { kSecClass: 'kSecClassGenericPassword', kSecAttrType: 42, kSecAttrLabel: 'account metadata', unmapped: false } },
         { name: 'a key type as its algorithm', raw: { class: 'keys', type: '42', kcls: 0, labl: 'public metadata' }, expected: { kSecClass: 'kSecClassKey', kSecAttrKeyType: 'kSecAttrKeyTypeRSA', kSecAttrKeyClass: 'kSecAttrKeyClassPublic', kSecAttrLabel: 'public metadata' } },

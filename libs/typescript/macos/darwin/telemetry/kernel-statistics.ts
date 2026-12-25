@@ -9,7 +9,7 @@ import { sdk } from '#/sdk';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const KernelStatistics = Effect.gen(function* () {
+const make = Effect.gen(function* () {
     const [{ ffi, functions, symbols, checkErrno, checkMach }, processes] = yield* Effect.all([Ffi, Processes]);
     const { CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_SYSTEM, IFMIB_IFCOUNT, IFMIB_IFDATA, IFDATA_GENERAL, IFF_UP, IFF_RUNNING, HOST_VM_INFO64, HOST_VM_INFO64_COUNT } = sdk.constants;
     const { ifmibdata, vm_statistics64 } = sdk.structs;
@@ -64,7 +64,9 @@ const KernelStatistics = Effect.gen(function* () {
             Effect.map(([info, descriptors, usage]) => ({ threads: info.pti_threadnum, virtual: info.pti_virtual_size, descriptors, disk: { [DISK_IO_DIRECTION_VALUE_READ]: usage.ri_diskio_bytesread, [DISK_IO_DIRECTION_VALUE_WRITE]: usage.ri_diskio_byteswritten } })),
         ),
     };
-}).pipe(Layer.effect(SystemStatistics));
+});
+
+const KernelStatistics = { layer: Layer.effect(SystemStatistics, make).pipe(Layer.provide([Processes.layer, Ffi.layer])) };
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -8,7 +8,7 @@ import { isSea } from 'node:sea';
 import { getSystemErrorMap } from 'node:util';
 import { Format } from '@rasm/format/format';
 import { systemError } from '@rasm/process/posix/errno';
-import { Context, Effect, Function, Match, Option, PlatformError, Record, Struct, UndefinedOr } from 'effect';
+import { Context, Effect, Function, Layer, Match, Option, PlatformError, Record, Struct, UndefinedOr } from 'effect';
 import { sdk } from '#/sdk';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -102,6 +102,7 @@ class Ffi extends Context.Service<Ffi>()('@rasm/darwin/ffi', {
         };
     }),
 }) {
+    static readonly layer = Layer.effect(this, this.make);
     static readonly scopedStack = Effect.acquireDisposable(Effect.sync(() => new DisposableStack()));
     static readonly decodeStruct =
         <Fields extends Record.ReadonlyRecord<string, Field>>(fields: Fields) =>

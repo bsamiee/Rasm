@@ -3,7 +3,7 @@ import { constants } from 'node:os';
 import { dirname, extname, isAbsolute, join } from 'node:path';
 import process from 'node:process';
 import { Format } from '@rasm/format/format';
-import { Array, ConfigProvider, Context, Duration, Effect, Exit, FileSystem, flow, Function, Match, Option, PlatformError, Predicate, Record, Result, Schema, String, Struct } from 'effect';
+import { Array, ConfigProvider, Context, Duration, Effect, Exit, FileSystem, Function, Layer, Match, Option, PlatformError, Predicate, Record, Result, Schema, String, Struct, flow } from 'effect';
 import { Host } from 'effect/net';
 import { Ffi } from '#/ffi';
 import { CoreFoundation } from '#/frameworks/core-foundation';
@@ -168,7 +168,10 @@ class Launchd extends Context.Service<Launchd>()('@rasm/darwin/launchd', {
             }),
         };
     }),
-}) {}
+}) {
+    static readonly layerNoDeps = Layer.effect(this, this.make);
+    static readonly layer = this.layerNoDeps.pipe(Layer.provide([CoreFoundation.layer, Ffi.layer]));
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

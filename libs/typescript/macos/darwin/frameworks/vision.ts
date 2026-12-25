@@ -3,7 +3,7 @@ import { Locale } from '@rasm/format/locale';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Quad } from '@rasm/vector/primitives/quad';
-import { Context, type Duration, Effect, Match, Option, PlatformError, Predicate, Record, Result, Schema, SchemaTransformation, Semaphore, Stream } from 'effect';
+import { Context, type Duration, Effect, Layer, Match, Option, PlatformError, Predicate, Record, Result, Schema, SchemaTransformation, Semaphore, Stream } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Ffi } from '#/ffi';
 import { CoreFoundation } from '#/frameworks/core-foundation';
@@ -154,7 +154,10 @@ class Vision extends Context.Service<Vision>()('@rasm/darwin/frameworks/vision',
             recognizeDocument: recognize({ method: 'recognizeDocument', start: functions.darwin_vision_document_start, requestSchema: DocumentRequest, successSchema: DocumentSuccess }),
         };
     }),
-}) {}
+}) {
+    static readonly layerNoDeps = Layer.effect(this, this.make);
+    static readonly layer = this.layerNoDeps.pipe(Layer.provide([CoreFoundation.layer, Notifications.layer, Ffi.layer, SecureRandom.layerWebCrypto]));
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

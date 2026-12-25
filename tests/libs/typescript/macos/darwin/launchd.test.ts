@@ -55,7 +55,7 @@ const activated =
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(Layer.effect(CoreFoundation, CoreFoundation.make).pipe(Layer.provideMerge(Layer.effect(Ffi, Ffi.make))))('Launchd', (suite) => {
+layer(Layer.mergeAll(CoreFoundation.layer, Ffi.layer))('Launchd', (suite) => {
     suite.effect(
         'reads the enclosing bundle job that runs its executable',
         Effect.fnUntraced(function* () {

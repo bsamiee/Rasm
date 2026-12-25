@@ -57,7 +57,7 @@ const connected = Effect.gen(function* () {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(Layer.effect(Notifications, Notifications.make).pipe(Layer.provideMerge(Layer.effect(Ffi, Ffi.make))))('Notifications', (suite) => {
+layer(Layer.mergeAll(Notifications.layer, Ffi.layer))('Notifications', (suite) => {
     suite.effect(
         'reads back all 64 bits of a state it sets',
         Effect.fnUntraced(function* () {

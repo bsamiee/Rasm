@@ -1,4 +1,4 @@
-import { Array, Context, Effect, Function, Match, Option, Predicate, Record, Result, UndefinedOr } from 'effect';
+import { Array, Context, Effect, Function, Layer, Match, Option, Predicate, Record, Result, UndefinedOr } from 'effect';
 import { Ffi } from '#/ffi';
 import { CoreFoundation } from '#/frameworks/core-foundation';
 import { sdk } from '#/sdk';
@@ -81,7 +81,10 @@ class Keychain extends Context.Service<Keychain>()('@rasm/darwin/frameworks/keyc
                 ),
         };
     }),
-}) {}
+}) {
+    static readonly layerNoDeps = Layer.effect(this, this.make);
+    static readonly layer = this.layerNoDeps.pipe(Layer.provide([CoreFoundation.layer, Ffi.layer]));
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -1,9 +1,5 @@
-import { Ffi } from '@rasm/darwin/ffi';
-import { CoreFoundation } from '@rasm/darwin/frameworks/core-foundation';
 import { Host } from '@rasm/darwin/host';
 import { Launchd } from '@rasm/darwin/launchd';
-import { Notifications } from '@rasm/darwin/notifications';
-import { Processes } from '@rasm/darwin/processes';
 import { KernelStatistics } from '@rasm/darwin/telemetry/kernel-statistics';
 import { UnifiedLog } from '@rasm/darwin/telemetry/unified-log';
 import { AutomationClient } from '@rasm/macos-automation/client';
@@ -34,11 +30,7 @@ const bind = <P, A, E, R>(run: (given: P) => Effect.Effect<A, E, R | ServerHandl
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const darwin = Layer.mergeAll(Layer.effect(Launchd, Launchd.make), Layer.effect(Host, Host.make), UnifiedLog, KernelStatistics).pipe(
-    Layer.provide(Layer.effect(Processes, Processes.make)),
-    Layer.provide([Layer.effect(CoreFoundation, CoreFoundation.make), Layer.effect(Notifications, Notifications.make), SecureRandom.layerWebCrypto]),
-    Layer.provide(Layer.effect(Ffi, Ffi.make)),
-);
+const darwin = Layer.mergeAll(Launchd.layer, Host.layer, UnifiedLog.layer, KernelStatistics.layer);
 const clipboard = Effect.fnUntraced(function* () {
     const [
         client,

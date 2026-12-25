@@ -3,9 +3,6 @@ import { constants } from 'node:os';
 import { assert, layer, vi } from '@effect/vitest';
 import { assertInstanceOf, assertTrue } from '@effect/vitest/utils';
 import { Ffi } from '@rasm/darwin/ffi';
-import { CoreFoundation } from '@rasm/darwin/frameworks/core-foundation';
-import { Notifications } from '@rasm/darwin/notifications';
-import { Processes } from '@rasm/darwin/processes';
 import { sdk } from '@rasm/darwin/sdk';
 import { KernelStatistics } from '@rasm/darwin/telemetry/kernel-statistics';
 import { SystemStatistics } from '@rasm/telemetry/metrics/system-statistics.node';
@@ -19,7 +16,7 @@ const { ifmibdata, proc_fdinfo, proc_taskinfo, rusage_info_v6, vm_statistics64 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(KernelStatistics.pipe(Layer.provideMerge(Layer.effect(Processes, Processes.make)), Layer.provide(Layer.mergeAll(Layer.effect(CoreFoundation, CoreFoundation.make), Layer.mock(Notifications, {}))), Layer.provideMerge(Layer.effect(Ffi, Ffi.make))))('KernelStatistics', (suite) => {
+layer(Layer.mergeAll(KernelStatistics.layer, Ffi.layer))('KernelStatistics', (suite) => {
     suite.effect.each([
         { name: 'internal pages less purgeable, with wired and compressed ones', internal: 27, purgeable: 6, wired: 11, compressed: 5, used: 151_552n },
         { name: 'wired and compressed pages when more are purgeable than internal', internal: 4, purgeable: 10, wired: 3, compressed: 2, used: 20_480n },
@@ -56,7 +53,7 @@ layer(KernelStatistics.pipe(Layer.provideMerge(Layer.effect(Processes, Processes
             vi.spyOn(symbols, 'mach_task_self_').mockReturnValue(ffi.getRawPointer(TASK));
             vi.spyOn(functions, 'mach_host_self').mockReturnValue(2563);
             const returned = vi.spyOn(functions, 'mach_port_deallocate').mockReturnValue(0);
-            yield* KernelStatistics.pipe(Layer.fresh, Layer.build, Effect.scoped);
+            yield* KernelStatistics.layer.pipe(Layer.fresh, Layer.build, Effect.scoped);
             assert.deepStrictEqual(returned.mock.calls, [[259, 2563]]);
         }),
     );
