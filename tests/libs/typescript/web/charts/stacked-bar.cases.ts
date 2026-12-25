@@ -16,7 +16,7 @@ const Sales = Schema.Array(Schema.Struct({ month: Schema.String, channel: Schema
 
 const figures = { Jan: [3200, 1800, 900], Feb: [4100, 2600, 1200], Mar: [5800, 4900, 4000], Apr: [5100, 4300, 2200], May: [6400, 5200, 3100], Jun: [7000, 6100, 3900] };
 
-const rowsOf = (months: readonly string[]) => Object.values(figures).flatMap((amounts, month) => amounts.map((revenue, index) => ({ month: months[month] ?? '', channel: (['Desktop', 'Mobile', 'Partner'] as const)[index] ?? 'Partner', revenue })));
+const rowsOf = (months: readonly string[]) => months.flatMap((month, at) => (Object.values(figures)[at % 6] ?? []).map((revenue, index) => ({ month, channel: (['Desktop', 'Mobile', 'Partner'] as const)[index] ?? 'Partner', revenue })));
 
 const sales = rowsOf(Object.keys(figures));
 
@@ -42,6 +42,7 @@ const StackedBarCases = Case.make(examplePage('StackedBar', Sales, StackedBarCha
     elsewhere: { props: { data: sales, label: 'Revenue by channel', inspected: { value: 'Jul' } } },
     empty: { props: { data: [], label: 'Revenue by channel' } },
     pending: { props: { data: [], label: 'Revenue by channel', pending: true } },
+    zoomed: { props: { data: rowsOf(Object.keys(figures).flatMap((month) => [1, 2, 3, 4].map((week) => `${month} ${week}`))), label: 'Revenue by week', zoom: 'x' as const } },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

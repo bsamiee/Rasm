@@ -283,6 +283,34 @@ it.effect(
     }),
 );
 
+it.effect(
+    'closes a kept reading on Escape from anywhere and on a press outside, and on no press inside',
+    Effect.fnUntraced(function* () {
+        const { act, container, keys, middle, press, tooltips } = yield* drawChart(StackedBarCases.sales);
+        const away = yield* attachElement('button', { textContent: 'Elsewhere' });
+        const legend = yield* Effect.fromNullishOr(container.querySelector('[part~=Chart-legend] button'));
+        const keep = Effect.andThen(
+            press(middle('Mar'), 120),
+            Effect.sync(() => {
+                assert.isNotNull(tooltips()[0]);
+            }),
+        );
+        const close = {
+            press: act(() => userEvent.click(away)),
+            escape: Effect.andThen(
+                act(() => userEvent.unhover(document.body)),
+                keys('{Escape}'),
+            ),
+        };
+        yield* keep;
+        yield* act(() => userEvent.click(legend));
+        assert.isNotNull(tooltips()[0]);
+        const closed = yield* Effect.forEach(Object.values(close), (leave) => Effect.andThen(Effect.andThen(keep, leave), Effect.sync(tooltips)));
+
+        assert.deepStrictEqual(closed, [[null], [null]]);
+    }),
+);
+
 // --- [INTERVALS]
 
 it.effect(
@@ -333,13 +361,12 @@ it.effect(
         surface.focus();
         const closer = yield* press('+');
         const moved = yield* press('{Shift>}{ArrowRight}{/Shift}');
-        const farther = yield* press('-');
 
         assert.isAbove(closer.length, 0);
         assert.approximately(moved.length, closer.length, 0.01);
         assert.approximately(moved.middle - closer.middle, closer.length / 2, 0.01);
-        assert.approximately(farther.length, 2 * closer.length, 0.01);
-        assert.approximately(farther.middle, moved.middle, 0.01);
+        yield* press('-');
+        assert.strictEqual(told(), 'Zoomed');
     }),
 );
 

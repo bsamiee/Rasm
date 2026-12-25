@@ -310,10 +310,11 @@ const compileScene = <D, X extends ChartValue, Y extends ChartValue>(
     source: ChartDefinition<D, X, Y>,
     { width, height, font = FONT }: { readonly width: number; readonly height: number; readonly font?: typeof FONT },
     { format, theme, direction, markBudget }: (typeof ChartProvider.Environment)['Type'],
-    { hidden = [], live = false }: { readonly hidden?: readonly string[]; readonly live?: boolean } = {},
+    { hidden = [], live = false, over }: { readonly hidden?: readonly string[]; readonly live?: boolean; readonly over?: (scales: StaticChartDefinition['scales']) => StaticChartDefinition['scales'] } = {},
 ) => {
     const defaultTheme = { ...defaultChartTheme, foreground: theme.foreground, muted: theme.muted, grid: theme.grid, background: 'transparent', palette: theme.categorical };
-    const definition = isResponsiveChartDefinition(source) ? { ...source, ...source.chart({ width, height, defaultTheme }) } : source;
+    const stated = isResponsiveChartDefinition(source) ? { ...source, ...source.chart({ width, height, defaultTheme }) } : source;
+    const definition = over === undefined ? stated : { ...stated, clip: true, scales: over(stated.scales) };
     const { text, zone } = reader(format);
     const { leading, measureText } = ruler(font);
     const initialized = definition.marks.map((mark, markIndex) => placeMark(mark, definition).initialize({ markIndex }));

@@ -21,7 +21,7 @@ const british = new Intl.Locale('en-GB');
 
 const formatOf = Function.memoize((locales: Intl.Locale) => Record.map({ utc: 'UTC', newYork: 'America/New_York', tehran: 'Asia/Tehran' }, (timeZone) => new Format({ locales, dateTimeFormat: { timeZone } })));
 
-const examplePage = <Data extends object, D, X extends ChartValue, Y extends ChartValue>(name: string, data: Schema.Codec<Data, unknown>, Drawn: ReturnType<typeof chart<Data, D, X, Y>>, windowed?: (rows: Data, interval: typeof ChartInspection.Interval.Type) => Data) => {
+const examplePage = <Data extends object, D, X extends ChartValue, Y extends ChartValue>(name: string, data: Schema.Codec<Data, unknown>, Drawn: ReturnType<typeof chart<Data, D, X, Y>>) => {
     const Message = UiSchema.TaggedEnum({
         Supplied: { data, told: Schema.optionalKey(Schema.String) },
         Read: { value: Schema.optionalKey(ChartInspection.Target.fields.value), told: Schema.String },
@@ -40,7 +40,9 @@ const examplePage = <Data extends object, D, X extends ChartValue, Y extends Cha
             theme: Schema.optionalKey(ChartTheme),
             markBudget: Schema.optionalKey(Schema.Int),
             transition: Schema.optionalKey(Transition),
-            brush: Schema.optionalKey(Schema.Literals(['x', 'y', 'xy'])),
+            brush: Schema.optionalKey(ChartInspection.Axes),
+            zoom: Schema.optionalKey(ChartInspection.Axes),
+            window: Schema.optionalKey(ChartInspection.Interval),
             paused: Schema.optionalKey(Schema.Boolean),
             pending: Schema.optionalKey(Schema.Boolean),
             twin: Schema.optionalKey(Schema.Boolean),
@@ -61,13 +63,14 @@ const examplePage = <Data extends object, D, X extends ChartValue, Y extends Cha
                 Told: ({ told }) => $.set({ ...$.model, told }),
             }),
         view: (h, { supplied, inspected, selection, hidden, told }) => {
-            const { data: rows, label, description, locale = british, zone = 'utc', theme, markBudget, transition, brush, paused, pending, twin = false, inspected: shared, switches = false, step } = h.props;
+            const { data: rows, label, description, locale = british, zone = 'utc', theme, markBudget, transition, brush, zoom, window, paused, pending, twin = false, inspected: shared, switches = false, step } = h.props;
             const draw = (key: string) =>
                 Drawn(h, {
                     key,
                     props: {
                         data: supplied ?? rows,
-                        ...(windowed !== undefined && { zoom: { axes: 'x', ...(step !== undefined && { step }) } }),
+                        ...(zoom !== undefined && { zoom: { axes: zoom, ...(step !== undefined && { step }) } }),
+                        ...(window !== undefined && { window }),
                         label: twin ? `${label} ${key}` : label,
                         ...(description !== undefined && { description }),
                         ...(brush !== undefined && { brush, selection }),
@@ -85,7 +88,7 @@ const examplePage = <Data extends object, D, X extends ChartValue, Y extends Cha
                                 Paused: ({ paused: stopped }) => Message.Told({ told: stopped ? 'Paused' : 'Resumed' }),
                                 Toggled: ({ series }) => (switches ? Message.Switched({ series }) : Message.Told({ told: `Toggled ${series}` })),
                                 Brushed: ({ interval }) => Message.Selected({ interval, told: `Brushed ${(interval.x ?? []).map(String).join(' to ')}` }),
-                                Zoomed: ({ interval }) => (windowed === undefined ? Message.Told({ told: 'Zoomed' }) : Message.Supplied({ data: windowed(supplied ?? rows, interval), told: `Zoomed ${(interval.x ?? []).map(String).join(' to ')}` })),
+                                Zoomed: ({ interval, settled }) => Message.Told({ told: `${settled ? 'Zoomed' : 'Zooms'} ${(interval.x ?? []).map(String).join(' to ')}`.trim() }),
                             }),
                         ),
                     view: (parts) => parts.figure(h),

@@ -103,6 +103,27 @@
 
     [part~='Spectrogram-canvas'] { display: block; inline-size: 100%; block-size: 10em; cursor: crosshair; border-radius: var(--chart-corner-inner); transition: --chart-ramp 1ms; }
 
+    [part~='Chart-control'][data-pans][data-moving] { cursor: grabbing; }
+
+    [part~='Chart-magnifiers'] {
+        display: flex;
+        gap: var(--chart-gap-narrow);
+        justify-self: end;
+
+        > button {
+            min-inline-size: 1.5rem;
+            min-block-size: 1.5rem;
+            padding: 0;
+            font: inherit;
+            color: var(--color-neutral-text, inherit);
+            background: var(--color-elevated, Canvas);
+            border: 1px solid var(--color-separator-strong, currentcolor);
+            border-radius: var(--chart-corner-inner);
+
+            &:disabled { color: var(--color-disabled, GrayText); }
+        }
+    }
+
     [part~='Chart-selection'] { fill: var(--color-accent-fill, Highlight); fill-opacity: 0.12; stroke: var(--color-accent-fill, Highlight); }
 
     [part~='Chart-legend'] {
