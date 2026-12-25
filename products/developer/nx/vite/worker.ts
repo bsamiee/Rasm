@@ -27,7 +27,7 @@ const enter = (defaultNodeEnv: 'production' | 'development', environment: NodeJS
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 const handle = Effect.fnUntraced(function* ({ entry, environment, outDir }: { readonly entry: string; readonly environment: NodeJS.ProcessEnv; readonly outDir?: string }) {
-    const require: (specifier: 'vite') => { readonly resolveConfig: typeof resolveConfig; readonly resolveEnvPrefix: typeof resolveEnvPrefix } = createRequire(entry);
+    const require: (specifier: 'vite') => { readonly resolveConfig: (...args: [...Parameters<typeof resolveConfig>, patchConfig?: undefined, patchPlugins?: (plugins: Plugin[]) => void]) => ReturnType<typeof resolveConfig>; readonly resolveEnvPrefix: typeof resolveEnvPrefix } = createRequire(entry);
     const vite = yield* Effect.try({ try: () => require('vite'), catch: fail('resolves no vite package') });
     const serves = MutableRef.make(false);
     const capture = {

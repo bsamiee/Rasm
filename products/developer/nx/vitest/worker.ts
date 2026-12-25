@@ -20,7 +20,7 @@ const resolutionError = (cause: unknown) => new Cause.UnknownError(cause, Error.
 const handle = Effect.fnUntraced(function* ({ entry }: { readonly entry: string }) {
     Object.assign(process.env, { NODE_ENV: process.env['NODE_ENV'] ?? 'test', TEST: 'true', VITEST: 'true' });
     const folder = dirname(entry);
-    const require: { (specifier: 'vite'): typeof Vite; (specifier: 'vitest/node'): { readonly resolveConfig: typeof resolveConfig }; (specifier: 'vitest/config'): { readonly configDefaults: typeof configDefaults } } = createRequire(entry);
+    const require: { (specifier: 'vite'): { readonly resolveConfig: (...args: [...Parameters<typeof Vite.resolveConfig>, patchConfig?: undefined, patchPlugins?: (plugins: Vite.Plugin[]) => void]) => ReturnType<typeof Vite.resolveConfig> }; (specifier: 'vitest/node'): { readonly resolveConfig: typeof resolveConfig }; (specifier: 'vitest/config'): { readonly configDefaults: typeof configDefaults } } = createRequire(entry);
     const resolveVitest = Effect.tryPromise({
         try: () =>
             retryOnRequireEsmRace(() =>
