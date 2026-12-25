@@ -35,8 +35,7 @@ public import System
         let instance: ProcessInstance
         let user: (effective: uid_t, real: uid_t)
         let terminal: dev_t
-        let isZombie: Bool
-        let isExiting: Bool
+        let hasEnded: Bool
     }
 
     public let pid: pid_t
@@ -78,9 +77,9 @@ extension ProcessInstance {
 
     public static func current() throws(Errno) -> Self { try Self(of: getpid()) }
 
-    private static func record(of pid: pid_t, includingZombie: Bool = false) throws(Errno) -> Record {
+    private static func record(of pid: pid_t, includingEnded: Bool = false) throws(Errno) -> Record {
         switch try entry(of: pid) {
-        case let record? where record.instance.pid > 0 && (includingZombie || !record.isZombie): record
+        case let record? where record.instance.pid > 0 && (includingEnded || !record.hasEnded): record
         default: throw .noSuchProcess
         }
     }
@@ -92,10 +91,9 @@ extension ProcessInstance {
     }
 
     private func requireLive() throws(Errno) {
-        let record = try Self.record(of: pid)
-        switch record.isExiting {
-        case false where record.instance == self: ()
-        default: throw .noSuchProcess
+        switch try Self.record(of: pid).instance == self {
+        case true: ()
+        case false: throw .noSuchProcess
         }
     }
 
@@ -116,8 +114,8 @@ extension ProcessInstance {
 
     public func presence() throws(Errno) -> Presence {
         do throws(Errno) {
-            let record = try Self.record(of: pid, includingZombie: true)
-            return record.instance != self ? .replaced : record.isZombie ? .zombie : .living
+            let record = try Self.record(of: pid, includingEnded: true)
+            return record.instance != self ? .replaced : record.hasEnded ? .zombie : .living
         } catch where error == .noSuchProcess { return .gone }
     }
 
@@ -176,7 +174,7 @@ extension ProcessInstance {
             reaper.cancel()
         }
         defer { reaper.activate() }
-        return (try record(of: pid, includingZombie: true).instance, exit)
+        return (try record(of: pid, includingEnded: true).instance, exit)
     }
 
     private static func withCStringArray<Value>(_ strings: [String], _ body: (UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) throws(Errno) -> Value) throws(Errno) -> Value {
@@ -234,7 +232,7 @@ extension ProcessInstance {
     }
 
     private static func records(_ selector: Int32, _ id: Int32 = 0) throws(Errno) -> [Record] {
-        try unsafe entries(selector, id).map { (entry: kinfo_proc) -> Record in unsafe Record(entry) }.filter { record in !record.isZombie }
+        try unsafe entries(selector, id).map { (entry: kinfo_proc) -> Record in unsafe Record(entry) }.filter { record in !record.hasEnded }
     }
 
     private static func entries(_ selector: Int32, _ id: Int32) throws(Errno) -> [kinfo_proc] {
@@ -437,16 +435,14 @@ extension ProcessInstance {
 extension ProcessInstance.Record {
     fileprivate init(_ process: proc_bsdinfo) {
         self.init(
-            instance: ProcessInstance(process), user: (process.pbi_uid, process.pbi_ruid), terminal: dev_t(bitPattern: process.e_tdev), isZombie: Int32(process.pbi_status) == SZOMB,
-            isExiting: process.pbi_flags & UInt32(PROC_FLAG_INEXIT) != 0)
+            instance: ProcessInstance(process), user: (process.pbi_uid, process.pbi_ruid), terminal: dev_t(bitPattern: process.e_tdev), hasEnded: Int32(process.pbi_status) == SZOMB || process.pbi_flags & UInt32(PROC_FLAG_INEXIT) != 0)
     }
 
     fileprivate init(_ entry: kinfo_proc) {
         let (process, session) = unsafe (entry.kp_proc, entry.kp_eproc)
         let started = unsafe UInt64(process.p_starttime.tv_sec) * USEC_PER_SEC + UInt64(process.p_starttime.tv_usec)
         unsafe self.init(
-            instance: ProcessInstance(pid: process.p_pid, started: started), user: (session.e_ucred.cr_uid, session.e_pcred.p_ruid), terminal: session.e_tdev, isZombie: Int32(process.p_stat) == SZOMB,
-            isExiting: process.p_flag & P_WEXIT != 0)
+            instance: ProcessInstance(pid: process.p_pid, started: started), user: (session.e_ucred.cr_uid, session.e_pcred.p_ruid), terminal: session.e_tdev, hasEnded: Int32(process.p_stat) == SZOMB || process.p_flag & P_WEXIT != 0)
     }
 }
 
