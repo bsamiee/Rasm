@@ -1,9 +1,10 @@
 import { Session } from '@rasm/web-hosting/auth/session';
 import { AppearancePreference } from '@rasm/web-ui/appearance/preference';
 import { Icon } from '@rasm/web-ui/display/icon';
+import { LocaleProvider } from '@rasm/web-ui/localization';
 import { AppShell } from '@rasm/web-ui/navigation/app-shell';
 import { SkipLink } from '@rasm/web-ui/navigation/skip-link';
-import { OverlayDialog } from '@rasm/web-ui/overlay/dialog';
+import { OverlayDialog } from '@rasm/web-ui/overlays/dialog';
 import { Array, Effect, Match, Option, Record, Schema, UndefinedOr } from 'effect';
 import { Command, Component, Head, Renderer, Router, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand, HtmlHead } from 'effect/ui/html';
@@ -23,6 +24,8 @@ import { WorkIndex } from '#/site/work-index';
 
 const LARGE_CARD_WIDTH = 1200;
 
+const slots = ['first', 'second'] as const;
+
 const work = SiteRoute.Work();
 const topHref = `${SiteRoute.print(work)}#top`;
 const workHref = `${SiteRoute.print(work)}#work`;
@@ -33,7 +36,7 @@ const focusOpener = HtmlCommand.Focus.make({ ref: OpenerRef, options: { preventS
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const { project, composition } = SiteRoute.routes.Work.search;
+const { project, composition, picture } = SiteRoute.routes.Work.search;
 
 const SiteProps = Schema.Struct({ origin: Schema.String, published: Portfolio.Document, route: SiteRoute, session: Session.State });
 
@@ -44,6 +47,7 @@ const SiteModel = Schema.Struct({
     preview: Schema.NullOr(Portfolio.Document),
     editor: Schema.Struct({ loaded: Schema.Boolean, attempt: Schema.Int }),
     overviewed: Schema.NullOr(Portfolio.Entry.fields.id),
+    picture,
     pushed: Schema.Boolean,
 });
 
@@ -55,6 +59,8 @@ const SiteMessage = UiSchema.TaggedEnum({
     LeftEntry: { rested: project },
     SelectedComposition: { project: Portfolio.Entry.fields.id, composition },
     OpenedOverview: { project: Portfolio.Entry.fields.id, composition },
+    OpenedPicture: { project, composition, slot: Schema.Int },
+    OpenedHero: {},
     OpenedEditor: {},
     RetriedEditor: {},
     ClosedLayer: {},
@@ -75,16 +81,21 @@ const select = (selections: (typeof SiteModel.Type)['selections'], route: typeof
 };
 
 const layerOf = (route: typeof SiteRoute.Type) => {
-    const { project: entry, overview, edit } = searched(route);
-    return { editing: edit !== undefined, overviewed: overview === undefined ? null : (entry ?? null) };
+    const { project: entry, overview, edit, picture: named } = searched(route);
+    const overviewed = overview === undefined ? null : (entry ?? null);
+    const viewed = named === 'hero' || entry !== undefined ? named : undefined;
+    return { editing: edit !== undefined, overviewed, picture: viewed, open: edit !== undefined || overviewed !== null || viewed !== undefined };
 };
+
+const slotOf = (viewed: (typeof SiteModel.Type)['picture']) =>
+    Array.findFirstIndex(slots, (slot) => slot === viewed).pipe(Option.getOrUndefined);
 
 const showLayer = (model: typeof SiteModel.Type, route: typeof SiteRoute.Type) => {
-    const { editing, overviewed } = layerOf(route);
-    return { editor: { ...model.editor, loaded: model.editor.loaded || editing }, overviewed: overviewed ?? model.overviewed, pushed: model.pushed && (editing || overviewed !== null) };
+    const { editing, overviewed, picture: viewed, open } = layerOf(route);
+    return { editor: { ...model.editor, loaded: model.editor.loaded || editing }, overviewed: overviewed ?? model.overviewed, picture: viewed, pushed: model.pushed && open };
 };
 
-const closeLayer = ({ pushed }: typeof SiteModel.Type) => (pushed ? Router.Back.make() : Router.patchSearch(SiteRoute, work, { edit: undefined, overview: undefined })).pipe(Command.asNoop);
+const closeLayer = ({ pushed }: typeof SiteModel.Type) => (pushed ? Router.Back.make() : Router.patchSearch(SiteRoute, work, { edit: undefined, overview: undefined, picture: undefined })).pipe(Command.asNoop);
 
 const committed = <A>(read: () => A) =>
     Effect.map(
@@ -140,20 +151,20 @@ const describe = (portfolio: Portfolio, route: typeof SiteRoute.Type, origin: st
             const title = Labels.joinDetails(entry === undefined ? [site, 'Architecture'] : [Portfolio.Entry.label(entry), site]);
             const description = entry?.description ?? introduction;
             const address = new URL(SiteRoute.Work.href({ search: { project: entry?.id } }), origin).href;
-            const [picture] = [...Array.fromNullishOr(entry?.cover), ...(entry?.compositions.flatMap(({ items }) => items) ?? []), ...Array.fromNullishOr(portfolio.hero)].flatMap(card);
+            const [shown] = [...Array.fromNullishOr(entry?.cover), ...(entry?.compositions.flatMap(({ items }) => items) ?? []), ...Array.fromNullishOr(portfolio.hero)].flatMap(card);
             const shared: Record.ReadonlyRecord<string, string> = {
                 'og:type': 'website',
                 'og:site_name': site,
                 'og:title': title,
                 'og:description': description,
                 'og:url': address,
-                ...(picture !== undefined && { 'og:image': new URL(picture.href, origin).href, 'og:image:width': `${picture.width}`, 'og:image:height': `${picture.height}`, 'og:image:alt': picture.alt }),
+                ...(shown !== undefined && { 'og:image': new URL(shown.href, origin).href, 'og:image:width': `${shown.width}`, 'og:image:height': `${shown.height}`, 'og:image:alt': shown.alt }),
             };
             return [
                 Head.title(title),
                 HtmlHead.meta({ name: 'description', content: description }),
                 HtmlHead.link({ rel: 'canonical', href: address }),
-                HtmlHead.meta({ name: 'twitter:card', content: picture === undefined ? 'summary' : 'summary_large_image' }),
+                HtmlHead.meta({ name: 'twitter:card', content: shown === undefined ? 'summary' : 'summary_large_image' }),
                 ...Record.collect(shared, (property, content) => HtmlHead.meta({ property, content })),
             ];
         },
@@ -166,8 +177,8 @@ const LazyAppearanceChoice = Component.lazy('AppearanceChoice', () => import('#/
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Site = Html.component({ name: 'Site', props: SiteProps, model: SiteModel, message: SiteMessage }).make({
-    init: ($) => $.set({ route: $.props.route, selections: select({}, $.props.route), revised: null, preview: null, editor: { loaded: false, attempt: 0 }, overviewed: null, pushed: false }).run(Arrive.make({ route: $.props.route })),
+const Site = Html.component({ name: 'Site', props: SiteProps, model: SiteModel, message: SiteMessage, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+    init: ($) => $.set({ route: $.props.route, selections: select({}, $.props.route), revised: null, preview: null, editor: { loaded: false, attempt: 0 }, overviewed: null, picture: undefined, pushed: false }).run(Arrive.make({ route: $.props.route })),
     head: ({ model, props }) => describe(activeDocument(model, props).portfolio, model.route, props.origin),
     subscriptions: ({ model }) => [Router.subscription(SiteRoute, model.route, (route, { hash }) => SiteMessage.Navigated({ route, hash }))],
     update: {
@@ -185,12 +196,13 @@ const Site = Html.component({ name: 'Site', props: SiteProps, model: SiteModel, 
         PickedEntry: ($, { href }) => $.run(Router.Retry.make({ attempt: { _tag: 'Navigate', href, replace: false, scroll: false } }).pipe(Command.asNoop)),
         RestedEntry: ($, { rested }) => {
             const { project: current } = searched($.model.route);
-            const { editing, overviewed } = layerOf($.model.route);
-            return editing || overviewed !== null ? $.model : $.run(Rest.make({ current, rested }));
+            return layerOf($.model.route).open ? $.model : $.run(Rest.make({ current, rested }));
         },
         LeftEntry: ($, { rested }) => $.run(Router.replace(SiteRoute, SiteRoute.Work({ search: { project: rested, composition: UndefinedOr.map(rested, (id) => $.model.selections[id]) } }), { scroll: false }).pipe(Command.asNoop)),
         SelectedComposition: ($, { project: entry, composition: chosen }) => $.run(Router.patchSearch(SiteRoute, work, { project: entry, composition: chosen, overview: undefined }, { history: layerOf($.model.route).overviewed === null ? 'push' : 'replace' }).pipe(Command.asNoop)),
         OpenedOverview: ($, { project: entry, composition: chosen }) => $.evolve({ pushed: true }).run(Router.patchSearch(SiteRoute, work, { project: entry, composition: chosen, overview: 'true' }, { history: 'push' }).pipe(Command.asNoop)),
+        OpenedPicture: ($, { slot, ...shown }) => $.evolve({ pushed: true }).run(Router.patchSearch(SiteRoute, work, { ...shown, picture: slots[slot] }, { history: 'push' }).pipe(Command.asNoop)),
+        OpenedHero: ($) => $.evolve({ pushed: true }).run(Router.patchSearch(SiteRoute, work, { picture: 'hero' }, { history: 'push' }).pipe(Command.asNoop)),
         OpenedEditor: ($) => $.evolve({ pushed: true }).run(focusOpener, Router.patchSearch(SiteRoute, work, { edit: 'true' }, { history: 'push' }).pipe(Command.asNoop)),
         RetriedEditor: ($) => $.evolve({ editor: { loaded: true, attempt: $.model.editor.attempt + 1 } }),
         ClosedLayer: ($) => $.evolve({ pushed: false }).run(closeLayer($.model)),
@@ -235,9 +247,12 @@ const Site = Html.component({ name: 'Site', props: SiteProps, model: SiteModel, 
                                                     result._tag === 'Failure'
                                                         ? OverlayDialog(h, {
                                                               key: 'editor-error-dialog',
-                                                              props: { open: editing, id: popupId, title: 'Editor failed to open', description: 'Published portfolio is unaffected' },
-                                                              onEmit: { RequestedClose: () => SiteMessage.ClosedLayer(), Settled: () => undefined },
-                                                              slots: { body: MediaStatus.retry(h, { attempt: model.editor.attempt, onRetry: SiteMessage.RetriedEditor() }) },
+                                                              open: editing,
+                                                              id: popupId,
+                                                              title: 'Editor failed to open',
+                                                              description: 'Published portfolio is unaffected',
+                                                              onOpen: () => SiteMessage.ClosedLayer(),
+                                                              children: () => MediaStatus.retry(h, { attempt: model.editor.attempt, onRetry: SiteMessage.RetriedEditor() }),
                                                           })
                                                         : h.output.class('chapter-empty').attr('data-surface', 'canvas').children('Opening editor…'),
                                             }),
@@ -288,7 +303,7 @@ const Site = Html.component({ name: 'Site', props: SiteProps, model: SiteModel, 
                                         : h.div
                                               .class('hero-media')
                                               .attr('data-center', '')
-                                              .children(PlacementFigure(h, { key: `hero-${portfolio.hero.asset.id}`, props: { active: true, placement: portfolio.hero, presentation: 'expandable', priority: true } })),
+                                              .children(PlacementFigure(h, { key: `hero-${portfolio.hero.asset.id}`, props: { active: true, placement: portfolio.hero, presentation: 'expandable', priority: true, open: model.picture === 'hero' }, onEmit: { RequestedOpen: () => SiteMessage.OpenedHero(), RequestedClose: () => SiteMessage.ClosedLayer() } })),
                                 ),
                                 workSection.attr('data-populated', hasEntries ? '' : undefined).children(
                                     h.div(
@@ -300,8 +315,8 @@ const Site = Html.component({ name: 'Site', props: SiteProps, model: SiteModel, 
                                     portfolio.entries.map((entry) =>
                                         Chapter(h, {
                                             key: entry.id,
-                                            props: { entry, selected: model.selections[entry.id], overview: model.overviewed === entry.id ? sheet : 'idle' },
-                                            onEmit: { SelectedComposition: SiteMessage.SelectedComposition, OpenedOverview: SiteMessage.OpenedOverview, ClosedOverview: () => SiteMessage.ClosedLayer() },
+                                            props: { entry, selected: model.selections[entry.id], overview: model.overviewed === entry.id ? sheet : 'idle', slot: active === entry.id ? slotOf(model.picture) : undefined },
+                                            onEmit: { SelectedComposition: SiteMessage.SelectedComposition, OpenedOverview: SiteMessage.OpenedOverview, OpenedPicture: SiteMessage.OpenedPicture, ClosedLayer: () => SiteMessage.ClosedLayer() },
                                             fallback: () =>
                                                 h.section
                                                     .class('chapter')

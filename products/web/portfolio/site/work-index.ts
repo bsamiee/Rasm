@@ -1,5 +1,5 @@
-import { SectionNav } from '@rasm/web-ui/navigation/section-nav';
-import { Array, Option, UndefinedOr } from 'effect';
+import { NavigationList } from '@rasm/web-ui/navigation/list';
+import { Array, UndefinedOr } from 'effect';
 import type { Html } from 'effect/ui/html';
 import { Labels } from '#/model/labels';
 import { Portfolio } from '#/model/portfolio';
@@ -25,12 +25,7 @@ const WorkIndex = <Msg>(
                 h.a.class('eyebrow', 'hint').attr('href', options.workHref).children('Index'),
                 Array.match(options.entries, {
                     onEmpty: () => h.a.class('quiet-link').attr('href', options.workHref).children('Selected work'),
-                    onNonEmpty: (entries) =>
-                        SectionNav(h, {
-                            key: 'sections',
-                            props: { sections: Array.map(entries, (entry) => ({ id: SiteRoute.anchor(entry), label: Portfolio.Entry.label(entry), href: options.href(entry) })), orientation: 'vertical' },
-                            onEmit: { Navigated: ({ id }) => options.onRest(entries.find((entry) => Option.contains(id, SiteRoute.anchor(entry)))?.id) },
-                        }),
+                    onNonEmpty: (entries) => NavigationList(h, { label: 'Projects', links: Array.map(entries, (entry) => ({ label: Portfolio.Entry.label(entry), href: options.href(entry) })), onCurrent: (section) => options.onRest(entries.find((entry) => SiteRoute.anchor(entry) === section)?.id) }),
                 }),
             ),
         Array.isReadonlyArrayNonEmpty(options.entries)

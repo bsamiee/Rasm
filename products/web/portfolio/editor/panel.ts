@@ -1,11 +1,12 @@
 import '#/editor/panel.css';
 import { Session } from '@rasm/web-hosting/auth/session';
 import { Icon } from '@rasm/web-ui/display/icon';
-import { FormField } from '@rasm/web-ui/form/field';
 import { LocaleProvider } from '@rasm/web-ui/localization';
-import { OverlayDialog } from '@rasm/web-ui/overlay/dialog';
-import { Overlay } from '@rasm/web-ui/overlay/host';
-import { Array, Layer, Match, Optic, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { InputField } from '@rasm/web-ui/input/field';
+import { Overlay } from '@rasm/web-ui/overlay';
+import { OverlayDrawer } from '@rasm/web-ui/overlays/drawer';
+import { Question } from '@rasm/web-ui/overlays/question';
+import { Array, Match, Optic, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { SecureRandom } from 'effect/crypto';
 import { Command, Component, type Renderer, Router, Subscription, UiSchema, type View } from 'effect/ui';
 import { Html, HtmlCommand, HtmlSubscription } from 'effect/ui/html';
@@ -39,7 +40,7 @@ const EntryRowRef = Html.ref('EditorEntryRow', 'button');
 const HeadingRef = Html.ref('EditorHeading', 'h3');
 const EntryRef = Html.ref('EditorEntry', 'div');
 const ComposingRef = Html.ref('EditorComposing', 'div');
-const focusTitle = FormField.Focus.make({ ref: EntryRef, path: ['title'] });
+const focusTitle = InputField.Focus.make({ within: EntryRef, path: ['title'] });
 const FormRef = Html.ref('EditorForm', 'form');
 const HeroHeadingRef = Html.ref('EditorHeroHeading', 'h3');
 const FilesRef = Html.ref('EditorFiles', 'div');
@@ -90,7 +91,7 @@ const ConfirmedAction = UiSchema.TaggedEnum(confirmedCases);
 
 const EditorMessage = UiSchema.TaggedEnum({
     ...confirmedCases,
-    Confirming: { prompt: Overlay.Confirm.args, action: ConfirmedAction },
+    Confirming: { prompt: Schema.Struct({ title: Schema.String, description: Schema.String }), action: ConfirmedAction },
     OpenedDialog: {},
     RequestedClose: {},
     RetriedLoad: {},
@@ -139,7 +140,7 @@ const EditorMessage = UiSchema.TaggedEnum({
     RemovedUpload: { id: Asset.Id },
     ClearedCompletedUploads: {},
     ReceivedUploadEvent: { id: Asset.Id, event: UploadFile.Event },
-    LocatedField: { path: FormField.Path, snapshot: Schema.toType(Portfolio) },
+    LocatedField: { path: Schema.Array(Schema.PropertyKey), snapshot: Schema.toType(Portfolio) },
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -228,7 +229,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
             EditorState.DraftLoad.guards.Loaded($.model.document) && $.model.busy === null
                 ? $.evolve({ busy: 'saving' as const, pendingPublish: false, saveError: null }).run(saveDraftCommand({ ...Struct.pick($.model.document.draft, ['portfolio', 'assets', 'revision']), publish: $.model.pendingPublish && !$.model.uploads.some(EditorState.isPendingUpload) }))
                 : $.model,
-        Confirming: ($, { prompt, action }) => $.run(Overlay.Confirm.make(prompt).pipe(Command.map((accepted) => (accepted ? action : Component.noop)))),
+        Confirming: ($, { prompt, action }) => $.run(Question.command({ ...prompt, answers: [{ label: 'Keep' }, { label: prompt.title, tone: 'danger', message: action }] })),
         ConfirmedReplaceDraft: ($, { revision }) => (EditorState.DraftLoad.guards.Loaded($.model.document) && $.model.busy === null ? $.evolve({ busy: 'saving' as const, saveError: null }).run(saveDraftCommand({ ...Struct.pick($.model.document.draft, ['portfolio', 'assets']), revision, publish: false })) : $.model),
         ConfirmedReloadDraft: ($) => ($.model.busy !== null || $.model.uploads.some(EditorState.isPendingUpload) ? $.model : $.evolve({ busy: 'reloading' as const, reloadError: null }).run(Command.map(EditorState.LoadDraft.make({}), (outcome) => EditorMessage.CompletedReloadDraft({ outcome })))),
         CompletedSaveDraft: ($, { outcome }) =>
@@ -400,7 +401,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
                         uploadDestination: EditorState.UploadDestination.cases.Entry.make({ id: found.id }),
                     }).run(composition ? focusControl(ComposingRef) : fallback),
                 onUndefined: () =>
-                    first === 'entries' ? $.evolve({ tab: 'entries' as const, workspace: EditorState.Workspace.cases.Entries.make({ last: null }) }).run(focusControl(CreateRef)) : $.evolve({ tab: 'profile' as const }).run(first === 'hero' ? focusControl(HeroHeadingRef) : FormField.Focus.make({ ref: FormRef, path })),
+                    first === 'entries' ? $.evolve({ tab: 'entries' as const, workspace: EditorState.Workspace.cases.Entries.make({ last: null }) }).run(focusControl(CreateRef)) : $.evolve({ tab: 'profile' as const }).run(first === 'hero' ? focusControl(HeroHeadingRef) : InputField.Focus.make({ within: FormRef, path })),
             });
         },
     },
@@ -431,25 +432,23 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
             }),
             draft.portfolio.entries.length === 0 ? h.p.class('panel-empty', 'hint').children('Create a project or study to add files') : undefined,
         ];
-        return OverlayDialog(h, {
+        return OverlayDrawer(h, {
             key: 'editor-dialog',
-            props: {
-                open,
-                id: popupId,
-                title: 'Portfolio editor',
-                presentation: 'sheet',
-                surface: 'glass',
-                ...(model.busy !== null && { refusal: ({ saving: 'Close once the draft saves', reloading: 'Close once the latest draft loads', deleting: 'Close once the file is deleted' } satisfies Record<NonNullable<(typeof EditorModel.Type)['busy']>, string>)[model.busy] }),
-                ...EditorState.DraftLoad.match(model.document, { Loading: () => ({ description: 'Loading draft…' }), Failed: () => ({ description: 'Draft failed to load' }), Loaded: () => ({}) }),
-            },
-            onEmit: { RequestedClose: () => EditorMessage.RequestedClose(), Settled: () => undefined },
-            slots: {
-                body: h.div
+            open,
+            id: popupId,
+            title: 'Portfolio editor',
+            side: 'end',
+            variant: 'glass',
+            blocked: model.busy === null ? undefined : ({ saving: 'Close once the draft saves', reloading: 'Close once the latest draft loads', deleting: 'Close once the file is deleted' } satisfies Record<NonNullable<(typeof EditorModel.Type)['busy']>, string>)[model.busy],
+            description: EditorState.DraftLoad.match(model.document, { Loading: () => 'Loading draft…', Failed: () => 'Draft failed to load', Loaded: () => undefined }),
+            onOpen: () => EditorMessage.RequestedClose(),
+            children: () =>
+                h.div
                     .class('editor')
                     .attr('data-scroll', '')
                     .onMount(EditorState.KeepEdits({ draft: EditorState.DraftLoad.guards.Loaded(model.document) ? model.document.draft : null }))
                     .children(
-                        Overlay.Host(h, { key: 'overlay' }),
+                        Overlay(h, { key: 'overlay' }),
                         EditorState.DraftLoad.match(model.document, {
                             Loading: () => undefined,
                             Failed: ({ error }) =>
@@ -673,12 +672,11 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
                             ],
                         }),
                     ),
-            },
         });
     },
 });
 
-const EditorPanel = Component.provide(Panel, [Layer.effectContext(Overlay.make), UploadFile.layer]);
+const EditorPanel = Component.provide(Panel, [Question.layer, UploadFile.layer]);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

@@ -39,7 +39,7 @@
 /* --- [STATES] ----------------------------------------------------------------------- */
 
 @layer states {
-    [data-overflow-hidden] { display: none; }
+    :is([hidden]:not([hidden='until-found']), [data-overflow-hidden]) { display: none; }
 
     :where([part]:is(button:not([role='checkbox'], [role='radio'], [role='switch']), a, summary, [role='option'], [role^='menuitem'], [role='tab'], [role='treeitem'])) {
         cursor: var(--part-cursor, default);

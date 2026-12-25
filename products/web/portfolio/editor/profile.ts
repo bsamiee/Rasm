@@ -1,9 +1,9 @@
 import { Session } from '@rasm/web-hosting/auth/session';
 import { ErrorSummary } from '@rasm/web-ui/form/error-summary';
-import { FormField } from '@rasm/web-ui/form/field';
+import { InputText } from '@rasm/web-ui/input/text';
+import type { Localized } from '@rasm/web-ui/localization';
 import { Option, Record, type SchemaIssue } from 'effect';
 import type { Renderer } from 'effect/ui';
-import type { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
 import { PlacementFields } from '#/editor/placement-fields';
 import type { EditorState } from '#/editor/state';
@@ -14,15 +14,15 @@ import type { Portfolio } from '#/model/portfolio';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const profileFields = { name: { label: 'Display name', placeholder: 'Name or studio' }, introduction: { label: 'Introduction', placeholder: 'Optional', type: 'textarea' }, email: { label: 'Public contact email', placeholder: 'Optional', type: 'email' } } as const satisfies Record.ReadonlyRecord<
+const profileFields = { name: { label: 'Display name', placeholder: 'Name or studio' }, introduction: { label: 'Introduction', placeholder: 'Optional', rows: 3 }, email: { label: 'Public contact email', placeholder: 'Optional', type: 'email' } } as const satisfies Record.ReadonlyRecord<
     typeof EditorState.ProfileField.Type,
-    { readonly label: string; readonly placeholder: string; readonly type?: string }
+    { readonly label: string; readonly placeholder: string; readonly type?: 'email'; readonly rows?: number }
 >;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const Profile = <Msg>(
-    h: Html.H<Msg>,
+    h: Localized<Msg>,
     options: {
         readonly portfolio: Portfolio;
         readonly assets: typeof Asset.Library.Service;
@@ -38,7 +38,7 @@ const Profile = <Msg>(
     return [
         ...Record.collect(profileFields, (name, row) => {
             const path = [name];
-            return FormField(h, { key: `profile-${name}`, props: { ...row, name, path, value: portfolio[name] ?? '', errors: Option.match(issue, { onNone: () => [], onSome: (current) => ErrorSummary.at(current, path) }) }, onEmit: { Edited: ({ value }) => onField(name, value), Left: () => undefined } });
+            return InputText(h, { key: `profile-${name}`, ...row, name, path, value: portfolio[name] ?? '', errors: Option.match(issue, { onNone: () => [], onSome: (current) => ErrorSummary.at(current, path) }), onUpdate: (value) => onField(name, value) });
         }),
         h.h3.ref(heroHeadingRef).attr('tabindex', '-1').children('Hero'),
         portfolio.hero === undefined

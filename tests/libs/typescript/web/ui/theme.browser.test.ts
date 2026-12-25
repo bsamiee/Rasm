@@ -55,6 +55,20 @@ it.effect(
     }),
 );
 
+it.effect(
+    'keeps a hidden part out of the page, whatever its part lays out',
+    Effect.fnUntraced(function* () {
+        yield* attachTheme({});
+        const at = yield* attachMarkup("<section part='stack' hidden></section><section part='card' hidden></section><button part='button' hidden></button><i part='group'></i>");
+
+        assert.deepStrictEqual(
+            ['stack', 'card', 'button'].map((part) => getComputedStyle(at(part)).display),
+            ['none', 'none', 'none'],
+        );
+        assert.notStrictEqual(getComputedStyle(at('group')).display, 'none');
+    }),
+);
+
 // --- [PAINT]
 
 it.effect(

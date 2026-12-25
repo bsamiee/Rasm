@@ -4543,6 +4543,9 @@ importers:
       '@rasm/telemetry':
         specifier: workspace:*
         version: link:../../../libs/typescript/observability/telemetry
+      '@rasm/vector':
+        specifier: workspace:*
+        version: link:../../../libs/typescript/graphics/vector
       '@rasm/web-hosting':
         specifier: workspace:*
         version: link:../../../libs/typescript/web/hosting

@@ -1,10 +1,10 @@
 import { Reorderable } from '@rasm/web-ui/collection/reorderable';
 import { Icon } from '@rasm/web-ui/display/icon';
-import { Choice } from '@rasm/web-ui/form/choice';
-import { FormField } from '@rasm/web-ui/form/field';
-import type { Overlay } from '@rasm/web-ui/overlay/host';
+import { InputChoice } from '@rasm/web-ui/input/choice';
+import type { Localized } from '@rasm/web-ui/localization';
+import { InputText } from '@rasm/web-ui/input/text';
 import { Schema, Struct } from 'effect';
-import type { Command, Renderer } from 'effect/ui';
+import type { Renderer } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
 import { ArrowDown, ArrowUp, Check, GripVertical } from 'lucide';
@@ -20,8 +20,6 @@ const removeConfirmation = Labels.confirm('Remove entry');
 
 const EntryList = Reorderable.of({ item: Schema.toType(Portfolio.Entry), key: Struct.get('id'), label: Portfolio.Entry.label });
 
-const KindChoice = Choice.of(Portfolio.Entry.fields.kind);
-
 const Entries = {
     List: <Msg>(
         h: Html.H<Msg>,
@@ -32,7 +30,7 @@ const Entries = {
             readonly isLocked: (keys: ReadonlySet<string>) => boolean;
             readonly onSelect: (id: (typeof Portfolio.Entry)['Type']['id']) => Msg;
             readonly onReorder: (entries: readonly (typeof Portfolio.Entry)['Type'][]) => Msg;
-            readonly onRemove: (prompt: Command.ArgsOf<typeof Overlay.Confirm.args>, keys: readonly string[]) => Msg;
+            readonly onRemove: (prompt: ReturnType<typeof Labels.confirm>, keys: readonly string[]) => Msg;
         },
     ) => {
         const { entries, last, rowRef, isLocked, onSelect, onReorder, onRemove } = options;
@@ -82,7 +80,7 @@ const Entries = {
         });
     },
     Fields: <Msg>(
-        h: Html.H<Msg>,
+        h: Localized<Msg>,
         options: {
             readonly entry: (typeof Portfolio.Entry)['Type'];
             readonly detailsOpen: boolean;
@@ -93,7 +91,7 @@ const Entries = {
         },
     ) => {
         const { entry, detailsOpen, onToggleDetails, onField, onKind, onClearCover } = options;
-        const textField = (key: Exclude<typeof EditorState.EntryField.Type, 'description'>, label: string) => FormField(h, { key: `entry-${entry.id}-${key}`, props: { label, value: entry[key] ?? '', path: [key] }, onEmit: { Edited: ({ value }) => onField(key, value), Left: () => undefined } });
+        const textField = (key: Exclude<typeof EditorState.EntryField.Type, 'description'>, label: string) => InputText(h, { key: `entry-${entry.id}-${key}`, label, value: entry[key] ?? '', path: [key], onUpdate: (value) => onField(key, value) });
         return h.details
             .class('entry-details')
             .attr('open', detailsOpen ? '' : undefined)
@@ -103,12 +101,12 @@ const Entries = {
                 h.div
                     .attr('data-stack', '')
                     .children(
-                        h.div.class('field-pair').children(textField('title', 'Title'), KindChoice(h, { key: `entry-${entry.id}-kind`, props: { label: 'Entry type', value: entry.kind, options: Labels.literalOptions(Portfolio.Entry.fields.kind.literals) }, onEmit: { Changed: ({ value }) => onKind(value) } })),
+                        h.div.class('field-pair').children(textField('title', 'Title'), InputChoice(h, { key: `entry-${entry.id}-kind`, label: 'Entry type', value: entry.kind, options: Labels.literalOptions(Portfolio.Entry.fields.kind.literals), onCommit: onKind })),
                         h.div
                             .attr('data-stack', '')
                             .children(
                                 h.div.class('field-pair').children(textField('year', 'Year'), textField('location', 'Location')),
-                                FormField(h, { key: `entry-${entry.id}-description`, props: { label: 'Description', type: 'textarea', value: entry.description ?? '' }, onEmit: { Edited: ({ value }) => onField('description', value), Left: () => undefined } }),
+                                InputText(h, { key: `entry-${entry.id}-description`, label: 'Description', rows: 3, value: entry.description ?? '', path: ['description'], onUpdate: (value) => onField('description', value) }),
                                 h.div.class('field-pair').children(textField('role', 'Role'), textField('credits', 'Credits')),
                             ),
                         entry.cover === undefined ? undefined : h.div.attr('data-row', 'between').children(h.span.class('eyebrow', 'caption').children(Labels.joinDetails(['Cover', entry.cover.asset.name])), Button(h, { onPress: onClearCover }).class('button', 'button-ghost').children('Clear cover')),

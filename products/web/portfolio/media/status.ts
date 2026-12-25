@@ -7,13 +7,13 @@ import { Asset } from '#/model/asset';
 const MediaStatus = {
     loading: <Msg>(h: Html.H<Msg>) => h.output.class('media-loading', 'meta').attr('data-center', '').children('Loading…'),
     retry: <Msg>(h: Html.H<Msg>, { attempt, onRetry }: { readonly attempt: number; readonly onRetry: Msg }) => (attempt === 0 ? Button(h, { onPress: onRetry }).class('button').children('Retry') : h.a.class('button').attrs({ href: '', rel: 'external' }).children('Load page again')),
-    failure: <Msg>(h: Html.H<Msg>, { asset, message, onRetry }: { readonly asset: typeof Asset.Type; readonly message: string; readonly onRetry?: Msg | undefined }) =>
+    failure: <Msg>(h: Html.H<Msg>, { asset, message, attempt = 0, onRetry }: { readonly asset: typeof Asset.Type; readonly message: string; readonly attempt?: number; readonly onRetry?: Msg | undefined }) =>
         h.output
             .class('media-failure', 'caption')
             .attr('data-stack', 'xs')
             .children(
                 h.span(message),
-                onRetry === undefined ? undefined : Button(h, { onPress: onRetry }).class('button', 'button-outline').children('Retry'),
+                onRetry === undefined ? undefined : MediaStatus.retry(h, { attempt, onRetry }).class('button-outline'),
                 h.a
                     .class('quiet-link')
                     .attrs({ href: Asset.href(asset), rel: 'noreferrer', target: '_blank' })

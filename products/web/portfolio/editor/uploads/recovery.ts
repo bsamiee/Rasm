@@ -1,6 +1,5 @@
-import type { Overlay } from '@rasm/web-ui/overlay/host';
+
 import { Array, Struct } from 'effect';
-import type { Command } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
 import { RequestAlert } from '#/editor/request-alert';
@@ -26,7 +25,7 @@ const UploadRecovery = <Msg>(
         readonly discardError: typeof EditorState.DiscardUploadOutcome.cases.Failed.Type | null;
         readonly queued: readonly (typeof EditorState.UploadItem.Type)[];
         readonly onRefresh: Msg;
-        readonly onDiscard: (prompt: Command.ArgsOf<typeof Overlay.Confirm.args>, upload: typeof Api.IncompleteUpload.Type) => Msg;
+        readonly onDiscard: (prompt: ReturnType<typeof Labels.confirm>, upload: typeof Api.IncompleteUpload.Type) => Msg;
     },
 ) => {
     const { recovery, discarding, discardError, queued, onRefresh, onDiscard } = options;

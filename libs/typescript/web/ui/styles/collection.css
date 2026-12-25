@@ -1,9 +1,9 @@
 /* --- [COMPONENTS] ------------------------------------------------------------------- */
 
 @layer components {
-    :is([role='menu'], [role='listbox']) { padding: var(--space-3xs); }
+    [role='listbox'] { padding: var(--space-3xs); }
 
-    :is([role='menuitem'], [role='option']) {
+    [role='option'] {
         display: flex;
         gap: var(--space-xs);
         align-items: center;
@@ -15,8 +15,6 @@
 
         &[data-tone='danger'] { color: var(--color-danger-text); }
     }
-
-    [data-menu-label] { flex: 1 1 auto; min-inline-size: 0; }
 
     [role='option'] > [id] + [id] { display: block; color: var(--color-muted); }
 

@@ -82,7 +82,7 @@ it('tells a reader without scripts what each address holds, in its status, title
 ).forEach(({ link, from }) =>
     it(`shows the composition of ${link}`, async ({ page }) => {
         await page.goto(from);
-        await expect(page.getByRole('region', { name: 'Harbour Library compositions' }).locator('[data-carousel-slide]:not([inert])')).toHaveAttribute('aria-label', '5 of 10');
+        await expect(page.getByRole('region', { name: 'Harbour Library compositions' }).locator('[data-slide]:not([inert])')).toHaveAttribute('aria-label', '5 of 10');
         await expect(page).toHaveURL(`/?project=${projects.harbour}&composition=${compositions.fifth}`);
     }),
 );
@@ -90,7 +90,7 @@ it('tells a reader without scripts what each address holds, in its status, title
 it('goes back, forward and over a reload to the place and composition of each address', ENGINES, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     const carousel = page.getByRole('region', { name: 'Harbour Library compositions' });
-    const shown = carousel.locator('[data-carousel-slide]:not([inert])');
+    const shown = carousel.locator('[data-slide]:not([inert])');
     await page.goto('/');
     await index(page).getByRole('link', { name: 'Harbour Library' }).click();
     await expect(page.getByRole('heading', { name: 'Harbour Library' })).toBeFocused();
@@ -261,9 +261,53 @@ it('loads the contact sheet again on Retry, and offers the whole page once that 
     const failure = page.getByRole('alert');
     await page.getByRole('region', { name: 'Harbour Library compositions' }).getByRole('button', { name: 'Overview' }).click();
     await expect(failure).toContainText('Contact sheet failed to load');
+    await page.goBack();
+    await expect(failure).toBeHidden();
+    await page.goForward();
     await failure.getByRole('button', { name: 'Retry' }).click();
     await expect(failure.getByRole('link', { name: 'Load page again' })).toBeVisible();
     await page.unroute(chunk);
     await failure.getByRole('link', { name: 'Load page again' }).click();
     await expect(page.getByRole('dialog', { name: 'Contact sheet' })).toBeVisible();
+});
+
+it('closes an open picture on Back, opens it from its address, and takes it out of the address when it closes', { tag: ['@engines', '@webkit'] }, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto('/');
+    await page.goto(`/?project=${projects.quay}`);
+    const sheet = page.getByRole('dialog', { name: 'drawing-set.pdf' });
+    const opener = page.getByRole('button', { name: 'Expand drawing-set.pdf · Sheet 1 of 1' });
+    await opener.click();
+    await expect(sheet).toBeVisible();
+    await expect(page).toHaveURL(/picture=first/v);
+    await page.goBack();
+    await expect(sheet).toBeHidden();
+    await expect(opener).toBeFocused();
+    await expect(page).not.toHaveURL(/picture/v);
+
+    await opener.click();
+    await sheet.getByRole('button', { name: 'Close' }).click();
+    await expect(sheet).toBeHidden();
+    await page.goBack();
+    await expect(page).toHaveURL('/');
+
+    await page.goto('/?picture=hero');
+    const hero = page.getByRole('dialog', { name: 'reading-room.png' });
+    await expect(hero).toBeVisible();
+    await hero.getByRole('button', { name: 'Close' }).click();
+    await expect(hero).toBeHidden();
+    await expect(page).toHaveURL('/');
+});
+
+it('opens a picture in its viewer on Retry, after the script of the viewer failed to load once', ENGINES, async ({ page, problems }) => {
+    const chunk = /\/assets\/image-viewer-[^\/]+\.js/v;
+    problems.expect(chunk);
+    await page.goto('/');
+    await page.route(chunk, (route) => route.abort());
+    await page.getByRole('main').getByRole('button', { name: 'Expand reading-room.png' }).first().click();
+    const viewer = page.getByRole('dialog', { name: 'reading-room.png' });
+    await expect(viewer.getByText('Viewer failed to load')).toBeVisible();
+    await page.unroute(chunk);
+    await viewer.getByRole('button', { name: 'Retry' }).click();
+    await expect(viewer.getByRole('button', { name: 'Zoom in' })).toBeVisible();
 });

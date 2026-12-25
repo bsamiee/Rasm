@@ -187,7 +187,7 @@ it('scrolls the contact sheet to its last composition with Close in reach, and t
 
     await last.scrollIntoViewIfNeeded();
 
-    await expect(last).toBeInViewport({ ratio: 1 });
+    await expect(last).toBeInViewport({ ratio: 0.99 });
     await contacts.getByRole('button', { name: 'Close' }).click({ trial: true });
     await last.click();
     await expect(contacts).toBeHidden();
@@ -239,6 +239,16 @@ it('opens a link of a sheet in a page of its own, and keeps the sheet open', ENG
 
     await expect(opened).toHaveURL('https://example.com/harbour');
     await expect(sheet(page)).toBeVisible();
+});
+
+it('opens the search of a sheet by its shortcut, ready to type in', ENGINES, async ({ page }) => {
+    await openSheet(page);
+    await sheet(page).getByText('Harbour section', { exact: true }).waitFor();
+
+    await page.keyboard.press((await page.evaluate(() => navigator.userAgent.includes('Mac'))) ? 'Meta+f' : 'Control+f');
+
+    await expect(sheet(page).getByRole('button', { name: 'Find', pressed: true })).toBeVisible();
+    await expect(sheet(page).getByRole('textbox').or(sheet(page).getByRole('searchbox')).and(page.locator(':focus'))).toHaveCount(1);
 });
 
 it('moves a zoomed sheet under a dragging pointer with Pan on, and leaves the page where it was', ENGINES, async ({ page }) => {

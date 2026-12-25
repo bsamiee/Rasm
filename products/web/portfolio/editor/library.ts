@@ -1,9 +1,8 @@
 import { RovingFocus } from '@rasm/web-interaction/focus/roving';
-import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
+import { ActionMenu } from '@rasm/web-ui/actions/menu';
 import { Icon } from '@rasm/web-ui/display/icon';
-import type { Overlay } from '@rasm/web-ui/overlay/host';
-import { Array, Option, Record, Schema } from 'effect';
-import { type Command, Component, Mount, type Renderer } from 'effect/ui';
+import { Array, Option, Record } from 'effect';
+import { Component, Mount, type Renderer } from 'effect/ui';
 import type { Html } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
 import { FileText, Film } from 'lucide';
@@ -21,8 +20,6 @@ const deleteConfirmation = Labels.confirm('Delete file', 'Deletion is permanent'
 
 const summary = Asset.matchOrElse({ pdf: ({ size, pages }) => [Labels.format.bytes(size), Labels.format.count(pages.length, { one: 'sheet', other: 'sheets' })] }, ({ size }) => [Labels.format.bytes(size)]);
 
-const EntryMenu = ActionMenu.of(Schema.toType(Portfolio.Entry));
-
 const Library = <Msg>(
     h: Html.H<Msg>,
     options: {
@@ -35,7 +32,7 @@ const Library = <Msg>(
         readonly onChoose: (id: typeof Asset.Id.Type | null) => Msg;
         readonly onPlace: (entryId: (typeof Portfolio.Entry)['Type']['id'], assetId: typeof Asset.Id.Type) => Msg;
         readonly onUseHero: (placement: typeof Placement.Type) => Msg;
-        readonly onDelete: (prompt: Command.ArgsOf<typeof Overlay.Confirm.args>, id: typeof Asset.Id.Type) => Msg;
+        readonly onDelete: (prompt: ReturnType<typeof Labels.confirm>, id: typeof Asset.Id.Type) => Msg;
     },
 ) => {
     const { assets, portfolio, published, chosenId, filesRef, detailRef, onChoose, onPlace, onUseHero, onDelete } = options;
@@ -106,7 +103,7 @@ const Library = <Msg>(
                                     .children(PlacementFigure(h, { key: `detail-${asset.id}`, props: { active: true, placement, presentation: 'expandable' } })),
                                 h.div.attr('data-row', '').children(
                                     Array.isReadonlyArrayNonEmpty(portfolio.entries) &&
-                                        EntryMenu(h, { key: `add-entry-${asset.id}`, props: { label: 'Add to entry', items: Array.map(portfolio.entries, (entry) => ({ value: entry, label: Portfolio.Entry.label(entry) })) }, onEmit: { Picked: ({ value }) => onPlace(value.id, asset.id) } }),
+                                        ActionMenu(h, { key: `add-entry-${asset.id}`, label: 'Add to entry', trigger: h.button.class('button', 'button-outline').children('Add to entry'), actions: portfolio.entries.map((entry) => ({ id: entry.id, label: Portfolio.Entry.label(entry), message: onPlace(entry.id, asset.id) })) }),
                                     Button(h, { onPress: onUseHero(placement) })
                                         .class('button', 'button-ghost')
                                         .children('Use as hero'),

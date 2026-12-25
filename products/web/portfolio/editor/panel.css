@@ -15,7 +15,7 @@
 
         :where(& form > .quiet-link) { margin-block-start: var(--space-l); }
 
-        [data-overlay-anchor] > button { min-inline-size: 0; max-inline-size: 100%; text-align: start; overflow-wrap: anywhere; white-space: normal; }
+        [part~='Menu-trigger'] { min-inline-size: 0; max-inline-size: 100%; text-align: start; overflow-wrap: anywhere; white-space: normal; }
     }
 
     :is(.editor-failure, .placement-fields, .placement-poster, .library-detail) > .button { align-self: start; }
@@ -167,6 +167,7 @@
     }
 
     .library-file {
+        display: block;
         padding: var(--space-xs);
         cursor: pointer;
         border: var(--line);
@@ -239,6 +240,27 @@
 
             @media (forced-colors: active) { color: HighlightText; }
         }
+    }
+
+    .focal-picture {
+        position: relative;
+        inline-size: min(100%, 16rem * var(--media-ratio, 1));
+        aspect-ratio: var(--media-ratio, 1);
+        cursor: crosshair;
+
+        img { display: block; inline-size: 100%; block-size: 100%; }
+    }
+
+    .focal-marker {
+        position: absolute;
+        inset-block-start: calc(var(--focal-y, 50%) - var(--space-s) / 2);
+        inset-inline-start: calc(var(--focal-x, 50%) - var(--space-s) / 2);
+        inline-size: var(--space-s);
+        block-size: var(--space-s);
+        pointer-events: none;
+        border: 2px solid var(--accent-active);
+        border-radius: 50%;
+        box-shadow: 0 0 0 1px var(--color-canvas), inset 0 0 0 1px var(--color-canvas);
     }
 
     .slider { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2xs); min-inline-size: 0; font-size: var(--text--1); color: var(--color-muted); }

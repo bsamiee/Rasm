@@ -1,11 +1,10 @@
-import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
+import { ActionMenu } from '@rasm/web-ui/actions/menu';
 import { Reorderable } from '@rasm/web-ui/collection/reorderable';
 import { Icon } from '@rasm/web-ui/display/icon';
-import { Choice } from '@rasm/web-ui/form/choice';
-import type { Overlay } from '@rasm/web-ui/overlay/host';
+import { InputChoice } from '@rasm/web-ui/input/choice';
+import type { Localized } from '@rasm/web-ui/localization';
 import { Array, Option, Schema, Struct } from 'effect';
-import type { Command, Renderer } from 'effect/ui';
-import type { Html } from 'effect/ui/html';
+import type { Renderer } from 'effect/ui';
 import { Button } from 'effect/ui/kit';
 import { ArrowDown, ArrowUp, Check, GripVertical } from 'lucide';
 import { PlacementFields } from '#/editor/placement-fields';
@@ -23,14 +22,8 @@ const removeConfirmation = Labels.confirm('Remove composition');
 
 const CompositionList = Reorderable.of({ item: Schema.toType(Portfolio.Composition), key: Struct.get('id'), label: Portfolio.Composition.label });
 
-const PairMenu = ActionMenu.of(Schema.toType(Portfolio.Composition));
-
-const ScaleChoice = Choice.of(Portfolio.Composition.Scale);
-
-const AlignmentChoice = Choice.of(Portfolio.Composition.Alignment);
-
 const Compositions = <Msg>(
-    h: Html.H<Msg>,
+    h: Localized<Msg>,
     options: {
         readonly assets: typeof Asset.Library.Service;
         readonly entry: (typeof Portfolio.Entry)['Type'];
@@ -43,7 +36,7 @@ const Compositions = <Msg>(
         readonly onPlace: Msg;
         readonly onUnpair: (id: (typeof Portfolio.Composition)['Type']['id']) => Msg;
         readonly onUpdateCompositions: (next: readonly (typeof Portfolio.Composition)['Type'][]) => Msg;
-        readonly onRemove: (prompt: Command.ArgsOf<typeof Overlay.Confirm.args>, next: readonly (typeof Portfolio.Composition)['Type'][]) => Msg;
+        readonly onRemove: (prompt: ReturnType<typeof Labels.confirm>, next: readonly (typeof Portfolio.Composition)['Type'][]) => Msg;
         readonly onUseHero: (placement: typeof Placement.Type) => Msg;
         readonly onUseCover: (placement: typeof Placement.Type) => Msg;
     },
@@ -129,8 +122,8 @@ const Compositions = <Msg>(
                             h.div
                                 .class('field-pair')
                                 .children(
-                                    ScaleChoice(h, { key: `scale-${current.id}`, props: { label: 'Scale', value: current.scale, options: Labels.literalOptions(Portfolio.Composition.Scale.literals) }, onEmit: { Changed: ({ value }) => replaceItem(current.id, { ...current, scale: value }) } }),
-                                    AlignmentChoice(h, { key: `align-${current.id}`, props: { label: 'Alignment', value: current.align, options: Labels.literalOptions(Portfolio.Composition.Alignment.literals) }, onEmit: { Changed: ({ value }) => replaceItem(current.id, { ...current, align: value }) } }),
+                                    InputChoice(h, { key: `scale-${current.id}`, label: 'Scale', value: current.scale, options: Labels.literalOptions(Portfolio.Composition.Scale.literals), onCommit: (scale) => replaceItem(current.id, { ...current, scale }) }),
+                                    InputChoice(h, { key: `align-${current.id}`, label: 'Alignment', value: current.align, options: Labels.literalOptions(Portfolio.Composition.Alignment.literals), onCommit: (align) => replaceItem(current.id, { ...current, align }) }),
                                 ),
                             fields('first', first, (next) => (second === undefined ? [next] : [next, second])),
                             second === undefined ? undefined : fields('second', second, (next) => [first, next]),
@@ -139,10 +132,11 @@ const Compositions = <Msg>(
                                     ? Array.match(pairCandidates, {
                                           onEmpty: () => undefined,
                                           onNonEmpty: (pairs) =>
-                                              PairMenu(h, {
+                                              ActionMenu(h, {
                                                   key: `pair-${current.id}`,
-                                                  props: { label: 'Pair with', items: Array.map(pairs, (pair) => ({ value: pair, label: Placement.title(pair.items[0]) })) },
-                                                  onEmit: { Picked: ({ value }) => onUpdateCompositions(entry.compositions.flatMap((candidate) => (candidate.id === value.id ? [] : [candidate.id === current.id ? { ...candidate, items: [first, value.items[0]] as const } : candidate]))) },
+                                                  label: 'Pair with',
+                                                  trigger: h.button.class('button', 'button-outline').children('Pair with'),
+                                                  actions: pairs.map((pair) => ({ id: pair.id, label: Placement.title(pair.items[0]), message: onUpdateCompositions(entry.compositions.flatMap((candidate) => (candidate.id === pair.id ? [] : [candidate.id === current.id ? { ...candidate, items: [first, pair.items[0]] as const } : candidate]))) })),
                                               }),
                                       })
                                     : [

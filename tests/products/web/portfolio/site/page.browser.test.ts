@@ -49,3 +49,25 @@ it.effect(
         });
     }),
 );
+
+it.effect(
+    'shows the composition chosen in the contact sheet by arrow and Enter',
+    Effect.fnUntraced(function* () {
+        yield* Effect.promise(() => page.viewport(1280, 900));
+        yield* BrowserCase.mount(SiteCases.carouselControls, yield* attachElement('div'));
+        yield* Effect.promise(async () => {
+            await userEvent.click(page.getByRole('button', { name: 'Overview' }));
+
+            await expect.element(page.getByRole('option', { name: 'Composition 1' })).toHaveFocus();
+
+            await userEvent.keyboard('{ArrowRight}');
+
+            await expect.element(page.getByRole('option', { name: 'Composition 2' })).toHaveFocus();
+
+            await userEvent.keyboard('{Enter}');
+
+            await expect.element(page.getByRole('dialog', { name: 'Contact sheet' })).not.toBeInTheDocument();
+            await expect.element(page.getByRole('status').filter({ hasText: '2 of 2' })).toBeInTheDocument();
+        });
+    }),
+);

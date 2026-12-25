@@ -14,15 +14,4 @@
     }
 
     [data-viewport-toolbar] { display: inline-flex; gap: var(--space-3xs); align-items: center; }
-
-    [data-carousel-viewport] { display: flex; align-items: start; overflow-inline: auto; overflow-block: hidden; scroll-behavior: var(--motion-scroll); overscroll-behavior-inline: contain; scroll-snap-type: inline mandatory; scrollbar-width: none; }
-
-    [data-carousel-slide] {
-        flex: 0 0 100%;
-        min-inline-size: 0;
-        scroll-snap-align: start;
-        scroll-snap-stop: always;
-
-        &[inert] { contain: size; }
-    }
 }

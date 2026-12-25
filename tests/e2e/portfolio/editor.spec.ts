@@ -179,6 +179,28 @@ it('turns from the entries to the profile, each focal point thumb standing at it
     expect(Math.round(((held - least) / ((await across('Horizontal focal point')) - least)) * 100)).toBe(20);
 });
 
+it('moves the focal point to the place pressed on the photograph, and back when Escape ends a drag', ENGINES, async ({ owner }) => {
+    await edit(owner);
+    await editing(owner).getByRole('tab', { name: 'Profile and hero' }).click();
+    const photograph = editing(owner).getByRole('img', { name: 'reading-room.png' });
+    await photograph.scrollIntoViewIfNeeded();
+    const values = () => Promise.all(['Horizontal', 'Vertical'].map((direction) => editing(owner).getByRole('slider', { name: `${direction} focal point` }).inputValue()));
+    const { left, top, width, height } = await photograph.evaluate((element) => element.getBoundingClientRect());
+    const at = (across: number, down: number) => [Math.round(left + width * across), Math.round(top + height * down)] as const;
+
+    await owner.mouse.click(...at(0.25, 0.5));
+
+    await expect.poll(values).toStrictEqual(['25', '50']);
+    await owner.mouse.move(...at(0.5, 0.5));
+    await owner.mouse.down();
+    await owner.mouse.move(...at(0.75, 0.25));
+    await expect.poll(values).toStrictEqual(['75', '25']);
+    await owner.keyboard.press('Escape');
+    await expect.poll(values).toStrictEqual(['25', '50']);
+    await owner.mouse.up();
+    await expect(editing(owner)).toBeVisible();
+});
+
 (['light', 'dark'] as const)
     .flatMap((colorScheme) => ['Projects and studies', 'Files', 'Profile and hero'].map((tab) => ({ colorScheme, tab })))
     .forEach(({ colorScheme, tab }) =>

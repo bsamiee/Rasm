@@ -1,6 +1,7 @@
-import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
 import { Icon } from '@rasm/web-ui/display/icon';
-import { Array, Option, Record, Schema, Struct } from 'effect';
+import { InputSelect } from '@rasm/web-ui/input/select';
+import { LocaleProvider } from '@rasm/web-ui/localization';
+import { Array, Option, Record, Schema } from 'effect';
 import { Command, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Button, Checkbox, CheckboxGroup } from 'effect/ui/kit';
@@ -28,14 +29,12 @@ const readPlacements = ({ assets, assetId }: typeof PlaceFileProps.Type, order: 
     const file = Option.fromNullOr(assetId).pipe(Option.flatMap((id) => Record.get(assets, id)));
     const placements = Option.toArray(file).flatMap(Placement.fromAsset);
     const pages = placements.filter((placement) => placement.kind === 'pdf');
-    return { file, pages, placements: Array.isReadonlyArrayNonEmpty(pages) ? Array.getSomes(Array.map(order, (number) => Array.get(pages, Number(number) - 1))) : placements };
+    return { pages, placements: Array.isReadonlyArrayNonEmpty(pages) ? Array.getSomes(Array.map(order, (number) => Array.get(pages, Number(number) - 1))) : placements };
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const AssetMenu = ActionMenu.of(Asset);
-
-const PlaceFile = Html.component({ name: 'PlaceFile', props: PlaceFileProps, model: PlaceFileModel, message: PlaceFileMessage, events: PlaceFileEvents }).make({
+const PlaceFile = Html.component({ name: 'PlaceFile', props: PlaceFileProps, model: PlaceFileModel, message: PlaceFileMessage, events: PlaceFileEvents, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
     init: () => ({ order: [] }),
     update: {
         SelectedAsset: ($, { assetId }) => $.evolve({ order: [] }).emit(PlaceFileEvents.SelectedAsset({ assetId })),
@@ -45,16 +44,18 @@ const PlaceFile = Html.component({ name: 'PlaceFile', props: PlaceFileProps, mod
     },
     view: (h, model) => {
         const { assets } = h.props;
-        const { file, pages, placements } = readPlacements(h.props, model.order);
+        const { pages, placements } = readPlacements(h.props, model.order);
         const allValues = pages.map(({ page }) => `${page.number}`);
         const files = Record.values(assets);
         return h.div.attr('data-stack', '').children(
             pages.length > 0 ? h.p.class('hint').children('Select sheets in presentation order. Publishing any sheet makes whole PDF public') : undefined,
             Array.isReadonlyArrayNonEmpty(files) &&
-                AssetMenu(h, {
+                InputSelect(h, {
                     key: 'source-file',
-                    props: { label: Option.match(file, { onNone: () => 'Select', onSome: Struct.get('name') }), ariaLabel: 'Source file', items: Array.map(files, (asset) => ({ value: asset, label: asset.name })) },
-                    onEmit: { Picked: ({ value }) => PlaceFileMessage.SelectedAsset({ assetId: value.id }) },
+                    label: 'Source file',
+                    value: h.props.assetId,
+                    options: files.map(({ id, name }) => ({ value: id, label: name })),
+                    onCommit: (assetId) => PlaceFileMessage.SelectedAsset({ assetId }),
                 }),
             h.div.attr('data-row', 'between').children(
                 h.p.class('hint').children(Labels.joinDetails([Labels.format.count(placements.length, { other: 'selected' }), pages.length > 0 ? Labels.format.count(pages.length, { one: 'sheet', other: 'sheets' }) : undefined])),

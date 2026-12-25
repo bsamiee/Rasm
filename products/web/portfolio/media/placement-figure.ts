@@ -1,6 +1,7 @@
 import { TransitionPattern } from '@rasm/web-motion/transition-pattern';
 import { Icon } from '@rasm/web-ui/display/icon';
-import { OverlayDialog } from '@rasm/web-ui/overlay/dialog';
+import { LocaleProvider } from '@rasm/web-ui/localization';
+import { OverlayDialog } from '@rasm/web-ui/overlays/dialog';
 import { Predicate, Schema } from 'effect';
 import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand, HtmlMount } from 'effect/ui/html';
@@ -17,11 +18,13 @@ const Trigger = Html.ref('ViewerTrigger', 'button');
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const PlacementFigureProps = Schema.Struct({ placement: Schema.toType(Placement), active: Schema.Boolean, priority: Schema.optionalKey(Schema.Boolean), presentation: PlacementMedia.Presentation.pick(['expandable', 'full', 'preview', 'thumbnail']), renderMedia: Schema.optionalKey(Schema.Boolean) });
+const PlacementFigureProps = Schema.Struct({ placement: Schema.toType(Placement), active: Schema.Boolean, priority: Schema.optionalKey(Schema.Boolean), presentation: PlacementMedia.Presentation.pick(['expandable', 'full', 'preview', 'thumbnail']), renderMedia: Schema.optionalKey(Schema.Boolean), open: Schema.optionalKey(Schema.Boolean) });
 
-const PlacementFigureModel = Schema.Struct({ viewer: Schema.Literals(['closed', 'moving', 'open']), near: Schema.Boolean, visible: Schema.Boolean });
+const PlacementFigureModel = Schema.Struct({ viewer: Schema.Literals(['closed', 'moving', 'open']), attempt: Schema.Int, near: Schema.Boolean, visible: Schema.Boolean });
 
-const PlacementFigureMessage = UiSchema.TaggedEnum({ ChangedNear: { near: Schema.Boolean }, ChangedVisible: { visible: Schema.Boolean }, RequestedOpen: {}, Opened: {}, RequestedClose: {}, Closed: {} });
+const PlacementFigureMessage = UiSchema.TaggedEnum({ ChangedNear: { near: Schema.Boolean }, ChangedVisible: { visible: Schema.Boolean }, RequestedOpen: {}, ChangedOpen: { open: Schema.Boolean }, Opened: {}, RequestedClose: {}, Closed: {}, ClickedRetry: {} });
+
+const PlacementFigureEvents = UiSchema.TaggedEnum({ RequestedOpen: {}, RequestedClose: {} });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -31,18 +34,25 @@ const LazyImageViewer = Component.lazy('ImageViewer', () => import('#/media/imag
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const PlacementFigure = Html.component({ name: 'PlacementFigure', props: PlacementFigureProps, model: PlacementFigureModel, message: PlacementFigureMessage }).make({
-    init: () => ({ viewer: 'closed' as const, near: false, visible: false }),
-    update: {
-        ChangedNear: ($, { near }) => $.evolve({ near }),
-        ChangedVisible: ($, { visible }) => $.evolve({ visible }),
-        RequestedOpen: ($) => $.evolve({ viewer: 'moving' as const }).run(HtmlCommand.focus(Trigger, () => PlacementFigureMessage.Opened())),
-        Opened: ($) => $.evolve({ viewer: 'open' as const }).viewTransition(),
-        RequestedClose: ($) =>
+const PlacementFigure = Html.component({ name: 'PlacementFigure', props: PlacementFigureProps, model: PlacementFigureModel, message: PlacementFigureMessage, events: PlacementFigureEvents, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
+    init: () => ({ viewer: 'closed' as const, attempt: 0, near: false, visible: false }),
+    onPropsChange: ({ open }, previous) => (open === undefined || open === previous.open ? undefined : PlacementFigureMessage.ChangedOpen({ open })),
+    update: ($, message) => {
+        const open = () => $.evolve({ viewer: 'moving' as const }).run(HtmlCommand.focus(Trigger, () => PlacementFigureMessage.Opened()));
+        const close = () =>
             $.evolve({ viewer: 'moving' as const })
                 .viewTransition()
-                .run(HtmlCommand.waitForPaint(() => PlacementFigureMessage.Closed())),
-        Closed: ($) => $.evolve({ viewer: 'closed' as const }),
+                .run(HtmlCommand.waitForPaint(() => PlacementFigureMessage.Closed()));
+        return PlacementFigureMessage.match(message, {
+            ChangedNear: ({ near }) => $.evolve({ near }),
+            ChangedVisible: ({ visible }) => $.evolve({ visible }),
+            RequestedOpen: (event) => ($.props.open === undefined ? open() : $.emit(event)),
+            RequestedClose: (event) => ($.props.open === undefined ? close() : $.emit(event)),
+            ChangedOpen: (changed) => (changed.open ? open() : close()),
+            Opened: () => $.evolve({ viewer: $.props.open === false ? ('closed' as const) : ('open' as const) }).viewTransition(),
+            Closed: () => $.evolve({ viewer: $.props.open === true ? ('open' as const) : ('closed' as const) }),
+            ClickedRetry: () => $.evolve({ attempt: $.model.attempt + 1 }),
+        });
     },
     view: (h, model) => {
         const { placement, active, presentation, priority = false, renderMedia = true } = h.props;
@@ -84,10 +94,13 @@ const PlacementFigure = Html.component({ name: 'PlacementFigure', props: Placeme
                 }).children(Icon(h, Expand)),
                 OverlayDialog(h, {
                     key: 'viewer-dialog',
-                    props: { open, id: popupId, presentation: 'fullscreen', ...(viewed.kind === 'pdf' ? { title: viewed.asset.name } : { title: Placement.title(viewed), description: 'Pinch, Control-scroll, or press + and − to zoom. Drag or press arrow keys to move' }) },
-                    onEmit: { RequestedClose: () => PlacementFigureMessage.RequestedClose(), Settled: () => undefined },
-                    slots: {
-                        body:
+                    open,
+                    id: popupId,
+                    placement: 'full',
+                    title: viewed.kind === 'pdf' ? viewed.asset.name : Placement.title(viewed),
+                    description: viewed.kind === 'pdf' ? undefined : 'Pinch, Control-scroll, or press + and − to zoom. Drag or press arrow keys to move',
+                    onOpen: () => PlacementFigureMessage.RequestedClose(),
+                    children: () =>
                             viewed.kind === 'pdf'
                                 ? h.div.class('viewer').attr('data-stack', '2xs').style(transition(open)).children(media('expanded'))
                                 : h.div
@@ -95,14 +108,13 @@ const PlacementFigure = Html.component({ name: 'PlacementFigure', props: Placeme
                                       .attr('data-stack', '2xs')
                                       .children(
                                           LazyImageViewer(h, {
-                                              key: `viewer-${viewed.asset.id}`,
+                                              key: `viewer-${viewed.asset.id}-${model.attempt}`,
                                               props: { asset: viewed.asset },
                                               slots: { content: h.div.attr('data-center', '').style(transition(open)).children(media('expanded')) },
-                                              fallback: (result) => (result._tag === 'Failure' ? MediaStatus.failure(h, { asset: viewed.asset, message: 'Viewer failed to load' }) : h.div.class('viewer-stage').attr('data-center', '').style(transition(open)).children(media('preview'))),
+                                              fallback: (result) => (result._tag === 'Failure' ? MediaStatus.failure(h, { asset: viewed.asset, message: 'Viewer failed to load', attempt: model.attempt, onRetry: PlacementFigureMessage.ClickedRetry() }) : h.div.class('viewer-stage').attr('data-center', '').style(transition(open)).children(media('preview'))),
                                           }),
                                           description,
                                       ),
-                    },
                 }),
             );
         const caption = [placement.caption === undefined ? undefined : h.span(placement.caption), sheet, viewer];

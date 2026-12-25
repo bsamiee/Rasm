@@ -1,6 +1,7 @@
 import { Digits } from '@rasm/intl/digits';
 import type { Format } from '@rasm/intl/format';
 import { translate } from '@rasm/intl/translate';
+import { KeyScope } from '@rasm/web-interaction/keyboard/scope';
 import { Shortcuts } from '@rasm/web-interaction/keyboard/shortcuts';
 import { decorate } from '@rasm/web-ui/decorate';
 import { Icon } from '@rasm/web-ui/display/icon';
@@ -208,6 +209,8 @@ const asksPassword = Predicate.or(WebMediaError.fields.reason.guards.PasswordReq
 
 const prompting = Predicate.or(State.guards.Locked, State.guards.Unlocking);
 
+const FindShortcut = Mount.makeStream('PdfReaderFindShortcut', {}, (node: HTMLElement) => Stream.suspend(() => Shortcuts.stream({ find: { hotkey: 'Mod+F', scope: KeyScope.of(node) } }, { whileModal: true })));
+
 const FindScope = Mount.makeStream('PdfReaderFind', {}, (node: HTMLElement) =>
     Stream.unwrap(
         Effect.acquireRelease(
@@ -331,7 +334,6 @@ const PdfReader = Object.assign(
             PasswordSubmitted: ($) => State.matchOrElse($.model.state, { Locked: ({ failure, draft }) => $.evolve({ attempt: $.model.attempt + 1, password: Option.some(draft), state: State.cases.Unlocking.make({ failure }) }) }, () => $.model),
             PasswordDismissed: ($) => (prompting($.model.state) ? $.evolve({ state: State.cases.Opening.make({}) }).emit($.model.state.failure) : $.model),
         },
-        subscriptions: ($) => [Mode.guards.Full($.props.mode) && State.guards.Showing($.model.state) && Shortcuts({ find: { hotkey: 'Mod+F' } }, () => Message.FindToggled({ open: true }), { whileModal: true })],
         view: (h, model) => {
             const { source, page, mode } = h.props;
             const locale = h.reads.locale ?? undetermined;
@@ -366,6 +368,7 @@ const PdfReader = Object.assign(
                                                   return toolbar
                                                       .root(h.div)
                                                       .attrs({ 'aria-label': text.tools, part: 'PdfReader-toolbar' })
+                                                      .onMount(FindShortcut().pipe(Mount.map(() => Message.FindToggled({ open: true }))))
                                                       .children(
                                                           pressing({ value: 'zoom-out', name: text.zoomOut, icon: Minus, message: request(Pdfjs.Action.cases.StepScale.make({ delta: -1 })) }),
                                                           ToggleGroup(h, {
