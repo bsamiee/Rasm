@@ -35,6 +35,20 @@ public enum UserKeyMappings: Hashable, Sendable {
         }
     }
 
+    public static func arrivals() async -> some AsyncSequence<Void, any Error> & Sendable {
+        let manager = HIDDeviceManager()
+        let keyboards = [HIDUsage.GenericDesktopUsage.keyboard, .keypad].map { usage in HIDDeviceManager.DeviceMatchingCriteria(primaryUsage: .genericDesktop(usage)) }
+        return await manager.monitorNotifications(matchingCriteria: keyboards).filter { [manager] notification in
+            withExtendedLifetime(manager) {
+                switch notification {
+                case .deviceMatched: true
+                case .deviceRemoved: false
+                @unknown default: false
+                }
+            }
+        }.map { _ in () }
+    }
+
     private static func services(of client: IOHIDEventSystemClient) throws(KeyboardError) -> [(id: UInt64, service: IOHIDServiceClient)] {
         switch IOHIDEventSystemClientCopyServices(client) as? [IOHIDServiceClient] {
         case let services?:
