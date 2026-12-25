@@ -7197,6 +7197,9 @@ importers:
       '@rasm/process':
         specifier: workspace:*
         version: link:../../../../libs/typescript/system/process
+      '@rasm/testing':
+        specifier: workspace:*
+        version: link:../testing
       '@typescript/native':
         specifier: 'catalog:'
         version: typescript@7.2.0-dev.20261217.1

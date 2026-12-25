@@ -387,7 +387,7 @@ export default defineConfig({
                 'vitest/max-nested-describe': 'off',
                 'vitest/no-importing-vitest-globals': 'off',
                 'vitest/no-large-snapshots': 'off',
-                'vitest/no-standalone-expect': ['error', { additionalTestBlockFunctions: ['it', 'it.each', 'it.for', 'it.effect', 'it.effect.each', 'it.live', 'it.live.each', 'it.prop', 'test', 'test.each', 'test.for'] }],
+                'vitest/no-standalone-expect': ['error', { additionalTestBlockFunctions: ['it', 'it.concurrent', 'it.concurrent.for', 'it.each', 'it.for', 'it.effect', 'it.effect.each', 'it.live', 'it.live.each', 'it.prop', 'test', 'test.concurrent', 'test.concurrent.for', 'test.each', 'test.for'] }],
                 'vitest/prefer-called-times': 'off',
                 'vitest/prefer-describe-function-title': 'off',
                 'vitest/prefer-expect-assertions': ['error', { onlyFunctionsWithExpectInLoop: true, onlyFunctionsWithExpectInCallback: true }],

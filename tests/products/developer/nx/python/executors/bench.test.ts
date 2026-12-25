@@ -21,7 +21,7 @@ const GROUPS = { test: ['pytest>=9', 'pytest-timeout'], bench: [{ 'include-group
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-test.for([
+test.concurrent.for([
     { folder: '.', overrides: {}, received: '1|1|1|0|' },
     { folder: 'nested', overrides: { env: { OMP_NUM_THREADS: '4', PYTHONHASHSEED: '42', CUSTOM: 'custom' } }, received: '1|4|1|42|custom' },
 ])('compares both trees with the locked pytest plugins and thread environment under a uv root at $folder', { timeout: 120_000 }, async ({ folder, overrides, received }, { workspace, lock, root, member }) => {

@@ -83,7 +83,7 @@ const MsbuildAnalyzer = {
             ),
             Effect.flatMap(Effect.transposeOption),
             Effect.scoped,
-            Effect.when(Config.withDefault(Config.Boolean('UseSharedCompilation'), true)),
+            Effect.when(Config.map(Config.all([Config.withDefault(Config.Boolean('UseSharedCompilation'), true), Config.option(Config.NonEmptyString('SharedCompilationId'))]), ([shared, stated]) => shared && Option.isNone(stated))),
             Effect.map(Option.flatten),
         ),
     locate,
