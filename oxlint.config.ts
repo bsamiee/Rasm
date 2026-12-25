@@ -256,6 +256,7 @@ export default defineConfig({
         'promise/prefer-await-to-then': 'off',
         'regexp/hexadecimal-escape': 'off',
         'typescript/promise-function-async': 'off',
+        'unicorn/no-document-cookie': 'off',
         'unicorn/prefer-export-from': 'off',
 
         // --- [REPLACES_NATIVE_MEMBERS]

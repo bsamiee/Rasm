@@ -15,9 +15,9 @@
 
     :is([data-field-error], [data-error-summary-action]) { color: var(--color-danger-text); }
 
-    [data-field-control] { inline-size: 100%; padding-block: var(--space-2xs); padding-inline: var(--space-xs); background: var(--color-canvas); border: 1px solid var(--color-neutral-border); border-radius: var(--radius); }
+    [data-field-control] { inline-size: 100%; padding-block: var(--space-2xs); padding-inline: var(--space-xs); background: var(--color-canvas); border: 1px solid var(--color-neutral-border); border-radius: var(--radius-control); }
 
-    :is([data-field-control][data-invalid], [data-error-summary]) { background: var(--color-danger-tint); border: 1px solid var(--color-danger-border); border-radius: var(--radius); }
+    :is([data-field-control][data-invalid], [data-error-summary]) { background: var(--color-danger-tint); border: 1px solid var(--color-danger-border); border-radius: var(--radius-control); }
 
     [data-choice] { display: flex; flex-wrap: wrap; gap: var(--space-3xs) var(--space-s); }
 

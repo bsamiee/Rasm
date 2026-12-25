@@ -1,5 +1,5 @@
 import '@rasm/web-charts/charts.css';
-import '@rasm/web-ui/styles/index.css';
+import '@rasm/web-ui/styles/ui.css';
 import { cartesian } from '@rasm/web-charts/cartesian';
 import { ChartContext } from '@rasm/web-charts/context';
 import { sparkline } from '@rasm/web-charts/sparkline';

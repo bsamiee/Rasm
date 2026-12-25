@@ -2,7 +2,7 @@ import type { Format } from '@rasm/format/format';
 import { translate } from '@rasm/format/translate';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { FormField } from '@rasm/web-ui/form/field';
-import { Messages } from '@rasm/web-ui/messages';
+import { LocaleProvider } from '@rasm/web-ui/localization';
 import { OverlayDialog } from '@rasm/web-ui/overlay/dialog';
 import { Array, Effect, Filter, Function, Match, Number, Option, Predicate, Queue, Record, Redacted, Schema, Stream, String, Struct } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
@@ -213,7 +213,7 @@ const findShortcuts = HtmlKeyboard.shortcuts([
 ]);
 
 const Reader = Object.assign(
-    Html.component({ name: 'PdfReader', props: Schema.Struct({ source: Source, page: Schema.Int, mode: Mode }), model: Model, message: Message, events: Emitted, slots: ['actions'], reads: { locale: { provider: Messages.Locale, optional: true } } }).make({
+    Html.component({ name: 'PdfReader', props: Schema.Struct({ source: Source, page: Schema.Int, mode: Mode }), model: Model, message: Message, events: Emitted, slots: ['actions'], reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
         init: () => ({ attempt: 0, password: Option.none(), state: State.cases.Opening.make({}), pageText: Option.none(), pan: false, find: Option.none(), request: Option.none() }),
         update: {
             Received: ($, { event }) =>

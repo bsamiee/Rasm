@@ -6,13 +6,16 @@ import { workspace } from '@rasm/vite/workspace';
 import { hostedApp } from '@rasm/web-hosting/vite/hosted-app.node';
 import { siteIcons } from '@rasm/web-hosting/vite/site-icons.node';
 import { ingestVite } from '@rasm/web-media/ingest/vite.node';
-import { ThemePlugin } from '@rasm/web-ui/theme.node';
+import { uiVite } from '@rasm/web-ui/vite.node';
+import { Result } from 'effect';
 import { defineConfig, type PluginOption } from 'vite';
 import hosting from '#/hosting.config';
 import { Labels } from '#/model/labels';
 import theme from '#/theme.config';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+const { colors } = Result.getOrThrow(theme.scheme());
 
 const devTools: PluginOption = DevToolsVite.plugin({ dispatch: true, fields: ['id'], overlay: { exclude: ['ReceivedUploadEvent'], webMcp: { dispatch: true } }, workbench: { cases: '/site/**/*.cases.ts', setup: ['virtual:@rasm/web-ui/theme.css', '/site/theme.css'] } });
 
@@ -38,12 +41,12 @@ export default defineConfig({
     plugins: [
         checks(),
         workspace(),
-        ThemePlugin(theme),
+        uiVite(theme),
         devTools,
         pdfViewerAssets,
         ingestVite,
         nxTask({ readySignal: true }),
-        siteIcons({ fill: theme.color.colors['accent-text'], background: theme.color.colors.canvas, icon: 'icons/mark.svg', manifest: { name: Labels.siteName } }),
+        siteIcons({ fill: colors['accent-text'], background: colors.canvas, icon: 'icons/mark.svg', manifest: { name: Labels.siteName } }),
         hostedApp(hosting, { server: './server/main.ts', worker: { compatibilityDate: '2026-11-27', observability: { enabled: true, traces: { enabled: true } } } }),
     ],
 });

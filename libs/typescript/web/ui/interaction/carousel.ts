@@ -1,7 +1,8 @@
+import { translate } from '@rasm/format/translate';
 import { Array, Effect, Number, Option, Order, Result, Schema, Stream } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
-import { Messages } from '#/messages';
+import { LocaleProvider } from '#/localization';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -14,6 +15,8 @@ const Message = UiSchema.TaggedEnum({ Rested: { index: Schema.Int }, Requested: 
 const Events = UiSchema.TaggedEnum({ Moved: { index: Schema.Int } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const texts = translate('en', { carousel: 'carousel', slide: 'slide', previous: 'Previous slide', next: 'Next slide' }, { ar: { carousel: 'عرض شرائح', slide: 'شريحة', previous: 'الشريحة السابقة', next: 'الشريحة التالية' }, fa: { carousel: 'نمایش اسلاید', slide: 'اسلاید', previous: 'اسلاید قبلی', next: 'اسلاید بعدی' } });
 
 const Track = Mount.makeStream('CarouselTrack', { args: { selected: Schema.Int } }, (node: HTMLElement, _, changes) => {
     const slides = () => Array.fromIterable(node.querySelectorAll<HTMLElement>(`[${slide}]`));
@@ -54,12 +57,12 @@ const Track = Mount.makeStream('CarouselTrack', { args: { selected: Schema.Int }
     );
 });
 
-const Carousel = Html.component({ name: 'Carousel', props: Schema.Struct({ count: Schema.Int.check(Schema.isGreaterThan(0)), selected: Schema.Int }), model: Schema.Struct({ current: Schema.Int }), message: Message, events: Events, reads: { locale: { provider: Messages.Locale, optional: true } } }).make({
+const Carousel = Html.component({ name: 'Carousel', props: Schema.Struct({ count: Schema.Int.check(Schema.isGreaterThan(0)), selected: Schema.Int }), model: Schema.Struct({ current: Schema.Int }), message: Message, events: Events, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
     init: ($) => ({ current: $.props.selected }),
     update: { Rested: ($, { index }) => $.set({ current: index }).emit(...(index === $.props.selected ? [] : [Events.Moved({ index })])), Requested: ($, { index }) => $.emit(Events.Moved({ index })) },
     parts: (p, model) => {
         const { count, selected } = p.props;
-        const messages = Messages.builtin(p.reads.locale);
+        const messages = texts(p.reads.locale);
         const step = (label: string, by: 1 | -1) =>
             p.part('button', (b) =>
                 b.attrs({ type: 'button', 'aria-label': label, 'aria-controls': p.id('viewport') }).on('click', () => {
@@ -72,8 +75,8 @@ const Carousel = Html.component({ name: 'Carousel', props: Schema.Struct({ count
             last: selected === count - 1,
             root: p.part((b) => b.attrs({ 'aria-roledescription': messages.carousel, 'data-carousel': '' })),
             viewport: p.part('div', (b) => b.attrs({ id: p.id('viewport'), 'data-carousel-viewport': '' }).onMount(Track({ selected }))),
-            slide: p.part((b, index: number) => b.attrs({ role: 'group', 'aria-roledescription': messages.slide, 'aria-label': messages.position({ position: index + 1, count }), [slide]: '', inert: index === model.current ? undefined : '' })),
-            status: p.part((b) => b.attr('role', 'status').children(messages.position({ position: model.current + 1, count }))),
+            slide: p.part((b, index: number) => b.attrs({ role: 'group', 'aria-roledescription': messages.slide, 'aria-label': LocaleProvider.text(p.reads.locale).position({ position: index + 1, count }), [slide]: '', inert: index === model.current ? undefined : '' })),
+            status: p.part((b) => b.attr('role', 'status').children(LocaleProvider.text(p.reads.locale).position({ position: model.current + 1, count }))),
             previous: step(messages.previous, -1),
             next: step(messages.next, 1),
         };

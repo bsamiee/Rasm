@@ -1,0 +1,67 @@
+import type { Format } from '@rasm/format/format';
+import { Locale } from '@rasm/format/locale';
+import { LocaleKey } from '@rasm/format/locale-key';
+import { translate } from '@rasm/format/translate';
+import { Schema } from 'effect';
+import { Html } from 'effect/ui/html';
+import { DirectionProvider } from 'effect/ui/kit';
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+interface Localized<Msg> extends Html.H<Msg> {
+    readonly reads: { readonly locale: Intl.Locale | undefined };
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+const LocaleProvider = Object.assign(
+    Html.component({ name: 'Locale', props: Schema.Struct({ locale: Locale }), model: Schema.Null, message: Schema.Never, shares: { key: LocaleKey, value: ({ props }) => props.locale, schema: Locale } }).make({
+        init: () => null,
+        update: ($) => $.model,
+        parts: (p) => p.child(DirectionProvider, { props: { direction: p.props.locale.getTextInfo().direction }, parts: ({ direction }) => ({ lang: p.props.locale.baseName, dir: direction }) }),
+    }),
+    {
+        text: translate(
+            'en',
+            {
+                close: 'Close',
+                position: ({ position, count }: { readonly position: number; readonly count: number }, format: Format) => `${format.number(position)} of ${format.number(count)}`,
+                search: 'Search',
+                searchPlaceholder: 'Type to search',
+                filter: 'Filter',
+                clearSearch: 'Clear search',
+                noResults: 'No results',
+                results: (count: number, format: Format) => format.count(count, { one: 'result', other: 'results' }),
+                actions: 'Actions',
+            },
+            {
+                ar: {
+                    close: 'إغلاق',
+                    position: ({ position, count }, format) => `${format.number(position)} من ${format.number(count)}`,
+                    search: 'بحث',
+                    searchPlaceholder: 'اكتب للبحث',
+                    filter: 'تصفية',
+                    clearSearch: 'مسح البحث',
+                    noResults: 'لا توجد نتائج',
+                    results: (count, format) => format.plural(count, { zero: 'لا توجد نتائج', one: 'نتيجة واحدة', two: 'نتيجتان', few: `${format.number(count)} نتائج`, many: `${format.number(count)} نتيجة`, other: `${format.number(count)} نتيجة` }),
+                    actions: 'إجراءات',
+                },
+                fa: {
+                    close: 'بستن',
+                    position: ({ position, count }, format) => `${format.number(position)} از ${format.number(count)}`,
+                    search: 'جست‌وجو',
+                    searchPlaceholder: 'برای جست‌وجو بنویسید',
+                    filter: 'فیلتر',
+                    clearSearch: 'پاک کردن جست‌وجو',
+                    noResults: 'نتیجه‌ای یافت نشد',
+                    results: (count, format) => format.count(count, { other: 'نتیجه' }),
+                    actions: 'عملیات',
+                },
+            },
+        ),
+    },
+);
+
+// --- [EXPORTS] -------------------------------------------------------------------------
+
+export { LocaleProvider, type Localized };

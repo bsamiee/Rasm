@@ -1,7 +1,7 @@
 import type { Format } from '@rasm/format/format';
 import { translate } from '@rasm/format/translate';
 import { Icon } from '@rasm/web-ui/display/icon';
-import { Messages } from '@rasm/web-ui/messages';
+import { LocaleProvider } from '@rasm/web-ui/localization';
 import { Option, Predicate, Record, Schema, Struct } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
@@ -34,7 +34,7 @@ const Comparison = Html.component({
     props: Schema.Struct({ label: Schema.NonEmptyString, ...Record.map(wholes, () => Side), sizes: Schema.NonEmptyString, priority: Picture.Priority, mode: Schema.optionalKey(Schema.Literals(['split', 'blend', 'blink'])), start: Schema.optionalKey(Share) }),
     model: Schema.Struct({ share: Share, touch: Schema.Option(Schema.Struct({ ...Point.fields, share: Share })), drag: Schema.Literals(['none', 'pressed', 'moving']), failed: Schema.Struct(Record.map(wholes, () => Schema.Boolean)) }),
     message: Message,
-    reads: { locale: { provider: Messages.Locale, optional: true } },
+    reads: { locale: { provider: LocaleProvider, optional: true } },
 }).make({
     init: ({ props: { start = 50 } }) => ({ share: start, touch: Option.none(), drag: 'none', failed: Record.map(wholes, () => false) }),
     update: {

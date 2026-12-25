@@ -53,7 +53,7 @@ const decodeManifest = Schema.decodeSync(
 const themeCss = (theme: Theme) => Result.getOrThrow(theme.toCss());
 const defaultThemes = {
     [webMotion.name]: themeReference(fileURLToPath(import.meta.resolve('@rasm/web-motion/scheme')), () => import('@rasm/web-motion/scheme').then((module) => module.MotionScheme.default.toCss())),
-    [webUi.name]: themeReference(fileURLToPath(import.meta.resolve('@rasm/web-ui/theme')), () => import('@rasm/web-ui/theme').then((module) => themeCss(module.Theme.default))),
+    [webUi.name]: themeReference(fileURLToPath(import.meta.resolve('@rasm/web-ui/theme')), () => import('@rasm/web-ui/theme').then((module) => themeCss(module.Theme.of({})))),
 };
 const sheets = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--deduplicate', '--', ':(glob)**/*.css', ...IGNORED.map((glob) => `:(exclude,glob)${glob}`)], { cwd: WORKSPACE_ROOT, encoding: 'utf-8' })
     .split('\0')

@@ -2,7 +2,7 @@ import { Array, Match, Option, Result, Schema, UndefinedOr } from 'effect';
 import { Command, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
 import { DirectionProvider, ListNavigation, Typeahead } from 'effect/ui/kit';
-import { Messages } from '#/messages';
+import { LocaleProvider } from '#/localization';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -41,7 +41,7 @@ const Listbox = {
             model: Model,
             message: Message,
             events: Events,
-            reads: { locale: { provider: Messages.Locale, optional: true }, direction: { provider: DirectionProvider, optional: true } },
+            reads: { locale: { provider: LocaleProvider, optional: true }, direction: { provider: DirectionProvider, optional: true } },
         }).make({
             init: () => ({ active: Option.none(), typeahead: Typeahead.initial }),
             update: ($, message) => {
@@ -52,7 +52,7 @@ const Listbox = {
                     Navigated: ({ key }) => {
                         const open = Array.filterMap($.props.items, (entry, position) => (ListNavigation.available(entry) ? Result.succeed(position) : Result.failVoid));
                         const at = Option.map($.model.active, (active) => open.indexOf(active)).pipe(Option.getOrElse(() => -1));
-                        return Option.fromUndefinedOr(ListNavigation.target(key, { at, last: open.length - 1, orientation: $.props.orientation ?? 'vertical', rtl: Messages.direction($.reads) === 'rtl', loop: 'none' })).pipe(
+                        return Option.fromUndefinedOr(ListNavigation.target(key, { at, last: open.length - 1, orientation: $.props.orientation ?? 'vertical', rtl: $.reads.direction?.direction === 'rtl', loop: 'none' })).pipe(
                             Option.flatMap((position) => Array.get(open, position)),
                             Option.match({ onNone: () => $.model, onSome: shown }),
                         );

@@ -1,4 +1,4 @@
-import { Messages } from '@rasm/web-ui/messages';
+import { LocaleProvider } from '@rasm/web-ui/localization';
 import { Array, Duration, Function, Number, Option, Schema, Stream, Struct } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { Html, HtmlMount } from 'effect/ui/html';
@@ -40,7 +40,7 @@ const AudioPlayer = Html.component({
     props: Schema.Struct({ audio: MediaAsset.cases.audio, src: Schema.String, label: Schema.NonEmptyString }),
     model: Schema.Struct({ ...Load.fields, revealed: Schema.Boolean, time: Schema.Finite }),
     message: Message,
-    reads: { locale: { provider: Messages.Locale, optional: true } },
+    reads: { locale: { provider: LocaleProvider, optional: true } },
 }).make({
     init: () => ({ ...Load.initial, revealed: false, time: 0 }),
     onPropsChange: Load.reload(Struct.get('src')),

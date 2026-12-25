@@ -1,10 +1,12 @@
+import type { Format } from '@rasm/format/format';
+import { translate } from '@rasm/format/translate';
 import { Array, Equivalence, Function, Number, Option, Record, Result, Schema, Struct } from 'effect';
 import { type Component, UiSchema, View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Checkbox, CheckboxGroup, DirectionProvider, ListNavigation, SortableList, SortableListProps } from 'effect/ui/kit';
 import { Indexed } from '#/collection/indexed';
 import { SpatialNavigation } from '#/interaction/spatial-navigation';
-import { Messages } from '#/messages';
+import { LocaleProvider } from '#/localization';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -17,6 +19,56 @@ const Model = Schema.Struct({ selected: Schema.Array(Schema.String), moved: Sche
 const Message = UiSchema.TaggedEnum({ Selected: { keys: Schema.Array(Schema.String) }, Reordered: { from: Schema.Int, to: Schema.Int }, Moved: { at: Schema.Int }, Picked: {}, Navigated: { index: Schema.Int }, Reconciled: {} });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+type Placed = { readonly labels: readonly string[]; readonly position: number; readonly count: number };
+
+const texts = translate(
+    'en',
+    {
+        select: ({ label }: { readonly label: string }) => `Select ${label}`,
+        selected: (count: number, format: Format) => format.count(count, { other: 'selected' }),
+        reorder: ({ label }: { readonly label: string }) => `Reorder ${label}`,
+        moveUp: 'Move up',
+        moveDown: 'Move down',
+        moveLeft: 'Move left',
+        moveRight: 'Move right',
+        moveTo: 'Move to position',
+        PickedUp: ({ labels, position, count }: Placed, format: Format) => `${format.list(labels)} picked up, position ${format.number(position)} of ${format.number(count)}. Use arrow keys to move, press again to drop, or Escape to cancel.`,
+        Moved: ({ labels, position, count }: Placed, format: Format) => `${format.list(labels)} moved to position ${format.number(position)} of ${format.number(count)}.`,
+        Dropped: ({ labels, position, count }: Placed, format: Format) => `${format.list(labels)} dropped at position ${format.number(position)} of ${format.number(count)}.`,
+        Cancelled: ({ labels, position, count }: Placed, format: Format) => `${format.list(labels)} move canceled, position ${format.number(position)} of ${format.number(count)}.`,
+    },
+    {
+        ar: {
+            select: ({ label }) => `تحديد ${label}`,
+            selected: (count, format) => format.plural(count, { zero: 'لم يُحدَّد أي عنصر', one: 'عنصر واحد محدد', two: 'عنصران محددان', few: `${format.number(count)} عناصر محددة`, many: `${format.number(count)} عنصرًا محددًا`, other: `${format.number(count)} عنصر محدد` }),
+            reorder: ({ label }) => `إعادة ترتيب ${label}`,
+            moveUp: 'نقل لأعلى',
+            moveDown: 'نقل لأسفل',
+            moveLeft: 'نقل لليسار',
+            moveRight: 'نقل لليمين',
+            moveTo: 'نقل إلى الموضع',
+            PickedUp: ({ labels, position, count }, format) => `تم التقاط ${format.list(labels)}، الموضع ${format.number(position)} من ${format.number(count)}. استخدم مفاتيح الأسهم للنقل، واضغط مرة أخرى للإفلات، أو Escape للإلغاء.`,
+            Moved: ({ labels, position, count }, format) => `نُقل ${format.list(labels)} إلى الموضع ${format.number(position)} من ${format.number(count)}.`,
+            Dropped: ({ labels, position, count }, format) => `أُفلت ${format.list(labels)} في الموضع ${format.number(position)} من ${format.number(count)}.`,
+            Cancelled: ({ labels, position, count }, format) => `أُلغي نقل ${format.list(labels)}، الموضع ${format.number(position)} من ${format.number(count)}.`,
+        },
+        fa: {
+            select: ({ label }) => `انتخاب ${label}`,
+            selected: (count, format) => format.count(count, { other: 'مورد انتخاب شد' }),
+            reorder: ({ label }) => `تغییر ترتیب ${label}`,
+            moveUp: 'انتقال به بالا',
+            moveDown: 'انتقال به پایین',
+            moveLeft: 'انتقال به چپ',
+            moveRight: 'انتقال به راست',
+            moveTo: 'انتقال به جایگاه',
+            PickedUp: ({ labels, position, count }, format) => `${format.list(labels)} برداشته شد، جایگاه ${format.number(position)} از ${format.number(count)}. با کلیدهای جهت‌نما جابه‌جا کنید، برای رها کردن دوباره فشار دهید، یا برای لغو Escape را بزنید.`,
+            Moved: ({ labels, position, count }, format) => `${format.list(labels)} به جایگاه ${format.number(position)} از ${format.number(count)} منتقل شد.`,
+            Dropped: ({ labels, position, count }, format) => `${format.list(labels)} در جایگاه ${format.number(position)} از ${format.number(count)} رها شد.`,
+            Cancelled: ({ labels, position, count }, format) => `جابه‌جایی ${format.list(labels)} لغو شد، جایگاه ${format.number(position)} از ${format.number(count)}.`,
+        },
+    },
+);
 
 const sameOrder = Array.makeEquivalence(Equivalence.String);
 
@@ -35,7 +87,7 @@ const Reorderable = {
             model: Model,
             message: Message,
             events: Events,
-            reads: { locale: { provider: Messages.Locale, optional: true }, direction: { provider: DirectionProvider, optional: true } },
+            reads: { locale: { provider: LocaleProvider, optional: true }, direction: { provider: DirectionProvider, optional: true } },
         }).make({
             init: () => ({ selected: [], moved: Option.none(), focused: Option.none() }),
             onPropsChange: (props, prev) => (sameOrder(props.items.map(key), prev.items.map(key)) ? undefined : Message.Reconciled()),
@@ -67,12 +119,12 @@ const Reorderable = {
                 Navigated: ($, { index }) => $.evolve({ focused: Option.map(Array.get($.props.items, index % $.props.items.length), (e) => ({ key: key(e), column: Math.floor(index / $.props.items.length) })) }),
             },
             parts: (p, model) => {
-                const messages = Messages.builtin(p.reads.locale);
+                const messages = texts(p.reads.locale);
                 const { items, orientation = 'vertical', role } = p.props;
                 const itemKeys = items.map(key);
                 const row = roles[role];
                 const grid = role === 'grid';
-                const { previous, next } = ListNavigation.arrowKeys(orientation, Messages.direction(p.reads) === 'rtl');
+                const { previous, next } = ListNavigation.arrowKeys(orientation, (p.reads.direction?.direction ?? 'ltr') === 'rtl');
                 const marked = new Set(model.selected);
                 const selected = chosen(items, marked);
                 const start = Array.findFirstIndex(itemKeys, (id) => marked.has(id));
@@ -129,7 +181,7 @@ const Reorderable = {
                                 ),
                             );
                         }),
-                        position: p.part('option', (b, at: number) => b.attr('value', `${at}`).children(messages.position({ position: at + 1, count: items.length }))),
+                        position: p.part('option', (b, at: number) => b.attr('value', `${at}`).children(LocaleProvider.text(p.reads.locale).position({ position: at + 1, count: items.length }))),
                         status: p.part(sortable.status, (b) => b.attrs({ 'data-reorderable-status': '', 'data-visually-hidden': '' }).children(Option.getOrUndefined(movedNote) ?? Option.getOrUndefined(liveNote))),
                     };
                 };

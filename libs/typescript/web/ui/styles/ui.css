@@ -1,5 +1,6 @@
 @import './reset.css';
 @import './base.css';
+@import './parts.css';
 @import './surface.css';
 @import '@rasm/web-motion/styles/motion.css';
 @import './form.css';

@@ -1,8 +1,9 @@
+import { translate } from '@rasm/format/translate';
 import { Array, Effect, Equal, Function, Option, pipe, Ref, Result, Schema, Stream, Struct } from 'effect';
 import { Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { NavigationLinks, NavigationLinksProps } from 'effect/ui/kit';
-import { Messages } from '#/messages';
+import { LocaleProvider } from '#/localization';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -15,6 +16,8 @@ const Message = UiSchema.TaggedEnum({ Placed: { id: Current }, Rested: { id: Cur
 const Events = UiSchema.TaggedEnum({ Navigated: { id: Current } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const texts = translate('en', { sections: 'On this page' }, { ar: { sections: 'في هذه الصفحة' }, fa: { sections: 'در این صفحه' } });
 
 const pixels = (length: string): number => {
     const parsed = Number.parseFloat(length);
@@ -76,7 +79,7 @@ const SectionNav = Html.component({
     model: Schema.Struct({ current: Current, requested: Current }),
     message: Message,
     events: Events,
-    reads: { locale: { provider: Messages.Locale, optional: true } },
+    reads: { locale: { provider: LocaleProvider, optional: true } },
 }).make({
     init: () => ({ current: Option.none(), requested: Option.none() }),
     update: { Placed: ($, { id }) => $.evolve({ current: id }), Rested: ($, { id }) => $.evolve({ current: id }).emit(...(Equal.equals(id, $.model.current) ? [] : [Events.Navigated({ id })])), Requested: ($, { id }) => $.evolve({ requested: Option.some(id) }) },
@@ -87,7 +90,7 @@ const SectionNav = Html.component({
             view: (links) =>
                 links
                     .root(h.nav)
-                    .attrs({ 'aria-label': Messages.builtin(h.reads.locale).sections, 'data-section-nav': '' })
+                    .attrs({ 'aria-label': texts(h.reads.locale).sections, 'data-section-nav': '' })
                     .onMount(Spy({ ids: Array.map(sections, Struct.get('id')), requested }))
                     .children(
                         links

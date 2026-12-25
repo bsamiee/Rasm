@@ -4,7 +4,7 @@ import { Command, type Component, UiAtom, UiSchema, Validation, type View } from
 import { BrowserHost, Html } from 'effect/ui/html';
 import { AlertDialog, Button, Dialog, Drawer, DrawerSwipeDirection, fieldValidationProps, Form, Input, Popover, PopoverProps, ToastProvider, ToasterRelay } from 'effect/ui/kit';
 import { FormField } from '#/form/field';
-import { Messages } from '#/messages';
+import { LocaleProvider } from '#/localization';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -160,7 +160,7 @@ class Overlay extends Context.Service<Overlay, { readonly open: <A, P, E>(spec: 
                 t.close({ element: h.button.attr('data-overlay-close', ''), toast }).children(close),
             );
 
-    static readonly Host = Html.component({ name: 'Overlay', model: Schema.Null, message: Outcome, reads: { layers: Overlay.atom, locale: { provider: Messages.Locale, optional: true } } }).make({
+    static readonly Host = Html.component({ name: 'Overlay', model: Schema.Null, message: Outcome, reads: { layers: Overlay.atom, locale: { provider: LocaleProvider, optional: true } } }).make({
         init: () => null,
         update: ($, outcome) => $.run(OverlayComplete.make({ outcome })),
         view: (h) =>
@@ -171,7 +171,7 @@ class Overlay extends Context.Service<Overlay, { readonly open: <A, P, E>(spec: 
                         t
                             .viewport(h.div.attr('data-overlay-toasts', ''))
                             .attr('role', 'log')
-                            .children(t.toasts.map(Overlay.#toast(h, t, Messages.builtin(h.reads.locale).close))),
+                            .children(t.toasts.map(Overlay.#toast(h, t, LocaleProvider.text(h.reads.locale).close))),
                         h.reads.layers.map((e) => Overlay.#surface(h, e)),
                     ),
             }),

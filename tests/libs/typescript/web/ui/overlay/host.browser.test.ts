@@ -1,5 +1,5 @@
 import 'virtual:@rasm/web-ui/theme.css';
-import '@rasm/web-ui/styles/index.css';
+import '@rasm/web-ui/styles/ui.css';
 import { assert, expect, it } from '@effect/vitest';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';

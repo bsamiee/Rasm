@@ -3,8 +3,8 @@
 @layer components {
     :is([data-chart], [data-chart-sparkline]) {
         --chart-axis: 1px;
-        --chart-corner: var(--radius, 0.375rem);
-        --chart-corner-inner: var(--radius-inner, 0.25rem);
+        --chart-corner: var(--radius-popup, 0.375rem);
+        --chart-corner-inner: calc(var(--radius-control, 0.5rem) / 2);
         --chart-gap: var(--space-2xs, 0.5rem);
         --chart-gap-narrow: var(--space-3xs, 0.25rem);
 

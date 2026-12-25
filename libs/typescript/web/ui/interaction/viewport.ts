@@ -1,9 +1,10 @@
+import { translate } from '@rasm/format/translate';
 import { PanZoom } from '@rasm/web-motion/gestures/pan-zoom';
 import { Effect, MutableRef, Number, Option, Record, Schema, Stream, Struct } from 'effect';
 import { Mount, UiSchema, View } from 'effect/ui';
 import { Html, HtmlKeyboard, HtmlMount } from 'effect/ui/html';
 import { Toolbar, ToolbarProps } from 'effect/ui/kit';
-import { Messages } from '#/messages';
+import { LocaleProvider } from '#/localization';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -28,6 +29,8 @@ const Action = UiSchema.TaggedEnum({ Moved: { change: PanZoom.Change }, Reset: {
 const Events = UiSchema.TaggedEnum({ Changed: { scale: Schema.Finite, x: Schema.Finite, y: Schema.Finite } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const texts = translate('en', { zoom: 'Zoom', zoomIn: 'Zoom in', zoomOut: 'Zoom out', zoomReset: 'Reset zoom' }, { ar: { zoom: 'التكبير', zoomIn: 'تكبير', zoomOut: 'تصغير', zoomReset: 'إعادة ضبط التكبير' }, fa: { zoom: 'بزرگ‌نمایی', zoomIn: 'بزرگ‌نمایی بیشتر', zoomOut: 'کوچک‌نمایی', zoomReset: 'بازنشانی بزرگ‌نمایی' } });
 
 // --- [TRANSFORMS]
 
@@ -77,7 +80,7 @@ const Surface = Mount.makeStream('ViewportSurface', {}, (node: HTMLElement) => H
 // --- [COMPONENT]
 
 const Viewport = Object.assign(
-    Html.component({ name: 'Viewport', props: Options, model: State, message: Action, events: Events, reads: { locale: { provider: Messages.Locale, optional: true } } }).make({
+    Html.component({ name: 'Viewport', props: Options, model: State, message: Action, events: Events, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
         init: ($) => State.make({ scale: Number.clamp(1, $.props.bounds), x: 0, y: 0, frame: { width: 0, height: 0 }, content: { width: 0, height: 0 } }),
         update: ($, action) => {
             const next = apply($.model, action, $.props.bounds);
@@ -86,7 +89,7 @@ const Viewport = Object.assign(
         parts: (p, model) => {
             const { step, bounds, keys, toolbar } = p.props;
             const { width, height } = model.frame;
-            const messages = Messages.builtin(p.reads.locale);
+            const messages = texts(p.reads.locale);
             const limits = room(model);
             const pannable = limits.x > 0 || limits.y > 0;
             const moved = (factor: number, x = 0, y = 0) => Action.Moved({ change: PanZoom.Change.make({ factor, delta: { x, y }, origin: { x: width / 2, y: height / 2 } }) });

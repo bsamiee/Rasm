@@ -1,7 +1,7 @@
 import theme from '@rasm/portfolio/theme.config';
 import { vitestConfig } from '@rasm/testing/vitest';
-import { ThemePlugin } from '@rasm/web-ui/theme.node';
+import { uiVite } from '@rasm/web-ui/vite.node';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default vitestConfig(import.meta.dirname, { browser: { plugins: [ThemePlugin(theme)] } });
+export default vitestConfig(import.meta.dirname, { browser: { plugins: [uiVite(theme)] } });

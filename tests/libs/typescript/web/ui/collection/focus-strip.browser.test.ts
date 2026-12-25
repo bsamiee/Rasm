@@ -1,10 +1,10 @@
 import 'virtual:@rasm/web-ui/theme.css';
-import '@rasm/web-ui/styles/index.css';
+import '@rasm/web-ui/styles/ui.css';
 import { expect, it } from '@effect/vitest';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { FocusStrip } from '@rasm/web-ui/collection/focus-strip';
-import { Messages } from '@rasm/web-ui/messages';
+import { LocaleProvider } from '@rasm/web-ui/localization';
 import { Effect, Schema } from 'effect';
 import { BrowserHost, Html } from 'effect/ui/html';
 import { page, userEvent } from 'vitest/browser';
@@ -20,7 +20,7 @@ const OpenTabs = Html.component({ name: 'OpenTabs', props: Schema.Struct({ local
     init: () => null,
     update: ($) => $.model,
     view: (h) =>
-        Messages.Locale(h, {
+        LocaleProvider(h, {
             props: { locale: new Intl.Locale(h.props.locale) },
             view: (locale) =>
                 h.div

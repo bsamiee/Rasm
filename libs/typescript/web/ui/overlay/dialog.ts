@@ -2,7 +2,7 @@ import { Schema, Struct } from 'effect';
 import { UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Button, DialogDismissReason, DialogProps, Dialog } from 'effect/ui/kit';
-import { Messages } from '#/messages';
+import { LocaleProvider } from '#/localization';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -22,14 +22,14 @@ const OverlayDialog = Object.assign(
         message: Events,
         events: Events,
         slots: ['body'],
-        reads: { locale: { provider: Messages.Locale, optional: true } },
+        reads: { locale: { provider: LocaleProvider, optional: true } },
     }).make({
         init: () => null,
         update: ($, event) => $.emit(event),
         view: (h) => {
             const { title, description, refusal, presentation = 'modal', surface = 'elevated' } = h.props;
             const status = h.id('refusal');
-            const closeLabel = Messages.builtin(h.reads.locale).close;
+            const closeLabel = LocaleProvider.text(h.reads.locale).close;
             return Dialog(h, {
                 props: Struct.pick(h.props, Struct.keys(DialogProps.fields)),
                 onEmit: { RequestedClose: (event) => (refusal === undefined ? event : undefined), RequestedOpen: () => undefined, Settled: (event) => event },

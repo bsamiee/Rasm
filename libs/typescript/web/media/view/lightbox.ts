@@ -3,11 +3,12 @@ import { TransitionPattern } from '@rasm/web-motion/transition-pattern';
 import { FocusStrip } from '@rasm/web-ui/collection/focus-strip';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { Viewport } from '@rasm/web-ui/interaction/viewport';
-import { Messages } from '@rasm/web-ui/messages';
+import { LocaleProvider } from '@rasm/web-ui/localization';
 import { OverlayDialog } from '@rasm/web-ui/overlay/dialog';
 import { Array, Number, Record, Schema } from 'effect';
 import { Component, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand, HtmlKeyboard } from 'effect/ui/html';
+import { DirectionProvider } from 'effect/ui/kit';
 import { ArrowUpRight, ChevronLeft, ChevronRight, Maximize, Minus, Plus } from 'lucide';
 import { Alt } from '#/view/alt';
 import { Picture } from '#/view/picture';
@@ -46,7 +47,7 @@ const Lightbox = Html.component({
     model: Schema.Null,
     message: Message,
     events: Events,
-    reads: { locale: { provider: Messages.Locale, optional: true } },
+    reads: { locale: { provider: LocaleProvider, optional: true }, direction: { provider: DirectionProvider, optional: true } },
 }).make({
     init: () => null,
     update: {
@@ -60,7 +61,7 @@ const Lightbox = Html.component({
     view: (h) => {
         const { items, index, open, label } = h.props;
         const text = messages(h.reads.locale);
-        const builtin = Messages.builtin(h.reads.locale);
+        const builtin = LocaleProvider.text(h.reads.locale);
         const target = (by: number) => Number.clamp(index + by, { minimum: 0, maximum: items.length - 1 });
         const current = Array.getUnsafe(items, target(0));
         const step = (by: 1 | -1, name: string, icon: typeof ChevronLeft) =>
@@ -80,7 +81,7 @@ const Lightbox = Html.component({
                     view: (viewport) => {
                         const slideKeys = (allowArrows: boolean) =>
                             HtmlKeyboard.shortcuts(
-                                [...(allowArrows ? Record.collect(arrows[Messages.direction(h.reads)], (key, by) => ({ key, at: target(by) })) : []), { key: 'Home', at: 0 }, { key: 'End', at: items.length - 1 }].flatMap(({ key, at }) => (at === index ? [] : [{ key, message: Message.Moved({ index: at }) }])),
+                                [...(allowArrows ? Record.collect(arrows[h.reads.direction?.direction ?? 'ltr'], (key, by) => ({ key, at: target(by) })) : []), { key: 'Home', at: 0 }, { key: 'End', at: items.length - 1 }].flatMap(({ key, at }) => (at === index ? [] : [{ key, message: Message.Moved({ index: at }) }])),
                             );
                         const keys = slideKeys(viewport.scale <= zoom.bounds.minimum);
                         const filmstripKeys = slideKeys(true);

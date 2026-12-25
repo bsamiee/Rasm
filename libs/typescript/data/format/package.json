@@ -15,6 +15,7 @@
         "./digits": "./digits.ts",
         "./format": "./format.ts",
         "./locale": "./locale.ts",
+        "./locale-key": "./locale-key.ts",
         "./translate": "./translate.ts",
         "./package.json": "./package.json"
     },

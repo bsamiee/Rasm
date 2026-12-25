@@ -1,9 +1,10 @@
+import { translate } from '@rasm/format/translate';
 import { Array, Equal, Function, Option, Predicate, Schema, SchemaIssue, Struct } from 'effect';
 import { Component, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
 import { Button } from 'effect/ui/kit';
 import { FormField } from '#/form/field';
-import { Messages } from '#/messages';
+import { LocaleProvider } from '#/localization';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -16,6 +17,12 @@ const ErrorSummaryMessage = UiSchema.TaggedEnum({ Shown: {}, Selected: { path: F
 const ErrorSummaryEvents = UiSchema.TaggedEnum({ Selected: { path: FormField.Path } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const texts = translate(
+    'en',
+    { problem: 'There is a problem', issue: ({ path, message }: { readonly path: string; readonly message: string }) => `${path} · ${message}`, pathSeparator: ' › ' },
+    { ar: { problem: 'توجد مشكلة', issue: ({ path, message }) => `${path}: ${message}`, pathSeparator: ' › ' }, fa: { problem: 'مشکلی پیش آمده است', issue: ({ path, message }) => `${path}: ${message}`, pathSeparator: ' › ' } },
+);
 
 const formatter = SchemaIssue.makeFormatterStandardSchemaV1();
 
@@ -30,13 +37,13 @@ const ErrorSummary = Object.assign(
         model: Schema.Null,
         message: ErrorSummaryMessage,
         events: ErrorSummaryEvents,
-        reads: { locale: { provider: Messages.Locale, optional: true } },
+        reads: { locale: { provider: LocaleProvider, optional: true } },
     }).make({
         init: ($) => Option.match($.props.issue, { onNone: () => null, onSome: () => $.set(null).run(HtmlCommand.focus(Root, () => Component.noop)) }),
         update: { Shown: ($) => $.run(HtmlCommand.focus(Root, () => Component.noop)), Selected: ($, { path }) => $.emit(ErrorSummaryEvents.Selected({ path })) },
         onPropsChange: (props, previous) => (Option.isSome(props.issue) && !Equal.equals(props.issue, previous.issue) ? ErrorSummaryMessage.Shown() : undefined),
         view: (h) => {
-            const messages = Messages.builtin(h.reads.locale);
+            const messages = texts(h.reads.locale);
             return h.div
                 .ref(Root)
                 .attrs({ 'data-error-summary': '', role: 'alert', tabindex: '-1', hidden: Option.match(h.props.issue, { onNone: () => '', onSome: () => undefined }) })

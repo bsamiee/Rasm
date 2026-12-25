@@ -4,7 +4,7 @@ import { ResponsePolicy } from '@rasm/http/policy/response';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { Identity } from '@rasm/web-hosting/auth/identity';
 import { HtmlRenderer } from '@rasm/web-hosting/html/renderer';
-import { Appearance } from '@rasm/web-ui/appearance';
+import { Preference } from '@rasm/web-ui/preference';
 import { Array, Effect, Layer, Match, Record, Schema, SchemaGetter } from 'effect';
 import { HttpRouter, HttpServerRequest, HttpStatus } from 'effect/http';
 import { HttpApiBuilder, HttpApiError, HttpApiSchema } from 'effect/http-api';
@@ -127,7 +127,7 @@ const Documents = {
         Effect.fn('page')(function* () {
             const [{ data }, session, request] = yield* Effect.all([readDocument('published'), Identity.session, HttpServerRequest.HttpServerRequest], { concurrency: 'unbounded' });
             const { origin } = yield* Effect.fromOption(HttpServerRequest.toURL(request), () => HttpApiError.BadRequest.make());
-            const services = yield* Layer.build(Layer.merge(Router.static({ routes: SiteRoute, url: request.url }), AtomRegistry.layerOptions({ initialValues: [Appearance.initial(request)] })));
+            const services = yield* Layer.build(Layer.merge(Router.static({ routes: SiteRoute, url: request.url }), AtomRegistry.layerOptions({ initialValues: [Preference.initial(request)] })));
             const route = yield* Effect.provideContext(Router.currentRoute(SiteRoute), services);
             const found = SiteRoute.match(route, { Work: ({ search: { project } }) => project === undefined || data.portfolio.entries.some(({ id }) => id === project), NotFound: () => false });
             const contentSecurityPolicy = import.meta.env.PROD && session === 'allowed' ? ContentSecurityPolicy.merge(SITE_CSP, { 'connect-src': [(yield* ObjectStorage.use(({ endpoint }) => endpoint)).origin] }) : SITE_CSP;

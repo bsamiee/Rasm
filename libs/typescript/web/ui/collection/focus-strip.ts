@@ -1,8 +1,9 @@
+import { translate } from '@rasm/format/translate';
 import { Array, Equal, Equivalence, Function, Number, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { Command, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand, HtmlKeyboard } from 'effect/ui/html';
 import { DirectionProvider, ListNavigation } from 'effect/ui/kit';
-import { Messages } from '#/messages';
+import { LocaleProvider } from '#/localization';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -62,6 +63,8 @@ const Selection = Schema.Struct({ id: Schema.String, index: Schema.Int });
 const ItemRef = Html.ref('FocusStripItem', 'div');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const texts = translate('en', { previousItems: 'Previous items', nextItems: 'Next items' }, { ar: { previousItems: 'العناصر السابقة', nextItems: 'العناصر التالية' }, fa: { previousItems: 'موارد قبلی', nextItems: 'موارد بعدی' } });
 
 const Axes = Record.map(
     { horizontal: { mirror: { ltr: false, rtl: true }, scroll: Option.none<Html.ScrollOptions>(), geometry: Function.identity<Html.Style> }, vertical: { mirror: { ltr: false, rtl: false }, scroll: Option.some<Html.ScrollOptions>({ block: 'nearest', inline: 'nearest' }), geometry: Function.constant<Html.Style>({}) } },
@@ -196,11 +199,11 @@ const FocusStrip = {
     of: <A, I>(itemCodec: Schema.Codec<A, I>) => {
         const Events = UiSchema.TaggedEnum({ Activated: { id: Schema.String, value: itemCodec, index: Schema.Int }, SelectionChanged: { selection: Schema.Option(Selection) }, WindowChanged: WindowRange.fields });
         const props = Schema.Struct({ items: Schema.Array(Schema.Struct({ id: Schema.String, value: itemCodec, label: Schema.String })), activeId: Schema.optional(Schema.String), label: Schema.String, layout: Layout, orientation: Schema.optional(ListNavigation.Orientation), wrap: Schema.optional(Schema.Boolean) });
-        return Html.component({ name: 'FocusStrip', props, model: State, message: Action, events: Events, reads: { locale: { provider: Messages.Locale, optional: true }, direction: { provider: DirectionProvider, optional: true } } }).make({
+        return Html.component({ name: 'FocusStrip', props, model: State, message: Action, events: Events, reads: { locale: { provider: LocaleProvider, optional: true }, direction: { provider: DirectionProvider, optional: true } } }).make({
             init: ($) => reduce(empty, Action.Synced({ activeId: $.props.activeId }), { ids: $.props.items.map(Struct.get('id')), slots: $.props.layout.slots, mode: $.props.layout.mode }),
             onPropsChange: (next, prev) => (next.activeId === prev.activeId && next.layout.slots === prev.layout.slots && next.layout.mode === prev.layout.mode && sameIds(next.items, prev.items) ? undefined : Action.Synced({ activeId: next.activeId })),
             update: ($, message) => {
-                const axis = Axes[$.props.orientation ?? 'horizontal'][Messages.direction($.reads)];
+                const axis = Axes[$.props.orientation ?? 'horizontal'][$.reads.direction?.direction ?? 'ltr'];
                 const ids = $.props.items.map(Struct.get('id'));
                 const state = reduce($.model, message, { ids, slots: $.props.layout.slots, mode: $.props.layout.mode, wrap: $.props.wrap });
                 const moved = Option.liftPredicate(state.activeId, Predicate.not(Equal.equals($.model.activeId)));
@@ -223,8 +226,8 @@ const FocusStrip = {
             parts: (p, model) => {
                 const { items, label, layout, orientation = 'horizontal' } = p.props;
                 const { beforeCount, afterCount } = model.window;
-                const axis = Axes[orientation][Messages.direction(p.reads)];
-                const messages = Messages.builtin(p.reads.locale);
+                const axis = Axes[orientation][p.reads.direction?.direction ?? 'ltr'];
+                const messages = texts(p.reads.locale);
                 const active = activeIndex(items.values().map(Struct.get('id')), model.activeId);
                 const placed = place(layout, { count: items.length, active, window: model.window, rtl: axis.rtl });
                 const visible = Array.filterMap(placed.items, (slot) => Result.map(Result.fromNullishOr(items[slot.index], Function.constVoid), (e) => ({ ...slot, ...e })));

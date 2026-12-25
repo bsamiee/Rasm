@@ -1,5 +1,5 @@
 import 'virtual:@rasm/web-ui/theme.css';
-import '@rasm/web-ui/styles/index.css';
+import '@rasm/web-ui/styles/ui.css';
 import '@rasm/web-media/view/picture.css';
 import '@rasm/web-media/view/comparison.css';
 import { assert, expect, it } from '@effect/vitest';

@@ -1,5 +1,5 @@
 import '@rasm/web-charts/charts.css';
-import '@rasm/web-ui/styles/index.css';
+import '@rasm/web-ui/styles/ui.css';
 import { Format } from '@rasm/format/format';
 import { Locale } from '@rasm/format/locale';
 import type { Chart } from '@rasm/web-charts/chart';
