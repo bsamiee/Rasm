@@ -139,19 +139,34 @@ extension KeyedDecodingContainer {
 extension WindowCommand {
     public init(path: [String], fields: [String: String] = [:]) throws(WindowControlError) {
         let entry = path.count == 1 ? WindowCommandEntity.catalog.first { entity in entity.id == path.first } : nil
+        self =
+            switch entry {
+            case let entry?: entry.command
+            case nil: try .decoded(path, stating: fields.mapValues(JSONValue.init(fragment:)), spelled: fields)
+            }
+    }
+
+    private static func decoded(_ path: [String], stating stated: [String: JSONValue], spelled fields: [String: String]) throws(WindowControlError) -> Self {
         let steps = path.map(JSONValue.string)
-        let stated = fields.mapValues(JSONValue.init(fragment:))
         let tags = Dictionary(uniqueKeysWithValues: zip(["_tag", "action"], steps))
         let object =
             switch steps.dropFirst(2).first {
             case let kind?: tags.merging(["by": .object(stated.merging(["_tag": kind]) { _, kind in kind })]) { tag, _ in tag }
             case nil: tags.merging(stated) { tag, _ in tag }
             }
-        self =
-            switch entry {
-            case let entry?: entry.command
-            case nil: try .decoded(from: .object(object))
+        switch Result(catching: { () throws(WindowControlError) -> Self in try .decoded(from: .object(object)) }) {
+        case .success(let command): return command
+        case .failure(let failure):
+            let name: String? =
+                switch failure[case: \.malformedRequest] {
+                case .typeMismatch(let type, let context)? where type == String.self: context.codingPath.last?.stringValue
+                default: nil
+                }
+            switch name.flatMap({ name in fields[name].map { text in (name: name, text: JSONValue.string(text)) } }) {
+            case let field? where stated[field.name] != field.text: return try decoded(path, stating: stated.merging([field.name: field.text]) { _, text in text }, spelled: fields)
+            case .some, nil: throw failure
             }
+        }
     }
 }
 

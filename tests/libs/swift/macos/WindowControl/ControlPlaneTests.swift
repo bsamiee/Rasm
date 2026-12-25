@@ -37,7 +37,7 @@ private struct SocketReply<Result: Decodable>: Decodable {
         ("arrange/tile?columns=3", .execute(command: .arrange(.tile(columns: 3)))), ("tile/focus?direction=left", .execute(command: .tile(.focus(direction: .left)))),
         (#"strip/resizeColumn?size={"_tag":"fillRemaining"}"#, .execute(command: .strip(.resizeColumn(size: .fillRemaining)))),
         ("workspace/switchTo?slot=2", .execute(command: .workspace(.switchTo(slot: 2)))), ("workspace/applyNamed?name=Studio", .execute(command: .workspace(.applyNamed(name: "Studio")))),
-        ("system?command=close", .execute(command: .system(command: .close))),
+        ("workspace/applyNamed?name=2024", .execute(command: .workspace(.applyNamed(name: "2024")))), ("system?command=close", .execute(command: .system(command: .close))),
         ("execute/place/zoneSpan?start=0&end=2&target=window:42", .execute(command: .place(.zoneSpan(start: 0, end: 2)), target: .window(id: 42))),
         ("command/stash?edge=left&target=app:com.example.Notes", .execute(command: .stash(edge: .left), target: .application(bundleID: "com.example.Notes"))), ("query", .query()),
         ("query/windows", .query(kind: .windows))
