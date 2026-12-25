@@ -51,7 +51,7 @@ public struct GradientEditor: View {
                 Picker(selection: Binding(get: { fill.geometry.kind }, set: { reshape($0) })) {
                     ForEach(GradientKind.allCases, id: \.self) { kind in Text(kind.title) }
                 } label: {
-                    Text(.type)
+                    Text(.gradientType)
                 }.labelsHidden().pickerStyle(.segmented)
                 Picker(selection: $fill.part(\.gradient.interpolation).binding) {
                     ForEach(PerceptualColor.Interpolation.choices, id: \.self) { space in space.title }
