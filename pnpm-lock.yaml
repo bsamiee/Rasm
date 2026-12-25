@@ -3042,6 +3042,9 @@ importers:
 
   libs/typescript/web/interaction:
     dependencies:
+      '@rasm/errors':
+        specifier: workspace:*
+        version: link:../../observability/errors
       '@tanstack/hotkeys':
         specifier: 'catalog:'
         version: 1.1.0

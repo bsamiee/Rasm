@@ -38,6 +38,18 @@ const DeviceInput = {
         });
         return { press, travel, release, tap: Effect.andThen(press, release), swipe: (offset: Point, rested: Duration.Input = 0) => Effect.all([press, Effect.sleep(rested), travel(offset), release], { discard: true }) };
     },
+    pen: (locator: Locator) => {
+        const send =
+            (type: 'mouseMoved' | 'mousePressed' | 'mouseReleased', buttons: number) =>
+            ({ x, y, force = 0 }: Point & { readonly force?: number }) =>
+                Effect.asVoid(
+                    Effect.promise(() => {
+                        const { left, top } = locator.element().getBoundingClientRect();
+                        return session().send('Input.dispatchMouseEvent', { type, ...onScreen({ x: left + x, y: top + y }), pointerType: 'pen', force, buttons, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
+                    }),
+                );
+        return { hover: send('mouseMoved', 0), press: send('mousePressed', 1), move: send('mouseMoved', 1), release: send('mouseReleased', 0) };
+    },
     files: (locator: Locator, files: readonly string[]) => {
         const send = (type: 'dragEnter' | 'dragOver' | 'drop' | 'dragCancel') => Effect.asVoid(Effect.promise(() => session().send('Input.dispatchDragEvent', { type, ...onScreen(center(locator)), data: { items: [], files: [...files], dragOperationsMask: 1 } })));
         return { over: Effect.andThen(send('dragEnter'), send('dragOver')), leave: send('dragCancel'), drop: send('drop') };

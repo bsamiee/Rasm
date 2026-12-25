@@ -1,6 +1,8 @@
 import { expect, it } from '@effect/vitest';
+import { attachElement } from '@rasm/testing/web/attach-element';
 import { openCase } from '@rasm/testing/web/open-case';
 import { Array, Effect } from 'effect';
+import { BrowserCase } from 'effect/ui/html/testing';
 import { page, userEvent } from 'vitest/browser';
 import { ScrubCases } from '#/scrubbing/scrub.cases';
 
@@ -54,7 +56,6 @@ it.live(
             .element()
             .dispatchEvent(new MouseEvent('click', { bubbles: true }));
         yield* shows('70');
-        yield* Effect.sleep('50 millis');
         yield* point(at(60, 20), { keys: '[/MouseLeft]' });
         yield* point({ ...at(20, 20), keys: '[MouseLeft>]' }, at(24, 20), { keys: '[/MouseLeft]' });
         yield* reads('Reports', '70 to 70.5');
@@ -79,8 +80,8 @@ it.live(
     'steps by arrow, ten times as far with Shift and a tenth with Alt',
     Effect.fnUntraced(function* () {
         const { keys, reads } = yield* openCase(ScrubCases.offset);
-        yield* keys('{Tab}{ArrowRight}{Shift>}{ArrowUp}{/Shift}{Alt>}{ArrowDown}{/Alt}{End}{Home}');
-        yield* reads('Reports', '10 to 10.5 | 10.5 to 15.5 | 15.5 to 15.45 | 15.45 to 100 | 100 to 0');
+        yield* keys('{Tab}{ArrowRight}{Shift>}{ArrowUp}{/Shift}{Alt>}{ArrowDown}{/Alt}{End}{PageDown}{Home}');
+        yield* reads('Reports', '10 to 10.5 | 10.5 to 15.5 | 15.5 to 15.45 | 15.45 to 100 | 100 to 95 | 95 to 0');
     }),
 );
 
@@ -116,27 +117,70 @@ it.live(
 );
 
 it.live(
-    'turns with the wheel only while it holds focus, and commits once it rests',
+    'turns with the wheel while it holds focus, and commits once it rests',
     Effect.fnUntraced(function* () {
         const { keys, reads } = yield* openCase(ScrubCases.wheel);
-        const turn = Effect.promise(() => userEvent.wheel(field, { delta: { y: -64 } }));
-        yield* turn;
-        yield* reads('Reports', '');
         yield* keys('{Tab}');
-        yield* turn;
+        yield* Effect.promise(() => userEvent.wheel(field, { delta: { y: -64 } }));
         yield* reads('Reports', /^10 to 1[\d.]+$/v);
         yield* Effect.sync(() => Array.makeBy(3, () => field.element().dispatchEvent(new WheelEvent('wheel', { deltaY: -64, bubbles: true, cancelable: true }))));
         yield* reads('Reports', /^10 to (?<rest>1[\d.]+) \| \k<rest> to 1[\d.]+$/v);
     }),
 );
 
-it.live(
-    'leaves the wheel to the page at the end of its scale',
-    Effect.fnUntraced(function* () {
-        const { keys, reads } = yield* openCase(ScrubCases.lowest);
-        yield* keys('{Tab}');
+it.live.each([
+    { where: 'without focus', state: 'wheel' as const, first: '{Shift}' },
+    { where: 'at the end of its scale', state: 'lowest' as const, first: '{Tab}' },
+])('leaves the wheel to the page $where', ({ state, first }) =>
+    Effect.gen(function* () {
+        const { keys, reads } = yield* openCase(ScrubCases[state]);
+        yield* keys(first);
         yield* Effect.promise(() => userEvent.wheel(field, { delta: { y: 120 } }));
         yield* Effect.promise(() => expect.poll(() => window.scrollY).toBeGreaterThan(0));
         yield* reads('Reports', '');
+    }),
+);
+
+it.live(
+    'leaves a wheel across its own axis to the page, and moves its ruler with the hand',
+    Effect.fnUntraced(function* () {
+        const { point, reads, within } = yield* openCase(ScrubCases.ruler);
+        const at = within(field);
+        yield* point({ ...at(20, 20), keys: '[MouseLeft>]' }, at(40, 20), { keys: '[/MouseLeft]' });
+        yield* reads('Reports', '10 to 7.5');
+        field.element().dispatchEvent(new WheelEvent('wheel', { deltaX: 40, bubbles: true, cancelable: true }));
+        yield* reads('Reports', '10 to 7.5 | 7.5 to 8.5');
+        yield* Effect.promise(() => userEvent.wheel(field, { delta: { y: 120 } }));
+        yield* Effect.promise(() => expect.poll(() => window.scrollY).toBeGreaterThan(0));
+        yield* reads('Reports', '10 to 7.5 | 7.5 to 8.5');
+    }),
+);
+
+it.live(
+    'takes its keys inside a shadow root',
+    Effect.fnUntraced(function* () {
+        const host = yield* attachElement('div');
+        const inside = document.createElement('main');
+        host.attachShadow({ mode: 'open' }).append(inside);
+        yield* BrowserCase.mount(ScrubCases.offset, inside);
+        yield* Effect.promise(() => userEvent.keyboard('{Tab}{ArrowRight}'));
+        yield* shows('10.5');
+    }),
+);
+
+it.live.each([
+    { state: 'plane' as const, drag: '30,40 to 35,43', keyed: '35,43 to 36,43 | 36,43 to 36,53 | 36,53 to 0,53' },
+    { state: 'mirroredPlane' as const, drag: '30,40 to 25,43', keyed: '25,43 to 24,43 | 24,43 to 24,53 | 24,53 to 0,53' },
+])('moves two values as one edit on the $state', ({ state, drag, keyed }) =>
+    Effect.gen(function* () {
+        const { keys, point, reads, within } = yield* openCase(ScrubCases[state]);
+        const at = within(page.getByRole('group', { name: 'Focal point' }));
+        yield* point({ ...at(80, 60), keys: '[MouseLeft>]' }, at(120, 20));
+        yield* keys('{Escape}');
+        yield* reads('Reports', 'back to 30,40');
+        yield* point({ keys: '[/MouseLeft]' }, { ...at(80, 60), keys: '[MouseLeft>]' }, at(100, 48), { keys: '[/MouseLeft]' });
+        yield* reads('Reports', `back to 30,40 | ${drag}`);
+        yield* keys('{ArrowRight}{PageUp}{Home}');
+        yield* reads('Reports', `back to 30,40 | ${drag} | ${keyed}`);
     }),
 );
