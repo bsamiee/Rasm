@@ -226,7 +226,7 @@ private struct SurfacePanelRootView<Content: View>: View {
     ) {
         self.transitionConfiguration = transitionConfiguration
         sleepGate = SurfaceSleepGate(initialState: SurfaceSleepState(staysAboveLockScreen: profile.staysAboveLockScreen, isWindowOccluded: true, requestedThrottleHz: profile.renderThrottleHz))
-        self.notchBehavior = notchBehavior ?? (profile.archetype == .notch ? NotchBehavior() : nil)
+        self.notchBehavior = notchBehavior
         self.makePanel = makePanel
         self.overlays = overlays ?? OverlayController(spaceBinder: spaceBinder, presenter: presenter)
         self.spaceBinder = spaceBinder

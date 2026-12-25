@@ -1,16 +1,8 @@
 public import AppKit
+internal import MemberwiseInit
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-public enum PanelArchetype: String, Hashable, CaseIterable, Sendable {
-    case popover
-    case launcher
-    case barExtension
-    case hud
-    case tooltip
-    case notch
-}
 
 public enum NotchPresentation: Equatable, Sendable {
     case expanded
@@ -115,48 +107,47 @@ public struct PanelDismissalPolicy: Equatable, Sendable {
     }
 }
 
-public struct PanelProfile: Equatable, Sendable {
-    public static let popover = Self(archetype: .popover)
-    public static let menuBar = Self(archetype: .popover, allowsPinning: true)
+@MemberwiseInit(.public, optionalsDefaultNil: true) public struct PanelProfile: Equatable, Sendable {
+    public static let popover = Self()
+    public static let menuBar = Self(allowsPinning: true)
     public static let launcher = Self(
-        archetype: .launcher, level: .floating, collectionPolicy: [.moveToActiveSpace, .fullScreenAuxiliary, .transient], activatesApplication: true, allowsMainWindow: true, usesFirstMouse: false,
+        level: .floating, collectionPolicy: [.moveToActiveSpace, .canJoinAllApplications, .fullScreenAuxiliary, .transient], activatesApplication: true, allowsMainWindow: true, usesFirstMouse: false,
         allowsInactiveToolTips: false, prefersMouseMovedEvents: false)
-    public static let barExtension = Self(archetype: .barExtension, chrome: .init(glassStyle: .clear, cornerPolicy: .themed(.panel), isInteractive: nil), dismissal: .init(dismissOnResignKey: false))
+    public static let barExtension = Self(chrome: .init(glassStyle: .clear, cornerPolicy: .themed(.panel), isInteractive: nil), dismissal: .init(dismissOnResignKey: false))
     public static let hud = Self(
-        archetype: .hud, level: .statusBar, collectionPolicy: [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle], allowsKeyWindow: false, usesFirstMouse: false,
+        level: .statusBar, collectionPolicy: [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle], allowsKeyWindow: false, usesFirstMouse: false,
         ignoresMouseEvents: true, allowsInactiveToolTips: false, prefersMouseMovedEvents: false, chrome: .init(glassStyle: .clear, cornerPolicy: .capsule(maximumRadius: nil)), dismissal: .manual)
     public static let tooltip = Self(
-        archetype: .tooltip, allowsKeyWindow: false, usesFirstMouse: false, ignoresMouseEvents: true, prefersMouseMovedEvents: false, chrome: .init(cornerPolicy: .themed(.card)), dismissal: .manual)
+        allowsKeyWindow: false, usesFirstMouse: false, ignoresMouseEvents: true, prefersMouseMovedEvents: false, chrome: .init(cornerPolicy: .themed(.card)), dismissal: .manual)
     public static let notch = Self(
-        archetype: .notch, collectionPolicy: [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle], takesKeyOnPresentation: false, constrainToVisibleFrame: false,
+        collectionPolicy: [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle], takesKeyOnPresentation: false, constrainToVisibleFrame: false,
         chrome: .init(glassStyle: nil, hasShadow: false))
 
-    public let archetype: PanelArchetype
     public var level: NSWindow.Level = .popUpMenu
-    public var collectionPolicy: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
-    public var isNonactivating = true
-    public var activatesApplication = false
-    public var allowsKeyWindow = true
-    public var takesKeyOnPresentation = true
-    public var allowsMainWindow = false
-    public var usesFirstMouse = true
-    public var ignoresMouseEvents = false
-    public var hidesOnDeactivate = false
-    public var staysAboveLockScreen = false
-    public var allowsInactiveToolTips = true
-    public var constrainToVisibleFrame = true
-    public var prefersMouseMovedEvents = true
-    public var chrome = PanelChromeConfiguration()
-    public var motionPolicy = Motion.Policy.system
+    public var collectionPolicy: NSWindow.CollectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .transient, .ignoresCycle]
+    public var isNonactivating: Bool = true
+    public var activatesApplication: Bool = false
+    public var allowsKeyWindow: Bool = true
+    public var takesKeyOnPresentation: Bool = true
+    public var allowsMainWindow: Bool = false
+    public var usesFirstMouse: Bool = true
+    public var ignoresMouseEvents: Bool = false
+    public var hidesOnDeactivate: Bool = false
+    public var staysAboveLockScreen: Bool = false
+    public var allowsInactiveToolTips: Bool = true
+    public var constrainToVisibleFrame: Bool = true
+    public var prefersMouseMovedEvents: Bool = true
+    public var chrome: PanelChromeConfiguration = .init()
+    public var motionPolicy: Motion.Policy = .system
     public var renderThrottleHz: Int?
-    public var dismissal = PanelDismissalPolicy()
-    public var allowsPinning = false
+    public var dismissal: PanelDismissalPolicy = .init()
+    public var allowsPinning: Bool = false
     public var sizing: PanelSizing = .fitted
     public var notchPresentation: NotchPresentation = .expanded
 
     public static func hudOverlay(level: NSWindow.Level = .floating, glassStyle: NSGlassEffectView.Style? = nil, cornerPolicy: CornerRadii.Style? = nil, interactive: Bool = false) -> Self {
         Self(
-            archetype: .hud, level: level, collectionPolicy: [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle], allowsKeyWindow: false, takesKeyOnPresentation: false,
+            level: level, collectionPolicy: [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle], allowsKeyWindow: false, takesKeyOnPresentation: false,
             usesFirstMouse: interactive, ignoresMouseEvents: !interactive, allowsInactiveToolTips: false, constrainToVisibleFrame: false, prefersMouseMovedEvents: interactive,
             chrome: PanelChromeConfiguration(glassStyle: glassStyle, cornerPolicy: cornerPolicy ?? .fixed(0), hasShadow: false), dismissal: .manual)
     }

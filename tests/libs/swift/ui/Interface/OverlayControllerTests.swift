@@ -83,12 +83,11 @@ internal import Testing
 
 @MainActor @Test func panelOverlayOpensAPanelAndClosesIt() {
     let calls = Mutex<[String]>([])
-    let presenter = SurfacePanelPresenter(
-        offscreen: .detached, present: { _, profile in calls.withLock { $0.append("present \(profile.archetype)") } }, dismiss: { _ in calls.withLock { $0.append("dismiss") } })
+    let presenter = SurfacePanelPresenter(offscreen: .detached, present: { _, _ in calls.withLock { $0.append("present") } }, dismiss: { _ in calls.withLock { $0.append("dismiss") } })
     let controller = attachedController(presenter: presenter)
     let presentation = controller.present(.hud) { Text("Volume") }
     presentation.dismiss(animated: false)
-    expectNoDifference(calls.withLock(\.self), ["present hud", "dismiss"])
+    expectNoDifference(calls.withLock(\.self), ["present", "dismiss"])
     expectNoDifference(presentation.phase, .finished(.dismissed(.programmatic)))
 }
 
