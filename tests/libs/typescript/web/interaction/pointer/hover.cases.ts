@@ -61,6 +61,7 @@ const SheetPreviews = Html.component({ name: 'SheetPreviews', props: Schema.Stru
                         .style({ position: 'absolute', insetInlineStart: '240px', insetBlockStart: '0', inlineSize: '300px', blockSize: '320px' })
                         .children(h.button.children(`Open ${sheet}`)),
             }),
+            h.iframe.attr('title', 'Notes').style({ position: 'absolute', insetInlineStart: '600px', insetBlockStart: '0', inlineSize: '200px', blockSize: '320px' }),
             h.output.attr('aria-label', 'Previews').style({ position: 'absolute', insetBlockEnd: '0' }).children(log.join(' ')),
         ),
 });
