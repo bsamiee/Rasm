@@ -2243,9 +2243,6 @@ importers:
       '@myriaddreamin/typst-ts-node-compiler':
         specifier: 'catalog:'
         version: 0.8.0-rc4
-      '@rasm/web-interaction':
-        specifier: workspace:*
-        version: link:../../web/interaction
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)

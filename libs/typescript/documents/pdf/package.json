@@ -89,7 +89,6 @@
         "@effect/platform-browser": "catalog:",
         "@effect/platform-node": "catalog:",
         "@myriaddreamin/typst-ts-node-compiler": "catalog:",
-        "@rasm/web-interaction": "workspace:*",
         "@types/node": "catalog:",
         "@typescript/native": "catalog:",
         "effect": "catalog:",
@@ -104,7 +103,6 @@
         "@effect/platform-browser": "catalog:peers",
         "@effect/platform-node": "catalog:peers",
         "@myriaddreamin/typst-ts-node-compiler": "catalog:peers",
-        "@rasm/web-interaction": "workspace:^",
         "@types/node": "catalog:peers",
         "effect": "catalog:peers",
         "kura-pdf": "catalog:peers",
@@ -121,9 +119,6 @@
             "optional": true
         },
         "@myriaddreamin/typst-ts-node-compiler": {
-            "optional": true
-        },
-        "@rasm/web-interaction": {
             "optional": true
         },
         "@types/node": {
