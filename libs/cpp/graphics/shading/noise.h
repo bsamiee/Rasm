@@ -36,6 +36,8 @@ typedef enum metal_wave_type_code { metal_wave_type_code_bands, metal_wave_type_
 
 typedef enum metal_wave_profile_code { metal_wave_profile_code_sine, metal_wave_profile_code_saw, metal_wave_profile_code_triangle, metal_wave_profile_code_square } metal_wave_profile_code;
 
+typedef enum metal_octaves_limit : uint32_t { metal_octaves_limit_count = 24U } metal_octaves_limit;
+
 typedef struct metal_octaves_parameters {
     float detail;
     float roughness;
@@ -148,9 +150,8 @@ static inline auto period_response(const float span) -> float {
 template <typename T, typename Place, typename Step>
 static inline auto octave_fold(const T initial, const Place origin, const metal_octaves_parameters octaves, const Step step) -> T {
 #pragma METAL fp math_mode(safe)
-    constexpr uint exact_steps = 1U << metal::numeric_limits<float>::digits;
     const float requested = octaves.roughness == 0.0F ? 0.0F : octaves.detail;
-    const float detail = metal::isfinite(requested) ? metal::min(requested, float(exact_steps)) : -1.0F;
+    const float detail = metal::isfinite(requested) ? metal::min(requested, float(metal_octaves_limit_count - 1U)) : -1.0F;
     const uint count = detail > -1.0F ? 1U + uint(metal::ceil(detail)) : 0U;
 
     struct Octave {

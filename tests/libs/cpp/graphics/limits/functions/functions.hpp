@@ -30,4 +30,6 @@ auto rounds(Range range) -> Rounds;
 
 auto octaves(Octaves spectrum) -> std::uint32_t;
 
+auto octave_limit() -> std::uint32_t;
+
 }

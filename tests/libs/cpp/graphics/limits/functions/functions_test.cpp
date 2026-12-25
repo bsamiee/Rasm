@@ -11,6 +11,8 @@
 
 namespace {
 
+constexpr float infinity = std::numeric_limits<float>::infinity();
+constexpr float nothing = std::numeric_limits<float>::quiet_NaN();
 constexpr auto last_count = std::numeric_limits<std::uint32_t>::max();
 
 }
@@ -29,6 +31,14 @@ TEST_CASE("a strided fold visits each index below its limit and ends where the n
     CAPTURE(range.first, range.limit, range.stride);
     const test::Deadline deadline;
     CHECK(functions::rounds(range) == want);
+}
+
+TEST_CASE("octaves of any detail stay at the limit a host is told", "[limits]") {
+    const auto asked = GENERATE(24.0F, 1e7F, 4294967296.0F, std::numeric_limits<float>::max(), infinity, nothing, -1.0F, -infinity);
+    const auto kept = GENERATE(0.5F, 1.0F, 2.0F, infinity, nothing);
+    CAPTURE(asked, kept);
+    const test::Deadline deadline;
+    CHECK(functions::octaves({.detail = asked, .roughness = kept, .lacunarity = 2.0F}) <= functions::octave_limit());
 }
 
 TEST_CASE("a detail within the limit runs one octave more than its whole part", "[limits]") {

@@ -16,4 +16,6 @@ auto octaves(const Octaves spectrum) -> std::uint32_t {
     return octave_fold(0U, 1.0F, metal_octaves_parameters{spectrum.detail, spectrum.roughness, spectrum.lacunarity}, [](const uint held, const float, const float, const float) { return held + 1U; });
 }
 
+auto octave_limit() -> std::uint32_t { return metal_octaves_limit_count; }
+
 }
