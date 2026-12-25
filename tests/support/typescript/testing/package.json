@@ -25,6 +25,7 @@
         "./web/act-when-drawn": "./web/act-when-drawn.ts",
         "./web/animations-of": "./web/animations-of.ts",
         "./web/attach-element": "./web/attach-element.ts",
+        "./web/clipboard": "./web/clipboard.ts",
         "./web/count-layouts": "./web/count-layouts.ts",
         "./web/device-input": "./web/device-input.ts",
         "./web/emulate-media": "./web/emulate-media.ts",

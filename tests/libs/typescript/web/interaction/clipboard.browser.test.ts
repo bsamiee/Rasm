@@ -1,4 +1,5 @@
 import { expect, it } from '@effect/vitest';
+import { Clipboard } from '@rasm/testing/web/clipboard';
 import { openCase } from '@rasm/testing/web/open-case';
 import { Effect } from 'effect';
 import { page, userEvent } from 'vitest/browser';
@@ -10,10 +11,6 @@ const focusRows = Effect.sync(() => page.getByRole('button', { name: 'Selected s
 
 const note = page.getByRole('textbox', { name: 'Note' });
 
-const copy = Effect.promise(() => userEvent.copy());
-
-const paste = Effect.promise(() => userEvent.paste());
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.live(
@@ -21,9 +18,9 @@ it.live(
     Effect.fnUntraced(function* () {
         const { expectStatus } = yield* openCase(ClipboardCases.editable);
         yield* focusRows;
-        yield* copy;
+        yield* Clipboard.copy;
         yield* expectStatus('Reports', 'copied');
-        yield* paste;
+        yield* Clipboard.paste;
         yield* expectStatus('Reports', 'copied | Plan at https://example.com/plan, Section at https://example.com/section');
     }),
 );
@@ -33,9 +30,9 @@ it.live(
     Effect.fnUntraced(function* () {
         const { expectStatus } = yield* openCase(ClipboardCases.editable);
         yield* focusRows;
-        yield* copy;
+        yield* Clipboard.copy;
         yield* Effect.promise(() => userEvent.click(note));
-        yield* paste;
+        yield* Clipboard.paste;
         yield* Effect.promise(() => expect.element(note).toHaveValue('Plan\nSection'));
         yield* expectStatus('Reports', 'copied');
     }),
@@ -47,9 +44,9 @@ it.live(
         const { expectStatus } = yield* openCase(ClipboardCases.editable);
         yield* focusRows;
         getSelection()?.selectAllChildren(page.getByText('Printed at one to fifty').element());
-        yield* copy;
+        yield* Clipboard.copy;
         yield* Effect.promise(() => userEvent.click(note));
-        yield* paste;
+        yield* Clipboard.paste;
         yield* Effect.promise(() => expect.element(note).toHaveValue('Printed at one to fifty'));
         yield* expectStatus('Reports', '');
     }),
@@ -60,9 +57,9 @@ it.live(
     Effect.fnUntraced(function* () {
         const { expectStatus } = yield* openCase(ClipboardCases.readOnly);
         yield* focusRows;
-        yield* Effect.promise(() => userEvent.cut());
-        yield* copy;
-        yield* paste;
+        yield* Clipboard.cut;
+        yield* Clipboard.copy;
+        yield* Clipboard.paste;
         yield* expectStatus('Reports', 'copied');
     }),
 );

@@ -1,4 +1,5 @@
 import { describe, expect, it } from '@effect/vitest';
+import { Clipboard } from '@rasm/testing/web/clipboard';
 import { openCase } from '@rasm/testing/web/open-case';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { Array, Effect, Schema } from 'effect';
@@ -282,10 +283,10 @@ describe('token', () => {
         Effect.fnUntraced(function* () {
             const { pressShortcut, keyboard, value } = yield* open(EditorCases.addressed);
             yield* select(0, 0);
-            yield* Effect.promise(() => userEvent.cut());
+            yield* Clipboard.cut;
             yield* value(' about it');
             yield* keyboard(times('ArrowRight', 9));
-            yield* Effect.promise(() => userEvent.paste());
+            yield* Clipboard.paste;
             yield* value(' about itAsk [@Ada](person:ada)');
             yield* pressShortcut('z');
             yield* value(' about it');

@@ -9,6 +9,7 @@ import { searchForWorkspaceRoot } from 'vite';
 import { defaultExclude, mergeConfig, type TestProjectInlineConfiguration, type ViteUserConfig } from 'vitest/config';
 import type { BrowserCommand } from 'vitest/node';
 import manifest from '#/package.json' with { type: 'json' };
+import { clipboardTurns } from '#/vitest/clipboard-turns';
 import { unexpectedOutput } from '#/vitest/unexpected-output';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -53,7 +54,7 @@ const withBrowserDefaults = (artifacts: string, project: TestProjectInlineConfig
                           provider: playwright(),
                           headless: true,
                           instances: project.test.browser.instances === undefined ? [{ browser: 'chromium' }] : [],
-                          commands: { emulateMedia: (({ page }, features) => page.emulateMedia(features)) satisfies BrowserCommand<Parameters<Page['emulateMedia']>> },
+                          commands: { ...clipboardTurns, emulateMedia: (({ page }, features) => page.emulateMedia(features)) satisfies BrowserCommand<Parameters<Page['emulateMedia']>> },
                           locators: { errorFormat: 'aria' },
                           screenshotDirectory: join(artifacts, 'screenshots'),
                       },
