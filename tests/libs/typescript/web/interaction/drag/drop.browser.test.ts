@@ -1,6 +1,6 @@
 import { assert, expect, it, vi } from '@effect/vitest';
 import { openCase } from '@rasm/testing/web/open-case';
-import { Effect } from 'effect';
+import { Array, Effect, FiberMap } from 'effect';
 import { page, userEvent } from 'vitest/browser';
 import { DragDropCases } from '#/drag/drop.cases';
 
@@ -37,6 +37,37 @@ const open = Effect.fnUntraced(function* (state: (typeof DragDropCases)[keyof ty
 });
 
 const click = (name: string) => Effect.promise(() => userEvent.click(page.getByRole('button', { name, exact: true })));
+
+const microtask = Effect.promise(() => Promise.resolve());
+
+const drawBeforeTasks = Effect.gen(function* () {
+    const fork = yield* FiberMap.makeRuntime<never, number>();
+    const request = globalThis.requestAnimationFrame.bind(globalThis);
+    const cancel = globalThis.cancelAnimationFrame.bind(globalThis);
+    const requests = vi.spyOn(globalThis, 'requestAnimationFrame');
+    const cancels = vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation((id) => {
+        cancel(id);
+        fork(id, Effect.void);
+    });
+    yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+            requests.mockRestore();
+            cancels.mockRestore();
+        }),
+    );
+    const requestEarly: typeof requestAnimationFrame = (draw) => {
+        const id = request(draw);
+        const drawEarly = Effect.sync(() => {
+            cancel(id);
+            draw(performance.now());
+        });
+        fork(id, Effect.andThen(Effect.repeat(microtask, { times: 100 }), drawEarly));
+        return id;
+    };
+    Array.replicate(requestEarly, 20).forEach((early) => {
+        requests.mockImplementationOnce(early);
+    });
+});
 
 const start = 'board: Draft Review Issued | Draft: Plan Section Detail | Review: Roof | Issued: ';
 
@@ -143,7 +174,7 @@ it.live(
         const inAir = () => document.querySelectorAll('[data-drag-image]').length;
         yield* press('Plan');
         yield* to('Issued');
-        yield* release;
+        yield* Effect.scoped(Effect.andThen(drawBeforeTasks, release));
         yield* Effect.promise(() => document.body.animate([], 100).finished);
 
         assert.strictEqual(inAir(), 1);

@@ -71,7 +71,7 @@ interface Keys {
 interface Host {
     readonly node: HTMLElement;
     readonly args: () => typeof Args.Type;
-    readonly emit: (event: typeof Event.Type) => void;
+    readonly emit: (event: typeof Event.Type, onTaken?: () => void) => void;
     readonly spaceOf: (element: HTMLElement) => CoordinateSpace;
     readonly rowsOf: (area: HTMLElement) => readonly HTMLElement[];
 }
@@ -165,9 +165,9 @@ const tell = (payload: Payload, next: Aim, last?: Aim): void => {
     (isSame ? undefined : next.host)?.emit(Event.Targeted({ payload, ...Struct.pick(next, ['place', 'refusal', 'operation']) }));
 };
 
-const finish = (source: Host, payload: Payload, { host, operation }: Aim, place: Option.Option<Place>): void => {
+const finish = (source: Host, payload: Payload, { host, operation }: Aim, place: Option.Option<Place>, onTaken?: () => void): void => {
     const ended = Option.match(place, { onNone: () => Event.Cancelled(), onSome: () => Event.Exited({ payload, operation }) });
-    Option.map(place, (destination) => host.emit(Event.Dropped({ payload, place: destination, operation })));
+    Option.map(place, (destination) => host.emit(Event.Dropped({ payload, place: destination, operation }), onTaken));
     (host !== source && Option.isNone(place) ? host : undefined)?.emit(Event.Targeted({ payload, ...nowhere, operation }));
     (host === source && Option.isSome(place) ? undefined : source)?.emit(ended);
 };
@@ -377,15 +377,21 @@ const drags = Effect.fnUntraced(function* (host: Host, changes: Stream.Stream<ty
         );
         MutableRef.set(isDeclined, Option.isNone(MutableRef.get(current)));
     };
-    const land = ({ payload, operation, host: taking, imageIds }: Drag, isDropped: boolean): void => {
+    const land = ({ payload, operation, host: taking, imageIds }: Drag, isDropped: boolean): (() => void) => {
         const rowsIn = () => query(taking, item);
         const before = new Set(rowsIn());
-        images.land(() => {
+        const isTaken = MutableRef.make(!isDropped);
+        const findTargets = () => {
             const added = rowsIn().filter((element) => !before.has(element));
             const copied = (id: string) => (isDropped && (operation === 'copy' || payload.from === null) ? added[payload.ids.indexOf(id)] : undefined);
-            const isWaiting = [host, taking].some((owner) => payload.ids.some((id) => HashSet.has(owner.args().pending ?? HashSet.empty(), id)));
+            const isWaiting = !MutableRef.get(isTaken) || [host, taking].some((owner) => payload.ids.some((id) => HashSet.has(owner.args().pending ?? HashSet.empty(), id)));
             return isWaiting ? Option.none() : Option.some(imageIds.map((id) => added.find((element) => element.getAttribute(item) === id) ?? copied(id) ?? elementOf(taking, item, id) ?? elementOf(host, item, id)));
-        });
+        };
+        images.land(findTargets);
+        return () => {
+            MutableRef.set(isTaken, true);
+            images.land(findTargets);
+        };
     };
     const end = (point?: Point): void => {
         MutableRef.set(isDeclined, false);
@@ -398,9 +404,9 @@ const drags = Effect.fnUntraced(function* (host: Host, changes: Stream.Stream<ty
             resting(Effect.void);
             plane(Effect.void);
             release(host);
-            land(last, Option.isSome(place));
+            const landTaken = land(last, Option.isSome(place));
             (last.host === drag.host ? undefined : drag.host)?.emit(Event.Targeted({ payload: drag.payload, ...nowhere, operation: drag.operation }));
-            finish(host, last.payload, last, place);
+            finish(host, last.payload, last, place, landTaken);
         });
     };
     const retain = (now: typeof Args.Type): void => {
@@ -770,7 +776,7 @@ const receives = (host: Host, changes: Stream.Stream<typeof Args.Type>): Stream.
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Stream<typeof Args.Type> = Stream.succeed(args)): Stream.Stream<typeof Event.Type> =>
-    Stream.callback<typeof Event.Type>(
+    Stream.callback<() => typeof Event.Type>(
         Effect.fnUntraced(function* (events) {
             const latest = MutableRef.make(args);
             const page = pageOf(node);
@@ -779,8 +785,11 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
             const host: Host = {
                 node,
                 args: () => MutableRef.get(latest),
-                emit: (event) => {
-                    Queue.offerUnsafe(events, event);
+                emit: (event, onTaken) => {
+                    Queue.offerUnsafe(events, () => {
+                        onTaken?.();
+                        return event;
+                    });
                 },
                 spaceOf: (element) => spaces.getOrInsertComputed(element, () => new CoordinateSpace(element)),
                 rowsOf: (area) => rows.getOrInsertComputed(area, () => query(host, item, area).filter((element) => element.parentElement?.closest(`[${zone}]`) === area)),
@@ -800,7 +809,7 @@ const stream = (node: HTMLElement, args: typeof Args.Type, changes: Stream.Strea
                 Effect.forkScoped({ startImmediately: true }),
             );
         }),
-    );
+    ).pipe(Stream.map((take) => take()));
 
 const DragDrop = Object.assign(Mount.makeStream('DragDrop', { args: Args }, stream), { Args, Event, stream, item, handle, zone, ...Struct.pick(DragImage, ['image', 'preview']), place: (place: Place) => ({ [target]: Schema.encodeSync(PlaceJson)(place) }) });
 

@@ -166,6 +166,7 @@ it.effect(
             return event.defaultPrevented;
         };
         yield* shows('front');
+        assert.isTrue(yield* drawings().rests);
         const before = yield* edges(canvas());
         assert.isFalse(turn({}));
         yield* Effect.repeat(nextFrame, { times: 5 });
