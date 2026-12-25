@@ -2,8 +2,8 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { codegen } from '@rasm/nx/executors/codegen/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Array, Formatter, Option, Record } from 'effect';
-import { expect } from 'vitest';
+import { Array, Formatter, Number, Option, Record } from 'effect';
+import { expect, vi } from 'vitest';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -128,4 +128,18 @@ test.for([
     );
 
     expect(readFileSync(join(workspace.root, 'libs/reader/copy.txt'), 'utf-8')).toBe('new');
+});
+
+test('makes no more outputs at once than the run has slots, over every task of a batch', async ({ workspace, generated }) => {
+    const log = join(workspace.root, 'made.log');
+    const command = ['sh', '-c', `echo + >> '${log}'; sleep 1; echo made > made; echo - >> '${log}'`];
+    const outputs = ['a/made', 'b/made'];
+    const module = `export default Object.fromEntries(${Formatter.formatJson(outputs)}.map((output) => [output, { source: { file: 'tree' }, commands: [${Formatter.formatJson(['mkdir', '-p', 'a', 'b'])}, ${Formatter.formatJson(command)}, ['cp', 'made', output]] }]));\n`;
+    vi.stubEnv('NX_PARALLEL', '2');
+
+    const results = await generated({ one: { module, outputs }, two: { module, outputs } }, { 'libs/one/tree/kept': '', 'libs/two/tree/kept': '' });
+    const running = Array.scan(readFileSync(log, 'utf-8').trim().split('\n'), 0, (held, mark) => held + (mark === '+' ? 1 : -1));
+
+    expect(Record.map(results, ({ success }) => success)).toStrictEqual({ 'one:codegen': true, 'two:codegen': true });
+    expect(Array.max(running, Number.Order)).toBeLessThanOrEqual(2);
 });
