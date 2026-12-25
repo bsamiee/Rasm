@@ -87,11 +87,10 @@ extension WindowServerError {
 
     public init(_ error: AXError, process: pid_t? = nil, call: AccessibilityCall = .read) {
         let exited = { process.map { pid in Result { () throws(Errno) in try ProcessInstance(of: pid) } == .failure(.noSuchProcess) } ?? false }
-        let trust = { (application: String?) in application.map { application in Permission.accessibilityStatus(for: application) } ?? Permission.accessibilityStatus() }
         self =
             switch (error, call) {
             case (.apiDisabled, _):
-                Permission.accessibility.missing(for: trust(process.flatMap { pid in NSRunningApplication(processIdentifier: pid)?.bundleIdentifier })).map(Self.privacy)
+                Permission.accessibility(of: [process.flatMap { pid in NSRunningApplication(processIdentifier: pid)?.bundleIdentifier }].compactMap(\.self)).missing.map(Self.privacy)
                     ?? .accessibility(AccessibilityStatus(error))
             case (.cannotComplete, _) where exited(), (.invalidUIElement, _) where exited(): .noSuchProcess
             case (.cannotComplete, .action): .unansweredMayHaveRun

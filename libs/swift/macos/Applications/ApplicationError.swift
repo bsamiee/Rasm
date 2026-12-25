@@ -48,7 +48,7 @@ public import System
 
     public var recoverySuggestion: String? {
         switch self {
-        case .notPermitted: "Allow Automation access for the target application in System Settings (\(Permission.appleEvents.settingsURL.absoluteString))."
+        case .notPermitted: "Let this app control the target application in System Settings, under \(String(localized: Permission.appleEvents.title))."
         default: underlyingRecoverySuggestion
         }
     }

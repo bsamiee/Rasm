@@ -440,6 +440,10 @@ public actor SessionRegistry {
     }
 
     private func attached(to instance: RunningApplication, owner: UUID? = nil) async throws(AutomationError) -> ApplicationSession {
+        switch (policy.accessibility, held?[instance.process]) {
+        case (.attachedApplications, nil): await Permission.request([.accessibility(of: [instance.bundleIdentifier].compactMap(\.self))], forResponsibleProcess: true)
+        case (.attachedApplications, _?), (.allApplications, _): ()
+        }
         let entry =
             switch held.map({ active in active[instance.process] }) {
             case (let entry?)?: entry
@@ -461,11 +465,6 @@ public actor SessionRegistry {
     }
 
     private func start(_ instance: RunningApplication) throws(AutomationError) -> HeldSession {
-        switch (policy.accessibility, instance.bundleIdentifier) {
-        case (.attachedApplications, let application?): _ = Permission.accessibilityStatus(for: application, prompt: true)
-        case (.attachedApplications, nil): _ = Permission.accessibilityStatus(prompt: true)
-        case (.allApplications, _): ()
-        }
         let session = ApplicationSession(instance, connection: try connection.get(), tables: tables, policy: policy, foregroundGrant: foregroundGrant, dictionaries: dictionaries)
         let entry = HeldSession(session: session)
         held?[instance.process] = entry

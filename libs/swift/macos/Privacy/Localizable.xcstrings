@@ -1,0 +1,45 @@
+{
+  "sourceLanguage": "en",
+  "version": "1.0",
+  "strings": {
+    "A profile manages %@ on this Mac. Ask whoever manages the Mac to allow it.": {
+      "comment": "Recovery for a permission a configuration profile holds back. The argument is the permission's name in System Settings."
+    },
+    "Accessibility": {
+      "comment": "Name of the list in System Settings under Privacy & Security, as macOS shows it."
+    },
+    "Automation": {
+      "comment": "Name of the list in System Settings under Privacy & Security, as macOS shows it."
+    },
+    "Camera": {
+      "comment": "Name of the list in System Settings under Privacy & Security, as macOS shows it."
+    },
+    "Developer Tools": {
+      "comment": "Name of the list in System Settings under Privacy & Security, as macOS shows it."
+    },
+    "Files & Folders": {
+      "comment": "Name of the list in System Settings under Privacy & Security, as macOS shows it."
+    },
+    "Full Disk Access": {
+      "comment": "Name of the list in System Settings under Privacy & Security, as macOS shows it."
+    },
+    "Input Monitoring": {
+      "comment": "Name of the list in System Settings under Privacy & Security, as macOS shows it."
+    },
+    "Microphone": {
+      "comment": "Name of the list in System Settings under Privacy & Security, as macOS shows it."
+    },
+    "Paste from Other Apps": {
+      "comment": "Name of the list in System Settings under Privacy & Security, as macOS shows it."
+    },
+    "Screen & System Audio Recording": {
+      "comment": "Name of the list in System Settings under Privacy & Security, as macOS shows it."
+    },
+    "Turn on %@ for %@ in System Settings, under Privacy & Security.": {
+      "comment": "Recovery for a missing permission. The first argument is the permission's name in System Settings, the second the program listed there."
+    },
+    "Turn on %@ for this app in System Settings, under Privacy & Security.": {
+      "comment": "Recovery for a missing permission. The argument is the permission's name in System Settings."
+    }
+  }
+}
