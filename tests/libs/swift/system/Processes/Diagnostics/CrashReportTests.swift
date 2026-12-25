@@ -102,6 +102,20 @@ private let spellings: [(captured: String, launched: String, capture: Date, laun
         expectNoDifference([found.failures.count, found.reports.count], [5, 0])
     }
 
+    @Test(
+        arguments: [
+            ("com.example.a", nil, ["com.example.a"]), (nil, "com.example.a", ["com.example.a"]), ("com.example.a", "com.example.a", ["com.example.a"]), (nil, nil, [nil]),
+            ("com.example.a", "com.example.b", [])
+        ] as [(String?, String?, [String?])]) func readsTheIdentifierEitherHalfStatesAndRefusesHalvesThatDisagree(header: String?, body: String?, read: [String?]) throws
+    {
+        let metadata = header.map { identifier in #","bundleID":"\#(identifier)""# } ?? ""
+        let details = body.map { identifier in #","bundleInfo":{"CFBundleIdentifier":"\#(identifier)"}"# } ?? ""
+        try Data("{\"bug_type\":\"309\"\(metadata)}\n{\"pid\":7,\"captureTime\":\"2025-01-01 00:00:01.0000 +0000\"\(details)}".utf8).write(to: folder.appending(component: "Halves.ips"))
+        let found = CrashReport.reports(in: [folder])
+        expectNoDifference(found.reports.map(\.bundleIdentifier), read)
+        expectNoDifference(found.failures.count, 1 - read.count)
+    }
+
     @Test func readsTheStackOfTheThreadThatCrashedAndOfTheExceptionBeforeIt() throws {
         let file = folder.appending(component: "Stack.ips")
         try Data(
