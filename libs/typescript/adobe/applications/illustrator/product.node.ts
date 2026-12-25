@@ -1,8 +1,8 @@
 import { AdobeInstallation } from '@rasm/adobe-installation/installation';
 import type { AdobeProduct } from '@rasm/adobe-installation/product';
 import { ExtendScriptDeclarations } from '@rasm/extendscript/declarations';
-import type { ExtendScriptHost } from '@rasm/extendscript/host.es5';
 import { ExtendScript } from '@rasm/extendscript/script';
+import type { ScriptRuntime } from '@rasm/extendscript/script-runtime.es5';
 import { Shortcut } from '@rasm/macos-automation/interface/shortcut';
 import { TypeScriptDeclarations } from '@rasm/object-model/typescript-declarations.node';
 import { SearchError } from '@rasm/search/errors';
@@ -62,7 +62,7 @@ const IllustratorProduct = {
         const decoded = yield* Effect.forEach(sets, (file) => Effect.flatMap(files.readFileString(file), decodeShortcuts));
         return yield* tools(application, { stated: Array.flatMap(decoded, ({ Tools }) => Record.toEntries(Tools)) });
     }),
-    script: { engine: new ExtendScript({ around: ({ app, UserInteractionLevel }: { readonly app: object; readonly UserInteractionLevel: { readonly DONTDISPLAYALERTS: unknown } }, body, host: typeof ExtendScriptHost) => host.preserve(app, { userInteractionLevel: UserInteractionLevel.DONTDISPLAYALERTS }, body) }) },
+    script: { compiler: new ExtendScript({ around: ({ app, UserInteractionLevel }: { readonly app: object; readonly UserInteractionLevel: { readonly DONTDISPLAYALERTS: unknown } }, body, runtime: typeof ScriptRuntime) => runtime.preserve(app, { userInteractionLevel: UserInteractionLevel.DONTDISPLAYALERTS }, body) }) },
     server: {
         hosts: Array.map(Array.range(18_412, 18_422), (port) => Host.hostPortUnsafe(NetAddress.ipv4Loopback, port)),
         path: 'v1/mcp',

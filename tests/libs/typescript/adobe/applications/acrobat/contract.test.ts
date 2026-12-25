@@ -21,7 +21,7 @@ const DOCUMENT = {
 
 acrobatContract.onFake(Layer.empty, {
     execute: Effect.fnUntraced(function* (code) {
-        const script = yield* AcrobatProduct.script.engine.compile(`return (${code}).call(this);`);
+        const script = yield* AcrobatProduct.script.compiler.compile(`return (${code}).call(this);`);
         return yield* script.decode(Schema.Json)(runEcmaScript(script.source.text, 5, { ...DOCUMENT, app: { alert: () => 'shown', activeDocs: [DOCUMENT] } }));
     }),
     state: Effect.succeed({ title: TITLE }),

@@ -70,7 +70,7 @@ class FakeDoScript extends Context.Service<FakeDoScript>()('@rasm/test-indesign/
         );
         return {
             run: Effect.fnUntraced(function* (code: string) {
-                const compiled = yield* InDesignProduct.script.engine.compile(`return (${code})();`);
+                const compiled = yield* InDesignProduct.script.compiler.compile(`return (${code})();`);
                 const reply = yield* Effect.callback<string>((resume) => {
                     const script = { setResult: (answer: string) => resume(Effect.succeed(answer)) };
                     runInNewContext(compiled.source.text, { require: fakeRequire({ uxp: { script }, indesign: Object.assign(Object.create(indesign), { app }) }) });

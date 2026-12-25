@@ -67,12 +67,12 @@ describe('@rasm/extendscript', () => {
                         digest: ({ source }) => [source.text],
                     }),
                 ]);
-                await Workload.measure(bench, [[1, fileURLToPath(import.meta.resolve('@rasm/extendscript/host.es5'))]], (workload) => [
-                    workload('bundleScript host entries', {
-                        work: (entry) => run(bundleScript([entry], 'host')),
+                await Workload.measure(bench, [[1, fileURLToPath(import.meta.resolve('@rasm/extendscript/script-runtime.es5'))]], (workload) => [
+                    workload('bundleScript runtime entries', {
+                        work: (entry) => run(bundleScript([entry], 'runtime')),
                         verify: (code) => {
                             assert.isNotEmpty(parseEs3(code));
-                            assert.deepStrictEqual(decodeJson(runInNewContext(`${code}\nhost.ExtendScriptHost.reply(function () { return [40, 'Encre spéciale']; });`)), { _tag: 'Value', value: [40, 'Encre spéciale'] });
+                            assert.deepStrictEqual(decodeJson(runInNewContext(`${code}\nruntime.ScriptRuntime.reply(function () { return [40, 'Encre spéciale']; });`)), { _tag: 'Value', value: [40, 'Encre spéciale'] });
                         },
                     }),
                 ]);

@@ -1,7 +1,7 @@
 import type { AdobeProduct } from '@rasm/adobe-installation/product';
 import type { ApplicationInterface } from '@rasm/automation-tools/application-interface';
 import { ExtendScript } from '@rasm/extendscript/script';
-import type { ScriptEngine } from '@rasm/extendscript/script-engine';
+import type { ScriptCompiler } from '@rasm/extendscript/script-compiler';
 import { UxpScript } from '@rasm/extendscript/uxp-script';
 import { AutomationClient } from '@rasm/macos-automation/client';
 import { ObjectModelError } from '@rasm/object-model/errors';
@@ -18,12 +18,12 @@ import { products } from '#/products';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const SCRIPTS = Record.filterMap(products, ({ script }: AdobeProduct) => Result.fromNullishOr(script, Function.constVoid));
-const EXTENDSCRIPT = { engine: new ExtendScript(), language: 'JSLg' };
+const EXTENDSCRIPT = { compiler: new ExtendScript(), language: 'JSLg' };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type EvaluationPeer = Peer<RpcGroup.Rpcs<typeof UxpPeer.Evaluate>, UxpPeer>;
-type Route = Data.TaggedEnum<{ Linked: { readonly peer: EvaluationPeer }; Unlinked: object; Script: { readonly engine: ScriptEngine; readonly given: Record.ReadonlyRecord<string, Schema.Json> } }>;
+type Route = Data.TaggedEnum<{ Linked: { readonly peer: EvaluationPeer }; Unlinked: object; Script: { readonly compiler: ScriptCompiler; readonly given: Record.ReadonlyRecord<string, Schema.Json> } }>;
 
 const Route = Data.taggedEnum<Route>();
 
@@ -42,10 +42,10 @@ const makeScriptRunner = Effect.fnUntraced(function* (plugins: Pick<Effect.Succe
                 const command = Option.flatMap(dictionary, ({ script }) => script);
                 const commands = Option.toArray(dictionary).flatMap(({ command: entries }) => entries.map(Struct.get('name')));
                 const languages = Option.toArray(command).flatMap(({ parameters }) => parameters.flatMap(({ name, enumerators }) => enumerators.map((term) => [name, term.code] as const)));
-                const languageRoute = Array.findFirst([...Record.values(SCRIPTS), EXTENDSCRIPT], ({ engine, language }) =>
+                const languageRoute = Array.findFirst([...Record.values(SCRIPTS), EXTENDSCRIPT], ({ compiler, language }) =>
                     Option.map(
                         Array.findFirst(languages, ([, offered]) => offered === language),
-                        ([name, offered]) => Route.Script({ engine, given: { [name]: { _tag: 'enumerator', name: offered } } }),
+                        ([name, offered]) => Route.Script({ compiler, given: { [name]: { _tag: 'enumerator', name: offered } } }),
                     ),
                 );
                 return yield* Effect.fromOption(
@@ -54,10 +54,10 @@ const makeScriptRunner = Effect.fnUntraced(function* (plugins: Pick<Effect.Succe
                         hasInstalledPlugin ? Option.some(Route.Unlinked()) : Option.none(),
                         Option.zipWith(dictionary, command, ({ suite }) =>
                             Route.Script({
-                                engine: Array.findFirst(Record.values(SCRIPTS), (script) => suite.some((held) => held.code === script.suite)).pipe(
+                                compiler: Array.findFirst(Record.values(SCRIPTS), (script) => suite.some((held) => held.code === script.suite)).pipe(
                                     Option.orElse(() => Option.filter(Record.get(SCRIPTS, application.product), ({ language }) => language === undefined)),
                                     Option.getOrElse(() => EXTENDSCRIPT),
-                                ).engine,
+                                ).compiler,
                                 given: {},
                             }),
                         ),
@@ -67,9 +67,9 @@ const makeScriptRunner = Effect.fnUntraced(function* (plugins: Pick<Effect.Succe
             }),
             onSome: (peer) => Effect.succeed(Route.Linked({ peer })),
         });
-        const engine = route._tag === 'Script' ? route.engine : UxpScript;
-        const script = yield* engine.compile(code);
-        yield* Equal.equals(engine.targets, UxpManifest.engine) ? declarations.check(application, script.program) : Effect.void;
+        const compiler = route._tag === 'Script' ? route.compiler : UxpScript;
+        const script = yield* compiler.compile(code);
+        yield* Equal.equals(compiler.targets, UxpManifest.engine) ? declarations.check(application, script.program) : Effect.void;
         const evaluate = (peer: EvaluationPeer) => Effect.catchTag(peer.client.evaluate({ code: script.source.text, label: script.label }), 'ObjectModelError', (error) => script.locate(error));
         return yield* Route.$match(route, {
             Linked: ({ peer }) => evaluate(peer),

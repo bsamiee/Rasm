@@ -18,7 +18,7 @@ const HOST = {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const complete = Effect.fnUntraced(function* (body: string) {
-    const script = yield* AcrobatProduct.script.engine.compile(body);
+    const script = yield* AcrobatProduct.script.compiler.compile(body);
     return yield* script.decode(Schema.Json)(runEcmaScript(script.source.text, 5, HOST));
 });
 
@@ -48,7 +48,7 @@ describe('AcrobatProduct', () => {
     ])(
         'names the line of $failure, whatever number the engine gives the first line of a script',
         Effect.fnUntraced(function* ({ body, message }) {
-            const script = yield* AcrobatProduct.script.engine.compile(body);
+            const script = yield* AcrobatProduct.script.compiler.compile(body);
             const failures = yield* Effect.forEach([0, 6], (lineOffset) => Effect.flip(script.decode(Schema.Json)(runInNewContext(script.source.text, HOST, { lineOffset }))));
             assert.deepStrictEqual(Array.dedupe(failures.map((failed) => failed.message)), [`Run const lot = 7;: ${message}`]);
         }),

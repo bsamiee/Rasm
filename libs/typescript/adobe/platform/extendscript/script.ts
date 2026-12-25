@@ -1,18 +1,18 @@
-import { host } from '#/dist/host';
 import { polyfills } from '#/dist/polyfills';
-import type { ExtendScriptHost } from '#/host.es5';
-import { ScriptEngine } from '#/script-engine';
+import { scriptRuntime } from '#/dist/script-runtime';
+import { ScriptCompiler } from '#/script-compiler';
+import type { ScriptRuntime } from '#/script-runtime.es5';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class ExtendScript extends ScriptEngine {
-    constructor({ around = (_, body) => body() }: { readonly around?: (<A>(globals: never, body: () => A, host: typeof ExtendScriptHost) => A) | undefined } = {}) {
+class ExtendScript extends ScriptCompiler {
+    constructor({ around = (_, body) => body() }: { readonly around?: (<A>(globals: never, body: () => A, runtime: typeof ScriptRuntime) => A) | undefined } = {}) {
         super({
             targets: { ie: '6' },
-            offset: 1,
-            program: (body) => `var body = ${body};\nvar around = ${String(around)};`,
+            lineOffset: 1,
+            program: (body) => `var body = ${body};\nvar runBody = ${String(around)};`,
             wrap: (lowered) =>
-                ['(function (self) {', lowered, "if (typeof Object.keys !== 'function') {", polyfills, '}', host, 'return encodeURIComponent(host.ExtendScriptHost.reply(function () { return around(self, function () { return { result: body.call(self) }; }, host.ExtendScriptHost); }));', '})(this)'].join('\n'),
+                ['(function (self) {', lowered, "if (typeof Object.keys !== 'function') {", polyfills, '}', scriptRuntime, 'return encodeURIComponent(runtime.ScriptRuntime.reply(function () { return runBody(self, function () { return { result: body.call(self) }; }, runtime.ScriptRuntime); }));', '})(this)'].join('\n'),
         });
     }
 }

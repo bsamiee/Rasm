@@ -18,20 +18,20 @@ const decodeMapping = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ 
 
 const isReserved = (word: string) => reserved.getOrInsertComputed(word, (candidate) => ([3, 5] as const).some((ecmaVersion) => Result.isFailure(Result.try(() => parse(`a.${candidate}`, { ecmaVersion, allowReserved: 'never' })))));
 const quoteReserved = (code: string) => {
-    const quoted = new MagicString(code);
+    const edits = new MagicString(code);
     simple(parse(code, { ecmaVersion: 'latest', allowReturnOutsideFunction: true, preserveParens: true }), {
         MemberExpression: ({ computed, object, property }) => {
             if (!computed && property.type === 'Identifier' && isReserved(property.name)) {
-                quoted.update(object.end, property.end, `["${property.name}"]`);
+                edits.update(object.end, property.end, `["${property.name}"]`);
             }
         },
         Property: ({ computed, key }) => {
             if (!computed && key.type === 'Identifier' && isReserved(key.name)) {
-                quoted.update(key.start, key.end, `"${key.name}"`);
+                edits.update(key.start, key.end, `"${key.name}"`);
             }
         },
     });
-    return quoted.toString();
+    return edits.toString();
 };
 const lower = Effect.fnUntraced(function* (code: string, { filename, targets = { ie: '6' }, minify = false }: { readonly filename: string; readonly targets?: Record.ReadonlyRecord<string, string>; readonly minify?: boolean }) {
     const refused = ObjectModelError.refused(`transform of ${filename}`);

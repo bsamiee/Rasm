@@ -212,7 +212,7 @@ pub(super) async fn adapter(
                 .ok_or(Fault::Helper)?;
                 environment.variables.contains_key(OsStr::new("EXTENDSCRIPT_DEBUG")).ok_or_else(|| Fault::Environment { name: "EXTENDSCRIPT_DEBUG", folder: environment.folder.clone() })?;
                 environment.variables.insert("ELECTRON_RUN_AS_NODE".into(), "1".into());
-                let started = "import('@rasm/extendscript/debug-adapter').then(({ ExtendScriptDebugAdapter }) => ExtendScriptDebugAdapter.start({ folder: process.env.EXTENDSCRIPT_DEBUG }))";
+                let started = "import('@rasm/extendscript/debug-adapter').then(({ ExtendScriptDebugAdapter }) => ExtendScriptDebugAdapter.start({ extensionFolder: process.env.EXTENDSCRIPT_DEBUG }))";
                 (Invocation::new(helper, ["-e", started]), None, None)
             }
         };

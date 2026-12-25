@@ -409,7 +409,7 @@ class ExtendScriptDebugAdapter extends DebugSession {
         );
     };
     readonly #runtime;
-    constructor({ folder }: { readonly folder: string }) {
+    constructor({ extensionFolder }: { readonly extensionFolder: string }) {
         super();
         const emit = (...events: readonly DebugProtocol.Event[]) =>
             Effect.sync(() => {
@@ -417,7 +417,7 @@ class ExtendScriptDebugAdapter extends DebugSession {
                     this.sendEvent(event);
                 });
             });
-        this.#runtime = Layer.effect(RequestDispatcher, RequestDispatcher.make(folder, emit)).pipe(Layer.provideMerge([layer, Layer.succeed(Logger.LogToStderr, true)]), ManagedRuntime.make);
+        this.#runtime = Layer.effect(RequestDispatcher, RequestDispatcher.make(extensionFolder, emit)).pipe(Layer.provideMerge([layer, Layer.succeed(Logger.LogToStderr, true)]), ManagedRuntime.make);
     }
     protected override dispatchRequest(request: DebugProtocol.Request): void {
         this.#runtime.runCallback(

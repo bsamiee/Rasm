@@ -12,7 +12,7 @@ import { vi } from 'vitest';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const runScript = Effect.fnUntraced(function* (body: string, callStep: (step: () => void) => void, withoutHostModule: boolean = false) {
-    const script = yield* InDesignProduct.script.engine.compile(body);
+    const script = yield* InDesignProduct.script.compiler.compile(body);
     const undo = vi.fn<(step: { readonly options: readonly unknown[]; readonly held: unknown }) => void>();
     const setResult = vi.fn<(reply: string) => void>();
     const scriptPreferences = { ...PREFERENCES };

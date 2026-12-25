@@ -1,6 +1,6 @@
 import type { AdobeProduct } from '@rasm/adobe-installation/product';
-import { host } from '@rasm/extendscript/host-script';
-import { ScriptEngine } from '@rasm/extendscript/script-engine';
+import { ScriptCompiler } from '@rasm/extendscript/script-compiler';
+import { scriptRuntime } from '@rasm/extendscript/script-runtime';
 import { suppressDialogsScript } from '#/dist/suppress-dialogs';
 import { suppressDialogs } from '#/suppress-dialogs.es5';
 
@@ -13,7 +13,7 @@ const { names } = suppressDialogs({});
 const AcrobatProduct = {
     code: 'com.adobe.Acrobat.Pro',
     script: {
-        engine: new ScriptEngine({
+        compiler: new ScriptCompiler({
             targets: { firefox: '24' },
             program: (body) => `var program = function (${names.join(', ')}) { return ${body}; };`,
             wrap: (lowered) =>
@@ -21,9 +21,9 @@ const AcrobatProduct = {
                     '(function (self) { var origin = new Error();',
                     lowered,
                     suppressDialogsScript,
-                    host,
+                    scriptRuntime,
                     'var membrane = suppression.suppressDialogs(function () { return this; }(), origin);',
-                    'return encodeURIComponent(host.ExtendScriptHost.reply(function () { return { result: membrane.run(program, self) }; }, { replace: membrane.unwrap }));',
+                    'return encodeURIComponent(runtime.ScriptRuntime.reply(function () { return { result: membrane.run(program, self) }; }, { replace: membrane.unwrap }));',
                     '})(this)',
                 ].join('\n'),
         }),

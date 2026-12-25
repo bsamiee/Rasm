@@ -1,7 +1,7 @@
 {
     "name": "@rasm/extendscript",
     "private": true,
-    "description": "Script engines compiling TypeScript bodies for ExtendScript and UXP and decoding their replies, host runtime, OMV declarations, debug adapter, and script bundling",
+    "description": "Script compilers lowering TypeScript bodies for ExtendScript and UXP and decoding their replies, host runtime, OMV declarations, debug adapter, and script bundling",
     "type": "module",
     "sideEffects": false,
     "imports": {
@@ -13,13 +13,13 @@
         "./compiled-script": "./compiled-script.ts",
         "./debug-adapter": "./debug-adapter.ts",
         "./declarations": "./declarations.ts",
-        "./host-script": {
-            "types": "./dist/host.d.ts",
-            "default": "./dist/host.js"
+        "./script-runtime": {
+            "types": "./dist/script-runtime.d.ts",
+            "default": "./dist/script-runtime.js"
         },
-        "./host.es5": "./host.es5.ts",
+        "./script-runtime.es5": "./script-runtime.es5.ts",
         "./script": "./script.ts",
-        "./script-engine": "./script-engine.ts",
+        "./script-compiler": "./script-compiler.ts",
         "./uxp-script": "./uxp-script.ts",
         "./package.json": "./package.json"
     },

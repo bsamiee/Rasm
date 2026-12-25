@@ -91,7 +91,7 @@ const collect = (target: object, values: Readonly<Record<string, unknown>>, pref
                 ? all.concat(collect(prior.value, value, `${path}.`))
                 : all.concat([{ target, key, value, path, prior }]);
         }, []);
-const ExtendScriptHost = {
+const ScriptRuntime = {
     reply: (answer: () => unknown, encoder: Parameters<typeof encode>[1] = {}): string => {
         try {
             const value = encode(answer(), encoder);
@@ -101,14 +101,14 @@ const ExtendScriptHost = {
             const message = read(error, 'message');
             const number = read(error, 'number');
             const line = read(error, 'line');
-            const at = isSafeInt(line) ? line : read(error, 'lineNumber');
-            return stringify(tag === 'IllegalArgument' && typeof message === 'string' ? { _tag: 'IllegalArgument', message } : encode({ _tag: 'Thrown', message: textOf(message ?? error), number: typeof number === 'number' && isFinite(number) ? number : undefined, line: isSafeInt(at) ? at : undefined }));
+            const throwLine = isSafeInt(line) ? line : read(error, 'lineNumber');
+            return stringify(tag === 'IllegalArgument' && typeof message === 'string' ? { _tag: 'IllegalArgument', message } : encode({ _tag: 'Thrown', message: textOf(message ?? error), number: typeof number === 'number' && isFinite(number) ? number : undefined, line: isSafeInt(throwLine) ? throwLine : undefined }));
         }
     },
     preserve: <A>(target: object, values: Readonly<Record<string, unknown>>, body: () => A): A => {
-        const applied = collect(target, values, '').map((write) => ({ write, refused: store(write) }));
-        const restore = () => applied.reduceRight<readonly string[]>((all, { write, refused }) => (refused.length > 0 || !write.prior.readable ? all : all.concat(store({ target: write.target, key: write.key, value: write.prior.value, path: write.path }))), []);
-        const refused = applied.reduce<readonly string[]>((all, step) => all.concat(step.refused), []);
+        const writes = collect(target, values, '').map((write) => ({ write, refused: store(write) }));
+        const restore = () => writes.reduceRight<readonly string[]>((all, { write, refused }) => (refused.length > 0 || !write.prior.readable ? all : all.concat(store({ target: write.target, key: write.key, value: write.prior.value, path: write.path }))), []);
+        const refused = writes.reduce<readonly string[]>((all, step) => all.concat(step.refused), []);
         if (refused.length > 0) {
             throw { _tag: 'IllegalArgument', message: `${tagOf(target)} refused ${refused.concat(restore()).join(', ')}` };
         }
@@ -126,4 +126,4 @@ const ExtendScriptHost = {
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { ExtendScriptHost };
+export { ScriptRuntime };

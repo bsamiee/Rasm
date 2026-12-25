@@ -1,6 +1,6 @@
 import { runInNewContext } from 'node:vm';
 import { assert, describe, it } from '@effect/vitest';
-import { ScriptEngine } from '@rasm/extendscript/script-engine';
+import { ScriptCompiler } from '@rasm/extendscript/script-compiler';
 import { runEcmaScript } from '@rasm/testing-adobe/run-ecmascript';
 import { Array, Effect, Match, Option, Predicate, Schema, Struct } from 'effect';
 
@@ -22,14 +22,14 @@ const rank = Match.type<Expression>().pipe(
     Match.when({ op: '||' }, () => 2),
     Match.orElse(() => 3),
 );
-const wrapped = (child: Expression, least: number): string => (rank(child) >= least ? printed(child) : `(${printed(child)})`);
-const printed: (expression: Expression) => string = Match.type<Expression>().pipe(
+const parenthesize = (child: Expression, least: number): string => (rank(child) >= least ? print(child) : `(${print(child)})`);
+const print: (expression: Expression) => string = Match.type<Expression>().pipe(
     Match.when(Predicate.isString, (name) => name),
-    Match.when({ test: Match.any }, ({ test, consequent, alternate }) => `${wrapped(test, 2)} ? ${wrapped(consequent, 1)} : ${wrapped(alternate, 1)}`),
-    Match.when({ op: Match.any }, (logical) => `${wrapped(logical.left, rank(logical))} ${logical.op} ${wrapped(logical.right, rank(logical) + 1)}`),
+    Match.when({ test: Match.any }, ({ test, consequent, alternate }) => `${parenthesize(test, 2)} ? ${parenthesize(consequent, 1)} : ${parenthesize(alternate, 1)}`),
+    Match.when({ op: Match.any }, (logical) => `${parenthesize(logical.left, rank(logical))} ${logical.op} ${parenthesize(logical.right, rank(logical) + 1)}`),
     Match.exhaustive,
 );
-const evaluated = (code: string) => Array.map(BINDINGS, (bound): unknown => runInNewContext(code, { ...bound }));
+const evaluateAll = (code: string) => Array.map(BINDINGS, (bound): unknown => runInNewContext(code, { ...bound }));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -48,12 +48,12 @@ const MODERN = [
     { named: 'reserved words as property keys', code: 'var row = { default: 1, new: 2, in: 3 }; return row.default + 10 * row.new + 100 * row.in;', expected: 321 },
     { named: 'reserved words ending a grouped operand', code: 'var override = false, preset = {default: "print"}; return override || preset && preset.default;', expected: 'print' },
 ] as const;
-const ES3 = { targets: { ie: '6' }, offset: 0, program: (body: string) => `var body = ${body};`, wrap: (lowered: string) => `${lowered}\nbody();` };
-const COMPILED = new ScriptEngine(ES3);
+const ES3 = { targets: { ie: '6' }, lineOffset: 0, program: (body: string) => `var body = ${body};`, wrap: (lowered: string) => `${lowered}\nbody();` };
+const COMPILED = new ScriptCompiler(ES3);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe(ScriptEngine, () => {
+describe(ScriptCompiler, () => {
     it.effect.each(MODERN)(
         'compiles $named to an executable strict ES3 script',
         Effect.fnUntraced(function* ({ code, expected }) {
@@ -76,15 +76,15 @@ describe(ScriptEngine, () => {
         'keeps what every || && ?: expression evaluates to',
         { expression: Expression },
         Effect.fnUntraced(function* ({ expression }) {
-            const { source } = yield* COMPILED.compile(`return ${printed(expression)};`);
-            assert.deepStrictEqual(evaluated(source.text), evaluated(`${printed(expression)};`));
+            const { source } = yield* COMPILED.compile(`return ${print(expression)};`);
+            assert.deepStrictEqual(evaluateAll(source.text), evaluateAll(`${print(expression)};`));
         }),
     );
 
     it.effect(
         'keeps the syntax a modern engine runs, which ExtendScript refuses, and awaits a body where the engine does',
         Effect.fnUntraced(function* () {
-            const { source } = yield* new ScriptEngine({ ...ES3, targets: { chrome: '120' }, awaits: true }).compile('const preset = { default: "paper" };\nreturn null ?? await Promise.resolve(preset.default);');
+            const { source } = yield* new ScriptCompiler({ ...ES3, targets: { chrome: '120' }, async: true }).compile('const preset = { default: "paper" };\nreturn null ?? await Promise.resolve(preset.default);');
             assert.strictEqual(yield* Effect.promise(() => Promise.resolve(runInNewContext(source.text))), 'paper');
             assert.throws(() => {
                 runEcmaScript(source.text, 3);
@@ -112,7 +112,7 @@ describe(ScriptEngine, () => {
                 { hangs: true, line: Option.some(2) },
                 { hangs: false, line: Option.some(3) },
             ]);
-            assert.deepStrictEqual((yield* new ScriptEngine({ ...ES3, targets: { chrome: '120' } }).compile(body)).risks, []);
+            assert.deepStrictEqual((yield* new ScriptCompiler({ ...ES3, targets: { chrome: '120' } }).compile(body)).risks, []);
         }),
     );
 
@@ -128,7 +128,7 @@ describe(ScriptEngine, () => {
     it.effect(
         'maps a line of the source sent to its line of the body past the lines written before it, and any other line to none',
         Effect.fnUntraced(function* () {
-            const { label, source } = yield* new ScriptEngine({ ...ES3, offset: 2, wrap: (lowered, named) => `// ${named}\n//\n${lowered}\n// end` }).compile("\n  const first: number = 1; const second = first + 1;\nthrow new Error('marked ' + second);");
+            const { label, source } = yield* new ScriptCompiler({ ...ES3, lineOffset: 2, wrap: (lowered, named) => `// ${named}\n//\n${lowered}\n// end` }).compile("\n  const first: number = 1; const second = first + 1;\nthrow new Error('marked ' + second);");
             const lines = source.text.split('\n');
             const line = lines.findIndex((text) => text.includes('marked')) + 1;
             assert.deepStrictEqual([label, lines[0]], ['Run const first: number = 1; const second = first + 1;', `// ${label}`]);

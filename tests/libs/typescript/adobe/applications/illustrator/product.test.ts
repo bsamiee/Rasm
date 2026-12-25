@@ -64,7 +64,7 @@ it.layer(layer)('IllustratorProduct', (suite) => {
         'hides alerts while a script runs and shows them again after it throws',
         Effect.fnUntraced(function* () {
             const app = { userInteractionLevel: 'interactive' };
-            const script = yield* IllustratorProduct.script.engine.compile('throw { message: app.userInteractionLevel };');
+            const script = yield* IllustratorProduct.script.compiler.compile('throw { message: app.userInteractionLevel };');
             const failed = yield* Effect.flip(script.decode(Schema.Json)(runEcmaScript(script.source.text, 3, { app, UserInteractionLevel: { DONTDISPLAYALERTS: 'silent' } })));
             assert.deepStrictEqual([failed.message, app.userInteractionLevel], ['Run throw { message: app.userInteractionLevel };: silent: thrown', 'interactive']);
         }),
