@@ -42,9 +42,9 @@
             border: 1px solid transparent;
             border-radius: var(--radius);
 
-            &[aria-pressed='true'] { color: if(media(forced-colors: active): HighlightText; else: var(--color-inverse)); background: if(media(forced-colors: active): Highlight; else: var(--color-foreground)); }
+            &[aria-pressed='true'] { color: if(media(forced-colors: active): HighlightText; else: var(--color-neutral-on-fill)); background: if(media(forced-colors: active): Highlight; else: var(--color-neutral-fill)); }
 
-            @media (hover: hover) { &:hover:not([aria-pressed='true']) { background: var(--color-highlight); } }
+            @media (hover: hover) { &:hover:not([aria-pressed='true']) { background: var(--color-accent-tint); } }
         }
     }
 
@@ -68,7 +68,7 @@
 
         > [data-pdf-reader-query] { flex: 1; }
 
-        > button { display: inline-flex; align-items: center; padding: var(--space-2xs); color: inherit; background: transparent; border: 1px solid var(--color-control-border); border-radius: var(--radius); }
+        > button { display: inline-flex; align-items: center; padding: var(--space-2xs); color: inherit; background: transparent; border: 1px solid var(--color-neutral-border); border-radius: var(--radius); }
     }
 
     [data-pdf-reader-matches] { flex-basis: 100%; color: var(--color-muted); }

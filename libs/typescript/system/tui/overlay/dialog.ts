@@ -41,7 +41,7 @@ class DialogConfirm extends Command.Service<DialogConfirm>()('@rasm/tui/Dialog/C
             return h.box
                 .style(theme.stack('column', 'item'))
                 .children(
-                    h.text.style({ ...theme.text('foreground', { ground }), wrapMode: 'word', maxWidth: Theme.measure }).children(body),
+                    h.text.style({ ...theme.text('neutral-text', { ground }), wrapMode: 'word', maxWidth: Theme.measure }).children(body),
                     ActionRow(h, { props: { labels: Array.map(ANSWERS, named(h.props)), selected: ANSWERS.indexOf(focused), focused: true, ground }, onEmit: ({ index }) => DialogConfirm.#Message.Answered({ value: Array.getUnsafe(ANSWERS, index) }) }),
                 );
         },

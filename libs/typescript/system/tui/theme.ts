@@ -2,7 +2,7 @@ import type { OpenTui } from '@effect/ui-opentui';
 import { type CliRenderer, CliRenderEvents, createTextAttributes, measureEditText, RGBA, rgbToHex, SyntaxStyle, type TerminalColors, type ThemeMode, type ThemeTokenStyle, type WidthMethod } from '@opentui/core';
 import { Color } from '@rasm/color/color';
 import type { ColorError } from '@rasm/color/errors';
-import { type ColorRoles, ColorScheme } from '@rasm/color/theme/scheme';
+import { ColorScheme } from '@rasm/color/theme/scheme';
 import { Terminal } from '@rasm/color/theme/terminal';
 import { Array, Data, Effect, Layer, Match, Number, Option, Queue, Result, Schema, type Scope, ScopedRef, Stream, Struct, UndefinedOr } from 'effect';
 import { TerminalCapabilities } from 'effect/cli';
@@ -17,27 +17,27 @@ const TITLE = { flank: 2 } as const;
 
 const SYNTAX: { readonly roles: readonly { readonly scope: ThemeTokenStyle['scope']; readonly style: Omit<ThemeTokenStyle['style'], 'foreground'> & { readonly foreground: Role } }[]; readonly series: readonly ThemeTokenStyle['scope'][] } = {
     roles: [
-        { scope: ['default', 'variable', 'constant', 'module', 'label'], style: { foreground: 'foreground' } },
+        { scope: ['default', 'variable', 'constant', 'module', 'label'], style: { foreground: 'neutral-text' } },
         { scope: ['punctuation'], style: { foreground: 'secondary' } },
         { scope: ['comment', 'markup.quote'], style: { foreground: 'muted', italic: true } },
-        { scope: ['markup.strong', 'markup.heading'], style: { foreground: 'foreground', bold: true } },
-        { scope: ['markup.italic'], style: { foreground: 'foreground', italic: true } },
-        { scope: ['markup.strikethrough'], style: { foreground: 'foreground', strikethrough: true } },
-        { scope: ['markup.underline', 'markup.link'], style: { foreground: 'foreground', underline: true } },
-        { scope: ['diff.plus'], style: { foreground: 'success' } },
-        { scope: ['diff.minus'], style: { foreground: 'danger' } },
-        { scope: ['diff.delta'], style: { foreground: 'warning' } },
+        { scope: ['markup.strong', 'markup.heading'], style: { foreground: 'neutral-text', bold: true } },
+        { scope: ['markup.italic'], style: { foreground: 'neutral-text', italic: true } },
+        { scope: ['markup.strikethrough'], style: { foreground: 'neutral-text', strikethrough: true } },
+        { scope: ['markup.underline', 'markup.link'], style: { foreground: 'neutral-text', underline: true } },
+        { scope: ['diff.plus'], style: { foreground: 'success-text' } },
+        { scope: ['diff.minus'], style: { foreground: 'danger-text' } },
+        { scope: ['diff.delta'], style: { foreground: 'warning-text' } },
     ],
     series: [['string', 'character', 'boolean', 'number', 'markup.raw'], ['type', 'attribute', 'property'], ['function', 'constructor', 'operator'], ['keyword', 'markup.list'], ['tag']],
 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Role = Parameters<ColorScheme['token']>[0];
+type Role = (typeof ColorScheme.Token)['Type'];
 
 type Ground = (typeof ColorScheme.Ground)['Type'];
 
-type Settings = Pick<NonNullable<Parameters<typeof ColorScheme.derive>[0]>, 'seeds' | 'variant' | 'contrast'> & { readonly mode?: ThemeMode | undefined };
+type Settings = Pick<NonNullable<Parameters<typeof ColorScheme.derive>[0]>, 'canvas' | 'tones' | 'variant' | 'contrast'> & { readonly mode?: ThemeMode | undefined };
 
 const Canvas = Schema.TaggedUnion({ Terminal: { color: Color }, Painted: { terminal: Color, color: Color } });
 
@@ -59,18 +59,18 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
         colors,
         aspect = CELL.height / CELL.width,
         mode,
-        seeds,
+        canvas,
         ...scheme
     }: Settings & { readonly terminal: Option.Option<Terminal>; readonly colors?: Pick<TerminalColors, 'defaultForeground' | 'defaultBackground'> | undefined; readonly aspect?: number | undefined }): Result.Result<Theme, ColorError> => {
         const background = Option.getOrElse(Theme.#reported(colors?.defaultBackground), () => Result.getOrThrow(Color.parse(rgbToHex(RGBA.defaultBackground()))));
         const resolved = mode ?? ColorScheme.mode(background, Option.getOrUndefined(Theme.#reported(colors?.defaultForeground)));
         return Result.map(
-            ColorScheme.solve(resolved, { ...scheme, seeds: { [resolved]: background, ...seeds } }),
+            ColorScheme.solve(resolved, { ...scheme, canvas: { [resolved]: background, ...canvas } }),
             (derived) =>
                 new Theme({
                     scheme: derived,
                     mode: resolved,
-                    canvas: derived.seeds[resolved].equals(background) ? Canvas.cases.Terminal.make({ color: background }) : Canvas.cases.Painted.make({ terminal: background, color: derived.seeds[resolved] }),
+                    canvas: derived.canvas[resolved].equals(background) ? Canvas.cases.Terminal.make({ color: background }) : Canvas.cases.Painted.make({ terminal: background, color: derived.canvas[resolved] }),
                     terminal,
                     aspect,
                     syntax: Option.none(),
@@ -146,30 +146,33 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
     static readonly #rgba = Terminal.Code.match({ Indexed: ({ index, color }) => RGBA.fromIndex(index, color.toHex()), Direct: ({ color }) => RGBA.fromHex(color.toHex()) });
 
     color(role: Role, ground: Ground = Theme.#ground): RGBA {
-        const roles = this.scheme[this.mode];
+        const { colors } = this.scheme;
         return this.#painted
             .getOrInsertComputed(ground, () => new Map())
             .getOrInsertComputed(role, () =>
                 Option.match(this.terminal, {
                     onNone: () => (Option.isSome(this.scheme.level(role)) ? RGBA.defaultForeground() : RGBA.defaultBackground()),
-                    onSome: (terminal) => Theme.#rgba(terminal.quantize(roles[role], { background: terminal.quantize(roles[ground]).color, level: Option.getOrUndefined(this.scheme.level(role)), separation: Option.getOrUndefined(this.scheme.separation(role, ground)) })),
+                    onSome: (terminal) => Theme.#rgba(terminal.quantize(colors[role][this.mode], { background: terminal.quantize(colors[ground][this.mode]).color, level: Option.getOrUndefined(this.scheme.level(role)), separation: Option.getOrUndefined(this.scheme.separation(role, ground)) })),
                 }),
             );
     }
 
-    series(role: Exclude<keyof ColorRoles, Role>): Array.NonEmptyReadonlyArray<RGBA> {
-        const { [role]: colors, canvas } = this.scheme[this.mode];
+    series(scale: 'categorical' | 'sequential' | 'diverging'): Array.NonEmptyReadonlyArray<RGBA> {
+        const {
+            [scale]: colors,
+            colors: { canvas },
+        } = this.scheme;
         return Option.match(this.terminal, {
             onNone: () => Array.map(colors, () => RGBA.defaultForeground()),
             onSome: (terminal) => {
-                const background = terminal.quantize(canvas).color;
-                return Array.map(colors, (color) => Theme.#rgba(terminal.quantize(color, { background })));
+                const background = terminal.quantize(canvas[this.mode]).color;
+                return Array.map(colors, (pair) => Theme.#rgba(terminal.quantize(pair[this.mode], { background })));
             },
         });
     }
 
     scrim(): Option.Option<RGBA> {
-        return Option.map(this.terminal, () => RGBA.fromHex(this.scheme[this.mode].scrim.toHex()));
+        return Option.map(this.terminal, () => RGBA.fromHex(this.scheme.colors.scrim[this.mode].toHex()));
     }
 
     #distinct(role: Role, reference: Role, ground: Ground): boolean {
@@ -199,18 +202,18 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
 
     // --- [STYLES]
 
-    text(role: Role = 'foreground', { ground, emphasis }: { readonly ground?: Ground | undefined; readonly emphasis?: Parameters<typeof createTextAttributes>[0] } = {}): OpenTui.TagStyleMap['text'] {
+    text(role: Role = 'neutral-text', { ground, emphasis }: { readonly ground?: Ground | undefined; readonly emphasis?: Parameters<typeof createTextAttributes>[0] } = {}): OpenTui.TagStyleMap['text'] {
         return { fg: this.color(role, ground), attributes: createTextAttributes(emphasis) };
     }
 
-    frame({ ground = Theme.#ground, focused = false, border = 'border', title, bottomTitle }: Pick<OpenTui.TagStyleMap['box'], 'title' | 'bottomTitle'> & { readonly ground?: Ground | undefined; readonly focused?: boolean | undefined; readonly border?: Role | undefined } = {}): OpenTui.TagStyleMap['box'] {
-        const { cue, rest, caption } = focused ? ({ cue: 'borderFocused', rest: border, caption: 'foreground' } as const) : ({ cue: border, rest: 'border', caption: 'secondary' } as const);
+    frame({ ground = Theme.#ground, focused = false, border = 'separator-strong', title, bottomTitle }: Pick<OpenTui.TagStyleMap['box'], 'title' | 'bottomTitle'> & { readonly ground?: Ground | undefined; readonly focused?: boolean | undefined; readonly border?: Role | undefined } = {}): OpenTui.TagStyleMap['box'] {
+        const { cue, rest, caption } = focused ? ({ cue: 'accent-border', rest: border, caption: 'neutral-text' } as const) : ({ cue: border, rest: 'separator-strong', caption: 'secondary' } as const);
         return {
             backgroundColor: this.color(ground, ground),
             border: true,
             borderColor: this.color(cue, ground),
             borderStyle: cue !== rest && !this.#distinct(cue, rest, ground) ? 'heavy' : undefined,
-            focusedBorderColor: this.color('borderFocused', ground),
+            focusedBorderColor: this.color('accent-border', ground),
             titleColor: this.color(caption, ground),
             title,
             bottomTitle,
@@ -222,22 +225,22 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
     }
 
     row({ ground = Theme.#ground, selected, focused }: { readonly ground?: Ground | undefined; readonly selected: boolean; readonly focused: boolean }): { readonly box: OpenTui.TagStyleMap['box']; readonly text: OpenTui.TagStyleMap['text'] } {
-        const fill = focused ? 'selected' : 'highlight';
+        const fill = focused ? 'accent-tint-pressed' : 'accent-tint';
         const filled = selected && this.#distinct(fill, ground, ground);
-        return { box: filled ? { backgroundColor: this.color(fill, ground) } : {}, text: this.text('foreground', { ground, emphasis: { bold: selected && focused, inverse: selected && !filled } }) };
+        return { box: filled ? { backgroundColor: this.color(fill, ground) } : {}, text: this.text('neutral-text', { ground, emphasis: { bold: selected && focused, inverse: selected && !filled } }) };
     }
 
     field(ground: Ground = Theme.#ground): OpenTui.TagStyleMap['input'] & OpenTui.TagStyleMap['textarea'] {
         const control = ColorScheme.Ground.literals[ColorScheme.Ground.literals.indexOf(ground) + 1] ?? ground;
         return {
             backgroundColor: this.color(control, ground),
-            focusedBackgroundColor: this.color('hover', control),
-            textColor: this.color('foreground', control),
-            focusedTextColor: this.color('foreground', control),
+            focusedBackgroundColor: this.color('neutral-tint', control),
+            textColor: this.color('neutral-text', control),
+            focusedTextColor: this.color('neutral-text', control),
             placeholderColor: this.color('muted', control),
-            cursorColor: this.color('accent', control),
-            selectionBg: this.color('selected', control),
-            selectionFg: this.color('foreground', control),
+            cursorColor: this.color('accent-text', control),
+            selectionBg: this.color('accent-tint-pressed', control),
+            selectionFg: this.color('neutral-text', control),
         };
     }
 
@@ -246,20 +249,20 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
             backgroundColor: this.color(ground, ground),
             focusedBackgroundColor: this.color(ground, ground),
             textColor: this.color('secondary', ground),
-            focusedTextColor: this.color('foreground', ground),
-            selectedBackgroundColor: this.color('selected', ground),
-            selectedTextColor: this.color('foreground', ground),
+            focusedTextColor: this.color('neutral-text', ground),
+            selectedBackgroundColor: this.color('accent-tint-pressed', ground),
+            selectedTextColor: this.color('neutral-text', ground),
             selectedDescriptionColor: this.color('secondary', ground),
             descriptionColor: this.color('muted', ground),
         };
     }
 
     scroll(ground: Ground = Theme.#ground): OpenTui.TagStyleMap['scrollbox'] {
-        return { backgroundColor: this.color(ground, ground), scrollbarOptions: { trackOptions: { backgroundColor: this.color(ground, ground), foregroundColor: this.color('border', ground) } } };
+        return { backgroundColor: this.color(ground, ground), scrollbarOptions: { trackOptions: { backgroundColor: this.color(ground, ground), foregroundColor: this.color('separator-strong', ground) } } };
     }
 
     code(ground?: Ground): OpenTui.TagStyleMap['code'] & OpenTui.TagStyleMap['markdown'] {
-        return { fg: this.color('foreground', ground), ...this.syntax.pipe(Option.bindTo('syntaxStyle'), Option.getOrUndefined) };
+        return { fg: this.color('neutral-text', ground), ...this.syntax.pipe(Option.bindTo('syntaxStyle'), Option.getOrUndefined) };
     }
 
     diff(ground: Ground = Theme.#ground): OpenTui.TagStyleMap['diff'] {
@@ -268,17 +271,17 @@ class Theme extends Data.Class<{ readonly scheme: ColorScheme; readonly mode: Th
             lineNumberFg: this.color('muted', ground),
             lineNumberBg: this.color(ground, ground),
             contextBg: this.color(ground, ground),
-            addedBg: this.color('highlight', ground),
-            removedBg: this.color('dangerSurface', ground),
-            addedSignColor: this.color('success', ground),
-            removedSignColor: this.color('danger', ground),
-            selectionBg: this.color('selected', ground),
-            selectionFg: this.color('foreground', ground),
+            addedBg: this.color('success-tint', ground),
+            removedBg: this.color('danger-tint', ground),
+            addedSignColor: this.color('success-text', ground),
+            removedSignColor: this.color('danger-text', ground),
+            selectionBg: this.color('accent-tint-pressed', ground),
+            selectionFg: this.color('neutral-text', ground),
         };
     }
 
     #tokens(): ThemeTokenStyle[] {
-        const hues = this.series('chart');
+        const hues = this.series('categorical');
         return [...SYNTAX.roles.map(({ scope, style }) => ({ scope, style: { ...style, foreground: this.color(style.foreground) } })), ...SYNTAX.series.map((scope, index) => ({ scope, style: { foreground: Array.getUnsafe(hues, index % hues.length) } }))];
     }
 }

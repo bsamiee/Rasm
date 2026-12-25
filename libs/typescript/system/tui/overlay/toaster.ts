@@ -1,6 +1,6 @@
 import { OpenTui } from '@effect/ui-opentui';
 import { ColorScheme } from '@rasm/color/theme/scheme';
-import { Array, Duration, Effect, Layer, Option, pipe, Schema, Stream, Struct } from 'effect';
+import { Array, Duration, Effect, Layer, Option, pipe, Schema, Stream } from 'effect';
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import { Subscription, UiAtom, UiSchema } from 'effect/ui';
 import { KeyMap } from '#/keymap';
@@ -9,7 +9,7 @@ import { Theme } from '#/theme';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const Toast = Schema.Struct({ id: Schema.String, tone: pipe(ColorScheme.fields.seeds.fields, Struct.omit(['light', 'dark']), Struct.keys, Schema.Literals), text: Schema.String, duration: Schema.optionalKey(Schema.Duration) });
+const Toast = Schema.Struct({ id: Schema.String, tone: ColorScheme.Tone, text: Schema.String, duration: Schema.optionalKey(Schema.Duration) });
 
 const Props = Schema.Struct({ ground: ColorScheme.Ground, limit: Schema.Int.check(Schema.isGreaterThan(0)) });
 
@@ -67,8 +67,8 @@ const component = OpenTui.component({ name: 'Toaster', props: Props, model: Sche
                 h.box
                     .key(id)
                     .on('mousedown', Message.Dismissed({ id }))
-                    .style({ ...theme.frame({ ground, border: tone }), ...theme.inset('inset') })
-                    .children(h.text.style({ ...theme.text('foreground', { ground }), maxWidth: Theme.measure }).children(text)),
+                    .style({ ...theme.frame({ ground, border: `${tone}-border` }), ...theme.inset('inset') })
+                    .children(h.text.style({ ...theme.text('neutral-text', { ground }), maxWidth: Theme.measure }).children(text)),
             ),
         );
     },

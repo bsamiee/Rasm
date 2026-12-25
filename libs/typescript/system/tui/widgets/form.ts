@@ -93,7 +93,7 @@ const make = <const F extends Record.ReadonlyRecord<string, Field>>(fields: F, o
         view: (h, { focus, form }) => {
             const { theme } = h.reads;
             const { ground, submit } = h.props;
-            const dangerText = theme.text('danger', { ground });
+            const dangerText = theme.text('danger-text', { ground });
             const errorStyle = { ...dangerText, wrapMode: 'word' } as const;
             return h.box.style(theme.stack('column', 'item')).children(
                 pipe(
@@ -102,13 +102,13 @@ const make = <const F extends Record.ReadonlyRecord<string, Field>>(fields: F, o
                     Array.map(([name, row], index) => {
                         const { label, placeholder, secret, field } = row;
                         const invalid = Predicate.isTagged(field, 'Invalid');
-                        const danger = invalid ? theme.color('dangerSurface', ground) : undefined;
+                        const danger = invalid ? theme.color('danger-tint', ground) : undefined;
                         return h.box
                             .key(name)
                             .style({ flexDirection: 'column' })
                             .on('mousedown', Message.Focused({ index }))
                             .children(
-                                h.box.style(theme.stack('row', 'inset')).children(h.text.style(theme.text(index === focus ? 'accent' : 'secondary', { ground, emphasis: { bold: true } })).children(label), field.required && h.text.style(dangerText).children('*')),
+                                h.box.style(theme.stack('row', 'inset')).children(h.text.style(theme.text(index === focus ? 'accent-text' : 'secondary', { ground, emphasis: { bold: true } })).children(label), field.required && h.text.style(dangerText).children('*')),
                                 h.box.style({ flexDirection: 'row' }).children(
                                     h.input
                                         .style({ ...theme.field(ground), ...(invalid && { backgroundColor: danger, focusedBackgroundColor: danger }), ...(secret === true && { attributes: createTextAttributes({ hidden: true }), selectable: false }), flexGrow: 1, flexShrink: 1, flexBasis: Theme.measure })

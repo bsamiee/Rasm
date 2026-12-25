@@ -141,8 +141,8 @@ const component = OpenTui.component({
         const marked = new Set(model.marked);
         const line = { ...theme.stack('row', 'item'), paddingX: theme.space('inset').x, flexShrink: 0 };
         const disabledStyle = theme.text('disabled', { ground });
-        const markedStyle = theme.text('accent', { ground, emphasis: { bold: true } });
-        const matchStyle = theme.text('accent', { ground, emphasis: { bold: true, underline: true } });
+        const markedStyle = theme.text('accent-text', { ground, emphasis: { bold: true } });
+        const matchStyle = theme.text('accent-text', { ground, emphasis: { bold: true, underline: true } });
         const mutedStyle = theme.text('muted', { ground });
         const position = Option.liftPredicate(shown.length, (count) => count > 0).pipe(Option.map((count) => `${format.number(model.cursor + 1)}/${format.number(count)}`));
         const highlighted = (content: string, ranges: readonly (readonly [number, number])[], style: OpenTui.TagStyleMap['text']) =>
@@ -190,7 +190,7 @@ const component = OpenTui.component({
                 ),
             ),
             ...AsyncResult.cause(items).pipe(
-                Option.map((cause) => h.text.style({ ...theme.text('danger', { ground, emphasis: { bold: true } }), flexShrink: 0 }).children(Cause.pretty(cause))),
+                Option.map((cause) => h.text.style({ ...theme.text('danger-text', { ground, emphasis: { bold: true } }), flexShrink: 0 }).children(Cause.pretty(cause))),
                 Option.toArray,
             ),
             ...(shown.length === 0

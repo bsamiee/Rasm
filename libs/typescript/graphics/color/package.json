@@ -23,6 +23,7 @@
         "./interpolation": "./interpolation.ts",
         "./spectral/pigment": "./spectral/pigment.ts",
         "./spectral/spectrum": "./spectral/spectrum.ts",
+        "./theme/categorical-palette": "./theme/categorical-palette.ts",
         "./theme/material": "./theme/material.ts",
         "./theme/palette": "./theme/palette.ts",
         "./theme/scale": "./theme/scale.ts",

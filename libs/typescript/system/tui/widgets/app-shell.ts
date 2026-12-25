@@ -72,7 +72,7 @@ const component = OpenTui.component({ name: 'AppShell', props: Props, model: Sch
                 .children(
                     h.box
                         .style({ ...theme.stack('row', 'inset'), overflow: 'hidden' })
-                        .children(h.text.style({ ...theme.text('foreground', { ground: ground.bars, emphasis: { bold: true } }), ...line }).children(title), subtitle !== undefined && h.text.style({ ...theme.text('muted', { ground: ground.bars }), ...line }).children(subtitle)),
+                        .children(h.text.style({ ...theme.text('neutral-text', { ground: ground.bars, emphasis: { bold: true } }), ...line }).children(title), subtitle !== undefined && h.text.style({ ...theme.text('muted', { ground: ground.bars }), ...line }).children(subtitle)),
                     h.box.style({ flexShrink: 0 }).children(h.slots.header),
                 ),
             h.box.style({ flexDirection: 'row', flexGrow: 1 }).children(

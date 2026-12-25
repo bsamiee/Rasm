@@ -63,8 +63,8 @@ describe(ViewingConditions, () => {
         assert.closeTo(srgb.distance(BLACK, srgb.toward(BLACK, WHITE, 0.2)), 0.2, 1e-6);
     });
 
-    it('washes a ground with the least ink that shows', () => {
+    it('tints a ground with the least ink that shows', () => {
         const { srgb } = ViewingConditions;
-        assert.closeTo(srgb.distance(BLACK, srgb.wash(WHITE, 0.1, [BLACK]).compositeOver(BLACK)), 0.1, 1e-4);
+        assert.closeTo(srgb.distance(BLACK, srgb.tint(WHITE, 0.1, [BLACK]).compositeOver(BLACK)), 0.1, 1e-4);
     });
 });

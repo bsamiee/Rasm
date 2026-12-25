@@ -12,14 +12,14 @@ type MaterialOptions = { readonly scheme: ColorScheme; readonly backdrops: Array
 
 const material = ({ scheme, gamut, viewing, backdrops, level = Option.getOrElse(scheme.level('muted'), () => Color.levels.text) }: MaterialOptions, mode: keyof ColorScheme['viewing']) => {
     const space = gamut?.space ?? scheme.gamut;
-    const roles = scheme[mode];
+    const { colors } = scheme;
     const conditions = viewing ?? scheme.viewing[mode];
     const view = conditions.view();
     const fit = (color: Color) => (color.inGamut(space) ? color.to(space) : color.toGamut({ space }));
-    const base = Record.map({ opaque: roles.canvas, ink: roles.foreground, inkMuted: roles.muted }, fit);
+    const base = Record.map({ opaque: colors.canvas, ink: colors['neutral-text'], inkMuted: colors.muted }, (pair) => fit(pair[mode]));
     return {
         space,
-        roles,
+        colors,
         conditions,
         base,
         fit,
@@ -48,11 +48,11 @@ const Material = {
     glass: ({ tintStops = [0.5, 0], ...options }: MaterialOptions & { readonly tintStops?: readonly [number, number] | undefined }) =>
         Result.all(
             Record.map(options.scheme.viewing, (_, mode) => {
-                const { space, roles, conditions, base, fit, solve } = material(options, mode);
+                const { space, colors, conditions, base, fit, solve } = material(options, mode);
                 const { opaque, ink, inkMuted } = base;
                 const white = Color.of(space, [1, 1, 1]);
-                const raised = fit(roles.elevated);
-                const ring = fit(roles.accent);
+                const raised = fit(colors.elevated[mode]);
+                const ring = fit(colors['accent-text'][mode]);
                 const tint = (ratio: number) => fit(opaque.mix(raised, { ratio: Color.clampUnit(ratio) }));
                 const startBase = tint(tintStops[0]);
                 const endBase = tint(tintStops[1]);
@@ -61,8 +61,8 @@ const Material = {
                     start: startBase.withAlpha(alpha),
                     end: endBase.withAlpha(alpha),
                     ...base,
-                    hairline: conditions.wash(ink, 2 * distinction, surfaces),
-                    specular: conditions.wash(white, Number.min(4 * distinction, opaque.deltaE(white, 'OK') / 2), [opaque]),
+                    hairline: conditions.tint(ink, 2 * distinction, surfaces),
+                    specular: conditions.tint(white, Number.min(4 * distinction, opaque.deltaE(white, 'OK') / 2), [opaque]),
                     ring,
                 }));
             }),

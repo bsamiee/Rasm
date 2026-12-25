@@ -120,13 +120,13 @@ class ViewingConditions extends Schema.Class<ViewingConditions, { readonly brand
         return unseen(start.mix(end, { ratio: span > 0 ? Color.clampUnit(step / span) : 0 }));
     }
 
-    wash(ink: Color, minimum: number, grounds: readonly Color[]): Color {
+    tint(ink: Color, minimum: number, grounds: readonly Color[]): Color {
         const { seen } = optics(this);
         const seenGrounds = grounds.map((ground) => ({ ground, seen: seen(ground) }));
         return Option.getOrElse(
             Color.solve(
                 (alpha) => ink.withAlpha(alpha),
-                (washed) => seenGrounds.every(({ ground, seen: seenGround }) => seenGround.deltaE(seen(washed.compositeOver(ground)), 'OK') >= minimum),
+                (tint) => seenGrounds.every(({ ground, seen: seenGround }) => seenGround.deltaE(seen(tint.compositeOver(ground)), 'OK') >= minimum),
                 { start: 0, end: 1 },
             ),
             () => ink.withAlpha(1),

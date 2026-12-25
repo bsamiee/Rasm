@@ -6,18 +6,18 @@
     [data-field] {
         min-inline-size: 0;
 
-        &[data-invalid] { padding-inline-start: var(--space-xs); border-inline-start: calc(var(--focus-ring) * 2) solid var(--color-border-danger); }
+        &[data-invalid] { padding-inline-start: var(--space-xs); border-inline-start: calc(var(--focus-ring) * 2) solid var(--color-danger-border); }
 
         > legend { margin-block-end: var(--space-3xs); }
     }
 
     :is([data-field-description], [data-choice-description]) { color: var(--color-muted); }
 
-    :is([data-field-error], [data-error-summary-action]) { color: var(--color-danger); }
+    :is([data-field-error], [data-error-summary-action]) { color: var(--color-danger-text); }
 
-    [data-field-control] { inline-size: 100%; padding-block: var(--space-2xs); padding-inline: var(--space-xs); background: var(--color-canvas); border: 1px solid var(--color-control-border); border-radius: var(--radius); }
+    [data-field-control] { inline-size: 100%; padding-block: var(--space-2xs); padding-inline: var(--space-xs); background: var(--color-canvas); border: 1px solid var(--color-neutral-border); border-radius: var(--radius); }
 
-    :is([data-field-control][data-invalid], [data-error-summary]) { background: var(--color-danger-surface); border: 1px solid var(--color-border-danger); border-radius: var(--radius); }
+    :is([data-field-control][data-invalid], [data-error-summary]) { background: var(--color-danger-tint); border: 1px solid var(--color-danger-border); border-radius: var(--radius); }
 
     [data-choice] { display: flex; flex-wrap: wrap; gap: var(--space-3xs) var(--space-s); }
 
@@ -25,20 +25,20 @@
 
     [data-choice-trigger] { gap: var(--space-xs); justify-content: space-between; }
 
-    [data-choice-indicator] { flex: none; inline-size: 1em; block-size: 1em; border: 1px solid var(--color-control-border); border-radius: 50%; transition: background var(--duration-effects-1) var(--ease-effects); }
+    [data-choice-indicator] { flex: none; inline-size: 1em; block-size: 1em; border: 1px solid var(--color-neutral-border); border-radius: 50%; transition: background var(--duration-effects-1) var(--ease-effects); }
 
     [data-choice-option] {
         padding-block: var(--space-3xs);
 
         &[data-checked] > [data-choice-indicator] {
-            background: var(--color-accent);
-            border-color: var(--color-accent);
+            background: var(--color-accent-fill);
+            border-color: var(--color-accent-fill);
             box-shadow: inset 0 0 0 var(--focus-ring) var(--color-canvas);
 
             @media (forced-colors: active) { background: CanvasText; }
         }
 
-        &[data-invalid] > [data-choice-indicator] { border-color: var(--color-border-danger); }
+        &[data-invalid] > [data-choice-indicator] { border-color: var(--color-danger-border); }
     }
 
     [data-error-summary] { padding: var(--space-xs); }

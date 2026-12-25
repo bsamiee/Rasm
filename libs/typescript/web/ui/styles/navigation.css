@@ -1,7 +1,7 @@
 /* --- [COMPONENTS] ------------------------------------------------------------------- */
 
 @layer components {
-    [data-skip-link] { display: block; padding-block: var(--space-2xs); padding-inline: var(--space-s); color: var(--color-inverse); background: var(--color-foreground); }
+    [data-skip-link] { display: block; padding-block: var(--space-2xs); padding-inline: var(--space-s); color: var(--color-neutral-on-fill); background: var(--color-neutral-fill); }
 
     [data-app-shell] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-block-size: 100dvb; }
 
@@ -24,8 +24,8 @@
         text-underline-offset: var(--space-3xs);
         transition: color var(--duration-effects-1) var(--ease-effects);
 
-        &[data-active] { color: var(--color-foreground); text-decoration: underline; }
+        &[data-active] { color: var(--color-neutral-text); text-decoration: underline; }
 
-        @media (hover: hover) { &:hover { color: var(--color-foreground); } }
+        @media (hover: hover) { &:hover { color: var(--color-neutral-text); } }
     }
 }

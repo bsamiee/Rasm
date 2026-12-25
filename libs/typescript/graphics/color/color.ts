@@ -350,10 +350,13 @@ class Color extends Schema.Class<Color, { readonly brand: unique symbol }>('Colo
 
     // --- [SOLVING]
 
-    static readonly solve = <A>(curve: (position: number) => A, accepts: (value: A) => boolean, { start, end }: { readonly start: number; readonly end: number }): Option.Option<A> =>
-        Option.orElse(Option.liftPredicate(curve(start), accepts), () => Option.map(Option.liftPredicate(curve(end), accepts), (best) => bisect(curve, accepts, { pass: end, fail: start, best })));
+    static readonly solve = <A>(curve: (position: number) => A, accepts: (value: A) => boolean, { start, end, samples = 1 }: { readonly start: number; readonly end: number; readonly samples?: number }): Option.Option<A> =>
+        Option.orElse(Option.liftPredicate(curve(start), accepts), () => {
+            const at = (sample: number) => start + ((end - start) * sample) / samples;
+            return Array.findFirst(Iterable.range(1, samples), (sample) => Option.map(Option.liftPredicate(curve(at(sample)), accepts), (best) => bisect(curve, accepts, { pass: at(sample), fail: at(sample - 1), best })));
+        });
 
-    withContrast(backdrops: Array.NonEmptyReadonlyArray<Color>, { level, gamut, extreme, view }: { readonly level: typeof Color.Contrast.Type; readonly gamut?: ColorSpace; readonly extreme?: number; readonly view?: (color: Color) => Color }): Color {
+    withContrast(backdrops: Array.NonEmptyReadonlyArray<Color>, { level, gamut, extreme, view }: { readonly level: typeof Color.Contrast.Type; readonly gamut?: ColorSpace | undefined; readonly extreme?: number | undefined; readonly view?: ((color: Color) => Color) | undefined }): Color {
         const oklch = this.to(spaces.OKLCH);
         const start = Color.clampUnit(oklch.coords[0] ?? 0);
         const curve = (lightness: number) => oklch.withOklch({ lightness: Function.constant(lightness) }, gamut);

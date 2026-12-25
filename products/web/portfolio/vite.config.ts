@@ -28,7 +28,7 @@ export default defineConfig({
         pdfViewerAssets,
         ingest,
         readySignal(),
-        siteAssets({ scheme: theme.color, fill: 'accent', background: 'canvas', icon: 'icons/mark.svg', manifest: { name: Labels.siteName } }),
+        siteAssets({ fill: theme.color.colors['accent-text'], background: theme.color.colors.canvas, icon: 'icons/mark.svg', manifest: { name: Labels.siteName } }),
         cloudflare({ types: { generate: false } }),
         assetHeaders(hosting),
         nodeServer('./server/main.ts'),

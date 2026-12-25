@@ -34,7 +34,7 @@ describe('Material', () => {
         'covers its backdrops no more than the contrast of its inks needs',
         { surface: Hue, accent: Hue, chroma: Schema.Finite.check(Schema.isBetween({ minimum: 0.05, maximum: 0.2 })) },
         ({ surface, accent, chroma }) => {
-            const scheme = Result.getOrThrow(ColorScheme.derive({ seeds: { accent: Color.of(spaces.OKLCH, [0.64, chroma, surface]) }, variant: { _tag: 'Tonal', accent: Color.of(spaces.OKLCH, [0.62, chroma, accent]) } }));
+            const scheme = Result.getOrThrow(ColorScheme.derive({ tones: { accent: Color.of(spaces.OKLCH, [0.62, chroma, accent]) }, variant: { _tag: 'Tonal', source: Color.of(spaces.OKLCH, [0.64, chroma, surface]) } }));
             const [{ light, dark }, scrim] = Result.getOrThrow(Result.all([Material.glass({ scheme, backdrops: BACKDROPS }), Material.scrim({ scheme, backdrops: BACKDROPS })]));
             const level = Option.getOrThrow(scheme.level('muted'));
             const readable = (relief: number) =>
@@ -68,8 +68,8 @@ describe('Material', () => {
     });
 
     it.each([
-        { name: 'dark unless asked', mode: undefined, canvas: ColorScheme.default.dark.canvas },
-        { name: 'light when asked', mode: 'light', canvas: ColorScheme.default.light.canvas },
+        { name: 'dark unless asked', mode: undefined, canvas: ColorScheme.default.colors.canvas.dark },
+        { name: 'light when asked', mode: 'light', canvas: ColorScheme.default.colors.canvas.light },
     ] as const)('fills a scrim $name', ({ mode, canvas }) => {
         assert.isBelow(Result.getOrThrow(Material.scrim({ scheme: ColorScheme.default, backdrops: BACKDROPS, mode })).opaque.deltaE(canvas, 'OK'), 1e-6);
     });

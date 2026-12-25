@@ -21,21 +21,9 @@ const encodeManifest = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown)
 const parseIconName = Schema.decodeUnknownOption(MasterFile.Name);
 const decodeIconName = Schema.decodeUnknownEffect(MasterFile.Name);
 
-const siteAssets = ({
-    scheme,
-    fill,
-    background,
-    icon,
-    manifest,
-}: {
-    readonly scheme: ColorScheme;
-    readonly fill: Parameters<ColorScheme['token']>[0];
-    readonly background: Parameters<ColorScheme['token']>[0];
-    readonly icon: typeof MasterFile.Name.Encoded;
-    readonly manifest?: Omit<WebAppManifest, 'icons'> & { readonly name: string };
-}): Plugin => {
+const siteAssets = ({ fill, background, icon, manifest }: { readonly fill: typeof ColorScheme.Adaptive.Type; readonly background: typeof ColorScheme.Adaptive.Type; readonly icon: typeof MasterFile.Name.Encoded; readonly manifest?: Omit<WebAppManifest, 'icons'> & { readonly name: string } }): Plugin => {
     const iconFile = parse(icon);
-    const colors = Record.map(Struct.pick(scheme, ['light', 'dark']), (roles) => ({ fill: roles[fill], background: roles[background] }));
+    const colors = { light: { fill: fill.light, background: background.light }, dark: { fill: fill.dark, background: background.dark } };
     const hex = Record.map(colors, (pair) => Record.map(pair, (color) => color.toHex()));
     const state: { config?: ResolvedConfig; watched: ReadonlySet<string>; watcher?: ViteDevServer['watcher'] } = { watched: new Set() };
     const named = parseIconName(iconFile.base);

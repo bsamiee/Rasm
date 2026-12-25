@@ -34,13 +34,13 @@ const phase = ({ sample, exit }: { readonly sample: Option.Option<(typeof Sample
     const valueText = Option.flatMap(sample, ({ valueText: text }) => Option.fromUndefinedOr(text));
     const told = (fraction: Option.Option<number>) => Option.orElse(valueText, () => Option.map(fraction, (share) => format.number(share, { style: 'percent' })));
     return Option.match(exit, {
-        onNone: () => ({ tone: 'accent', ink: 'foreground', fraction: ratio, text: told(ratio), status: { state: 'working', ...Option.match(ratio, { onNone: () => ({}), onSome: (share) => ({ progress: Math.round(share * 100) }) }) } }) as const,
+        onNone: () => ({ tone: 'accent', ink: 'neutral-text', fraction: ratio, text: told(ratio), status: { state: 'working', ...Option.match(ratio, { onNone: () => ({}), onSome: (share) => ({ progress: Math.round(share * 100) }) }) } }) as const,
         onSome: Exit.match({
-            onSuccess: () => ({ tone: 'success', ink: 'foreground', fraction: Option.some(1), text: told(Option.some(1)), status: { state: 'done' } }) as const,
+            onSuccess: () => ({ tone: 'success', ink: 'neutral-text', fraction: Option.some(1), text: told(Option.some(1)), status: { state: 'done' } }) as const,
             onFailure: (cause) =>
                 ({
                     tone: 'danger',
-                    ink: 'danger',
+                    ink: 'danger-text',
                     fraction: Option.orElse(ratio, () => Option.some(0)),
                     text: pipe(
                         Cause.prettyErrors(cause),
@@ -105,7 +105,7 @@ const component = OpenTui.component({
         const { label, ground = Array.headNonEmpty(ColorScheme.Ground.literals), record } = h.props;
         const { tone, ink, fraction, text } = phase(model);
         const { cells, reserve } = Option.getOrElse(model.metrics, () => ({ cells: 0, reserve: 0 }));
-        const trough = theme.color('highlight', ground);
+        const trough = theme.color(`${tone}-tint`, ground);
         const track = trough.equals(theme.color(ground, ground)) ? { glyph: String.fromCodePoint(BLOCK.shade), style: { fg: theme.color('muted', ground), bg: trough } } : { glyph: ' ', style: { bg: trough } };
         const pulse = Math.min(theme.space('group').x, cells);
         const travel = cells - pulse;
@@ -120,7 +120,7 @@ const component = OpenTui.component({
             h.box
                 .style({ flexGrow: 1, flexBasis: 0 })
                 .onMount(Overlay.measure().pipe(Mount.map((node) => Message.Measured({ metrics: { cells: node.width, frame: Option.map(host(node), ({ targetFps }) => Duration.seconds(1 / targetFps)), reserve: measureEditText(format.number(1, { style: 'percent' }), { widthMethod: node.ctx.widthMethod }) } }))))
-                .children(h.text.style({ wrapMode: 'none' }).children(h.span.style(track.style).children(track.glyph.repeat(before)), h.span.style({ fg: theme.color(tone, ground), bg: trough }).children(fill), h.span.style(track.style).children(track.glyph.repeat(cells - before - fill.length)))),
+                .children(h.text.style({ wrapMode: 'none' }).children(h.span.style(track.style).children(track.glyph.repeat(before)), h.span.style({ fg: theme.color(`${tone}-fill`, ground), bg: trough }).children(fill), h.span.style(track.style).children(track.glyph.repeat(cells - before - fill.length)))),
             ...text.pipe(
                 Option.map((shown) => h.text.style({ ...theme.text(ink, { ground }), minWidth: reserve, flexShrink: 0, textAlign: 'right' }).children(shown)),
                 Option.toArray,

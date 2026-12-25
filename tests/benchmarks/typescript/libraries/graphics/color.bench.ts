@@ -261,7 +261,7 @@ describe('@rasm/color', () => {
         await Workload.measure(
             bench,
             [1, 12].map((count) => {
-                const options = Array.makeBy(count, (index) => ({ seeds: { accent: `oklch(0.64 0.16 ${25 + index * 30})` }, variant: { _tag: 'Tonal', accent: `oklch(0.61 0.17 ${(175 + index * 30) % 360})` } }) as const);
+                const options = Array.makeBy(count, (index) => ({ tones: { accent: `oklch(0.61 0.17 ${(175 + index * 30) % 360})` }, variant: { _tag: 'Tonal', source: `oklch(0.64 0.16 ${25 + index * 30})` } }) as const);
                 return [count, { options, schemes: options.map((option) => Result.getOrThrow(ColorScheme.derive(option))) }] as const;
             }),
             (workload) => [
@@ -269,9 +269,15 @@ describe('@rasm/color', () => {
                     work: ({ options }) => options.map((option) => Result.getOrThrow(ColorScheme.derive(option))),
                     verify: (schemes, { options }) => {
                         assert.strictEqual(schemes.length, options.length);
-                        assert.isTrue(schemes.flatMap(({ light, dark }) => [light, dark]).every(({ canvas, foreground, muted, accent }) => contrast(rgb(foreground), rgb(canvas)) >= 6.99 && [muted, accent].every((ink) => contrast(rgb(ink), rgb(canvas)) >= 4.49)));
+                        assert.isTrue(Array.cartesian(schemes, ['light', 'dark'] as const).every(([{ colors }, mode]) => contrast(rgb(colors['neutral-text'][mode]), rgb(colors.canvas[mode])) >= 6.99 && [colors.muted, colors['accent-text']].every((ink) => contrast(rgb(ink[mode]), rgb(colors.canvas[mode])) >= 4.49)));
                     },
-                    digest: (schemes) => schemes.map((scheme) => Record.map(Struct.pick(scheme, ['light', 'dark']), ({ canvas, foreground, accent, muted }) => [canvas, foreground, accent, muted].map((color) => color.toHex()))),
+                    digest: (schemes) =>
+                        schemes.map(({ colors }) =>
+                            Record.map(
+                                Struct.pick(colors, ['canvas', 'neutral-text', 'accent-text', 'muted']),
+                                Record.map((color) => color.toHex()),
+                            ),
+                        ),
                 }),
                 workload('Material.glass schemes', {
                     work: ({ schemes }) => schemes.map((scheme) => Result.getOrThrow(Material.glass({ scheme, backdrops: Array.map(backdrops, (level) => Color.of(spaces.sRGB, [level, level, level])) }))),

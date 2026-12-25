@@ -26,14 +26,14 @@ describe(Theme, () => {
         { name: 'follows a light terminal', options: { colors: { defaultBackground: '#ffffff', defaultForeground: '#000000' } }, mode: 'light', canvas: 'Terminal' },
         { name: 'follows a dark terminal', options: {}, mode: 'dark', canvas: 'Terminal' },
         { name: 'paints a light canvas over a dark terminal on request', options: { mode: 'light' }, mode: 'light', canvas: 'Painted' },
-        { name: 'paints a seed that differs from the terminal', options: { seeds: { dark: '#18202c' } }, mode: 'dark', canvas: 'Painted' },
+        { name: 'paints a canvas that differs from the terminal', options: { canvas: { dark: '#18202c' } }, mode: 'dark', canvas: 'Painted' },
     ] as const)('$name', ({ options, mode, canvas }) => {
         const theme = make(options);
         assert.deepStrictEqual({ mode: theme.mode, canvas: theme.canvas._tag }, { mode, canvas });
     });
 
-    it('refuses a seed that is not a color', () => {
-        const refusal = Result.getFailure(Theme.of({ terminal: Option.none(), seeds: { accent: 'not-a-color' } }));
+    it('refuses a tone that is not a color', () => {
+        const refusal = Result.getFailure(Theme.of({ terminal: Option.none(), tones: { accent: 'not-a-color' } }));
         assert.deepStrictEqual(
             Option.map(refusal, ({ _tag }) => _tag),
             Option.some('ColorError'),
@@ -42,17 +42,17 @@ describe(Theme, () => {
 
     it('stays within the sixteen slots of a 4-bit terminal', () => {
         const theme = colored({ depth: 4 });
-        const colors = [theme.color('canvas'), theme.color('foreground'), theme.color('accent'), ...theme.series('chart')];
+        const colors = [theme.color('canvas'), theme.color('neutral-text'), theme.color('accent-fill'), ...theme.series('categorical')];
         assert.deepStrictEqual(
             colors.map(({ intent, slot }) => ({ intent, stock: Number.between(slot, { minimum: 0, maximum: 15 }) })),
             colors.map(() => ({ intent: 'indexed', stock: true })),
         );
     });
 
-    it('chooses separate reported palette slots for the foreground and canvas', () => {
+    it('chooses separate reported palette slots for the text and canvas', () => {
         const theme = colored({ depth: 4, reported: Array.replicate('#080808', 16).with(3, '#fafafa').with(11, '#000000') });
         assert.deepStrictEqual(
-            [theme.color('foreground'), theme.color('canvas')].map((color) => [color.slot, color.toInts()]),
+            [theme.color('neutral-text'), theme.color('canvas')].map((color) => [color.slot, color.toInts()]),
             [
                 [3, [250, 250, 250, 255]],
                 [11, [0, 0, 0, 255]],
@@ -62,22 +62,22 @@ describe(Theme, () => {
 
     it('writes direct RGB over a scrim at 24 bits', () => {
         const theme = colored({ depth: 24 });
-        assert.strictEqual(theme.color('foreground').intent, 'rgb');
+        assert.strictEqual(theme.color('neutral-text').intent, 'rgb');
         assert.isTrue(Option.isSome(theme.scrim()));
     });
 
     it('uses terminal defaults and no scrim when color is disabled', () => {
         const theme = make();
-        assert.isTrue(theme.color('foreground').equals(RGBA.defaultForeground()));
+        assert.isTrue(theme.color('neutral-text').equals(RGBA.defaultForeground()));
         assert.isTrue(theme.color('canvas').equals(RGBA.defaultBackground()));
-        assert.isTrue(theme.series('chart').every((color) => color.equals(RGBA.defaultForeground())));
+        assert.isTrue(theme.series('categorical').every((color) => color.equals(RGBA.defaultForeground())));
         assert.isTrue(Option.isNone(theme.scrim()));
     });
 
     it('marks focus, danger, and selection by shape where color is missing', () => {
         const theme = make();
         assert.strictEqual(theme.frame({ focused: true }).borderStyle, 'heavy');
-        assert.strictEqual(theme.frame({ border: 'danger' }).borderStyle, 'heavy');
+        assert.strictEqual(theme.frame({ border: 'danger-border' }).borderStyle, 'heavy');
         assert.isUndefined(theme.frame().borderStyle);
         assert.deepStrictEqual(theme.row({ selected: true, focused: false }).text.attributes, createTextAttributes({ inverse: true }));
         assert.deepStrictEqual(theme.row({ selected: true, focused: true }).text.attributes, createTextAttributes({ inverse: true, bold: true }));
@@ -135,7 +135,7 @@ describe(Theme, () => {
                 .spyOn(renderer, 'getPalette')
                 .mockResolvedValue({ palette: Array.replicate('#345678', paletteSize), defaultForeground: '#ffffff', defaultBackground: '#000000', cursorColor: null, mouseForeground: null, mouseBackground: null, tekForeground: null, tekBackground: null, highlightBackground: null, highlightForeground: null });
             const detected = yield* Theme.detect(renderer, { mode: 'light' }).pipe(Effect.provideService(TerminalCapabilities.TerminalCapabilities, { canColor, canAnimate: true, canPrompt: true }));
-            assert.deepStrictEqual({ asked: palette.mock.calls, mode: detected.mode, intent: detected.color('foreground').intent }, { asked: [[{ size: paletteSize }]], mode: 'light', intent });
+            assert.deepStrictEqual({ asked: palette.mock.calls, mode: detected.mode, intent: detected.color('neutral-text').intent }, { asked: [[{ size: paletteSize }]], mode: 'light', intent });
         }),
     );
 
@@ -169,7 +169,7 @@ describe(Theme, () => {
             yield* Effect.yieldNow;
             renderer.emit(CliRenderEvents.CAPABILITIES);
             const current = Option.getOrThrow(yield* Fiber.join(changed));
-            assert.isTrue(Option.getOrThrow(current.syntax).getStyle('diff.minus')?.fg?.equals(current.color('danger')));
+            assert.isTrue(Option.getOrThrow(current.syntax).getStyle('diff.minus')?.fg?.equals(current.color('danger-text')));
             assert.throws(() => {
                 previous.getStyle('comment');
             });

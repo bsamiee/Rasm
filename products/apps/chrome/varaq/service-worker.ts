@@ -90,14 +90,16 @@ const main = Effect.gen(function* () {
     const computeMaterial = Storage.getMany('sync', Defaults.colors, Defaults.Colors).pipe(
         Effect.orElseSucceed(() => Defaults.colors),
         Effect.map(({ seed, accent }) => {
-            const scheme = ColorScheme.derive({ seeds: { accent: seed }, variant: { _tag: 'Tonal', accent } }).pipe(
-                Result.orElse(() => ColorScheme.derive({ seeds: { accent: Defaults.colors.seed }, variant: { _tag: 'Tonal', accent: Defaults.colors.accent } })),
+            const scheme = ColorScheme.derive({ tones: { accent }, variant: { _tag: 'Tonal', source: seed } }).pipe(
+                Result.orElse(() => ColorScheme.derive({ tones: { accent: Defaults.colors.accent }, variant: { _tag: 'Tonal', source: Defaults.colors.seed } })),
                 Result.getOrElse(() => ColorScheme.default),
             );
             return Result.match(Result.all({ glass: Material.glass({ scheme, backdrops: BACKDROPS }), scrim: Material.scrim({ scheme, backdrops: BACKDROPS, mode: 'dark' }) }), {
                 onFailure: () => `@layer tokens { :root, :host > [popover] { --seed: ${seed}; --accent: ${accent}; } }`,
-                onSuccess: ({ glass: { light, dark }, scrim }) =>
-                    `@layer tokens { :root, :host > [popover] { --seed: ${seed}; --accent: ${accent}; --glass-start: ${pair(light.start, dark.start)}; --glass-end: ${pair(light.end, dark.end)}; --glass-opaque: ${pair(light.opaque, dark.opaque)}; --hairline: ${pair(light.hairline, dark.hairline)}; --specular-top: ${pair(light.specular, dark.specular)}; --ink: ${pair(light.ink, dark.ink)}; --ink-muted: ${pair(light.inkMuted, dark.inkMuted)}; --ring: ${pair(light.ring, dark.ring)}; --accent-soft: ${pair(scheme.light.selected, scheme.dark.selected)}; --card-fill: ${pair(scheme.light.surface, scheme.dark.surface)}; --tint: ${pair(scheme.light.hover, scheme.dark.hover)}; --scrim-bg: ${scrim.fill.toCss()}; --scrim-opaque: ${scrim.opaque.toCss()}; --scrim-ink: ${scrim.ink.toCss()}; --scrim-ink-muted: ${scrim.inkMuted.toCss()}; --shadow-key: ${pair(scheme.light.shadowKey, scheme.dark.shadowKey)}; --shadow-ambient: ${pair(scheme.light.shadowAmbient, scheme.dark.shadowAmbient)}; } }`,
+                onSuccess: ({ glass: { light, dark }, scrim }) => {
+                    const { 'accent-tint-pressed': selected, surface, 'neutral-tint': tint, 'shadow-key': key, 'shadow-ambient': ambient } = scheme.colors;
+                    return `@layer tokens { :root, :host > [popover] { --seed: ${seed}; --accent: ${accent}; --glass-start: ${pair(light.start, dark.start)}; --glass-end: ${pair(light.end, dark.end)}; --glass-opaque: ${pair(light.opaque, dark.opaque)}; --hairline: ${pair(light.hairline, dark.hairline)}; --specular-top: ${pair(light.specular, dark.specular)}; --ink: ${pair(light.ink, dark.ink)}; --ink-muted: ${pair(light.inkMuted, dark.inkMuted)}; --ring: ${pair(light.ring, dark.ring)}; --accent-soft: ${pair(selected.light, selected.dark)}; --card-fill: ${pair(surface.light, surface.dark)}; --tint: ${pair(tint.light, tint.dark)}; --scrim-bg: ${scrim.fill.toCss()}; --scrim-opaque: ${scrim.opaque.toCss()}; --scrim-ink: ${scrim.ink.toCss()}; --scrim-ink-muted: ${scrim.inkMuted.toCss()}; --shadow-key: ${pair(key.light, key.dark)}; --shadow-ambient: ${pair(ambient.light, ambient.dark)}; } }`;
+                },
             });
         }),
         Effect.tap((css) => Effect.ignoreCause(Storage.set('session', { [Defaults.storage.material]: css }))),

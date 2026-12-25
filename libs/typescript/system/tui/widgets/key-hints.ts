@@ -13,12 +13,12 @@ const KeyHints = OpenTui.component({ name: 'KeyHints', props: Schema.Struct({ gr
         const { theme, hints } = h.reads;
         const { ground } = h.props;
         return h.box.style({ ...theme.stack('row', 'item'), overflow: 'hidden' }).children(
-            Array.isReadonlyArrayNonEmpty(hints.pending) && h.text.style({ ...theme.text('accent', { ground, emphasis: { bold: true } }), flexShrink: 0 }).children(hints.pending.join(' ')),
+            Array.isReadonlyArrayNonEmpty(hints.pending) && h.text.style({ ...theme.text('accent-text', { ground, emphasis: { bold: true } }), flexShrink: 0 }).children(hints.pending.join(' ')),
             hints.active.map(({ keys, label, continues }) =>
                 h.text
                     .key(keys)
                     .style({ ...theme.text('muted', { ground }), flexShrink: 0 })
-                    .children(h.span.style(theme.text(continues ? 'accent' : 'foreground', { ground, emphasis: { bold: true } })).children(keys), ` ${label}`),
+                    .children(h.span.style(theme.text(continues ? 'accent-text' : 'neutral-text', { ground, emphasis: { bold: true } })).children(keys), ` ${label}`),
             ),
         );
     },

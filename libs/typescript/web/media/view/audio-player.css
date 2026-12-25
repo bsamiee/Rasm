@@ -10,5 +10,5 @@
 
     [data-audio-peaks] { fill: var(--color-muted); }
 
-    [data-audio-played] { fill: var(--color-accent); }
+    [data-audio-played] { fill: var(--color-accent-fill); }
 }
