@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import process from 'node:process';
 import uxp from '@rasm/nx-uxp';
-import { install } from '@rasm/nx-uxp/executors/install/executor';
+import { installExecutor } from '@rasm/nx-uxp/executors/install/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Schema } from 'effect';
 import { expect, vi } from 'vitest';
@@ -50,7 +50,7 @@ it('installs the plugin, registers it with each host it names that UXP serves, a
 
     const graph = await workspace.write(SUITE).graph(uxp);
 
-    await install({}, workspace.context({ graph, project: 'com.example.suite', target: 'install' }));
+    await installExecutor({}, workspace.context({ graph, project: 'com.example.suite', target: 'install' }));
 
     const installedTarget = join(adobe, 'UXP', 'Plugins', 'External', 'com.example.suite_2.0.0');
     const indesignRegistry = join(adobe, 'UXP', 'PluginsInfo', 'v1', 'ID.json');
@@ -74,7 +74,7 @@ it('installs the .uxpaddon its build writes beside the plugin at the root of the
         })
         .graph(uxp);
 
-    await install({}, workspace.context({ graph, project: 'com.example.panel', target: 'install' }));
+    await installExecutor({}, workspace.context({ graph, project: 'com.example.panel', target: 'install' }));
 
     const installedTarget = join(adobe, 'UXP', 'Plugins', 'External', 'com.example.panel_1.2.3');
 

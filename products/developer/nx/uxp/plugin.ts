@@ -20,52 +20,44 @@ const plugin = Plugin({
     options: Schema.Struct({ outputPath: Plugin.outputPath }),
     technology: 'uxp',
     versionActions: true,
-    nodes:
-        (_missed, { workspaceRoot, options, readProjectName, targetName, executor, pack, install }) =>
-        (file) =>
-            FileSystem.FileSystem.use((fs) => fs.readFileString(join(workspaceRoot, file))).pipe(
-                Effect.flatMap((text) =>
-                    Option.match(decodeMarker(text), {
-                        onNone: () => Effect.succeed({}),
-                        onSome: ({ addon }) =>
-                            NxWorkspace.decode(
-                                UxpManifest.Package,
-                                file,
-                            )(text).pipe(
-                                Effect.map(({ id }) => {
-                                    const root = posix.dirname(file);
-                                    const build = targetName('build');
-                                    const built = [build, ...(addon === undefined ? [] : [`^${build}`])];
-                                    const name = readProjectName(root, id);
-                                    return {
-                                        projects: {
-                                            [root]: {
-                                                name,
-                                                metadata: { host: 'adobe', platforms: [...HOSTS] },
-                                                release: { version: {} },
-                                                targets: [
-                                                    pack(root, { name: `${id}.ccx`, outputPath: options.outputPath, projectName: name, dependsOn: built, metadata: { description: 'Writes the Adobe UXP .ccx archive from build outputs or project sources' } }),
-                                                    { ...install({ dependsOn: built, metadata: { description: 'Installs the unpacked Adobe UXP plugin build into the per-user UXP folder and PluginsInfo registry' } }), platforms: HOSTS },
-                                                    {
-                                                        verb: 'serve',
-                                                        platforms: HOSTS,
-                                                        target: {
-                                                            executor: executor('serve'),
-                                                            continuous: true,
-                                                            dependsOn: built,
-                                                            inputs: [{ dependentTasksOutputFiles: '**/*' }],
-                                                            metadata: { description: 'Serves the unpacked Adobe UXP plugin build to running hosts through UXP Developer Tools, reloading on manifest updates and unloading at exit' },
-                                                        },
-                                                    },
-                                                ],
-                                            },
+    nodes: (_missed, { workspaceRoot, options, readProjectName, targetName, executor, pack, install }) =>
+        Effect.fnUntraced(function* (file: string) {
+            const text = yield* FileSystem.FileSystem.use((fs) => fs.readFileString(join(workspaceRoot, file)));
+            return yield* Option.match(decodeMarker(text), {
+                onNone: () => Effect.succeed({}),
+                onSome: Effect.fnUntraced(function* ({ addon }) {
+                    const { id } = yield* NxWorkspace.decode(UxpManifest.Package, file)(text);
+                    const root = posix.dirname(file);
+                    const name = readProjectName(root, id);
+                    const build = targetName('build');
+                    const dependsOn = [build, ...(addon === undefined ? [] : [`^${build}`])];
+                    return {
+                        projects: {
+                            [root]: {
+                                name,
+                                metadata: { host: 'adobe', platforms: [...HOSTS] },
+                                release: { version: {} },
+                                targets: [
+                                    pack(root, { name: `${id}.ccx`, outputPath: options.outputPath, projectName: name, dependsOn, metadata: { description: 'Writes the Adobe UXP .ccx archive from build outputs or project sources' } }),
+                                    { ...install({ dependsOn, metadata: { description: 'Installs the unpacked Adobe UXP plugin build into the per-user UXP folder and PluginsInfo registry' } }), platforms: HOSTS },
+                                    {
+                                        verb: 'serve',
+                                        platforms: HOSTS,
+                                        target: {
+                                            executor: executor('serve'),
+                                            continuous: true,
+                                            dependsOn,
+                                            inputs: [{ dependentTasksOutputFiles: '**/*' }],
+                                            metadata: { description: 'Serves the unpacked Adobe UXP plugin build to running hosts through UXP Developer Tools, reloading on manifest updates and unloading at exit' },
                                         },
-                                    };
-                                }),
-                            ),
-                    }),
-                ),
-            ),
+                                    },
+                                ],
+                            },
+                        },
+                    };
+                }),
+            });
+        }),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 {
     "executors": {
-        "install": { "implementation": "./dist/executors/install/executor#install", "schema": "./executors/install/schema.json", "description": "Installs the unpacked Adobe UXP plugin, reconciles its per-user PluginsInfo entries, and removes earlier copies" },
-        "serve": { "implementation": "./dist/executors/serve/executor#serve", "schema": "./executors/serve/schema.json", "description": "Serves an unpacked Adobe UXP plugin build to running Adobe hosts through UXP Developer Tools, reloading on manifest updates and unloading at exit" }
+        "install": { "implementation": "./dist/executors/install/executor#installExecutor", "schema": "./executors/install/schema.json", "description": "Installs the unpacked Adobe UXP plugin, reconciles its per-user PluginsInfo entries, and removes earlier copies" },
+        "serve": { "implementation": "./dist/executors/serve/executor#serveExecutor", "schema": "./executors/serve/schema.json", "description": "Serves an unpacked Adobe UXP plugin build to running Adobe hosts through UXP Developer Tools, reloading on manifest updates and unloading at exit" }
     }
 }
