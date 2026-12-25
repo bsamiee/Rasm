@@ -19,6 +19,7 @@ internal import Processes
 public import ServiceLifecycle
 internal import System
 public import Tagged
+internal import Trackpad
 public import WindowServer
 internal import os
 
@@ -242,8 +243,11 @@ public actor WindowController: Service {
         case let open?: return open
         case nil:
             let live = try WindowControlError.catching { try WindowServerSession(stateDirectory: stateDirectory, hud: hud, clock: clock) }
-            do throws(WindowServerError) { _ = try live.parkRegistry.recoverPendingJournal() } catch .recoveryPending { logger.warning("Parked windows remain pending recovery", error: error) } catch {
-                throw WindowControlError.windowServer(error)
+            do throws(WindowServerError) { _ = try live.parkRegistry.recoverPendingJournal() } catch {
+                switch error {
+                case .recoveryPending: logger.warning("Parked windows remain pending recovery", error: error)
+                default: throw WindowControlError.windowServer(error)
+                }
             }
             session = live
             return live

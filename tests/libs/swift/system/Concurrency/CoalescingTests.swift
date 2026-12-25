@@ -8,6 +8,8 @@ private struct Change: Equatable, Sendable {
     let value: Int
 }
 
+private struct Lost: Error {}
+
 private func read(_ changes: [Change], limit: Int = .max) async -> [Change] {
     let (source, continuation) = AsyncStream<Change>.makeStream()
     let taken = Deferred<Void, Never>()
@@ -19,11 +21,11 @@ private func read(_ changes: [Change], limit: Int = .max) async -> [Change] {
     changes.forEach { change in continuation.yield(change) }
     continuation.yield(Change(key: -1, value: 0))
     var iterator = coalesced.makeAsyncIterator()
-    let first = await iterator.next()
+    let first = await iterator.next(isolation: nil)
     _ = await taken.outcome()
     continuation.finish()
     var rest: [Change] = []
-    while let change = await iterator.next() { rest.append(change) }
+    while let change = await iterator.next(isolation: nil) { rest.append(change) }
     return ([first].compactMap(\.self) + rest).filter { change in change.key != -1 }
 }
 
@@ -53,7 +55,7 @@ private func read(_ changes: [Change], limit: Int = .max) async -> [Change] {
         var iterator = source.coalesced(by: { _ in Int?.none }, limit: 1).makeAsyncIterator()
         for value in 0..<3 {
             continuation.yield(value)
-            await iterator.next().map { value in received.append(value) }
+            await iterator.next(isolation: nil).map { value in received.append(value) }
         }
         #expect(received == [0, 1, 2])
     }
@@ -62,7 +64,7 @@ private func read(_ changes: [Change], limit: Int = .max) async -> [Change] {
         let ended = Deferred<Void, Never>()
         let (source, continuation) = AsyncStream<Int>.makeStream()
         continuation.onTermination = { _ in ended.resolve() }
-        var coalesced: AsyncStream<Int>? = source.coalesced(by: \.self, limit: 1)
+        var coalesced = Optional(source.coalesced(by: \.self, limit: 1))
         continuation.yield(1)
         #expect(await coalesced?.first { _ in true } == 1)
         coalesced = nil
@@ -73,5 +75,15 @@ private func read(_ changes: [Change], limit: Int = .max) async -> [Change] {
         let received = await read((0..<100).map { value in Change(key: value, value: value) } + [Change(key: nil, value: 100)], limit: 8)
         #expect(received.last == Change(key: nil, value: 100))
         #expect(received.count == 101)
+    }
+    @Test func endsWithTheFailureOfItsSourceAfterEverythingThatWaited() async throws {
+        let (source, continuation) = AsyncThrowingStream<Change, any Error>.makeStream()
+        continuation.yield(Change(key: 1, value: 0))
+        continuation.finish(throwing: Lost())
+        var received: [Result<Change, any Error>] = []
+        for await result in source.coalesced(by: \.key, limit: 8).results() { received.append(result) }
+        #expect(received.count == 2)
+        #expect(try received.first?.get() == Change(key: 1, value: 0))
+        #expect(throws: Lost.self) { try received.last?.get() }
     }
 }

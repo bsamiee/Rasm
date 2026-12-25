@@ -331,7 +331,7 @@ public struct BindingStore<Trigger: Codable & Hashable & Sendable>: Codable, Has
 
     public init(bindings: [BindingLink<Trigger>] = []) { self.bindings = bindings.uniqued(on: \.trigger) }
 
-    public init(from decoder: any Decoder) throws(any Error) { try self.init(bindings: try decoder.container(keyedBy: CodingKeys.self).decode(forKey: .bindings)) }
+    public init(from decoder: any Decoder) throws(any Error) { self.init(bindings: try decoder.container(keyedBy: CodingKeys.self).decode(forKey: .bindings)) }
 
     public func adding(_ binding: BindingLink<Trigger>) -> Self { Self(bindings: bindings.filter { link in link.trigger != binding.trigger } + [binding]) }
 

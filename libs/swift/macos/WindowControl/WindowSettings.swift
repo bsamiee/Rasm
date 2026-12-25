@@ -135,7 +135,7 @@ struct WindowSettingsFile: Sendable {
     private func meaningful(_ patch: JSONValue, within wrap: @escaping (JSONValue) -> JSONValue) -> JSONValue? {
         switch patch {
         case .object(let fields):
-            let kept = fields.compactMapKeyedValues { key, value in meaningful(value) { inner in wrap(.object([key: inner])) } }
+            let kept = Dictionary(uniqueKeysWithValues: fields.compactMap { key, value in meaningful(value) { inner in wrap(.object([key: inner])) }.map { value in (key, value) } })
             return kept.isEmpty ? nil : .object(kept)
         default: return Result { try settings(changedBy: wrap(patch)) }[case: \.success] == defaults ? nil : patch
         }
