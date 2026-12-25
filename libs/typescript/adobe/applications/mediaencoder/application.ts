@@ -7,10 +7,10 @@ import { Array, Context, Effect, Exit, Function, Option, Predicate, Schema, Stre
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Module = Schema.Struct({
-    RenderQueue: HostObject.callable({ ...Struct.Record(['getInstance', 'getJob', 'getJobGroup'], HostObject.Callable), ...Struct.Record(['RENDER_QUEUE_STATUS_CHANGED', 'NEXT_JOB_ENCODING_EVENT', 'MEDIA_ITEM_CREATED_EVENT', 'ENCODE_COMPLETE_EVENT'], Schema.String) }),
-    WatchFolder: HostObject.callable({ getInstance: HostObject.Callable, WATCH_FOLDER_ENCODER_STATUS_CHANGED: Schema.String }),
-    ProgressCategoryContainer: HostObject.callable({ getContainer: HostObject.Callable }),
-    PresetManager: HostObject.callable({ getFormatNameList: HostObject.Callable, getPresetsForFormat: HostObject.Callable }),
+    RenderQueue: HostObject({ ...Struct.Record(['getInstance', 'getJob', 'getJobGroup'], HostObject.Callable), ...Struct.Record(['RENDER_QUEUE_STATUS_CHANGED', 'NEXT_JOB_ENCODING_EVENT', 'MEDIA_ITEM_CREATED_EVENT', 'ENCODE_COMPLETE_EVENT'], Schema.String) }, Predicate.isFunction),
+    WatchFolder: HostObject({ getInstance: HostObject.Callable, WATCH_FOLDER_ENCODER_STATUS_CHANGED: Schema.String }, Predicate.isFunction),
+    ProgressCategoryContainer: HostObject({ getContainer: HostObject.Callable }, Predicate.isFunction),
+    PresetManager: HostObject({ getFormatNameList: HostObject.Callable, getPresetsForFormat: HostObject.Callable }, Predicate.isFunction),
 });
 const Identified = Schema.Struct({ id: Schema.String });
 const Batched = Schema.Struct({ batchItemID: Schema.String });
@@ -41,7 +41,7 @@ class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/a
         };
     }),
 }) {
-    static readonly execute = (code: string) => MediaEncoder.use(({ containment }) => UxpHost.execute(containment, code));
+    static readonly execute = (code: string) => MediaEncoder.use(({ containment }) => containment.evaluate(code));
     static readonly listen = (source: 'RenderQueue' | 'WatchFolder', names: readonly string[]) =>
         MediaEncoder.use(
             Effect.fnUntraced(function* (host) {
@@ -79,7 +79,7 @@ class MediaEncoder extends Context.Service<MediaEncoder>()('@rasm/mediaencoder/a
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeContainer = Schema.decodeUnknownOption(HostObject({ getAllProgressCategories: HostObject.Callable }));
-const decodeCollection = Schema.decodeUnknownOption(UxpHost.Collection);
+const decodeCollection = Schema.decodeUnknownOption(HostObject.Collection);
 const decodeFormats = Schema.decodeUnknownOption(Schema.Array(Schema.String));
 const decodePresets = Schema.decodeUnknownOption(Schema.Array(Schema.Unknown));
 const decodeEmitter = Schema.decodeUnknownEffect(HostObject(Struct.Record(['subscribeToEvent', 'addEventListener', 'removeEventListener'], HostObject.Callable)));

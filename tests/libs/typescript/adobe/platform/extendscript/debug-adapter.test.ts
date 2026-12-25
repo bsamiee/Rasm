@@ -17,15 +17,7 @@ const DEBUGGER = fileURLToPath(new URL('./fake-extendscript-debugger.ts', import
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const fn = <F extends (...args: never[]) => unknown>() => Schema.declare<F>((value): value is F => Predicate.isFunction(value));
-const Control = Schema.Struct({
-    open: fn<(settings: object) => void>(),
-    emit: fn<(sender: string, name: string, body: unknown) => boolean>(),
-    configure: fn<(settings: object) => void>(),
-    snapshot: fn<() => unknown>(),
-    finish: fn<(result: unknown) => void>(),
-    closed: fn<() => Promise<void>>(),
-    launched: fn<() => Promise<void>>(),
-});
+const Control = Schema.Struct({ emit: fn<(sender: string, name: string, body: unknown) => boolean>(), configure: fn<(settings: object) => void>(), snapshot: fn<() => unknown>(), finish: fn<(result: unknown) => void>(), closed: fn<() => Promise<void>>(), launched: fn<() => Promise<void>>() });
 const Response = Schema.Struct({ type: Schema.Literal('response'), request_seq: Schema.Int, command: Schema.String, success: Schema.Boolean, body: Schema.optionalKey(Schema.Unknown), message: Schema.optionalKey(Schema.String) });
 const Event = Schema.Struct({ type: Schema.Literal('event'), event: Schema.String, body: Schema.optionalKey(Schema.Unknown) });
 const Breakpoints = Schema.Struct({ breakpoints: Schema.Array(Schema.Struct({ id: Schema.Int, verified: Schema.Boolean, line: Schema.Int })) });
@@ -60,13 +52,12 @@ class DebuggerCore extends Context.Service<DebuggerCore>()('@rasm/test-extendscr
 
 const makeSession = Effect.fnUntraced(function* () {
     const { fs, path, folder, control } = yield* DebuggerCore;
-    vi.stubEnv('EXTENDSCRIPT_DEBUG', folder);
     const target = { specifier: 'indesign', engine: 'main' };
     const specifier = `${target.specifier}-20`;
-    control.open({ specifier, engines: ['other', target.engine] });
+    control.configure({ specifier, engines: ['other', target.engine] });
     const session = yield* Effect.acquireRelease(
         Effect.sync(() => {
-            const client = new ExtendScriptDebugSession();
+            const client = new ExtendScriptDebugSession({ folder });
             client.setRunAsServer(true);
             return client;
         }),
@@ -161,7 +152,7 @@ const makeSession = Effect.fnUntraced(function* () {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.layer(Layer.effect(DebuggerCore, DebuggerCore.make).pipe(Layer.provideMerge(layer)), { excludeTestServices: true })('ExtendScriptDebugSession', (suite) => {
+it.layer(Layer.effect(DebuggerCore, DebuggerCore.make).pipe(Layer.provideMerge(layer)), { buildPerTest: true, excludeTestServices: true })('ExtendScriptDebugSession', (suite) => {
     suite.effect(
         'attaches to the named engine of the application it resolves as the one thread',
         Effect.fnUntraced(function* () {
@@ -185,6 +176,17 @@ it.layer(Layer.effect(DebuggerCore, DebuggerCore.make).pipe(Layer.provideMerge(l
             session.control.configure(settings);
             yield* session.request('initialize');
             assert.isFalse(yield* session.open('attach', { ...session.target, ...request }));
+        }),
+    );
+
+    suite.effect(
+        'reports the stop an engine is already held at when the client attaches',
+        Effect.fnUntraced(function* () {
+            const session = yield* makeSession();
+            session.control.configure({ stop: { '@engine': session.target.engine, stack: { frameinfo: ['root', 'draw'] } }, frames: [{ '@type': 'script', '@file': 'art.jsx', '@line': 3 }, { '@type': 'native' }] });
+            assert.isTrue(yield* session.attach());
+            assert.deepStrictEqual(yield* session.event('stopped'), { reason: 'breakpoint', threadId: 1 });
+            assert.deepInclude(yield* session.request('stackTrace', { startFrame: 2 }), { totalFrames: 2 });
         }),
     );
 

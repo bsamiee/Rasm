@@ -1,5 +1,6 @@
 import { Declaration } from '@rasm/object-model/declaration';
 import { ObjectModelError } from '@rasm/object-model/errors';
+import { preserve } from '@rasm/object-model/preserve';
 import { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
 import { UxpHost } from '@rasm/uxp/host';
@@ -247,7 +248,7 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/application/I
     // --- [EXECUTION]
 
     static readonly application = InDesign.use(({ app }) => Effect.tryPromise({ try: () => app.fullName, catch: ObjectModelError.refused('application fullName') })).pipe(Effect.flatMap(Schema.decodeUnknownEffect(UxpHost.Application)), Effect.map(Struct.get('url')));
-    static readonly suppressDialogs = InDesign.use(({ app, MeasurementUnits, UserInteractionLevels }) => UxpHost.preserve(app.scriptPreferences, { enableRedraw: false, measurementUnit: MeasurementUnits.POINTS, userInteractionLevel: UserInteractionLevels.NEVER_INTERACT }));
+    static readonly suppressDialogs = InDesign.use(({ app, MeasurementUnits, UserInteractionLevels }) => preserve(app.scriptPreferences, { enableRedraw: false, measurementUnit: MeasurementUnits.POINTS, userInteractionLevel: UserInteractionLevels.NEVER_INTERACT }));
     static readonly commit = <A, E, R>(label: string, body: Effect.Effect<A, E, R>): Effect.Effect<A, E | ObjectModelError, R | InDesign> =>
         Effect.gen(function* () {
             const host = yield* InDesign;
@@ -272,7 +273,7 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/application/I
             Match.orElse((each) => ({ source: each, range: {} })),
         );
         const refused = ObjectModelError.refused(`PNG export of ${found.toSpecifier()}`);
-        yield* UxpHost.preserve(app.pngExportPreferences, {
+        yield* preserve(app.pngExportPreferences, {
             pngColorSpace: PNGColorSpaceEnum.RGB,
             pngQuality: PNGQualityEnum.MAXIMUM,
             transparentBackground: false,

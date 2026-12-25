@@ -1,6 +1,6 @@
 import { ObjectModelError } from '@rasm/object-model/errors';
+import { preserve } from '@rasm/object-model/preserve';
 import { SearchError } from '@rasm/search/errors';
-import { UxpHost } from '@rasm/uxp/host';
 import type { InDesignDOMObject, PageItem, Text } from 'adobe:indesign';
 import { Array, Effect, Formatter, Function, identity, Iterable, Match, Number, Option, Predicate, Record, Schema, Struct } from 'effect';
 import { InDesign } from '#/application';
@@ -31,7 +31,7 @@ const search = Effect.fnUntraced(function* (query: FindChange, scopes: readonly 
         Effect.fnUntraced(function* ([field, member]) {
             const held = yield* Properties.saved(app[member]);
             const reset = Effect.try({ try: () => Object.assign(app, { [member]: NothingEnum.NOTHING })[member], catch: ObjectModelError.refused(`reset of ${member}`) });
-            yield* Effect.acquireRelease(reset, Function.constant(Effect.flatMap(Effect.orDie(reset), (cleared) => UxpHost.restore(cleared, held))));
+            yield* Effect.acquireRelease(reset, Function.constant(Effect.flatMap(Effect.orDie(reset), (cleared) => preserve(cleared, {}, held).pipe(Effect.scoped, Effect.orDie))));
             yield* query[field].pipe(
                 Option.map((values) => Effect.flatten(Properties.write(app[member], values))),
                 Effect.transposeOption,
@@ -45,7 +45,7 @@ const search = Effect.fnUntraced(function* (query: FindChange, scopes: readonly 
         Effect.fnUntraced(function* (each) {
             yield* InDesign.owner(each).pipe(
                 Option.filter(({ windows }) => windows.length > 0),
-                Option.map((document) => UxpHost.preserve(app, { activeDocument: document })),
+                Option.map((document) => preserve(app, { activeDocument: document })),
                 Effect.transposeOption,
             );
             const refused = ObjectModelError.refused(`${mode} search of ${each.toSpecifier()}`);

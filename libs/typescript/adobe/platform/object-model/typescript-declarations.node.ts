@@ -5,6 +5,7 @@ import { type CreateFileSystemWithLibOptions, createFileSystemLayer, createFileS
 import { API, type Checker, DiagnosticCategory, ModuleKind, ModuleResolutionKind, type Project, SymbolFlags, type Symbol, type Type, TypeFlags, TypeFormatFlags } from '@typescript/native/sync';
 import { Array, Effect, Filter, Option, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import { Declaration } from '#/declaration';
+import { DeclarationCatalog } from '#/declaration-catalog';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -49,8 +50,8 @@ class DeclarationReader {
     }
 
     catalog() {
-        return Declaration.catalog(
-            Record.map(this.#classes, (symbol) => () => {
+        return new DeclarationCatalog({
+            classes: Record.map(this.#classes, (symbol) => () => {
                 const declaredType = this.#checker.getDeclaredTypeOfSymbol(symbol);
                 const constructor = hasFlag(symbol, SymbolFlags.Class | SymbolFlags.Variable) ? this.#checker.getTypeOfSymbol(symbol) : undefined;
                 const own = constructor?.id === declaredType.id ? { fields: [], methods: [] } : this.#members(declaredType, false);
@@ -63,7 +64,7 @@ class DeclarationReader {
                     methods: [...own.methods, ...statics.methods],
                 });
             }),
-            Record.map(
+            enumerations: Record.map(
                 this.#enumerations,
                 (symbol) => () =>
                     Declaration.cases.Enumeration.make({
@@ -74,7 +75,7 @@ class DeclarationReader {
                         }),
                     }),
             ),
-        );
+        });
     }
 
     model() {

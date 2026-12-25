@@ -1,6 +1,7 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Declaration } from '@rasm/object-model/declaration';
-import { Effect, Option, Schema, Struct } from 'effect';
+import { DeclarationCatalog } from '@rasm/object-model/declaration-catalog';
+import { Effect, Option, Struct } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -13,27 +14,18 @@ const unread = (): never => {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe('Declaration.TrimmedText', () => {
-    it.each([
-        { text: '\t\n ', expected: Option.none() },
-        { text: ' Ink\n', expected: Option.some('Ink') },
-    ])('decodes $text as $expected', ({ text, expected }) => {
-        assert.deepStrictEqual(Schema.decodeSync(Declaration.TrimmedText)(text), expected);
-    });
-});
-
-describe('Declaration.catalog', () => {
+describe(DeclarationCatalog, () => {
     it('indexes names in order without reading a definition', () => {
-        assert.deepStrictEqual(Declaration.catalog({ Chapter: unread, Atlas: unread }, { Order: unread }).index, Declaration.cases.Index.make({ classes: ['Atlas', 'Chapter'], enumerations: ['Order'] }));
+        assert.deepStrictEqual(new DeclarationCatalog({ classes: { Chapter: unread, Atlas: unread }, enumerations: { Order: unread } }).index, Declaration.cases.Index.make({ classes: ['Atlas', 'Chapter'], enumerations: ['Order'] }));
     });
 
     it.effect.each([
         { name: 'atlas', expected: ATLAS },
         { name: 'ORDER', expected: ORDER },
     ])(
-        'finds $name in any letter case without reading another definition',
+        'finds $name in any letter case among definitions of both kinds',
         Effect.fnUntraced(function* ({ name, expected }) {
-            assert.strictEqual(yield* Declaration.catalog({ Atlas: () => ATLAS, Chapter: unread }, { Order: () => ORDER }).definition(name), expected);
+            assert.strictEqual(yield* DeclarationCatalog.of([ORDER, ATLAS]).definition(name), expected);
         }),
     );
 
@@ -43,7 +35,7 @@ describe('Declaration.catalog', () => {
     ] as const)(
         'refuses $name as $reason._tag among $candidates without reading a definition',
         Effect.fnUntraced(function* ({ name, enumerations, reason, candidates }) {
-            const refused = yield* Effect.flip(Declaration.catalog({ Atlas: unread }, enumerations).definition(name));
+            const refused = yield* Effect.flip(new DeclarationCatalog({ classes: { Atlas: unread }, enumerations }).definition(name));
             assert.deepStrictEqual(Struct.pick(refused, ['_tag', 'reason', 'query', 'candidates']), { _tag: 'SearchError', reason, query: Option.some(name), candidates });
         }),
     );

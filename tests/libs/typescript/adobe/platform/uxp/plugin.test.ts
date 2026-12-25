@@ -4,8 +4,8 @@ import { assert, it } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { ObjectModelError } from '@rasm/object-model/errors';
+import { preserve } from '@rasm/object-model/preserve';
 import { Peer } from '@rasm/rpc/transport/peer';
-import { UxpHost } from '@rasm/uxp/host';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPeer } from '@rasm/uxp/peer';
 import { UxpPlugin } from '@rasm/uxp/plugin';
@@ -56,7 +56,7 @@ const served = Effect.fnUntraced(function* (
         Object.assign(SuiteHost, {
             application: Effect.succeed('Suite Host'),
             execute: () => Effect.asSome(observe),
-            suppressDialogs: SuiteHost.use((host) => UxpHost.preserve(host, { level: 'suppressed' })),
+            suppressDialogs: SuiteHost.use((host) => preserve(host, { level: 'suppressed' })),
             interface: {
                 roots: Effect.succeed([]),
                 describe: () => Effect.map(observe, (level) => InterfaceDescription.make({ containers: [], pointer: { tool: level } })),

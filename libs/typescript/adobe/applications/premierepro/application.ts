@@ -1,6 +1,7 @@
 import type { Action, Project, premierepro, Sequence, TickTime } from '@adobe/premierepro';
 import { Containment } from '@rasm/object-model/containment';
 import { ObjectModelError } from '@rasm/object-model/errors';
+import { listen } from '@rasm/object-model/listen';
 import type { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
 import { UxpHost } from '@rasm/uxp/host';
@@ -26,7 +27,7 @@ class PremierePro extends Context.Service<PremierePro>()('@rasm/premierepro/appl
 
     // --- [EXECUTION]
 
-    static readonly execute = (code: string) => Effect.flatMap(PremierePro.snapshot, ({ containment }) => UxpHost.execute(containment, code));
+    static readonly execute = (code: string) => Effect.flatMap(PremierePro.snapshot, ({ containment }) => containment.evaluate(code));
     static readonly commit = Effect.fnUntraced(function* (label: string, plan: (project: Project) => readonly { readonly subject: string; readonly action: Action }[]) {
         const project = yield* Effect.flatMap(
             PremierePro.project,
@@ -65,7 +66,7 @@ class PremierePro extends Context.Service<PremierePro>()('@rasm/premierepro/appl
     static readonly listen = (names: readonly Parameters<premierepro['EventManager']['addGlobalEventListener']>[0][]) =>
         PremierePro.useSync(({ EventManager }) =>
             Stream.mergeAll(
-                names.map((name) => UxpHost.listen<readonly [event?: object]>(`global listener of ${name}`, { add: (listener) => EventManager.addGlobalEventListener(name, listener), remove: (listener) => EventManager.removeGlobalEventListener(name, listener) }).pipe(Stream.map(([event]) => ({ name, event })))),
+                names.map((name) => listen<readonly [event?: object]>(`global listener of ${name}`, { add: (listener) => EventManager.addGlobalEventListener(name, listener), remove: (listener) => EventManager.removeGlobalEventListener(name, listener) }).pipe(Stream.map(([event]) => ({ name, event })))),
                 { concurrency: 'unbounded' },
             ),
         ).pipe(Stream.unwrap);

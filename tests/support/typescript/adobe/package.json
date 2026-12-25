@@ -21,6 +21,7 @@
         "./host-require": "./host-require.ts",
         "./host-value": "./host-value.ts",
         "./run-ecmascript": "./run-ecmascript.ts",
+        "./watched-reads": "./watched-reads.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {

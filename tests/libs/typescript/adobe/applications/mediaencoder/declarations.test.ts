@@ -20,8 +20,9 @@ describe(MediaEncoderDeclarations.decode, () => {
                 { "name": "VERSION", "dataType": " string ", "propKind": "class", "propType": "readOnly", "async": "false" },
                 { "name": "enabled", "dataType": "boolean", "propKind": "instance", "propType": "readWrite", "async": "true" }
             ] }]`);
-            const { fields } = yield* definition('EncoderManager');
-            assert.deepStrictEqual(Array.map(fields, Struct.pick(['name', 'type', 'readonly', 'static', 'async'])), [
+            const manager = yield* definition('EncoderManager');
+            assert(manager._tag === 'Class');
+            assert.deepStrictEqual(Array.map(manager.fields, Struct.pick(['name', 'type', 'readonly', 'static', 'async'])), [
                 { name: 'VERSION', type: Option.some('string'), readonly: true, static: true, async: false },
                 { name: 'enabled', type: Option.some('boolean'), readonly: false, static: false, async: true },
             ]);
@@ -35,11 +36,12 @@ describe(MediaEncoderDeclarations.decode, () => {
                 { "propKind": "constructor" },
                 { "name": "encode", "dataType": "boolean", "propKind": "instance", "async": "true", "params": [{ "name": "preset", "dataType": "", "optional": "true" }, { "dataType": "string", "optional": "false" }] }
             ] }]`);
-            const { constructible, methods } = yield* definition('EncoderManager');
-            assert.isTrue(constructible);
-            assert.deepStrictEqual(methods.map(Struct.get('name')), ['encode']);
+            const manager = yield* definition('EncoderManager');
+            assert(manager._tag === 'Class');
+            assert.isTrue(manager.constructible);
+            assert.deepStrictEqual(manager.methods.map(Struct.get('name')), ['encode']);
             assert.deepStrictEqual(
-                Array.flatMap(methods, ({ parameters }) => Array.map(parameters, Struct.pick(['name', 'type', 'optional']))),
+                Array.flatMap(manager.methods, ({ parameters }) => Array.map(parameters, Struct.pick(['name', 'type', 'optional']))),
                 [
                     { name: 'preset', type: Option.none(), optional: true },
                     { name: 'arguments[1]', type: Option.some('string'), optional: false },

@@ -2,6 +2,7 @@ import { InterfaceDescription } from '@rasm/macos-automation/interface/descripti
 import type { PeerTools } from '@rasm/mcp/protocol/peer-tools';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { HostObject } from '@rasm/object-model/host-object';
+import { listen } from '@rasm/object-model/listen';
 import type { Specifier } from '@rasm/object-model/specifier';
 import { OtlpTelemetry } from '@rasm/telemetry/otlp';
 import fs from 'adobe:fs';
@@ -44,7 +45,7 @@ class UxpPlugin extends Context.Service<UxpPlugin>()('@rasm/uxp/plugin/UxpPlugin
         Effect.gen(function* () {
             const { theme } = yield* decodeThemeDocument(document);
             const current = Effect.try({ try: (): unknown => theme.getCurrent(), catch: ObjectModelError.refused('current theme') });
-            const updates = UxpHost.listen<readonly [unknown]>('theme updates', { add: theme.onUpdated.addListener.bind(theme.onUpdated), remove: theme.onUpdated.removeListener.bind(theme.onUpdated) }).pipe(Stream.map(Array.headNonEmpty));
+            const updates = listen<readonly [unknown]>('theme updates', { add: theme.onUpdated.addListener.bind(theme.onUpdated), remove: theme.onUpdated.removeListener.bind(theme.onUpdated) }).pipe(Stream.map(Array.headNonEmpty));
             return current.pipe(Stream.fromEffect, Stream.concat(updates));
         }),
     ).pipe(Stream.mapEffect((theme) => decodeTheme(theme)));

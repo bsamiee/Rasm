@@ -1,6 +1,7 @@
 import { Declaration } from '@rasm/object-model/declaration';
+import { DeclarationCatalog } from '@rasm/object-model/declaration-catalog';
 import type { TypeScriptDeclarations } from '@rasm/object-model/typescript-declarations.node';
-import { Array, Effect, Filter, Function, flow, Option, Predicate, Record, Schema, Stream, String, Struct } from 'effect';
+import { Array, Effect, Filter, Function, flow, Option, Predicate, Schema, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -54,46 +55,42 @@ const readTyped = (node: Node) => ({
 });
 const ExtendScriptDeclarations = {
     core: { root: 'types-for-adobe/shared', lib: [], types: ['types-for-adobe/shared/global', 'types-for-adobe/shared/ScriptUI'] } satisfies Parameters<TypeScriptDeclarations['load']>[0],
-    read: Effect.fn('ExtendScriptDeclarations.read')(function* (dictionary: string, core: Pick<ReturnType<typeof Declaration.catalog<typeof Declaration.cases.Class.Type, typeof Declaration.cases.Enumeration.Type>>, 'classes' | 'enumerations'>) {
+    read: Effect.fn('ExtendScriptDeclarations.read')(function* (dictionary: string, core: DeclarationCatalog) {
         const nodes = yield* Stream.make(dictionary).pipe(Stream.pipeThroughChannel(Xml.decodeString()), Stream.pipeThroughChannel(Xml.elements(['dictionary', 'package', 'classdef'])), Stream.runCollect, Effect.flatMap(decodeDictionary));
         const constructors = nodes.some((node) => elementsAt(node, 'elements').some((group) => group.attributes.type === 'constructor'));
-        const [enumerations, classes] = Record.partition(
-            Record.fromIterableWith(nodes, (node) => {
+        const { classes, enumerations } = DeclarationCatalog.of(
+            Array.map(nodes, (node) => {
                 const name = node.attributes.name ?? '';
                 const description = textAt(node, 'shortdesc');
                 const groups = elementsAt(node, 'elements').toArray();
-                return [
-                    name,
-                    node.attributes.enumeration
-                        ? Declaration.cases.Enumeration.make({
-                              name,
-                              description,
-                              members: elementsAt(node, 'elements', 'property')
-                                  .map((property) => ({ name: property.attributes.name ?? '', description: textAt(property, 'shortdesc'), value: textAt(property, 'datatype', 'value') }))
-                                  .toArray(),
-                          })
-                        : Declaration.cases.Class.make({
-                              name,
-                              description,
-                              parents: Option.toArray(textAt(node, 'superclass')),
-                              constructible: constructors ? groups.some((group) => group.attributes.type === 'constructor') : !groups.some((group) => group.attributes.type === 'instance'),
-                              fields: groups
-                                  .values()
-                                  .flatMap((group) => elementsAt(group, 'property').map((property) => Declaration.Field.make({ ...readTyped(property), static: constructors && group.attributes.type === 'class', readonly: property.attributes.rwaccess })))
-                                  .toArray(),
-                              methods: groups
-                                  .values()
-                                  .filter((group) => group.attributes.type !== 'constructor')
-                                  .flatMap((group) =>
-                                      elementsAt(group, 'method').map((method) => Declaration.Method.make({ ...readTyped(method), static: constructors && group.attributes.type === 'class', parameters: elementsAt(method, 'parameters', 'parameter').map(flow(readTyped, Declaration.Parameter.make)).toArray() })),
-                                  )
-                                  .toArray(),
-                          }),
-                ];
+                return node.attributes.enumeration
+                    ? Declaration.cases.Enumeration.make({
+                          name,
+                          description,
+                          members: elementsAt(node, 'elements', 'property')
+                              .map((property) => ({ name: property.attributes.name ?? '', description: textAt(property, 'shortdesc'), value: textAt(property, 'datatype', 'value') }))
+                              .toArray(),
+                      })
+                    : Declaration.cases.Class.make({
+                          name,
+                          description,
+                          parents: Option.toArray(textAt(node, 'superclass')),
+                          constructible: constructors ? groups.some((group) => group.attributes.type === 'constructor') : !groups.some((group) => group.attributes.type === 'instance'),
+                          fields: groups
+                              .values()
+                              .flatMap((group) => elementsAt(group, 'property').map((property) => Declaration.Field.make({ ...readTyped(property), static: constructors && group.attributes.type === 'class', readonly: property.attributes.rwaccess })))
+                              .toArray(),
+                          methods: groups
+                              .values()
+                              .filter((group) => group.attributes.type !== 'constructor')
+                              .flatMap((group) =>
+                                  elementsAt(group, 'method').map((method) => Declaration.Method.make({ ...readTyped(method), static: constructors && group.attributes.type === 'class', parameters: elementsAt(method, 'parameters', 'parameter').map(flow(readTyped, Declaration.Parameter.make)).toArray() })),
+                              )
+                              .toArray(),
+                      });
             }),
-            Filter.tagged('Enumeration'),
         );
-        return Declaration.catalog<typeof Declaration.cases.Class.Type, typeof Declaration.cases.Enumeration.Type>(Struct.assign(core.classes, classes), Struct.assign(core.enumerations, enumerations));
+        return new DeclarationCatalog({ classes: Struct.assign(core.classes, classes), enumerations: Struct.assign(core.enumerations, enumerations) });
     }),
 };
 

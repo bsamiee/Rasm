@@ -2,6 +2,7 @@ import { InterfaceDescription } from '@rasm/macos-automation/interface/descripti
 import { Containment } from '@rasm/object-model/containment';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { HostObject } from '@rasm/object-model/host-object';
+import { preserve } from '@rasm/object-model/preserve';
 import type { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
 import { UxpHost } from '@rasm/uxp/host';
@@ -12,8 +13,8 @@ import { Context, Effect, Option, Predicate, Record, Schema } from 'effect';
 
 const Class = HostObject({ name: Schema.NonEmptyString }, (value): value is abstract new () => object => Predicate.isFunction(value));
 const Identified = Schema.Struct({ id: Schema.Int });
-const Project = HostObject({ items: UxpHost.Collection, itemByID: HostObject.Callable, layerByID: HostObject.Callable, toolType: Schema.mutableKey(Schema.Finite) });
-const Composition = HostObject({ ...Identified.fields, layers: UxpHost.Collection, time: Schema.Finite, resolutionFactor: Schema.Tuple([Schema.Int, Schema.Int]), saveFrameToPng: HostObject.Callable });
+const Project = HostObject({ items: HostObject.Collection, itemByID: HostObject.Callable, layerByID: HostObject.Callable, toolType: Schema.mutableKey(Schema.Finite) });
+const Composition = HostObject({ ...Identified.fields, layers: HostObject.Collection, time: Schema.Finite, resolutionFactor: Schema.Tuple([Schema.Int, Schema.Int]), saveFrameToPng: HostObject.Callable });
 const Application = HostObject({ project: Project, beginSuppressDialogs: HostObject.Callable, endSuppressDialogs: HostObject.Callable, beginUndoGroup: HostObject.Callable, endUndoGroup: HostObject.Callable });
 const Module = Schema.Struct({ app: Application, CompItem: Class, FolderItem: Class, FootageItem: Class, ToolType: Schema.Record(Schema.String, Schema.Finite) });
 
@@ -53,12 +54,12 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/a
         });
     static readonly suppressDialogs = AfterEffects.#bracket('dialog suppression', { begin: (app) => app.beginSuppressDialogs(), end: (app) => app.endSuppressDialogs(false) });
     static readonly commit = <A, E, R>(label: string, body: Effect.Effect<A, E, R>) => AfterEffects.#bracket(`undo group ${label}`, { begin: (app) => app.beginUndoGroup(label), end: (app) => app.endUndoGroup() }).pipe(Effect.andThen(body), Effect.scoped);
-    static readonly execute = (code: string, label: string) => AfterEffects.use(({ containment }) => UxpHost.execute(containment, code, (call) => AfterEffects.commit(label, call)));
+    static readonly execute = (code: string, label: string) => AfterEffects.use(({ containment }) => containment.evaluate(code, { step: (call) => AfterEffects.commit(label, call) }));
     static readonly render = Effect.fnUntraced(function* (target: Specifier, { nativePath }: Pick<File, 'nativePath'>, { time, resolutionFactor = [1, 1] }: Partial<Pick<typeof Composition.Type, 'time' | 'resolutionFactor'>> = {}) {
         const { containment, CompItem } = yield* AfterEffects;
         const composition = yield* Effect.flatMap(containment.resolve(target), (found) => Effect.mapError(decodeComposition(found), () => SearchError.of({ subject: CompItem.name, query: Option.some(target.path) })));
         const refused = ObjectModelError.refused(`saveFrameToPng to ${nativePath}`);
-        yield* UxpHost.preserve(composition, { resolutionFactor });
+        yield* preserve(composition, { resolutionFactor });
         const deferred = yield* Effect.try({ try: (): unknown => composition.saveFrameToPng(time ?? composition.time, nativePath), catch: refused }).pipe(Effect.flatMap((value) => Effect.mapError(decodeDeferred(value), refused)));
         yield* Effect.try({ try: () => deferred.wait(), catch: refused });
     }, Effect.scoped);

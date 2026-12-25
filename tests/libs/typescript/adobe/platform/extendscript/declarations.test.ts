@@ -1,13 +1,13 @@
 import { join } from 'node:path';
 import { assert, describe, it } from '@effect/vitest';
 import { ExtendScriptDeclarations } from '@rasm/extendscript/declarations';
-import { Declaration } from '@rasm/object-model/declaration';
+import { DeclarationCatalog } from '@rasm/object-model/declaration-catalog';
 import { TypeScriptDeclarations } from '@rasm/object-model/typescript-declarations.node';
 import { Effect, Match, Option, Struct } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const EMPTY = Declaration.catalog<typeof Declaration.cases.Class.Type, typeof Declaration.cases.Enumeration.Type>({});
+const EMPTY = DeclarationCatalog.of([]);
 const merged = Effect.reduce(
     [
         `<dictionary><package>

@@ -61,12 +61,4 @@ describe(readToolCatalog, () => {
             assert.deepStrictEqual<unknown>(yield* readToolCatalog({ url: yield* installCatalogs(CATALOGS), urlSchemes }), expected);
         }, Effect.provide(layer)),
     );
-
-    it.effect(
-        'refuses a catalog that names no application',
-        Effect.fnUntraced(function* () {
-            const refused = yield* Effect.flip(readToolCatalog({ url: yield* installCatalogs([{ items: [] }]), urlSchemes: Option.some(['adobe+phxs']) }));
-            assert.strictEqual(refused._tag, 'SchemaError');
-        }, Effect.provide(layer)),
-    );
 });

@@ -10,6 +10,7 @@ import { Resource } from '@rasm/mcp/resource';
 import { Server } from '@rasm/mcp/server';
 import { MediaEncoderDeclarations } from '@rasm/mediaencoder/declarations.node';
 import { Declaration } from '@rasm/object-model/declaration';
+import type { DeclarationCatalog } from '@rasm/object-model/declaration-catalog';
 import { TypeScriptDeclarations } from '@rasm/object-model/typescript-declarations.node';
 import { PhotoshopDeclarations } from '@rasm/photoshop/declarations.node';
 import { PremiereProDeclarations } from '@rasm/premierepro/declarations.node';
@@ -57,7 +58,7 @@ class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declar
             }),
         );
         const aftereffects = yield* Effect.cached(AfterEffectsDeclarations);
-        const resolved: Record.ReadonlyRecord<typeof Host.Type, Effect.Effect<Effect.Success<ReturnType<typeof IllustratorDeclarations.read>>, Effect.Error<ReturnType<typeof IllustratorDeclarations.read | typeof MediaEncoderDeclarations.read> | typeof AfterEffectsDeclarations> | Cause.NoSuchElementError>> = {
+        const resolved: Record.ReadonlyRecord<typeof Host.Type, Effect.Effect<DeclarationCatalog, Effect.Error<ReturnType<typeof IllustratorDeclarations.read | typeof MediaEncoderDeclarations.read> | typeof AfterEffectsDeclarations> | Cause.NoSuchElementError>> = {
             ...Record.map(compiled, Effect.flatMap(Struct.get('catalog'))),
             illustrator,
             mediaencoder,

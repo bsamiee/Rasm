@@ -1,13 +1,14 @@
 {
     "name": "@rasm/test-object-model",
     "private": true,
-    "description": "@rasm/object-model suites over object specifiers, containment, host value encoding, and TypeScript declaration reading",
+    "description": "@rasm/object-model suites over object specifiers, containment and body evaluation, host value encoding, held values, listeners, and declarations",
     "type": "module",
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
         "@rasm/object-model": "workspace:*",
         "@rasm/testing": "workspace:*",
+        "@rasm/testing-adobe": "workspace:*",
         "@types/node": "catalog:",
         "@typescript/native": "catalog:",
         "effect": "catalog:",

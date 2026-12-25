@@ -1,5 +1,7 @@
 import { Containment } from '@rasm/object-model/containment';
 import { ObjectModelError } from '@rasm/object-model/errors';
+import { listen } from '@rasm/object-model/listen';
+import { preserve } from '@rasm/object-model/preserve';
 import { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
 import { UxpHost } from '@rasm/uxp/host';
@@ -22,7 +24,7 @@ const Identified = Schema.Struct({ id: Schema.Int });
 class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/application/Photoshop', {
     make: Effect.gen(function* () {
         const held = yield* Ref.make<Record.ReadonlyRecord<string, string>>({});
-        const notices = yield* listen([...DOCUMENT_EVENTS, 'select', ...MODAL_EVENTS]).pipe(
+        const notices = yield* notifications([...DOCUMENT_EVENTS, 'select', ...MODAL_EVENTS]).pipe(
             Stream.tap(([name, descriptor]) =>
                 decodeModalState(descriptor).pipe(
                     Option.filter(() => MODAL_EVENTS.includes(name)),
@@ -67,7 +69,7 @@ class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/applicatio
 
     // --- [EXECUTION]
 
-    static readonly suppressDialogs = UxpHost.preserve(app, { displayDialogs: constants.DialogModes.ERROR });
+    static readonly suppressDialogs = preserve(app, { displayDialogs: constants.DialogModes.ERROR });
     static readonly #cancelled = (context: ExecutionContext) =>
         Effect.callback<never>((resume) => {
             Object.assign(context, { onCancel: () => resume(Effect.interrupt) });
@@ -107,7 +109,7 @@ class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/applicatio
     static readonly execute = (code: string, label: string) =>
         Photoshop.commit(
             label,
-            Photoshop.use(({ containment }) => UxpHost.execute(containment, code)),
+            Photoshop.use(({ containment }) => containment.evaluate(code)),
         );
     static readonly render = Effect.fnUntraced(function* (target: Specifier, file: File, options?: Parameters<Document['saveAs']['png']>[1]) {
         const { containment } = yield* Photoshop;
@@ -129,7 +131,7 @@ class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/applicatio
 
     // --- [EVENTS]
 
-    static readonly listen = (names: readonly string[]) => listen(names);
+    static readonly listen = (names: readonly string[]) => notifications(names);
     static readonly events = Photoshop.useSync(({ notices }) =>
         notices.pipe(
             Stream.filter(([name]) => DOCUMENT_EVENTS.includes(name)),
@@ -152,7 +154,7 @@ const decodeStored = Schema.decodeUnknownEffect(Schema.declare((input): input is
 const isExportable = Schema.is(Schema.declare((input) => input instanceof app.Document || input instanceof app.Layer));
 const isClosing = Schema.is(Schema.Struct({ registerAutoCloseDocument: Schema.declare((input): input is (documentID: number) => Promise<void> => Predicate.isFunction(input)) }));
 
-const listen = (names: readonly string[]) => UxpHost.listen<readonly [name: string, descriptor: unknown]>(`notifications ${names.join(', ')}`, { add: (listener) => action.addNotificationListener([...names], listener), remove: (listener) => action.removeNotificationListener([...names], listener) });
+const notifications = (names: readonly string[]) => listen<readonly [name: string, descriptor: unknown]>(`notifications ${names.join(', ')}`, { add: (listener) => action.addNotificationListener([...names], listener), remove: (listener) => action.removeNotificationListener([...names], listener) });
 const lineage = (layer: Document['layers'][number] | null): readonly number[] => (layer === null ? [] : [layer.id, ...lineage(layer.parent)]);
 const isolate = (layers: readonly Document['layers'][number][], id: number, above: readonly number[]): Effect.Effect<void, ObjectModelError> =>
     Effect.forEach(

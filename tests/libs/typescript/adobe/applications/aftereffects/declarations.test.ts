@@ -28,6 +28,7 @@ it.layer(layer)('AfterEffectsDeclarations', (suite) => {
             const { index, definition } = yield* AfterEffectsDeclarations;
             assert.deepStrictEqual(index.classes, ['Layer']);
             const layerClass = yield* definition('Layer');
+            assert(layerClass._tag === 'Class');
             assert.deepStrictEqual(layerClass.description, Option.some('Layer object'));
             assert.deepStrictEqual(layerClass.fields.map(Struct.pick(['name', 'type', 'readonly', 'version', 'description'])), [
                 { name: 'opacity', type: Option.some('number | null'), readonly: false, version: Option.some('25.0'), description: Option.some('Opacité de la couche ✓') },

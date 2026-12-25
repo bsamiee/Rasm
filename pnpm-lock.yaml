@@ -4285,9 +4285,6 @@ importers:
       '@rasm/extendscript':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/adobe/platform/extendscript
-      '@rasm/object-model':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/adobe/platform/object-model
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -5107,6 +5104,9 @@ importers:
       '@rasm/testing':
         specifier: workspace:*
         version: link:../../../../../support/typescript/testing
+      '@rasm/testing-adobe':
+        specifier: workspace:*
+        version: link:../../../../../support/typescript/adobe
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)

@@ -11,7 +11,7 @@ const makeHostObject = <const Fields extends Schema.Struct.Fields, Kind extends 
     }));
     return Schema.declare((value): value is Kind & Schema.Struct.Type<Fields> => Predicate.isObjectKeyword(value) && (kind === undefined || kind(value)) && properties.every(({ name, has, optional, is }) => (has(value, name) ? is(Reflect.get(value, name)) : optional)));
 };
-const HostObject = Object.assign(makeHostObject, { Callable: Schema.declare((value): value is (...args: readonly unknown[]) => unknown => Predicate.isFunction(value)), callable: <const Fields extends Schema.Struct.Fields>(fields: Fields) => makeHostObject(fields, Predicate.isFunction) } as const);
+const HostObject = Object.assign(makeHostObject, { Callable: Schema.declare((value): value is (...args: readonly unknown[]) => unknown => Predicate.isFunction(value)), Collection: makeHostObject({ length: Schema.Int }) });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

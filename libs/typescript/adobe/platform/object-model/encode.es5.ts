@@ -1,4 +1,5 @@
 import type { Schema } from 'effect';
+import { isRecord } from '#/is-record.es5';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -22,14 +23,7 @@ const encode = (value: unknown, host: { readonly describe?: (value: object) => S
         const resolved: unknown = typeof serializer === 'function' ? serializer.call(source, key) : replaced;
         const raw = resolved === source ? source : undefined;
         const list = raw === undefined ? undefined : attempt((): readonly unknown[] | undefined => (Array.isArray(raw) ? raw : undefined), undefined);
-        const tag = raw === undefined || list !== undefined ? '[object]' : attempt(() => Object.prototype.toString.call(raw), '[object]');
-        const keys =
-            raw === undefined || tag !== '[object Object]'
-                ? undefined
-                : attempt(() => {
-                      const prototype: unknown = Object.getPrototypeOf(raw);
-                      return (prototype ?? Object.prototype) === Object.prototype || (typeof prototype === 'object' && Object.getPrototypeOf(prototype) === null) ? Object.keys(raw) : undefined;
-                  }, undefined);
+        const keys = raw === undefined || list !== undefined || !isRecord(raw) ? undefined : attempt(() => Object.keys(raw), undefined);
         const next = source === undefined ? seen : seen.concat([source]);
         return described === undefined
             ? typeof current === 'number'
@@ -41,7 +35,7 @@ const encode = (value: unknown, host: { readonly describe?: (value: object) => S
                       ? current
                       : list === undefined
                         ? keys === undefined
-                            ? attempt(() => String(current), tag)
+                            ? (attempt(() => String(current), undefined) ?? attempt(() => Object.prototype.toString.call(current), '[object]'))
                             : keys.reduce<Record<string, Schema.Json>>((record, property) => {
                                   const field = walk(
                                       attempt(() => (raw as Readonly<Record<string, unknown>>)[property], undefined),

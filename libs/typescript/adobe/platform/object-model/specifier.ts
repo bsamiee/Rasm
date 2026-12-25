@@ -1,4 +1,4 @@
-import { Array, Effect, Match, Option, Predicate, Schema, SchemaGetter, SchemaIssue, String, Struct } from 'effect';
+import { Array, Effect, Match, Option, Predicate, Record, Schema, SchemaGetter, SchemaIssue, String, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -39,10 +39,19 @@ class Specifier extends Schema.Class<Specifier, { readonly brand: unique symbol 
         }),
     );
     static readonly parse = Schema.decodeEffect(Specifier.FromString);
+    static readonly root: Specifier = Specifier.make({ steps: [] });
     static readonly encodeReference = Schema.encodeOption(Specifier.Reference);
+
+    child(kind: string, selector?: number | Record.ReadonlyRecord<string, number | string>): Specifier {
+        const stated: Option.Option<typeof Selector.Type> = Predicate.isNumber(selector) ? Option.some(Selector.cases.Index.make({ index: selector })) : Option.map(Array.head(Record.toEntries(selector ?? {})), ([key, value]) => Selector.cases.Key.make({ key, value }));
+        return Specifier.make({ steps: [...this.steps, { separator: '/', kind, ...Record.getSomes({ selector: stated }) }] });
+    }
 
     get path(): string {
         return format(this);
+    }
+    get collection(): Specifier {
+        return Array.match(this.steps, { onEmpty: () => this, onNonEmpty: (steps) => Specifier.make({ steps: Array.modifyLastNonEmpty(steps, Struct.omit(['selector'])) }) });
     }
     get root(): boolean {
         return Array.isReadonlyArrayEmpty(this.steps);

@@ -1,4 +1,5 @@
 import { encode } from '@rasm/object-model/encode.es5';
+import { isRecord } from '@rasm/object-model/is-record.es5';
 import type { Schema } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -93,16 +94,9 @@ const collect = (target: object, values: Readonly<Record<string, unknown>>, pref
                 () => ({ readable: true, value: (target as Readonly<Record<string, unknown>>)[key] }) as const,
                 () => ({ readable: false }) as const,
             );
-            const plain =
-                isObject(value) &&
-                recover(
-                    () => {
-                        const prototype: unknown = Object.prototype.toString.call(value) === '[object Object]' ? Object.getPrototypeOf(value) : false;
-                        return (prototype ?? Object.prototype) === Object.prototype || (typeof prototype === 'object' && Object.getPrototypeOf(prototype) === null);
-                    },
-                    () => false,
-                );
-            return key !== '__proto__' && key !== 'constructor' && key !== 'prototype' && prior.readable && typeof prior.value === 'object' && prior.value !== null && !isArray(prior.value) && plain ? all.concat(collect(prior.value, value, `${path}.`)) : all.concat([{ target, key, value, path, prior }]);
+            return key !== '__proto__' && key !== 'constructor' && key !== 'prototype' && prior.readable && typeof prior.value === 'object' && prior.value !== null && !isArray(prior.value) && isObject(value) && isRecord(value)
+                ? all.concat(collect(prior.value, value, `${path}.`))
+                : all.concat([{ target, key, value, path, prior }]);
         }, []);
 const ExtendScriptHost = {
     reply: (answer: () => unknown, encoder: Parameters<typeof encode>[1] = {}): string => {

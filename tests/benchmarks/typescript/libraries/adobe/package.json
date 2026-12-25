@@ -1,13 +1,12 @@
 {
     "name": "@rasm/bench-adobe",
     "private": true,
-    "description": "Benchmarks of Adobe object paths, value encoding, and scripts lowered to ES3",
+    "description": "Benchmarks of scripts lowered to ES3 and bundled",
     "type": "module",
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@rasm/bench": "workspace:*",
         "@rasm/extendscript": "workspace:*",
-        "@rasm/object-model": "workspace:*",
         "@types/node": "catalog:",
         "acorn": "catalog:",
         "effect": "catalog:",

@@ -1,7 +1,11 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Containment } from '@rasm/object-model/containment';
+import { ObjectModelError } from '@rasm/object-model/errors';
+import { preserve } from '@rasm/object-model/preserve';
 import { Specifier } from '@rasm/object-model/specifier';
-import { Effect, Option, Schema, Struct } from 'effect';
+import { watchedReads } from '@rasm/testing-adobe/watched-reads';
+import { Array, Effect, Option, Record, Schema, Struct } from 'effect';
+import { vi } from 'vitest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -134,6 +138,43 @@ describe('Containment.resolve', () => {
     );
 });
 
+describe('Containment host reads', () => {
+    const listing = () => {
+        const layers = ['Ink', 'Art', 'Type', 'Paper'].map((name) => ({ typename: 'Layer', name }));
+        const read = vi.fn<(field: string) => void>();
+        const root = {
+            layers: watchedReads(
+                Array.empty<(typeof layers)[number]>(),
+                Record.fromIterableWith(layers.entries(), ([index, layer]) => [`${index}`, layer]),
+                read,
+            ),
+        };
+        return { layers, read, containment: new Containment(root, { layer: Containment.kind({ items: (owner: typeof root) => owner.layers, key: NAMED }) }) };
+    };
+
+    it.effect.each([
+        { specifier: '/layer[1]', items: ['1'] },
+        { specifier: '/layer[-1]', items: ['3'] },
+        { specifier: '/layer[@name="Art"]', items: ['0', '1'] },
+    ])(
+        'reads only items $items of a list to find $specifier',
+        Effect.fnUntraced(function* ({ specifier, items }) {
+            const { read, containment } = listing();
+            yield* resolve(containment, specifier);
+            assert.deepStrictEqual(read.mock.calls.flat(), items);
+        }),
+    );
+
+    it('names keyed objects without reading their list', () => {
+        const { layers, read, containment } = listing();
+        assert.deepStrictEqual(
+            layers.map((layer) => Option.map(containment.reference(layer), Struct.get('specifier'))),
+            layers.map(({ name }) => Option.some(`/layer[@name="${name}"]`)),
+        );
+        assert.isEmpty(read.mock.calls);
+    });
+});
+
 describe('Containment.reference', () => {
     it.effect.each([
         { held: 'the root', value: APPLICATION, expected: { type: 'Object', name: Option.none(), specifier: '/' } },
@@ -187,4 +228,60 @@ describe('Containment.reference', () => {
     ])('names no object when $cause', ({ kinds }) => {
         assert.deepStrictEqual(new Containment<string>({}, kinds).reference(new Swatch()), Option.none());
     });
+});
+
+describe('Containment.evaluate', () => {
+    it.effect(
+        'names the body line an error was built on when the body read its stack before throwing',
+        Effect.fnUntraced(function* () {
+            const failed = yield* Effect.flip(new Containment({}, {}).evaluate("(function body() {\n    const first = 1;\n    const error = new Error('early ' + first);\n    void error.stack;\n    throw error;\n})"));
+            assert.instanceOf(failed, ObjectModelError);
+            assert.deepStrictEqual([failed.reason, failed.subject], [{ _tag: 'Thrown', line: Option.some(3) }, 'early 1']);
+        }),
+    );
+
+    it.effect(
+        'refuses evaluated code that is no body function, and restores the stack hook',
+        Effect.fnUntraced(function* () {
+            const original: unknown = Reflect.get(Error, 'prepareStackTrace');
+            const invalid = yield* Effect.flip(new Containment({}, {}).evaluate('42'));
+            assert.deepStrictEqual([invalid.reason, Reflect.get(Error, 'prepareStackTrace')], [{ _tag: 'Invalid' }, original]);
+        }),
+    );
+
+    it.effect(
+        'runs an async body under the step wrapper, resolves object specifiers, and encodes undefined fields and non-finite numbers',
+        Effect.fnUntraced(function* () {
+            const root = { document: { title: 'Plan' } };
+            const result = yield* new Containment(root, {}).evaluate("(async function () { return { title: resolve('/document').title, pages: [undefined, Infinity], missing: undefined }; })", { step: (run) => preserve(root.document, { title: 'During' }).pipe(Effect.andThen(run), Effect.scoped) });
+            assert.deepStrictEqual(result, Option.some({ title: 'During', pages: [null, null] }));
+            assert.strictEqual(root.document.title, 'Plan');
+        }),
+    );
+
+    it.effect(
+        'encodes an object resolved from containment as a portable reference',
+        Effect.fnUntraced(function* () {
+            const root = { document: { typename: 'Document', name: 'Plan' } };
+            const containment = new Containment(root, { document: Containment.kind({ property: (owner: typeof root) => owner.document }) });
+            assert.deepStrictEqual(yield* containment.evaluate("(function () { return resolve('/document'); })"), Option.some({ type: 'Document', specifier: '/document', name: 'Plan', valid: true }));
+        }),
+    );
+
+    it.effect.each([
+        { outcome: 'a circular result', body: '(function () { const self = {}; self.link = self; return self; })', reason: { _tag: 'Refused' } },
+        { outcome: 'an asynchronous rejection', body: "(async function body() {\n await Promise.resolve();\n throw new Error('late');\n})", reason: { _tag: 'Thrown', line: Option.some(3) } },
+    ] as const)(
+        'answers $outcome as $reason',
+        Effect.fnUntraced(function* ({ body, reason }) {
+            assert.deepStrictEqual((yield* Effect.flip(new Containment({}, {}).evaluate(body))).reason, reason);
+        }),
+    );
+
+    it.effect(
+        'encodes a return of undefined as an absent result, not null',
+        Effect.fnUntraced(function* () {
+            assert.deepStrictEqual(yield* new Containment({}, {}).evaluate('(function () {})'), Option.none());
+        }),
+    );
 });

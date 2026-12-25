@@ -1,5 +1,4 @@
-import { SearchError } from '@rasm/search/errors';
-import { Array, Effect, type Function, Option, Order, Predicate, Record, Schema, SchemaGetter, String, Struct } from 'effect';
+import { Effect, Option, Schema, SchemaGetter, String, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,23 +25,7 @@ const Model = Schema.Struct({
     ),
     enumerations: Schema.Record(Schema.String, Schema.Array(Schema.String)),
 });
-const Declaration = Object.assign(Declared, {
-    Field,
-    Method,
-    Parameter,
-    TrimmedText: Schema.Trim.pipe(Schema.decodeTo(Schema.Option(Schema.String), { decode: SchemaGetter.transform(Option.liftPredicate(String.isNonEmpty)), encode: SchemaGetter.forbiddenEncoding })),
-    Model,
-    ModelJson: Schema.fromJsonString(Model),
-    catalog: <C extends typeof Declared.cases.Class.Type = never, E extends typeof Declared.cases.Enumeration.Type = never>(classes: Record.ReadonlyRecord<string, C | Function.LazyArg<C>>, enumerations: Record.ReadonlyRecord<string, E | Function.LazyArg<E>> = Record.empty()) => {
-        const entries = [...Record.toEntries(classes), ...Record.toEntries(enumerations)];
-        return {
-            classes,
-            enumerations,
-            index: Declared.cases.Index.make(Record.map({ classes: Record.keys(classes), enumerations: Record.keys(enumerations) }, Array.sort(Order.String))),
-            definition: (name: string) => SearchError.single(entries, { subject: 'class or enumeration', query: Option.some(name), names: ([key]) => [key] }).pipe(Effect.map(([, found]) => (Predicate.isFunction(found) ? found() : found))),
-        };
-    },
-});
+const Declaration = Object.assign(Declared, { Field, Method, Parameter, TrimmedText: Schema.Trim.pipe(Schema.decodeTo(Schema.Option(Schema.String), { decode: SchemaGetter.transform(Option.liftPredicate(String.isNonEmpty)), encode: SchemaGetter.forbiddenEncoding })), Model, ModelJson: Schema.fromJsonString(Model) });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
