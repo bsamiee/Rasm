@@ -1,3 +1,4 @@
+internal import CustomDump
 internal import Foundation
 internal import Search
 internal import TestSupport
@@ -21,7 +22,7 @@ struct NSRegularExpressionTests {
             try await Watchdog(limit: .seconds(5)).run("The search") {
                 let text = "ab" + String(repeating: "a", count: 64) + "!"
                 let search = try NSRegularExpression(pattern: "ab|(a+)+$").matches(in: text, range: NSRange(0..<67), within: .milliseconds(100))
-                #expect(search.found.map(\.range) == [NSRange(0..<2)])
+                expectNoDifference(search.found.map(\.range), [NSRange(location: 0, length: 2)])
                 #expect(!search.isComplete)
             }
         }
@@ -43,7 +44,7 @@ struct NSRegularExpressionTests {
 
     @Test func aSearchWithinItsLimitFindsEveryPlace() throws {
         let search = try NSRegularExpression(pattern: "(a+)b").matches(in: "aab ab b aaab", range: NSRange(0..<13), within: .seconds(5))
-        #expect(search.found.map(\.range) == [NSRange(0..<3), NSRange(4..<6), NSRange(9..<13)])
+        expectNoDifference(search.found.map(\.range), [NSRange(location: 0, length: 3), NSRange(location: 4, length: 2), NSRange(location: 9, length: 4)])
         #expect(search.isComplete)
     }
 }
