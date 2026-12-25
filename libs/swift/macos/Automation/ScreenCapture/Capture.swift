@@ -85,10 +85,10 @@ public struct Capture: Encodable, Sendable {
     }
 
     public static func scale(_ data: Data, longestSide: LongestSide) async throws(AutomationError) -> CGImage {
-        try await AutomationError.catching { try await ImageThumbnail.data(data).decode(maximumPixelDimension: longestSide.rawValue) }
+        try await AutomationError.catching { try await ImageSource.data(data).decode(maximumPixelDimension: longestSide.rawValue) }
     }
 
-    public static func png(of image: CGImage) throws(AutomationError) -> Data { try AutomationError.catching { try image.encodedData() } }
+    public static func png(of image: CGImage) throws(AutomationError) -> Data { try AutomationError.catching { try image.encoded() } }
 
     public static func screen(longestSide: LongestSide? = nil) async throws(AutomationError) -> [Result<Self, AutomationError>] {
         try await LoginSession.require()

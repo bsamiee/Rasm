@@ -43,8 +43,8 @@ public struct ImagePalette: Equatable, Sendable {
         }
     }
 
-    @concurrent public static func extract(from source: ImageThumbnail, count: Int = 5, queue: ImagingQueue? = nil) async throws(RenderingError) -> Self? {
-        let thumbnail = try await source.decode(maximumPixelDimension: ImagePaletteExtractor.maximumDimension)
+    @concurrent public static func extract(from source: ImageSource, count: Int = 5, queue: ImagingQueue? = nil) async throws(RenderingError) -> Self? {
+        let thumbnail = try await source.decode(maximumPixelDimension: ImagePaletteExtractor.maximumDimension, allowsEmbedded: true)
         try RenderingError.checkCancellation()
         return try await extract(from: CIImage(cgImage: thumbnail), count: count, context: queue?.ciContext)
     }

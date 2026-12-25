@@ -59,10 +59,10 @@ public struct RasterRevision: Hashable, Sendable {
     let layout: StreamingPixelLayout
     private let renderRegion: @Sendable (CGRect) -> CIImage
 
-    public init(_ image: CIImage, metadata: CGImageMetadata? = nil, layout: StreamingPixelLayout? = nil) throws(RenderingError) {
+    public init(_ image: CIImage, metadata: CGImageMetadata? = nil, layout: StreamingPixelLayout? = nil, colorSpace: CGColorSpace? = nil) throws(RenderingError) {
         let (bounds, _, _) = try image.extent.finitePixelExtent()
-        self.init(id: ID(value: UUID()), bounds: bounds, colorSpace: image.colorSpace, layout: layout ?? (image.contentHeadroom > 1 ? .rgba16Float : .rgba8), metadata: metadata) { region in
-            image.cropped(to: region)
+        self.init(id: ID(value: UUID()), bounds: bounds, colorSpace: colorSpace ?? image.colorSpace, layout: layout ?? (image.contentHeadroom > 1 ? .rgba16Float : .rgba8), metadata: metadata) {
+            region in image.cropped(to: region)
         }
     }
 

@@ -145,7 +145,7 @@ public struct FetchedImage<Request: Equatable & Sendable, Failure: Error, Conten
 
 extension FetchedImage where Request == ThumbnailRequest, Failure == RenderingError {
     public init(
-        thumbnail: ImageThumbnail, maximumPixelDimension: Int, crop: CGRect? = nil, at index: Int? = nil, colorSpace: CGColorSpace? = nil, range: DynamicRangeMode? = nil, scale: CGFloat? = nil,
+        thumbnail: ImageSource, maximumPixelDimension: Int, crop: CGRect? = nil, at index: Int? = nil, colorSpace: CGColorSpace? = nil, range: DynamicRangeMode? = nil, scale: CGFloat? = nil,
         retainsPreviousImage: Bool = false, @ContentBuilder content: @escaping (AsyncImagePhase) -> Content
     ) {
         self.init(
@@ -154,7 +154,7 @@ extension FetchedImage where Request == ThumbnailRequest, Failure == RenderingEr
     }
 
     public init(
-        thumbnail: ImageThumbnail, bucket: ImagePixelBucket, crop: CGRect? = nil, at index: Int? = nil, colorSpace: CGColorSpace? = nil, range: DynamicRangeMode? = nil, scale: CGFloat? = nil,
+        thumbnail: ImageSource, bucket: ImagePixelBucket, crop: CGRect? = nil, at index: Int? = nil, colorSpace: CGColorSpace? = nil, range: DynamicRangeMode? = nil, scale: CGFloat? = nil,
         retainsPreviousImage: Bool = false, @ContentBuilder phaseContent: @escaping (FetchedImagePhase<RenderingError>) -> Content
     ) {
         self.init(

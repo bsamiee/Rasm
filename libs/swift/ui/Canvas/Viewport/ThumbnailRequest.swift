@@ -78,8 +78,7 @@ private struct FileRevisionKey: Equatable, Hashable, Sendable {
 
 public struct ImageSourceFamily: Hashable, Sendable {
     fileprivate enum Source: Hashable, Sendable {
-        case file(URL, FileRevisionKey?)
-        case data(Data)
+        case image(ImageSource, FileRevisionKey?)
         case raster(RasterRevision)
     }
 
@@ -115,17 +114,12 @@ public struct ThumbnailRequest: Hashable, Sendable {
     public let maximumPixelDimension: Int
     public let sourceFamily: ImageSourceFamily
 
-    public init(thumbnail: ImageThumbnail, maximumPixelDimension: Int, crop: CGRect? = nil, at index: Int? = nil, colorSpace: CGColorSpace? = nil, range: DynamicRangeMode? = nil) {
-        let source: ImageSourceFamily.Source =
-            switch thumbnail {
-            case .file(let url): .file(url, thumbnail.fileVersion.map(FileRevisionKey.init))
-            case .data(let data): .data(data)
-            }
+    public init(thumbnail: ImageSource, maximumPixelDimension: Int, crop: CGRect? = nil, at index: Int? = nil, colorSpace: CGColorSpace? = nil, range: DynamicRangeMode? = nil) {
         self.maximumPixelDimension = max(1, maximumPixelDimension)
-        sourceFamily = ImageSourceFamily(source: source, region: crop, index: index, colorSpace: colorSpace, range: range)
+        sourceFamily = ImageSourceFamily(source: .image(thumbnail, thumbnail.fileVersion.map(FileRevisionKey.init)), region: crop, index: index, colorSpace: colorSpace, range: range)
     }
 
-    public init(thumbnail: ImageThumbnail, bucket: ImagePixelBucket, crop: CGRect? = nil, at index: Int? = nil, colorSpace: CGColorSpace? = nil, range: DynamicRangeMode? = nil) {
+    public init(thumbnail: ImageSource, bucket: ImagePixelBucket, crop: CGRect? = nil, at index: Int? = nil, colorSpace: CGColorSpace? = nil, range: DynamicRangeMode? = nil) {
         self.init(thumbnail: thumbnail, maximumPixelDimension: bucket.maximumPixelDimension, crop: crop, at: index, colorSpace: colorSpace, range: range)
     }
 
@@ -204,32 +198,18 @@ private actor DecodedImageCoalescer {
     @concurrent private static func decode(_ request: ThumbnailRequest) async throws(RenderingError) -> DecodedImagePayload {
         let family = request.sourceFamily
         let dimension = request.maximumPixelDimension
-        func preview(_ revision: RasterRevision) async throws(RenderingError) -> CGImage {
-            let layout: StreamingPixelLayout? = family.range.map { $0.isExtended ? .rgba16Float : .rgba8 }
-            return try await revision.preview(maximumPixelDimension: dimension, in: family.region, layout: layout, colorSpace: family.colorSpace)
-        }
-        func decode(_ thumbnail: ImageThumbnail) async throws(RenderingError) -> CGImage {
-            switch (family.region, family.colorSpace) {
-            case (nil, nil): try await thumbnail.decode(maximumPixelDimension: dimension, at: family.index, range: family.range)
-            default: try await preview(thumbnail.revision(at: family.index, range: family.range))
-            }
-        }
         try RenderingError.checkCancellation()
         let pixels: CGImage
         switch family.source {
-        case .file(let url, let version):
-            let thumbnail = ImageThumbnail.file(url)
-            switch thumbnail.fileVersion.map(FileRevisionKey.init) {
-            case version:
-                let decoded = try await decode(thumbnail)
-                switch thumbnail.fileVersion.map(FileRevisionKey.init) {
-                case version: pixels = decoded
-                default: throw .cancelled
-                }
+        case .image(let source, let version):
+            let decoded = try await source.decode(maximumPixelDimension: dimension, at: family.index, in: family.region, colorSpace: family.colorSpace, range: family.range)
+            switch source.fileVersion.map(FileRevisionKey.init) {
+            case version: pixels = decoded
             default: throw .cancelled
             }
-        case .data(let bytes): pixels = try await decode(.data(bytes))
-        case .raster(let revision): pixels = try await preview(revision)
+        case .raster(let revision):
+            let layout: StreamingPixelLayout? = family.range.map { $0.isExtended ? .rgba16Float : .rgba8 }
+            pixels = try await revision.preview(maximumPixelDimension: dimension, in: family.region, layout: layout, colorSpace: family.colorSpace)
         }
         try RenderingError.checkCancellation()
         let range: Image.DynamicRange? = family.range.map { $0.isExtended ? .high : .standard } ?? (pixels.contentHeadroom > 1 ? .high : nil)

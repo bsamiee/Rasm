@@ -79,7 +79,7 @@ struct ImagingUnitTests {
                 context.setFillColor(gray: CGFloat(band) / 3, alpha: 1)
                 context.fill(CGRect(x: 0, y: band * 8, width: 32, height: 8))
             }
-        }.encodedData(as: .png)
+        }.encoded()
         let thumbPalette = try await ImagePalette.extract(from: .data(bandData), count: 3)
         #expect(thumbPalette != nil)
 
@@ -95,9 +95,9 @@ struct ImagingUnitTests {
         let red = try #require(CIColor(red: 1, green: 0, blue: 0, colorSpace: space))
         let revision = try RasterRevision(CIImage(color: red).cropped(to: CGRect(x: 0, y: 0, width: 8, height: 8)))
         let url = try TemporaryFolder.current.url.appending(path: "red.png")
-        try await ImageStreamExporter.export(revision, to: url, colorSpace: space)
-        let exported = try await ImageThumbnail.file(url).decode(maximumPixelDimension: 8)
-        let encoded = try await ImageThumbnail.data(exported.encodedData()).decode(maximumPixelDimension: 8)
+        try await revision.export(to: url, colorSpace: space)
+        let exported = try await ImageSource.file(url).decode(maximumPixelDimension: 8)
+        let encoded = try await ImageSource.data(exported.encoded()).decode(maximumPixelDimension: 8)
         expectNoDifference([exported, encoded].map { image in image.colorSpace?.name as String? }, [CGColorSpace.displayP3 as String, CGColorSpace.displayP3 as String])
         expectNoDifference(try [exported, encoded].map { image in try Raster(image, in: CGColorSpace.displayP3)[4, 4] }, [SIMD4(255, 0, 0, 255), SIMD4(255, 0, 0, 255)])
     }
@@ -112,12 +112,12 @@ struct ImagingUnitTests {
 
         let directory = try TemporaryFolder.current.url
         let pngURL = directory.appending(path: "streamed.png")
-        try await ImageStreamExporter.export(revision, to: pngURL, layout: .rgba8, maximumStripBytes: width * StreamingPixelLayout.rgba8.bytesPerPixel * 64)
-        let pngProps = try ImageThumbnail.file(pngURL).properties()
+        try await revision.export(to: pngURL, layout: .rgba8, maximumStripBytes: width * StreamingPixelLayout.rgba8.bytesPerPixel * 64)
+        let pngProps = try ImageSource.file(pngURL).properties()
         expectNoDifference(pngProps.pixelWidth, width)
         expectNoDifference(pngProps.pixelHeight, height)
 
-        let decodedPNG = try await ImageThumbnail.file(pngURL).decode(maximumPixelDimension: height)
+        let decodedPNG = try await ImageSource.file(pngURL).decode(maximumPixelDimension: height)
         let pixels = try Raster(decodedPNG, in: CGColorSpace.displayP3)
         try #require(pixels.width == width && pixels.height == height)
         let preview = try await revision.preview(maximumPixelDimension: height)
@@ -134,31 +134,31 @@ struct ImagingUnitTests {
         let customURL = directory.appending(path: "unpremultiplied-context.png")
         let linearP3 = try #require(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))
         let unpremultipliedContext = CIContext(options: [.useSoftwareRenderer: true, .workingColorSpace: linearP3, .outputPremultiplied: false])
-        try await ImageStreamExporter.export(translucentRevision, to: defaultURL)
-        try await ImageStreamExporter.export(translucentRevision, to: customURL, context: unpremultipliedContext)
-        let defaultImage = try await ImageThumbnail.file(defaultURL).decode(maximumPixelDimension: 8)
-        let customImage = try await ImageThumbnail.file(customURL).decode(maximumPixelDimension: 8)
+        try await translucentRevision.export(to: defaultURL)
+        try await translucentRevision.export(to: customURL, context: unpremultipliedContext)
+        let defaultImage = try await ImageSource.file(defaultURL).decode(maximumPixelDimension: 8)
+        let customImage = try await ImageSource.file(customURL).decode(maximumPixelDimension: 8)
         let defaultPixels = try Raster(defaultImage, in: CGColorSpace.displayP3)
         let customPixels = try Raster(customImage, in: CGColorSpace.displayP3)
         expectNoDifference(customPixels.snapped(to: defaultPixels, within: 2), defaultPixels)
 
         let tiffURL = directory.appending(path: "streamed-hdr.tiff")
-        try await ImageStreamExporter.export(revision, to: tiffURL, region: CGRect(x: 0, y: 0, width: 32, height: 300), layout: .rgba16Float)
-        let tiffProps = try ImageThumbnail.file(tiffURL).properties()
+        try await revision.export(to: tiffURL, region: CGRect(x: 0, y: 0, width: 32, height: 300), layout: .rgba16Float)
+        let tiffProps = try ImageSource.file(tiffURL).properties()
         expectNoDifference(tiffProps.pixelWidth, 32)
         expectNoDifference(tiffProps.pixelHeight, 300)
 
-        await #expect(throws: RenderingError.self) { try await ImageStreamExporter.export(RasterRevision(CIImage.empty()), to: directory.appending(path: "empty.png")) }
-        await #expect(throws: RenderingError.self) { try await ImageStreamExporter.export(RasterRevision(CIImage(color: CIColor.red)), to: directory.appending(path: "infinite.png")) }
-        await #expect(throws: RenderingError.self) { try await ImageStreamExporter.export(revision, to: directory.appending(path: "missing-dir/out.png")) }
-        await #expect(throws: RenderingError.self) { try await ImageStreamExporter.export(revision, to: directory.appending(path: "bad.txt")) }
+        await #expect(throws: RenderingError.self) { try await RasterRevision(CIImage.empty()).export(to: directory.appending(path: "empty.png")) }
+        await #expect(throws: RenderingError.self) { try await RasterRevision(CIImage(color: CIColor.red)).export(to: directory.appending(path: "infinite.png")) }
+        await #expect(throws: RenderingError.self) { try await revision.export(to: directory.appending(path: "missing-dir/out.png")) }
+        await #expect(throws: RenderingError.self) { try await revision.export(to: directory.appending(path: "bad.txt")) }
         let crowded = directory.appending(path: "crowded.png")
-        await #expect(throws: RenderingError.self) { try await ImageStreamExporter.export(revision, to: crowded, within: PixelBudget(bytes: 1_000)) }
+        await #expect(throws: RenderingError.self) { try await revision.export(to: crowded, within: PixelBudget(bytes: 1_000)) }
         #expect(!FileManager.default.fileExists(atPath: crowded.path(percentEncoded: false)))
-        #expect(throws: RenderingError.self) { _ = try decodedPNG.encodedData(as: .plainText) }
+        #expect(throws: RenderingError.self) { _ = try decodedPNG.encoded(as: .init(type: .plainText)) }
 
         let remoteURL = try #require(URL(string: "https://example.com/export.png"))
-        await #expect(throws: RenderingError.self) { try await ImageStreamExporter.export(revision, to: remoteURL) }
+        await #expect(throws: RenderingError.self) { try await revision.export(to: remoteURL) }
 
         let outputs = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         expectNoDifference(Set(outputs.map(\.lastPathComponent)), Set([pngURL, defaultURL, customURL, tiffURL].map(\.lastPathComponent)))

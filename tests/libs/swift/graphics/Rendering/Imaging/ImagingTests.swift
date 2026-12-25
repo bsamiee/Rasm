@@ -114,9 +114,9 @@ struct ImagingUnitTests {
                 context.fill(CGRect(x: 0, y: band * 32, width: 256, height: 32))
             }
         }
-        let pngData = try sourceImage.encodedData(as: .png)
+        let pngData = try sourceImage.encoded()
 
-        let dataSource = ImageThumbnail.data(pngData)
+        let dataSource = ImageSource.data(pngData)
         let properties = try dataSource.properties()
         expectNoDifference(properties.pixelWidth, 256)
         expectNoDifference(properties.pixelHeight, 256)
@@ -127,7 +127,7 @@ struct ImagingUnitTests {
         let directory = try TemporaryFolder.current.url
         let url = directory.appending(path: "bands.png")
         try pngData.write(to: url)
-        let fileSource = ImageThumbnail.file(url)
+        let fileSource = ImageSource.file(url)
         let fileThumb = try await fileSource.decode(maximumPixelDimension: 32)
         expectNoDifference(max(fileThumb.width, fileThumb.height), 32)
 
@@ -139,10 +139,10 @@ struct ImagingUnitTests {
         await #expect(throws: RenderingError.unmet(.capacity(65_536, limit: 65_535))) { _ = try await dataSource.revision(within: cramped) }
 
         await #expect(throws: RenderingError.self) { _ = try await dataSource.decode(maximumPixelDimension: 0) }
-        await #expect(throws: RenderingError.self) { _ = try await ImageThumbnail.data(Data([0, 1, 2, 3])).decode(maximumPixelDimension: 32) }
-        #expect(throws: RenderingError.self) { _ = try ImageThumbnail.data(Data()).properties() }
+        await #expect(throws: RenderingError.self) { _ = try await ImageSource.data(Data([0, 1, 2, 3])).decode(maximumPixelDimension: 32) }
+        #expect(throws: RenderingError.self) { _ = try ImageSource.data(Data()).properties() }
         let remoteURL = try #require(URL(string: "https://example.com/image.png"))
-        #expect(throws: RenderingError.self) { _ = try ImageThumbnail.file(remoteURL).properties() }
+        #expect(throws: RenderingError.self) { _ = try ImageSource.file(remoteURL).properties() }
 
         let (entered, markEntered) = AsyncStream<Void>.makeStream()
         let (release, markRelease) = AsyncStream<Void>.makeStream()
