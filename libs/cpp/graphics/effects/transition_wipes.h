@@ -15,8 +15,8 @@ static inline auto feathered(const float distance, const float feather) -> float
 
 static inline auto revealed(const float progress, const float feather, const float order) -> float { return feathered(metal::mix(-feather, 1.0F + feather, progress) - order, feather); }
 
-static inline auto turn_order(const float2 point, const float start, const float direction) -> float {
-    return metal::all(point == 0.0F) ? 0.0F : metal::fract(direction * (metal::precise::atan2(point.y, point.x) - start) / math_tau);
+static inline auto turn_order(const float2 point, const float start, const float direction, const float span) -> float {
+    return metal::all(point == 0.0F) ? 0.0F : metal::fract(direction * (metal::precise::atan2(point.y, point.x) - start) / math_tau) * math_tau / span;
 }
 
 template <typename Sources>
@@ -36,7 +36,7 @@ static inline auto pair_map(const shader_transition_map map, const float2 uv, co
         case shader_transition_map_kind_radial:
             return radial();
         case shader_transition_map_kind_clock:
-            return turn_order((uv - map.origin) * extent, map.angle, 1.0F);
+            return turn_order((uv - map.origin) * extent, map.angle, 1.0F, map.frequency);
         case shader_transition_map_kind_blinds:
             return metal::fract(along() * map.frequency);
         case shader_transition_map_kind_grid:
@@ -97,7 +97,7 @@ static inline auto paired(const shader_crosswarp warp, const Pair_location at, c
 
 template <typename Sources>
 static inline auto paired(const shader_radial_sweep sweep, const Pair_location at, const float p, const Sources sources) -> float4 {
-    const float order = turn_order((at.uv - sweep.center) * at.extent, sweep.start, sweep.direction);
+    const float order = turn_order((at.uv - sweep.center) * at.extent, sweep.start, sweep.direction, sweep.span);
     return pair_mix(sources, at.uv, at.uv, revealed(p, sweep.feather, order));
 }
 

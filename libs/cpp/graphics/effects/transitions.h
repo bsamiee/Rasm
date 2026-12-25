@@ -170,6 +170,7 @@ typedef struct shader_radial_sweep {
     float start;
     float direction;
     float feather;
+    float span;
 } shader_radial_sweep;
 
 typedef struct shader_wind_dissolve {

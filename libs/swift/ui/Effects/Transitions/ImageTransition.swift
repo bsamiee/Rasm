@@ -306,10 +306,10 @@ public enum ImageTransition: Equatable, Sendable {
                 return Resolved(Pixelate(block: width), reach: SIMD2(repeating: Double(width) / 2))
             }()
         case .radialSweep(let feather, let center, let start, let clockwise):
-            Resolved(
-                RadialSweep(
-                    center: center.normalized, start: start.radians.isFinite ? Float(start.radians.truncatingRemainder(dividingBy: 2 * .pi)) : -.pi, direction: clockwise ? 1 : -1,
-                    feather: positive(feather)))
+            {
+                let turn = Turn(about: center.normalized, over: extent, from: start, clockwise: clockwise)
+                return Resolved(RadialSweep(center: center.normalized, start: turn.start, direction: clockwise ? 1 : -1, feather: positive(feather), span: turn.span))
+            }()
         case .windDissolve(let distance, let grain, let feather, let seed, let noise):
             Resolved(
                 WindDissolve(
@@ -318,7 +318,7 @@ public enum ImageTransition: Equatable, Sendable {
         case .geometricGrid(let cell, let stagger, let feather, let order):
             Resolved(
                 GeometricGrid(
-                    order: sampled ? .sampled : order.record(at: context.time), cell: max(Float(context.pixelLength), positive(cell)), stagger: positive(stagger), feather: positive(feather)),
+                    order: sampled ? .sampled : order.record(at: context.time, over: extent), cell: max(Float(context.pixelLength), positive(cell)), stagger: positive(stagger), feather: positive(feather)),
                 reach: SIMD2(repeating: Double(positive(cell))), grid: order.grid)
         case .fluidDust(let drift, let frequency, let seed, let noise, let feather):
             Resolved(
@@ -329,7 +329,7 @@ public enum ImageTransition: Equatable, Sendable {
             Resolved(
                 MapWipe(
                     leading: ink(edge?.leading, .arriving), trailing: ink(edge?.trailing, .arriving),
-                    map: sampled ? .sampled : map.record(at: context.time), softness: Float(max(0, softness)), edge: edge.map { edge in Float(max(0, edge.width)) } ?? 0, inverted: inverted ? 1 : 0,
+                    map: sampled ? .sampled : map.record(at: context.time, over: extent), softness: Float(max(0, softness)), edge: edge.map { edge in Float(max(0, edge.width)) } ?? 0, inverted: inverted ? 1 : 0,
                     refraction: positive(edge?.refraction ?? 0)), reach: SIMD2(repeating: Double(positive(edge?.refraction ?? 0))), grid: map.grid)
         case .containerMorph(let from, let to, let fromRadius, let toRadius, let overlap, let shadow, let feather):
             Resolved(
@@ -387,7 +387,7 @@ public enum ImageTransition: Equatable, Sendable {
                 let rows = min(max(rows ?? Int((CGFloat(columns) * CGFloat(extent.y / extent.x)).rounded()), 1), 512)
                 let count = SIMD2(Double(columns), Double(rows))
                 let record = TileFlip(
-                    ground: ink(color, .leaving), map: sampled ? .sampled : delay.record(at: context.time), count: SIMD2<Float>(count), angle: Float(axis.radians),
+                    ground: ink(color, .leaving), map: sampled ? .sampled : delay.record(at: context.time, over: extent), count: SIMD2<Float>(count), angle: Float(axis.radians),
                     perspective: Float(max(0, perspective)), delay: min(0.95, transitionProgress(amount)), material: material.record(ambient: transitionProgress(shade), context: context))
                 return Resolved(record, reach: extent / count, grid: delay.grid)
             }()
@@ -403,14 +403,39 @@ public enum ImageTransition: Equatable, Sendable {
     }
 }
 
+private struct Turn {
+    let start: Float
+    let span: Float
+
+    init(about center: SIMD2<Float>, over extent: SIMD2<Double>, from stated: Angle, clockwise: Bool = true) {
+        let center = SIMD2<Double>(center) * extent
+        let corners: [Double] = [SIMD2(0, 0), SIMD2(extent.x, 0), extent, SIMD2(0, extent.y)].filter { corner in corner != center }.map { corner in atan2(corner.y - center.y, corner.x - center.x) }.sorted()
+        let gaps = zip(corners, corners.dropFirst() + corners.prefix(1).map { first in first + 2 * .pi }).map { near, far in (near: near, far: far) }
+        let isInside = center.x > 0 && center.x < extent.x && center.y > 0 && center.y < extent.y
+        let margin = 1e-4
+        switch gaps.max(by: { $0.far - $0.near < $1.far - $1.near }) {
+        case let hidden? where !isInside:
+            start = Float(clockwise ? hidden.far - margin : hidden.near + margin)
+            span = Float(2 * .pi - (hidden.far - hidden.near) + 2 * margin)
+        case nil, .some:
+            start = stated.radians.isFinite ? Float(stated.radians.truncatingRemainder(dividingBy: 2 * .pi)) : 0
+            span = 2 * .pi
+        }
+    }
+}
+
 extension ImageTransition.Map {
-    fileprivate func record(at time: Double) -> TransitionMap {
+    fileprivate func record(at time: Double, over extent: SIMD2<Double>) -> TransitionMap {
         switch self {
         case .coverage(let coverage, let angle, let influence):
             TransitionMap(coverage: coverage.record(at: time), origin: .zero, angle: Float(angle.radians), frequency: 0, kind: .coverage, seed: 0, influence: transitionProgress(influence))
         case .direction(let angle): TransitionMap(coverage: CoverageRecord(), origin: .zero, angle: Float(angle.radians), frequency: 0, kind: .direction, seed: 0, influence: 0)
         case .radial(let center): TransitionMap(coverage: CoverageRecord(), origin: center.normalized, angle: 0, frequency: 0, kind: .radial, seed: 0, influence: 0)
-        case .clock(let center, let start): TransitionMap(coverage: CoverageRecord(), origin: center.normalized, angle: Float(start.radians), frequency: 0, kind: .clock, seed: 0, influence: 0)
+        case .clock(let center, let start):
+            {
+                let turn = Turn(about: center.normalized, over: extent, from: start)
+                return TransitionMap(coverage: CoverageRecord(), origin: center.normalized, angle: turn.start, frequency: turn.span, kind: .clock, seed: 0, influence: 0)
+            }()
         case .blinds(let count, let angle): TransitionMap(coverage: CoverageRecord(), origin: .zero, angle: Float(angle.radians), frequency: Float(max(1, count)), kind: .blinds, seed: 0, influence: 0)
         case .grid(let count): TransitionMap(coverage: CoverageRecord(), origin: .zero, angle: 0, frequency: Float(max(1, count)), kind: .grid, seed: 0, influence: 0)
         case .noise(let frequency, let seed): TransitionMap(coverage: CoverageRecord(), origin: .zero, angle: 0, frequency: Float(max(0.01, frequency)), kind: .noise, seed: seed, influence: 0)
