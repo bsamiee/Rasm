@@ -18,7 +18,7 @@ const Ratio = Schema.Finite.check(Schema.isGreaterThan(1));
 
 const Name = Schema.String.check(Schema.isPattern(/^[0-9A-Za-z][\w\-]*$/v, { expected: 'a name CSS takes in an attribute' }));
 
-const Token = Schema.Union([ColorScheme.Channel, ColorScheme.Token]);
+const Token = Schema.Union([ColorScheme.ToneRole, ColorScheme.Token]);
 
 const FontStack = Schema.Struct({ families: Schema.NonEmptyArray(Schema.String), fallback: Schema.optionalKey(Schema.toType(FontFallback)) });
 
@@ -115,7 +115,7 @@ const defaulted = <S extends Schema.Top>(schema: S, value: S['Encoded']) => sche
 const partial = <Fields extends Schema.Struct.Fields>(fields: Fields) => Schema.Struct(fields).mapFields(Struct.map(Schema.optionalKey));
 
 const Rules = Schema.Struct({
-    color: defaulted(Schema.Struct(Struct.omit(ColorScheme.fields, ['viewing', 'colors', ...ColorScheme.Scale.literals])), {}),
+    color: defaulted(Schema.Struct(Struct.omit(ColorScheme.fields, ['viewing', 'colors', ...ColorScheme.ScaleName.literals])), {}),
     type: defaulted(TypeScale, {
         progression: { _tag: 'Fluid', width: { min: 320, max: 1440 }, size: { min: 16, max: 18 }, ratio: { min: 1.2, max: 1.25 }, relativeTo: 'viewport-width' },
         range: { negative: 2, positive: 5 },
@@ -285,7 +285,7 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
     #paints(schemeSelector: string, tones: readonly string[]): readonly string[] {
         const color = (token: string) => (isChannel(token) ? `var(--tone-${token})` : `var(--color-${token})`);
         return [
-            ...tones.map((tone) => this.#row('tone', tone, Record.fromEntries(ColorScheme.Channel.literals.map((channel) => [`--tone-${channel}`, `var(--color-${tone}-${channel})`] as const)), tone === 'neutral' ? schemeSelector : undefined)),
+            ...tones.map((tone) => this.#row('tone', tone, Record.fromEntries(ColorScheme.ToneRole.literals.map((channel) => [`--tone-${channel}`, `var(--color-${tone}-${channel})`] as const)), tone === 'neutral' ? schemeSelector : undefined)),
             rule(':where([part])', { ...unpainted, '--gap': 'initial' }),
             ...Record.collect(merge<typeof Paint.Type>(base.variants, this.variants, {}), (name, { edge, elevation, underline = false, material: isGlass = false, ...paint }) =>
                 this.#row('variant', name, {
@@ -332,7 +332,7 @@ const decodeTheme = Schema.decodeSync(CheckedTheme, { onExcessProperty: 'error' 
 
 const readTheme = Schema.decodeUnknownResult(CheckedTheme, { onExcessProperty: 'error' });
 
-const isChannel = Schema.is(ColorScheme.Channel);
+const isChannel = Schema.is(ColorScheme.ToneRole);
 
 const edges = { 'block-start': 'var(--border-width) 0 0', 'block-end': '0 0 var(--border-width)', 'inline-start': '0 0 0 var(--border-width)', 'inline-end': '0 var(--border-width) 0 0' } as const;
 

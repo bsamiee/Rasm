@@ -4,11 +4,11 @@ import jsColorEngine from 'jscolorengine';
 import { Color } from '#/color';
 import { ColorError } from '#/errors';
 import type { IccProfile } from '#/icc/profile';
-import { Raster } from '#/image/raster';
+import { Bitmap } from '#/image/bitmap';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const { Opaque, Straight, Premultiplied } = Raster.Channels.cases;
+const { Opaque, Straight, Premultiplied } = Bitmap.Channels.cases;
 
 const CHANNELS = { Opaque: Opaque.make({ order: ['r', 'g', 'b'] }), Straight: Straight.make({ order: ['r', 'g', 'b', 'a'] }), Premultiplied: Premultiplied.make({ order: ['r', 'g', 'b', 'a'] }) } as const;
 
@@ -100,9 +100,9 @@ class IccTransform implements Disposable {
     // --- [CONVERSIONS]
 
     apply(input: Color): Result.Result<Color, ColorError>;
-    apply(input: Raster, alpha?: Alpha): Result.Result<Raster, ColorError>;
-    apply(input: Color | Raster, alpha?: Alpha): Result.Result<Color | Raster, ColorError> {
-        return isRaster(input) ? this.#applyRaster(input, alpha) : this.#applyColor(input);
+    apply(input: Bitmap, alpha?: Alpha): Result.Result<Bitmap, ColorError>;
+    apply(input: Color | Bitmap, alpha?: Alpha): Result.Result<Color | Bitmap, ColorError> {
+        return isBitmap(input) ? this.#applyBitmap(input, alpha) : this.#applyColor(input);
     }
 
     applyChannels(channels: readonly number[]): Result.Result<readonly number[], ColorError> {
@@ -116,23 +116,23 @@ class IccTransform implements Disposable {
         );
     }
 
-    toDevice(input: Raster | typeof DeviceBuffer.Type, alpha?: Alpha): Result.Result<typeof DeviceBuffer.Type, ColorError> {
+    toDevice(input: Bitmap | typeof DeviceBuffer.Type, alpha?: Alpha): Result.Result<typeof DeviceBuffer.Type, ColorError> {
         return Result.gen(this, function* () {
-            const { channels, data } = isRaster(input) ? yield* this.#samplesOf(input) : input;
-            const covered = yield* Result.liftPredicate(
+            const { channels, data } = isBitmap(input) ? yield* this.#samplesOf(input) : input;
+            const extraChannels = yield* Result.liftPredicate(
                 channels - this.inputChannels,
                 (extra) => extra === 0 || extra === 1,
                 () => ColorError.of({ _tag: 'Range', expected: this.inputChannels, received: channels }, 'channels'),
             );
-            const { samples, reads, writes } = yield* UndefinedOr.match(alpha, {
-                onUndefined: () => Result.succeed({ samples: data, reads: covered === 1, writes: covered === 1 }),
+            const { samples, inputHasAlpha, outputHasAlpha } = yield* UndefinedOr.match(alpha, {
+                onUndefined: () => Result.succeed({ samples: data, inputHasAlpha: extraChannels === 1, outputHasAlpha: extraChannels === 1 }),
                 onDefined: IccTransform.Alpha.$match({
-                    Added: () => Result.succeed({ samples: data, reads: covered === 1, writes: true }),
-                    Flattened: ({ background }) => Result.map(covered === 1 ? flattened(data, background, isRaster(input) ? Option.some(input.space) : this.#spaces.input) : Result.succeed(data), (opaque) => ({ samples: opaque, reads: false, writes: false })),
+                    Added: () => Result.succeed({ samples: data, inputHasAlpha: extraChannels === 1, outputHasAlpha: true }),
+                    Flattened: ({ background }) => Result.map(extraChannels === 1 ? flattenAlpha(data, background, isBitmap(input) ? Option.some(input.space) : this.#spaces.input) : Result.succeed(data), (opaque) => ({ samples: opaque, inputHasAlpha: false, outputHasAlpha: false })),
                 }),
             });
             const lut = yield* this.#lut(data instanceof Uint16Array ? 'int16' : 'int8');
-            return yield* Result.try({ try: () => DeviceBuffer.make({ channels: this.outputChannels + (writes ? 1 : 0), data: lut.array<Uint8ClampedArray | Uint16Array>(samples, reads, writes) }), catch: ColorError.from({ _tag: 'Transform' }, 'buffer') });
+            return yield* Result.try({ try: () => DeviceBuffer.make({ channels: this.outputChannels + (outputHasAlpha ? 1 : 0), data: lut.array<Uint8ClampedArray | Uint16Array>(samples, inputHasAlpha, outputHasAlpha) }), catch: ColorError.from({ _tag: 'Transform' }, 'buffer') });
         });
     }
 
@@ -158,25 +158,25 @@ class IccTransform implements Disposable {
         });
     }
 
-    #applyRaster(raster: Raster, alpha?: Alpha): Result.Result<Raster, ColorError> {
+    #applyBitmap(bitmap: Bitmap, alpha?: Alpha): Result.Result<Bitmap, ColorError> {
         return Result.gen(this, function* () {
-            const { width, height, channels: own } = raster;
-            const space = yield* Result.fromOption(this.#spaces.output, ColorError.from({ _tag: 'Profile' }, raster.space.id));
-            const { channels: count, data } = yield* this.toDevice(raster, alpha);
-            const channels = count === this.outputChannels ? CHANNELS.Opaque : Raster.Channels.matchOrElse(own, { Premultiplied: () => CHANNELS.Premultiplied }, () => CHANNELS.Straight);
-            return Raster.make({ width, height, space, channels, data: Raster.Channels.guards.Premultiplied(channels) ? jsColorEngine.alpha.premultiply(data, width * height) : data }).arrange({ channels: channels._tag === own._tag ? own : channels });
+            const { width, height, channels: own } = bitmap;
+            const space = yield* Result.fromOption(this.#spaces.output, ColorError.from({ _tag: 'Profile' }, bitmap.space.id));
+            const { channels: count, data } = yield* this.toDevice(bitmap, alpha);
+            const channels = count === this.outputChannels ? CHANNELS.Opaque : Bitmap.Channels.matchOrElse(own, { Premultiplied: () => CHANNELS.Premultiplied }, () => CHANNELS.Straight);
+            return Bitmap.make({ width, height, space, channels, data: Bitmap.Channels.guards.Premultiplied(channels) ? jsColorEngine.alpha.premultiply(data, width * height) : data }).arrange({ channels: channels._tag === own._tag ? own : channels });
         });
     }
 
-    #samplesOf(raster: Raster) {
-        const channels = CHANNELS[raster.channels._tag];
+    #samplesOf(bitmap: Bitmap) {
+        const channels = CHANNELS[bitmap.channels._tag];
         return Result.liftPredicate(
-            raster,
+            bitmap,
             ({ space }) => Option.match(this.#spaces.input, { onNone: () => this.inputChannels === CHANNELS.Opaque.order.length, onSome: (bound) => bound === space }),
             ({ space }) => ColorError.of({ _tag: 'Profile' }, space.id),
         ).pipe(
-            Result.flatMap((accepted) => Result.liftPredicate(accepted.arrange({ channels }).data, isIntegerArray, (samples: Raster['data']) => ColorError.of({ _tag: 'Transform' }, samples[Symbol.toStringTag]))),
-            Result.map((data) => ({ channels: channels.order.length, data: Raster.Channels.guards.Premultiplied(channels) ? jsColorEngine.alpha.unpremultiply(data, raster.width * raster.height) : data })),
+            Result.flatMap((accepted) => Result.liftPredicate(accepted.arrange({ channels }).data, isIntegerArray, (samples: Bitmap['data']) => ColorError.of({ _tag: 'Transform' }, samples[Symbol.toStringTag]))),
+            Result.map((data) => ({ channels: channels.order.length, data: Bitmap.Channels.guards.Premultiplied(channels) ? jsColorEngine.alpha.unpremultiply(data, bitmap.width * bitmap.height) : data })),
         );
     }
 }
@@ -191,10 +191,10 @@ const lutGamut = GamutCheck.match({
 
 const labOf = (color: Color) => jsColorEngine.color.Lab(...color.components(spaces.Lab));
 
-const flattened = (data: typeof Integer.Type, background: Color, source: Option.Option<ColorSpace>) =>
+const flattenAlpha = (data: typeof Integer.Type, background: Color, source: Option.Option<ColorSpace>) =>
     Result.map(Result.fromOption(source, ColorError.from({ _tag: 'Profile' }, 'background')), (space) => {
         const fill = background.toGamut({ space }).components(space);
-        return jsColorEngine.alpha.flatten(data, data.length / (fill.length + 1), { background: fill.map((component) => component * Raster.maxSample(data)), premultiplied: false });
+        return jsColorEngine.alpha.flatten(data, data.length / (fill.length + 1), { background: fill.map((component) => component * Bitmap.maxSample(data)), premultiplied: false });
     });
 
 const Portable = Schema.fromJsonString(Schema.StructWithRest(Schema.Struct({ spaces: Schema.optionalKey(Schema.Struct({ input: Schema.optionalKey(Color.fields.space), output: Schema.optionalKey(Color.fields.space) })) }), [Schema.Record(Schema.String, Schema.Unknown)]));
@@ -203,7 +203,7 @@ const decodePortable = Schema.decodeResult(Portable);
 
 const encodePortable = Schema.encodeSync(Portable);
 
-const isRaster = Schema.is(Raster);
+const isBitmap = Schema.is(Bitmap);
 
 const isIntegerArray = Schema.is(Integer);
 

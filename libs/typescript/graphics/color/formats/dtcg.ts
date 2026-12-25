@@ -11,7 +11,7 @@ const { kind: Kind, value: Ink } = Palette.Swatch.fields;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Definition = { readonly held: unknown; readonly type: string | undefined; readonly followed: readonly string[] };
+type Definition = { readonly content: unknown; readonly type: string | undefined; readonly followed: readonly string[] };
 
 type Resolution<A> = Result.Result<A, SchemaIssue.Issue>;
 
@@ -45,25 +45,25 @@ const decodeAlias = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['{'
 
 const refuse = (expected: string) => new SchemaIssue.InvalidValue({ expected });
 
-const has = (held: unknown, key: string): held is Readonly<Record<string, unknown>> => Predicate.isObjectOrArray(held) && Object.hasOwn(held, key);
+const has = (value: unknown, key: string): value is Readonly<Record<string, unknown>> => Predicate.isObjectOrArray(value) && Object.hasOwn(value, key);
 
-const openRoot = (document: unknown, followed: readonly string[] = []): Resolution<Node> => Result.map(open(document, { held: document, type: undefined, followed }, false), (definitions) => ({ document, definitions, inValue: false }));
+const openRoot = (document: unknown, followed: readonly string[] = []): Resolution<Node> => Result.map(open(document, { content: document, type: undefined, followed }, false), (definitions) => ({ document, definitions, inValue: false }));
 
 const step = ({ document, definitions, inValue: isInside }: Node, key: string): Resolution<Node> => {
     const inValue = isInside || key === '$value';
-    const isGroup = ({ held }: Definition) => !inValue && Predicate.isReadonlyObject(held) && !has(held, '$value');
-    const candidates = definitions.flatMap(({ held, type, followed }) => (has(held, key) ? [{ held: held[key], type, followed }] : []));
+    const isGroup = ({ content }: Definition) => !inValue && Predicate.isReadonlyObject(content) && !has(content, '$value');
+    const candidates = definitions.flatMap(({ content, type, followed }) => (has(content, key) ? [{ content: content[key], type, followed }] : []));
     return Array.match(candidates.slice(0, 1).some(isGroup) ? Array.takeWhile(candidates, isGroup) : candidates.slice(0, 1), {
         onEmpty: () => Result.fail(refuse(`${key}, which a reference names`)),
         onNonEmpty: (merged) => Result.map(Result.all(Array.map(merged, (definition) => open(document, definition, inValue))), (opened) => ({ document, definitions: Array.flatten(opened), inValue })),
     });
 };
 
-const open = (document: unknown, { held, type: inherited, followed }: Definition, inValue: boolean): Resolution<Node['definitions']> => {
-    const { $extends, $ref = $extends, ...ownMembers } = Predicate.isReadonlyObject(held) ? held : { $ref: inValue ? Option.map(decodeAlias(held), ([, path]) => `{${path}.$value}`).pipe(Option.getOrUndefined) : undefined };
+const open = (document: unknown, { content, type: inherited, followed }: Definition, inValue: boolean): Resolution<Node['definitions']> => {
+    const { $extends, $ref = $extends, ...ownMembers } = Predicate.isReadonlyObject(content) ? content : { $ref: inValue ? Option.map(decodeAlias(content), ([, path]) => `{${path}.$value}`).pipe(Option.getOrUndefined) : undefined };
     const type = Predicate.isString(ownMembers['$type']) ? ownMembers['$type'] : undefined;
     return $ref === undefined
-        ? Result.succeed([{ held, type: type ?? inherited, followed }])
+        ? Result.succeed([{ content, type: type ?? inherited, followed }])
         : Result.gen(function* () {
               const reference = yield* Result.liftPredicate($ref, Predicate.isString, () => refuse('reference in braces or as a JSON pointer'));
               yield* Result.liftPredicate(
@@ -78,7 +78,7 @@ const open = (document: unknown, { held, type: inherited, followed }: Definition
               const target = yield* Array.reduce(path, openRoot(document, [...followed, reference]), (node, key) => Result.flatMap(node, (found) => step(found, key)));
               const isToken = target.inValue && !inValue;
               const local = isToken ? { ...ownMembers, $value: { $ref: reference } } : ownMembers;
-              return Record.isEmptyRecord(local) ? target.definitions : [{ held: local, type: type ?? target.definitions[0].type ?? inherited, followed }, ...(isToken ? [] : target.definitions)];
+              return Record.isEmptyRecord(local) ? target.definitions : [{ content: local, type: type ?? target.definitions[0].type ?? inherited, followed }, ...(isToken ? [] : target.definitions)];
           });
 };
 
@@ -106,15 +106,15 @@ const tokenOf = (extension: string | undefined) =>
         ),
     );
 
-const members = ({ definitions }: Node) => Array.dedupe(definitions.flatMap(({ held }) => (Predicate.isReadonlyObject(held) ? Record.keys(held) : [])));
+const members = ({ definitions }: Node) => Array.dedupe(definitions.flatMap(({ content }) => (Predicate.isReadonlyObject(content) ? Record.keys(content) : [])));
 
-const isToken = ({ definitions }: Node) => definitions.some(({ held }) => has(held, '$value'));
+const isToken = ({ definitions }: Node) => definitions.some(({ content }) => has(content, '$value'));
 
 const isList = Schema.is(Schema.Array(Schema.Unknown));
 
-const plain = (node: Node): Resolution<unknown> => {
-    const member = (key: string) => Result.flatMap(step(node, key), plain);
-    return Match.value(node.definitions[0].held).pipe(
+const resolveValue = (node: Node): Resolution<unknown> => {
+    const member = (key: string) => Result.flatMap(step(node, key), resolveValue);
+    return Match.value(node.definitions[0].content).pipe(
         Match.when(isList, (items) => Result.all(items.map((_, index) => member(`${index}`)))),
         Match.when(Predicate.isReadonlyObject, () => Result.all(Record.fromIterableWith(members(node), (key) => [key, member(key)]))),
         Match.orElse(Result.succeed),
@@ -123,11 +123,11 @@ const plain = (node: Node): Resolution<unknown> => {
 
 const colorsOf = (node: Node, token: ReturnType<typeof tokenOf>) =>
     Result.gen(function* () {
-        const [{ held }] = node.definitions;
+        const [{ content }] = node.definitions;
         const value = yield* step(node, '$value');
-        const type = yield* Result.liftPredicate(has(held, '$type') ? held['$type'] : value.definitions[0].type, Predicate.isString, () => refuse('type, of its own, its reference or its group'));
-        const $value = type === 'color' ? [yield* plain(value)] : [];
-        return yield* Result.all($value.map((stated) => Result.mapError(Schema.decodeUnknownResult(token)({ $type: type, $value: stated, ...(has(held, '$extensions') && { $extensions: held['$extensions'] }) }), ({ issue }) => issue)));
+        const type = yield* Result.liftPredicate(has(content, '$type') ? content['$type'] : value.definitions[0].type, Predicate.isString, () => refuse('type, of its own, its reference or its group'));
+        const $value = type === 'color' ? [yield* resolveValue(value)] : [];
+        return yield* Result.all($value.map((rawValue) => Result.mapError(Schema.decodeUnknownResult(token)({ $type: type, $value: rawValue, ...(has(content, '$extensions') && { $extensions: content['$extensions'] }) }), ({ issue }) => issue)));
     });
 
 const read = (parent: Node, key: string, path: readonly string[], token: ReturnType<typeof tokenOf>): Resolution<{ readonly key: string; readonly node: Node; readonly isEmpty: boolean; readonly swatches: Palette['swatches'] }> =>
@@ -136,7 +136,7 @@ const read = (parent: Node, key: string, path: readonly string[], token: ReturnT
         const children = members(node).filter((member) => member === '$root' || !member.startsWith('$'));
         yield* Result.liftPredicate(
             node,
-            ({ definitions }) => definitions.every(({ held }) => Predicate.isReadonlyObject(held)) && !(isToken(node) && Array.isArrayNonEmpty(children)),
+            ({ definitions }) => definitions.every(({ content }) => Predicate.isReadonlyObject(content)) && !(isToken(node) && Array.isArrayNonEmpty(children)),
             () => refuse('token or a group, not both'),
         );
         const ownColors = isToken(node) ? yield* colorsOf(node, token) : [];

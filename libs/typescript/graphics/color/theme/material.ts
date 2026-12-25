@@ -10,15 +10,15 @@ const material = (
     scheme: ColorScheme,
     {
         backdrops,
-        tints = [0.5, 0],
+        mixRatios = [0.5, 0],
         legible = ['neutral-text', 'muted', 'accent-text'],
-        level = Option.getOrElse(scheme.level('muted'), () => Color.levels.text),
+        requirement = Option.getOrElse(scheme.requirement('muted'), () => Color.contrastRequirements.text),
         viewing = scheme.viewing,
     }: {
         readonly backdrops: Array.NonEmptyReadonlyArray<Color>;
-        readonly tints?: Array.NonEmptyReadonlyArray<number> | undefined;
+        readonly mixRatios?: Array.NonEmptyReadonlyArray<number> | undefined;
         readonly legible?: Array.NonEmptyReadonlyArray<(typeof ColorScheme.Token)['Type']> | undefined;
-        readonly level?: typeof Color.Contrast.Type | undefined;
+        readonly requirement?: typeof Color.ContrastRequirement.Type | undefined;
         readonly viewing?: ColorScheme['viewing'] | undefined;
     },
 ) =>
@@ -28,12 +28,12 @@ const material = (
                 const { canvas, elevated, 'neutral-text': ink } = Record.map(Struct.pick(scheme.colors, ['canvas', 'elevated', 'neutral-text']), (pair) => pair[mode]);
                 const view = conditions.view();
                 const inks = legible.map((token) => scheme.colors[token][mode]);
-                const fills = Array.map(tints, (ratio) => canvas.mix(elevated, { ratio }).to(Color.gamuts[scheme.gamut].space));
+                const fills = Array.map(mixRatios, (ratio) => canvas.mix(elevated, { ratio }).to(Color.gamuts[scheme.gamut].space));
                 const compositeAt = (alpha: number) => ({ alpha, surfaces: Array.flatMap(fills, (fill) => Array.map(backdrops, (backdrop) => fill.withAlpha(alpha).compositeOver(backdrop))) });
-                return Color.solve(compositeAt, ({ surfaces }) => inks.every((color) => color.meetsMinimum(surfaces, { level, view })), { start: 0, end: 1 }).pipe(
+                return Color.solve(compositeAt, ({ surfaces }) => inks.every((color) => color.meetsMinimum(surfaces, { requirement, view })), { start: 0, end: 1 }).pipe(
                     Result.fromOption(() => {
                         const { token, measure, required, reached } = Array.min(
-                            Array.map(legible, (name) => ({ token: name, ...Option.getOrThrow(scheme.colors[name][mode].weakest(compositeAt(1).surfaces, { level, view })) })),
+                            Array.map(legible, (name) => ({ token: name, ...Option.getOrThrow(scheme.colors[name][mode].weakest(compositeAt(1).surfaces, { requirement, view })) })),
                             Order.mapInput(Number.Order, (reading) => reading.reached / reading.required),
                         );
                         return ColorError.of({ _tag: 'Unsolved', measure, required, reached }, `${mode} ${token} on material`);

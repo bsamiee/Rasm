@@ -1,7 +1,7 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Chromaticity } from '@rasm/color/chromaticity';
 import { Color } from '@rasm/color/color';
-import { Raster } from '@rasm/color/image/raster';
+import { Bitmap } from '@rasm/color/image/bitmap';
 import { Deficiency } from '@rasm/color/vision/deficiency';
 import { spaces } from 'colorjs.io/fn';
 import { Option } from 'effect';
@@ -46,8 +46,8 @@ describe(Deficiency, () => {
     });
 
     it('shows the pixels of a raster as grays of their luminance to a monochromat', () => {
-        const raster = Raster.make({ width: 2, height: 1, space: spaces.sRGB, channels: Raster.Channels.cases.Opaque.make({ order: ['r', 'g', 'b'] }), data: Uint8Array.of(255, 0, 0, 0, 255, 0) });
-        assert.deepStrictEqual([...Deficiency.simulate(Deficiency.cases.Monochromacy.make({}), raster).data], [127, 127, 127, 220, 220, 220]);
+        const bitmap = Bitmap.make({ width: 2, height: 1, space: spaces.sRGB, channels: Bitmap.Channels.cases.Opaque.make({ order: ['r', 'g', 'b'] }), data: Uint8Array.of(255, 0, 0, 0, 255, 0) });
+        assert.deepStrictEqual([...Deficiency.simulate(Deficiency.cases.Monochromacy.make({}), bitmap).data], [127, 127, 127, 220, 220, 220]);
     });
 
     it('moves what a protanope loses of a color into the channels left, changing no gray', () => {

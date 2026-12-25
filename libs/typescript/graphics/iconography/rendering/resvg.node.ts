@@ -1,5 +1,5 @@
 import { Color } from '@rasm/color/color';
-import { Raster } from '@rasm/color/image/raster';
+import { Bitmap } from '@rasm/color/image/bitmap';
 import { AdaptiveColor } from '@rasm/color/theme/adaptive';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
@@ -106,7 +106,7 @@ const Resvg = Renderer.driver(
             bitmap: Effect.fn('Renderer.bitmap')((icon: IconFamily, rendition: Rendition = {}) =>
                 Effect.map(
                     encode(icon, rendition, (tree, options) => renderRawAsync(tree, { ...limits, ...options })),
-                    ({ width, height, data }) => Raster.make({ width, height, space: Color.gamuts.sRGB.space, channels: Raster.Channels.cases.Straight.make({ order: ['r', 'g', 'b', 'a'] }), data: bytesOf(data) }),
+                    ({ width, height, data }) => Bitmap.make({ width, height, space: Color.gamuts.sRGB.space, channels: Bitmap.Channels.cases.Straight.make({ order: ['r', 'g', 'b', 'a'] }), data: bytesOf(data) }),
                 ),
             ),
             svg: Effect.fn('Renderer.svg')(function* (icon: IconFamily, rendition: Rendition = {}) {

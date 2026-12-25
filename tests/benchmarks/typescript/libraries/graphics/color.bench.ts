@@ -5,9 +5,9 @@ import { Color } from '@rasm/color/color';
 import { GamutBoundary } from '@rasm/color/icc/gamut-boundary';
 import { IccProfile } from '@rasm/color/icc/profile';
 import { IccTransform } from '@rasm/color/icc/transform';
+import { Bitmap } from '@rasm/color/image/bitmap';
 import { dominantColors } from '@rasm/color/image/dominant-colors';
 import { Lut } from '@rasm/color/image/lut';
-import { Raster } from '@rasm/color/image/raster';
 import { Pigment } from '@rasm/color/spectral/pigment';
 import { material } from '@rasm/color/theme/material';
 import { ColorScheme } from '@rasm/color/theme/scheme';
@@ -63,7 +63,7 @@ const contrast = (left: readonly number[], right: readonly number[]) => {
     return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
 };
 
-const assertPixels = (output: Raster, source: Raster, { expected, tolerance }: { readonly expected: (rgb: readonly number[]) => readonly number[]; readonly tolerance: number }) => {
+const assertPixels = (output: Bitmap, source: Bitmap, { expected, tolerance }: { readonly expected: (rgb: readonly number[]) => readonly number[]; readonly tolerance: number }) => {
     assert.deepStrictEqual([output.width, output.height, output.space, output.data.length], [source.width, source.height, spaces.P3, source.data.length]);
     assert.isTrue(
         Array.makeBy(257, (slot) => 4 * Math.floor((slot * (source.width * source.height - 1)) / 256)).every((base) => {
@@ -91,7 +91,7 @@ describe('@rasm/color', () => {
         using transform = Result.getOrThrow(Result.all([IccProfile.builtin('*sRGB'), IccProfile.decode(readFileSync(join(import.meta.dirname, 'fixtures', 'DisplayP3-v4.icc')))]).pipe(Result.flatMap((profiles) => IccTransform.of(profiles, { buildLut: true }))));
         await Workload.measure(
             bench,
-            [16_384, 262_144].map((pixels) => [pixels, Raster.make({ width: Math.sqrt(pixels), height: Math.sqrt(pixels), space: spaces.sRGB, channels: Raster.Channels.cases.Straight.make({ order: ['r', 'g', 'b', 'a'] }), data: random.fork(`raster ${pixels}`).bytes(pixels * 4) })] as const),
+            [16_384, 262_144].map((pixels) => [pixels, Bitmap.make({ width: Math.sqrt(pixels), height: Math.sqrt(pixels), space: spaces.sRGB, channels: Bitmap.Channels.cases.Straight.make({ order: ['r', 'g', 'b', 'a'] }), data: random.fork(`raster ${pixels}`).bytes(pixels * 4) })] as const),
             (workload) => [
                 workload('raster.to pixels', { work: (raster) => raster.to(spaces.P3), verify: (output, raster) => assertPixels(output, raster, { expected: toDisplayP3, tolerance: 1 }), digest: Struct.get('data') }),
                 workload('lut.apply pixels', { work: (raster) => lut.apply(raster), verify: (output, raster) => assertPixels(output, raster, { expected: grade, tolerance: 1 }), digest: Struct.get('data') }),
@@ -135,11 +135,11 @@ describe('@rasm/color', () => {
                 const cycle = CLUSTERS.flatMap(({ center, share }) => Array.replicate(center, share));
                 return [
                     pixels,
-                    Raster.make({
+                    Bitmap.make({
                         width: Math.sqrt(pixels),
                         height: Math.sqrt(pixels),
                         space: spaces.sRGB,
-                        channels: Raster.Channels.cases.Opaque.make({ order: ['r', 'g', 'b'] }),
+                        channels: Bitmap.Channels.cases.Opaque.make({ order: ['r', 'g', 'b'] }),
                         data: Uint8Array.from(Array.makeBy(pixels, (index) => Array.getUnsafe(cycle, index % cycle.length)).flatMap((center) => center.map((channel) => channel + draw.int(-8, 8)))),
                     }),
                 ] as const;

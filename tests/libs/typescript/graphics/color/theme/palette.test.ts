@@ -15,9 +15,9 @@ const SPACES = Record.values(spaces);
 const inInk = (color: Color) => (color.space === spaces.Lab ? color : color.toGamut({ space: spaces.sRGB }));
 
 const FORMATS = [
-    { codec: AdobeSwatches(), step: 2 ** -23, held: inInk, allows: Function.constTrue },
-    { codec: AdobeSwatches({ format: 'aco' }), step: 1 / 20_000, held: inInk, allows: Function.constTrue },
-    { codec: Dtcg(), step: 1e-9, held: Function.identity<Color>, allows: (name: string) => name !== '' && !/^\$|[.\{\}]/v.test(name) },
+    { codec: AdobeSwatches(), step: 2 ** -23, toStored: inInk, allows: Function.constTrue },
+    { codec: AdobeSwatches({ format: 'aco' }), step: 1 / 20_000, toStored: inInk, allows: Function.constTrue },
+    { codec: Dtcg(), step: 1e-9, toStored: Function.identity<Color>, allows: (name: string) => name !== '' && !/^\$|[.\{\}]/v.test(name) },
 ];
 
 const Share = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
@@ -51,10 +51,10 @@ describe(Palette, () => {
         const { coords, ...plain } = Color.of(spaces.REC_2020, wide).to(ColorSpace.get(space));
         const [first, second, third] = coords.map((coord, axis) => (axis === plain.space.hueIndex && coord !== null ? coord + 360 * turns : coord));
         const color = Color.of(plain.space, [first ?? null, second ?? null, third ?? null]);
-        FORMATS.forEach(({ codec, step, held, allows }) => {
+        FORMATS.forEach(({ codec, step, toStored, allows }) => {
             const back = Result.flatMap(Schema.encodeUnknownResult(codec)(Palette.make({ swatches: [Palette.Swatch.make({ name, value: { _tag: 'Color', color } })] })), Schema.decodeUnknownResult(codec));
             const [basis, unit] = color.space === spaces.Lab ? ([spaces.Lab, 100] as const) : ([spaces.sRGB, 1] as const);
-            const seen = Result.match(back, { onFailure: () => [], onSuccess: ({ swatches }) => swatches.map((swatch) => [swatch.name, swatch.value._tag === 'Color' ? deviations(swatch.value.color.to(basis).coords, held(color).to(basis).coords, step * unit) : swatch.value]) });
+            const seen = Result.match(back, { onFailure: () => [], onSuccess: ({ swatches }) => swatches.map((swatch) => [swatch.name, swatch.value._tag === 'Color' ? deviations(swatch.value.color.to(basis).coords, toStored(color).to(basis).coords, step * unit) : swatch.value]) });
             assert.deepStrictEqual(seen, allows(name) ? [[name, []]] : []);
         });
     });

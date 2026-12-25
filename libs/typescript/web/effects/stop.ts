@@ -4,7 +4,7 @@ import { Quantity } from '#/quantity';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const ThemeColor = Schema.declare((value): value is (typeof ColorScheme.Token)['Type'] | (`${string}-${(typeof ColorScheme.Channel)['Type']}` & {}) | `${(typeof ColorScheme.Scale)['Type']}-${number}` => Predicate.isString(value), { expected: 'color name of the theme' });
+const ThemeColor = Schema.declare((value): value is (typeof ColorScheme.Token)['Type'] | (`${string}-${(typeof ColorScheme.ToneRole)['Type']}` & {}) | `${(typeof ColorScheme.ScaleName)['Type']}-${number}` => Predicate.isString(value), { expected: 'color name of the theme' });
 
 const CssColor = Schema.declare((value): value is { readonly toCss: () => string } => Predicate.hasProperty(value, 'toCss'), { expected: 'color that writes itself as CSS' });
 

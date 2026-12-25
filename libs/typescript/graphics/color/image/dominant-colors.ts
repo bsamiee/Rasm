@@ -3,7 +3,7 @@ import { RGBColorSpace, spaces, to } from 'colorjs.io/fn';
 import { Array, Number, Option, Order, Result, Struct } from 'effect';
 import { Color } from '#/color';
 import { ColorError } from '#/errors';
-import { Raster } from '#/image/raster';
+import { Bitmap } from '#/image/bitmap';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -17,10 +17,10 @@ type Point = { readonly weight: number; readonly lab: number[] };
 
 const BY_WEIGHT = Order.mapInput(Number.Order, ({ weight }: { readonly weight: number }) => weight);
 
-const histogram = (raster: Raster): readonly Point[] => {
-    const isEncoded = [raster.space, raster.space.base].every((space) => space instanceof RGBColorSpace);
-    const { width, height, space, data } = (isEncoded ? raster : raster.to(spaces.REC_2020)).arrange({ channels: Raster.Channels.cases.Straight.make({}) });
-    const scale = Raster.maxSample(data);
+const histogram = (bitmap: Bitmap): readonly Point[] => {
+    const isEncoded = [bitmap.space, bitmap.space.base].every((space) => space instanceof RGBColorSpace);
+    const { width, height, space, data } = (isEncoded ? bitmap : bitmap.to(spaces.REC_2020)).arrange({ channels: Bitmap.Channels.cases.Straight.make({}) });
+    const scale = Bitmap.maxSample(data);
     const sums = new Float64Array(4 * LEVELS ** 3);
     const levelOf = (value: number) => (value >= 1 ? LEVELS - 1 : Math.floor(Math.max(value, 0) * LEVELS));
     new Uint8Array(width * height).forEach((_, pixel) => {
@@ -73,8 +73,8 @@ const cluster = (points: readonly Point[], centroids: Array.NonEmptyReadonlyArra
     return inertia < previousInertia ? cluster(points, Array.map(clusters, Struct.get('lab')), inertia) : clusters;
 };
 
-const dominantColors = (raster: Raster, { count = 5 }: { readonly count?: number | undefined } = {}): Result.Result<Array.NonEmptyReadonlyArray<{ readonly color: Color; readonly share: number }>, ColorError> =>
-    Array.match(histogram(raster), {
+const dominantColors = (bitmap: Bitmap, { count = 5 }: { readonly count?: number | undefined } = {}): Result.Result<Array.NonEmptyReadonlyArray<{ readonly color: Color; readonly share: number }>, ColorError> =>
+    Array.match(histogram(bitmap), {
         onEmpty: () => Result.fail(ColorError.of({ _tag: 'Range', expected: 1, received: 0 }, 'pixels')),
         onNonEmpty: (points) => {
             const total = points.reduce((sum, { weight }) => sum + weight, 0);

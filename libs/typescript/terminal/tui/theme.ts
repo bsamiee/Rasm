@@ -4,7 +4,7 @@ import { Color } from '@rasm/color/color';
 import type { ColorError } from '@rasm/color/errors';
 import type { AdaptiveColor } from '@rasm/color/theme/adaptive';
 import { ColorScheme } from '@rasm/color/theme/scheme';
-import { Terminal } from '@rasm/color/theme/terminal';
+import { ColorTerminal } from '@rasm/color/theme/terminal';
 import { Format } from '@rasm/intl/format';
 import { Array, Data, Effect, Layer, Match, Number, Option, Predicate, Record, Ref, Result, Schema, ScopedRef, Struct, UndefinedOr } from 'effect';
 import { TerminalCapabilities } from 'effect/cli';
@@ -47,7 +47,7 @@ const DEFAULTS = {
 
 type Role = (typeof ColorScheme.Token)['Type'];
 
-type Ground = (typeof ColorScheme.Ground)['Type'];
+type Ground = (typeof ColorScheme.Background)['Type'];
 
 interface Style {
     readonly measure: number;
@@ -58,9 +58,9 @@ interface Style {
     readonly syntax: readonly (Omit<ThemeTokenStyle['style'], 'foreground'> & { readonly scope: readonly string[]; readonly foreground: Role | number })[];
 }
 
-type Settings = Pick<NonNullable<Parameters<typeof ColorScheme.derive>[0]>, 'canvas' | 'tones' | 'variant' | 'contrast' | 'levels' | 'steps' | 'distinction'> & { readonly [Name in keyof Style]?: Style[Name] | undefined } & { readonly mode?: ThemeMode | undefined };
+type Settings = Pick<NonNullable<Parameters<typeof ColorScheme.derive>[0]>, 'canvas' | 'tones' | 'variant' | 'contrast' | 'contrastRequirements' | 'steps' | 'distinction'> & { readonly [Name in keyof Style]?: Style[Name] | undefined } & { readonly mode?: ThemeMode | undefined };
 
-class TuiTheme extends Data.Class<Style & { readonly scheme: ColorScheme; readonly mode: ThemeMode; readonly background: Color; readonly terminal: Option.Option<Terminal>; readonly aspect: number; readonly ground: Ground; readonly widthMethod: WidthMethod; readonly syntaxStyle: Option.Option<SyntaxStyle> }> {
+class TuiTheme extends Data.Class<Style & { readonly scheme: ColorScheme; readonly mode: ThemeMode; readonly background: Color; readonly terminal: Option.Option<ColorTerminal>; readonly aspect: number; readonly ground: Ground; readonly widthMethod: WidthMethod; readonly syntaxStyle: Option.Option<SyntaxStyle> }> {
     readonly #resolvedColors = new Map<string, RGBA>();
 
     readonly #grounds = new Map<Ground, TuiTheme>();
@@ -78,19 +78,19 @@ class TuiTheme extends Data.Class<Style & { readonly scheme: ColorScheme; readon
         spacing = DEFAULTS.spacing,
         syntax = DEFAULTS.syntax,
         ...scheme
-    }: Settings & { readonly depth?: (typeof Terminal.Encoded)['depth'] | undefined; readonly colors?: Partial<Pick<TerminalColors, 'defaultForeground' | 'defaultBackground' | 'palette'>> | undefined; readonly aspect?: number | undefined } = {}): Result.Result<TuiTheme, ColorError> => {
+    }: Settings & { readonly depth?: (typeof ColorTerminal.Encoded)['depth'] | undefined; readonly colors?: Partial<Pick<TerminalColors, 'defaultForeground' | 'defaultBackground' | 'palette'>> | undefined; readonly aspect?: number | undefined } = {}): Result.Result<TuiTheme, ColorError> => {
         const background = Option.getOrElse(TuiTheme.#reported(colors?.defaultBackground), () => Result.getOrThrow(Color.parse(rgbToHex(RGBA.defaultBackground()))));
         const resolved = mode ?? ColorScheme.mode(background, Option.getOrUndefined(TuiTheme.#reported(colors?.defaultForeground)));
-        const terminal = Option.map(Option.fromUndefinedOr(depth), (bits) => Terminal.make({ depth: decodeDepth(bits), reported: Array.map(colors?.palette ?? [], (color) => TuiTheme.#reported(color)) }));
+        const terminal = Option.map(Option.fromUndefinedOr(depth), (bits) => ColorTerminal.make({ depth: decodeDepth(bits), reported: Array.map(colors?.palette ?? [], (color) => TuiTheme.#reported(color)) }));
         return Result.map(
             ColorScheme.solve(resolved, { ...scheme, canvas: { [resolved]: background, ...canvas } }),
-            (derived) => new TuiTheme({ scheme: derived, mode: resolved, background, terminal, aspect, measure, border, format, glyphs, spacing, syntax, ground: Array.headNonEmpty(ColorScheme.Ground.literals), widthMethod: 'unicode', syntaxStyle: Option.none() }),
+            (derived) => new TuiTheme({ scheme: derived, mode: resolved, background, terminal, aspect, measure, border, format, glyphs, spacing, syntax, ground: Array.headNonEmpty(ColorScheme.Background.literals), widthMethod: 'unicode', syntaxStyle: Option.none() }),
         );
     };
 
     static readonly #detect = Effect.fnUntraced(function* (renderer: CliRenderer) {
         const bits = Match.value(renderer.capabilities).pipe(
-            Match.withReturnType<(typeof Terminal.Encoded)['depth']>(),
+            Match.withReturnType<(typeof ColorTerminal.Encoded)['depth']>(),
             Match.when({ rgb: true }, () => 24),
             Match.when({ ansi256: true }, () => 8),
             Match.orElse(() => 4),
@@ -115,7 +115,7 @@ class TuiTheme extends Data.Class<Style & { readonly scheme: ColorScheme; readon
         { name: 'Theme' },
     );
 
-    static readonly Surface = Component.define({ name: 'Surface', props: Schema.Struct({ ground: ColorScheme.Ground }), model: Schema.Null, message: Schema.Never, reads: { theme: TuiTheme.shared }, shares: ({ props, reads }): TuiTheme => reads.theme.on(props.ground) }).make({
+    static readonly Surface = Component.define({ name: 'Surface', props: Schema.Struct({ ground: ColorScheme.Background }), model: Schema.Null, message: Schema.Never, reads: { theme: TuiTheme.shared }, shares: ({ props, reads }): TuiTheme => reads.theme.on(props.ground) }).make({
         init: () => null,
         update: ($) => $.model,
     });
@@ -163,23 +163,23 @@ class TuiTheme extends Data.Class<Style & { readonly scheme: ColorScheme; readon
 
     // --- [PAINT]
 
-    static readonly #rgba = Terminal.Code.match({ Indexed: ({ index, color }) => RGBA.fromIndex(index, color.toHex()), Direct: ({ color }) => RGBA.fromHex(color.toHex()) });
+    static readonly #rgba = ColorTerminal.Code.match({ Indexed: ({ index, color }) => RGBA.fromIndex(index, color.toHex()), Direct: ({ color }) => RGBA.fromHex(color.toHex()) });
 
     on(ground: Ground): TuiTheme {
         return ground === this.ground ? this : this.#grounds.getOrInsertComputed(ground, () => new TuiTheme({ ...this, ground }));
     }
 
     onNextGround(): TuiTheme {
-        const { literals } = ColorScheme.Ground;
+        const { literals } = ColorScheme.Background;
         return this.on(literals[literals.indexOf(this.ground) + 1] ?? this.ground);
     }
 
     #solved(token: string, pair: AdaptiveColor): RGBA {
         return this.#resolvedColors.getOrInsertComputed(token, () =>
             Option.match(this.terminal, {
-                onNone: () => (Option.isSome(this.scheme.level(token)) ? RGBA.defaultForeground() : RGBA.defaultBackground()),
+                onNone: () => (Option.isSome(this.scheme.requirement(token)) ? RGBA.defaultForeground() : RGBA.defaultBackground()),
                 onSome: (terminal) =>
-                    TuiTheme.#rgba(terminal.quantize(pair[this.mode], { background: terminal.quantize(this.scheme.colors[this.ground][this.mode]).color, level: Option.getOrUndefined(this.scheme.level(token)), separation: Option.getOrUndefined(this.scheme.separation(token, this.ground)) })),
+                    TuiTheme.#rgba(terminal.quantize(pair[this.mode], { background: terminal.quantize(this.scheme.colors[this.ground][this.mode]).color, requirement: Option.getOrUndefined(this.scheme.requirement(token)), separation: Option.getOrUndefined(this.scheme.separation(token, this.ground)) })),
             }),
         );
     }
@@ -188,7 +188,7 @@ class TuiTheme extends Data.Class<Style & { readonly scheme: ColorScheme; readon
         return paint instanceof RGBA ? paint : this.#solved(paint, this.scheme.colors[paint]);
     }
 
-    tone(name: string, channel: (typeof ColorScheme.Channel)['Type']): Option.Option<RGBA> {
+    tone(name: string, channel: (typeof ColorScheme.ToneRole)['Type']): Option.Option<RGBA> {
         const token = `${name}-${channel}`;
         return Option.map(Record.get(this.scheme.tokens(), token), (pair) => this.#solved(token, pair));
     }
@@ -197,7 +197,7 @@ class TuiTheme extends Data.Class<Style & { readonly scheme: ColorScheme; readon
         return Record.map(roles, (role) => this.color(role));
     }
 
-    series(scale: (typeof ColorScheme.Scale)['Type']): Array.NonEmptyReadonlyArray<RGBA> {
+    series(scale: (typeof ColorScheme.ScaleName)['Type']): Array.NonEmptyReadonlyArray<RGBA> {
         const {
             [scale]: colors,
             colors: { canvas },
@@ -317,7 +317,7 @@ class TuiTheme extends Data.Class<Style & { readonly scheme: ColorScheme; readon
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
-const decodeDepth = Schema.decodeSync(Terminal.fields.depth);
+const decodeDepth = Schema.decodeSync(ColorTerminal.fields.depth);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

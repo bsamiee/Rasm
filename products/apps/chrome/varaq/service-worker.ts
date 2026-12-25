@@ -50,7 +50,7 @@ const themeCss = ({ seed, accent }: Record<'seed' | 'accent', string>): string =
         const { fills, hairline, specular } = yield* material(scheme, { backdrops: BACKDROPS });
         const {
             fills: [veil],
-        } = yield* material(scheme, { backdrops: BACKDROPS, tints: [0], legible: ['neutral-text', 'muted'] });
+        } = yield* material(scheme, { backdrops: BACKDROPS, mixRatios: [0], legible: ['neutral-text', 'muted'] });
         const { canvas, 'accent-text': ring, 'neutral-text': text, muted } = scheme.colors;
         const colors = {
             ...Struct.pick(scheme.colors, ['accent-tint-pressed', 'muted', 'neutral-text', 'neutral-tint', 'shadow-key', 'surface']),

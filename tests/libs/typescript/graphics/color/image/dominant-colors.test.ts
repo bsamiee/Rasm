@@ -1,7 +1,7 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Color } from '@rasm/color/color';
+import { Bitmap } from '@rasm/color/image/bitmap';
 import { dominantColors } from '@rasm/color/image/dominant-colors';
-import { Raster } from '@rasm/color/image/raster';
 import { spaces } from 'colorjs.io/fn';
 import { Array, Result } from 'effect';
 
@@ -10,8 +10,8 @@ import { Array, Result } from 'effect';
 describe(dominantColors, () => {
     it('orders the colors of an image by the share of it they cover, transparent pixels counting for less', () => {
         const pixels = Uint8Array.of(20, 40, 220, 255, 220, 20, 20, 255, 220, 20, 20, 255, 20, 200, 40, 51);
-        const raster = Raster.make({ width: 2, height: 2, space: spaces.sRGB, data: pixels });
-        const colors = Result.getOrThrow(dominantColors(raster));
+        const bitmap = Bitmap.make({ width: 2, height: 2, space: spaces.sRGB, data: pixels });
+        const colors = Result.getOrThrow(dominantColors(bitmap));
         assert.deepStrictEqual(
             colors.map(({ color, share }) => [color.toHex(), share.toFixed(4)]),
             [
@@ -32,7 +32,7 @@ describe(dominantColors, () => {
             [230, 180, 90],
         ] as const;
         const noisy = colors.flatMap((color) => Array.makeBy(60 * 20, (pixel) => [...color.map((sample) => sample + (pixel % 5) - 2), 255]).flat());
-        const photograph = Raster.make({ width: 60, height: 60, space: spaces.sRGB, data: Uint8Array.from(noisy) })
+        const photograph = Bitmap.make({ width: 60, height: 60, space: spaces.sRGB, data: Uint8Array.from(noisy) })
             .arrange({ samples })
             .to(space);
         const found = Result.getOrThrow(dominantColors(photograph, { count: 5 }));
@@ -47,7 +47,7 @@ describe(dominantColors, () => {
     });
 
     it('refuses an image without a visible pixel', () => {
-        const transparent = Raster.make({ width: 1, height: 1, space: spaces.sRGB, data: Uint8Array.of(100, 100, 100, 0) });
+        const transparent = Bitmap.make({ width: 1, height: 1, space: spaces.sRGB, data: Uint8Array.of(100, 100, 100, 0) });
         assert.deepStrictEqual(dominantColors(transparent).pipe(Result.flip, Result.getOrThrow).reason, { _tag: 'Range', expected: 1, received: 0 });
     });
 });

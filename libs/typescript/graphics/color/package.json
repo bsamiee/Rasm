@@ -27,7 +27,7 @@
         "./image/lut": "./image/lut.ts",
         "./image/match-colors": "./image/match-colors.ts",
         "./image/ocio": "./image/ocio.ts",
-        "./image/raster": "./image/raster.ts",
+        "./image/bitmap": "./image/bitmap.ts",
         "./plane": "./plane.ts",
         "./spectral/pigment": "./spectral/pigment.ts",
         "./spectral/spectrum": "./spectral/spectrum.ts",

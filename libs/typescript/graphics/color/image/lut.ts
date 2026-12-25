@@ -3,7 +3,7 @@ import type { ColorSpace, PlainColorObject, RGBColorSpace } from 'colorjs.io/fn'
 import { Array, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { Color } from '#/color';
 import { ColorError } from '#/errors';
-import { Raster } from '#/image/raster';
+import { Bitmap } from '#/image/bitmap';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -76,8 +76,8 @@ class Lut extends Schema.Class<Lut, { readonly brand: unique symbol }>('Lut')({
         });
 
     apply(input: Color): Color;
-    apply(input: Raster): Raster;
-    apply(input: Color | Raster): Color | Raster {
+    apply(input: Bitmap): Bitmap;
+    apply(input: Color | Bitmap): Color | Bitmap {
         const sample = (plain: PlainColorObject): PlainColorObject => {
             const [r = 0, g = 0, b = 0] = apply(
                 this.lattice,
@@ -112,7 +112,7 @@ const digits = (value: number) => value.toFixed(8);
 
 const rangeOf = (space: ColorSpace) => Record.values(space.coords).map(({ range = [-Infinity, Infinity] }) => range);
 
-const isRaster = Schema.is(Raster);
+const isRaster = Schema.is(Bitmap);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

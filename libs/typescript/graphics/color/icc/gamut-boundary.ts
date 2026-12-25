@@ -71,11 +71,11 @@ class GamutBoundary extends Schema.Class<GamutBoundary, { readonly brand: unique
     };
 
     maxChroma(lightness: number, hue: number): number {
-        return Option.getOrElse(this.#bound(lightness, hue), () => 0);
+        return Option.getOrElse(this.#findChromaLimit(lightness, hue), () => 0);
     }
 
     cusp(hue: number): Color {
-        const { below, above } = this.#between(hue);
+        const { below, above } = this.#findNeighbors(hue);
         const [lightness, chroma] = Array.max(
             Array.map(Array.appendAll(below.boundary, above.boundary), ([level]) => [level, this.maxChroma(level, hue)] as const),
             BY_CHROMA,
@@ -85,11 +85,11 @@ class GamutBoundary extends Schema.Class<GamutBoundary, { readonly brand: unique
 
     contains(color: Color): boolean {
         const [lightness, chroma, hue] = color.components(spaces.OKLCH);
-        return Option.exists(this.#bound(lightness, hue), (bound) => chroma <= bound);
+        return Option.exists(this.#findChromaLimit(lightness, hue), (bound) => chroma <= bound);
     }
 
     volume(): number {
-        const signed = this.hues.flatMap((left, index) => {
+        const signedVolumes = this.hues.flatMap((left, index) => {
             const right = Array.getUnsafe(this.hues, (index + 1) % this.hues.length);
             const levels = Array.sort(Array.dedupe([...left.boundary, ...right.boundary].map(([lightness]) => lightness)), Number.Order);
             const edge = ({ hue, boundary }: typeof Leaf.Type) =>
@@ -99,35 +99,35 @@ class GamutBoundary extends Schema.Class<GamutBoundary, { readonly brand: unique
                 );
             return Array.zipWith(edge(left), edge(right), ([a, c], [b, d]) => determinant(a, b, d) + determinant(a, d, c));
         });
-        return Math.abs(Number.sumAll(signed)) / 6;
+        return Math.abs(Number.sumAll(signedVolumes)) / 6;
     }
 
-    #between(hue: number) {
+    #findNeighbors(hue: number) {
         const angle = constrain(hue);
-        const next = LEAVES.right(this.hues, angle);
+        const next = HUE_BISECTOR.right(this.hues, angle);
         const below = Array.getUnsafe(this.hues, (next + this.hues.length - 1) % this.hues.length);
         const above = Array.getUnsafe(this.hues, next % this.hues.length);
         return { below, above, share: Option.getOrElse(Number.divide(constrain(angle - below.hue), constrain(above.hue - below.hue)), () => 0) };
     }
 
-    #bound(lightness: number, hue: number): Option.Option<number> {
-        const { below, above, share } = this.#between(hue);
+    #findChromaLimit(lightness: number, hue: number): Option.Option<number> {
+        const { below, above, share } = this.#findNeighbors(hue);
         return Option.zipWith(chromaAt(below.boundary, lightness), chromaAt(above.boundary, lightness), (from, into) => from + (into - from) * share);
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const LEAVES = bisector(({ hue }: typeof Leaf.Type) => hue);
+const HUE_BISECTOR = bisector(({ hue }: typeof Leaf.Type) => hue);
 
-const LEVELS = bisector(([lightness]: Coordinates) => lightness);
+const LIGHTNESS_BISECTOR = bisector(([lightness]: Coordinates) => lightness);
 
 const BY_LIGHTNESS = Order.mapInput(Order.Number, ([lightness]: Coordinates) => lightness);
 
 const BY_CHROMA = Order.mapInput(Order.Number, ([, chroma]: Coordinates) => chroma);
 
 const chromaAt = (boundary: Array.NonEmptyReadonlyArray<Coordinates>, lightness: number): Option.Option<number> => {
-    const index = LEVELS.left(boundary, lightness);
+    const index = LIGHTNESS_BISECTOR.left(boundary, lightness);
     return Option.all([Array.get(boundary, Number.max(index - 1, 0)), Array.get(boundary, index)]).pipe(
         Option.filter(([[low]]) => low <= lightness),
         Option.map(([[low, from], [high, into]]) => from + (into - from) * Option.getOrElse(Number.divide(lightness - low, high - low), () => 0)),
@@ -141,10 +141,10 @@ const spanned = (hues: Array.NonEmptyReadonlyArray<number>, corners: readonly (r
     const start = first + Number.ReducerMin.combineAll(offsets);
     const width = Number.ReducerMax.combineAll(offsets) - Number.ReducerMin.combineAll(offsets);
     const from = bisectLeft(hues, constrain(start));
-    return Array.unfold(from, (at) =>
+    return Array.unfold(from, (position) =>
         Option.map(
-            Option.liftPredicate(at % hues.length, (leaf) => at < from + hues.length && constrain(Array.getUnsafe(hues, leaf) - start) <= width),
-            (leaf) => [leaf, at + 1] as const,
+            Option.liftPredicate(position % hues.length, (leaf) => position < from + hues.length && constrain(Array.getUnsafe(hues, leaf) - start) <= width),
+            (leaf) => [leaf, position + 1] as const,
         ),
     );
 };

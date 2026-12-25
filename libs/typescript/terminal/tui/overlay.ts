@@ -140,7 +140,7 @@ const trapFocus = Mount.make('@rasm/tui/Overlay/TrapFocus', { args: { id: Schema
 );
 
 const Panel = Component.provide(
-    OpenTui.component({ name: 'OverlayPanel', props: Schema.Struct({ entry: Schema.declare((value): value is Entry => Predicate.hasProperty(value, 'draw')), ground: ColorScheme.Ground, focused: Schema.Boolean }), model: Size, message: Message, reads: { ...TuiTheme.reads, ...TuiScreen.shared } }).make({
+    OpenTui.component({ name: 'OverlayPanel', props: Schema.Struct({ entry: Schema.declare((value): value is Entry => Predicate.hasProperty(value, 'draw')), ground: ColorScheme.Background, focused: Schema.Boolean }), model: Size, message: Message, reads: { ...TuiTheme.reads, ...TuiScreen.shared } }).make({
         init: () => ({ width: 0, height: 0 }),
         update: ($, message) => Message.match(message, { Measured: ({ size }) => size, Answered: ({ answer }) => $.run(answerOverlay.make({ answer })) }),
         subscriptions: ({ props }) => [UndefinedOr.map(props.entry.close, (close) => TuiKeymap.subscribe([{ on: 'dismiss', message: Message.Answered({ answer: close('escape-key') }) }], 'fallback'))],
@@ -202,7 +202,7 @@ class TuiOverlay extends Context.Service<TuiOverlay, Effect.Success<ReturnType<t
         update: ($, answered) => $.run(answerOverlay.make(Struct.pick(answered, ['answer']))),
         view: (h) => {
             const { press, stack: entries, viewport } = h.reads;
-            const { literals } = ColorScheme.Raised;
+            const { literals } = ColorScheme.ElevatedBackground;
             const top = topDialog(entries);
             const layers = entries.filter(({ kind }) => kind !== 'toast');
             const beneath = layers.filter(({ id }) => Option.exists(top, (dialog) => id < dialog.id));

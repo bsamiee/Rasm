@@ -11,7 +11,7 @@ const WHITE = Color.of(spaces.sRGB, [1, 1, 1]);
 const BLACK = Color.of(spaces.sRGB, [0, 0, 0]);
 const SAMPLE = Color.of(spaces.XYZ_D65, [0.5706, 0.4306, 0.3196]);
 
-const AVERAGE = ViewingConditions.make({ white: Color.of(spaces.XYZ_D65, [0.9505, 1, 1.0888]), adapting: 31.83, background: 0.2, surround: 0.2, glare: 0 });
+const AVERAGE = ViewingConditions.make({ white: Color.of(spaces.XYZ_D65, [0.9505, 1, 1.0888]), adaptingLuminance: 31.83, background: 0.2, surround: 0.2, glare: 0 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -66,7 +66,7 @@ describe(ViewingConditions, () => {
 
     it('changes nothing but its background when it takes another', () => {
         const discounted = ViewingConditions.make({ ...AVERAGE, glare: 0.02, discounted: true });
-        assert.deepStrictEqual(discounted.withBackground(Color.of(spaces.XYZ_D65, [0.4, 0.4, 0.4])), ViewingConditions.make({ ...discounted, adapting: 2 * discounted.adapting, background: 0.4 }));
+        assert.deepStrictEqual(discounted.withBackground(Color.of(spaces.XYZ_D65, [0.4, 0.4, 0.4])), ViewingConditions.make({ ...discounted, adaptingLuminance: 2 * discounted.adaptingLuminance, background: 0.4 }));
     });
 
     it('moves a color toward another by a visible distance', () => {

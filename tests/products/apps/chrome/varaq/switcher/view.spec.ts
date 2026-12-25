@@ -517,7 +517,7 @@ it('draws a card in the popup for each of 201 open tabs', async ({ page, extensi
                     { onEmpty: () => 0, onNonEmpty: Array.min(Number.Order) },
                 ),
                 `${selector} ink ${ink} over its rendered surface`,
-            ).toBeGreaterThanOrEqual(Color.levels.text.WCAG21);
+            ).toBeGreaterThanOrEqual(Color.contrastRequirements.text.WCAG21);
         });
     }),
 );

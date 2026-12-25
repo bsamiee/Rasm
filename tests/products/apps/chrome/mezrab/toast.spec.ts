@@ -125,13 +125,13 @@ it("paints the toast background and foreground of chrome://theme in the browser'
 
 (
     [
-        { media: { colorScheme: 'light' }, text: Color.levels.text, border: 'none' },
-        { media: { colorScheme: 'dark' }, text: Color.levels.text, border: 'none' },
-        { media: { contrast: 'more' }, text: Color.levels.body, border: 'none' },
-        { media: { forcedColors: 'active' }, text: Color.levels.text, border: 'solid' },
+        { media: { colorScheme: 'light' }, text: Color.contrastRequirements.text, border: 'none' },
+        { media: { colorScheme: 'dark' }, text: Color.contrastRequirements.text, border: 'none' },
+        { media: { contrast: 'more' }, text: Color.contrastRequirements.body, border: 'none' },
+        { media: { forcedColors: 'active' }, text: Color.contrastRequirements.text, border: 'solid' },
     ] as const
 ).forEach(({ media, text, border }) =>
-    it(`keeps its text above ${text.WCAG21}:1 and its icons and keyboard focus ring above ${Color.levels.ui.WCAG21}:1 on an opaque fill with border ${border} under ${Formatter.formatJson(media)}`, async ({ page, toast }) => {
+    it(`keeps its text above ${text.WCAG21}:1 and its icons and keyboard focus ring above ${Color.contrastRequirements.ui.WCAG21}:1 on an opaque fill with border ${border} under ${Formatter.formatJson(media)}`, async ({ page, toast }) => {
         await page.emulateMedia({ ...media, reducedMotion: 'reduce' });
         await toast.open();
         await toast.acceptShares();
@@ -152,7 +152,7 @@ it("paints the toast background and foreground of chrome://theme in the browser'
         expect(fill.alpha).toBe(1);
         expect(parseColor(foreground).contrast(fill), `text ${foreground} on fill ${background}`).toBeGreaterThanOrEqual(text.WCAG21);
         Object.entries(marks).forEach(([name, mark]) => {
-            expect(parseColor(mark).contrast(fill), `${name} ${mark} on fill ${background}`).toBeGreaterThanOrEqual(Color.levels.ui.WCAG21);
+            expect(parseColor(mark).contrast(fill), `${name} ${mark} on fill ${background}`).toBeGreaterThanOrEqual(Color.contrastRequirements.ui.WCAG21);
         });
     }),
 );

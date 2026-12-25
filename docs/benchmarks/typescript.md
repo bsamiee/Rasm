@@ -258,7 +258,7 @@ Each row names who waits, and the production change that turns it red in `wall_n
 |  [15]   | `Comparison.text`                           | Comparing two issues of a set                | Document read twice                                             |
 |  [16]   | `Comparison.pixels`                         | Same, by picture                             | Callback per sample in place of one per pixel                   |
 |  [17]   | `StructureElement.write`                    | Tagging a book                               | Parent tree rebuilt per element                                 |
-|  [18]   | `raster.to`, `lut.apply`                    | Export and grade of an image                 | Transform built per pixel                                       |
+|  [18]   | `bitmap.to`, `lut.apply`                    | Export and grade of an image                 | Transform built per pixel                                       |
 |  [19]   | `transform.apply`                           | Press conversion of an image                 | Lookup table rebuilt per call                                   |
 |  [20]   | `Lut.of`, `profile.gamut`                   | Preview of a grade, gamut warning            | Node solved twice                                               |
 |  [21]   | `dominantColors`                            | Colors of a dropped image                    | Second pass over the pixels                                     |

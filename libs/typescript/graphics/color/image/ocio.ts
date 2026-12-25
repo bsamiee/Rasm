@@ -23,7 +23,7 @@ type Reference = NonNullable<Parameters<typeof colorspace>[1]>;
 const Looks = Schema.Record(Schema.NonEmptyString, Schema.instanceOf(Lut));
 
 class Ocio extends Schema.Class<Ocio, { readonly brand: unique symbol }>('Ocio')({ yaml: Schema.String, files: Schema.Record(Schema.String, Schema.String) }) {
-    static readonly config = ({ looks, ...reference }: { readonly looks: typeof Looks.Type } & Reference): Result.Result<Ocio, ColorError> =>
+    static readonly fromLooks = ({ looks, ...reference }: { readonly looks: typeof Looks.Type } & Reference): Result.Result<Ocio, ColorError> =>
         Result.gen(function* () {
             const named = yield* Result.mapError(decodeLooks(looks), ColorError.from({ _tag: 'Domain' }, 'looks'));
             const { document, colorspaces } = yield* Result.mapError(rebase(reference), ColorError.from({ _tag: 'Codec' }, 'color-space/ocio'));
@@ -66,9 +66,9 @@ const rebase = (reference: Reference) =>
 
 const findBuiltin = Function.memoize((space: ColorSpace) => {
     const samples = Float64Array.from(RAMPS.flat());
-    const bars = colorSpace['lab-d65'].range.map(([low, high]) => conformance.tolerance * (high - low));
-    const seen = RAMPS.flatMap(([r, g, b]) => to({ space, coords: [r, g, b], alpha: 1 }, spaces.Lab_D65).coords);
-    return Array.findFirst(NATIVE, (id) => colorSpace[id]['lab-d65'](samples).every((expected, index) => Math.abs(expected - (seen[index] ?? Number.NaN)) <= (bars[index % bars.length] ?? 0)));
+    const tolerances = colorSpace['lab-d65'].range.map(([low, high]) => conformance.tolerance * (high - low));
+    const labReferences = RAMPS.flatMap(([r, g, b]) => to({ space, coords: [r, g, b], alpha: 1 }, spaces.Lab_D65).coords);
+    return Array.findFirst(NATIVE, (id) => colorSpace[id]['lab-d65'](samples).every((expected, index) => Math.abs(expected - (labReferences[index] ?? Number.NaN)) <= (tolerances[index % tolerances.length] ?? 0)));
 });
 
 const describeSpace = (document: Document, space: ColorSpace): Result.Result<{ readonly name: string; readonly entries: readonly YAMLMap[]; readonly files: readonly Written[] }, ColorError> =>

@@ -208,7 +208,7 @@ const Editor = Html.component({
                             .on('keydown', ({ key }) => (codeDraft === null ? undefined : { Enter: Message.CodeCommitted(), Escape: Message.CodeReverted() }[key]), { preventDefault: true })
                             .on('blur', Message.CodeCommitted()),
                         UndefinedOr.map(contrast, (ratio) =>
-                            decorate(h.output, 'badge', { tone: ratio >= Color.levels.text.WCAG21 ? 'success' : 'warning' })
+                            decorate(h.output, 'badge', { tone: ratio >= Color.contrastRequirements.text.WCAG21 ? 'success' : 'warning' })
                                 .attr('aria-label', `${text.contrast} ${ratio}:1`)
                                 .children(`${ratio}:1`),
                         ),

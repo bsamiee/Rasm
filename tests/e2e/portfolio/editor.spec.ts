@@ -196,7 +196,7 @@ it('turns from the entries to the profile, each focal point thumb standing at it
                 found.map(({ target }) => target),
             );
             expect(measured).not.toHaveLength(0);
-            expect(measured.filter(({ contrast }) => contrast < Color.levels.text.WCAG21)).toStrictEqual([]);
+            expect(measured.filter(({ contrast }) => contrast < Color.contrastRequirements.text.WCAG21)).toStrictEqual([]);
         }),
     );
 

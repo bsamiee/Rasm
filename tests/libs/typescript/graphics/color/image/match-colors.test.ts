@@ -1,7 +1,7 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Color } from '@rasm/color/color';
+import { Bitmap } from '@rasm/color/image/bitmap';
 import { matchColors } from '@rasm/color/image/match-colors';
-import { Raster } from '@rasm/color/image/raster';
 import { spaces } from 'colorjs.io/fn';
 import { Array, Result } from 'effect';
 import { deviations } from '#/deviations';
@@ -42,7 +42,7 @@ const COLOR_MATCHER = [
 ] as const;
 
 const picture = (pixels: readonly (readonly [number, number, number])[], hidden: readonly (readonly [number, number, number])[] = []) =>
-    Raster.make({ width: pixels.length + hidden.length, height: 1, space: spaces.OKLab, channels: Raster.Channels.cases.Straight.make({ order: ['r', 'g', 'b', 'a'] }), data: Float32Array.from([...pixels.flatMap((lab) => [...lab, 1]), ...hidden.flatMap((lab) => [...lab, 0])]) });
+    Bitmap.make({ width: pixels.length + hidden.length, height: 1, space: spaces.OKLab, channels: Bitmap.Channels.cases.Straight.make({ order: ['r', 'g', 'b', 'a'] }), data: Float32Array.from([...pixels.flatMap((lab) => [...lab, 1]), ...hidden.flatMap((lab) => [...lab, 0])]) });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

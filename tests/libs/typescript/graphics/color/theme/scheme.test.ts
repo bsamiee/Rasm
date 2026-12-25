@@ -42,7 +42,7 @@ describe(ColorScheme, () => {
         ({ hue, mode, contrast }) => {
             const scheme = Result.getOrThrow(ColorScheme.derive({ tones: { brand: Color.of(spaces.OKLCH, [0.65, 0.16, hue]) }, contrast }));
             const shown = (token: string) => Option.getOrThrow(Record.get(scheme.tokens(), token))[mode];
-            const grounds = Array.map(ColorScheme.Ground.literals, shown);
+            const grounds = Array.map(ColorScheme.Background.literals, shown);
             const surfaces = [...grounds, ...Array.cartesianWith(['neutral-tint-pressed', 'accent-tint-hover', 'brand-tint', 'brand-tint-pressed'], grounds, (tint, ground) => shown(tint).compositeOver(ground).quantize(spaces.sRGB))];
             const least = (token: string, backdrops: readonly Color[]) => Number.ReducerMin.combineAll(backdrops.map((backdrop) => shown(token).quantize(spaces.sRGB).contrast(backdrop)));
             const fills = ['brand-fill', 'brand-fill-hover', 'brand-fill-pressed'].map(shown);
@@ -88,7 +88,7 @@ describe(ColorScheme, () => {
         const high = Result.getOrThrow(ColorScheme.solve('light', { contrast: { _tag: 'High' } }));
         const { muted, canvas } = Record.map(Struct.pick(high.colors, ['muted', 'canvas']), (pair) => pair.light);
         assert.deepStrictEqual(
-            [ColorScheme.default, high].map((scheme) => Option.getOrThrow(scheme.level('muted'))),
+            [ColorScheme.default, high].map((scheme) => Option.getOrThrow(scheme.requirement('muted'))),
             [
                 { WCAG21: 4.5, APCA: 60 },
                 { WCAG21: 7, APCA: 75 },

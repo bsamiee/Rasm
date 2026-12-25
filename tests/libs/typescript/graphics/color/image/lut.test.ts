@@ -1,7 +1,7 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Color } from '@rasm/color/color';
+import { Bitmap } from '@rasm/color/image/bitmap';
 import { Lut } from '@rasm/color/image/lut';
-import { Raster } from '@rasm/color/image/raster';
 import { spaces } from 'colorjs.io/fn';
 import { Function, Result } from 'effect';
 import { vi } from 'vitest';
@@ -34,8 +34,8 @@ describe(Lut, () => {
     });
 
     it('applies its transform to every pixel of a raster', () => {
-        const raster = Raster.make({ width: 2, height: 1, space: spaces.sRGB, channels: Raster.Channels.cases.Opaque.make({}), data: Uint8Array.of(200, 100, 50, 10, 250, 30) });
-        assert.deepStrictEqual([...HALF_GREEN.apply(raster).data], [200, 50, 50, 10, 125, 30]);
+        const bitmap = Bitmap.make({ width: 2, height: 1, space: spaces.sRGB, channels: Bitmap.Channels.cases.Opaque.make({}), data: Uint8Array.of(200, 100, 50, 10, 250, 30) });
+        assert.deepStrictEqual([...HALF_GREEN.apply(bitmap).data], [200, 50, 50, 10, 125, 30]);
     });
 
     it('lists its lattice with red changing fastest, as the Adobe cube format orders it', () => {

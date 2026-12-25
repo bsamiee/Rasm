@@ -37,7 +37,7 @@ describe(AdobeSwatches, () => {
         const unnamed = bigEndian([1, 1, ...words]);
         const named = bigEndian([1, 1, ...words, 2, 1, ...words, 0, 2, 0x41, 0]);
         assert.deepStrictEqual(Schema.encodeSync(AdobeSwatches({ format: 'aco' }))(palette({ value })), named);
-        assert.deepStrictEqual(Schema.encodeSync(AdobeSwatches({ format: 'aco', named: false }))(palette({ value })), unnamed);
+        assert.deepStrictEqual(Schema.encodeSync(AdobeSwatches({ format: 'aco', hasNames: false }))(palette({ value })), unnamed);
         assert.deepStrictEqual(
             [named, named.slice(unnamed.length), unnamed].map((file) => Schema.decodeSync(AdobeSwatches())(file)),
             [palette({ value }), palette({ value }), Palette.make({ swatches: [{ name: '', value }] })],

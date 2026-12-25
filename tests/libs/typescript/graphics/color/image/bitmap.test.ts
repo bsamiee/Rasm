@@ -1,23 +1,23 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Color } from '@rasm/color/color';
-import { Raster } from '@rasm/color/image/raster';
+import { Bitmap } from '@rasm/color/image/bitmap';
 import { spaces } from 'colorjs.io/fn';
 import { Array, Option, Result } from 'effect';
 import { deviations } from '#/deviations';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-const { Opaque, Straight, Premultiplied } = Raster.Channels.cases;
+const { Opaque, Straight, Premultiplied } = Bitmap.Channels.cases;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const RGB = Opaque.make({});
 const RGBA = Straight.make({});
-const pixel = (channels: Raster['channels'], data: Raster['data'], space: Raster['space'] = spaces.sRGB) => Raster.make({ width: 1, height: 1, space, channels, data });
+const pixel = (channels: Bitmap['channels'], data: Bitmap['data'], space: Bitmap['space'] = spaces.sRGB) => Bitmap.make({ width: 1, height: 1, space, channels, data });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe(Raster, () => {
+describe(Bitmap, () => {
     it.each([
         { name: 'clamps integer', data: Uint16Array.of(65_535, 32_768, 0), expected: [65_535, 16_384, 0] },
         { name: 'keeps extended range float', data: Float32Array.of(2.5, 0.5, -0.1), expected: [5, 0.25, -0.2] },
@@ -83,7 +83,7 @@ describe(Raster, () => {
         ),
     )('converts a picture in $id to Display P3 $name as it converts each color', ({ from, mapping }) => {
         const samples = Array.makeBy(9 * 3, (position) => [...[0, 1, 2].map((channel) => (((3 * position + channel) * 7) % 11) / 10), 1 - (position % 5) / 8]).flat();
-        const raster = Raster.make({ width: 9, height: 3, space: from, data: Float32Array.from(samples) });
+        const raster = Bitmap.make({ width: 9, height: 3, space: from, data: Float32Array.from(samples) });
         const expected = raster.toPlain().flatMap((plain) => {
             const { coords, alpha } = Color.fromPlain(plain)
                 .toGamut({ space: spaces.P3, ...mapping })
@@ -103,7 +103,7 @@ describe(Raster, () => {
         { name: 'no named color space', named: {}, expected: spaces.sRGB },
         { name: 'Display P3', named: { colorSpace: 'display-p3' }, expected: spaces.P3 },
     ])('reads ImageData of $name', ({ named, expected }) => {
-        const { space, channels } = Result.getOrThrow(Raster.fromImageData({ width: 1, height: 1, data: Uint8ClampedArray.of(10, 20, 30, 255), ...named }));
+        const { space, channels } = Result.getOrThrow(Bitmap.fromImageData({ width: 1, height: 1, data: Uint8ClampedArray.of(10, 20, 30, 255), ...named }));
         assert.strictEqual(space, expected);
         assert.deepStrictEqual(channels, RGBA);
     });
@@ -112,6 +112,6 @@ describe(Raster, () => {
         { name: 'an unknown color space', input: { width: 1, height: 1, data: Uint8ClampedArray.of(1, 2, 3, 4), colorSpace: 'unknown-rgb' }, reason: 'Parse' },
         { name: 'fewer samples than its size holds', input: { width: 2, height: 2, data: Uint8ClampedArray.of(1, 2, 3, 4) }, reason: 'Codec' },
     ])('refuses ImageData of $name', ({ input, reason }) => {
-        assert.strictEqual(Raster.fromImageData(input).pipe(Result.flip, Result.getOrThrow).reason._tag, reason);
+        assert.strictEqual(Bitmap.fromImageData(input).pipe(Result.flip, Result.getOrThrow).reason._tag, reason);
     });
 });

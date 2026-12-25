@@ -20,7 +20,7 @@ const LEVELS = Array.prepend(
 
 const Depth = Schema.TaggedUnion({ Indexed: { bits: Schema.Literals([4, 8]) }, Direct: { bits: Schema.Literal(24) } });
 
-class Terminal extends Schema.Class<Terminal, { readonly brand: unique symbol }>('Terminal')({
+class ColorTerminal extends Schema.Class<ColorTerminal, { readonly brand: unique symbol }>('ColorTerminal')({
     depth: Schema.Union([Depth.cases.Indexed.fields.bits, Depth.cases.Direct.fields.bits]).pipe(
         Schema.decodeTo(Depth, { decode: SchemaGetter.transform((bits) => (bits === Depth.cases.Direct.fields.bits.literal ? Depth.cases.Direct.make({ bits }) : Depth.cases.Indexed.make({ bits }))), encode: SchemaGetter.transform(({ bits }) => bits) }),
     ),
@@ -41,18 +41,18 @@ class Terminal extends Schema.Class<Terminal, { readonly brand: unique symbol }>
     );
 
     get palette(): Array.NonEmptyReadonlyArray<Color> {
-        return Array.map(Terminal.#xterm, (fallback, index) => Option.getOrElse(this.reported[index] ?? Option.none(), () => fallback));
+        return Array.map(ColorTerminal.#xterm, (fallback, index) => Option.getOrElse(this.reported[index] ?? Option.none(), () => fallback));
     }
 
-    quantize(color: Color, { background, level = {}, separation }: Omit<NonNullable<Parameters<Color['nearest']>[1]>, 'method'> = {}) {
+    quantize(color: Color, { background, requirement = {}, separation }: Omit<NonNullable<Parameters<Color['nearest']>[1]>, 'method'> = {}) {
         const shown = color.compositeOver(background).toGamut({ space: spaces.sRGB });
         const direct = Option.fromUndefinedOr(background).pipe(
-            Option.filter((backdrop) => shown.margin([backdrop], { level }) < 1),
-            Option.match({ onNone: () => shown, onSome: (backdrop) => Result.getOrElse(shown.withContrast([backdrop], { level }), ({ closest = shown }) => closest).toGamut({ space: spaces.sRGB }) }),
+            Option.filter((backdrop) => shown.margin([backdrop], { requirement }) < 1),
+            Option.match({ onNone: () => shown, onSome: (backdrop) => Result.getOrElse(shown.withContrast([backdrop], { requirement }), ({ closest = shown }) => closest).toGamut({ space: spaces.sRGB }) }),
         );
         return Depth.match(this.depth, {
             Indexed: ({ bits }) => {
-                const [fallbacks] = Array.splitAtNonEmpty(Terminal.#xterm, 2 ** bits);
+                const [fallbacks] = Array.splitAtNonEmpty(ColorTerminal.#xterm, 2 ** bits);
                 const prefix = Array.map(fallbacks, (fallback, index) => {
                     const reported = this.reported[index] ?? Option.none();
                     return { color: Option.getOrElse(reported, () => fallback), index, known: index >= SYSTEM.length || Option.isSome(reported) };
@@ -62,16 +62,16 @@ class Terminal extends Schema.Class<Terminal, { readonly brand: unique symbol }>
                 const nearest = Array.headNonEmpty(
                     direct.nearest(
                         Array.map(candidates, (candidate) => candidate.color),
-                        { method: 'OK', background, level, separation },
+                        { method: 'OK', background, requirement, separation },
                     ),
                 );
-                return Terminal.Code.cases.Indexed.make({ index: Array.getUnsafe(candidates, nearest.index).index, color: nearest.color });
+                return ColorTerminal.Code.cases.Indexed.make({ index: Array.getUnsafe(candidates, nearest.index).index, color: nearest.color });
             },
-            Direct: () => Terminal.Code.cases.Direct.make({ color: direct }),
+            Direct: () => ColorTerminal.Code.cases.Direct.make({ color: direct }),
         });
     }
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { Terminal };
+export { ColorTerminal };
