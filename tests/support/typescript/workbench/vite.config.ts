@@ -4,10 +4,24 @@ import { checks } from '@rasm/vite/checks';
 import { readySignal } from '@rasm/vite/ready-signal';
 import { Theme } from '@rasm/web-ui/theme';
 import { ThemePlugin } from '@rasm/web-ui/theme.node';
-import { defineConfig, type PluginOption } from 'vite';
+import { defineConfig, type Plugin, type PluginOption } from 'vite';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const devTools: PluginOption = DevToolsVite.plugin({ dispatch: true, port: 4775, workbench: { cases: '/../../../libs/typescript/web/**/*.cases.ts', setup: [fileURLToPath(import.meta.resolve('#/root-attributes')), 'virtual:@rasm/web-ui/theme.css', '@rasm/web-ui/styles/index.css'] } });
 
-export default defineConfig({ plugins: [checks(), ThemePlugin(Theme.default), devTools, readySignal()], optimizeDeps: { include: ['@effect/ui-devtools', 'effect/ui/html', 'effect/ui/testing'] }, server: { port: 5174 } });
+const home: Plugin = {
+    name: 'workbench-home',
+    configureServer: ({ middlewares }) => {
+        middlewares.use(({ url = '/' }, response, next) => {
+            const answer = /^\/(?:\?|$)/v.test(url)
+                ? () => {
+                      response.writeHead(302, { location: url.replace('/', '/__workbench/') }).end();
+                  }
+                : next;
+            answer();
+        });
+    },
+};
+
+export default defineConfig({ plugins: [checks(), home, ThemePlugin(Theme.default), devTools, readySignal()], optimizeDeps: { include: ['@effect/ui-devtools', 'effect/ui/html', 'effect/ui/testing'] }, server: { port: 5174 } });
