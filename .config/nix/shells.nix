@@ -482,10 +482,6 @@
           project.name = "rasm";
           sandbox.environment = "rasm";
           sync.history = "full";
-          build.output_dirs = [
-            ".artifacts"
-            ".cache/.build"
-          ];
           run = {
             pass_env = [
               "CI"
