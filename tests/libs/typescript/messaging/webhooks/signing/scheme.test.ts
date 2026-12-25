@@ -1,7 +1,7 @@
 import { layer } from '@effect/platform-node/NodeCrypto';
 import { assert, it } from '@effect/vitest';
 import { assertInstanceOf, assertSome } from '@effect/vitest/utils';
-import { HttpSecurityError } from '@rasm/http/errors';
+import { HttpError } from '@rasm/http/errors';
 import { Egress } from '@rasm/http/policy/egress';
 import { Endpoint } from '@rasm/webhooks/endpoint';
 import { Receiver } from '@rasm/webhooks/receiver';
@@ -118,7 +118,7 @@ it.effect.each([
                 bad.pipe(
                     verify,
                     Effect.flip,
-                    Effect.map((error) => (error._tag === 'HttpSecurityError' ? error.reason._tag : error._tag)),
+                    Effect.map((error) => (error._tag === 'HttpError' ? error.reason._tag : error._tag)),
                 ),
         );
         assert.deepStrictEqual(failures, ['Mismatch', 'Mismatch', 'Mismatch', 'Mismatch', 'Unsigned']);
@@ -140,7 +140,7 @@ it.effect.each([
         yield* Duration.seconds(standardAt).pipe(Duration.toMillis, TestClock.setTime);
         const signed = yield* Scheme.standard.sign([key], postBytes(encoder.encode(standardBody)), { nonce: standardId });
         const failure = yield* Effect.flip(Scheme.standard.verify([key], HttpServerRequest.fromClientRequest(change(signed)), tolerance));
-        assertInstanceOf(failure, HttpSecurityError);
+        assertInstanceOf(failure, HttpError);
         assert.deepStrictEqual([failure.reason._tag, failure.subject], [reason, subject]);
     }, Effect.provide(layer)),
 );
@@ -195,7 +195,7 @@ it.effect(
         const marked = yield* Scheme.standard.sign([key], postBytes(Bytes.concat([encoder.encode('\uFEFF'), plain])), { nonce: standardId });
         yield* Scheme.standard.verify([key], HttpServerRequest.fromClientRequest(marked), tolerance);
         const stripped = yield* marked.pipe(HttpClientRequest.bodyUint8Array(plain, 'application/json'), HttpServerRequest.fromClientRequest, (req) => Scheme.standard.verify([key], req, tolerance), Effect.flip);
-        assertInstanceOf(stripped, HttpSecurityError);
+        assertInstanceOf(stripped, HttpError);
         assert.strictEqual(stripped.reason._tag, 'Mismatch');
     }, Effect.provide(layer)),
 );
@@ -237,7 +237,7 @@ it.effect.each([
         assert.include(ours.headers, headers);
         yield* scheme.verify([key], HttpServerRequest.fromClientRequest(reference), tolerance);
         const changed = yield* reference.pipe(HttpClientRequest.bodyUint8Array(encoder.encode('{"fixture":"changed"}'), 'application/json'), HttpServerRequest.fromClientRequest, (req) => scheme.verify([key], req, tolerance), Effect.flip);
-        assertInstanceOf(changed, HttpSecurityError);
+        assertInstanceOf(changed, HttpError);
         assert.strictEqual(changed.reason._tag, 'Mismatch');
     }, Effect.provide(layer)),
 );
@@ -280,7 +280,7 @@ it.effect(
         const reference = HttpClientRequest.setHeaders(body, headers);
         yield* Scheme.discord.verify([verifyingKey], HttpServerRequest.fromClientRequest(reference), tolerance);
         const changed = yield* reference.pipe(HttpClientRequest.bodyUint8Array(encoder.encode('{"fixture":"changed"}'), 'application/json'), HttpServerRequest.fromClientRequest, (req) => Scheme.discord.verify([verifyingKey], req, tolerance), Effect.flip);
-        assertInstanceOf(changed, HttpSecurityError);
+        assertInstanceOf(changed, HttpError);
         assert.strictEqual(changed.reason._tag, 'Mismatch');
     }, Effect.provide(layer)),
 );
@@ -297,7 +297,7 @@ it.effect.each([
         assert.include((yield* scheme.sign([key], body, { nonce: providerId })).headers, headers);
         yield* body.pipe(HttpClientRequest.setHeaders(headers), HttpServerRequest.fromClientRequest, (req) => scheme.verify([key], req, tolerance));
         const unsigned = yield* Effect.flip(scheme.verify([key], HttpServerRequest.fromClientRequest(body), tolerance));
-        assertInstanceOf(unsigned, HttpSecurityError);
+        assertInstanceOf(unsigned, HttpError);
         assert.strictEqual(unsigned.reason._tag, 'Unsigned');
     }, Effect.provide(layer)),
 );
@@ -324,7 +324,7 @@ it.effect.each([
     Effect.fnUntraced(function* ({ request, reason }) {
         const key = yield* Scheme.bearer.loadKey(Redacted.make('bearer-fixture-token'));
         const failure = yield* Effect.flip(Scheme.bearer.verify([key], HttpServerRequest.fromClientRequest(request(postBytes(providerBody))), tolerance));
-        assertInstanceOf(failure, HttpSecurityError);
+        assertInstanceOf(failure, HttpError);
         assert.strictEqual(failure.reason._tag, reason);
     }, Effect.provide(layer)),
 );
@@ -371,7 +371,7 @@ it.effect.each([
     'refuses $label as $reason',
     Effect.fnUntraced(function* ({ headers, reason }) {
         const failure = yield* Effect.flip(Scheme.standard.verifyChallenge([Redacted.make(standardSecret)], 'c', headers));
-        assertInstanceOf(failure, HttpSecurityError);
+        assertInstanceOf(failure, HttpError);
         assert.deepStrictEqual([failure.reason._tag, failure.subject], [reason, 'webhook-challenge-response']);
     }, Effect.provide(layer)),
 );

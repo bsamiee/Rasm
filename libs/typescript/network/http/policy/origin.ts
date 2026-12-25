@@ -1,7 +1,7 @@
 import { Effect, Option, Record, Result, Schema, String } from 'effect';
 import { Headers, HttpMethod, HttpMiddleware, HttpServerRequest, Url } from 'effect/http';
 import { defaultField } from '#/default-field';
-import { HttpSecurityError } from '#/errors';
+import { HttpError } from '#/errors';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,21 +20,21 @@ class OriginPolicy extends Schema.Class<OriginPolicy, { readonly brand: unique s
 
     readonly #hosts: ReadonlySet<string> = new Set(this.hosts);
 
-    checkCrossOrigin(): Effect.Effect<void, HttpSecurityError, HttpServerRequest.HttpServerRequest> {
+    checkCrossOrigin(): Effect.Effect<void, HttpError, HttpServerRequest.HttpServerRequest> {
         return Effect.flatMap(metadata, ({ method, target, origin, parsed, 'sec-fetch-site': site }) =>
             (HttpMethod.isHttpMethod(method) && this.safeMethods.includes(method)) || Option.exists(parsed, (value) => this.#trusted.has(value)) || Option.match(site, { onSome: (value) => this.#sites[value], onNone: () => !Option.exists(parsed, (value) => value !== target) })
                 ? Effect.void
-                : HttpSecurityError.of({ _tag: 'Origin', ...Record.getSomes({ origin, site }) }, target),
+                : HttpError.of({ _tag: 'Origin', ...Record.getSomes({ origin, site }) }, target),
         );
     }
 
-    checkUpgrade(): Effect.Effect<void, HttpSecurityError, HttpServerRequest.HttpServerRequest> {
-        return Effect.flatMap(metadata, ({ target, origin, parsed }) => (Option.exists(parsed, (value) => this.#trusted.has(value) || value === target) ? Effect.void : HttpSecurityError.of({ _tag: 'Origin', ...Record.getSomes({ origin }) }, target)));
+    checkUpgrade(): Effect.Effect<void, HttpError, HttpServerRequest.HttpServerRequest> {
+        return Effect.flatMap(metadata, ({ target, origin, parsed }) => (Option.exists(parsed, (value) => this.#trusted.has(value) || value === target) ? Effect.void : HttpError.of({ _tag: 'Origin', ...Record.getSomes({ origin }) }, target)));
     }
 
-    checkAuthority(): Effect.Effect<void, HttpSecurityError, HttpServerRequest.HttpServerRequest> {
+    checkAuthority(): Effect.Effect<void, HttpError, HttpServerRequest.HttpServerRequest> {
         return HttpServerRequest.HttpServerRequest.use((request) =>
-            this.hosts === undefined || Option.exists(HttpServerRequest.toURL(request), ({ host, hostname }) => this.#hosts.has(host) || this.#hosts.has(hostname)) ? Effect.void : HttpSecurityError.of({ _tag: 'Authority', ...Record.getSomes({ authority: Headers.get(request.headers, 'host') }) }, request.originalUrl),
+            this.hosts === undefined || Option.exists(HttpServerRequest.toURL(request), ({ host, hostname }) => this.#hosts.has(host) || this.#hosts.has(hostname)) ? Effect.void : HttpError.of({ _tag: 'Authority', ...Record.getSomes({ authority: Headers.get(request.headers, 'host') }) }, request.originalUrl),
         );
     }
 
@@ -60,7 +60,7 @@ const metadata = Effect.gen(function* () {
         Option.getOrElse(() => request.originalUrl),
         canonical,
     );
-    const decoded = yield* HttpServerRequest.schemaHeaders(FetchMetadata).pipe(Effect.mapError((cause) => HttpSecurityError.of({ _tag: 'Origin' }, target, cause)));
+    const decoded = yield* HttpServerRequest.schemaHeaders(FetchMetadata).pipe(Effect.mapError((cause) => HttpError.of({ _tag: 'Origin' }, target, cause)));
     return { method: request.method, target, ...decoded, parsed: Option.map(decoded.origin, canonical) };
 });
 

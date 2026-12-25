@@ -1,12 +1,12 @@
 import { assert, it } from '@effect/vitest';
-import type { HttpSecurityError } from '@rasm/http/errors';
+import type { HttpError } from '@rasm/http/errors';
 import { OriginPolicy } from '@rasm/http/policy/origin';
 import { Effect, Function, type Record } from 'effect';
 import { HttpEffect, HttpServerRequest, HttpServerResponse } from 'effect/http';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const refusal = (check: Effect.Effect<void, HttpSecurityError, HttpServerRequest.HttpServerRequest>, { method = 'GET', headers }: { readonly method?: string; readonly headers: Record.ReadonlyRecord<string, string> }) =>
+const refusal = (check: Effect.Effect<void, HttpError, HttpServerRequest.HttpServerRequest>, { method = 'GET', headers }: { readonly method?: string; readonly headers: Record.ReadonlyRecord<string, string> }) =>
     check.pipe(Effect.match({ onFailure: ({ reason }) => reason, onSuccess: Function.constUndefined }), Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(new Request('https://app.example/submit', { method, headers: { host: 'app.example', ...headers } }))));
 
 // --- [TESTS] ---------------------------------------------------------------------------

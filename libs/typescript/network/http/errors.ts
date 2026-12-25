@@ -5,8 +5,8 @@ import { problem } from '#/message/problem';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-class HttpSecurityError extends ReasonError.tagged<HttpSecurityError>()(
-    'HttpSecurityError',
+class HttpError extends ReasonError.tagged<HttpError>()(
+    'HttpError',
     {
         Protocol: { protocol: Schema.String },
         Credentials: {},
@@ -34,22 +34,22 @@ class HttpSecurityError extends ReasonError.tagged<HttpSecurityError>()(
         Stale: 'Unauthorized',
         Origin: 'Forbidden',
         Authority: 'Forbidden',
-    } as const satisfies Record<HttpSecurityError['reason']['_tag'], HttpStatus.Literal>;
+    } as const satisfies Record<HttpError['reason']['_tag'], HttpStatus.Literal>;
 
     static readonly rejectStale = (subject: string, tolerance: Duration.Duration, { issued, expires = Option.none() }: { readonly issued: Option.Option<DateTime.Utc>; readonly expires?: Option.Option<DateTime.Utc> }) =>
         Effect.flatMap(DateTime.now, (now) =>
             Array.findFirst([...Option.toArray(issued).map((at) => at.pipe(DateTime.distance(now), Duration.abs)), ...Option.toArray(expires).map(DateTime.distance(now))], Duration.isGreaterThan(tolerance)).pipe(
-                Option.map((skew) => HttpSecurityError.of({ _tag: 'Stale', skew }, subject)),
+                Option.map((skew) => HttpError.of({ _tag: 'Stale', skew }, subject)),
                 Effect.transposeOption,
                 Effect.asVoid,
             ),
         );
 
     [HttpServerRespondable.symbol]() {
-        return Effect.succeed(problem(HttpSecurityError.#statuses[this.reason._tag]));
+        return Effect.succeed(problem(HttpError.#statuses[this.reason._tag]));
     }
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { HttpSecurityError };
+export { HttpError };

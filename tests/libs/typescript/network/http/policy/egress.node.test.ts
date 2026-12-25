@@ -1,7 +1,7 @@
 import { layerTest } from '@effect/platform-node/NodeHttpServer';
 import { assert, it } from '@effect/vitest';
 import { assertInstanceOf, assertTrue } from '@effect/vitest/utils';
-import { HttpSecurityError } from '@rasm/http/errors';
+import { HttpError } from '@rasm/http/errors';
 import { Egress } from '@rasm/http/policy/egress';
 import { NodeEgress } from '@rasm/http/policy/egress.node';
 import { Effect, Layer, Number, Ref, Tuple } from 'effect';
@@ -25,7 +25,7 @@ it.live(
 
         assert.strictEqual((yield* get).status, 204);
         const refused = yield* Effect.flip(get);
-        assertInstanceOf(refused.reason.cause, HttpSecurityError);
+        assertInstanceOf(refused.reason.cause, HttpError);
         assert.deepStrictEqual(refused.reason.cause.reason, { _tag: 'Address', address: '127.0.0.2' });
         assert.strictEqual(yield* Ref.get(requests), 1);
     }, Effect.provide(layerTest)),

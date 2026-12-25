@@ -37,7 +37,7 @@ it.effect(
             const pair = yield* Signature.Signature.use((signer) => signer.generateKeyPair(Signature.ed25519));
             const handler = yield* Discord.interactionsHandler({ publicKey: pair.publicKey });
             const heartbeat = HttpClientRequest.post('https://bot.example/interactions').pipe(HttpClientRequest.bodyJsonUnsafe({ type: 1 }));
-            const unsigned = yield* handler.pipe(Effect.catchTag('HttpSecurityError', HttpServerRespondable.toResponse), Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromClientRequest(heartbeat)));
+            const unsigned = yield* handler.pipe(Effect.catchTag('HttpError', HttpServerRespondable.toResponse), Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromClientRequest(heartbeat)));
             assert.strictEqual(unsigned.status, 401);
             const request = yield* signedInteraction(pair.privateKey, { type: 1 });
             const response = yield* handler.pipe(Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromClientRequest(request)));

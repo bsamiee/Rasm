@@ -124,7 +124,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
     static readonly #middleware = <E extends HttpApiError.Unauthorized | HttpApiError.Forbidden | HttpApiError.ServiceUnavailable>(requirement: Effect.Effect<typeof CurrentUser.Service, E, Identity | HttpServerRequest.HttpServerRequest>) =>
         Identity.useSync((identity) => {
             const resolve = origins.checkCrossOrigin().pipe(
-                Effect.catchTag('HttpSecurityError', () => HttpApiError.Forbidden.make()),
+                Effect.catchTag('HttpError', () => HttpApiError.Forbidden.make()),
                 Effect.andThen(requirement),
                 Effect.provideService(Identity, identity),
             );

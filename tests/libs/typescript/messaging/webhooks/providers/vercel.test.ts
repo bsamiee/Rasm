@@ -1,7 +1,7 @@
 import { layer } from '@effect/platform-node/NodeCrypto';
 import { assert, it } from '@effect/vitest';
 import { assertInstanceOf, assertSome } from '@effect/vitest/utils';
-import { HttpSecurityError } from '@rasm/http/errors';
+import { HttpError } from '@rasm/http/errors';
 import { Vercel } from '@rasm/webhooks/providers/vercel';
 import { Receiver } from '@rasm/webhooks/receiver';
 import { DateTime, Effect, Redacted } from 'effect';
@@ -31,7 +31,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         yield* TestClock.setTime(1_700_000_301_000);
         const failure = yield* Effect.flip((yield* receiving).verify(HttpServerRequest.fromClientRequest(signed)));
-        assertInstanceOf(failure, HttpSecurityError);
+        assertInstanceOf(failure, HttpError);
         assert.strictEqual(failure.reason._tag, 'Stale');
     }, Effect.provide(layer)),
 );

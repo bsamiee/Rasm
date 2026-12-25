@@ -1,4 +1,4 @@
-import { HttpSecurityError } from '@rasm/http/errors';
+import { HttpError } from '@rasm/http/errors';
 import { bodyBytes } from '@rasm/http/message/body-bytes';
 import { Array, Bytes, Cause, Data, DateTime, type Duration, Effect, Function, Match, Option, Predicate, Record, Redacted, Result, Schema, SchemaTransformation, String, Struct, UndefinedOr } from 'effect';
 import { CryptoError, Digest, Mac, SecureRandom, Signature } from 'effect/crypto';
@@ -200,7 +200,7 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
                 Option.fromUndefinedOr(this.queryParam).pipe(
                     Option.flatMapNullishOr((name) => url?.searchParams.get(name)),
                     Option.filter(String.isNonEmpty),
-                    Result.fromOption(() => HttpSecurityError.of({ _tag: 'Unsigned' }, this.signatureHeader)),
+                    Result.fromOption(() => HttpError.of({ _tag: 'Unsigned' }, this.signatureHeader)),
                     Result.map((token) => ({ id: Option.none<string>(), timestamp: Option.none<DateTime.Utc>(), content: body, signatures: [{ label: '', bytes: encoder.encode(token) }], queryAuth: true })),
                 ),
             onSome: (signed) =>
@@ -209,14 +209,14 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
                     const id = yield* Result.transposeMapOption(this.#signedId, ({ header }) =>
                         Headers.get(headers, header).pipe(
                             Option.filter(String.isNonEmpty),
-                            Result.fromOption(() => HttpSecurityError.of({ _tag: 'Unsigned' }, header)),
+                            Result.fromOption(() => HttpError.of({ _tag: 'Unsigned' }, header)),
                         ),
                     );
                     const stamp = yield* Result.transposeMapOption(Option.fromUndefinedOr(this.timestamp), (field) => {
                         const { subject, value } = Scheme.Timestamp.$match(field, { Header: ({ name }) => ({ subject: name, value: Headers.get(headers, name) }), Entry: ({ name }) => ({ subject: this.signatureHeader, value: Option.fromUndefinedOr(entries.findLast(({ label }) => label === name)?.value) }) });
                         return value.pipe(
-                            Result.fromOption(() => HttpSecurityError.of({ _tag: 'Unsigned' }, subject)),
-                            Result.flatMap((raw) => Result.mapBoth(decodeEpochSeconds(raw), { onSuccess: (at) => ({ raw, at }), onFailure: () => HttpSecurityError.of({ _tag: 'Unsigned' }, subject) })),
+                            Result.fromOption(() => HttpError.of({ _tag: 'Unsigned' }, subject)),
+                            Result.flatMap((raw) => Result.mapBoth(decodeEpochSeconds(raw), { onSuccess: (at) => ({ raw, at }), onFailure: () => HttpError.of({ _tag: 'Unsigned' }, subject) })),
                         );
                     });
                     const signatures = Array.filterMap(entries, ({ label, value }) => (Option.contains(this.#entryStamp, label) || !String.isNonEmpty(value) ? Result.failVoid : Result.mapBoth(this.encoding.decode(value), { onSuccess: (bytes) => ({ label, bytes }), onFailure: Function.constVoid })));
@@ -260,8 +260,8 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
             const body = yield* request.arrayBuffer;
             const parsed = yield* Effect.fromResult(this.parse(request.headers, new Uint8Array(body), Option.getOrUndefined(HttpServerRequest.toURL(request))));
             const candidates = Array.cartesian(keys, parsed.signatures).filter(([key, { label }]) => label === key.label);
-            yield* Effect.findFirst(candidates, ([key, { bytes }]) => key.verify(bytes, parsed.content)).pipe(Effect.flatMap(Effect.fromOption(() => HttpSecurityError.of({ _tag: 'Mismatch' }, this.signatureHeader))));
-            yield* HttpSecurityError.rejectStale(this.signatureHeader, tolerance, { issued: parsed.timestamp });
+            yield* Effect.findFirst(candidates, ([key, { bytes }]) => key.verify(bytes, parsed.content)).pipe(Effect.flatMap(Effect.fromOption(() => HttpError.of({ _tag: 'Mismatch' }, this.signatureHeader))));
+            yield* HttpError.rejectStale(this.signatureHeader, tolerance, { issued: parsed.timestamp });
             return { parameters: { nonce: Option.getOrUndefined(parsed.id) }, queryAuth: parsed.queryAuth };
         });
     }
@@ -275,7 +275,7 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
         );
     }
 
-    verifyChallengeKeys(keys: Array.NonEmptyReadonlyArray<Key>, challenge: string): Effect.Effect<(response: Headers.Headers) => Effect.Effect<void, HttpSecurityError>, CryptoError.CryptoError | Cause.IllegalArgumentError> {
+    verifyChallengeKeys(keys: Array.NonEmptyReadonlyArray<Key>, challenge: string): Effect.Effect<(response: Headers.Headers) => Effect.Effect<void, HttpError>, CryptoError.CryptoError | Cause.IllegalArgumentError> {
         return Effect.gen({ self: this }, function* () {
             const label = yield* Effect.fromOption(Option.fromUndefinedOr(this.challenge), () => unsupportedChallenge(this.signatureHeader));
             const challengers = yield* Array.match(keys.map(Struct.get('challenge')).filter(Predicate.isNotUndefined), { onEmpty: () => missingChallenger(this.signatureHeader), onNonEmpty: Effect.succeed });
@@ -283,10 +283,10 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
             return (response: Headers.Headers) =>
                 Headers.get(response, 'webhook-challenge-response').pipe(
                     Option.filter(String.isNonEmpty),
-                    Effect.fromOption(() => HttpSecurityError.of({ _tag: 'Unsigned' }, 'webhook-challenge-response')),
+                    Effect.fromOption(() => HttpError.of({ _tag: 'Unsigned' }, 'webhook-challenge-response')),
                     Effect.filterOrFail(
                         (header) => expected.some((candidate) => Mac.timingSafeEqual(encoder.encode(header), encoder.encode(candidate))),
-                        () => HttpSecurityError.of({ _tag: 'Mismatch' }, 'webhook-challenge-response'),
+                        () => HttpError.of({ _tag: 'Mismatch' }, 'webhook-challenge-response'),
                     ),
                     Effect.asVoid,
                 );
@@ -300,7 +300,7 @@ class Scheme<out ESecret = EncodingError.EncodingError, out R = Mac.Mac | Signat
             : Effect.flatMap(this.loadKey(secret), (loaded): Effect.Effect<string, CryptoError.CryptoError | Cause.IllegalArgumentError> => (loaded.challenge === undefined ? missingChallenger(this.signatureHeader) : loaded.challenge(label, challenge)));
     }
 
-    verifyChallenge(secrets: Array.NonEmptyReadonlyArray<K>, challenge: string, response: Headers.Headers): Effect.Effect<void, ESecret | CryptoError.CryptoError | Cause.IllegalArgumentError | HttpSecurityError, R | Mac.Mac> {
+    verifyChallenge(secrets: Array.NonEmptyReadonlyArray<K>, challenge: string, response: Headers.Headers): Effect.Effect<void, ESecret | CryptoError.CryptoError | Cause.IllegalArgumentError | HttpError, R | Mac.Mac> {
         return Effect.forEach(secrets, (secret) => this.loadKey(secret)).pipe(
             Effect.flatMap((keys) => this.verifyChallengeKeys(keys, challenge)),
             Effect.flatMap((check) => check(response)),

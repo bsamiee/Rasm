@@ -1,7 +1,7 @@
 import { layerTest } from '@effect/platform-node/NodeHttpServer';
 import { assert, it } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
-import { HttpSecurityError } from '@rasm/http/errors';
+import { HttpError } from '@rasm/http/errors';
 import { Egress } from '@rasm/http/policy/egress';
 import { Effect, Layer, Result, Schema } from 'effect';
 import { HttpClient, HttpClientResponse, HttpRouter, HttpServerResponse } from 'effect/http';
@@ -61,7 +61,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const http = HttpClient.make((request, { hostname }) => (hostname === 'hooks.example.com' ? Effect.succeed(HttpClientResponse.fromWeb(request, Response.redirect('https://127.0.0.1/secret'))) : Effect.die(hostname)));
         const refused = yield* Effect.flip(Egress.make({ redirects: 1 }).client(http).get('https://hooks.example.com/in'));
-        assertInstanceOf(refused.reason.cause, HttpSecurityError);
+        assertInstanceOf(refused.reason.cause, HttpError);
         assert.deepStrictEqual(refused.reason.cause.reason, { _tag: 'Address', address: '127.0.0.1' });
     }),
 );
@@ -71,7 +71,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const http = HttpClient.make((request) => Effect.succeed(HttpClientResponse.fromWeb(request, Object.defineProperty(new Response(), 'url', { value: 'https://evil.example/in' }))));
         const refused = yield* Effect.flip(Egress.publicOnly.client(http).get('https://hooks.example.com/in'));
-        assertInstanceOf(refused.reason.cause, HttpSecurityError);
+        assertInstanceOf(refused.reason.cause, HttpError);
         assert.deepStrictEqual(refused.reason.cause.reason, { _tag: 'Redirect', location: 'https://evil.example/in' });
     }),
 );

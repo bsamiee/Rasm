@@ -1,7 +1,7 @@
 import { layer } from '@effect/platform-node/NodeCrypto';
 import { assert, it } from '@effect/vitest';
 import { assertInstanceOf, assertSome } from '@effect/vitest/utils';
-import { HttpSecurityError } from '@rasm/http/errors';
+import { HttpError } from '@rasm/http/errors';
 import { TwilioSignature } from '@rasm/webhooks/signing/twilio';
 import { Effect, Redacted } from 'effect';
 import { Mac } from 'effect/crypto';
@@ -66,7 +66,7 @@ it.effect.each([
     Effect.fnUntraced(function* ({ request, reason, subject }) {
         const key = yield* TwilioSignature.sha1.loadKey(Redacted.make(twilioSecret));
         const failure = yield* Effect.flip(TwilioSignature.sha1.verify([key], HttpServerRequest.fromClientRequest(request)));
-        assertInstanceOf(failure, HttpSecurityError);
+        assertInstanceOf(failure, HttpError);
         assert.deepStrictEqual([failure.reason._tag, failure.subject], [reason, subject]);
     }, Effect.provide(layer)),
 );
@@ -95,10 +95,10 @@ it.effect.each([
         assertSome(Headers.get((yield* protocol.sign([key], request)).headers, 'x-twilio-signature'), signature);
         yield* protocol.verify([key], HttpServerRequest.fromClientRequest(reference));
         const changed = yield* reference.pipe(HttpClientRequest.bodyUint8Array(encoder.encode('{"other":1}'), 'application/json'), HttpServerRequest.fromClientRequest, (req) => protocol.verify([key], req), Effect.flip);
-        assertInstanceOf(changed, HttpSecurityError);
+        assertInstanceOf(changed, HttpError);
         assert.deepStrictEqual([changed.reason._tag, changed.subject], ['Mismatch', 'bodySHA256']);
         const unsigned = yield* Effect.flip(protocol.verify([key], HttpServerRequest.fromClientRequest(request)));
-        assertInstanceOf(unsigned, HttpSecurityError);
+        assertInstanceOf(unsigned, HttpError);
         assert.deepStrictEqual([unsigned.reason._tag, unsigned.subject], ['Unsigned', 'x-twilio-signature']);
     }, Effect.provide(layer)),
 );

@@ -1,5 +1,5 @@
 import { assert, it } from '@effect/vitest';
-import { HttpSecurityError } from '@rasm/http/errors';
+import { HttpError } from '@rasm/http/errors';
 import { Array, DateTime, Duration, Effect, ErrorReporter, Function, MutableRef, Option } from 'effect';
 import { HttpEffect } from 'effect/http';
 
@@ -17,7 +17,7 @@ it.effect.each([
 ] as const)(
     'rejectStale allows 30 seconds of skew for issued $issued and expires $expires seconds from now and answers $reason',
     Effect.fnUntraced(function* ({ issued, expires, reason }) {
-        const rejected = yield* HttpSecurityError.rejectStale('signature', Duration.seconds(30), { issued: Option.map(issued, DateTime.fromEpochSeconds), expires: Option.map(expires, DateTime.fromEpochSeconds) }).pipe(Effect.match({ onFailure: (error) => error.reason, onSuccess: Function.constUndefined }));
+        const rejected = yield* HttpError.rejectStale('signature', Duration.seconds(30), { issued: Option.map(issued, DateTime.fromEpochSeconds), expires: Option.map(expires, DateTime.fromEpochSeconds) }).pipe(Effect.match({ onFailure: (error) => error.reason, onSuccess: Function.constUndefined }));
         assert.deepStrictEqual(rejected, reason);
     }),
 );
@@ -32,7 +32,7 @@ it.effect.each([
         const reporter = ErrorReporter.make(({ error }) => {
             MutableRef.update(reported, Array.append(error));
         });
-        const refused = HttpSecurityError.of(reason, 'https://app.example');
+        const refused = HttpError.of(reason, 'https://app.example');
         const services = yield* Effect.context<never>().pipe(Effect.provide(ErrorReporter.layer([reporter])));
         const handle = refused.pipe(Effect.fail, HttpEffect.toWebHandlerWith(services));
         const response = yield* Effect.promise(() => handle(new Request('https://app.example/')));

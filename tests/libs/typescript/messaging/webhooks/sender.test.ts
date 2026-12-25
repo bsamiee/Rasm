@@ -376,7 +376,7 @@ it.effect(
         const sender = yield* Sender.make({ endpoint: jsonEndpoint, secrets: [primarySecret], egress: Egress.permissive });
         const client = HttpServerResponse.empty({ status: 204, headers: { 'webhook-challenge-response': 'v1,invalid' } }).pipe(Effect.succeed, webHandlerClient);
         const error = yield* sender.verifyEndpoint(url, { challenge: 'wev-challenge-123' }).pipe(Effect.provide(client), Effect.flip);
-        assert.deepStrictEqual(error._tag === 'HttpSecurityError' ? [error._tag, error.reason._tag] : [error._tag], ['HttpSecurityError', 'Mismatch']);
+        assert.deepStrictEqual(error._tag === 'HttpError' ? [error._tag, error.reason._tag] : [error._tag], ['HttpError', 'Mismatch']);
     }, Effect.provide(layer)),
 );
 

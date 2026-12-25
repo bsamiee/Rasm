@@ -1,7 +1,7 @@
 import { layer } from '@effect/platform-node/NodeCrypto';
 import { assert, it } from '@effect/vitest';
 import { assertInstanceOf, assertSome } from '@effect/vitest/utils';
-import { HttpSecurityError } from '@rasm/http/errors';
+import { HttpError } from '@rasm/http/errors';
 import { Egress } from '@rasm/http/policy/egress';
 import { Endpoint } from '@rasm/webhooks/endpoint';
 import { CloudEvents } from '@rasm/webhooks/providers/cloudevents';
@@ -56,7 +56,7 @@ it.effect.each([
                     TestClock.setTime(signedAt + offset),
                     receiver.verify(HttpServerRequest.fromClientRequest(signed)).pipe(
                         Effect.map(Function.constant('verified')),
-                        Effect.catchTag('HttpSecurityError', ({ reason }) => Effect.succeed(reason._tag)),
+                        Effect.catchTag('HttpError', ({ reason }) => Effect.succeed(reason._tag)),
                     ),
                 ),
             ),
@@ -95,7 +95,7 @@ it.effect.each([Scheme.standard, Scheme.stripe])(
         yield* Effect.all([former.verify(HttpServerRequest.fromClientRequest(doubled)), latter.verify(HttpServerRequest.fromClientRequest(doubled)), mixed.verify(HttpServerRequest.fromClientRequest(doubled)), bothReceiver.verify(HttpServerRequest.fromClientRequest(single))]);
         const refusals = yield* Effect.all([Effect.flip(stranger.verify(HttpServerRequest.fromClientRequest(doubled))), Effect.flip(latter.verify(HttpServerRequest.fromClientRequest(single)))]);
         assert.deepStrictEqual(
-            refusals.map((error) => (error._tag === 'HttpSecurityError' ? error.reason._tag : error._tag)),
+            refusals.map((error) => (error._tag === 'HttpError' ? error.reason._tag : error._tag)),
             ['Mismatch', 'Mismatch'],
         );
     }, Effect.provide(layer)),
@@ -109,7 +109,7 @@ it.effect(
         const signed = HttpServerRequest.fromClientRequest(yield* signer.sign(postJson(jsonBody), 'msg_ed'));
         assert.strictEqual((yield* verifier.verify(signed)).id, 'msg_ed');
         const mismatch = yield* Effect.flip(shared.verify(signed));
-        assertInstanceOf(mismatch, HttpSecurityError);
+        assertInstanceOf(mismatch, HttpError);
         assert.strictEqual(mismatch.reason._tag, 'Mismatch');
     }, Effect.provide(layer)),
 );
@@ -127,7 +127,7 @@ it.effect.each([
         const keys = yield* Effect.forEach([initial, repeated, change(initial)], (signed) =>
             receiver.verify(HttpServerRequest.fromClientRequest(signed)).pipe(
                 Effect.map(Struct.get('id')),
-                Effect.catchTag('HttpSecurityError', ({ reason }) => Effect.succeed(reason._tag)),
+                Effect.catchTag('HttpError', ({ reason }) => Effect.succeed(reason._tag)),
             ),
         );
         assert.deepStrictEqual(keys, expected);

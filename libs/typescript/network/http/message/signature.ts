@@ -4,7 +4,7 @@ import { Headers, type HttpClientError, HttpClientRequest, type HttpClientRespon
 import { component, componentIdentity, createSignature, isSignatureError, type MessageDescriptor, type RequestDescriptor, type SignatureError, type SignatureErrorCode, type VerifiedSignature, verifySignature } from 'http-message-sig';
 import { isValidKeyStr, parseDictionary, serializeDictionary } from 'structured-headers';
 import { defaultField } from '#/default-field';
-import { HttpSecurityError } from '#/errors';
+import { HttpError } from '#/errors';
 import { bodyBytes } from '#/message/body-bytes';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -127,7 +127,7 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
         keys: Array.NonEmptyReadonlyArray<Key>,
         message: HttpServerRequest.HttpServerRequest | HttpClientResponse.HttpClientResponse,
         tolerance: Duration.Duration,
-    ): Effect.Effect<Pick<VerifiedSignature, 'label' | 'components' | 'parameters'>, CryptoError.CryptoError | HttpSecurityError | HttpServerError.HttpServerError | HttpClientError.HttpClientError> {
+    ): Effect.Effect<Pick<VerifiedSignature, 'label' | 'components' | 'parameters'>, CryptoError.CryptoError | HttpError | HttpServerError.HttpServerError | HttpClientError.HttpClientError> {
         const { algorithm, tag } = this;
         return Effect.gen({ self: this }, function* () {
             const now = DateTime.toEpochSeconds(yield* DateTime.now);
@@ -157,26 +157,26 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
                             },
                         }),
                     ).pipe(
-                        Effect.catchIf(isSignatureError, (error) => HttpSecurityError.of({ _tag: error.code === 'PolicyViolation' && (claims.get('alg') ?? algorithm) !== algorithm ? 'Mismatch' : refusals[error.code] }, 'signature', error)),
+                        Effect.catchIf(isSignatureError, (error) => HttpError.of({ _tag: error.code === 'PolicyViolation' && (claims.get('alg') ?? algorithm) !== algorithm ? 'Mismatch' : refusals[error.code] }, 'signature', error)),
                         Effect.filterOrFail(
                             ({ parameters }) => tag === undefined || parameters.tag === tag,
-                            () => HttpSecurityError.of({ _tag: 'Mismatch' }, 'signature'),
+                            () => HttpError.of({ _tag: 'Mismatch' }, 'signature'),
                         ),
-                        Effect.tap(({ parameters: { created, expires } }) => HttpSecurityError.rejectStale('signature', tolerance, { issued: Option.map(Option.fromUndefinedOr(created), DateTime.fromEpochSeconds), expires: Option.map(Option.fromUndefinedOr(expires), DateTime.fromEpochSeconds) })),
+                        Effect.tap(({ parameters: { created, expires } }) => HttpError.rejectStale('signature', tolerance, { issued: Option.map(Option.fromUndefinedOr(created), DateTime.fromEpochSeconds), expires: Option.map(Option.fromUndefinedOr(expires), DateTime.fromEpochSeconds) })),
                         Effect.flip,
                     ),
-            ).pipe(Effect.flip, Effect.mapError(Array.match({ onEmpty: () => HttpSecurityError.of({ _tag: 'Unsigned' }, 'signature'), onNonEmpty: Array.max(closest) })));
+            ).pipe(Effect.flip, Effect.mapError(Array.match({ onEmpty: () => HttpError.of({ _tag: 'Unsigned' }, 'signature'), onNonEmpty: Array.max(closest) })));
             yield* this.#digest.pipe(
                 Option.map(
                     Effect.fnUntraced(function* (covered) {
                         const expected = yield* Option.fromUndefinedOr((yield* dictionaryOf(message.headers, 'content-digest')).get(covered.name)).pipe(
                             Option.map(([value]) => value),
                             Option.filter((value) => value instanceof ArrayBuffer),
-                            Effect.fromOption(() => HttpSecurityError.of({ _tag: 'Unsigned' }, 'content-digest')),
+                            Effect.fromOption(() => HttpError.of({ _tag: 'Unsigned' }, 'content-digest')),
                         );
                         const body: Effect.Effect<ArrayBuffer, HttpServerError.HttpServerError | HttpClientError.HttpClientError> = message.arrayBuffer;
                         const actual = yield* keys[0].digest.digest(covered.algorithm, new Uint8Array(yield* body));
-                        yield* Mac.timingSafeEqual(actual, new Uint8Array(expected)) ? Effect.void : HttpSecurityError.of({ _tag: 'Mismatch' }, 'content-digest');
+                        yield* Mac.timingSafeEqual(actual, new Uint8Array(expected)) ? Effect.void : HttpError.of({ _tag: 'Mismatch' }, 'content-digest');
                     }),
                 ),
                 Effect.transposeOption,
@@ -188,7 +188,7 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const closest = Order.mapInput(Order.Number, (miss: CryptoError.CryptoError | HttpSecurityError) => (CryptoError.isCryptoError(miss) ? 3 : HttpSecurityError.fields.reason.matchOrElse(miss.reason, { Mismatch: () => 1, Stale: () => 2 }, () => 0)));
+const closest = Order.mapInput(Order.Number, (miss: CryptoError.CryptoError | HttpError) => (CryptoError.isCryptoError(miss) ? 3 : HttpError.fields.reason.matchOrElse(miss.reason, { Mismatch: () => 1, Stale: () => 2 }, () => 0)));
 
 // --- [KEYS]
 
@@ -218,7 +218,7 @@ const requestOf = (request: HttpClientRequest.HttpClientRequest | HttpServerRequ
     return { kind: 'request', method: request.method, targetUri: Option.match(url, { onNone: () => sent, onSome: Struct.get('href') }), fields: fieldsOf(request.headers) };
 };
 
-const dictionaryOf = (headers: Headers.Headers, name: string) => Effect.fromOption(Headers.get(headers, name), () => HttpSecurityError.of({ _tag: 'Unsigned' }, name)).pipe(Effect.flatMap((raw) => Effect.try({ try: () => parseDictionary(raw), catch: HttpSecurityError.from({ _tag: 'Unsigned' }, name) })));
+const dictionaryOf = (headers: Headers.Headers, name: string) => Effect.fromOption(Headers.get(headers, name), () => HttpError.of({ _tag: 'Unsigned' }, name)).pipe(Effect.flatMap((raw) => Effect.try({ try: () => parseDictionary(raw), catch: HttpError.from({ _tag: 'Unsigned' }, name) })));
 
 const attempt = <A>(operation: (run: <B>(effect: Effect.Effect<B, CryptoError.CryptoError>) => Promise<B>) => Promise<A>): Effect.Effect<A, CryptoError.CryptoError | SignatureError> =>
     Effect.contextWith((context: Context.Context<never>) => Effect.tryPromise({ try: (signal) => operation((effect) => Effect.runPromiseWith(context)(effect, { signal })), catch: (thrown) => new Cause.UnknownError(thrown) })).pipe(

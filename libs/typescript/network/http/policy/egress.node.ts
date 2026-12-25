@@ -3,7 +3,7 @@ import { layerUndiciOptions } from '@effect/platform-node/NodeHttpClient';
 import { Array, Cause, Effect, Exit, Layer, Option, type Record } from 'effect';
 import { HttpClient } from 'effect/http';
 import { Dns, NetAddress } from 'effect/net';
-import { HttpSecurityError } from '#/errors';
+import { HttpError } from '#/errors';
 import type { Egress } from '#/policy/egress';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -26,7 +26,7 @@ const NodeEgress = {
                                 const admitted = Effect.flatMap(dns.lookup(hostname, { family: families[family] }), (addresses) =>
                                     Array.match(
                                         addresses.filter((address) => egress.allows(address)),
-                                        { onEmpty: () => HttpSecurityError.of({ _tag: 'Address', address: addresses.map(NetAddress.formatIp).join(' ') }, hostname), onNonEmpty: Effect.succeed },
+                                        { onEmpty: () => HttpError.of({ _tag: 'Address', address: addresses.map(NetAddress.formatIp).join(' ') }, hostname), onNonEmpty: Effect.succeed },
                                     ),
                                 ).pipe(Effect.map(Array.map((address) => ({ address: NetAddress.formatIp(address), family: NetAddress.match(address, { onIpv4: () => 4, onIpv6: () => 6 }) }))));
                                 Effect.runCallbackWith(context)(admitted, {

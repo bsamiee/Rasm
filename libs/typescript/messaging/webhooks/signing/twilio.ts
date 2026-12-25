@@ -1,4 +1,4 @@
-import { HttpSecurityError } from '@rasm/http/errors';
+import { HttpError } from '@rasm/http/errors';
 import { bodyBytes } from '@rasm/http/message/body-bytes';
 import { Array, Cause, Data, Effect, Equivalence, Option, Order, Predicate, type Redacted, Result, String } from 'effect';
 import { Digest, Mac } from 'effect/crypto';
@@ -42,21 +42,21 @@ class TwilioSignature extends Data.Class<{ readonly algorithm: Mac.Algorithm }> 
             const { data, digest } = yield* Effect.fromResult(prepareMessage({ method: request.method, url, headers: request.headers, body }));
             yield* verifyBodyDigest(keys[0], body, digest);
             return HttpClientRequest.setHeader(request, TwilioSignature.signatureHeader, Base64.encode(yield* keys[0].sign(data)));
-        }).pipe(Effect.catchTag('HttpSecurityError', ({ message }) => new Cause.IllegalArgumentError(message)));
+        }).pipe(Effect.catchTag('HttpError', ({ message }) => new Cause.IllegalArgumentError(message)));
     }
 
     verify(keys: Array.NonEmptyReadonlyArray<LoadedKey>, request: HttpServerRequest.HttpServerRequest) {
         return Effect.gen({ self: this }, function* () {
             const signature = yield* Headers.get(request.headers, TwilioSignature.signatureHeader).pipe(
-                Result.fromOption(() => HttpSecurityError.of({ _tag: 'Unsigned' }, TwilioSignature.signatureHeader)),
-                Result.flatMap((header) => Result.mapError(Base64.decode(header), () => HttpSecurityError.of({ _tag: 'Mismatch' }, TwilioSignature.signatureHeader))),
+                Result.fromOption(() => HttpError.of({ _tag: 'Unsigned' }, TwilioSignature.signatureHeader)),
+                Result.flatMap((header) => Result.mapError(Base64.decode(header), () => HttpError.of({ _tag: 'Mismatch' }, TwilioSignature.signatureHeader))),
                 Effect.fromResult,
             );
-            const [url, body] = yield* Effect.all([Effect.fromOption(HttpServerRequest.toURL(request.modify({ url: request.originalUrl })), () => HttpSecurityError.of({ _tag: 'Unsigned' }, 'url')), Effect.map(request.arrayBuffer, (bytes) => new Uint8Array(bytes))]);
+            const [url, body] = yield* Effect.all([Effect.fromOption(HttpServerRequest.toURL(request.modify({ url: request.originalUrl })), () => HttpError.of({ _tag: 'Unsigned' }, 'url')), Effect.map(request.arrayBuffer, (bytes) => new Uint8Array(bytes))]);
             const { data, digest } = yield* Effect.fromResult(prepareMessage({ method: request.method, url, headers: request.headers, body }));
             yield* Effect.flatMap(
                 Effect.findFirst(keys, (key) => key.verify(signature, data)),
-                Effect.fromOption(() => HttpSecurityError.of({ _tag: 'Mismatch' }, TwilioSignature.signatureHeader)),
+                Effect.fromOption(() => HttpError.of({ _tag: 'Mismatch' }, TwilioSignature.signatureHeader)),
             );
             yield* verifyBodyDigest(keys[0], body, digest);
             return { parameters: {} };
@@ -66,7 +66,7 @@ class TwilioSignature extends Data.Class<{ readonly algorithm: Mac.Algorithm }> 
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const prepareMessage = ({ method, url, headers, body }: { readonly method: string; readonly url: URL; readonly headers: Headers.Headers; readonly body: Uint8Array }): Result.Result<{ readonly data: Uint8Array; readonly digest: Option.Option<Uint8Array> }, HttpSecurityError> =>
+const prepareMessage = ({ method, url, headers, body }: { readonly method: string; readonly url: URL; readonly headers: Headers.Headers; readonly body: Uint8Array }): Result.Result<{ readonly data: Uint8Array; readonly digest: Option.Option<Uint8Array> }, HttpError> =>
     Headers.get(headers, 'content-type').pipe(
         Option.flatMapNullishOr((value) => MIMEType.parse(value)?.essence),
         Option.contains(formContentType),
@@ -77,14 +77,14 @@ const prepareMessage = ({ method, url, headers, body }: { readonly method: strin
                   const pairs = Array.dedupeAdjacentWith(Array.sort(new URLSearchParams(text.startsWith('?') ? `%3F${text.slice(1)}` : text), Order.Tuple([Order.String, Order.String])), Equivalence.Tuple([Equivalence.String, Equivalence.String]));
                   return { data: encoder.encode(`${url.href}${pairs.map(([key, value]) => `${key}${value}`).join('')}`), digest: Option.none<Uint8Array>() };
               },
-              catch: () => HttpSecurityError.of({ _tag: 'Mismatch' }, 'body'),
+              catch: () => HttpError.of({ _tag: 'Mismatch' }, 'body'),
           })
         : Array.match(url.searchParams.getAll('bodySHA256'), {
-              onEmpty: () => (String.toUpperCase(method) === 'GET' && body.length === 0 ? Result.succeed({ data: encoder.encode(url.href), digest: Option.none<Uint8Array>() }) : Result.fail(HttpSecurityError.of({ _tag: 'Unsigned' }, 'bodySHA256'))),
+              onEmpty: () => (String.toUpperCase(method) === 'GET' && body.length === 0 ? Result.succeed({ data: encoder.encode(url.href), digest: Option.none<Uint8Array>() }) : Result.fail(HttpError.of({ _tag: 'Unsigned' }, 'bodySHA256'))),
               onNonEmpty: (digests) =>
-                  Result.liftPredicate(digests, Predicate.isTupleOf(1), () => HttpSecurityError.of({ _tag: 'Mismatch' }, 'bodySHA256')).pipe(
-                      Result.flatMap(([hex]) => Result.liftPredicate(hex, String.isNonEmpty, () => HttpSecurityError.of({ _tag: 'Unsigned' }, 'bodySHA256'))),
-                      Result.flatMap((hex) => Result.mapBoth(Hex.decode(hex), { onSuccess: (digest) => ({ data: encoder.encode(url.href), digest: Option.some(digest) }), onFailure: () => HttpSecurityError.of({ _tag: 'Mismatch' }, 'bodySHA256') })),
+                  Result.liftPredicate(digests, Predicate.isTupleOf(1), () => HttpError.of({ _tag: 'Mismatch' }, 'bodySHA256')).pipe(
+                      Result.flatMap(([hex]) => Result.liftPredicate(hex, String.isNonEmpty, () => HttpError.of({ _tag: 'Unsigned' }, 'bodySHA256'))),
+                      Result.flatMap((hex) => Result.mapBoth(Hex.decode(hex), { onSuccess: (digest) => ({ data: encoder.encode(url.href), digest: Option.some(digest) }), onFailure: () => HttpError.of({ _tag: 'Mismatch' }, 'bodySHA256') })),
                   ),
           });
 
@@ -94,7 +94,7 @@ const verifyBodyDigest = (key: LoadedKey, body: Uint8Array, digest: Option.Optio
             Effect.filterOrFail(
                 key.digest(body),
                 (actual) => Mac.timingSafeEqual(actual, expected),
-                () => HttpSecurityError.of({ _tag: 'Mismatch' }, 'bodySHA256'),
+                () => HttpError.of({ _tag: 'Mismatch' }, 'bodySHA256'),
             ),
         ),
         Effect.transposeOption,

@@ -1,7 +1,7 @@
 import { layer } from '@effect/platform-node/NodeCrypto';
 import { assert, it } from '@effect/vitest';
 import { assertInstanceOf, assertSome } from '@effect/vitest/utils';
-import { HttpSecurityError } from '@rasm/http/errors';
+import { HttpError } from '@rasm/http/errors';
 import { Paddle } from '@rasm/webhooks/providers/paddle';
 import { Receiver } from '@rasm/webhooks/receiver';
 import { DateTime, Effect, Redacted } from 'effect';
@@ -33,7 +33,7 @@ it.effect.each([1_699_999_994_000, 1_700_000_006_000])(
     Effect.fnUntraced(function* (now) {
         yield* TestClock.setTime(now);
         const failure = yield* Effect.flip((yield* receiving).verify(HttpServerRequest.fromClientRequest(signed)));
-        assertInstanceOf(failure, HttpSecurityError);
+        assertInstanceOf(failure, HttpError);
         assert.strictEqual(failure.reason._tag, 'Stale');
     }, Effect.provide(layer)),
 );

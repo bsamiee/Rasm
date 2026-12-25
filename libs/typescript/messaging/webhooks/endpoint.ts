@@ -1,4 +1,4 @@
-import type { HttpSecurityError } from '@rasm/http/errors';
+import type { HttpError } from '@rasm/http/errors';
 import { type Array, ByteSize, type Cause, Data, type DateTime, Duration, Effect, Option, Result, Schema, type SchemaAST, SchemaGetter, SchemaIssue, String } from 'effect';
 import { type CryptoError, SecureRandom } from 'effect/crypto';
 import type { Headers, HttpClientRequest, HttpServerRequest, HttpServerResponse } from 'effect/http';
@@ -16,7 +16,7 @@ interface Protocol {
     sign(keys: Array.NonEmptyReadonlyArray<never>, request: HttpClientRequest.HttpClientRequest, options: { readonly nonce: string }): Effect.Effect<HttpClientRequest.HttpClientRequest, unknown>;
     verify(keys: Array.NonEmptyReadonlyArray<never>, request: HttpServerRequest.HttpServerRequest, tolerance: Duration.Duration): Effect.Effect<{ readonly parameters: { readonly nonce?: string | undefined }; readonly queryAuth?: boolean | undefined }, unknown>;
     readonly challengeResponse?: ((keys: Array.NonEmptyReadonlyArray<never>, headers: Headers.Headers) => Effect.Effect<Option.Option<Headers.Headers>, CryptoError.CryptoError>) | undefined;
-    readonly verifyChallengeKeys?: ((keys: Array.NonEmptyReadonlyArray<never>, challenge: string) => Effect.Effect<(response: Headers.Headers) => Effect.Effect<void, HttpSecurityError>, CryptoError.CryptoError | Cause.IllegalArgumentError>) | undefined;
+    readonly verifyChallengeKeys?: ((keys: Array.NonEmptyReadonlyArray<never>, challenge: string) => Effect.Effect<(response: Headers.Headers) => Effect.Effect<void, HttpError>, CryptoError.CryptoError | Cause.IllegalArgumentError>) | undefined;
 }
 
 interface EndpointFields<P extends Protocol, S extends Schema.Top> {

@@ -104,7 +104,7 @@ const REQUEST_SIGNATURES = [
     },
 ] as const;
 
-const refusal = (scheme: MessageSignature, keys: Parameters<MessageSignature['verify']>[0], message: Parameters<MessageSignature['verify']>[1]) => scheme.verify(keys, message, TOLERANCE).pipe(Effect.unwrapReason('HttpSecurityError'), Effect.flip);
+const refusal = (scheme: MessageSignature, keys: Parameters<MessageSignature['verify']>[0], message: Parameters<MessageSignature['verify']>[1]) => scheme.verify(keys, message, TOLERANCE).pipe(Effect.unwrapReason('HttpError'), Effect.flip);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

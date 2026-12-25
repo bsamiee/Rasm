@@ -3,7 +3,7 @@ import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest, Url } 
 import { Host, IpNetwork, NetAddress } from 'effect/net';
 import ipaddr from 'ipaddr.js';
 import { defaultField } from '#/default-field';
-import { HttpSecurityError } from '#/errors';
+import { HttpError } from '#/errors';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -42,18 +42,18 @@ class Egress extends Schema.Class<Egress, { readonly brand: unique symbol }>('Eg
         );
     }
 
-    check(url: URL): Result.Result<URL, HttpSecurityError> {
+    check(url: URL): Result.Result<URL, HttpError> {
         return Result.gen(this, function* () {
             const protocol = yield* Result.fromNullishOr(
                 this.protocols.find((allowed) => allowed === url.protocol),
-                () => HttpSecurityError.of({ _tag: 'Protocol', protocol: url.protocol }, url.host),
+                () => HttpError.of({ _tag: 'Protocol', protocol: url.protocol }, url.host),
             );
             const { host, port } = yield* Host.hostPortFromString(`${url.hostname}:${String.isNonEmpty(url.port) ? url.port : defaultPorts[protocol]}`).pipe(
                 Result.filterOrFail((parsed) => parsed.host !== '.', Function.constVoid),
-                Result.mapError(() => HttpSecurityError.of({ _tag: 'Host', host: url.hostname }, url.host)),
+                Result.mapError(() => HttpError.of({ _tag: 'Host', host: url.hostname }, url.host)),
             );
             const name = canonical(host);
-            const refusals: readonly (readonly [boolean, HttpSecurityError['reason']])[] = [
+            const refusals: readonly (readonly [boolean, HttpError['reason']])[] = [
                 [String.isNonEmpty(url.username) || String.isNonEmpty(url.password), { _tag: 'Credentials' }],
                 [!(this.ports?.includes(port) ?? port !== 0), { _tag: 'Port', port }],
                 [this.#hosts?.some((allowed) => (allowed.subdomains ? name.endsWith(`.${allowed.host}`) : name === allowed.host)) === false, { _tag: 'Host', host: name }],
@@ -62,7 +62,7 @@ class Egress extends Schema.Class<Egress, { readonly brand: unique symbol }>('Eg
             ];
             return yield* Option.match(
                 Array.findFirst(refusals, ([refused]) => refused),
-                { onNone: () => Result.succeed(url), onSome: ([, reason]) => Result.fail(HttpSecurityError.of(reason, url.host)) },
+                { onNone: () => Result.succeed(url), onSome: ([, reason]) => Result.fail(HttpError.of(reason, url.host)) },
             );
         });
     }
@@ -74,7 +74,7 @@ class Egress extends Schema.Class<Egress, { readonly brand: unique symbol }>('Eg
     client<E, R>(http: HttpClient.HttpClient.With<E, R>): HttpClient.HttpClient.With<E | HttpClientError.HttpClientError, R> {
         const hop = HttpClient.transform(http, (response, request) =>
             Effect.gen({ self: this }, function* () {
-                const refused = (cause: HttpSecurityError) => new HttpClientError.HttpClientError({ reason: new HttpClientError.InvalidUrlError({ request, cause, description: cause.message }) });
+                const refused = (cause: HttpError) => new HttpClientError.HttpClientError({ reason: new HttpClientError.InvalidUrlError({ request, cause, description: cause.message }) });
                 const target = yield* request.pipe(
                     HttpClientRequest.toUrl,
                     Option.map((url) => this.check(url).pipe(Effect.fromResult, Effect.mapError(refused))),
@@ -83,11 +83,11 @@ class Egress extends Schema.Class<Egress, { readonly brand: unique symbol }>('Eg
                 const init = yield* Effect.serviceOption(FetchHttpClient.RequestInit);
                 const answer = yield* response.pipe(
                     Effect.provideService(FetchHttpClient.RequestInit, { ...Option.getOrUndefined(init), redirect: 'manual' }),
-                    Effect.mapError((error) => (HttpClientError.isHttpClientError(error) && error.reason._tag === 'TransportError' && isHttpSecurityError(error.reason.cause) ? refused(error.reason.cause) : error)),
+                    Effect.mapError((error) => (HttpClientError.isHttpClientError(error) && error.reason._tag === 'TransportError' && isHttpError(error.reason.cause) ? refused(error.reason.cause) : error)),
                 );
                 return yield* target.pipe(
                     Option.filter((url) => String.isNonEmpty(answer.url) && answer.url !== Url.setHash(url, '').href),
-                    Option.match({ onNone: () => Effect.succeed(answer), onSome: (url) => HttpSecurityError.of({ _tag: 'Redirect', location: answer.url }, url.host).pipe(refused, Effect.fail) }),
+                    Option.match({ onNone: () => Effect.succeed(answer), onSome: (url) => HttpError.of({ _tag: 'Redirect', location: answer.url }, url.host).pipe(refused, Effect.fail) }),
                 );
             }),
         );
@@ -97,7 +97,7 @@ class Egress extends Schema.Class<Egress, { readonly brand: unique symbol }>('Eg
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const isHttpSecurityError = Schema.is(HttpSecurityError);
+const isHttpError = Schema.is(HttpError);
 
 const canonical = (host: Host.Host) =>
     Host.formatHost(

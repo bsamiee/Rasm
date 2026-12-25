@@ -1,6 +1,6 @@
 import { ATTR_MESSAGING_OPERATION_NAME, ATTR_MESSAGING_SYSTEM_NAME, MESSAGING_OPERATION_TYPE_VALUE_RECEIVE, METRIC_MESSAGING_CLIENT_CONSUMED_MESSAGES, METRIC_MESSAGING_PROCESS_DURATION } from '@opentelemetry/semantic-conventions/incubating';
 import { HttpBinding } from '@rasm/cloudevents/bindings/http';
-import { HttpSecurityError } from '@rasm/http/errors';
+import { HttpError } from '@rasm/http/errors';
 import { CacheControl } from '@rasm/http/message/cache-control';
 import { Egress } from '@rasm/http/policy/egress';
 import { Operation } from '@rasm/telemetry/metrics/operation';
@@ -17,7 +17,7 @@ const privateCacheControl = Schema.encodeSync(CacheControl)({ private: true });
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Verified = Effect.Success<ReturnType<Endpoint['protocol']['verify']>>;
-type MountRoute<Payload extends Schema.Top, EH, RH, E, R> = HttpRouter.Route<EH | E | WebhookError | HttpSecurityError | CryptoError.CryptoError | HttpServerError.HttpServerError | Schema.SchemaError, Exclude<RH | R | Payload['DecodingServices'], HttpRouter.Provided>>;
+type MountRoute<Payload extends Schema.Top, EH, RH, E, R> = HttpRouter.Route<EH | E | WebhookError | HttpError | CryptoError.CryptoError | HttpServerError.HttpServerError | Schema.SchemaError, Exclude<RH | R | Payload['DecodingServices'], HttpRouter.Provided>>;
 type VerifyingProtocol<KeyInput, Key, ELoad, RLoad, EVerify> = Endpoint['protocol'] & {
     loadKey(input: KeyInput): Effect.Effect<Key, ELoad, RLoad>;
     verify(keys: Array.NonEmptyReadonlyArray<Types.NoInfer<Key>>, request: HttpServerRequest.HttpServerRequest, tolerance: Duration.Duration): Effect.Effect<Verified, EVerify>;
@@ -142,7 +142,7 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
                     const body = new Uint8Array(yield* Effect.provideService(request.arrayBuffer, HttpServerRequest.MaxBodySize, this.endpoint.maxBodySize));
                     const verified = yield* this.#config.verifySignature(request);
                     const event = yield* this.endpoint.decode(body);
-                    yield* HttpSecurityError.rejectStale('event', this.endpoint.tolerance, { issued: this.endpoint.timestampOf(event) });
+                    yield* HttpError.rejectStale('event', this.endpoint.tolerance, { issued: this.endpoint.timestampOf(event) });
                     const id = yield* Option.fromUndefinedOr(verified.parameters.nonce).pipe(
                         Option.filter(String.isNonEmpty),
                         Option.orElse(() => this.endpoint.deliveryIdOf(event)),
@@ -156,7 +156,7 @@ class Receiver<S extends Schema.Top = Schema.Top, E = never, R = never> {
 
     receive<A, EAccept, RAccept>(
         accept: (delivery: VerifiedDelivery<S['Type']>) => Effect.Effect<A, EAccept, RAccept>,
-    ): Effect.Effect<HttpServerResponse.HttpServerResponse, EAccept | E | WebhookError | HttpSecurityError | CryptoError.CryptoError | HttpServerError.HttpServerError | Schema.SchemaError, RAccept | R | S['DecodingServices'] | HttpServerRequest.HttpServerRequest> {
+    ): Effect.Effect<HttpServerResponse.HttpServerResponse, EAccept | E | WebhookError | HttpError | CryptoError.CryptoError | HttpServerError.HttpServerError | Schema.SchemaError, RAccept | R | S['DecodingServices'] | HttpServerRequest.HttpServerRequest> {
         return Effect.gen({ self: this }, function* () {
             const [incoming, validation] = yield* Effect.all([HttpServerRequest.HttpServerRequest, HttpServerRequest.schemaHeaders(HttpBinding.ValidationRequest)]);
             const { abuseProtection, respondChallenge } = this.#config;
