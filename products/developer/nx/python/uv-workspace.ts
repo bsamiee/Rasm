@@ -53,7 +53,7 @@ class UvWorkspace {
     readonly directDependencies: (ids: Iterable<string>) => ReadonlySet<string>;
 
     constructor(root: string, { members, workspace, resolution }: typeof Metadata.Type, outdatedReason?: string) {
-        const folder = (at: string) => NxWorkspace.normalizeRoot(posix.join(root, NxWorkspace.relativize(workspace.path, at)));
+        const folder = (path: string) => NxWorkspace.normalizeRoot(posix.join(root, NxWorkspace.relativize(workspace.path, path)));
         const localPackages = Record.getSomes(Record.map(resolution, ({ source }) => Option.map(Option.fromNullishOr(source?.editable ?? source?.virtual ?? source?.directory), folder)));
         const closure = (follows: (source: string) => boolean) => {
             const { reachable } = Traversal(
@@ -86,8 +86,8 @@ class UvWorkspace {
     }
 
     localDependencies(root: string): readonly string[] {
-        const reached = [...this.reach(this.members.filter((member) => member.root === root).map(Struct.get('id')))];
-        return Array.dedupe(reached.flatMap((id) => (this.resolution[id]?.source?.virtual === undefined ? Array.fromNullishOr(this.localPackages[id]) : [])).filter((at) => at !== root)).toSorted();
+        const reachedIds = [...this.reach(this.members.filter((member) => member.root === root).map(Struct.get('id')))];
+        return Array.dedupe(reachedIds.flatMap((id) => (this.resolution[id]?.source?.virtual === undefined ? Array.fromNullishOr(this.localPackages[id]) : [])).filter((dependencyRoot) => dependencyRoot !== root)).toSorted();
     }
 
     installations(folder: string, targets: readonly Target[], python?: string) {
@@ -119,13 +119,16 @@ class UvWorkspace {
                     arch,
                     needsBuild: new Set(
                         Record.keys(
-                            Record.filter(wheels, (tags, id) => this.resolution[id]?.sdist !== undefined && !arches.every((wanted) => tags.some((tag) => tag === 'any' || (Option.contains(NxWorkspace.platform(tag), platform) && (tag.endsWith('_universal2') || Option.contains(NxWorkspace.architecture(tag), wanted)))))),
+                            Record.filter(
+                                wheels,
+                                (tags, id) => this.resolution[id]?.sdist !== undefined && !arches.every((architecture) => tags.some((tag) => tag === 'any' || (Option.contains(NxWorkspace.platform(tag), platform) && (tag.endsWith('_universal2') || Option.contains(NxWorkspace.architecture(tag), architecture))))),
+                            ),
                         ),
                     ),
                 };
             })
             .filter(({ needsBuild }) => needsBuild.size > 0);
-        const compiled = Effect.forEach(
+        const platformBuilds = Effect.forEach(
             pending,
             ({ platform, arch, needsBuild }) => {
                 const triple = arch === undefined ? { darwin: 'macos', linux: 'linux', win32: 'windows' }[platform] : `${ARCHITECTURES[arch]}-${SYSTEMS[platform]}`;
@@ -142,7 +145,7 @@ class UvWorkspace {
             },
             { concurrency: 'unbounded' },
         );
-        return Effect.map(compiled, (systems) => {
+        return Effect.map(platformBuilds, (systems) => {
             const cache = new Map<string, { readonly names: readonly string[]; readonly compiled: readonly (typeof NxWorkspace.Platform.Type)[] }>();
             return (ids: readonly string[]) =>
                 cache.getOrInsertComputed(Formatter.formatJson(ids.toSorted()), () => ({
@@ -193,7 +196,7 @@ const readWorkspace = (workspaceRoot: string, root: string) => {
         Effect.flatMap(({ stdout }) => NxWorkspace.decode(Metadata, lock)(stdout)),
         Effect.tap(({ members }) =>
             FileSystem.FileSystem.use((fs) => Effect.filter(members, ({ path }) => Effect.map(fs.exists(join(path, 'pyproject.toml')), (exists) => !exists), { concurrency: 'unbounded' })).pipe(
-                Effect.filterOrFail(Array.isReadonlyArrayEmpty, (gone) => NxError.of({ _tag: 'Mismatch', expected: 'the members of the workspace, run uv lock', actual: `${gone.map(Struct.get('name')).join(', ')} without a pyproject.toml` }, lock)),
+                Effect.filterOrFail(Array.isReadonlyArrayEmpty, (missingMembers) => NxError.of({ _tag: 'Mismatch', expected: 'the members of the workspace, run uv lock', actual: `${missingMembers.map(Struct.get('name')).join(', ')} without a pyproject.toml` }, lock)),
             ),
         ),
         Effect.map((metadata) => new UvWorkspace(root, metadata)),
