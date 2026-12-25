@@ -31,7 +31,7 @@ internal import MemberwiseInit
 
     public var errorDescription: String? {
         let locale = Locale(identifier: "en")
-        let refusal = "\(reason == .missing ? "No" : "Multiple") \(subject)"
+        let refusal = "\(reason == .missing ? "No" : "More than one") \(subject)"
         func listed(_ names: [String], limit: Int) -> String {
             let shown = names.prefix(max(0, limit))
             return (shown + (names.count > shown.count ? ["\(names.count - shown.count) more"] : [])).formatted(.list(type: .and).locale(locale))
@@ -40,7 +40,8 @@ internal import MemberwiseInit
         case nil, "": return candidates.isEmpty ? refusal : "\(refusal), candidates: \(listed(candidates, limit: candidateLimit))"
         case let text?:
             let matcher = SearchMatcher(text, locale: locale)
-            let nearest = matcher.ranked(candidates) { SearchableCandidate(title: $0) }
+            let spelled = matcher.ranked(candidates) { SearchableCandidate(title: $0) }
+            let nearest = spelled.isEmpty ? misspellings(of: text.lowercased()) : spelled
             return switch (nearest.count, candidates.count) {
             case (_, 0): "\(refusal) matching \(text)"
             case (1..., _): "\(refusal) matching \(text), nearest: \(listed(nearest, limit: nearestLimit))"
@@ -48,6 +49,15 @@ internal import MemberwiseInit
             case (_, let count): "\(refusal) matching \(text), none of \(count) candidates is near"
             }
         }
+    }
+
+    private func misspellings(of text: String) -> [String] {
+        let limit = text.count / 2
+        let near = candidates.compactMap { name -> (name: String, edits: Int)? in
+            let edits = abs(name.count - text.count) > limit ? limit + 1 : text.difference(from: name.lowercased()).count
+            return edits <= limit ? (name, edits) : nil
+        }
+        return near.sorted { left, right in left.edits < right.edits }.map(\.name)
     }
 
     public func encode(to encoder: any Encoder) throws(any Error) {

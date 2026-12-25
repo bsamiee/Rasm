@@ -17,7 +17,7 @@ const THROWN_JSON = Schema.toCodecJson(AutomationError.Thrown);
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 const ABSENT_JSON = { _tag: 'AutomationError', reason: 'absent', values: [], message: 'window absent' } as const;
-const SEARCH_JSON = { _tag: 'SearchError', reason: { _tag: 'Ambiguous' }, subject: 'button', query: 'Save', candidates: ['Save', 'Save As'], message: 'Multiple button matching Save, nearest: Save and Save As' } as const;
+const SEARCH_JSON = { _tag: 'SearchError', reason: { _tag: 'Ambiguous' }, subject: 'button', query: 'Save', candidates: ['Save', 'Save As'], message: 'More than one button matching Save, nearest: Save and Save As' } as const;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

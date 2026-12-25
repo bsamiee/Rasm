@@ -64,11 +64,11 @@ struct SearchTests {
         arguments: [
             ("new win", .phrase, "New Window", true), ("new win", .phrase, "Window, New", false), ("new win", .words, "Window, New", true), ("nw", .words, "New Window", false),
             ("nw", .fuzzy, "New Window", true), ("ew", .words, "New", true), ("ew indow", .words, "New Window", false), ("open open", .words, "Open Window", false),
-            ("open open", .words, "Open Open", true)
+            ("open open", .words, "Open Open", true), ("op open", .words, "Open Op", true)
         ] as [(String, SearchMatcher.Matching, String, Bool)]) func matchesByItsMode(query: String, matching: SearchMatcher.Matching, title: String, matches: Bool)
     { expectNoDifference(SearchMatcher(query, locale: locale, matching: matching).matches(title), matches) }
 
-    @Test(arguments: [("ab", "a____a_b", 5, ["a", "b"]), ("ab", "a_b a___b", 0, ["a", "b"]), ("ab", "xaab", 2, ["ab"]), ("open", "Reopen", 2, ["open"]), ("win new", "New Window", 0, ["New", "Win"])])
+    @Test(arguments: [("ab", "a____a_b", 5, ["a", "b"]), ("ab", "a_b a___b", 0, ["a", "b"]), ("ab", "a_b a_b", 0, ["a", "b"]), ("ab", "xaab", 2, ["ab"]), ("open", "Reopen", 2, ["open"]), ("win new", "New Window", 0, ["New", "Win"])])
     func emphasizesTheTightestMatch(query: String, title: String, offset: Int, parts: [String]) {
         let match = SearchMatcher(query, locale: locale).match(SearchableCandidate(title: title))
         expectNoDifference(emphasized(title, match?.title), parts)
@@ -89,6 +89,34 @@ struct SearchTests {
         expectNoDifference(matcher.match(SearchableCandidate(title: "New Editor", subtitle: "Open Window")), nil)
     }
 
+    @Test func emphasizesTheTitleBesideAKeywordAndASubtitleOfMoreLines() {
+        let match = SearchMatcher("new tab", locale: locale).match(SearchableCandidate(title: "New Editor", keywords: ["tabbed"]))
+        expectNoDifference(emphasized("New Editor", match?.title), ["New"])
+        let lines = "First\n\u{301}line of menu"
+        expectNoDifference(emphasized(lines, SearchMatcher("menu", locale: locale).match(SearchableCandidate(title: "Editor", subtitle: lines))?.subtitle), ["menu"])
+    }
+
+    @Test(arguments: [
+        ("ntw", "en", ["New Tab Window", "Antiwar Poster"]), ("cp", "en", ["Command Palette", "Clip"]), ("\u{4EAC}\u{90FD}", "ja", ["\u{53E4}\u{90FD}\u{4EAC}\u{90FD}", "\u{6771}\u{4EAC}\u{90FD}\u{5E81}"])
+    ]) func ranksTheStartsOfWordsBeforeTheirInside(query: String, language: String, titles: [String]) {
+        expectNoDifference(SearchMatcher(query, locale: Locale(identifier: language)).ranked(titles.reversed()) { SearchableCandidate(title: $0) }, titles)
+        expectNoDifference(SearchIndex(titles.reversed(), locale: Locale(identifier: language)) { SearchableCandidate(title: $0) }.ranked(query), titles)
+    }
+
+    @Test func splitsATitleOfIdeographsInTheLanguageOfItsLocale() {
+        let japanese = SearchMatcher("\u{958B}\u{9589} \u{8A2D}\u{5B9A}", locale: Locale(identifier: "ja"), matching: .words)
+        #expect(japanese.matches("\u{8A2D}\u{5B9A}\u{753B}\u{9762}\u{958B}\u{9589}"))
+    }
+
+    @Test(
+        arguments: [
+            ("\u{645}\u{62D}\u{645}\u{62F}", "\u{645}\u{64F}\u{62D}\u{64E}\u{645}\u{651}\u{64E}\u{62F}", "ar", true), ("\u{5E9}\u{5DC}\u{5D5}\u{5DD}", "\u{5E9}\u{5C1}\u{5B8}\u{5DC}\u{5D5}\u{5B9}\u{5DD}", "he", true),
+            ("\u{645}\u{6CC}\u{62E}\u{648}\u{627}\u{647}\u{645}", "\u{645}\u{6CC}\u{200C}\u{62E}\u{648}\u{627}\u{647}\u{645}", "fa", true), ("\u{2764}", "\u{2764}\u{FE0F}", "en", true),
+            ("\u{1F1F8}\u{1F1F8}", "\u{1F1FA}\u{1F1F8}\u{1F1F8}\u{1F1F8}", "en", true), ("\u{30AC}\u{30A4}\u{30C9}", "\u{FF76}\u{FF9E}\u{FF72}\u{FF84}\u{FF9E}", "ja", true), ("install", "Install Update", "tr", true),
+            ("open file", "Open\u{200E} File", "en", true), ("\u{E01}\u{E34}\u{E19}", "\u{E01}\u{E31}\u{E19}", "th", false)
+        ] as [(String, String, String, Bool)]) func readsPastPointsMarksAndWidthsAlone(query: String, title: String, language: String, matches: Bool)
+    { expectNoDifference(SearchMatcher(query, locale: Locale(identifier: language), matching: .phrase).matches(title), matches) }
+
     @Test func matchesEverythingForABlankQuery() {
         let empty = SearchMatcher("   ", locale: locale)
         #expect(empty.isEmpty)
@@ -101,6 +129,12 @@ struct SearchTests {
         let titles = ["Reopen", "Open B", "Open A", "Closed", "Open"]
         let expected = ["Open", "Open B", "Open A", "Reopen"]
         expectNoDifference(SearchMatcher("open", locale: locale).ranked(titles, limit: limit) { SearchableCandidate(title: $0) }, Array(expected.prefix(max(0, limit ?? expected.count))))
+    }
+
+    @Test(arguments: [Int.max, 10_000_000_000]) func ranksAListUnderALimitNoMemoryHolds(limit: Int) {
+        let titles = (0..<400).map { index in "Open \(index)" }
+        expectNoDifference(SearchMatcher("open", locale: locale).ranked(titles, limit: limit) { SearchableCandidate(title: $0) }, titles)
+        expectNoDifference(SearchIndex(titles, locale: locale) { SearchableCandidate(title: $0) }.ranked("open", limit: limit), titles)
     }
 }
 
@@ -135,7 +169,7 @@ struct SearchIndexTests {
     }
 
     @Test func findsByMeaningBehindEveryMatchOfLetters() async throws {
-        let meaning = try #require(SearchMeaning(SearchIndex(["Export Invoice", "Increase Font Size", "Bigger Text Files", "Close Window"], locale: Locale(identifier: "en")) { SearchableCandidate(title: $0) }))
+        let meaning = try #require(await SearchMeaning(SearchIndex(["Export Invoice", "Increase Font Size", "Bigger Text Files", "Close Window"], locale: Locale(identifier: "en")) { SearchableCandidate(title: $0) }))
         let (near, spelled) = await (meaning.ranked("bigger text", limit: 2), meaning.ranked("bigger text", within: -1))
         expectNoDifference(near, ["Bigger Text Files", "Increase Font Size"])
         expectNoDifference(spelled, ["Bigger Text Files"])
@@ -144,5 +178,15 @@ struct SearchIndexTests {
         expectNoDifference(all, ["Export Invoice"])
     }
 
-    @Test func hasNoMeaningForALanguageWithoutSentences() { #expect(SearchMeaning(SearchIndex(["Open"], locale: Locale(identifier: "tlh")) { SearchableCandidate(title: $0) }) == nil) }
+    @Test func hasNoMeaningWithoutSentencesOrForACancelledTask() async {
+        let unspoken = await SearchMeaning(SearchIndex(["Open"], locale: Locale(identifier: "tlh")) { SearchableCandidate(title: $0) })
+        #expect(unspoken == nil)
+        let task = Task {
+            _ = await AsyncStream<Int> { _ in }.first { _ in true }
+            return await SearchMeaning(SearchIndex(["Open"], locale: Locale(identifier: "en")) { SearchableCandidate(title: $0) }) == nil
+        }
+        task.cancel()
+        let isEmpty = await task.value
+        #expect(isEmpty)
+    }
 }

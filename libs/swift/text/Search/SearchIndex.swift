@@ -1,6 +1,11 @@
 internal import Algorithms
 public import Foundation
 internal import NaturalLanguage
+internal import Synchronization
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+private let embeddingAccess = Mutex(())
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -44,12 +49,14 @@ extension SearchIndex.Row: Sendable where Entry: Sendable {}
 public actor SearchMeaning<Entry: Sendable> {
     private let index: SearchIndex<Entry>
     private let embedding: NLEmbedding
-    private lazy var directions = index.rows.map { row in direction(of: row.candidate.source) }
+    private let directions: [[Double]?]
 
-    public init?(_ index: SearchIndex<Entry>) {
-        switch index.folding.locale.naturalLanguage.flatMap({ NLEmbedding.sentenceEmbedding(for: $0) }) {
-        case let embedding?: (self.index, self.embedding) = (index, embedding)
-        case nil: return nil
+    @concurrent public init?(_ index: SearchIndex<Entry>) async {
+        let embedding = index.folding.locale.naturalLanguage.flatMap { NLEmbedding.sentenceEmbedding(for: $0) }
+        let directions = embedding.map { embedding in index.rows.map { row in Task.isCancelled ? nil : embedding.direction(of: row.candidate.source) } }
+        switch (embedding, directions, Task.isCancelled) {
+        case (let embedding?, let directions?, false): (self.index, self.embedding, self.directions) = (index, embedding, directions)
+        case (_, _, _): return nil
         }
     }
 
@@ -57,7 +64,7 @@ public actor SearchMeaning<Entry: Sendable> {
         _ query: String, matching: SearchMatcher.Matching = .fuzzy, limit: Int? = nil, within distance: Double = 1, where isIncluded: @Sendable (Entry) -> Bool = { _ in true }
     ) -> [Entry] {
         let matcher = SearchMatcher(query, matching: matching, folding: index.folding)
-        switch matcher.isEmpty ? nil : direction(of: query) {
+        switch matcher.isEmpty ? nil : embedding.direction(of: query) {
         case let wanted?:
             let nearest = matcher.ranked(index.rows.indices, limit: limit) { row -> Double? in
                 let spelled = index.distance(of: row, from: matcher, where: isIncluded)
@@ -74,9 +81,13 @@ public actor SearchMeaning<Entry: Sendable> {
             return separation <= distance ? Double(SearchMatcher.Tier.meaning.rawValue) + separation : nil
         }
     }
+}
 
-    private func direction(of sentence: String) -> [Double]? {
-        embedding.vector(for: sentence).map { vector in
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension NLEmbedding {
+    fileprivate func direction(of sentence: String) -> [Double]? {
+        embeddingAccess.withLock { _ in vector(for: sentence) }.map { vector in
             let length = vector.reduce(0) { sum, part in sum + part * part }.squareRoot()
             return vector.map { $0 / length }
         }

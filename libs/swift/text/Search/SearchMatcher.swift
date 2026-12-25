@@ -32,6 +32,7 @@ public struct SearchMatcher: Sendable {
         case inside
         case words
         case keywords
+        case initials
         case letters
         case subtitle
         case meaning
@@ -77,13 +78,8 @@ public struct SearchMatcher: Sendable {
     }
 
     func ranked<Entry>(_ entries: some Sequence<Entry>, limit: Int?, distance: (Entry) -> Double?) -> [Entry] {
-        withoutActuallyEscaping(distance) { distance in
-            let hits = entries.enumerated().lazy.compactMap { offset, entry in distance(entry).map { (entry: entry, distance: $0, offset: offset) } }
-            func precedes(_ left: (entry: Entry, distance: Double, offset: Int), _ right: (entry: Entry, distance: Double, offset: Int)) -> Bool {
-                (left.distance, left.offset) < (right.distance, right.offset)
-            }
-            return (limit.map { hits.min(count: max(0, $0), sortedBy: precedes) } ?? hits.sorted(by: precedes)).map(\.entry)
-        }
+        let hits: [(entry: Entry, distance: Double, offset: Int)] = entries.enumerated().compactMap { offset, entry in distance(entry).map { (entry, $0, offset) } }
+        return hits.min(count: max(0, limit ?? hits.count)) { left, right in (left.distance, left.offset) < (right.distance, right.offset) }.map(\.entry)
     }
 
     // --- [MATCHING]
@@ -92,7 +88,8 @@ public struct SearchMatcher: Sendable {
 
     public func match(_ candidate: SearchableCandidate) -> Match? {
         let (title, subtitle) = (folding.traced(candidate.title), candidate.subtitle.map(folding.traced))
-        return hit(in: candidate, title: title.folded, breaker: WordBreaker(locale: folding.locale)).map { found in
+        let fields = SearchableCandidate(title: candidate.title, keywords: candidate.keywords, subtitle: subtitle?.folded)
+        return hit(in: fields, title: title.folded, breaker: WordBreaker(locale: folding.locale)).map { found in
             Match(distance: found.distance, title: title.sources(of: found.title), subtitle: subtitle?.sources(of: found.subtitle) ?? [])
         }
     }
@@ -100,10 +97,10 @@ public struct SearchMatcher: Sendable {
     func admits(_ letters: LetterSet) -> Bool { letters.isSuperset(of: required) }
 
     private func hit(in candidate: SearchableCandidate, title: String, breaker: WordBreaker) -> Hit? {
-        nearestPhrase(in: title) ?? hit(beyondPhrase: folding.folded(candidate, title: title), starts: breaker.starts)
+        nearestPhrase(in: title, starts: breaker.starts) ?? hit(beyondPhrase: folding.folded(candidate, title: title), starts: breaker.starts)
     }
 
-    func hit(in candidate: FoldedCandidate, starts: (String) -> [String.Index]) -> Hit? { nearestPhrase(in: candidate.title) ?? hit(beyondPhrase: candidate, starts: starts) }
+    func hit(in candidate: FoldedCandidate, starts: (String) -> [String.Index]) -> Hit? { nearestPhrase(in: candidate.title, starts: starts) ?? hit(beyondPhrase: candidate, starts: starts) }
 
     private func hit(beyondPhrase candidate: FoldedCandidate, starts: (String) -> [String.Index]) -> Hit? {
         switch (admits(candidate.letters), words.isEmpty) {
@@ -113,17 +110,17 @@ public struct SearchMatcher: Sendable {
         }
     }
 
-    private func nearestPhrase(in title: String) -> Hit? {
-        isEmpty ? Hit(.title) : title.ranges(ofFolded: phrase).map { range in (range: range, tier: tier(of: range, in: title)) }.min { $0.tier.rawValue < $1.tier.rawValue }.map { nearest in
+    private func nearestPhrase(in title: String, starts: (String) -> [String.Index]) -> Hit? {
+        isEmpty ? Hit(.title) : title.ranges(ofFolded: phrase).map { range in (range: range, tier: tier(of: range, in: title, starts: starts)) }.min { $0.tier.rawValue < $1.tier.rawValue }.map { nearest in
             Hit(nearest.tier, title: RangeSet(nearest.range))
         }
     }
 
-    private func tier(of range: Range<String.Index>, in title: String) -> Tier {
+    private func tier(of range: Range<String.Index>, in title: String, starts: (String) -> [String.Index]) -> Tier {
         switch (title[..<range.lowerBound].last?.isWordPart, title[range.upperBound...].first?.isWordPart) {
         case (nil, nil): .title
         case (nil, let continues?): continues ? .opening : .openingWord
-        case (true, _): .inside
+        case (true, _): !title[range.lowerBound].isASCII && starts(title).contains(range.lowerBound) ? .wordStart : .inside
         case (false, let continues): continues == true ? .wordStart : .word
         }
     }
@@ -138,10 +135,11 @@ public struct SearchMatcher: Sendable {
     private func spread(over candidate: FoldedCandidate, starts: (String) -> [String.Index]) -> Hit? {
         let title = consume(words, in: candidate.title, starts: starts)
         let beside = candidate.keywords.reduce(title.pending) { pending, keyword in pending.isEmpty ? pending : consume(pending, in: keyword, starts: starts).pending }
-        switch (title.pending.isEmpty, beside.isEmpty, beside.isEmpty || !admits(candidate.titleLetters) ? nil : tightestWindow(in: candidate.title)) {
+        let spelled = beside.isEmpty || !admits(candidate.titleLetters) ? nil : nearestLetters(in: candidate.title, starts: starts(candidate.title))
+        switch (title.pending.isEmpty, beside.isEmpty, spelled) {
         case (true, _, _): return Hit(.words, title: title.ranges)
         case (false, true, _): return Hit(.keywords, title: title.ranges)
-        case (false, false, let window?): return Hit(.letters, gap: window.count - letters.count, title: letterRanges(in: candidate.title, window: window))
+        case (false, false, let hit?): return hit
         case (false, false, nil):
             let subtitle = consume(beside, in: candidate.subtitle, starts: starts)
             return subtitle.pending.isEmpty ? Hit(.subtitle, title: title.ranges, subtitle: subtitle.ranges) : nil
@@ -160,25 +158,32 @@ public struct SearchMatcher: Sendable {
         return (taken.pending, taken.ranges)
     }
 
-    private func tightestWindow(in title: String) -> Range<Int>? {
-        let initial = (starts: [Int?](repeating: nil, count: letters.count), best: Range<Int>?.none)
-        return letters.isEmpty
-            ? nil
-            : title.enumerated().reduce(into: initial) { state, character in
-                positions[character.element]?.forEach { index in state.starts[index] = index == 0 ? character.offset : state.starts[index - 1] }
-                let window = character.element == letters.last ? state.starts[letters.count - 1].map { $0..<(character.offset + 1) } : nil
-                state.best = window.map { window in state.best.map { best in window.count < best.count ? window : best } ?? window } ?? state.best
-            }.best
+    private func nearestLetters(in title: String, starts: [String.Index]) -> Hit? {
+        let places = Array(title.indices.enumerated())
+        let initials = places.filter { place in starts.contains(place.element) }
+        return letters.isEmpty ? nil : tightestWindow(over: initials, of: title, as: .initials) ?? tightestWindow(over: places, of: title, as: .letters)
     }
 
-    private func letterRanges(in title: String, window: Range<Int>) -> RangeSet<String.Index> {
-        var rest = title.dropFirst(window.lowerBound).prefix(window.count)
-        return RangeSet(
-            letters.compactMap { letter in
-                rest.firstIndex(of: letter).map { index in
-                    rest = rest[title.index(after: index)...]
-                    return index..<title.index(after: index)
-                }
-            })
+    private func tightestWindow(over places: [(offset: Int, element: String.Index)], of title: String, as tier: Tier) -> Hit? {
+        let initial = (starts: [Int?](repeating: nil, count: letters.count), best: Range<Int>?.none)
+        let window = places.reduce(into: initial) { state, place in
+            let character = title[place.element]
+            positions[character]?.forEach { index in state.starts[index] = index == 0 ? place.offset : state.starts[index - 1] }
+            let window = character == letters.last ? state.starts[letters.count - 1].map { $0..<(place.offset + 1) } : nil
+            state.best = window.map { window in state.best.map { best in window.count < best.count ? window : best } ?? window } ?? state.best
+        }.best
+        return window.map { window in Hit(tier, gap: window.count - letters.count, title: letterRanges(over: places.drop { place in place.offset < window.lowerBound }, of: title)) }
+    }
+
+    private func letterRanges(over places: ArraySlice<(offset: Int, element: String.Index)>, of title: String) -> RangeSet<String.Index> {
+        var rest = places
+        let ranges = letters.compactMap { letter -> Range<String.Index>? in
+            rest.firstIndex { place in title[place.element] == letter }.map { position in
+                let start = rest[position].element
+                rest = rest[(position + 1)...]
+                return start..<title.index(after: start)
+            }
+        }
+        return RangeSet(ranges)
     }
 }

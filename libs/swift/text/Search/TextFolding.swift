@@ -56,20 +56,29 @@ struct TextFolding: Sendable {
 
     private func canonical(_ text: some StringProtocol) -> String {
         let folded = text.folding(options: options, locale: locale)
-        return folded.utf8.allSatisfy { $0 < 128 } ? folded : folded.precomposedStringWithCanonicalMapping
+        return folded.utf8.allSatisfy { $0 < 128 } ? folded : withoutMarks(String(String.UnicodeScalarView(folded.unicodeScalars.map(widened))).precomposedStringWithCanonicalMapping)
+    }
+
+    private func widened(_ scalar: Unicode.Scalar) -> Unicode.Scalar {
+        switch scalar {
+        case "\u{FF9E}" where options.contains(.widthInsensitive): "\u{3099}"
+        case "\u{FF9F}" where options.contains(.widthInsensitive): "\u{309A}"
+        case "\u{131}" where options.contains(.diacriticInsensitive): "i"
+        default: scalar
+        }
+    }
+
+    private func withoutMarks(_ text: String) -> String {
+        options.contains(.diacriticInsensitive) ? String(String.UnicodeScalarView(text.unicodeScalars.filter { !$0.properties.isUnread })) : text
     }
 }
 
 final class WordBreaker {
-    private let language: NLLanguage?
+    private let ideographs: NLLanguage?
     private lazy var guessing = NLTokenizer(unit: .word)
-    private lazy var stated: NLTokenizer = {
-        let tokenizer = NLTokenizer(unit: .word)
-        language.map(tokenizer.setLanguage)
-        return tokenizer
-    }()
+    private lazy var stated = ideographs.map(NLTokenizer.init(language:))
 
-    init(locale: Locale) { language = locale.writesIdeographs ? locale.naturalLanguage : nil }
+    init(locale: Locale) { ideographs = [.japanese, .hanSimplified, .hanTraditional].contains(locale.language.script) ? locale.naturalLanguage : nil }
 
     func starts(in text: String) -> [String.Index] {
         let boundaries = text.indices.filter { index in text[index].isWordPart && (index == text.startIndex || !text[text.index(before: index)].isWordPart) }
@@ -77,7 +86,7 @@ final class WordBreaker {
     }
 
     private func tokens(in text: String) -> [String.Index] {
-        let tokenizer = text.contains(where: \.isIdeographic) && !text.contains { $0.isLetter && !$0.isASCII && !$0.isIdeographic } ? stated : guessing
+        let tokenizer = (text.contains(where: \.isIdeographic) && !text.contains { $0.isLetter && !$0.isASCII && !$0.isIdeographic } ? stated : nil) ?? guessing
         tokenizer.string = text
         return tokenizer.tokens(for: text.startIndex..<text.endIndex).map(\.lowerBound)
     }
@@ -91,11 +100,19 @@ extension String {
         return sequence(state: 0) { start in
             let (text, sought) = (utf8Span.span, phrase.utf8Span.span)
             return (start..<max(start, last + 1)).first { offset in sought.indices.allSatisfy { index in text[offset + index] == sought[index] } }.map { offset in
-                start = offset + max(1, sought.count)
+                start = offset + 1
                 let lower = utf8.index(startIndex, offsetBy: offset)
                 return lower..<utf8.index(lower, offsetBy: sought.count)
             }
         }.lazy.filter { range in range.lowerBound.samePosition(in: self) != nil && range.upperBound.samePosition(in: self) != nil }
+    }
+}
+
+extension Unicode.Scalar.Properties {
+    fileprivate var isUnread: Bool {
+        let (points, diacritics): (ClosedRange<UInt8>, ClosedRange<UInt8>) = (10...35, 200...240)
+        let place = canonicalCombiningClass.rawValue
+        return generalCategory == .format || isVariationSelector || points.contains(place) || diacritics.contains(place)
     }
 }
 
@@ -105,9 +122,14 @@ extension Character {
     fileprivate var isIdeographic: Bool { unicodeScalars.contains(where: \.properties.isIdeographic) }
 }
 
-extension Locale {
-    fileprivate var writesIdeographs: Bool { [.japanese, .hanSimplified, .hanTraditional].contains(language.script) }
+extension NLTokenizer {
+    fileprivate convenience init(language: NLLanguage) {
+        self.init(unit: .word)
+        setLanguage(language)
+    }
+}
 
+extension Locale {
     var naturalLanguage: NLLanguage? {
         switch language.script {
         case .hanSimplified: .simplifiedChinese
