@@ -1,6 +1,5 @@
 import type { ElementChildren, ElementName, Elements, RenderChildren, RenderSurface } from 'claude-code';
 import { Data, type Effect } from 'effect';
-import type { Failure } from '#/mod';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -8,7 +7,7 @@ type Props<N extends ElementName> = Parameters<{ [S in RenderSurface]: N extends
 type Child<R> = ModElement<R> | Exclude<RenderChildren, readonly RenderChildren[]>;
 type ModElement<R = never> = {
     readonly [N in ElementName]: { readonly _tag: N } & {
-        readonly [K in keyof Props<N>]: K extends keyof ElementChildren ? Child<R> | readonly Child<R>[] : NonNullable<Props<N>[K]> extends infer Value ? (Value extends (...args: infer A) => unknown ? (...args: A) => Effect.Effect<unknown, Failure, R> : Value) : never;
+        readonly [K in keyof Props<N>]: K extends keyof ElementChildren ? Child<R> | readonly Child<R>[] : NonNullable<Props<N>[K]> extends infer Value ? (Value extends (...args: infer A) => unknown ? (...args: A) => Effect.Effect<unknown, object, R> : Value) : never;
     };
 }[ElementName];
 interface ElementDefinition extends Data.TaggedEnum.WithGenerics<1> {

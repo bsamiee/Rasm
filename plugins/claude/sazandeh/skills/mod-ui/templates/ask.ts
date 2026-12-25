@@ -48,7 +48,7 @@ const refusal = Effect.fnUntraced(function* ({ url, prompt }: { readonly url: st
                       Declined: () => Effect.succeedSome('person dismissed the question'),
                   }),
               }),
-          );
+          ).pipe(Effect.catchReason('ModError', 'Denied', () => Effect.succeedSome('nobody could be asked in this session')));
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -67,7 +67,7 @@ const mod = new Mod({
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-function register(on: On, options: PluginOptions) {
+const register = (on: On, options: PluginOptions) => {
     registerMod(on, options, mod);
     on('tool.call', { tool: 'WebFetch' }, ($, e, next) =>
         runHook(
@@ -79,7 +79,7 @@ function register(on: On, options: PluginOptions) {
             }),
         ),
     ).catch((_, e, proceed) => (proceed.called ? proceed(e) : { deny: `WebFetch ${e.url}: refused, question not asked` }));
-}
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

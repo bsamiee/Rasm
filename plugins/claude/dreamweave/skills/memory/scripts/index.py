@@ -13,9 +13,10 @@ import os
 import sys
 from typing import Annotated, Literal, Self
 lazy from collections import Counter
-lazy from collections.abc import Container, Generator, Iterable, Mapping
+lazy from collections.abc import Callable, Container, Generator, Iterable, Mapping
 lazy import copy
-lazy from itertools import accumulate, groupby
+lazy from datetime import date, datetime, UTC
+lazy from itertools import accumulate, groupby, pairwise
 lazy from pathlib import Path, PurePosixPath
 lazy import re
 lazy import tempfile
@@ -44,6 +45,8 @@ _RECALL_BYTES = 4096
 type _Kind = Literal["user", "feedback", "project", "reference"]
 type _Text = Annotated[str, msgspec.Meta(pattern=r"\S")]
 type _Oid = Annotated[str, msgspec.Meta(pattern=r"^(?:[0-9a-fA-F]{40})?$")]
+type _Source = Annotated[str, Parameter(env_var="DREAMWEAVE_SOURCE")]
+type _Audit = Callable[[re.Match[str] | None, str], Iterable[tuple[int, str]]]
 
 
 class _Metadata(msgspec.Struct, frozen=True, gc=False):
@@ -119,7 +122,7 @@ type _Row = _Issue | _Change | _Head | _Reverted | _Refusal
 # --- [VALIDATION]
 
 
-def _entry(listed: Mapping[str, str], stems: Container[str], path: Path, /) -> tuple[str, tuple[_Issue, ...], _Kind | None]:
+def _entry(listed: Mapping[str, str], stems: Container[str], audit: _Audit, path: Path, /) -> tuple[str, tuple[_Issue, ...], _Kind | None]:
     raw = path.read_bytes()
     bare = f"- [{path.stem}]({path.name})"
     prior = listed.get(path.stem, "")
@@ -129,14 +132,10 @@ def _entry(listed: Mapping[str, str], stems: Container[str], path: Path, /) -> t
     except UnicodeDecodeError:
         return prior or bare, (_Issue("error", path.name, 1, "encoding: invalid UTF-8"), *oversize), None
 
-    found = re.match(r"---\r?\n(?P<header>(?s:.*?))(?:^(?P<close>---|\.\.\.)\r?(?:\n|\Z)|\Z)", text, re.MULTILINE)
-    body = text if found is None else "\n" * text.count("\n", 0, found.end()) + text[found.end() :]
-    encoded = body.encode()
+    found, body = _parts(text)
     links = tuple(
         _Issue("error", path.name, line, message)
-        for event, span in (pyromark.events_with_range(body, options=pyromark.Options.ENABLE_WIKILINKS) if "[[" in body else ())
-        for dest, pothole in _wikilink(event)
-        for line in (encoded.count(b"\n", 0, span["start"]) + 1,)
+        for dest, pothole, line in _links(body)
         for anchored in ("#" in dest,)
         for refused, message in (
             (pothole, f"link [[{dest}|...]]: aliased wikilink forbidden"),
@@ -145,6 +144,7 @@ def _entry(listed: Mapping[str, str], stems: Container[str], path: Path, /) -> t
         )
         if refused
     )
+    audited = (_Issue("warning", path.name, line, message) for line, message in audit(found, body))
     match _frontmatter(found):
         case Ok(front):
             hook = " ".join(front.description.split())
@@ -154,10 +154,21 @@ def _entry(listed: Mapping[str, str], stems: Container[str], path: Path, /) -> t
                 (len(hook) > _DESCRIPTION_LIMIT, f"description: {len(hook)} characters, limit {_DESCRIPTION_LIMIT}"),
             )
             issues = (_Issue("error", path.name, 1, message) for refused, message in checks if refused)
-            return f"{bare} — {hook}", (*issues, *links, *oversize), front.kind
+            return f"{bare} — {hook}", (*issues, *links, *oversize, *audited), front.kind
         case Error(_FrontmatterFault(message, line)):
             fallback = "kept" if prior else "bare"
-            return prior or bare, (_Issue("error", path.name, line, f"frontmatter: {message}, index line {fallback}"), *links, *oversize), None
+            return prior or bare, (_Issue("error", path.name, line, f"frontmatter: {message}, index line {fallback}"), *links, *oversize, *audited), None
+
+
+def _parts(text: str, /) -> tuple[re.Match[str] | None, str]:
+    found = re.match(r"---\r?\n(?P<header>(?s:.*?))(?:^(?P<close>---|\.\.\.)\r?(?:\n|\Z)|\Z)", text, re.MULTILINE)
+    return found, text if found is None else "\n" * text.count("\n", 0, found.end()) + text[found.end() :]
+
+
+def _links(body: str, /) -> tuple[tuple[str, bool, int], ...]:
+    encoded = body.encode()
+    events = pyromark.events_with_range(body, options=pyromark.Options.ENABLE_WIKILINKS) if "[[" in body else ()
+    return tuple((dest, pothole, encoded.count(b"\n", 0, span["start"]) + 1) for event, span in events for dest, pothole in _wikilink(event))
 
 
 def _frontmatter(found: re.Match[str] | None, /) -> Result[_Frontmatter, _FrontmatterFault]:
@@ -188,17 +199,49 @@ def _wikilink(event: pyromark.event.Event, /) -> tuple[tuple[str, bool], ...]:
             return ()
 
 
+def _prose(body: str, /) -> str:
+    encoded = body.encode()
+    blocks = [span for event, span in pyromark.events_with_range(body) if isinstance(event, dict) and "CodeBlock" in event.get("Start", ())]
+    edges = [0, *(edge for span in blocks for edge in (span["start"], span["end"])), len(encoded)]
+    kept = (encoded[start:end] if at % 2 == 0 else b"\n" * encoded.count(b"\n", start, end) for at, (start, end) in enumerate(pairwise(edges)))
+    return b"".join(kept).decode()
+
+
+def _audited(found: re.Match[str] | None, body: str, /, *, root: Path | None, stale: int) -> Iterable[tuple[int, str]]:
+    decoded = catch(lambda text: msgspec.yaml.decode(text, type=dict[str, object]), exception=msgspec.DecodeError)("" if found is None else found["header"])
+    for header in decoded.to_option().to_list():
+        metadata = header.get("metadata")
+        missing = [key for key in ("node_type", "modified", "originSessionId") if not isinstance(metadata, dict) or key not in metadata]
+        yield from (
+            (1, message)
+            for held, message in ((missing, f"metadata: no {', '.join(missing)}"), ("triggers" in header, "triggers: retired key"), ("type" in header, "type: belongs under metadata"))
+            if held
+        )
+    prose = _prose(body)
+    for mark in re.finditer(r"\(sourced:(?P<sources>[^\n)]+)\)|\(tried\s+(?P<tried>\d{4}-\d{2}-\d{2})\)", prose):
+        line = prose.count("\n", 0, mark.start()) + 1
+        named = (re.fullmatch(r"\s*`?(?P<path>(?!https?://|[/@])[^\s*`]+?)(?::L?\d+(?:-L?\d+)?)?`?\s*", entry) for entry in re.split(r"[,;]", mark["sources"] or ""))
+        targets = ((source["path"], Path(os.path.normpath(root / source["path"]))) for source in named if root is not None and source is not None and "/" in source["path"])
+        yield from ((line, f"sourced: {source} does not exist") for source, target in targets if root is not None and target.is_relative_to(root) and not target.exists())
+        tried = catch(date.fromisoformat, exception=ValueError)(mark["tried"] or "")
+        yield from ((line, f"tried: {day} is over {stale} days old") for day in tried.to_option().to_list() if (datetime.now(UTC).date() - day).days > stale)
+
+
 # --- [INDEXING]
 
 
-def _indexed(memory: Path, /) -> tuple[str, tuple[_Issue, ...]]:
+def _topics(memory: Path, /) -> tuple[Path, ...]:
+    return tuple(path for path in memory.glob(_TOPIC) if path.name != _INDEX_NAME)
+
+
+def _indexed(memory: Path, audit: _Audit = lambda _found, _body: (), /) -> tuple[str, tuple[_Issue, ...]]:
     previous = catch(Path.read_text, exception=FileNotFoundError)(memory / _INDEX_NAME, encoding="utf-8").default_value("")
     lines = tuple((number, line, re.fullmatch(r"## [^\s#]+|- \[(?P<stem>[^\]\n]+)\]\((?P=stem)\.md\)(?: — .+)?", line)) for number, line in enumerate(previous.split("\n"), 1) if line.strip())
     listed = frozendict({stem: line for _, line, hit in lines if hit and (stem := hit["stem"])})
     foreign = (_Issue("warning", _INDEX_NAME, number, f"line dropped: {textwrap.shorten(line, _DESCRIPTION_LIMIT)}") for number, line, hit in lines if not hit)
-    paths = tuple(path for path in memory.glob(_TOPIC) if path.name != _INDEX_NAME)
+    paths = _topics(memory)
     stems = frozenset(path.stem for path in paths)
-    read = tuple((path.stem, path.stem.partition("-")[0], *_entry(listed, stems, path)) for path in paths)
+    read = tuple((path.stem, path.stem.partition("-")[0], *_entry(listed, stems, audit, path)) for path in paths)
     shared = Counter(field for _, field, *_ in read)
     headings = frozenset(field for _, field, _, _, kind in read if shared[field] > 1 and kind in {"project", "reference"})
     entries = sorted((f"## {field}\n" if field in headings else "", (stem, index_line)) for stem, field, index_line, _, _ in read)
@@ -290,6 +333,38 @@ def _changes(diff: pygit2.Diff, held: Container[str], /) -> tuple[_Change, ...]:
     )
 
 
+def _committed(memory: Path, repo: pygit2.Repository, /, *, fresh: bool, source: str, reverts: str = "", since: str | None = None) -> tuple[_Row, ...]:
+    text, issues = _indexed(memory)
+    _written(memory / _INDEX_NAME, text)
+    statuses = repo.status()
+    graded = _graded(issues, () if fresh else statuses)
+    held = frozenset(issue.path for issue in graded if issue.severity == "error")
+    parent = None if repo.head_is_unborn else repo.head.peel(pygit2.Commit)
+    changes = _changes(
+        _tree(repo, parent if since is None else repo.revparse_single(since)).diff_to_workdir(pygit2.enums.DiffOption.INCLUDE_UNTRACKED | pygit2.enums.DiffOption.SHOW_UNTRACKED_CONTENT), held
+    )
+    committed = sorted(statuses.keys() - held)
+    topics = [path.removesuffix(".md") for path in committed if path != _INDEX_NAME]
+    match committed:
+        case [_, *_] if (tree_id := _staged(repo.index, [*committed])) != _tree(repo, parent).id:
+            _commit(repo, parent, tree_id, f"Update {next(iter(topics), _INDEX_NAME) if len(topics) < 2 else f'{len(topics)} files'}", source=source, reverts=reverts.lower())
+        case _:
+            pass
+    return (*graded, *changes, *_head(repo))
+
+
+def _unlinked(memory: Path, stem: str, /) -> Result[Path, _Refusal]:
+    paths = _topics(memory)
+    linkers = sorted(path.stem for path in paths if path.stem != stem and any(dest.partition("#")[0] == stem for dest, _, _ in _links(snd(_parts(path.read_text("utf-8-sig", "replace"))))))
+    match next((path for path in paths if path.stem == stem), None), linkers:
+        case None, _:
+            return Error(_Refusal(f"{stem}.md does not exist"))
+        case Path() as path, []:
+            return Ok(path)
+        case _:
+            return Error(_Refusal(f"{stem} is still linked by {', '.join(linkers)}; update or remove those links first"))
+
+
 def _head(repo: pygit2.Repository, /) -> tuple[_Head, ...]:
     return () if repo.head_is_unborn else (_Head(str(repo.head.target)),)
 
@@ -330,7 +405,7 @@ def commit(
     memory: Path,
     /,
     *,
-    source: Annotated[str, Parameter(env_var="DREAMWEAVE_SOURCE")] = "manual",
+    source: _Source = "manual",
     reverts: Annotated[str, Parameter(env_var="DREAMWEAVE_REVERTS", validator=lambda _, value: msgspec.convert(value, _Oid))] = "",
     since: str | None = None,
 ) -> tuple[_Row, ...]:
@@ -350,37 +425,47 @@ def commit(
             return (_Refusal(f"{memory}: not a directory"),)
         case _:
             with _opened(memory) as (repo, fresh):
-                text, issues = _indexed(memory)
-                _written(memory / _INDEX_NAME, text)
-                statuses = repo.status()
-                graded = _graded(issues, () if fresh else statuses)
-                held = frozenset(issue.path for issue in graded if issue.severity == "error")
-                parent = None if repo.head_is_unborn else repo.head.peel(pygit2.Commit)
-                changes = _changes(
-                    _tree(repo, parent if since is None else repo.revparse_single(since)).diff_to_workdir(pygit2.enums.DiffOption.INCLUDE_UNTRACKED | pygit2.enums.DiffOption.SHOW_UNTRACKED_CONTENT),
-                    held,
-                )
-                committed = sorted(statuses.keys() - held)
-                topics = [path.removesuffix(".md") for path in committed if path != _INDEX_NAME]
-                match committed:
-                    case [_, *_] if (tree_id := _staged(repo.index, [*committed])) != _tree(repo, parent).id:
-                        _commit(repo, parent, tree_id, f"Update {next(iter(topics), _INDEX_NAME) if len(topics) < 2 else f'{len(topics)} files'}", source=source, reverts=reverts.lower())
-                    case _:
-                        pass
-                return (*graded, *changes, *_head(repo))
+                return _committed(memory, repo, fresh=fresh, source=source, reverts=reverts, since=since)
+
+
+@app.command(name="--remove")
+def remove(memory: Path, stem: str, /, *, source: _Source = "manual") -> tuple[_Row, ...]:
+    """Remove a memory file no other memory links to, then index and commit the folder under one lock.
+
+    Args:
+        memory: Memory directory.
+        stem: File name of the memory without its extension.
+        source: Commit Source trailer.
+
+    Returns:
+        Rows of the commit, or the refusal that kept the file.
+    """
+    match memory:
+        case _ if not memory.is_dir():
+            return (_Refusal(f"{memory}: not a directory"),)
+        case _:
+            with _opened(memory) as (repo, fresh):
+                match _unlinked(memory, stem):
+                    case Error(refusal):
+                        return (refusal,)
+                    case Ok(path):
+                        path.unlink()
+                        return _committed(memory, repo, fresh=fresh, source=source)
 
 
 @app.command(name="--check")
-def check(memory: Path, /) -> tuple[_Row, ...]:
+def check(memory: Path, /, *, root: Path | None = None, stale: int = 60) -> tuple[_Row, ...]:
     """Audit all files without a lock, write, or commit.
 
     Args:
         memory: Memory directory.
+        root: Workspace that (sourced: <path>) marks outside code blocks name files of.
+        stale: Days after which a (tried <date>) mark is stale, as the memory skill states.
 
     Returns:
         Issue rows of every file, or the refusal of a missing folder.
     """
-    return snd(_indexed(memory)) if memory.is_dir() else (_Refusal(f"{memory}: not a directory"),)
+    return snd(_indexed(memory, lambda found, body: _audited(found, body, root=root, stale=stale))) if memory.is_dir() else (_Refusal(f"{memory}: not a directory"),)
 
 
 @app.command(name="--undo")

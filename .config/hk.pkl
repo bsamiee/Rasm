@@ -8,7 +8,10 @@ import "pkl:platform"
 display_skip_reasons = List()
 fail_fast = false
 recheck_after_fix = true
-env { ["BOATPARTY"] = "1" }
+env {
+  ["BOATPARTY"] = "1"
+  ["UV_NO_CACHE"] = "false"
+}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -79,7 +82,7 @@ local dependent: Mapping<String, Step> = new {
       \#(selectScripts)
       status=0
       for script in "${scripts[@]}"; do
-        unset 'modules[$script]'
+        unset "modules[$script]"
         \#(checker) "$script" \#(options) --python-executable "$(uv python find --script "$script")" || status=1
       done
       unset script
@@ -112,6 +115,7 @@ local dependent: Mapping<String, Step> = new {
   }
 
   ["ty-scripts"] = (scripts) {
+    depends = "uv-lock-scripts"
     env { ["UV_FROZEN"] = "1" }
     check =
       writes(

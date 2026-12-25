@@ -1,4 +1,5 @@
-import { Array, Context, DateTime, Duration, Effect, FileSystem, flow, HashSet, Layer, Option, Order, type PlatformError, Predicate, Record, Schema, String, Struct } from 'effect';
+import { Array, Context, DateTime, Duration, Effect, FileSystem, flow, HashSet, Layer, Option, Order, type PlatformError, Predicate, Record, Result, Schema, String, Struct } from 'effect';
+import { Base64 } from 'effect/encoding';
 import type { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import type { ProcessError } from '#/errors';
 import type { ProcessResult } from '#/result';
@@ -100,17 +101,27 @@ const sendSignal = (processes: readonly Instance[], signal: ChildProcess.Signal)
 const readProc = Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const provide = Effect.provideContext(yield* Effect.context<ChildProcessSpawner.ChildProcessSpawner>());
-    const readStats = Effect.fnUntraced(function* (pids: readonly number[]) {
-        const boot = (yield* fs.readFileString(BOOT_ID)).trim();
-        const stats = yield* Effect.forEach(
-            pids,
-            (pid) =>
-                Effect.map(
-                    unlessGone(fs.readFileString(`${PROC}/${pid}/stat`)),
-                    Option.flatMapNullishOr((stat) => STAT.exec(stat)?.groups),
+    const readFiles = Effect.fnUntraced(function* (paths: readonly string[]) {
+        const files = yield* Effect.forEach(
+            paths,
+            (path) =>
+                fs.readFileString(path).pipe(
+                    Effect.map((text): Result.Result<string, string> => Result.succeed(text)),
+                    Effect.catchReason('PlatformError', 'PermissionDenied', () => Effect.succeed<Result.Result<string, string>>(Result.fail(path))),
+                    unlessGone,
                 ),
             UNBOUNDED,
         );
+        const lines = yield* Array.match(Array.getFailures(Array.getSomes(files)), {
+            onEmpty: () => Effect.succeed([]),
+            onNonEmpty: (refused) => Effect.map(provide(runProcess(['sh', '-c', 'for file; do base64 -w0 "$file"; echo; done', 'sh', ...refused], { accepts: () => true })), ({ stdout }) => Array.zip(refused, stdout.split('\n'))),
+        });
+        const encoded = new Map(lines);
+        return files.map(Option.flatMap(Result.match({ onSuccess: Option.some<string>, onFailure: (path) => Option.flatMap(Option.fromUndefinedOr(encoded.get(path)), (text) => Result.getSuccess(Base64.decodeString(text))) })));
+    });
+    const readStats = Effect.fnUntraced(function* (pids: readonly number[]) {
+        const boot = (yield* fs.readFileString(BOOT_ID)).trim();
+        const stats = Array.map(yield* readFiles(pids.map((pid) => `${PROC}/${pid}/stat`)), Option.flatMapNullishOr((stat) => STAT.exec(stat)?.groups));
         return Array.zip(pids, stats).flatMap(([pid, stat]) => Option.toArray(stat).map(({ name = '', parent, user, system, start }) => ({ pid, instance: `${boot}:${start}`, name, parent: Number(parent), start: Duration.times(TICK, Number(start)), cpu: Duration.times(TICK, Number(user) + Number(system)) })));
     });
     const find = (processes: readonly Instance[]) => Effect.map(readStats(Array.dedupe(processes.map(Struct.get('pid')))), (stats) => keepAsked(processes, stats));
@@ -118,7 +129,7 @@ const readProc = Effect.gen(function* () {
         processes: Effect.gen(function* () {
             const stats = yield* Effect.flatMap(fs.readDirectory(PROC), (names) => readStats(names.map(Number).filter(Number.isInteger)));
             const boot = Duration.seconds(Number(BOOT_TIME.exec(yield* fs.readFileString(`${PROC}/stat`))?.groups?.['seconds']));
-            const commands = yield* Effect.forEach(stats, ({ pid }) => unlessGone(fs.readFileString(`${PROC}/${pid}/cmdline`)), UNBOUNDED);
+            const commands = yield* readFiles(stats.map(({ pid }) => `${PROC}/${pid}/cmdline`));
             return Array.zipWith(stats, commands, ({ pid, instance, name, parent, start }, words) => ({
                 pid,
                 instance,

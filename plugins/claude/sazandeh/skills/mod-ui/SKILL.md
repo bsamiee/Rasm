@@ -54,7 +54,7 @@ Sites around a fullscreen terminal session; the main screen seats a pane inline 
 │ AskUserQuestion: tree over the engine's dialog     │                        │
 ├────────────────────────────────────────────────────┤                        │
 │ AbovePrompt band: one row per plugin           [-] │                        │
-│ > composer (Ui.draft)                 BesidePrompt │                        │
+│ > composer (Engine.prompt)            BesidePrompt │                        │
 │ StatusLine, AgentRow                               │                        │
 │ PromptHint, tail                       SessionMode │                        │
 └─ Underlay: beneath the whole window ───────────────┴────────────────────────┘
@@ -100,7 +100,7 @@ class Calls extends Context.Service<Calls>()('<package>/<path>/Calls', { make: S
 const mod = new Mod({
     layer: Calls.layer, // services every hook, tool and row reads
     toolkit,            // optional Effect Toolkit of model-callable tools
-    commands,           // optional slash commands: spec less name
+    commands,           // optional slash commands: spec less name, plus run
     agents,             // optional agent types: definition less name, plus isOffered
     render: {
         state: Stream.unwrap(Calls.useSync(SubscriptionRef.changes)),
@@ -108,10 +108,10 @@ const mod = new Mod({
     },
 });
 
-function register(on: On, options: PluginOptions) {
+const register = (on: On, options: PluginOptions) => {
     registerMod(on, options, mod);
     on('tool.call', ($, e, next) => runHook($, mod, next, (proceed) => Effect.andThen(Calls.use(SubscriptionRef.update(Number.increment)), proceed(e))));
-}
+};
 ```
 
 [MOD]:
@@ -159,7 +159,7 @@ function register(on: On, options: PluginOptions) {
 
 Build from the smallest site that carries the fact, and add a site only when the fact outgrows it:
 1. Pick each fact's reader and lifetime in `references/model.md`: a person's glance, decision, or lasting view, or a model's fact
-2. Lay out the plugin kit of `references/preview.md`: `hooks/register.ts` declares `function register(on: On, options: PluginOptions)` and ends `export { register }`
+2. Lay out the plugin kit of `references/preview.md`: `hooks/register.ts` binds `const register = (on: On, options: PluginOptions) => { ... }` and ends `export { register }`
 3. Write the state owner: one service with a `SubscriptionRef` and a `static readonly layer`, written by the hooks that observe the facts
 4. Draw one row:
    - Decoration of an engine row (`references/transcript.md`, `templates/transcript.ts`)

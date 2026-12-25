@@ -1,89 +1,96 @@
-import { layerTest } from '@effect/platform-node/NodeHttpServer';
 import { layer as nodeServices } from '@effect/platform-node/NodeServices';
 import { expect, layer } from '@effect/vitest';
-import { Deferred, Effect, FileSystem, Layer, Path, Schema, Stream } from 'effect';
-import { Sse } from 'effect/encoding';
-import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from 'effect/http';
-import { HeadlessSession } from '#/headless-session';
+import { serveModel } from '@rasm/testing-claude-mods/serve-model';
+import { Context, Deferred, Effect, FileSystem, Layer, Path, Schema } from 'effect';
+import { PluginSession } from '#/plugin-session';
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-const Request = Schema.Struct({ model: Schema.String, messages: Schema.Json });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
+class Desk extends Context.Service<Desk>()('@rasm/test-claude-mods/session/engine.test/Desk', {
+    make: Effect.gen(function* () {
+        const [fs, path, isSecondDone] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Deferred.make<void>()]);
+        const home = yield* fs.makeTempDirectoryScoped();
+        const file = path.join(home, 'color');
+        yield* fs.writeFileString(file, 'cobalt');
+        const answers = { 'name red': Deferred.await(isSecondDone).pipe(Effect.as({ text: ['red'] })), 'name blue': Deferred.succeed(isSecondDone, undefined).pipe(Effect.as({ text: ['blue'] })), 'Choose a color.': Effect.succeed({ text: ['blue ', 'and ', 'green'] }) };
+        const { url } = yield* serveModel(({ unanswered }) => Object.entries(answers).find(([asked]) => unanswered.includes(asked))?.[1] ?? Effect.succeed({ text: ['noted'] }));
+        return { file, session: yield* PluginSession.make({ plugin: 'sample-plugin', home, env: { ANTHROPIC_BASE_URL: url } }) };
+    }),
+}) {}
 
 const decodeParts = Schema.decodeUnknownEffect(Schema.Struct({ value: Schema.Array(Schema.String) }));
-const encodeText = Schema.encodeSync(Schema.fromJsonString(Schema.Json));
-const usage = { input_tokens: 3, output_tokens: 7, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
-const toEvents = (model: string, words: readonly string[]) =>
-    [
-        { type: 'message_start', message: { id: 'msg_1', type: 'message', role: 'assistant', model, content: [], stop_reason: null, stop_sequence: null, usage } },
-        { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
-        ...words.map((text) => ({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } })),
-        { type: 'content_block_stop', index: 0 },
-        { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 7 } },
-        { type: 'message_stop' },
-    ].map((event) => Sse.encoder.write({ _tag: 'Event', event: event.type, id: undefined, data: encodeText(event) }));
-
-const serveModel = Effect.fnUntraced(function* (answer: (messages: string) => Effect.Effect<readonly string[]>) {
-    const reply = Effect.gen(function* () {
-        const { model, messages } = yield* HttpServerRequest.schemaBodyJson(Request);
-        const events = toEvents(model, yield* answer(encodeText(messages)));
-        return HttpServerResponse.stream(Stream.fromIterable(events).pipe(Stream.encodeText), { contentType: 'text/event-stream' });
-    });
-    yield* Layer.build(HttpRouter.serve(HttpRouter.add('POST', '/v1/messages', reply), { disableListenLog: true, disableLogger: true }));
-    const address = yield* HttpServer.addressFormattedWith((formatted) => Effect.succeed(formatted));
-    return yield* HeadlessSession.make({ plugin: 'sample-plugin', env: { ANTHROPIC_BASE_URL: address } });
-});
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-layer(Layer.merge(nodeServices, layerTest), { excludeTestServices: true, buildPerTest: true })('a running session', (it) => {
+layer(Layer.effect(Desk, Desk.make).pipe(Layer.provideMerge(nodeServices)), { excludeTestServices: true })('a running session', (it) => {
     it.effect(
-        'answers each agent run at once with the completion of its own, whichever ends first',
+        'keeps the calls a mod makes itself out of its record',
         Effect.fnUntraced(function* () {
-            const isSecondDone = yield* Deferred.make<void>();
-            const { evaluate } = yield* serveModel((messages) => (messages.includes('name red') ? Deferred.await(isSecondDone).pipe(Effect.as(['red'])) : Deferred.succeed(isSecondDone, undefined).pipe(Effect.as(['blue']))));
+            const { file, session } = yield* Desk;
 
-            expect(yield* evaluate('Agents.runAll', 'name red', 'name blue')).toMatchObject({
-                value: [
-                    { answer: 'red', reason: 'answer' },
-                    { answer: 'blue', reason: 'answer' },
-                ],
-            });
+            expect(yield* session.evaluate('Engine.agent.call', { tool: 'Read', input: { file_path: file } })).toMatchObject({ value: { result: { file: { content: 'cobalt' } } } });
+            expect(yield* session.evaluate('ToolCalls.read')).toStrictEqual({ value: [] });
         }),
     );
 
     it.effect(
         'streams the text of a model in order between its start and its end',
         Effect.fnUntraced(function* () {
-            const { evaluate } = yield* serveModel(() => Effect.succeed(['blue ', 'and ', 'green']));
-            const { value } = yield* evaluate('LanguageModel.stream', { model: 'haiku' }).pipe(Effect.flatMap(decodeParts));
+            const { session } = yield* Desk;
+            const { value } = yield* Effect.flatMap(session.evaluate('LanguageModel.stream', { model: 'haiku' }), decodeParts);
 
-            expect([value[0], value.slice(1, -2).join(''), ...value.slice(-2)]).toStrictEqual(['text-start', 'blue and green', 'text-end', 'finish']);
+            expect([value[0], value.slice(1, -3).join(''), ...value.slice(-3)]).toStrictEqual(['text-start', 'blue and green', 'text-end', 'response-metadata', 'finish']);
         }),
     );
 
     it.effect(
-        'keeps the calls a mod makes itself out of its record',
+        'answers a command by its name and its alias, and says why where it fails',
         Effect.fnUntraced(function* () {
-            const [fs, path, host] = yield* Effect.all([FileSystem.FileSystem, Path.Path, HeadlessSession.make({ plugin: 'sample-plugin' })]);
-            const file = path.join(host.folder, 'color');
-            yield* fs.writeFileString(file, 'cobalt');
+            const { session } = yield* Desk;
+            const read = '{"operation":"Label.read","args":[]}';
 
-            expect(encodeText(yield* host.evaluate('Agents.call', 'Read', { file_path: file }))).toContain('cobalt');
-            expect(yield* host.evaluate('ToolCalls.read')).toStrictEqual({ value: {} });
+            expect(yield* Effect.forEach([`/evaluate ${read}`, `/compute ${read}`, '/evaluate {"operation":1}', '/evaluate {"operation":"Label.erase","args":[]}'], session.prompt)).toStrictEqual([
+                expect.stringContaining('"blank"'),
+                expect.stringContaining('"blank"'),
+                expect.stringMatching(/\/evaluate failed: [\s\S]*operation/v),
+                expect.stringContaining('/evaluate failed: no operation Label.erase'),
+            ]);
+        }),
+    );
+
+    it.effect(
+        'tells a mod that nobody could be asked, where no person sits at the session',
+        Effect.fnUntraced(function* () {
+            const { session } = yield* Desk;
+
+            expect(yield* session.evaluate('Ui.ask', { question: 'Palette?', header: 'Palette', options: [{ label: 'Blue' }, { label: 'Red' }] })).toMatchObject({ failure: { _tag: 'Denied', event: 'agent.call' } });
+        }),
+    );
+
+    it.effect(
+        'answers each agent run at once with the completion of its own, whichever ends first, and starts one a mod keeps from the model',
+        Effect.fnUntraced(function* () {
+            const { session } = yield* Desk;
+            const id: unknown = expect.stringMatching(/^\w+$/v);
+
+            expect(yield* session.evaluate('Agents.runAll', 'name red', 'name blue')).toMatchObject({
+                value: [
+                    { answer: 'red', reason: 'answer' },
+                    { answer: 'blue', reason: 'answer' },
+                ],
+            });
+            expect(yield* session.evaluate('Engine.agent.launch', { subagent_type: 'colors', description: 'name green', prompt: 'name green' })).toStrictEqual({ value: id });
         }),
     );
 
     it.effect(
         'stays open until the work it detached ends',
         Effect.fnUntraced(function* () {
-            const [fs, path, host] = yield* Effect.all([FileSystem.FileSystem, Path.Path, HeadlessSession.make({ plugin: 'sample-plugin' })]);
-            const note = path.join(host.folder, 'note');
-            yield* host.evaluate('Processes.later', note);
-            yield* host.end;
-            yield* host.exitStatus;
+            const [fs, path, session] = yield* Effect.all([FileSystem.FileSystem, Path.Path, PluginSession.make({ plugin: 'sample-plugin' })]);
+            const note = path.join(session.folder, 'note');
+            yield* session.evaluate('Processes.later', note);
+            yield* session.end;
+            yield* session.exitStatus;
 
             expect(yield* fs.readFileString(note)).toBe('done');
         }),

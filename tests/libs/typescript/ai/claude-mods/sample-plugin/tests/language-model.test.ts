@@ -1,8 +1,8 @@
 import type { ModelCompleteResult, ModelForkResult } from 'claude-code';
 import { expect } from 'claude-code/testing';
 import { Formatter } from 'effect';
-import { evaluate } from '#/sample-plugin/tests/evaluate';
 import { it } from '#/sample-plugin/tests/it';
+import { operate } from '#/sample-plugin/tests/operate';
 import { Recorder } from '#/sample-plugin/tests/recorder';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -24,7 +24,7 @@ it('asks for a structured answer in the keywords the API takes, and decodes it t
         return { value: answered(REPLY, true) };
     });
 
-    expect(await evaluate($, 'LanguageModel.colors', MODEL)).toStrictEqual(COLORS);
+    expect(await operate($, 'LanguageModel.colors', MODEL)).toStrictEqual(COLORS);
     expect(asked.entries[0]).toContain('"properties"');
     expect(asked.entries[0]).not.toMatch(/"(?:exclusiveMaximum|exclusiveMinimum|maxItems|maxLength|maximum|minItems|minLength|minimum|propertyNames)"|"additionalProperties":(?!false)/v);
 });
@@ -40,7 +40,7 @@ const ANSWERS: readonly { readonly answer: string; readonly result: ModelComplet
 it('reads the JSON of an answer out of its fence only where the host applied no schema', async ($, on) => {
     const results = ANSWERS.values();
     on('model.complete', () => ({ value: results.next().value?.result ?? answered('') }));
-    const outcomes = await Array.fromAsync(ANSWERS, async ({ answer }) => ({ answer, ...(await evaluate($, 'LanguageModel.colors', MODEL)) }));
+    const outcomes = await Array.fromAsync(ANSWERS, async ({ answer }) => ({ answer, ...(await operate($, 'LanguageModel.colors', MODEL)) }));
 
     expect(outcomes).toMatchObject(ANSWERS.map(({ answer, outcome }) => ({ answer, ...outcome })));
 });
@@ -55,7 +55,7 @@ const ENDS: readonly { readonly end: string; readonly result: ModelForkResult; r
 it('tells each way a fork of the conversation ends without text', async ($, on) => {
     const results = ENDS.values();
     on('model.fork', () => ({ value: results.next().value?.result ?? answered('') }));
-    const outcomes = await Array.fromAsync(ENDS, async ({ end }) => ({ end, ...(await evaluate($, 'LanguageModel.text')) }));
+    const outcomes = await Array.fromAsync(ENDS, async ({ end }) => ({ end, ...(await operate($, 'LanguageModel.text')) }));
 
     expect(outcomes).toMatchObject(ENDS.map(({ end, outcome }) => ({ end, ...outcome })));
 });
@@ -65,7 +65,7 @@ it('asks the model named, or a fork of the conversation where none is', async ($
     on('model.complete', () => ({ value: answered('named') }));
     on('model.fork', () => ({ value: answered('blue') }));
 
-    expect(await evaluate($, 'LanguageModel.text', MODEL)).toStrictEqual({ value: { text: 'named', tokens: 7 } });
-    expect(await evaluate($, 'LanguageModel.text', { effort: 'low' })).toStrictEqual(answer);
-    expect(await evaluate($, 'LanguageModel.text')).toStrictEqual(answer);
+    expect(await operate($, 'LanguageModel.text', MODEL)).toStrictEqual({ value: { text: 'named', tokens: 7 } });
+    expect(await operate($, 'LanguageModel.text', { effort: 'low' })).toStrictEqual(answer);
+    expect(await operate($, 'LanguageModel.text')).toStrictEqual(answer);
 });

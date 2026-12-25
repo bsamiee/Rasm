@@ -96,6 +96,24 @@ describe(ProcessTable, () => {
     );
 
     it.effect.each(process.platform === 'linux' ? ['/proc'] : [])(
+        'reads a process whose files the file system refuses as it reads any other',
+        Effect.fnUntraced(function* () {
+            const refusing = Layer.effect(
+                FileSystem.FileSystem,
+                FileSystem.FileSystem.useSync((fs) => FileSystem.make({ ...fs, readFile: (path) => (path.startsWith(`/proc/${process.pid}/`) ? failing('PermissionDenied') : fs.readFile(path)) })),
+            );
+            const find = Effect.map(
+                ProcessTable.use(({ processes }) => processes),
+                Array.filter(({ pid }) => pid === process.pid),
+            );
+            const read = yield* Effect.provide(find, Layer.provide(ProcessTable.layer, nodeServices));
+
+            assert.lengthOf(read, 1);
+            assert.deepStrictEqual(yield* Effect.provide(find, ProcessTable.layer.pipe(Layer.provide(refusing), Layer.provide(nodeServices))), read);
+        }),
+    );
+
+    it.effect.each(process.platform === 'linux' ? ['/proc'] : [])(
         'knows a process again after the system clock was set, and takes one of an earlier boot for another',
         Effect.fnUntraced(function* () {
             const system = yield* Ref.make({ ahead: 0, boot: '' });

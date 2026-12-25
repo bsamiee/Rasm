@@ -1,44 +1,45 @@
+import { ModError } from '@rasm/claude-mods/errors';
 import { Bash } from '@rasm/claude-mods/session/bash';
 import { DetachedProcesses } from '@rasm/claude-mods/session/detached-processes';
-import { Engine } from '@rasm/claude-mods/session/engine';
+import { Store } from '@rasm/claude-mods/session/store';
 import { ToolCalls } from '@rasm/claude-mods/session/tool-calls';
 import { Script } from '@rasm/shell/syntax/script';
 import type { ToolCallResult } from 'claude-code';
-import { Context, Effect, HashMap, Layer, Number, Redacted, Ref, Stream, Struct, SubscriptionRef } from 'effect';
+import { Config, ConfigProvider, Effect, HashMap, Number, Redacted, Ref, Stream, Struct, SubscriptionRef } from 'effect';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const command = Bash.layer.pipe(
-    Layer.build,
-    Effect.flatMap((built) => Context.get(built, Bash).shell()),
-);
+const shell = Bash.use((bash) => bash.shell());
 const shellOver = Effect.fnUntraced(function* (spawn: (command: ChildProcess.Command, spawner: ChildProcessSpawner.ChildProcessSpawner['Service']) => ReturnType<ChildProcessSpawner.ChildProcessSpawner['Service']['spawn']>) {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    return yield* command.pipe(
-        Effect.provideService(
-            ChildProcessSpawner.ChildProcessSpawner,
-            ChildProcessSpawner.make((asked) => spawn(asked, spawner)),
-        ),
+    const bash = yield* Effect.provideService(
+        Bash.make,
+        ChildProcessSpawner.ChildProcessSpawner,
+        ChildProcessSpawner.make((asked) => spawn(asked, spawner)),
     );
+    return yield* bash.shell();
 });
+const program = (key: string, script: string) => ({ key, name: 'build', command: ChildProcess.make('bash', ['-c', script]) });
 
 const operations = {
-    Engine: Engine.useSync(({ session }) => ({ id: session.id })),
-    Bash: Effect.succeed({
+    Commands: Effect.succeed({
         run: Effect.fnUntraced(function* (source: string) {
-            const { exec, parse } = yield* command;
+            const { exec, parse } = yield* shell;
             const child = yield* parse(source).pipe(Effect.flatMap(exec));
             return yield* Effect.all({ code: child.exitCode, stdout: child.stdout.pipe(Stream.decodeText, Stream.mkString) }, { concurrency: 'unbounded' });
         }),
         argumentsOf: Effect.fnUntraced(function* (source: string, secret: string) {
-            const shell = yield* command;
-            const script = yield* shell.parse(source);
+            const { command, parse } = yield* shell;
+            const script = yield* parse(source);
             const start = source.indexOf(secret);
-            const hidden = yield* shell.command(new Script({ ...script, redacted: [{ start, end: start + secret.length, shown: Redacted.make(secret) }] }));
-            return { shown: (yield* shell.command(script)).args, hidden: hidden.args.map((word) => (Redacted.isRedacted(word) ? { secret: Redacted.value(word) } : word)) };
+            const hidden = yield* command(new Script({ ...script, redacted: [{ start, end: start + secret.length, shown: Redacted.make(secret) }] }));
+            return { shown: (yield* command(script)).args, hidden: hidden.args.map((word) => (Redacted.isRedacted(word) ? { secret: Redacted.value(word) } : word)) };
         }),
-        runIn: (...variables: readonly string[]) => shellOver((asked, spawner) => spawner.spawn(ChildProcess.isStandardCommand(asked) && asked.args.at(-1) === '-0' ? ChildProcess.make('env', ['-i', ...variables, 'env', '-0']) : asked)),
+        runIn: Effect.fnUntraced(function* (...variables: readonly string[]) {
+            const { exec, parse } = yield* shellOver((asked, spawner) => spawner.spawn(ChildProcess.isStandardCommand(asked) && asked.args.at(-1) === '-0' ? ChildProcess.make('env', ['-i', ...variables, 'env', '-0']) : asked));
+            return yield* parse('true').pipe(Effect.flatMap(exec), Effect.asVoid);
+        }),
         spawnsOfSecond: Effect.fnUntraced(function* (source: string) {
             const spawned = yield* Ref.make(0);
             const { exec, parse } = yield* shellOver((asked, spawner) => Effect.andThen(Ref.update(spawned, Number.increment), spawner.spawn(asked)));
@@ -62,10 +63,28 @@ const operations = {
             return { message, pid: yield* Ref.get(last) };
         }),
     }),
-    Supervised: DetachedProcesses.useSync(({ start }) => ({ start: (key: string, script: string) => start({ key, name: key, command: ChildProcess.make('sh', ['-c', script]) }) })),
+    Programs: DetachedProcesses.useSync(({ claim, find, loadId, start, stop, wait }) => {
+        const held = (key: string) => Effect.flatMap(find(key), Effect.fromOption);
+        return {
+            start: (key: string, script: string) => Effect.map(start(program(key, script)), (child) => ({ ...child, ...Struct.pick(child, ['stdout', 'stderr']) })),
+            startFor: Effect.fnUntraced(function* (owner: number, script: string) {
+                const [store, data] = yield* Effect.all([Store, Config.String('CLAUDE_PLUGIN_DATA')]);
+                const refusing = Store.of({ ...store, set: (key) => ModError.of({ _tag: 'Denied', event: 'store.set' }, key) });
+                const detached = yield* DetachedProcesses.make.pipe(Effect.provideService(Store, refusing));
+                return yield* detached.start(program('worker', script)).pipe(Effect.provideService(ConfigProvider.ConfigProvider, ConfigProvider.fromUnknown({ CLAUDE_PLUGIN_DATA: data, CLAUDE_PID: `${owner}` })));
+            }),
+            claim: (key: string) =>
+                held(key).pipe(
+                    Effect.flatMap(claim),
+                    Effect.map((child) => child.loadId === loadId),
+                ),
+            stop: (key: string, seconds: number) => Effect.flatMap(held(key), (child) => stop(child, { forceKillAfter: `${seconds} seconds` })),
+            wait: (key: string) => Effect.flatMap(held(key), wait),
+        };
+    }),
     Calls: ToolCalls.useSync(({ track, records }) => ({
         bash: (source: string, result: ToolCallResult) =>
-            track({ tool: 'Bash', tool_use_id: source, command: source }, Effect.succeed(result)).pipe(Effect.andThen(SubscriptionRef.get(records)), Effect.map(HashMap.get(source)), Effect.flatMap(Effect.fromOption), Effect.map(Struct.pick(['programs', 'changes'])), Effect.provide(Bash.layer)),
+            track({ tool: 'Bash', tool_use_id: source, command: source }, Effect.succeed(result)).pipe(Effect.andThen(SubscriptionRef.get(records)), Effect.map(HashMap.get(source)), Effect.flatMap(Effect.fromOption), Effect.map(Struct.pick(['outcome', 'programs', 'changes', 'opaque']))),
     })),
 };
 

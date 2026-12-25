@@ -50,7 +50,7 @@ const HOLD = 'Commit nothing: the working tree is the record the next agent read
 
 const choice = (values) => ({ type: 'string', enum: values });
 const list = (items) => ({ type: 'array', items });
-const strict = (properties) => ({ type: 'object', additionalProperties: false, required: Object.keys(properties), properties });
+const object = (properties) => ({ type: 'object', additionalProperties: false, required: Object.keys(properties), properties });
 
 // --- [PRIMITIVES]
 
@@ -60,14 +60,14 @@ const text = { type: 'string' };
 // --- [REPORTS]
 
 const AT = { file: choice(files), line };
-const WRITTEN = strict({ loaded: list(text) });
-const LANE = strict({
+const WRITTEN = object({ loaded: list(text) });
+const LANE = object({
     misses: list(
-        strict({ line, kind: choice(['site-left', 'surface-added', 'fake-reduction', 'statement-form', 'deciding-string', 'hardcoded-value', 'extra-pass', 'missed-member', 'consumer-break', 'capability-lost']), left: text, cause: strict({ path: text, line: { anyOf: [line, { type: 'null' }] }, quote: text }) }),
+        object({ line, kind: choice(['site-left', 'surface-added', 'fake-reduction', 'statement-form', 'deciding-string', 'hardcoded-value', 'extra-pass', 'missed-member', 'consumer-break', 'capability-lost']), left: text, cause: object({ path: text, line: { anyOf: [line, { type: 'null' }] }, quote: text }) }),
     ),
 });
-const REPORT = strict({ files: list(strict({ file: AT.file, verdict: choice(['improved', 'reshuffled', 'regressed']) })), edits: list(strict({ path: text, old: text, new: text, evidence: list(strict(AT)) })), code: list(strict({ ...AT, defect: text, fix: text })) });
-const HOSTED = strict({ report: { anyOf: [REPORT, { type: 'null' }] } });
+const REPORT = object({ files: list(object({ file: AT.file, verdict: choice(['improved', 'reshuffled', 'regressed']) })), edits: list(object({ path: text, old: text, new: text, evidence: list(object(AT)) })), code: list(object({ ...AT, defect: text, fix: text })) });
+const RUN_REPORT = object({ report: { anyOf: [REPORT, { type: 'null' }] } });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -77,7 +77,7 @@ const commit = (hunks) => `Commit ${hunks} alone with a conventional subject: \`
 
 // --- [PATHS]
 
-const inside = (path) => guidance.some((root) => `/${path}/`.includes(`/${root.replace(/(?<!\/)\/+$/v, '')}/`));
+const isGuidance = (path) => guidance.some((root) => `/${path}/`.includes(`/${root.replace(/(?<!\/)\/+$/v, '')}/`));
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -124,7 +124,7 @@ log(
 const brief = `Judge guidance by the code rebuilt from it. Edit no file and start no agent of your own.
 
 Writers rebuilt each file below from the guidance for this round's focus, and adversaries rebuilt them further; their misses follow, each traced to an instruction line. ${READ} ${INTENT} Then read each file in full with \`git diff ${base} -- <file>\`, and each other instruction file a miss cites: ${
-    [...new Set(lanes.flatMap(({ misses }) => misses.map(({ cause }) => cause.path)))].filter((path) => !inside(path)).join(', ') || 'none'
+    [...new Set(lanes.flatMap(({ misses }) => misses.map(({ cause }) => cause.path)))].filter((path) => !isGuidance(path)).join(', ') || 'none'
 }.
 ${RULES}
 - files: each file's verdict against the focus and the guidance (improved, reshuffled, or regressed).
@@ -165,7 +165,7 @@ const reports = Object.fromEntries(
 ${command(brief)}
 2. Load Monitor through ToolSearch and arm it with \`timeout_ms\` 1800000 on \`until ! kill -0 "$(cat ${OUT}/${name}.pid)" 2>/dev/null; do sleep 5; done\`, arming it again each time it expires, until it reports the exit.
 3. Return \`report\` as ${answer}, or null when the run left no report.`,
-                        { label: `review:${name}`, phase: 'Review', model: 'haiku', effort: 'low', schema: HOSTED },
+                        { label: `review:${name}`, phase: 'Review', model: 'haiku', effort: 'low', schema: RUN_REPORT },
                     ).then((hosted) => hosted?.report ?? null),
         ),
     ]).then((done) => REVIEWERS.map((name, at) => [name, done[at] ?? null])),
@@ -184,7 +184,7 @@ const edits = Object.groupBy(
             ({ path }) => path,
         ),
     ).flatMap(([path, proposed]) => Object.entries(Object.groupBy(proposed, ({ old }) => old)).map(([old, group]) => ({ path, old, reviewers: new Set(group.map(({ by }) => by)).size, proposals: group.map(({ by, new: rebuilt, evidence }) => ({ by, new: rebuilt, evidence })) }))),
-    ({ path }) => (inside(path) ? 'guidance' : 'outside'),
+    ({ path }) => (isGuidance(path) ? 'guidance' : 'outside'),
 );
 
 await parallel([

@@ -8,14 +8,20 @@ import { inject } from 'vitest';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const CASE = /^\((?<verdict>fail|pass)\) (?<name>.*?)(?: \[[\d.]+ms\])?\n(?<report>(?: .*\n|\n(?= {2}))*)/gmv;
+const COUNT = /^Ran (?<count>\d+) tests? across/mv;
 
 const { stdout, stderr } = await runProcess(['claude', 'plugin', 'test', join(inject('plugins'), 'sample-plugin')], { accepts: Function.constTrue }).pipe(Effect.provide(layer), Effect.runPromise);
-const cases = [...`${stderr}${stdout}`.matchAll(CASE)].map(({ groups }) => ({ name: groups?.['name'], outcome: `${groups?.['verdict']}${groups?.['verdict'] === 'pass' ? '' : `\n${groups?.['report']}`}` }));
+const report = `${stderr}${stdout}`;
+const cases = [...report.matchAll(CASE)].map(({ groups }) => ({ name: groups?.['name'], outcome: `${groups?.['verdict']}${groups?.['verdict'] === 'pass' ? '' : `\n${groups?.['report']}`}` }));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('a mod under the test runner of its host', () => {
     it.each(cases)('$name', ({ outcome }) => {
         expect(outcome).toBe('pass');
+    });
+
+    it('reports every case its host ran', () => {
+        expect(cases).toHaveLength(Number(COUNT.exec(report)?.groups?.['count']));
     });
 });

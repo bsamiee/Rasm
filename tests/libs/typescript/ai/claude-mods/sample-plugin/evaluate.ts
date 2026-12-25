@@ -1,5 +1,4 @@
-import type { Engine } from 'claude-code/testing';
-import { Schema } from 'effect';
+import { Effect, Schema } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -8,13 +7,16 @@ const Outcome = Schema.fromJsonString(Schema.Union([Schema.Struct({ failure: Sch
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const encodeCall = Schema.encodeSync(Call);
-const decodeOutcome = Schema.decodeSync(Outcome);
+const encodeCall = Schema.encodeEffect(Call);
+const decodeOutcome = Schema.decodeEffect(Outcome);
 
-const evaluate = async ($: Engine, operation: string, ...args: readonly Schema.Json[]) => {
-    const { text = '' } = await $.command.run({ command: 'evaluate', args: encodeCall({ operation, args }), origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } });
-    return decodeOutcome(text);
-};
+const evaluate =
+    <E, R>(run: (args: string) => Effect.Effect<string, E, R>) =>
+    (operation: string, ...args: readonly Schema.Json[]) =>
+        encodeCall({ operation, args }).pipe(
+            Effect.flatMap(run),
+            Effect.flatMap((text) => decodeOutcome(text.slice(text.indexOf('{')))),
+        );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

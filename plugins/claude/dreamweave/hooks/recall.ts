@@ -1,3 +1,4 @@
+import { Engine } from '@rasm/claude-mods/session/engine';
 import { Store } from '@rasm/claude-mods/session/store';
 import { Array, Cause, Context, Effect, FileSystem, HashMap, Layer, Option, Record, Ref, Schema, String, Struct } from 'effect';
 import { Activity } from '#/hooks/activity';
@@ -6,7 +7,7 @@ import { MemoryFolder } from '#/hooks/memory-folder';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const CUES = { count: 3, chars: 1024, turns: 6, scoreRatio: 1.5 } as const;
+const CUES = { count: 3, turns: 6, scoreRatio: 1.5 } as const;
 const SHELL = /^\s*<bash-input>(?<command>[\s\S]*?)<\/bash-input>/v;
 const MARKUP = /<pasted_content\b[\s\S]*?<\/pasted_content[^>]*>|<!--[\s\S]*?-->|^[\t ]*>.*$/gmv;
 
@@ -18,8 +19,10 @@ const Stats = Schema.Struct({ total: Schema.Finite, counts: Schema.Record(Schema
 
 class Recall extends Context.Service<Recall>()('@rasm/dreamweave/hooks/recall', {
     make: Effect.gen(function* () {
-        const nothing = { turn: 0, loaded: HashMap.empty<string, Hit['file']>(), cued: HashMap.empty<string, Hit & { readonly turn: number }>() };
-        const [store, activity, folders, fs, seen, corpus] = yield* Effect.all([Store, Activity, MemoryFolder, FileSystem.FileSystem, Ref.make(nothing), Ref.make(MemoryCorpus.empty)]);
+        const initialState = { turn: 0, loaded: HashMap.empty<string, Hit['file']>(), cued: HashMap.empty<string, Hit & { readonly turn: number }>() };
+        const [engine, store, activity, folders, fs, conversation, corpus] = yield* Effect.all([Engine, Store, Activity, MemoryFolder, FileSystem.FileSystem, Ref.make(initialState), Ref.make(MemoryCorpus.empty)]);
+        const forget = Ref.set(conversation, initialState);
+        yield* engine.session.onEnd(() => forget);
         const read = ({ fullPath }: Hit['file']) =>
             fs.readFileString(fullPath).pipe(
                 Effect.tapError((error) => Effect.logWarning('memory file unread', Cause.fail(error))),
@@ -30,7 +33,7 @@ class Recall extends Context.Service<Recall>()('@rasm/dreamweave/hooks/recall', 
             const held = yield* Ref.get(corpus);
             const next = yield* held.refresh(files, read);
             yield* Ref.set(corpus, next);
-            const { loaded, cued, turn } = yield* Ref.get(seen);
+            const { loaded, cued, turn } = yield* Ref.get(conversation);
             const isKnown = ({ file, score }: Hit) =>
                 loaded.pipe(
                     HashMap.get(file.stem),
@@ -47,7 +50,7 @@ class Recall extends Context.Service<Recall>()('@rasm/dreamweave/hooks/recall', 
         });
         const load = Effect.fnUntraced(function* (folder: string, stems: readonly string[]) {
             const files = (yield* folders.topics(folder)).filter(({ stem }) => stems.includes(stem));
-            yield* Ref.update(seen, (held) => ({
+            yield* Ref.update(conversation, (held) => ({
                 ...held,
                 loaded: HashMap.setMany(
                     held.loaded,
@@ -66,13 +69,13 @@ class Recall extends Context.Service<Recall>()('@rasm/dreamweave/hooks/recall', 
                         `Memory files in ${Option.getOrElse(folder, () => '')} share rare words with this prompt; read one before acting only if its description applies, and follow the prompt where a memory disagrees:`,
                         ...hits.map(({ file, description }) => [`- ${file.name}`, ...Array.filter([description], String.isNonEmpty)].join(': ')),
                     ].join('\n');
-                    return { hits, context: Array.isReadonlyArrayEmpty(hits) ? [] : [text.length > CUES.chars ? `${text.slice(0, CUES.chars - 3)}...` : text] };
+                    return { hits, context: Array.isReadonlyArrayEmpty(hits) ? [] : [text] };
                 },
                 Effect.tapError((error) => Effect.logWarning('memory recall failed', Cause.fail(error))),
                 Effect.orElseSucceed(() => ({ hits: [], context: [] })),
             ),
             advance: Effect.fnUntraced(function* (hits: readonly Hit[]) {
-                yield* Ref.update(seen, ({ turn, loaded, cued }) => ({
+                yield* Ref.update(conversation, ({ turn, loaded, cued }) => ({
                     loaded,
                     turn: turn + 1,
                     cued: HashMap.setMany(
@@ -95,7 +98,7 @@ class Recall extends Context.Service<Recall>()('@rasm/dreamweave/hooks/recall', 
                 const [files, stats] = yield* Effect.all([folders.topics(folder), store.get(`recall:${folder}`, Stats)]);
                 return Option.match(stats, { onNone: () => [], onSome: ({ counts }) => files.map(Struct.get('stem')).filter((stem) => (counts[stem] ?? 0) === 0) });
             }),
-            forget: Ref.set(seen, nothing),
+            forget,
         };
     }),
 }) {

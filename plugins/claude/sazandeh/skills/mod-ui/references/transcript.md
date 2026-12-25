@@ -53,14 +53,14 @@ Engine rows and what each holds for a mod:
 
 ## [03]-[PLACED]
 
-`Ui.placed.place(id)` adds one row at the transcript's end, drawn by `render.Placed` and scrolling with the transcript:
+`Ui.place(id)` adds one row at the transcript's end, drawn by `render.Placed` and scrolling with the transcript:
 - Placing an id again answers the standing row with the same `requestId`, so a redraw comes from the state stream, never a second place
 - `/clear` ends every placed row, and a main-screen `/compact` ends them too; the next place of the id answers a new `requestId`
-- Facts a terminal-only row draws (`TurnDuration`) take a placed row where `Engine.session.surfaces` names another surface, as `templates/transcript.ts` does
+- Facts a terminal-only row draws (`TurnDuration`) take a placed row where `Engine.session.surfaces()` names another surface, as `templates/transcript.ts` does
 - Placed rows stay out of the transcript file and `--resume`, so a fact the model or a later session needs goes through a channel as well
-- `Ui.placed.rows` streams this mod's standing rows by id: `requestId`, `onScreen` per surface, and whether the last terminal draw was fullscreen
-- `Ui.paint({ key, columns, rows }, cell)` from `@rasm/claude-mods/session/ui` packs a `Raster` element's cells into its props
-- `Ui.placed.blit({ requestId, ...Ui.paint(props, cell) })` repaints the mounted raster without a redraw
+- `Ui.placed` streams this mod's standing rows by id: `requestId`, `onScreen` per surface, and whether the last terminal draw was fullscreen
+- `Ui.raster({ key, columns, rows }, cell)` from `@rasm/claude-mods/session/ui` packs a `Raster` element's cells into its props
+- `Engine.ui.blit({ requestId, ...Ui.raster(props, cell) })` repaints the mounted raster without a redraw
 - Blits of another size are refused (a resize is a redraw), and an `Image` inside tmux or Zellij draws its `alt` and refuses a blit
 - Desktop, VS Code, and mobile lower `Raster` and `Image` to a fragment and refuse a blit, so a picture there is an `Svg`
 - `-p` runs answer `isPlaced: false` with a reason

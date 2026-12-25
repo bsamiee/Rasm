@@ -1,68 +1,59 @@
 import type { EngineInterface } from 'claude-code';
 import { expect, mock } from 'claude-code/testing';
-import { evaluate } from '#/sample-plugin/tests/evaluate';
 import { it } from '#/sample-plugin/tests/it';
+import { operate } from '#/sample-plugin/tests/operate';
 import { Recorder } from '#/sample-plugin/tests/recorder';
 
-// --- [TESTS] ---------------------------------------------------------------------------
+// --- [FIXTURES] ------------------------------------------------------------------------
 
-it('sends a message to the session or an agent without waiting for its turn, and notes one in either', async ($, on) => {
-    const sent = new Recorder<unknown>();
-    on('prompt.submit', (_, { text, wait }) => {
-        sent.add({ text, wait });
-        return { text };
-    });
-    on('session.send', (_, { text, to }) => {
-        sent.add({ text, to });
-        return { isDelivered: true };
-    });
-    const { appended } = mock.session(on);
-    await $.turn.complete({ turnId: 'reviewed', answer: 'review the draft', durationMs: 5, isAborted: false, reason: 'answer' });
-    await evaluate($, 'Engine.send', 'review the tint', 'painter');
-    await evaluate($, 'Engine.append', 'the draft moved');
-    await evaluate($, 'Engine.append', 'the tint moved', 'painter');
+const SHADE = { name: 'shades', description: 'Names a shade', prompt: 'Name a shade.' };
+const refused = (event: string, detail: string) => ({ failure: { _tag: 'Denied', event, detail } });
 
-    expect(sent.entries).toStrictEqual([
-        { text: 'review the draft', wait: false },
-        { text: 'review the tint', to: 'painter' },
-    ]);
-    expect(appended().map(({ agentId, message }) => [agentId, message.content])).toStrictEqual([
-        [undefined, [{ type: 'text', text: 'the draft moved' }]],
-        ['painter', [{ type: 'text', text: 'the tint moved' }]],
-    ]);
-});
+// --- [CALLS] ---------------------------------------------------------------------------
 
-it('fails a message or a read the host turns away, with its reason', async ($, on) => {
+it('fails a call the engine turns away in each form it says so, with the reason', async ($, on) => {
+    const { promise, resolve } = Promise.withResolvers<string>();
     on('session.send', () => ({ isDelivered: false, reason: 'stopped' }));
     on('session.append', { door: 'note' }, () => ({ deny: 'read only' }));
-    on('session.messages', () => ({ deny: 'private' }));
-
-    expect([await evaluate($, 'Engine.send', 'a', 'painter'), await evaluate($, 'Engine.append', 'a'), await evaluate($, 'Engine.messages')]).toStrictEqual([
-        { failure: { _tag: 'Refused', event: 'session.send', detail: 'stopped' } },
-        { failure: { _tag: 'Refused', event: 'session.append', detail: 'read only' } },
-        { failure: { _tag: 'Refused', event: 'session.messages', detail: 'private' } },
-    ]);
-});
-
-it('asks the host for the messages of one agent, range or saved session alone', async ($, on) => {
-    const asked = new Recorder<unknown>();
-    on('session.messages', (_, e) => {
-        asked.add(e);
-        return { value: [] };
+    on('prompt.submit', { origin: { kind: 'plugin' } }, () => ({ drop: 'not now' }));
+    on('session.surfaces', () => ({ value: ['terminal'] }));
+    on('session.waitUntil', () => ({ value: undefined }));
+    on('ui.log', { to: 'transcript' }, (_, { text }) => {
+        resolve(text);
+        return { value: undefined };
     });
-    await evaluate($, 'Engine.messages');
-    await evaluate($, 'Engine.messages', { agentId: 'painter', last: 5 });
-    await evaluate($, 'Engine.messages', { after: 'row-9' });
-    await evaluate($, 'Engine.savedMessages', 's1');
+    on('agent.register', (_, { name }) => (name === SHADE.name ? { value: { agent: `sample:${name}` } } : { deny: 'taken' }));
+    on('session.messages', () => {
+        throw new Error('unreachable');
+    });
 
-    expect(asked.entries).toStrictEqual([{}, { agentId: 'painter', last: 5 }, { after: 'row-9' }, { id: 's1' }]);
+    expect([
+        await operate($, 'Engine.session.send', { text: 'a', to: 'painter' }),
+        await operate($, 'Engine.session.append', { message: { type: 'user', content: [{ type: 'text', text: 'a' }] } }),
+        await operate($, 'Engine.agent.register', { ...SHADE, name: 'colors' }),
+        await operate($, 'Engine.agent.register', SHADE),
+        await operate($, 'Engine.session.messages'),
+    ]).toStrictEqual([refused('session.send', 'stopped'), refused('session.append', 'read only'), refused('agent.register', 'taken'), { value: 'sample:shades' }, { failure: { _tag: 'Failed', event: 'session.messages' } }]);
+
+    await operate($, 'Prompts.submitLater', 'a');
+
+    expect(await promise).toMatch(/denied.*not now/v);
 });
+
+it('takes a label the model asked for answers only where it was offered', async ($, on) => {
+    on('model.classify', (_, { options }) => ({ value: options?.model === 'haiku' ? 'warm' : 'WARM' }));
+    const classify = (options: { readonly model?: string }) => operate($, 'Engine.model.classify', 'orange', ['cool', 'warm'], options);
+
+    expect([await classify({ model: 'haiku' }), await classify({})]).toStrictEqual([{ value: { _id: 'Option', _tag: 'Some', value: 'warm' } }, { value: { _id: 'Option', _tag: 'None' } }]);
+});
+
+// --- [SESSION] -------------------------------------------------------------------------
 
 it('tells which loops run, from the start of a turn to its end or to a cleared session', async ($, on) => {
     on('turn.start', (_, { turnId }) => ({ turnId }));
     on('turn.complete', (_, { answer }) => ({ text: answer }));
     on('session.end', (_, { sessionId }) => ({ sessionId }));
-    const running = () => Array.fromAsync([evaluate($, 'Engine.isRunning'), evaluate($, 'Engine.isRunning', 'painter')]);
+    const running = () => Array.fromAsync([operate($, 'Engine.turn.isRunning'), operate($, 'Engine.turn.isRunning', 'painter')]);
     await $.turn.start({ turnId: 't1', text: 'name blue' });
     await $.turn.start({ turnId: 't2', text: 'name red', agentId: 'painter' });
     const both = await running();
@@ -75,12 +66,6 @@ it('tells which loops run, from the start of a turn to its end or to a cleared s
         [{ value: true }, { value: false }],
         [{ value: false }, { value: false }],
     ]);
-});
-
-it('registers an agent while it runs under the type the host answers, or fails with its reason', async ($, on) => {
-    on('agent.register', (_, { name }) => (name === 'shades' ? { value: { agent: `sample:${name}` } } : { deny: 'taken' }));
-
-    expect([await evaluate($, 'Engine.register', 'shades'), await evaluate($, 'Engine.register', 'colors')]).toStrictEqual([{ value: 'sample:shades' }, { failure: { _tag: 'Refused', event: 'agent.register', detail: 'taken' } }]);
 });
 
 const UNSET = { _id: 'Option', _tag: 'None' };
@@ -97,7 +82,7 @@ it('reads auto memory from the environment before the settings', async ($, on) =
     on('env.get', (_, { name }) => ({ value: MEMORIES[read.entries.length]?.env[name] }));
     on('settings.read', () => ({ value: { ...MEMORIES[read.entries.length]?.settings } }));
     await Array.fromAsync(MEMORIES, async () => {
-        read.add(await evaluate($, 'Engine.autoMemory'));
+        read.add(await operate($, 'Engine.autoMemory'));
     });
 
     expect(read.entries.map((outcome, row) => [MEMORIES[row]?.env, outcome])).toStrictEqual(MEMORIES.map(({ env, isEnabled, directory }) => [env, { value: { isEnabled, directory } }]));
@@ -111,9 +96,9 @@ it('prints to the transcript where a surface shows it, else to the debug log', a
         printed.add(to);
         return { value: undefined };
     });
-    await evaluate($, 'Engine.log', 'cobalt');
-    await evaluate($, 'Engine.log', 'cobalt');
-    await evaluate($, 'Engine.log', 'cobalt');
+    await operate($, 'Engine.ui.log', 'cobalt');
+    await operate($, 'Engine.ui.log', 'cobalt');
+    await operate($, 'Engine.ui.log', 'cobalt');
 
     expect(printed.entries).toStrictEqual(['transcript', 'debug', 'debug']);
 });
@@ -130,15 +115,8 @@ it('names detached work to the host, and prints why it failed', async ($, on) =>
         events.add({ text });
         return { value: undefined };
     });
-    await evaluate($, 'Work.fail');
+    await operate($, 'Work.fail');
     await settle();
 
     expect(events.entries).toStrictEqual([{ label: 'sync' }, { text: 'sync failed: colors unread' }]);
-});
-
-it('takes a label the model asked for answers only where it was offered', async ($, on) => {
-    on('model.classify', (_, { options }) => ({ value: options?.model === 'haiku' ? 'warm' : 'WARM' }));
-    const classify = (options: { readonly model?: string }) => evaluate($, 'Engine.classify', 'orange', ['cool', 'warm'], options);
-
-    expect([await classify({ model: 'haiku' }), await classify({})]).toStrictEqual([{ value: { _id: 'Option', _tag: 'Some', value: 'warm' } }, { value: UNSET }]);
 });

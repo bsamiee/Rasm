@@ -67,10 +67,8 @@ const configuration = Effect.gen(function* () {
         Effect.fnUntraced(function* (manifest) {
             const directory = join(workspaceRoot, manifest, relative(ModLayout.manifest, '.'));
             const owner = workspaceOf(NxWorkspace.relativize(workspaceRoot, directory));
-            const modules = yield* modVite.entry(directory).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Record.empty<string, string>())));
-            const files = yield* modVite.files(directory);
-            const entry = [...Record.values(modules), ...files.map((file) => join(directory, file))].map((source) => NxWorkspace.relativize(join(workspaceRoot, owner), source));
-            return [owner, { entry }] as const;
+            const entries = yield* modVite.readEntries(directory);
+            return [owner, { entry: entries.map((source) => NxWorkspace.relativize(join(workspaceRoot, owner), join(directory, source))) }] as const;
         }),
         { concurrency: 'unbounded' },
     );

@@ -4935,6 +4935,54 @@ importers:
         specifier: workspace:*
         version: link:../../support/typescript/adobe
 
+  tests/e2e/delegate:
+    devDependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.2(effect@4.2.2(patch_hash=05e28bfbd64d398ee8cf6ed60239449a26b3394ba46cb6b541128a8386885e14))(redis@6.3.1(@opentelemetry/api@1.10.0))
+      '@effect/vitest':
+        specifier: 'catalog:'
+        version: 4.2.2(effect@4.2.2(patch_hash=05e28bfbd64d398ee8cf6ed60239449a26b3394ba46cb6b541128a8386885e14))(vitest@5.2.0-beta.3)
+      '@rasm/process':
+        specifier: workspace:*
+        version: link:../../../libs/typescript/system/process
+      '@rasm/testing-claude-mods':
+        specifier: workspace:*
+        version: link:../../support/typescript/claude-mods
+      '@types/node':
+        specifier: 26.6.12
+        version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.2(patch_hash=05e28bfbd64d398ee8cf6ed60239449a26b3394ba46cb6b541128a8386885e14)
+      vitest:
+        specifier: 'catalog:'
+        version: 5.2.0-beta.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.3)(@vitest/ui@5.2.0-beta.3)(vite@8.5.0-beta.0)
+
+  tests/e2e/dreamweave:
+    devDependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.2(effect@4.2.2(patch_hash=05e28bfbd64d398ee8cf6ed60239449a26b3394ba46cb6b541128a8386885e14))(redis@6.3.1(@opentelemetry/api@1.10.0))
+      '@effect/vitest':
+        specifier: 'catalog:'
+        version: 4.2.2(effect@4.2.2(patch_hash=05e28bfbd64d398ee8cf6ed60239449a26b3394ba46cb6b541128a8386885e14))(vitest@5.2.0-beta.3)
+      '@rasm/process':
+        specifier: workspace:*
+        version: link:../../../libs/typescript/system/process
+      '@rasm/testing-claude-mods':
+        specifier: workspace:*
+        version: link:../../support/typescript/claude-mods
+      '@types/node':
+        specifier: 26.6.12
+        version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.2(patch_hash=05e28bfbd64d398ee8cf6ed60239449a26b3394ba46cb6b541128a8386885e14)
+      vitest:
+        specifier: 'catalog:'
+        version: 5.2.0-beta.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.3)(@vitest/ui@5.2.0-beta.3)(vite@8.5.0-beta.0)
+
   tests/e2e/portfolio:
     devDependencies:
       '@effect/platform-node':
@@ -5399,6 +5447,9 @@ importers:
       '@rasm/testing':
         specifier: workspace:*
         version: link:../../../../support/typescript/testing
+      '@rasm/testing-claude-mods':
+        specifier: workspace:*
+        version: link:../../../../support/typescript/claude-mods
       '@types/node':
         specifier: 26.6.12
         version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
@@ -7582,6 +7633,18 @@ importers:
       vitest:
         specifier: 'catalog:'
         version: 5.2.0-beta.3(@opentelemetry/api@1.10.0)(@types/node@26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854))(@vitest/browser-playwright@5.2.0-beta.3)(@vitest/ui@5.2.0-beta.3)(vite@8.5.0-beta.0)
+
+  tests/support/typescript/claude-mods:
+    devDependencies:
+      '@effect/platform-node':
+        specifier: 'catalog:'
+        version: 4.2.2(effect@4.2.2(patch_hash=05e28bfbd64d398ee8cf6ed60239449a26b3394ba46cb6b541128a8386885e14))(redis@6.3.1(@opentelemetry/api@1.10.0))
+      '@types/node':
+        specifier: 26.6.12
+        version: 26.6.12(patch_hash=e98fbec7b411a715e362165122617731acb0874f58f3ee4f1df329cda42d5854)
+      effect:
+        specifier: 'catalog:'
+        version: 4.2.2(patch_hash=05e28bfbd64d398ee8cf6ed60239449a26b3394ba46cb6b541128a8386885e14)
 
   tests/support/typescript/nx:
     dependencies:

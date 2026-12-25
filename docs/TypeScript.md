@@ -230,6 +230,12 @@ it.effect.prop(
 - Both answer a `client` for that address and the lines their app wrote (`written`), and a line no case reads fails its case
 - `implicitDependencies` of a suite names its app, so `test` builds that app first
 
+[CLAUDE_CODE]: `@rasm/testing-claude-mods/<name>` runs a built plugin in Claude Code itself, headless and without an account:
+- `HeadlessSession.make({ plugins })` starts a session over plugin folders, and `prompt(text)` answers the reply to one prompt or `/<command>`
+- `serveModel(answer)` stands in for the API and hands each request over as `unanswered`, all text since the model's last reply
+- Reports of background work reach the model as a later request, so a case reads them from `requests` in place of a reply
+- Suites of a plugin sit in `tests/e2e/<plugin>` and read its build under `.artifacts/vite/`
+
 [NX_PLUGINS]:
 - `Workspace.it` of `@rasm/testing-nx/workspace` gives each case its own `process.env`, home, temporary folder and Nx root
 - Nx cases marked `concurrent` run side by side and await tools through `workspace.run`, as `execFileSync` stops every case of its file

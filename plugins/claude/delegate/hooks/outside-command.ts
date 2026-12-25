@@ -1,35 +1,43 @@
 import { Bash } from '@rasm/claude-mods/session/bash';
 import { Format } from '@rasm/intl/format';
-import { ProcessTree } from '@rasm/process/tree';
-import { Array, ByteSize, Data, DateTime, Duration, Effect, Equal, FileSystem, Match, Option, Path, Record, Schedule, Schema, Stream, Struct } from 'effect';
+import { ProcessTable } from '@rasm/process/table';
+import { Array, ByteSize, Cause, Data, DateTime, Duration, Effect, Equal, FileSystem, Match, Option, Path, Record, Schedule, Schema, Stream, Struct } from 'effect';
 import type { ChildProcess } from 'effect/process';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const ANSWER = { bytes: ByteSize.mebibytes(4), token: /^\s*(?<word>\S{1,64})\s*$/v } as const;
+const MODEL = ['--model', '-m'] as const;
+const SAMPLES = 4;
 const FORMAT = new Format({ locales: 'en' });
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+type Processes = Effect.Success<ProcessTable['Service']['processes']>;
+
 const Fields = Schema.Record(Schema.String, Schema.Json);
 
 class OutsideCommand extends Data.Class<{ readonly label: string; readonly model: Option.Option<string>; readonly cwd: string; readonly files: readonly string[]; readonly process: ChildProcess.StandardCommand }> {
-    static readonly quiet = { every: Duration.minutes(5), after: Duration.minutes(20) };
-
     static readonly read = Effect.fnUntraced(
         function* (source: string, agentId?: string) {
             const shell = yield* Bash.use((bash) => bash.shell(agentId));
             const script = yield* shell.parse(source);
             const process = yield* shell.command(script);
             const invocations = (yield* script.invocations).filter(({ contexts }) => Array.isReadonlyArrayEmpty(contexts));
-            const { label, words } = yield* Effect.fromOption(Array.findFirst(invocations, ({ program }) => program._tag !== 'Shell'));
-            const texts = Array.getSomes(words.map(({ text }) => text));
-            const fields = invocations.flatMap((invocation) => [...invocation.writes, ...invocation.words.map(Struct.get('field'))]);
+            const invocation = yield* Effect.fromOption(Array.findFirst(invocations, ({ program }) => program._tag !== 'Shell'));
+            const { label, words } = invocation;
+            const following = Option.isNone(invocation.arguments.usage)
+                ? Option.flatMap(
+                      Array.findFirstIndex(words, (word) => word.spells(...MODEL)),
+                      (at) => Array.get(words, at + 1),
+                  )
+                : Option.none();
+            const fields = invocations.flatMap(({ writes, words: named }) => [...writes, ...named.map(Struct.get('field'))]);
             return new OutsideCommand({
                 label: label === '' ? source : label,
                 model: Option.flatMap(
-                    Array.findFirstIndex(texts, (word) => word === '-m' || word === '--model'),
-                    (at) => Array.get(texts, at + 1),
+                    Option.orElse(Array.head(invocation.values('--model')), () => following),
+                    ({ text }) => text,
                 ),
                 cwd: shell.path.resolve(),
                 files: Array.dedupe(Array.getSomes(fields.map(({ text }) => text)).map((word) => shell.path.resolve(word))),
@@ -39,18 +47,18 @@ class OutsideCommand extends Data.Class<{ readonly label: string; readonly model
         Effect.mapError(({ message }) => message),
     );
 
-    static readonly quieted = (pid: number) =>
-        Stream.fromEffectSchedule(sample(pid), Schedule.spaced(OutsideCommand.quiet.every)).pipe(
-            Stream.sliding(Math.round(Duration.toMillis(OutsideCommand.quiet.after) / Duration.toMillis(OutsideCommand.quiet.every)) + 1),
+    static readonly quieted = (pid: number, after: Duration.Duration) =>
+        Stream.fromEffectSchedule(
+            Effect.tapError(sample(pid), (error) => Effect.logWarning('quiet time unread', Cause.fail(error))),
+            Schedule.spaced(Duration.divideUnsafe(after, SAMPLES)),
+        ).pipe(
+            Stream.sliding(SAMPLES + 1),
             Stream.filter((window) => window.every(Equal.equals(Array.headNonEmpty(window)))),
             Stream.runHead,
             Effect.flatMap(Effect.fromOption),
             Effect.map((window) => {
                 const { processes, cpu, write } = Array.headNonEmpty(window);
-                return [
-                    `${FORMAT.count(processes.length, { one: 'process', other: 'processes' })} held unchanged at ${Duration.format(cpu)} of cpu time over ${Duration.format(OutsideCommand.quiet.after)}`,
-                    ...Option.toArray(write).map(({ path, modified }) => `last write to ${path} at ${DateTime.formatIso(modified)}`),
-                ];
+                return [`${FORMAT.count(processes.length, { one: 'process', other: 'processes' })} held unchanged at ${Duration.format(cpu)} of cpu time over ${Duration.format(after)}`, ...Option.toArray(write).map(({ path, modified }) => `last write to ${path} at ${DateTime.formatIso(modified)}`)];
             }),
         );
 
@@ -75,10 +83,15 @@ class OutsideCommand extends Data.Class<{ readonly label: string; readonly model
 const decodeFields = Schema.decodeOption(Schema.fromJsonString(Fields));
 const isFields = Schema.is(Fields);
 
+const subtree = (processes: Processes, root: Processes[number]): Processes => [root, ...processes.filter(({ parent }) => parent === root.pid).flatMap((child) => subtree(processes, child))];
+
 const sample = Effect.fnUntraced(function* (pid: number) {
-    const subtree = yield* Effect.flatMap(ProcessTree.read, (tree) => Effect.fromOption(tree.subtree(pid)));
-    const [writes, cpu] = yield* Effect.all([subtree.filesOpenForWrite(), subtree.cpuTime()], { concurrency: 'unbounded' });
-    return { processes: subtree.processes, cpu, write: Array.head(writes) };
+    const table = yield* ProcessTable;
+    const running = yield* table.processes;
+    const root = yield* Effect.fromOption(Array.findFirst(running, (process) => process.pid === pid));
+    const processes = subtree(running, root);
+    const [writes, cpu] = yield* Effect.all([table.filesOpenForWrite(processes), table.cpuTime(processes)], { concurrency: 'unbounded' });
+    return { processes, cpu, write: Array.head(writes) };
 });
 
 const describe = (fields: typeof Fields.Type, isOuter: boolean): readonly string[] =>

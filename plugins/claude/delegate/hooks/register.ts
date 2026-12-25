@@ -1,5 +1,4 @@
 import { runHook } from '@rasm/claude-mods/hooks/run';
-import { superviseProcesses } from '@rasm/claude-mods/hooks/supervise-processes';
 import { hookTurnStep } from '@rasm/claude-mods/hooks/turn-step';
 import { Mod } from '@rasm/claude-mods/mod';
 import { registerMod } from '@rasm/claude-mods/register';
@@ -10,15 +9,14 @@ import { Engine } from '@rasm/claude-mods/session/engine';
 import { Format } from '@rasm/intl/format';
 import { ProcessTable } from '@rasm/process/table';
 import type { AgentStatus, On, PluginOptions } from 'claude-code';
-import { Array, DateTime, Duration, Effect, FileSystem, Layer, Option, Path, Predicate, Record, Schema } from 'effect';
+import { Array, DateTime, Duration, Effect, FileSystem, flow, Layer, Option, Path, Predicate, Result, Schema } from 'effect';
 import { Tool, Toolkit } from 'effect/ai';
-import { ChildProcessSpawner } from 'effect/process';
 import { OutsideCommand } from '#/hooks/outside-command';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 const FORMAT = new Format({ locales: 'en' });
-const LIVE: ReadonlySet<AgentStatus> = new Set(['pending', 'running', 'waiting', 'idle']);
+const ACTIVE_STATUSES: ReadonlySet<AgentStatus> = new Set(['pending', 'running', 'waiting', 'idle']);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,6 +24,7 @@ const Run = Schema.Struct({
     command: Schema.NonEmptyString.annotate({ description: 'One command: literal program, words, redirects, $(...) inside words, with no pipeline, list, &, or leading assignment' }),
     description: Schema.NonEmptyString.annotate({ description: 'Run name shown on its agent row' }),
     limit: Schema.DurationFromString.annotate({ description: 'Time the run ends after, as "90 minutes"' }),
+    quiet: Schema.DurationFromString.annotate({ description: 'Time the run ends after once nothing in it moves, "20 minutes" unless stated, longer for a program that waits on another machine' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed('20 minutes'))),
 });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -33,56 +32,70 @@ const Run = Schema.Struct({
 const encodeRun = Schema.encodeEffect(Schema.fromJsonString(Run));
 const decodeInput = Schema.decodeEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json)));
 
-const isRunner = (agentId: string | undefined) => Engine.use((engine) => Effect.map(engine.agent.list, (agents) => agentId !== undefined && agents[agentId]?.type === engine.plugin.agents['run']));
+const isRunner = (agentId: string | undefined) => (agentId === undefined ? Effect.succeed(false) : Engine.use(({ agent, plugin }) => Effect.map(agent.list(), (agents) => agents.some(({ id, type }) => id === agentId && type === plugin.agents['run']))));
 
 const launch = Effect.fnUntraced(function* (input: typeof Run.Type, agentId: string | undefined) {
     const engine = yield* Engine;
     const [{ label }, prompt] = yield* Effect.all([OutsideCommand.read(input.command, agentId), encodeRun(input)]);
-    const type = yield* Effect.fromOption(Record.get(engine.plugin.agents, 'run'));
-    const id = yield* engine.agent.launch({ subagent_type: type, prompt, description: input.description, agentId });
-    const [limits, agents] = yield* Effect.all([engine.agent.limits, engine.agent.list]);
-    const running = Record.size(Record.filter(agents, ({ status }) => status === 'running'));
-    return `started ${label} as agent ${id}, ${FORMAT.number(running)} of ${FORMAT.count(limits.concurrent, { one: 'agent', other: 'agents' })} running`;
+    const started = yield* Effect.result(engine.agent.launch({ subagent_type: 'run', prompt, description: input.description, agentId }));
+    const [limits, agents] = yield* Effect.all([engine.agent.limits(), engine.agent.list()]);
+    const running = agents.filter(({ status }) => status === 'running').length;
+    const load = `${FORMAT.number(running)} of ${FORMAT.count(limits.concurrent, { one: 'agent', other: 'agents' })} running`;
+    return yield* Effect.fromResult(Result.mapBoth(started, { onFailure: ({ message }) => `started no agent for ${label}: ${message}, ${load}`, onSuccess: (id) => `started ${label} as agent ${id}, ${load}` }));
 });
 
 const follow = Effect.fnUntraced(function* (input: typeof Run.Type, agentId: string) {
-    const [detached, fs, path] = yield* Effect.all([DetachedProcesses, FileSystem.FileSystem, Path.Path]);
+    const [engine, detached, path] = yield* Effect.all([Engine, DetachedProcesses, Path.Path]);
     const command = yield* OutsideCommand.read(input.command, agentId);
     const recorded = yield* detached.find(agentId);
     const child = yield* Option.match(recorded, { onSome: detached.claim, onNone: () => detached.start({ key: agentId, name: command.label, command: command.process }) });
     const report = (state: string, end: DateTime.Utc, lines: readonly string[]) => [`${[command.label, ...Option.toArray(command.model)].join(' on ')} ${state} after ${Duration.format(DateTime.distance(child.start, end))}`, ...lines].join('\n');
-    const stopped = (state: string, lines: readonly string[] = []) =>
+    const stopAndReport = (state: string, lines: readonly string[] = []) =>
         Effect.andThen(
             detached.kill(child, 'SIGTERM'),
             Effect.map(DateTime.now, (end) => report(state, end, lines)),
         );
-    const ended = DetachedProcesses.Ending.$match({
+    const reportExit = DetachedProcesses.Ending.$match({
         Lost: () => Effect.map(DateTime.now, (end) => report('failed', end, ['failure: the run ended with no exit status'])),
         Exited: Effect.fnUntraced(function* ({ code, end }) {
             const written = yield* command.written(child.start);
-            const stderr = code === 0 ? '' : yield* fs.readFileString(path.join(child.folder, 'stderr'));
-            const last = Array.findLast(stderr.split('\n'), (line) => line.trim() !== '');
-            return report(`exited ${code}`, end, [...written, ...Option.toArray(last).map((line) => `last stderr line: ${line}`)]);
+            const last = code === 0 ? '' : (yield* engine.process.run(['sh', '-c', 'grep "[^[:space:]]" "$1" | tail -n 1', 'sh', path.join(child.folder, 'stderr')])).stdout.trim();
+            return report(`exited ${code}`, end, [...written, ...(last === '' ? [] : [`last stderr line: ${last}`])]);
         }),
     });
     const elapsed = Effect.map(DateTime.now, (now) => DateTime.distance(child.start, now));
     const outcome = yield* Effect.raceAll([
-        Effect.match(detached.wait(child), { onSuccess: ended, onFailure: () => Effect.fail(`${command.label} runs on as pid ${child.pid}: this plugin copy stopped watching it, and the next one takes it over`) }),
-        Effect.flatMap(elapsed, (spent) => input.limit.pipe(Duration.subtract(spent), Duration.max(Duration.zero), Effect.sleep)).pipe(Effect.as(stopped('ended at its limit'))),
-        Effect.map(OutsideCommand.quieted(child.supervisor), (lines) => stopped('ended quiet', lines)),
+        Effect.match(detached.wait(child), { onSuccess: reportExit, onFailure: ({ message }) => Effect.fail(`${command.label} runs on as pid ${child.pid}, watched again by the next call: ${message}`) }),
+        Effect.flatMap(elapsed, (elapsedTime) => input.limit.pipe(Duration.subtract(elapsedTime), Duration.max(Duration.zero), Effect.sleep)).pipe(Effect.as(stopAndReport('ended at its limit'))),
+        Effect.map(OutsideCommand.quieted(child.supervisor, input.quiet), (lines) => stopAndReport('ended quiet', lines)),
     ]);
     return yield* outcome;
+});
+
+const answerStep = Effect.fnUntraced(function* (agentId: string, index: number) {
+    const [engine, detached] = yield* Effect.all([Engine, DetachedProcesses]);
+    const [messages, child] = yield* Effect.all([engine.session.messages({ agentId }), detached.find(agentId)]);
+    const tool = engine.plugin.tools['run'] ?? '';
+    const last = Array.findLast(messages, ({ toolUses }) => Array.findLast(toolUses, (use) => use.tool === tool));
+    const isDue = index === 0 || Option.exists(last, ({ text, isError }) => text === undefined || (isError === true && Option.isSome(child)));
+    const asked = Effect.flatMap(Effect.fromOption(Array.findFirst(messages, ({ role }) => role === 'user')), ({ text }) => decodeInput(text));
+    const verdict = Option.getOrElse(
+        Option.flatMapNullishOr(last, ({ text }) => text),
+        () => 'run gave no verdict',
+    );
+    return isDue ? { toolUses: [{ name: tool, input: yield* asked }] } : { answer: verdict };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const toolkit = Toolkit.make(
     Tool.make('run', {
-        description: `Runs one outside agent command (codex exec, agy -p, any CLI agent) as a background agent and returns its agent id at once. The agent reports exit, time, model, each file the run wrote with its fields, and a failed run's last stderr line. A run ends at its limit, after ${Duration.format(OutsideCommand.quiet.after)} with no process started or ended in its tree, no CPU use, and no write to its open files, or at TaskStop with the agent id`,
+        description:
+            "Runs one outside agent command (codex exec, agy -p, any CLI agent) as a background agent and returns its agent id at once. The agent reports exit, time, model, each file the run wrote with its fields, and a failed run's last stderr line. A run ends at its limit, after its quiet time with no process started or ended in its tree, no CPU use, and no write to its open files, or at TaskStop with the agent id",
         parameters: Run,
         success: Schema.String,
         failure: Schema.String,
-        dependencies: [Bash, ChildProcessSpawner.ChildProcessSpawner, DetachedProcesses, Engine, FileSystem.FileSystem, Path.Path, CurrentToolCall, ProcessTable],
+        dependencies: [Bash, DetachedProcesses, Engine, FileSystem.FileSystem, Path.Path, ProcessTable, CurrentToolCall],
     }).annotate(Tool.DeferLoading, true),
 );
 
@@ -97,56 +110,58 @@ const mod = new Mod({
                     return yield* agentId !== undefined && (yield* isRunner(agentId)) ? follow(input, agentId) : launch(input, agentId);
                 }).pipe(Effect.mapError((failure) => `${input.description} failed: ${Predicate.isString(failure) ? failure : failure.message}`)),
         })
-        .pipe(Layer.provideMerge(Layer.merge(Bash.layer, DetachedProcesses.layer))),
+        .pipe(
+            Layer.provideMerge(
+                Layer.mergeAll(
+                    Layer.provide(
+                        Bash.layer,
+                        Layer.succeed(Bash.Programs, [
+                            {
+                                name: 'codex',
+                                inherited: [
+                                    '-a|--ask-for-approval= --add-dir= --approvals-reviewer= --base= -C|--cd= --color= --commit= -c|--config= --cyber-access-program= --disable= --effort= --enable= --env= -i|--image=... --local-provider=',
+                                    '-m|--model= -o|--output-last-message= --output-schema= -p|--profile= --reasoning-summary= --remote= --remote-auth-token-env= -s|--sandbox= --service-tier= --thread-source= --title= --verbosity= --web-search=',
+                                ].join(' '),
+                                commands: [{ name: 'exec', aliases: ['e'], commands: [{ name: 'resume' }, { name: 'fork' }, { name: 'review' }] }, { name: 'review' }],
+                            },
+                        ]),
+                    ),
+                    DetachedProcesses.layer,
+                    ProcessTable.layer,
+                ),
+            ),
+        ),
 });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-function register(on: On, options: PluginOptions) {
+const register = (on: On, options: PluginOptions) => {
     registerMod(on, options, mod);
-    superviseProcesses(on, mod);
     on('session.start', ($, e, next) =>
         runHook($, mod, next, (proceed) =>
             Effect.tap(
                 proceed(e),
                 Effect.gen(function* () {
                     const [engine, detached] = yield* Effect.all([Engine, DetachedProcesses]);
-                    const [children, agents] = yield* Effect.all([detached.list, engine.agent.list]);
+                    const [children, agents] = yield* Effect.all([detached.list, engine.agent.list()]);
                     yield* Effect.forEach(
-                        children.filter(({ key }) => !Option.exists(Record.get(agents, key), ({ status }) => LIVE.has(status))),
-                        detached.stop,
+                        children.filter(({ key }) => !agents.some(({ id, status }) => id === key && ACTIVE_STATUSES.has(status))),
+                        (child) => detached.stop(child),
                         { concurrency: 'unbounded', discard: true },
                     );
                 }).pipe(Effect.ignore({ log: 'Warn', message: 'ending orphaned runs failed' })),
             ),
         ),
     );
-    hookTurnStep(on, { agentId: /./v }, mod, (e, { proceed, reply }) =>
-        Effect.gen(function* () {
-            const { agentId = '' } = e;
-            const [engine, detached] = yield* Effect.all([Engine, DetachedProcesses]);
-            const isRun = yield* isRunner(agentId);
-            const [messages, held] = isRun ? yield* Effect.all([engine.session.messages({ agentId }), detached.find(agentId)]) : [[], Option.none()];
-            const tool = engine.plugin.tools['run'] ?? '';
-            const last = Array.findLast(messages, ({ toolUses }) => Array.findLast(toolUses, (use) => use.tool === tool));
-            const isDue = e.index === 0 || Option.exists(last, ({ text, isError }) => text === undefined || (isError === true && Option.exists(held, ({ loadId }) => loadId !== detached.loadId)));
-            const first = Array.findFirst(messages, ({ role }) => role === 'user');
-            const toolUses = isRun && isDue ? [{ name: tool, input: yield* Effect.flatMap(Effect.fromOption(first), ({ text }) => decodeInput(text)) }] : [];
-            const verdict = Option.getOrElse(
-                Option.flatMapNullishOr(last, ({ text }) => text),
-                () => 'run gave no verdict',
-            );
-            return isRun ? reply(isDue ? { toolUses } : { answer: verdict }) : proceed(e);
-        }),
-    );
+    hookTurnStep(on, { agentId: /./v }, mod, ({ agentId = '', index }, { reply }) => Effect.flatMap(isRunner(agentId), (isOwn) => (isOwn ? Effect.map(answerStep(agentId, index), flow(reply, Option.some)) : Effect.succeedNone)));
     on('agent.report', ($, e, next) =>
         runHook($, mod, next, (proceed) =>
             Effect.gen(function* () {
                 const [engine, detached] = yield* Effect.all([Engine, DetachedProcesses]);
-                const [held, now] = yield* Effect.all([e.subagentType === engine.plugin.agents['run'] ? detached.find(e.agentId) : Effect.succeedNone, DateTime.now]);
-                yield* Option.match(held, { onNone: () => Effect.void, onSome: detached.stop });
+                const [child, now] = yield* Effect.all([e.subagentType === engine.plugin.agents['run'] ? detached.find(e.agentId) : Effect.succeedNone, DateTime.now]);
+                yield* Option.match(child, { onNone: () => Effect.void, onSome: detached.stop });
                 const isCut = e.status === 'stopped' && e.text === '';
-                return yield* Option.match(held, { onSome: ({ name, pid, start }) => (isCut ? Effect.succeed({ text: `${name} stopped after ${Duration.format(DateTime.distance(start, now))}, pid ${pid}` }) : proceed(e)), onNone: () => proceed(e) });
+                return yield* Option.match(child, { onSome: ({ name, pid, start }) => (isCut ? Effect.succeed({ text: `${name} stopped after ${Duration.format(DateTime.distance(start, now))}, pid ${pid}` }) : proceed(e)), onNone: () => proceed(e) });
             }),
         ),
     );
@@ -158,7 +173,7 @@ function register(on: On, options: PluginOptions) {
             ),
         ),
     );
-}
+};
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

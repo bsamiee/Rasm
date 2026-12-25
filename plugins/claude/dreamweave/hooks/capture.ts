@@ -1,10 +1,9 @@
 import { Engine } from '@rasm/claude-mods/session/engine';
 import { EngineLanguageModel } from '@rasm/claude-mods/session/language-model';
-import { Array, Context, Effect, Layer, Option, Ref, Schema, Semaphore } from 'effect';
-import { LanguageModel } from 'effect/ai';
+import type { PluginOptions } from 'claude-code';
+import { Array, Config, Context, Effect, Layer, Option, Ref, Schema, Semaphore } from 'effect';
 import { Activity } from '#/hooks/activity';
 import { MemoryIndex } from '#/hooks/memory-index';
-import type { Settings } from '#/hooks/settings';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -22,9 +21,12 @@ const JUDGE = [
 const Verdict = Schema.Struct({ facts: Schema.Array(Schema.Struct({ kind: Schema.Literals(['trap', 'mistake']), claim: Schema.NonEmptyString, evidence: Schema.NonEmptyString, expiry: Schema.NonEmptyString })), candidateStems: Schema.Array(Schema.String) });
 
 class Capture extends Context.Service<Capture>()('@rasm/dreamweave/hooks/capture', {
-    make: Effect.fnUntraced(function* ({ capture_enabled, capture_headless }: Settings) {
+    make: Effect.gen(function* () {
         const idle = { isPrompted: false, isTouched: false };
-        const [engine, activity, index, model, flight, turn] = yield* Effect.all([Engine, Activity, MemoryIndex, LanguageModel.LanguageModel, Semaphore.make(1), Ref.make(idle)]);
+        const { isEnabled, isHeadless, effort } = yield* Config.all({ isEnabled: Config.Boolean('capture_enabled'), isHeadless: Config.Boolean('capture_headless'), effort: Config.Literals(['session', 'low', 'medium', 'high', 'xhigh', 'max'], 'capture_judge_effort') });
+        const [engine, activity, index, judge, flight, turn] = yield* Effect.all([Engine, Activity, MemoryIndex, EngineLanguageModel.make(effort === 'session' ? {} : { effort }), Semaphore.make(1), Ref.make(idle)]);
+        const end = Ref.modify(turn, ({ isPrompted, isTouched }) => [isPrompted && !isTouched, idle]);
+        yield* engine.session.onEnd(() => end);
         const write = Effect.fnUntraced(function* (folder: string, { facts, candidateStems }: typeof Verdict.Type) {
             yield* activity.track('updating memory');
             const prompt = [
@@ -43,7 +45,7 @@ class Capture extends Context.Service<Capture>()('@rasm/dreamweave/hooks/capture
         }, Effect.scoped);
         const capture = Effect.fnUntraced(
             function* (folder: string) {
-                const { value } = yield* model.generateObject({ prompt: JUDGE, schema: Verdict });
+                const { value } = yield* judge.generateObject({ prompt: JUDGE, schema: Verdict });
                 const changes = yield* Array.isReadonlyArrayEmpty(value.facts) ? Effect.succeedNone : write(folder, value);
                 const mark = Option.match(changes, { onNone: () => ({ line: ['memory unchanged'], color: 'inactive' }) as const, onSome: (line) => ({ line: ['memory ', ...line], color: 'success' }) as const });
                 yield* activity.report(Option.some(mark));
@@ -54,19 +56,19 @@ class Capture extends Context.Service<Capture>()('@rasm/dreamweave/hooks/capture
         return {
             prompted: (isOwner: boolean, isMidTurn: boolean) => Ref.update(turn, (held) => ({ ...held, isPrompted: isOwner || (isMidTurn && held.isPrompted) })),
             touch: Ref.update(turn, (held) => ({ ...held, isTouched: true })),
-            end: Ref.modify(turn, ({ isPrompted, isTouched }) => [isPrompted && !isTouched, idle]),
+            end,
             run: Effect.fnUntraced(function* (folder: string) {
-                const [{ isBackgroundEnabled }, surfaces, turns] = yield* Effect.all([engine.agent.limits, engine.session.surfaces, engine.session.turns]);
+                const [{ isBackgroundEnabled }, surfaces, turns] = yield* Effect.all([engine.agent.limits(), engine.session.surfaces(), engine.session.turns()]);
                 const isInteractive = Array.isReadonlyArrayNonEmpty(surfaces);
-                const isDue = capture_enabled && isBackgroundEnabled && turns > 0 && (isInteractive || capture_headless);
-                const run = isInteractive ? engine.session.waitUntil('memory capture', capture(folder)) : capture(folder);
+                const isDue = isEnabled && isBackgroundEnabled && turns > 0 && (isInteractive || isHeadless);
+                const run = isInteractive ? engine.session.waitUntil(capture(folder), { label: 'memory capture' }) : capture(folder);
                 yield* isDue ? run : Effect.void;
             }),
         };
     }),
 }) {
-    static readonly agent = ({ capture_model, capture_writer_effort }: Settings) => ({
-        ...MemoryIndex.agent(capture_model, capture_writer_effort),
+    static readonly agent = (options: PluginOptions) => ({
+        ...MemoryIndex.agent(options['capture_model'], options['capture_writer_effort']),
         maxTurns: 8,
         description: 'Writes verified project memories silently',
         prompt: [
@@ -76,7 +78,7 @@ class Capture extends Context.Service<Capture>()('@rasm/dreamweave/hooks/capture
             'If a tool result reports index.py validation errors, fix them before stopping. When done, reply with one concise summary line.',
         ].join('\n'),
     });
-    static readonly layer = (settings: Settings) => Layer.provide(Layer.effect(Capture, Capture.make(settings)), [Activity.layer, MemoryIndex.layer, EngineLanguageModel.layer(settings.capture_judge_effort === 'session' ? {} : { effort: settings.capture_judge_effort })]);
+    static readonly layer = Layer.provide(Layer.effect(this, this.make), [Activity.layer, MemoryIndex.layer]);
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
