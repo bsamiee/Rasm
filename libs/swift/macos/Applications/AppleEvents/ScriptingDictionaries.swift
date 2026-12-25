@@ -119,7 +119,7 @@ public final class ScriptingDictionaries: Sendable {
     // --- [DICTIONARIES]
 
     @concurrent public func dictionary(of installation: Installation) async throws(ApplicationError) -> ScriptingDictionary {
-        let newest = try installation.runningInstances.map(\.process).max { first, second in (first.started, first.pid) < (second.started, second.pid) }
+        let newest = try await installation.runningInstances.map(\.process).max { first, second in (first.started, first.pid) < (second.started, second.pid) }
         let sources = try DefinitionSources(of: installation, running: newest, discovery)
         return installation.scriptingDefinitionIsDynamic
             ? try await readings.value(for: .installation(sources)) { () async throws(ApplicationError) in try await sources.read() } : try await dictionary(for: .installation(sources), sources.read)

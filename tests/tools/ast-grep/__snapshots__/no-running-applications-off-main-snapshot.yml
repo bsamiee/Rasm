@@ -1,0 +1,44 @@
+id: no-running-applications-off-main
+snapshots:
+  "func count(in workspace: NSWorkspace) async -> Int { workspace.runningApplications.count }":
+    labels:
+    - source: workspace.runningApplications
+      style: primary
+      start: 53
+      end: 82
+    - source: runningApplications
+      style: secondary
+      start: 63
+      end: 82
+    - source: runningApplications
+      style: secondary
+      start: 63
+      end: 82
+  "let changes = triggers.map { _ in NSWorkspace.shared.runningApplications.count }":
+    labels:
+    - source: NSWorkspace.shared.runningApplications
+      style: primary
+      start: 34
+      end: 72
+    - source: runningApplications
+      style: secondary
+      start: 53
+      end: 72
+    - source: runningApplications
+      style: secondary
+      start: 53
+      end: 72
+  "static func all() -> [NSRunningApplication] { NSWorkspace.shared.runningApplications }":
+    labels:
+    - source: NSWorkspace.shared.runningApplications
+      style: primary
+      start: 46
+      end: 84
+    - source: runningApplications
+      style: secondary
+      start: 65
+      end: 84
+    - source: runningApplications
+      style: secondary
+      start: 65
+      end: 84

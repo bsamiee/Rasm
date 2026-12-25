@@ -21,8 +21,8 @@ extension Installation {
 
 extension Installation {
     public var runningInstances: [RunningApplication] {
-        get throws(ApplicationError) {
-            try Self.applications(listed: NSWorkspace.shared.runningApplications, starting: startingApplications, matching: runs).map(RunningApplication.live).compactMap(\.self)
+        get async throws(ApplicationError) {
+            try await Self.applications(listed: RunningApplication.listed, starting: startingApplications, matching: runs).map(RunningApplication.live).compactMap(\.self)
         }
     }
 
@@ -56,7 +56,7 @@ extension Installation {
         let configuration = NSWorkspace.OpenConfiguration()
         configure(configuration)
         configuration.allowsRunningApplicationSubstitution = false
-        let existing = try runningInstances
+        let existing = try await runningInstances
         let reusesInstance = try reusesInstance(
             of: existing.map(\.process), creating: configuration.createsNewApplicationInstance, configured: !configuration.arguments.isEmpty || !configuration.environment.isEmpty)
         let restoration: OSType? =
@@ -88,7 +88,7 @@ extension Installation {
             switch Result(catching: { () throws(ApplicationError) in try RunningApplication(opened) }) {
             case .success(let launched): launched
             case .failure(let failure) where failure == .notRunning:
-                switch try runningInstances.filter({ candidate in !configuration.createsNewApplicationInstance || !existing.contains { prior in prior.process == candidate.process } }).max(by: {
+                switch try await runningInstances.filter({ candidate in !configuration.createsNewApplicationInstance || !existing.contains { prior in prior.process == candidate.process } }).max(by: {
                     first, second in first.process.started < second.process.started
                 }) {
                 case let successor?: successor

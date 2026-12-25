@@ -63,6 +63,7 @@ struct PermittedFront: Sendable {
         let launching: any NSObjectProtocol
         let running: NSKeyValueObservation
         let joining: Task<Void, Never>
+        var applications: [RunningApplication]
         var holds: [UUID: (excludes: @Sendable (NSRunningApplication) -> Bool, permitted: Set<pid_t>)] = [:]
         var failures: [AutomationError?] = []
 
@@ -70,8 +71,8 @@ struct PermittedFront: Sendable {
 
         func sync() throws(AutomationError) {
             let holders = try AutomationError.catching { try [ProcessSerial.front(), ProcessSerial.keyFocus()].compactMap(\.self) }
-            let running = try AutomationError.catching { try RunningApplication.all { application in application.activationPolicy != .prohibited && permits(application) } }
-            try list.replace(with: OrderedSet(holders + running.compactMap { application in ProcessSerial.of(application.process.pid) }))
+            let permitted = applications.filter { running in running.isAlive && running.activationPolicy != .prohibited && permits(running.application) }
+            try list.replace(with: OrderedSet(holders + permitted.compactMap { running in ProcessSerial.of(running.process.pid) }))
         }
 
         mutating func permit(_ process: pid_t) throws(AutomationError) {
@@ -79,15 +80,14 @@ struct PermittedFront: Sendable {
             try sync()
         }
 
-        mutating func join(_ launch: (application: NSRunningApplication, serial: ProcessSerial)?) {
-            failures.append(
-                ForegroundGrant.failure(of: { () throws(AutomationError) in
-                    switch launch {
-                    case let launch? where permits(launch.application): try list.insert(launch.serial)
-                    case .some: ()
-                    case nil: try sync()
-                    }
-                }))
+        mutating func join(_ launch: (application: NSRunningApplication, serial: ProcessSerial)) {
+            failures.append(permits(launch.application) ? ForegroundGrant.failure(of: { () throws(AutomationError) in try list.insert(launch.serial) }) : nil)
+        }
+
+        mutating func relist(_ listed: Result<[RunningApplication], AutomationError>) {
+            applications = listed[case: \.success] ?? applications
+            let refusal = ForegroundGrant.failure(of: { () throws(AutomationError) in try sync() })
+            failures += [listed[case: \.failure], refusal]
         }
 
         consuming func end() -> AutomationError? {
@@ -170,12 +170,29 @@ struct PermittedFront: Sendable {
             let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             launched.yield(application.flatMap { application in ProcessSerial.fromLaunchNotification(notification.userInfo).map { serial in (application, serial) } })
         }
-        return Held(
-            list: list, lock: lock, launching: launching, running: NSWorkspace.shared.observe(\.runningApplications) { _, _ in launched.yield(nil) },
-            joining: Task { await launches.forEach { launch in self.join(launch) } })
+        let running = NSWorkspace.shared.observe(\.runningApplications) { _, _ in launched.yield(nil) }
+        let listed = await Self.listed()
+        let fresh = Held(
+            list: list, lock: lock, launching: launching, running: running, joining: Task { await launches.forEach { launch in await self.join(launch) } },
+            applications: listed[case: \.success] ?? [])
+        switch listed {
+        case .success: return fresh
+        case .failure(let failure): throw failure.adding([fresh.end()])
+        }
     }
 
-    private func join(_ launch: (application: NSRunningApplication, serial: ProcessSerial)?) { held?.join(launch) }
+    private static func listed() async -> Result<[RunningApplication], AutomationError> {
+        await Result { () async throws(AutomationError) in try await AutomationError.catching { try await RunningApplication.all() } }
+    }
+
+    private func join(_ launch: (application: NSRunningApplication, serial: ProcessSerial)?) async {
+        switch launch {
+        case let launch?: held?.join(launch)
+        case nil:
+            let listed = await Self.listed()
+            _ = Task.isCancelled ? nil : held?.relist(listed)
+        }
+    }
 
     private func expire(_ hold: UUID) async {
         do { try await clock.sleep(for: limit) } catch { return }

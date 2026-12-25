@@ -111,7 +111,7 @@ extension ApplicationSession {
             let readsPasteboard = !observations.isDisjoint(with: [.pasteboard, .pasteboardText])
             let before = readsPasteboard ? NSPasteboard.general.changeCount : nil
             let pid = instance.process.pid
-            let previous: RunningApplication? = try observations.contains(.foreground) ? RunningApplication.front.flatMap { front in front.process.pid == pid ? nil : front } : nil
+            let previous: RunningApplication? = try await observations.contains(.foreground) ? RunningApplication.front.flatMap { front in front.process.pid == pid ? nil : front } : nil
             let work = { () async throws(AutomationError) in
                 let run = { () async -> (Result<BatchReport, AutomationError>, Result<[Recording.KeyFrame], AutomationError>?, AutomationError?) in
                     let executed: (Result<BatchReport, AutomationError>, Result<[Recording.KeyFrame], AutomationError>?, AutomationError?) =
@@ -256,7 +256,7 @@ extension ApplicationSession {
                 let run = await Result { () async throws(AutomationError) -> (outcome: Result<ActionStep.StepOutcome, AutomationError>, popUps: (stood: [CGWindowID], landed: [CGWindowID])) in
                     try await requireOpen()
                     let process = instance.process.pid
-                    let previous = try RunningApplication.front.flatMap { front in front.process.pid == process ? nil : front }
+                    let previous = try await RunningApplication.front.flatMap { front in front.process.pid == process ? nil : front }
                     let stood = try Standing(on: connection, reading: .all)
                     let ran = await Result { () async throws(AutomationError) in try await step.run(on: self, among: stood.windows, clipboard: clipboard, environment: environment) }
                     let landed = Result { () throws(AutomationError) in try Standing(on: connection) }

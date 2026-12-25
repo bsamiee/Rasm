@@ -53,12 +53,14 @@ extension RunningApplication {
             }
     }
 
-    public static var frontmost: Self? { get throws(ApplicationError) { try NSWorkspace.shared.frontmostApplication.flatMap(live) } }
+    @MainActor public static var frontmost: Self? { get throws(ApplicationError) { try NSWorkspace.shared.frontmostApplication.flatMap(live) } }
 
-    public static var menuBarOwner: Self? { get throws(ApplicationError) { try NSWorkspace.shared.menuBarOwningApplication.flatMap(live) } }
+    @MainActor public static var menuBarOwner: Self? { get throws(ApplicationError) { try NSWorkspace.shared.menuBarOwningApplication.flatMap(live) } }
 
-    public static func all(matching filter: (NSRunningApplication) -> Bool = { _ in true }) throws(ApplicationError) -> [Self] {
-        try NSWorkspace.shared.runningApplications.filter(filter).map(live).compactMap(\.self)
+    @MainActor public static var listed: [NSRunningApplication] { NSWorkspace.shared.runningApplications.map(\.self) }
+
+    public static func all(matching filter: (NSRunningApplication) -> Bool = { _ in true }) async throws(ApplicationError) -> [Self] {
+        try await listed.filter(filter).map(live).compactMap(\.self)
     }
 
     static func live(_ application: NSRunningApplication) throws(ApplicationError) -> Self? {
@@ -132,8 +134,10 @@ extension RunningApplication {
             try await running.async.forEach { entry async throws(ApplicationError) in try await entry.instance.quit(within: limit) }
             return await work()
         }
-        let active = NSWorkspace.shared.frontmostApplication
-        let front = active?.activationPolicy == .regular ? active : NSWorkspace.shared.menuBarOwningApplication
+        let front = await MainActor.run {
+            let active = NSWorkspace.shared.frontmostApplication
+            return active?.activationPolicy == .regular ? active : NSWorkspace.shared.menuBarOwningApplication
+        }
         let multiple = Set(Dictionary(grouping: running, by: \.installation.url).compactMap { url, instances in instances.count > 1 ? url : nil })
         let replacements = await withTaskCancellationShield {
             await Array(
@@ -153,7 +157,7 @@ extension RunningApplication {
         case let previous? where !previous.isTerminated && !activated:
             await withTaskCancellationShield {
                 _ = await reopened.concurrentMap { application in await Task.withDeadline(in: limit) { await application.wait(for: \.isFinishedLaunching, equals: true) } }
-                let current = NSWorkspace.shared.frontmostApplication
+                let current = await MainActor.run { NSWorkspace.shared.frontmostApplication }
                 _ = !previous.isTerminated && current.map { foreground in reopened.contains { $0.application == foreground } } == true ? previous.activate() : nil
             }
         default: ()

@@ -1,0 +1,11 @@
+id: no-running-applications-off-main
+valid:
+    - '@MainActor static var listed: [NSRunningApplication] { NSWorkspace.shared.runningApplications.map(\.self) }'
+    - 'let listed = await MainActor.run { NSWorkspace.shared.runningApplications.map(\.self) }'
+    - '@MainActor final class Dock { func count() -> Int { NSWorkspace.shared.runningApplications.count } }'
+    - 'let watch = NSWorkspace.shared.observe(\.runningApplications) { _, _ in changed.yield() }'
+    - 'let running = NSRunningApplication.runningApplications(withBundleIdentifier: identifier)'
+invalid:
+    - 'static func all() -> [NSRunningApplication] { NSWorkspace.shared.runningApplications }'
+    - 'let changes = triggers.map { _ in NSWorkspace.shared.runningApplications.count }'
+    - 'func count(in workspace: NSWorkspace) async -> Int { workspace.runningApplications.count }'

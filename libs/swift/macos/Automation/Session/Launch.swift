@@ -56,7 +56,7 @@ extension SessionRegistry {
         let work = { @Sendable () async -> [LaunchEvent] in
             let launched = await Result { () async throws(AutomationError) -> ApplicationSession? in
                 try AutomationError.checkCancellation()
-                let running = try AutomationError.catching { try installation.runningInstances }
+                let running = try await AutomationError.catching { try await installation.runningInstances }
                 switch (newInstance, running.count) {
                 case (false, 2...): throw .unmatched(SearchError(subject: "running process", reason: .ambiguous, candidates: running.map(\.process.rawValue).sorted()))
                 case (_, _): ()

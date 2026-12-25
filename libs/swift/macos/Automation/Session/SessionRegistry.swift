@@ -113,10 +113,13 @@ public actor SessionRegistry {
             }
         }
 
-        mutating func list(_ windows: Result<[InstanceState.Window], AutomationError>, matching: (NSRunningApplication) -> Bool) {
+        mutating func list(_ windows: Result<[InstanceState.Window], AutomationError>, matching: (NSRunningApplication) -> Bool) async {
+            let running = await Result { () async throws(AutomationError) in
+                try await AutomationError.catching { try await RunningApplication.all { application in application.activationPolicy != .prohibited && matching(application) } }
+            }
             listed = Result { () throws(AutomationError) in
                 let owned = Dictionary(grouping: try windows.get(), by: \.owner)
-                let instances = try AutomationError.catching { try RunningApplication.all { application in application.activationPolicy != .prohibited && matching(application) } }
+                let instances = try running.get()
                 let read: [(instance: RunningApplication, input: Input)] = instances.map { instance in (instance, input(of: instance.process)) }
                 inputs = Dictionary(uniqueKeysWithValues: read.map { entry in (entry.instance.process, entry.input) })
                 return OrderedDictionary(
@@ -338,7 +341,7 @@ public actor SessionRegistry {
             switch target {
             case .instance(let process): try instance(process, matching: { _ in true })
             case .bundleIdentifier(let identifier):
-                switch try matchingBundle(identifier) {
+                switch try await matchingBundle(identifier) {
                 case let app?: app
                 case nil: throw .absent
                 }
@@ -350,8 +353,8 @@ public actor SessionRegistry {
         return try value.get()
     }
 
-    private nonisolated func matchingBundle(_ identifier: String) throws(AutomationError) -> RunningApplication? {
-        let matches = try AutomationError.catching { try RunningApplication.all { application in application.bundleIdentifier == identifier } }
+    private nonisolated func matchingBundle(_ identifier: String) async throws(AutomationError) -> RunningApplication? {
+        let matches = try await AutomationError.catching { try await RunningApplication.all { application in application.bundleIdentifier == identifier } }
         return switch matches.count {
         case 0...1: matches.first
         default: throw .unmatched(SearchError(subject: "running process", reason: .ambiguous, query: identifier, candidates: matches.map(\.process.rawValue).sorted()))
@@ -364,7 +367,7 @@ public actor SessionRegistry {
 
     private func attach(bundleIdentifier identifier: String) async throws(AutomationError) -> ApplicationSession {
         _ = try (held == nil ? Result<ServerConnection, AutomationError>.failure(.cancelled) : connection).get()
-        let running = try matchingBundle(identifier)
+        let running = try await matchingBundle(identifier)
         let instance =
             switch running {
             case let running?: running
@@ -589,11 +592,11 @@ public actor SessionRegistry {
                     case .success(let connection): await Result { () async throws(AutomationError) in try await InstanceState.Activity.statusItems(using: connection.accessibility) }
                     case .failure: .success([:])
                     }
-                inventory.list(windows, matching: matching)
-            case .relist: inventory.list(listing(), matching: matching)
+                await inventory.list(windows, matching: matching)
+            case .relist: await inventory.list(listing(), matching: matching)
             case .responded(let pid, let isResponsive):
                 inventory.hear(pid, isResponsive: isResponsive)
-                inventory.list(listing(), matching: matching)
+                await inventory.list(listing(), matching: matching)
             case .refused(let failure): inventory.listed = .failure(failure)
             case .watched(let instance, let state): inventory.watched[instance] = state
             case .released(let instance): inventory.watched[instance] = inventory.watched[instance].flatMap { tracked in tracked.state.exited != nil ? tracked : nil }

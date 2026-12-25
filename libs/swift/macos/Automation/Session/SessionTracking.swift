@@ -22,10 +22,9 @@ internal import WindowServer
 
 extension RunningApplication {
     static var front: Self? {
-        get throws(AutomationError) {
-            try AutomationError.catching { try ProcessSerial.frontProcess() }.flatMap { pid throws(AutomationError) in
-                try AutomationError.catching { try all { application in application.processIdentifier == pid }.first }
-            }
+        get async throws(AutomationError) {
+            let pid = try AutomationError.catching { try ProcessSerial.frontProcess() }
+            return try await AutomationError.catching { try await all { application in application.processIdentifier == pid }.first }
         }
     }
 }
