@@ -59,7 +59,7 @@ private func columnWidth(_ index: Int) -> CGFloat { CGFloat(640 + index * 7 % 5 
 
 private func strip(_ count: Int) -> StripWorkspace<Int> {
     let columns = (0..<count).map { (index: Int) -> StripColumn<Int> in StripColumn(members: [2 * index, 2 * index + 1], width: .points(value: Double(columnWidth(index)))) }
-    return StripWorkspace(columns: columns, in: display.size, axis: .horizontal, gap: Double(gap))
+    return StripWorkspace(columns: columns, in: display.size, policy: StripLayoutPolicy(axis: .horizontal, gap: Double(gap)))
 }
 
 private func stripFrames(_ count: Int, at offset: Double) -> [Int: CGRect] {

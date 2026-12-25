@@ -8,11 +8,14 @@ internal import Testing
 
 struct StripAndDynamicsTests {
     private static let pair = StripWorkspace(
-        columns: [StripColumn(members: [1, 2], width: .points(value: 300)), StripColumn(members: [3], width: .points(value: 200))], in: CGSize(width: 500, height: 400), gap: 10)
+        columns: [StripColumn(members: [1, 2], width: .points(value: 300)), StripColumn(members: [3], width: .points(value: 200))], in: CGSize(width: 500, height: 400),
+        policy: StripLayoutPolicy(gap: 10))
 
     private func workspace(_ codes: [Int]) -> StripWorkspace<Int> {
         let columns = codes.enumerated().map { index, code in StripColumn(members: index * 3...index * 3 + code % 3, width: .points(value: Double(200 + code % 5 * 50)), activeMemberIndex: code % 2) }
-        return StripWorkspace(columns: columns, viewport: StripViewport(activeColumnIndex: codes[0] % codes.count, offset: Double(codes[0] % 700)), in: CGSize(width: 800, height: 600), gap: 10)
+        return StripWorkspace(
+            columns: columns, viewport: StripViewport(activeColumnIndex: codes[0] % codes.count, offset: Double(codes[0] % 700)), in: CGSize(width: 800, height: 600),
+            policy: StripLayoutPolicy(gap: 10))
     }
 
     // --- [SPANS]
@@ -71,7 +74,8 @@ struct StripAndDynamicsTests {
     @Test(arguments: [(-1, [1, 3, 2, 4]), (-2, [3, 1, 2, 4]), (Int.min, [3, 1, 2, 4]), (1, [1, 2, 4, 3]), (Int.max, [1, 2, 4, 3])]) func aMovedColumnStaysActiveAndStopsAtTheEndOfTheStrip(
         offset: Int, expected: [Int]
     ) {
-        let moved = StripWorkspace(columns: (1...4).map { member in StripColumn(members: [member]) }, viewport: StripViewport(activeColumnIndex: 2)).movingActiveColumn(by: offset)
+        let moved = StripWorkspace(columns: (1...4).map { member in StripColumn(members: [member]) }, viewport: StripViewport(activeColumnIndex: 2), in: CGSize(width: 1000, height: 800))
+            .movingActiveColumn(by: offset)
         expectNoDifference(moved.columns.flatMap(\.members), expected)
         expectNoDifference(moved.activeMember, 3)
     }
@@ -124,8 +128,8 @@ struct StripAndDynamicsTests {
     {
         let strip = StripWorkspace(
             columns: (1...4).map { member in StripColumn(members: [member], width: .points(value: 300)) }, viewport: StripViewport(activeColumnIndex: 2, offset: 500),
-            in: CGSize(width: 800, height: 600), gap: 10)
-        expectNoDifference(strip.fitted(to: size, gap: gap).frames()[3], expected)
+            in: CGSize(width: 800, height: 600), policy: StripLayoutPolicy(gap: 10))
+        expectNoDifference(strip.fitted(to: size, policy: StripLayoutPolicy(gap: gap)).frames()[3], expected)
     }
 
     @Test func hidingWindowsLeavesTheActiveOneInPlaceAndShowingThemReturnsTheStrip() async {
@@ -141,11 +145,16 @@ struct StripAndDynamicsTests {
             }, sourceLocation: #Testing::sourceLocation)
     }
 
-    @Test func aGapBetweenWindowsLeavesAColumnGapThatWasSetApart() {
-        let columns = (1...2).map { member in StripColumn(members: [member], width: .points(value: 300)) }
+    @Test func columnsStandApartByTheirOwnGapAndByTheGapOfTheWindowsWithoutOne() {
+        let strip = StripWorkspace(columns: (1...2).map { member in StripColumn(members: [member], width: .points(value: 300)) }, in: CGSize(width: 800, height: 600))
+        let policies = [StripLayoutPolicy(gap: 10, columnGap: 40), StripLayoutPolicy(gap: 10), StripLayoutPolicy(columnGap: 40), StripLayoutPolicy()]
+        expectNoDifference(policies.map { policy in strip.fitted(to: CGSize(width: 800, height: 600), policy: policy).tracks.map(\.start) }, [[0, 340], [0, 310], [0, 340], [0, 300]])
+    }
+
+    @Test func aStripGivenAnAxisGoesBackToChoosingByShape() {
         let size = CGSize(width: 800, height: 600)
-        expectNoDifference(StripWorkspace(columns: columns, in: size, gap: 8, columnGap: 40).fitted(to: size, gap: 10).tracks.map(\.start), [0, 340])
-        expectNoDifference(StripWorkspace(columns: columns, in: size, gap: 8).fitted(to: size, gap: 10).tracks.map(\.start), [0, 310])
+        let strip = StripWorkspace(columns: [StripColumn(members: [1])], in: size, policy: StripLayoutPolicy(axis: .vertical))
+        expectNoDifference([strip.axis, strip.fitted(to: size).axis, strip.fitted(to: size, policy: StripLayoutPolicy()).axis], [.vertical, .vertical, .horizontal])
     }
 
     @Test func fullWidthCascadeWrapsOnlyAfterRunningOutOfVerticalSpace() {

@@ -178,9 +178,7 @@ extension DesktopState {
             }
     }
 
-    func fitted(_ strip: StripWorkspace<WindowSnapshot.ID>, to bounds: CGRect) -> StripWorkspace<WindowSnapshot.ID> {
-        strip.fitted(to: bounds.size, gap: policy.padding.windowGap, policy: policy.stripLayout)
-    }
+    func fitted(_ strip: StripWorkspace<WindowSnapshot.ID>, to bounds: CGRect) -> StripWorkspace<WindowSnapshot.ID> { strip.fitted(to: bounds.size, policy: policy.strip) }
 
     private mutating func editStrip(in key: LogicalWorkspaceKey, over shown: WorkspaceProjection, _ edit: (StripWorkspace<WindowSnapshot.ID>) -> StripWorkspace<WindowSnapshot.ID>) -> [DesktopEffect] {
         shown.strip?.activeMember.flatMap { member in layoutWorkspaces[key].map { workspace in (member, workspace) } }.map { member, previous in

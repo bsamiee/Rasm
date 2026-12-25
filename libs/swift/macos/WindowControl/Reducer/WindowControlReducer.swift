@@ -60,7 +60,7 @@ extension DesktopState {
                 let refresh = { (layout: LogicalWorkspace.Layout) -> LogicalWorkspace.Layout in
                     LogicalWorkspace.Layout(
                         mode: layout.mode, tiling: TilingWorkspace(root: layout.tiling.root, states: layout.tiling.states, stackLimit: policy.maximumTileStack),
-                        strip: bounds.map { bounds in layout.strip.fitted(to: bounds.size, gap: policy.padding.windowGap, policy: policy.stripLayout) } ?? layout.strip)
+                        strip: bounds.map { bounds in layout.strip.fitted(to: bounds.size, policy: policy.strip) } ?? layout.strip)
                 }
                 var updated = workspace
                 updated.stripMotion = nil

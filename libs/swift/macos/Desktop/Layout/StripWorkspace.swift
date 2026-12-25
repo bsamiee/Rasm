@@ -45,6 +45,9 @@ public struct SpanConstraint: Hashable, Sendable {
 }
 
 @DefaultedCodable @MemberwiseInit(.public) public struct StripLayoutPolicy: Hashable, Sendable {
+    public var axis: LayoutAxis? = nil
+    public var gap: Double? = nil
+    public var columnGap: Double? = nil
     public var minimumColumnWidth: Double = 100
     public var minimumMemberHeight: Double = 60
 }
@@ -85,12 +88,13 @@ extension StripColumn {
 
 private struct StripExtent: Hashable, Sendable {
     let size: CGSize
-    let chosenAxis: LayoutAxis?
-    let gap: Double
-    let columnGap: Double
     let policy: StripLayoutPolicy
 
-    var axis: LayoutAxis { chosenAxis ?? LayoutAxis(splitting: CGRect(origin: .zero, size: size)) }
+    init(size: CGSize, policy: StripLayoutPolicy) { (self.size, self.policy) = (size.isPositiveFinite ? size : .zero, policy) }
+
+    var axis: LayoutAxis { policy.axis ?? LayoutAxis(splitting: CGRect(origin: .zero, size: size)) }
+    var gap: Double { max(0, policy.gap ?? 0) }
+    var columnGap: Double { max(0, policy.columnGap ?? gap) }
     var length: Double { size[keyPath: axis.lanes.length] }
     var breadth: Double { size[keyPath: axis.opposite.lanes.length] }
 }
@@ -117,13 +121,8 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
     public let viewport: StripViewport
     private let extent: StripExtent
 
-    public init(
-        columns: [StripColumn<WindowID>] = [], viewport: StripViewport = StripViewport(), in size: CGSize = .zero, axis: LayoutAxis? = nil, gap: Double = 8, columnGap: Double? = nil,
-        policy: StripLayoutPolicy = StripLayoutPolicy()
-    ) {
-        self.init(
-            columns: IdentifiedArray(columns) { first, _ in first }, viewport: viewport,
-            extent: StripExtent(size: size.isPositiveFinite ? size : .zero, chosenAxis: axis, gap: max(0, gap), columnGap: max(0, columnGap ?? gap), policy: policy))
+    public init(columns: [StripColumn<WindowID>] = [], viewport: StripViewport = StripViewport(), in size: CGSize, policy: StripLayoutPolicy = StripLayoutPolicy()) {
+        self.init(columns: IdentifiedArray(columns) { first, _ in first }, viewport: viewport, extent: StripExtent(size: size, policy: policy))
     }
 
     private init(columns: IdentifiedArrayOf<StripColumn<WindowID>>, viewport: StripViewport, extent: StripExtent) {
@@ -196,10 +195,8 @@ public struct StripWorkspace<WindowID: Hashable & Sendable>: Hashable, Sendable 
 
     // --- [VIEWPORT]
 
-    public func fitted(to size: CGSize, axis: LayoutAxis? = nil, gap: Double? = nil, columnGap: Double? = nil, policy: StripLayoutPolicy? = nil) -> Self {
-        let next = Self(
-            columns: Array(columns), viewport: viewport, in: size, axis: axis ?? extent.chosenAxis, gap: gap ?? extent.gap,
-            columnGap: columnGap ?? (extent.columnGap == extent.gap ? gap : nil) ?? extent.columnGap, policy: policy ?? extent.policy)
+    public func fitted(to size: CGSize, policy: StripLayoutPolicy? = nil) -> Self {
+        let next = Self(columns: columns, viewport: viewport, extent: StripExtent(size: size, policy: policy ?? extent.policy))
         return next.extent == extent ? self : next.aligning(viewport.activeColumnIndex, with: self).focusingColumn()
     }
 

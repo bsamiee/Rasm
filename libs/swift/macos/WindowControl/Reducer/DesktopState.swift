@@ -283,6 +283,12 @@ public struct DesktopPolicy: Hashable, Codable, Sendable {
 
     func flashDuration(reading text: String) -> Duration { flashDuration > .zero ? max(flashDuration, flashDurationPerWord * text.split(whereSeparator: \.isWhitespace).count) : flashDuration }
 
+    var strip: StripLayoutPolicy {
+        var strip = stripLayout
+        strip.gap = strip.gap ?? padding.windowGap
+        return strip
+    }
+
     var focusVerification: FocusVerification { FocusVerification(timeout: focusVerificationTimeout, interval: focusVerificationInterval) }
 
     mutating func clamp() {

@@ -57,7 +57,7 @@ struct LogicalWorkspace: Equatable, Sendable {
 
     init(policy: DesktopPolicy) {
         tiling = TilingWorkspace(stackLimit: policy.maximumTileStack)
-        strip = StripWorkspace(gap: policy.padding.windowGap, policy: policy.stripLayout)
+        strip = StripWorkspace(in: .zero, policy: policy.strip)
     }
 
     var layout: Layout {
