@@ -41,18 +41,20 @@ const Gallery = Html.component({
             .style({ '--gallery-row-height': rowHeight })
             .onMount(RovingFocus({ current: `${current}` }).pipe(Mount.map(() => Component.noop)))
             .children(
-                items.map((still, at) => {
+                items.map((still, index) => {
                     const ratio = still.image.width / still.image.height;
-                    const rests = at === current ? viewer : undefined;
-                    const element = h.button.ref(Opener.at(at)).attrs({ 'aria-label': Alt.match(still.alt, { Decorative: () => position({ position: at + 1, count: items.length }), Described: ({ text }) => text }), 'data-final-focus': rests?.popupId, part: 'opener Gallery-opener', [RovingFocus.widget]: '' });
-                    const onPress = Message.Pressed({ index: at });
+                    const currentViewer = index === current ? viewer : undefined;
+                    const element = h.button
+                        .ref(Opener.at(index))
+                        .attrs({ 'aria-label': Alt.match(still.alt, { Decorative: () => position({ position: index + 1, count: items.length }), Described: ({ text }) => text }), 'data-final-focus': currentViewer?.popupId, part: 'opener Gallery-opener', [RovingFocus.widget]: '' });
+                    const onPress = Message.Pressed({ index });
                     return h.div
-                        .key(`${at}`)
-                        .attrs({ part: 'tile Gallery-tile', [RovingFocus.item]: `${at}` })
-                        .style({ '--media-aspect-ratio': `${ratio}`, ...(rests?.open === false && TransitionPattern.style('container-transform', `media-${rests.popupId}`)) })
+                        .key(`${index}`)
+                        .attrs({ part: 'tile Gallery-tile', [RovingFocus.item]: `${index}` })
+                        .style({ '--media-aspect-ratio': `${ratio}`, ...(currentViewer?.open === false && TransitionPattern.style('container-transform', `media-${currentViewer.popupId}`)) })
                         .children(
-                            Picture(h, { key: `picture-${at}`, props: { ...still, alt: Alt.cases.Decorative.make({}), sizes: `calc(${ratio} * ${rowHeight})`, priority: 'deferred' } }),
-                            viewer === undefined ? Button(h, { element, onPress }) : DialogTrigger(h, { element, props: { open: rests?.open === true, popupId: viewer.popupId }, onPress }),
+                            Picture(h, { key: `picture-${index}`, props: { ...still, alt: Alt.cases.Decorative.make({}), sizes: `calc(${ratio} * ${rowHeight})`, priority: 'deferred' } }),
+                            viewer === undefined ? Button(h, { element, onPress }) : DialogTrigger(h, { element, props: { open: currentViewer?.open === true, popupId: viewer.popupId }, onPress }),
                         );
                 }),
             );

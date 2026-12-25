@@ -18,7 +18,7 @@ class Ladder extends Schema.Class<Ladder, { readonly brand: unique symbol }>('La
         const candidates = Widths.match(this.widths, {
             Layout: ({ slots, density }) => {
                 const densities = Array.range(Math.floor(density.minimum), Math.ceil(density.maximum)).map(Number.clamp(density));
-                return slots.flatMap(({ minimum, maximum }) => Array.cartesianWith([minimum, maximum], densities, (rendered, ratio) => Number.min(sourceWidth, Math.ceil(rendered * ratio))));
+                return slots.flatMap(({ minimum, maximum }) => Array.cartesianWith([minimum, maximum], densities, (slotWidth, ratio) => Number.min(sourceWidth, Math.ceil(slotWidth * ratio))));
             },
             Bytes: ({ minimumWidth, minimumStep, maximumCount }) =>
                 Array.match(renditions, {
@@ -26,9 +26,9 @@ class Ladder extends Schema.Class<Ladder, { readonly brand: unique symbol }>('La
                     onNonEmpty: (rungs) => {
                         const top = Array.headNonEmpty(rungs);
                         const last = Array.lastNonEmpty(rungs);
-                        const even = (ByteSize.toUnit(top.size, 'B') * (1 - (minimumWidth / top.width) ** 2)) / (maximumCount - 1);
-                        const kept = 1 - Number.max(ByteSize.toUnit(minimumStep, 'B'), even) / ByteSize.toUnit(last.size, 'B');
-                        return [rungs.length < maximumCount - 1 ? Number.max(minimumWidth, Math.floor(last.width * Math.sqrt(Number.max(0, kept)))) : minimumWidth];
+                        const evenStep = (ByteSize.toUnit(top.size, 'B') * (1 - (minimumWidth / top.width) ** 2)) / (maximumCount - 1);
+                        const sizeRatio = 1 - Number.max(ByteSize.toUnit(minimumStep, 'B'), evenStep) / ByteSize.toUnit(last.size, 'B');
+                        return [rungs.length < maximumCount - 1 ? Number.max(minimumWidth, Math.floor(last.width * Math.sqrt(Number.max(0, sizeRatio)))) : minimumWidth];
                     },
                 }),
         });

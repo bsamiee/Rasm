@@ -56,7 +56,7 @@ class DecodedImage {
         const span = { width: Number.min(bitmap.width, bitmap.height * aspect), height: Number.min(bitmap.height, bitmap.width / aspect) };
         const canvas = yield* Effect.acquireRelease(
             Effect.sync(() => new OffscreenCanvas(Number.max(1, Math.round(width)), Number.max(1, Math.round(width / aspect)))),
-            (held) => Effect.sync(() => Object.assign(held, { width: 0, height: 0 })),
+            (surface) => Effect.sync(() => Object.assign(surface, { width: 0, height: 0 })),
         );
         const context = yield* Effect.mapError(Effect.fromNullishOr(canvas.getContext('2d', { colorSpace })), WebMediaError.from({ _tag: 'Unsupported' }, subject));
         Object.assign(context, resizeQuality === 'pixelated' ? { imageSmoothingEnabled: false } : { imageSmoothingQuality: resizeQuality });
