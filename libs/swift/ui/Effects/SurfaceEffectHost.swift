@@ -1,4 +1,5 @@
 public import CoreGraphics
+internal import EffectsLayout
 public import Foundation
 internal import Interface
 internal import QuartzCore
@@ -190,7 +191,7 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
         switch (clock.isRunning, ripple) {
         case (true, let ripple?):
             let started = WarpEffect.Ripple.Wave(style: ripple.style, origin: location, startTime: time)
-            waves = (waves + [started]).suffix(max(0, ripple.limit)).filter { wave in wave.lifetime(in: surfaceSize)?.contains(time) == true }
+            waves = (waves + [started]).suffix(min(max(0, ripple.limit), RippleRecord.maximumWaveCount)).filter { wave in wave.lifetime(in: surfaceSize)?.contains(time) == true }
         default: ()
         }
     }

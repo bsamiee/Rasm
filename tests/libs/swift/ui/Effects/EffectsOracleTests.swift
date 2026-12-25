@@ -146,6 +146,16 @@ struct EffectsOracleTests {
         #expect(strongest(after: duration + 0.1) < Double(style.threshold))
     }
 
+    @Test(arguments: [WarpEffect.Ripple.Style(wavelength: 0), .init(threshold: 0), .init(wavelength: -4, trail: 0, threshold: -1)]) func aRippleOfNoLengthOrLimitStillEndsAndDraws(
+        _ style: WarpEffect.Ripple.Style
+    ) throws {
+        let wave = WarpEffect.Ripple.Wave(style: style, origin: CGPoint(x: 160, y: 100))
+        let window = try #require(wave.lifetime(in: CGSize(width: 320, height: 200)))
+        let record = wave.record(at: 0.1)
+        #expect(window.upperBound < 60)
+        #expect(record.frequency.isFinite && record.amplitude.isFinite)
+    }
+
     // --- [LUMINANCE]
 
     @Test func lumaHysteresisDeadband() {

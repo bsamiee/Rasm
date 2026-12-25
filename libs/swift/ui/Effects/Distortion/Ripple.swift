@@ -34,10 +34,9 @@ extension WarpEffect {
 
         internal func animationWindows(in size: CGSize, budget _: EffectBudget) -> [Range<Double>]? { waves.compactMap { wave in wave.lifetime(in: size) } }
 
-        public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
-            let scale = Float(budget.sampleScale)
+        public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
             let live = waves.filter { wave in wave.lifetime(in: size)?.contains(context.time) == true }.suffix(RippleRecord.maximumWaveCount)
-            let records = live.map { wave in wave.record(at: context.time, scale: scale) }
+            let records = live.map { wave in wave.record(at: context.time) }
             let reach: CGFloat = records.reduce(0) { total, wave in total + CGFloat(abs(wave.amplitude)) }
             let record = RippleRecord(count: UInt32(records.count), pinned: movesOutline ? 0 : 1)
             return records.isEmpty ? .unchanged : EffectDraw(WarpFunction.ripple, record, payload: Data(elements: records), reach: CGSize(width: reach, height: reach))
@@ -50,25 +49,25 @@ extension WarpEffect {
 extension SurfaceEffect where Self == WarpEffect.Ripple { public static var ripple: Self { Self() } }
 
 extension WarpEffect.Ripple.Wave {
-    private var decay: Double { 1 / max(Double(style.trail), .leastNormalMagnitude) }
+    private var decay: Double { 1 / max(.leastNormalMagnitude, Double(style.trail)) }
 
     internal func offset(by margin: CGFloat) -> Self { Self(style: style, origin: CGPoint(x: origin.x + margin, y: origin.y + margin), startTime: startTime) }
 
     internal func lifetime(in size: CGSize) -> Range<Double>? {
         let far = Double(hypot(max(origin.x, size.width - origin.x), max(origin.y, size.height - origin.y)))
-        let levels = log(Double(abs(style.amplitude) / style.threshold))
+        let levels: Double = log(Double(abs(style.amplitude))) - log(max(1.0 / 65536, Double(style.threshold)))
         let passed: Double = (levels + far * decay) / (style.damping + Double(style.speed) * decay)
         let end = startTime + min(levels / style.damping, passed)
         return startTime.isFinite && far.isFinite && end.isFinite && end > startTime ? startTime..<end : nil
     }
 
-    internal func record(at time: Double, scale: Float) -> RippleWaveRecord {
+    internal func record(at time: Double) -> RippleWaveRecord {
         let elapsed = time - startTime
         let attenuation = Float(exp(-elapsed * style.damping))
         let crest = Float(min(max(style.highlight, 0), 1)) * attenuation
-        let turn: CGFloat = 2 * .pi / max(style.wavelength, .leastNormalMagnitude)
+        let turn: CGFloat = 2 * .pi / max(1, style.wavelength)
         return RippleWaveRecord(
-            origin: SIMD2(Float(origin.x), Float(origin.y)), elapsed: Float(elapsed), crest: crest, amplitude: Float(style.amplitude) * scale * attenuation, frequency: Float(turn),
+            origin: SIMD2(Float(origin.x), Float(origin.y)), elapsed: Float(elapsed), crest: crest, amplitude: Float(style.amplitude) * attenuation, frequency: Float(turn),
             speed: Float(max(style.speed, 0)), decay: Float(decay))
     }
 }
