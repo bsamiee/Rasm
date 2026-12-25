@@ -103,14 +103,19 @@ public final class FrameRing: Sendable {
     public struct Configuration: Equatable, Sendable {
         public var depth: RingDepth
         public var label: String
+        public var commandLimit: Duration
         public var scratch: ScratchArena.Configuration
         public var residency: ResidencyLedger.Configuration
 
         public static let standard = Self()
 
-        public init(depth: RingDepth = .triple, label: String = "MetalPipeline.FrameRing", scratch: ScratchArena.Configuration = .standard, residency: ResidencyLedger.Configuration = .standard) {
+        public init(
+            depth: RingDepth = .triple, label: String = "MetalPipeline.FrameRing", commandLimit: Duration = .seconds(3), scratch: ScratchArena.Configuration = .standard,
+            residency: ResidencyLedger.Configuration = .standard
+        ) {
             self.depth = depth
             self.label = label
+            self.commandLimit = commandLimit
             self.scratch = scratch
             self.residency = residency
         }
@@ -155,7 +160,7 @@ public final class FrameRing: Sendable {
         self.residency = residency
         self.depth = configuration.depth
         self.trimIdleFrames = configuration.scratch.idleFrameRetention
-        schedule = FrameSchedule(depth: configuration.depth.rawValue, access: access)
+        schedule = FrameSchedule(depth: configuration.depth.rawValue, limit: configuration.commandLimit, access: access)
         slots = Mutex(initialSlots)
     }
 
@@ -226,7 +231,7 @@ public final class FrameRing: Sendable {
             _ = try await pending.concurrentMap(maxConcurrent: pending.count) { wait throws(RenderingError) in
                 let signaled = Deferred<Void, RenderingError>()
                 wait.event.notify(.shared(), atValue: wait.value) { _, _ in signaled.resolve() }
-                let reached: Void? = try await Task.withDeadline(in: wait.timeout, clock: ContinuousClock()) { () async throws(RenderingError) in try await signaled.value() }
+                let reached: Void? = try await Task.withDeadline(in: wait.timeout) { () async throws(RenderingError) in try await signaled.value() }
                 switch reached {
                 case .some: ()
                 case nil where wait.isSatisfied: ()
@@ -310,7 +315,12 @@ public final class FrameRing: Sendable {
         try retentions.validateDevice(device)
         try validate()
         let result = Deferred<GPUCommitMetrics, RenderingError>()
-        let ticket = try schedule.begin(on: slotIndex) { [self] id, outcome in result.resolve(with: retire(outcome, of: id, retentions: retentions, signals: signaling, measurements: measurements)) }
+        let ticket = try schedule.begin(
+            on: slotIndex,
+            answer: { id, outcome in
+                result.resolve(with: outcome.map { GPUCommitMetrics(id: id, gpuStartTime: $0.start, gpuEndTime: $0.end, passTimings: measurements?.resolve() ?? []) })
+                signaling.forEach { signal in signal.event.signaledValue = max(signal.event.signaledValue, signal.value) }
+            }, retire: { [self] in residency.retireTransient(retentions.allocations, inFlightCount: inFlightCount) })
         switch slotToStore.take() {
         case nil: preconditionFailure("Submission frame slot is absent")
         case var slot?:
@@ -349,15 +359,6 @@ public final class FrameRing: Sendable {
         case ObjectIdentifier(self): try await submission.completion()
         default: throw .unmet(.sameRing)
         }
-    }
-
-    private func retire(
-        _ outcome: Result<FrameSchedule.Feedback, RenderingError>, of id: GPUCommitMetrics.ID, retentions: SubmissionRetentions, signals: [QueueEventSignal], measurements: PassMeasurements?
-    ) -> Result<GPUCommitMetrics, RenderingError> {
-        let metrics = outcome.map { feedback in GPUCommitMetrics(id: id, gpuStartTime: feedback.start, gpuEndTime: feedback.end, passTimings: measurements?.resolve() ?? []) }
-        signals.forEach { signal in signal.event.signaledValue = max(signal.event.signaledValue, signal.value) }
-        residency.retireTransient(retentions.allocations, inFlightCount: schedule.inFlightCount)
-        return metrics
     }
 
     public func recoverFromFault() async throws(RenderingError) {

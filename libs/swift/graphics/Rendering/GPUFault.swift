@@ -25,7 +25,7 @@ public enum GPUFault: Comparable, Sendable {
         switch (error.domain, error.code) {
         case ("IOGPUCommandQueueErrorDomain", 2), ("IOGPUCommandQueueErrorDomain", 3), ("IOGPUCommandQueueErrorDomain", 14): .timedOut
         case ("IOGPUCommandQueueErrorDomain", 4): .refused
-        case ("IOGPUCommandQueueErrorDomain", 5): .displaced
+        case ("IOGPUCommandQueueErrorDomain", 5), ("IOGPUCommandQueueErrorDomain", 0x10A): .displaced
         case ("IOGPUCommandQueueErrorDomain", 8): .outOfMemory
         case ("IOGPUCommandQueueErrorDomain", 9...11), ("IOGPUCommandQueueErrorDomain", 16...17): .invalidAccess
         case (MTL4CommandQueueError.errorDomain, MTL4CommandQueueError.Code.timeout.rawValue): .timedOut

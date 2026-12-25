@@ -19,6 +19,7 @@ public import Tagged
     case submissionFailed(GPUCommitMetrics.ID, NSError)
     case dependencyTimedOut(UInt64)
     case ringFaulted(GPUCommitMetrics.ID)
+    case renderTimedOut(Duration)
     case suspended(for: Duration)
     case unmet(Requirement)
     case captureUnsupported(MTLCaptureDestination)
@@ -103,6 +104,7 @@ extension RenderingError {
     public var gpuFault: GPUFault? {
         switch self {
         case .submissionFailed(_, let error): GPUFault(error)
+        case .renderTimedOut: .timedOut
         default: nil
         }
     }

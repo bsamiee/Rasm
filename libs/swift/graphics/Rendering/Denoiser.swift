@@ -13,11 +13,13 @@ public struct Denoiser: Sendable {
         public let libraryURL: URL?
         public let defaultQuality: Quality
         public let memoryBudgetMiB: UInt32?
+        public let jobLimit: Duration
 
-        public init(libraryURL: URL? = nil, defaultQuality: Quality = .balanced, memoryBudgetMiB: UInt32? = nil) {
+        public init(libraryURL: URL? = nil, defaultQuality: Quality = .balanced, memoryBudgetMiB: UInt32? = nil, jobLimit: Duration = .seconds(60)) {
             self.libraryURL = libraryURL
             self.defaultQuality = defaultQuality
             self.memoryBudgetMiB = memoryBudgetMiB
+            self.jobLimit = jobLimit
         }
     }
 
@@ -139,7 +141,7 @@ public struct Denoiser: Sendable {
             }
         self.device = device
         self.configuration = configuration
-        self.handle = try DenoiserHandle(runtime: runtime, queue: queue)
+        self.handle = try DenoiserHandle(runtime: runtime, queue: queue, limit: configuration.jobLimit)
     }
 
     @concurrent public func denoise(_ job: Job) async throws(RenderingError) {
@@ -215,12 +217,14 @@ private final class DenoiserHandle: Sendable {
     private let queue: any MTLCommandQueue
     private let worker = DispatchQueue(label: String(reflecting: DenoiserHandle.self), qos: .userInitiated)
     private let address: UInt
+    private let schedule: FrameSchedule
 
-    init(runtime: DenoiserRuntime, queue: any MTLCommandQueue) throws(RenderingError) {
+    init(runtime: DenoiserRuntime, queue: any MTLCommandQueue, limit: Duration) throws(RenderingError) {
         let raw = try unsafe runtime.create(commandQueue: queue)
         self.address = UInt(bitPattern: raw)
         self.runtime = runtime
         self.queue = queue
+        schedule = FrameSchedule(depth: 1, limit: limit, access: .process)
     }
 
     deinit {
@@ -231,23 +235,21 @@ private final class DenoiserHandle: Sendable {
     }
 
     func run(_ job: Denoiser.Job, quality: Denoiser.Quality, memoryBudgetMiB: UInt32?) async throws(RenderingError) {
-        let cancelled = Mutex(false)
-        let result: Result<Void, RenderingError> = await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                worker.async {
-                    continuation.resume(
-                        returning: Result { () throws(RenderingError) in
-                            switch cancelled.withLock({ $0 }) {
-                            case true: throw .cancelled
-                            case false: try self.execute(job, quality: quality, memoryBudgetMiB: memoryBudgetMiB)
-                            }
-                        })
-                }
+        try await schedule.settled()
+        _ = try schedule.clearFault()
+        let slot = try await schedule.acquire()
+        let result = Deferred<Void, RenderingError>()
+        do {
+            let id = try schedule.begin(on: slot, answer: { _, outcome in result.resolve(with: outcome.map { _ in }) }, retire: {})
+            worker.async { [self] in
+                result.resolve(with: Result { () throws(RenderingError) in try execute(job, quality: quality, memoryBudgetMiB: memoryBudgetMiB) })
+                schedule.complete(id, with: .init(start: 0, end: 0, error: nil))
             }
-        } onCancel: {
-            cancelled.withLock { $0 = true }
+        } catch {
+            schedule.release(slot)
+            throw error
         }
-        try result.get()
+        try await result.value()
     }
 
     private func execute(_ job: Denoiser.Job, quality: Denoiser.Quality, memoryBudgetMiB: UInt32?) throws(RenderingError) {

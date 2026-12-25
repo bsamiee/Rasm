@@ -1,31 +1,42 @@
+private import Dispatch
 internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+struct Scheduler: Sendable {
+    let elapsed: @Sendable () -> Duration
+    let after: @Sendable (Duration, @escaping @Sendable () -> Void) -> Void
+
+    static let system = {
+        let start = SuspendingClock.now
+        return Self(
+            elapsed: { start.duration(to: .now) },
+            after: { delay, action in DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + .nanoseconds(Int(delay / .nanoseconds(1))), execute: action) })
+    }()
+}
+
 final class GPUAccess: Sendable {
     private struct State {
         var refusal: RenderingError?
+        var overdue: [ObjectIdentifier: RenderingError] = [:]
         var offenses: [Duration] = []
     }
 
     static let process = GPUAccess()
 
+    let scheduler: Scheduler
     private let tolerance: Int
     private let window: Duration
-    private let elapsed: @Sendable () -> Duration
     private let state = Mutex(State())
 
-    init(tolerance: Int = 1, window: Duration = .seconds(60), clock: some Clock<Duration> = SuspendingClock()) {
-        let start = clock.now
-        (self.tolerance, self.window, elapsed) = (tolerance, window, { start.duration(to: clock.now) })
-    }
+    init(tolerance: Int = 1, window: Duration = .seconds(60), scheduler: Scheduler = .system) { (self.tolerance, self.window, self.scheduler) = (tolerance, window, scheduler) }
 
     func check() throws(RenderingError) {
-        let now = elapsed()
+        let now = scheduler.elapsed()
         let failure = state.withLock { held in
             held.offenses.removeAll { now - $0 >= window }
             let rest = held.offenses.count > tolerance ? held.offenses.first.map { RenderingError.suspended(for: window - (now - $0)) } : nil
-            return held.refusal ?? rest
+            return held.refusal ?? held.overdue.values.first ?? rest
         }
         switch failure {
         case let failure?: throw failure
@@ -34,7 +45,7 @@ final class GPUAccess: Sendable {
     }
 
     func record(_ failure: RenderingError?, following earlier: GPUFault? = nil) {
-        let now = elapsed()
+        let now = scheduler.elapsed()
         state.withLock { held in
             switch (failure?.gpuFault, earlier) {
             case (.refused?, _): held.refusal = held.refusal ?? failure
@@ -43,4 +54,8 @@ final class GPUAccess: Sendable {
             }
         }
     }
+
+    func suspend(_ schedule: FrameSchedule, after failure: RenderingError) { state.withLock { $0.overdue[ObjectIdentifier(schedule)] = failure } }
+
+    func resume(_ schedule: FrameSchedule) { state.withLock { $0.overdue[ObjectIdentifier(schedule)] = nil } }
 }
