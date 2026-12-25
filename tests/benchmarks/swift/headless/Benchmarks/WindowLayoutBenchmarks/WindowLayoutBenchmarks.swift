@@ -25,17 +25,18 @@ private func obstacles(_ count: Int) -> [CGRect] {
     }
 }
 
-private func requests(_ count: Int) -> [AxisSolveRequest] {
+private func requests(_ count: Int) -> [SpanConstraint] {
     (0..<count).map { index in
-        AxisSolveRequest(preferred: index.isMultiple(of: 3) ? 120 + Double(index * 53 % 300) : nil, min: 80, max: 300 + Double(index * 89 % 600), weight: 0.5 + Double(index % 5) * 0.5)
+        SpanConstraint(preferred: index.isMultiple(of: 3) ? 120 + Double(index * 53 % 300) : nil, min: 80, max: 300 + Double(index * 89 % 600), weight: 0.5 + Double(index % 5) * 0.5)
     }
 }
 
 private func strip(_ count: Int) -> StripWorkspace<Int> {
     StripWorkspace(
-        columns: (0..<count).map { index in
-            StripColumn(members: [index * 2, index * 2 + 1], style: index.isMultiple(of: 4) ? .tabbed : .normal, widthPolicy: index.isMultiple(of: 2) ? .fraction(ratio: 0.35) : .points(value: 640))
-        })
+        columns: .init(
+            uniqueElements: (0..<count).map { index in
+                StripColumn(members: [index * 2, index * 2 + 1], style: index.isMultiple(of: 4) ? .tabbed : .normal, width: index.isMultiple(of: 2) ? .fraction(ratio: 0.35) : .points(value: 640))
+            }), in: displayBounds.size, columnGap: 10)
 }
 
 private func tiling(_ count: Int) -> TilingWorkspace<Int> {
@@ -66,7 +67,7 @@ let benchmarks: @Sendable () -> Void = {
     Benchmark.defaultConfiguration = Measurement.current.configuration()
     let display = Display(unobstructed: .init(id: 1, bounds: displayBounds, isMain: true))
     [8, 64].forEach { count in
-        Benchmark("WindowPlacement.resolve", configuration: .init(tags: ["action": "fill", "obstacles": "\(count)"])) { _, avoided in
+        Benchmark("WindowPlacement", configuration: .init(tags: ["action": "fill", "obstacles": "\(count)"])) { _, avoided in
             blackHole(WindowPlacement(.fill(avoiding: avoided), in: displayBounds, padding: PaddingPolicy(windowGap: 8)))
         } setup: {
             obstacles(count)
@@ -74,13 +75,13 @@ let benchmarks: @Sendable () -> Void = {
     }
     [4, 32].forEach { count in
         let tags = ["columns": "\(count)"]
-        Benchmark("AxisSolveRequest.spans", configuration: .init(tags: tags)) { _, input in
+        Benchmark("SpanConstraint.spans", configuration: .init(tags: tags)) { _, input in
             blackHole(input.spans(in: displayBounds.width, gap: 8))
         } setup: {
             requests(count)
         }
-        Benchmark("StripWorkspace.resolveLayout", configuration: .init(tags: tags)) { _, workspace in
-            blackHole(workspace.resolveLayout(in: displayBounds, gap: 8, columnGap: 10))
+        Benchmark("StripWorkspace.frames", configuration: .init(tags: tags)) { _, workspace in
+            blackHole(workspace.frames(from: displayBounds.origin))
         } setup: {
             strip(count)
         }

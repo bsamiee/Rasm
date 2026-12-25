@@ -166,16 +166,13 @@ struct WindowHUDSurfacesTests {
     }
 
     @Test func stripEdgePeekIdentifiesTheOffscreenColumnAndPositionsItsBandInsideTheMargin() throws {
-        let columns = [
-            StripColumn(members: [101], widthPolicy: .points(value: 700)), StripColumn(members: [102], widthPolicy: .points(value: 700)), StripColumn(members: [103], widthPolicy: .points(value: 700))
-        ]
-        let display = CGRect(x: 100, y: 200, width: 1000, height: 800)
-        let workspace = StripWorkspace(columns: columns).focusingColumn(0, viewportWidth: 1000, gap: 16)
+        let display = CGSize(width: 1000, height: 800)
+        let workspace = StripWorkspace(columns: .init(uniqueElements: (101...103).map { member in StripColumn(members: [member], width: .points(value: 700)) }), in: display, gap: 16)
         let config = WorkspaceNavigationConfiguration(peekSize: 4, marginRatio: 0.1)
-        let trailing = try #require(workspace.edgePeeks(in: display, gap: 16).first { peek in peek.index == 2 })
+        let trailing = try #require(workspace.edgePeeks().first { peek in peek.index == 2 })
         expectNoDifference(trailing.edge, .right)
-        expectNoDifference(trailing.column, columns[2].id)
-        let band = config.band(along: trailing.edge, of: display.size)
+        expectNoDifference(trailing.column, workspace.columns[2].id)
+        let band = config.band(along: trailing.edge, of: display)
         expectNoDifference(band.minX, 996)
         expectNoDifference(band.minY, 80)
     }

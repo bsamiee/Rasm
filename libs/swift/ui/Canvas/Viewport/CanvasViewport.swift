@@ -364,7 +364,7 @@ struct CanvasCoast: Equatable, Sendable {
 
     func arrival(at displacement: CGFloat, along axis: Axis) -> (time: TimeInterval, velocity: CGFloat)? {
         let velocity = axis == .horizontal ? initialVelocity.dx : initialVelocity.dy
-        let total = curve.totalDisplacement(velocity)
+        let total = curve.displacement(velocity, at: .infinity)
         let fraction = displacement / total
         switch fraction {
         case 0..<1:

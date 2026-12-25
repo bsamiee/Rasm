@@ -312,7 +312,7 @@ public indirect enum TilingNode<WindowID: Hashable & Sendable>: Hashable, Sendab
             let minima = branch.style.kind == .tiles ? constraints?.map { child in max(0, Double(child.minimum[keyPath: branch.style.axis.lanes.length])) } ?? [] : []
             let leading: [Double] =
                 switch (!minima.isEmpty, minima.reduce(0, +) <= available) {
-                case (true, true): Array(zip(minima, shares).map { minimum, weight in AxisSolveRequest(min: minimum, weight: weight) }.spans(in: available, gap: 0).dropLast())
+                case (true, true): Array(zip(minima, shares).map { minimum, weight in SpanConstraint(min: minimum, weight: weight) }.spans(in: available, gap: 0).dropLast())
                 case (_, _): Self.fractions(shares).dropLast().map { share in share * available }
                 }
             let spans = leading + [max(0, available - leading.reduce(0, +))]

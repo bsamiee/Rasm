@@ -26,13 +26,13 @@ public enum WindowArrangement: Hashable, Sendable {
         of windows: [(id: ID, frame: CGRect, minSize: CGSize, maxSize: CGSize?)], in bounds: CGRect, gap: Double = 0, cascadeMetrics: CascadeMetrics = .standard
     ) -> [ID: CGRect] {
         let gap = max(0, gap)
-        let track = { (requests: [AxisSolveRequest], start: CGFloat, extent: CGFloat) -> [(start: Double, length: Double)] in requests.spans(in: extent, gap: gap).stacked(from: start, gap: gap) }
+        let track = { (requests: [SpanConstraint], start: CGFloat, extent: CGFloat) -> [(start: Double, length: Double)] in requests.spans(in: extent, gap: gap).stacked(from: start, gap: gap) }
         let tiled = { (columns: Int?) -> [(ID, CGRect)] in
             let rows = bounds.isFiniteNonEmpty ? Array(windows.chunks(ofCount: max(1, min(windows.count, columns ?? Int(Double(windows.count).squareRoot().rounded(.up)))))) : []
             let lines = track(
-                rows.map { row in AxisSolveRequest(min: Double(row.map(\.minSize.height).max() ?? 0), max: Double(row.compactMap(\.maxSize?.height).min() ?? .infinity)) }, bounds.minY, bounds.height)
+                rows.map { row in SpanConstraint(min: Double(row.map(\.minSize.height).max() ?? 0), max: Double(row.compactMap(\.maxSize?.height).min() ?? .infinity)) }, bounds.minY, bounds.height)
             return zip(rows, lines).flatMap { row, line in
-                zip(row, track(row.map { window in AxisSolveRequest(min: window.minSize.width, max: Double(window.maxSize?.width ?? .infinity)) }, bounds.minX, bounds.width)).map { window, column in
+                zip(row, track(row.map { window in SpanConstraint(min: window.minSize.width, max: Double(window.maxSize?.width ?? .infinity)) }, bounds.minX, bounds.width)).map { window, column in
                     (window.id, CGRect(x: column.start, y: line.start, width: column.length, height: line.length))
                 }
             }

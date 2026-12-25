@@ -57,7 +57,7 @@ struct LogicalWorkspace: Equatable, Sendable {
 
     init(policy: DesktopPolicy) {
         tiling = TilingWorkspace(maxLeafMembers: policy.maximumTileStack)
-        strip = StripWorkspace(policy: policy.stripLayout)
+        strip = StripWorkspace(gap: policy.padding.windowGap, policy: policy.stripLayout)
     }
 
     var layout: Layout {
@@ -114,8 +114,6 @@ struct WorkspaceProjection {
     let offscreen: Set<WindowSnapshot.ID>
 
     var temporarilyParked: Set<WindowSnapshot.ID> { offscreen.union(backgroundTabs.keys) }
-    var primaryAxis: LayoutAxis { LayoutAxis(splitting: bounds) }
-    var viewportLength: Double { bounds.size[keyPath: primaryAxis.lanes.length] }
 }
 
 private struct NativeTabGroup: Hashable {
@@ -519,16 +517,11 @@ extension DesktopState {
                 case .bsp, .dwindle, .containers: workspace?.tiling.inhabited(by: candidates.contains)
                 case .float, .strip: nil
                 }
-            let axis = LayoutAxis(splitting: bounds)
-            let viewport = bounds.size[keyPath: axis.lanes.length]
-            let strip =
-                mode == .strip
-                ? workspace?.strip.oriented(on: axis, viewportLength: viewport, gap: gap).retaining(
-                    { id in candidates.contains(id) && workspace?.tiling.isFloating(id) != true }, viewportWidth: viewport, gap: gap) : nil
+            let strip = mode == .strip ? workspace.map { workspace in fitted(workspace.strip, to: bounds).retaining { id in candidates.contains(id) && !workspace.tiling.isFloating(id) } } : nil
             let swipe = interactionMode[case: \.swiping].flatMap { swipe in swipe.workspace == key ? swipe.geometry : nil }
-            let geometry = strip.map { strip in strip.geometry(in: bounds, gap: gap, columnGap: gap, reusing: workspace?.stripMotion?.geometry ?? swipe) }
+            let geometry = strip.map { strip in strip.geometry(reusing: workspace?.stripMotion?.geometry ?? swipe) }
             let frames =
-                geometry.flatMap { solved in strip.map { strip in solved.frames(in: bounds, at: strip.viewport.viewOffset) } } ?? tree?.resolveFrames(
+                geometry.flatMap { solved in strip.map { strip in solved.frames(from: bounds.origin, at: strip.viewport.offset) } } ?? tree?.resolveFrames(
                     in: bounds, gap: gap, minimumSize: policy.minimumWindowSize) ?? [:]
             let tabs = strip?.backgroundTabs ?? tree?.backgroundTabs ?? [:]
             let neighbors = displays.filter { other in other.uuid != display.uuid }.map(\.bounds)

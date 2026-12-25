@@ -32,46 +32,35 @@ struct ResizeAndDynamicsRegressionTests {
     }
 
     @Test(arguments: [0.35, 1.0, 2.5]) func springReportsTheDerivativeOfItsDisplacement(dampingRatio: Double) {
-        let dynamics = StripDynamicsPolicy(response: 0.8, dampingRatio: dampingRatio)
-        let state = { (time: Double) -> (displacement: Double, velocity: Double) in dynamics.spring(displacement: -55, velocity: -28, at: time) }
+        let spring = StripDynamicsPolicy(response: 0.8, dampingRatio: dampingRatio).spring
+        let state = { (time: Double) -> (position: Double, velocity: Double) in spring.motionSample(from: -55, to: 0, velocity: -28, at: time) }
         let time = 0.25
         let step = 1e-5
-        let derivative = (state(time + step).displacement - state(time - step).displacement) / (2 * step)
-        let initialVelocityError: Double = abs(state(0).velocity + 28)
+        let derivative = (state(time + step).position - state(time - step).position) / (2 * step)
         let derivativeError: Double = abs(state(time).velocity - derivative)
-        let tightTolerance: Double = 1e-9
-        let derivativeTolerance: Double = 1e-4
-        expectNoDifference(state(0).displacement, -55)
-        #expect(initialVelocityError < tightTolerance)
-        #expect(derivativeError < derivativeTolerance)
+        #expect(state(0) == (-55, -28))
+        #expect(derivativeError < 1e-4)
     }
 
     @Test func customPolicyControlsAllFourStripDynamics() {
         let policy = StripDynamicsPolicy(
             response: 0.7, dampingRatio: 0.4, settlingThreshold: 3, decelerationRate: 0.995, velocityHistoryWindow: 0.2, overscrollLimit: 60, overscrollRubberBandFactor: 0.6)
-        expectNoDifference(policy.springDuration(displacement: 2, velocity: 0), 0)
-        let velocityError: Double = abs(policy.coast(velocity: 300, at: 0.001).velocity - 298.5)
-        let velocityTolerance: Double = 1e-9
-        #expect(velocityError < velocityTolerance)
-        let tracker = SwipeVelocityTracker(policy: policy).recording(position: 3, at: 0).recording(position: 27, at: 0.12)
-        let trackerError: Double = abs(tracker.estimatedVelocity - 200)
-        let trackerTolerance: Double = 1e-6
-        #expect(trackerError < trackerTolerance)
+        let velocityError: Double = abs(policy.deceleration.velocity(300, at: 0.001) - 298.5)
+        #expect(velocityError < 1e-9)
+        let tracker = SwipeVelocityTracker(window: policy.velocityHistoryWindow).recording(position: 3, at: 0)
+        let trackerError: Double = abs(tracker.velocity(releasedAt: 27, time: 0.12) - 200)
+        #expect(trackerError < 1e-6)
+        expectNoDifference(tracker.velocity(releasedAt: 27, time: 0.3, fallback: 5), 5)
         expectNoDifference(policy.rubberBand(200, within: 0...100), 130)
         expectNoDifference(policy.rubberBand(-100, within: 0...100), -30)
         expectNoDifference(policy.rubberBand(70, within: 0...100), 70)
     }
 
-    @Test func verySlowOverdampedSpringRemainsSettledAfterReturnedDuration() {
-        let dynamics = StripDynamicsPolicy(response: 1, dampingRatio: 25, settlingThreshold: 0.25)
-        let duration = dynamics.springDuration(displacement: 4000, velocity: 0)
-        let settledPosition: Double = abs(dynamics.spring(displacement: 4000, velocity: 0, at: duration).displacement)
-        let laterPosition: Double = abs(dynamics.spring(displacement: 4000, velocity: 0, at: duration + 10).displacement)
-        let minDuration: Double = 8
-        let settledLimit: Double = 0.25
+    @Test(arguments: [(0.35, 1.0, -400.0), (0.8, 0.35, 900.0), (1.0, 25.0, 4000.0)]) func springsStaySettledAfterTheirSettlingDuration(response: Double, dampingRatio: Double, distance: Double) {
+        let dynamics = StripDynamicsPolicy(response: response, dampingRatio: dampingRatio)
+        let duration = dynamics.spring.settlingDuration(fromValue: distance, toValue: 0, initialVelocity: 0, epsilon: dynamics.settlingThreshold)
+        let farthest = (0...100).map { step in abs(dynamics.spring.motionSample(from: distance, to: 0, velocity: 0, at: duration * (1 + Double(step) / 100)).position) }.max() ?? .infinity
         #expect(duration.isFinite)
-        #expect(duration > minDuration)
-        #expect(settledPosition <= settledLimit)
-        #expect(laterPosition <= settledLimit)
+        #expect(farthest <= dynamics.settlingThreshold)
     }
 }

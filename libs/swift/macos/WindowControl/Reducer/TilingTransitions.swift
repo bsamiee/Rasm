@@ -65,8 +65,8 @@ struct SplitResizePlan: Equatable, Sendable {
 
 struct StripMotion: Equatable, Sendable {
     let revision: UInt64
-    let from: ViewportState
-    let to: ViewportState
+    let from: StripViewport
+    let to: StripViewport
     let initialVelocity: Double
     let dynamics: StripDynamicsPolicy
     let duration: Double
@@ -74,15 +74,14 @@ struct StripMotion: Equatable, Sendable {
     let geometry: StripWorkspace<WindowSnapshot.ID>.Geometry
     let focusAtEnd: WindowSnapshot.ID?
 
-    func viewport(at elapsed: Double) -> ViewportState {
-        let sample = dynamics.spring(displacement: from.viewOffset - to.viewOffset, velocity: initialVelocity, at: elapsed)
-        return ViewportState(activeColumnIndex: from.activeColumnIndex, viewOffset: to.viewOffset + sample.displacement)
+    func viewport(at elapsed: Double) -> StripViewport {
+        StripViewport(activeColumnIndex: from.activeColumnIndex, offset: dynamics.spring.motionSample(from: from.offset, to: to.offset, velocity: initialVelocity, at: elapsed).position)
     }
 }
 
 struct StripSwipeState: Equatable, Sendable {
     let workspace: LogicalWorkspaceKey
-    let initialViewport: ViewportState
+    let initialViewport: StripViewport
     let originCentroid: CGPoint
     let geometry: StripWorkspace<WindowSnapshot.ID>.Geometry
     let tracker: SwipeVelocityTracker
@@ -113,14 +112,13 @@ extension DesktopState {
         switch projection(for: key) {
         case let shown? where isWorkspaceVisible(key):
             let id = window?.id
-            let gap = policy.padding.windowGap
             let mode = layoutMode(for: key)
             switch (command, id, mode) {
             case (.tileFocus(let direction), let id?, _): return layoutNeighbor(of: id, direction: direction, in: shown).map { neighbor in selectLayoutMember(neighbor) } ?? []
             case (.tileMove(let direction), let id?, .strip):
-                return shown.strip?.adjacent(to: id, direction: direction).map { neighbor in editStrip(in: key, over: shown) { strip in strip.moving(id, past: neighbor, direction: direction) } } ?? []
+                return shown.strip?.neighbor(of: id, toward: direction).map { neighbor in editStrip(in: key, over: shown) { strip in strip.moving(id, past: neighbor) } } ?? []
             case (.tileSwap(let direction), let id?, .strip):
-                return shown.strip?.adjacent(to: id, direction: direction).map { neighbor in editStrip(in: key, over: shown) { strip in strip.swapping(id, with: neighbor) } } ?? []
+                return shown.strip?.neighbor(of: id, toward: direction).map { neighbor in editStrip(in: key, over: shown) { strip in strip.swapping(id, with: neighbor) } } ?? []
             case (.tileMove(let direction), let id?, _), (.tileSwap(let direction), let id?, _):
                 let drop: DropZone = command == .tileMove(direction: direction) ? .split(edge: direction) : .centerSwap
                 return shown.tree?.neighbor(of: id, direction: direction, includingTabs: false).map { neighbor in
@@ -139,22 +137,18 @@ extension DesktopState {
                         return strip.columns[index].id
                     }
                 }.map { destination in
-                    editStrip(in: key, over: shown) { strip in
-                        strip.columns.firstIndex { column in column.id == destination }.map { index in strip.movingActiveColumn(by: index - strip.viewport.activeColumnIndex) } ?? strip
-                    }
+                    editStrip(in: key, over: shown) { strip in strip.columns.index(id: destination).map { index in strip.movingActiveColumn(by: index - strip.viewport.activeColumnIndex) } ?? strip }
                 } ?? []
             case (.stripResize(let size), _, .strip): return editStrip(in: key, over: shown) { strip in strip.resizingActiveColumn(to: size) }
-            case (.stripCenter, _, .strip): return moveStrip(in: key, over: shown, to: shown.strip?.centeringActiveColumn(viewportWidth: shown.viewportLength, gap: gap), focusing: false)
+            case (.stripCenter, _, .strip): return moveStrip(in: key, over: shown, to: shown.strip?.focusingColumn(alignment: .center), focusing: false)
             case (.stripToggleTabbed, _, .strip): return editStrip(in: key, over: shown) { strip in strip.togglingActiveColumnTabbed() }
             case (.stripConsume(let direction), _, .strip):
-                return shown.strip.flatMap { strip in direction.axis == strip.axis ? strip.activeMember.flatMap { member in strip.adjacent(to: member, direction: direction) } : nil }.map { neighbor in
-                    editStrip(in: key, over: shown) { strip in strip.consuming(neighbor) }
-                } ?? []
+                return shown.strip?.neighbor(toward: direction).map { neighbor in editStrip(in: key, over: shown) { strip in strip.consuming(neighbor) } } ?? []
             case (.stripExpel, _, .strip):
                 return shown.strip?.activeMember.flatMap { member in layoutWorkspaces[key].map { workspace in (member, workspace) } }.map { member, current in
                     var next = current
                     let columnID = next.allocateColumnID()
-                    let selected = current.strip.oriented(on: shown.primaryAxis, viewportLength: shown.viewportLength, gap: gap).focusing(member)
+                    let selected = fitted(current.strip, to: shown.bounds).focusing(member)
                     next.strip = selected.expellingActiveMember(columnID: columnID)
                     return next.strip == selected ? [] : editLayout(in: key, focusing: member) { workspace in workspace = next }
                 } ?? []
@@ -169,7 +163,7 @@ extension DesktopState {
     }
 
     private func layoutNeighbor(of id: WindowSnapshot.ID, direction: DisplayDirection, in shown: WorkspaceProjection) -> WindowSnapshot.ID? {
-        let tiled = shown.strip?.adjacent(to: id, direction: direction) ?? shown.tree?.neighbor(of: id, direction: direction)
+        let tiled = shown.strip?.neighbor(of: id, toward: direction) ?? shown.tree?.neighbor(of: id, direction: direction)
         return tiled
             ?? (shown.frames[id] ?? shown.floatingFrames[id]).flatMap { source in
                 let step = direction.step
@@ -183,11 +177,13 @@ extension DesktopState {
             }
     }
 
+    func fitted(_ strip: StripWorkspace<WindowSnapshot.ID>, to bounds: CGRect) -> StripWorkspace<WindowSnapshot.ID> {
+        strip.fitted(to: bounds.size, gap: policy.padding.windowGap, policy: policy.stripLayout)
+    }
+
     private mutating func editStrip(in key: LogicalWorkspaceKey, over shown: WorkspaceProjection, _ edit: (StripWorkspace<WindowSnapshot.ID>) -> StripWorkspace<WindowSnapshot.ID>) -> [DesktopEffect] {
-        let width = shown.viewportLength
-        let gap = policy.padding.windowGap
-        return shown.strip?.activeMember.flatMap { member in layoutWorkspaces[key].map { workspace in (member, workspace) } }.map { member, previous in
-            let strip = previous.strip.oriented(on: shown.primaryAxis, viewportLength: width, gap: gap).focusing(member)
+        shown.strip?.activeMember.flatMap { member in layoutWorkspaces[key].map { workspace in (member, workspace) } }.map { member, previous in
+            let strip = fitted(previous.strip, to: shown.bounds).focusing(member)
             let edited = edit(strip)
             return edited == strip
                 ? []
@@ -246,15 +242,14 @@ extension DesktopState {
             case .unchanged, .refused: return nil
             }
         case (nil, let strip?):
-            let original = workspace.strip.oriented(on: shown.primaryAxis, viewportLength: shown.viewportLength, gap: gap)
+            let original = fitted(workspace.strip, to: shown.bounds)
             let columnID = next.allocateColumnID()
             let floated = workspace.tiling.isFloating(windowID)
             let edited = zone == .centerSwap && floated ? original : original.dropping(zone, dragging: windowID, onto: targetID, newColumnID: columnID, stackLimit: policy.maximumTileStack)
             next.tiling = floated ? workspace.tiling.togglingFloating(windowID) : workspace.tiling
-            next.strip = edited.focusingColumn(edited.viewport.activeColumnIndex, viewportWidth: shown.viewportLength, gap: gap)
+            next.strip = edited.focusingColumn()
             let eligible = Set(strip.columns.flatMap(\.members)).union([windowID])
-            destination =
-                edited == original ? nil : next.strip.retaining(eligible.contains, viewportWidth: shown.viewportLength, gap: gap).resolveLayout(in: shown.bounds, gap: gap, columnGap: gap)[windowID]
+            destination = edited == original ? nil : next.strip.retaining(eligible.contains).frames(from: shown.bounds.origin)[windowID]
         case (_, _): return nil
         }
         return destination.flatMap { frame in
@@ -415,7 +410,6 @@ extension DesktopState {
     mutating func seed(_ arrivals: [WindowSnapshot], in key: LogicalWorkspaceKey) {
         var workspace = layoutWorkspaces[key] ?? LogicalWorkspace(policy: policy)
         let mode = workspace.mode ?? policy.defaultLayoutMode
-        let gap = policy.padding.windowGap
         arrivals.filter { window in windowMembership[window.id] == nil }.forEach { window in windowMembership[window.id] = key }
         let scratch = Set(scratchpads.values)
         let candidates = arrivals.filter { window in
@@ -444,16 +438,13 @@ extension DesktopState {
         case .strip:
             let existing = Set(workspace.strip.columns.flatMap(\.members))
             let fresh = candidates.filter { window in !existing.contains(window.id) }
-            let bounds = display(uuid: key.surface.displayUUID)?.paddedBounds(using: policy.padding)
-            let axis = bounds.map { frame in LayoutAxis(splitting: frame) } ?? workspace.strip.axis
-            let width = bounds.map { bounds in Double(bounds.size[keyPath: axis.lanes.length]) } ?? 0
             let original = workspace.strip
-            workspace.strip = original.oriented(on: axis, viewportLength: width, gap: gap)
+            workspace.strip = display(uuid: key.surface.displayUUID).map { display in fitted(original, to: display.paddedBounds(using: policy.padding)) } ?? original
             fresh.forEach { window in
                 let columnID = workspace.allocateColumnID()
                 workspace.strip = workspace.strip.insertingColumn(StripColumn(members: [window.id], id: columnID))
             }
-            workspace.strip = fresh.isEmpty || bounds == nil ? workspace.strip : workspace.strip.focusingColumn(workspace.strip.viewport.activeColumnIndex, viewportWidth: width, gap: gap)
+            workspace.strip = fresh.isEmpty ? workspace.strip : workspace.strip.focusingColumn()
             workspace.stripMotion = original == workspace.strip ? workspace.stripMotion : nil
         }
         layoutWorkspaces[key] = workspace
@@ -465,15 +456,15 @@ extension DesktopState {
         let key = workspaceKey(for: activeSpaceID).flatMap { key in isWorkspaceVisible(key) ? key : nil }
         let shown = key.flatMap { key in projection(for: key) }
         switch (gesture.kind, key, shown, shown?.stripGeometry, key.flatMap { key in layoutWorkspaces[key] }) {
-        case (.swipe(let direction, _), let key?, let shown?, let geometry?, let current?) where shown.strip?.activeMember != nil && direction.axis == shown.primaryAxis:
-            let camera = current.strip.oriented(on: shown.primaryAxis, viewportLength: shown.viewportLength, gap: policy.padding.windowGap)
+        case (.swipe(let direction, _), let key?, let shown?, let geometry?, let current?) where shown.strip?.activeColumn != nil && direction.axis == shown.strip?.axis:
+            let camera = fitted(current.strip, to: shown.bounds)
             layoutWorkspaces[key]?.strip = camera
             layoutWorkspaces[key]?.stripMotion = nil
             interactionMode = .swiping(
                 StripSwipeState(
                     workspace: key, initialViewport: camera.viewport, originCentroid: gesture.centroid, geometry: geometry,
-                    tracker: SwipeVelocityTracker(policy: policy.stripDynamics).recording(position: 0, at: gesture.timestamp / .seconds(1)),
-                    initialVelocity: sign * gesture.velocity * shown.viewportLength))
+                    tracker: SwipeVelocityTracker(window: policy.stripDynamics.velocityHistoryWindow).recording(position: 0, at: gesture.timestamp / .seconds(1)),
+                    initialVelocity: sign * gesture.velocity * camera.viewportLength))
         case (_, _, _, _, _): ()
         }
         return []
@@ -482,16 +473,14 @@ extension DesktopState {
     mutating func steerStrip(_ swipe: StripSwipeState, with gesture: TrackpadGestureEvent) -> [DesktopEffect] {
         let projected = isWorkspaceVisible(swipe.workspace) ? projection(for: swipe.workspace) : nil
         switch (gesture.kind, projected, projected?.strip, projected?.stripGeometry, layoutWorkspaces[swipe.workspace]?.strip.viewport) {
-        case (.swipe(let direction, _), let shown?, let strip?, let geometry?, let retained?) where direction.axis == strip.axis && strip.activeMember != nil:
-            let gap = policy.padding.windowGap
-            let width = shown.viewportLength
+        case (.swipe(let direction, _), let shown?, let strip?, let geometry?, let retained?) where direction.axis == strip.axis && strip.activeColumn != nil:
             let dynamics = policy.stripDynamics
             let normalized = strip.axis == .horizontal ? swipe.originCentroid.x - gesture.centroid.x : gesture.centroid.y - swipe.originCentroid.y
-            let travel = normalized * width
+            let travel = normalized * strip.viewportLength
             let time = gesture.timestamp / .seconds(1)
-            let shift = retained.viewOffset - strip.viewport.viewOffset
-            let limit = strip.columnTracks(viewportWidth: width, gap: gap).last?.start ?? 0
-            let offset = dynamics.rubberBand(swipe.initialViewport.viewOffset - shift + travel, within: 0...limit)
+            let shift = retained.offset - strip.viewport.offset
+            let limit = strip.tracks.last?.start ?? 0
+            let offset = dynamics.rubberBand(swipe.initialViewport.offset - shift + travel, within: 0...limit)
             switch gesture.phase {
             case .changed:
                 interactionMode = .swiping(
@@ -499,13 +488,12 @@ extension DesktopState {
                         workspace: swipe.workspace, initialViewport: swipe.initialViewport, originCentroid: swipe.originCentroid, geometry: geometry,
                         tracker: swipe.tracker.recording(position: travel, at: time), initialVelocity: swipe.initialVelocity))
                 return editLayout(in: swipe.workspace, recordingHistory: false) { workspace in
-                    workspace.strip = workspace.strip.scrolling(to: ViewportState(activeColumnIndex: retained.activeColumnIndex, viewOffset: offset + shift))
+                    workspace.strip = workspace.strip.scrolling(to: StripViewport(activeColumnIndex: retained.activeColumnIndex, offset: offset + shift))
                 }
             case .ended:
-                let tracker = swipe.tracker.samples.last?.position == travel ? swipe.tracker : swipe.tracker.recording(position: travel, at: time)
-                let velocity = tracker.velocity(releasedAt: time, fallback: swipe.initialVelocity)
-                let camera = strip.scrolling(to: ViewportState(activeColumnIndex: strip.viewport.activeColumnIndex, viewOffset: offset))
-                let target = camera.settling(velocity: velocity, viewportWidth: width, gap: gap, dynamics: dynamics)
+                let velocity = swipe.tracker.velocity(releasedAt: travel, time: time, fallback: swipe.initialVelocity)
+                let camera = strip.scrolling(to: StripViewport(activeColumnIndex: strip.viewport.activeColumnIndex, offset: offset))
+                let target = camera.settling(velocity: velocity, dynamics: dynamics)
                 interactionMode = .idle
                 return moveStrip(in: swipe.workspace, over: shown, to: target, focusing: true)
             case .began: return []
@@ -524,34 +512,21 @@ extension DesktopState {
 
     mutating func centerStripColumn(_ columnID: UUID, in key: LogicalWorkspaceKey) -> [DesktopEffect] {
         projection(for: key).map { shown in
-            let target = shown.strip.flatMap { strip in
-                strip.columns.firstIndex { column in column.id == columnID }.map { index in
-                    strip.focusingColumn(index, viewportWidth: shown.viewportLength, gap: policy.padding.windowGap, alignment: .center)
-                }
-            }
+            let target = shown.strip.flatMap { strip in strip.columns.index(id: columnID).map { index in strip.focusingColumn(index, alignment: .center) } }
             return moveStrip(in: key, over: shown, to: target, focusing: true)
         } ?? []
     }
 
     private mutating func moveStrip(in key: LogicalWorkspaceKey, over shown: WorkspaceProjection, to projected: StripWorkspace<WindowSnapshot.ID>?, focusing: Bool) -> [DesktopEffect] {
         let dynamics = policy.stripDynamics
-        let gap = policy.padding.windowGap
-        let width = shown.viewportLength
-        let columnID = projected.flatMap { strip in strip.columns.dropFirst(strip.viewport.activeColumnIndex).first?.id }
-        switch (layoutWorkspaces[key], projected, columnID, shown.stripGeometry) {
+        switch (layoutWorkspaces[key], projected, projected?.activeColumn?.id, shown.stripGeometry) {
         case (let workspace?, let projected?, let columnID?, let geometry?):
-            let stored = workspace.strip.oriented(on: shown.primaryAxis, viewportLength: width, gap: gap)
-            let target = projected.retainedViewport(in: stored, width: width, gap: gap)
-            let velocity: Double =
-                switch projected.viewport.transition {
-                case .spring(_, let initialVelocity): initialVelocity
-                case .jump, .deceleration, .edgeScroll, nil: 0
-                }
-            return target.map { target in
-                let duration = dynamics.springDuration(displacement: stored.viewport.viewOffset - target.viewOffset, velocity: velocity)
+            let stored = fitted(workspace.strip, to: shown.bounds)
+            return (stored.following(projected)?.viewport).map { target in
+                let duration = dynamics.spring.settlingDuration(fromValue: stored.viewport.offset, toValue: target.offset, initialVelocity: target.velocity, epsilon: dynamics.settlingThreshold)
                 let next = StripMotion(
-                    revision: workspace.motionRevision + 1, from: stored.viewport, to: target, initialVelocity: velocity, dynamics: dynamics, duration: duration, targetColumn: columnID,
-                    geometry: geometry, focusAtEnd: focusing ? projected.activeMember : nil)
+                    revision: workspace.motionRevision + 1, from: stored.viewport, to: StripViewport(activeColumnIndex: target.activeColumnIndex, offset: target.offset),
+                    initialVelocity: target.velocity, dynamics: dynamics, duration: duration, targetColumn: columnID, geometry: geometry, focusAtEnd: focusing ? projected.activeMember : nil)
                 layoutWorkspaces[key]?.strip = stored
                 layoutWorkspaces[key]?.motionRevision = next.revision
                 layoutWorkspaces[key]?.stripMotion = next
@@ -569,7 +544,7 @@ extension DesktopState {
             var moved = current
             moved.strip = current.strip.scrolling(to: viewport)
             let shown = projection(for: key, using: moved)
-            let valid = shown?.stripGeometry == expected.geometry && shown?.strip?.columns.contains { column in column.id == expected.targetColumn } == true
+            let valid = shown?.stripGeometry == expected.geometry && shown?.strip?.columns.index(id: expected.targetColumn) != nil
             switch (valid, ongoing) {
             case (true, true):
                 layoutWorkspaces[key] = moved
@@ -815,7 +790,7 @@ extension DesktopState {
         let remove = { (layout: LogicalWorkspace.Layout) -> LogicalWorkspace.Layout in
             let removed = layout.tiling.removing(windowID)
             let tiling = retainingFloating && layout.tiling.isFloating(windowID) ? removed.settingState(.floating, for: windowID) : removed
-            return LogicalWorkspace.Layout(mode: layout.mode, tiling: tiling, strip: layout.strip.removingWindow(windowID))
+            return LogicalWorkspace.Layout(mode: layout.mode, tiling: tiling, strip: layout.strip.retaining { member in member != windowID })
         }
         layoutWorkspaces[key] = layoutWorkspaces[key].map { workspace in
             var next = workspace
@@ -920,26 +895,10 @@ extension DesktopState {
         let shown = (current.mode ?? policy.defaultLayoutMode) == .strip ? projection(for: key, using: current) : nil
         next.strip =
             shown.flatMap { shown in
-                let gap = policy.padding.windowGap
-                let width = shown.viewportLength
-                let retained = current.strip.oriented(on: shown.primaryAxis, viewportLength: width, gap: gap).focusing(id)
-                return shown.strip.map { strip in strip.focusing(id) }.flatMap { focused in
-                    let aligned = focused.activeMember == id ? focused.focusingColumn(focused.viewport.activeColumnIndex, viewportWidth: width, gap: gap) : focused
-                    return aligned.retainedViewport(in: retained, width: width, gap: gap).map { viewport in retained.scrolling(to: viewport) }
+                shown.strip.map { strip in strip.focusing(id) }.flatMap { focused in
+                    fitted(current.strip, to: shown.bounds).focusing(id).following(focused.activeMember == id ? focused.focusingColumn() : focused)
                 }
             } ?? current.strip.focusing(id)
         return next
-    }
-}
-
-extension StripWorkspace {
-    fileprivate func retainedViewport(in backing: Self, width: Double, gap: Double) -> ViewportState? {
-        columns.dropFirst(viewport.activeColumnIndex).first.flatMap { active in
-            backing.columns.firstIndex { column in column.id == active.id }.map { index in
-                let retainedStart = backing.columnTracks(viewportWidth: width, gap: gap)[index].start
-                let projectedStart = columnTracks(viewportWidth: width, gap: gap)[viewport.activeColumnIndex].start
-                return ViewportState(activeColumnIndex: index, viewOffset: viewport.viewOffset + retainedStart - projectedStart)
-            }
-        }
     }
 }

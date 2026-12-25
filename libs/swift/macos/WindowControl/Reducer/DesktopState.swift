@@ -227,8 +227,8 @@ public struct DesktopPolicy: Hashable, Codable, Sendable {
         uniqueKeysWithValues: product(3...5, DisplayDirection.allCases).map { (count: Int, direction: DisplayDirection) -> (GestureBinding, GestureBinding.Action) in
             (.swipe(direction: direction, fingerCount: count), count == 3 ? .stripViewport(fallback: .tileFocus(direction: direction)) : .execute(.tileFocus(direction: direction)))
         })
-    public var stripDynamics = StripDynamicsPolicy.standard
-    public var stripLayout = StripLayoutPolicy.standard
+    public var stripDynamics = StripDynamicsPolicy()
+    public var stripLayout = StripLayoutPolicy()
     public var maximumTileStack = 32
     public var stash = StashInteractionPolicy()
     public var switcherProfiles: [SwitcherProfile] = [

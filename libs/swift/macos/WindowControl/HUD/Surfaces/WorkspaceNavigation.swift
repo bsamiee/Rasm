@@ -80,7 +80,7 @@ struct WorkspaceNavigation: Equatable, Sendable {
             workspaces = desktop.workspaceKeys.filter { $0.surface == key.surface }.sorted { lhs, rhs in lhs.slot < rhs.slot }
             display = shown.display
             let settings = desktop.settings.overlays.navigation
-            peeks = settings.peekSize > 0 && settings.marginRatio < 0.5 ? shown.strip?.edgePeeks(in: shown.bounds, gap: desktop.policy.padding.windowGap, parked: shown.offscreen) ?? [] : []
+            peeks = settings.peekSize > 0 && settings.marginRatio < 0.5 ? shown.strip?.edgePeeks(parked: shown.offscreen) ?? [] : []
             let order = shown.strip?.columns.flatMap(\.members) ?? shown.tree?.windowIDs ?? []
             let tiled = Dictionary(grouping: order) { shown.backgroundTabs[$0] ?? $0 }.compactMap { owner, ids -> Tabs? in
                 let members = ids.compactMap { desktop.windows[$0] }
@@ -279,15 +279,14 @@ struct WorkspaceNavigationView: View {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension StripWorkspace {
-    func edgePeeks(in bounds: CGRect, gap: Double, parked: Set<WindowID> = []) -> [StripEdgePeek] {
-        let viewport = bounds.size[keyPath: axis.lanes.length]
-        let tracks = columnTracks(viewportWidth: viewport, gap: gap, from: -self.viewport.viewOffset)
-        return zip(columns.indexed(), tracks).compactMap { column, span -> StripEdgePeek? in
+    func edgePeeks(parked: Set<WindowID> = []) -> [StripEdgePeek] {
+        zip(columns.indexed(), tracks).compactMap { column, track -> StripEdgePeek? in
+            let start = track.start - viewport.offset
             let edge: DisplayDirection? =
-                switch span.start {
-                case ...(-span.length): axis.lanes.edges.near
-                case viewport...: axis.lanes.edges.far
-                case _ where column.element.members.allSatisfy(parked.contains): span.start + span.length / 2 < viewport / 2 ? axis.lanes.edges.near : axis.lanes.edges.far
+                switch start {
+                case ...(-track.length): axis.lanes.edges.near
+                case viewportLength...: axis.lanes.edges.far
+                case _ where column.element.members.allSatisfy(parked.contains): start + track.length / 2 < viewportLength / 2 ? axis.lanes.edges.near : axis.lanes.edges.far
                 default: nil
                 }
             return edge.map { side in StripEdgePeek(column: column.element.id, index: column.index, edge: side) }

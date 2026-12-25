@@ -48,23 +48,15 @@ extension DesktopState {
         let steering = layoutChanged ? cancelStripSwipe() : []
         (layoutChanged ? Array(layoutWorkspaces.keys) : []).forEach { key in
             layoutWorkspaces[key] = layoutWorkspaces[key].map { workspace in
-                let width = display(uuid: key.surface.displayUUID).map { $0.paddedBounds(using: policy.padding) }
+                let bounds = display(uuid: key.surface.displayUUID).map { display in display.paddedBounds(using: policy.padding) }
                 let refresh = { (layout: LogicalWorkspace.Layout) -> LogicalWorkspace.Layout in
                     let tiling = layout.tiling
                     let rebuilt =
                         tiling.maxLeafMembers == policy.maximumTileStack
                         ? tiling : TilingWorkspace(root: tiling.root, maxLeafMembers: policy.maximumTileStack, states: tiling.states, frozenFocus: tiling.frozenFocus)
-                    let strip = layout.strip
-                    let updated = StripWorkspace(columns: strip.columns, viewport: strip.viewport, policy: policy.stripLayout, axis: strip.axis)
-                    let shift =
-                        width.map { bounds in
-                            let length = bounds.size[keyPath: strip.axis.lanes.length]
-                            let index = strip.viewport.activeColumnIndex
-                            let original = strip.columnTracks(viewportWidth: length, gap: prior.padding.windowGap).dropFirst(index).first?.start ?? 0
-                            let current = updated.columnTracks(viewportWidth: length, gap: policy.padding.windowGap).dropFirst(index).first?.start ?? 0
-                            return current - original
-                        } ?? 0
-                    return LogicalWorkspace.Layout(mode: layout.mode, tiling: rebuilt, strip: updated.scrolling(to: strip.viewport.rebased(by: shift)))
+                    return LogicalWorkspace.Layout(
+                        mode: layout.mode, tiling: rebuilt,
+                        strip: bounds.map { bounds in layout.strip.fitted(to: bounds.size, gap: policy.padding.windowGap, policy: policy.stripLayout) } ?? layout.strip)
                 }
                 var updated = workspace
                 updated.stripMotion = nil

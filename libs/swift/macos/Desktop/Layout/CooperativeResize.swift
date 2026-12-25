@@ -17,7 +17,7 @@ extension Dictionary where Value == CGRect {
                     return original.resizing(anchor, along: direction, among: self, to: proposed, in: bounds, tolerance: tolerance.isFinite ? Swift.max(0, tolerance) : 0, pinEnd: pinsEnd) { id in
                         let lower = minimumSizes[id]?[keyPath: length] ?? minimum
                         let upper = maximumSizes[id]?[keyPath: length] ?? .infinity
-                        return AxisSolveRequest(min: Double(lower), max: Double(upper))
+                        return SpanConstraint(min: Double(lower), max: Double(upper))
                     }
                 case (_, _, _): return nil
                 }
@@ -31,7 +31,7 @@ extension Dictionary where Value == CGRect {
 
 extension CGRect {
     fileprivate func resizing<Key>(
-        _ anchor: Key, along direction: DisplayDirection, among frames: [Key: CGRect], to proposed: CGRect, in bounds: CGRect, tolerance: CGFloat, pinEnd: Bool?, sizing: (Key) -> AxisSolveRequest
+        _ anchor: Key, along direction: DisplayDirection, among frames: [Key: CGRect], to proposed: CGRect, in bounds: CGRect, tolerance: CGFloat, pinEnd: Bool?, sizing: (Key) -> SpanConstraint
     ) -> [Key: CGRect] {
         let (current, proposal, limits) = (facing(direction), proposed.facing(direction), bounds.facing(direction))
         let coincident = frames.filter { _, frame in frame == self }
