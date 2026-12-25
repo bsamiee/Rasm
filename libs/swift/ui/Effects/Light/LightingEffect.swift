@@ -292,8 +292,9 @@ public enum LightingEffect {
                         }
                     }
                     let widest = radius * CGFloat(min(source.width, source.height)) * context.pixelLength
-                    let layers = try zip(unique, [output] + additional).map { share, target throws(RenderingError) in
-                        try blur(input, into: target, radius: widest * CGFloat(share), share: share, context: context, budget: budget, session: session, graph: &graph)
+                    let layers = try zip(unique, [output] + additional).enumerated().map { layer, entry throws(RenderingError) in
+                        let (share, target) = entry
+                        try blur(input, into: target, radius: widest * CGFloat(share), layer: layer, context: context, budget: budget, session: session, graph: &graph)
                         return (share, target)
                     }
                     let plane = Dictionary(uniqueKeysWithValues: layers)
@@ -303,7 +304,7 @@ public enum LightingEffect {
         }
 
         private func blur(
-            _ input: any MTLTexture, into target: any MTLTexture, radius: CGFloat, share: Float, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession,
+            _ input: any MTLTexture, into target: any MTLTexture, radius: CGFloat, layer: Int, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession,
             graph: inout PassGraph
         ) throws(RenderingError) {
             let sigma = Double(radius) / (3 * Double(context.pixelLength))
@@ -325,7 +326,7 @@ public enum LightingEffect {
                 try graph.encode([across.pass(from: input, into: intermediate), down.pass(from: intermediate, into: target)])
             default:
                 try BlurEffect.Gaussian(radius: radius, sigma: radius / 3, edge: .clamp).encode(
-                    source: input, destination: target, context: context.withTime(context.time, destination: .extendedLinearSRGB), budget: budget, session: session.instance(share), into: &graph)
+                    source: input, destination: target, context: context.withTime(context.time, destination: .extendedLinearSRGB), budget: budget, session: session.instance(layer), into: &graph)
             }
         }
     }
