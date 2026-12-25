@@ -1,6 +1,6 @@
 """Order, simplify and lower expressions into a graph."""
 
-from collections import defaultdict, deque
+from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from functools import cache
 from graphlib import TopologicalSorter
@@ -88,9 +88,7 @@ def lower_expressions(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
 
     views, upstream_first = arranged(roots, stated)
     simplest = {expr: operands(expr) for expr in upstream_first}
-    _, order = arranged(
-        (*roots, *(root for view in views for root in (*view.kept, *((view,) if view.key.is_some() else ())))), lambda expr: simplest[expr] if expr in simplest else operands(expr)
-    )
+    _, order = arranged((*roots, *(root for view in views for root in (*view.kept, *((view,) if view.key.is_some() else ())))), lambda expr: simplest[expr] if expr in simplest else operands(expr))
 
     groups = {expr: group for expr in order if isinstance(group := expr.content.to_optional(), NodeGroup)}
     indices: defaultdict[tuple[type[bpy.types.Node], Key | None], count[int]] = defaultdict(count)

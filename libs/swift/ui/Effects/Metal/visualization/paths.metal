@@ -5,6 +5,7 @@
 #include "graphics/shading/blend.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
+#include "graphics/shading/lines.h"
 #include "visualization/pigment.h"
 #include "visualization/visualization.h"
 
@@ -24,7 +25,7 @@ struct Stroke_vertex {
 
 struct Stroke_coverage {
     float4 color [[color(0)]];
-    half4 marks [[color(1)]];
+    half2 marks [[color(1)]];
 };
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -58,7 +59,7 @@ struct Stroke_coverage {
     const device shader_stroke_vertex* const vertices [[buffer(1)]],
     const metal::texture2d<float> height [[texture(0), function_constant(has_dry_substrate)]],
     constant shader_dry_substrate& substrate [[buffer(2), function_constant(has_dry_substrate)]]) -> Stroke_coverage {
-    const shader_stroke_track track = tracks[input.track];
+    const device shader_stroke_track& track = tracks[input.track];
     const float2 at = input.position.xy;
     const auto accumulated = [&] {
         const float2 chord = input.end.xy - input.start.xy;
@@ -73,23 +74,26 @@ struct Stroke_coverage {
             const float2 heading = metal::abs(safe_normalize(chord));
             const float window = metal::max(heading.x + heading.y, track.pulse_feather) / track.spacing;
             const float length = track.pulse_length / track.spacing;
-            return area * repeated_area(track.pulse_phase / track.spacing - 0.5F * length, length, reached.y / track.spacing, metal::max(window, FLT_EPSILON));
+            return area * shading::periodic_area(track.pulse_phase / track.spacing - 0.5F * length, length, reached.y / track.spacing, window);
         };
         const half2 marks(half(track.pressure_radius > 0.0F && area > 0.0F ? pigmented() : area), half(track.pulse_length > 0.0F ? pulsed() : 0.0F));
-        return Stroke_coverage{held.color, half4(metal::max(held.marks.xy, marks), held.marks.zw)};
+        return Stroke_coverage{held.color, metal::max(held.marks, marks)};
     };
     const auto resolved = [&] {
         const uint2 span = track.vertices;
+        const float2 arrow = track.arrow;
+        const bool pointed = span.y > span.x + 1U && metal::all(arrow > 0.0F);
+        const float2 end = vertices[span.y - 1U].at;
         const auto arrowed = [&] {
-            const float2 end = vertices[span.y - 1U].at;
             const float2 along = safe_normalize(end - vertices[span.y - 2U].at);
             const metal::float2x2 frame(float2(-along.y, along.x), along);
-            const float2 local = (at - end) * frame + track.arrow * float2(track.arrow_apex, 1.0F);
-            return Mark::of(triangle(track.arrow, track.arrow_apex, 0.0F), local).turned(frame).area();
+            const float2 local = (at - end) * frame + arrow * float2(track.arrow_apex, 1.0F);
+            return Mark::of(triangle(arrow, track.arrow_apex, 0.0F), local).turned(frame).area();
         };
-        const float tip = span.y > span.x + 1U && metal::all(track.arrow > 0.0F) ? arrowed() : 0.0F;
+        const float reach = metal::length(2.0F * arrow) + 1.0F;
+        const float tip = pointed && metal::distance_squared(at, end) < reach * reach ? arrowed() : 0.0F;
         const float4 line = premultiply(track.color, metal::max(float(held.marks.x), tip));
-        return Stroke_coverage{blend_normal_premul(held.color, blend_normal_premul(line, premultiply(track.highlight, float(held.marks.y)))), half4(0.0H)};
+        return Stroke_coverage{blend_normal_premul(held.color, blend_normal_premul(line, premultiply(track.highlight, float(held.marks.y)))), half2(0.0H)};
     };
     return input.resolves ? resolved() : accumulated();
 }

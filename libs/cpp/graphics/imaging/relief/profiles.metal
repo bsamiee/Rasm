@@ -47,7 +47,6 @@ auto boundary_line(const Relief_domain domain, const device packed_ushort2* cons
 }
 
 [[kernel]] void boundary_columns(metal::texture2d<float, metal::access::read> mask [[texture(0)]],
-    constant Relief_boundary& boundary [[buffer(0)]],
     constant Relief_domain& domain [[buffer(1)]],
     const device packed_ushort2* offsets [[buffer(2)]],
     device packed_ushort2* sites [[buffer(3)]],
@@ -61,7 +60,6 @@ auto boundary_line(const Relief_domain domain, const device packed_ushort2* cons
 }
 
 [[kernel]] void boundary_distances(metal::texture2d<float, metal::access::write> output [[texture(1)]],
-    constant Relief_boundary& boundary [[buffer(0)]],
     constant Relief_domain& domain [[buffer(1)]],
     const device packed_ushort2* offsets [[buffer(2)]],
     device packed_ushort2* sites [[buffer(3)]],

@@ -558,7 +558,7 @@ auto written(vector_picture& picture, const Prepared& prepared, id<MTLTexture> t
     constexpr auto side = 8UZ;
     const auto grid = MTLSizeMake(target.width, target.height, 1U);
     return picture.library.get().machine->pipelines().find({.name = resolve_kernel}).and_then([&](const auto* pipeline) {
-        const auto group = MTLSizeMake(pipeline->state.threadExecutionWidth, std::min(side, pipeline->state.maxTotalThreadsPerThreadgroup / pipeline->state.threadExecutionWidth), 1U);
+        const auto group = MTLSizeMake(side, side, 1U);
         const auto third = [&] -> Outcome<> {
             const auto pass = static_cast<id<MTLComputeCommandEncoder>>(encoder);
             [pass setComputePipelineState:pipeline->state];

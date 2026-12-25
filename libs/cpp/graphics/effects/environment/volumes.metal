@@ -1,5 +1,4 @@
 #include "graphics/effects/environment/volumes.h"
-
 #include "graphics/shading/grid.h"
 #include "graphics/shading/random/sequences.h"
 
@@ -31,11 +30,12 @@ inline auto lit(constant Volume_layer& layer,
     const Volume_budget budget = Volume_budget::within(layer, march.samples, shaded_ahead);
     const metal_contact_parameters contact = with<&metal_contact_parameters::steps>(metal_contact_parameters(layer.screen), budget.screen_samples);
     const Scene_shade scene{layer.view, layer.sunward, contact, layer.screen_reach, surfaces, sunlit, position, draws.y};
-    const auto marched = [&](const bool through) { return shading::shadowing(volume, Steps<volume_most_shadow_samples>(budget.shadow_samples), layer.shadow_growth, metal::fract(draws.x + draws.y), through); };
+    const auto marched = [&](const bool through) {
+        return shading::shadowing(volume, Steps<volume_most_shadow_samples>(budget.shadow_samples), layer.shadow_growth, metal::fract(draws.x + draws.y), through);
+    };
     const auto shadow = [&](const uint first, const bool through) {
-        return [=, read = shading::stored_shadow(volume, stored, volume.medium.extinction(), first), march = marched(through)](const float3 point, const float3 toward, const float distance) {
-            return shaded_ahead ? read(point, toward, distance) : march(point, toward, distance);
-        };
+        return [=, read = shading::stored_shadow(volume, stored, volume.medium.extinction(), first), march = marched(through)](
+                   const float3 point, const float3 toward, const float distance) { return shaded_ahead ? read(point, toward, distance) : march(point, toward, distance); };
     };
     const bool spread = march.octaves > 0U;
     const auto cut = [](const shading::Optical_depths depths, const float visible) { return shading::Optical_depths{depths.toward, depths.beyond, depths.inclination, visible}; };
@@ -57,9 +57,8 @@ inline auto lit(constant Volume_layer& layer,
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void volume_shading(metal::texture3d<float, metal::access::write> output [[texture(0)]],
-    constant Volume_layer& layer [[buffer(0)]],
-    constant metal_medium_parameters& medium [[buffer(3)]]) {
+[[kernel]] void volume_shading(
+    metal::texture3d<float, metal::access::write> output [[texture(0)]], constant Volume_layer& layer [[buffer(0)]], constant metal_medium_parameters& medium [[buffer(3)]]) {
     const uint3 voxel = grid_index();
     const float3 size(output.get_width(), output.get_height(), output.get_depth());
     const float3 point = metal::mix(float3(layer.density.lower), float3(layer.density.upper), (float3(voxel) + 0.5F) / size);

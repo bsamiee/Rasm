@@ -29,7 +29,7 @@
     const metal::float3x3 axes(right, down, forward);
     const float3 camera = weather.camera * axes;
     const float2 wind = (weather.wind * axes).xy;
-    const float pitch = (weather.view.y - weather.view.x) / float(weather.layers);
+    const float pitch = (weather.farthest - weather.nearest) / float(weather.layers);
     const int first = int(metal::floor(camera.z / pitch)) + 1;
     const int plane = first + int(index);
     const uint key = branch(seeded(weather.scatter.elements.seed), as_type<uint>(plane));
@@ -46,7 +46,7 @@
         const Scatter_population drops(weather.scatter.elements);
         const float cells = fold(Steps<metal_scatter_strata>(scatter_strata(drops.scatter)), 0.0F, [&](const uint stratum, const float held) {
             const Scatter_lattice lattice = scatter_lattice(drops.scatter, scatter_start(drops.scatter) + int(stratum));
-            const float width = metal::max(scatter_attribute_bound(drops, lattice).x, 0.65F * angle * weather.view.y) / lattice.cell;
+            const float width = metal::max(scatter_attribute_bound(drops, lattice).x, 0.65F * angle * weather.farthest) / lattice.cell;
             const float length = metal::min((0.5F * weather.shutter * metal::length(wind) + excursion) / lattice.cell, weather.trail_cells);
             const float2 window = metal::min(float2(2.0F * (length + width) + 1.0F, 2.0F * (M_SQRT2_F * width + 1.0F)), float(metal_scatter_cells));
             return held + window.x * window.y;
@@ -67,10 +67,10 @@
     const float3 direction = safe_normalize(rays.read(at).xyz);
     const float3 heading = direction * frame.axes;
     const float4 surface = world.read(at);
-    const float far = surface.w > 0.0F ? metal::min(weather.view.y, metal::dot(surface.xyz - weather.camera, direction)) : weather.view.y;
+    const float far = surface.w > 0.0F ? metal::min(weather.farthest, metal::dot(surface.xyz - weather.camera, direction)) : weather.farthest;
     const auto transmission = [&] {
         const float2 extent(output.get_width(), output.get_height());
-        const float2 visible = float2(weather.view.x, far) * heading.z;
+        const float2 visible = float2(weather.nearest, far) * heading.z;
         const int first = int(metal::floor((frame.depth + visible.x) / frame.pitch)) + 1;
         const auto color = [&](const float2 position) {
             constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);

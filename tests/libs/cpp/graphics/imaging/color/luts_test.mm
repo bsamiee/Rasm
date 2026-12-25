@@ -1,7 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
-#include <magic_enum/magic_enum.hpp>
 
 #include <algorithm>
 #include <array>
@@ -56,11 +55,8 @@ TEST_CASE("A lattice interpolates by trilinear weights or by walking the fractio
             });
         };
         const auto input = image.plane(colors, colors.size());
-        std::ranges::for_each(magic_enum::enum_values<Program_linkage>(), [&](Program_linkage linkage) {
-            CAPTURE(linkage);
-            matches(image.color_program("cube", planar, input, {lattice}, linkage));
-            matches(image.color_program("cube", spatial, input, {volume}, linkage));
-        });
+        matches(image.color_program("cube", planar, input, {lattice}));
+        matches(image.color_program("cube", spatial, input, {volume}));
     });
 }
 

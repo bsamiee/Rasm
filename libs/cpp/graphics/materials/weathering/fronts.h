@@ -1,8 +1,7 @@
 #pragma once
 
-#include "../structure/fractures.h"
-#include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
+#include "../stage.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -51,6 +50,7 @@ static_assert(sizeof(material_preference) == 48U && sizeof(material_sites) == 24
 
 #ifdef __METAL_VERSION__
 
+#include "../structure/fractures.h"
 #include "../../shading/gradient_noise.h"
 
 constexpr constant float growth_hurst = 0.5F;

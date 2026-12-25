@@ -1,9 +1,10 @@
 #pragma once
 
+#include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
 #include "../stage.h"
 #include "../structure/relief.h"
 #include "../structure/strands.h"
-#include "../../shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -57,6 +58,10 @@ typedef struct ROLE(wear, 0.1F) material_condensation {
     float run_length PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Longest run");
     float tail PARAMETER(parameter_unit_one, 1.0F, 10.0F, "Length of the half a running drop trails over the half it leads with") USUAL(1.0F, 3.0F);
     float meander PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Steepest slope of a run against that direction") USUAL(0.0F, 0.4F);
+    packed_float3 lime COLOR("Color of what the drops leave, linear Rec.709");
+    float dried PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the liquid that dried and left a ring at the foot of each drop, 0 for a wet face");
+    float tide PARAMETER(parameter_unit_meter, 0.000001F, 0.01F, "Height of a drop below which its lime settled") USUAL(0.00002F, 0.0005F);
+    float crust PARAMETER(parameter_unit_meter, 0.0F, 0.0005F, "Thickness of that ring") USUAL(0.000001F, 0.00003F);
     uint32_t seed MEANING("Draw of the drops");
     STAGE
 } material_condensation;
@@ -182,8 +187,15 @@ inline auto material_condensation::operator()(const Surface_state held) const ->
     });
     const Drops wet = (runs > 0.0F && run_length > 0.0F ? trailed() : Drops{}).over(still);
     const auto misted = roughened(held.surface, wet.hidden * float3(metal::length_squared(at.dx), metal::length_squared(at.dy), 0.0F), at);
-    const float covered = float(wet.rise.value > 0.0F) * ::coverage(-wet.rise).value;
-    return held.with<&Surface_state::surface, &Surface_state::coat, &Surface_state::moisture>(phase_mixed(misted, overlaid(held.surface, float3(1.0F), ior, 0.0F, wet.rise.value), covered), held.coat + wet.rise, metal::max(held.moisture, wet.taken));
+    const float left = 1.0F - dried;
+    const float covered = left * float(wet.rise.value > 0.0F) * ::coverage(-wet.rise).value;
+    const Surface_state damp = held.with<&Surface_state::surface, &Surface_state::coat, &Surface_state::moisture>(phase_mixed(phase_mixed(held.surface, misted, left), overlaid(held.surface, float3(1.0F), ior, 0.0F, wet.rise.value), covered), held.coat + wet.rise * left, metal::max(held.moisture, wet.taken * left));
+    const auto spotted = [&] {
+        const float foot = metal::min(4.0F * tide * cap.x / largest, 1.0F);
+        const Dual<2> ring = mix(Dual<2>(foot), exp(max(wet.rise, 0.0F) * (-1.0F / tide)), noise_visibility(pixel / largest)) * (dried * wet.taken);
+        return damp.replaced(with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(float3(lime), 1.0F), 1.0F), ring, held.constituent).raised(ring * crust).with<&Surface_state::deposit>(metal::max(held.deposit, ring.value));
+    };
+    return dried > 0.0F ? spotted() : damp;
 }
 
 inline auto material_dust::operator()(const Surface_state held) const -> Surface_state {
@@ -230,6 +242,8 @@ PRESET material_condensation material_condensation_cold_bottle = {.largest = 0.0
 PRESET material_condensation material_condensation_breath = {.largest = 0.0003F, .grades = 4U, .coverage = 0.55F, .contact = 0.8F, .unevenness = 0.08F, .ior = 1.333F, .fall = 1.5708F, .tail = 1.0F, .seed = 5U};
 
 PRESET material_condensation material_condensation_rain = {.largest = 0.007F, .grades = 4U, .coverage = 0.2F, .contact = 0.95F, .unevenness = 0.15F, .ior = 1.333F, .fall = 1.5708F, .runs = 0.06F, .run_share = 0.35F, .run_length = 0.25F, .tail = 1.7F, .meander = 0.2F, .seed = 6U};
+
+PRESET material_condensation material_condensation_water_spots = {.largest = 0.005F, .grades = 5U, .coverage = 0.3F, .contact = 0.7F, .unevenness = 0.16F, .ior = 1.333F, .fall = 1.5708F, .runs = 0.07F, .run_share = 0.3F, .run_length = 0.2F, .tail = 1.7F, .meander = 0.2F, .lime = {0.72F, 0.71F, 0.68F}, .dried = 1.0F, .tide = 0.00012F, .crust = 0.000006F, .seed = 9U};
 
 PRESET material_dust material_dust_household = {
     .color = {0.33F, 0.29F, 0.25F}, .hiding = 0.14F,

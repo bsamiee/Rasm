@@ -36,6 +36,9 @@ typedef struct ROLE(finish, 3.0F) material_lifts {
     float depth PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Height over which that change fades") USUAL(0.01F, 0.1F);
     float seam PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Depth of the seam where a lift met one already stiff");
     uint32_t seed MEANING("Draw of the lifts");
+#ifdef __METAL_VERSION__
+    auto laid(const Surface_location at) const -> struct Lift;
+#endif
     STAGE
 } material_lifts;
 
@@ -117,6 +120,12 @@ typedef struct ROLE(substance, 1.5F) material_concrete {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+struct Lift {
+    Dual<2> below;
+    Dual<2> above;
+    float standard;
+};
+
 static inline auto line_noise(const Dual<2> place, const uint field) -> Dual<2> {
     const float seen = noise_visibility(metal::length(place.slope));
     const float4 noise = gradient_noise_slope(place.value, field);
@@ -154,23 +163,26 @@ inline auto material_paste::operator()(const Surface_state held) const -> Surfac
     return held.with<&Surface_state::surface, &Surface_state::constituent>(skin, 0U).raised(speck * relief);
 }
 
+inline auto material_lifts::laid(const Surface_location at) const -> Lift {
+    constexpr float farthest = 3.0F;
+    const float swell = metal::min(slump, height * (1.0F - variation) / (2.0F * farthest));
+    const Dual<2> level = plane_axis(at, float2(0.0F, 1.0F));
+    const auto top = [&](const float index) -> Dual<2> {
+        const float strayed = variation * (unit_draws(int4(int(index), 0, 0, 0), seed).x - 0.5F);
+        return undulation(at * float3(1.0F, 0.0F, 0.0F), reach, branch(seed, as_type<uint>(int(index)))) * swell + (index + strayed) * height;
+    };
+    const float guess = metal::floor(level.value / height);
+    const float index = guess + float(level.value > top(guess + 1.0F).value) - float(level.value < top(guess).value);
+    return {top(index + 1.0F) - level, level - top(index), normal_quantile(unit_draws(int4(int(index), 1, 0, 0), seed).x)};
+}
+
 inline auto material_lifts::operator()(const Surface_state held) const -> Surface_state {
     const auto placed = [&] {
-        constexpr float farthest = 3.0F;
-        const float swell = metal::min(slump, height * (1.0F - variation) / (2.0F * farthest));
-        const Dual<2> level = plane_axis(held.site, float2(0.0F, 1.0F));
-        const auto top = [&](const float index) -> Dual<2> {
-            const float strayed = variation * (unit_draws(int4(int(index), 0, 0, 0), seed).x - 0.5F);
-            return undulation(held.site * float3(1.0F, 0.0F, 0.0F), reach, branch(seed, as_type<uint>(int(index)))) * swell + (index + strayed) * height;
-        };
-        const float guess = metal::floor(level.value / height);
-        const float index = guess + float(level.value > top(guess + 1.0F).value) - float(level.value < top(guess).value);
-        const float standard = normal_quantile(unit_draws(int4(int(index), 1, 0, 0), seed).x);
-        const Dual<2> below = top(index + 1.0F) - level;
-        const Dual<2> gap = min(below, level - top(index));
-        const float fines = bleed * metal::exp(-metal::max(below.value, 0.0F) / metal::max(depth, FLT_MIN));
+        const Lift lift = laid(held.site);
+        const Dual<2> gap = min(lift.below, lift.above);
+        const float fines = bleed * metal::exp(-metal::max(lift.below.value, 0.0F) / metal::max(depth, FLT_MIN));
         const Dual<2> groove = seam > 0.0F ? exp(max(gap, 0.0F) * (-1.0F / metal::max(2.0F * seam, metal::length(gap.slope)))) * -seam : Dual<2>();
-        return held.with<&Surface_state::surface>(retoned(held.surface, lognormal(tone, standard) * (1.0F + fines))).raised(groove);
+        return held.with<&Surface_state::surface>(retoned(held.surface, lognormal(tone, lift.standard) * (1.0F + fines))).raised(groove);
     };
     return height > 0.0F ? placed() : held;
 }

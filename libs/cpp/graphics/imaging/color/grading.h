@@ -112,6 +112,8 @@ typedef struct Selective_color_parameters {
     float reach MEANING("Stops from the middle to full white or black");
     packed_float3 response MEANING("Share of each channel in a black-and-white picture, from the film's sensitivity behind its filter");
     float monochrome MEANING("Share of black and white, 0 keeps the color");
+    float relative PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a change that scales with the ink a color already holds, 0 adds the same density everywhere");
+    uint32_t reserved;
 } Selective_color_parameters;
 
 typedef struct Wheels_parameters {
@@ -144,7 +146,7 @@ static_assert(sizeof(Hue_weight_parameters) == 132U && alignof(Hue_weight_parame
 static_assert(sizeof(Hue_range_parameters) == 164U && alignof(Hue_range_parameters) == 4U);
 static_assert(sizeof(Grading_limit) == 4U && alignof(Grading_limit) == 4U);
 static_assert(sizeof(Ink_change) == 16U && alignof(Ink_change) == 4U);
-static_assert(sizeof(Selective_color_parameters) == 96U && alignof(Selective_color_parameters) == 8U);
+static_assert(sizeof(Selective_color_parameters) == 104U && alignof(Selective_color_parameters) == 8U);
 static_assert(sizeof(Wheels_parameters) == 84U && alignof(Wheels_parameters) == 4U);
 static_assert(sizeof(Ramp_parameters) == 40U && alignof(Ramp_parameters) == 8U);
 
@@ -400,7 +402,11 @@ inline auto selective_color_applied(const float3 color, const Selective_color_pa
         return change.rgb + change.a;
     };
     const float3 ink = metal::mix(neutral, parameters.count > 0U && purity > 0.0F ? hued() : neutral, purity);
-    const float3 printed = metal::all(ink == 0.0F) ? color : color * metal::exp2(-M_LN10_F * M_LOG2E_F * ink);
+    const auto inked = [&] {
+        const float3 held = metal::max(-metal::log10(metal::max(light, FLT_MIN)), 0.0F);
+        return color * metal::exp10(-ink * metal::mix(float3(1.0F), held, parameters.relative));
+    };
+    const float3 printed = metal::all(ink == 0.0F) ? color : inked();
     return parameters.monochrome == 0.0F ? printed : metal::mix(printed, float3(metal::dot(printed, float3(parameters.response))), parameters.monochrome);
 }
 

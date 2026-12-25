@@ -281,7 +281,7 @@ TEST_CASE("the first small squares of a material end, bare, weathered and sample
 TEST_CASE("every material ends its first small squares", "[ends][materials]") { REQUIRE(first_run_failure() == ""); }
 
 TEST_CASE("no command holds the screen, whatever the material, its size or its weather", "[native][materials]") {
-    constexpr double longest = 0.05;
+    constexpr double longest = 0.02;
     constexpr Region slab{.texel = 0x1p-9F, .width = 1100U, .height = 520U};
     const auto cost = [&](const Case& tried, const auto& work) {
         const auto used = spent(work);

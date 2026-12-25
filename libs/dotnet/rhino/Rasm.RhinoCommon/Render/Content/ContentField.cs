@@ -1,4 +1,5 @@
 using System.Drawing;
+using LanguageExt.Traits.Domain;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino.Display;

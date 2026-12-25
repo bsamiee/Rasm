@@ -15,31 +15,33 @@ internal static class QuantizationKernels {
     private static readonly ConditionalWeakTable<object, Fin<PixelTable>> s_tables = [];
 
     internal static KernelDispatch Uniform(QuantizationScheme.Uniform uniform)
-        => Dithered(uniform, uniform.Amount is 0f ? Dither.Off : uniform.Method, uniform.Period, dither => new Uniform_parameters {
-            max_code = uniform.Levels.MaxCode, amount = uniform.Amount, evenness = uniform.Evenness, curve = Curve(uniform.Encoding), dither = dither,
+        => Dithered("quantized", uniform.Amount is 0f ? Dither.Off : uniform.Method, uniform.Period, new Quantized {
+            max_code = uniform.Levels.MaxCode, amount = uniform.Amount, evenness = uniform.Evenness, curve = Curve(uniform.Encoding),
         });
 
     internal static KernelDispatch Posterized(QuantizationScheme.Posterized posterized)
-        => Parameters.Of(bind => new Posterized_parameters {
-            steps = new() {
-                max_code = posterized.Levels.MaxCode, amount = posterized.Amount, curve = Curve(posterized.Encoding), dither = Screened(ThresholdMap.Bayer8, 0u, bind),
-            },
-            preserve_hue = posterized.PreserveHue, cell = posterized.Cell,
-        }).Called(posterized);
+        => Parameters.Of(new Quantized {
+            max_code = posterized.Levels.MaxCode, amount = posterized.Amount, kept_hue = posterized.PreserveHue, curve = Curve(posterized.Encoding),
+            dither = new() { source = Threshold_code.dispersed, doublings = 3u, cell = posterized.Cell },
+        }).Called("quantized");
 
     internal static Option<KernelDispatch> Palette(QuantizationScheme.Palette palette)
         => palette.Strength is 0f || palette.Method.Pattern.Match(Left: static thresholds => thresholds is ThresholdMap.Rounding, Right: static _ => false)
             ? None
-            : Some(Dithered(palette, palette.Method, palette.Period, dither => new Palette_parameters { strength = palette.Strength, dither = dither }));
+            : Some(Dithered("palette_mapped", palette.Method, palette.Period, new Quantized { max_code = 1f, amount = palette.Strength, curve = Curve(new Transfer.Linear()) }));
 
-    private static KernelDispatch Dithered<T>(QuantizationScheme operation, Dither method, uint period, Func<Dither_parameters, T> record) where T : unmanaged
+    private static KernelDispatch Dithered(string screened, Dither method, uint period, Quantized record)
         => method.Pattern.Match(
-            Left: thresholds => Parameters.Of(bind => record(Screened(thresholds, period, bind)))
-                .Called(operation, thresholds is ThresholdMap.Mask ? new ThresholdMap.BlueNoise() : thresholds),
+            Left: thresholds => Parameters.Of(bind => record with { dither = Screened(thresholds, period, bind) }).Called(screened),
             Right: diffusion => {
                 (int rows, int columns) = (diffusion.Weights.Height, diffusion.Weights.Width);
-                return Parameters.Of(bind => record(new() { weights = bind(Fault.Unless(diffusion.Weights.Length <= (long)Palette_limit.weights && diffusion.Weights.Height <= (int)Dither_tile.rows && diffusion.Weights.Width <= (int)Dither_tile.span,
-                    ImagingReason.Range, (diffusion.Weights.Height, diffusion.Weights.Width)).Bind(_ => Texels(diffusion, diffusion.Weights))), offset = diffusion.Offset })).Called(operation, diffusion) with {
+                return Parameters.Of(bind => record with {
+                    dither = new() {
+                        offset = diffusion.Offset,
+                        weights = bind(Fault.Unless(diffusion.Weights.Length <= (long)Palette_limit.weights && rows <= (int)Dither_tile.rows && columns <= (int)Dither_tile.span,
+                            ImagingReason.Range, (rows, columns)).Bind(_ => Texels(diffusion, diffusion.Weights))),
+                    },
+                }).Called("diffused") with {
                     GroupLimit = Some(new MTLSize((nint)Dither_tile.rows, 1, 1)),
                     Block = ((int)Dither_tile.width, (int)Dither_tile.height),
                     ThreadgroupMemory = Some((nuint)(rows * (int)Dither_tile.span * Unsafe.SizeOf<Vector3>())),
@@ -50,9 +52,10 @@ internal static class QuantizationKernels {
     private static Dither_parameters Screened(ThresholdMap thresholds, uint period, Func<TextureBinding, metal_table_texture> bind)
         => thresholds switch {
             ThresholdMap.Rounding => default,
-            ThresholdMap.WhiteNoise or ThresholdMap.BlueNoise => new() { period = period },
-            ThresholdMap.Ordered ordered => new() { period = period, thresholds = bind(Texels(ordered, ordered.Thresholds)) },
-            ThresholdMap.Mask mask => new() { period = period, thresholds = bind(mask.Values), frames = (uint)mask.Noise.Frames },
+            ThresholdMap.WhiteNoise => new() { period = period, source = Threshold_code.white, cell = 1f },
+            ThresholdMap.BlueNoise => new() { period = period, source = Threshold_code.sequence, cell = 1f },
+            ThresholdMap.Ordered ordered => new() { period = period, source = Threshold_code.screen, thresholds = bind(Texels(ordered, ordered.Thresholds)), cell = 1f },
+            ThresholdMap.Mask mask => new() { period = period, source = Threshold_code.masks, thresholds = bind(mask.Values), frames = (uint)mask.Noise.Frames, cell = 1f },
         };
 
     private static Fin<PixelTable> Texels(object pattern, ReadOnlyMemory2D<float> samples)

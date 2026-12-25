@@ -119,21 +119,25 @@ struct Moving_picture {
         });
     }
 
-    auto along(const float2 at, const float2 motion, const float moment) const -> Seen {
+    auto along(const float2 at, const float2 motion, const float moment, const float pictured) const -> Seen {
         const float2 p = metal::clamp(at + motion * moment, 0.5F, float2(texture_extent(velocity)) - 0.5F);
         const float3 moved = velocity.read(uint2(p)).xyz;
         const float share = metal::max(moved.z, float(HALF_EPSILON)) * (1.0F - metal::smoothstep(0.5F, 1.5F, metal::length(p - bounded(moved.xy) * moment - at)));
         const float distance = depth(p);
-        return {source.sample(flow_linear, share < 0.5F && nearer(distance, depth(at)) > 0 ? at : p), distance, share};
+        return {source.sample(flow_linear, share < 0.5F && nearer(distance, pictured) > 0 ? at : p), distance, share};
     }
 
     auto seen(const float2 at, const float2 own, const float2 other, const float moment) const -> Seen {
-        const Seen moving = along(at, other, moment);
-        const Seen still = along(at, own, moment);
-        const bool hidden = nearer(moving.distance, still.distance) < 0;
-        const Seen over = hidden ? still : moving;
-        const Seen under = hidden ? moving : still;
-        return {metal::mix(under.color, over.color, over.share), over.share > 0.5F ? over.distance : under.distance, metal::max(over.share, under.share)};
+        const float pictured = depth(at);
+        const Seen still = along(at, own, moment, pictured);
+        const auto layered = [&]() -> Seen {
+            const Seen moving = along(at, other, moment, pictured);
+            const bool hidden = nearer(moving.distance, still.distance) < 0;
+            const Seen over = hidden ? still : moving;
+            const Seen under = hidden ? moving : still;
+            return {metal::mix(under.color, over.color, over.share), over.share > 0.5F ? over.distance : under.distance, metal::max(over.share, under.share)};
+        };
+        return metal::all(other == own) ? still : layered();
     }
 
     auto seen(const float2 at, const float moment) const -> Seen {

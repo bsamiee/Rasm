@@ -50,13 +50,13 @@ auto simulation_particles_advance(simulation_particles* particles,
                 placed.capacity = capacity;
                 placed.first = first;
                 placed.born = born;
-                return schedule.fill(Range{count})
+                return schedule.fill(Range{.buffer = count})
                     .and_then([&] {
                         return schedule.run(Pass{
-                            .kernel = {"particle_motion"},
+                            .kernel = {.name = "particle_motion"},
                             .grid = {capacity, 1U, 1U},
                             .textures = {air != nullptr ? air->velocity : nil, air != nullptr ? air->open(0U) : nil},
-                            .arguments = {{0U, Range{grains}}, {1U, bytes(placed)}, {2U, fed.records}, {3U, Range{alive}}, {4U, Range{count}}},
+                            .arguments = {{.slot = 0U, .value = Range{.buffer = grains}}, {.slot = 1U, .value = bytes(placed)}, {.slot = 2U, .value = fed.records}, {.slot = 3U, .value = Range{.buffer = alive}}, {.slot = 4U, .value = Range{.buffer = count}}},
                             .reached = fed.fields
                         });
                     })

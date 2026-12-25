@@ -89,7 +89,7 @@ struct Depth_reader {
                     const float distance = meters(shading::sample_position(texel));
                     return shading::Blocker{distance, float(metal::isfinite(distance))};
                 };
-                return trail > 0.0F && shading::contact_occlusion(view, size, id, contact, 1.0F, point, trail * safe_normalize(offset), blocker) > 0.0F;
+                return trail > 0.0F && shading::contact_occlusion<shadow_steps>(view, size, id, contact, 1.0F, point, trail * safe_normalize(offset), blocker) > 0.0F;
             };
             const auto lamp_light = [&](const Relight_lamp lamp) {
                 const bool placed = lamp.range > 0.0F;

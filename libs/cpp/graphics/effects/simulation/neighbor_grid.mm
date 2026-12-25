@@ -35,10 +35,10 @@ auto summed(Schedule& schedule, id<MTLBuffer> counts, std::size_t entries) -> Ou
     return buffer(counts.device, blocks_of(blocks) * prefix_block * sizeof(std::uint32_t)).and_then([&](id<MTLBuffer> carries) {
         const auto pass = [&](const char* kernel) {
             const MTLSize lanes{prefix_lanes, 1U, 1U};
-            return schedule.run(Pass{.kernel = {kernel}, .grid = {blocks * lanes.width, 1U, 1U}, .arguments = {{0U, Range{counts}}, {1U, Range{carries}}}, .group = lanes});
+            return schedule.run(Pass{.kernel = {.name = kernel}, .grid = {blocks * lanes.width, 1U, 1U}, .arguments = {{.slot = 0U, .value = Range{.buffer = counts}}, {.slot = 1U, .value = Range{.buffer = carries}}}, .group = lanes});
         };
         const auto carried = [&] { return pass("prefix_reduce").and_then([&] { return summed(schedule, carries, blocks); }); };
-        return schedule.fill(Range{carries}).and_then([&] { return blocks > 1U ? carried() : Outcome<>{}; }).and_then([&] { return pass("prefix_scan"); });
+        return schedule.fill(Range{.buffer = carries}).and_then([&] { return blocks > 1U ? carried() : Outcome<>{}; }).and_then([&] { return pass("prefix_scan"); });
     });
 }
 
@@ -71,12 +71,12 @@ auto simulation_neighbors_index(simulation_library* library,
             .and_then([&](id<MTLBuffer> slots) {
                 auto schedule = library->schedule();
                 const auto pass = [&](const char* kernel, std::vector<Argument> arguments) {
-                    return schedule.run(Pass{.kernel = {kernel}, .grid = {count, 1U, 1U}, .arguments = std::move(arguments)});
+                    return schedule.run(Pass{.kernel = {.name = kernel}, .grid = {count, 1U, 1U}, .arguments = std::move(arguments)});
                 };
-                return schedule.fill(Range{starts})
-                    .and_then([&] { return pass("neighbor_grid_count", {{0U, Range{placed}}, {1U, Range{starts}}, {2U, Range{slots}}, {3U, bytes(*grid)}}); })
+                return schedule.fill(Range{.buffer = starts})
+                    .and_then([&] { return pass("neighbor_grid_count", {{.slot = 0U, .value = Range{.buffer = placed}}, {.slot = 1U, .value = Range{.buffer = starts}}, {.slot = 2U, .value = Range{.buffer = slots}}, {.slot = 3U, .value = bytes(*grid)}}); })
                     .and_then([&] { return summed(schedule, starts, entries_of(*grid)); })
-                    .and_then([&] { return pass("neighbor_grid_scatter", {{0U, Range{starts}}, {1U, Range{slots}}, {2U, Range{sorted}}}); })
+                    .and_then([&] { return pass("neighbor_grid_scatter", {{.slot = 0U, .value = Range{.buffer = starts}}, {.slot = 1U, .value = Range{.buffer = slots}}, {.slot = 2U, .value = Range{.buffer = sorted}}}); })
                     .and_then([&] { return schedule.finish(); });
             });
     });

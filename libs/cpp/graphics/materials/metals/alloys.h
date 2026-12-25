@@ -115,6 +115,9 @@ PRESET material_tarnish material_tarnish_aged_brass = {.matter = material_matter
 PRESET material_tarnish material_tarnish_anodic_blue = {.matter = {.fresh = {.color = {0.8F, 0.8F, 0.8F}, .roughness = 0.3F}, .aged = {.color = {0.8F, 0.8F, 0.8F}, .roughness = 0.3F}, .scattering = 100.0F, .ior = 2.35F}, .thickness = 4.6e-8F, .spread = 0.05F, .size = 0.08F, .seed = 6U};
 PRESET material_tarnish material_tarnish_silver = {.matter = material_matter_acanthite, .thickness = 1.4e-8F, .spread = 0.7F, .size = 0.07F, .rubbed = 1.5e-4F, .seed = 5U};
 
+PRESET material_tarnish material_tarnish_blued = {.matter = {.fresh = {.color = {0.07F, 0.07F, 0.075F}, .roughness = 0.4F}, .aged = {.color = {0.07F, 0.07F, 0.075F}, .roughness = 0.4F}, .scattering = 200000.0F, .ior = 2.42F}, .thickness = 6.4e-8F, .spread = 0.07F, .size = 0.12F, .seed = 7U};
+PRESET material_tarnish material_tarnish_straw = {.matter = {.fresh = {.color = {0.07F, 0.07F, 0.075F}, .roughness = 0.4F}, .aged = {.color = {0.07F, 0.07F, 0.075F}, .roughness = 0.4F}, .scattering = 200000.0F, .ior = 2.42F}, .thickness = 2.6e-8F, .spread = 0.4F, .size = 0.06F, .seed = 8U};
+
 // --- [ALLOYS]
 
 PRESET material_alloy material_alloy_aluminum = {.metal = conductor_aluminium, .grains = material_grains_wrought};

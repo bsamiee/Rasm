@@ -1,8 +1,10 @@
 """Material designs held as text on Blender materials, with controls drawn from the shader listing."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
+from enum import auto, Enum
 from functools import cache, partial, reduce
 from itertools import groupby
+from math import floor, log10
 from pathlib import Path
 import re
 from typing import Annotated, Final, TYPE_CHECKING
@@ -24,7 +26,7 @@ from rasm.addons.lifecycle.identity import Identity
 from rasm.addons.registration.declarations import acquired_rows, Acquisitions
 from rasm.datablocks.ids.blocks import kept_block
 from rasm.datablocks.rna.conditions import Present
-from rasm.datablocks.rna.enums import choices, EnumItem
+from rasm.datablocks.rna.enums import choices, enum_choices, EnumItem
 from rasm.datablocks.rna.paths import Struct
 from rasm.datablocks.rna.units import length_scale
 from rasm.datablocks.snapshots.storage import Stored
@@ -35,7 +37,7 @@ from rasm.materials.shading.commands import ACTIVE
 from rasm.records.faults import Fault, joined, Outcome, Reason
 from rasm.records.fields import label
 from rasm.textures.materials.library import Design, MaterialLibrary, TILE_TEXELS
-from rasm.textures.materials.listing import Control, Listing, packaged_listing, Role
+from rasm.textures.materials.listing import Cavity, Control, Curvature, Image, Listing, Noise, packaged_listing, Property, Role, Varying
 from rasm.textures.materials.sets import exported, profiles, properties
 
 if TYPE_CHECKING:
@@ -93,6 +95,47 @@ class BakeChoices(bpy.types.PropertyGroup):
     subdivided: Annotated[bool, bpy.props.BoolProperty(name="Displaced Mesh", description="Dice the object to two texels when it renders, so relief shows in its outline")]
 
 
+class FieldKind(Enum):
+    """What a control can follow over a surface."""
+
+    NOISE = auto()
+    CAVITY = auto()
+    CREST = auto()
+    HOLLOW = auto()
+    PROPERTY = auto()
+    IMAGE = auto()
+
+    def field(self, form: "FieldChoices", size: float, /) -> Image | Noise | Property | Cavity | Curvature:
+        """Builds the field a form describes, `size` its length in meters."""
+        match self:
+            case FieldKind.NOISE:
+                return Noise(size)
+            case FieldKind.CAVITY:
+                return Cavity(size)
+            case FieldKind.CREST:
+                return Curvature(size, 0.0, 1.0 / size)
+            case FieldKind.HOLLOW:
+                return Curvature(size, 0.0, -1.0 / size, lane=1)
+            case FieldKind.PROPERTY:
+                return Property(form.property)
+            case FieldKind.IMAGE:
+                return Image(numpy.empty((1, 1, 1), numpy.float32), path=bpy.path.abspath(form.image), scale=size)
+
+
+class FieldChoices(bpy.types.PropertyGroup):
+    """Field a control follows, between the values it takes at the ends of the field."""
+
+    place: Annotated[str, bpy.props.StringProperty(name="Place", options={"HIDDEN"})]
+    kind: Annotated[str, bpy.props.EnumProperty(name="Follows", items=enum_choices(FieldKind))]
+    least: Annotated[float, bpy.props.FloatProperty(name="From", description="Value where the field is lowest, in the unit of the listing", precision=4)]
+    most: Annotated[float, bpy.props.FloatProperty(name="To", description="Value where the field is highest, in the unit of the listing", precision=4)]
+    size: Annotated[
+        float, bpy.props.FloatProperty(name="Size", description="Width of the features, the reach of a cavity, or the width an image spans", min=1e-5, soft_max=1.0, default=0.05, subtype="DISTANCE")
+    ]
+    property: Annotated[str, bpy.props.EnumProperty(name="Property", description="Property of the surface below the stage", items=lambda _owner, _context: _properties())]
+    image: Annotated[str, bpy.props.StringProperty(name="Image", subtype="FILE_PATH", options={"PATH_SUPPORTS_BLEND_RELATIVE"})]
+
+
 class SetChoices(bpy.types.PropertyGroup):
     """Program and size of an exported texture set."""
 
@@ -106,7 +149,16 @@ class DesignRows(msgspec.Struct, frozen=True):
     @staticmethod
     def acquisitions(_identity: Identity, /) -> Acquisitions:
         """Returns the commands the rows press."""
-        return acquired_rows((add_material_stage, remove_material_stage, open_material_design, save_material_design, bake_material_design, export_material_textures))
+        return acquired_rows((
+            add_material_stage,
+            remove_material_stage,
+            open_material_design,
+            save_material_design,
+            bake_material_design,
+            export_material_textures,
+            vary_material_control,
+            settle_material_control,
+        ))
 
     @staticmethod
     def drawn(identity: Identity, /) -> Outcome[RowDraw]:
@@ -200,6 +252,30 @@ def export_material_textures(call: Call[SetChoices]) -> Outcome[Answer]:
     return _found(call).bind(written).map(Done.wrote)
 
 
+def _field_controls(layout: bpy.types.UILayout, _context: bpy.types.Context, form: FieldChoices, _identity: Identity, /) -> None:
+    layout.use_property_split = True
+    shown = {FieldKind.PROPERTY: ("property",), FieldKind.IMAGE: ("image", "size")}.get(FieldKind[form.kind], ("size",))
+    seq.iter(partial(layout.prop, form))(("kind", *shown, "least", "most"))
+
+
+@Operator.of(FieldChoices, invoke=Some(Popup.dialog()), draw=Some(_field_controls), icon=Some("TEXTURE"))
+def vary_material_control(call: Call[FieldChoices]) -> Outcome[Answer]:
+    """Lets a control follow a field over the surface, as dust gathers in cavities or wear shows on crests."""
+    form = call.properties
+    varying = Varying(form.least, form.most, FieldKind[form.kind].field(form, form.size * _unit(call.context)))
+    return _changed(call, form.place, lambda design: varying.document(design.library.listing))
+
+
+@Operator.of(StagePlace, icon=Some("X"))
+def settle_material_control(call: Call[StagePlace]) -> Outcome[Answer]:
+    """Returns a control to the value of its preset."""
+    return _changed(call, call.properties.place, lambda _: None)
+
+
+def _changed[T: bpy.types.PropertyGroup](call: Call[T], place: str, value: Callable[[Design], object], /) -> Outcome[Answer]:
+    return _found(call).bind(lambda found: found.design.edited(place, value(found.design)).bind(partial(_held, call, found.material, origin=found.origin))).map(lambda _: Done())
+
+
 # --- [STATE]
 
 
@@ -268,6 +344,12 @@ def _chained(design: Design, chain: str, /) -> list[object]:
 
 
 @cache
+def _properties() -> tuple[EnumItem, ...]:
+    listed = packaged_listing().map(lambda listing: listing.stored).default_value({})
+    return choices((name, label(name), channel.meaning) for name, channel in listed.items() if channel.lanes == 1)
+
+
+@cache
 def _presets() -> tuple[EnumItem, ...]:
     """Lists every preset of the stages that take one surface, none where no library is packaged."""
     listed = packaged_listing().map(lambda listing: listing.stages).default_value({})
@@ -300,12 +382,27 @@ def _describe(control: Control, usual: float | tuple[float, ...], unit: float, s
         least, most, soft_least, soft_most = (None if bound is None else _lane(control, unit, bound) for bound in (control.least, control.most, control.usual_least, control.usual_most))
         subtype = "COLOR" if control.color else _SUBTYPES.get(control.code, "NONE")
         shown.update(min=least, max=most, soft_min=soft_least, soft_max=soft_most, subtype=subtype, default=usual, description=control.meaning)
+        if numpy.dtype(control.scalar).kind == "f":
+            stated = numpy.abs(numpy.atleast_1d(usual))
+            shown.update(precision=min(numpy.finfo(numpy.float32).precision, max(3, 2 - floor(log10(numpy.min(stated, initial=1.0, where=stated > 0.0))))))
 
 
 def _sections(identity: Identity, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context, /) -> None:
 
-    def press(under: bpy.types.UILayout, command: Command, title: str = "", /, **values: str | bool) -> None:
-        identity.telemetry.faulted(operator_button(under, identity, Placement(command, values), {"text": title}))
+    def press(under: bpy.types.UILayout, command: Command, title: str = "", /, **values: str | bool | float) -> None:
+        identity.telemetry.faulted(operator_button(under, identity, Placement(command, values), {"text": title, "icon": command.icon.default_value("NONE")}))
+
+    def control_row(material: bpy.types.Material, index: int, place: str, under: bpy.types.UILayout, title: str, control: Control, /) -> None:
+        key, row = f"{index}.{control.path}", under.row(align=True)
+        if key not in material:
+            row.label(text=f"{title} varies", translate=False)
+            press(row, settle_material_control, place=f"{place}.{control.path}")
+            return
+        row.prop(material, f'["{key}"]', text=title, translate=False)
+        if control.lanes == 1 and not control.cases and control.scalar in {"float32", "uint32", "int32"}:
+            value = float(material[key]) * (_unit(context) if control.code == "m" else 1.0)
+            least, most = (value * share if usual is None else usual for usual, share in ((control.usual_least, 0.5), (control.usual_most, 1.5)))
+            press(row, vary_material_control, place=f"{place}.{control.path}", least=least, most=most)
 
     press(layout, add_material_stage, "Add Material Stage")
     press(layout, open_material_design, "Open Material Design")
@@ -319,7 +416,7 @@ def _sections(identity: Identity, layout: bpy.types.UILayout, _holder: Struct, c
             if _LISTED.fullmatch(place):
                 press(header, remove_material_stage, place=place)
             if body is not None:
-                _controls(body, material, str(index), tuple((control.steps, control) for control in stages[name].controls))
+                _controls(body, partial(control_row, material, index, place), f"{index}", tuple((control.steps, control) for control in stages[name].controls))
         press(layout, bake_material_design, "Bake Material")
         press(layout, bake_material_design, "Another Place", another=True)
         press(layout, export_material_textures, "Export Texture Set")
@@ -334,25 +431,32 @@ def _sections(identity: Identity, layout: bpy.types.UILayout, _holder: Struct, c
             pass
 
 
-def _controls(layout: bpy.types.UILayout, material: bpy.types.Material, place: str, rows: tuple[tuple[tuple[str | int, ...], Control], ...], /) -> None:
+def _controls(layout: bpy.types.UILayout, row: Callable[[bpy.types.UILayout, str, Control], None], place: str, rows: tuple[tuple[tuple[str | int, ...], Control], ...], /) -> None:
     """Draws the controls of one record in the order of the record, those inside another under its name."""
     layout.use_property_split = True
-    for name, group in groupby(rows, key=lambda row: row[0][0]):
+    for name, group in groupby(rows, key=lambda held: held[0][0]):
         title, within = label(name) if isinstance(name, str) else str(name + 1), tuple((steps[1:], control) for steps, control in group)
         match within:
             case (((), control),):
-                key = f"{place.partition('.')[0]}.{control.path}"
-                if key in material:
-                    layout.prop(material, f'["{key}"]', text=title, translate=False)
-                else:
-                    layout.label(text=f"{title} follows a field", translate=False)
+                row(layout, title, control)
             case _:
                 header, body = layout.panel(f"{place}.{name}", default_closed=True)
                 header.label(text=title, translate=False)
                 if body is not None:
-                    _controls(body, material, f"{place}.{name}", within)
+                    _controls(body, row, f"{place}.{name}", within)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["DesignRows", "HeldDesign", "add_material_stage", "bake_material_design", "export_material_textures", "open_material_design", "remove_material_stage", "save_material_design"]
+__all__ = [
+    "DesignRows",
+    "HeldDesign",
+    "add_material_stage",
+    "bake_material_design",
+    "export_material_textures",
+    "open_material_design",
+    "remove_material_stage",
+    "save_material_design",
+    "settle_material_control",
+    "vary_material_control",
+]

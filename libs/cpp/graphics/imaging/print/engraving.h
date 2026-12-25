@@ -37,15 +37,22 @@ static inline auto engraving_relief(const float2 point, const Engraving settings
     return settings.bend != 0.0F && settings.relief != 0U ? relief() : float2(0.0F);
 }
 
+struct Engraved_lines {
+    float onset;
+    float full;
+    float width;
+
+    auto operator()(const float across, const float pixel, const float shade) const -> float { return shading::strip_coverage(across, pixel, width * metal::smoothstep(onset, full, shade)); }
+};
+
 static inline auto engraved(const float4 color, const float2 point, const float2 relief, const float pixel, const float4 ink, const float4 paper, const Engraving record) -> float4 {
-    constexpr float3 hatched(0.0F, 0.92F, 0.85F);
-    constexpr float3 crosshatched(0.4F, 1.0F, 0.75F);
+    constexpr Engraved_lines first{.onset = 0.0F, .full = 0.92F, .width = 0.85F};
+    constexpr Engraved_lines crossing{.onset = 0.4F, .full = 1.0F, .width = 0.75F};
     const float shade = 1.0F - metal::saturate(straight_luma(color));
-    const auto uninked = [&](const float angle, const float3 tones) {
+    const auto uninked = [&](const float angle, const Engraved_lines lines) {
         const float2 normal = bearing(angle) / record.spacing;
-        const float width = metal::smoothstep(tones.x, tones.y, shade) * tones.z;
-        return 1.0F - shading::strip_coverage(metal::dot(normal, point + relief * record.bend), pixel * metal::dot(metal::abs(normal), float2(1.0F)), width);
+        return 1.0F - lines(metal::dot(normal, point + relief * record.bend), pixel * metal::dot(metal::abs(normal), float2(1.0F)), shade);
     };
-    return metal::mix(paper, ink, 1.0F - uninked(record.angles.x, hatched) * uninked(record.angles.y, crosshatched)) * color.a;
+    return metal::mix(paper, ink, 1.0F - uninked(record.angles.x, first) * uninked(record.angles.y, crossing)) * color.a;
 }
 #endif

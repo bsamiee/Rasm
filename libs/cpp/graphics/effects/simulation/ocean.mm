@@ -35,7 +35,7 @@ auto transform(const char* kernel, id<MTLTexture> output, id<MTLTexture> input) 
     const auto lanes = side / ocean_radix;
     const auto lines = std::clamp(lanes_in_group / lanes, 1UZ, side);
     return {
-        .kernel = {kernel, {{ocean_constant_side, static_cast<std::uint32_t>(side)}}},
+        .kernel = {.name = kernel, .constants = {{.index = ocean_constant_side, .value = static_cast<std::uint32_t>(side)}}},
         .grid = {lanes, side, output.arrayLength},
         .textures = {output, input},
         .group = MTLSize{lanes, lines, 1U},
@@ -78,9 +78,9 @@ auto simulation_ocean_advance(simulation_ocean* ocean, double time, float choppi
             const auto whole = static_cast<float>(time);
             const ocean_motion motion{.sizes = ocean->sea.sizes, .time = {whole, static_cast<float>(time - static_cast<double>(whole))}, .choppiness = choppiness};
             auto rows = transform("ocean_rows", ocean->rows, ocean->spectrum);
-            rows.arguments = {{0U, bytes(motion)}};
+            rows.arguments = {{.slot = 0U, .value = bytes(motion)}};
             std::vector<Pass> passes{};
-            ocean->drawn ? void() : passes.push_back({.kernel = {"ocean_spectrum"}, .grid = over(ocean->spectrum), .textures = {ocean->spectrum}, .arguments = {{0U, bytes(ocean->sea)}}});
+            ocean->drawn ? void() : passes.push_back({.kernel = {.name = "ocean_spectrum"}, .grid = over(ocean->spectrum), .textures = {ocean->spectrum}, .arguments = {{.slot = 0U, .value = bytes(ocean->sea)}}});
             passes.append_range(std::array{rows, transform("ocean_columns", ocean->waves, ocean->rows)});
             const auto foaming = [&] {
                 const auto elapsed = ocean->foamed.transform([&](double before) { return time - before; });
@@ -90,7 +90,7 @@ auto simulation_ocean_advance(simulation_ocean* ocean, double time, float choppi
                     .displacement = {foam->drift.x * passed, foam->drift.y * passed},
                     .breaking = foam->breaking,
                     .retention = kept ? std::exp2(-passed / foam->half_life) : 0.0F};
-                return Pass{.kernel = {"ocean_foam"}, .grid = over(ocean->foam[1]), .textures = {ocean->foam[1], ocean->waves, ocean->foam[0]}, .arguments = {{0U, bytes(crests)}}};
+                return Pass{.kernel = {.name = "ocean_foam"}, .grid = over(ocean->foam[1]), .textures = {ocean->foam[1], ocean->waves, ocean->foam[0]}, .arguments = {{.slot = 0U, .value = bytes(crests)}}};
             };
             foam != nullptr ? passes.push_back(foaming()) : void();
             auto schedule = ocean->library.schedule();

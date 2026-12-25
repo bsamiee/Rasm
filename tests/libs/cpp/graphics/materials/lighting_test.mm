@@ -177,7 +177,7 @@ TEST_CASE("A body that absorbs nothing vanishes in uniform light, whatever it is
 
 TEST_CASE("A slope that falls to the right turns its light side to a lamp on the right", "[gpu][materials][lighting]") {
     const Bench bench;
-    const metal_light lamp{.picture = {}, .shape = metal_light_shape_distant, .focus = 0, .center = {1, 0, 1}, .angular_radius = 0.02F, .across = {}, .reserved = 0, .up = {}, .reserved_up = 0, .radiance = {1, 1, 1}, .reserved_radiance = 0};
+    const metal_light lamp{.shape = metal_light_shape_distant, .center = {1, 0, 1}, .angular_radius = 0.02F, .radiance = {1, 1, 1}};
     const auto room = bench.studio({.lights = &lamp, .light_count = 1, .backdrop = {.horizon_width = 0.1F, .softbox_width = 0.1F}});
     const auto lit = [&](float across, float down) {
         auto texel = changed([](auto& surface) { surface.specular.w = 0; });
@@ -195,9 +195,7 @@ TEST_CASE("A softbox over a matte plane gives the light its size, distance and r
     constexpr float half = 0.5F;
     constexpr float distance = 1.25F;
     constexpr float radiance = 3;
-    const metal_light softbox{
-        .picture = {}, .shape = metal_light_shape_rectangle, .focus = 0, .center = {0, 0, distance}, .angular_radius = 0, .across = {half, 0, 0}, .reserved = 0, .up = {0, -half, 0}, .reserved_up = 0, .radiance = {radiance, radiance, radiance}, .reserved_radiance = 0
-    };
+    const metal_light softbox{.shape = metal_light_shape_rectangle, .center = {0, 0, distance}, .across = {half, 0, 0}, .up = {0, -half, 0}, .radiance = {radiance, radiance, radiance}};
     const auto room = bench.studio({.lights = &softbox, .light_count = 1, .backdrop = {.horizon_width = 0.1F, .softbox_width = 0.1F}});
     const auto matte = changed([](auto& surface) { surface.specular.w = 0; });
     const auto seen = bench.lit({shape_of(material_form_plane, matte, 1)}, room, shot_from(simd_float3{0, 0, 1}, 0.01F, 256));

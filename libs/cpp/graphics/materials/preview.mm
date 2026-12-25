@@ -154,11 +154,15 @@ auto handed(const material_error* _Nullable* _Nullable error, Made* _Nullable* _
 
 auto lit_by(material_library& library, const material_lighting& lighting) -> Outcome<material_studio> {
     const auto lights = viewed(lighting.lights, lighting.light_count);
-    const auto pictures = viewed(lighting.pictures, lighting.light_count) | std::views::transform(borrowed) | std::ranges::to<std::vector>();
+    const auto textures = viewed(lighting.textures, lighting.textures != nullptr ? lighting.light_count : 0U);
     const auto placed = [&](std::size_t index) {
         const auto scaled = [&](packed_float3 value) { return stored(lighting.size * loaded(value)); };
         auto light = lights[index];
-        light.picture = {pictures.empty() ? 0U : handle(pictures[index])};
+        const auto images = textures.empty() ? material_light_textures{} : textures[index];
+        light.picture = {handle(borrowed(images.picture))};
+        light.profile = {handle(borrowed(images.profile))};
+        light.mask = {handle(borrowed(images.mask))};
+        light.mask_distance *= lighting.size;
         light.center = light.shape == metal_light_shape_distant ? light.center : scaled(light.center);
         light.across = scaled(light.across);
         light.up = scaled(light.up);
@@ -182,7 +186,10 @@ auto lit_by(material_library& library, const material_lighting& lighting) -> Out
         };
         const auto table = std::views::indices(lights.size()) | std::views::transform(placed) | std::ranges::to<std::vector>();
         auto reached = std::vector<id<MTLAllocation>>{radiance, filtered};
-        reached.append_range(pictures | std::views::filter([](id<MTLTexture> _Nullable picture) static { return picture != nil; }));
+        std::ranges::for_each(textures, [&](const material_light_textures& images) {
+            const std::array held{borrowed(images.picture), borrowed(images.profile), borrowed(images.mask)};
+            reached.append_range(held | std::views::filter([](id<MTLTexture> _Nullable image) static { return image != nil; }));
+        });
         Schedule schedule{*library.machine, library.queue};
         return schedule.run(seen)
             .and_then([&] { return schedule.run(halved); })
@@ -429,7 +436,7 @@ auto lighted(material_scene& scene, const material_studio& studio, Schedule& sch
     const auto steps = scene.scatters ? 2U * surfaces + std::min(shot.scatterings, std::uint32_t{material_most_scatterings}) : surfaces;
     const auto rounds = pieces(steps, material_path_steps);
     const auto strips = pieces(size.height, rows);
-    const auto length = sizeof(material_path) * size.width * rows;
+    const auto length = sizeof(material_path) * (rounds > 1U ? size.width * rows : 1U);
     const auto traced = [&](std::size_t index) {
         const auto round = index % rounds;
         const auto sample = index / rounds % shot.samples;

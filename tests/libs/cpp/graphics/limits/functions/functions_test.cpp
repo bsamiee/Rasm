@@ -3,11 +3,13 @@
 #include <catch2/generators/catch_generators_range.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <numeric>
 #include <random>
 #include <ranges>
 #include <span>
@@ -22,16 +24,21 @@ constexpr float infinity = std::numeric_limits<float>::infinity();
 constexpr float nothing = std::numeric_limits<float>::quiet_NaN();
 constexpr auto last_count = std::numeric_limits<std::uint32_t>::max();
 constexpr std::size_t roughness = 16;
-constexpr std::size_t ior = 17;
 constexpr std::size_t specular_weight = 15;
+constexpr std::size_t haze = 20;
+constexpr std::size_t haze_spread = 21;
+constexpr std::array indices_of_refraction{17UZ, 49UZ, 61UZ};
+constexpr std::array moments{18UZ, 19UZ, 50UZ, 51UZ};
 
 auto surface(const std::uint32_t seed) -> functions::Surface {
     std::minstd_rand draws{seed};
     const auto drawn = [&](const float least, const float most) { return std::uniform_real_distribution<float>{least, most}(draws); };
-    auto held = functions::dielectric();
-    std::ranges::for_each(std::views::iota(0UZ, 4UZ), [&](const std::size_t lane) { held.lanes[lane] = drawn(0.05F, 1.0F); });
-    held.lanes[roughness] = drawn(0.05F, 1.0F);
-    held.lanes[ior] = drawn(1.2F, 2.5F);
+    functions::Surface held{};
+    std::ranges::generate(held.lanes, [&] { return drawn(0.05F, 1.0F); });
+    std::ranges::for_each(indices_of_refraction, [&](const std::size_t lane) { held.lanes[lane] = drawn(1.2F, 2.5F); });
+    std::ranges::for_each(moments, [&](const std::size_t lane) { held.lanes[lane] = drawn(-0.6F, 0.6F); });
+    held.lanes[roughness] = drawn(0.05F, 0.7F);
+    held.lanes[haze_spread] = drawn(0.1F, 1.0F);
     return held;
 }
 
@@ -74,13 +81,13 @@ TEST_CASE("a detail within the limit runs one octave more than its whole part", 
 
 TEST_CASE("mixing a surface with itself at any share gives that surface back", "[limits]") {
     const auto share = GENERATE(0.0F, 0.3F, 0.5F, 1.0F);
-    const auto one = surface(GENERATE(range(1U, 9U)));
+    const auto one = surface(GENERATE(range(1U, 65U)));
     CAPTURE(share);
     CHECK(farthest(functions::mixed(one, one, share), one) < 1e-3F);
 }
 
 TEST_CASE("a share of none or all gives one side back, whatever the other holds", "[limits]") {
-    const auto seed = GENERATE(range(1U, 9U));
+    const auto seed = GENERATE(range(1U, 65U));
     const auto one = surface(seed);
     const auto other = surface(seed + 100U);
     CHECK(farthest(functions::mixed(one, other, 0.0F), one) < 1e-3F);
@@ -93,8 +100,25 @@ TEST_CASE("a mixture is never smoother than the smoother of its sides", "[limits
     const auto seed = GENERATE(range(1U, 9U));
     auto one = surface(seed);
     auto other = surface(seed + 100U);
+    one.lanes[haze] = 0.0F;
+    other.lanes[haze] = 0.0F;
     one.lanes[specular_weight] = (dark & 1) != 0 ? 0.0F : 1.0F;
     other.lanes[specular_weight] = (dark & 2) != 0 ? 0.0F : 1.0F;
     CAPTURE(dark, share, one.lanes[roughness], other.lanes[roughness]);
     CHECK(functions::mixed(one, other, share).lanes[roughness] >= std::min(one.lanes[roughness], other.lanes[roughness]) - 1e-3F);
+}
+
+TEST_CASE("a tilted texel keeps facing out of its plane and stands on both of its edges, whichever hand their frame is", "[limits]") {
+    const auto hand = GENERATE(1.0F, -1.0F);
+    const auto [right, rise] = GENERATE(table<float, float>({{0.0F, 0.0F}, {0.6F, -0.2F}, {-3.0F, 5.0F}, {1e-4F, 0.0F}}));
+    const functions::Plane plane{.across = {0.8F, 0.0F, -0.6F}, .down = {0.0F, -hand, 0.0F}, .outward = {0.6F, 0.0F, 0.8F}};
+    const auto along = [](const std::array<float, 3>& left, const std::array<float, 3>& other) { return std::inner_product(left.begin(), left.end(), other.begin(), 0.0F); };
+    const auto climbed = [&](const std::array<float, 3>& edge, const float slope) {
+        return std::array{edge[0] + slope * plane.outward[0], edge[1] + slope * plane.outward[1], edge[2] + slope * plane.outward[2]};
+    };
+    const auto normal = functions::tilted(plane, {right, rise});
+    CAPTURE(hand, right, rise, normal);
+    CHECK(along(normal, plane.outward) > 0.0F);
+    CHECK(std::abs(along(normal, climbed(plane.across, right))) < 1e-5F);
+    CHECK(std::abs(along(normal, climbed(plane.down, rise))) < 1e-5F);
 }

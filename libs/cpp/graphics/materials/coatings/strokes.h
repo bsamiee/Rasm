@@ -1,10 +1,7 @@
 #pragma once
 
 #include "../stage.h"
-#include "../structure/fractures.h"
-#include "../structure/relief.h"
 #include "../structure/strands.h"
-#include "../weathering/fronts.h"
 #include "../../shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -33,6 +30,10 @@ typedef struct ROLE(finish, 0.5F) material_strokes {
 } material_strokes;
 
 #ifdef __METAL_VERSION__
+
+#include "../structure/fractures.h"
+#include "../structure/relief.h"
+#include "../weathering/fronts.h"
 
 struct Stroked {
     Dual<2> rise = 0.0F;

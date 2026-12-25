@@ -5,12 +5,12 @@
 #include "../../shading/primitives.h"
 #include "../../shading/transport.h"
 #ifdef __METAL_VERSION__
-#include "../../shading/medium.h"
-#include "../../shading/projections.h"
-#include "sky.h"
 #include "../../shading/fields.h"
 #include "../../shading/gradient_noise.h"
+#include "../../shading/medium.h"
 #include "../../shading/procedural.h"
+#include "../../shading/projections.h"
+#include "sky.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -156,8 +156,10 @@ constexpr constant Stride_law cloud_strides{.clear = 0.28F, .inside = 0.35F, .ed
 constexpr constant metal_medium_droplets cloud_drops{.diameter = 20.0e-6F, .content = 1.0F, .liquid_density = 1000.0F, .liquid_ior = 1.333F, .liquid_absorption = {0.264F, 0.0565F, 0.0101F}};
 constexpr constant Lobe_family cloud_lobes{.least_radius = 0.45F, .most_radius = 0.85F, .datum = 0.25F};
 constexpr constant Updraft_family cloud_updrafts{
-    .least_place = 0.25F, .place_range = 0.5F, .least_group_share = 0.05F, .least_radius = 0.55F, .crown = 0.6F, .widest = 0.8F, .shortest = 0.3F, .joint = 0.3F};
-constexpr constant Mixing_law cloud_mixing{.patch_size = 1.7F,
+    .least_place = 0.25F, .place_range = 0.5F, .least_group_share = 0.05F, .least_radius = 0.55F, .crown = 0.6F, .widest = 0.8F, .shortest = 0.3F, .joint = 0.3F
+};
+constexpr constant Mixing_law cloud_mixing{
+    .patch_size = 1.7F,
     .draw_reach = 3.0F,
     .calm = 0.5F,
     .detached = 0.30F,
@@ -169,7 +171,8 @@ constexpr constant Mixing_law cloud_mixing{.patch_size = 1.7F,
     .torn_depth = 2.5F,
     .clear_depth = 1.6F,
     .dense_depth = 3.0F,
-    .ragged = 0.6F};
+    .ragged = 0.6F
+};
 constexpr constant Refinement_law cloud_refinement{.flattening = 0.5F, .gain = 0.4F, .crispness = 0.5F, .pixel_edge = 0.7F};
 constexpr constant metal::float3x3 cloud_octave_turn(float3(0.80F, 0.36F, -0.48F), float3(0.0F, 0.80F, 0.60F), float3(0.60F, -0.48F, 0.64F));
 
@@ -293,9 +296,7 @@ inline auto metal_cloud_parameters::operator()(const float3 point, const float w
     const float outside = updraft.distance - cloud_reach(cloud);
 
     const auto formed = [&] {
-        const auto patch = [&] {
-            return metal::smoothstep(-1.0F, 1.0F, wave(Cloud_stream::patches, law.patch_size * turbulence) + law.draw_reach * signed_draw(mixing) + updraft.weakness - 0.5F);
-        };
+        const auto patch = [&] { return metal::smoothstep(-1.0F, 1.0F, wave(Cloud_stream::patches, law.patch_size * turbulence) + law.draw_reach * signed_draw(mixing) + updraft.weakness - 0.5F); };
         const float mixed = metal::max(mixing > 0.0F ? patch() : 0.0F, metal::smoothstep(law.detached, law.torn, updraft.distance / (turbulence * protrusion)));
         const float refined = refinement * metal::saturate((point.y - updraft.base) / growth);
         const float layer = metal::max(interface * (1.0F - cloud_refinement.crispness * refined), cloud_refinement.pixel_edge * width) + mixed * mixing_depth;

@@ -126,9 +126,11 @@ static inline auto field_offset(const float2 centered, const float2 extent) -> f
                area = iris_area(pupil.iris),
                outline = iris_outline(pupil.iris),
                weights = iris_weights(pupil.iris, 0.0F),
-               passed = iris_cat_eye(pupil.iris, pupil.barrel * (turn * field))](const float2 offset, const float4 radii, const float side = 1.0F, const float softness = 0.0F)
+               passed = iris_cat_eye(pupil.iris, pupil.barrel * (turn * field)),
+               behind = pupil.channels(),
+               before = pupil.channels(-1.0F)](const float2 offset, const float4 radii, const float side = 1.0F, const float softness = 0.0F)
                __attribute__((always_inline)) -> float4 {
-        const float4 channels = pupil.channels(side);
+        const float4 channels = side < 0.0F ? before : behind;
         const float4 seen = radii * channels;
         const float4 covered = area * seen * seen;
         const float aberration = pupil.aberration(side);
@@ -143,8 +145,11 @@ static inline auto field_offset(const float2 centered, const float2 extent) -> f
             const float ramp = softness + (round ? 1.0F : across.x + across.y);
             const float4 color = weights(shape, seen.rgb, ramp);
             const float4 open = float4(color.rgb, metal::all(radii.rgb == radii.a) ? color.a : weights(shape, radii.a * channels.rgb, ramp).a);
-            const float4 clipped = pupil.barrel > 0.0F ? passed(at, seen) : float4(1.0F);
-            return open * clipped * spherical_density(safe_div(float4(shape.x), seen), aberration) / metal::max(covered, 1.0F);
+            const auto gathered = [&]() __attribute__((always_inline)) {
+                const float4 clipped = pupil.barrel > 0.0F ? passed(at, seen) : float4(1.0F);
+                return open * clipped * spherical_density(safe_div(float4(shape.x), seen), aberration) / metal::max(covered, 1.0F);
+            };
+            return metal::any(open > 0.0F) ? gathered() : open;
         };
         return metal::all(offset == 0.0F) ? middle() : around();
     };

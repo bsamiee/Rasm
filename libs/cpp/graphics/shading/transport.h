@@ -102,7 +102,9 @@ struct Segment {
 
     auto attenuated(const float3 rate = float3(1.0F)) const -> float3 { return width * metal::exp(-rate * before) * survival_integral(rate * depth); }
 
-    auto within(const float share) const -> Segment { return {.first = metal::fma(share, width, first), .place = metal::fma(share, width, first), .before = metal::fma(depth, share, before), .draw = draw}; }
+    auto within(const float share) const -> Segment {
+        return {.first = metal::fma(share, width, first), .place = metal::fma(share, width, first), .before = metal::fma(depth, share, before), .draw = draw};
+    }
 };
 
 struct Transported {
@@ -191,7 +193,8 @@ static inline auto surface_distance(const metal_depth_view view, const Ray sight
 static inline auto step_edge(const float share, const float growth, const float focus = 0.0F) -> float {
     const float away = share - focus;
     const float side = metal::max(away < 0.0F ? focus : 1.0F - focus, FLT_MIN);
-    return focus + metal::copysign(side * metal::powr(metal::abs(away) / side, growth), away);
+    const float ratio = metal::abs(away) / side;
+    return focus + metal::copysign(side * (growth == 2.0F ? ratio * ratio : metal::powr(ratio, growth)), away);
 }
 
 // --- [ATTENUATION]
@@ -278,10 +281,11 @@ static inline auto scattered_toward(
     const auto carried = [&](const float3 rate) { return metal::exp(-rate * depths.toward) * segment.attenuated(rate); };
     const float3 direct = carried(float3(1.0F));
     const float3 asymmetry = metal::max(phase.asymmetry(), 0.0F);
-    const metal::float2x3 spread = fold(steps, metal::float2x3(direct, direct * phase(cosine)), [&](const uint octave, const metal::float2x3 held) {
-        const float3 rate = metal::powr(diffusion.transport, float3(float(octave + 1U) / float(steps.count)));
+    const float3 ratio = metal::powr(diffusion.transport, float3(1.0F / float(metal::max(steps.count, 1U))));
+    const metal::float3x3 spread = fold(steps, metal::float3x3(direct, direct * phase(cosine), float3(1.0F)), [&](const uint, const metal::float3x3 held) {
+        const float3 rate = held[2] * ratio;
         const float3 passed = carried(rate);
-        return metal::float2x3(passed, held[1] + (passed - held[0]) * draine(cosine, metal::powr(asymmetry, 1.0F / rate), 0.0F));
+        return metal::float3x3(passed, held[1] + (passed - held[0]) * draine(cosine, metal::powr(asymmetry, 1.0F / rate), 0.0F), rate);
     });
     const auto diffused = [&] { return isotropic_phase * diffusion.redirected * segment.attenuated(diffusion.transport) * glow(); };
     return depths.visible > 0.0F ? depths.visible * (spread[1] + (octaves > 0U ? diffused() : float3(0.0F))) : float3(0.0F);
@@ -357,7 +361,8 @@ template <typename Phase, typename Light, typename Sunward, typename Skyward>
 static inline auto daylit(const Ray view, const Phase phase, const uint octaves, const Light light, const Sunward sunward, const Skyward skyward) {
     return [=](const Medium medium, const Segment segment) {
         const Daylight here = light(view.origin + view.direction * segment.place);
-        return combined(distant_scattering(here.sun, phase, octaves, view.origin, view.direction, sunward), dome_scattering(here.dome, here.up, phase, view.origin, view.direction, skyward))(medium, segment);
+        return combined(distant_scattering(here.sun, phase, octaves, view.origin, view.direction, sunward), dome_scattering(here.dome, here.up, phase, view.origin, view.direction, skyward))(
+            medium, segment);
     };
 }
 
@@ -365,14 +370,18 @@ static inline auto daylit(const Ray view, const Phase phase, const uint octaves,
 
 template <uint Most, typename State, typename Step, typename... Continue>
 static inline auto marched(const Ray_path path, const Steps<Most> steps, const float growth, const float offset, const State initial, const Step step, const Continue... continuing) -> State {
-    const float length = path.length();
-    const auto edge = [&](const uint index) { return length * step_edge(float(index) / float(steps.count), growth, path.focus); };
-    const auto taken = [&](const uint index, const State held) {
-        const float start = edge(index);
-        const float width = edge(index + 1U) - start;
-        return step(index, held, path.at(start), path.at(metal::fma(width, offset, start)), width);
+    struct Reached {
+        State held;
+        float edge;
     };
-    return fold(length > 0.0F ? steps : Steps<Most>(0U), initial, taken, continuing...);
+
+    const float length = path.length();
+    const auto taken = [&](const uint index, const Reached at) {
+        const float next = length * step_edge(float(index + 1U) / float(steps.count), growth, path.focus);
+        const float width = next - at.edge;
+        return Reached{step(index, at.held, path.at(at.edge), path.at(metal::fma(width, offset, at.edge)), width), next};
+    };
+    return fold(length > 0.0F ? steps : Steps<Most>(0U), Reached{initial, 0.0F}, taken, [&](const Reached at) { return (... && continuing(at.held)); }).held;
 }
 
 template <uint Most, typename Media>

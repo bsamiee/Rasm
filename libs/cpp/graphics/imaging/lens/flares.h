@@ -115,6 +115,44 @@ static_assert(__builtin_offsetof(Anchor_parameters, target) == 152U && __builtin
 static_assert(__builtin_offsetof(Flare_layer, lens) == 8U && __builtin_offsetof(Flare_layer, spectra) == 488U && __builtin_offsetof(Flare_layer, hotspot_gain) == 548U);
 static_assert(__builtin_offsetof(Ray_march, reach) == 192U && __builtin_offsetof(Ray_march, gain) == 200U && __builtin_offsetof(Ray_march, density) == 212U);
 
+// --- [LENSES]
+
+PRESET metal_film_layer lens_coating_magnesium_fluoride = {.thickness = 0.1F, .index = 1.38F, .dispersion = 1.0F / 106.0F};
+
+PRESET Lens_ghosts lens_double_gauss = {
+    .faces = {
+        {.curvature = 1.0F / 0.054153F, .thickness = 0.008747F, .index = 1.60738F, .dispersion = 1.0F / 56.65F, .extent = 0.029225F, .coating = lens_coating_magnesium_fluoride},
+        {.curvature = 1.0F / 0.152522F, .thickness = 0.0005F, .index = 1.0F, .extent = 0.028141F, .coating = lens_coating_magnesium_fluoride},
+        {.curvature = 1.0F / 0.035951F, .thickness = 0.014F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.024296F, .coating = lens_coating_magnesium_fluoride},
+        {.thickness = 0.003777F, .index = 1.60342F, .dispersion = 1.0F / 38.03F, .extent = 0.021297F, .coating = {.index = 1.0F}},
+        {.curvature = 1.0F / 0.02227F, .thickness = 0.014253F, .index = 1.0F, .extent = 0.014919F, .coating = lens_coating_magnesium_fluoride},
+        {.thickness = 0.012428F, .index = 1.0F, .extent = 0.010229F, .coating = {.index = 1.0F}, .blades = 1U},
+        {.curvature = 1.0F / -0.025685F, .thickness = 0.003777F, .index = 1.60342F, .dispersion = 1.0F / 38.03F, .extent = 0.013188F, .coating = lens_coating_magnesium_fluoride},
+        {.thickness = 0.010834F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.016468F, .coating = {.index = 1.0F}},
+        {.curvature = 1.0F / -0.03698F, .thickness = 0.0005F, .index = 1.0F, .extent = 0.01893F, .coating = lens_coating_magnesium_fluoride},
+        {.curvature = 1.0F / 0.196417F, .thickness = 0.006858F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.021311F, .coating = lens_coating_magnesium_fluoride},
+        {.curvature = 1.0F / -0.067148F, .thickness = 0.057315F, .index = 1.0F, .extent = 0.021646F, .coating = lens_coating_magnesium_fluoride}
+    },
+    .count = 11U
+};
+
+PRESET Lens_focus lens_focus_double_gauss = {.focal_length = 0.0995F, .f_number = 5.0F, .sensor_height = 0.0496F, .distance = 1.0E+9F};
+
+PRESET Lens_ghosts lens_triplet = {
+    .faces = {
+        {.curvature = 1.0F / 0.02201359F, .thickness = 0.00325896F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.0095F, .coating = lens_coating_magnesium_fluoride},
+        {.curvature = 1.0F / -0.43576044F, .thickness = 0.00600755F, .index = 1.0F, .extent = 0.0095F, .coating = lens_coating_magnesium_fluoride},
+        {.curvature = 1.0F / -0.02221328F, .thickness = 0.00099997F, .index = 1.62004F, .dispersion = 1.0F / 36.37F, .extent = 0.005F, .coating = lens_coating_magnesium_fluoride},
+        {.curvature = 1.0F / 0.02029192F, .index = 1.0F, .extent = 0.005F, .coating = lens_coating_magnesium_fluoride},
+        {.thickness = 0.00475041F, .index = 1.0F, .extent = 0.005F, .coating = {.index = 1.0F}, .blades = 1U},
+        {.curvature = 1.0F / 0.0796836F, .thickness = 0.00295208F, .index = 1.62041F, .dispersion = 1.0F / 60.32F, .extent = 0.0075F, .coating = lens_coating_magnesium_fluoride},
+        {.curvature = 1.0F / -0.01839533F, .thickness = 0.04220778F, .index = 1.0F, .extent = 0.0075F, .coating = lens_coating_magnesium_fluoride}
+    },
+    .count = 7U
+};
+
+PRESET Lens_focus lens_focus_triplet = {.focal_length = 0.05F, .f_number = 5.0F, .sensor_height = 0.024F, .distance = 1.0E+9F};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__

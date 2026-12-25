@@ -47,11 +47,9 @@ internal static class ColorMatching {
             Parameters record = Parameters.Of(new Color_match_round {
                 round = (uint)round, seed = match.Seed, adaptation = match.Adaptation, span = match.Span, clipping = match.Clipping,
             });
-            return from measured in scope.Dispatch(record.Called("color_match_curve", 2L * 96L * 96L / 256L) with {
+            return scope.Dispatch(record.Called("color_match_curve", 2L * 96L * 96L / 256L) with {
                        GroupLimit = Some(new MTLSize(nint.MaxValue, 1, 1)), Block = (256, 1),
-                   }, curve, [source, reference, held])
-                   from moved in scope.Dispatch(record.Called("color_match_displaced"), next, [held, curve])
-                   select moved;
+                   }, curve, [source, reference, held]).Bind(_ => scope.Dispatch(record.Called("color_match_displaced"), next, [held, curve]));
         }
     }
 }

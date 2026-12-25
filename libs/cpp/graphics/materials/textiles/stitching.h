@@ -73,7 +73,16 @@ inline auto material_embroidery::operator()(const Surface_state held) const -> S
             const float2 nudge(0.25F * cell, 0.0F);
             const float climb = (padded(center + nudge) - padded(center - nudge)) / (2.0F * nudge.x);
             const Stitch lay = stitched(local.x + stagger * row * stitch, stitch, 1.0F, yarn.diameter);
-            const Yarn_section section = yarn_section(yarn, {.along = local.x, .offset = float2(0.0F, local.y - center.y), .heading = turn[0], .lift = padded(center) + lay.height, .climb = climb + lay.climb, .flatness = 1.0F - compression, .radius = 0.5F * yarn.diameter, .key = key}, pixel);
+            const Yarn_section section = yarn_section(yarn,
+                {.along = local.x,
+                    .offset = float2(0.0F, local.y - center.y),
+                    .heading = turn[0],
+                    .lift = padded(center) + lay.height,
+                    .climb = climb + lay.climb,
+                    .flatness = 1.0F - compression,
+                    .radius = 0.5F * yarn.diameter,
+                    .key = key},
+                pixel);
             return with<&Yarn_section::cover>(section, section.cover * metal::smoothstep(edge - pixel / cell, edge + pixel / cell, drawn(center)));
         };
         const metal::array<Yarn_section, 2> sections{{sewn(0U), sewn(1U)}};
@@ -113,7 +122,16 @@ inline auto material_quilting::operator()(const Surface_state held) const -> Sur
         const float2 local = point * turn;
         const float seam = metal::round(local.y / pitch[index]);
         const Stitch lay = stitched(local.x, stitch, covering, yarn.diameter);
-        const Yarn_section section = yarn_section(yarn, {.along = local.x, .offset = float2(0.0F, local.y - seam * pitch[index]), .heading = turn[0], .lift = lay.height, .climb = lay.climb, .flatness = 1.0F - compression, .radius = 0.5F * yarn.diameter, .key = pcg(uint3(as_type<uint>(int(seam)), seed, index)).x}, pixel);
+        const Yarn_section section = yarn_section(yarn,
+            {.along = local.x,
+                .offset = float2(0.0F, local.y - seam * pitch[index]),
+                .heading = turn[0],
+                .lift = lay.height,
+                .climb = lay.climb,
+                .flatness = 1.0F - compression,
+                .radius = 0.5F * yarn.diameter,
+                .key = pcg(uint3(as_type<uint>(int(seam)), seed, index)).x},
+            pixel);
         return with<&Yarn_section::cover>(section, section.cover * lay.shown);
     };
     const auto near = [&](const float2 point, const float pixel) {

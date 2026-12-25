@@ -203,8 +203,7 @@ static inline auto shaded(const shader_glyph_solid record, const Glyph_site site
 
     const float pixel = site.pixel;
     const Illumination light{record.room, static_cast<const device shader_finish_light*>(items)};
-    const float3 facing = diffused(light, float3(0.0F, 0.0F, 1.0F));
-    const auto toned = [&](const float3 color, const float3 normal) { return color * safe_div(diffused(light, normal), facing, float3(1.0F)); };
+    const auto toned = [&](const float3 color, const float3 normal) { return color * safe_div(diffused(light, normal), diffused(light, float3(0.0F, 0.0F, 1.0F)), float3(1.0F)); };
     const float depth = metal::length(record.extrusion);
     const auto walled = [&] {
         const float2 toward = record.extrusion / depth;
@@ -222,11 +221,17 @@ static inline auto shaded(const shader_glyph_solid record, const Glyph_site site
     };
     const auto faced = [&] {
         const auto raised = [&] {
-            const Glass_form form = beveled({site.distance, site.field.slope(site.at, pixel)}, record.bevel, record.height, pixel);
-            const float3 normal = form.surface.normal;
+            const Field_contour contour{site.distance, site.field.slope(site.at, pixel)};
+            const Glass_form form = beveled(contour, record.bevel, record.height, pixel);
+            const auto cut = [&] {
+                const Color_ramp profile{reinterpret_cast<const device float*>(light.lamps + record.room.lamps), record.profile};
+                const auto level = [&](const float shift) { return profile((shift * pixel - contour.distance) / record.bevel).x; };
+                return safe_normalize(float3(record.height * (level(0.5F) - level(-0.5F)) / pixel * contour.slope, 1.0F));
+            };
+            const float3 normal = record.profile > 0U ? cut() : form.surface.normal;
             return toned(record.face.rgb, normal) + light.reflected(normal, record.refractive_index, form.slope_variance);
         };
-        const bool solid = record.height > 0.0F && record.bevel > 0.0F;
+        const bool solid = record.height != 0.0F && record.bevel > 0.0F;
         return premultiply(float4(solid ? raised() : record.face.rgb, record.face.a), field_coverage(site.distance, pixel));
     };
     const float shade = record.shadow_feather > 0.0F ? sdf_analytic_shadow(site.field(site.at - record.shadow_offset), record.shadow_feather) : 0.0F;
@@ -302,7 +307,7 @@ static inline auto shaded(const shader_glyph_ink record, const Glyph_site site, 
         const Quadratic_arc arc{float2(curve.start), float2(curve.control), float2(curve.end)};
         const float2 low = metal::min3(arc.start, arc.control, arc.end);
         const float2 high = metal::max3(arc.start, arc.control, arc.end);
-        const Glyph_nearest wound{held.exact, held.extended, held.winding + arc.winding(at)};
+        const Glyph_nearest wound{held.exact, held.extended, held.winding + (high.x > at.x ? arc.winding(at) : 0)};
         const bool apart = metal::length_squared(metal::max(metal::max(low - at, at - high), 0.0F)) > metal::max3(held.exact.x, held.exact.y, held.exact.z);
         return apart ? wound : wound.nearer(arc, curve.channels, at);
     });
@@ -319,7 +324,7 @@ static inline auto shaded(const shader_glyph_ink record, const Glyph_site site, 
     const uint instance [[instance_id]]) -> Glyph_vertex {
     const device shader_glyph_instance& glyph = glyphs[instance];
     const float2 at = glyph.extent.xy + quad_corner(corner) * glyph.extent.zw;
-    const float4 clip = glyph.transform * float4(at, 0.0F, 1.0F);
+    const float4 clip = transform(glyph.transform) * float4(at, 0.0F, 1.0F);
     return {float4(clip.xy + drawing.step * (clip.w * glyph.rise), clip.zw), at, instance};
 }
 
@@ -330,7 +335,6 @@ static inline auto shaded(const shader_glyph_ink record, const Glyph_site site, 
     const device uint* const entries [[buffer(3)]],
     constant shader_glyph_drawing& drawing [[buffer(4)]],
     const device half4* const pixels [[buffer(5)]]) -> float4 {
-#pragma METAL fp math_mode(safe)
     const float3 place = float3(input.local * input.position.w, input.position.w);
     const float3 across = metal::dfdx(place);
     const float3 down = metal::dfdy(place);

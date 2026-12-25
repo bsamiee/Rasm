@@ -60,7 +60,7 @@ internal sealed class PipelineArchive(IMTL4Compiler compiler, IMTL4PipelineDataS
             return count == _saved || count != _compiled ? unit : Try.lift(() => {
                 _saved = count;
                 folder.Create();
-                Optional(folder.Parent).ToSeq().Bind(static parent => toSeq(parent.GetDirectories())).Filter(other => other.Name != folder.Name).Iter(static old => old.Delete(recursive: true));
+                Optional(folder.Parent).ToSeq().Bind(static parent => toSeq(parent.GetDirectories())).Filter(other => !string.Equals(other.Name, folder.Name, StringComparison.Ordinal)).Iter(static old => old.Delete(recursive: true));
                 using NSUrl location = NSUrl.FromFilename(Path.Join(folder.FullName, $"{Guid.CreateVersion7()}.metallib"));
                 return binaries.SerializeAsArchiveAndFlush(location, out _);
             }).Run().Map(static _ => unit);

@@ -14,9 +14,23 @@ namespace {
 
 constexpr constant float2 followed_coherence(0.05F, 0.4F);
 constexpr constant float stroke_overlap = 0.85F;
-constexpr constant float shortest_stroke = 0.5F;
-constexpr constant float thinnest_stroke = 0.55F;
-constexpr constant float taper_start = 0.6F;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Arc {
+    float2 origin;
+    float2 heading;
+    float curvature;
+
+    auto place(const float2 at) const -> float2 {
+        const float2 offset = at - origin;
+        const float along = metal::dot(offset, heading);
+        const float across = heading.x * offset.y - heading.y * offset.x;
+        const float bent = curvature * metal::length_squared(offset) - 2.0F * across;
+        const float turned = metal::precise::atan2(curvature * along, 1.0F - curvature * across);
+        return float2(safe_div(turned, curvature, along), bent / (1.0F + metal::sqrt(metal::max(1.0F + curvature * bent, 0.0F))));
+    }
+};
 
 }
 
@@ -52,10 +66,23 @@ constexpr constant float taper_start = 0.6F;
             const float2 origin = metal::transpose(lattice) * ((float2(cell) + 0.5F + layer.jitter * (draws.xy - 0.5F)) * pitch);
             const float2 offset = at - origin;
             const auto stroke = [&] {
-                const float2 heading = rotation(layer.angle) * (record.following > 0.0F ? followed(origin) : bearing(record.angle));
-                const float along = metal::abs(metal::dot(offset, heading)) / (reach * metal::mix(shortest_stroke, 1.0F, draws.z));
-                const float taper = 1.0F - metal::smoothstep(taper_start, 1.0F, along);
-                return field_stroke(heading.x * offset.y - heading.y * offset.x, width * taper * metal::mix(thinnest_stroke, 1.0F, draws.w), 1.0F);
+                const metal::float2x2 leaning = rotation(layer.angle);
+                const float length = metal::fma(-layer.shortening, draws.z, 1.0F) * reach;
+                const auto curved = [&] {
+                    const float2 heading = leaning * followed(origin);
+                    const auto ahead = [&](const float side) {
+                        const float2 next = leaning * followed(origin + side * 0.5F * length * heading);
+                        return next * metal::copysign(1.0F, metal::dot(next, heading));
+                    };
+                    const float2 before = ahead(-1.0F);
+                    const float2 after = ahead(1.0F);
+                    return Arc{origin, heading, (before.x * after.y - before.y * after.x) * metal::max(metal::dot(before, after), 0.0F) / length};
+                };
+                const Arc arc = record.following > 0.0F ? curved() : Arc{origin, leaning * bearing(record.angle), 0.0F};
+                const float2 place = arc.place(at);
+                const float rest = metal::saturate(1.0F - metal::abs(place.x) / length);
+                const float narrowed = metal::smoothstep(0.0F, metal::max(layer.taper, 1.0F / length), rest);
+                return field_stroke(place.y, width * narrowed * metal::fma(-layer.thinning, draws.w, 1.0F), 1.0F);
             };
             return metal::length_squared(offset) < (reach + 1.0F) * (reach + 1.0F) ? held * (1.0F - stroke()) : held;
         });

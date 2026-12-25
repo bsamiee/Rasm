@@ -21,6 +21,7 @@ struct Splat_vertex {
     float4 position [[position]];
     float2 gaussian [[center_no_perspective]];
     float4 color [[flat]];
+    float rest [[flat]];
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -52,24 +53,22 @@ static inline auto splat_ellipse(const metal::float4x4 projection, const float4 
 }
 
 static inline auto spherical_color(const device packed_half3* const coefficients, const float3 direction, const uint degree) -> float3 {
-    const auto at = [&](const uint index) { return float3(coefficients[index]); };
+    const auto at = [&](const uint index, const float weight) { return 0.5F * metal::sqrt(weight * M_1_PI_F) * float3(coefficients[index]); };
     const float x = direction.x;
     const float y = direction.y;
     const float z = direction.z;
-    const float xx = x * x;
-    const float yy = y * y;
-    const float zz = z * z;
-    const auto band_1 = [&]() { return 0.488602512F * (-y * at(1U) + z * at(2U) - x * at(3U)); };
-    const auto band_2 = [&]() {
-        return at(4U) * (1.092548431F * x * y) + at(5U) * (-1.092548431F * y * z) + at(6U) * (0.315391565F * (3.0F * zz - 1.0F))
-               + at(7U) * (-1.092548431F * x * z) + at(8U) * (0.546274215F * (xx - yy));
+    const float3 squares = direction * direction;
+    const float around = squares.x - squares.y;
+    const auto band_1 = [&] { return -y * at(1U, 3.0F) + z * at(2U, 3.0F) - x * at(3U, 3.0F); };
+    const auto band_2 = [&] {
+        return x * y * at(4U, 15.0F) - y * z * at(5U, 15.0F) + (3.0F * squares.z - 1.0F) * at(6U, 5.0F / 4.0F) - x * z * at(7U, 15.0F) + around * at(8U, 15.0F / 4.0F);
     };
-    const auto band_3 = [&]() {
-        return at(9U) * (-0.590043590F * y * (3.0F * xx - yy)) + at(10U) * (2.890611443F * x * y * z) + at(11U) * (-0.457045800F * y * (5.0F * zz - 1.0F))
-               + at(12U) * (0.373176333F * z * (5.0F * zz - 3.0F)) + at(13U) * (-0.457045800F * x * (5.0F * zz - 1.0F))
-               + at(14U) * (1.445305721F * z * (xx - yy)) + at(15U) * (-0.590043590F * x * (xx - 3.0F * yy));
+    const auto band_3 = [&] {
+        const float ringed = 5.0F * squares.z - 1.0F;
+        return -y * (3.0F * squares.x - squares.y) * at(9U, 35.0F / 8.0F) + x * y * z * at(10U, 105.0F) - y * ringed * at(11U, 21.0F / 8.0F) + z * (ringed - 2.0F) * at(12U, 7.0F / 4.0F)
+               - x * ringed * at(13U, 21.0F / 8.0F) + z * around * at(14U, 105.0F / 4.0F) - x * (squares.x - 3.0F * squares.y) * at(15U, 35.0F / 8.0F);
     };
-    return metal::max(0.0F, 0.5F + 0.282094792F * at(0U) + (degree >= 1U ? band_1() : float3(0.0F)) + (degree >= 2U ? band_2() : float3(0.0F)) + (degree >= 3U ? band_3() : float3(0.0F)));
+    return metal::max(0.0F, 0.5F + at(0U, 1.0F) + (degree >= 1U ? band_1() : float3(0.0F)) + (degree >= 2U ? band_2() : float3(0.0F)) + (degree >= 3U ? band_3() : float3(0.0F)));
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -119,16 +118,13 @@ static inline auto spherical_color(const device packed_half3* const coefficients
     const device Splat_projection* projections [[buffer(1)]],
     const device uint2* order [[buffer(2)]]) {
     const device Splat_projection& splat = projections[order[instance].y];
+    const float rest = metal::exp(-0.5F * settings.support * settings.support);
     const float2 corner = float2(float(index & 1U), float((index >> 1U) & 1U)) * 2.0F - 1.0F;
-    return {splat.clip + float4(corner.x * splat.axes.xy + corner.y * splat.axes.zw, 0.0F, 0.0F), settings.support * corner, splat.color};
+    return {splat.clip + float4(corner.x * splat.axes.xy + corner.y * splat.axes.zw, 0.0F, 0.0F), settings.support * corner, float4(splat.color.rgb, splat.color.a / (1.0F - rest)), rest};
 }
 
 [[fragment]] float4 viewport_splat_fragment(const Splat_vertex in [[stage_in]], const constant shader_splat_view& settings [[buffer(0)]]) {
     const float r2 = metal::length_squared(in.gaussian);
-    const float limit2 = settings.support * settings.support;
-    const auto shaded = [&] {
-        const float profile = metal::fast::exp(-0.5F * r2) * optical_coverage(0.5F * (limit2 - r2)) / optical_coverage(0.5F * limit2);
-        return shading::with_coverage(float4(in.color.rgb, 1.0F), in.color.a * profile);
-    };
-    return r2 < limit2 ? shaded() : float4(0.0F);
+    const auto shaded = [&] { return shading::with_coverage(float4(in.color.rgb, 1.0F), in.color.a * metal::max(metal::exp(-0.5F * r2) - in.rest, 0.0F)); };
+    return r2 < settings.support * settings.support ? shaded() : float4(0.0F);
 }

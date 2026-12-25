@@ -9,8 +9,6 @@
 
 #include "../imaging/lens/bloom.h"
 #include "../imaging/lens/flares.h"
-#include "../shading/aperture.h"
-#include "../shading/color.h"
 #include "coverage.h"
 #include "illumination.h"
 #include "../shading/parameter.h"

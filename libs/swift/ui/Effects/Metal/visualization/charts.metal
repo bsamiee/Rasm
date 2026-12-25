@@ -36,7 +36,7 @@ struct Treemap_vertex {
 };
 
 struct Series_nearest {
-    float2 endpoints;
+    shader_series_column column;
     float2 offset;
 
     auto nearer(const float2 other) const -> float2 { return metal::length_squared(other) < metal::length_squared(offset) ? other : offset; }
@@ -75,7 +75,6 @@ static inline auto grid_index(const float2 cell, const shader_density_grid grid)
     const uint group [[threadgroup_position_in_grid]],
     const uint lane [[thread_index_in_simdgroup]],
     const uint width [[threads_per_simdgroup]]) {
-#pragma METAL fp math_mode(safe)
     struct Summary {
         float2 extent;
         float energy;
@@ -105,11 +104,11 @@ static inline auto grid_index(const float2 cell, const shader_density_grid grid)
     const device shader_series_column* const columns [[buffer(0)]],
     constant shader_series_style& style [[buffer(1)]],
     constant float4* const colors [[buffer(2)]]) -> float4 {
-#pragma METAL fp math_mode(safe)
     const float2 at = position.xy;
     const float pitch = style.viewport.x / float(style.columns);
     const float column = at.x / pitch;
-    const auto height = [&](const auto value) { return style.viewport.y * (1.0F - (value - style.lowest) / style.span); };
+    const float rise = -style.viewport.y / style.span;
+    const auto height = [rise, top = style.viewport.y - rise * style.lowest](const auto value) { return rise * value + top; };
     const auto filled = [&] {
         const float sample = column - 0.5F;
         const int slot = int(metal::floor(sample));
@@ -129,17 +128,18 @@ static inline auto grid_index(const float2 cell, const shader_density_grid grid)
     const uint reach = Steps<shader_most_stroke_columns / 2U - 1U>(metal::ceil((0.5F * style.width + 1.0F) / pitch) + 1.0F).count;
     const uint first = metal::subsat(center, reach);
     const Steps<shader_most_stroke_columns> steps(metal::min(center + reach + 1U, style.columns) - first);
-    const float2 offset = fold(steps, Series_nearest{columns[first].endpoints, float2(INFINITY)}, [&](const uint index, const Series_nearest held) {
+    const float2 offset = fold(steps, Series_nearest{columns[first], float2(INFINITY)}, [&](const uint index, const Series_nearest held) {
         const uint slot = first + index;
-        const shader_series_column summary = columns[slot];
-        const float2 next = slot + 1U < style.columns ? columns[slot + 1U].endpoints : float2(NAN);
-        const float4 heights = at.y - height(float4(held.endpoints, summary.extent));
+        const shader_series_column own = held.column;
+        const shader_series_column next = columns[metal::min(slot + 1U, style.columns - 1U)];
+        const float4 heights = at.y - height(float4(own.endpoints, own.extent));
         const float across = at.x - (float(slot) + 0.5F) * pitch;
         const float2 lone = metal::min(metal::abs(heights.xy), metal::abs(heights.zw));
-        const float vertical = summary.finite_count == summary.sample_count ? metal::max(heights.z, 0.0F) + metal::min(heights.w, 0.0F) : metal::min(lone.x, lone.y);
-        const auto joined = [&] { return segment_offset(float2(across, heights.y), float2(0.0F), float2(pitch, height(next.x) - height(held.endpoints.y))); };
+        const float vertical = own.finite_count == own.sample_count ? metal::max(heights.z, 0.0F) + metal::min(heights.w, 0.0F) : metal::min(lone.x, lone.y);
         const Series_nearest beside{next, held.nearer(float2(across, vertical))};
-        return present(float2(held.endpoints.y, next.x)) ? Series_nearest{next, beside.nearer(joined())} : beside;
+        const float2 joint(own.endpoints.y, next.endpoints.x);
+        const auto joined = [&] { return segment_offset(float2(across, heights.y), float2(0.0F), float2(pitch, rise * (joint.y - joint.x))); };
+        return slot + 1U < style.columns && present(joint) ? Series_nearest{next, beside.nearer(joined())} : beside;
     }).offset;
     const float line = present(offset) ? Mark::around(offset, 0.5F * style.width).area() : 0.0F;
     return blend_normal_premul(style.fill_opacity > 0.0F ? filled() : float4(0.0F), premultiply(style.line, line));

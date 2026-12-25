@@ -64,13 +64,19 @@ static inline auto line_coverage(const float distance, const float footprint, co
     return field_stroke(distance / scale, width, 1.0F);
 }
 
+template <typename T>
+static inline auto periodic_area(const T start, const T length, const float position, const float footprint) -> T {
+    const float at = metal::fract(position);
+    const auto before = [&](const float point) {
+        const T along = point - start;
+        return metal::floor(along) * length + metal::min(metal::fract(along), length);
+    };
+    return footprint > 0.0F ? metal::saturate((before(at + 0.5F * footprint) - before(at - 0.5F * footprint)) / footprint) : T(metal::fract(at - start) < length);
+}
+
 static inline auto strip_coverage(const float position, const float footprint, const float diameter) -> float {
     const float duty = metal::saturate(diameter);
-    const float2 edges = 0.5F + 0.5F * duty * float2(-1.0F, 1.0F);
-    const auto overlap = [&](const float at, const float length) { return metal::max(0.0F, metal::min(length, edges.y - at) - metal::max(0.0F, edges.x - at)) / length; };
-    return duty <= 0.0F || duty >= 1.0F ? duty
-           : footprint > 0.0F           ? metal::saturate(periodic_box_average(position - metal::round(position) + 0.5F, footprint, duty, 1.0F, overlap))
-                                        : float(metal::fract(position + 0.5F * duty) < duty);
+    return periodic_area(-0.5F * duty, duty, position, footprint);
 }
 
 // --- [ISOLINES]

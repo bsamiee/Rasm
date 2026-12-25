@@ -39,8 +39,6 @@ typedef enum shading_association_case : uint32_t { shading_association_case_unpr
 
 typedef enum shading_hash_case : uint32_t { shading_hash_case_three_words, shading_hash_case_four_words, shading_hash_case_plane, shading_hash_case_volume, shading_hash_case_four_axes } shading_hash_case;
 
-typedef enum shading_mixture_case : uint32_t { shading_mixture_case_first, shading_mixture_case_second, shading_mixture_case_alike } shading_mixture_case;
-
 typedef enum shading_spectral_case : uint32_t {
     shading_spectral_case_indices,
     shading_spectral_case_colored,
@@ -258,24 +256,6 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
     uint index [[thread_position_in_grid]]) {
     const float4 box(boxes[index]);
     output[index] = packed_float4(area_average(image, box.xy, box.zw));
-}
-
-[[kernel]] void mixture_probe(
-    device metal_surface_properties* output [[buffer(0)]], const device metal_surface_properties* parts [[buffer(1)]], uint index [[thread_position_in_grid]], uint count [[threads_per_grid]]) {
-    constexpr float middle = 0.375F;
-    const metal_surface_properties part = parts[index];
-    const metal_surface_properties other = parts[count - 1U - index];
-    switch (shading_mixture_case(probe_case)) {
-    case shading_mixture_case_first:
-        output[index] = phase_mixed(part, other, 0.0F);
-        break;
-    case shading_mixture_case_second:
-        output[index] = phase_mixed(other, part, 1.0F);
-        break;
-    case shading_mixture_case_alike:
-        output[index] = phase_mixed(part, part, middle);
-        break;
-    }
 }
 
 // --- [NOISE]

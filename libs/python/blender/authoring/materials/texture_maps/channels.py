@@ -47,14 +47,7 @@ class MapKind(IntEnum):
     convention: Literal["OPENGL", "DIRECTX"] | None
     packed: tuple[tuple[Component, str], ...]
 
-    def __new__(
-        cls,
-        value: int,
-        aliases: tuple[str, ...],
-        socket: str | None = None,
-        convention: Literal["OPENGL", "DIRECTX"] | None = None,
-        packed: tuple[tuple[Component, str], ...] = (),
-    ) -> Self:
+    def __new__(cls, value: int, aliases: tuple[str, ...], socket: str | None = None, convention: Literal["OPENGL", "DIRECTX"] | None = None, packed: tuple[tuple[Component, str], ...] = ()) -> Self:
         """Associates a persistent map role with its aliases, shader input, axis convention and the roles its channels hold."""
         member = int.__new__(cls, value)
         member._value_, member.aliases, member.socket, member.convention, member.packed = value, aliases, socket, convention, packed

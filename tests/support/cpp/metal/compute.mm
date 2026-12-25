@@ -60,7 +60,6 @@ struct Compute_program {
     std::string entry;
     std::vector<Function_constant> constants;
     std::optional<Stitched_graph> stitched;
-    std::set<std::string, std::less<>> functions;
 
     auto operator<=>(const Compute_program&) const = default;
 };
@@ -191,7 +190,6 @@ auto with_allocations(const Compiled_command& command, auto consume) {
     return command.visit(Overloaded{
         [&](const Kernel& kernel) {
             return consume(std::views::concat(bindings(kernel.dispatch.buffers, kernel.dispatch.textures),
-                kernel.function_tables | std::views::transform([](id<MTLVisibleFunctionTable> table) -> id<MTLAllocation> { return table; }),
                 kernel.dispatch.indirect_resources,
                 std::views::single(static_cast<id<MTLAllocation>>(kernel.pipeline))));
         },
@@ -395,8 +393,8 @@ auto resolve_group(const Dispatch& dispatch, id<MTLComputePipelineState> _Nonnul
         .transform([group] { return group; });
 }
 
-auto distinct(const auto&... bindings) -> bool {
-    auto slots = std::views::concat(std::views::transform(bindings, [](const auto& binding) static { return binding.index; })...) | std::ranges::to<std::vector>();
+auto distinct(const auto& bindings) -> bool {
+    auto slots = std::views::transform(bindings, [](const auto& binding) static { return binding.index; }) | std::ranges::to<std::vector>();
     std::ranges::sort(slots);
     return std::ranges::adjacent_find(slots) == slots.end();
 }
@@ -405,7 +403,6 @@ auto required_bindings(NSArray<id<MTLBinding>>* _Nullable bindings,
     std::span<const Buffer_binding> buffers,
     std::span<const Texture_binding> textures,
     std::span<const Threadgroup_memory> memory,
-    std::span<const Function_table> tables,
     std::string_view entry) -> std::expected<void, Compute_error> {
     const auto slots = std::views::indices(bindings.count);
     const bool reflected = bindings != nil;
@@ -436,7 +433,6 @@ auto required_bindings(NSArray<id<MTLBinding>>* _Nullable bindings,
                && (binding.type == MTLBindingTypeBuffer                 ? invalid_buffer()
                    : binding.type == MTLBindingTypeTexture              ? invalid_texture()
                    : binding.type == MTLBindingTypeThreadgroupMemory    ? invalid_memory()
-                   : binding.type == MTLBindingTypeVisibleFunctionTable ? !std::ranges::contains(tables, binding.index, &Function_table::index)
                                                                         : binding.argument);
     });
     const id<MTLBinding> refused = missing == slots.end() ? nil : bindings[*missing];
@@ -482,8 +478,7 @@ auto program_of(const Dispatch& dispatch) -> Compute_program {
         .constants = dispatch.constants,
         .stitched = dispatch.stitched.transform([](const Stitched_graph& graph) static {
             return Stitched_graph{.function_name = graph.function_name, .steps = graph.steps, .next_step = graph.steps.size() > 1U ? graph.next_step : std::string{}};
-        }),
-        .functions = dispatch.function_tables | std::views::transform(&Function_table::functions) | std::views::join | std::ranges::to<std::set<std::string, std::less<>>>()
+        })
     };
     std::ranges::stable_sort(program.constants, {}, &Function_constant::index);
     return program;
@@ -494,20 +489,6 @@ auto program_of(const Render_draw& draw, std::span<const MTLPixelFormat> color_f
         return Render_program::Attachment{.format = color_formats[index], .color = index < draw.targets.size() ? draw.targets[index] : Color_target{}};
     });
     return Render_program{.vertex = draw.vertex_entry, .fragment = draw.fragment_entry, .targets = targets | std::ranges::to<std::vector>()};
-}
-
-auto function_table(id<MTLComputePipelineState> _Nonnull pipeline, const Function_table& table) -> std::expected<id<MTLVisibleFunctionTable>, Compute_error> {
-    MTLVisibleFunctionTableDescriptor* const descriptor = [MTLVisibleFunctionTableDescriptor new];
-    descriptor.functionCount = table.functions.size();
-    return present([pipeline newVisibleFunctionTableWithDescriptor:descriptor], Compute_failure::pipeline, "Cannot create a visible function table")
-        .and_then([&](id<MTLVisibleFunctionTable> _Nonnull made) {
-            return collected(table.functions, [pipeline](const std::string& name) {
-                return present([pipeline functionHandleWithName:ns_string(name)], Compute_failure::function, std::format("Pipeline links no function named {}", name));
-            }).transform([made](const std::vector<id<MTLFunctionHandle>>& handles) {
-                [made setFunctions:handles.data() withRange:NSMakeRange(0U, handles.size())];
-                return made;
-            });
-        });
 }
 
 auto stitching_graph(const Stitched_graph& stitched) -> MTLFunctionStitchingGraph* _Nonnull {
@@ -552,13 +533,12 @@ auto reflected() -> MTL4PipelineOptions* _Nonnull {
 }
 
 auto make_descriptor(id<MTLLibrary> _Nonnull library, const Compute_program& program) -> std::expected<MTL4ComputePipelineDescriptor*, Compute_error> {
-    const auto stitched = [&](NSArray<MTL4FunctionDescriptor*>* _Nonnull functions) -> std::expected<NSArray<MTL4FunctionDescriptor*>*, Compute_error> {
-        return program.stitched
-                   ? stitched_function(library, *program.stitched).transform([functions](MTL4StitchedFunctionDescriptor* _Nonnull function) { return [functions arrayByAddingObject:function]; })
-                   : std::expected<NSArray<MTL4FunctionDescriptor*>*, Compute_error>{functions};
+    const auto linked = [&] {
+        return program.stitched ? stitched_function(library, *program.stitched).transform([](MTL4StitchedFunctionDescriptor* _Nonnull function) -> NSArray<MTL4FunctionDescriptor*>* { return @[ function ]; })
+                                : std::expected<NSArray<MTL4FunctionDescriptor*>*, Compute_error>{@[]};
     };
     return library_function(library, program.entry, program.constants).and_then([&](MTL4FunctionDescriptor* _Nonnull entry) {
-        return linked_functions(library, program.functions).and_then(stitched).transform([&](NSArray<MTL4FunctionDescriptor*>* _Nonnull functions) {
+        return linked().transform([&](NSArray<MTL4FunctionDescriptor*>* _Nonnull functions) {
             MTL4StaticLinkingDescriptor* const linking = [MTL4StaticLinkingDescriptor new];
             linking.functionDescriptors = functions;
             MTL4ComputePipelineDescriptor* const descriptor = [MTL4ComputePipelineDescriptor new];
@@ -762,10 +742,6 @@ auto encode_compute(id<MTL4CommandBuffer> _Nonnull command_buffer, id<MTL4Argume
         const Overloaded encode{
             [&](const Kernel& kernel) {
                 bind_arguments(table, kernel.dispatch.buffers, kernel.dispatch.textures);
-                std::ranges::for_each(std::views::zip(kernel.dispatch.function_tables, kernel.function_tables), [table](const auto& row) {
-                    const auto& [binding, functions] = row;
-                    [table setResource:functions.gpuResourceID atBufferIndex:binding.index];
-                });
                 [encoder setComputePipelineState:kernel.pipeline];
                 std::ranges::for_each(kernel.dispatch.threadgroup_memory,
                     [encoder](const Threadgroup_memory& memory) { [encoder setThreadgroupMemoryLength:memory.blocks() * Threadgroup_memory::alignment atIndex:memory.index]; });
@@ -911,7 +887,7 @@ auto Compute_harness::compile(std::span<const Step> steps) const -> std::expecte
                 const auto extent = dispatch.simd_rows ? dispatch.grid : dispatch.threadgroups.value_or(dispatch.grid);
                 return require(nonempty(extent), Compute_failure::grid, std::format("{} runs on an empty grid", dispatch.entry))
                     .and_then([&] {
-                        return require(distinct(dispatch.buffers, dispatch.function_tables) && distinct(dispatch.textures) && distinct(dispatch.threadgroup_memory),
+                        return require(distinct(dispatch.buffers) && distinct(dispatch.textures) && distinct(dispatch.threadgroup_memory),
                             Compute_failure::binding,
                             std::format("{} binds one slot twice", dispatch.entry));
                     })
@@ -921,15 +897,11 @@ auto Compute_harness::compile(std::span<const Step> steps) const -> std::expecte
                         const auto named = [bindings indexOfObjectPassingTest:^(id<MTLBinding> binding, NSUInteger, BOOL*) { return binding.type == MTLBindingTypeBuffer && binding.index == grid_origin_slot; }];
                         const bool placed = std::ranges::contains(dispatch.buffers, NSUInteger{grid_origin_slot}, &Buffer_binding::index);
                         named != NSNotFound && !placed ? dispatch.buffers.push_back({.index = grid_origin_slot, .buffer = held.origin}) : void();
-                        return required_bindings(bindings, dispatch.buffers, dispatch.textures, dispatch.threadgroup_memory, dispatch.function_tables, dispatch.entry)
+                        return required_bindings(bindings, dispatch.buffers, dispatch.textures, dispatch.threadgroup_memory, dispatch.entry)
                             .and_then([&] { return resolve_group(dispatch, made); })
-                            .and_then([&](MTLSize group) {
-                                return collected(dispatch.function_tables, [made](const Function_table& table) {
-                                    return function_table(made, table);
-                                }).transform([&](std::vector<id<MTLVisibleFunctionTable>> tables) {
-                                    dispatch.threadgroups = dispatch.simd_rows ? std::optional{MTLSizeMake(1U + (extent.width - 1U) / group.width, extent.height, extent.depth)} : dispatch.threadgroups;
-                                    return Kernel{.pipeline = made, .group = group, .dispatch = std::move(dispatch), .function_tables = std::move(tables)};
-                                });
+                            .transform([&](MTLSize group) -> Compiled_command {
+                                dispatch.threadgroups = dispatch.simd_rows ? std::optional{MTLSizeMake(1U + (extent.width - 1U) / group.width, extent.height, extent.depth)} : dispatch.threadgroups;
+                                return Kernel{.pipeline = made, .group = group, .dispatch = std::move(dispatch)};
                             });
                     });
             },
@@ -942,8 +914,8 @@ auto Compute_harness::compile(std::span<const Step> steps) const -> std::expecte
                         std::format("{} + {} bind one slot twice", draw.vertex_entry, draw.fragment_entry))
                         .and_then([&] { return draw_pipeline(draw, formats); })
                         .and_then([&](id<MTLRenderPipelineState> _Nonnull made) {
-                            return required_bindings(made.reflection.vertexBindings, draw.vertex_buffers, draw.vertex_textures, {}, {}, draw.vertex_entry)
-                                .and_then([&] { return required_bindings(made.reflection.fragmentBindings, draw.fragment_buffers, draw.fragment_textures, {}, {}, draw.fragment_entry); })
+                            return required_bindings(made.reflection.vertexBindings, draw.vertex_buffers, draw.vertex_textures, {}, draw.vertex_entry)
+                                .and_then([&] { return required_bindings(made.reflection.fragmentBindings, draw.fragment_buffers, draw.fragment_textures, {}, draw.fragment_entry); })
                                 .transform([&] { return Compiled_draw{.pipeline = made, .color_formats = formats, .draw = draw}; });
                         });
                 }).transform([&](std::vector<Compiled_draw> draws) -> Compiled_command {

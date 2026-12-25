@@ -1,5 +1,4 @@
 #include "graphics/effects/environment/sky.h"
-
 #include "graphics/shading/aperture.h"
 #include "graphics/shading/grid.h"
 
@@ -25,17 +24,15 @@ static inline auto endpoints(const uint2 pixel, const Table table) -> float2 {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void atmosphere_optical_depth(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], constant shader_sky_medium& medium [[buffer(0)]]) {
+[[kernel]] void atmosphere_optical_depth(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant shader_sky_medium& medium [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const float3 path = Transmittance_mapping::covering(medium).path(endpoints(pixel, output));
     const auto air = [&](const float place, const float) { return air_sample(altitude_along(path.x, path.y, place, medium.planet_radius), medium).medium(); };
     output.write(float4(shading::optical_depth(air_path(path.y, {0.0F, path.z}), Steps<64U>(), 2.0F, 0.5F, air), 0.0F), pixel);
 }
 
-[[kernel]] void atmosphere_multiple_scattering(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float> depth [[texture(1)]],
-    constant shader_sky_medium& medium [[buffer(0)]]) {
+[[kernel]] void atmosphere_multiple_scattering(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float> depth [[texture(1)]], constant shader_sky_medium& medium [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     constexpr uint directions = 32U;
     const float2 uv = endpoints(pixel, output);
@@ -47,7 +44,9 @@ static inline auto endpoints(const uint2 pixel, const Table table) -> float2 {
     const auto average = fold(Steps<directions>(), metal::float2x3(0.0F), [&](const uint index, const metal::float2x3 held) {
         const float latitude = 2.0F * (float(index) + 0.5F) / float(directions) - 1.0F;
         const float3 ray = hemisphere_direction(latitude, 2.0F * metal::fract(float(index) * (math_golden_angle / math_tau)));
-        const auto seen = [&](const auto direct, const float diffuse) { return sky_radiance(origin, ray, INFINITY, sun, medium, 16U, float2(shading::isotropic_phase), direct, even(diffuse)).radiance; };
+        const auto seen = [&](const auto direct, const float diffuse) {
+            return sky_radiance(origin, ray, INFINITY, sun, medium, 16U, float2(shading::isotropic_phase), direct, even(diffuse)).radiance;
+        };
         return held + metal::float2x3(seen(sunlight, 0.0F), seen(even(0.0F), 1.0F)) * (1.0F / float(directions));
     });
     output.write(float4(average[0] / metal::max(1.0F - average[1], 0.02F), 0.0F), pixel);

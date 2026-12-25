@@ -10,6 +10,7 @@ include(GNUInstallDirs)
 file(GLOB interface CONFIGURE_DEPENDS "*.h")
 file(GLOB private_headers CONFIGURE_DEPENDS "*.hpp")
 file(GLOB records CONFIGURE_DEPENDS "*/*.h")
+file(GLOB_RECURSE documents CONFIGURE_DEPENDS "*.json")
 file(GLOB implementations CONFIGURE_DEPENDS "*.mm")
 file(GLOB filters CONFIGURE_DEPENDS "*.jq")
 file(GLOB_RECURSE kernels CONFIGURE_DEPENDS "*.metal")
@@ -22,7 +23,7 @@ add_library(${PROJECT_NAME} SHARED ${implementations})
 target_sources(
     ${PROJECT_NAME}
     PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES ${interface} FILE_SET records TYPE HEADERS BASE_DIRS ../.. FILES ${records}
-    INTERFACE FILE_SET kernels TYPE SOURCES BASE_DIRS ../.. FILES ${kernels} FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap MaterialsLayout.apinotes
+    INTERFACE FILE_SET kernels TYPE SOURCES BASE_DIRS ../.. FILES ${kernels} FILE_SET documents TYPE SOURCES BASE_DIRS ../.. FILES ${documents} FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap MaterialsLayout.apinotes
     PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES ${private_headers}
 )
 target_link_libraries(${PROJECT_NAME} PUBLIC rasm-imaging-shaders rasm-shading PRIVATE rasm-scheduling)

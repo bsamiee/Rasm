@@ -1,10 +1,10 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/grid.h"
 #include "graphics/imaging/procedural/cells.h"
 #include "graphics/shading/cells.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
+#include "graphics/shading/grid.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/sampling.h"
@@ -180,23 +180,6 @@ inline auto mean_color(const float4 stored) -> float4 { return stored.a > 0.0F ?
         return tile(color_at(means, point), reach > 0.0F ? cell_seam(metal::fract(shading::sample_position(position) / period) - 0.5F, period) : interior);
     };
     output.write(source.a == 0.0F ? source : cells.basis == metal_noise_basis_code_voronoi ? cellular() : regular(), position);
-}
-
-[[kernel]] void halftone_plates(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> input [[texture(1)]],
-    metal::texture2d<float, metal::access::read> inks [[texture(2)]],
-    constant Halftone_plates& parameters [[buffer(0)]]) {
-    const uint2 position = grid_position();
-    const float4 source = input.read(position);
-    const float4 color = unpremultiply_translucent(source);
-    const float2 point = pixel_offset(position, float2(texture_extent(output)));
-    const auto stocked = [&] {
-        const float4 stock = inks.read(uint2(1U, 0U));
-        return metal::mix(color.rgb, stock.rgb, stock.a);
-    };
-    const float3 paper = inks.get_width() > 1U ? stocked() : color.rgb;
-    const float3 printed = halftone_applied(color.rgb, point, inks.read(uint2(0U)).rgb, paper, parameters);
-    output.write(color.a == 0.0F ? source : premultiply_translucent(float4(printed, color.a)), position);
 }
 
 [[kernel]] void glyph_inks(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> means [[texture(1)]]) {

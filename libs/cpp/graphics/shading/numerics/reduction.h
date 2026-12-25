@@ -6,6 +6,7 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant uint group_threads = 1024U;
+constexpr constant uint group_waves = group_threads / 16U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -41,7 +42,7 @@ template <typename T, typename Reduce, typename Combine>
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
         each(Steps<1U>(uint(wave.lane == 0U)), [&](const uint) {
             const T merged = reduce(
-                fold_share<group_threads>(wave.lanes, Worker::active(), identity, [&](const uint at, const T held) { return combine(held, subtotals[at]); }));
+                fold_share<group_waves>(wave.lanes, Worker::active(), identity, [&](const uint at, const T held) { return combine(held, subtotals[at]); }));
             static_cast<void>(metal::simd_is_first() ? (total = merged) : merged);
         });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);

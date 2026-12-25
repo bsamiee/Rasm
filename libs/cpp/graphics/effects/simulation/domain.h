@@ -83,6 +83,8 @@ struct Grid {
 
     auto wrapped(const int3 cell) const -> int3 { return metal::select(cell, cell - cells * int3(metal::floor((float3(cell) + 0.5F) / float3(cells))), joined); }
 
+    auto around(const int3 cell) const -> int3 { return metal::select(cell, cell + metal::select(int3(0), cells, cell < 0) - metal::select(int3(0), cells, cell >= cells), joined); }
+
     auto center(const int3 cell) const -> float3 { return (float3(cell) + 0.5F) * spacing; }
 
     auto coordinate(const float3 place) const -> float3 {

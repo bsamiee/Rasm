@@ -30,7 +30,7 @@ typedef struct Display_panel {
     float speckle PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of shade between capsules of a middle gray");
 } Display_panel;
 
-static_assert(sizeof(Display_panel) == 780U && alignof(Display_panel) == 4U);
+static_assert(sizeof(Display_panel) == 784U && alignof(Display_panel) == 4U);
 
 // --- [VALUES] --------------------------------------------------------------------------
 

@@ -28,6 +28,8 @@ module ImagingLayout {
     header "color/luts.h"
     header "color/matching.h"
     header "color/overlays.h"
+    header "color/planes.h"
+    header "color/sight.h"
     header "color/steps.h"
     header "color/tone.h"
     header "color/transfers.h"
@@ -67,6 +69,7 @@ module ImagingLayout {
 
     // --- [MEDIA]
 
+    header "media/codecs.h"
     header "media/displays.h"
     header "media/jpeg.h"
     header "media/panels.h"

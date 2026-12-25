@@ -1,7 +1,6 @@
 #pragma once
 
 #include "../stage.h"
-#include "../weathering/handling.h"
 #include "../../shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -41,7 +40,8 @@ typedef struct ROLE(wear, 0.3F) material_stain {
 
 #ifdef __METAL_VERSION__
 
-#include "../../shading/procedural.h"
+#include "../weathering/handling.h"
+#include "../../shading/gradient_noise.h"
 #include "../../shading/strewing.h"
 #include "../../shading/pigment.h"
 

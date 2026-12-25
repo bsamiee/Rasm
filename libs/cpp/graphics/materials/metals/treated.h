@@ -1,11 +1,10 @@
 #pragma once
 
 #include "../../shading/primitives.h"
+#include "../../shading/substances.h"
 #include "../coatings/films.h"
-#include "../coatings/strokes.h"
 #include "../stage.h"
-#include "../structure/fractures.h"
-#include "../weathering/fronts.h"
+#include "../structure/strands.h"
 #include "alloys.h"
 #include "finishes.h"
 
@@ -27,6 +26,7 @@ typedef struct ROLE(wear, 0.3F) material_glow {
 typedef struct ROLE(substance, 0.2F) material_treated_metal {
     material_metal metal;
     material_coating coating MEANING("What was grown, fired or sprayed on it: oxide with its dye, enamel, lacquer or mill scale");
+    material_strands scores MEANING("Scratches deep enough to cut through that to the metal");
     material_glow glow MEANING("Heat it still holds");
     STAGE
 } material_treated_metal;
@@ -56,7 +56,13 @@ inline auto material_glow::operator()(const Surface_state held) const -> Surface
 }
 
 inline auto material_treated_metal::operator()(const Surface_state held) const -> Surface_state {
-    return coating.over(held, [&](const Surface_state at) { return at >> metal; }) >> glow;
+    const auto ground = [&](const Surface_state at) { return at >> metal; };
+    const Surface_state coated = coating.over(held, ground);
+    const auto scored = [&] {
+        const Strand_sample cut = scores(straight_guide(coated.stock, 0.0F));
+        return coated.replaced(ground(held).surface, cut.coverage(), held.constituent).raised(cut.height);
+    };
+    return (scores.density > 0.0F ? scored() : coated) >> glow;
 }
 
 #endif
@@ -87,6 +93,23 @@ PRESET material_coating material_coating_forge_scale = {
     .loss = {.fronts = {.preference = {.edge = 1.5F, .reach = 0.005F, .clustering = 1.0F, .cluster = 0.15F}, .sites = {.spacing = 0.05F, .delay = 3.0F, .speed = 0.012F, .speed_spread = 1.5F, .raggedness = 0.6F, .generations = 4U}, .seed = 89U}, .dose = 1.8F, .breakage = 0.9F, .scatter = 0.005F},
     .seed = 88U};
 
+PRESET material_coating material_coating_chipped_red = {
+    .film = {.colorants = {{.pigment = {.color = {0.92F, 0.022F, 0.02F}, .scattering = 90000.0F}, .share = 0.4F}}, .thickness = 0.00009F, .leveling = 0.003F, .cling = 0.4F, .unevenness = 0.05F, .reach = 0.1F, .roughness = 0.13F, .haze = 0.2F, .haze_spread = 0.3F, .ior = 1.5F},
+    .strokes = material_strokes_spray,
+    .cracks = {.walls = {.amplitude = 0.0006F, .reach = 0.006F, .hurst = 0.6F}, .across = 0.006F, .along = 0.012F, .turn = 0.6F, .spread = 0.9F, .bend = 0.3F, .share = 0.0F, .scaling = 0.7F, .divisions = 8U, .division = 0.8F, .seed = 101U},
+    .loss = {.fronts = {.preference = {.edge = 2.0F, .reach = 0.004F, .clustering = 1.2F, .cluster = 0.15F}, .sites = {.spacing = 0.09F, .delay = 6.0F, .speed = 0.008F, .speed_spread = 1.5F, .raggedness = 0.8F, .generations = 5U}, .drift = {0.004F, 0.008F}, .seed = 102U}, .dose = 1.5F, .breakage = 0.5F, .scatter = 0.004F},
+    .seed = 101U};
+PRESET material_coating material_coating_plate_blue = {
+    .film = {.colorants = {{pigment_ivory_black, 0.12F}, {pigment_phthalo_blue, 0.05F}, {pigment_titanium_white, 0.012F}}, .thickness = 0.00012F, .leveling = 0.004F, .cling = 0.3F, .unevenness = 0.25F, .reach = 0.8F, .roughness = 0.26F, .haze = 0.4F, .haze_spread = 0.35F, .ior = 1.5F, .chalking = 0.12F},
+    .strokes = material_strokes_roller,
+    .loss = {.fronts = {.preference = {.edge = 4.0F, .seam = 3.0F, .reach = 0.004F, .clustering = 1.0F, .cluster = 0.6F}, .sites = {.spacing = 0.3F, .delay = 40.0F, .speed = 0.004F, .speed_spread = 1.5F, .raggedness = 0.7F, .generations = 5U}, .seed = 103U}, .dose = 2.0F},
+    .seed = 103U};
+
+// --- [SCORES]
+
+PRESET material_strands material_strands_scores = {.length = 0.05F, .length_spread = 1.5F, .width = 0.00025F, .width_spread = 1.5F, .depth = -0.00006F, .depth_spread = 1.0F, .curvature_spread = 12.0F, .orientation_spread = 3.1416F, .density = 0.012F, .density_spread = 2.0F, .taper = 0.6F, .displaced = 0.3F, .effaced = 0.8F, .seed = 104U};
+PRESET material_strands material_strands_scuffs = {.length = 0.08F, .length_spread = 1.5F, .width = 0.0002F, .width_spread = 1.0F, .depth = -0.00004F, .depth_spread = 1.0F, .curvature_spread = 4.0F, .orientation_spread = 3.1416F, .density = 0.0015F, .density_spread = 2.0F, .taper = 0.7F, .displaced = 0.3F, .effaced = 0.8F, .seed = 105U};
+
 // --- [HEAT]
 
 PRESET material_glow material_glow_forging = {.temperature = 1330.0F, .ambient = 700.0F, .origin = 0.12F, .reach = 0.18F, .chill = 170.0F, .unevenness = 0.05F, .patch = 0.05F, .seed = 91U};
@@ -102,5 +125,7 @@ PRESET material_treated_metal material_treated_metal_hot_rolled_steel = {.metal 
 PRESET material_treated_metal material_treated_metal_forged_steel = {.metal = {.alloy = material_alloy_carbon_steel, .finish = material_finish_hammered}, .coating = material_coating_forge_scale};
 PRESET material_treated_metal material_treated_metal_forging = {.metal = {.alloy = material_alloy_carbon_steel, .finish = material_finish_hammered}, .coating = material_coating_forge_scale, .glow = material_glow_forging};
 PRESET material_treated_metal material_treated_metal_cherry_steel = {.metal = {.alloy = material_alloy_carbon_steel, .finish = material_finish_rolled}, .coating = material_coating_mill_scale, .glow = material_glow_cherry};
+PRESET material_treated_metal material_treated_metal_scratched_red = {.metal = {.alloy = material_alloy_carbon_steel, .finish = material_finish_grit_blasted}, .coating = material_coating_chipped_red, .scores = material_strands_scores};
+PRESET material_treated_metal material_treated_metal_painted_plate = {.metal = {.alloy = material_alloy_carbon_steel, .finish = material_finish_rolled}, .coating = material_coating_plate_blue, .scores = material_strands_scuffs};
 
 #endif

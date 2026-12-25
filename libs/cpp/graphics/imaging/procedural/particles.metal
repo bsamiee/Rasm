@@ -53,8 +53,13 @@ struct Mote_path {
     }
 };
 
-struct Mote_row {
+struct Mote_stack {
     float4 color;
+    uint nodes;
+};
+
+struct Mote_row {
+    Mote_stack stack;
     bool remaining;
 };
 
@@ -269,17 +274,18 @@ inline auto mote_covered(constant Particle_layer& particles, const float radius,
 }
 
 template <typename Sample>
-inline auto mote_integral(const Sample sample, const metal_table_texture rule, constant Particle_layer& particles, const Mote_path path, const float2 pixel, const float2 reach) -> float4 {
+inline auto mote_integral(const Sample sample, const metal_table_texture rule, constant Particle_layer& particles, const Mote_path path, const float2 pixel, const float2 reach, const bool crowded) -> float4 {
     const bool open = particles.shutter > 0.0F;
     const bool incandescent = particles.covering != 0U && particles.incandescence > 0.0F;
     const bool still = !open || (metal::all(path.velocity == 0.0F) && path.gravity == 0.0F && particles.twinkle == 0.0F && (!incandescent || particles.fade == 0.0F));
-    const uint nodes = still ? 1U : rule.get_width();
+    const bool single = still || crowded;
+    const uint nodes = single ? 1U : rule.get_width();
     const auto integrated = [&](const uint index, const float4 held) {
         const float2 interval = open ? mote_interval(path, pixel, reach, index) : float2(0.0F);
         const float duration = interval.y - interval.x;
         const float portion = open ? duration / (particles.shutter * (1.0F - particles.fade / 2.0F)) : 1.0F;
         const auto accumulate = [&](const uint node, const float4 sum) {
-            const float2 term = still ? float2(0.5F, 1.0F) : rule.read(uint2(node, 0U)).xy;
+            const float2 term = single ? float2(0.5F, 1.0F) : rule.read(uint2(node, 0U)).xy;
             const float delay = metal::mix(interval.x, interval.y, term.x);
             const float fade = safe_div(-particles.fade * delay, particles.shutter);
             const float weight = term.y * (1.0F - fade) * portion;
@@ -297,14 +303,14 @@ inline auto mote_integral(const Sample sample, const metal_table_texture rule, c
 inline auto mote_over(const float4 held, const float3 coat, const float4 light) -> float4 { return metal::mix(held, float4(coat, 1.0F), light.a) + float4(light.rgb, 0.0F); }
 
 template <typename Texel, typename Compose>
-inline auto mote_masked(const Texel texel, const Compose compose, const metal::simd_vote::vote_t mask, const float4 held) -> float4 {
+inline auto mote_masked(const Texel texel, const Compose compose, const metal::simd_vote::vote_t mask, const Mote_stack held) -> Mote_stack {
     struct Sweep {
-        float4 color;
+        Mote_stack stack;
         metal::simd_vote::vote_t remaining;
     };
 
-    const auto consume = [&](const uint, const Sweep state) { return Sweep{compose(state.color, texel(ushort(metal::ctz(state.remaining)))), state.remaining & (state.remaining - 1U)}; };
-    return fold(Steps<uint(metal::numeric_limits<metal::simd_vote::vote_t>::digits)>(), Sweep{held, mask}, consume, [](const Sweep state) { return state.remaining != 0U; }).color;
+    const auto consume = [&](const uint, const Sweep state) { return Sweep{compose(state.stack, texel(ushort(metal::ctz(state.remaining)))), state.remaining & (state.remaining - 1U)}; };
+    return fold(Steps<uint(metal::numeric_limits<metal::simd_vote::vote_t>::digits)>(), Sweep{held, mask}, consume, [](const Sweep state) { return state.remaining != 0U; }).stack;
 }
 
 }
@@ -353,15 +359,16 @@ inline auto mote_masked(const Texel texel, const Compose compose, const metal::s
     const uint row = position.y / particles.band;
     const uint count = motes.get_width();
     const auto site = [&](const uint index) { return index < count ? motes.read(uint2(index, row)) : float4(-INFINITY); };
-    const auto deposit = [&](const float4 held, const Mote mote) {
+    const auto deposit = [&](const Mote_stack held, const Mote mote) {
+        constexpr uint most_nodes = 1U << 13U;
         const Mote_path path = mote_path(particles, mote, extent);
         const float4 coat = particles.covering != 0U ? coat_at(mote.draw.x) : float4(0.0F);
         const float2 reach = mote_extent(particles, mote.optical) + 0.5F;
         const auto sampled = mote_paint(particles, table, mote, path, coat.a, area, pixel, extent, reach);
-        const float4 light = mote_integral(sampled, rule, particles, path, pixel, reach);
-        return mote_over(held, coat.rgb, float4(light.rgb, metal::saturate(light.a)));
+        const float4 light = mote_integral(sampled, rule, particles, path, pixel, reach, held.nodes >= most_nodes);
+        return Mote_stack{mote_over(held.color, coat.rgb, float4(light.rgb, metal::saturate(light.a))), held.nodes + 4U * rule.get_width()};
     };
-    const auto compose = [&](const float4 held, const float4 texel) __attribute__((always_inline)) {
+    const auto compose = [&](const Mote_stack held, const float4 texel) __attribute__((always_inline)) {
         const auto spanned = [&] {
             const auto plane = [&](const uint index) { return field.read(uint2(uint(texel.w), row + index * bands)); };
             const float4 span = plane(4U);
@@ -387,8 +394,8 @@ inline auto mote_masked(const Texel texel, const Compose compose, const metal::s
         const auto mask =
             aligned ? metal::extract_bits(static_cast<metal::simd_vote::vote_t>(metal::simd_ballot(present && entry.y < right && entry.z > left)), 0U, width) : metal::simd_vote::vote_t(present);
         const auto texel = [&](const ushort source) { return aligned ? metal::simd_broadcast(entry, source) : entry; };
-        return Mote_row{mote_masked(texel, compose, mask, held.color), aligned ? metal::simd_all(present) : present};
+        return Mote_row{mote_masked(texel, compose, mask, held.stack), aligned ? metal::simd_all(present) : present};
     };
-    const auto drawn = fold(Steps<particle_most_candidates>((count + stride - 1U) / stride), Mote_row{behind, true}, sweep, [](const Mote_row held) { return held.remaining; });
-    output.write(drawn.color, position);
+    const auto drawn = fold(Steps<particle_most_candidates>((count + stride - 1U) / stride), Mote_row{{behind, 0U}, true}, sweep, [](const Mote_row held) { return held.remaining; });
+    output.write(drawn.stack.color, position);
 }

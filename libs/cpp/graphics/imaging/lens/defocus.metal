@@ -98,12 +98,18 @@ inline auto reduced(const metal::texture2d<float, metal::access::write> output,
     const uint2 position = grid_position();
     const auto limited = [&](const float4 stored) { return metal::clamp(known_radius(stored.r), -record.limit, record.limit); };
     const float own = limited(radii.read(position));
-    const float widest = metal::max(metal::abs(own), -limited(extremes.read(uint2(0U))));
     const float4 scale = float4(record.channel_scale);
     const Lens_pupil pupil = record.pupil;
     const float2 stretch = float2(1.0F / pupil.iris.squeeze, 1.0F);
     const float2 axes = pupil.swirl == 0.0F ? stretch : float2(metal::max(stretch.x, stretch.y));
     const float2 support = axes * (metal::max(metal::max3(scale.x, scale.y, scale.z), scale.w) * pupil.iris.circumradius);
+    const auto nearest_around = [&] {
+        const uint2 cells = texture_extent(extremes);
+        const float2 shrink = float2(cells) / float2(texture_extent(output));
+        const Footprint around(shading::sample_position(position) * shrink, 2.0F * (record.limit * support + 1.0F) * shrink);
+        return fold_footprint(around, cells, 0.0F, [&](const uint2 at, const float, const float held) { return metal::min(held, limited(extremes.read(at))); });
+    };
+    const float widest = metal::max(metal::abs(own), -(extremes.get_height() > 1U ? nearest_around() : limited(extremes.read(uint2(0U)))));
     const int2 reach = metal::clamp(int2(metal::ceil(widest * support + 0.5F)) - 1, 0, int(defocus_reach_limit));
     const auto gather = [&] {
         const float2 frame = float2(texture_extent(output));
@@ -122,7 +128,7 @@ inline auto reduced(const metal::texture2d<float, metal::access::write> output,
             const bool behind = known && diopter < own_diopter * (1.0F - depth_tolerance);
             const bool hidden = value >= 0.0F && own <= 0.0F && (known ? behind : value > own);
             const float spread = behind ? metal::min(metal::abs(value), metal::abs(own)) : metal::abs(value);
-            const bool reached = !hidden && metal::all(metal::abs(float2(at)) < spread * support + 0.5F);
+            const bool reached = !hidden && metal::length(metal::max(metal::abs(float2(at)) - 0.5F, 0.0F) / support) <= spread;
             const float4 share = reached ? opening(-float2(at), spread * scale, metal::sign(value)) : float4(0.0F);
             const auto seen = [&] {
                 const float4 color = texel(source, tapped, record.border, record.border);

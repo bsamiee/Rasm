@@ -14,11 +14,16 @@ constant bool pencil_line [[function_constant(1)]];
 
 struct Draft_varying {
     float4 position [[position]];
-    float4 endpoints [[flat]];
-    float4 arc [[flat]];
-    float4 segment [[flat]];
-    float2 reciprocal_depth [[flat]];
+    float2 start [[flat]];
+    float2 end [[flat]];
+    float2 depths [[flat]];
+    float2 reciprocals [[flat]];
+    float2 kept [[flat]];
     float2 variation [[flat]];
+    float length [[flat]];
+    float arc_start [[flat]];
+    float arc_length [[flat]];
+    float projected [[flat]];
     uint edge [[flat]];
 };
 
@@ -29,10 +34,10 @@ struct Triangle_varying {
 
 struct Xray_vertex {
     float4 position [[position]];
-    float planes [[clip_distance]][2];
     float3 normal [[user(normal)]];
     float4 color [[user(color)]];
     uint object [[flat, user(object)]];
+    float planes [[clip_distance]][2];
 };
 
 struct Xray_varying {
@@ -106,11 +111,16 @@ static inline auto dash_coverage(const float2 arc, const float phase, const floa
     const float arc_length = metal::select((segment.end_arc - segment.start_arc) * (clipped.y - clipped.x), segment_pixels, projected);
     return {
         metal::select(float4(2.0F, 2.0F, 2.0F, 1.0F), position, seen),
-        float4(start_pixel, end_pixel),
-        float4(metal::mix(segment.start_arc, segment.end_arc, metal::select(clipped.x, 0.0F, projected)), arc_length, float2(first.z, second.z) * reciprocal),
-        float4(clipped, segment.length, float(projected)),
+        start_pixel,
+        end_pixel,
+        float2(first.z, second.z) * reciprocal,
         reciprocal,
+        clipped,
         pencil_line ? unit_draws(int4(int(segment.edge), int(instance % settings.passes), 0, 0), settings.seed).xy : float2(0.0F),
+        segment.length,
+        metal::mix(segment.start_arc, segment.end_arc, metal::select(clipped.x, 0.0F, projected)),
+        arc_length,
+        float(projected),
         segment.edge
     };
 }
@@ -119,19 +129,19 @@ static inline auto dash_coverage(const float2 arc, const float phase, const floa
     const constant shader_draft_lines& settings [[buffer(0)]],
     const metal::depth2d<float, metal::access::read> scene [[texture(0), function_constant(line_occlusion)]]) {
     const float2 pixel = in.position.xy;
-    const float2 a = in.endpoints.xy;
-    const float2 b = in.endpoints.zw;
+    const float2 a = in.start;
+    const float2 b = in.end;
     const float2 ab = b - a;
     const float distance = metal::fast::length(ab);
     const float2 tangent = distance > 0.0F ? ab / distance : float2(1.0F, 0.0F);
     const float2 normal = float2(-tangent.y, tangent.x);
     const float coordinate = metal::dot(pixel - a, tangent);
     const float progress = metal::saturate(coordinate / metal::max(distance, FLT_MIN));
-    const float ndc_depth = metal::mix(in.arc.z, in.arc.w, progress);
-    const float reciprocal = metal::mix(in.reciprocal_depth.x, in.reciprocal_depth.y, progress);
-    const float perspective = progress * in.reciprocal_depth.y / reciprocal;
-    const float world_distance = metal::mix(in.segment.x, in.segment.y, perspective) * in.segment.z;
-    const float arc = (in.segment.w > 0.0F ? progress : perspective) * in.arc.y;
+    const float ndc_depth = metal::mix(in.depths.x, in.depths.y, progress);
+    const float reciprocal = metal::mix(in.reciprocals.x, in.reciprocals.y, progress);
+    const float perspective = progress * in.reciprocals.y / reciprocal;
+    const float world_distance = metal::mix(in.kept.x, in.kept.y, perspective) * in.length;
+    const float arc = metal::mix(perspective, progress, in.projected) * in.arc_length;
     const float arc_aa = metal::max(metal::fwidth(arc), 1e-6F);
     const float depth_delta = line_occlusion ? ndc_depth - scene.read(uint2(pixel)) - settings.bias : -INFINITY;
     const bool hidden = depth_delta > 0.0F;
@@ -146,7 +156,7 @@ static inline auto dash_coverage(const float2 arc, const float phase, const floa
     const float2 half_size(0.5F * distance + extension + pen.reach * radius, radius);
     const float edge = rounded_rectangle(metal::dot(local, tangent), metal::dot(local, normal), half_size, pen.rounding * radius, false);
     const float coverage = metal::saturate(0.5F - edge) * metal::saturate(width);
-    const float dash = dash_coverage(float2(in.arc.x, arc), pen.phase, arc_aa, pen.first, pen.second);
+    const float dash = dash_coverage(float2(in.arc_start, arc), pen.phase, arc_aa, pen.first, pen.second);
     const float grain = pencil_line ? metal::mix(1.0F, sample_sequence(uint2(pixel), 0U, branch(settings.seed, 1U))(0U).scalar(), settings.grain) : 1.0F;
     const float fade = hidden ? 1.0F - settings.fade * metal::smoothstep(0.0F, settings.fade_depth, depth_delta) : 1.0F;
     return shading::with_coverage(pen.color, coverage * dash * grain * fade);
@@ -208,7 +218,7 @@ static inline auto dash_coverage(const float2 arc, const float phase, const floa
 [[vertex]] Xray_vertex viewport_xray_vertex(const uint vertex_number [[vertex_id]], const constant shader_xray& settings [[buffer(0)]], const device shader_mesh_vertex* geometry [[buffer(1)]]) {
     const shader_mesh_vertex corner = geometry[vertex_number];
     const float4 clip = viewport::View::from(settings.camera).projection * float4(float3(corner.position), 1.0F);
-    return {viewport::brought_forward(clip, settings.bias), {clip.z, clip.w - clip.z}, metal::unpack_snorm10a2_to_float(corner.normal).xyz, float4(corner.color), corner.object};
+    return {viewport::brought_forward(clip, settings.bias), metal::unpack_snorm10a2_to_float(corner.normal).xyz, float4(corner.color), corner.object, {clip.z, clip.w - clip.z}};
 }
 
 [[fragment]] Xray_density viewport_xray_accumulate(const Xray_varying in [[stage_in]], const constant shader_xray& settings [[buffer(0)]]) {

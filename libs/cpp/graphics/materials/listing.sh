@@ -17,8 +17,8 @@ filter=(jq -L "${folder}")
 realpath -- "$@" | sed 's/.*/#include "&"/' >"${work}/stages.h"
 "${compiler[@]}" -nostdlibinc -fsyntax-only -Xclang -ast-dump=json "${work}/stages.h" >"${work}/declarations.json"
 "${compiler[@]}" -nostdlibinc -MM -MT stages "${work}/stages.h" >"${work}/headers"
-tr -s '\\ ' '\n' <"${work}/headers" | sed -n 's/\.h$/.json/p' | xargs -I{} find {} -maxdepth 0 2>/dev/null >"${work}/documents" || true
-mapfile -t documents <"${work}/documents"
+mapfile -t folders < <(tr -s '\\ ' '\n' <"${work}/headers" | sed -n 's|/[^/]*\.h$||p' | xargs realpath | sort -u)
+mapfile -t documents < <(find "${folders[@]}" -maxdepth 1 -name '*.json' | sort)
 jq -c 'del(."$schema")' "${documents[@]:-/dev/null}" >"${work}/documents.json"
 digest=$(cat -- "${INTERFACE_DIGEST:-/dev/null}")
 listing=$(cat -- "${LISTING_DIGEST:-/dev/null}")

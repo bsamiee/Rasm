@@ -10,7 +10,6 @@
 #include "../imaging/lens/lens.h"
 #include "../shading/color.h"
 #include "../shading/parameter.h"
-#include "../shading/random/sequences.h"
 #include "coverage.h"
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
@@ -19,7 +18,7 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { shader_blur_most_taps = 256, shader_blur_most_stages = 16, shader_diffraction_most_rays = 64 };
+enum { shader_blur_most_taps = 256, shader_blur_most_stages = 16, shader_diffraction_most_rays = 64, shader_kuwahara_pairs = 12 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -146,6 +145,7 @@ static_assert(sizeof(shader_surface_blur) == 128U && alignof(shader_surface_blur
 #include "../shading/flow.h"
 #include "../shading/hash.h"
 #include "../shading/primitives.h"
+#include "../shading/random/sequences.h"
 #include "../shading/spectra.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -247,14 +247,6 @@ static inline auto blur_tint(const float4 color, const shader_backdrop_blur back
 // --- [PICTURES]
 
 template <typename Picture>
-static inline auto smoothed(const Picture picture, const Blur_footprint footprint, const float2 direction, const shader_blur_edge edge) {
-    return picture.resolved(footprint.radius >= least_blur, [&] {
-        return metal::all(direction == 0.0F) ? picture.soft(footprint.radius, footprint.sigma / footprint.radius, footprint.taps, edge)
-                                             : blur_gaussian(picture.taps(edge), footprint, Blur_axis{direction, picture.step(direction), picture.stride()});
-    });
-}
-
-template <typename Picture>
 static inline auto blurred(const shader_field_blur record, const Picture picture) {
     const float radius = metal::abs(picture.measured(record.radius));
     return picture.resolved(radius >= least_blur, [&] {
@@ -268,9 +260,8 @@ static inline auto blurred(const shader_field_blur record, const Picture picture
 
 template <typename Picture>
 static inline auto blurred(const shader_backdrop_blur record, const Picture picture) {
-    return picture.resolved(record.radius >= 0.0F, [&] {
-        return picture.tinted(record.radius >= least_blur ? picture.soft(record.radius, record.falloff, record.taps, shader_blur_edge_normalize) : picture.original(), record);
-    });
+    return picture.resolved(record.radius >= 0.0F,
+        [&] { return picture.tinted(record.radius >= least_blur ? picture.soft(record.radius, record.falloff, record.taps, shader_blur_edge_normalize) : picture.original(), record); });
 }
 
 template <typename Picture>

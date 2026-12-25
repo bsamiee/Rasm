@@ -1,16 +1,16 @@
 #pragma once
 
-#include "../../shading/hash.h"
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/sampling.h"
+#include "../../shading/hash.h"
+#include "../../shading/sampling.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum { video_reach_limit = 128, video_tap_limit = 3 * video_reach_limit + 1, video_sample_limit = 4096, video_phase_lanes = 32 };
+enum { video_copy_limit = 8, video_reach_limit = 128, video_tap_limit = 3 * video_reach_limit + 1, video_sample_limit = 4096, video_phase_lanes = 32 };
 
 typedef enum Video_color_system : uint32_t { video_color_system_ntsc, video_color_system_pal, video_color_system_secam } Video_color_system;
 

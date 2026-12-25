@@ -67,7 +67,6 @@ struct Trail_vertex {
     const metal::texture2d<float> vectors [[texture(0)]],
     const metal::texture2d<half> picture [[texture(1)]],
     const uint index [[thread_position_in_grid]]) -> void {
-#pragma METAL fp math_mode(safe)
     const shader_flow_particle state = previous[index];
     const float age = state.age + step.elapsed;
     const auto velocity = [&](const float2 at) {

@@ -269,30 +269,6 @@ auto mosaic_sites_workload(const Compute_harness& harness, const benchmark::Stat
         plane_of(harness, extent, MTLPixelFormatRGBA32Float));
 }
 
-auto halftone_plates_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
-    const Extent extent = extent_of(state);
-    const Halftone_plates settings{
-        .cyan = {.rows = {{0.12F, -0.03F}, {0.03F, 0.12F}, {0.0F, 0.0F}}},
-        .magenta = {.rows = {{0.03F, -0.12F}, {0.12F, 0.03F}, {0.0F, 0.0F}}},
-        .yellow = {.rows = {{0.125F, 0.0F}, {0.0F, 0.125F}, {0.0F, 0.0F}}},
-        .key = {.rows = {{0.09F, -0.09F}, {0.09F, 0.09F}, {0.0F, 0.0F}}},
-        .luminance = rec709_luminance,
-        .cross_onset = 0.5F,
-        .spot = metal_spot_function_code_round,
-        .separation = separation_code_process,
-        .dot_gain = 0.0F,
-        .black_replacement = 0.0F,
-        .ink_limit = 4.0F,
-        .ink_gamma = 1.0F,
-        .center_offset = {},
-        .inks = {.cyan = {0.0015F, 0.3535F, 0.772F}, .magenta = {0.7977F, 0.004F, 0.2162F}, .yellow = {1.0F, 0.8512F, 0.0015F}}
-    };
-    return lift(
-        [&](auto record, auto inks) { return filter_of(harness, extent, {.entry = "halftone_plates", .buffers = {{.index = 0, .buffer = record}}, .textures = {{.index = 2, .texture = inks}}}); },
-        harness.upload(std::views::single(settings)),
-        ramp_of(harness, 2U, 0U));
-}
-
 auto glyph_tiles_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
     constexpr std::uint32_t glyph_side = 16U;
@@ -623,7 +599,6 @@ auto register_procedural(const std::expected<std::shared_ptr<Bench_context>, std
     register_workload(context, "imaging/procedural/fog_layer", fog_layer_workload);
     register_workload(context, "imaging/procedural/starfield_layer", starfield_layer_workload);
     register_workload(context, "imaging/procedural/mosaic_sites", mosaic_sites_workload);
-    register_workload(context, "imaging/procedural/halftone_plates", halftone_plates_workload);
     register_workload(context, "imaging/procedural/glyph_tiles", glyph_tiles_workload);
     register_workload(context, "imaging/procedural/focus", focus_workload, Parameter{.name = "shapes", .values = program_shapes});
     std::ranges::for_each(noise_rows, [&](const Noise_row& row) {

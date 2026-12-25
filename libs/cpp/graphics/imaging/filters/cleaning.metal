@@ -122,45 +122,59 @@ auto curvature(const Light light) {
 [[kernel]] void noise_filtered(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d<float, metal::access::read> deviations [[texture(2)]],
-    constant Noise_reduction& parameters [[buffer(0)]]) {
+    constant Noise_reduction& parameters [[buffer(0)]],
+    const uint2 local [[thread_position_in_threadgroup]],
+    const uint2 size [[threads_per_threadgroup]],
+    const uint lane [[thread_index_in_threadgroup]]) {
     constexpr uint patch = 1U;
     constexpr uint reach = 2U;
-    constexpr uint rows = 2U * (reach + patch) + 1U;
-    constexpr uint pairs = (rows + 1U) / 2U;
+    constexpr uint border = reach + patch;
     constexpr uint shifts = 2U * reach + 1U;
     constexpr uint cells = 2U * patch + 1U;
+    constexpr uint capacity = 2048U;
     constexpr float likeness = 2.0F;
+    threadgroup metal::packed_float3 tile[capacity];
     const uint2 position = grid_position();
     const Noise_reduction settings = parameters;
-    const float4 center = source.read(position);
     const float2 strength(settings.luminance, settings.chroma);
     const float2 power = strength * strength * float2(deviations.read(uint2(0U, 0U)).r, deviations.read(uint2(1U, 0U)).r);
-    const float3 spread = metal::sqrt(metal::max(cleaning::opponent_variance * power.xyy, FLT_MIN));
-    const auto relative = [&](const float4 level) {
-        constexpr float most = float(metal::numeric_limits<half>::max());
-        return half3(metal::clamp((level.rgb - center.rgb) / spread, -most, most));
-    };
-    const auto read = [&](const uint pair) {
-        const auto [left, right] = clamped_pair<2, 1>(source, int2(position), int2(uint2(2U * (pair % pairs), pair / pairs)) - int(reach + patch));
-        return metal::array<half3, 2U>{{relative(left), relative(right)}};
-    };
-    const auto window = collected(read, metal::make_integer_sequence<uint, rows * pairs>{});
-    const auto level = [&](const uint2 at) { return window[at.y * pairs + at.x / 2U][at.x % 2U]; };
-    const auto matched = [&](const uint tap, const metal::float3x3 held) {
-        const uint2 shift(tap % shifts, tap / shifts);
-        const half3 total = fold(Steps<cells * cells>(), half3(0.0H), [&](const uint pixel, const half3 sum) {
-            const uint2 offset(pixel % cells, pixel / cells);
-            const half3 change = level(reach + offset) - level(shift + offset);
-            return sum + change * change;
-        });
-        const float3 distance = float3(total) / float(cells * cells);
-        const float3 weight = metal::exp(-metal::max(float3(distance.x, float2(0.5F * (distance.y + distance.z))) - likeness, 0.0F));
-        return held + metal::float3x3(weight * float3(level(shift + patch)), weight, weight * weight);
-    };
-    const metal::float3x3 mean = fold(Steps<shifts * shifts>(), metal::float3x3(0.0F), matched);
+    const float3 closeness = 1.0F / (float(cells * cells) * metal::max(cleaning::opponent_variance * power.xyy, FLT_MIN));
     const bool3 wanted(settings.luminance > 0.0F, bool2(settings.chroma > 0.0F));
-    const float3 kept = metal::select(float3(1.0F), mean[2] / (mean[1] * mean[1]), wanted);
-    output.write(float4(center.rgb + metal::select(float3(0.0F), spread * mean[0] / mean[1], wanted), metal::dot(kept, float3(1.0F / 3.0F))), position);
+    const auto seen = [&](const uint2 origin) {
+        return [&, first = int2(origin) - int(border)](const uint2 at) {
+            const float4 level = clamped(source, first + int2(at));
+            return present(level) ? level.rgb : float3(0.0F);
+        };
+    };
+    const auto filtered = [&](const auto level) {
+        const float3 center = level(uint2(border));
+        const metal::float3x3 mean = fold(Steps<shifts * shifts>(), metal::float3x3(0.0F), [&](const uint tap, const metal::float3x3 held) {
+            const uint2 shift(tap % shifts, tap / shifts);
+            const float3 total = fold(Steps<cells * cells>(), float3(0.0F), [&](const uint pixel, const float3 sum) {
+                const uint2 offset(pixel % cells, pixel / cells);
+                const float3 change = level(reach + offset) - level(shift + offset);
+                return metal::fma(change, change, sum);
+            });
+            const float3 distance = total * closeness;
+            const float3 weight = metal::exp(-metal::max(float2(distance.x, 0.5F * (distance.y + distance.z)) - likeness, 0.0F)).xyy;
+            return held + metal::float3x3(weight * (level(shift + patch) - center), weight, weight * weight);
+        });
+        const float3 kept = metal::select(float3(1.0F), mean[2] / (mean[1] * mean[1]), wanted);
+        return float4(center + metal::select(float3(0.0F), mean[0] / mean[1], wanted), metal::dot(kept, float3(1.0F / 3.0F)));
+    };
+    const uint2 span = size + 2U * border;
+    const auto shared = [&] {
+        const auto read = seen(position - local);
+        const uint lanes = size.x * size.y;
+        const uint texels = span.x * span.y;
+        each(Steps<capacity>((texels + lanes - 1U - lane) / lanes), [&](const uint turn) {
+            const uint index = lane + turn * lanes;
+            tile[index] = metal::packed_float3(read(uint2(index % span.x, index / span.x)));
+        });
+        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+        return filtered([&](const uint2 at) { return float3(tile[(local.y + at.y) * span.x + local.x + at.x]); });
+    };
+    output.write(span.x * span.y <= capacity ? shared() : filtered(seen(position)), position);
 }
 
 [[kernel]] void noise_merged(metal::texture2d<float, metal::access::write> output [[texture(0)]],

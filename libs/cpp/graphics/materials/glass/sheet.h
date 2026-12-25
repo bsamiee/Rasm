@@ -1,9 +1,12 @@
 #pragma once
 
-#include "../structure/solids.h"
-#include "../weathering/fronts.h"
+#include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 #include "../stage.h"
+#include "../structure/relief.h"
+#include "../structure/solids.h"
+#include "../structure/strands.h"
+#include "../weathering/fronts.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -25,6 +28,22 @@ typedef struct material_spin {
     auto operator()(const Surface_location at) const -> Dual<2>;
 #endif
 } material_spin;
+
+typedef struct material_ribs {
+    float spacing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between threads of glass that run down the face, 0 for none") USUAL(0.01F, 0.1F);
+    float width PARAMETER(parameter_unit_meter, 0.00001F, 0.1F, "Half the width of a thread at a third of its height") USUAL(0.0005F, 0.004F);
+    float height PARAMETER(parameter_unit_meter, -0.01F, 0.01F, "Rise of a thread above the face, a groove below 0") USUAL(0.0002F, 0.002F);
+    float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction from one thread to the next");
+    float wander PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Deviation of a thread from its line") USUAL(0.0F, 0.002F);
+    float reach PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Length over which it strays") USUAL(0.02F, 0.2F);
+    float drop PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Radius of the drops that hang on a thread, 0 for none") USUAL(0.001F, 0.01F);
+    float drop_height PARAMETER(parameter_unit_meter, -0.01F, 0.01F, "Rise of a drop above the face") USUAL(0.0003F, 0.003F);
+    float drop_spacing PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance between drops of one thread") USUAL(0.02F, 0.2F);
+    uint32_t seed MEANING("Draw of the threads");
+#ifdef __METAL_VERSION__
+    auto operator()(const Surface_location at) const -> Dual<2>;
+#endif
+} material_ribs;
 
 typedef struct ROLE(finish, 0.2F) material_wires {
     packed_float3 color COLOR("Reflectance of the metal head-on, linear Rec.709");
@@ -63,6 +82,7 @@ typedef struct ROLE(finish, 0.5F) material_glass_coating {
 typedef struct ROLE(substance, 0.5F) material_glass {
     material_solid sheet;
     material_spin spin;
+    material_ribs ribs MEANING("Threads and drops laid on the near face");
     material_wires wires;
     material_glass_coating coating;
     uint32_t pane PARAMETER(parameter_unit_one, 0, 1, "A body whose far face the model holds at 0, a pane modelled as one face seen from both sides at 1");
@@ -82,6 +102,29 @@ inline auto material_spin::operator()(const Surface_location at) const -> Dual<2
         return waved * ring + exp(-(fall * fall)) * bullion + coverage(strayed - punty_radius) * punty;
     };
     return ring_pitch > 0.0F ? turned() : Dual<2>(0.0F);
+}
+
+inline auto material_ribs::operator()(const Surface_location at) const -> Dual<2> {
+    const auto spun = [&] {
+        const float pixel = at.footprint();
+        const Strand_guide path = straight_guide(at, direction);
+        const float line = metal::floor(path.along.value / spacing);
+        const uint thread = pcg(uint3(as_type<uint>(int(line)), seed, 1U)).x;
+        const Surface_location own{float3(path.across.value, 0.0F, 0.0F), float3(path.across.slope.x, 0.0F, 0.0F), float3(path.across.slope.y, 0.0F, 0.0F)};
+        const Dual<2> strayed = wander > 0.0F ? undulation(own, float3(reach), thread) * wander : Dual<2>(0.0F);
+        const Dual<2> beside = path.along - (line + 0.5F) * spacing + strayed;
+        const auto hung = [&] {
+            const Dual<2> run = path.across * (1.0F / drop_spacing) + unit_draws(uint2(thread)).x;
+            const float place = metal::floor(run.value);
+            const float2 draw = unit_draws(pcg(uint3(as_type<uint>(int(place)), thread, 2U))).xy;
+            const float room = 1.0F - metal::min(2.0F * drop / drop_spacing, 1.0F);
+            const Dual<2> from = (run - place - 0.5F - room * (draw.x - 0.5F)) * drop_spacing;
+            return mound<2>(length(from, beside), drop * (0.5F + 0.5F * draw.y), pixel) * drop_height;
+        };
+        const Dual<2> thread_rise = mound(beside, width, pixel) * height;
+        return drop > 0.0F ? max(thread_rise, hung()) : thread_rise;
+    };
+    return spacing > 0.0F ? spun() : Dual<2>(0.0F);
 }
 
 inline auto material_wires::operator()(const Surface_state held) const -> Surface_state {
@@ -143,7 +186,7 @@ static inline auto paned(const metal_surface_properties sheet) -> metal_surface_
 }
 
 inline auto material_glass::operator()(const Surface_state held) const -> Surface_state {
-    const Surface_state made = grown_over(held >> sheet, spin(held.site)) >> wires >> coating;
+    const Surface_state made = grown_over(held >> sheet, spin(held.site) + ribs(held.site)) >> wires >> coating;
     return pane > 0U ? made.with<&Surface_state::surface>(paned(made.surface)) : made;
 }
 

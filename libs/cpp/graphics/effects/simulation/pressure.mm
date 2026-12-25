@@ -33,10 +33,10 @@ auto Multigrid::cycled(std::size_t level, bool guessed) const -> std::vector<Pas
     const id<MTLTexture> _Nullable open = fenced ? faces : nil;
     const auto sweep = [&](std::uint32_t parity, bool blank, bool corrected) {
         return Pass{
-            .kernel = kernel("pressure_relax", {{pressure_constant_blank, blank}, {pressure_constant_corrected, corrected}}),
+            .kernel = kernel("pressure_relax", {{.index = pressure_constant_blank, .value = blank}, {.index = pressure_constant_corrected, .value = corrected}}),
             .grid = {(cells.width + 1U) / 2U, cells.height, cells.depth},
             .textures = {held, wanted, open, corrected ? levels[below].pressure : nil, drains},
-            .arguments = {{0U, bytes(pressure_sweep{.domain = domain, .parity = parity})}}
+            .arguments = {{.slot = 0U, .value = bytes(pressure_sweep{.domain = domain, .parity = parity})}}
         };
     };
     const auto bottom = [&] {
@@ -48,14 +48,14 @@ auto Multigrid::cycled(std::size_t level, bool guessed) const -> std::vector<Pas
             .kernel = kernel("pressure_bottom"),
             .grid = lanes,
             .textures = {held, wanted, open, drains},
-            .arguments = {{0U, bytes(solve)}},
+            .arguments = {{.slot = 0U, .value = bytes(solve)}},
             .group = lanes,
             .weight = static_cast<double>(solve.sweeps * count_of(cells)) / static_cast<double>(lanes.width),
             .whole = true
         }};
     };
     const auto descend = [&] {
-        const Pass restriction{.kernel = kernel("pressure_restrict"), .grid = levels[below].cells, .textures = {levels[below].source, held, wanted, open, drains}, .arguments = {{0U, bytes(domain)}}};
+        const Pass restriction{.kernel = kernel("pressure_restrict"), .grid = levels[below].cells, .textures = {levels[below].source, held, wanted, open, drains}, .arguments = {{.slot = 0U, .value = bytes(domain)}}};
         return joined(std::array{std::vector{sweep(0U, !guessed, false), sweep(1U, false, false), restriction}, cycled(below, false), std::vector{sweep(0U, false, true), sweep(1U, false, false)}});
     };
     return below == levels.size() ? bottom() : descend();

@@ -8,8 +8,8 @@
 #endif
 
 #include "../../shading/color.h"
-#include "../../shading/projections.h"
 #include "../../shading/parameter.h"
+#include "../../shading/projections.h"
 #ifdef __METAL_VERSION__
 #include "../../shading/transport.h"
 #endif

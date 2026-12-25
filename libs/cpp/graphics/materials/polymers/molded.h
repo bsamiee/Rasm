@@ -1,11 +1,12 @@
 #pragma once
 
+#include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
 #include "../metals/sheet.h"
 #include "../organic/hide.h"
+#include "../stage.h"
 #include "../structure/relief.h"
 #include "../weathering/handling.h"
-#include "../../shading/primitives.h"
-#include "../stage.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -199,7 +200,7 @@ inline auto material_granules::operator()(const Surface_state held) const -> Sur
         const float3 tone = metal::mix(picked[1].rgb, picked[0].rgb * lognormal(shade, normal_quantile(draw.y)), found.seen) * clouded(held.stock, patch, mottling, branch(seed, 1U));
         return held.raised(-found.depth).with<&Surface_state::surface, &Surface_state::pores, &Surface_state::edge, &Surface_state::element>(recolored(held.surface, metal::min(tone, 1.0F)), metal::max(held.pores, found.openness), max(held.edge, found.edge), found.element);
     };
-    return bed.steepness != 0.0F ? pressed() : held;
+    return bed.formed() ? pressed() : held;
 }
 
 inline auto material_foaming::operator()(const Surface_state held) const -> Surface_state {
@@ -430,11 +431,11 @@ PRESET material_printing material_printing_resin = {.layer = 0.00005F, .bulge = 
 // --- [FILLINGS]
 
 PRESET material_granules material_granules_sports_floor = {
-    .bed = {.lines = {.walls = material_fracture_walls_grain, .across = 0.034F, .along = 0.048F, .turn = 0.8F, .spread = 0.8F, .share = 1.0F, .aperture = 0.0014F, .aperture_spread = 0.5F, .scaling = 0.1F, .divisions = 7U, .division = 0.95F, .healing = 1.0F, .seed = 1U}, .steepness = 1.1F, .fullness = 1.6F, .ending = 1.0F},
+    .bed = {.lines = {.walls = material_fracture_walls_grain, .across = 0.034F, .along = 0.048F, .turn = 0.8F, .spread = 0.8F, .share = 1.0F, .aperture = 0.0014F, .aperture_spread = 0.5F, .scaling = 0.1F, .divisions = 7U, .division = 0.95F, .healing = 1.0F, .seed = 1U}, .steepness = 1.1F, .fullness = 1.6F, .ending = 1.0F, .shortest = 0.7F},
     .kinds = {{.color = {0.20F, 0.06F, 0.038F}, .share = 0.2F}, {.color = {0.085F, 0.028F, 0.019F}, .share = 0.15F}, {.color = {0.016F, 0.015F, 0.015F}, .share = 0.07F}}, .shade = 0.15F, .mottling = 0.12F, .patch = 0.25F, .seed = 1U
 };
 PRESET material_granules material_granules_expanded_beads = {
-    .bed = {.lines = {.across = 0.036F, .along = 0.05F, .turn = 0.8F, .spread = 0.6F, .share = 0.97F, .aperture = 0.0008F, .aperture_spread = 0.6F, .scaling = 0.1F, .divisions = 7U, .division = 1.0F, .healing = 1.0F, .seed = 2U}, .steepness = 0.35F, .fullness = 1.1F, .ending = 0.5F},
+    .bed = {.lines = {.across = 0.036F, .along = 0.05F, .turn = 0.8F, .spread = 0.6F, .share = 0.97F, .aperture = 0.0008F, .aperture_spread = 0.6F, .scaling = 0.1F, .divisions = 7U, .division = 1.0F, .healing = 1.0F, .seed = 2U}, .steepness = 0.35F, .fullness = 1.1F, .ending = 0.5F, .shortest = 0.7F},
     .shade = 0.02F, .mottling = 0.02F, .patch = 0.3F, .seed = 2U
 };
 

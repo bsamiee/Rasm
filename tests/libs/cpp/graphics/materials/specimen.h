@@ -5,20 +5,16 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct specimen_ground {
-    simd_float4 color MEANING("Substance, linear Rec.709");
-    simd_float4 metal MEANING("Reflectance of units that are metal, and the share of units that are");
+typedef struct ROLE(substance, 0.25F) specimen_ground {
+    packed_float3 color COLOR("Substance, linear Rec.709");
+    packed_float3 metal COLOR("Reflectance of units that are metal, linear Rec.709");
+    float metal_share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of units that are metal");
     float pitch PARAMETER(parameter_unit_meter, 0.0001F, 10.0F, "Side of a unit");
     float relief PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Height of the swells");
     float state PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Largest share of pores, moisture, oxide, deposit and wear");
     float shelter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of sky the lowest places lose");
     STAGE
 } specimen_ground;
-
-// --- [PRESETS] -------------------------------------------------------------------------
-
-PRESET specimen_ground specimen_ground_mineral = {.color = {0.42F, 0.36F, 0.3F, 1.0F}, .metal = {0.53F, 0.51F, 0.49F, 0.5F}, .pitch = 0.0625F, .relief = 0.002F, .state = 0.6F, .shelter = 0.5F};
-PRESET specimen_ground specimen_ground_iron = {.color = {0.2F, 0.2F, 0.2F, 1.0F}, .metal = {0.53F, 0.51F, 0.49F, 1.0F}, .pitch = 0.03125F, .relief = 0.0005F, .state = 0.3F, .shelter = 0.2F};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -39,8 +35,8 @@ inline auto specimen_ground::operator()(const Surface_state held) const -> Surfa
     const int2 unit = int2(metal::floor(cell));
     Surface_state next = held.raised(swell * relief);
     next.edge = {(metal::max(inside.x, inside.y) - 0.5F) * pitch, held.site.differential(float3(side, 0.0F))};
-    next.surface.base = color;
-    next.surface.conductor = float4(metal.rgb, float(unit_draws(unit, 1U).x < metal.a));
+    next.surface.base = float4(float3(color), 1.0F);
+    next.surface.conductor = float4(float3(metal), float(unit_draws(unit, 1U).x < metal_share));
     next.surface.edge = float3(1.0F);
     next.pores = next.moisture = next.oxide = next.deposit = next.wear = state * share.value;
     next.element = hashed(unit, 0U).x;

@@ -22,6 +22,12 @@ struct Octaves {
     float lacunarity;
 };
 
+struct Plane {
+    std::array<float, 3> across;
+    std::array<float, 3> down;
+    std::array<float, 3> outward;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto rounds(std::uint32_t wanted) -> std::uint32_t;
@@ -32,8 +38,8 @@ auto octaves(Octaves spectrum) -> std::uint32_t;
 
 auto octave_limit() -> std::uint32_t;
 
-auto dielectric() -> Surface;
-
 auto mixed(const Surface& first, const Surface& second, float share) -> Surface;
+
+auto tilted(const Plane& plane, std::array<float, 2> slope) -> std::array<float, 3>;
 
 }

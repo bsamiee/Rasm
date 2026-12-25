@@ -14,6 +14,7 @@ using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Materials;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Passes;
@@ -465,7 +466,7 @@ public static class Baking {
 
     extension(PixelFrame picture) {
         public IO<PixelFrame> With(params Seq<IEffect> effects)
-            => picture.With(new EffectContext(picture.Extent, picture.Content.Encoding.IfNone(ColorEncoding.Srgb).Gamut, DisplayDevice.Srgb), effects);
+            => picture.With(new EffectContext(picture.Extent, picture.Content.Encoding.IfNone(ColorEncoding.Srgb).Gamut, Rasm.Imaging.Tone.DisplayDevice.Srgb), effects);
 
         public IO<PixelFrame> With(EffectContext context, params Seq<IEffect> effects)
             => from placed in IO.lift(effects.Map(static (effect, index) => (Effect: effect, Id: new Guid(index + 1, 0, 0, new byte[8]))).Traverse(static row

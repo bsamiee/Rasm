@@ -1,5 +1,4 @@
 #include "graphics/effects/environment/clouds.h"
-
 #include "graphics/shading/accumulation.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/random/sequences.h"
@@ -20,9 +19,7 @@ auto pixel_angle(const metal_camera_parameters camera, const float2 pixel, const
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void cloud_shading(metal::texture3d<float, metal::access::write> output [[texture(0)]],
-    constant metal_cloud_layer& layer [[buffer(0)]],
-    constant shader_sky_air& air [[buffer(1)]]) {
+[[kernel]] void cloud_shading(metal::texture3d<float, metal::access::write> output [[texture(0)]], constant metal_cloud_layer& layer [[buffer(0)]], constant shader_sky_air& air [[buffer(1)]]) {
     const uint3 voxel = grid_index();
     const float3 size(output.get_width(), output.get_height(), output.get_depth());
     const Cloud_shell shell = Cloud_shell::around(layer, air.medium.planet_radius, 0.0F, size.x);
@@ -72,7 +69,8 @@ auto pixel_angle(const metal_camera_parameters camera, const float2 pixel, const
         return medium.scattering * (daylight * shading::scattered_toward(phase, diffusion, sunward, cosine, layer.march.octaves, beam, segment) + around);
     };
     const float farthest = metal::min(shading::surface_distance(scene, view, surfaces, pixel), layer.reach);
-    const auto seen = shading::traced(shell, view, shell.path(view.origin, view.direction, farthest), Steps<cloud_most_steps>(layer.march.samples), shading::reaching(layer.march, diffusion.transport), draws, source);
+    const auto seen = shading::traced(
+        shell, view, shell.path(view.origin, view.direction, farthest), Steps<cloud_most_steps>(layer.march.samples), shading::reaching(layer.march, diffusion.transport), draws, source);
     const float opacity = 1.0F - metal::powr(shading::channel_mean(seen.transmission), transport);
     const auto behind_air = [&] {
         const auto open = [&](const float3 point) { return shade.passed(point - center, sun); };
@@ -122,8 +120,7 @@ auto pixel_angle(const metal_camera_parameters camera, const float2 pixel, const
     output.write(shading::accumulated(settings, current, history, metal::texture2d<float>{}, pixel, moved, agreement).mean, pixel);
 }
 
-[[kernel]] void cloud_resolve(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], const metal::texture2d<float, metal::access::sample> cloud [[texture(1)]]) {
+[[kernel]] void cloud_resolve(metal::texture2d<float, metal::access::write> output [[texture(0)]], const metal::texture2d<float, metal::access::sample> cloud [[texture(1)]]) {
     const uint2 pixel = grid_position();
     constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     output.write(cloud.sample(smooth, shading::sample_position(pixel) / float2(output.get_width(), output.get_height())), pixel);

@@ -161,14 +161,14 @@ auto simulation_fluid::transformed() const -> std::vector<Pass> {
         const auto lanes = std::max(length / line_radix, 1UZ);
         const auto grouped = std::clamp(pressure_longest_line / std::max(length, line_radix), 1UZ, rows);
         return Pass{
-            .kernel = {"pressure_transform",
-                {{pressure_constant_axis, static_cast<std::uint32_t>(axis)},
-                    {pressure_constant_cells, static_cast<std::uint32_t>(along(cells, axis))},
-                    {pressure_constant_forward, leg < forward.size()},
-                    {pressure_constant_inverse, leg + 1U >= forward.size()}}},
+            .kernel = {.name = "pressure_transform",
+                .constants = {{.index = pressure_constant_axis, .value = static_cast<std::uint32_t>(axis)},
+                    {.index = pressure_constant_cells, .value = static_cast<std::uint32_t>(along(cells, axis))},
+                    {.index = pressure_constant_forward, .value = leg < forward.size()},
+                    {.index = pressure_constant_inverse, .value = leg + 1U >= forward.size()}}},
             .grid = {lanes, rows, 1U},
             .textures = {place(leg + 1U), place(leg)},
-            .arguments = {{0U, bytes(domain)}},
+            .arguments = {{.slot = 0U, .value = bytes(domain)}},
             .group = MTLSize{lanes, grouped, 1U},
             .scratch = 2U * length * grouped * sizeof(simd_float4)
         };
@@ -182,22 +182,22 @@ auto simulation_fluid::stepped(Schedule& schedule, double time, float interval) 
     const auto& [fluid, air, fuel, force, sources, obstacles, _] = *scene;
     const auto fine = extent(quantity);
     const auto fence = open(0U);
-    const Argument placed{0U, bytes(fluid_step{.domain = domain, .fluid = fluid, .time = static_cast<float>(time), .interval = interval, .sources = sources.count, .obstacles = obstacles.count})};
+    const Argument placed{.slot = 0U, .value = bytes(fluid_step{.domain = domain, .fluid = fluid, .time = static_cast<float>(time), .interval = interval, .sources = sources.count, .obstacles = obstacles.count})};
     const auto velocity_draft = drafts.texture(0U);
     const auto projected = drafts.texture(1U);
     const auto quantity_draft = drafts.texture(2U);
     const auto pass = [&](const char* kernel, MTLSize grid, std::vector<id<MTLTexture> _Nullable> textures) {
-        return Pass{.kernel = {kernel}, .grid = grid, .textures = std::move(textures), .arguments = {placed}};
+        return Pass{.kernel = {.name = kernel}, .grid = grid, .textures = std::move(textures), .arguments = {placed}};
     };
     const auto fed = [&](Pass fields, std::size_t taps) {
-        fields.arguments.emplace_back(1U, sources.records);
+        fields.arguments.push_back({.slot = 1U, .value = sources.records});
         fields.reached = sources.fields;
         fields.weight = static_cast<double>(taps + sources.count);
         return fields;
     };
     const auto burned = [&](const combustion_fuel& burning) {
         const combustion_step step{.fuel = burning, .ambient_temperature = air.temperature, .ambient_density = air.density, .ambient_oxygen = air.oxygen, .interval = interval};
-        return std::vector{Pass{.kernel = {"combustion"}, .grid = fine, .textures = {quantity, reaction, quantity_next}, .arguments = {{0U, bytes(step)}}}};
+        return std::vector{Pass{.kernel = {.name = "combustion"}, .grid = fine, .textures = {quantity, reaction, quantity_next}, .arguments = {{.slot = 0U, .value = bytes(step)}}}};
     };
     const std::vector moved{
         fed(pass("fluid_forces", coarse, {acceleration, velocity, vorticity, quantity, fuel ? reaction : nil, force}), count_of(fine) / count_of(coarse)),
@@ -240,10 +240,10 @@ auto simulation_fluid::framed(Schedule& schedule) -> Outcome<> {
             const auto interval = resolution.frame / static_cast<float>(steps);
             return each(std::views::indices(steps), [&](std::uint32_t step) { return stepped(schedule, start + step * static_cast<double>(interval), interval); });
         })
-        .and_then([&] { return schedule.fill(Range{fastest}); })
+        .and_then([&] { return schedule.fill(Range{.buffer = fastest}); })
         .and_then([&] {
             const fluid_step coming{.domain = domain, .interval = resolution.frame};
-            return schedule.run(Pass{.kernel = {"fluid_speed"}, .grid = levels.front().cells, .textures = {velocity, acceleration}, .arguments = {{0U, bytes(coming)}, {1U, Range{fastest}}}});
+            return schedule.run(Pass{.kernel = {.name = "fluid_speed"}, .grid = levels.front().cells, .textures = {velocity, acceleration}, .arguments = {{.slot = 0U, .value = bytes(coming)}, {.slot = 1U, .value = Range{.buffer = fastest}}}});
         })
         .and_then([&] { return spare ? copied(schedule, state(), *spare) : Outcome<>{}; })
         .and_then([&] { return schedule.finish(); })

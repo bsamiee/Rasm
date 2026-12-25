@@ -1,6 +1,5 @@
 #pragma once
 
-#include "../../shading/hash.h"
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 #include "../../shading/varying.h"

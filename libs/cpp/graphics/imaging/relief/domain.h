@@ -79,10 +79,10 @@ static inline auto image_duals(const Texture image, const Relief_domain domain, 
     const float2 scale = float2(extent) / float2(texture_extent(image));
     const float2 grid = at * scale - 0.5F;
     const int2 base = int2(metal::floor(grid));
-    const int4 columns = wrapped_index(domain.across, base.x + int4(-1, 0, 1, 2), int(extent.x));
-    const int4 rows = wrapped_index(domain.down, base.y + int4(-1, 0, 1, 2), int(extent.y));
     const auto across = spline_basis(metal::fract(grid.x));
     const auto down = spline_basis(metal::fract(grid.y));
+    const int4 columns = metal::select(wrapped_index(domain.across, base.x + int4(-1, 0, 1, 2), int(extent.x)), -1, across[0] == 0.0F);
+    const int4 rows = metal::select(wrapped_index(domain.down, base.y + int4(-1, 0, 1, 2), int(extent.y)), -1, down[0] == 0.0F);
     const auto line = [&](const int y) {
         const auto read = [&](const int x) { return metal::min(x, y) >= 0 ? image.read(uint2(int2(x, y)), level) : float4(0.0F); };
         return metal::float4x4(read(columns.x), read(columns.y), read(columns.z), read(columns.w));

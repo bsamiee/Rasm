@@ -1,8 +1,8 @@
 #pragma once
 
-#include "yarn.h"
 #include "../../shading/primitives.h"
 #include "../stage.h"
+#include "yarn.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -63,13 +63,9 @@ struct Knit_fabric {
     Lattice_repeat stitches;
     float2 repeat;
 
-    auto marked(const uint word, const float wale) const -> bool {
-        return metal::extract_bits(word, uint(wale - repeat.x * metal::floor(wale / repeat.x)) % uint(material_chart_side), 1U) != 0U;
-    }
+    auto marked(const uint word, const float wale) const -> bool { return metal::extract_bits(word, uint(wale - repeat.x * metal::floor(wale / repeat.x)) % uint(material_chart_side), 1U) != 0U; }
 
-    auto row(const float course) const -> uint {
-        return uint(course - repeat.y * metal::floor(course / repeat.y)) % uint(material_chart_side);
-    }
+    auto row(const float course) const -> uint { return uint(course - repeat.y * metal::floor(course / repeat.y)) % uint(material_chart_side); }
 
     auto face(const uint purls, const float wale) const -> float { return marked(purls, wale) != (knit.reverse != 0U) ? -1.0F : 1.0F; }
 
@@ -83,7 +79,8 @@ struct Knit_fabric {
             const uint2 corner(index & 1U, index >> 1U);
             return sum + weights[corner.x].x * weights[corner.y].y * float(marked(rows[row(cell.y + float(corner.y))], cell.x + float(corner.x)));
         });
-        const uint count = fold(Steps<material_chart_side>(repeat.y), 0U, [&](const uint index, const uint sum) { return sum + metal::popcount(metal::extract_bits(rows[index], 0U, uint(repeat.x))); });
+        const uint count =
+            fold(Steps<material_chart_side>(repeat.y), 0U, [&](const uint index, const uint sum) { return sum + metal::popcount(metal::extract_bits(rows[index], 0U, uint(repeat.x))); });
         const float2 lost = metal::smoothstep(0.25F * repeat, repeat, float2(width));
         return metal::mix(here, float(count) / (repeat.x * repeat.y), metal::max(lost.x, lost.y));
     }
@@ -118,7 +115,9 @@ struct Knit_fabric {
         const float2 phase = bearing(M_PI_F * (at.y / knit.cable.courses + strand));
         const float across = local - width * (1.0F + 0.5F * phase.x);
         const float edge = 2.0F * metal::abs(across) / width;
-        return {float2(at.x - local + width * (1.5F - strand) + across, at.y), knit.yarn.diameter * (knit.cable.lift * phase.y + 1.0F - edge * edge * edge * edge), local < 2.0F * width && edge < 1.0F};
+        return {
+            float2(at.x - local + width * (1.5F - strand) + across, at.y), knit.yarn.diameter * (knit.cable.lift * phase.y + 1.0F - edge * edge * edge * edge), local < 2.0F * width && edge < 1.0F
+        };
     }
 };
 
@@ -137,7 +136,14 @@ inline auto material_knit::operator()(const Surface_state held) const -> Surface
             const auto traced = [&](const float step) {
                 const float course = metal::floor(place.at.y) + step;
                 const uint purls = chart.purls[fabric.row(course)];
-                Yarn_section section = yarn_section(yarn, yarn_highest<12U>([&](const float t) { return fabric.loop(t, purls, course); }, place.at * gauge, place.at.x + float2(-0.72F, 0.72F), loop_length * gauge.x, flatness, fabric.stitches.key(float2(0.0F, course), seed, 0U).x), pixel);
+                Yarn_section section = yarn_section(yarn,
+                    yarn_highest<12U>([&](const float t) { return fabric.loop(t, purls, course); },
+                        place.at * gauge,
+                        place.at.x + float2(-0.72F, 0.72F),
+                        loop_length * gauge.x,
+                        flatness,
+                        fabric.stitches.key(float2(0.0F, course), seed, 0U).x),
+                    pixel);
                 section.height += place.lift;
                 return section;
             };

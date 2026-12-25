@@ -7,12 +7,7 @@
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto depth_crease(const metal::depth2d<float, metal::access::read> scene, const metal_depth_coding meters, const uint2 p, const float depth, const int radius) -> float {
-    const uint2 size = texture_extent(scene);
-    const auto nearer = [&](const int tap) {
-        const uint2 at = uint2(metal::clamp(int2(p) + radius * int2(tap % 3 - 1, tap / 3 - 1), int2(0), int2(size) - 1));
-        const float neighbor = meters(scene.read(at));
-        return metal::isfinite(neighbor) ? metal::max(depth - metal::fast::log2(neighbor), 0.0F) : 0.0F;
-    };
+    const auto nearer = [&](const int tap) { return metal::max(depth - meters.octaves(scene.read(edge_texels, int2(p) + radius * int2(tap % 3 - 1, tap / 3 - 1), int2(0))), 0.0F); };
     const auto average = [&](const auto... tap) { return (... + nearer(tap)) / float(sizeof...(tap)); };
     return average(0, 1, 2, 3, 5, 6, 7, 8);
 }
@@ -83,7 +78,7 @@ static inline auto reflection_distance(const metal::texture2d<float, metal::acce
         const auto lit = [&] { return metal::dot(normals.read(uint2(texel)).xyz, toward) > 0.0F ? lighting.read(uint2(texel)).rgb : float3(0.0F); };
         return metal::is_null_texture(lighting) ? float3(0.0F) : lit();
     };
-    const shading::Sky_view seen = shading::sky_view(positions, p, safe_normalize(normals.read(p).xyz), facing, settings.occlusion, view.record, sent);
+    const shading::Sky_view seen = shading::sky_view(positions, p, safe_normalize(normals.read(p).xyz), facing, settings.occlusion, settings.camera, sent);
     output.write(float4(seen.occlusion, seen.open), p);
     each(Steps<1U>(uint(!metal::is_null_texture(bounced))), [&](const uint) { bounced.write(float4(seen.bounced, 1.0F), p); });
 }
@@ -136,15 +131,14 @@ static inline auto reflection_distance(const metal::texture2d<float, metal::acce
     const uint2 p [[thread_position_in_grid]]) {
     const metal_depth_coding meters = settings.camera.depth;
     const float4 base = color.read(p);
-    const float center = meters(scene.read(p));
+    const float depth = meters.octaves(scene.read(p));
     const auto shade = [&]() {
-        const float depth = metal::fast::log2(center);
         const float foreground = settings.far_share < 1.0F || settings.near_radius == settings.far_radius ? depth_crease(scene, meters, p, depth, settings.near_radius) : 0.0F;
         const float surround = settings.far_share > 0.0F && settings.near_radius != settings.far_radius ? depth_crease(scene, meters, p, depth, settings.far_radius) : foreground;
         const float gain = metal::fast::exp2(-settings.strength * metal::mix(foreground, surround, settings.far_share));
         return float4(gain * base.rgb, base.a);
     };
-    output.write(settings.strength > 0.0F && metal::isfinite(center) ? shade() : base, p);
+    output.write(settings.strength > 0.0F && metal::isfinite(depth) ? shade() : base, p);
 }
 
 [[kernel]] void viewport_contact_shadow(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -217,10 +211,13 @@ static inline auto reflection_distance(const metal::texture2d<float, metal::acce
         const shading::Ray_segment ray = {shading::lifted(surface.xyz, normal, settings.normal_bias), metal::reflect(incident, normal)};
         const float distance = reflection_distance(depth_pyramid, view, ray, p, settings.reach, settings.thickness, settings.steps);
         const auto shade = [&]() {
-            const float2 uv = view.pixel(ray.origin + distance * ray.direction) / float2(texture_extent(positions));
+            const float3 met = ray.origin + distance * ray.direction;
+            const float2 uv = view.pixel(met) / view.extent;
             const float margin = metal::min(metal::min(uv.x, uv.y), 1.0F - metal::max(uv.x, uv.y));
             const float edge = settings.edge_fade > 0.0F ? metal::smoothstep(0.0F, settings.edge_fade, margin) : 1.0F;
-            const float mip = metal::fast::log2(1.0F + settings.roughness * distance / settings.thickness);
+            const float lobe = 2.0F * settings.roughness * settings.roughness * distance;
+            const float texel = metal::length(view.screen[0]) * metal::mix(1.0F, view.distance(met), view.spread);
+            const float mip = metal::fast::log2(metal::max(lobe / texel, 1.0F));
             const float4 color = color_pyramid.sample(blurred, uv, metal::level(mip));
             const float fade = settings.distance_fade_start < 1.0F ? 1.0F - metal::smoothstep(settings.distance_fade_start, 1.0F, distance / settings.reach) : 1.0F;
             return metal::mix(environment, color, edge * fade);

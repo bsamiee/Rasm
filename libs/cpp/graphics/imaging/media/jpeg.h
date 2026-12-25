@@ -138,6 +138,36 @@ struct Coding {
     }
 };
 
+// --- [TILES]
+
+struct Tile {
+    threadgroup float4* planes;
+    threadgroup float4* spectra;
+    uint2 local;
+    uint own;
+
+    auto recoded(const Coding coding, const float4 codes) const -> float4 {
+        const uint2 inside = local % side;
+        const uint corner = own - inside.y * jpeg_limit_tile_width - inside.x;
+        const uint place = inside.y * side + inside.x;
+        const auto at = [&](const threadgroup float4* const held) { return [=](const uint2 sample) { return held[sample.y * jpeg_limit_tile_width + sample.x]; }; };
+        const auto block = [&](const threadgroup float4* const held) { return [=](const uint index) { return held[corner + index / side * jpeg_limit_tile_width + index % side]; }; };
+        const auto stage = [&](threadgroup float4* const held, const float4 value) {
+            held[own] = value;
+            metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+        };
+        const bool pools = metal::all(local << coding.shift < uint2(jpeg_limit_tile_width, jpeg_limit_tile_height));
+        stage(planes, codes);
+        stage(spectra, float4(planes[own].x, pools ? coding.pooled(local, at(planes)) : float3(0.0F)));
+        stage(planes, coding.mended(place, block(spectra)));
+        stage(spectra, coding.transformed<1U, true>(place, block(planes)));
+        stage(planes, coding.quantized(place, coding.transformed<side, true>(place, block(spectra))));
+        stage(spectra, coding.transformed<side, false>(place, block(planes)));
+        stage(planes, coding.transformed<1U, false>(place, block(spectra)) + level);
+        return float4(planes[own].x, at(planes)(local >> coding.shift).yzw);
+    }
+};
+
 }
 
 #endif

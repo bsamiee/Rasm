@@ -15,6 +15,13 @@ typedef struct ROLE(finish, 2.0F) material_slabs {
     STAGE
 } material_slabs;
 
+typedef struct material_saw {
+    float pitch PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance the block moves between two passes of the blade, 0 for a face without marks") USUAL(0.0F, 0.01F);
+    float depth PARAMETER(parameter_unit_meter, 0.0F, 0.005F, "Depth of the deepest score") USUAL(0.0F, 0.0003F);
+    float angle PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the blade runs in");
+    float radius PARAMETER(parameter_unit_meter, 0.0F, 3.0F, "Radius of a disc, 0 for a wire or a frame that cuts straight");
+} material_saw;
+
 typedef struct ROLE(finish, 0.1F) material_stone_finish {
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness the last abrasive leaves on every mineral");
     float relief PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the relief between constituents that remains, 0 cutting them to one plane");
@@ -22,6 +29,7 @@ typedef struct ROLE(finish, 0.1F) material_stone_finish {
     float swell PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height of the undulation a brush or flame leaves, or depth of a pit");
     float swell_pitch PARAMETER(parameter_unit_meter, 0.0001F, 0.5F, "Distance between swells");
     float blows PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Times a tool struck each place, every blow a pit as wide as the pitch, 0 for one continuous undulation");
+    material_saw saw MEANING("Scores of the blade that cut the slab");
     float bruising PARAMETER(parameter_unit_one, 0.0F, 20.0F, "Light scattered by the crushed skin over that of the sound stone");
     float easing PARAMETER(parameter_unit_meter, 0.000001F, 0.01F, "Distance over which the rim of a crystal rounds off");
     float fracture PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Steepest slope of the planes crystals break along, 0 cutting them flat");
@@ -44,7 +52,7 @@ PRESET material_slabs material_slabs_tiles = {.extent = {0.6F, 0.6F}, .kerf = 0.
 
 PRESET material_stone_finish material_stone_finish_polished = {.roughness = 0.03F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F};
 PRESET material_stone_finish material_stone_finish_honed = {.roughness = 0.42F, .relief = 0.05F, .swell_pitch = 0.02F, .bruising = 0.25F, .easing = 0.0002F};
-PRESET material_stone_finish material_stone_finish_sawn = {.roughness = 0.62F, .relief = 0.1F, .swell_pitch = 0.05F, .bruising = 1.0F, .easing = 0.0002F};
+PRESET material_stone_finish material_stone_finish_sawn = {.roughness = 0.62F, .relief = 0.1F, .swell_pitch = 0.05F, .saw = {.pitch = 0.004F, .depth = 8.0e-5F, .radius = 0.6F}, .bruising = 1.0F, .easing = 0.0002F};
 PRESET material_stone_finish material_stone_finish_leathered = {.roughness = 0.30F, .relief = 1.0F, .wear = 0.0005F, .swell = 0.0004F, .swell_pitch = 0.012F, .bruising = 0.1F, .easing = 0.0006F};
 PRESET material_stone_finish material_stone_finish_flamed = {.roughness = 0.62F, .relief = 0.6F, .wear = 0.0003F, .swell = 0.0005F, .swell_pitch = 0.008F, .bruising = 1.2F, .easing = 0.0003F, .fracture = 0.45F};
 PRESET material_stone_finish material_stone_finish_bush_hammered = {.roughness = 0.75F, .relief = 1.0F, .wear = 0.0003F, .swell = 0.0012F, .swell_pitch = 0.006F, .blows = 2.0F, .bruising = 2.0F, .easing = 0.0004F, .fracture = 0.9F};
@@ -52,6 +60,7 @@ PRESET material_stone_finish material_stone_finish_bush_hammered = {.roughness =
 #ifdef __METAL_VERSION__
 
 #include "../structure/fractures.h"
+#include "../structure/strands.h"
 #include "../../shading/pigment.h"
 #include "../../shading/strewing.h"
 
@@ -66,6 +75,16 @@ struct Stone_grain {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto bruised(const float3 color, const float bruising) -> float3 { return bruising > 0.0F ? deep_reflectance(absorption_ratio(color), float3(1.0F + bruising)) : color; }
+
+static inline auto scored(const material_saw saw, const Surface_location at, const uint seed) -> Dual<2> {
+    constexpr float mean_square_slope = 16.0F / 9.0F;
+    const Strand_guide guide = saw.radius > 0.0F ? swept_guide(at, saw.angle, saw.radius) : straight_guide(at, saw.angle);
+    const Dual<2> place = guide.across * (1.0F / saw.pitch);
+    const float pass = metal::floor(place.value);
+    const Dual<2> inside = place - (pass + 0.5F);
+    const float seen = noise_visibility(metal::length(place.slope));
+    return (inside * inside * 4.0F - 1.0F) * (saw.depth * seen * unit_draws(int2(int(pass), 0), seed).x) + hidden(place, mean_square_slope * saw.depth * saw.depth, seen);
+}
 
 inline auto material_slabs::operator()(const Surface_state held) const -> Surface_state {
     constexpr float quarry = 32.0F;
@@ -92,6 +111,7 @@ inline auto material_slabs::operator()(const Surface_state held) const -> Surfac
 }
 
 inline auto material_stone_finish::dressed(const Surface_state held, const Stone_grain grain) const -> Surface_state {
+    constexpr uint blades = 2U;
     const float coated = float(held.surface.coat.a > 0.0F);
     const auto crushed = [&](const float4 color) { return float4(bruised(color.rgb, bruising), color.a); };
     const auto worn_smooth = [&](const float own, const float reached) { return metal::mix(own, metal::sqrt(metal::length(float2(own * own, roughness * roughness))), reached); };
@@ -122,7 +142,7 @@ inline auto material_stone_finish::dressed(const Surface_state held, const Stone
         return grain.plane * metal::rsqrt(1.0F + steepness * steepness / (fracture * fracture));
     };
     const auto receded = [&] { return saturate(grain.edge * (-1.0F / easing)) * (-grain.softness * wear); };
-    const Dual<2> dressed_face = (grain.softness * wear > 0.0F ? receded() : Dual<2>(0.0F)) + (swell <= 0.0F ? Dual<2>(0.0F) : blows > 0.0F ? struck() : swelled()) + (fracture > 0.0F ? spalled() : Dual<2>(0.0F)) - open * chip;
+    const Dual<2> dressed_face = (grain.softness * wear > 0.0F ? receded() : Dual<2>(0.0F)) + (swell <= 0.0F ? Dual<2>(0.0F) : blows > 0.0F ? struck() : swelled()) + (fracture > 0.0F ? spalled() : Dual<2>(0.0F)) - open * chip + (saw.pitch > 0.0F && saw.depth > 0.0F ? scored(saw, held.site, branch(seed, blades)) : Dual<2>(0.0F));
     return held.with<&Surface_state::surface>(surface).raised(held.height * (relief - 1.0F) + dressed_face);
 }
 

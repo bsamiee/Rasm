@@ -69,12 +69,18 @@ template <int Axis = 0, int L>
     }
 }
 
+constexpr constant uint golden_ratio = 0x9E3779B9U;
+
+static inline auto cell_root(const uint field) -> uint { return field * golden_ratio + 0x6A09E667U; }
+
+static inline auto cell_words(const uint mixed) -> uint4 {
+    const uint4 lanes = mixed * uint4(1U, golden_ratio, 0x85EBCA77U, 0xC2B2AE3DU);
+    return lanes ^ (lanes >> 16U);
+}
+
 template <int L>
 [[gnu::always_inline]] static inline auto hashed(const metal::vec<int, L> cell, const uint field) -> uint4 {
-    constexpr uint golden_ratio = 0x9E3779B9U;
-    constexpr uint square_root = 0x6A09E667U;
-    const uint4 lanes = mixed_cell(field * golden_ratio + square_root, as_type<metal::vec<uint, L>>(cell)) * uint4(1U, golden_ratio, 0x85EBCA77U, 0xC2B2AE3DU);
-    return lanes ^ (lanes >> 16U);
+    return cell_words(mixed_cell(cell_root(field), as_type<metal::vec<uint, L>>(cell)));
 }
 
 // --- [DISTRIBUTIONS]

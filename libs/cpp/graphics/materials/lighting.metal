@@ -297,8 +297,15 @@ struct Scene {
         const material_path reached = with<&material_path::throughput>(path, float3(path.throughput) * (scattered ? medium.scattering * kept : kept) / density);
         const auto turned = [&] {
             const float3 direction = cone_sample(basis(path.direction), forward_cosine(path.asymmetry, random.z), random.w);
-            return with<&material_path::origin, &material_path::direction, &material_path::walked, &material_path::state>(
-                reached, float3(path.origin) + free * float3(path.direction), direction, path.walked + 1U, material_path_state(path.state | material_path_state_scattered));
+            const float3 carried(reached.throughput);
+            const float survival = metal::max(metal::min(metal::max3(carried.x, carried.y, carried.z), 1.0F), float(path.walked < certain_bounces));
+            const bool survives = unit_draws(pcg(uint4(key, 1U, 0U, 0U))).x < survival;
+            return with<&material_path::origin, &material_path::direction, &material_path::throughput, &material_path::walked, &material_path::state>(reached,
+                float3(path.origin) + free * float3(path.direction),
+                direction,
+                carried / metal::max(survival, FLT_MIN),
+                path.walked + 1U,
+                survives ? material_path_state(path.state | material_path_state_scattered) : material_path_state_ended);
         };
         const auto landed = [&] {
             const auto crossed = scatters ? reached : gained(reached, arriving(reached, hit.distance));
@@ -478,7 +485,8 @@ OPENING auto material_shadow_pane(const uint geometry [[geometry_id]],
     const uint2 pixel = grid_position();
     const uint2 target = pixel + uint2(view.corner.x, view.corner.y);
     const float2 size = float2(uint2(view.size.x, view.size.y));
-    device material_path& stored = paths[(pixel.y - view.row) * view.size.x + pixel.x];
+    device material_path* const stored = paths + (pixel.y - view.row) * view.size.x + pixel.x;
+    const bool lasts = view.round + 1U < view.rounds;
     const Scene scene{&view, parts, lights, mesh, openings};
     const auto record = [&](const Shading_point at) {
         const auto guided = [&] {
@@ -503,11 +511,11 @@ OPENING auto material_shadow_pane(const uint geometry [[geometry_id]],
     };
     const auto advanced = [&](const material_path start) {
         const material_path path = scene.traced(pixel, start, record);
-        const bool ended = !holds(path, material_path_state_alive) || view.round + 1U >= view.rounds;
-        stored = ended ? material_path{} : path;
+        const bool ended = !lasts || !holds(path, material_path_state_alive);
+        lasts ? void(*stored = ended ? material_path{} : path) : void();
         ended ? gather(path) : void();
     };
-    const material_path held = view.round == 0U ? scene.opened(pixel) : material_path(stored);
+    const material_path held = view.round == 0U ? scene.opened(pixel) : *stored;
     holds(held, material_path_state_alive) ? advanced(held) : void();
 }
 

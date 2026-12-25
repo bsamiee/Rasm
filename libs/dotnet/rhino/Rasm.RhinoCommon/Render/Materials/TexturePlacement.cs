@@ -4,6 +4,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.Traversals;
 using Rasm.Skia.Editing.Values;
+using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Render;

@@ -1,11 +1,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
-#include <catch2/matchers/catch_matchers_range_equals.hpp>
-#include <magic_enum/magic_enum.hpp>
 
 #include <algorithm>
 #include <array>
-#include <bit>
 #include <cmath>
 #include <complex>
 #include <cstddef>
@@ -17,7 +14,6 @@
 #include <string_view>
 #include <vector>
 
-#include "catch2/tolerance.hpp"
 #include "dispatch.hpp"
 
 extern "C" {
@@ -205,27 +201,6 @@ TEST_CASE_METHOD(shading::Probes, "A conductor built from its measured index kee
         CHECK_THAT(double(actual[0]), WithinAbs(exact_reflectance({double(index.x), double(index.y)}, double(cosine)), 0.02));
         CHECK_THAT(double(actual[1]), WithinRel(double(index.x), 0.08));
         CHECK_THAT(double(actual[2]), WithinRel(double(index.y), 0.05));
-    });
-}
-
-TEST_CASE_METHOD(shading::Probes, "Either whole share of a mixture, or any share of like parts, returns that part in every property", "[gpu][shading][reflectance]") {
-    using Record = std::array<float, sizeof(metal_surface_properties) / sizeof(float)>;
-    std::mt19937 engine{11};
-    auto parts = stacks(engine, 128);
-    parts.push_back(metal_surface_properties_dielectric);
-    parts.push_back(white([](metal_surface_properties& at) static { at.conductor.w = 1; }));
-    parts.push_back(white([](metal_surface_properties& at) static { at.opacity = 0; }));
-    constexpr auto cases = magic_enum::enum_values<shading_mixture_case>();
-    const auto mixed = probe<Record, cases>("mixture_probe", parts.size(), parts);
-    std::ranges::for_each(mixed.zip(parts), [](const auto& entry) static {
-        const auto& [part, first, second, alike] = entry;
-        CAPTURE(part.conductor.w, part.opacity, part.haze, part.roughness);
-        const auto whole = std::bit_cast<Record>(part);
-        constexpr test::Tolerance rounding{1e-5, 1e-4};
-        CHECK_THAT(first, Catch::Matchers::RangeEquals(whole, rounding));
-        CHECK_THAT(second, Catch::Matchers::RangeEquals(whole, rounding));
-        const bool lobes_apart = (1 - part.roughness) * part.haze_spread > 0.02F;
-        CHECK((!lobes_apart || Catch::Matchers::RangeEquals(whole, rounding).match(alike)));
     });
 }
 

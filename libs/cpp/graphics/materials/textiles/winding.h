@@ -31,7 +31,17 @@ inline auto material_winding::operator()(const Surface_state held) const -> Surf
             const bool under = index > 1U;
             const float number = first + float(index % 2U) + 0.5F * float(under);
             const uint key = pcg(uint4(as_type<uint>(int(metal::floor(number))), seed, uint(under), 0U)).x;
-            return under && layers <= 0.0F ? Yarn_section{} : yarn_section(yarn, {.along = local.x, .offset = float2(0.0F, local.y - (number + 0.5F) * pitch), .heading = turn[0], .lift = float(under) * (layers - 1.0F) * flatness * yarn.diameter, .flatness = flatness, .radius = 0.5F * yarn.diameter, .crest = 1.0F - float(under), .key = key}, pixel);
+            return under && layers <= 0.0F ? Yarn_section{}
+                                           : yarn_section(yarn,
+                                                 {.along = local.x,
+                                                     .offset = float2(0.0F, local.y - (number + 0.5F) * pitch),
+                                                     .heading = turn[0],
+                                                     .lift = float(under) * (layers - 1.0F) * flatness * yarn.diameter,
+                                                     .flatness = flatness,
+                                                     .radius = 0.5F * yarn.diameter,
+                                                     .crest = 1.0F - float(under),
+                                                     .key = key},
+                                                 pixel);
         };
         const metal::array<Yarn_section, 4> sections{{wound(0U), wound(1U), wound(2U), wound(3U)}};
         return yarn_layered(sections, [&](const uint index) { return yarn_shaded(yarn, sections[index], float3(yarn.color), pixel); });

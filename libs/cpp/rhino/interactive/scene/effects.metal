@@ -4,6 +4,7 @@
 #include "graphics/shading/blend.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/hash.h"
+#include "graphics/shading/lines.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 #include "graphics/vector/bezier.h"
@@ -72,7 +73,7 @@ static inline auto stroke_coverage(const Stroke_fragment sample, constant Stroke
             const Dash_gap gap = gaps[index];
             const float2 from = gap.ends.x + metal::mix(pad, dot, gap.dots.x);
             const float2 to = gap.ends.y - metal::mix(pad, dot, gap.dots.y);
-            return held + repeated_area(from / uniforms.dash_cycle, metal::max(to - from, 0.0F) / uniforms.dash_cycle, metal::fract(along / uniforms.dash_cycle), window);
+            return held + shading::periodic_area(from / uniforms.dash_cycle, metal::max(to - from, 0.0F) / uniforms.dash_cycle, metal::fract(along / uniforms.dash_cycle), window);
         });
         return areas * metal::saturate(1.0F - blocked);
     };

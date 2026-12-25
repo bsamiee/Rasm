@@ -67,6 +67,7 @@ if(BUILD_TESTING)
     add_subdirectory(tests/libs/cpp/data/handles)
     add_subdirectory(tests/libs/cpp/graphics/limits/functions)
     add_subdirectory(tests/libs/cpp/graphics/limits/stages)
+    add_subdirectory(tests/libs/cpp/graphics/materials/documents)
     add_subdirectory(tests/benchmarks/cpp/data/handles)
 endif()
 

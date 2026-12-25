@@ -49,7 +49,7 @@
         const float radius = metal::max(scatter_attribute_bound(scatter, lattice).x, pixel);
         const float2 center = (0.5F * (length - 1.0F) * radius) * axes[1];
         const float2 half_box = radius * (metal::abs(axes[0]) + 0.5F * (length + 1.0F) * metal::abs(axes[1])) + edge;
-        return scatter_window(lattice, at, float4(center - half_box, center + half_box), scatter.jitter, length > 1.0F ? axes[1] : float2(0.0F), radius + edge, radius);
+        return scatter_window(lattice, at, center - half_box, center + half_box, scatter.jitter, length > 1.0F ? axes[1] : float2(0.0F), radius + edge, radius);
     };
     const auto near = [&](const Scatter_band plan, const float2 site) __attribute__((always_inline)) {
         const float2 local = spin * (at - site);

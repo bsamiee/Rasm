@@ -40,7 +40,7 @@ internal static class KernelPrograms {
     internal static Work.Kernel Dispatch<T>(Func<Func<PixelPass, metal_table_texture>, T> record, Seq<PixelPass> arguments, long taps = 1L, Seq<PixelTable> tables = default) where T : unmanaged
         => new(Parameters.Of(bind => record(plane => bind(plane))).Called(PixelKernel.DefaultEntry<T>(), taps), arguments, tables);
 
-    internal static PixelKernel Unary(string entry, long taps = 1L) => new(typeof(KernelPrograms).Assembly, entry) { Taps = taps };
+    internal static PixelKernel Unary(string entry, long taps = 1L) => new(typeof(KernelPrograms).Assembly, entry, taps);
 
     internal static string Named(object value, object? variant = null)
         => variant is null ? PixelKernel.DefaultEntry(value.GetType()) : $"{PixelKernel.DefaultEntry(value.GetType())}_{PixelKernel.DefaultEntry(variant.GetType())}";

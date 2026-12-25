@@ -210,6 +210,18 @@ struct Profile {
     }
 };
 
+struct Ramp_shape {
+    auto feature() const -> float { return 1.0F; }
+
+    auto integral(const float x) const -> float4 {
+        const float t = metal::saturate(x);
+        const float past = metal::max(x - 1.0F, 0.0F);
+        return float4(0.5F * t * t + past, t * t * t / 3.0F + past, t, float(x > 0.0F && x < 1.0F));
+    }
+
+    auto steepness(const float x) const -> float { return metal::saturate(x); }
+};
+
 struct Step_shape {
     float low;
     float high;

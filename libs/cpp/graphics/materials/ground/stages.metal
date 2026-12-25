@@ -9,6 +9,7 @@
 
 MATERIAL_STAGE(material_asphalt);
 MATERIAL_STAGE(material_lava);
+MATERIAL_STAGE(material_litter);
 MATERIAL_STAGE(material_treads);
 MATERIAL_STAGE(material_bed);
 MATERIAL_STAGE(material_stones);

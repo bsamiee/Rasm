@@ -1,8 +1,8 @@
 #pragma once
 
+#include "../../shading/primitives.h"
 #include "../stage.h"
 #include "../structure/strands.h"
-#include "../../shading/primitives.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -66,8 +66,10 @@ typedef struct ROLE(finish, 0.05F) material_hairs {
 
 static inline auto laid_in(const Surface_state ground, const Surface_state fibers) -> Surface_state {
     const float share = fibers.surface.opacity;
-    const auto surface = with<&metal_surface_properties::opacity>(phase_mixed(ground.surface, with<&metal_surface_properties::opacity>(fibers.surface, 1.0F), share), metal::mix(ground.surface.opacity, 1.0F, share));
-    return fibers.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::element>(surface, mix(ground.height, fibers.height, share), mix(ground.coat, fibers.coat, share), share > 0.5F ? fibers.element : ground.element);
+    const auto surface =
+        with<&metal_surface_properties::opacity>(phase_mixed(ground.surface, with<&metal_surface_properties::opacity>(fibers.surface, 1.0F), share), metal::mix(ground.surface.opacity, 1.0F, share));
+    return fibers.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::element>(
+        surface, mix(ground.height, fibers.height, share), mix(ground.coat, fibers.coat, share), share > 0.5F ? fibers.element : ground.element);
 }
 
 struct Cloth_sample {
@@ -82,21 +84,43 @@ struct Cloth_sample {
     uint element;
 
     friend auto operator+(const Cloth_sample a, const Cloth_sample b) -> Cloth_sample {
-        return {.color = a.color + b.color, .normal = a.normal + b.normal, .power = a.power + b.power, .cover = a.cover + b.cover, .height = a.height + b.height, .passing = a.passing + b.passing, .ior = a.ior + b.ior, .lead = metal::max(a.lead, b.lead), .element = b.lead > a.lead ? b.element : a.element};
+        return {
+            .color = a.color + b.color,
+            .normal = a.normal + b.normal,
+            .power = a.power + b.power,
+            .cover = a.cover + b.cover,
+            .height = a.height + b.height,
+            .passing = a.passing + b.passing,
+            .ior = a.ior + b.ior,
+            .lead = metal::max(a.lead, b.lead),
+            .element = b.lead > a.lead ? b.element : a.element
+        };
     }
 
     friend auto operator*(const Cloth_sample a, const float weight) -> Cloth_sample {
-        return {.color = a.color * weight, .normal = a.normal * weight, .power = a.power * weight, .cover = a.cover * weight, .height = a.height * weight, .passing = a.passing * weight, .ior = a.ior * weight, .lead = a.lead * weight, .element = a.element};
+        return {
+            .color = a.color * weight,
+            .normal = a.normal * weight,
+            .power = a.power * weight,
+            .cover = a.cover * weight,
+            .height = a.height * weight,
+            .passing = a.passing * weight,
+            .ior = a.ior * weight,
+            .lead = a.lead * weight,
+            .element = a.element
+        };
     }
 
     static auto lying(const material_fiber fiber, const float3 color, const float3 tangent, const float3 normal, const float height, const float packing, const uint element) -> Cloth_sample {
         const float loose = metal::min(fiber.disorder * fiber.disorder, 1.0F);
-        const float3 held = (1.0F - loose) * tangent;
-        const metal::float3x3 area = shading::Microflakes::fibers(metal::float3x3(held.x * tangent, held.y * tangent, held.z * tangent) + metal::float3x3(loose / 3.0F), fiber.roughness).area;
-        const metal::float2x3 plane(float3(normal.z, 0.0F, -normal.x), float3(0.0F, normal.z, -normal.y));
-        const metal::float2x3 seen = area * plane;
-        const float3 lobe(metal::dot(plane[0], seen[0]), metal::dot(plane[1], seen[1]), metal::dot(plane[0], seen[1]));
-        const float3 power = float3(normal.xy * normal.xy, normal.x * normal.y) + lobe * (packing / metal::max(area[2].z, packing * (lobe.x + lobe.y)));
+        const float alpha = metal::clamp(fiber.roughness * fiber.roughness, shading::slimmest_fiber * shading::slimmest_fiber, 1.0F);
+        const float slender = 1.0F - alpha * alpha;
+        const float even = 1.0F - slender * loose / 3.0F;
+        const float drawn_out = slender * (1.0F - loose);
+        const float2 along = normal.z * tangent.xy - tangent.z * normal.xy;
+        const float3 leaned(normal.xy * normal.xy, normal.x * normal.y);
+        const float3 lobe = even * (leaned + normal.z * normal.z * float3(1.0F, 1.0F, 0.0F)) - drawn_out * float3(along * along, along.x * along.y);
+        const float3 power = leaned + lobe * (packing / metal::max(even - drawn_out * tangent.z * tangent.z, packing * (lobe.x + lobe.y)));
         return {.color = color, .normal = normal, .power = power, .cover = 1.0F, .height = height, .passing = fiber.passing, .ior = fiber.ior, .lead = 1.0F, .element = element};
     }
 
@@ -111,8 +135,22 @@ struct Cloth_sample {
         const float3 hidden = mean.power * upright * upright - float3(lean * lean, lean.x * lean.y);
         const float total = hidden.x + hidden.y;
         const float3 body = metal::saturate(mean.color);
-        return with<&metal_surface_properties::base, &metal_surface_properties::diffuse_roughness, &metal_surface_properties::roughness, &metal_surface_properties::anisotropy, &metal_surface_properties::ior, &metal_surface_properties::opacity, &metal_surface_properties::thin_wall, &metal_surface_properties::subsurface>(
-            beneath, float4(body, 1.0F), 1.0F, metal::sqrt(metal::sqrt(metal::saturate(total))), safe_div(float2(hidden.x - hidden.y, 2.0F * hidden.z), float2(total)), mean.ior, metal::saturate(cover), float(mean.passing > 0.0F), float4(body, mean.passing));
+        return with<&metal_surface_properties::base,
+            &metal_surface_properties::diffuse_roughness,
+            &metal_surface_properties::roughness,
+            &metal_surface_properties::anisotropy,
+            &metal_surface_properties::ior,
+            &metal_surface_properties::opacity,
+            &metal_surface_properties::thin_wall,
+            &metal_surface_properties::subsurface>(beneath,
+            float4(body, 1.0F),
+            1.0F,
+            metal::sqrt(metal::sqrt(metal::saturate(total))),
+            safe_div(float2(hidden.x - hidden.y, 2.0F * hidden.z), float2(total)),
+            mean.ior,
+            metal::saturate(cover),
+            float(mean.passing > 0.0F),
+            float4(body, mean.passing));
     }
 
     auto over(const Surface_state held, const float depth, const metal_surface_properties surface) const -> Surface_state {
@@ -275,19 +313,28 @@ static inline auto yarn_section(const material_yarn yarn, const Yarn_path path, 
         const float leaning = math_tau * yarn.twist * girth;
         const float lay = metal::rsqrt(1.0F + leaning * leaning);
         const float swelling = dome * (0.5F * grade + path.widening) + inside.y * inside.y / dome * (grade + path.widening);
-        const float2 slope(path.climb + squash * (radius * (outline * swelling - math_tau * yarn.ply_twist * facing * groove) - inside.x * outline / dome), squash * (groove - inside.y * outline / dome));
+        const float2 slope(
+            path.climb + squash * (radius * (outline * swelling - math_tau * yarn.ply_twist * facing * groove) - inside.x * outline / dome), squash * (groove - inside.y * outline / dome));
 
         const float ramp_deviation = metal::rsqrt(20.0F);
         const float tufted = yarn.fiber.tuft * yarn.fiber.diameter;
         const float parted = yarn.fiber.clumping * noise_visibility(pixel / tufted) * float(yarn.looseness > 0.0F);
-        const auto strayed = [&] { return ramp_deviation / noise_deviation * gradient_noise(path.key)(float2(offset.y + yarn.fiber.disorder * path.along, path.along / yarn.fiber.run) / tufted).value; };
+        const auto strayed = [&] {
+            return ramp_deviation / noise_deviation * gradient_noise(path.key)(float2(offset.y + yarn.fiber.disorder * path.along, path.along / yarn.fiber.run) / tufted).value;
+        };
         const float stray = parted > 0.0F ? parted * strayed() : 0.0F;
-        return {path, wander, path.lift + squash * radius * dome * outline, slope,
+        return {
+            path,
+            wander,
+            path.lift + squash * radius * dome * outline,
+            slope,
             metal::smoothstep(0.0F, 1.0F, 0.5F + ((radius * outline - reached) / fringe + stray) * metal::rsqrt(1.0F - parted * parted)),
             float2(girth * lay * (turn + metal::asin(metal::clamp(lobe.y / ply, -1.0F, 1.0F)) - math_tau * yarn.twist * path.along), path.along / lay),
             metal::float2x2(girth * lay * float2(-math_tau * (yarn.twist + opening * yarn.ply_twist), opening / (radius * facing)), float2(1.0F / lay, 0.0F)),
             metal::normalize(float3(1.0F, winding, slope.x + slope.y * winding)),
-            facing, pcg(uint3(path.key, as_type<uint>(int(strand - plies * metal::floor(strand / plies))), 3U)).x};
+            facing,
+            pcg(uint3(path.key, as_type<uint>(int(strand - plies * metal::floor(strand / plies))), 3U)).x
+        };
     };
     return reached < radius + fringe ? spun() : Yarn_section{};
 }
@@ -333,7 +380,8 @@ static inline auto fibers_seen(const material_fiber fiber, const Yarn_section se
         const float4 draw = unit_draws(pcg(uint4(section.key, as_type<uint>(int(whole)), layer, 5U)));
         const float dome = metal::sqrt(1.0F - t * t);
         const float rise = fiber.diameter * (0.5F * fiber.roundness * dome + draw.x);
-        return rise > held.rise ? Fiber_bundle{rise, -fiber.roundness * t / dome * (section.rates[0] + (side * fiber.disorder + bend * sway.slope.x) * section.rates[1]), 2.0F * draw.y - 1.0F, draw.z} : held;
+        return rise > held.rise ? Fiber_bundle{rise, -fiber.roundness * t / dome * (section.rates[0] + (side * fiber.disorder + bend * sway.slope.x) * section.rates[1]), 2.0F * draw.y - 1.0F, draw.z}
+                                : held;
     });
 }
 
@@ -351,14 +399,23 @@ static inline auto yarn_shaded(const material_yarn yarn, const Yarn_section sect
         const float wide = metal::powr(growth, float(octave + 1U));
         const auto drawn = [&]() -> Fiber_bundle {
             const float lean = fiber.disorder * (1.0F - 2.0F * float(octave & 1U));
-            const Dual<2> noise = gradient_noise(section.key + octave)(float2(section.place.x + lean * section.place.y, section.place.y / fiber.run) / (wide * fiber.diameter), metal::float2x2(squeezed / wide, 0.0F, 0.0F, pixel / (fiber.run * wide * fiber.diameter)));
-            return {held.rise + fiber.relief * wide * fiber.diameter * noise.value, held.slope + fiber.relief * (noise.slope.x * (section.rates[0] + lean * section.rates[1]) + noise.slope.y / fiber.run * section.rates[1]), held.tone + metal::sqrt(share) * noise.value, held.rank + 1.0F / octaves - share * noise.variance};
+            const Dual<2> noise = gradient_noise(section.key + octave)(float2(section.place.x + lean * section.place.y, section.place.y / fiber.run) / (wide * fiber.diameter),
+                metal::float2x2(squeezed / wide, 0.0F, 0.0F, pixel / (fiber.run * wide * fiber.diameter)));
+            return {
+                held.rise + fiber.relief * wide * fiber.diameter * noise.value,
+                held.slope + fiber.relief * (noise.slope.x * (section.rates[0] + lean * section.rates[1]) + noise.slope.y / fiber.run * section.rates[1]),
+                held.tone + metal::sqrt(share) * noise.value,
+                held.rank + 1.0F / octaves - share * noise.variance
+            };
         };
         return squeezed < 2.0F * wide ? drawn() : held;
     });
 
     const auto gathered = [&](const float amount) {
-        const auto among = [&] { return normal_survival((normal_quantile(1.0F - metal::min(amount, 1.0F)) - fiber.clumping * bundles.tone) * metal::rsqrt(1.0F - fiber.clumping * fiber.clumping * metal::saturate(bundles.rank))); };
+        const auto among = [&] {
+            return normal_survival(
+                (normal_quantile(1.0F - metal::min(amount, 1.0F)) - fiber.clumping * bundles.tone) * metal::rsqrt(1.0F - fiber.clumping * fiber.clumping * metal::saturate(bundles.rank)));
+        };
         const float parts = amount > 0.0F ? among() : 0.0F;
         return metal::mix(parts, float(fine.rank < parts), finest);
     };
@@ -378,7 +435,8 @@ static inline auto yarn_averaged(const material_yarn yarn, const float3 dyed, co
     const float lay = 0.25F * M_PI_F * M_PI_F * yarn.diameter * (yarn.ply_twist + yarn.twist * ply_radius(yarn));
     const float rounded = 0.5F * (1.0F - compression) * (1.0F - compression);
     const float3 color = metal::mix(metal::mix(dyed, float3(yarn.blend), yarn.blend_share), float3(yarn.core), crowned * metal::saturate(yarn.core_share));
-    const Cloth_sample level = Cloth_sample::lying(yarn.fiber, color, metal::normalize(float3(heading + lay * aside, 0.0F)), float3(0.0F, 0.0F, 1.0F), 0.0F, 0.5F * yarn.fiber.roundness * yarn.fiber.roundness, 0U);
+    const Cloth_sample level =
+        Cloth_sample::lying(yarn.fiber, color, metal::normalize(float3(heading + lay * aside, 0.0F)), float3(0.0F, 0.0F, 1.0F), 0.0F, 0.5F * yarn.fiber.roundness * yarn.fiber.roundness, 0U);
     return with<&Cloth_sample::power>(level, level.power + float3(rounded * aside * aside + climb * climb * heading * heading, rounded * aside.x * aside.y + climb * climb * heading.x * heading.y));
 }
 
@@ -427,13 +485,20 @@ inline auto material_hairs::operator()(const Surface_state held) const -> Surfac
         const Strand_guide combed = straight_guide(held.stock, 0.0F);
         const Strand_sample sample = strands(Strand_guide{combed.along + wound(1U), combed.across + wound(2U), false});
         const float cover = metal::saturate(sample.coverage());
-        const Cloth_sample laid = Cloth_sample::lying(fiber, metal::mix(held.surface.base.rgb, float3(color), paling), float3(safe_normalize(sample.tangent), 0.0F), float3(0.0F, 0.0F, 1.0F), 0.0F, 0.5F * fiber.roundness * fiber.roundness, 0U);
+        const Cloth_sample laid = Cloth_sample::lying(fiber,
+            metal::mix(held.surface.base.rgb, float3(color), paling),
+            float3(safe_normalize(sample.tangent), 0.0F),
+            float3(0.0F, 0.0F, 1.0F),
+            0.0F,
+            0.5F * fiber.roundness * fiber.roundness,
+            0U);
         const auto surface = with<&metal_surface_properties::opacity>(phase_mixed(held.surface, laid.lit(held.surface), cover), metal::mix(held.surface.opacity, 1.0F, cover));
         const Dual<2> rise(sample.height.value + cover * lift * sample.order * sample.order, sample.height.slope);
         return held.raised(rise).with<&Surface_state::surface>(roughened(surface, sample.spread, held.stock));
     };
     const Surface_state covered = strands.density * strands.length * strands.width > 0.0F ? loose() : held;
-    return covered.with<&Surface_state::surface>(with<&metal_surface_properties::fuzz, &metal_surface_properties::fuzz_roughness>(covered.surface, float4(metal::mix(held.surface.base.rgb, float3(color), paling), fuzz), lie));
+    return covered.with<&Surface_state::surface>(
+        with<&metal_surface_properties::fuzz, &metal_surface_properties::fuzz_roughness>(covered.surface, float4(metal::mix(held.surface.base.rgb, float3(color), paling), fuzz), lie));
 }
 
 #endif

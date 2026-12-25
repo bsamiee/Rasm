@@ -38,7 +38,7 @@ auto evaluated(const metal_neural_network& network, std::span<const float> weigh
 }
 
 auto passed(const Image& image, const Neural_pass& pass, std::span<const float> weights, bool weighing, id<MTLTexture> _Nonnull source) -> std::vector<std::array<float, 4>> {
-    const auto stored = checked(image.gpu.buffer(neural_stored_count(pass.network) * neural_weight_size));
+    const auto stored = checked(image.gpu.buffer(NSUInteger{neural_stored_count(pass.network)} * neural_weight_size));
     const std::vector<test::metal::Function_constant> constants{
         {.index = neural_constant_width, .value = pass.network.width}, {.index = neural_constant_weighs, .value = weighing}};
     const test::metal::Dispatch storing{.entry = "neural_weights",

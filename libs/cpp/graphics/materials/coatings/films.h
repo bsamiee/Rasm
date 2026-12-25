@@ -1,8 +1,6 @@
 #pragma once
 
 #include "../../shading/pigment.h"
-#include "../../shading/strewing.h"
-#include "../weathering/handling.h"
 #include "strokes.h"
 #include "../../shading/primitives.h"
 #include "../stage.h"
@@ -89,6 +87,9 @@ typedef struct ROLE(finish, 0.2F) material_coating {
 } material_coating;
 
 #ifdef __METAL_VERSION__
+
+#include "../../shading/strewing.h"
+#include "../weathering/handling.h"
 
 struct Rim {
     Dual<2> inside = INFINITY;
@@ -193,7 +194,7 @@ static inline auto filmed(const material_film film, const Pigment layer, const S
     const auto veil = with<&metal_surface_properties::diffuse_roughness, &metal_surface_properties::specular, &metal_surface_properties::ior, &metal_surface_properties::haze, &metal_surface_properties::haze_spread>(
         face, chalked, float4(float3(1.0F), bound), film.ior, film.haze * bound, film.haze_spread);
     const auto seen_through = [&] {
-        const float3 passed = layer.absorption.mapped([](const float4 depth) { return metal::exp(-2.0F * depth); }).color();
+        const float3 passed = metal::saturate(layer.absorption.mapped([](const float4 depth) { return metal::exp(-2.0F * depth); }).color());
         const auto lacquered = with<&metal_surface_properties::coat_anisotropy, &metal_surface_properties::coat_darkening>(overlaid(bare.surface, passed, film.ior, face.roughness, thickness), face.anisotropy, bound);
         return phase_mixed(veil, lacquered, clear);
     };

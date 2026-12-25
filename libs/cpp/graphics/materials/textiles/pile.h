@@ -1,9 +1,9 @@
 #pragma once
 
-#include "../structure/nap.h"
-#include "yarn.h"
 #include "../../shading/primitives.h"
 #include "../stage.h"
+#include "../structure/nap.h"
+#include "yarn.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -68,7 +68,11 @@ static inline auto pile_band(const material_wales wales, const float x, const fl
         const float place = metal::clamp(across / half_width, -steepest, steepest);
         const float dome = metal::sqrt(1.0F - place * place);
         const float lost = metal::smoothstep(0.25F, 1.0F, width / wales.width);
-        return {metal::mix(metal::saturate(0.5F + (half_width - metal::abs(across)) / metal::max(width, FLT_MIN)), 1.0F - wales.valley, lost), metal::mix(1.0F, metal::mix(dome, 0.25F * M_PI_F, lost), wales.crown), (lost - 1.0F) * wales.crown * place / (dome * half_width)};
+        return {
+            metal::mix(metal::saturate(0.5F + (half_width - metal::abs(across)) / metal::max(width, FLT_MIN)), 1.0F - wales.valley, lost),
+            metal::mix(1.0F, metal::mix(dome, 0.25F * M_PI_F, lost), wales.crown),
+            (lost - 1.0F) * wales.crown * place / (dome * half_width)
+        };
     };
     return wales.width > 0.0F ? ridged() : Pile_band{1.0F, 1.0F, 0.0F};
 }
@@ -84,7 +88,9 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
     const float thickest = 0.5F * yarn.diameter * (1.0F + tufts.splay);
     const float wandering = (tufts.bow + 0.5F * tufts.looped * tufts.reach) * narrow;
     const auto spread = [&](const float2 draws) { return triangular * float2(triangular_quantile(draws.x), triangular_quantile(draws.y)); };
-    const auto ground = [&](const float share) { return Cloth_sample::lying(yarn.fiber, float3(backing) * (1.0F - nap.hollow), float3(1.0F, 0.0F, 0.0F), float3(0.0F, 0.0F, 1.0F), 0.0F, 1.0F, 0U) * share; };
+    const auto ground = [&](const float share) {
+        return Cloth_sample::lying(yarn.fiber, float3(backing) * (1.0F - nap.hollow), float3(1.0F, 0.0F, 0.0F), float3(0.0F, 0.0F, 1.0F), 0.0F, 1.0F, 0U) * share;
+    };
 
     const auto near = [&](const float2 point, const float pixel) {
         const Nap_lie lie = nap.lying(point, pixel);
@@ -97,29 +103,36 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
             const float2 clump = metal::floor(place / members);
             const uint4 key = grid.key(place, seed, 1U);
             const float4 draw = unit_draws(key);
-            const uint4 clumped = grid.key(members * clump, seed, 2U);
+            const auto rooted = [&](const float2 apart, const float2 root) -> Pile_strand {
+                const uint4 clumped = grid.key(members * clump, seed, 2U);
+                const float4 form = unit_draws(pcg(key));
+                const Pile_band band = pile_band(wales, root.x, 0.0F);
+                const float length =
+                    nap.length * metal::mix(tufts.trodden, 1.0F, float(form.w < nap.cover)) * metal::max(1.0F + tufts.height_spread * triangular * triangular_quantile(draw.z), 0.0F) * band.level;
+                const float2 tilt = lie.lean + together.x * spread(unit_draws(clumped).xy) + together.y * spread(form.xy);
+                const float stand = metal::rsqrt(1.0F + metal::length_squared(tilt)) * length;
+                const float2 way = bearing(math_tau * form.z);
+                const float2 curl = tufts.bow * narrow * (2.0F * draw.w - 1.0F) * float2(-way.y, way.x);
+                const float2 carry = stand * tilt + (1.0F - tufts.looped) * apart;
+                const auto grown = [&]() -> Pile_strand {
+                    const auto curve = [&](const float u) {
+                        const float arch = 4.0F * u * (1.0F - u);
+                        return float4(root + carry * metal::mix(u * u, arch, tufts.looped) + tufts.looped * tufts.reach * narrow * (u - 0.5F) * way
+                                          + curl * arch * (1.0F + (1.0F - tufts.looped) * (1.0F - 2.0F * u)),
+                            stand * metal::mix(u * (2.0F - u), arch, tufts.looped),
+                            0.5F * yarn.diameter * (1.0F + tufts.splay * u * (1.0F - tufts.looped)));
+                    };
+                    const Yarn_path path = yarn_highest<6U>(curve, point, float2(0.0F, 1.0F), length, 1.0F, key.x);
+                    const float level = path.top();
+                    return level > held_strand.level ? Pile_strand{path, level, lie.leaned(tilt - lie.lean).tone, clumped.z} : held_strand;
+                };
+                const bool near_enough = metal::length_squared(segment_offset(point, root, root + carry)) < (wandering + thickest) * (wandering + thickest);
+                return near_enough && band.standing > 0.5F && stand + thickest > held_strand.level ? grown() : held_strand;
+            };
             const float2 even = float2(place.x + 0.5F + tufts.stagger * (place.y - 2.0F * metal::floor(0.5F * place.y)), place.y + 0.5F) + tufts.scatter * (draw.xy - 0.5F);
             const float2 apart = tufts.gathering * (even - members * (clump + 0.5F)) * pitch;
             const float2 root = even * pitch - apart;
-            const float4 form = unit_draws(pcg(key));
-            const Pile_band band = pile_band(wales, root.x, 0.0F);
-            const float length = nap.length * metal::mix(tufts.trodden, 1.0F, float(form.w < nap.cover)) * metal::max(1.0F + tufts.height_spread * triangular * triangular_quantile(draw.z), 0.0F) * band.level;
-            const float2 tilt = lie.lean + together.x * spread(unit_draws(clumped).xy) + together.y * spread(form.xy);
-            const float stand = metal::rsqrt(1.0F + metal::length_squared(tilt)) * length;
-            const float2 way = bearing(math_tau * form.z);
-            const float2 curl = tufts.bow * narrow * (2.0F * draw.w - 1.0F) * float2(-way.y, way.x);
-            const float2 carry = stand * tilt + (1.0F - tufts.looped) * apart;
-            const auto grown = [&]() -> Pile_strand {
-                const auto curve = [&](const float u) {
-                    const float arch = 4.0F * u * (1.0F - u);
-                    return float4(root + carry * metal::mix(u * u, arch, tufts.looped) + tufts.looped * tufts.reach * narrow * (u - 0.5F) * way + curl * arch * (1.0F + (1.0F - tufts.looped) * (1.0F - 2.0F * u)), stand * metal::mix(u * (2.0F - u), arch, tufts.looped), 0.5F * yarn.diameter * (1.0F + tufts.splay * u * (1.0F - tufts.looped)));
-                };
-                const Yarn_path path = yarn_highest<6U>(curve, point, float2(0.0F, 1.0F), length, 1.0F, key.x);
-                const float level = path.top();
-                return level > held_strand.level ? Pile_strand{path, level, lie.leaned(tilt - lie.lean).tone, clumped.z} : held_strand;
-            };
-            const bool near_enough = metal::length_squared(segment_offset(point, root, root + carry)) < (wandering + thickest) * (wandering + thickest);
-            return near_enough && band.standing > 0.5F && stand + thickest > held_strand.level ? grown() : held_strand;
+            return metal::distance(point - 0.5F * carried, root) < reach ? rooted(apart, root) : held_strand;
         });
         const auto lit = [&] {
             const float depth = 1.0F - nap.hollow * metal::saturate(1.0F - top.level / nap.length);
@@ -135,10 +148,19 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
         const Nap_tuft tuft = nap.tufted(point, width);
         const float fiber = gradient_noise(branch(seed, 4U))(point / narrow, width / narrow).value / noise_deviation;
         const float yarns = heather_share > 0.0F ? metal::smoothstep(-0.5F, 0.5F, normal_quantile(heather_share) + tuft.rise.value / noise_deviation) : 0.0F;
-        const float3 color = metal::mix(metal::mix(float3(yarn.color), float3(yarn.blend), yarn.blend_share), float3(heather), yarns) * (tuft.lie.tone * metal::exp(yarn.shade * tuft.rise.value / noise_deviation + yarn.fiber.mottle * fiber));
+        const float3 color = metal::mix(metal::mix(float3(yarn.color), float3(yarn.blend), yarn.blend_share), float3(heather), yarns)
+                             * (tuft.lie.tone * metal::exp(yarn.shade * tuft.rise.value / noise_deviation + yarn.fiber.mottle * fiber));
         const float standing = nap.length * band.level * tuft.lie.upright;
         const float2 slope = float2(band.slope * nap.length * tuft.lie.upright, 0.0F) + tuft.rise.slope * (standing * tufts.height_spread / noise_deviation);
-        return Cloth_sample::lying(yarn.fiber, color, tuft.lie.axis(), metal::normalize(float3(-slope, 1.0F)), standing * (1.0F + tufts.height_spread * tuft.rise.value / noise_deviation), 0.5F * yarn.fiber.roundness * yarn.fiber.roundness, 0U) * band.standing + ground(1.0F - band.standing);
+        return Cloth_sample::lying(yarn.fiber,
+                   color,
+                   tuft.lie.axis(),
+                   metal::normalize(float3(-slope, 1.0F)),
+                   standing * (1.0F + tufts.height_spread * tuft.rise.value / noise_deviation),
+                   0.5F * yarn.fiber.roundness * yarn.fiber.roundness,
+                   0U)
+                   * band.standing
+               + ground(1.0F - band.standing);
     };
     const bool distinct = nap.length < float(widest) * narrow;
     return hairs(cloth_sampled<2U>(held.stock, distinct ? narrow : 0.0F, near, far).over(held, 0.0F));

@@ -43,7 +43,9 @@ namespace flow_matching {
 constexpr constant int patch_radius = 2;
 constexpr constant int candidate_step = 2;
 constexpr constant int patch_side = 2 * patch_radius + 1;
+constexpr constant int patch_texels = patch_side * patch_side;
 constexpr constant int window_side = patch_side + 2;
+constexpr constant float settled_step = 1.0F / 64.0F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -51,64 +53,131 @@ struct Flat_depth {
     auto operator()(const float2) const -> float { return 0.0F; }
 };
 
-struct Matcher {
-    metal::texture2d<float> target;
+struct Patch {
     metal::array<half3, uint(window_side * window_side)> window;
-    float2 at;
-    Optical_flow settings;
 
-    auto lightness(const int2 place) const -> float3 { return float3(window[uint((place.y + patch_radius + 1) * window_side + place.x + patch_radius + 1)]); }
+    static auto spot(const int tap) -> int2 { return int2(tap % patch_side, tap / patch_side) - patch_radius; }
 
-    auto slope(const int2 place) const -> metal::float2x3 {
-        const int2 x(1, 0);
-        return 0.5F * metal::float2x3(lightness(place + x) - lightness(place - x), lightness(place + x.yx) - lightness(place - x.yx));
-    }
-
-    auto error(const int2 place, const float2 motion) const -> float3 {
-        return metal::sqrt(metal::max(target.sample(shading::flow_linear, at + float2(place) + motion).rgb, 0.0F)) - lightness(place);
-    }
-
-    auto trust(const float3 difference) const -> float { return 1.0F / (1.0F + metal::length_squared(difference) / (settings.outlier * settings.outlier)); }
+    static auto tap(const int2 spot) -> uint { return uint((spot.y + patch_radius) * patch_side + spot.x + patch_radius); }
 
     template <int Stride, typename Value, uint... Tap>
-    static auto summed(const Value value, metal::integer_sequence<uint, Tap...>) {
-        return (... + value(int2(int(Tap) * Stride % patch_side, int(Tap) * Stride / patch_side) - patch_radius));
+    static auto mean(const Value value, metal::integer_sequence<uint, Tap...>) {
+        return (... + value(spot(int(Tap) * Stride))) * (1.0F / float(sizeof...(Tap)));
     }
 
-    template <int Stride, typename Value>
-    static auto summed(const Value value) {
-        return summed<Stride>(value, metal::make_integer_sequence<uint, uint((patch_side * patch_side + Stride - 1) / Stride)>{});
+    template <int Stride = 1, typename Value>
+    static auto mean(const Value value) {
+        return mean<Stride>(value, metal::make_integer_sequence<uint, uint((patch_texels + Stride - 1) / Stride)>{});
     }
+
+    auto lightness(const int2 spot) const -> float3 { return float3(window[uint((spot.y + patch_radius + 1) * window_side + spot.x + patch_radius + 1)]); }
+
+    auto slope(const int2 spot) const -> metal::float2x3 {
+        const int2 x(1, 0);
+        return 0.5F * metal::float2x3(lightness(spot + x) - lightness(spot - x), lightness(spot + x.yx) - lightness(spot - x.yx));
+    }
+};
+
+struct Drift {
+    float3 offset;
+    float gain;
+};
+
+struct Relighting {
+    Patch patch;
+    float3 mean;
+    float share;
+    float contrast;
+
+    static auto over(const Patch patch, const float noise) -> Relighting {
+        const float3 mean = Patch::mean([&](const int2 spot) { return patch.lightness(spot); });
+        const float contrast = Patch::mean([&](const int2 spot) { return metal::length_squared(patch.lightness(spot) - mean); });
+        const float steepness = Patch::mean([&](const int2 spot) { return squared(patch.slope(spot)); });
+        return {patch, mean, steepness / (steepness + noise), contrast + noise};
+    }
+
+    static auto squared(const metal::float2x3 change) -> float { return metal::length_squared(change[0]) + metal::length_squared(change[1]); }
+
+    template <int Stride = 1, typename Change>
+    auto drift(const Change change) const -> Drift {
+        const float3 offset = share * Patch::mean<Stride>(change);
+        return {offset, share * Patch::mean<Stride>([&](const int2 spot) { return metal::dot(patch.lightness(spot) - mean, change(spot) - offset); }) / contrast};
+    }
+
+    auto light(const Drift drift, const int2 spot) const -> float3 { return drift.offset + drift.gain * (patch.lightness(spot) - mean); }
+};
+
+struct Matcher {
+    metal::texture2d<float> target;
+    Patch patch;
+    Relighting relighting;
+    float2 at;
+    Drift across;
+    Drift down;
+    float doubt;
+    float noise;
+
+    static auto over(const metal::texture2d<float> target, const Patch patch, const float2 at, const Optical_flow settings) -> Matcher {
+        const float noise = settings.contrast * settings.contrast;
+        const Relighting relighting = Relighting::over(patch, noise);
+        const Drift across = relighting.drift([&](const int2 spot) { return patch.slope(spot)[0]; });
+        const Drift down = relighting.drift([&](const int2 spot) { return patch.slope(spot)[1]; });
+        const Matcher matcher{target, patch, relighting, at, across, down, 1.0F / (settings.outlier * settings.outlier), noise};
+        const float whole = Patch::mean([&](const int2 spot) { return Relighting::squared(patch.slope(spot)); });
+        const float left = Patch::mean([&](const int2 spot) { return Relighting::squared(matcher.slope(spot)); });
+        return {target, patch, relighting, at, across, down, matcher.doubt, noise * safe_div(left, whole, 1.0F)};
+    }
+
+    auto slope(const int2 spot) const -> metal::float2x3 { return patch.slope(spot) - metal::float2x3(relighting.light(across, spot), relighting.light(down, spot)); }
+
+    template <int Stride, uint... Tap>
+    auto differences(const float2 motion, metal::integer_sequence<uint, Tap...>) const -> metal::array<float3, sizeof...(Tap)> {
+        const auto difference = [&](const int2 spot) { return metal::sqrt(metal::max(target.sample(shading::flow_linear, at + float2(spot) + motion).rgb, 0.0F)) - patch.lightness(spot); };
+        return {{(int(Tap) % Stride == 0 ? difference(Patch::spot(int(Tap))) : float3(0.0F))...}};
+    }
+
+    template <int Stride>
+    auto errors(const float2 motion) const {
+        const auto raw = differences<Stride>(motion, metal::make_integer_sequence<uint, uint(patch_texels)>{});
+        const Drift drift = relighting.drift<Stride>([&](const int2 spot) { return raw[Patch::tap(spot)]; });
+        return [=, held = relighting](const int2 spot) { return raw[Patch::tap(spot)] - held.light(drift, spot); };
+    }
+
+    auto trust(const float3 error) const -> float { return 1.0F / (1.0F + metal::length_squared(error) * doubt); }
 
     auto cost(const float2 motion) const -> float {
-        return summed<2>([&](const int2 place) {
-            const float3 difference = error(place, motion);
-            return metal::length_squared(difference) * trust(difference);
+        const auto error = errors<2>(motion);
+        return Patch::mean<2>([&](const int2 spot) {
+            const float3 missed = error(spot);
+            return metal::length_squared(missed) * trust(missed);
         });
     }
 
-    auto refined(const float2 start, const float2 prior) const -> float3 {
-        const auto measured = [&](const float2 motion) {
-            return summed<1>([&](const int2 place) {
-                const float3 difference = error(place, motion);
-                const metal::float2x3 change = slope(place);
-                const float3 information(metal::length_squared(change[0]), metal::dot(change[0], change[1]), metal::length_squared(change[1]));
-                return metal::float2x3(information, float3(difference * change, 1.0F)) * trust(difference);
-            });
-        };
-        constexpr float texels(patch_side * patch_side);
-        const float stiffness = settings.contrast * settings.contrast * texels;
-        const float2 motion = fold(Steps<optical_flow_most_steps>(settings.steps), start, [&](const uint, const float2 held) {
-            const metal::float2x3 normal = measured(held);
-            const float2 diagonal = normal[0].xz + stiffness;
-            const float2 wanted = stiffness * (prior - held) - normal[1].xy;
-            const float2 step = (diagonal.yx * wanted - normal[0].y * wanted.yx) / metal::max(diagonal.x * diagonal.y - normal[0].y * normal[0].y, FLT_MIN);
-            return held + step * metal::min(1.0F, float(patch_radius) / metal::max(metal::length(step), FLT_MIN));
+    auto measured(const float2 motion) const -> metal::float2x3 {
+        const auto error = errors<1>(motion);
+        return Patch::mean([&](const int2 spot) {
+            const float3 missed = error(spot);
+            const metal::float2x3 change = slope(spot);
+            const float3 information(metal::length_squared(change[0]), metal::dot(change[0], change[1]), metal::length_squared(change[1]));
+            return metal::float2x3(information, float3(missed * change, 1.0F)) * trust(missed);
         });
-        const metal::float2x3 normal = measured(motion);
+    }
+
+    auto refined(const float2 start, const float2 prior, const uint steps) const -> float3 {
+        const float3 motion = fold(Steps<optical_flow_most_steps>(steps), float3(start, MAXFLOAT),
+            [&](const uint, const float3 held) {
+                const metal::float2x3 normal = measured(held.xy);
+                const float2 diagonal = normal[0].xz + noise;
+                const float2 wanted = noise * (prior - held.xy) - normal[1].xy;
+                const float2 step = (diagonal.yx * wanted - normal[0].y * wanted.yx) / metal::max(diagonal.x * diagonal.y - normal[0].y * normal[0].y, FLT_MIN);
+                const float2 taken = step * metal::min(1.0F, float(patch_radius) / metal::max(metal::length(step), FLT_MIN));
+                return float3(held.xy + taken, metal::length(taken));
+            },
+            [](const float3 held) { return held.z > settled_step; });
+        const metal::float2x3 normal = measured(motion.xy);
         const float2 spread = 0.5F * float2(normal[0].x + normal[0].z, normal[0].x - normal[0].z);
         const float least = metal::max(spread.x - metal::length(float2(spread.y, normal[0].y)), 0.0F);
-        return float3(motion, normal[1].z / texels * least / metal::max(least + stiffness, FLT_MIN));
+        return float3(motion.xy, normal[1].z * least / metal::max(least + noise, FLT_MIN));
     }
 };
 
@@ -120,9 +189,9 @@ static inline auto window_of(const metal::texture2d<float> image, const int2 id,
 }
 
 static inline auto matched(const metal::texture2d<float> reference, const metal::texture2d<float> target, const metal::texture2d<float> coarse, const Optical_flow settings, const uint2 id) -> float4 {
-    const auto window = window_of(reference, int2(id), metal::make_integer_sequence<uint, uint(window_side * window_side)>{});
-    const Matcher matcher{target, window, shading::sample_position(id), settings};
-    const float guide = metal::dot(matcher.lightness(int2(0)), 1.0F / 3.0F);
+    const Patch patch{window_of(reference, int2(id), metal::make_integer_sequence<uint, uint(window_side * window_side)>{})};
+    const Matcher matcher = Matcher::over(target, patch, shading::sample_position(id), settings);
+    const float guide = metal::dot(patch.lightness(int2(0)), 1.0F / 3.0F);
     const float2 scale = float2(texture_extent(reference)) / float2(texture_extent(coarse));
     const float2 above = matcher.at / scale;
     const auto stored = [&](const int2 step) {
@@ -139,10 +208,13 @@ static inline auto matched(const metal::texture2d<float> reference, const metal:
     const float3 best = fold(Steps<5U>(), float3(prior, matcher.cost(prior)), [&](const uint index, const float3 held) {
         const int2 heading(int(index == 1U) - int(index == 2U), int(index == 3U) - int(index == 4U));
         const float2 candidate = stored(heading * candidate_step).xy;
-        const float cost = matcher.cost(candidate);
-        return cost < held.z ? float3(candidate, cost) : held;
+        const auto better = [&] {
+            const float cost = matcher.cost(candidate);
+            return cost < held.z ? float3(candidate, cost) : held;
+        };
+        return metal::all(candidate == held.xy) ? held : better();
     });
-    return float4(matcher.refined(best.xy, prior), guide);
+    return float4(matcher.refined(best.xy, prior, settings.steps), guide);
 }
 
 static inline auto agreed(const metal::texture2d<float> forward, const metal::texture2d<float> backward, const Flow_agreement settings, const uint2 id) -> float4 {

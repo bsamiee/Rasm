@@ -30,7 +30,7 @@ inline auto shaded_color(const float4 color, const float coverage, const float o
         const metal_depth_view view = settings.view;
         const float3 facing = -world_ray(view.camera, shading::sample_position(p) - float2(view.jitter)).direction;
         const float3 normal = shading::facing_normal(positions, p, center.xyz, sampled_normal(normals, p, settings.has_normals != 0U), facing);
-        return float4(shading::sky_view(positions, p, normal, facing, settings.occlusion, view, [](const int2, const float3) { return float3(0.0F); }).occlusion, normal);
+        return float4(shading::sky_view(positions, p, normal, facing, settings.occlusion, view, shading::Dark{}).occlusion, normal);
     };
     output.write(shading::covered(center) ? shade() : float4(0.0F), p);
 }

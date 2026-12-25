@@ -4,6 +4,7 @@
 #include "graphics/imaging/media/emulsions.h"
 #include "graphics/imaging/media/film_stocks.h"
 #include "graphics/shading/optics.h"
+#include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/sampling.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -27,16 +28,27 @@ struct Film_light {
     }
 };
 
+struct Film_timing {
+    metal::float3x3 exposing;
+    metal::float3x3 showing;
+    float3 pivot;
+    float3 aim;
+    float3 grade;
+};
+
 struct Film_chain {
     Film_tables settings;
     Film_curve negative;
     Film_curve positive;
+    Film_timing timing;
 
     static auto of(constant Film_tables& settings) -> Film_chain {
         const constant Film_stock* const measured = reinterpret_cast<const constant Film_stock*>(&settings + 1);
         return {settings, {film_stock(settings.camera, measured), settings.negative},
-            {film_stock(settings.print, measured + uint(settings.camera == film_stock_code_measured)), settings.positive}};
+            {film_stock(settings.print, measured + uint(settings.camera == film_stock_code_measured)), settings.positive}, {}};
     }
+
+    auto with(const Film_timing shared) const -> Film_chain { return {settings, negative, positive, shared}; }
 
     // --- [INTEGRALS]
 
@@ -83,18 +95,20 @@ struct Film_chain {
         return metal::log10(summed([&](const float at) { return positive.sensitivity(at) * (bulb(at) * negative.transmission(dye, at)); }));
     }
 
-
-    auto printing(const float3 dye) const -> float3 {
+    auto timed() const -> Film_timing {
         constexpr float reach = 1.5F;
-        const float3 middle = exposing() * float3(gray_card);
-        const auto card = [&](const float stops) { return lit(negative(metal::log10(middle * metal::exp2(stops) + flash()))); };
+        const metal::float3x3 taken = exposing();
+        const auto card = [&](const float stops) { return lit(negative(metal::log10(taken * float3(gray_card * metal::exp2(stops)) + flash()))); };
         const float3 pivot = metal::mix(lit(negative(float3(negative.stock->middle_exposure))), card(0.0F), settings.timing);
         const float3 aim = positive.inverse(float3(1.0F));
         const float3 darker = card(-reach) - pivot;
         const float3 lighter = card(reach) - pivot;
         const auto gray = [&](const float3 light) { return positive.inverse(positive.mean(positive(aim + light))); };
-        const float3 grade = metal::mix(float3(1.0F), (gray(darker) - gray(lighter)) / (darker - lighter), settings.tracking);
-        return grade * (lit(dye) - pivot) + aim + float3(settings.printer_points) * (decades_per_stop / points_per_stop);
+        return {taken, showing(), pivot, aim, metal::mix(float3(1.0F), (gray(darker) - gray(lighter)) / (darker - lighter), settings.tracking)};
+    }
+
+    auto printing(const float3 dye) const -> float3 {
+        return timing.grade * (lit(dye) - timing.pivot) + timing.aim + float3(settings.printer_points) * (decades_per_stop / points_per_stop);
     }
 
     // --- [PROJECTION]
@@ -117,9 +131,12 @@ struct Film_chain {
 
     // --- [DEVELOPMENT]
 
-    auto developed(const Film_curve film, const float exposure, const bool compensated) const -> float3 {
-        const float3 dye = compensated ? film.compensated(exposure) : film(float3(exposure));
-        return compensated && !printed() ? metal::mix(dye, film.used() * film.mean(dye), settings.tracking) : dye;
+    auto developed(const Film_curve film, const float3 exposure) const -> float3 {
+        const auto tracked = [&](const int layer) {
+            const float3 dye = film.compensated(exposure[layer]);
+            return metal::mix(dye, film.used() * film.mean(dye), settings.tracking)[layer];
+        };
+        return printed() ? film.compensated(exposure) : layered(tracked);
     }
 
     // --- [TABLE]
@@ -147,15 +164,13 @@ struct Film_chain {
     }
 
     auto whole(const uint at) const -> float4 {
-        const metal::float3x3 taken = exposing();
-        const metal::float3x3 seen_as = showing();
         const float4 rows[film_entry_stages] = {
-            float4(taken[0], flash()),
-            float4(taken[1], 0.0F),
-            float4(taken[2], 0.0F),
-            float4(seen_as[0], stray()),
-            float4(seen_as[1], 0.0F),
-            float4(seen_as[2], 0.0F)};
+            float4(timing.exposing[0], flash()),
+            float4(timing.exposing[1], 0.0F),
+            float4(timing.exposing[2], 0.0F),
+            float4(timing.showing[0], stray()),
+            float4(timing.showing[1], 0.0F),
+            float4(timing.showing[2], 0.0F)};
         return rows[at];
     }
 
@@ -170,17 +185,15 @@ struct Film_chain {
     auto curve(const uint2 at) const -> float4 {
         const Film_curve film = at.y / 2U == film_stage_code_camera ? negative : positive;
         const float2 span = film.span();
-        return float4(developed(film, metal::mix(span.x, span.y, float(at.x) / float(film_curve_width - 1U)), at.y % 2U != 0U), 0.0F);
+        const float3 exposure = metal::mix(span.x, span.y, float(at.x) / float(film_curve_width - 1U));
+        return float4(at.y % 2U != 0U ? developed(film, exposure) : film(exposure), 0.0F);
     }
 
     auto shown_through(const float3 filled) const -> float3 {
-        const auto formed = [&](const Film_curve film, const float3 light) {
-            const float3 left = light - film.inhibition() * film(light);
-            return layered([&](const int layer) { return developed(film, left[layer], true)[layer]; });
-        };
+        const auto formed = [&](const Film_curve film, const float3 light) { return developed(film, light - film.inhibition() * film(light)); };
         const float3 camera = formed(negative, negative.inverse(negative.ceiling() * filled));
         const float3 light = shown(printed() ? formed(positive, printing(camera)) : camera);
-        const float3 seen_as = showing() * light * (1.0F - stray()) + stray();
+        const float3 seen_as = timing.showing * light * (1.0F - stray()) + stray();
         return metal::copysign(metal::powr(metal::abs(seen_as), 1.0F / 3.0F), seen_as);
     }
 
@@ -202,11 +215,23 @@ static inline auto along_line(const metal::texture2d<float, metal::access::read>
     return [=](const int offset) { return clamped(picture, int2(at) + (vertical ? int2(0, offset) : int2(offset, 0))).rgb; };
 }
 
+template <uint Count, typename Value, typename Make>
+static inline auto shared_table(threadgroup Value (&table)[Count], const Worker worker, const Make make) -> void {
+    each_share<Count>(Count, worker, [&](const uint index) { table[index] = make(index); });
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+}
+
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void film_tables(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Film_tables& settings [[buffer(0)]]) {
+[[kernel]] void film_tables(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    constant Film_tables& settings [[buffer(0)]],
+    const uint lane [[thread_index_in_threadgroup]],
+    const uint3 lanes [[threads_per_threadgroup]]) {
     const uint2 at = grid_position();
-    output.write(Film_chain::of(settings)(at), at);
+    const Film_chain chain = Film_chain::of(settings);
+    threadgroup Film_timing shared[1];
+    shared_table(shared, {lane, lanes.x * lanes.y}, [&](const uint) { return chain.timed(); });
+    output.write(chain.with(shared[0])(at), at);
 }
 
 [[stitchable]] auto film(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
@@ -225,10 +250,15 @@ static inline auto along_line(const metal::texture2d<float, metal::access::read>
 [[kernel]] void film_spread(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> light [[texture(1)]],
     metal::texture2d<float, metal::access::read> table [[texture(2)]],
-    constant Film_spread& parameters [[buffer(0)]]) {
+    constant Film_spread& parameters [[buffer(0)]],
+    const uint lane [[thread_index_in_threadgroup]],
+    const uint3 lanes [[threads_per_threadgroup]]) {
     const uint2 at = grid_position();
-    const float4 spot = Film_table{table}.spread(parameters.format.stage, parameters.cause);
-    output.write(float4(spread_light(along_line(light, at, parameters.vertical != 0U), spot.xyz / parameters.format.pixel, spot.w), light.read(at).a), at);
+    const float4 cause = Film_table{table}.spread(parameters.format.stage, parameters.cause);
+    const Film_spot spot{cause.xyz / parameters.format.pixel, cause.w};
+    threadgroup packed_float3 weights[spread_taps];
+    shared_table(weights, {lane, lanes.x * lanes.y}, spot);
+    output.write(float4(spread_light(along_line(light, at, parameters.vertical != 0U), spot, weights), light.read(at).a), at);
 }
 
 [[kernel]] void film_reduction(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> finer [[texture(1)]]) {
@@ -241,23 +271,24 @@ static inline auto along_line(const metal::texture2d<float, metal::access::read>
 [[kernel]] void film_halation(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::sample> light [[texture(1)]],
     metal::texture2d<float, metal::access::read> table [[texture(2)]],
-    constant Film_format& format [[buffer(0)]]) {
+    constant Film_format& format [[buffer(0)]],
+    const uint lane [[thread_index_in_threadgroup]],
+    const uint3 lanes [[threads_per_threadgroup]]) {
     constexpr uint rays = 128U;
     const uint2 at = grid_position();
     const float2 base = Film_table{table}.base(format.stage);
-    const metal::float2x2 turn = rotation(math_golden_angle);
-    struct Returning {
-        float4 light;
-        float2 heading;
-    };
-    const Returning sum = fold(Steps<rays>(), Returning{0.0F, float2(1.0F, 0.0F)}, [&](const uint ray, const Returning held) {
+    threadgroup packed_float3 paths[rays];
+    shared_table(paths, {lane, lanes.x * lanes.y}, [&](const uint ray) {
         const float squared = (float(ray) + 0.5F) / float(rays);
-        const float radius = 2.0F * base.x * metal::sqrt(squared / (1.0F - squared));
-        const float share = dielectric_fresnel(metal::sqrt(1.0F - squared), 1.0F, base.y);
-        const float3 found = light.sample(film_edge, shading::sample_position(at) + held.heading * (radius / format.pixel)).rgb;
-        return Returning{held.light + share * float4(found, 1.0F), turn * held.heading};
+        const float radius = 2.0F * base.x * metal::sqrt(squared / (1.0F - squared)) / format.pixel;
+        return packed_float3(float3(radius * bearing(math_golden_angle * float(ray)), dielectric_fresnel(metal::sqrt(1.0F - squared), 1.0F, base.y)));
     });
-    output.write(float4(sum.light.rgb / sum.light.a, 0.0F), at);
+    const float2 place = shading::sample_position(at);
+    const float4 sum = fold(Steps<rays>(), float4(0.0F), [&](const uint ray, const float4 held) {
+        const float3 path = paths[ray];
+        return held + path.z * float4(light.sample(film_edge, place + path.xy).rgb, 1.0F);
+    });
+    output.write(float4(sum.rgb / sum.a, 0.0F), at);
 }
 
 [[kernel]] void film_inhibition(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -288,10 +319,15 @@ static inline auto along_line(const metal::texture2d<float, metal::access::read>
     metal::texture2d<float, metal::access::read> medium [[texture(4)]],
     metal::texture2d<float, metal::access::read> slow [[texture(5)]],
     metal::texture2d<float, metal::access::read> table [[texture(6)]],
-    constant Film_format& format [[buffer(0)]]) {
+    constant Film_format& format [[buffer(0)]],
+    const uint lane [[thread_index_in_threadgroup]],
+    const uint3 lanes [[threads_per_threadgroup]]) {
     const uint2 at = grid_position();
     const Film_crystals crystals = Film_table{table}.crystals(format.stage);
-    const auto spread = [&](const metal::texture2d<float, metal::access::read> grain, const int speed) { return float4(spread_light(along_line(grain, at, false), crystals.cloud(speed) / format.pixel), 0.0F); };
+    const auto spot = [&](const int speed) { return Film_spot{crystals.cloud(speed) / format.pixel, 0.0F}; };
+    threadgroup packed_float3 weights[3U * spread_taps];
+    shared_table(weights, {lane, lanes.x * lanes.y}, [&](const uint place) { return spot(int(place / spread_taps))(place % spread_taps); });
+    const auto spread = [&](const metal::texture2d<float, metal::access::read> grain, const int speed) { return float4(spread_light(along_line(grain, at, false), spot(speed), &weights[uint(speed) * spread_taps]), 0.0F); };
     output.write(spread(fast, 0), at);
     medium_output.write(spread(medium, 1), at);
     slow_output.write(spread(slow, 2), at);
@@ -303,10 +339,15 @@ static inline auto along_line(const metal::texture2d<float, metal::access::read>
     metal::texture2d<float, metal::access::read> medium [[texture(3)]],
     metal::texture2d<float, metal::access::read> slow [[texture(4)]],
     metal::texture2d<float, metal::access::read> table [[texture(5)]],
-    constant Film_format& format [[buffer(0)]]) {
+    constant Film_format& format [[buffer(0)]],
+    const uint lane [[thread_index_in_threadgroup]],
+    const uint3 lanes [[threads_per_threadgroup]]) {
     const uint2 at = grid_position();
     const Film_crystals crystals = Film_table{table}.crystals(format.stage);
-    const auto spread = [&](const metal::texture2d<float, metal::access::read> grain, const int speed) { return spread_light(along_line(grain, at, true), crystals.cloud(speed) / format.pixel); };
+    const auto spot = [&](const int speed) { return Film_spot{crystals.cloud(speed) / format.pixel, 0.0F}; };
+    threadgroup packed_float3 weights[3U * spread_taps];
+    shared_table(weights, {lane, lanes.x * lanes.y}, [&](const uint place) { return spot(int(place / spread_taps))(place % spread_taps); });
+    const auto spread = [&](const metal::texture2d<float, metal::access::read> grain, const int speed) { return spread_light(along_line(grain, at, true), spot(speed), &weights[uint(speed) * spread_taps]); };
     output.write(dyes.read(at) + float4(spread(fast, 0) + spread(medium, 1) + spread(slow, 2), 0.0F), at);
 }
 

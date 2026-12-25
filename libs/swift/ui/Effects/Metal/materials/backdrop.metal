@@ -9,7 +9,6 @@
 #include "graphics/shading/perceptual.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surface_layers.h"
-#include "materials/surface_words.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -34,18 +33,18 @@ static inline auto grain_of(const Site at, const uint seed) -> float {
 // --- [CELLS]
 
 static inline auto hex_cell(const float2 point) -> Polygon_cell {
-    const float2 axial = hexagon_rounded(float2(point.x * (2.0F / 3.0F), point.y / material_sqrt_three - point.x / 3.0F));
-    return {point - float2(1.5F * axial.x, material_sqrt_three * (axial.y + 0.5F * axial.x)), axial, 0.0F};
+    const float2 axial = hexagon_rounded(float2(point.x * (2.0F / 3.0F), point.y / root_three - point.x / 3.0F));
+    return {point - float2(1.5F * axial.x, root_three * (axial.y + 0.5F * axial.x)), axial, 0.0F};
 }
 
 static inline auto triangle_cell(const float2 point) -> Polygon_cell {
-    const float2 axial = float2(point.x - point.y / material_sqrt_three, 2.0F * point.y / material_sqrt_three);
+    const float2 axial = float2(point.x - point.y / root_three, 2.0F * point.y / root_three);
     const float2 id = metal::floor(axial);
     const float2 phase = axial - id;
     const bool turned = phase.x + phase.y > 1.0F;
     const float2 center = id + (turned ? 2.0F / 3.0F : 1.0F / 3.0F);
-    const float2 local = point - float2(center.x + 0.5F * center.y, 0.5F * material_sqrt_three * center.y);
-    return {local * material_sqrt_three, id + float2(float(turned), 0.0F), turned ? -0.5F * M_PI_F : 0.5F * M_PI_F};
+    const float2 local = point - float2(center.x + 0.5F * center.y, 0.5F * root_three * center.y);
+    return {local * root_three, id + float2(float(turned), 0.0F), turned ? -0.5F * M_PI_F : 0.5F * M_PI_F};
 }
 
 static inline auto tiled_cell(const float2 point, const uint sides) -> Polygon_cell {
@@ -227,7 +226,7 @@ struct Hex_pulse {
             return elapsed >= 0.0F ? sum + pulse() : sum;
         });
         const float2 p = metal::abs(cell.local);
-        const float edge = metal::max(p.x * (0.5F * material_sqrt_three) + p.y * 0.5F, p.y) - 0.5F * material_sqrt_three;
+        const float edge = metal::max(p.x * (0.5F * root_three) + p.y * 0.5F, p.y) - 0.5F * root_three;
         const float fill = field_coverage(edge + record.gap / record.size, at.pixel / record.size);
         return unpremultiply(metal::mix(at.linear(at.colors[0]), at.linear(at.colors[1]), fill * metal::saturate(record.resting + pulses)));
     }

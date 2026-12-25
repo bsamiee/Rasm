@@ -88,6 +88,11 @@ Tags:
     - { Name: Mask_key_code, SwiftName: MaskKey, EnumKind: CFClosedEnum }
     - { Name: Composited_parameters, SwiftName: CompositedParameters }
     - { Name: Mask_parameters, SwiftName: MaskParameters }
+    - Name: Placed_layer
+      SwiftName: PlacedLayer
+      Fields:
+          - { Name: crop_middle, SwiftName: cropMiddle }
+          - { Name: crop_size, SwiftName: cropSize }
     - { Name: Color_fill, SwiftName: ColorFillParameters }
     - Name: Chroma_key
       SwiftName: ChromaKeyParameters
@@ -142,6 +147,13 @@ Tags:
           - { Name: protected_color, SwiftName: protectedColor }
           - { Name: protected_reach, SwiftName: protectedReach }
     - { Name: Ink_change, SwiftName: InkChange }
+    - { Name: Color_planes_limit, SwiftName: ColorPlanesLimit, EnumKind: CFClosedEnum }
+    - { Name: Color_planes, SwiftName: ColorPlanes }
+    - Name: Night_sight
+      SwiftName: NightSightParameters
+      Fields:
+          - { Name: rods_alone, SwiftName: rodsAlone }
+          - { Name: cones_alone, SwiftName: conesAlone }
     - { Name: Selective_color_parameters, SwiftName: SelectiveColorParameters }
     - { Name: Channel_curve_flags, SwiftName: ChannelCurveFlags }
     - Name: Cube_parameters
@@ -263,6 +275,7 @@ Tags:
     - { Name: film_stock_code, SwiftName: FilmStockCode, EnumKind: CFClosedEnum }
     - { Name: film_stage_code, SwiftName: FilmStage, EnumKind: CFClosedEnum }
     - { Name: film_spread_code, SwiftName: FilmSpreadCause, EnumKind: CFClosedEnum }
+    - { Name: Film_damage_limit, SwiftName: FilmDamageLimit, EnumKind: CFClosedEnum }
     - { Name: film_mark_code, SwiftName: FilmMarkShape, EnumKind: CFClosedEnum }
     - { Name: film_place_code, SwiftName: FilmMarkPlace, EnumKind: CFClosedEnum }
     - { Name: Film_parameters, SwiftName: FilmParameters }
@@ -399,6 +412,9 @@ Tags:
 
     # --- [MEDIA]
 
+    - { Name: Codec_limit, SwiftName: CodecLimit, EnumKind: CFClosedEnum }
+    - { Name: Codec_damage, SwiftName: CodecDamage }
+    - { Name: Codec_prediction, SwiftName: CodecPrediction }
     - { Name: Jpeg_limit, SwiftName: JPEGLimit, EnumKind: CFClosedEnum }
     - { Name: Jpeg_color_code, SwiftName: JPEGColorSpace, EnumKind: CFClosedEnum }
     - { Name: Jpeg_parameters, SwiftName: JPEGParameters }
@@ -418,6 +434,7 @@ Tags:
           - { Name: lamp_light, SwiftName: lampLight }
     - { Name: Display_response, SwiftName: DisplayResponse }
     - { Name: Display_phosphor, SwiftName: DisplayPhosphor }
+    - { Name: Display_magnet, SwiftName: DisplayMagnet }
     - { Name: Display_tube, SwiftName: DisplayTube }
     - { Name: Display_panel, SwiftName: DisplayPanel }
     - { Name: Video_color_system, SwiftName: VideoColorSystem, EnumKind: CFClosedEnum }
@@ -471,9 +488,6 @@ Tags:
     - Name: Watercolor
       SwiftName: WatercolorParameters
       Fields:
-          - { Name: edge_least, SwiftName: edgeLeast }
-          - { Name: edge_most, SwiftName: edgeMost }
-          - { Name: edge_darkening, SwiftName: edgeDarkening }
           - { Name: paper_repeat, SwiftName: paperRepeat }
           - { Name: paper_angle, SwiftName: paperAngle }
 
@@ -688,19 +702,9 @@ Tags:
           - { Name: nebula_power, SwiftName: nebulaPower }
           - { Name: nebula_alignment, SwiftName: nebulaAlignment }
           - { Name: dust_alignment, SwiftName: dustAlignment }
-    - { Name: Separation_code, SwiftName: HalftoneSeparation, EnumKind: CFClosedEnum }
     - { Name: Glyph_coloring_code, SwiftName: GlyphColoring, EnumKind: CFClosedEnum }
     - { Name: Mosaic_finish, SwiftName: MosaicFinish }
     - { Name: Mosaic_sites, SwiftName: MosaicSites }
-    - Name: Halftone_plates
-      SwiftName: HalftonePlates
-      Fields:
-          - { Name: cross_onset, SwiftName: crossOnset }
-          - { Name: dot_gain, SwiftName: dotGain }
-          - { Name: black_replacement, SwiftName: blackReplacement }
-          - { Name: ink_limit, SwiftName: inkLimit }
-          - { Name: ink_gamma, SwiftName: inkGamma }
-          - { Name: center_offset, SwiftName: centerOffset }
     - { Name: Glyph_tiles, SwiftName: GlyphTiles }
     - { Name: Glyph_alignment, SwiftName: GlyphAlignment }
     - Name: Particle_layer
@@ -866,6 +870,12 @@ Enumerators:
     # --- [FINISHING]
 
     - { Name: glitch_limit_smear, SwiftName: smear }
+    - { Name: codec_limit_block, SwiftName: block }
+    - { Name: codec_prediction_stream, SwiftName: CodecPrediction.stream }
+    - { Name: codec_prediction_packet_loss, SwiftName: CodecPrediction.packetLoss }
+    - { Name: codec_prediction_stale_color, SwiftName: CodecPrediction.staleColor }
+    - { Name: codec_prediction_datamosh, SwiftName: CodecPrediction.datamosh }
+    - { Name: codec_prediction_datamosh_bloom, SwiftName: CodecPrediction.datamoshBloom }
     - { Name: jpeg_limit_generations, SwiftName: generations }
     - { Name: jpeg_limit_tile_width, SwiftName: tileWidth }
     - { Name: jpeg_limit_tile_height, SwiftName: tileHeight }
@@ -927,8 +937,6 @@ Enumerators:
 
     # --- [PROCEDURAL]
 
-    - { Name: separation_code_mono, SwiftName: monochrome }
-    - { Name: separation_code_process, SwiftName: process }
     - { Name: glyph_coloring_code_input, SwiftName: input }
     - { Name: glyph_coloring_code_text, SwiftName: text }
     - { Name: glyph_coloring_code_per_cell, SwiftName: perCell }

@@ -39,7 +39,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
             using MTL4ComputePipelineDescriptor descriptor = new() { Label = key.Entry, Options = reflected, ComputeFunctionDescriptor = function };
             linked.Iter(steps => descriptor.StaticLinkingDescriptor = steps);
             return archive.Built(
-                found => ComputeProgram.Of(found.CreateComputePipelineState(descriptor, out _)),
+                found => ComputeProgram.Of(found.CreateComputePipelineState(descriptor, out NSError? _)),
                 compiler => (ComputeProgram.Of(compiler.CreateComputePipelineState(descriptor, compilerTaskOptions: null, out NSError? error)), error), key);
         })));
 
@@ -124,7 +124,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
         Seq<(string Records, string? Digest)> stated = Layouts(source).Filter(static row => row.Key.StartsWith("layout ", StringComparison.Ordinal))
             .Map(static row => (row.Key["layout ".Length..], row.Value)).Strict();
         return Fault.Unless(!stated.IsEmpty, MetalReason.Missing, (source, "layout digest")).Bind(_ => stated.TraverseM(row => Fault.Unless(
-            functions.Contains($"layout_{row.Digest}") && Layouts(Assembly.Load(row.Records)).Exists(held => held.Key is "layout" && held.Value == row.Digest), MetalReason.Mismatch, row)).As()
+            functions.Contains($"layout_{row.Digest}") && Layouts(Assembly.Load(row.Records)).Exists(held => held.Key is "layout" && string.Equals(held.Value, row.Digest, StringComparison.Ordinal)), MetalReason.Mismatch, row)).As()
             .Map(static _ => unit));
 
         static Seq<(string Key, string? Value)> Layouts(Assembly assembly) => toSeq(assembly.GetCustomAttributes<AssemblyMetadataAttribute>()).Map(static held => (held.Key, held.Value));

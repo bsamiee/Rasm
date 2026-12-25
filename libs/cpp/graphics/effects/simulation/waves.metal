@@ -13,7 +13,7 @@ struct Wave_field {
     int3 cell;
 
     auto water(const int3 step) const -> float2 {
-        const int3 at = grid.wrapped(cell + step);
+        const int3 at = grid.around(cell + step);
         const bool open = grid.holds(at) && (metal::is_null_texture(faces) || faces.read(uint3(at)).w > 0.5F);
         return open ? float2(state.read(uint3(at)).x, metal::is_null_texture(depth) ? 1.0F : metal::saturate(depth.read(uint3(at)).r)) : float2(0.0F);
     }

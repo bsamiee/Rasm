@@ -5,7 +5,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum { display_aperture_capacity = 16 };
+enum { display_aperture_capacity = 16, display_opening_limit = 24 };
 
 // --- [CELLS]
 
@@ -23,7 +23,7 @@ typedef struct Display_layout {
     packed_float2 triad MEANING("Step in pitches from each red opening to its green one and on to its blue one, 0 for single openings");
     uint32_t staggered MEANING("1 where a second set of the openings sits half a tile across and half a tile down");
     uint32_t indexed MEANING("1 where texels of the picture drive the openings of a tile in order, a row of tiles to a row of texels");
-    uint32_t count MEANING("Openings or triads in the tile, 0 for an even surface");
+    uint32_t count MEANING("Openings or triads in the tile, 0 for an even surface. With the colors of a triad and a staggered set they come to 24 openings at most");
     Display_aperture apertures[display_aperture_capacity];
 } Display_layout;
 
@@ -58,6 +58,7 @@ typedef struct Display_screen {
     float rate PARAMETER(parameter_unit_hertz, 0.0F, 1000.0F, "Whole pictures shown each second, both fields of an interlaced one among them");
     float leak PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light that passes a mask or a dark cell");
     float pitch PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width of the tile of openings");
+    float wear PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its light a phosphor or a cell has lost where the picture burnt into it is white") USUAL(0.0F, 0.4F);
     Display_layout layout;
 } Display_screen;
 
@@ -92,7 +93,7 @@ static_assert(sizeof(Display_layout) == 604U && alignof(Display_layout) == 4U);
 static_assert(sizeof(Display_primaries) == 32U && alignof(Display_primaries) == 4U);
 static_assert(sizeof(Display_glass) == 16U && alignof(Display_glass) == 4U);
 static_assert(sizeof(Display_face) == 56U && alignof(Display_face) == 4U);
-static_assert(sizeof(Display_screen) == 672U && alignof(Display_screen) == 4U);
+static_assert(sizeof(Display_screen) == 676U && alignof(Display_screen) == 4U);
 static_assert(sizeof(Display_view) == 76U && alignof(Display_view) == 4U);
 static_assert(sizeof(Display_response) == 28U && alignof(Display_response) == 4U);
 
@@ -154,7 +155,7 @@ static inline auto fold_openings(const Layout layout, const State start, const S
     const float2 triad = layout->triad;
     const bool split = metal::any(triad != 0.0F);
     const uint3 counts(split ? 3U : 1U, layout->staggered != 0U ? 2U : 1U, Steps<display_aperture_capacity>(layout->count).count);
-    return fold(Steps<6U * display_aperture_capacity>(counts.x * counts.y * counts.z), start, [&](const uint index, const State held) {
+    return fold(Steps<display_opening_limit>(counts.x * counts.y * counts.z), start, [&](const uint index, const State held) {
         const uint lane = index % counts.x;
         const uint row = index / counts.x % counts.y;
         const uint order = index / (counts.x * counts.y);

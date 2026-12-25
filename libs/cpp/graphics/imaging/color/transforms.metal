@@ -5,6 +5,7 @@
 #include "graphics/imaging/color/grading.h"
 #include "graphics/imaging/color/keying.h"
 #include "graphics/imaging/color/luts.h"
+#include "graphics/imaging/color/sight.h"
 #include "graphics/imaging/color/steps.h"
 #include "graphics/imaging/color/tone.h"
 #include "graphics/imaging/color/transfers.h"
@@ -49,8 +50,6 @@ INSTANTIATE_STEP(hue_weight);
 INSTANTIATE_STEP(selective_color);
 INSTANTIATE_STEP(wheels);
 INSTANTIATE_STEP(ramp);
-INSTANTIATE_STEP(tone_curve_segmented);
-INSTANTIATE_STEP(tone_curve_drago);
 INSTANTIATE_STEP(eetf);
 INSTANTIATE_STEP(negative_desaturation);
 INSTANTIATE_STEP(photoreceptor);
@@ -58,10 +57,13 @@ INSTANTIATE_STEP(aces);
 INSTANTIATE_STEP(chroma_key);
 INSTANTIATE_STEP(threshold_matte);
 INSTANTIATE_STEP(color_fill);
+INSTANTIATE_STEP(night_sight);
 INSTANTIATE_STEP(quantized);
 INSTANTIATE_STEP(halftone);
 INSTANTIATE_TONE_CURVE(tone_curve_peak, Tone_curve_peak_parameters);
 INSTANTIATE_TONE_CURVE(tone_curve_sigmoid, Tone_curve_sigmoid_parameters);
+INSTANTIATE_TONE_CURVE(tone_curve_segmented, Tone_curve_segmented_parameters);
+INSTANTIATE_TONE_CURVE(tone_curve_drago, Tone_curve_drago_parameters);
 INSTANTIATE_TONE_CURVE(tone_curve_reinhard, Tone_curve_parameters);
 INSTANTIATE_TONE_CURVE(tone_curve_reinhard_extended, Tone_curve_reinhard_extended_parameters);
 INSTANTIATE_TONE_CURVE(tone_curve_hable, Tone_curve_hable_parameters);
@@ -78,32 +80,6 @@ INSTANTIATE_TONE_CURVE(aces_fitted, Tone_curve_parameters);
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> input [[texture(1)]], const device uchar* steps [[buffer(0)]]) {
     const uint2 position = grid_position();
     output.write(color_run(input.read(position), position, texture_extent(output), steps), position);
-}
-
-[[fragment]] auto color_program_fragment(
-    const float4 at [[position]], metal::texture2d<float, metal::access::read> input [[texture(1)]], const device uchar* steps [[buffer(0)]], constant uint2& extent [[buffer(1)]]) -> float4 {
-    const uint2 position = uint2(at.xy);
-    return color_run(input.read(position), position, extent, steps);
-}
-
-[[kernel]] void color_program_table(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> input [[texture(1)]],
-    const device uchar* steps [[buffer(0)]],
-    metal::visible_function_table<float4(float4, uint2, uint2, const device uchar*)> table [[buffer(2)]],
-    constant uint& step_count [[buffer(3)]],
-    constant uint* step_indices [[buffer(4)]]) {
-    const uint2 position = grid_position();
-    const uint2 extent = texture_extent(output);
-
-    struct Stage {
-        float4 color;
-        const device uchar* record;
-    };
-
-    const Stage last = fold(Steps<color_program_limit_steps>(step_count), Stage{input.read(position), steps}, [&](const uint index, const Stage prior) {
-        return Stage{table[step_indices[index]](prior.color, position, extent, prior.record), next_record(prior.record)};
-    });
-    output.write(last.color, position);
 }
 
 [[kernel]] void signal_color(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Signal_color& parameters [[buffer(0)]]) {

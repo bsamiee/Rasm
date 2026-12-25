@@ -47,7 +47,7 @@ typedef struct shader_glyph_mosaic {
     float follow;
 } shader_glyph_mosaic;
 
-static_assert(sizeof(shader_tube_display) == 844U && alignof(shader_tube_display) == 4U);
+static_assert(sizeof(shader_tube_display) == 864U && alignof(shader_tube_display) == 4U);
 static_assert(sizeof(shader_tape_static) == 368U && alignof(shader_tape_static) == 16U);
 static_assert(sizeof(shader_dither) == 24U && alignof(shader_dither) == 4U);
 static_assert(sizeof(shader_mosaic) == 20U && alignof(shader_mosaic) == 4U);

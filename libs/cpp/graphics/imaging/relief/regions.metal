@@ -323,11 +323,8 @@ inline auto gram_determinant(const long3 moments) -> float {
     closed(last, extent.x);
 }
 
-[[kernel]] void region_shapes(constant Region_rule& rule [[buffer(0)]],
-    constant Relief_domain& domain [[buffer(1)]],
-    constant Region_tally* tallies [[buffer(2)]],
-    const device Region_piece* pieces [[buffer(3)]],
-    device Region* regions [[buffer(5)]]) {
+[[kernel]] void region_shapes(
+    constant Relief_domain& domain [[buffer(1)]], constant Region_tally* tallies [[buffer(2)]], const device Region_piece* pieces [[buffer(3)]], device Region* regions [[buffer(5)]]) {
     const uint number = grid_position().x;
     const device Region_piece& piece = pieces[number];
     const auto shaped = [&](const uint) {
@@ -374,7 +371,7 @@ inline auto gram_determinant(const long3 moments) -> float {
     const device Region_piece* pieces [[buffer(3)]],
     const device Region* regions [[buffer(5)]]) {
     struct Frame {
-        uint region;
+        uint2 region;
         float4 local;
         float4 point;
         float3 lift;
@@ -392,10 +389,10 @@ inline auto gram_determinant(const long3 moments) -> float {
         const float3 cut = float3(rotation(stock.turn * draws.w) * local, 0.0F) + draws.xyz * float3(stock.spread);
         const float3 laid = normal_draws(int4(int(region.key), 1, 0, 0), stock.seed).xyz;
         const float2 lean = stock.tilt * laid.xy;
-        return {whole.piece, float4(local, local / float2(region.half_extent)), float4(cut, 1.0F), float3(metal::dot(offset, lean) + stock.rise * laid.z, lean)};
+        return {uint2(whole.piece, region.key + 1U), float4(local, local / float2(region.half_extent)), float4(cut, 1.0F), float3(metal::dot(offset, lean) + stock.rise * laid.z, lean)};
     };
     const Frame frame = number != 0U ? framed() : Frame{};
-    charts.write(uint4(frame.region), pixel);
+    charts.write(uint4(frame.region, 0U, 0U), pixel);
     write_bound(locals, frame.local, pixel);
     write_bound(lifts, float4(frame.lift, 1.0F), pixel);
     write_bound(positions, frame.point, pixel);

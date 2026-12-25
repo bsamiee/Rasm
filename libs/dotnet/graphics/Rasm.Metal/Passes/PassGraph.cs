@@ -214,13 +214,13 @@ internal sealed class PassGraph {
             },
             [input]);
 
-    private static PixelPass Compressed(PixelPass input, QuantizationScheme.Jpeg jpeg) {
+    private static PixelPass.Point Compressed(PixelPass input, QuantizationScheme.Jpeg jpeg) {
         QuantizationScheme.Jpeg generation = jpeg with { Generations = 1, Coded = None, Encoding = new Transfer.Linear() };
         PixelPass Resized(PixelPass pass, PixelExtent extent) => new PixelPass.Filtered(pass, new ImageFilter.Scale(extent, Sampling.Linear));
         PixelPass signal = new PixelPass.Point(input, jpeg.Encoding.Encode);
         PixelPass coded = Range(0, int.Min(jpeg.Generations, (int)Jpeg_limit.generations))
             .Fold(jpeg.Coded.Map(extent => Resized(signal, extent)).IfNone(signal), (pass, _) => new PixelPass.Quantized(pass, generation));
-        PixelPass shown = jpeg.Coded.Map(_ => input.Recolored(Resized(coded, input.Extent))).IfNone(coded);
+        PixelPass shown = jpeg.Coded.Bind(_ => jpeg.Shown).Map(extent => input.Recolored(Resized(coded, extent))).IfNone(coded);
         return new PixelPass.Point(shown, jpeg.Encoding.Decode);
     }
 

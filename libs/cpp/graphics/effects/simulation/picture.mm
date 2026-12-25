@@ -53,7 +53,7 @@ auto tabulated(const simulation_library& library, Schedule& schedule, const fire
     const MTLSize cells{fire_spectrum_temperatures, fire_rows, 1U};
     const auto made = [&] {
         return texture(library.device(), Shape{.format = MTLPixelFormatRGBA32Float, .extent = cells}).and_then([&](id<MTLTexture> rows) {
-            return schedule.run(Pass{.kernel = {"fire_spectrum"}, .grid = cells, .textures = {rows}, .arguments = {{0U, bytes(medium)}}}).transform([&] {
+            return schedule.run(Pass{.kernel = {.name = "fire_spectrum"}, .grid = cells, .textures = {rows}, .arguments = {{.slot = 0U, .value = bytes(medium)}}}).transform([&] {
                 *library.spectrum = {.medium = medium, .table = rows};
                 return rows;
             });
@@ -72,7 +72,7 @@ auto smoked(Schedule& schedule, const simulation_fluid& fluid, const fire_layer&
         const auto hot = fluid.scene->fuel ? fluid.reaction : nil;
         const auto quantity = fluid.quantity;
         const auto pass = [&](const char* kernel, MTLSize grid, std::vector<id<MTLTexture> _Nullable> textures, std::size_t taps, std::optional<MTLSize> group = std::nullopt) {
-            return Pass{.kernel = {kernel}, .grid = grid, .textures = std::move(textures), .arguments = {{0U, bytes(layer)}}, .group = group, .weight = static_cast<double>(taps)};
+            return Pass{.kernel = {.name = kernel}, .grid = grid, .textures = std::move(textures), .arguments = {{.slot = 0U, .value = bytes(layer)}}, .group = group, .weight = static_cast<double>(taps)};
         };
         const auto shadows = std::min<std::size_t>(count_of(coarse), fire_most_emitters) * std::clamp<std::size_t>(layer.shadow_samples, 1U, fire_most_block_samples);
         std::vector passes{
@@ -102,16 +102,16 @@ auto drawn(const simulation_library& library, const simulation_drawing& drawing,
         const auto splat = [&] {
             const auto& [store, alive, count] = particles->buffers;
             const auto cost = static_cast<double>(picture_widest_grain + drawing.grains.samples);
-            return schedule.fill(Range{marks}).and_then([&] {
-                return schedule.run(Pass{.kernel = {"picture_grain_splat"},
+            return schedule.fill(Range{.buffer = marks}).and_then([&] {
+                return schedule.run(Pass{.kernel = {.name = "picture_grain_splat"},
                     .grid = {grains, 1U, 1U},
                     .textures = {images.depth, smoke.quantity, rows, smoke.fluence, smoke.depths},
-                    .arguments = {{0U, Range{marks}}, {1U, Range{store}}, {2U, Range{alive}}, {3U, bytes(layer)}, {4U, bytes(drawing.grains)}},
+                    .arguments = {{.slot = 0U, .value = Range{.buffer = marks}}, {.slot = 1U, .value = Range{.buffer = store}}, {.slot = 2U, .value = Range{.buffer = alive}}, {.slot = 3U, .value = bytes(layer)}, {.slot = 4U, .value = bytes(drawing.grains)}},
                     .weight = cost});
             });
         };
         const picture_layers layers{.view = layer.view, .grains = grains > 0U ? 1U : 0U};
-        const Pass compose{.kernel = {"picture_compose"}, .grid = picture, .textures = {images.target, images.background, held.radiance, held.transmission, held.deflection}, .arguments = {{0U, Range{marks}}, {1U, bytes(layers)}}};
+        const Pass compose{.kernel = {.name = "picture_compose"}, .grid = picture, .textures = {images.target, images.background, held.radiance, held.transmission, held.deflection}, .arguments = {{.slot = 0U, .value = Range{.buffer = marks}}, {.slot = 1U, .value = bytes(layers)}}};
         return (grains > 0U ? splat() : Outcome<>{}).and_then([&] { return images.target != nil ? schedule.run(compose) : Outcome<>{}; });
     };
     return scratch(held.radiance, fluid != nullptr, MTLPixelFormatRGBA32Float)

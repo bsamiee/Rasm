@@ -30,7 +30,7 @@ internal static class ProceduralKernels {
         => (generated.Field switch {
             Enhancement filter => Enhancements.Encode(filter, generated.Extent),
             Reprojection projected => Reprojections.Encode(projected, generated.Extent),
-            Finishing finishing => EffectKernels.Encode(finishing),
+            Finishing finishing => EffectKernels.Encode(finishing, generated.Extent),
             Drafting drawing => EffectKernels.Encode(drawing),
             Shading shade => EffectKernels.Encode(shade, generated.Extent),
             Matching match => ColorMatching.Encode(match, generated.Extent),
@@ -305,7 +305,7 @@ internal static class ProceduralKernels {
         .Map(work => work is Work.Kernel kernel ? kernel with { Extent = Some(generated.Extent) } : work);
 
     private static PixelKernel Media<T>(T record, string entry, long taps) where T : unmanaged
-        => new(typeof(ProceduralKernels).Assembly, entry, MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in record)).ToArray()) { Taps = taps };
+        => new(typeof(ProceduralKernels).Assembly, entry, taps, MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in record)).ToArray());
 
     private static PixelPass Staged<T>(T record, PixelPass read, PixelExtent extent, params Seq<(string Entry, long Taps)> stages) where T : unmanaged
         => stages.Fold(read, (held, stage) => new PixelPass.Kernel(Media(record, stage.Entry, stage.Taps), [held], extent));
@@ -317,7 +317,7 @@ internal static class ProceduralKernels {
                from shown in display.Machine switch {
                    DisplayMachine.Tube { Set: var tube } => PixelExtent.Validated(extent.Width, int.CreateSaturating(2L * tube.lines))
                        .Map(beams => Viewed(tube, "tube_face", 24L, halo, picture => Staged(tube, picture, beams, ("tube_beam", 24L)))),
-                   DisplayMachine.Panel { Set: var panel } => Fin.Succ(Viewed(panel, "panel_face", 4L * long.Max(panel.screen.layout.count, 1L), halo, identity)),
+                   DisplayMachine.Panel { Set: var panel } => Viewed(panel, "panel_face", 4L * long.Max(panel.screen.layout.count, 1L), halo, identity),
                }
                select shown;
 

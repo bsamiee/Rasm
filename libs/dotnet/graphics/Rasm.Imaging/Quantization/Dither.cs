@@ -140,5 +140,7 @@ public closed record QuantizationScheme {
     }
 
     public sealed record Palette(PaletteSource Source, Dither Method, float Strength, uint Period = 0u) : QuantizationScheme;
-    public sealed record Jpeg(RasterCodec.Jpeg Codec, int Generations, Option<PixelExtent> Coded, Transfer Encoding) : QuantizationScheme;
+    public sealed record Jpeg(RasterCodec.Jpeg Codec, int Generations, Option<PixelExtent> Coded, Transfer Encoding) : QuantizationScheme {
+        public Option<PixelExtent> Shown { get; init; }
+    }
 }

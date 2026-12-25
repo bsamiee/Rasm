@@ -21,8 +21,8 @@ struct Meander {
 
     static auto gathered(const float share) -> Meander {
         const float start = 2.0F * metal::sqrt(2.0F * metal::max(1.0F - metal::sqrt(metal::min(share, 1.0F)), 0.0F));
-        const float amplitude = fold(Steps<2U>(), start, [&](const uint, const float held) { return held + safe_div(bessel(0U, held) - share, bessel(1U, held)); });
-        return {share, amplitude, M_1_PI_F * float4(bessel(1U, amplitude), bessel(2U, amplitude), bessel(3U, amplitude), bessel(4U, amplitude)) / float4(1.0F, 2.0F, 3.0F, 4.0F)};
+        const float amplitude = fold(Steps<2U>(), start, [&](const uint, const float held) { return held + safe_div(bessel<0U>(held) - share, bessel<1U>(held)); });
+        return {share, amplitude, M_1_PI_F * float4(bessel<1U>(amplitude), bessel<2U>(amplitude), bessel<3U>(amplitude), bessel<4U>(amplitude)) / float4(1.0F, 2.0F, 3.0F, 4.0F)};
     }
 
     auto crest() const -> float { return 2.0F * (waves.x + waves.z); }

@@ -4,7 +4,6 @@
 #include <array>
 #include <bit>
 #include <cmath>
-#include <format>
 #include <limits>
 #include <ranges>
 #include <utility>
@@ -79,18 +78,17 @@ auto shifted(const std::vector<std::byte>& record, const std::size_t bytes) -> s
 
 // --- [VERDICTS]
 
-auto outliers(const std::span<const float> lanes, const std::span<const Property> properties) -> std::vector<std::string> {
-    return properties | std::views::transform([&](const Property& property) {
-        constexpr double half_step = 0x1p-11;
-        const auto room = [](const double end) { return half_step * std::abs(end); };
-        return std::views::indices(property.lanes)
-             | std::views::filter([&, room](const std::size_t lane) {
-                   const auto value = static_cast<double>(lanes[property.first + lane]);
-                   return !(std::isfinite(value) && value >= property.least - room(property.least) && value <= property.most + room(property.most));
-               })
-             | std::views::transform([&](const std::size_t lane) { return std::format("{}[{}] is {}, outside {} to {}", property.name, lane, lanes[property.first + lane], property.least, property.most); })
-             | std::ranges::to<std::vector>();
-    }) | std::views::join
+auto Outlier::excess() const -> double { return std::isfinite(value) ? std::max(least - value, value - most) : HUGE_VAL; }
+
+auto outliers(const std::span<const float> lanes, const std::span<const Property> properties) -> std::vector<Outlier> {
+    constexpr double half_step = 0x1p-11;
+    return properties
+         | std::views::transform([&](const Property& property) {
+               const auto held = lanes.subspan(property.first, property.lanes)
+                               | std::views::transform([&](const float value) { return Outlier{std::string{property.name}, static_cast<double>(value), property.least, property.most}; });
+               return std::ranges::max(held, {}, &Outlier::excess);
+           })
+         | std::views::filter([](const Outlier& worst) static { return worst.excess() > half_step * std::max(std::abs(worst.least), std::abs(worst.most)); })
          | std::ranges::to<std::vector>();
 }
 

@@ -96,6 +96,19 @@ class Varying(msgspec.Struct, frozen=True):
     field: Image | Noise | Property | Cavity | Curvature
     curve: tuple[tuple[float, float], ...] = ()
 
+    def document(self, listing: "Listing", /) -> Mapping[str, object]:
+        """States the control as a design does, an image by its path and a property by its own name."""
+        stated = {name: value for name, value in msgspec.structs.asdict(self.field).items() if name != "path"}
+        match self.field:
+            case Image(path=path):
+                stated["image"] = path
+            case Property(property=name):
+                stated["property"] = found(listing.channels, name, "listing").name
+            case _:
+                pass
+        law = {"kind": type(self.field).__name__.lower(), **stated, **({"curve": self.curve} if self.curve else {})}
+        return {"least": self.least, "most": self.most, "field": law}
+
 
 # --- [STAGES]
 
@@ -258,8 +271,9 @@ class Stage(Part, frozen=True, kw_only=True, eq=False, dict=True):
 
 
 class Channel(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """One property of a baked texel, named in files as `exchange` and in shading models as `inputs`, colors in linear Rec.709."""
+    """One property of a baked texel, its own `name` used in designs, named in files as `exchange` and in shading models as `inputs`, colors in linear Rec.709."""
 
+    name: str
     exchange: str
     inputs: tuple[str, ...]
     property: int

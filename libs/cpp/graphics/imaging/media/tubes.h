@@ -11,6 +11,12 @@ typedef struct Display_phosphor {
     Display_primaries primaries;
 } Display_phosphor;
 
+typedef struct Display_magnet {
+    packed_float2 center MEANING("Middle of the magnetized part of the mask in meters from the middle of the face");
+    float radius PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance over which its pull falls to 1/e, 0 for a mask free of it");
+    float shift PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Colors the beams land beside their own at its middle, 1 the next one of the mask");
+} Display_magnet;
+
 typedef struct Display_tube {
     Display_screen screen;
     Display_phosphor phosphor;
@@ -20,13 +26,15 @@ typedef struct Display_tube {
     packed_float2 spot MEANING("Diameter of the beam at 5% of its peak, in meters, for the faintest and for white light");
     packed_float2 red MEANING("Landing error of the red beam in meters at the middle of the face");
     packed_float2 blue MEANING("Landing error of the blue beam in meters at the middle of the face");
+    Display_magnet magnet;
     float misconvergence PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Growth of those errors out to the corners") USUAL(0.0F, 8.0F);
     float backscatter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light that returns from the faceplate to the phosphor") USUAL(0.0F, 0.2F);
     float haze PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light the face scatters in front of the mask") USUAL(0.0F, 0.1F);
 } Display_tube;
 
 static_assert(sizeof(Display_phosphor) == 44U && alignof(Display_phosphor) == 4U);
-static_assert(sizeof(Display_tube) == 768U && alignof(Display_tube) == 4U);
+static_assert(sizeof(Display_magnet) == 16U && alignof(Display_magnet) == 4U);
+static_assert(sizeof(Display_tube) == 788U && alignof(Display_tube) == 4U);
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -151,6 +159,13 @@ struct Raster {
         return metal::max3(stray.x, stray.y, stray.z);
     }
 
+    auto strayed(const float3 light, const float2 point) const -> float3 {
+        const Display_magnet magnet = tube->magnet;
+        const float2 away = (point - float2(magnet.center)) / metal::max(magnet.radius, FLT_EPSILON);
+        const float share = magnet.shift * metal::exp(-metal::length_squared(away));
+        return metal::mix(light, share < 0.0F ? light.gbr : light.brg, metal::min(metal::abs(share), 1.0F));
+    }
+
     template <typename Read, typename Older, typename Halo>
     auto shown(const Display_view view, const Sight sight, const Read beam, const Older older, const Halo halo) const -> float3 {
         const auto screen = &tube->screen;
@@ -173,7 +188,7 @@ struct Raster {
             return held + light * (count * pitch / height) * spot_share(place - error - line * pitch, height, metal::max(landed.radius, light * pitch / limit));
         });
         const float3 glow = halo(sight.point);
-        const float3 struck = metal::mix(drawn, glow, tube->backscatter);
+        const float3 struck = strayed(metal::mix(drawn, glow, tube->backscatter), sight.point);
         const float3 open = openness(&screen->layout).rgb;
         const float3 holes = arranged(screen, seen, float2(0.0F), [](const float4 passed, const Footprint) { return passed.rgb; }) / open;
         return colored(tube->phosphor.primaries, metal::mix(kept(struck, struck * metal::mix(holes, 1.0F, screen->leak), open, view), glow, tube->haze));

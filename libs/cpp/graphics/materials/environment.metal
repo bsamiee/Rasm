@@ -54,11 +54,19 @@ auto weighed(const uint2 texel, const float2 size, const Radiance radiance) -> f
     const Microfacets facets = Microfacets::rough(float(level.x) / float(level.y - 2U));
     const float4 sum = fold(Steps<taps>(), float4(0.0F), [&](const uint tap, const float4 held) {
         const float2 random((float(tap) + 0.5F) / float(taps), float(metal::reverse_bits(tap)) * 0x1p-32F);
-        const float3 half_vector = facets.visible_normal(view, random.yx);
-        const float3 local = diffuse ? cap_direction(bearing(math_tau * random.y), 1.0F - metal::sqrt(1.0F - random.x)) : metal::reflect(-view, half_vector);
-        const float density = diffuse ? local.z * M_1_PI_F : 0.25F * facets.distribution(half_vector) * facets.masking(view);
-        const float weight = diffuse ? 1.0F : metal::max(local.z, 0.0F);
-        return weight > 0.0F ? held + weight * float4(environment.radiance(environment.outward(frame * local), 1.0F / (float(taps) * density)), 1.0F) : held;
+        const auto gathered = [&](const float3 local, const float weight, const float density) {
+            return weight > 0.0F ? held + weight * float4(environment.radiance(environment.outward(frame * local), 1.0F / (float(taps) * density)), 1.0F) : held;
+        };
+        const auto spread = [&] {
+            const float3 local = cap_direction(bearing(math_tau * random.y), 1.0F - metal::sqrt(1.0F - random.x));
+            return gathered(local, 1.0F, local.z * M_1_PI_F);
+        };
+        const auto mirrored = [&] {
+            const float3 half_vector = facets.visible_normal(view, random.yx);
+            const float3 local = metal::reflect(-view, half_vector);
+            return gathered(local, local.z, 0.25F * facets.distribution(half_vector) * facets.masking(view));
+        };
+        return diffuse ? spread() : mirrored();
     });
     filtered.write(float4(sum.rgb / sum.w, 1.0F), grid_position());
 }

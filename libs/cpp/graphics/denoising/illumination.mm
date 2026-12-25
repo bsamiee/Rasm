@@ -120,8 +120,8 @@ struct metal_illumination_filter {
                 return Layer{
                     .denoiser = denoiser,
                     .light = light,
-                    .albedo = given.albedo != nullptr ? texture(given.albedo) : viewed(light, white),
-                    .reflectance = drawn(textures, output),
+                    .albedo = given.albedo != nullptr ? texture(given.albedo) : nil,
+                    .reflectance = given.albedo != nullptr ? drawn(textures, output) : viewed(light, white),
                     .irradiance = drawn(textures, output)
                 };
             };
@@ -151,7 +151,7 @@ struct metal_illumination_filter {
             svgf.luminanceWeight = request.luminance_tolerance;
             combine(sum, depth, normal, guides[0], {.left = depth_unit, .most = most_half});
             std::ranges::for_each(layers | std::views::join, [&](const Layer& lit) {
-                combine(sum, lit.albedo, lit.albedo, lit.reflectance, {.right = 0.0F, .least = least_reflectance});
+                lit.albedo != nil ? combine(sum, lit.albedo, lit.albedo, lit.reflectance, {.right = 0.0F, .least = least_reflectance}) : void();
                 combine(quotient, lit.light, lit.reflectance, lit.irradiance, {.left = light_unit, .least = 0.0F, .most = most_light});
                 lit.denoiser.bilateralFilterIterations = request.rounds;
                 const id<MTLTexture> smooth = [lit.denoiser encodeToCommandBuffer:commands
@@ -161,7 +161,7 @@ struct metal_illumination_filter {
                                                        previousDepthNormalTexture:guides[restarts ? 0U : 1U]];
                 combine(product, smooth, lit.reflectance, lit.irradiance, {.left = 1.0F / light_unit});
                 [textures returnTexture:smooth];
-                [textures returnTexture:lit.reflectance];
+                lit.albedo != nil ? [textures returnTexture:lit.reflectance] : void();
             });
             combine(sum, base, added, output, {});
             std::ranges::for_each(layers | std::views::join, [&](const Layer& lit) { [textures returnTexture:lit.irradiance]; });
@@ -169,7 +169,7 @@ struct metal_illumination_filter {
             return {};
         };
         const bool allocated = std::ranges::none_of(std::array{guides[0], guides[1], depth, normal, base, added}, [](id<MTLTexture> made) static { return made == nil; })
-                               && std::ranges::all_of(layers | std::views::join, [](const Layer& lit) static { return lit.albedo != nil && lit.reflectance != nil && lit.irradiance != nil; });
+                               && std::ranges::all_of(layers | std::views::join, [](const Layer& lit) static { return lit.reflectance != nil && lit.irradiance != nil; });
         return allocated ? filtered() : failure(Cause::out_of_memory, "Metal could not allocate a texture for the light filter");
     }
 };

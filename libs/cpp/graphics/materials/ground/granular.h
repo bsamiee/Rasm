@@ -68,6 +68,10 @@ typedef struct ROLE(substance, 1.0F) material_stones {
     material_fracture_walls face MEANING("Relief of a stone's own broken or worn face");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of a stone's face, low where tires or water polished it") USUAL(0.35F, 0.9F);
     float dusting PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a stone's face the matter around it clings to") USUAL(0.0F, 0.6F);
+#ifdef __METAL_VERSION__
+    template <typename Recess>
+    auto settled(const Surface_state held, const Recess recess) const -> Surface_state;
+#endif
     STAGE
 } material_stones;
 
@@ -192,15 +196,18 @@ inline auto material_bed::operator()(const Surface_state held) const -> Surface_
 
 // --- [STONES]
 
-inline auto material_stones::operator()(const Surface_state held) const -> Surface_state {
-    const auto settled = [&] {
+template <typename Recess>
+inline auto material_stones::settled(const Surface_state held, const Recess recess) const -> Surface_state {
+    const auto laid_out = [&] {
         const auto weathered = [&](const metal_surface_properties fresh) { return phase_mixed(with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(fresh, roughness, roughness), held.surface, dusting); };
-        const Surface_state laid = aggregate(held, held.stock, exposure, level_recess(exposure.recess), unobstructed, weathered);
+        const Surface_state laid = aggregate(held, held.stock, exposure, recess, unobstructed, weathered);
         const auto faced = [&] { return laid.raised(along(broken_face(face, held.stock, laid.element), held.stock) * coverage(laid.edge)); };
         return laid.element != held.element && face.amplitude > 0.0F ? faced() : laid;
     };
-    return aggregate.packing.volume > 0.0F ? settled() : held;
+    return aggregate.packing.volume > 0.0F ? laid_out() : held;
 }
+
+inline auto material_stones::operator()(const Surface_state held) const -> Surface_state { return settled(held, level_recess(exposure.recess)); }
 
 inline auto material_rind::operator()(const Surface_state held) const -> Surface_state {
     const auto broken_away = [&] {
@@ -248,6 +255,15 @@ PRESET material_granular material_granular_scree = {
     .stones = {.aggregate = {.packing = {.grading = {.sieves = {{.opening = 0.1F, .passing = 1.0F}, {.opening = 0.045F, .passing = 0.75F}, {.opening = 0.02F, .passing = 0.4F}, {.opening = 0.009F, .passing = 0.15F}}, .finest = 0.004F}, .shape = material_particle_shape_weathered, .volume = 0.42F, .film = 0.0002F, .alignment = 0.3F, .patch = 0.6F, .segregation = 0.8F, .seed = 6U},
             .parts = {{.kind = {.body = {.color = {0.55F, 0.47F, 0.38F}, .roughness = 0.85F, .ior = 1.55F}, .figure = {.color = {0.4F, 0.31F, 0.22F}, .roughness = 0.85F, .ior = 1.55F}, .variety = 0.14F, .clouding = 0.3F, .veining = 0.03F, .pitch = 0.012F, .stretch = 1.6F}, .share = 0.8F}, {.kind = material_particle_kind_limestone, .share = 0.2F}}},
         .exposure = {.recess = 0.022F, .fillet = 0.0015F}, .face = {.amplitude = 0.002F, .reach = 0.03F, .hurst = 0.75F, .ductility = 0.35F}, .roughness = 0.88F, .dusting = 0.12F}
+};
+
+// --- [MULCH]
+
+PRESET material_granular material_granular_wood_chips = {
+    .bed = {.body = {.color = {0.075F, 0.045F, 0.026F}, .roughness = 0.95F, .ior = 1.5F}, .swell = {.amplitude = 0.012F, .reach = 0.4F, .hurst = 0.7F, .ductility = 1.0F}, .grain = 0.005F, .relief = 0.001F, .persistence = 0.6F, .speckle = 0.25F, .mottle = 0.1F, .patch = 0.3F, .porosity = 0.9F, .seed = 21U},
+    .stones = {.aggregate = {.packing = {.grading = {.sieves = {{.opening = 0.03F, .passing = 1.0F}, {.opening = 0.018F, .passing = 0.6F}, {.opening = 0.01F, .passing = 0.28F}, {.opening = 0.005F, .passing = 0.1F}}, .finest = 0.0025F}, .shape = {.flatness = 0.25F, .flatness_spread = 0.1F, .elongation = 0.4F, .elongation_spread = 0.1F, .roundness = 0.1F, .roundness_spread = 0.05F, .facets = 0.25F, .facets_spread = 0.15F, .breakage = 0.45F}, .volume = 0.5F, .film = 0.0001F, .alignment = 0.75F, .seed = 22U},
+            .parts = {{.kind = {.body = {.color = {0.33F, 0.19F, 0.1F}, .roughness = 0.85F, .ior = 1.53F}, .figure = {.color = {0.2F, 0.1F, 0.05F}, .roughness = 0.88F, .ior = 1.53F}, .variety = 0.35F, .clouding = 0.35F, .veining = 0.12F, .pitch = 0.0012F, .stretch = 24.0F}, .share = 0.75F}, {.kind = {.body = {.color = {0.07F, 0.042F, 0.028F}, .roughness = 0.95F, .ior = 1.53F}, .figure = {.color = {0.13F, 0.085F, 0.058F}, .roughness = 0.95F, .ior = 1.53F}, .variety = 0.3F, .clouding = 0.4F, .veining = 0.08F, .pitch = 0.003F, .stretch = 6.0F}, .share = 0.25F}}},
+        .exposure = {.recess = 0.02F}, .face = {.amplitude = 0.0005F, .reach = 0.006F, .hurst = 0.7F, .ductility = 0.3F}, .roughness = 0.88F, .dusting = 0.05F}
 };
 
 // --- [SAND]

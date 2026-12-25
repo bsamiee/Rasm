@@ -65,25 +65,25 @@ auto solved(const simulation_library& library, const simulation_potential& poten
             finer.pressure = steered ? finer.pressure : solution;
             const Multigrid grid{domain, levels, true};
             const auto flat = [&](const char* kernel, std::vector<id<MTLTexture> _Nullable> textures) {
-                return Pass{.kernel = {kernel}, .grid = finest, .textures = std::move(textures), .arguments = {{0U, Range{sums}}}};
+                return Pass{.kernel = {.name = kernel}, .grid = finest, .textures = std::move(textures), .arguments = {{.slot = 0U, .value = Range{.buffer = sums}}}};
             };
-            const Pass measure{.kernel = {"pressure_measure"}, .grid = finest, .textures = {curved, way, finer.source, finer.faces, finer.drains}, .arguments = {{0U, bytes(domain)}, {1U, Range{sums}}}};
+            const Pass measure{.kernel = {.name = "pressure_measure"}, .grid = finest, .textures = {curved, way, finer.source, finer.faces, finer.drains}, .arguments = {{.slot = 0U, .value = bytes(domain)}, {.slot = 1U, .value = Range{.buffer = sums}}}};
             const auto steer = [&] {
                 return schedule.run(grid.cycled(0U, false))
                     .and_then([&] { return schedule.fill(Range{.buffer = sums, .offset = pressure_sum_aligned * sizeof(float)}); })
                     .and_then([&] { return schedule.run(std::array{flat("pressure_align", {finer.pressure, curved}), flat("pressure_search", {way, finer.pressure})}); })
-                    .and_then([&] { return schedule.fill(Range{sums}); })
+                    .and_then([&] { return schedule.fill(Range{.buffer = sums}); })
                     .and_then([&] { return schedule.run(std::array{measure, flat("pressure_advance", {solution, finer.source, way, curved})}); });
             };
-            const Pass prepare{.kernel = {"potential_prepare"},
+            const Pass prepare{.kernel = {.name = "potential_prepare"},
                 .grid = finest,
                 .textures = {finer.source, finer.faces, finer.drains, solution, image(potential.source), image(potential.slopes), image(potential.guide), mask, image(potential.held)},
-                .arguments = {{0U, stated(at)}}};
+                .arguments = {{.slot = 0U, .value = stated(at)}}};
             return schedule.run(joined(std::array{std::vector{prepare}, at == 0U ? grid.coarsened() : std::vector<Pass>{}}))
-                .and_then([&] { return schedule.fill(Range{sums}); })
+                .and_then([&] { return schedule.fill(Range{.buffer = sums}); })
                 .and_then([&] { return each(std::views::indices(potential.cycles), [&](std::uint32_t) { return steered ? steer() : schedule.run(grid.cycled(0U, true)); }); });
         };
-        const Pass compose{.kernel = {"potential_compose"}, .grid = {result.width, result.height, 1U}, .textures = {result, channels[0], channels[1], channels[2], channels[3], mask, image(potential.held)}, .arguments = {{0U, stated(0U)}}};
+        const Pass compose{.kernel = {.name = "potential_compose"}, .grid = {result.width, result.height, 1U}, .textures = {result, channels[0], channels[1], channels[2], channels[3], mask, image(potential.held)}, .arguments = {{.slot = 0U, .value = stated(0U)}}};
         return each(indices, channel).and_then([&] { return schedule.run(compose); }).and_then([&] { return schedule.finish(); });
     };
     return each(hierarchy(finest), level)

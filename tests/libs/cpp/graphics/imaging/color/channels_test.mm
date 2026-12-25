@@ -1,8 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
-#include <catch2/generators/catch_generators_range.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
-#include <magic_enum/magic_enum.hpp>
 
 #include <algorithm>
 #include <array>
@@ -71,12 +69,11 @@ TEST_CASE("Differences in straight light take the whole gain of target over floo
 
 TEST_CASE("Channel routes select from the input or a second image, and each later step reads its own record", "[gpu][color]") {
     constexpr std::array reverse{channel_source_code_input_alpha, channel_source_code_input_blue, channel_source_code_input_green, channel_source_code_input_red};
-    const auto linkage = GENERATE(from_range(magic_enum::enum_values<Program_linkage>()));
     const auto attached = GENERATE(false, true);
     const auto routes = GENERATE_COPY(reverse,
         std::array{channel_source_code_source_alpha, channel_source_code_source_blue, channel_source_code_source_green, channel_source_code_source_red},
         std::array{channel_source_code_source_green, channel_source_code_input_red, channel_source_code_input_blue, channel_source_code_source_blue});
-    CAPTURE(linkage, attached, routes);
+    CAPTURE(attached, routes);
     constexpr auto input = std::to_array<std::array<float, 4>>({{0.125F, 0.25F, 0.375F, 0.5F}, {0.1875F, 0.3125F, 0.4375F, 0.5625F}});
     constexpr auto second = std::to_array<std::array<float, 4>>({{0.625F, 0.75F, 0.875F, 1}, {0.6875F, 0.8125F, 0.9375F, 0.0625F}});
     const auto route = [](const auto& channels, metal_table_texture source = {}) static {
@@ -95,7 +92,7 @@ TEST_CASE("Channel routes select from the input or a second image, and each late
             .reversed = route(reverse)
         };
         auto reads = source ? std::vector<id<MTLAllocation>>{*source} : std::vector<id<MTLAllocation>>{};
-        const auto actual = image.color_program(std::vector<std::string>{"channels", "opaque", "channels"}, image.uniform(program), input, std::move(reads), linkage);
+        const auto actual = image.color_program(std::vector<std::string>{"channels", "opaque", "channels"}, image.uniform(program), input, std::move(reads));
         image.each_pixel(actual, [&](NSUInteger x, NSUInteger, const auto& pixel) {
             constexpr std::array<float, 4> absent{};
             const auto channels = std::views::concat(input[x], attached ? second[x] : absent);

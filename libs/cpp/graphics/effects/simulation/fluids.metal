@@ -132,11 +132,14 @@ struct Step {
         const float3 half_step = 0.5F * float3(axis_unit(axis));
         const float3 place = float3(index) + 0.5F - half_step;
         const float forward = predicted.read(index)[axis];
-        const float returned = carried.component(flow.departed(place, -step.interval), axis);
-        const float3 origin = flow.departed(place, step.interval);
-        const auto range = limited(flow.grid, origin + half_step, [&](const int3 at) { return velocity.read(uint3(at))[axis]; });
-        const float corrected = range.clamped(metal::fma(0.5F * step.fluid.sharpness, velocity.read(index)[axis] - returned, forward));
-        const float settled = flow.grid.enclosed(origin) < 1.0F ? forward : corrected;
+        const auto corrected = [&] {
+            const float returned = carried.component(flow.departed(place, -step.interval), axis);
+            const float3 origin = flow.departed(place, step.interval);
+            const auto range = limited(flow.grid, origin + half_step, [&](const int3 at) { return velocity.read(uint3(at))[axis]; });
+            const float sharpened = range.clamped(metal::fma(0.5F * step.fluid.sharpness, velocity.read(index)[axis] - returned, forward));
+            return flow.grid.enclosed(origin) < 1.0F ? forward : sharpened;
+        };
+        const float settled = step.fluid.sharpness > 0.0F ? corrected() : forward;
         return metal::fma(step.interval, acceleration.sample(grid_linear, flow.grid.coordinate(place))[axis], settled);
     };
     output.write(dithered(float4(along_axes(advanced), 0.0F), uint4(index, as_type<uint>(step.time))), index);
@@ -157,7 +160,7 @@ struct Step {
         return free ? flow : metal::mix(walls.read(at)[axis], flow, faces.read(at)[axis]);
     };
     const auto balance = [&](const uint axis) {
-        const int3 next = grid.wrapped(cell + axis_unit(axis));
+        const int3 next = grid.around(cell + axis_unit(axis));
         const float below = cell[axis] > 0 || grid.joined[axis] || grid.open_below[axis] ? passing(index, axis) : 0.0F;
         const float above = grid.holds(next) ? passing(uint3(next), axis) : grid.open_above[axis] ? passing(index, axis) : 0.0F;
         return (above - below) / grid.spacing[axis];
@@ -177,7 +180,7 @@ struct Step {
     const float held = pressure.read(index).r;
     const bool free = metal::is_null_texture(faces);
     const auto released = [&](const uint axis) {
-        const int3 before = grid.wrapped(cell - axis_unit(axis));
+        const int3 before = grid.around(cell - axis_unit(axis));
         const bool inside = grid.holds(before);
         const float slope = (inside ? held - pressure.read(uint3(before)).r : 2.0F * held) / grid.spacing[axis];
         const bool open = (inside || grid.open_below[axis]) && (free || faces.read(index)[axis] > 0.0F);
@@ -215,14 +218,15 @@ struct Step {
     const float3 ratio = float3(flow.grid.cells) / float3(fine.cells);
     const float3 place = (float3(index) + 0.5F) * ratio;
     const float3 point = fine.center(int3(index));
-    const float3 origin = flow.departed(place, step.interval) / ratio;
-    const float3 reached = flow.departed(place, -step.interval) / ratio;
-    const float4 current = quantity.read(index);
     const float4 forward = predicted.read(index);
-    const float4 returned = predicted.sample(grid_linear, fine.coordinate(reached));
-    const auto range = limited(fine, origin, [&](const int3 at) { return quantity.read(uint3(at)); });
-    const float4 corrected = range.clamped(metal::fma(float4(0.5F * fluid.sharpness), current - returned, forward));
-    const float4 carried = fine.enclosed(origin) < 1.0F ? forward : corrected;
+    const auto corrected = [&] {
+        const float3 origin = flow.departed(place, step.interval) / ratio;
+        const float4 returned = predicted.sample(grid_linear, fine.coordinate(flow.departed(place, -step.interval) / ratio));
+        const auto range = limited(fine, origin, [&](const int3 at) { return quantity.read(uint3(at)); });
+        const float4 sharpened = range.clamped(metal::fma(float4(0.5F * fluid.sharpness), quantity.read(index) - returned, forward));
+        return fine.enclosed(origin) < 1.0F ? forward : sharpened;
+    };
+    const float4 carried = fluid.sharpness > 0.0F ? corrected() : forward;
     const auto spread = [&] {
         const auto beside = [&](const int3 aside) { return quantity.sample(grid_linear, fine.coordinate(float3(int3(index) + aside) + 0.5F)); };
         return step.interval * fine.diffusing(fluid.diffusivity, step.interval) * laplacian(fine, beside);

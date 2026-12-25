@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
 #include "../glass/sheet.h"
 #include "../paper/crumpling.h"
 #include "../stage.h"
@@ -25,6 +27,7 @@ typedef struct material_strip {
     float width PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Width of the strip, 0 for a sheet over the whole face") USUAL(0.012F, 0.05F);
     float length PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length of the strip, 0 for one that runs on");
     float tear PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Deviation of a torn end from a straight cut") USUAL(0.0F, 0.003F);
+    float raggedness PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Deviation each halving of the width keeps along that end") USUAL(0.3F, 0.7F);
 #ifdef __METAL_VERSION__
     auto edge(const Surface_location at, const uint seed) const -> Dual<2>;
 #endif
@@ -80,7 +83,6 @@ inline auto material_scrim::operator()(const Surface_location at) const -> Dual<
 }
 
 inline auto material_strip::edge(const Surface_location at, const uint seed) const -> Dual<2> {
-    constexpr float raggedness = 0.5F;
     const Surface_location own{at.point - float3(float2(place), 0.0F), at.dx, at.dy};
     const Strand_guide path = straight_guide(own, direction);
     const Dual<2> torn = tear > 0.0F ? ruggedness(at, float3(metal::max(width, tear)), raggedness, seed) * tear : Dual<2>(0.0F);
@@ -134,7 +136,7 @@ PRESET material_strands material_strands_pulls = {.length = 0.03F, .length_sprea
 PRESET material_sheeting material_sheeting_wrap = {.body = material_medium_clear_plastic, .pulls = material_strands_pulls, .crumpling = {.size = 0.09F, .ratio = 0.7F, .generations = 8U, .tilt = 0.18F, .spread = 0.8F, .radius = 0.0002F, .ridge = 0.00001F, .seed = 31U}, .thickness = 0.000012F, .roughness = 0.04F, .loose = 1U, .seed = 1U};
 PRESET material_sheeting material_sheeting_clear_tape = {.body = material_medium_clear_plastic, .strip = {.place = {0.05F, 0.05F}, .width = 0.048F}, .pulls = material_strands_pulls, .thickness = 0.00005F, .roughness = 0.06F, .following = 0.6F, .air = 0.12F, .pocket = 0.006F, .raggedness = 0.45F, .seed = 2U};
 PRESET material_sheeting material_sheeting_brown_tape = {.body = material_medium_brown_tape, .strip = {.place = {0.05F, 0.05F}, .width = 0.048F}, .pulls = material_strands_pulls, .thickness = 0.00005F, .roughness = 0.12F, .following = 0.6F, .air = 0.1F, .pocket = 0.008F, .raggedness = 0.45F, .seed = 3U};
-PRESET material_sheeting material_sheeting_duct_tape = {.body = material_medium_silver_tape, .strip = {.place = {0.05F, 0.05F}, .width = 0.048F, .length = 0.08F, .tear = 0.0006F}, .scrim = {.pitch = {0.0013F, 0.0032F}, .width = 0.3F, .relief = 0.00003F, .crossing = 0.3F}, .thickness = 0.00023F, .roughness = 0.42F, .following = 0.35F, .pocket = 0.008F, .seed = 4U};
+PRESET material_sheeting material_sheeting_duct_tape = {.body = material_medium_silver_tape, .strip = {.place = {0.05F, 0.05F}, .width = 0.048F, .length = 0.08F, .tear = 0.0006F, .raggedness = 0.5F}, .scrim = {.pitch = {0.0013F, 0.0032F}, .width = 0.3F, .relief = 0.00003F, .crossing = 0.3F}, .thickness = 0.00023F, .roughness = 0.42F, .following = 0.35F, .pocket = 0.008F, .seed = 4U};
 PRESET material_sheeting material_sheeting_tarpaulin = {.body = material_medium_blue_tarpaulin, .scrim = {.pitch = {0.0025F, 0.0025F}, .width = 0.92F, .relief = 0.00006F, .crossing = 0.6F}, .crumpling = {.size = 0.32F, .ratio = 0.7F, .generations = 6U, .tilt = 0.1F, .spread = 0.8F, .radius = 0.0012F, .ridge = 0.0001F, .cracking = 0.25F, .seed = 32U}, .thickness = 0.00018F, .roughness = 0.33F, .loose = 1U, .seed = 5U};
 
 PRESET material_laminate material_laminate_melamine = {.wear = material_medium_melamine, .thickness = 0.0001F, .embossing = 0.35F, .roughness = 0.35F, .matting = 0.4F};

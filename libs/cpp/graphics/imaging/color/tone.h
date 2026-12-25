@@ -149,22 +149,38 @@ inline auto white_level(const metal_table_texture statistic, const float value) 
     return white > 0.0F && metal::isfinite(white) ? white : 1.0F;
 }
 
-inline auto segmented(const float2 toe, const float slope, const float shoulder, const float end, const float top, const float gamma) {
-    const float knee = toe.y + slope * (shoulder - toe.x);
-    const float ceiling = metal::fast::powr(top, gamma);
-    const float bent = metal::fast::powr(knee, gamma);
-    const float2 scale = float2(metal::fast::powr(toe.y, gamma), bent - ceiling);
-    const float2 span(toe.x, end - shoulder);
-    const float2 reach = safe_div(float2(1.0F), span);
-    const float2 power = safe_div(gamma * slope * span * float2(1.0F, metal::fast::powr(knee, gamma - 1.0F)), float2(toe.y, ceiling - bent), float2(1.0F));
-    return [toe, scale, reach, power, slope, shoulder, end, ceiling, gamma](const float x) {
-        const float4 segment = x < toe.x      ? float4(0.0F, scale.x, x * reach.x, power.x)
-                               : x < shoulder ? float4(0.0F, 1.0F, toe.y + slope * (x - toe.x), gamma)
-                               : x < end      ? float4(ceiling, scale.y, (end - x) * reach.y, power.y)
-                                              : float4(ceiling, 0.0F, 1.0F, 1.0F);
-        return metal::fma(segment.y, metal::powr(metal::max(segment.z, 0.0F), segment.w), segment.x);
-    };
-}
+struct Segmented_curve {
+    float2 toe;
+    float shoulder;
+    float end;
+    float gamma;
+    float ceiling;
+    float2 scale;
+    float2 power;
+
+    static auto of(const Tone_curve_segmented_parameters curve) -> Segmented_curve {
+        const float2 toe(curve.toe);
+        const float knee = toe.y + curve.shoulder - toe.x;
+        const float ceiling = metal::fast::powr(curve.top, curve.gamma);
+        const float bent = metal::fast::powr(knee, curve.gamma);
+        const float2 slope = curve.gamma * float2(toe.x, curve.end - curve.shoulder) * float2(1.0F, metal::fast::powr(knee, curve.gamma - 1.0F));
+        return {toe, curve.shoulder, curve.end, curve.gamma, ceiling, float2(metal::fast::powr(toe.y, curve.gamma), bent - ceiling), safe_div(slope, float2(toe.y, ceiling - bent), float2(1.0F))};
+    }
+
+    auto operator()(const float3 light) const -> float3 {
+        const float3 straight = metal::powr(metal::max(toe.y + light - toe.x, 0.0F), gamma);
+        const float3 low = scale.x * metal::powr(safe_div(light, float3(toe.x)), power.x);
+        const float3 high = ceiling + scale.y * metal::powr(metal::saturate(safe_div(end - light, float3(end - shoulder))), power.y);
+        return metal::select(metal::select(high, straight, light < shoulder), low, light < toe.x);
+    }
+
+    auto restored(const float3 shown) const -> float3 {
+        const float3 straight = toe.x + metal::powr(shown, 1.0F / gamma) - toe.y;
+        const float3 low = toe.x * metal::powr(safe_div(shown, float3(scale.x)), 1.0F / power.x);
+        const float3 high = end - (end - shoulder) * metal::powr(metal::saturate(safe_div(shown - ceiling, float3(scale.y))), 1.0F / power.y);
+        return metal::select(metal::select(high, straight, shown < ceiling + scale.y), low, shown < scale.x);
+    }
+};
 
 inline auto tone_curve_sigmoid_shown(const float3 color, const Tone_curve_sigmoid_parameters parameters) -> float3 {
     const float ceiling = metal::fast::log(parameters.middle_gray / parameters.white) / parameters.skew;
@@ -175,29 +191,29 @@ inline auto tone_curve_sigmoid_shown(const float3 color, const Tone_curve_sigmoi
         parameters.white, parameters.middle_gray * metal::fast::exp(-parameters.skew * (metal::max(ceiling, paper) + metal::fast::log(1.0F + metal::fast::exp(-metal::abs(ceiling - paper))))));
 }
 
-inline auto tone_curve_segmented_applied(const float3 color, const Tone_curve_segmented_parameters parameters) -> float3 {
-    const auto curve = segmented(float2(parameters.toe), 1.0F, parameters.shoulder, parameters.end, parameters.top, parameters.gamma);
-    const float3 light = metal::max(color, 0.0F);
-    const float white = curve(parameters.white);
-    const float3 mapped = float3(curve(light.r), curve(light.g), curve(light.b));
-    return tone_curve_graded(color, white > 0.0F ? mapped / white : mapped, parameters.tone_curve);
+inline auto tone_curve_segmented_shown(const float3 color, const Tone_curve_segmented_parameters parameters) -> float3 {
+    const Segmented_curve curve = Segmented_curve::of(parameters);
+    const float white = curve(float3(parameters.white)).x;
+    return curve(metal::max(color, 0.0F)) / (white > 0.0F ? white : 1.0F);
 }
 
-inline auto tone_curve_drago_applied(const float3 color, const Tone_curve_drago_parameters parameters) -> float3 {
-    const auto log1p = [](const auto x) {
+template <typename T>
+inline auto log_above_one(const T x) -> T {
 #pragma METAL fp math_mode(safe)
 #pragma METAL fp contract(off)
-        const auto shifted = 1.0F + x;
-        return metal::select(metal::precise::log(shifted) * (x / (shifted - 1.0F)), x, shifted == 1.0F);
-    };
-    const float white = white_level(parameters.statistic, parameters.white);
-    const float3 light = metal::max(color, 0.0F);
+    const T shifted = 1.0F + x;
+    return metal::select(metal::precise::log(shifted) * (x / (shifted - 1.0F)), x, shifted == 1.0F);
+}
+
+inline auto drago_divisor(const float3 light, const float white, const Tone_curve_drago_parameters parameters) -> float3 {
     const float power = -metal::log2(parameters.bias);
-    const float3 log_ratio = power > 0.0F ? power * (metal::log(light) - metal::log(white)) : float3(0.0F);
-    const float3 argument = log_ratio + 2.0F * M_LN2_F;
-    const float3 denominator = M_LN2_F + metal::max(argument, 0.0F) + log1p(metal::exp(-metal::abs(argument)));
-    const float3 mapped = parameters.scale * (log1p(light) / (log1p(white) / M_LN10_F * denominator));
-    return tone_curve_graded(color, mapped, parameters.tone_curve);
+    const float3 argument = 2.0F * M_LN2_F + (power > 0.0F ? power * (metal::log(light) - metal::log(white)) : float3(0.0F));
+    return log_above_one(white) / (parameters.scale * M_LN10_F) * (M_LN2_F + metal::max(argument, 0.0F) + log_above_one(metal::exp(-metal::abs(argument))));
+}
+
+inline auto tone_curve_drago_shown(const float3 color, const Tone_curve_drago_parameters parameters) -> float3 {
+    const float3 light = metal::max(color, 0.0F);
+    return log_above_one(light) / drago_divisor(light, white_level(parameters.statistic, parameters.white), parameters);
 }
 
 inline auto tone_curve_reinhard_shown(const float3 color, const Tone_curve_parameters) -> float3 { return color / (1.0F + metal::abs(color)); }
@@ -257,6 +273,26 @@ inline auto tone_curve_hable_restored(const float3 color, const Tone_curve_hable
     const float3 c = parameters.d * (parameters.e - parameters.f * level);
     const float3 root = metal::sqrt(metal::max(b * b - 4.0F * a * c, 0.0F));
     return metal::max(metal::select((root - b) / (2.0F * metal::max(a, FLT_EPSILON)), -2.0F * c / (root + b), b > 0.0F), 0.0F);
+}
+
+inline auto tone_curve_segmented_restored(const float3 color, const Tone_curve_segmented_parameters parameters) -> float3 {
+    const Segmented_curve curve = Segmented_curve::of(parameters);
+    const float white = curve(float3(parameters.white)).x;
+    return curve.restored(metal::max(color, 0.0F) * (white > 0.0F ? white : 1.0F));
+}
+
+inline auto tone_curve_drago_restored(const float3 color, const Tone_curve_drago_parameters parameters) -> float3 {
+    constexpr uint halvings = 24U;
+    constexpr float2 stops(-24.0F, 24.0F);
+    const float white = white_level(parameters.statistic, parameters.white);
+    const float3 shown = metal::max(color, 0.0F);
+    const metal::float2x3 bounds = fold(Steps<halvings>(), metal::float2x3(float3(stops.x), float3(stops.y)), [&](const uint, const metal::float2x3 held) {
+        const float3 middle = 0.5F * (held[0] + held[1]);
+        const float3 light = white * metal::exp2(middle);
+        const bool3 darker = log_above_one(light) < shown * drago_divisor(light, white, parameters);
+        return metal::float2x3(metal::select(held[0], middle, darker), metal::select(middle, held[1], darker));
+    });
+    return metal::select(float3(0.0F), white * metal::exp2(0.5F * (bounds[0] + bounds[1])), shown > 0.0F);
 }
 
 inline auto tone_curve_sigmoid_restored(const float3 color, const Tone_curve_sigmoid_parameters parameters) -> float3 {

@@ -48,12 +48,8 @@ struct Outline_distance {
         constexpr uint sides = 2U;
         constexpr uint probed = 33U * sides;
         const Quadratic_arc whole{float2(segment.start) - point, float2(segment.control) - point, float2(segment.end) - point};
-        const float4 cuts = Quadratic_arc::parameters(whole.start.xyxy, whole.control.xyxy, whole.end.xyxy, float4(low - point, high - point));
-        const bool2 level = whole.start == whole.end;
-        const float2 enters = metal::select(metal::min(cuts.xy, cuts.zw), float2(0.0F), level);
-        const float2 leaves = metal::select(metal::max(cuts.xy, cuts.zw), float2(1.0F), level);
-        const float2 range(metal::max(enters.x, enters.y), metal::min(leaves.x, leaves.y));
-        const auto measured = [&] {
+        const float2 apart = metal::max(metal::max(metal::min(whole.start, whole.end), -metal::max(whole.start, whole.end)), 0.0F);
+        const auto measured = [&](const float2 range) {
             const Quadratic_arc arc = whole.between(range);
             const Quadratic_nearest nearest = arc.closest(float2(0.0F));
             const auto candidate = [&](const float t, const Nearest_edge best) {
@@ -66,7 +62,15 @@ struct Outline_distance {
             const bool affordable = held.visited + probed * crowd <= most_visited;
             return distance >= held.distance ? held : !affordable || divides(arc, nearest.parameter) ? Nearest_edge{nearest.offset, distance, held.visited + sides * crowd} : around();
         };
-        return range.x <= range.y ? measured() : held;
+        const auto entered = [&] {
+            const float4 cuts = Quadratic_arc::parameters(whole.start.xyxy, whole.control.xyxy, whole.end.xyxy, float4(low - point, high - point));
+            const bool2 level = whole.start == whole.end;
+            const float2 enters = metal::select(metal::min(cuts.xy, cuts.zw), float2(0.0F), level);
+            const float2 leaves = metal::select(metal::max(cuts.xy, cuts.zw), float2(1.0F), level);
+            const float2 range(metal::max(enters.x, enters.y), metal::min(leaves.x, leaves.y));
+            return range.x <= range.y ? measured(range) : held;
+        };
+        return metal::length(apart) < held.distance ? entered() : held;
     }
 
     auto within(const float reach) const -> Nearest_edge {

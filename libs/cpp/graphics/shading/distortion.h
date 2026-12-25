@@ -84,7 +84,7 @@ static inline auto distorted(const metal_lens_distortion_parameters lens, const 
 
 static inline auto undistorted(const metal_lens_distortion_parameters lens, const float2 point) -> float2 {
 #pragma METAL fp math_mode(safe)
-    constexpr uint halvings = uint(FLT_MANT_DIG);
+    constexpr uint most_trials = 64U;
     const float reach = metal::precise::length(point);
     const float tolerance = 2.0F * FLT_EPSILON * metal::max(1.0F, reach);
     const bool radial = lens.p1 == 0.0F && lens.p2 == 0.0F && metal::isfinite(lens.fold);
@@ -94,6 +94,7 @@ static inline auto undistorted(const metal_lens_distortion_parameters lens, cons
         float2 guess;
         float2 step;
         float error;
+        float share;
     };
 
     const auto evaluate = [&](const float2 guess) {
@@ -105,19 +106,18 @@ static inline auto undistorted(const metal_lens_distortion_parameters lens, cons
         const float determinant = across.x * down.y - across.y * down.x;
         const bool regular = metal::length_squared(guess) <= lens.fold && across.x > 0.0F && determinant > 0.0F;
         const float2 step = float2(down.y * residual.x - across.y * residual.y, across.x * residual.y - down.x * residual.x) / determinant;
-        return regular ? Inverse{guess, step, metal::precise::length(residual)} : Inverse{guess, float2(0.0F), INFINITY};
+        return regular ? Inverse{guess, step, metal::precise::length(residual), 1.0F} : Inverse{guess, float2(0.0F), INFINITY, 1.0F};
     };
-    const auto descended = [&](const uint, const Inverse held) {
-        const auto trial = [&](const uint index, const Inverse) { return evaluate(metal::fma(-held.step, float2(metal::ldexp(1.0F, -int(index))), held.guess)); };
-        const Inverse found = fold(Steps<halvings>(), held, trial, [&](const Inverse next) { return !(next.error < held.error); });
-        return found.error < held.error ? found : Inverse{held.guess, float2(0.0F), held.error};
+    const auto tried = [&](const uint, const Inverse held) {
+        const Inverse trial = evaluate(metal::fma(-held.step, float2(held.share), held.guess));
+        return trial.error < held.error ? trial : with<&Inverse::share>(held, 0.5F * held.share);
     };
     const auto solved = [&] {
         const float squared = metal::length_squared(point);
-        const Inverse origin{float2(0.0F), -point, reach};
+        const Inverse origin{float2(0.0F), -point, reach, 1.0F};
         const Inverse nearest = evaluate(squared > lens.fold ? point * (metal::sqrt(lens.fold / squared) * (1.0F - FLT_EPSILON)) : point);
-        const auto unsettled = [&](const Inverse held) { return held.error > tolerance && metal::any(held.step != 0.0F) && present(held.step); };
-        const Inverse found = fold(Steps<2U * halvings>(), nearest.error < origin.error ? nearest : origin, descended, unsettled);
+        const auto unsettled = [&](const Inverse held) { return held.error > tolerance && held.share >= FLT_EPSILON && metal::any(held.step != 0.0F) && present(held.step); };
+        const Inverse found = fold(Steps<most_trials>(), nearest.error < origin.error ? nearest : origin, tried, unsettled);
         return present(found.guess, found.error <= tolerance);
     };
     return metal::isfinite(reach) && (!radial || reachable()) ? solved() : float2(NAN);

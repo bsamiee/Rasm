@@ -10,8 +10,8 @@
 #include <stdint.h>
 #endif
 
-#include "../coverage.h"
 #include "../../shading/primitives.h"
+#include "../coverage.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -20,23 +20,24 @@ enum { shader_weather_maximum_layers = 8, shader_weather_maximum_planes = 4096, 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct shader_weather {
-    shader_scatter scatter;
-    simd_float4 tint;
+    shader_scatter scatter MEANING("Drops or flakes of one sheet, in meters");
+    simd_float4 tint MEANING("Light a drop sends on, and its cover");
     simd_float3 camera;
-    simd_float3 wind;
-    simd_float2 view;
-    float shutter;
-    float gusts;
-    float sway;
-    float haze;
+    simd_float3 wind MEANING("Velocity of what falls, in m/s");
+    float nearest PARAMETER("m", 0.0F, 10000.0F, "Distance of the first sheet");
+    float farthest PARAMETER("m", 0.0F, 10000.0F, "Distance of the last sheet");
+    float shutter PARAMETER("s", 0.0F, 1.0F, "Time the picture is exposed, which draws a drop as a streak") USUAL(0.002F, 0.03F);
+    float gusts PARAMETER("1", 0.0F, 10.0F, "Sideways swing of a sheet over its distance to the next");
+    float sway PARAMETER("m", 0.0F, 10.0F, "Sideways swing of a flake");
+    float haze PARAMETER("1/m", 0.0F, 10.0F, "Light lost to drops too small to see along a meter");
     uint32_t layers;
-    float gust_rate;
-    float trail_cells;
-    float tail_width;
-    float tail_opacity;
-    float head_opacity;
-    float trail_falloff;
-    float edge_softness;
+    float gust_rate PARAMETER("Hz", -1.0F, 100.0F, "Swings a second. Below zero follows the wind");
+    float trail_cells PARAMETER("1", 0.0F, 32.0F, "Longest streak in cells of its sheet");
+    float tail_width PARAMETER("1", 0.0F, 1.0F, "Width of a streak at its end over that at its head");
+    float tail_opacity PARAMETER("1", 0.0F, 1.0F, "Cover at the end of a streak");
+    float head_opacity PARAMETER("1", 0.0F, 1.0F, "Cover at its head");
+    float trail_falloff PARAMETER("1", 0.0F, 16.0F, "Power by which cover grows toward the head");
+    float edge_softness PARAMETER("1", 0.0F, 1.0F, "Share of the radius over which the rim fades");
 } shader_weather;
 
 typedef struct shader_weather_frame {

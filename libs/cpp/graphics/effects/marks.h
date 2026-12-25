@@ -55,15 +55,6 @@ Color_ramp(Colors, uint) -> Color_ramp<Colors>;
 
 static inline auto quad_corner(const uint corner) -> float2 { return float2(corner & 1U, corner >> 1U); }
 
-template <typename T>
-static inline auto repeated_area(const T start, const T length, const float at, const float window) -> T {
-    const auto before = [&](const float point) {
-        const T along = point - start;
-        return metal::floor(along) * length + metal::min(metal::fract(along), length);
-    };
-    return metal::saturate((before(at + 0.5F * window) - before(at - 0.5F * window)) / window);
-}
-
 static inline auto segment_corner(const float2 start, const float2 end, const float reach, const float2 side) -> float2 {
     const float2 heading = safe_normalize(end - start);
     const float2 along = metal::any(heading != 0.0F) ? heading : float2(1.0F, 0.0F);

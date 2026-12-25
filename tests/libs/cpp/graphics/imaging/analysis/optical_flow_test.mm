@@ -15,19 +15,19 @@ namespace imaging {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Optical flow finds a shift below a pixel and trusts it where both directions agree", "[gpu][analysis]") {
+TEST_CASE("Optical flow finds a shift below a pixel, in changed light as well, and trusts it where both directions agree", "[gpu][analysis]") {
     constexpr NSUInteger side = 48U;
-    const auto [across, down] = GENERATE(table<float, float>({{0.0F, 0.0F}, {1.25F, -0.75F}, {-0.5F, 1.5F}}));
-    CAPTURE(across, down);
+    const auto [across, down, gain] = GENERATE(table<float, float, float>({{0.0F, 0.0F, 1.0F}, {1.25F, -0.75F, 1.0F}, {-0.5F, 1.5F, 1.0F}, {0.5F, -0.25F, 1.3F}}));
+    CAPTURE(across, down, gain);
     with_image(side, side, [&](const Image& image) {
-        const auto shifted = [&](float x, float y) {
+        const auto shifted = [&](float x, float y, float light) {
             return image.plane(side, side, [=](NSUInteger column, NSUInteger row) {
                 const auto u = static_cast<float>(column) - x;
                 const auto v = static_cast<float>(row) - y;
-                return std::array{0.5F + 0.3F * std::sin(0.45F * u + 0.2F * v), 0.5F + 0.3F * std::sin(0.4F * v - 0.15F * u), 0.5F + 0.2F * std::cos(0.3F * (u + v)), 1.0F};
+                return std::array{light * (0.5F + 0.3F * std::sin(0.45F * u + 0.2F * v)), light * (0.5F + 0.3F * std::sin(0.4F * v - 0.15F * u)), light * (0.5F + 0.2F * std::cos(0.3F * (u + v))), 1.0F};
             });
         };
-        const auto [reference, target] = std::pair{shifted(0, 0), shifted(across, down)};
+        const auto [reference, target] = std::pair{shifted(0, 0, 1.0F), shifted(across, down, gain)};
         const auto settings = image.uniform(Optical_flow{.contrast = 0.004F, .outlier = 0.12F, .steps = 6});
         const auto blank = image.solid({});
         const auto forward = image.plane(image.pass("optical_flow", {reference, target, blank}, {settings}), side);

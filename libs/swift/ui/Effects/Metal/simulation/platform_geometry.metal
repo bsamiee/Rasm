@@ -81,8 +81,8 @@ struct Cover_batch {
             const float4 block = terrain.gather(nearest, (first + 1.0F + 2.0F * float2(index % blocks.x, index / blocks.x)) / extent);
             return float2(metal::min(held.x, metal::min3(block.x, block.y, metal::min(block.z, block.w))), metal::max(held.y, metal::max3(block.x, block.y, metal::max(block.z, block.w))));
         });
-        const float2 size = cover.bounds.zw / float2(cover.patches);
-        const float2 middle = cover.bounds.xy + (float2(patch) + 0.5F) * size;
+        const float2 size = cover.area / float2(cover.patches);
+        const float2 middle = cover.corner + (float2(patch) + 0.5F) * size;
         const float3 center(middle.x, 0.5F * (heights.x + heights.y), middle.y);
         const float3 half_size = 0.5F * float3(size.x, heights.y - heights.x, size.y) + cover.reach;
         const metal::float4x4 rows = metal::transpose(cover.clip);
@@ -118,7 +118,7 @@ struct Cover_batch {
     const uint columns = base_width + uint(row < wider_rows);
     const float2 position((float(lane - first) + jitter.x) / float(columns), (float(first) + jitter.y * float(columns)) / float(cover.blades));
     const float2 uv = (float2(patch) + position) / float2(cover.patches);
-    const float2 plane = cover.bounds.xy + uv * cover.bounds.zw;
+    const float2 plane = cover.corner + uv * cover.area;
     const uint selected = partition_point(0U, cover.species - 1U, [&](const uint index) { return draw.w >= species[index].cumulative_weight; });
     const device shader_ground_species& plant = species[selected];
     const float2 dimensions = float2(density.get_width(), density.get_height());
@@ -126,12 +126,12 @@ struct Cover_batch {
     const float mass =
         cover.clump > 0.0F && cover.clustering > 0.0F ? metal::mix(1.0F, metal::smoothstep(-0.56F, 0.35F, gradient_noise(plane / cover.clump, branch(cover.seed, 1U))), cover.clustering) : 1.0F;
     const float share = metal::saturate(density.sample(linear, uv, metal::level(0.0F)).r) * placed * mass;
-    const auto distant = [&](const float distance) { return metal::smoothstep(0.25F * cover.viewer.w, cover.viewer.w, distance); };
+    const auto distant = [&](const float distance) { return metal::smoothstep(0.25F * cover.detail_distance, cover.detail_distance, distance); };
     const auto standing = [&](const float lod) { return draw.x < share * (1.0F - cover.thinning * lod); };
     const auto elevation = [&](const float2 at) { return terrain.sample(linear, at, metal::level(0.0F)).r; };
-    const bool rooted = standing(distant(metal::distance(plane, cover.viewer.xz)));
+    const bool rooted = standing(distant(metal::distance(plane, float2(cover.eye[0], cover.eye[2]))));
     const float3 root(plane.x, rooted ? elevation(uv) : 0.0F, plane.y);
-    const float lod = distant(metal::distance(root, cover.viewer.xyz));
+    const float lod = distant(metal::distance(root, float3(cover.eye)));
     const uint kept = uint(rooted && standing(lod));
     const uint rank = metal::simd_prefix_exclusive_sum(kept);
     shape.set_primitive_count(blade_triangles * metal::simd_sum(kept));
@@ -142,7 +142,7 @@ struct Cover_batch {
             const float2 texel = 1.0F / float2(terrain.get_width(), terrain.get_height());
             const float2 rise = central_difference([&](const float2 at) { return elevation(at * texel); }, uv / texel, 1.0F);
             const float2 span = metal::min(uv + texel, 1.0F - 0.5F * texel) - metal::max(uv - texel, 0.5F * texel);
-            const float2 slope = safe_div(rise, span * cover.bounds.zw);
+            const float2 slope = safe_div(rise, span * cover.area);
             return safe_normalize(metal::mix(up, safe_normalize(float3(-slope.x, 1.0F, -slope.y)), cover.terrain_alignment));
         };
         const float3 axis = cover.terrain_alignment > 0.0F ? planted() : up;

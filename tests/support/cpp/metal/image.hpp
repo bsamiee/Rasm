@@ -36,8 +36,6 @@ inline constexpr std::array<std::array<float, 4>, 6> hue_wheel{{{1, 0, 1, 1}, {1
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Program_linkage : std::uint8_t { stitched, table };
-
 template <typename Parameters>
 struct alignas(sizeof(metal_step_header)) Instruction {
     metal_step_header header{.stride = sizeof(Instruction), .reserved = {}};
@@ -109,35 +107,16 @@ struct Image {
         id<MTLBuffer> _Nonnull steps,
         std::variant<std::span<const std::array<float, 4>>, id<MTLTexture>> input,
         std::vector<id<MTLAllocation>> reads = {},
-        Program_linkage linkage = Program_linkage::stitched,
         std::source_location source = std::source_location::current()) const -> std::vector<std::array<float, 4>> {
-        const test::metal::Buffer_binding records{.buffer = steps};
         const auto uploaded = [&](std::span<const std::array<float, 4>> samples) { return plane(samples, extent.width, source); };
         const auto texture = input.visit(test::metal::Overloaded{uploaded, [](id<MTLTexture> resident) static { return resident; }});
-        const auto dispatch =
-            [&](std::string entry, std::vector<test::metal::Buffer_binding> buffers, std::optional<test::metal::Stitched_graph> stitched, std::vector<test::metal::Function_table> tables) {
-                return pass({.entry = std::move(entry),
-                                .buffers = std::move(buffers),
-                                .textures = {{.index = 1U, .texture = texture}},
-                                .indirect_resources = std::move(reads),
-                                .stitched = std::move(stitched),
-                                .function_tables = std::move(tables)},
-                    {},
-                    source);
-            };
-        switch (linkage) {
-        case Program_linkage::stitched:
-            return dispatch("color_program", {records}, test::metal::Stitched_graph{.function_name = "color_run", .steps = std::move(functions)}, {});
-        case Program_linkage::table: {
-            const auto count = static_cast<std::uint32_t>(functions.size());
-            const auto indices = std::views::indices(count) | std::ranges::to<std::vector>();
-            return dispatch("color_program_table",
-                {records, {.index = 3U, .buffer = uniform(count, source)}, {.index = 4U, .buffer = checked(gpu.upload(indices), source)}},
-                {},
-                {{.index = 2U, .functions = std::move(functions)}});
-        }
-        }
-        std::unreachable();
+        return pass({.entry = "color_program",
+                        .buffers = {{.buffer = steps}},
+                        .textures = {{.index = 1U, .texture = texture}},
+                        .indirect_resources = std::move(reads),
+                        .stitched = test::metal::Stitched_graph{.function_name = "color_run", .steps = std::move(functions)}},
+            {},
+            source);
     }
 
     template <typename Parameters>
@@ -145,10 +124,9 @@ struct Image {
         const Parameters& parameters,
         std::variant<std::span<const std::array<float, 4>>, id<MTLTexture>> input,
         std::vector<id<MTLAllocation>> reads = {},
-        Program_linkage linkage = Program_linkage::stitched,
         std::source_location source = std::source_location::current()) const -> std::vector<std::array<float, 4>> {
         static_assert(offsetof(Instruction<Parameters>, parameters) == sizeof(metal_step_header));
-        return color_program(std::vector{std::move(function)}, uniform(Instruction<Parameters>{.parameters = parameters}, source), std::move(input), std::move(reads), linkage, source);
+        return color_program(std::vector{std::move(function)}, uniform(Instruction<Parameters>{.parameters = parameters}, source), std::move(input), std::move(reads), source);
     }
 };
 
@@ -164,9 +142,8 @@ auto with_image(NSUInteger width, NSUInteger height, std::invocable<const Image&
 auto transform_row(std::string function,
     const auto& parameters,
     std::span<const std::array<float, 4>> input,
-    Program_linkage linkage = Program_linkage::stitched,
     std::source_location source = std::source_location::current()) -> std::vector<std::array<float, 4>> {
-    return with_image(input.size(), 1U, [&](const Image& image) { return image.color_program(std::move(function), parameters, input, {}, linkage, source); }, source);
+    return with_image(input.size(), 1U, [&](const Image& image) { return image.color_program(std::move(function), parameters, input, {}, source); }, source);
 }
 
 }

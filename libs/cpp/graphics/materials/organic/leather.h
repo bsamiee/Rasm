@@ -1,12 +1,13 @@
 #pragma once
 
+#include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
 #include "../../shading/substances.h"
 #include "../coatings/dye.h"
 #include "../coatings/films.h"
+#include "../stage.h"
 #include "../textiles/stitching.h"
 #include "hide.h"
-#include "../../shading/primitives.h"
-#include "../stage.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -76,13 +77,16 @@ inline auto material_perforation::operator()(const Surface_state held) const -> 
         return held.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::height, &Surface_state::coat, &Surface_state::edge>(
             phase_mixed(held.surface, cloth, open.value), held.constituent + uint(open.value > 0.5F), height, coat, max(held.edge, -outside));
     };
-    return radius > 0.0F ? punched() : held;
+    return radius > 0.0F && rows.laid() ? punched() : held;
 }
 
 // --- [LEATHER]
 
 inline auto material_leather::operator()(const Surface_state held) const -> Surface_state {
-    return finish.over(held, [&](const Surface_state raw) { return raw >> hide >> emboss >> dye >> dressing; }) >> perforation >> quilting;
+    const bool filmed = finish.film.thickness > 0.0F;
+    const Leveled_ground under = leveled(held, filmed ? finish.film.leveling : 0.0F, [&](const Surface_state raw) { return raw >> hide >> emboss; });
+    const Surface_state dressed = under.bare >> dye >> dressing;
+    return (filmed ? finish.over(dressed, under.broad, dressed) : dressed) >> perforation >> quilting;
 }
 
 #endif

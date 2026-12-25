@@ -106,19 +106,15 @@
     const shading::Lobed_phase phase{layer.medium.phase};
     const float3 extinction = fire.extinction();
     const float3 share = safe_div(extinction, float3(shading::channel_mean(extinction)));
-    const auto stored = [&](const uint first) {
-        return [=](const float3 point, const float3, const float) {
-            const float4 taken = depths.sample(bounded, fire.across(point), metal::level(0.0F));
-            return shading::Optical_depths{taken[first] * share, taken[first + 1U] * share};
-        };
+    const auto lit = [&](const shading::Medium medium, const shading::Segment segment) {
+        const float3 at = fire.across(sight.origin + sight.direction * segment.place);
+        const float4 taken = depths.sample(bounded, at, metal::level(0.0F));
+        const auto stored = [&](const float2 sides) { return [=](const float3, const float3, const float) { return shading::Optical_depths{sides.x * share, sides.y * share}; }; };
+        const float3 flame = medium.scattering * shading::isotropic_phase * fluence.sample(bounded, at, metal::level(0.0F)).rgb * segment.attenuated();
+        const auto daylight = shading::combined(shading::distant_scattering(layer.sun, phase, layer.march.octaves, sight.origin, sight.direction, stored(taken.xy)),
+            shading::dome_scattering(layer.dome, float3(layer.up), phase, sight.origin, sight.direction, stored(taken.zw)));
+        return flame + daylight(medium, segment);
     };
-    const auto flame = [&](const shading::Medium medium, const shading::Segment segment) {
-        const float3 arriving = fluence.sample(bounded, fire.across(sight.origin + sight.direction * segment.place), metal::level(0.0F)).rgb;
-        return medium.scattering * shading::isotropic_phase * arriving * segment.attenuated();
-    };
-    const auto lit = shading::combined(flame,
-        shading::distant_scattering(layer.sun, phase, layer.march.octaves, sight.origin, sight.direction, stored(0U)),
-        shading::dome_scattering(layer.dome, float3(layer.up), phase, sight.origin, sight.direction, stored(2U)));
     const auto media = [&](const float distance, const float) { return fire(sight.origin + sight.direction * distance); };
     const shading::Transported result = shading::transported(path, layer.march, draws, media, lit);
     radiance.write(float4(result.radiance, result.moments.x), pixel);
@@ -139,10 +135,11 @@
         constexpr metal::sampler bounded(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear);
         return layer.refractivity * layer.ambient_temperature / (layer.ambient_temperature + metal::max(quantity.sample(bounded, fire.across(point)).r, 0.0F));
     };
-    const float3 bent = shading::marched(path, Steps<metal_march_most_samples>(layer.march.samples), layer.march.growth, 0.5F, float3(0.0F), [&](const uint, const float3 summed, const float, const float place, const float width) {
-        const float3 point = sight.origin + sight.direction * place;
-        return summed + width * volume_slope(cell, [&](const int3 beside) { return dense(point + float3(beside) * cell); });
-    });
+    const float3 bent = shading::marched(
+        path, Steps<metal_march_most_samples>(layer.march.samples), layer.march.growth, 0.5F, float3(0.0F), [&](const uint, const float3 summed, const float, const float place, const float width) {
+            const float3 point = sight.origin + sight.direction * place;
+            return summed + width * volume_slope(cell, [&](const int3 beside) { return dense(point + float3(beside) * cell); });
+        });
     const metal::float4x4 placed = transform(layer.view.camera.view_to_world);
     deflection.write(float4(metal::dot(bent, placed[0].xyz), metal::dot(bent, placed[1].xyz), 0.0F, 0.0F), pixel);
 }

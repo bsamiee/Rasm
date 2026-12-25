@@ -213,7 +213,7 @@ struct Contact {
         const Solid_bounds bounds = Placed_shard::at(shards, poses, index, settings, moments).bounds();
         const float scale = 1.0F - settings.perspective * (bounds.center.z - bounds.radius);
         const bool seen = scale > 0.0F && bounds.passed({sight.at(0.0F), -sight.rising()}).margin > -reach * scale;
-        const bool shadowing = lamp.reached(bounds.passed({float3(middle, pane_wall(settings)), lamp.direction}), 1.0F / side) > -reach * (1.0F + lamp.radius);
+        const bool shadowing = lamp.depth > 0.0F && lamp.reached(bounds.passed({float3(middle, pane_wall(settings)), lamp.direction}), 1.0F / side) > -reach * (1.0F + lamp.radius);
         return uint2(seen, shadowing);
     };
     each(Steps<Shard_tiles::most_words>(lists.words), [&](const uint word) {

@@ -129,11 +129,6 @@ struct Stitched_graph {
     auto operator<=>(const Stitched_graph&) const = default;
 };
 
-struct Function_table {
-    NSUInteger index{};
-    std::vector<std::string> functions{};
-};
-
 struct Dispatch {
     std::string entry;
     MTLSize grid{};
@@ -147,7 +142,6 @@ struct Dispatch {
     std::optional<MTLSize> threadgroups{};
     bool simd_rows{};
     std::string pass_label{};
-    std::vector<Function_table> function_tables{};
 };
 
 // --- [RENDERING]
@@ -216,7 +210,6 @@ struct Kernel {
     id<MTLComputePipelineState> _Nonnull pipeline;
     MTLSize group{};
     Dispatch dispatch;
-    std::vector<id<MTLVisibleFunctionTable>> function_tables{};
 };
 
 struct Compiled_draw {

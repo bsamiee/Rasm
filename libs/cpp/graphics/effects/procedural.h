@@ -3,7 +3,6 @@
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 #else
-#include <simd/vector_types.h>
 #include <stdint.h>
 #endif
 
@@ -11,6 +10,7 @@
 #include "../imaging/procedural/shapes.h"
 #include "../shading/parameter.h"
 #include "../shading/primitives.h"
+#include "../shading/scatter.h"
 #include "coverage.h"
 #include "particles/populations.h"
 

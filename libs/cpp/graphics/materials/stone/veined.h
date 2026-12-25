@@ -184,8 +184,8 @@ inline auto material_veined::operator()(const Surface_state held) const -> Surfa
         return Descent{at.above, before.stock, at.element, before.strain, true};
     };
     const Descent rock = fold(Steps<material_vein_generations>(), Descent{Overlay{}, sawn.stock, sawn.element, 0.0F, false}, [&](const uint age, const Descent younger) {
-        const material_vein vein = veins[uint(material_vein_generations) - 1U - age];
-        const material_fractures set = vein.fractures;
+        const auto& vein = veins[uint(material_vein_generations) - 1U - age];
+        const auto& set = vein.fractures;
         const auto crossed = [&] {
             const Descent at = vein.carried > uint(younger.resting) ? unmoved(younger) : younger;
             const Fractured found = fractures(set, at.stock);
@@ -203,7 +203,7 @@ inline auto material_veined::operator()(const Surface_state held) const -> Surfa
         const auto read = [&](const float depth) {
             const Surface_location below{at.stock.point + depth * inward, at.stock.dx, at.stock.dy};
             const Overlay flecked = fold(Steps<material_fleck_kinds>(), Overlay{}, [&](const uint index, const Overlay fleck) {
-                const material_flecks kind = flecks[index];
+                const auto& kind = flecks[index];
                 return kind.share > 0.0F ? fleck.over(kind.body, kind.cover(below), kind.opacity) : fleck;
             });
             return flecked.over(ground.mineral(below, at.element, at.strain), 1.0F).constituent();
@@ -220,89 +220,276 @@ inline auto material_veined::operator()(const Surface_state held) const -> Surfa
 
 // --- [PRESETS] -------------------------------------------------------------------------
 
-#define CALCITE(red, green, blue) {.color = {red, green, blue}, .free_path = {4.6e-4F, 3.8e-4F, 3.3e-4F}, .scattering = 1.0F, .ior = 1.6F}
-#define CLOUDED(red, green, blue) {.color = {red, green, blue}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}
-#define STAINED(red, green, blue) {.color = {red, green, blue}, .free_path = {2.0e-4F, 1.2e-4F, 0.6e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}
-#define DENSE(red, green, blue) {.color = {red, green, blue}, .roughness = 0.03F, .ior = 1.57F}
-#define BRITTLE(stray, wavelength) .walls = {.amplitude = stray, .reach = wavelength, .hurst = 0.8F, .ductility = 0.3F}
-#define DUCTILE(stray, wavelength) .walls = {.amplitude = stray, .reach = wavelength, .hurst = 0.85F, .ductility = 0.9F}
-#define STRIKING(apart, length, heading, tilt) .across = apart, .along = length, .down = 0.85F * (length), .attitude = {.strike = heading, .lean = tilt}
-#define DIVIDED(times, swing) .divisions = times, .division = 0.94F, .turn = swing, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F
-#define CROSSING(times, swing) .sheets = times, .ratio = 0.55F, .turn = swing, .spread = 0.9F, .bend = 0.15F, .scaling = 0.6F, .taper = 0.5F, .step = 0.004F, .segment = 0.15F, .branches = 1U, .branch_angle = 0.4F, .branch_length = 0.4F
-#define OPENED(portion, width, variation) .share = portion, .aperture = width, .aperture_spread = variation
-#define ZONED(distance, contrast) .zone = distance, .zoning = contrast
-#define SEAMED(width, variation) .margin_width = width, .margin_spread = variation
-#define ALTERED(red, green, blue, strength, distance) .alteration = {red, green, blue}, .alteration_strength = strength, .alteration_reach = distance, .alteration_spread = 0.95F
-#define BANDED(width, contrast) .band = width, .banding = contrast
-#define FOLIATED(strike, layer, deviation) .foliation = {.laminae = {.thickness = layer, .variation = 0.9F, .correlation = 0.3F, .extent = 25.0F, .pinching = 1.1F, .gradation = 0.5F, .doublings = 5U}, .inclination = 1.27F, .azimuth = (strike) + 1.5708F}, .grading = {.contrast = deviation, .coherence = 0.3F}
-#define FLOWED(heading, rise, length, distance, breadth, travel) .flow = {.folds = {{.amplitude = rise, .wavelength = length, .hinge = 1.5F * (length), .persistence = length, .roughness = 0.35F, .octaves = 2U}}, .shear = {.spacing = distance, .width = breadth, .spread = 0.4F, .strain = travel, .scatter = 0.8F}, .attitude = {.strike = heading, .lean = 0.3F}, .seed = 1U}
-#define POLISHED .slabs = {.kerf = 0.024F}, .finish = {.roughness = 0.08F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F}
-#define CLOUDY(contrast, size, length) .clouding = contrast, .cloud = size, .stretch = length
-#define FINE .grain = {.size = 0.0007F, .elongation = 1.0F, .shade = 0.03F, .polish = 0.05F}, .seed = 2U
-#define LINED(mineral, rim, cover, ...) .filling = {.body = mineral, .margin = rim, .opacity = cover, __VA_ARGS__}
-#define CORED(mineral, heart, rim, cover, portion, ...) .filling = {.body = mineral, .core = heart, .margin = rim, .opacity = cover, .core_share = portion, __VA_ARGS__}
-#define LIMONITE(red, green, blue, portion, ...) .filling = {.body = STAINED(0.4F, 0.165F, 0.05F), .core = STAINED(red, green, blue), .margin = DENSE(0.1F, 0.038F, 0.015F), .opacity = 1.0F, .core_share = portion, __VA_ARGS__}
-#define HEMATITE(...) .filling = {.body = CLOUDED(0.17F, 0.075F, 0.075F), .core = CLOUDED(0.27F, 0.15F, 0.14F), .margin = DENSE(0.09F, 0.035F, 0.04F), .opacity = 0.97F, .core_share = 0.4F, __VA_ARGS__}
-
 // --- [WHITE]
 
 PRESET material_veined material_veined_carrara = {
-    POLISHED, FLOWED(0.95F, 0.03F, 0.45F, 0.3F, 0.1F, 1.7F),
-    .ground = {FOLIATED(0.95F, 0.004F, 0.5F), .matrix = CALCITE(0.78F, 0.775F, 0.76F), .impurity = CLOUDED(0.19F, 0.2F, 0.22F), .share = 0.11F, CLOUDY(0.9F, 0.6F, 2.0F), .clarity = 0.002F, .straining = 0.6F, .grain = {.size = 0.0007F, .elongation = 1.0F, .shade = 0.05F, .polish = 0.05F}, .seed = 2U},
-    .flecks = {{.body = CLOUDED(0.2F, 0.21F, 0.23F), .share = 0.03F, .size = 0.008F, .least = 0.3F, .levels = 3U, .elongation = 0.45F, .shell = 1.0F, .raggedness = 0.8F, .hurst = 0.7F, .ductility = 0.7F, .grading = 0.5F, .opacity = 0.6F, .seed = 3U},
-        {.body = STAINED(0.62F, 0.46F, 0.2F), .share = 0.0006F, .size = 0.003F, .least = 0.4F, .levels = 1U, .elongation = 0.7F, .shell = 1.0F, .raggedness = 0.6F, .hurst = 0.7F, .ductility = 0.7F, .grading = 0.4F, .opacity = 0.7F, .seed = 4U}},
-    .veins = {{.fractures = {LINED(CLOUDED(0.36F, 0.37F, 0.4F), CLOUDED(0.2F, 0.21F, 0.23F), 0.4F, BANDED(0.0008F, 0.4F), SEAMED(0.0002F, 0.95F), ALTERED(0.55F, 0.57F, 0.61F, 0.7F, 0.002F), .batter = 1.0F),
-                  DUCTILE(0.007F, 0.06F), STRIKING(0.11F, 0.36F, 0.95F, 0.3F), DIVIDED(12U, 0.45F), OPENED(0.34F, 0.0022F, 0.7F), ZONED(0.3F, 1.5F), .bias = 0.5F, .rounding = 0.04F, .seed = 6U}, .carried = 1U},
-        {.fractures = {LINED(CLOUDED(0.33F, 0.34F, 0.37F), CLOUDED(0.17F, 0.18F, 0.2F), 0.45F, BANDED(0.0015F, 0.6F), SEAMED(0.0003F, 1.1F), ALTERED(0.5F, 0.51F, 0.55F, 0.75F, 0.006F), .batter = 1.0F, .feathering = 0.6F),
-            DUCTILE(0.012F, 0.12F), STRIKING(0.24F, 0.95F, 0.95F, 0.3F), DIVIDED(12U, 0.3F), OPENED(0.36F, 0.007F, 0.8F), ZONED(0.4F, 1.0F), .bias = 0.7F, .rounding = 0.05F, .seed = 5U}, .carried = 1U},
-        {.fractures = {
-             .filling = {.body = {.color = {0.8F, 0.8F, 0.78F}, .free_path = {4.6e-4F, 3.8e-4F, 3.3e-4F}, .scattering = 1.0F, .roughness = 0.14F, .ior = 1.6F}, .batter = 0.5F},
-             .walls = {.amplitude = 0.008F, .reach = 0.1F, .hurst = 0.8F, .ductility = 0.2F}, .across = 0.22F, .along = 0.5F, .down = 0.4F, .attitude = {.strike = 1.4F, .lean = 0.2F}, .turn = 0.9F, .spread = 0.8F, .bend = 0.3F, .share = 0.3F, .aperture = 3.0e-4F, .aperture_spread = 0.6F,
-             .scaling = 0.6F, .zone = 0.5F, .zoning = 1.0F, .divisions = 12U, .division = 0.92F, .taper = 0.5F, .seed = 51U}}}
+    .slabs = {.kerf = 0.024F}, .flow = {.folds = {{.amplitude = 0.009F, .wavelength = 0.16F, .hinge = 0.24F, .persistence = 0.16F, .roughness = 0.35F, .octaves = 2U}},
+        .shear = {.spacing = 0.09F, .width = 0.03F, .spread = 0.4F, .strain = 1.7F, .scatter = 0.8F}, .attitude = {.strike = 0.7F, .lean = 0.3F}, .seed = 1U},
+    .ground = {.foliation = {.laminae = {.thickness = 0.002F, .variation = 0.9F, .correlation = 0.3F, .extent = 25.0F, .pinching = 1.1F, .gradation = 0.5F, .doublings = 5U}, .inclination = 1.27F,
+        .azimuth = 2.2708F}, .grading = {.contrast = 0.4F, .coherence = 0.3F}, .matrix = {.color = {0.85F, 0.848F, 0.835F}, .free_path = {4.6e-4F, 3.8e-4F, 3.3e-4F}, .scattering = 1.0F,
+        .ior = 1.6F}, .impurity = {.color = {0.2F, 0.21F, 0.23F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}, .share = 0.07F, .clouding = 0.6F,
+        .cloud = 0.25F, .stretch = 2.5F, .straining = 0.7F, .clarity = 0.002F, .grain = {.size = 0.0007F, .elongation = 1.0F, .shade = 0.03F, .polish = 0.05F}, .seed = 2U},
+    .flecks = {{.body = {.color = {0.2F, 0.21F, 0.23F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}, .share = 0.005F, .size = 0.006F,
+        .least = 0.35F, .levels = 2U, .elongation = 0.55F, .shell = 1.0F, .raggedness = 0.6F, .hurst = 0.7F, .ductility = 0.7F, .grading = 0.8F, .opacity = 0.5F, .seed = 3U}},
+    .veins = {{.fractures = {.filling = {.body = {.color = {0.2F, 0.21F, 0.23F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+        .margin = {.color = {0.2F, 0.21F, 0.23F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}, .opacity = 0.2F, .band = 0.001F, .banding = 0.3F,
+        .alteration = {0.5F, 0.525F, 0.575F}, .alteration_strength = 0.6F, .alteration_reach = 0.009F, .alteration_spread = 0.9F, .batter = 1.0F},
+                .walls = {.amplitude = 0.006F, .reach = 0.06F, .hurst = 0.85F, .ductility = 0.9F}, .across = 0.09F, .along = 0.3F, .down = 0.255F, .attitude = {.strike = 0.7F, .lean = 0.3F},
+                    .sheets = 3U, .ratio = 0.55F, .turn = 0.3F, .spread = 0.9F, .bend = 0.1F, .scaling = 0.6F, .taper = 0.35F, .branches = 1U, .branch_angle = 0.3F, .branch_length = 0.4F,
+                    .share = 0.6F, .aperture = 0.0009F, .aperture_spread = 0.6F, .zone = 0.12F, .zoning = 1.4F, .seed = 5U}, .carried = 1U},
+        {.fractures = {.filling = {.body = {.color = {0.3F, 0.31F, 0.34F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .margin = {.color = {0.2F, 0.21F, 0.23F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}, .opacity = 0.55F, .band = 0.001F,
+            .banding = 0.3F, .alteration = {0.55F, 0.575F, 0.62F}, .alteration_strength = 0.65F, .alteration_reach = 0.0022F, .alteration_spread = 0.8F, .batter = 1.0F, .bead = 0.012F,
+            .beading = 0.4F},
+                .walls = {.amplitude = 0.004F, .reach = 0.04F, .hurst = 0.85F, .ductility = 0.9F}, .across = 0.022F, .along = 0.075F, .down = 0.06375F, .attitude = {.strike = 1.05F, .lean = 0.3F},
+                    .sheets = 3U, .ratio = 0.55F, .turn = 0.35F, .spread = 0.9F, .bend = 0.1F, .scaling = 0.6F, .taper = 0.35F, .branches = 1U, .branch_angle = 0.3F, .branch_length = 0.4F,
+                    .share = 0.4F, .aperture = 0.0007F, .aperture_spread = 0.8F, .zone = 0.1F, .zoning = 1.8F, .seed = 6U}, .carried = 1U},
+        {.fractures = {.filling = {.body = {.color = {0.42F, 0.43F, 0.45F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .margin = {.color = {0.2F, 0.21F, 0.23F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}, .opacity = 0.5F,
+            .alteration = {0.75F, 0.76F, 0.79F}, .alteration_strength = 0.5F, .alteration_reach = 0.0012F, .alteration_spread = 0.4F, .batter = 1.0F},
+                .walls = {.amplitude = 0.005F, .reach = 0.08F, .hurst = 0.85F, .ductility = 0.9F}, .across = 0.09F, .along = 0.3F, .down = 0.255F, .attitude = {.strike = 0.49F, .lean = 0.3F},
+                    .sheets = 2U, .ratio = 0.55F, .turn = 0.12F, .spread = 0.9F, .bend = 0.1F, .scaling = 0.6F, .taper = 0.35F, .branches = 1U, .branch_angle = 0.3F, .branch_length = 0.4F,
+                    .share = 0.45F, .aperture = 0.0006F, .aperture_spread = 0.5F, .zone = 0.3F, .zoning = 0.4F, .seed = 7U}},
+        {.fractures = {.filling = {.body = {.color = {0.8F, 0.8F, 0.78F}, .free_path = {4.6e-4F, 3.8e-4F, 3.3e-4F}, .scattering = 1.0F, .roughness = 0.14F, .ior = 1.6F}, .batter = 0.5F},
+                .walls = {.amplitude = 0.008F, .reach = 0.1F, .hurst = 0.8F, .ductility = 0.2F}, .across = 0.22F, .along = 0.5F, .down = 0.4F, .attitude = {.strike = 1.4F, .lean = 0.2F},
+                    .divisions = 12U, .division = 0.92F, .turn = 0.9F, .spread = 0.8F, .bend = 0.3F, .scaling = 0.6F, .taper = 0.5F, .share = 0.3F, .aperture = 3.0e-4F, .aperture_spread = 0.6F,
+                    .zone = 0.5F, .zoning = 1.0F, .seed = 51U}}},
+    .finish = {.roughness = 0.05F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F}
 };
 
 PRESET material_veined material_veined_statuario = {
-    POLISHED, FLOWED(0.62F, 0.05F, 1.2F, 1.1F, 0.25F, 2.6F),
-    .ground = {FOLIATED(0.62F, 0.006F, 0.5F), .matrix = CALCITE(0.88F, 0.885F, 0.88F), .impurity = CLOUDED(0.4F, 0.44F, 0.46F), .share = 0.035F, CLOUDY(1.2F, 0.8F, 2.5F), .clarity = 0.006F, .straining = 0.8F, FINE},
-    .veins = {{.fractures = {LINED(CLOUDED(0.42F, 0.47F, 0.49F), CLOUDED(0.2F, 0.24F, 0.25F), 0.7F, BANDED(0.002F, 0.5F), SEAMED(0.0005F, 1.25F), ALTERED(0.7F, 0.74F, 0.76F, 0.7F, 0.005F), .batter = 0.9F, .feathering = 0.6F),
-                  DUCTILE(0.03F, 0.3F), STRIKING(0.7F, 2.4F, 0.62F, 0.3F), DIVIDED(11U, 0.3F), OPENED(0.32F, 0.009F, 0.8F), ZONED(0.6F, 0.8F), .bias = 0.8F, .rounding = 0.05F, .seed = 8U}, .carried = 1U},
-        {.fractures = {CORED(CLOUDED(0.3F, 0.37F, 0.39F), CLOUDED(0.46F, 0.53F, 0.54F), DENSE(0.12F, 0.16F, 0.17F), 0.95F, 0.6F, BANDED(0.006F, 0.5F), SEAMED(0.0014F, 1.25F), ALTERED(0.62F, 0.68F, 0.7F, 0.7F, 0.012F), .batter = 0.1F, .feathering = 0.5F),
-            DUCTILE(0.06F, 0.5F), STRIKING(1.5F, 3.6F, 0.8F, 0.3F), DIVIDED(6U, 0.35F), OPENED(0.3F, 0.12F, 0.6F), ZONED(0.9F, 0.3F), .bias = 0.8F, .rounding = 0.1F, .seed = 7U}, .carried = 1U, .grain = {.size = 0.0035F, .elongation = 1.0F, .shade = 0.12F, .polish = 0.08F}},
-        {.fractures = {
-             .filling = {.body = {.color = {0.8F, 0.8F, 0.78F}, .free_path = {4.6e-4F, 3.8e-4F, 3.3e-4F}, .scattering = 1.0F, .roughness = 0.14F, .ior = 1.6F}, .batter = 0.5F},
-             .walls = {.amplitude = 0.008F, .reach = 0.1F, .hurst = 0.8F, .ductility = 0.2F}, .across = 0.22F, .along = 0.5F, .down = 0.4F, .attitude = {.strike = 1.4F, .lean = 0.2F}, .turn = 0.9F, .spread = 0.8F, .bend = 0.3F, .share = 0.3F, .aperture = 3.0e-4F, .aperture_spread = 0.6F,
-             .scaling = 0.6F, .zone = 0.5F, .zoning = 1.0F, .divisions = 12U, .division = 0.92F, .taper = 0.5F, .seed = 53U}}}
+    .slabs = {.kerf = 0.024F}, .flow = {.folds = {{.amplitude = 0.03F, .wavelength = 1.1F, .hinge = 1.65F, .persistence = 1.1F, .roughness = 0.35F, .octaves = 2U}},
+        .shear = {.spacing = 0.7F, .width = 0.15F, .spread = 0.4F, .strain = 1.2F, .scatter = 0.8F}, .attitude = {.strike = -1.1F, .lean = 0.3F}, .seed = 1U},
+    .ground = {.foliation = {.laminae = {.thickness = 0.006F, .variation = 0.9F, .correlation = 0.3F, .extent = 25.0F, .pinching = 1.1F, .gradation = 0.5F, .doublings = 5U}, .inclination = 1.27F,
+        .azimuth = 0.4708F}, .grading = {.contrast = 0.4F, .coherence = 0.3F}, .matrix = {.color = {0.93F, 0.935F, 0.93F}, .free_path = {4.6e-4F, 3.8e-4F, 3.3e-4F}, .scattering = 1.0F, .ior = 1.6F},
+        .impurity = {.color = {0.4F, 0.44F, 0.46F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}, .share = 0.018F, .clouding = 1.1F, .cloud = 0.8F,
+        .stretch = 3.0F, .straining = 0.8F, .clarity = 0.006F, .grain = {.size = 0.0007F, .elongation = 1.0F, .shade = 0.03F, .polish = 0.05F}, .seed = 2U},
+    .flecks = {{.body = {.color = {0.2F, 0.24F, 0.25F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}, .share = 0.001F, .size = 0.012F,
+        .least = 0.4F, .levels = 2U, .elongation = 0.5F, .shell = 1.0F, .raggedness = 0.6F, .hurst = 0.7F, .ductility = 0.7F, .grading = 0.5F, .opacity = 0.7F, .seed = 3U}},
+    .veins = {{.fractures = {.filling = {.body = {.color = {0.45F, 0.5F, 0.52F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+        .margin = {.color = {0.2F, 0.24F, 0.25F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}, .opacity = 0.5F, .band = 0.001F, .banding = 0.4F,
+        .alteration = {0.85F, 0.88F, 0.9F}, .alteration_strength = 0.6F, .alteration_reach = 0.004F, .alteration_spread = 0.5F, .batter = 1.0F, .bead = 0.04F, .beading = 0.4F},
+                .walls = {.amplitude = 0.012F, .reach = 0.3F, .hurst = 0.85F, .ductility = 0.9F}, .across = 0.16F, .along = 0.6F, .down = 0.51F, .attitude = {.strike = -1.1F, .lean = 0.3F},
+                    .sheets = 2U, .ratio = 0.55F, .turn = 0.07F, .spread = 0.9F, .bend = 0.1F, .scaling = 0.6F, .taper = 0.35F, .branches = 1U, .branch_angle = 0.3F, .branch_length = 0.4F,
+                    .share = 0.4F, .aperture = 0.0045F, .aperture_spread = 0.6F, .zone = 0.7F, .zoning = 0.9F, .seed = 8U}, .carried = 1U},
+        {.fractures = {.filling = {.body = {.color = {0.42F, 0.48F, 0.5F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .margin = {.color = {0.16F, 0.2F, 0.21F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}, .opacity = 0.6F, .band = 0.001F,
+            .banding = 0.4F, .batter = 1.0F, .bead = 0.03F, .beading = 0.5F},
+                .walls = {.amplitude = 0.015F, .reach = 0.15F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.5F, .along = 0.9F, .down = 0.765F, .attitude = {.strike = -0.7F, .lean = 0.3F},
+                    .divisions = 6U, .division = 0.9F, .turn = 0.3F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.28F, .aperture = 0.004F, .aperture_spread = 0.7F,
+                    .zone = 0.6F, .zoning = 1.6F, .bias = 0.7F, .seed = 18U}, .carried = 1U},
+        {.fractures = {.filling = {.body = {.color = {0.27F, 0.33F, 0.35F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .core = {.color = {0.42F, 0.49F, 0.5F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .margin = {.color = {0.03F, 0.045F, 0.05F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.95F, .core_share = 0.6F, .band = 0.01F, .banding = 0.7F, .margin_width = 0.005F,
+            .margin_spread = 0.6F, .alteration = {0.8F, 0.84F, 0.86F}, .alteration_strength = 0.6F, .alteration_reach = 0.02F, .alteration_spread = 0.4F, .batter = 0.1F, .feathering = 0.3F,
+            .asymmetry = 1.0F, .fade = 0.022F, .bead = 0.12F, .beading = 0.5F},
+                .walls = {.amplitude = 0.07F, .reach = 0.6F, .hurst = 0.85F, .ductility = 0.9F}, .across = 2.1F, .along = 4.5F, .down = 3.825F, .attitude = {.strike = 0.85F, .lean = 0.3F},
+                    .divisions = 2U, .division = 0.6F, .turn = 0.3F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.6F, .aperture = 0.15F, .aperture_spread = 0.4F,
+                    .zone = 1.5F, .zoning = 0.2F, .bias = 0.95F, .rounding = 0.1F, .seed = 9U}, .grain = {.size = 0.002F, .elongation = 1.0F, .shade = 0.12F, .polish = 0.08F}},
+        {.fractures = {.filling = {.body = {.color = {0.8F, 0.8F, 0.78F}, .free_path = {4.6e-4F, 3.8e-4F, 3.3e-4F}, .scattering = 1.0F, .roughness = 0.14F, .ior = 1.6F}, .batter = 0.5F},
+                .walls = {.amplitude = 0.008F, .reach = 0.1F, .hurst = 0.8F, .ductility = 0.2F}, .across = 0.22F, .along = 0.5F, .down = 0.4F, .attitude = {.strike = 1.4F, .lean = 0.2F},
+                    .divisions = 12U, .division = 0.92F, .turn = 0.9F, .spread = 0.8F, .bend = 0.3F, .scaling = 0.6F, .taper = 0.5F, .share = 0.3F, .aperture = 3.0e-4F, .aperture_spread = 0.6F,
+                    .zone = 0.5F, .zoning = 1.0F, .seed = 53U}}},
+    .finish = {.roughness = 0.05F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F}
 };
 
 PRESET material_veined material_veined_calacatta_gold = {
-    POLISHED, FLOWED(0.52F, 0.05F, 1.1F, 0.8F, 0.24F, 2.6F),
-    .ground = {FOLIATED(0.52F, 0.004F, 0.9F), .matrix = CALCITE(0.86F, 0.85F, 0.8F), .impurity = STAINED(0.6F, 0.47F, 0.27F), .share = 0.12F, CLOUDY(1.35F, 0.9F, 3.0F), .variety = 0.7F, .clarity = 0.006F, .straining = 0.9F, FINE},
-    .veins = {{.fractures = {CORED(STAINED(0.62F, 0.5F, 0.33F), STAINED(0.8F, 0.7F, 0.52F), CLOUDED(0.3F, 0.25F, 0.19F), 0.9F, 0.6F, BANDED(0.007F, 0.6F), SEAMED(0.0007F, 1.4F), ALTERED(0.88F, 0.82F, 0.72F, 0.6F, 0.02F), .batter = 0.3F, .feathering = 0.8F),
-                  DUCTILE(0.045F, 0.5F), STRIKING(0.75F, 3.4F, 0.52F, 0.25F), DIVIDED(9U, 0.22F), OPENED(0.6F, 0.11F, 0.6F), ZONED(0.7F, 0.4F), .bias = 0.85F, .rounding = 0.1F, .seed = 5U}, .carried = 1U, .grain = {.size = 0.0035F, .elongation = 1.0F, .shade = 0.12F, .polish = 0.08F}},
-        {.fractures = {LINED(CLOUDED(0.5F, 0.48F, 0.43F), CLOUDED(0.24F, 0.21F, 0.17F), 0.6F, BANDED(0.002F, 0.6F), SEAMED(0.0007F, 1.4F), ALTERED(0.72F, 0.7F, 0.65F, 0.7F, 0.006F), .batter = 0.9F, .feathering = 0.8F),
-            DUCTILE(0.03F, 0.25F), STRIKING(0.5F, 2.2F, 0.55F, 0.35F), DIVIDED(12U, 0.32F), OPENED(0.5F, 0.012F, 0.8F), ZONED(0.5F, 0.7F), .bias = 0.75F, .rounding = 0.05F, .seed = 15U}, .carried = 1U},
-        {.fractures = {LINED(DENSE(0.3F, 0.19F, 0.09F), DENSE(0.16F, 0.1F, 0.05F), 0.7F, BANDED(0.001F, 0.6F), .batter = 0.6F),
-            BRITTLE(0.02F, 0.2F), STRIKING(0.9F, 1.8F, 0.75F, 0.3F), DIVIDED(12U, 0.5F), OPENED(0.18F, 0.0016F, 0.9F), ZONED(0.6F, 1.6F), .rounding = 0.02F, .seed = 25U}, .carried = 1U},
-        {.fractures = {
-             .filling = {.body = {.color = {0.8F, 0.8F, 0.78F}, .free_path = {4.6e-4F, 3.8e-4F, 3.3e-4F}, .scattering = 1.0F, .roughness = 0.14F, .ior = 1.6F}, .batter = 0.5F},
-             .walls = {.amplitude = 0.008F, .reach = 0.1F, .hurst = 0.8F, .ductility = 0.2F}, .across = 0.22F, .along = 0.5F, .down = 0.4F, .attitude = {.strike = 1.4F, .lean = 0.2F}, .turn = 0.9F, .spread = 0.8F, .bend = 0.3F, .share = 0.3F, .aperture = 3.0e-4F, .aperture_spread = 0.6F,
-             .scaling = 0.6F, .zone = 0.5F, .zoning = 1.0F, .divisions = 12U, .division = 0.92F, .taper = 0.5F, .seed = 55U}}}
+    .slabs = {.kerf = 0.024F}, .flow = {.folds = {{.amplitude = 0.05F, .wavelength = 1.1F, .hinge = 1.65F, .persistence = 1.1F, .roughness = 0.35F, .octaves = 2U}},
+        .shear = {.spacing = 0.8F, .width = 0.24F, .spread = 0.4F, .strain = 1.8F, .scatter = 0.8F}, .attitude = {.strike = 0.52F, .lean = 0.3F}, .seed = 1U},
+    .ground = {.foliation = {.laminae = {.thickness = 0.004F, .variation = 0.9F, .correlation = 0.3F, .extent = 25.0F, .pinching = 1.1F, .gradation = 0.5F, .doublings = 5U}, .inclination = 1.27F,
+        .azimuth = 2.0908F}, .grading = {.contrast = 0.7F, .coherence = 0.3F}, .matrix = {.color = {0.86F, 0.855F, 0.81F}, .free_path = {4.6e-4F, 3.8e-4F, 3.3e-4F}, .scattering = 1.0F, .ior = 1.6F},
+        .impurity = {.color = {0.62F, 0.5F, 0.31F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}, .share = 0.13F, .clouding = 1.0F, .cloud = 0.5F,
+        .stretch = 3.0F, .variety = 0.9F, .straining = 0.8F, .clarity = 0.006F, .grain = {.size = 0.0007F, .elongation = 1.0F, .shade = 0.03F, .polish = 0.05F}, .seed = 2U},
+    .flecks = {{.body = {.color = {0.2F, 0.14F, 0.08F}, .roughness = 0.03F, .ior = 1.57F}, .share = 0.002F, .size = 0.008F, .least = 0.3F, .levels = 2U, .elongation = 0.35F, .shell = 1.0F,
+        .raggedness = 0.7F, .hurst = 0.7F, .ductility = 0.7F, .grading = 0.4F, .opacity = 0.6F, .seed = 3U}},
+    .veins = {{.fractures = {.filling = {.body = {.color = {0.55F, 0.45F, 0.3F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+        .core = {.color = {0.76F, 0.66F, 0.47F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+        .margin = {.color = {0.09F, 0.065F, 0.045F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.92F, .core_share = 0.55F, .band = 0.003F, .banding = 0.35F, .margin_width = 0.002F,
+        .margin_spread = 0.8F, .alteration = {0.9F, 0.85F, 0.76F}, .alteration_strength = 0.5F, .alteration_reach = 0.015F, .alteration_spread = 0.5F, .batter = 0.2F, .feathering = 0.4F,
+        .asymmetry = 0.85F, .fade = 0.012F, .bead = 0.03F, .beading = 0.8F},
+                .walls = {.amplitude = 0.035F, .reach = 0.4F, .hurst = 0.85F, .ductility = 0.9F}, .across = 0.5F, .along = 2.2F, .down = 1.87F, .attitude = {.strike = 0.52F, .lean = 0.25F},
+                    .divisions = 4U, .division = 0.92F, .turn = 0.2F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.95F, .aperture = 0.12F, .aperture_spread = 0.6F,
+                    .zone = 0.7F, .zoning = 0.5F, .bias = 0.9F, .healing = 0.5F, .rounding = 0.2F, .seed = 5U}, .carried = 1U,
+                    .grain = {.size = 0.002F, .elongation = 1.0F, .shade = 0.12F, .polish = 0.08F}},
+        {.fractures = {.filling = {.body = {.color = {0.46F, 0.47F, 0.42F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .core = {.color = {0.62F, 0.62F, 0.57F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .margin = {.color = {0.07F, 0.06F, 0.05F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.75F, .core_share = 0.4F, .band = 0.002F, .banding = 0.5F, .margin_width = 0.0011F,
+            .margin_spread = 0.7F, .batter = 0.4F, .feathering = 0.6F, .asymmetry = 0.8F, .fade = 0.008F, .bead = 0.02F, .beading = 0.8F},
+                .walls = {.amplitude = 0.025F, .reach = 0.25F, .hurst = 0.85F, .ductility = 0.9F}, .across = 0.55F, .along = 1.8F, .down = 1.53F, .attitude = {.strike = 0.55F, .lean = 0.3F},
+                    .divisions = 5U, .division = 0.92F, .turn = 0.3F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.6F, .aperture = 0.04F, .aperture_spread = 0.8F,
+                    .zone = 0.5F, .zoning = 0.8F, .bias = 0.8F, .healing = 0.3F, .rounding = 0.12F, .seed = 15U}, .carried = 1U},
+        {.fractures = {.filling = {.body = {.color = {0.8F, 0.8F, 0.78F}, .free_path = {4.6e-4F, 3.8e-4F, 3.3e-4F}, .scattering = 1.0F, .roughness = 0.14F, .ior = 1.6F}, .batter = 0.5F},
+                .walls = {.amplitude = 0.008F, .reach = 0.1F, .hurst = 0.8F, .ductility = 0.2F}, .across = 0.22F, .along = 0.5F, .down = 0.4F, .attitude = {.strike = 1.4F, .lean = 0.2F},
+                    .divisions = 12U, .division = 0.92F, .turn = 0.9F, .spread = 0.8F, .bend = 0.3F, .scaling = 0.6F, .taper = 0.5F, .share = 0.3F, .aperture = 3.0e-4F, .aperture_spread = 0.6F,
+                    .zone = 0.5F, .zoning = 1.0F, .seed = 55U}}},
+    .finish = {.roughness = 0.05F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F}
 };
 
 PRESET material_veined material_veined_calacatta_viola = {
-    POLISHED, FLOWED(1.15F, 0.06F, 1.0F, 1.3F, 0.3F, 1.4F),
-    .ground = {FOLIATED(1.15F, 0.006F, 0.5F), .matrix = CALCITE(0.84F, 0.835F, 0.83F), .impurity = STAINED(0.55F, 0.38F, 0.4F), .share = 0.045F, CLOUDY(1.35F, 0.6F, 1.6F), .clarity = 0.004F, .straining = 0.6F, FINE},
-    .veins = {{.fractures = {CORED(STAINED(0.52F, 0.2F, 0.24F), CALCITE(0.75F, 0.55F, 0.57F), DENSE(0.25F, 0.04F, 0.06F), 0.8F, 0.5F, BANDED(0.002F, 0.8F), SEAMED(0.0009F, 1.4F), ALTERED(0.8F, 0.42F, 0.46F, 0.7F, 0.018F), .batter = 0.5F, .feathering = 0.8F),
-                  BRITTLE(0.03F, 0.2F), STRIKING(0.7F, 1.4F, 1.0F, 0.3F), DIVIDED(12U, 0.6F), OPENED(0.28F, 0.014F, 1.0F), ZONED(0.8F, 1.8F), .rounding = 0.1F, .seed = 12U}, .carried = 1U},
-        {.fractures = {CORED(CLOUDED(0.46F, 0.42F, 0.46F), CLOUDED(0.62F, 0.58F, 0.62F), DENSE(0.13F, 0.06F, 0.075F), 0.95F, 0.45F, BANDED(0.005F, 0.7F), SEAMED(0.002F, 1.25F), ALTERED(0.74F, 0.62F, 0.66F, 0.7F, 0.012F), .batter = 0.1F, .feathering = 0.5F),
-            DUCTILE(0.05F, 0.35F), STRIKING(0.75F, 1.7F, 1.15F, 0.25F), DIVIDED(9U, 0.45F), OPENED(0.7F, 0.055F, 0.8F), ZONED(0.6F, 0.4F), .bias = 0.6F, .rounding = 0.12F, .seed = 5U}, .carried = 1U, .grain = {.size = 0.0035F, .elongation = 1.0F, .shade = 0.12F, .polish = 0.08F}}}
+    .slabs = {.kerf = 0.024F}, .flow = {.folds = {{.amplitude = 0.05F, .wavelength = 1.0F, .hinge = 1.5F, .persistence = 1.0F, .roughness = 0.35F, .octaves = 2U}},
+        .shear = {.spacing = 1.3F, .width = 0.3F, .spread = 0.4F, .strain = 1.0F, .scatter = 0.8F}, .attitude = {.strike = -1.05F, .lean = 0.3F}, .seed = 1U},
+    .ground = {.foliation = {.laminae = {.thickness = 0.006F, .variation = 0.9F, .correlation = 0.3F, .extent = 25.0F, .pinching = 1.1F, .gradation = 0.5F, .doublings = 5U}, .inclination = 1.27F,
+        .azimuth = 0.5208F}, .grading = {.contrast = 0.4F, .coherence = 0.3F}, .matrix = {.color = {0.84F, 0.835F, 0.83F}, .free_path = {4.6e-4F, 3.8e-4F, 3.3e-4F}, .scattering = 1.0F, .ior = 1.6F},
+        .impurity = {.color = {0.6F, 0.45F, 0.47F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}, .share = 0.025F, .clouding = 0.8F, .cloud = 0.6F,
+        .stretch = 1.6F, .variety = 0.5F, .straining = 0.6F, .clarity = 0.004F, .grain = {.size = 0.0007F, .elongation = 1.0F, .shade = 0.03F, .polish = 0.05F}, .seed = 2U},
+    .flecks = {{.body = {.color = {0.35F, 0.34F, 0.36F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}, .share = 0.003F, .size = 0.014F,
+        .least = 0.3F, .levels = 2U, .elongation = 0.25F, .shell = 1.0F, .raggedness = 0.6F, .hurst = 0.7F, .ductility = 0.7F, .grading = 0.5F, .opacity = 0.5F, .seed = 3U}},
+    .veins = {{.fractures = {.filling = {.body = {.color = {0.42F, 0.13F, 0.17F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+        .core = {.color = {0.78F, 0.58F, 0.6F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+        .margin = {.color = {0.13F, 0.02F, 0.035F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.85F, .core_share = 0.5F, .band = 0.002F, .banding = 0.8F, .margin_width = 0.0022F,
+        .margin_spread = 0.9F, .alteration = {0.85F, 0.55F, 0.58F}, .alteration_strength = 0.6F, .alteration_reach = 0.01F, .alteration_spread = 0.8F, .batter = 0.5F, .feathering = 0.8F,
+        .bead = 0.01F, .beading = 0.7F},
+                .walls = {.amplitude = 0.02F, .reach = 0.15F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.5F, .along = 0.9F, .down = 0.765F, .attitude = {.strike = -1.0F, .lean = 0.3F},
+                    .divisions = 8U, .division = 0.94F, .turn = 0.6F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.3F, .aperture = 0.012F, .aperture_spread = 0.8F,
+                    .zone = 0.8F, .zoning = 2.6F, .rounding = 0.1F, .seed = 12U}, .carried = 1U},
+        {.fractures = {.filling = {.body = {.color = {0.4F, 0.385F, 0.4F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .core = {.color = {0.6F, 0.59F, 0.6F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .margin = {.color = {0.035F, 0.02F, 0.025F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.95F, .core_share = 0.45F, .band = 0.0025F, .banding = 0.5F, .margin_width = 0.0035F,
+            .margin_spread = 0.8F, .alteration = {0.82F, 0.72F, 0.75F}, .alteration_strength = 0.5F, .alteration_reach = 0.012F, .alteration_spread = 0.5F, .batter = 0.1F, .feathering = 0.4F,
+            .asymmetry = 0.7F, .fade = 0.008F, .bead = 0.015F, .beading = 0.9F},
+                .walls = {.amplitude = 0.04F, .reach = 0.3F, .hurst = 0.85F, .ductility = 0.9F}, .across = 0.75F, .along = 1.5F, .down = 1.275F, .attitude = {.strike = -1.05F, .lean = 0.25F},
+                    .divisions = 4U, .division = 0.9F, .turn = 0.4F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.8F, .aperture = 0.05F, .aperture_spread = 0.8F,
+                    .zone = 0.6F, .zoning = 0.4F, .bias = 0.75F, .healing = 0.3F, .rounding = 0.15F, .seed = 5U}, .carried = 1U,
+                    .grain = {.size = 0.002F, .elongation = 1.0F, .shade = 0.12F, .polish = 0.08F}}},
+    .finish = {.roughness = 0.05F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F}
 };
 
 PRESET material_veined material_veined_arabescato = {
-    POLISHED, FLOWED(1.05F, 0.05F, 0.9F, 0.9F, 0.3F, 1.2F),
-    .ground = {FOLIATED(1.05F, 0.006F, 0.4F), .matrix = CALCITE(0.86F, 0.845F, 0.79F), .impurity = CLOUDED(0.35F, 0.34F, 0.3F), .share = 0.03F, CLOUDY(0.85F, 0.4F, 2.0F), .clarity = 0.004F, .straining = 0.5F, FINE},
-    .veins = {{.fractures = {CORED(CLOUDED(0.42F, 0.42F, 0.38F), CLOUDED(0.62F, 0.61F, 0.55F), DENSE(0.07F, 0.075F, 0.075F), 0.9F, 0.4F, BANDED(0.003F, 0.9F), SEAMED(0.0022F, 0.95F), ALTERED(0.62F, 0.62F, 0.58F, 0.7F, 0.006F), .batter = 0.3F, .feathering = 0.8F),
-        DUCTILE(0.03F, 0.18F), STRIKING(0.34F, 0.75F, 1.05F, 0.25F), DIVIDED(10U, 0.45F), OPENED(0.95F, 0.022F, 0.7F), ZONED(0.5F, 0.6F), .bias = 0.55F, .healing = 0.6F, .rounding = 0.16F, .rotation = 0.05F, .seed = 5U}, .carried = 1U, .grain = {.size = 0.002F, .elongation = 1.0F, .shade = 0.12F, .polish = 0.08F}}}
+    .slabs = {.kerf = 0.024F}, .flow = {.folds = {{.amplitude = 0.03F, .wavelength = 0.9F, .hinge = 1.35F, .persistence = 0.9F, .roughness = 0.35F, .octaves = 2U}},
+        .shear = {.spacing = 0.9F, .width = 0.3F, .spread = 0.4F, .strain = 0.8F, .scatter = 0.8F}, .attitude = {.strike = 1.05F, .lean = 0.3F}, .seed = 1U},
+    .ground = {.foliation = {.laminae = {.thickness = 0.006F, .variation = 0.9F, .correlation = 0.3F, .extent = 25.0F, .pinching = 1.1F, .gradation = 0.5F, .doublings = 5U}, .inclination = 1.27F,
+        .azimuth = 2.6208F}, .grading = {.contrast = 0.3F, .coherence = 0.3F}, .matrix = {.color = {0.87F, 0.86F, 0.81F}, .free_path = {4.6e-4F, 3.8e-4F, 3.3e-4F}, .scattering = 1.0F, .ior = 1.6F},
+        .impurity = {.color = {0.55F, 0.5F, 0.4F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}, .share = 0.02F, .clouding = 0.6F, .cloud = 0.4F,
+        .stretch = 2.0F, .variety = 0.5F, .straining = 0.4F, .clarity = 0.004F, .grain = {.size = 0.0007F, .elongation = 1.0F, .shade = 0.03F, .polish = 0.05F}, .seed = 2U},
+    .veins = {{.fractures = {.filling = {.body = {.color = {0.09F, 0.1F, 0.105F}, .roughness = 0.03F, .ior = 1.57F}, .margin = {.color = {0.06F, 0.065F, 0.07F}, .roughness = 0.03F, .ior = 1.57F},
+        .opacity = 0.92F, .band = 0.002F, .banding = 0.5F, .batter = 0.4F, .feathering = 0.4F},
+                .walls = {.amplitude = 0.009F, .reach = 0.05F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.045F, .along = 0.11F, .down = 0.0935F, .attitude = {.strike = 1.05F, .lean = 0.25F},
+                    .divisions = 4U, .division = 0.88F, .turn = 0.6F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.45F, .aperture = 0.0055F, .aperture_spread = 0.9F,
+                    .zone = 0.28F, .zoning = 3.0F, .bias = 0.5F, .healing = 0.4F, .rounding = 0.14F, .seed = 6U}, .carried = 1U},
+        {.fractures = {.filling = {.body = {.color = {0.36F, 0.36F, 0.3F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .core = {.color = {0.6F, 0.58F, 0.5F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .margin = {.color = {0.06F, 0.065F, 0.07F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.9F, .core_share = 0.4F, .band = 0.003F, .banding = 0.8F, .margin_width = 0.003F,
+            .margin_spread = 0.6F, .batter = 0.3F, .feathering = 0.6F, .bead = 0.03F, .beading = 0.4F},
+                .walls = {.amplitude = 0.025F, .reach = 0.18F, .hurst = 0.85F, .ductility = 0.9F}, .across = 0.42F, .along = 0.9F, .down = 0.765F, .attitude = {.strike = 1.05F, .lean = 0.25F},
+                    .divisions = 3U, .division = 0.85F, .turn = 0.35F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.95F, .aperture = 0.018F, .aperture_spread = 0.7F,
+                    .zone = 0.5F, .zoning = 0.6F, .bias = 0.6F, .healing = 0.6F, .rounding = 0.2F, .rotation = 0.05F, .seed = 5U}, .carried = 1U,
+                    .grain = {.size = 0.002F, .elongation = 1.0F, .shade = 0.12F, .polish = 0.08F}}},
+    .finish = {.roughness = 0.05F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F}
+};
+
+PRESET material_veined material_veined_bardiglio = {
+    .slabs = {.kerf = 0.024F}, .flow = {.folds = {{.amplitude = 0.06F, .wavelength = 0.8F, .hinge = 1.2F, .persistence = 0.8F, .roughness = 0.35F, .octaves = 2U}},
+        .shear = {.spacing = 0.5F, .width = 0.16F, .spread = 0.4F, .strain = 2.4F, .scatter = 0.8F}, .attitude = {.strike = 0.2F, .lean = 0.3F}, .seed = 1U},
+    .ground = {.foliation = {.laminae = {.thickness = 0.008F, .variation = 0.9F, .correlation = 0.3F, .extent = 25.0F, .pinching = 1.1F, .gradation = 0.5F, .doublings = 5U}, .inclination = 1.27F,
+        .azimuth = 1.7708F}, .grading = {.contrast = 1.1F, .coherence = 0.3F}, .matrix = {.color = {0.36F, 0.365F, 0.39F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F,
+        .roughness = 0.03F, .ior = 1.6F}, .impurity = {.color = {0.04F, 0.041F, 0.045F}, .roughness = 0.03F, .ior = 1.57F}, .share = 0.55F, .clouding = 1.1F, .cloud = 0.6F, .stretch = 4.0F,
+        .variety = 0.5F, .straining = 1.0F, .grain = {.size = 0.0007F, .elongation = 1.0F, .shade = 0.03F, .polish = 0.05F}, .seed = 2U},
+    .veins = {{.fractures = {.filling = {.body = {.color = {0.42F, 0.43F, 0.46F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+        .core = {.color = {0.55F, 0.56F, 0.59F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+        .margin = {.color = {0.05F, 0.05F, 0.055F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.8F, .core_share = 0.5F, .band = 0.004F, .banding = 0.9F, .margin_width = 0.002F,
+        .margin_spread = 0.8F, .batter = 0.3F, .feathering = 0.8F, .asymmetry = 0.8F, .fade = 0.03F, .bead = 0.05F, .beading = 0.4F},
+                .walls = {.amplitude = 0.05F, .reach = 0.4F, .hurst = 0.85F, .ductility = 0.9F}, .across = 0.5F, .along = 1.6F, .down = 1.36F, .attitude = {.strike = 0.15F, .lean = 0.3F},
+                    .divisions = 3U, .division = 0.85F, .turn = 0.3F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.7F, .aperture = 0.09F, .aperture_spread = 0.6F,
+                    .zone = 0.8F, .zoning = 0.5F, .bias = 0.9F, .rounding = 0.12F, .seed = 6U}, .carried = 1U, .grain = {.size = 0.002F, .elongation = 1.0F, .shade = 0.12F, .polish = 0.08F}},
+        {.fractures = {.filling = {.body = {.color = {0.035F, 0.036F, 0.04F}, .roughness = 0.03F, .ior = 1.57F}, .core = {.color = {0.07F, 0.071F, 0.077F}, .roughness = 0.03F, .ior = 1.57F},
+            .margin = {.color = {0.02F, 0.02F, 0.023F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.9F, .core_share = 0.4F, .band = 0.003F, .banding = 0.8F, .margin_width = 0.001F,
+            .margin_spread = 0.7F, .batter = 0.4F, .feathering = 1.0F, .asymmetry = 0.8F, .fade = 0.02F, .bead = 0.04F, .beading = 0.6F},
+                .walls = {.amplitude = 0.05F, .reach = 0.35F, .hurst = 0.85F, .ductility = 0.9F}, .across = 0.35F, .along = 1.7F, .down = 1.445F, .attitude = {.strike = 0.25F, .lean = 0.3F},
+                    .divisions = 4U, .division = 0.9F, .turn = 0.25F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.6F, .aperture = 0.035F, .aperture_spread = 0.8F,
+                    .zone = 0.6F, .zoning = 0.6F, .bias = 0.9F, .rounding = 0.06F, .seed = 5U}, .carried = 1U},
+        {.fractures = {.filling = {.body = {.color = {0.5F, 0.51F, 0.53F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .margin = {.color = {0.3F, 0.3F, 0.32F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}, .opacity = 0.75F, .batter = 0.6F, .bead = 0.012F,
+            .beading = 0.6F},
+                .walls = {.amplitude = 0.012F, .reach = 0.1F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.12F, .along = 0.3F, .down = 0.255F, .attitude = {.strike = -0.6F, .lean = 0.2F},
+                    .sheets = 3U, .ratio = 0.55F, .turn = 0.5F, .spread = 0.9F, .bend = 0.1F, .scaling = 0.6F, .taper = 0.35F, .branches = 1U, .branch_angle = 0.3F, .branch_length = 0.4F,
+                    .share = 0.5F, .aperture = 0.0013F, .aperture_spread = 0.8F, .zone = 0.35F, .zoning = 1.2F, .seed = 15U}},
+        {.fractures = {.filling = {.body = {.color = {0.55F, 0.56F, 0.58F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .margin = {.color = {0.3F, 0.3F, 0.32F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}, .opacity = 0.75F, .batter = 0.6F, .bead = 0.012F,
+            .beading = 0.6F},
+                .walls = {.amplitude = 0.012F, .reach = 0.1F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.09F, .along = 0.25F, .down = 0.2125F, .attitude = {.strike = 1.4F, .lean = 0.2F},
+                    .sheets = 3U, .ratio = 0.55F, .turn = 0.5F, .spread = 0.9F, .bend = 0.1F, .scaling = 0.6F, .taper = 0.35F, .branches = 1U, .branch_angle = 0.3F, .branch_length = 0.4F,
+                    .share = 0.45F, .aperture = 0.0012F, .aperture_spread = 0.8F, .zone = 0.35F, .zoning = 1.2F, .seed = 25U}}},
+    .finish = {.roughness = 0.05F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F}
+};
+
+PRESET material_veined material_veined_skyros = {
+    .slabs = {.kerf = 0.024F},
+    .ground = {.foliation = {.laminae = {.thickness = 0.006F, .variation = 0.9F, .correlation = 0.3F, .extent = 25.0F, .pinching = 1.1F, .gradation = 0.5F, .doublings = 5U}, .inclination = 1.27F,
+        .azimuth = 1.6708F}, .grading = {.contrast = 0.6F, .coherence = 0.3F}, .matrix = {.color = {0.86F, 0.82F, 0.78F}, .free_path = {4.6e-4F, 3.8e-4F, 3.3e-4F}, .scattering = 1.0F, .ior = 1.6F},
+        .impurity = {.color = {0.78F, 0.48F, 0.22F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}, .share = 0.5F, .clouding = 1.4F, .cloud = 0.12F,
+        .stretch = 1.3F, .variety = 0.9F, .clarity = 0.004F, .grain = {.size = 0.0007F, .elongation = 1.0F, .shade = 0.03F, .polish = 0.05F}, .seed = 2U},
+    .flecks = {{.body = {.color = {0.05F, 0.04F, 0.06F}, .roughness = 0.03F, .ior = 1.57F}, .share = 0.004F, .size = 0.004F, .least = 0.3F, .levels = 2U, .elongation = 0.5F, .shell = 1.0F,
+        .raggedness = 0.7F, .hurst = 0.7F, .ductility = 0.7F, .grading = 0.3F, .opacity = 0.7F, .seed = 3U}},
+    .veins = {{.fractures = {.filling = {.body = {.color = {0.88F, 0.85F, 0.82F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+        .margin = {.color = {0.7F, 0.6F, 0.52F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}, .opacity = 0.7F, .batter = 1.0F, .feathering = 0.6F,
+        .asymmetry = 1.0F, .fade = 0.012F},
+                .walls = {.amplitude = 0.012F, .reach = 0.1F, .hurst = 0.85F, .ductility = 0.9F}, .across = 0.12F, .along = 0.2F, .down = 0.17F, .attitude = {.strike = 1.1F, .lean = 0.3F},
+                    .divisions = 4U, .division = 0.9F, .turn = 0.8F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.6F, .aperture = 0.0022F, .aperture_spread = 0.8F,
+                    .zone = 0.3F, .zoning = 0.6F, .rounding = 0.05F, .seed = 11U}},
+        {.fractures = {.filling = {.body = {.color = {0.13F, 0.1F, 0.14F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .margin = {.color = {0.045F, 0.035F, 0.055F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.85F, .margin_width = 0.0006F, .margin_spread = 1.0F, .alteration = {0.52F, 0.42F, 0.52F},
+            .alteration_strength = 0.65F, .alteration_reach = 0.006F, .alteration_spread = 1.0F, .batter = 0.9F, .feathering = 0.8F, .bead = 0.015F, .beading = 0.8F},
+                .walls = {.amplitude = 0.014F, .reach = 0.08F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.1F, .along = 0.34F, .down = 0.289F, .attitude = {.strike = 0.12F, .lean = 0.25F},
+                    .divisions = 6U, .division = 0.92F, .turn = 0.55F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.5F, .aperture = 0.0028F, .aperture_spread = 0.9F,
+                    .zone = 0.3F, .zoning = 1.4F, .bias = 0.6F, .rounding = 0.05F, .seed = 5U}},
+        {.fractures = {.filling = {.body = {.color = {0.35F, 0.2F, 0.28F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .margin = {.color = {0.1F, 0.06F, 0.1F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.7F, .batter = 0.9F, .bead = 0.01F, .beading = 0.9F},
+                .walls = {.amplitude = 0.01F, .reach = 0.1F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.14F, .along = 0.45F, .down = 0.3825F, .attitude = {.strike = -0.55F, .lean = 0.25F},
+                    .sheets = 2U, .ratio = 0.55F, .turn = 0.25F, .spread = 0.9F, .bend = 0.1F, .scaling = 0.6F, .taper = 0.35F, .branches = 1U, .branch_angle = 0.3F, .branch_length = 0.4F,
+                    .share = 0.45F, .aperture = 0.0014F, .aperture_spread = 0.7F, .zone = 0.3F, .zoning = 0.8F, .seed = 21U}}},
+    .finish = {.roughness = 0.05F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F}
+};
+
+PRESET material_veined material_veined_greco_scritto = {
+    .slabs = {.kerf = 0.024F}, .flow = {.folds = {{.amplitude = 0.03F, .wavelength = 0.2F, .hinge = 0.3F, .persistence = 0.14F, .roughness = 0.45F, .octaves = 2U}},
+        .shear = {.spacing = 0.12F, .width = 0.04F, .spread = 0.5F, .strain = 1.2F, .scatter = 0.9F}, .attitude = {.strike = 1.5F, .lean = 0.3F}, .seed = 1U},
+    .ground = {.foliation = {.laminae = {.thickness = 0.01F, .variation = 0.9F, .correlation = 0.3F, .extent = 25.0F, .pinching = 1.1F, .gradation = 0.5F, .doublings = 5U}, .inclination = 1.27F,
+        .azimuth = 3.0708F}, .grading = {.contrast = 0.6F, .coherence = 0.3F}, .matrix = {.color = {0.52F, 0.52F, 0.44F}, .free_path = {4.6e-4F, 3.8e-4F, 3.3e-4F}, .scattering = 1.0F, .ior = 1.6F},
+        .impurity = {.color = {0.14F, 0.145F, 0.125F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}, .share = 0.22F, .clouding = 0.9F,
+        .cloud = 0.12F, .stretch = 2.0F, .variety = 0.5F, .straining = 0.4F, .clarity = 0.003F, .grain = {.size = 0.0007F, .elongation = 1.0F, .shade = 0.03F, .polish = 0.05F}, .seed = 2U},
+    .veins = {{.fractures = {.filling = {.body = {.color = {0.06F, 0.063F, 0.055F}, .roughness = 0.03F, .ior = 1.57F}, .margin = {.color = {0.04F, 0.042F, 0.037F}, .roughness = 0.03F, .ior = 1.57F},
+        .opacity = 0.92F, .band = 0.002F, .banding = 0.5F, .alteration = {0.62F, 0.63F, 0.6F}, .alteration_strength = 0.5F, .alteration_reach = 0.003F, .alteration_spread = 0.5F, .batter = 0.5F,
+        .feathering = 0.4F, .bead = 0.05F, .beading = 0.7F},
+                .walls = {.amplitude = 0.006F, .reach = 0.06F, .hurst = 0.85F, .ductility = 0.9F}, .across = 0.03F, .along = 0.24F, .down = 0.204F, .attitude = {.strike = 1.5F, .lean = 0.25F},
+                    .divisions = 3U, .division = 0.85F, .turn = 0.18F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.6F, .aperture = 0.0085F, .aperture_spread = 0.6F,
+                    .zone = 0.25F, .zoning = 0.7F, .bias = 0.95F, .rounding = 0.04F, .seed = 5U}, .carried = 1U}},
+    .finish = {.roughness = 0.05F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F}
+};
+
+PRESET material_veined material_veined_nuvolato = {
+    .slabs = {.kerf = 0.024F},
+    .ground = {.foliation = {.laminae = {.thickness = 0.006F, .variation = 0.9F, .correlation = 0.3F, .extent = 25.0F, .pinching = 1.1F, .gradation = 0.5F, .doublings = 5U}, .inclination = 1.27F,
+        .azimuth = 1.7208F}, .grading = {.contrast = 0.5F, .coherence = 0.3F}, .matrix = {.color = {0.52F, 0.525F, 0.6F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F,
+        .roughness = 0.03F, .ior = 1.6F}, .impurity = {.color = {0.22F, 0.22F, 0.255F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+        .share = 0.22F, .clouding = 1.0F, .cloud = 0.18F, .stretch = 1.6F, .clarity = 0.002F, .grain = {.size = 0.0007F, .elongation = 1.0F, .shade = 0.03F, .polish = 0.05F}, .seed = 2U},
+    .veins = {{.fractures = {.filling = {.body = {.color = {0.23F, 0.23F, 0.265F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+        .margin = {.color = {0.16F, 0.16F, 0.185F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}, .opacity = 0.75F, .band = 0.002F, .banding = 0.5F,
+        .alteration = {0.72F, 0.72F, 0.75F}, .alteration_strength = 0.6F, .alteration_reach = 0.006F, .alteration_spread = 0.9F, .batter = 0.8F, .feathering = 1.2F, .bead = 0.03F, .beading = 0.8F},
+                .walls = {.amplitude = 0.025F, .reach = 0.1F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.28F, .along = 0.6F, .down = 0.51F, .attitude = {.strike = 0.12F, .lean = 0.25F},
+                    .divisions = 5U, .division = 0.92F, .turn = 0.8F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.45F, .aperture = 0.007F, .aperture_spread = 1.1F,
+                    .zone = 0.4F, .zoning = 1.2F, .rounding = 0.06F, .seed = 5U}}},
+    .finish = {.roughness = 0.05F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F}
+};
+
+PRESET material_veined material_veined_dolomite = {
+    .slabs = {.kerf = 0.024F},
+    .ground = {.foliation = {.laminae = {.thickness = 0.006F, .variation = 0.9F, .correlation = 0.3F, .extent = 25.0F, .pinching = 1.1F, .gradation = 0.5F, .doublings = 5U}, .inclination = 1.27F,
+        .azimuth = 1.8708F}, .grading = {.contrast = 0.4F, .coherence = 0.3F}, .matrix = {.color = {0.93F, 0.925F, 0.91F}, .free_path = {4.6e-4F, 3.8e-4F, 3.3e-4F}, .scattering = 1.0F, .ior = 1.6F},
+        .impurity = {.color = {0.6F, 0.52F, 0.45F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}, .share = 0.012F, .clouding = 1.2F, .cloud = 0.3F,
+        .stretch = 1.5F, .clarity = 0.006F, .grain = {.size = 0.0007F, .elongation = 1.0F, .shade = 0.03F, .polish = 0.05F}, .seed = 2U},
+    .veins = {{.fractures = {.filling = {.body = {.color = {0.55F, 0.54F, 0.52F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+        .margin = {.color = {0.4F, 0.38F, 0.36F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}, .opacity = 0.35F, .batter = 1.0F, .bead = 0.012F,
+        .beading = 1.0F},
+                .walls = {.amplitude = 0.012F, .reach = 0.05F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.1F, .along = 0.2F, .down = 0.17F, .attitude = {.strike = 0.3F, .lean = 0.25F},
+                    .divisions = 4U, .division = 0.9F, .turn = 0.9F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.4F, .aperture = 0.0012F, .aperture_spread = 0.8F,
+                    .zone = 0.25F, .zoning = 1.2F, .seed = 7U}},
+        {.fractures = {.filling = {.body = {.color = {0.36F, 0.26F, 0.18F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .margin = {.color = {0.25F, 0.16F, 0.1F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}, .opacity = 0.6F,
+            .alteration = {0.9F, 0.84F, 0.78F}, .alteration_strength = 0.5F, .alteration_reach = 0.004F, .alteration_spread = 0.9F, .batter = 1.0F, .feathering = 0.6F, .bead = 0.01F, .beading = 1.0F},
+                .walls = {.amplitude = 0.02F, .reach = 0.08F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.3F, .along = 0.5F, .down = 0.425F, .attitude = {.strike = 0.25F, .lean = 0.25F},
+                    .divisions = 5U, .division = 0.92F, .turn = 0.8F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.28F, .aperture = 0.0018F, .aperture_spread = 1.0F,
+                    .zone = 0.35F, .zoning = 1.4F, .seed = 5U}}},
+    .finish = {.roughness = 0.05F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F}
 };
 
 PRESET material_veined material_veined_thassos = {
@@ -310,7 +497,7 @@ PRESET material_veined material_veined_thassos = {
     .ground = {.matrix = {.color = {0.92F, 0.925F, 0.925F}, .free_path = {0.0012F, 0.0011F, 0.001F}, .scattering = 1.0F, .ior = 1.6F},
         .impurity = {.color = {0.6F, 0.63F, 0.65F}, .free_path = {3.0e-4F, 3.0e-4F, 3.0e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
         .share = 0.015F, .clouding = 0.8F, .cloud = 0.3F, .stretch = 1.5F, .clarity = 0.008F, .grain = {.size = 0.0028F, .elongation = 1.0F, .shade = 0.09F, .polish = 0.08F}, .seed = 2U},
-    .finish = {.roughness = 0.08F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F}
+    .finish = {.roughness = 0.05F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F}
 };
 
 PRESET material_veined material_veined_volakas = {
@@ -327,42 +514,189 @@ PRESET material_veined material_veined_volakas = {
                        .alteration = {0.78F, 0.73F, 0.7F}, .alteration_strength = 0.6F, .opacity = 0.55F, .band = 0.002F, .banding = 0.5F, .margin_width = 0.0004F, .margin_spread = 1.3F, .alteration_reach = 0.012F, .alteration_spread = 0.95F, .batter = 0.9F, .feathering = 0.9F},
                    .walls = {.amplitude = 0.03F, .reach = 0.3F, .hurst = 0.85F, .ductility = 0.9F}, .across = 0.4F, .along = 1.8F, .down = 1.5F, .attitude = {.strike = 0.75F, .lean = 0.3F}, .turn = 0.3F, .spread = 0.8F, .bend = 0.35F, .share = 0.45F, .aperture = 0.011F, .aperture_spread = 0.9F,
                    .scaling = 0.8F, .bias = 0.75F, .zone = 0.6F, .zoning = 0.8F, .divisions = 10U, .division = 0.94F, .rounding = 0.05F, .taper = 0.5F, .seed = 9U}, .carried = 1U}},
-    .finish = {.roughness = 0.08F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F}
+    .finish = {.roughness = 0.05F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F}
+};
+
+PRESET material_veined material_veined_onice = {
+    .slabs = {.kerf = 0.024F}, .flow = {.folds = {{.amplitude = 0.05F, .wavelength = 0.9F, .hinge = 1.35F, .persistence = 0.9F, .roughness = 0.35F, .octaves = 2U}},
+        .shear = {.spacing = 0.9F, .width = 0.3F, .spread = 0.4F, .strain = 0.8F, .scatter = 0.8F}, .attitude = {.strike = -0.95F, .lean = 0.3F}, .seed = 1U},
+    .ground = {.foliation = {.laminae = {.thickness = 0.02F, .variation = 0.9F, .correlation = 0.3F, .extent = 25.0F, .pinching = 1.1F, .gradation = 0.5F, .doublings = 5U}, .inclination = 1.27F,
+        .azimuth = 0.6208F}, .grading = {.contrast = 0.5F, .coherence = 0.3F}, .matrix = {.color = {0.66F, 0.57F, 0.47F}, .free_path = {0.0024F, 0.0018F, 0.0011F}, .scattering = 1.0F,
+        .roughness = 0.02F, .ior = 1.6F}, .impurity = {.color = {0.55F, 0.35F, 0.15F}, .free_path = {0.001F, 6.0e-4F, 3.0e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}, .share = 0.2F,
+        .clouding = 1.1F, .cloud = 0.6F, .stretch = 1.6F, .variety = 0.5F, .straining = 0.5F, .clarity = 0.01F, .grain = {.size = 0.0006F, .elongation = 1.0F, .shade = 0.02F, .polish = 0.03F},
+        .seed = 2U},
+    .veins = {{.fractures = {.filling = {.body = {.color = {0.42F, 0.23F, 0.07F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+        .core = {.color = {0.6F, 0.42F, 0.2F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+        .margin = {.color = {0.2F, 0.1F, 0.03F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.7F, .core_share = 0.35F, .band = 0.002F, .banding = 0.8F, .batter = 1.0F, .feathering = 1.4F,
+        .asymmetry = 0.9F, .fade = 0.03F, .bead = 0.008F, .beading = 0.8F},
+                .walls = {.amplitude = 0.025F, .reach = 0.2F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.45F, .along = 1.1F, .down = 0.935F, .attitude = {.strike = -0.9F, .lean = 0.3F},
+                    .divisions = 3U, .division = 0.85F, .turn = 0.4F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.5F, .aperture = 0.012F, .aperture_spread = 0.9F,
+                    .zone = 0.7F, .zoning = 0.8F, .bias = 0.6F, .seed = 11U}, .carried = 1U},
+        {.fractures = {.filling = {.body = {.color = {0.4F, 0.22F, 0.065F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .core = {.color = {0.62F, 0.44F, 0.2F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .margin = {.color = {0.16F, 0.08F, 0.025F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.95F, .core_share = 0.4F, .band = 0.002F, .banding = 0.9F, .margin_width = 0.002F,
+            .margin_spread = 0.7F, .alteration = {0.85F, 0.7F, 0.5F}, .alteration_strength = 0.6F, .alteration_reach = 0.03F, .alteration_spread = 0.6F, .batter = 0.5F, .feathering = 1.4F,
+            .asymmetry = 0.8F, .fade = 0.06F, .bead = 0.006F, .beading = 0.9F},
+                .walls = {.amplitude = 0.035F, .reach = 0.25F, .hurst = 0.8F, .ductility = 0.3F}, .across = 1.0F, .along = 2.6F, .down = 2.21F, .attitude = {.strike = -0.95F, .lean = 0.25F},
+                    .divisions = 2U, .division = 0.6F, .turn = 0.3F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.75F, .aperture = 0.05F, .aperture_spread = 0.6F,
+                    .zone = 0.9F, .zoning = 0.4F, .bias = 0.7F, .rounding = 0.06F, .seed = 5U}, .carried = 1U, .grain = {.size = 0.002F, .elongation = 1.0F, .shade = 0.14F, .polish = 0.1F}},
+        {.fractures = {.filling = {.body = {.color = {0.24F, 0.2F, 0.16F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .core = {.color = {0.8F, 0.78F, 0.74F}, .free_path = {4.6e-4F, 3.8e-4F, 3.3e-4F}, .scattering = 1.0F, .ior = 1.6F},
+            .margin = {.color = {0.1F, 0.08F, 0.06F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 1.0F, .core_share = 0.6F, .band = 0.006F, .banding = 1.3F, .margin_width = 0.002F,
+            .margin_spread = 0.6F, .alteration = {0.95F, 0.95F, 0.95F}, .alteration_strength = 0.5F, .alteration_reach = 0.02F, .alteration_spread = 0.5F, .batter = 0.1F, .feathering = 0.3F,
+            .bead = 0.1F, .beading = 0.4F},
+                .walls = {.amplitude = 0.05F, .reach = 0.35F, .hurst = 0.85F, .ductility = 0.9F}, .across = 1.7F, .along = 3.0F, .down = 2.55F, .attitude = {.strike = -0.75F, .lean = 0.25F},
+                    .sheets = 1U, .ratio = 0.55F, .turn = 0.2F, .spread = 0.9F, .bend = 0.1F, .scaling = 0.6F, .taper = 0.35F, .branches = 1U, .branch_angle = 0.3F, .branch_length = 0.4F,
+                    .share = 0.8F, .aperture = 0.055F, .aperture_spread = 0.4F, .zone = 1.0F, .zoning = 0.2F, .seed = 25U}}},
+    .finish = {.roughness = 0.05F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F}
 };
 
 // --- [BLACK]
 
 PRESET material_veined material_veined_nero_marquina = {
-    POLISHED,
-    .ground = {FOLIATED(0.2F, 0.01F, 0.3F), .matrix = DENSE(0.016F, 0.016F, 0.017F), .impurity = DENSE(0.12F, 0.12F, 0.12F), .share = 0.12F, CLOUDY(1.2F, 0.10F, 1.3F), .grain = {.size = 0.0012F, .elongation = 1.0F, .shade = 0.12F, .polish = 0.05F}, .seed = 2U},
-    .flecks = {{.body = CLOUDED(0.5F, 0.49F, 0.47F), .share = 0.05F, .size = 0.030F, .least = 0.3F, .levels = 3U, .elongation = 0.5F, .shell = 0.35F, .raggedness = 0.25F, .hurst = 0.7F, .ductility = 0.7F, .grading = 0.08F, .opacity = 0.8F, .seed = 4U},
-        {.body = CLOUDED(0.24F, 0.24F, 0.24F), .share = 0.10F, .size = 0.012F, .least = 0.3F, .levels = 3U, .elongation = 0.35F, .shell = 1.0F, .raggedness = 0.5F, .hurst = 0.7F, .ductility = 0.7F, .grading = 0.3F, .opacity = 0.55F, .seed = 3U}},
-    .veins = {{.fractures = {LINED(CLOUDED(0.3F, 0.3F, 0.31F), DENSE(0.1F, 0.1F, 0.1F), 0.8F, BANDED(0.001F, 0.7F), .batter = 0.6F),
-                  BRITTLE(0.012F, 0.15F), STRIKING(0.10F, 0.8F, 1.45F, 0.2F), CROSSING(3U, 0.25F), OPENED(0.2F, 0.0012F, 0.8F), ZONED(0.5F, 0.5F), .seed = 5U}},
-        {.fractures = {LINED(CLOUDED(0.42F, 0.42F, 0.43F), DENSE(0.12F, 0.12F, 0.12F), 0.9F, BANDED(0.001F, 0.6F), .batter = 0.5F),
-            BRITTLE(0.012F, 0.3F), STRIKING(0.14F, 1.2F, 0.2F, 0.2F), CROSSING(3U, 0.2F), OPENED(0.25F, 0.002F, 0.9F), ZONED(0.6F, 0.6F), .slip = 1.0F, .seed = 25U}},
-        {.fractures = {CORED(CALCITE(0.7F, 0.7F, 0.69F), CALCITE(0.84F, 0.84F, 0.83F), CLOUDED(0.3F, 0.3F, 0.3F), 1.0F, 0.5F, BANDED(0.002F, 0.7F), .batter = 0.3F, .feathering = 0.5F),
-            BRITTLE(0.035F, 0.25F), STRIKING(1.6F, 2.2F, 0.45F, 0.25F), DIVIDED(9U, 0.55F), OPENED(0.17F, 0.018F, 0.8F), ZONED(0.7F, 0.6F), .bias = 0.3F, .rounding = 0.02F, .seed = 45U}, .grain = {.size = 0.002F, .elongation = 1.0F, .shade = 0.12F, .polish = 0.08F}}}
+    .slabs = {.kerf = 0.024F},
+    .ground = {.foliation = {.laminae = {.thickness = 0.01F, .variation = 0.9F, .correlation = 0.3F, .extent = 25.0F, .pinching = 1.1F, .gradation = 0.5F, .doublings = 5U}, .inclination = 1.27F,
+        .azimuth = 1.7708F}, .grading = {.contrast = 0.2F, .coherence = 0.3F}, .matrix = {.color = {0.016F, 0.016F, 0.017F}, .roughness = 0.03F, .ior = 1.57F},
+        .impurity = {.color = {0.09F, 0.09F, 0.092F}, .roughness = 0.03F, .ior = 1.57F}, .share = 0.12F, .clouding = 0.7F, .cloud = 0.35F, .stretch = 1.3F,
+        .grain = {.size = 0.0012F, .elongation = 1.0F, .shade = 0.15F, .polish = 0.05F}, .seed = 2U},
+    .flecks = {{.body = {.color = {0.42F, 0.415F, 0.4F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}, .share = 0.075F, .size = 0.045F,
+        .least = 0.3F, .levels = 3U, .elongation = 0.6F, .shell = 0.4F, .raggedness = 0.3F, .hurst = 0.7F, .ductility = 0.7F, .grading = 0.12F, .opacity = 0.8F, .seed = 4U},
+        {.body = {.color = {0.045F, 0.045F, 0.046F}, .roughness = 0.03F, .ior = 1.57F}, .share = 0.35F, .size = 0.03F, .least = 0.3F, .levels = 3U, .elongation = 0.5F, .shell = 0.7F,
+            .raggedness = 0.5F, .hurst = 0.7F, .ductility = 0.7F, .grading = 0.35F, .opacity = 0.75F, .seed = 3U}},
+    .veins = {{.fractures = {.filling = {.body = {.color = {0.36F, 0.36F, 0.365F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+        .margin = {.color = {0.06F, 0.06F, 0.06F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.85F, .batter = 0.6F, .bead = 0.02F, .beading = 0.6F},
+                .walls = {.amplitude = 0.006F, .reach = 0.12F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.035F, .along = 0.3F, .down = 0.255F, .attitude = {.strike = -1.48F, .lean = 0.2F},
+                    .sheets = 2U, .ratio = 0.55F, .turn = 0.17F, .spread = 0.9F, .bend = 0.1F, .scaling = 0.6F, .taper = 0.35F, .branches = 1U, .branch_angle = 0.3F, .branch_length = 0.4F,
+                    .share = 0.6F, .aperture = 0.0014F, .aperture_spread = 0.6F, .zone = 0.4F, .zoning = 0.4F, .seed = 5U}},
+        {.fractures = {.filling = {.body = {.color = {0.46F, 0.46F, 0.465F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .margin = {.color = {0.06F, 0.06F, 0.06F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.9F, .batter = 0.6F, .bead = 0.02F, .beading = 0.6F},
+                .walls = {.amplitude = 0.006F, .reach = 0.15F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.05F, .along = 0.4F, .down = 0.34F, .attitude = {.strike = -0.35F, .lean = 0.2F},
+                    .sheets = 2U, .ratio = 0.55F, .turn = 0.17F, .spread = 0.9F, .bend = 0.1F, .scaling = 0.6F, .taper = 0.35F, .branches = 1U, .branch_angle = 0.3F, .branch_length = 0.4F,
+                    .share = 0.62F, .aperture = 0.002F, .aperture_spread = 0.7F, .zone = 0.4F, .zoning = 0.4F, .slip = 1.0F, .seed = 25U}},
+        {.fractures = {.filling = {.body = {.color = {0.4F, 0.165F, 0.05F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .margin = {.color = {0.4F, 0.165F, 0.05F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}, .opacity = 0.8F, .batter = 0.6F, .bead = 0.01F,
+            .beading = 0.8F},
+                .walls = {.amplitude = 0.008F, .reach = 0.15F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.4F, .along = 0.6F, .down = 0.51F, .attitude = {.strike = -0.75F, .lean = 0.2F},
+                    .sheets = 1U, .ratio = 0.55F, .turn = 0.3F, .spread = 0.9F, .bend = 0.1F, .scaling = 0.6F, .taper = 0.35F, .branches = 1U, .branch_angle = 0.3F, .branch_length = 0.4F,
+                    .share = 0.35F, .aperture = 0.001F, .aperture_spread = 0.7F, .zone = 0.6F, .zoning = 0.8F, .seed = 35U}},
+        {.fractures = {.filling = {.body = {.color = {0.55F, 0.55F, 0.55F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .core = {.color = {0.8F, 0.8F, 0.79F}, .free_path = {4.6e-4F, 3.8e-4F, 3.3e-4F}, .scattering = 1.0F, .ior = 1.6F},
+            .margin = {.color = {0.3F, 0.3F, 0.3F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}, .opacity = 1.0F, .core_share = 0.75F,
+            .band = 0.002F, .banding = 0.5F, .batter = 0.3F, .feathering = 0.3F, .bead = 0.012F, .beading = 0.35F},
+                .walls = {.amplitude = 0.012F, .reach = 0.2F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.55F, .along = 2.0F, .down = 1.7F, .attitude = {.lean = 0.25F}, .sheets = 1U,
+                    .ratio = 0.55F, .turn = 0.4F, .spread = 0.9F, .bend = 0.1F, .scaling = 0.6F, .taper = 0.35F, .branches = 1U, .branch_angle = 0.3F, .branch_length = 0.4F, .share = 0.85F,
+                    .aperture = 0.012F, .aperture_spread = 0.5F, .zone = 0.7F, .zoning = 0.3F, .slip = 1.0F, .seed = 45U},
+                    .grain = {.size = 0.002F, .elongation = 1.0F, .shade = 0.12F, .polish = 0.08F}}},
+    .finish = {.roughness = 0.05F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F}
 };
 
 PRESET material_veined material_veined_nero_saint_laurent = {
-    POLISHED,
-    .ground = {FOLIATED(0.4F, 0.01F, 0.3F), .matrix = DENSE(0.026F, 0.026F, 0.031F), .impurity = DENSE(0.06F, 0.05F, 0.048F), .share = 0.15F, CLOUDY(1.0F, 0.5F, 1.5F), .grain = {.size = 0.0006F, .elongation = 1.0F, .shade = 0.05F, .polish = 0.05F}, .seed = 3U},
-    .veins = {{.fractures = {LIMONITE(0.66F, 0.38F, 0.15F, 0.35F, BANDED(0.001F, 0.9F), SEAMED(0.0006F, 0.95F), .batter = 0.4F, .feathering = 0.3F),
-                  BRITTLE(0.02F, 0.3F), STRIKING(0.22F, 1.2F, 2.3F, 0.2F), CROSSING(3U, 0.35F), OPENED(0.36F, 0.0035F, 0.7F), ZONED(0.6F, 0.4F), .seed = 11U}},
-        {.fractures = {LIMONITE(0.66F, 0.38F, 0.15F, 0.35F, BANDED(0.001F, 0.9F), SEAMED(0.0006F, 0.95F), .batter = 0.4F, .feathering = 0.3F),
-            BRITTLE(0.02F, 0.35F), STRIKING(0.28F, 1.6F, 0.6F, 0.2F), CROSSING(3U, 0.35F), OPENED(0.49F, 0.0045F, 0.7F), ZONED(0.6F, 0.4F), .seed = 21U}},
-        {.fractures = {LIMONITE(0.72F, 0.44F, 0.2F, 0.4F, BANDED(0.0018F, 1.1F), SEAMED(0.001F, 1.1F), .batter = 0.3F, .feathering = 1.0F),
-            BRITTLE(0.04F, 0.35F), STRIKING(1.0F, 2.4F, 2.35F, 0.2F), DIVIDED(8U, 0.45F), OPENED(0.55F, 0.024F, 0.8F), ZONED(0.6F, 0.6F), .bias = 0.4F, .rounding = 0.04F, .seed = 31U}, .grain = {.size = 0.002F, .elongation = 1.0F, .shade = 0.12F, .polish = 0.08F}}}
+    .slabs = {.kerf = 0.024F},
+    .ground = {.foliation = {.laminae = {.thickness = 0.01F, .variation = 0.9F, .correlation = 0.3F, .extent = 25.0F, .pinching = 1.1F, .gradation = 0.5F, .doublings = 5U}, .inclination = 1.27F,
+        .azimuth = 1.9708F}, .grading = {.contrast = 0.2F, .coherence = 0.3F}, .matrix = {.color = {0.027F, 0.027F, 0.033F}, .roughness = 0.03F, .ior = 1.57F},
+        .impurity = {.color = {0.075F, 0.064F, 0.06F}, .roughness = 0.03F, .ior = 1.57F}, .share = 0.22F, .clouding = 1.0F, .cloud = 0.15F, .stretch = 1.5F,
+        .grain = {.size = 0.0006F, .elongation = 1.0F, .shade = 0.05F, .polish = 0.05F}, .seed = 3U},
+    .veins = {{.fractures = {.filling = {.body = {.color = {0.2F, 0.085F, 0.035F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+        .core = {.color = {0.4F, 0.165F, 0.05F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+        .margin = {.color = {0.05F, 0.022F, 0.012F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.75F, .core_share = 0.45F, .band = 0.004F, .banding = 1.0F, .batter = 1.0F, .feathering = 1.2F,
+        .asymmetry = 0.8F, .fade = 0.03F, .bead = 0.004F, .beading = 0.8F},
+                .walls = {.amplitude = 0.03F, .reach = 0.12F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.75F, .along = 0.8F, .down = 0.68F, .attitude = {.strike = -0.65F, .lean = 0.3F},
+                    .sheets = 1U, .ratio = 0.55F, .turn = 0.2F, .spread = 0.9F, .bend = 0.1F, .scaling = 0.6F, .taper = 0.35F, .branches = 1U, .branch_angle = 0.3F, .branch_length = 0.4F,
+                    .share = 0.6F, .aperture = 0.05F, .aperture_spread = 0.7F, .zone = 0.8F, .zoning = 0.5F, .seed = 41U}},
+        {.fractures = {.filling = {.body = {.color = {0.4F, 0.165F, 0.05F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .core = {.color = {0.7F, 0.42F, 0.18F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .margin = {.color = {0.05F, 0.022F, 0.012F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 1.0F, .core_share = 0.4F, .band = 0.001F, .banding = 0.5F, .margin_width = 0.0005F,
+            .margin_spread = 0.5F, .batter = 0.4F, .feathering = 0.2F, .bead = 0.01F, .beading = 0.8F},
+                .walls = {.amplitude = 0.018F, .reach = 0.25F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.6F, .along = 1.2F, .down = 1.02F, .attitude = {.strike = 0.82F, .lean = 0.2F},
+                    .divisions = 5U, .division = 0.95F, .turn = 0.3F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.8F, .aperture = 0.0045F, .aperture_spread = 0.7F,
+                    .zone = 0.6F, .zoning = 0.3F, .seed = 11U}},
+        {.fractures = {.filling = {.body = {.color = {0.4F, 0.165F, 0.05F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .core = {.color = {0.7F, 0.42F, 0.18F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .margin = {.color = {0.05F, 0.022F, 0.012F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 1.0F, .core_share = 0.4F, .band = 0.001F, .banding = 0.5F, .margin_width = 0.0005F,
+            .margin_spread = 0.5F, .batter = 0.4F, .feathering = 0.2F, .bead = 0.01F, .beading = 0.8F},
+                .walls = {.amplitude = 0.018F, .reach = 0.25F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.55F, .along = 1.1F, .down = 0.935F, .attitude = {.strike = -0.75F, .lean = 0.2F},
+                    .divisions = 5U, .division = 0.95F, .turn = 0.35F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.8F, .aperture = 0.0045F, .aperture_spread = 0.7F,
+                    .zone = 0.6F, .zoning = 0.3F, .seed = 21U}},
+        {.fractures = {.filling = {.body = {.color = {0.4F, 0.165F, 0.05F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .core = {.color = {0.7F, 0.42F, 0.18F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .margin = {.color = {0.05F, 0.022F, 0.012F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 1.0F, .core_share = 0.4F, .band = 0.001F, .banding = 0.5F, .margin_width = 0.0005F,
+            .margin_spread = 0.5F, .batter = 0.4F, .feathering = 0.2F, .bead = 0.01F, .beading = 0.8F},
+                .walls = {.amplitude = 0.012F, .reach = 0.2F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.35F, .along = 0.6F, .down = 0.51F, .attitude = {.strike = 1.57F, .lean = 0.2F},
+                    .sheets = 1U, .ratio = 0.55F, .turn = 0.17F, .spread = 0.9F, .bend = 0.1F, .scaling = 0.6F, .taper = 0.35F, .branches = 1U, .branch_angle = 0.3F, .branch_length = 0.4F,
+                    .share = 0.5F, .aperture = 0.0014F, .aperture_spread = 0.5F, .zone = 0.6F, .zoning = 0.3F, .seed = 51U}},
+        {.fractures = {.filling = {.body = {.color = {0.4F, 0.165F, 0.05F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .core = {.color = {0.74F, 0.48F, 0.24F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .margin = {.color = {0.05F, 0.022F, 0.012F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 1.0F, .core_share = 0.45F, .band = 0.0018F, .banding = 0.7F, .margin_width = 0.001F,
+            .margin_spread = 0.5F, .batter = 0.3F, .feathering = 0.5F, .asymmetry = 0.3F, .fade = 0.004F, .bead = 0.004F, .beading = 0.7F},
+                .walls = {.amplitude = 0.03F, .reach = 0.35F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.6F, .along = 3.2F, .down = 2.72F, .attitude = {.strike = -0.95F, .lean = 0.2F},
+                    .sheets = 1U, .ratio = 0.55F, .turn = 0.2F, .spread = 0.9F, .bend = 0.1F, .scaling = 0.6F, .taper = 0.35F, .branches = 1U, .branch_angle = 0.3F, .branch_length = 0.4F,
+                    .share = 0.85F, .aperture = 0.015F, .aperture_spread = 0.6F, .zone = 0.6F, .zoning = 0.3F, .seed = 31U},
+                    .grain = {.size = 0.002F, .elongation = 1.0F, .shade = 0.12F, .polish = 0.08F}}},
+    .finish = {.roughness = 0.05F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F}
 };
 
 PRESET material_veined material_veined_portoro = {
-    POLISHED, FLOWED(0.1F, 0.03F, 0.8F, 0.9F, 0.25F, 1.0F),
-    .ground = {FOLIATED(0.1F, 0.01F, 1.2F), .matrix = DENSE(0.0045F, 0.0055F, 0.0075F), .impurity = DENSE(0.035F, 0.036F, 0.036F), .share = 0.12F, CLOUDY(1.2F, 0.3F, 3.0F), .variety = 0.5F, .grain = {.size = 0.0006F, .elongation = 1.0F, .shade = 0.05F, .polish = 0.05F}, .seed = 3U},
-    .veins = {{.fractures = {CORED(STAINED(0.42F, 0.24F, 0.09F), CALCITE(0.42F, 0.38F, 0.34F), STAINED(0.34F, 0.2F, 0.08F), 1.0F, 0.6F, BANDED(0.003F, 0.7F), SEAMED(0.0012F, 0.95F), .batter = 0.2F, .feathering = 0.5F),
-                  DUCTILE(0.025F, 0.14F), STRIKING(0.2F, 0.42F, 0.1F, 0.2F), DIVIDED(8U, 0.4F), OPENED(0.55F, 0.022F, 0.9F), ZONED(0.5F, 1.4F), .bias = 0.4F, .healing = 0.5F, .rounding = 0.16F, .seed = 5U}, .carried = 1U, .grain = {.size = 0.002F, .elongation = 1.0F, .shade = 0.12F, .polish = 0.08F}},
-        {.fractures = {LINED(CALCITE(0.5F, 0.5F, 0.48F), DENSE(0.15F, 0.15F, 0.15F), 0.9F, BANDED(0.001F, 0.5F), .batter = 0.5F),
-            BRITTLE(0.012F, 0.2F), STRIKING(0.4F, 1.6F, 1.35F, 0.2F), CROSSING(2U, 0.3F), OPENED(0.25F, 0.0022F, 0.7F), ZONED(0.6F, 0.6F), .seed = 9U}}}
+    .slabs = {.kerf = 0.024F}, .flow = {.folds = {{.amplitude = 0.02F, .wavelength = 0.8F, .hinge = 1.2F, .persistence = 0.8F, .roughness = 0.35F, .octaves = 2U}},
+        .shear = {.spacing = 0.9F, .width = 0.25F, .spread = 0.4F, .strain = 0.5F, .scatter = 0.8F}, .attitude = {.lean = 0.3F}, .seed = 1U},
+    .ground = {.foliation = {.laminae = {.thickness = 0.01F, .variation = 0.9F, .correlation = 0.3F, .extent = 25.0F, .pinching = 1.1F, .gradation = 0.5F, .doublings = 5U}, .inclination = 1.27F,
+        .azimuth = 1.5708F}, .grading = {.contrast = 0.6F, .coherence = 0.3F}, .matrix = {.color = {0.004F, 0.006F, 0.008F}, .roughness = 0.03F, .ior = 1.57F},
+        .impurity = {.color = {0.045F, 0.04F, 0.036F}, .roughness = 0.03F, .ior = 1.57F}, .share = 0.2F, .clouding = 0.8F, .cloud = 0.08F, .stretch = 1.5F, .variety = 0.5F,
+        .grain = {.size = 0.0006F, .elongation = 1.0F, .shade = 0.05F, .polish = 0.05F}, .seed = 3U},
+    .veins = {{.fractures = {.filling = {.body = {.color = {0.48F, 0.24F, 0.075F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+        .core = {.color = {0.42F, 0.38F, 0.34F}, .free_path = {4.6e-4F, 3.8e-4F, 3.3e-4F}, .scattering = 1.0F, .ior = 1.6F},
+        .margin = {.color = {0.42F, 0.25F, 0.08F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}, .opacity = 1.0F, .core_share = 0.55F,
+        .band = 0.004F, .banding = 0.7F, .margin_width = 0.0014F, .margin_spread = 0.5F, .batter = 0.2F, .feathering = 0.4F, .bead = 0.03F, .beading = 0.5F},
+                .walls = {.amplitude = 0.014F, .reach = 0.1F, .hurst = 0.85F, .ductility = 0.9F}, .across = 0.2F, .along = 0.42F, .down = 0.357F, .attitude = {.lean = 0.2F}, .divisions = 2U,
+                    .division = 0.75F, .turn = 0.3F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.72F, .aperture = 0.011F, .aperture_spread = 1.0F, .zone = 0.45F,
+                    .zoning = 1.5F, .bias = 0.4F, .healing = 0.7F, .rounding = 0.24F, .seed = 5U}, .carried = 1U, .grain = {.size = 0.002F, .elongation = 1.0F, .shade = 0.12F, .polish = 0.08F}},
+        {.fractures = {.filling = {.body = {.color = {0.07F, 0.07F, 0.07F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .margin = {.color = {0.03F, 0.03F, 0.03F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.7F, .batter = 0.8F},
+                .walls = {.amplitude = 0.01F, .reach = 0.2F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.16F, .along = 0.7F, .down = 0.595F, .attitude = {.strike = -0.1F, .lean = 0.2F},
+                    .sheets = 1U, .ratio = 0.55F, .turn = 0.5F, .spread = 0.9F, .bend = 0.1F, .scaling = 0.6F, .taper = 0.35F, .branches = 1U, .branch_angle = 0.3F, .branch_length = 0.4F,
+                    .share = 0.55F, .aperture = 0.0012F, .aperture_spread = 0.4F, .zone = 0.6F, .zoning = 0.4F, .seed = 19U}},
+        {.fractures = {.filling = {.body = {.color = {0.5F, 0.5F, 0.48F}, .free_path = {4.6e-4F, 3.8e-4F, 3.3e-4F}, .scattering = 1.0F, .ior = 1.6F},
+            .margin = {.color = {0.15F, 0.15F, 0.15F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.95F, .batter = 0.4F, .feathering = 0.3F, .bead = 0.02F, .beading = 0.5F},
+                .walls = {.amplitude = 0.012F, .reach = 0.15F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.42F, .along = 1.5F, .down = 1.275F, .attitude = {.strike = -1.27F, .lean = 0.2F},
+                    .sheets = 1U, .ratio = 0.55F, .turn = 0.13F, .spread = 0.9F, .bend = 0.1F, .scaling = 0.6F, .taper = 0.35F, .branches = 1U, .branch_angle = 0.3F, .branch_length = 0.4F,
+                    .share = 0.6F, .aperture = 0.005F, .aperture_spread = 0.6F, .zone = 0.6F, .zoning = 0.3F, .slip = 1.0F, .seed = 9U}}},
+    .finish = {.roughness = 0.05F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F}
+};
+
+PRESET material_veined material_veined_belvedere = {
+    .slabs = {.kerf = 0.024F},
+    .ground = {.foliation = {.laminae = {.thickness = 0.008F, .variation = 0.9F, .correlation = 0.3F, .extent = 25.0F, .pinching = 1.1F, .gradation = 0.5F, .doublings = 5U}, .inclination = 1.27F,
+        .azimuth = 1.4708F}, .grading = {.contrast = 0.6F, .coherence = 0.3F}, .matrix = {.color = {0.0025F, 0.0025F, 0.0025F}, .roughness = 0.03F, .ior = 1.57F},
+        .impurity = {.color = {0.06F, 0.062F, 0.055F}, .roughness = 0.03F, .ior = 1.57F}, .share = 0.2F, .clouding = 1.5F, .cloud = 0.14F, .stretch = 2.2F,
+        .grain = {.size = 0.0006F, .elongation = 1.0F, .shade = 0.05F, .polish = 0.05F}, .seed = 2U},
+    .veins = {{.fractures = {.filling = {.body = {.color = {0.1F, 0.1F, 0.088F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+        .core = {.color = {0.2F, 0.2F, 0.18F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+        .margin = {.color = {0.03F, 0.03F, 0.027F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.75F, .core_share = 0.45F, .band = 0.002F, .banding = 0.8F, .batter = 0.8F, .feathering = 1.6F,
+        .bead = 0.02F, .beading = 1.0F},
+                .walls = {.amplitude = 0.03F, .reach = 0.1F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.16F, .along = 0.42F, .down = 0.357F, .attitude = {.strike = -0.12F, .lean = 0.25F},
+                    .divisions = 4U, .division = 0.9F, .turn = 0.6F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.5F, .aperture = 0.009F, .aperture_spread = 1.0F,
+                    .zone = 0.35F, .zoning = 1.2F, .bias = 0.6F, .rounding = 0.05F, .seed = 5U}}},
+    .finish = {.roughness = 0.05F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F}
+};
+
+PRESET material_veined material_veined_grigio_carnico = {
+    .slabs = {.kerf = 0.024F},
+    .ground = {.foliation = {.laminae = {.thickness = 0.008F, .variation = 0.9F, .correlation = 0.3F, .extent = 25.0F, .pinching = 1.1F, .gradation = 0.5F, .doublings = 5U}, .inclination = 1.27F,
+        .azimuth = 1.8708F}, .grading = {.contrast = 0.4F, .coherence = 0.3F}, .matrix = {.color = {0.02F, 0.021F, 0.02F}, .roughness = 0.03F, .ior = 1.57F},
+        .impurity = {.color = {0.12F, 0.125F, 0.12F}, .roughness = 0.03F, .ior = 1.57F}, .share = 0.2F, .clouding = 1.2F, .cloud = 0.06F, .stretch = 1.3F,
+        .grain = {.size = 0.0008F, .elongation = 1.0F, .shade = 0.1F, .polish = 0.05F}, .seed = 2U},
+    .veins = {{.fractures = {.filling = {.body = {.color = {0.2F, 0.215F, 0.2F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+        .margin = {.color = {0.07F, 0.075F, 0.07F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.7F, .batter = 0.8F, .bead = 0.008F, .beading = 1.0F},
+                .walls = {.amplitude = 0.012F, .reach = 0.04F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.06F, .along = 0.1F, .down = 0.085F, .attitude = {.strike = 0.3F, .lean = 0.25F},
+                    .divisions = 4U, .division = 0.9F, .turn = 0.9F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.5F, .aperture = 0.0014F, .aperture_spread = 0.9F,
+                    .zone = 0.2F, .zoning = 1.4F, .seed = 7U}},
+        {.fractures = {.filling = {.body = {.color = {0.3F, 0.37F, 0.34F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .core = {.color = {0.5F, 0.6F, 0.56F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .margin = {.color = {0.08F, 0.095F, 0.088F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.95F, .core_share = 0.5F, .band = 0.001F, .banding = 0.7F, .batter = 0.5F, .feathering = 0.7F,
+            .bead = 0.01F, .beading = 0.8F},
+                .walls = {.amplitude = 0.03F, .reach = 0.07F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.32F, .along = 0.5F, .down = 0.425F, .attitude = {.strike = -0.6F, .lean = 0.25F},
+                    .divisions = 4U, .division = 0.9F, .turn = 1.0F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.55F, .aperture = 0.0045F, .aperture_spread = 0.8F,
+                    .zone = 0.4F, .zoning = 0.9F, .rounding = 0.04F, .seed = 5U}}},
+    .finish = {.roughness = 0.05F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F}
 };
 
 // --- [COLORED]
@@ -371,7 +705,7 @@ PRESET material_veined material_veined_crema_marfil = {
     .slabs = {.kerf = 0.024F},
     .ground = {.matrix = {.color = {0.68F, 0.58F, 0.445F}, .free_path = {3.0e-4F, 2.4e-4F, 1.7e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.58F},
         .impurity = {.color = {0.5F, 0.39F, 0.265F}, .free_path = {1.5e-4F, 1.2e-4F, 8.0e-5F}, .scattering = 1.0F, .roughness = 0.04F, .ior = 1.58F},
-        .share = 0.2F, .clouding = 0.9F, .cloud = 0.12F, .stretch = 1.4F, .clarity = 0.0015F, .grain = {.size = 0.0003F, .elongation = 1.0F, .shade = 0.04F, .polish = 0.03F}, .seed = 6U},
+        .share = 0.2F, .clouding = 0.9F, .cloud = 0.12F, .stretch = 1.4F, .variety = 0.35F, .clarity = 0.0015F, .grain = {.size = 0.0003F, .elongation = 1.0F, .shade = 0.04F, .polish = 0.03F}, .seed = 6U},
     .flecks = {{.body = {.color = {0.76F, 0.68F, 0.55F}, .free_path = {4.0e-4F, 3.2e-4F, 2.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
         .share = 0.09F, .size = 0.012F, .least = 0.2F, .levels = 4U, .elongation = 0.5F, .shell = 0.6F, .raggedness = 0.5F, .hurst = 0.6F, .ductility = 0.6F, .grading = 0.25F, .opacity = 0.6F, .seed = 7U}},
     .veins = {{.fractures = {
@@ -382,75 +716,227 @@ PRESET material_veined material_veined_crema_marfil = {
              .filling = {.body = {.color = {0.8F, 0.75F, 0.66F}, .free_path = {4.6e-4F, 3.8e-4F, 3.3e-4F}, .scattering = 1.0F, .ior = 1.6F}, .opacity = 0.9F, .batter = 0.4F},
              .walls = {.amplitude = 0.012F, .reach = 0.2F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.35F, .along = 1.2F, .down = 1.0F, .attitude = {.strike = 1.9F, .lean = 0.2F}, .turn = 0.4F, .spread = 0.9F, .bend = 0.15F, .share = 0.2F, .aperture = 0.0014F, .aperture_spread = 0.8F,
              .scaling = 0.6F, .zone = 0.6F, .zoning = 0.6F, .sheets = 2U, .ratio = 0.55F, .taper = 0.5F, .step = 0.004F, .segment = 0.15F, .seed = 14U}}},
-    .finish = {.roughness = 0.08F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F}
+    .finish = {.roughness = 0.05F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F}
 };
 
 PRESET material_veined material_veined_emperador = {
-    POLISHED,
-    .ground = {FOLIATED(0.5F, 0.01F, 0.3F), .matrix = DENSE(0.032F, 0.021F, 0.013F), .impurity = DENSE(0.13F, 0.085F, 0.05F), .share = 0.16F, CLOUDY(1.35F, 0.25F, 1.2F), .variety = 0.45F, .grain = {.size = 0.001F, .elongation = 1.0F, .shade = 0.1F, .polish = 0.05F}, .seed = 3U},
-    .veins = {{.fractures = {LINED(CLOUDED(0.2F, 0.14F, 0.08F), DENSE(0.09F, 0.055F, 0.03F), 0.8F, BANDED(0.001F, 0.7F), .batter = 0.6F),
-                  BRITTLE(0.01F, 0.1F), STRIKING(0.10F, 0.5F, 0.7F, 0.2F), CROSSING(3U, 0.45F), OPENED(0.25F, 0.0014F, 0.8F), ZONED(0.4F, 0.9F), .seed = 5U}},
-        {.fractures = {LINED(CLOUDED(0.36F, 0.29F, 0.2F), DENSE(0.14F, 0.09F, 0.05F), 0.9F, BANDED(0.001F, 0.6F), .batter = 0.4F),
-            BRITTLE(0.012F, 0.25F), STRIKING(0.2F, 1.0F, 2.4F, 0.2F), CROSSING(3U, 0.4F), OPENED(0.3F, 0.0028F, 0.8F), ZONED(0.6F, 0.6F), .slip = 1.0F, .seed = 21U}},
-        {.fractures = {CORED(CLOUDED(0.42F, 0.35F, 0.26F), CALCITE(0.62F, 0.56F, 0.48F), DENSE(0.18F, 0.12F, 0.07F), 0.95F, 0.5F, BANDED(0.0025F, 0.8F), .batter = 0.2F, .feathering = 0.7F),
-            BRITTLE(0.04F, 0.2F), STRIKING(0.8F, 1.3F, 0.5F, 0.2F), DIVIDED(11U, 0.7F), OPENED(0.32F, 0.03F, 0.9F), ZONED(0.6F, 1.8F), .rounding = 0.1F, .rotation = 0.2F, .seed = 33U}, .grain = {.size = 0.002F, .elongation = 1.0F, .shade = 0.12F, .polish = 0.08F}}}
+    .slabs = {.kerf = 0.024F},
+    .ground = {.foliation = {.laminae = {.thickness = 0.01F, .variation = 0.9F, .correlation = 0.3F, .extent = 25.0F, .pinching = 1.1F, .gradation = 0.5F, .doublings = 5U}, .inclination = 1.27F,
+        .azimuth = 2.0708F}, .grading = {.contrast = 0.2F, .coherence = 0.3F}, .matrix = {.color = {0.028F, 0.017F, 0.0095F}, .roughness = 0.03F, .ior = 1.57F},
+        .impurity = {.color = {0.12F, 0.076F, 0.042F}, .roughness = 0.03F, .ior = 1.57F}, .share = 0.24F, .clouding = 1.1F, .cloud = 0.35F, .stretch = 1.2F, .variety = 0.6F,
+        .grain = {.size = 0.001F, .elongation = 1.0F, .shade = 0.12F, .polish = 0.05F}, .seed = 3U},
+    .flecks = {{.body = {.color = {0.2F, 0.14F, 0.085F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}, .share = 0.012F, .size = 0.006F,
+        .least = 0.5F, .levels = 1U, .elongation = 0.8F, .shell = 1.0F, .raggedness = 0.3F, .hurst = 0.7F, .ductility = 0.7F, .grading = 0.5F, .opacity = 0.7F, .seed = 4U}},
+    .veins = {{.fractures = {.filling = {.body = {.color = {0.36F, 0.26F, 0.14F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+        .core = {.color = {0.55F, 0.45F, 0.32F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+        .margin = {.color = {0.11F, 0.065F, 0.03F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.95F, .core_share = 0.4F, .band = 0.002F, .banding = 0.8F, .batter = 0.3F, .feathering = 0.6F},
+                .walls = {.amplitude = 0.01F, .reach = 0.05F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.11F, .along = 0.18F, .down = 0.153F, .attitude = {.strike = 0.5F, .lean = 0.2F},
+                    .divisions = 6U, .division = 0.9F, .turn = 0.8F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.35F, .aperture = 0.006F, .aperture_spread = 0.8F,
+                    .zone = 0.4F, .zoning = 2.6F, .rounding = 0.14F, .rotation = 0.4F, .seed = 33U}},
+        {.fractures = {.filling = {.body = {.color = {0.27F, 0.23F, 0.18F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .margin = {.color = {0.09F, 0.055F, 0.03F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.85F, .batter = 0.6F, .bead = 0.02F, .beading = 0.5F},
+                .walls = {.amplitude = 0.005F, .reach = 0.08F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.045F, .along = 0.25F, .down = 0.2125F, .attitude = {.strike = -0.78F, .lean = 0.2F},
+                    .sheets = 2U, .ratio = 0.55F, .turn = 0.12F, .spread = 0.9F, .bend = 0.1F, .scaling = 0.6F, .taper = 0.35F, .branches = 1U, .branch_angle = 0.3F, .branch_length = 0.4F,
+                    .share = 0.55F, .aperture = 0.0015F, .aperture_spread = 0.7F, .zone = 0.4F, .zoning = 0.6F, .seed = 5U}},
+        {.fractures = {.filling = {.body = {.color = {0.32F, 0.27F, 0.21F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .margin = {.color = {0.09F, 0.055F, 0.03F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.9F, .batter = 0.6F, .bead = 0.02F, .beading = 0.5F},
+                .walls = {.amplitude = 0.005F, .reach = 0.08F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.055F, .along = 0.25F, .down = 0.2125F, .attitude = {.strike = 0.75F, .lean = 0.2F},
+                    .sheets = 2U, .ratio = 0.55F, .turn = 0.13F, .spread = 0.9F, .bend = 0.1F, .scaling = 0.6F, .taper = 0.35F, .branches = 1U, .branch_angle = 0.3F, .branch_length = 0.4F,
+                    .share = 0.55F, .aperture = 0.0015F, .aperture_spread = 0.7F, .zone = 0.4F, .zoning = 0.6F, .slip = 1.0F, .seed = 21U}},
+        {.fractures = {.filling = {.body = {.color = {0.42F, 0.31F, 0.18F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .core = {.color = {0.62F, 0.54F, 0.43F}, .free_path = {4.6e-4F, 3.8e-4F, 3.3e-4F}, .scattering = 1.0F, .ior = 1.6F},
+            .margin = {.color = {0.14F, 0.08F, 0.04F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.95F, .core_share = 0.5F, .band = 0.002F, .banding = 0.7F, .margin_width = 0.0008F,
+            .margin_spread = 0.5F, .batter = 0.3F, .feathering = 0.5F, .bead = 0.004F, .beading = 0.5F},
+                .walls = {.amplitude = 0.03F, .reach = 0.25F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.55F, .along = 1.8F, .down = 1.53F, .attitude = {.strike = 0.6F, .lean = 0.2F},
+                    .sheets = 1U, .ratio = 0.55F, .turn = 0.35F, .spread = 0.9F, .bend = 0.1F, .scaling = 0.6F, .taper = 0.35F, .branches = 1U, .branch_angle = 0.3F, .branch_length = 0.4F,
+                    .share = 0.7F, .aperture = 0.009F, .aperture_spread = 0.5F, .zone = 0.6F, .zoning = 0.4F, .slip = 2.0F, .seed = 43U},
+                    .grain = {.size = 0.002F, .elongation = 1.0F, .shade = 0.12F, .polish = 0.08F}}},
+    .finish = {.roughness = 0.05F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F}
 };
 
 PRESET material_veined material_veined_verde_guatemala = {
-    POLISHED,
-    .ground = {FOLIATED(-4.2831853F, 0.01F, 0.5F), .matrix = {.color = {0.042F, 0.105F, 0.057F}, .free_path = {1.0e-4F, 2.0e-4F, 1.0e-4F}, .scattering = 0.4F, .ior = 1.56F}, .impurity = DENSE(0.014F, 0.034F, 0.019F), .share = 0.4F, CLOUDY(1.35F, 0.3F, 1.8F), .variety = 0.45F, .grain = {.size = 0.0009F, .elongation = 1.0F, .shade = 0.06F, .polish = 0.05F}, .seed = 2U},
-    .veins = {{.fractures = {LINED(CLOUDED(0.13F, 0.26F, 0.14F), DENSE(0.012F, 0.024F, 0.013F), 0.7F, BANDED(0.001F, 0.7F), .clarity = 0.006F, .batter = 0.7F),
-                  BRITTLE(0.015F, 0.3F), STRIKING(0.2F, 1.1F, 1.7F, 0.9F), CROSSING(2U, 0.45F), OPENED(0.36F, 0.0035F, 0.7F), ZONED(0.6F, 0.4F), .seed = 15U}},
-        {.fractures = {CORED(CLOUDED(0.15F, 0.29F, 0.16F), CLOUDED(0.34F, 0.48F, 0.32F), DENSE(0.012F, 0.024F, 0.013F), 0.8F, 0.35F, BANDED(0.0015F, 0.8F), SEAMED(0.0007F, 0.95F), .clarity = 0.015F, .batter = 0.9F, .feathering = 0.8F),
-            DUCTILE(0.03F, 0.4F), STRIKING(0.45F, 1.4F, 2.0F, 1.0F), DIVIDED(9U, 0.4F), OPENED(0.55F, 0.01F, 0.8F), ZONED(0.6F, 0.3F), .bias = 0.5F, .rounding = 0.01F, .slip = 3.0F, .seed = 5U}},
-        {.fractures = {CORED(DENSE(0.012F, 0.01F, 0.006F), DENSE(0.06F, 0.028F, 0.012F), DENSE(0.006F, 0.007F, 0.005F), 0.95F, 0.35F, BANDED(0.0012F, 0.8F), SEAMED(0.0006F, 0.95F), ALTERED(0.3F, 0.3F, 0.27F, 0.8F, 0.008F), .batter = 0.6F),
-            BRITTLE(0.014F, 0.4F), STRIKING(0.35F, 1.8F, 0.6F, 0.2F), CROSSING(2U, 0.5F), OPENED(0.42F, 0.006F, 0.6F), ZONED(0.6F, 0.3F), .slip = 2.0F, .seed = 35U}}}
+    .slabs = {.kerf = 0.024F},
+    .ground = {.foliation = {.laminae = {.thickness = 0.006F, .variation = 0.9F, .correlation = 0.3F, .extent = 25.0F, .pinching = 1.1F, .gradation = 0.5F, .doublings = 5U}, .inclination = 1.27F,
+        .azimuth = 1.0708F}, .grading = {.contrast = 0.5F, .coherence = 0.3F}, .matrix = {.color = {0.026F, 0.066F, 0.034F}, .free_path = {1.0e-4F, 2.0e-4F, 1.0e-4F}, .scattering = 0.4F,
+        .ior = 1.56F}, .impurity = {.color = {0.012F, 0.028F, 0.015F}, .roughness = 0.03F, .ior = 1.57F}, .share = 0.35F, .clouding = 1.0F, .cloud = 0.07F, .stretch = 1.3F, .variety = 0.4F,
+        .grain = {.size = 0.0012F, .elongation = 1.0F, .shade = 0.1F, .polish = 0.05F}, .seed = 2U},
+    .veins = {{.fractures = {.filling = {.body = {.color = {0.011F, 0.022F, 0.013F}, .roughness = 0.03F, .ior = 1.57F},
+        .margin = {.color = {0.009F, 0.018F, 0.011F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.9F, .alteration = {0.6F, 0.65F, 0.6F}, .alteration_strength = 0.6F, .alteration_reach = 0.004F,
+        .alteration_spread = 0.4F, .batter = 0.9F, .feathering = 0.4F, .bead = 0.02F, .beading = 0.4F},
+                .walls = {.amplitude = 0.006F, .reach = 0.06F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.08F, .along = 0.12F, .down = 0.102F, .attitude = {.strike = -0.5F, .lean = 0.3F},
+                    .divisions = 4U, .division = 0.92F, .turn = 0.8F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.65F, .aperture = 0.0028F, .aperture_spread = 0.8F,
+                    .zone = 0.25F, .zoning = 0.7F, .bias = 0.2F, .seed = 5U}},
+        {.fractures = {.filling = {.body = {.color = {0.009F, 0.018F, 0.011F}, .roughness = 0.03F, .ior = 1.57F}, .margin = {.color = {0.007F, 0.012F, 0.008F}, .roughness = 0.03F, .ior = 1.57F},
+            .opacity = 0.9F, .alteration = {0.6F, 0.64F, 0.6F}, .alteration_strength = 0.5F, .alteration_reach = 0.003F, .alteration_spread = 0.3F, .batter = 0.7F, .feathering = 0.4F},
+                .walls = {.amplitude = 0.01F, .reach = 0.1F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.09F, .along = 0.14F, .down = 0.119F, .attitude = {.strike = 1.0F, .lean = 0.3F},
+                    .sheets = 1U, .ratio = 0.55F, .turn = 0.2F, .spread = 0.9F, .bend = 0.1F, .scaling = 0.6F, .taper = 0.35F, .branches = 1U, .branch_angle = 0.3F, .branch_length = 0.4F,
+                    .share = 0.45F, .aperture = 0.008F, .aperture_spread = 0.5F, .zone = 0.3F, .zoning = 0.8F, .seed = 25U}},
+        {.fractures = {.filling = {.body = {.color = {0.03F, 0.075F, 0.04F}, .roughness = 0.03F, .ior = 1.57F},
+            .core = {.color = {0.085F, 0.19F, 0.105F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .margin = {.color = {0.007F, 0.012F, 0.008F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.9F, .core_share = 0.45F, .band = 0.002F, .banding = 0.7F, .margin_width = 0.005F,
+            .margin_spread = 0.35F, .alteration = {0.5F, 0.55F, 0.5F}, .alteration_strength = 0.5F, .alteration_reach = 0.006F, .alteration_spread = 0.3F, .batter = 0.3F, .feathering = 0.4F,
+            .bead = 0.03F, .beading = 0.35F}, .walls = {.amplitude = 0.012F, .reach = 0.3F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.22F, .along = 1.8F, .down = 1.53F,
+            .attitude = {.strike = -0.48F, .lean = 0.3F}, .sheets = 1U, .ratio = 0.55F, .turn = 0.06F, .spread = 0.9F, .bend = 0.1F, .scaling = 0.6F, .taper = 0.35F, .branches = 1U,
+            .branch_angle = 0.3F, .branch_length = 0.4F, .share = 0.8F, .aperture = 0.032F, .aperture_spread = 0.4F, .zone = 0.6F, .zoning = 0.3F, .seed = 35U}},
+        {.fractures = {.filling = {.body = {.color = {0.13F, 0.26F, 0.14F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .core = {.color = {0.24F, 0.4F, 0.23F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .margin = {.color = {0.2F, 0.32F, 0.18F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}, .opacity = 0.75F, .core_share = 0.4F,
+            .band = 0.0015F, .banding = 0.6F, .margin_width = 0.0012F, .margin_spread = 0.5F, .batter = 0.6F, .feathering = 0.6F, .asymmetry = 1.0F, .fade = 0.015F, .bead = 0.05F, .beading = 0.4F},
+                .walls = {.amplitude = 0.02F, .reach = 0.3F, .hurst = 0.85F, .ductility = 0.9F}, .across = 0.7F, .along = 1.6F, .down = 1.36F, .attitude = {.strike = 1.05F, .lean = 0.5F},
+                    .sheets = 1U, .ratio = 0.55F, .turn = 0.2F, .spread = 0.9F, .bend = 0.1F, .scaling = 0.6F, .taper = 0.35F, .branches = 1U, .branch_angle = 0.3F, .branch_length = 0.4F,
+                    .share = 0.75F, .aperture = 0.009F, .aperture_spread = 0.6F, .zone = 0.6F, .zoning = 0.4F, .slip = 1.5F, .seed = 45U}}},
+    .finish = {.roughness = 0.05F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F}
+};
+
+PRESET material_veined material_veined_azul = {
+    .slabs = {.kerf = 0.024F},
+    .ground = {.foliation = {.laminae = {.thickness = 0.01F, .variation = 0.9F, .correlation = 0.3F, .extent = 25.0F, .pinching = 1.1F, .gradation = 0.5F, .doublings = 5U}, .inclination = 1.27F,
+        .azimuth = 1.9708F}, .grading = {.contrast = 0.3F, .coherence = 0.3F}, .matrix = {.color = {0.004F, 0.0195F, 0.044F}, .roughness = 0.03F, .ior = 1.57F},
+        .impurity = {.color = {0.03F, 0.03F, 0.042F}, .roughness = 0.03F, .ior = 1.57F}, .share = 0.25F, .clouding = 1.0F, .cloud = 0.3F, .stretch = 1.2F, .variety = 0.4F,
+        .grain = {.size = 0.0006F, .elongation = 1.0F, .shade = 0.05F, .polish = 0.05F}, .seed = 3U},
+    .veins = {{.fractures = {.filling = {.body = {.color = {0.2F, 0.09F, 0.05F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+        .core = {.color = {0.4F, 0.2F, 0.1F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+        .margin = {.color = {0.035F, 0.02F, 0.02F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.85F, .core_share = 0.4F, .batter = 0.6F, .bead = 0.01F, .beading = 0.9F},
+                .walls = {.amplitude = 0.014F, .reach = 0.2F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.22F, .along = 0.7F, .down = 0.595F, .attitude = {.strike = -0.6F, .lean = 0.25F},
+                    .sheets = 2U, .ratio = 0.55F, .turn = 0.5F, .spread = 0.9F, .bend = 0.1F, .scaling = 0.6F, .taper = 0.35F, .branches = 1U, .branch_angle = 0.3F, .branch_length = 0.4F,
+                    .share = 0.5F, .aperture = 0.0018F, .aperture_spread = 0.7F, .zone = 0.5F, .zoning = 0.5F, .seed = 21U}},
+        {.fractures = {.filling = {.body = {.color = {0.27F, 0.125F, 0.06F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .core = {.color = {0.66F, 0.4F, 0.23F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .margin = {.color = {0.05F, 0.024F, 0.016F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 1.0F, .core_share = 0.45F, .band = 0.001F, .banding = 0.7F, .margin_width = 0.001F,
+            .margin_spread = 0.7F, .batter = 0.4F, .feathering = 1.0F, .bead = 0.008F, .beading = 0.8F},
+                .walls = {.amplitude = 0.03F, .reach = 0.18F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.5F, .along = 0.8F, .down = 0.68F, .attitude = {.strike = -1.2F, .lean = 0.25F},
+                    .divisions = 5U, .division = 0.94F, .turn = 0.8F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.62F, .aperture = 0.0055F, .aperture_spread = 0.8F,
+                    .zone = 0.6F, .zoning = 0.4F, .rounding = 0.045F, .seed = 5U}, .grain = {.size = 0.0015F, .elongation = 1.0F, .shade = 0.15F, .polish = 0.08F}}},
+    .finish = {.roughness = 0.05F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F}
+};
+
+PRESET material_veined material_veined_ming = {
+    .slabs = {.kerf = 0.024F},
+    .ground = {.foliation = {.laminae = {.thickness = 0.0025F, .variation = 0.9F, .correlation = 0.3F, .extent = 25.0F, .pinching = 1.1F, .gradation = 0.5F, .doublings = 5U}, .inclination = 1.27F,
+        .azimuth = 3.0708F}, .grading = {.contrast = 1.0F, .coherence = 0.3F}, .matrix = {.color = {0.17F, 0.19F, 0.15F}, .roughness = 0.03F, .ior = 1.57F},
+        .impurity = {.color = {0.05F, 0.066F, 0.048F}, .roughness = 0.03F, .ior = 1.57F}, .share = 0.4F, .clouding = 0.7F, .cloud = 0.08F, .stretch = 10.0F, .variety = 0.3F,
+        .grain = {.size = 0.0009F, .elongation = 2.0F, .shade = 0.1F, .polish = 0.05F}, .seed = 2U},
+    .veins = {{.fractures = {.filling = {.body = {.color = {0.27F, 0.31F, 0.25F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+        .margin = {.color = {0.07F, 0.09F, 0.07F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.6F, .batter = 0.8F, .feathering = 0.6F, .asymmetry = 1.0F, .fade = 0.008F, .bead = 0.03F,
+        .beading = 0.6F},
+                .walls = {.amplitude = 0.01F, .reach = 0.2F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.12F, .along = 0.9F, .down = 0.765F, .attitude = {.strike = 0.2F, .lean = 0.25F},
+                    .sheets = 2U, .ratio = 0.55F, .turn = 0.2F, .spread = 0.9F, .bend = 0.1F, .scaling = 0.6F, .taper = 0.35F, .branches = 1U, .branch_angle = 0.3F, .branch_length = 0.4F,
+                    .share = 0.6F, .aperture = 0.0018F, .aperture_spread = 0.7F, .zone = 0.5F, .zoning = 0.6F, .seed = 11U}},
+        {.fractures = {.filling = {.body = {.color = {0.2F, 0.2F, 0.235F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .core = {.color = {0.34F, 0.34F, 0.38F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .margin = {.color = {0.06F, 0.065F, 0.07F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.9F, .core_share = 0.5F, .band = 0.003F, .banding = 0.9F, .margin_width = 0.0012F,
+            .margin_spread = 0.7F, .batter = 0.4F, .feathering = 1.2F, .bead = 0.03F, .beading = 0.6F},
+                .walls = {.amplitude = 0.03F, .reach = 0.35F, .hurst = 0.85F, .ductility = 0.9F}, .across = 0.55F, .along = 2.6F, .down = 2.21F, .attitude = {.strike = 0.42F, .lean = 0.25F},
+                    .sheets = 2U, .ratio = 0.55F, .turn = 0.2F, .spread = 0.9F, .bend = 0.1F, .scaling = 0.6F, .taper = 0.35F, .branches = 1U, .branch_angle = 0.3F, .branch_length = 0.4F,
+                    .share = 0.7F, .aperture = 0.012F, .aperture_spread = 0.7F, .zone = 0.7F, .zoning = 0.4F, .slip = 1.5F, .seed = 5U}},
+        {.fractures = {.filling = {.body = {.color = {0.46F, 0.52F, 0.45F}, .free_path = {4.6e-4F, 3.8e-4F, 3.3e-4F}, .scattering = 1.0F, .ior = 1.6F},
+            .core = {.color = {0.7F, 0.74F, 0.69F}, .free_path = {4.6e-4F, 3.8e-4F, 3.3e-4F}, .scattering = 1.0F, .ior = 1.6F},
+            .margin = {.color = {0.2F, 0.24F, 0.19F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}, .opacity = 1.0F, .core_share = 0.5F,
+            .batter = 0.4F, .feathering = 0.6F, .bead = 0.04F, .beading = 0.7F},
+                .walls = {.amplitude = 0.05F, .reach = 0.2F, .hurst = 0.8F, .ductility = 0.3F}, .across = 1.0F, .along = 1.8F, .down = 1.53F, .attitude = {.strike = -0.85F, .lean = 0.25F},
+                    .divisions = 4U, .division = 0.85F, .turn = 0.5F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.45F, .aperture = 0.008F, .aperture_spread = 0.8F,
+                    .zone = 0.8F, .zoning = 0.6F, .bias = 0.4F, .rounding = 0.03F, .seed = 25U}}},
+    .finish = {.roughness = 0.05F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F}
+};
+
+PRESET material_veined material_veined_dorata = {
+    .slabs = {.kerf = 0.024F},
+    .ground = {.foliation = {.laminae = {.thickness = 0.012F, .variation = 0.9F, .correlation = 0.3F, .extent = 25.0F, .pinching = 1.1F, .gradation = 0.5F, .doublings = 5U}, .inclination = 1.27F,
+        .azimuth = 0.4208F}, .grading = {.contrast = 0.7F, .coherence = 0.3F}, .matrix = {.color = {0.4F, 0.27F, 0.14F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F,
+        .roughness = 0.03F, .ior = 1.6F}, .impurity = {.color = {0.085F, 0.06F, 0.027F}, .roughness = 0.03F, .ior = 1.57F}, .share = 0.4F, .clouding = 1.3F, .cloud = 0.2F, .stretch = 3.5F,
+        .variety = 0.5F, .grain = {.size = 0.0007F, .elongation = 1.0F, .shade = 0.04F, .polish = 0.04F}, .seed = 2U},
+    .veins = {{.fractures = {.filling = {.body = {.color = {0.48F, 0.35F, 0.2F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+        .margin = {.color = {0.2F, 0.12F, 0.05F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.65F, .batter = 1.0F, .asymmetry = 1.0F, .fade = 0.016F},
+                .walls = {.amplitude = 0.015F, .reach = 0.15F, .hurst = 0.85F, .ductility = 0.9F}, .across = 0.14F, .along = 0.35F, .down = 0.2975F, .attitude = {.strike = -1.0F, .lean = 0.3F},
+                    .divisions = 4U, .division = 0.9F, .turn = 0.7F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.6F, .aperture = 0.002F, .aperture_spread = 0.7F,
+                    .zone = 0.4F, .zoning = 0.6F, .bias = 0.4F, .seed = 11U}},
+        {.fractures = {.filling = {.body = {.color = {0.13F, 0.07F, 0.024F}, .roughness = 0.03F, .ior = 1.57F}, .core = {.color = {0.05F, 0.028F, 0.012F}, .roughness = 0.03F, .ior = 1.57F},
+            .margin = {.color = {0.16F, 0.09F, 0.035F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.9F, .core_share = 0.4F, .alteration = {0.72F, 0.62F, 0.5F}, .alteration_strength = 0.6F,
+            .alteration_reach = 0.01F, .alteration_spread = 0.8F, .batter = 0.7F, .feathering = 0.8F, .bead = 0.025F, .beading = 0.9F},
+                .walls = {.amplitude = 0.02F, .reach = 0.12F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.2F, .along = 0.6F, .down = 0.51F, .attitude = {.strike = -1.12F, .lean = 0.25F},
+                    .divisions = 5U, .division = 0.92F, .turn = 0.45F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.55F, .aperture = 0.0035F, .aperture_spread = 0.9F,
+                    .zone = 0.6F, .zoning = 0.8F, .bias = 0.6F, .rounding = 0.03F, .slip = 1.0F, .seed = 5U}}},
+    .finish = {.roughness = 0.05F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F}
 };
 
 PRESET material_veined material_veined_rosso_levanto = {
-    POLISHED,
-    .ground = {FOLIATED(0.9F, 0.01F, 0.5F), .matrix = DENSE(0.072F, 0.022F, 0.026F), .impurity = DENSE(0.013F, 0.013F, 0.012F), .share = 0.3F, CLOUDY(1.0F, 0.3F, 1.4F), .variety = 1.0F, .grain = {.size = 0.001F, .elongation = 1.0F, .shade = 0.1F, .polish = 0.05F}, .seed = 3U},
-    .veins = {{.fractures = {CORED(CLOUDED(0.22F, 0.1F, 0.09F), CALCITE(0.42F, 0.32F, 0.28F), DENSE(0.035F, 0.02F, 0.018F), 0.95F, 0.35F, BANDED(0.003F, 1.0F), SEAMED(0.0016F, 0.95F), .batter = 0.15F, .feathering = 0.8F),
-                  BRITTLE(0.03F, 0.18F), STRIKING(0.45F, 0.75F, 0.9F, 0.2F), DIVIDED(9U, 0.7F), OPENED(0.75F, 0.035F, 0.8F), ZONED(0.5F, 0.9F), .rounding = 0.1F, .rotation = 0.5F, .seed = 5U}, .grain = {.size = 0.002F, .elongation = 1.0F, .shade = 0.12F, .polish = 0.08F}},
-        {.fractures = {CORED(CALCITE(0.52F, 0.5F, 0.46F), CALCITE(0.7F, 0.74F, 0.71F), CLOUDED(0.2F, 0.12F, 0.11F), 0.95F, 0.4F, BANDED(0.0012F, 0.7F), .batter = 0.4F, .feathering = 0.4F),
-            BRITTLE(0.014F, 0.12F), STRIKING(0.35F, 0.7F, 2.2F, 0.2F), DIVIDED(11U, 0.8F), OPENED(0.42F, 0.0045F, 0.8F), ZONED(0.5F, 1.0F), .rounding = 0.05F, .seed = 17U}},
-        {.fractures = {CORED(CALCITE(0.7F, 0.73F, 0.7F), CALCITE(0.8F, 0.83F, 0.81F), CLOUDED(0.3F, 0.24F, 0.22F), 1.0F, 0.5F, BANDED(0.002F, 0.6F), .batter = 0.2F, .feathering = 0.7F),
-            BRITTLE(0.04F, 0.2F), STRIKING(1.3F, 1.9F, 0.75F, 0.2F), DIVIDED(8U, 0.6F), OPENED(0.3F, 0.022F, 0.8F), ZONED(0.6F, 0.8F), .rounding = 0.03F, .seed = 27U}, .grain = {.size = 0.002F, .elongation = 1.0F, .shade = 0.12F, .polish = 0.08F}}}
+    .slabs = {.kerf = 0.024F},
+    .ground = {.foliation = {.laminae = {.thickness = 0.01F, .variation = 0.9F, .correlation = 0.3F, .extent = 25.0F, .pinching = 1.1F, .gradation = 0.5F, .doublings = 5U}, .inclination = 1.27F,
+        .azimuth = 2.4708F}, .grading = {.contrast = 0.3F, .coherence = 0.3F}, .matrix = {.color = {0.021F, 0.0075F, 0.0085F}, .roughness = 0.03F, .ior = 1.57F},
+        .impurity = {.color = {0.1F, 0.045F, 0.03F}, .roughness = 0.03F, .ior = 1.57F}, .share = 0.12F, .clouding = 0.6F, .cloud = 0.6F, .stretch = 1.4F, .variety = 1.1F,
+        .grain = {.size = 0.001F, .elongation = 1.0F, .shade = 0.15F, .polish = 0.05F}, .seed = 3U},
+    .veins = {{.fractures = {.filling = {.body = {.color = {0.13F, 0.075F, 0.065F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+        .core = {.color = {0.3F, 0.22F, 0.19F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+        .margin = {.color = {0.02F, 0.011F, 0.01F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.9F, .core_share = 0.3F, .band = 0.002F, .banding = 0.8F, .batter = 0.4F, .feathering = 0.5F},
+                .walls = {.amplitude = 0.004F, .reach = 0.03F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.04F, .along = 0.06F, .down = 0.051F, .attitude = {.strike = 0.4F, .lean = 0.2F},
+                    .divisions = 3U, .division = 0.85F, .turn = 0.8F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.45F, .aperture = 0.006F, .aperture_spread = 0.7F,
+                    .zone = 0.3F, .zoning = 2.2F, .rounding = 0.14F, .rotation = 0.8F, .seed = 15U}},
+        {.fractures = {.filling = {.body = {.color = {0.12F, 0.065F, 0.058F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .core = {.color = {0.27F, 0.19F, 0.17F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .margin = {.color = {0.02F, 0.011F, 0.01F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.95F, .core_share = 0.35F, .band = 0.003F, .banding = 1.0F, .margin_width = 0.0014F,
+            .margin_spread = 0.5F, .batter = 0.15F, .feathering = 0.7F, .bead = 0.008F, .beading = 0.6F},
+                .walls = {.amplitude = 0.02F, .reach = 0.12F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.28F, .along = 0.42F, .down = 0.357F, .attitude = {.strike = -0.7F, .lean = 0.2F},
+                    .divisions = 3U, .division = 0.85F, .turn = 0.7F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.85F, .aperture = 0.028F, .aperture_spread = 0.7F,
+                    .zone = 0.5F, .zoning = 0.8F, .rounding = 0.16F, .rotation = 0.5F, .seed = 5U}},
+        {.fractures = {.filling = {.body = {.color = {0.5F, 0.46F, 0.42F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .core = {.color = {0.72F, 0.72F, 0.68F}, .free_path = {4.6e-4F, 3.8e-4F, 3.3e-4F}, .scattering = 1.0F, .ior = 1.6F},
+            .margin = {.color = {0.2F, 0.12F, 0.11F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}, .opacity = 0.95F, .core_share = 0.45F,
+            .batter = 0.4F, .feathering = 0.3F, .bead = 0.025F, .beading = 0.5F},
+                .walls = {.amplitude = 0.008F, .reach = 0.1F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.35F, .along = 0.55F, .down = 0.4675F, .attitude = {.strike = 0.6F, .lean = 0.2F},
+                    .divisions = 5U, .division = 0.92F, .turn = 0.8F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.35F, .aperture = 0.007F, .aperture_spread = 0.7F,
+                    .zone = 0.5F, .zoning = 0.7F, .rounding = 0.05F, .seed = 17U}},
+        {.fractures = {.filling = {.body = {.color = {0.55F, 0.52F, 0.46F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .core = {.color = {0.78F, 0.79F, 0.75F}, .free_path = {4.6e-4F, 3.8e-4F, 3.3e-4F}, .scattering = 1.0F, .ior = 1.6F},
+            .margin = {.color = {0.25F, 0.2F, 0.17F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}, .opacity = 1.0F, .core_share = 0.5F,
+            .band = 0.002F, .banding = 0.5F, .batter = 0.2F, .feathering = 0.6F, .asymmetry = 0.5F, .fade = 0.005F, .bead = 0.05F, .beading = 0.6F},
+                .walls = {.amplitude = 0.03F, .reach = 0.2F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.55F, .along = 1.6F, .down = 1.36F, .attitude = {.strike = -0.7F, .lean = 0.2F},
+                    .sheets = 1U, .ratio = 0.55F, .turn = 0.2F, .spread = 0.9F, .bend = 0.1F, .scaling = 0.6F, .taper = 0.35F, .branches = 1U, .branch_angle = 0.3F, .branch_length = 0.4F,
+                    .share = 0.65F, .aperture = 0.015F, .aperture_spread = 0.6F, .zone = 0.6F, .zoning = 0.4F, .seed = 27U},
+                    .grain = {.size = 0.002F, .elongation = 1.0F, .shade = 0.12F, .polish = 0.08F}},
+        {.fractures = {.filling = {.body = {.color = {0.14F, 0.17F, 0.145F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .core = {.color = {0.27F, 0.3F, 0.26F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .margin = {.color = {0.025F, 0.045F, 0.045F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.9F, .core_share = 0.35F, .band = 0.0025F, .banding = 0.9F, .margin_width = 0.002F,
+            .margin_spread = 0.5F, .batter = 0.3F, .feathering = 1.0F, .bead = 0.05F, .beading = 0.4F},
+                .walls = {.amplitude = 0.04F, .reach = 0.4F, .hurst = 0.85F, .ductility = 0.9F}, .across = 0.95F, .along = 2.8F, .down = 2.38F, .attitude = {.strike = 0.72F, .lean = 0.2F},
+                    .sheets = 1U, .ratio = 0.55F, .turn = 0.15F, .spread = 0.9F, .bend = 0.1F, .scaling = 0.6F, .taper = 0.35F, .branches = 1U, .branch_angle = 0.3F, .branch_length = 0.4F,
+                    .share = 0.7F, .aperture = 0.04F, .aperture_spread = 0.4F, .zone = 0.8F, .zoning = 0.3F, .slip = 2.0F, .seed = 37U}}},
+    .finish = {.roughness = 0.05F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F}
 };
 
 PRESET material_veined material_veined_breccia = {
-    POLISHED, FLOWED(1.2F, 0.03F, 0.8F, 1.0F, 0.3F, 0.7F),
-    .ground = {FOLIATED(0.8F, 0.006F, 0.9F), .matrix = CALCITE(0.6F, 0.52F, 0.42F), .impurity = CLOUDED(0.33F, 0.2F, 0.14F), .share = 0.22F, CLOUDY(0.85F, 0.2F, 2.0F), .variety = 0.8F, .grain = {.size = 0.0008F, .elongation = 1.0F, .shade = 0.05F, .polish = 0.05F}, .seed = 3U},
-    .veins = {{.fractures = {HEMATITE(BANDED(0.002F, 0.9F), SEAMED(0.0008F, 0.95F), .batter = 0.15F, .feathering = 0.4F),
-                  BRITTLE(0.006F, 0.03F), STRIKING(0.045F, 0.08F, 1.2F, 0.25F), DIVIDED(7U, 0.7F), OPENED(0.6F, 0.006F, 0.8F), ZONED(0.2F, 1.2F), .rounding = 0.1F, .rotation = 1.2F, .seed = 9U}, .carried = 1U},
-        {.fractures = {HEMATITE(BANDED(0.002F, 0.9F), SEAMED(0.0008F, 0.95F), .batter = 0.15F, .feathering = 0.4F),
-            BRITTLE(0.015F, 0.07F), STRIKING(0.14F, 0.24F, 1.2F, 0.25F), DIVIDED(6U, 0.7F), OPENED(0.75F, 0.02F, 0.8F), ZONED(0.35F, 0.8F), .rounding = 0.1F, .rotation = 1.0F, .seed = 13U}, .carried = 1U, .grain = {.size = 0.002F, .elongation = 1.0F, .shade = 0.12F, .polish = 0.08F}},
-        {.fractures = {HEMATITE(BANDED(0.004F, 1.0F), SEAMED(0.0012F, 0.95F), .batter = 0.1F, .feathering = 0.5F),
-            BRITTLE(0.05F, 0.2F), STRIKING(0.55F, 0.95F, 1.2F, 0.25F), DIVIDED(6U, 0.7F), OPENED(0.85F, 0.11F, 0.7F), ZONED(0.6F, 0.6F), .rounding = 0.12F, .rotation = 0.9F, .seed = 5U}, .carried = 1U, .grain = {.size = 0.0035F, .elongation = 1.0F, .shade = 0.12F, .polish = 0.08F}},
-        {.fractures = {LINED(CALCITE(0.62F, 0.55F, 0.47F), CLOUDED(0.3F, 0.18F, 0.15F), 0.85F, BANDED(0.001F, 0.5F), .batter = 0.5F),
-            BRITTLE(0.012F, 0.2F), STRIKING(0.4F, 1.4F, 0.4F, 0.2F), CROSSING(2U, 0.45F), OPENED(0.16F, 0.0022F, 0.7F), ZONED(0.6F, 0.6F), .seed = 23U}}}
+    .slabs = {.kerf = 0.024F},
+    .ground = {.foliation = {.laminae = {.thickness = 0.006F, .variation = 0.9F, .correlation = 0.3F, .extent = 25.0F, .pinching = 1.1F, .gradation = 0.5F, .doublings = 5U}, .inclination = 1.27F,
+        .azimuth = 0.8708F}, .grading = {.contrast = 0.4F, .coherence = 0.3F}, .matrix = {.color = {0.6F, 0.52F, 0.41F}, .free_path = {4.6e-4F, 3.8e-4F, 3.3e-4F}, .scattering = 1.0F, .ior = 1.6F},
+        .impurity = {.color = {0.33F, 0.21F, 0.16F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F}, .share = 0.12F, .clouding = 0.6F, .cloud = 0.12F,
+        .stretch = 1.6F, .variety = 0.8F, .grain = {.size = 0.0008F, .elongation = 1.0F, .shade = 0.06F, .polish = 0.05F}, .seed = 3U},
+    .flecks = {{.body = {.color = {0.14F, 0.09F, 0.06F}, .roughness = 0.03F, .ior = 1.57F}, .share = 0.008F, .size = 0.008F, .least = 0.3F, .levels = 2U, .elongation = 0.7F, .shell = 1.0F,
+        .raggedness = 0.5F, .hurst = 0.7F, .ductility = 0.7F, .grading = 0.3F, .opacity = 0.7F, .seed = 4U}},
+    .veins = {{.fractures = {.filling = {.body = {.color = {0.26F, 0.16F, 0.1F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+        .margin = {.color = {0.15F, 0.09F, 0.06F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.7F, .batter = 0.8F, .bead = 0.02F, .beading = 0.6F},
+                .walls = {.amplitude = 0.006F, .reach = 0.08F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.12F, .along = 0.25F, .down = 0.2125F, .attitude = {.strike = -0.4F, .lean = 0.2F},
+                    .sheets = 1U, .ratio = 0.55F, .turn = 0.6F, .spread = 0.9F, .bend = 0.1F, .scaling = 0.6F, .taper = 0.35F, .branches = 1U, .branch_angle = 0.3F, .branch_length = 0.4F,
+                    .share = 0.45F, .aperture = 0.0009F, .aperture_spread = 0.4F, .zone = 0.4F, .zoning = 0.5F, .seed = 23U}},
+        {.fractures = {.filling = {.body = {.color = {0.15F, 0.065F, 0.068F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .core = {.color = {0.25F, 0.135F, 0.125F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .margin = {.color = {0.08F, 0.032F, 0.036F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.97F, .core_share = 0.35F, .band = 0.003F, .banding = 0.8F, .margin_width = 0.0012F,
+            .margin_spread = 0.5F, .alteration = {0.72F, 0.6F, 0.52F}, .alteration_strength = 0.6F, .alteration_reach = 0.004F, .alteration_spread = 0.4F, .batter = 0.15F, .feathering = 0.4F,
+            .bead = 0.006F, .beading = 0.6F}, .walls = {.amplitude = 0.006F, .reach = 0.03F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.04F, .along = 0.06F, .down = 0.051F,
+            .attitude = {.strike = -0.7F, .lean = 0.25F}, .divisions = 2U, .division = 0.8F, .turn = 0.8F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.6F,
+            .aperture = 0.0065F, .aperture_spread = 0.8F, .zone = 0.3F, .zoning = 2.0F, .rounding = 0.13F, .rotation = 1.2F, .seed = 9U}},
+        {.fractures = {.filling = {.body = {.color = {0.15F, 0.065F, 0.068F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .core = {.color = {0.25F, 0.135F, 0.125F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .margin = {.color = {0.08F, 0.032F, 0.036F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.97F, .core_share = 0.35F, .band = 0.003F, .banding = 0.8F, .margin_width = 0.0012F,
+            .margin_spread = 0.5F, .alteration = {0.72F, 0.6F, 0.52F}, .alteration_strength = 0.6F, .alteration_reach = 0.004F, .alteration_spread = 0.4F, .batter = 0.15F, .feathering = 0.4F,
+            .bead = 0.006F, .beading = 0.6F}, .walls = {.amplitude = 0.015F, .reach = 0.07F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.16F, .along = 0.26F, .down = 0.221F,
+            .attitude = {.strike = -0.7F, .lean = 0.25F}, .divisions = 2U, .division = 0.75F, .turn = 0.8F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.75F,
+            .aperture = 0.016F, .aperture_spread = 0.8F, .zone = 0.35F, .zoning = 1.4F, .rounding = 0.13F, .rotation = 1.0F, .seed = 13U}},
+        {.fractures = {.filling = {.body = {.color = {0.15F, 0.065F, 0.068F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .core = {.color = {0.25F, 0.135F, 0.125F}, .free_path = {1.5e-4F, 1.5e-4F, 1.5e-4F}, .scattering = 1.0F, .roughness = 0.03F, .ior = 1.6F},
+            .margin = {.color = {0.08F, 0.032F, 0.036F}, .roughness = 0.03F, .ior = 1.57F}, .opacity = 0.97F, .core_share = 0.35F, .band = 0.003F, .banding = 0.8F, .margin_width = 0.0012F,
+            .margin_spread = 0.5F, .alteration = {0.72F, 0.6F, 0.52F}, .alteration_strength = 0.6F, .alteration_reach = 0.004F, .alteration_spread = 0.4F, .batter = 0.15F, .feathering = 0.4F,
+            .bead = 0.006F, .beading = 0.6F}, .walls = {.amplitude = 0.05F, .reach = 0.2F, .hurst = 0.8F, .ductility = 0.3F}, .across = 0.6F, .along = 0.95F, .down = 0.8075F,
+            .attitude = {.strike = -0.7F, .lean = 0.25F}, .divisions = 2U, .division = 0.7F, .turn = 0.7F, .spread = 0.8F, .bend = 0.35F, .scaling = 0.8F, .taper = 0.5F, .share = 0.9F,
+            .aperture = 0.055F, .aperture_spread = 0.7F, .zone = 0.5F, .zoning = 0.6F, .rounding = 0.14F, .rotation = 0.9F, .seed = 5U},
+            .grain = {.size = 0.002F, .elongation = 1.0F, .shade = 0.12F, .polish = 0.08F}}},
+    .finish = {.roughness = 0.05F, .relief = 0.02F, .swell_pitch = 0.02F, .easing = 0.0002F}
 };
-
-#undef CALCITE
-#undef CLOUDED
-#undef STAINED
-#undef DENSE
-#undef BRITTLE
-#undef DUCTILE
-#undef STRIKING
-#undef DIVIDED
-#undef CROSSING
-#undef OPENED
-#undef ZONED
-#undef SEAMED
-#undef ALTERED
-#undef BANDED
-#undef FOLIATED
-#undef FLOWED
-#undef POLISHED
-#undef CLOUDY
-#undef FINE
-#undef LINED
-#undef CORED
-#undef LIMONITE
-#undef HEMATITE

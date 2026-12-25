@@ -1,6 +1,7 @@
 using System.Numerics;
 using Rasm.Imaging;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Passes;
 using static Rasm.Metal.Pipelines.KernelPrograms;
@@ -126,10 +127,10 @@ internal static class EffectKernels {
 
     // --- [FINISHING]
 
-    internal static Work.Kernel Encode(Finishing field)
+    internal static Work.Kernel Encode(Finishing field, PixelExtent extent)
         => field switch {
             Finishing.Debanding deband => Dispatch(deband.Parameters(), [deband.Picture], taps: 5),
-            Finishing.Antialiasing edges => Antialiased(edges.Parameters(edges.Encoded.Flag), edges),
+            Finishing.Antialiasing edges => Antialiased(edges.Parameters(edges.Encoded.Flag), edges, extent),
             Finishing.EncodeGain encode => Dispatch(Gains(encode.Map, encode.Gamut.Luminance), [encode.Standard, encode.Alternate], taps: 2),
             Finishing.DecodeGain decode => Dispatch(Gains(decode.Map).Parameters(decode.Weight, decode.Map.Channels.Map(rgb: 3u, luminance: 1u)), [decode.Standard, decode.Gain], taps: 2),
             Finishing.Leak leak => Dispatch(leak.Settings.Parameters(leak.Color, (float)double.Ieee754Remainder(leak.Settings.Angle.Radians, double.Tau), leak.Time, leak.Exposure),
@@ -138,9 +139,9 @@ internal static class EffectKernels {
                 [engraving.Picture, engraving.Palette, engraving.Relief.Map(static map => map.Picture).IfNone(Clear)]),
         };
 
-    private static Work.Kernel Antialiased(Antialias record, Finishing.Antialiasing edges)
+    private static Work.Kernel Antialiased(Antialias record, Finishing.Antialiasing edges, PixelExtent extent)
         => Dispatch(record, [
-            edges.Picture, new PixelPass.Kernel(new PixelKernel<Antialias>(record) { Entry = "antialias_signal" }, [edges.Picture]), edges.Protection.IfNone(Clear),
+            edges.Picture, new PixelPass.Kernel(new PixelKernel<Antialias>(record) { Entry = "antialias_signal" }, [edges.Picture], extent), edges.Protection.IfNone(Clear),
         ], taps: 7L + 4L * edges.Search);
 
     private static Gain_encode Gains(GainMap map, Vector3 luminance = default) {

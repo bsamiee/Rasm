@@ -195,14 +195,14 @@ auto shapes(const Record* _Nullable first, std::size_t count) -> scheduling::Out
 
 // --- [PASSES]
 
-inline auto cleared(id<MTLTexture> _Nullable cells) -> scheduling::Pass { return {.kernel = {"simulation_clear"}, .grid = extent(cells), .textures = {cells}}; }
+inline auto cleared(id<MTLTexture> _Nullable cells) -> scheduling::Pass { return {.kernel = {.name = "simulation_clear"}, .grid = extent(cells), .textures = {cells}}; }
 
 inline auto walled(const simulation_domain& domain, const Shapes& obstacles, id<MTLTexture> _Nullable faces, id<MTLTexture> _Nullable walls) -> scheduling::Pass {
     return {
-        .kernel = {"fluid_boundaries"},
+        .kernel = {.name = "fluid_boundaries"},
         .grid = extent(faces),
         .textures = {faces, walls},
-        .arguments = {{0U, scheduling::bytes(fluid_step{.domain = domain, .obstacles = obstacles.count})}, {1U, obstacles.records}},
+        .arguments = {{.slot = 0U, .value = scheduling::bytes(fluid_step{.domain = domain, .obstacles = obstacles.count})}, {.slot = 1U, .value = obstacles.records}},
         .reached = obstacles.fields,
         .weight = static_cast<double>(obstacles.count)
     };

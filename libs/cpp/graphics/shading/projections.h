@@ -74,6 +74,13 @@ typedef struct metal_depth_coding {
         const float meters = reciprocal != 0U ? 1.0F / line : line;
         return stored != empty && meters > 0.0F && meters < depth_background_limit ? meters : INFINITY;
     }
+
+    auto octaves(const float stored) const -> float {
+#pragma METAL fp math_mode(safe)
+        const float line = metal::fma(scale, stored, offset);
+        const float level = metal::copysign(1.0F, 0.5F - float(reciprocal)) * metal::fast::log2(line);
+        return stored != empty && line > 0.0F && level < metal::log2(depth_background_limit) ? level : INFINITY;
+    }
 #endif
 } metal_depth_coding;
 

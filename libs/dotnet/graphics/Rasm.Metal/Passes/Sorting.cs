@@ -24,9 +24,9 @@ file sealed record RowSort(PixelExtent Extent, Option<(int Index, bool Descendin
 
     private MPSGraphTensor SpanKeys(MPSGraph graph, MPSGraphTensor keys) {
         MPSGraphTensor place = graph.Channel(keys, 1);
-        MPSGraphTensor member = graph.Minimum(place, graph.Scalar(1d));
+        MPSGraphTensor member = graph.Minimum(place, graph.Scalar(1d), name: null);
         MPSGraphTensor previous = graph.Slice(graph.Pad(member, MPSGraphPaddingMode.Constant, [0, 0, 1, 0], [0, 0, 0, 0], 0d, name: null), 2, 0, Extent.Width, name: null);
-        MPSGraphTensor starts = graph.Scalar(1d) - (member * previous * (graph.Scalar(2d) - graph.Maximum(place, graph.Scalar(1d))));
+        MPSGraphTensor starts = graph.Scalar(1d) - (member * previous * (graph.Scalar(2d) - graph.Maximum(place, graph.Scalar(1d), name: null)));
         MPSGraphTensor span = graph.Cast(graph.CumulativeSum(starts, 2, exclusive: false, reverse: false, name: null), MPSDataType.Int64, name: null);
         MPSGraphTensor phase = graph.Cast(graph.Channel(keys, 2), MPSDataType.Int64, name: null);
         MPSGraphTensor group = span + span + phase;

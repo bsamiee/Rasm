@@ -80,7 +80,14 @@ struct Pixel_segment {
         return (at.y >= rows.x && at.y < rows.y && passed() ? int(turn.y) : 0) - (at.y >= crossing ? int(turn.x) : 0);
     }
 
-    auto touches() const -> bool { return !left() && !right() && metal::min(arc.start.y, arc.end.y) < 1.0F && metal::max(arc.start.y, arc.end.y) > 0.0F; }
+    auto touches() const -> bool {
+        const auto entered = [&] {
+            const float2 ends = arc.parameters(1U, float4(0.0F, 1.0F, 0.0F, 1.0F)).xy;
+            const float2 across(arc.at(ends.x).x, arc.at(ends.y).x);
+            return metal::max(across.x, across.y) > 0.0F && metal::min(across.x, across.y) < 1.0F;
+        };
+        return !left() && !right() && metal::min(arc.start.y, arc.end.y) < 1.0F && metal::max(arc.start.y, arc.end.y) > 0.0F && entered();
+    }
 
     auto inner_ends() const -> uint {
         const auto inside = [](const float2 at) { return uint(metal::all(at > 0.0F && at < 1.0F)); };
@@ -232,7 +239,13 @@ struct Shape_outlines {
             const float bare = 1.0F - winding(tile, float2(pixel)).area(rule);
             return Pixel_samples::of([&](const uint group) { return Pixel_samples::beyond(float4(bare), group); });
         };
-        return tile.count > crowded ? spread() : counted<deepest>(tile, float2(pixel)).filled(rule);
+        const float2 origin = float2(pixel);
+        const bool open = winding_filled(tile.backdrop, rule);
+        return tile.count == 0U                                              ? (open ? Pixel_samples::whole() : Pixel_samples{})
+               : tile.count > crowded                                        ? spread()
+               : rule == vector_fill_rule_even_odd                           ? counted<1U>(tile, origin).filled(rule)
+               : 2U * tile.count < uint(Winding_counts<shallowest>::limit) ? counted<shallowest>(tile, origin).filled(rule)
+                                                                             : counted<deepest>(tile, origin).filled(rule);
     }
 
     auto area(const vector_tile_reference at, const uint2 pixel) const -> float {

@@ -134,20 +134,36 @@ static_assert(sizeof(Film_format) == 8U && sizeof(Film_spread) == 16U && sizeof(
 
 // --- [SPREAD]
 
-template <typename Read>
-static inline auto spread_light(const Read read, const float3 deviation, const float foot = 0.0F) -> float3 {
-    constexpr float foot_width = 2.3F;
-    constexpr float extent = 3.0F;
-    constexpr uint most = 64U;
-    constexpr float texel_variance = 1.0F / 12.0F;
-    const float3 falloff = -0.5F / (deviation * deviation + texel_variance);
-    const float3 wider = -0.5F / (foot_width * foot_width * deviation * deviation + texel_variance);
-    const float reach = metal::ceil(extent * (foot > 0.0F ? foot_width : 1.0F) * metal::max3(deviation.x, deviation.y, deviation.z));
-    const float stride = metal::max(metal::ceil(reach / float(most)), 1.0F);
-    const metal::float2x3 held = fold(Steps<most>(reach / stride), metal::float2x3(read(0), float3(1.0F)), [&](const uint tap, const metal::float2x3 sum) {
-        const float apart = stride * float(tap + 1U);
-        const float3 weight = metal::select(float3(0.0F), metal::mix(metal::exp(falloff * apart * apart), metal::exp(wider * apart * apart), foot), deviation > 0.0F);
-        return sum + metal::float2x3(weight * (read(int(apart)) + read(-int(apart))), 2.0F * weight);
+constexpr constant uint spread_taps = 64U;
+
+struct Film_spot {
+    float3 deviation;
+    float foot;
+
+    auto stride() const -> float { return metal::max(metal::ceil(reach() / float(spread_taps)), 1.0F); }
+
+    auto reach() const -> float {
+        constexpr float extent = 3.0F;
+        return metal::ceil(extent * (foot > 0.0F ? foot_width : 1.0F) * metal::max3(deviation.x, deviation.y, deviation.z));
+    }
+
+    auto operator()(const uint tap) const -> packed_float3 {
+        const float apart = stride() * float(tap + 1U);
+        const auto bell = [&](const float3 width) { return metal::exp(-0.5F * apart * apart / (width * width + texel_variance)); };
+        return metal::select(float3(0.0F), metal::mix(bell(deviation), bell(foot_width * deviation), foot), deviation > 0.0F);
+    }
+
+    static constexpr constant float foot_width = 2.3F;
+    static constexpr constant float texel_variance = 1.0F / 12.0F;
+};
+
+template <typename Read, typename Weights>
+static inline auto spread_light(const Read read, const Film_spot spot, const Weights weights) -> float3 {
+    const float stride = spot.stride();
+    const metal::float2x3 held = fold(Steps<spread_taps>(spot.reach() / stride), metal::float2x3(read(0), float3(1.0F)), [&](const uint tap, const metal::float2x3 sum) {
+        const float3 weight = weights[tap];
+        const int apart = int(stride) * int(tap + 1U);
+        return sum + metal::float2x3(weight * (read(apart) + read(-apart)), 2.0F * weight);
     });
     return held[0] / held[1];
 }
@@ -170,8 +186,8 @@ static inline auto layered(const Read read) -> float3 {
 }
 
 template <typename Below>
-static inline auto bisected(const float2 range, const Below below) -> float3 {
-    const metal::float2x3 found = fold(Steps<24U>(), metal::float2x3(float3(range.x), float3(range.y)), [&](const uint, const metal::float2x3 held) {
+static inline auto bisected(const float3 low, const float3 high, const Below below) -> float3 {
+    const metal::float2x3 found = fold(Steps<24U>(), metal::float2x3(low, high), [&](const uint, const metal::float2x3 held) {
         const float3 middle = 0.5F * (held[0] + held[1]);
         const bool3 under = below(middle);
         return metal::float2x3(metal::select(held[0], middle, under), metal::select(middle, held[1], under));
@@ -227,7 +243,8 @@ struct Film_curve {
     }
 
     auto inverse(const float3 dye) const -> float3 {
-        return bisected(span(), [&](const float3 exposure) { return sense() * ((*this)(exposure) - dye) < 0.0F; });
+        const float2 range = span();
+        return bisected(float3(range.x), float3(range.y), [&](const float3 exposure) { return sense() * ((*this)(exposure) - dye) < 0.0F; });
     }
 
     // --- [INHIBITION]
@@ -237,11 +254,11 @@ struct Film_curve {
         return {lost(0), lost(1), lost(2)};
     }
 
-    auto compensated(const float target) const -> float3 {
+    auto compensated(const float3 target) const -> float3 {
         const metal::float3x3 lost = inhibition();
         const float3 most = metal::float3x3(metal::abs(lost[0]), metal::abs(lost[1]), metal::abs(lost[2])) * ceiling();
         const auto left = [&](const float3 exposure) { return layered([&](const int layer) { return exposure[layer] - (lost * (*this)(float3(exposure[layer])))[layer]; }); };
-        return (*this)(bisected(target + float2(-1.0F, 1.0F) * metal::max3(most.x, most.y, most.z), [&](const float3 exposure) { return left(exposure) < target; }));
+        return (*this)(bisected(target - metal::max3(most.x, most.y, most.z), target + metal::max3(most.x, most.y, most.z), [&](const float3 exposure) { return left(exposure) < target; }));
     }
 
     // --- [SPECTRA]

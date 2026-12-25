@@ -27,8 +27,8 @@ typedef struct ROLE(finish, 0.1F) material_sequins {
 #ifdef __METAL_VERSION__
 
 #include "../../shading/dual.h"
-#include "../../shading/noise.h"
 #include "../../shading/gradient_noise.h"
+#include "../../shading/noise.h"
 #include "../structure/strands.h"
 
 struct Sequin {
@@ -79,8 +79,10 @@ inline auto material_sequins::operator()(const Surface_state held) const -> Surf
     const float hidden = 2.0F * lean * lean + cup * cup;
     const float tone = metal::exp(shade * seen * normal_quantile(unit_draws(pcg(top.key))).x);
     const auto plain = dielectric_surface(metal::saturate(float3(color) * tone), roughness);
-    const auto disc = with<&metal_surface_properties::conductor, &metal_surface_properties::film_weight, &metal_surface_properties::film_thickness, &metal_surface_properties::film_ior>(plain, float4(plain.base.rgb, metallic), float(film > 0.0F), film, film_ior);
-    const Dual<2> leaned(top.rise.value * seen, top.rise.slope * seen, top.rise.curvature * seen, 0.0F, (1.0F - seen * seen) * hidden * 0.5F * (metal::length_squared(at.dx) + metal::length_squared(at.dy)));
+    const auto disc = with<&metal_surface_properties::conductor, &metal_surface_properties::film_weight, &metal_surface_properties::film_thickness, &metal_surface_properties::film_ior>(
+        plain, float4(plain.base.rgb, metallic), float(film > 0.0F), film, film_ior);
+    const Dual<2> leaned(
+        top.rise.value * seen, top.rise.slope * seen, top.rise.curvature * seen, 0.0F, (1.0F - seen * seen) * hidden * 0.5F * (metal::length_squared(at.dx) + metal::length_squared(at.dy)));
     const Surface_state sewn = held.replaced(disc, cover, held.constituent + 1U).raised(leaned * cover);
     return sewn.with<&Surface_state::element>(cover > 0.5F ? top.key.x : held.element);
 }

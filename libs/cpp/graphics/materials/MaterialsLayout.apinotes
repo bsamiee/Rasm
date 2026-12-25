@@ -311,6 +311,7 @@ Tags:
     - { Name: material_foaming, SwiftName: MaterialFoaming }
     - { Name: material_bloom, SwiftName: MaterialBloom }
     - { Name: material_molded, SwiftName: MaterialMolded }
+    - { Name: material_saw, SwiftName: MaterialSaw }
     - { Name: material_slabs, SwiftName: MaterialSlabs }
     - Name: material_stone_finish
       SwiftName: MaterialStoneFinish

@@ -201,7 +201,6 @@ struct Octaves {
 
     template <typename Source, int Rank, int L, bool Filtered, bool Tiled>
     auto operator()(const Field<Source> source, const Place<Rank, L, Filtered, Tiled> at) const -> Dual<L> {
-#pragma METAL fp math_mode(safe)
         constexpr bool ridged = Law == metal_fractal_code_ridged_multifractal;
         constexpr bool feeding = ridged || Law == metal_fractal_code_hybrid_multifractal;
         constexpr bool multiplying = Law == metal_fractal_code_multifractal || Law == metal_fractal_code_hetero_terrain;
@@ -209,29 +208,37 @@ struct Octaves {
         struct Terrain {
             Dual<L> level;
             Dual<L> control;
+            Dual<L> relief;
         };
 
+        const auto eased_by = [&](const Dual<L> steepness) {
+            const float share = 1.0F / (1.0F + damping * steepness.value);
+            const float unsettled = damping * damping * steepness.variance * share * share;
+            return steepness.mapped(share * (1.0F + unsettled), -damping * share * share * (1.0F + 3.0F * unsettled), 2.0F * damping * damping * share * share * share);
+        };
+        const auto share_of = [&](const Dual<L> control) { return Filtered ? at.averaged(Profile<Ramp_shape>{}, control) : saturate(control); };
         const auto raised = [&](const Terrain held, const Octave octave) {
-            const auto slope = gradient(held.level);
+            const auto slope = gradient(held.relief);
             const auto scaled = at.scaled(octave.frequency).branched(octave.index);
             const auto carried = advection != 0.0F ? scaled.moved(scaled.at + slope * advection) : scaled;
             const auto aimed = Tiled || turn == 0.0F ? carried : carried.moved(carried.at.template turned<Rank>(bearing(turn * float(octave.index))));
             const Dual<L> noise = source(aimed);
-            const Dual<L> eased = damping != 0.0F ? Dual<L>(1.0F) / (1.0F + damping * length_squared(slope)) : Dual<L>(1.0F);
+            const Dual<L> eased = damping != 0.0F ? eased_by(length_squared(slope)) : Dual<L>(1.0F);
+            const Dual<L> relief = held.relief + noise * (octave.weight * octave.amplitude);
             const Dual<L> share = eased * (octave.weight * octave.amplitude);
             if constexpr (ridged) {
-                const Dual<L> fed = saturate(held.control) * squared(offset - aimed.magnitude(noise));
-                return Terrain{held.level + fed * share, fed * gain};
+                const Dual<L> fed = share_of(held.control) * squared(offset - aimed.magnitude(noise));
+                return Terrain{held.level + fed * share, fed * gain, relief};
             } else if constexpr (feeding) {
-                const Dual<L> fed = saturate(held.control) * (noise + offset);
-                return Terrain{held.level + fed * share, fed * eased * (gain * octave.amplitude)};
+                const Dual<L> fed = share_of(held.control) * (noise + offset);
+                return Terrain{held.level + fed * share, fed * eased * (gain * octave.amplitude), relief};
             } else if constexpr (multiplying) {
-                return Terrain{held.level * (held.control + (noise + offset) * share), 1.0F};
+                return Terrain{held.level * (held.control + (noise + offset) * share), 1.0F, relief};
             } else {
-                return Terrain{held.level + noise * share, held.control + octave.weight * octave.amplitude};
+                return Terrain{held.level + noise * share, held.control + octave.weight * octave.amplitude, relief};
             }
         };
-        const Terrain start{float(multiplying), float(feeding || Law == metal_fractal_code_multifractal)};
+        const Terrain start{float(multiplying), float(feeding || Law == metal_fractal_code_multifractal), 0.0F};
         const Terrain formed = octave_fold(start, {ridged ? metal::floor(spectrum.detail) : spectrum.detail, spectrum.roughness, spectrum.lacunarity}, raised);
         return feeding || multiplying ? formed.level : formed.level * safe_div(1.0F, formed.control.value);
     }
@@ -275,10 +282,11 @@ struct Wavelets {
         const auto place = at.local_place();
         const auto steps = place.footprint();
         const float4 seen = place.spread(envelope.width);
+        const float faded = metal::rsqrt(metal::sqrt(seen.w));
         const auto passed = [&](const metal::vec<float, L> wave) {
             const float2 cycles = wave * steps;
             const float power = metal::dot(cycles * cycles, 1.0F + seen.yx) - 2.0F * cycles.x * cycles.y * seen.z;
-            return metal::powr(seen.w, -0.25F) * metal::exp(-(M_PI_F * M_PI_F / 6.0F) * power / seen.w);
+            return faded * metal::exp(-(M_PI_F * M_PI_F / 6.0F) * power / seen.w);
         };
 
         const auto aimed = [&](const float4 draw, const float2 site) {
@@ -303,7 +311,9 @@ struct Wavelets {
             const auto lit = [&] {
                 const Dual<L> phase = 2.0F * (dot(impulse.delta, wave) + draw.w);
                 const Dual<L> wavelet = impulse.window * (gain * kept);
-                return sum.wave + Dual_vector<2, L>{{{wavelet * cospi(phase), wavelet * cospi(phase - 0.5F)}}};
+                const float2 circle(metal::cospi(phase.value), metal::sinpi(phase.value));
+                const float2 rate = M_PI_F * float2(-circle.y, circle.x);
+                return sum.wave + Dual_vector<2, L>::made([&](const int part) { return wavelet * phase.mapped(circle[part], rate[part], -M_PI_F * M_PI_F * circle[part]); });
             };
             return Packet{kept * kept > unseen_energy ? lit() : sum.wave, energy};
         });
@@ -371,7 +381,7 @@ static inline auto voronoi_sample(const Place<Rank, N, Filtered, Tiled> place, c
     const float exponent = edge || radius ? 2.0F : metal::max(record.exponent, least_exponent);
     const float axes = edge || radius ? 1.0F : metal::powr(float(Rank), -1.0F / exponent);
     const float support = (0.5F + 0.5F * record.randomness) * (second ? 2.0F : 1.0F);
-    const Cells<> cells{{exponent}, record.randomness, 0.0F};
+    const Cells<Minkowski_norm, second ? 2U : 1U> cells{{exponent}, record.randomness, 0.0F};
     const auto shift = lanes_of<L, float>([&](const int axis) { return axis < Rank ? (0.5F - anchor) * (1.0F - record.randomness) : 0.0F; });
 
     struct Measured {

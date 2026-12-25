@@ -35,8 +35,11 @@ struct Swell {
 
     auto raised() const -> float3 {
         return fold(Steps<ocean_bands>(), float3(0.0F), [&](const uint band, const float3 held) {
-            const Ocean_relief relief = Ocean_relief::of(band, [&](const uint map) { return waves.sample(tiled, origin / sizes[band], map, metal::level(0.0F)); });
-            return held + close[band] * float3(relief.slope, relief.height);
+            const auto lifted = [&] {
+                const Ocean_relief relief = Ocean_relief::of(band, [&](const uint map) { return waves.sample(tiled, origin / sizes[band], map, metal::level(0.0F)); });
+                return held + close[band] * float3(relief.slope, relief.height);
+            };
+            return close[band] > 0.0F ? lifted() : held;
         });
     }
 };
@@ -66,7 +69,7 @@ struct Water {
         const float3 toward = metal::any(bent != 0.0F) ? -bent : float3(0.0F, 1.0F, 0.0F);
         const float3 direct = sunlight * (metal::saturate(sun.y) * entered(sun.y)) * (4.0F * M_PI_F * shading::draine(metal::dot(heading, toward), metal_phase_lobe{sea.asymmetry, 0.0F}));
         const float3 even = skylight * entered(1.0F);
-        const shading::Ray_path path{{0.0F, metal::min(length, safe_div(opaque, clearest, length))}};
+        const shading::Ray_path path{{0.0F, metal::any(loss > 0.0F) ? metal::min(length, safe_div(opaque, clearest, length)) : 0.0F}};
         return shading::marched(path, steps, growth, 0.5F, Seen{float3(0.0F), float3(1.0F)}, [&](const uint, const Seen held, const float, const float place, const float width) {
             const float3 point = heading * place;
             const float3 relief = swell.shifted(point.xz).raised();
@@ -143,7 +146,8 @@ template <bool Sky>
     const float3 sunlight = Sky ? sun_at_surface() * open() : float3(sea.sunlight);
     const float footprint = metal::max(metal::distance(crossing(direction(float2(1.0F, 0.0F))), point), metal::distance(crossing(direction(float2(0.0F, 1.0F))), point));
     const float3 close = 1.0F - metal::smoothstep(resolved.x, resolved.y, footprint * float(wave.get_width()) / sea.sizes);
-    const float2 origin = fold(Steps<ocean_bands>(), point, [&](const uint band, const float2 held) { return held - close[band] * wave.sample(tiled, point / sea.sizes[band], band, metal::level(0.0F)).yz; });
+    const float2 origin =
+        fold(Steps<ocean_bands>(), point, [&](const uint band, const float2 held) { return held - close[band] * wave.sample(tiled, point / sea.sizes[band], band, metal::level(0.0F)).yz; });
     const Water water{sea, {wave, sea.sizes, close, origin}, sun, sunlight, M_PI_F * environment(up, 1.0F)};
     const auto surfaced = [&] {
         const metal::float2x4 relief = water.swell.gathered(spectrum);

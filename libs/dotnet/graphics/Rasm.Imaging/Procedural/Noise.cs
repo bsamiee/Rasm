@@ -41,10 +41,10 @@ public sealed partial class Octaves {
 
 [SmartEnum<int>]
 public sealed partial class NoiseDimensions {
-    public static readonly NoiseDimensions One = new(1, ShadingTypes.metal_gradient_scale_one * ShadingTypes.metal_largest_slope_one);
-    public static readonly NoiseDimensions Two = new(2, ShadingTypes.metal_gradient_scale_two * ShadingTypes.metal_largest_slope_two);
-    public static readonly NoiseDimensions Three = new(3, ShadingTypes.metal_gradient_scale_three * ShadingTypes.metal_largest_slope_three);
-    public static readonly NoiseDimensions Four = new(4, ShadingTypes.metal_gradient_scale_four * ShadingTypes.metal_largest_slope_four);
+    public static readonly NoiseDimensions One = new(1, ShadingTypes.metal_noise_peak_one);
+    public static readonly NoiseDimensions Two = new(2, ShadingTypes.metal_noise_peak_two);
+    public static readonly NoiseDimensions Three = new(3, ShadingTypes.metal_noise_peak_three);
+    public static readonly NoiseDimensions Four = new(4, ShadingTypes.metal_noise_peak_four);
 
     internal double Peak { get; }
 }

@@ -1,6 +1,7 @@
 #include "graphics/imaging/color/composite.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/color.h"
+#include "graphics/shading/fields.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 
@@ -62,4 +63,23 @@ auto layer_at(const Composited_parameters parameters, const metal_table_texture 
     const float4 under = metal::is_null_texture(parameters.ground) ? held : parameters.ground.read(position);
     const float share = parameters.opacity * mask_coverage(step_after<Composited_parameters>(steps), parameters.masks, under, at.xy / float2(extent));
     return composite(parameters.blending, parameters.alpha, under, layer_at(parameters, layer, position), share, [&] { return dissolve_threshold(position, parameters.seed); });
+}
+
+[[fragment]] auto placed_layers(
+    const float4 at [[position]], const float4 held [[color(0)]], const device Placed_layer* layers [[buffer(0)]], constant uint& count [[buffer(1)]]) -> float4 {
+    constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear, metal::mip_filter::linear);
+    return fold(Steps<composited_limit_layers>(count), held, [&](const uint index, const float4 under) {
+        const Placed_layer layer = layers[index];
+        const metal::float3x2 frame = transform(layer.frame);
+        const float2 place = frame * float3(at.xy, 1.0F);
+        const float2 pixels = float2(texture_extent(layer.picture));
+        const float2 shown = float2(layer.crop_size) * pixels;
+        const float texel = metal::length(float2(metal::length(frame[0]), metal::length(frame[1]))) * M_SQRT1_2_F;
+        const float covered = field_coverage(rounded_box(0.5F * shown, layer.corner)(place.x, place.y).distance, texel);
+        const auto laid = [&] {
+            const float4 light = layer.picture.sample(linear, float2(layer.crop_middle) + place / pixels, metal::level(metal::log2(metal::max(texel, 1.0F))));
+            return composite(layer.blending, layer.alpha, under, packed_layer(light), layer.opacity * covered, [&] { return dissolve_threshold(uint2(at.xy), layer.seed); });
+        };
+        return covered > 0.0F ? laid() : under;
+    });
 }

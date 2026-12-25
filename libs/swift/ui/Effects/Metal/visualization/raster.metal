@@ -5,6 +5,7 @@
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/hash.h"
+#include "graphics/shading/lines.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 #include "visualization/comparison.h"
@@ -23,7 +24,6 @@ struct Streamline {
 static inline auto output_place(const uint2 pixel, const float2 extent) -> float2 { return shading::sample_position(pixel) / extent; }
 
 static inline auto present_mean(const metal::texture2d<float, metal::access::read> field, const float2 at) -> float {
-#pragma METAL fp math_mode(safe)
     const int2 corner = int2(metal::floor(at));
     const auto [upper_left, upper_right] = clamped_pair<2, 1>(field, corner);
     const auto [lower_left, lower_right] = clamped_pair<2, 1>(field, corner, int2(0, 1));
@@ -70,7 +70,6 @@ static inline auto present_mean(const metal::texture2d<float, metal::access::rea
     constant shader_heat_cells& record [[buffer(0)]],
     constant float4* const colors [[buffer(1)]],
     const uint2 gid [[thread_position_in_grid]]) {
-#pragma METAL fp math_mode(safe)
     const float2 pixel = shading::sample_position(gid);
     const float2 pitch = float2(texture_extent(output)) / float2(texture_extent(field));
     const float2 at = pixel / pitch;
@@ -82,7 +81,7 @@ static inline auto present_mean(const metal::texture2d<float, metal::access::rea
             const float2 across = bearing(record.hatch_angle);
             const float width = metal::min(record.hatch_width / record.hatch_pitch, 1.0F);
             const float place = metal::dot(pixel, across) / record.hatch_pitch - record.hatch_phase;
-            return metal::mix(record.missing, record.hatch, repeated_area(0.5F * (1.0F - width), width, place, (metal::abs(across.x) + metal::abs(across.y)) / record.hatch_pitch));
+            return metal::mix(record.missing, record.hatch, shading::periodic_area(0.5F * (1.0F - width), width, place, (metal::abs(across.x) + metal::abs(across.y)) / record.hatch_pitch));
         };
         const auto colored = [&] {
             const float value = record.smoothing > 0.0F ? metal::mix(raw, present_mean(field, at - 0.5F), record.smoothing) : raw;
@@ -103,7 +102,6 @@ static inline auto present_mean(const metal::texture2d<float, metal::access::rea
     constant float4* const colors [[buffer(1)]],
     constant shader_terrain_light* const lights [[buffer(2)]],
     const uint2 gid [[thread_position_in_grid]]) {
-#pragma METAL fp math_mode(safe)
     const int2 extent = int2(texture_extent(heights));
     const int2 at = int2(output_place(gid, float2(texture_extent(output))) * float2(extent));
     const float center = clamped(heights, at).x;
@@ -143,7 +141,6 @@ static inline auto present_mean(const metal::texture2d<float, metal::access::rea
     const metal::texture2d<float, metal::access::read> vectors [[texture(1)]],
     constant shader_convolution_field& record [[buffer(0)]],
     const uint2 gid [[thread_position_in_grid]]) {
-#pragma METAL fp math_mode(safe)
     const float2 vector = vectors.read(gid).xy;
     const float length = metal::length(vector);
     const float2 unit = safe_normalize(vector);
@@ -211,7 +208,6 @@ static inline auto present_mean(const metal::texture2d<float, metal::access::rea
     constant shader_spectrogram& record [[buffer(0)]],
     constant float4* const colors [[buffer(1)]],
     const uint2 gid [[thread_position_in_grid]]) {
-#pragma METAL fp math_mode(safe)
     const uint2 size = texture_extent(ring);
     const float2 back = 1.0F - output_place(gid, float2(texture_extent(output)));
     const uint age = metal::min(uint(back.x * float(size.x)), size.x - 1U);

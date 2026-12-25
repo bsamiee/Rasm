@@ -115,6 +115,8 @@ struct Layer_group {
     Dual<3> roof;
     float4 grade;
     float4 unseen;
+    float4 enrichment;
+    float unevenness;
     float resolved;
     int index;
     uint key;
@@ -188,10 +190,13 @@ static inline auto restored(const material_layering layers, const Surface_locati
     const Strata_point flat = fold(Steps<material_fold_generations>(), sheared, [&](const uint generation, const Strata_point held) {
         return unfolded(layers.folds[generation], held, branch(layers.seed, generation));
     });
-    const Dual<3> radius = length(flat.along * layers.curvature, flat.depth * layers.curvature + 1.0F);
-    const Dual<3> spoke = max(radius, FLT_EPSILON);
-    const Dual<3> depth = ((flat.along * flat.along + flat.depth * flat.depth) * layers.curvature + flat.depth * 2.0F) / (radius + 1.0F);
-    return {flat.along / spoke, depth, flat.strike, (flat.depth - depth) / spoke, flat.pixel};
+    const auto ringed = [&] {
+        const Dual<3> radius = length(flat.along * layers.curvature, flat.depth * layers.curvature + 1.0F);
+        const Dual<3> spoke = max(radius, FLT_EPSILON);
+        const Dual<3> depth = ((flat.along * flat.along + flat.depth * flat.depth) * layers.curvature + flat.depth * 2.0F) / (radius + 1.0F);
+        return Strata_point{flat.along / spoke, depth, flat.strike, (flat.depth - depth) / spoke, flat.pixel};
+    };
+    return layers.curvature > 0.0F ? ringed() : flat;
 }
 
 // --- [DEPOSITION]
@@ -201,22 +206,19 @@ static inline auto log_variance(const T variation) -> T {
     return metal::log(1.0F + variation * variation);
 }
 
-template <typename T>
-static inline auto group_variance(const T variation, const T share, const uint step, const uint last) -> T {
-    const T left = log_variance(variation) * metal::pow(1.0F - share, T(float(step)));
-    return step == last ? left : left * share;
-}
-
 static inline auto grouped(const material_rhythm sequence, const Gradings gradings, const Strata_point at, const float depth, const uint field) -> Layer_group {
     const Steps<material_rhythm_doublings> steps(sequence.doublings);
+    const auto portioned = [&](const auto left, const auto share, const uint step) { return left * metal::mix(share, decltype(share)(1.0F), float(step == steps.count)); };
     const auto deviation = [](const auto variance) { return metal::sqrt(metal::exp(variance) - 1.0F); };
     const auto standard = [](const auto draw) { return metal::sqrt(3.0F) * (2.0F * draw - 1.0F); };
     const float pixel = at.blur(at.depth);
     const auto shown = [&](const float thickness) { return metal::saturate(thickness / pixel - 1.0F); };
 
     const float size = (sequence.thickness > 0.0F ? sequence.thickness : 1.0F / FLT_EPSILON) * metal::exp2(float(steps.count));
-    const float4 rich = group_variance(gradings.contrast, gradings.coherence, 0U, steps.count);
-    const float loose = group_variance(sequence.variation, sequence.correlation, 0U, steps.count);
+    const float4 enrichment = log_variance(gradings.contrast);
+    const float unevenness = log_variance(sequence.variation);
+    const float4 rich = portioned(enrichment, gradings.coherence, 0U);
+    const float loose = portioned(unevenness, sequence.correlation, 0U);
     const auto boundary = [&](const float index) { return size * (index + metal::clamp(M_SQRT1_2_F * deviation(loose) * standard(unit_draws(int2(int(index), 0), field).x), -0.5F, 0.5F)); };
     const float nearest = metal::rint(depth / size);
     const float first = nearest - float(depth < boundary(nearest));
@@ -224,7 +226,9 @@ static inline auto grouped(const material_rhythm sequence, const Gradings gradin
     const Layer_group group{.base = boundary(first),
         .roof = boundary(first + 1.0F),
         .grade = 1.0F + whole * metal::clamp(deviation(rich) * standard(unit_draws(int2(int(first), 1), field)), -1.0F, 1.0F),
-        .unseen = log_variance(gradings.contrast) - rich * (whole * whole),
+        .unseen = enrichment - rich * (whole * whole),
+        .enrichment = enrichment - rich,
+        .unevenness = unevenness - loose,
         .resolved = whole,
         .index = int(first),
         .key = branch(field, as_type<uint>(int(first)))};
@@ -233,8 +237,8 @@ static inline auto grouped(const material_rhythm sequence, const Gradings gradin
     const float gain = metal::rsqrt(1.0F + wedge * wedge);
     const auto halved = [&](const uint step, const Layer_group held) {
         const Dual<3> body = held.roof - held.base;
-        const float4 mineral = group_variance(gradings.contrast, gradings.coherence, step + 1U, steps.count);
-        const float spread = group_variance(sequence.variation, sequence.correlation, step + 1U, steps.count);
+        const float4 mineral = portioned(held.enrichment, gradings.coherence, step + 1U);
+        const float spread = portioned(held.unevenness, sequence.correlation, step + 1U);
         const Dual<3> change = sequence.pinching > 0.0F ? at.drift(sequence.extent * size * metal::exp2(-float(step)), held.key) * sequence.pinching : Dual<3>(0.0F);
         const Dual<3> share = saturate((change + standard(unit_draws(uint2(held.key)).x)) * (0.5F * gain * deviation(spread)) + 0.5F);
         const Dual<3> contact = held.base + body * share;
@@ -251,6 +255,8 @@ static inline auto grouped(const material_rhythm sequence, const Gradings gradin
             .roof = select(contact, held.roof, upper),
             .grade = metal::max(held.grade * (1.0F + resolved * enriched * (lower - mean)), 0.0F),
             .unseen = held.unseen - mineral * (resolved * resolved * (1.0F - gain * gain * change.variance)),
+            .enrichment = held.enrichment - mineral,
+            .unevenness = held.unevenness - spread,
             .resolved = resolved,
             .index = 2 * held.index + int(upper),
             .key = branch(held.key, uint(upper))};

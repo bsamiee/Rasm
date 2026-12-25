@@ -85,8 +85,7 @@ struct Microfacets {
         const float alpha = roughness * roughness;
         const float size = metal::length(moment);
         const float2 stretch = moment * metal::min(1.0F, safe_div(steepest_moment, size, 1.0F));
-        const float squared = metal::max(alpha * alpha + added, smoothest_variance);
-        return {squared * float3(1.0F + stretch.x, 1.0F - stretch.x, stretch.y)};
+        return Microfacets{alpha * alpha * float3(1.0F + stretch.x, 1.0F - stretch.x, stretch.y)}.widened(metal::max(added, smoothest_variance));
     }
 
     auto alpha(const float3 direction) const -> float {
@@ -96,7 +95,7 @@ struct Microfacets {
         return metal::min(metal::sqrt(metal::max(mean_variance() + spread, smoothest_variance)), 1.0F);
     }
 
-    auto widened(const float added) const -> Microfacets { return {variance + float3(added, added, 0.0F)}; }
+    auto widened(const float added) const -> Microfacets { return {(variance + float3(added, added, 0.0F)) / metal::max(mean_variance() + added, 1.0F)}; }
 
     auto scaled(const float factor) const -> Microfacets { return Microfacets{variance * factor}.widened(smoothest_variance); }
 

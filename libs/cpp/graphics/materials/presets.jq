@@ -13,7 +13,8 @@ def formed($book; $record; $place; $node): . as $held
     | reduce ($node | del(.base, .source) | to_entries[]) as $stated (
         if $node.base == null and $held.constant? != null then refused($place; "changes \($held.constant), a measured constant")
         elif $node.base == null then $held // {}
-        elif $book.documents[$record][$node.base] != null then $book.documents[$record][$node.base] as $base | null | formed($book; $record; "\($record).\($node.base)"; $base)
+        elif $book.taken["\($record).\($node.base)"] then refused($place; "stands on itself")
+        elif $book.documents[$record][$node.base] != null then $book.documents[$record][$node.base] as $base | null | formed($book | .taken["\($record).\($node.base)"] = true; $record; "\($record).\($node.base)"; $base)
         elif $node.base | constant($book; $record) | not then refused($place; "stands on \($node.base), no preset of \($record)")
         elif $node | del(.base, .source, .name) != {} then refused($place; "changes \($node.base), a measured constant")
         else {constant: $node.base} end;
@@ -29,7 +30,7 @@ def formed($book; $record; $place; $node): . as $held
             else reduce ($value | to_entries[]) as $entry (.; (map(.name) | index([$entry.key])) as $index | if $index == null then refused($at; "has no entry \($entry.key)") else .[$index] |= formed($book; $field.type; "\($at).\($entry.key)"; $entry.value) end)
             end);
 
-def resolved($book): $book.documents | to_entries[] | .key as $record | .value | to_entries[] | .key as $name | .value as $node
+def resolved($book): $book.documents | to_entries[] | select($book.fields[.key] != null) | .key as $record | .value | to_entries[] | .key as $name | .value as $node
     | {record: $record, name: $name, source: $node.source?, value: (null | formed($book; $record; "\($record).\($name)"; $node))};
 
 def written($fields; $record; $place; $lists): . as $value | if .constant != null then .constant else

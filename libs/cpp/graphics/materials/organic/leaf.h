@@ -1,5 +1,8 @@
 #pragma once
 
+#include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
+#include "../stage.h"
 #include "../structure/solids.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../stage.h"
 #include "../../shading/primitives.h"
+#include "../stage.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -82,8 +82,18 @@ inline auto material_nap::operator()(const Surface_state held) const -> Surface_
         const auto toned = [&](const float4 color) { return float4(color.rgb * shaded, color.a); };
         const auto matted = [&](const float smooth) { return metal::mix(smooth, 1.0F, cover); };
         const auto beneath = held.surface;
-        const auto surface = with<&metal_surface_properties::base, &metal_surface_properties::subsurface, &metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness, &metal_surface_properties::fuzz, &metal_surface_properties::fuzz_roughness>(
-            beneath, toned(beneath.base), toned(beneath.subsurface), matted(beneath.roughness), matted(beneath.diffuse_roughness), float4(metal::sqrt(beneath.base.rgb), cover), metal::mix(0.8F, 0.25F, tuft.lie.upright));
+        const auto surface = with<&metal_surface_properties::base,
+            &metal_surface_properties::subsurface,
+            &metal_surface_properties::roughness,
+            &metal_surface_properties::diffuse_roughness,
+            &metal_surface_properties::fuzz,
+            &metal_surface_properties::fuzz_roughness>(beneath,
+            toned(beneath.base),
+            toned(beneath.subsurface),
+            matted(beneath.roughness),
+            matted(beneath.diffuse_roughness),
+            float4(metal::sqrt(beneath.base.rgb), cover),
+            metal::mix(0.8F, 0.25F, tuft.lie.upright));
         const Dual<2> rise(tuft.rise.value, at.differential(float3(tuft.rise.slope, 0.0F)), metal::float2x2(0.0F), tuft.rise.variance, tuft.rise.slope_variance);
         return held.raised(cover * length * tuft.lie.upright * (1.0F + rise * 0.5F)).with<&Surface_state::surface>(surface);
     };

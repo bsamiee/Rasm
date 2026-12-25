@@ -1,8 +1,8 @@
 #pragma once
 
-#include "yarn.h"
 #include "../../shading/primitives.h"
 #include "../stage.h"
+#include "yarn.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -11,17 +11,23 @@ enum { material_draft_words = 32, material_weave_figure_side = 32, material_sett
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct material_draft {
-    uint32_t crossings PARAMETER(parameter_unit_one, 0U, 4294967295U, "Grid of the repeat from the first warp yarn along the first weft, then the next weft, one bit each, set where the warp passes over")[material_draft_words];
+    uint32_t crossings PARAMETER(parameter_unit_one,
+        0U,
+        4294967295U,
+        "Grid of the repeat from the first warp yarn along the first weft, then the next weft, one bit each, set where the warp passes over")[material_draft_words];
     uint32_t ends PARAMETER(parameter_unit_one, 1, 1024, "Warp yarns in the repeat, the grid holding 1024 crossings");
     uint32_t picks PARAMETER(parameter_unit_one, 1, 1024, "Weft yarns in the repeat");
 #ifdef __METAL_VERSION__
     auto repeat() const -> uint2 { return metal::max(uint2(ends, picks), 1U); }
 
-    auto operator()(const float2 cell) const -> bool {
-        const float2 size = float2(repeat());
-        const uint2 place = uint2(cell - size * metal::floor(cell / size));
+    auto lifted(const uint2 place) const -> bool {
         const uint index = metal::min(place.y * repeat().x + place.x, material_draft_words * 32U - 1U);
         return metal::extract_bits(crossings[index / 32U], index % 32U, 1U) != 0U;
+    }
+
+    auto operator()(const float2 cell) const -> bool {
+        const float2 size = float2(repeat());
+        return lifted(uint2(cell - size * metal::floor(cell / size)));
     }
 
     auto interlacing() const -> float3 {
@@ -29,10 +35,11 @@ typedef struct material_draft {
         const uint whole = repeat().x * repeat().y;
         const uint count = metal::min(whole, most);
         const auto counted = [&](const uint index, const float3 sum) {
-            const float2 spread = metal::floor(metal::fract((float(index) + 0.5F) * float2(0.7548777F, 0.5698403F)) * float2(repeat()));
-            const float2 cell = whole > most ? spread : float2(index % repeat().x, index / repeat().x);
-            const bool lifted = (*this)(cell);
-            return sum + float3(lifted, lifted != (*this)(cell + float2(0.0F, 1.0F)), lifted != (*this)(cell + float2(1.0F, 0.0F)));
+            const uint place = whole > most ? uint((ulong(index) * whole) / most) : index;
+            const uint2 cell(place % repeat().x, place / repeat().x);
+            const uint2 next = metal::select(cell + 1U, uint2(0U), cell + 1U >= repeat());
+            const bool risen = lifted(cell);
+            return sum + float3(risen, risen != lifted(uint2(cell.x, next.y)), risen != lifted(uint2(next.x, cell.y)));
         };
         return fold(Steps<most>(count), float3(0.0F), counted) / float(count);
     }
@@ -135,7 +142,12 @@ static inline auto weave_bend(const float at, const float pitch, const bool floa
     const float2 turn = bearing(M_PI_F * share);
     const Weave_bend plain{metal::mix(sides.x, sides.y, 0.5F - 0.5F * turn.x), (sides.y - sides.x) * M_PI_2_F * turn.y / pitch, 0.0F, 0.0F};
     const auto run = [&](const float from, const float way, const float side) {
-        return fold(Steps<material_float_yarns - 1>(), float2(1.0F), [&](const uint step, const float2 held) { return float2(held.x, 0.0F) + float(crossing(from + way * float(step + 1U)) == side); }, [](const float2 held) { return held.y > 0.0F; }).x;
+        return fold(
+            Steps<material_float_yarns - 1>(),
+            float2(1.0F),
+            [&](const uint step, const float2 held) { return float2(held.x, 0.0F) + float(crossing(from + way * float(step + 1U)) == side); },
+            [](const float2 held) { return held.y > 0.0F; })
+            .x;
     };
     const auto arched = [&]() -> Weave_bend {
         const float2 runs(run(cell, -1.0F, sides.x), run(cell + 1.0F, 1.0F, sides.y));
@@ -153,7 +165,8 @@ inline auto material_weave::operator()(const Surface_state held) const -> Surfac
     const bool back = reverse != 0U;
     const bool drawn = metal::all(figure.extent > 0.0F);
     const auto unit = [](const uint yarns, const uint repeat) { return float(yarns == 0U ? repeat : yarns % repeat == 0U ? yarns : yarns * repeat); };
-    const Lattice_repeat grid = Lattice_repeat::fitted(held.period, float2(warp.pitch, weft.pitch), float2(unit(sett_yarns(warp.sett), ground.repeat().x), unit(sett_yarns(weft.sett), ground.repeat().y)));
+    const Lattice_repeat grid =
+        Lattice_repeat::fitted(held.period, float2(warp.pitch, weft.pitch), float2(unit(sett_yarns(warp.sett), ground.repeat().x), unit(sett_yarns(weft.sett), ground.repeat().y)));
     const float2 pitch = grid.pitch;
     const auto drawing = [&](const float2 at) { return figure_share(with<&material_weave_figure::extent>(figure, Lattice_repeat::fitted(held.period, figure.extent, float2(1.0F)).pitch), at); };
 
@@ -190,7 +203,18 @@ inline auto material_weave::operator()(const Surface_state held) const -> Surfac
             const float open = 1.0F + system.bloom * (1.0F - part);
             const float tight = 1.0F - system.squeeze * (1.0F - above);
             const float raise = rise * system.yarn.diameter;
-            return yarn_section(system.yarn, {.along = place.x, .offset = float2(0.0F, -sign * (place.y - (number + 0.5F) * step.y)), .heading = turned(float2(1.0F, 0.0F)), .lift = bending[side] * bend.level + raise * bend.arch, .climb = bending[side] * bend.slope + raise * bend.arch_slope, .flatness = squash[side], .radius = 0.5F * system.yarn.diameter * open * tight, .crest = above * above, .key = grid.key(turned(float2(0.0F, number)), seed, side).x, .widening = system.bloom * part * part * metal::sign(bend.arch) * bend.arch_slope / open + 0.5F * system.squeeze * bend.slope / tight}, pixel);
+            return yarn_section(system.yarn,
+                {.along = place.x,
+                    .offset = float2(0.0F, -sign * (place.y - (number + 0.5F) * step.y)),
+                    .heading = turned(float2(1.0F, 0.0F)),
+                    .lift = bending[side] * bend.level + raise * bend.arch,
+                    .climb = bending[side] * bend.slope + raise * bend.arch_slope,
+                    .flatness = squash[side],
+                    .radius = 0.5F * system.yarn.diameter * open * tight,
+                    .crest = above * above,
+                    .key = grid.key(turned(float2(0.0F, number)), seed, side).x,
+                    .widening = system.bloom * part * part * metal::sign(bend.arch) * bend.arch_slope / open + 0.5F * system.squeeze * bend.slope / tight},
+                pixel);
         };
         const metal::array<Yarn_section, 4> sections{{laid(0U), laid(1U), laid(2U), laid(3U)}};
         return yarn_layered(sections, [&](const uint index) {
@@ -227,7 +251,8 @@ inline auto material_weave::operator()(const Surface_state held) const -> Surfac
             const float count = width / step.y;
             const float streak = gradient_noise(branch(seed, side + 3U))(float2(place.y / (2.0F * width), place.x / (system.yarn.drift * system.yarn.reach + width))).value / noise_deviation;
             const float3 color = dyed(side, place.y / step.y + 0.5F * count * float2(-1.0F, 1.0F)) * metal::exp(system.yarn.shade * streak * metal::rsqrt(count));
-            return yarn_averaged(system.yarn, color, side == 0U ? float2(0.0F, 1.0F) : float2(1.0F, 0.0F), M_PI_F * bending[side] / step.x * metal::sqrt(0.5F * laced[side + 1U]), system.compression) * areas[side];
+            return yarn_averaged(system.yarn, color, side == 0U ? float2(0.0F, 1.0F) : float2(1.0F, 0.0F), M_PI_F * bending[side] / step.x * metal::sqrt(0.5F * laced[side + 1U]), system.compression)
+                   * areas[side];
         };
         return Crossed_sample{mean(0U), mean(1U)};
     };
@@ -272,6 +297,14 @@ PRESET material_weave material_weave_poplin = {
     .warp = {.yarn = {.color = {0.8F, 0.82F, 0.85F}, .fiber = material_fiber_cotton, .diameter = 0.00013F, .reach = 0.012F, .drift = 5.3F, .shade = 0.02F, .wander = 0.06F, .twist = 1100.0F, .unevenness = 0.07F, .looseness = 0.12F}, .pitch = 0.00018F, .crimp = 0.77F, .compression = 0.3F},
     .weft = {.yarn = {.color = {0.8F, 0.82F, 0.85F}, .fiber = material_fiber_cotton, .diameter = 0.00013F, .reach = 0.012F, .drift = 5.3F, .shade = 0.02F, .wander = 0.06F, .twist = 1100.0F, .unevenness = 0.07F, .looseness = 0.12F}, .pitch = 0.00023F, .crimp = 0.23F, .compression = 0.3F},
     .ground = {.crossings = {0x9U}, .ends = 2U, .picks = 2U},
+    .seed = 1U
+};
+
+PRESET material_weave material_weave_gingham = {
+    .warp = {.yarn = {.color = {0.8F, 0.82F, 0.85F}, .fiber = material_fiber_cotton, .diameter = 0.00013F, .reach = 0.012F, .drift = 5.3F, .shade = 0.02F, .wander = 0.06F, .twist = 1100.0F, .unevenness = 0.07F, .looseness = 0.12F}, .sett = {.dyes = {0U, 1U}, .counts = {28U, 28U}, .runs = 2U}, .pitch = 0.00018F, .crimp = 0.77F, .compression = 0.3F},
+    .weft = {.yarn = {.color = {0.8F, 0.82F, 0.85F}, .fiber = material_fiber_cotton, .diameter = 0.00013F, .reach = 0.012F, .drift = 5.3F, .shade = 0.02F, .wander = 0.06F, .twist = 1100.0F, .unevenness = 0.07F, .looseness = 0.12F}, .sett = {.dyes = {0U, 1U}, .counts = {22U, 22U}, .runs = 2U}, .pitch = 0.00023F, .crimp = 0.23F, .compression = 0.3F},
+    .ground = {.crossings = {0x9U}, .ends = 2U, .picks = 2U},
+    .dyes = {{0.012F, 0.085F, 0.042F}},
     .seed = 1U
 };
 

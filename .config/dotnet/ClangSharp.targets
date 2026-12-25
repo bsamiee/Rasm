@@ -125,7 +125,7 @@
             <_BindingArgument Include="@(_BindingRemap->HasMetadata('Namespace')->'--with-using=*=%(Namespace)')" KeepMetadata="MethodClassName" KeepDuplicates="false" />
             <_BindingUsing Include="%(_BindingSet.Using)" MethodClassName="%(_BindingSet.Identity)" />
             <_BindingArgument Include="@(_BindingUsing->'--with-using=*=%(Identity)')" KeepMetadata="MethodClassName" KeepDuplicates="false" />
-            <_BindingPreset Include="$([MSBuild]::Unescape($([System.Text.RegularExpressions.Regex]::Replace($([System.IO.File]::ReadAllText('%(BindingHeader.FullPath)')), '(?ms)(?:(?!^PRESET ).)*(?:^PRESET \w+ (\w+))?', '$1;'))))" MethodClassName="%(BindingHeader.MethodClassName)" Condition="'%(BindingHeader.Presets)' == 'false'" />
+            <_BindingPreset Include="$([MSBuild]::Unescape($([System.Text.RegularExpressions.Regex]::Replace($([System.IO.File]::ReadAllText('%(BindingHeader.FullPath)')), '(?ms)(?:(?!^PRESET\s).)*(?:^PRESET\s+\w+\s+(\w+))?', '$1;'))))" MethodClassName="%(BindingHeader.MethodClassName)" Condition="'%(BindingHeader.Presets)' == 'false'" />
             <_BindingArgument Include="@(_BindingPreset->'--exclude=%(Identity)')" KeepMetadata="MethodClassName" KeepDuplicates="false" />
             <_BindingInputs Include="@(_BindingSet->'$(_BindingOutputDir)%(Identity).inputs')" KeepMetadata="MethodClassName" />
             <_BuiltDigestFile Include="@(NativeAsset->WithMetadataValue('Filename', '$(_BoundLibrary)')->WithMetadataValue('Preset', '')->'%(FullPath).digest'->Exists())" />

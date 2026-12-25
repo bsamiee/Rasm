@@ -1,11 +1,12 @@
 #pragma once
 
+#include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
+#include "../stage.h"
 #include "../structure/fractures.h"
 #include "../structure/nap.h"
 #include "../structure/relief.h"
 #include "../structure/strands.h"
-#include "../../shading/primitives.h"
-#include "../stage.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -40,6 +41,8 @@ typedef struct material_rows {
     float division PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Length over width a member keeps as its row splits into 2, then 3, 0 for rows that never split") USUAL(0.8F, 2.5F);
     float squareness PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Outline from round at 0 toward square at 1, lost with the area of members that shrink on the flank");
 #ifdef __METAL_VERSION__
+    auto laid() const -> bool { return metal::min(pitch.x, pitch.y) > 0.0F; }
+
     auto nearest(const struct Pelted skin, const float corner, const uint seed) const -> struct Row_member;
 #endif
 } material_rows;
@@ -49,11 +52,15 @@ typedef struct material_creases {
     float steepness PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Depth of a crease over half its width, none at 0 and a ridge below it") USUAL(0.1F, 1.5F);
     float fullness PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Section of a cell, a cushion with sharp creases below 1 and a plate with steep sides above it") USUAL(0.7F, 3.0F);
     float ending PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Slope at which a crease runs out toward an older one that stayed shut") USUAL(0.02F, 0.5F);
+    float shortest PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Length at which a crease opens, over the width of the finest cell") USUAL(0.4F, 1.0F);
     float strain PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far bending opened the skin along these creases");
     float coarsening PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Doublings of cell size between the finest zones and the coarsest, where the youngest creases stayed shut") USUAL(0.0F, 2.0F);
     float gathered PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the skin under bands of creases, 0 for creases all over") USUAL(0.0F, 0.5F);
     packed_float2 band PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Length and width of such a band, along the set and across it") USUAL(0.015F, 0.15F);
     float fraying PARAMETER(parameter_unit_one, 0.01F, 2.0F, "Border over which such a band thins out, over the deviation between places") USUAL(0.2F, 0.8F);
+#ifdef __METAL_VERSION__
+    auto formed() const -> bool { return steepness != 0.0F && fullness > 0.0F; }
+#endif
 } material_creases;
 
 typedef struct material_scales {
@@ -214,15 +221,6 @@ static inline auto folded(const Dual<2> distance, const float reach, const float
     return exp(-powr(sqrt(distance * distance + 0.25F * pixel * pixel) * (1.0F / reach), fullness));
 }
 
-template <int Axes = 1>
-static inline auto mound(const Dual<2> from, const float breadth, const float pixel) -> Dual<2> {
-    const float width = metal::length(float2(breadth, pixel));
-    const float ratio = breadth / width;
-    const float kept = metal::powr(ratio, float(Axes));
-    const Dual<2> level = exp(from * from * (-1.0F / (width * width)));
-    return level * kept + hidden(from, level.value * metal::powr(M_SQRT1_2_F, float(2 - Axes)) * kept * (1.0F - kept * ratio * ratio) / (breadth * breadth));
-}
-
 static inline auto unresolved(const float lost) -> Dual<2> { return {0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, lost}; }
 
 static inline auto dimmed(const metal_surface_properties surface, const float kept) -> metal_surface_properties {
@@ -333,7 +331,6 @@ inline auto material_scales::grown(const Pelted at, const uint seed) const -> Sc
 // --- [CREASES]
 
 static inline auto creased(const material_creases set, const Surface_location at, const float coarseness = 1.0F) -> Creased {
-    constexpr float shortest = 0.7F;
     constexpr float2 opening_up(0.8F, 1.2F);
     constexpr uint band_octaves = 2U;
     const material_fractures lines = set.lines;
@@ -347,9 +344,9 @@ static inline auto creased(const material_creases set, const Surface_location at
         return metal::saturate(0.5F + (standard - normal_quantile(1.0F - set.gathered)) / metal::max(set.fraying, FLT_EPSILON));
     };
     const float reached = set.gathered > 0.0F ? banded() : 1.0F;
-    const float least = shortest * finest * coarseness * metal::exp2(set.coarsening * metal::saturate(0.5F + 0.5F * frame.gathering.standard));
+    const float least = metal::max(set.shortest * finest * coarseness * metal::exp2(set.coarsening * metal::saturate(0.5F + 0.5F * frame.gathering.standard)), FLT_EPSILON);
     const auto met = [&](const Fracture found, const Creased held) {
-        const float formed = lines.share < 1.0F ? openness(lines, frame, found.name) : 1.0F;
+        const float formed = lines.share < 1.0F ? openness(frame, found.name) : 1.0F;
         const float open = reached * formed * metal::smoothstep(opening_up.x * least, opening_up.y * least, found.length);
         const float standard = M_SQRT1_2_F * (normal_quantile(unit_draws(uint2(found.name << 16U)).x) + frame.texture);
         const float across = safe_normalize(found.gradient).x;
@@ -379,12 +376,12 @@ inline auto material_emboss::operator()(const Surface_state held) const -> Surfa
         const Scale_relief found = scales.grown(anatomy.mapped(held.stock, branch(seed, 0U)), branch(seed, 1U));
         return engraved(ironed, found.height, -found.member.edge, 1.0F - found.face.value).with<&Surface_state::element>(found.member.element);
     };
-    const Surface_state pressed = scales.valley > 0.0F ? scaled() : ironed;
+    const Surface_state pressed = scales.valley * scales.fullness > 0.0F && scales.rows.laid() ? scaled() : ironed;
     const auto wrinkled = [&] {
         const Creased found = creased(creases, held.stock);
         return engraved(pressed, -found.depth, found.edge, found.openness);
     };
-    return creases.steepness != 0.0F ? wrinkled() : pressed;
+    return creases.formed() ? wrinkled() : pressed;
 }
 
 // --- [FOLLICLES]
@@ -455,10 +452,10 @@ inline auto material_sueding::operator()(const Surface_state held) const -> Surf
 inline auto material_hide::operator()(const Surface_state held) const -> Surface_state {
     const Pelted skin = anatomy.mapped(held.stock, branch(seed, 0U));
     const Haired hairs = fold(Steps<material_follicle_kinds>(), Haired{skin.at}, [&](const uint kind, const Haired before) {
-        return follicles[kind].members > 0U ? haired(follicles[kind], skin, before, branch(seed, 1U + kind)) : before;
+        return follicles[kind].members > 0U && follicles[kind].groups.laid() ? haired(follicles[kind], skin, before, branch(seed, 1U + kind)) : before;
     });
-    const Creased bent = folds.steepness != 0.0F ? creased(folds, hairs.at) : Creased{};
-    const Creased cells = grain.steepness != 0.0F ? creased(grain, hairs.at, skin.width) : Creased{};
+    const Creased bent = folds.formed() ? creased(folds, hairs.at) : Creased{};
+    const Creased cells = grain.formed() ? creased(grain, hairs.at, skin.width) : Creased{};
     const Strand_sample healed = scars.density > 0.0F ? scars(straight_guide(skin.at, 0.0F)) : empty_strands();
     const float left = healed.clear * (1.0F - sueding.sanding);
     const float open = metal::max3(bent.openness, cells.openness, hairs.openness) * left;
@@ -484,7 +481,7 @@ inline auto material_reptile::operator()(const Surface_state held) const -> Surf
     const Dual<2> ridge = keel > 0.0F ? mound(member.across, keel_width, pixel) * (keel * skin.kept()) : Dual<2>();
     const Dual<2> sense = member.draw.z < organ_share * float(organ > 0.0F) ? sensed() : Dual<2>();
     const Surface_location own{float3(member.along.value + member.draw.x, member.across.value + member.draw.y, 0.0F), skin.at.dx, skin.at.dy};
-    const Creased lined = wrinkles.steepness != 0.0F ? creased(wrinkles, own) : Creased{};
+    const Creased lined = wrinkles.formed() ? creased(wrinkles, own) : Creased{};
 
     const auto marked = [&](const float3 bare) {
         const Surface_location middle{skin.at.point - float3(member.along.value, member.across.value, 0.0F), skin.at.dx, skin.at.dy};
@@ -513,27 +510,27 @@ PRESET material_fracture_walls material_fracture_walls_fold = {.amplitude = 0.00
 
 PRESET material_creases material_creases_pebble = {
     .lines = {.walls = material_fracture_walls_grain, .across = 0.03F, .along = 0.045F, .turn = 0.45F, .spread = 0.4F, .bend = 0.4F, .share = 1.0F, .aperture = 0.0008F, .aperture_spread = 0.25F, .scaling = 0.16F, .zone = 0.08F, .divisions = 8U, .division = 1.0F, .seed = 1U},
-    .steepness = 0.75F, .fullness = 1.0F, .ending = 0.3F, .strain = 0.25F, .coarsening = 1.1F
+    .steepness = 0.75F, .fullness = 1.0F, .ending = 0.3F, .shortest = 0.7F, .strain = 0.25F, .coarsening = 1.1F
 };
 PRESET material_creases material_creases_fine = {
     .lines = {.walls = material_fracture_walls_grain, .across = 0.02F, .along = 0.035F, .turn = 0.6F, .spread = 0.5F, .bend = 0.3F, .share = 1.0F, .aperture = 0.00024F, .aperture_spread = 0.4F, .scaling = 0.12F, .zone = 0.05F, .divisions = 11U, .division = 1.0F, .seed = 2U},
-    .steepness = 0.55F, .fullness = 1.0F, .ending = 0.15F, .strain = 0.1F, .coarsening = 1.2F
+    .steepness = 0.55F, .fullness = 1.0F, .ending = 0.15F, .shortest = 0.7F, .strain = 0.1F, .coarsening = 1.2F
 };
 PRESET material_creases material_creases_long = {
     .lines = {.walls = material_fracture_walls_grain, .across = 0.012F, .along = 0.04F, .turn = 0.3F, .spread = 0.6F, .bend = 0.4F, .share = 1.0F, .aperture = 0.0006F, .aperture_spread = 0.4F, .scaling = 0.2F, .bias = 0.4F, .zone = 0.05F, .divisions = 8U, .division = 1.0F, .seed = 3U},
-    .steepness = 0.5F, .fullness = 1.1F, .ending = 0.12F, .strain = 0.3F, .coarsening = 1.0F
+    .steepness = 0.5F, .fullness = 1.1F, .ending = 0.12F, .shortest = 0.7F, .strain = 0.3F, .coarsening = 1.0F
 };
 PRESET material_creases material_creases_crossed = {
     .lines = {.walls = material_fracture_walls_grain, .across = 0.006F, .along = 0.02F, .attitude = {.strike = 0.8F}, .turn = 0.7F, .spread = 0.8F, .bend = 0.3F, .share = 0.8F, .aperture = 0.0004F, .aperture_spread = 0.5F, .scaling = 0.2F, .divisions = 6U, .division = 1.0F, .sheets = 2U, .ratio = 0.6F, .taper = 0.7F, .seed = 6U},
-    .steepness = 0.4F, .fullness = 1.0F, .ending = 0.1F, .strain = 0.2F
+    .steepness = 0.4F, .fullness = 1.0F, .ending = 0.1F, .shortest = 0.7F, .strain = 0.2F
 };
 PRESET material_creases material_creases_folded = {
     .lines = {.walls = material_fracture_walls_fold, .across = 0.024F, .along = 0.04F, .attitude = {.strike = 1.3F}, .turn = 0.45F, .spread = 0.6F, .bend = 0.5F, .share = 0.95F, .aperture = 0.0006F, .aperture_spread = 0.45F, .scaling = 0.2F, .divisions = 8U, .division = 1.0F, .seed = 4U},
-    .steepness = 0.45F, .fullness = 0.9F, .ending = 0.05F, .strain = 1.0F, .gathered = 0.33F, .band = {0.12F, 0.032F}, .fraying = 0.4F
+    .steepness = 0.45F, .fullness = 0.9F, .ending = 0.05F, .shortest = 0.7F, .strain = 1.0F, .gathered = 0.33F, .band = {0.12F, 0.032F}, .fraying = 0.4F
 };
 PRESET material_creases material_creases_horn = {
     .lines = {.walls = material_fracture_walls_grain, .across = 0.003F, .along = 0.012F, .turn = 0.2F, .spread = 0.8F, .bend = 0.5F, .share = 0.4F, .aperture = 0.0002F, .aperture_spread = 0.5F, .scaling = 0.4F, .zone = 0.01F, .zoning = 1.0F, .divisions = 4U, .division = 0.8F, .seed = 5U},
-    .steepness = 0.12F, .fullness = 1.0F, .ending = 0.03F
+    .steepness = 0.12F, .fullness = 1.0F, .ending = 0.03F, .shortest = 0.7F
 };
 
 // --- [FOLLICLES]
@@ -594,7 +591,7 @@ PRESET material_reptile material_reptile_python = {
     .anatomy = {.heading = 0.1F, .spine = 0.1F, .breadth = 0.02F, .transition = 0.13F, .flank = 0.7F, .softness = 0.7F, .drift = 0.01F, .region = 0.3F},
     .scales = {.rows = {.pitch = {0.0029F, 0.0045F}, .nesting = 0.5F, .stagger = 0.5F, .irregularity = 0.12F}, .valley = 0.0009F, .depth = 0.0003F, .fullness = 1.4F, .corner = 0.6F, .lap = 0.9F, .skin = 0.0003F, .tilt = 0.02F},
     .wrinkles = material_creases_horn,
-    .marking = {.color = {0.035F, 0.025F, 0.018F}, .strength = 0.92F, .rim = {0.50F, 0.30F, 0.09F}, .rim_strength = 0.75F, .figure = {.lines = {.walls = material_fracture_walls_fold, .across = 0.12F, .along = 0.17F, .turn = 0.7F, .spread = 0.5F, .bend = 0.6F, .share = 1.0F, .aperture = 0.001F, .divisions = 2U, .division = 0.8F, .seed = 5U}}, .band = 0.018F, .rim_width = 0.0045F, .scatter = 0.0018F},
+    .marking = {.color = {0.035F, 0.025F, 0.018F}, .strength = 0.92F, .rim = {0.50F, 0.30F, 0.09F}, .rim_strength = 0.75F, .figure = {.lines = {.walls = material_fracture_walls_fold, .across = 0.12F, .along = 0.17F, .turn = 0.7F, .spread = 0.5F, .bend = 0.6F, .share = 1.0F, .aperture = 0.001F, .divisions = 2U, .division = 0.8F, .seed = 5U}, .shortest = 0.7F}, .band = 0.018F, .rim_width = 0.0045F, .scatter = 0.0018F},
     .shading = 0.35F, .rim = 0.25F, .variety = 0.12F, .seed = 3U
 };
 PRESET material_reptile material_reptile_lizard = {

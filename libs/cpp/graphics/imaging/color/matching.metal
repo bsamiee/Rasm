@@ -29,10 +29,11 @@ constexpr constant uint match_bins = 256U;
         cumulative_histogram(counts, cumulative, worker, wave, [&](const auto vote) {
             return each_share<side * side>(side * side, worker, [&](const uint tap) {
                 const uint2 cell(tap % side, tap / side);
-                const float4 color = unpremultiply(picture.sample(picture_uv, (float2(cell) + sample_sequence(cell, 0U, settings.seed)(0U).square) / float(side)));
+                const float3 draws = sample_sequence(cell, 0U, settings.seed).triple(0U);
+                const float4 color = unpremultiply(picture.sample(picture_uv, (float2(cell) + draws.xy) / float(side)));
                 const float3 lab = rgb_to_oklab(color.rgb) + (displaced ? displacement(color.rgb) : float3(0.0F));
                 const float place = metal::saturate(0.5F + 0.5F * metal::dot(lab, along) / settings.span);
-                const bool usable = color.a > 0.0F && metal::max3(color.r, color.g, color.b) < settings.clipping;
+                const bool usable = color.a > draws.z && metal::max3(color.r, color.g, color.b) < settings.clipping;
                 return vote(metal::min(uint(place * float(match_bins)), match_bins - 1U), uint(usable));
             });
         });

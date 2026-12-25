@@ -104,7 +104,15 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
         ports = {get_origin(kind) or kind: port for kind, metadata in members if (port := cls._typed(key, kind, metadata, stated)) is not None}
         port = ports.get(type(default)) or (next(iter(ports.values())) if len(ports) == 1 else cls._typed(key, stated, members[0][1], stated))
         opaque = (1.0,) if port is not None and port.kind is bpy.types.NodeSocketColor and isinstance(default, tuple) and len(default) == 3 else ()
-        value = MenuItem.of(default).name if isinstance(default, Enum) else (*default, *opaque) if isinstance(default, tuple) else default if isinstance(default, bool | int | float | str | IdName) else None
+        value = (
+            MenuItem.of(default).name
+            if isinstance(default, Enum)
+            else (*default, *opaque)
+            if isinstance(default, tuple)
+            else default
+            if isinstance(default, bool | int | float | str | IdName)
+            else None
+        )
         return NOTHING if port is None or Fixed in entries else Some(msgspec.structs.replace(port, default_value=value, control=try_downcast(Edited, default)))
 
     @classmethod

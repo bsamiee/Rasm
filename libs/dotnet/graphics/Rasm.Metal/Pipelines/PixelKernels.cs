@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
@@ -120,7 +121,12 @@ internal static class PixelKernels {
             PositionalOperation.Reciprocal reciprocal => Parameters.NoArguments.Called(reciprocal),
         };
 
-    internal static int GroundOffset { get; } = (int)Marshal.OffsetOf<Composited_parameters>(nameof(Composited_parameters.ground));
+    internal static int GroundOffset {
+        get {
+            Composited_parameters record = default;
+            return (int)Unsafe.ByteOffset(ref Unsafe.As<Composited_parameters, byte>(ref record), ref Unsafe.As<metal_table_texture, byte>(ref record.ground));
+        }
+    }
 
     internal static KernelDispatch Composited(PixelPass.Composited composited)
         => Parameters.Of(bind => new Composited_parameters {

@@ -116,14 +116,22 @@ static inline auto wander(const float3 at, const float reach, const float hurst,
         const float3 rise = metal::mix(local, smootherstep(local), ductility);
         const float3 rate = metal::mix(float3(1.0F), quintic * slope * slope, ductility) * frequency;
         const float gain = metal::saturate(drawn_octaves - float(octave)) * metal::exp2(-hurst * float(octave));
-        return fold(Steps<8U>(), held, [&](const uint index, const Wander sum) {
-            const int3 corner = int3(index & 1U, (index >> 1U) & 1U, index >> 2U);
-            const float3 upper = float3(corner);
-            const float3 share = metal::mix(1.0F - rise, rise, upper);
-            const float4 draw = gain * signed_draws(keyed(int4(int3(whole) + corner, 0), words.x));
-            const float3 change = rate * (2.0F * upper - 1.0F) * share.yxx * share.zzy;
-            return Wander{sum.shift + share.x * share.y * share.z * draw, sum.rate + metal::matrix<float, 3, 4>(draw * change.x, draw * change.y, draw * change.z), sum.deviation, sum.seen, sum.unseen_slope};
-        });
+        const auto corner = [&](const int x, const int y, const int z) { return signed_draws(keyed(int4(int3(whole) + int3(x, y, z), 0), words.x)); };
+        const auto edge = [&](const int y, const int z) {
+            const float4 low = corner(0, y, z);
+            const float4 climb = corner(1, y, z) - low;
+            return metal::float2x4(low + rise.x * climb, climb);
+        };
+        const auto side = [&](const int z) {
+            const metal::float2x4 low = edge(0, z);
+            const metal::float2x4 climb = edge(1, z) - low;
+            return metal::float3x4(low[0] + rise.y * climb[0], low[1] + rise.y * climb[1], climb[0]);
+        };
+        const metal::float3x4 low = side(0);
+        const metal::float3x4 climb = side(1) - low;
+        const metal::float3x4 met = low + rise.z * climb;
+        const float3 steep = gain * rate;
+        return with<&Wander::shift, &Wander::rate>(held, held.shift + gain * met[0], held.rate + metal::float3x4(steep.x * met[1], steep.y * met[2], steep.z * climb[0]));
     });
 }
 
@@ -145,6 +153,15 @@ static inline auto swept(const Section section, const Dual<2> across) -> Dual<2>
     const float bend = level.x - 2.0F * level.y + level.z;
     const Dual<2> mean = across.mapped((level.x + 4.0F * level.y + level.z) / 6.0F, (level.z - level.x) / width);
     return mean + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, 4.0F / 3.0F * bend * bend);
+}
+
+template <int Axes = 1>
+static inline auto mound(const Dual<2> from, const float breadth, const float pixel) -> Dual<2> {
+    const float width = metal::length(float2(breadth, pixel));
+    const float ratio = breadth / width;
+    const float kept = metal::powr(ratio, float(Axes));
+    const Dual<2> level = exp(from * from * (-1.0F / (width * width)));
+    return level * kept + hidden(from, level.value * metal::powr(M_SQRT1_2_F, float(2 - Axes)) * kept * (1.0F - kept * ratio * ratio) / (breadth * breadth));
 }
 
 static inline auto rounded(const float share, const float fullness) -> float { return 1.0F - metal::powr(metal::max(1.0F - metal::powr(share, fullness), 0.0F), 1.0F / fullness); }

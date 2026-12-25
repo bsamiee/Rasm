@@ -96,7 +96,7 @@ inline auto material_gilding::operator()(const Surface_state held) const -> Surf
 
 // --- [GROUNDS]
 
-#define BOLE(earth, gloss) .film = {.colorants = {{earth, 0.3F}}, .thickness = 0.0001F, .leveling = 0.003F, .cling = 0.5F, .unevenness = 0.08F, .reach = 0.1F, .roughness = gloss, .ior = 1.5F}
+#define BOLE(earth, gloss) .film = {.colorants = {{(earth), 0.3F}}, .thickness = 0.0001F, .leveling = 0.003F, .cling = 0.5F, .unevenness = 0.08F, .reach = 0.1F, .roughness = (gloss), .ior = 1.5F}
 
 PRESET material_coating material_coating_red_bole = {BOLE(pigment_iron_oxide_red, 0.32F), .seed = 71U};
 PRESET material_coating material_coating_black_bole = {BOLE(pigment_ivory_black, 0.3F), .seed = 72U};
@@ -116,8 +116,8 @@ PRESET material_fronts material_fronts_rubbing = {.preference = {.edge = 3.0F, .
 
 // --- [LEAVES]
 
-#define LEAF(kind, bared, gauge, pores) .metal = kind, .thickness = gauge, .spread = 0.3F, .pinholes = pores, .lap = {0.003F, 0.01F}, .wrinkles = material_strands_leaf_wrinkles, .tears = material_fractures_leaf, \
-    .leaves = {.cell = material_cell_stack, .size = {bared, bared}, .cut = {1.0F, 1.0F, 0.0F}, .seed = 7U, \
+#define LEAF(kind, bared, gauge, pores) .metal = (kind), .thickness = (gauge), .spread = 0.3F, .pinholes = (pores), .lap = {0.003F, 0.01F}, .wrinkles = material_strands_leaf_wrinkles, .tears = material_fractures_leaf, \
+    .leaves = {.cell = material_cell_stack, .size = {(bared), (bared)}, .cut = {1.0F, 1.0F, 0.0F}, .seed = 7U, \
         .tolerance = {.size = {0.001F, 0.001F}, .turn = 0.012F, .wander = 1.5e-4F, .reach = 0.02F, .raggedness = 0.5F, .drift = 0.003F, .span = 0.6F}, \
         .edge = {.breaks = {.share = 0.05F, .size = 0.003F, .slope = 1.0e-4F, .jag = 0.3F, .raggedness = 0.55F, .halvings = 2U}, .width = 4.0e-4F, .depth = 3.0e-6F, .fullness = 2.0F}}
 

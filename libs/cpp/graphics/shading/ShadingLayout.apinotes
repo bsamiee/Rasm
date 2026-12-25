@@ -13,14 +13,11 @@ Globals:
     # --- [LIGHTS]
 
     - { Name: metal_studio_photographic, SwiftName: StudioLight.photographic }
-    - { Name: metal_gradient_scale_one, SwiftName: PerlinParameters.gradientScale1D }
-    - { Name: metal_gradient_scale_two, SwiftName: PerlinParameters.gradientScale2D }
-    - { Name: metal_gradient_scale_three, SwiftName: PerlinParameters.gradientScale3D }
-    - { Name: metal_gradient_scale_four, SwiftName: PerlinParameters.gradientScale4D }
-    - { Name: metal_largest_slope_one, SwiftName: PerlinParameters.largestSlope1D }
-    - { Name: metal_largest_slope_two, SwiftName: PerlinParameters.largestSlope2D }
-    - { Name: metal_largest_slope_three, SwiftName: PerlinParameters.largestSlope3D }
-    - { Name: metal_largest_slope_four, SwiftName: PerlinParameters.largestSlope4D }
+    - { Name: metal_fiber_hair, SwiftName: Fiber.hair }
+    - { Name: metal_noise_peak_one, SwiftName: PerlinParameters.peak1D }
+    - { Name: metal_noise_peak_two, SwiftName: PerlinParameters.peak2D }
+    - { Name: metal_noise_peak_three, SwiftName: PerlinParameters.peak3D }
+    - { Name: metal_noise_peak_four, SwiftName: PerlinParameters.peak4D }
 
 # --- [TAGS] -----------------------------------------------------------------------------
 
@@ -118,7 +115,12 @@ Tags:
     - { Name: metal_iris_parameters, SwiftName: IrisParameters }
     - { Name: metal_lens_distortion_parameters, SwiftName: LensDistortionParameters }
     - { Name: metal_lens_glass, SwiftName: LensGlass }
-    - { Name: metal_light, SwiftName: LightRecord }
+    - Name: metal_light
+      SwiftName: LightRecord
+      Fields:
+          - { Name: angular_radius, SwiftName: angularRadius }
+          - { Name: mask_distance, SwiftName: maskDistance }
+          - { Name: mask_reach, SwiftName: maskReach }
     - Name: metal_studio
       SwiftName: StudioLight
       Fields:

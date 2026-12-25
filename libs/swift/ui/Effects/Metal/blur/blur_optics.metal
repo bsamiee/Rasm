@@ -3,6 +3,8 @@
 #include "effect.h"
 #include "graphics/effects/blur.h"
 #include "graphics/imaging/filters/convolution.h"
+#include "graphics/imaging/filters/kuwahara.h"
+#include "graphics/imaging/filters/structure_tensor.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/filter.h"
@@ -78,30 +80,16 @@ struct Kuwahara {
     auto operator()(const Layer_site at) const -> half4 {
         const half4 center = at.center();
         const float radius = metal::abs(varied(record.radius, at, [&] { return center; }));
-        const auto filtered = [&] {
-            const auto tap = linear_taps(at, shader_blur_edge_clamp);
-            const auto sample = [&](const float2 offset) { return tap(at.site.position + offset, 1.0F)[0]; };
-            const auto slope = [&](const float2 side) { return sample(side).rgb - sample(-side).rgb; };
-            const float3 across = slope(float2(1.0F, 0.0F));
-            const float3 down = slope(float2(0.0F, 1.0F));
-            const float2 tensor = float2(metal::length_squared(across) - metal::length_squared(down), 2.0F * metal::dot(across, down));
-            const float tensor_length = metal::fast::length(tensor);
-            const float2 turn = metal::fast::sqrt(metal::saturate(0.5F + float2(0.5F, -0.5F) * safe_div(tensor.x, tensor_length, 1.0F)));
-            const float anisotropy = metal::saturate(tensor_length);
-            const float stretch = 1.0F + record.eccentricity * anisotropy;
-            const metal::float2x2 sector = metal::max(radius * 0.5F, 0.75F) * metal::float2x2(bearing(-0.11F), 2.0F * bearing(0.11F));
-            const metal::float2x2 ellipse(float2(1.0F / stretch, 0.0F), float2(0.0F, stretch));
-            const metal::float2x2 first = rotation(float2(turn.x, metal::copysign(turn.y, tensor.y))) * ellipse * sector;
-            const metal::float2x4 sum = radial_sum(Steps<8U>(), metal::float2x4(0.0F), first, M_PI_4_F, [&](const metal::float2x2 spokes, const float) {
-                const float4 inner = sample(spokes[0]);
-                const float4 outer = sample(spokes[1]);
-                const float contrast = metal::fast::powr(5.0F * metal::fast::distance(inner.rgb, outer.rgb), record.sharpness);
-                const float weight = 1.0F / (1.0F + contrast);
-                return metal::float2x4(0.5F * weight * (inner + outer), float4(weight));
-            });
-            return at.site.shown(safe_div(sum[0], sum[1], at.site.linear(center)));
+        const auto painted = [&] {
+            const auto tap = [&](const float2 offset) { return at.site.linear(at.clamped(at.site.position + offset)); };
+            const auto slope = [&](const float2 step) { return tap(step).rgb - tap(-step).rgb; };
+            const float2 step(at.site.pixel, 0.0F);
+            const Orientation flow = Orientation::of(structure_tensor(slope(step), slope(step.yx)));
+            const float stretch = 1.0F + record.eccentricity * flow.coherence;
+            const metal::float2x2 reach(radius * stretch * flow.along, radius / stretch * float2(-flow.along.y, flow.along.x));
+            return at.site.shown(brushed(Steps<shader_kuwahara_pairs>(), tap, at.site.linear(center), reach, record.sharpness));
         };
-        return radius >= 0.75F && center.a >= 1e-4H ? filtered() : center;
+        return radius >= 0.75F * at.site.pixel && center.a > 0.0H ? painted() : center;
     }
 };
 

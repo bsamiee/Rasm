@@ -100,14 +100,12 @@ static inline auto phase_mixed(const metal_surface_properties first, const metal
         const float2 split(1.0F - share, share);
         const auto shares = [&](const auto light) {
             const float2 received = split * float2(first.opacity * light(first), second.opacity * light(second));
-            return safe_div(received, float2(received.x + received.y), split);
+            const float later = safe_div(received.y, received.x + received.y, share);
+            return float2(1.0F - later, later);
         };
         const auto mean = [](const float2 by, const auto a, const auto b) { return by.x * a + by.y * b; };
-        const auto tint = [&](const auto weight, const auto reach, const float4 a, const float4 b) {
-            return float4(mean(shares([&](const metal_surface_properties at) { return weight(at) * reach(at); }), a.rgb, b.rgb), mean(shares(reach), a.a, b.a));
-        };
+        const auto tint = [&](const float2 weighed, const float2 reached, const float4 a, const float4 b) { return float4(mean(weighed, a.rgb, b.rgb), mean(reached, a.a, b.a)); };
         const auto fourth = [](const auto value) { return value * value * (value * value); };
-        const auto whole = [](const metal_surface_properties) { return 1.0F; };
         const auto dielectric = [](const metal_surface_properties at) { return 1.0F - at.conductor.a; };
         const auto metallic = [](const metal_surface_properties at) { return at.conductor.a; };
         const auto opaque = [&](const metal_surface_properties at) { return dielectric(at) * (1.0F - at.transmission.a); };
@@ -115,7 +113,11 @@ static inline auto phase_mixed(const metal_surface_properties first, const metal
             return metal::mix(at.specular.a * normal_reflectance(at.ior), at.conductor_weight * metal::dot(at.conductor.rgb, float3(1.0F / 3.0F)), at.conductor.a);
         };
 
-        const float2 seen = shares(whole);
+        const float2 seen = shares([](const metal_surface_properties) { return 1.0F; });
+        const float2 insulating = shares(dielectric);
+        const float2 based = shares([&](const metal_surface_properties at) { return dielectric(at) * at.base.a; });
+        const float2 fuzzed = shares([](const metal_surface_properties at) { return at.fuzz.a; });
+        const float2 emitted = shares([](const metal_surface_properties at) { return at.emission.a; });
         const float2 interface = shares([&](const metal_surface_properties at) { return dielectric(at) * at.specular.a; });
         const float2 diffuse = shares([&](const metal_surface_properties at) { return opaque(at) * at.base.a * (1.0F - at.subsurface.a); });
         const float2 clear = shares([&](const metal_surface_properties at) { return dielectric(at) * at.transmission.a; });
@@ -163,11 +165,11 @@ static inline auto phase_mixed(const metal_surface_properties first, const metal
         const float amplitude = metal::copysign(metal::sqrt(metal::abs(turned)), turned);
 
         return {
-            .base = tint([](const metal_surface_properties at) { return at.base.a; }, dielectric, first.base, second.base),
+            .base = tint(based, insulating, first.base, second.base),
             .conductor = float4(mean(conducting, first.conductor.rgb, second.conductor.rgb), mean(seen, first.conductor.a, second.conductor.a)),
             .edge = mean(conducting, float3(first.edge), float3(second.edge)),
             .diffuse_roughness = mean(diffuse, first.diffuse_roughness, second.diffuse_roughness),
-            .specular = tint([](const metal_surface_properties at) { return at.specular.a; }, dielectric, first.specular, second.specular),
+            .specular = tint(interface, insulating, first.specular, second.specular),
             .roughness = core.roughness,
             .ior = (1.0F + amplitude) / (1.0F - amplitude),
             .anisotropy = core.moment,
@@ -175,28 +177,28 @@ static inline auto phase_mixed(const metal_surface_properties first, const metal
             .haze_spread = paired ? metal::saturate(safe_div(broad.roughness - core.roughness, 1.0F - core.roughness)) : 0.0F,
             .retroreflection = mean(mirrored, first.retroreflection, second.retroreflection),
             .opacity = mean(split, first.opacity, second.opacity),
-            .transmission = float4(cleared, mean(shares(dielectric), first.transmission.a, second.transmission.a)),
+            .transmission = float4(cleared, mean(insulating, first.transmission.a, second.transmission.a)),
             .scattering = mean(clear, first.scattering, second.scattering),
             .transmission_depth = depth,
             .dispersion = mean(clear, first.dispersion, second.dispersion),
             .thickness = mean(seen, first.thickness, second.thickness),
             .thin_wall = mean(seen, first.thin_wall, second.thin_wall),
-            .subsurface = tint([](const metal_surface_properties at) { return at.subsurface.a; }, opaque, first.subsurface, second.subsurface),
+            .subsurface = tint(diffusing, shares(opaque), first.subsurface, second.subsurface),
             .subsurface_radius = mean(diffusing, first.subsurface_radius, second.subsurface_radius),
-            .coat = tint([](const metal_surface_properties at) { return at.coat.a; }, whole, first.coat, second.coat),
+            .coat = tint(coated, seen, first.coat, second.coat),
             .coat_roughness = metal::sqrt(metal::sqrt(coat_turned.x + coat_turned.y)),
             .coat_ior = mean(coated, first.coat_ior, second.coat_ior),
             .coat_anisotropy = safe_div(mean(coat_turned, first.coat_anisotropy, second.coat_anisotropy), float2(coat_turned.x + coat_turned.y)),
             .coat_darkening = mean(coated, first.coat_darkening, second.coat_darkening),
             .coat_thickness = mean(coated, first.coat_thickness, second.coat_thickness),
-            .fuzz_roughness = mean(shares([](const metal_surface_properties at) { return at.fuzz.a; }), first.fuzz_roughness, second.fuzz_roughness),
+            .fuzz_roughness = mean(fuzzed, first.fuzz_roughness, second.fuzz_roughness),
             .film_weight = mean(seen, first.film_weight, second.film_weight),
-            .fuzz = tint([](const metal_surface_properties at) { return at.fuzz.a; }, whole, first.fuzz, second.fuzz),
+            .fuzz = tint(fuzzed, seen, first.fuzz, second.fuzz),
             .film_thickness = mean(filmed, first.film_thickness, second.film_thickness),
             .film_ior = mean(filmed, first.film_ior, second.film_ior),
             .conductor_weight = mean(shares(metallic), first.conductor_weight, second.conductor_weight),
             .haze_crossing = paired ? metal::saturate(0.5F - 0.5F * along) : 0.0F,
-            .emission = tint([](const metal_surface_properties at) { return at.emission.a; }, whole, first.emission, second.emission),
+            .emission = tint(emitted, seen, first.emission, second.emission),
         };
     };
     return share <= 0.0F ? first : share >= 1.0F ? second : blended();

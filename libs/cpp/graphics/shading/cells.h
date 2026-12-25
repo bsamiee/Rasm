@@ -109,30 +109,32 @@ constexpr constant float2 level_samples{0.30F, 0.50F};
 
 // --- [CELLS]
 
-template <typename Norm, typename At>
+template <typename Norm, typename At, uint Ranked>
 struct Cellular;
 
-template <typename Norm = Minkowski_norm>
+template <typename Norm = Minkowski_norm, uint Ranked = 2U>
 struct Cells {
     Norm norm;
     float jitter;
     float weight;
 
     template <typename At>
-    auto operator()(const At at) const -> Cellular<Norm, At>;
+    auto operator()(const At at) const -> Cellular<Norm, At, Ranked>;
+
+    auto nearest() const { return Cells<Norm, 1U>{norm, jitter, weight}; }
 
     template <typename Read>
     auto read(const Read taken) const { return field_of([held = *this, taken](const auto at) { return taken(held(at)); }); }
 
-    auto distance() const { return read([](const auto found) { return found.distance(); }); }
+    auto distance() const { return nearest().read([](const auto found) { return found.distance(); }); }
 
     auto second() const { return read([](const auto found) { return found.second_distance(); }); }
 
-    auto border() const { return read([](const auto found) { return found.border(); }); }
+    auto border() const { return nearest().read([](const auto found) { return found.border(); }); }
 
-    auto levels() const { return read([](const auto found) { return found.level(); }); }
+    auto levels() const { return nearest().read([](const auto found) { return found.level(); }); }
 
-    auto softened(const float width) const { return read([width](const auto found) { return found.softened(width).distance; }); }
+    auto softened(const float width) const { return nearest().read([width](const auto found) { return found.softened(width).distance; }); }
 };
 
 template <int L>
@@ -145,7 +147,7 @@ struct Cell_site {
     float order;
 };
 
-template <typename Norm, typename At>
+template <typename Norm, typename At, uint Ranked>
 struct Cellular {
     static constexpr constant int Rank = At::rank;
     static constexpr constant int L = At::lanes;
@@ -167,7 +169,7 @@ struct Cellular {
         float4 draw;
     };
 
-    Cells<Norm> cells;
+    Cells<Norm, Ranked> cells;
     At at;
     Lattice<Rank> lattice;
     Cell_site<L> first;
@@ -377,9 +379,9 @@ struct Crack {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <typename Norm>
+template <typename Norm, uint Ranked>
 template <typename At>
-auto Cells<Norm>::operator()(const At at) const -> Cellular<Norm, At> {
+auto Cells<Norm, Ranked>::operator()(const At at) const -> Cellular<Norm, At, Ranked> {
     constexpr int L = At::lanes;
 
     struct Nearest {
@@ -388,20 +390,20 @@ auto Cells<Norm>::operator()(const At at) const -> Cellular<Norm, At> {
     };
 
     const Cell_site<L> none{uint4(0U), metal::vec<int, L>(0), metal::vec<int, L>(0), metal::vec<float, L>(0.0F), 0.0F, INFINITY};
-    const Cellular<Norm, At> start{*this, at, Lattice<At::rank>::at(at.at.value(), at.period), none, none};
+    const Cellular<Norm, At, Ranked> start{*this, at, Lattice<At::rank>::at(at.at.value(), at.period), none, none};
     const Nearest found = start.searched(start.lattice.local, Nearest{none, none}, [&](const Nearest held, const metal::vec<int, L> offset) {
         const auto met = start.site(offset);
-        return met.order < held.first.order ? Nearest{met, held.first} : met.order < held.other.order ? Nearest{held.first, met} : held;
-    }, [&](const Nearest held) { return start.reach(held.other.order); });
+        return met.order < held.first.order ? Nearest{met, held.first} : Ranked > 1U && met.order < held.other.order ? Nearest{held.first, met} : held;
+    }, [&](const Nearest held) { return start.reach(Ranked > 1U ? held.other.order : held.first.order); });
     return {*this, at, start.lattice, found.first, found.other};
 }
 
-template <typename Norm, typename At>
-static inline auto cracked(const Cells<Norm> cells, const At at, const uint generations, const float ratio) -> Crack<At::variables> {
+template <typename Norm, uint Ranked, typename At>
+static inline auto cracked(const Cells<Norm, Ranked> cells, const At at, const uint generations, const float ratio) -> Crack<At::variables> {
     constexpr uint most = 8U;
     return fold(Steps<most>(generations), Crack<At::variables>{INFINITY, 0U, 0U}, [&](const uint generation, const Crack<At::variables> held) {
         const float frequency = metal::powr(ratio, -float(generation));
-        const auto found = cells(at.scaled(frequency).branched(held.identity));
+        const auto found = cells.nearest()(at.scaled(frequency).branched(held.identity));
         const auto gap = found.border() * (1.0F / frequency);
         const bool nearer = gap.value < held.border.value;
         return Crack<At::variables>{nearer ? gap : held.border, found.identity(), nearer ? generation : held.generation};

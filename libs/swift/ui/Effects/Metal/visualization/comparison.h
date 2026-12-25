@@ -40,7 +40,7 @@ struct Comparison {
                 return Match{metal::select(closest.squared, squared, nearer), metal::select(closest.lightness, float2(forward.x, backward.x), nearer)};
             };
             return metal::any(shift != 0.0F) && metal::length_squared(shift) <= float(reach * reach) ? nearest() : closest;
-        });
+        }, [&](const Match closest) { return metal::any(closest.squared > held.tolerance * held.tolerance); });
         const float2 weight = metal::select(float2(0.5F), float2(best.squared.x > best.squared.y, best.squared.y > best.squared.x), best.squared.x != best.squared.y);
         const float lightness = metal::dot(weight, best.lightness);
         const float energy = metal::saturate((metal::sqrt(metal::max(best.squared.x, best.squared.y)) - held.tolerance) * held.gain);

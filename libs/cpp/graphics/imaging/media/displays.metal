@@ -13,6 +13,12 @@ namespace {
 constexpr constant metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
 constexpr constant metal::sampler bordered(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear);
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+inline auto unworn(const metal::texture2d<float> burnt, const float2 place, const float wear) -> float3 {
+    return metal::is_null_texture(burnt) ? float3(1.0F) : 1.0F - wear * burnt.sample(smooth, place, metal::level(0.0F)).rgb;
+}
+
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -86,13 +92,14 @@ INSTANTIATE_KERNEL("display_halo_down", display_halo, 1U);
     metal::texture2d<float> beam [[texture(1)]],
     metal::texture2d<float> halo [[texture(2)]],
     metal::texture2d<float> prior [[texture(3)]],
+    metal::texture2d<float> burnt [[texture(4)]],
     constant Display_tube& tube [[buffer(0)]],
     constant Display_view& view [[buffer(1)]]) {
     const uint2 at = grid_position();
     const display::Raster raster{&tube};
     const auto half_of = [](const metal::texture2d<float> plane, const float2 place, const float row) { return plane.sample(smooth, float2(place.x, 0.5F * (place.y + row)), metal::level(0.0F)).rgb; };
-    const auto landed = [&](const float2 place) { return display::Beam{half_of(beam, place, 0.0F), half_of(beam, place, 1.0F)}; };
-    const auto older = [&](const float2 place, const display::Beam current) { return metal::is_null_texture(prior) ? current.energy : half_of(prior, place, 0.0F); };
+    const auto landed = [&](const float2 place) { return display::Beam{unworn(burnt, place, tube.screen.wear) * half_of(beam, place, 0.0F), half_of(beam, place, 1.0F)}; };
+    const auto older = [&](const float2 place, const display::Beam current) { return metal::is_null_texture(prior) ? current.energy : unworn(burnt, place, tube.screen.wear) * half_of(prior, place, 0.0F); };
     const auto glow = [&](const float2 point) { return raster.gathered() * halo.sample(bordered, point / raster.swept() + 0.5F, metal::level(0.0F)).rgb; };
     const auto light = [&](const display::Sight sight) { return float4(raster.shown(view, sight, landed, older, glow), 1.0F); };
     output.write(display::viewed(tube.screen.face, view, float2(at) + 0.5F, float2(texture_extent(output)), light, glow), at);
@@ -102,13 +109,14 @@ INSTANTIATE_KERNEL("display_halo_down", display_halo, 1U);
     metal::texture2d<float, metal::access::read> picture [[texture(1)]],
     metal::texture2d<float> halo [[texture(2)]],
     metal::texture2d<float, metal::access::read> prior [[texture(3)]],
+    metal::texture2d<float> burnt [[texture(4)]],
     constant Display_panel& panel [[buffer(0)]],
     constant Display_view& view [[buffer(1)]]) {
     const uint2 at = grid_position();
     const float2 size = panel.screen.face.size;
     const float2 texels = float2(texture_extent(picture)) / size;
     const auto read = [&](const display::Footprint cell, const bool older) {
-        return area_average(older && !metal::is_null_texture(prior) ? prior : picture, cell.center * texels, cell.extent * texels).rgb;
+        return unworn(burnt, cell.center / size, panel.screen.wear) * area_average(older && !metal::is_null_texture(prior) ? prior : picture, cell.center * texels, cell.extent * texels).rgb;
     };
     const auto glow = [&](const float2 point) { return panel.screen.layout.indexed != 0U ? float3(0.0F) : halo.sample(bordered, point / size + 0.5F, metal::level(0.0F)).rgb; };
     const auto light = [&](const display::Sight sight) { return float4(display::panel_light(&panel, view, sight, read), 1.0F); };

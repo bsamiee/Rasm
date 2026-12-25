@@ -18,6 +18,8 @@
     return damaged(color, position, parameters_of<Picture_damage>(step), reinterpret_cast<const device Film_marks*>(payload_after<Picture_damage>(step)));
 }
 
+[[stitchable]] auto picture_burn(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 { return burned(color, position, parameters_of<Film_burn>(step)); }
+
 [[kernel]] void flicker_stops(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Flicker_stops& parameters [[buffer(0)]]) { output.write(flicker_stops(parameters), grid_position()); }
 
 [[stitchable]] auto flicker_gain(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {

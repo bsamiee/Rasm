@@ -23,9 +23,15 @@ typedef struct material_studio material_studio;
 
 typedef struct material_scene material_scene;
 
+typedef struct material_light_textures {
+    void* _Nullable picture MEANING("Emission across the face");
+    void* _Nullable profile MEANING("Intensity over the angle off the axis and the turn about it, 1 at its largest");
+    void* _Nullable mask MEANING("Light a gobo lets pass");
+} material_light_textures;
+
 typedef struct material_lighting {
-    const metal_light* _Nullable lights MEANING("Lights with positions in units of size, their pictures taken from the list below");
-    void* _Nullable const* _Nullable pictures MEANING("Texture across the face of each light, null for an even one, or null where every light is even");
+    const metal_light* _Nullable lights MEANING("Lights with positions in units of size, their textures taken from the list below");
+    const material_light_textures* _Nullable textures MEANING("Textures of each light with every level, or null where no light has one");
     size_t light_count;
     void* _Nullable panorama MEANING("Equirectangular map of the surroundings in linear light, with every level so small lamps in it stay whole. Null for the backdrop");
     metal_studio backdrop MEANING("Surroundings without a panorama");

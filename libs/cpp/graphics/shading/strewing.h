@@ -73,8 +73,9 @@ static inline auto strewn(const Strewing law, const Surface_location at, const u
     const Steps<most_levels> levels(law.levels);
     const bool spaced = law.spacing > 0.0F;
     const Distribution sizes = law.sizes();
-    const float filled = ball * sizes.moment(L) / metal::powr(cell_width, float(L));
-    const float widest = 0.5F * sizes.moment(3) / sizes.moment(2);
+    const auto [area, volume] = sizes.mean([](const float size) { return size * size * float2(1.0F, size); });
+    const float filled = ball * (L > 2 ? volume : area) / metal::powr(cell_width, float(L));
+    const float widest = 0.5F * volume / area;
     const float whole = law.falloff == 1.0F ? float(levels.count) : (1.0F - metal::powr(law.falloff, float(levels.count))) / (1.0F - law.falloff);
     const float pixel = at.footprint();
     const float widened = 1.0F + metal::saturate(law.stray);
@@ -114,15 +115,19 @@ static inline auto strewn(const Strewing law, const Surface_location at, const u
             const auto corner = open.window[index / open.members];
             const auto cell = open.lattice.neighbor(corner);
             const uint4 words = hashed(int4(cell[0], cell[1], L > 2 ? cell[L - 1] : 0, int(index % open.members)), open.stream);
-            const float4 draw = unit_draws(words);
             const float4 own = unit_draws(pcg(words));
-            const auto offset = (open.lattice.local + open.reach - metal::vec<float, L>(corner) - lanes_of<L, float>([&](const int axis) { return draw[axis]; })) * open.side;
-            const float radius = 0.5F * open.sieve.size * sizes(draw.w);
-            const auto painted = [&] {
-                const auto axes = Dual_vector<L, 2>::made([&](const int axis) { return Dual<2>(offset[axis], float2(at.dx[axis], at.dy[axis])) * (1.0F / radius); });
-                return Laid{laid.held, paint(laid.drawn, Strewn<L>{axes, radius, float4(own.x / open.chance, own.yzw), words})};
+            const auto reached = [&] {
+                const float4 draw = unit_draws(words);
+                const auto offset = (open.lattice.local + open.reach - metal::vec<float, L>(corner) - lanes_of<L, float>([&](const int axis) { return draw[axis]; })) * open.side;
+                const float radius = 0.5F * open.sieve.size * sizes(draw.w);
+                const float edge = radius * widened + margin;
+                const auto painted = [&] {
+                    const auto axes = Dual_vector<L, 2>::made([&](const int axis) { return Dual<2>(offset[axis], float2(at.dx[axis], at.dy[axis])) * (1.0F / radius); });
+                    return Laid{laid.held, paint(laid.drawn, Strewn<L>{axes, radius, float4(own.x / open.chance, own.yzw), words})};
+                };
+                return metal::length_squared(offset) < edge * edge ? painted() : laid;
             };
-            return own.x < open.chance && metal::length(offset) < radius * widened + margin ? painted() : laid;
+            return own.x < open.chance ? reached() : laid;
         };
         return index + 1U < open.count ? placed() : Laid{merged(laid.held, laid.drawn, open.sieve), empty};
     };

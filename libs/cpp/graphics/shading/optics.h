@@ -103,10 +103,7 @@ struct Film {
     auto operator()(const float cosine, const float ambient, const Phasor beneath, const Seen_bundle light, const float3 bare) const -> float3 {
         const auto coated = [&] {
             const auto seen = [&](const metal_film_layer film) { return light(film_light(cosine, light.at, film, beneath, ambient).reflected); };
-            const float3 uncoated = seen({.index = ambient});
-            const float3 change = seen(layer) - uncoated;
-            const auto room = [&](const float3 share) { return metal::select(share, metal::max(1.0F - share, 0.0F), change >= 0.0F); };
-            return metal::max(bare + weight * room(bare) * metal::clamp(safe_div(change, room(uncoated)), -1.0F, 1.0F), 0.0F);
+            return metal::clamp(bare + weight * (seen(layer) - seen({.index = ambient})), 0.0F, metal::max(bare, 1.0F));
         };
         return weight > 0.0F && layer.thickness > 0.0F ? coated() : bare;
     }

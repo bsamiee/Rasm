@@ -71,7 +71,7 @@ auto simulation_waves_advance(simulation_waves* waves,
             divided.interval /= static_cast<float>(steps);
             const id<MTLTexture> _Nullable open = standing.count > 0U ? faces : nil;
             const auto run = [&](const char* kernel, std::vector<id<MTLTexture> _Nullable> textures) {
-                return schedule.run(Pass{.kernel = {kernel}, .grid = cells, .textures = std::move(textures), .arguments = {{0U, bytes(divided)}}});
+                return schedule.run(Pass{.kernel = {.name = kernel}, .grid = cells, .textures = std::move(textures), .arguments = {{.slot = 0U, .value = bytes(divided)}}});
             };
             const auto after = [&](std::size_t taken) { return taken == 0U ? state : drafts[(taken - 1U) % drafts.size()]; };
             return (blank ? schedule.run(cleared(state)) : Outcome<>{})

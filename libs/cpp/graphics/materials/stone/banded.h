@@ -1,13 +1,13 @@
 #pragma once
 
-#include "../structure/grain.h"
-#include "../structure/layering.h"
-#include "../structure/solids.h"
-#include "finish.h"
 #include "../../shading/primitives.h"
 #include "../stage.h"
 #include "../structure/fractures.h"
+#include "../structure/grain.h"
+#include "../structure/layering.h"
 #include "../structure/relief.h"
+#include "../structure/solids.h"
+#include "finish.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -66,9 +66,20 @@ typedef struct material_inclusion {
     float openness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Depth left empty, 1 being a pore and 0 a solid clast");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of a wall no abrasive reaches");
     float concentration PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of an inclusion its mineral takes, the layers showing through the rest");
-    uint32_t scales PARAMETER(parameter_unit_one, 0, material_inclusion_scales, "Generations, each half the size of the last, 13 in all over the kinds of a rock");
+    uint32_t scales PARAMETER(parameter_unit_one, 0, material_inclusion_scales, "Generations, each half the size of the last, the kinds of a rock sharing one budget");
     uint32_t mineral PARAMETER(parameter_unit_one, 0, material_banded_minerals - 1, "Mineral that lines a pore or makes a clast");
 } material_inclusion;
+
+typedef struct material_rings {
+    float spacing PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance from the joint that let the water in to the first ring, 0 for none") USUAL(0.002F, 0.05F);
+    float growth PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Share each ring is wider by than the one before it") USUAL(0.0F, 0.5F);
+    float wavelength PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between the joints, 0 for none");
+    float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Strength each halving of the joints' waves keeps");
+    uint32_t octaves PARAMETER(parameter_unit_one, 0, material_mottling_octaves, "Halvings of the joints' waves");
+    float gathering PARAMETER(parameter_unit_one, 0.0F, 32.0F, "Power by which the mineral rises towards the outer rim of a ring, 0 staining it evenly") USUAL(0.0F, 8.0F);
+    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the rock the mineral takes at that rim");
+    uint32_t mineral PARAMETER(parameter_unit_one, 0, material_banded_minerals - 1, "Mineral of the rings");
+} material_rings;
 
 typedef struct ROLE(substance, 1.0F) material_banded {
     material_layering layering;
@@ -78,9 +89,11 @@ typedef struct ROLE(substance, 1.0F) material_banded {
     material_grain grain;
     material_parting partings[material_banded_partings];
     material_mottling mottling;
+    material_rings rings MEANING("Rings a mineral settled in as water soaked the rock from its joints, across the layers");
     material_inclusion inclusions[material_banded_inclusions];
     material_fracture_walls cleft MEANING("Shape of the break where the block is split along its layers, of no amplitude where it is sawn");
     float riser PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a layer its broken edge slopes over");
+    float recession PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth weather hollows the softest bed out between its neighbors, 0 for a fresh face") USUAL(0.0F, 0.05F);
     float clarity PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth under the face from which the layers still show, 0 for an opaque body");
     packed_float3 quarry PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Place of the block in its quarry");
     STAGE
@@ -94,12 +107,20 @@ typedef struct ROLE(finish, 0.3F) material_filling {
     STAGE
 } material_filling;
 
+typedef struct material_margin {
+    float width PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Width of the band dressed along the edges of a block, 0 for none") USUAL(0.0F, 0.05F);
+    float depth PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Rise of the panel above it") USUAL(0.0F, 0.02F);
+    float shoulder PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Width the panel falls to it over");
+    material_figure marks MEANING("Marks of the chisel that dressed it");
+} material_margin;
+
 typedef struct ROLE(substance, 1.0F) material_banded_stone {
     material_slabs slabs;
     material_banded rock;
     material_fractures cracks MEANING("Healed cracks that displace the layers");
     material_filling filling;
     material_figure tooling MEANING("Marks of the chisel, the hammer or the point, added to each other")[material_banded_tools];
+    material_margin margin MEANING("Band along the edges the tooling leaves out");
     material_stone_finish finish;
     STAGE
 } material_banded_stone;
@@ -225,6 +246,20 @@ static inline auto veneered(const Rock_texture rock, const material_parting film
     return draw.x < film.occupancy ? rock.taken(film.mineral, covered()) : rock;
 }
 
+static inline auto ringed(const Rock_texture rock, const material_rings rings, const Strata_point at, const uint field) -> Rock_texture {
+    constexpr float lacunarity = 2.0F;
+    const auto stained = [&] {
+        const Dual<3> wave = fbm(field, {float(Steps<material_mottling_octaves>(rings.octaves).count), rings.roughness, lacunarity}).scaled(float3(1.0F / rings.wavelength))(at.place());
+        const Dual<3> soaked = abs(wave) * (rings.wavelength / (math_tau * noise_deviation * rings.spacing));
+        const Dual<3> order = rings.growth > 0.0F ? log(soaked * rings.growth + 1.0F) * (1.0F / metal::log(1.0F + rings.growth)) : soaked;
+        const float width = metal::max(at.blur(order), metal::sqrt(FLT_EPSILON));
+        const auto settled = [&](const float end) { return metal::floor(end) + metal::powr(metal::fract(end), rings.gathering + 1.0F); };
+        const float mean = (settled(order.value + 0.5F * width) - settled(order.value - 0.5F * width)) / width;
+        return rock.taken(rings.mineral, rings.share * metal::saturate(mean));
+    };
+    return rings.spacing > 0.0F && rings.wavelength > 0.0F ? stained() : rock;
+}
+
 static inline auto embedded(const material_inclusion kind, const float height, const Strata_point at, const float porosity, const uint field, const uint stream) -> Embedded {
     const Dual<3> axes[] = {at.along, at.depth, at.strike};
     const float2 lean = metal::abs(bearing(metal::min(kind.tilt, M_PI_2_F)));
@@ -305,7 +340,8 @@ inline auto material_banded::operator()(const Surface_state held) const -> Surfa
     const Strata_point point = restored(layering, face);
     const auto kind_stream = [&](const uint index) { return stream(3U + uint(material_banded_partings) + index); };
     const Strata_point laid = fold(Steps<material_banded_inclusions>(), point, [&](const uint index, const Strata_point at) { return draped(inclusions[index], at, kind_stream(index)); });
-    const Crystal lump = crystal(grain, undeformed(layering, face), stream(1U));
+    const Strata_point solid = undeformed(layering, face);
+    const Crystal lump = crystal(grain, solid, stream(1U));
     const Strata_point sampled = laid.displaced(lump.travel * (lump.deviation * purity));
     const Gradings bedded = Gradings::of(minerals[1].beds, minerals[2].beds, minerals[3].beds, porosity.beds);
     const Gradings laminated = Gradings::of(minerals[1].laminae, minerals[2].laminae, minerals[3].laminae, porosity.laminae);
@@ -321,13 +357,14 @@ inline auto material_banded::operator()(const Surface_state held) const -> Surfa
     const Rock_texture filmed = fold(Steps<material_banded_partings>(), crystalline, [&](const uint index, const Rock_texture rock) {
         return veneered(rock, partings[index], layers, face, stream(3U + index));
     });
+    const Rock_texture stained = ringed(filmed, rings, solid, kind_stream(material_banded_inclusions));
     const auto sown = [&](const uint index) {
         const material_inclusion kind = inclusions[index];
         const float porous = kind.draping > 0.0F ? 1.0F : grade.w;
         const bool present = kind.spacing > 0.0F && kind.occupancy > 0.0F;
         return Inclusion_brood{.kind = kind, .porosity = porous, .share = filled_share(kind, porous), .field = kind_stream(index), .count = present ? Steps<material_inclusion_scales>(kind.scales).count : 0U};
     };
-    const Rock_texture texture = fold_groups(Steps<material_banded_bodies>(), material_banded_inclusions, filmed, sown, [&](const Inclusion_brood brood, const uint scale, const Rock_texture rock) {
+    const Rock_texture texture = fold_groups(Steps<material_banded_bodies>(), material_banded_inclusions, stained, sown, [&](const Inclusion_brood brood, const uint scale, const Rock_texture rock) {
         return included(rock, brood, scale, point, face);
     });
 
@@ -336,9 +373,14 @@ inline auto material_banded::operator()(const Surface_state held) const -> Surfa
     const auto made = with<&material_constituent::roughness>(mean, metal::max(mean.roughness, texture.roughness));
     const Layer lamina = layers.lamina;
     const auto tread = [&] { return rise + along((saturate((lamina.place - 1.0F) / metal::max(riser, FLT_EPSILON) + 1.0F) - lamina.place) * lamina.thickness, face); };
+    const auto weathered = [&] {
+        const Dual<3> inside = saturate(layers.bed.contact * safe_div(2.0F, layers.bed.thickness));
+        return along(inside * (inside - 2.0F), face) * (recession * layers.bed.resolved * unit_draws(int2(1, 0), layers.bed.key).x);
+    };
+    const Dual<2> hollow = recession > 0.0F && layering.beds.thickness > 0.0F ? weathered() : Dual<2>(0.0F);
     return held.replaced(surfaced(made, held.surface), 1.0F, texture.dominant())
         .with<&Surface_state::pores, &Surface_state::element>(texture.pores, branch(held.element, lamina.key))
-        .raised((split ? tread() : Dual<2>(0.0F)) - texture.depth + Dual<2>(mean.relief));
+        .raised((split ? tread() : Dual<2>(0.0F)) + hollow - texture.depth + Dual<2>(mean.relief));
 }
 
 inline auto material_filling::operator()(const Surface_state held) const -> Surface_state {
@@ -355,13 +397,16 @@ inline auto material_banded_stone::operator()(const Surface_state held) const ->
     const auto older = [&](const Surface_state host) { return rock(host); };
     const Surface_state sawn = slabs(held);
     const Surface_state filled = (healed.aperture > 0.0F ? fractured(healed, sawn, older) : older(sawn)) >> filling;
-    const Surface_state struck = fold(Steps<material_banded_tools>(), filled, [&](const uint index, const Surface_state worked) {
-        const auto marked = [&] {
-            const Figure_relief marks = tooling[index](worked.stock, branch(finish.seed, index));
-            return worked.with<&Surface_state::surface>(roughened(worked.surface, marks.spread, worked.stock)).raised(marks.height);
+    const Dual<2> panel = margin.width > 0.0F ? coverage(held.edge + (margin.width + 0.5F * margin.shoulder), margin.shoulder) : Dual<2>(1.0F);
+    const auto marked = [&](const Surface_state worked, const material_figure tool, const Dual<2> area, const uint index) {
+        const auto cut = [&] {
+            const Figure_relief marks = tool(worked.stock, branch(finish.seed, index));
+            return worked.with<&Surface_state::surface>(roughened(worked.surface, marks.spread * (area.value * area.value), worked.stock)).raised(marks.height * area);
         };
-        return tooling[index].depth != 0.0F ? marked() : worked;
-    });
+        return tool.depth != 0.0F && area.value > 0.0F ? cut() : worked;
+    };
+    const Surface_state dressed = marked(filled.raised((panel - 1.0F) * margin.depth), margin.marks, 1.0F - panel, material_banded_tools);
+    const Surface_state struck = fold(Steps<material_banded_tools>(), dressed, [&](const uint index, const Surface_state worked) { return marked(worked, tooling[index], panel, index); });
     return finish(struck);
 }
 
@@ -410,6 +455,23 @@ PRESET material_layering material_layering_agate = {
     .beds = {.thickness = 1.0F, .extent = 10.0F},
     .laminae = {EVEN, .thickness = 0.0034F, .correlation = 0.4F, .extent = 22.0F, .gradation = 0.9F, .fading = 0.7F, .doublings = 6U, .seed = 5U},
     .inclination = 1.35F, .azimuth = 2.4F, .seed = 61U
+};
+
+PRESET material_layering material_layering_botryoidal = {
+    .folds = {{.amplitude = 0.003F, .wavelength = 0.014F, .hinge = 0.014F, .persistence = 0.02F, .cuspation = 0.9F, .roughness = 0.4F, .calm = 0.3F, .octaves = 2U},
+        {.amplitude = 0.022F, .wavelength = 0.06F, .hinge = 0.06F, .persistence = 0.09F, .cuspation = 0.8F, .roughness = 0.4F, .octaves = 2U},
+        {.amplitude = 0.08F, .wavelength = 0.4F, .hinge = 0.4F, .persistence = 0.5F, .octaves = 1U}},
+    .beds = {.thickness = 1.0F, .extent = 10.0F},
+    .laminae = {EVEN, .thickness = 0.0007F, .correlation = 0.3F, .extent = 40.0F, .gradation = 0.9F, .fading = 0.6F, .doublings = 6U, .seed = 11U},
+    .inclination = 0.5F, .azimuth = 0.9F, .seed = 71U
+};
+
+PRESET material_layering material_layering_nodular = {
+    .folds = {{.amplitude = 0.0008F, .wavelength = 0.012F, .hinge = 0.012F, .persistence = 0.02F, .cuspation = 0.6F, .roughness = 0.4F, .calm = 0.5F, .octaves = 2U},
+        {.amplitude = 0.07F, .wavelength = 0.16F, .hinge = 0.16F, .persistence = 0.16F, .cuspation = 0.3F, .roughness = 0.35F, .octaves = 3U}},
+    .beds = {.thickness = 1.0F, .extent = 10.0F},
+    .laminae = {.thickness = 0.0008F, .variation = 1.0F, .correlation = 0.35F, .extent = 50.0F, .pinching = 0.5F, .gradation = 0.8F, .fading = 0.4F, .doublings = 6U, .seed = 13U},
+    .inclination = 0.6F, .azimuth = 0.4F, .seed = 37U
 };
 
 PRESET material_layering material_layering_dune = {
@@ -535,6 +597,29 @@ PRESET material_banded_stone material_banded_stone_onyx_amber = {
     FINISHED(0.0F)
 };
 
+// --- [CHALCEDONIES]
+
+PRESET material_banded_stone material_banded_stone_agate = {
+    .rock = {.layering = material_layering_nodular,
+        .minerals = {{.body = {.color = {0.36F, 0.345F, 0.34F}, .free_path = {6.0e-3F, 5.4e-3F, 5.0e-3F}, .scattering = 1.0F, .roughness = 0.04F, .ior = 1.54F}},
+            {.body = {.color = {0.78F, 0.77F, 0.75F}, .free_path = {8.0e-4F, 7.6e-4F, 7.2e-4F}, .scattering = 1.0F, .roughness = 0.05F, .ior = 1.54F}, .share = 0.24F, .swing = -1.2F, .laminae = {.contrast = 2.0F, .coherence = 0.3F}},
+            {.body = {.color = {0.3F, 0.07F, 0.02F}, .free_path = {2.4e-3F, 9.0e-4F, 4.0e-4F}, .scattering = 1.0F, .roughness = 0.04F, .ior = 1.54F}, .share = 0.2F, .swing = 1.8F, .laminae = {.contrast = 2.6F, .coherence = 0.36F}},
+            {.body = {.color = {0.13F, 0.16F, 0.2F}, .free_path = {4.0e-3F, 4.4e-3F, 5.0e-3F}, .scattering = 1.0F, .roughness = 0.04F, .ior = 1.54F}, .share = 0.22F, .swing = 0.6F, .laminae = {.contrast = 1.8F, .coherence = 0.34F}}},
+        .purity = 0.1F, .grain = {.size = 0.0006F, .elongation = 2.0F, .shade = 0.06F},
+        .mottling = {.wavelength = 0.05F, .elongation = {3.0F, 3.0F}, .roughness = 0.6F, .octaves = 5U}, .clarity = 0.002F},
+    .finish = {.relief = 1.0F, .swell_pitch = 0.02F, .easing = 0.0002F}
+};
+PRESET material_banded_stone material_banded_stone_malachite = {
+    .rock = {.layering = material_layering_botryoidal,
+        .minerals = {{.body = {.color = {0.052F, 0.27F, 0.14F}, .free_path = {9.0e-5F, 1.6e-4F, 1.2e-4F}, .scattering = 1.0F, .roughness = 0.07F, .ior = 1.78F}},
+            {.body = {.color = {0.006F, 0.075F, 0.04F}, .free_path = {4.0e-5F, 7.0e-5F, 5.0e-5F}, .scattering = 1.0F, .roughness = 0.06F, .ior = 1.78F}, .share = 0.36F, .swing = 1.0F, .laminae = {.contrast = 1.8F, .coherence = 0.26F}},
+            {.body = {.color = {0.24F, 0.55F, 0.36F}, .free_path = {2.0e-4F, 3.4e-4F, 2.6e-4F}, .scattering = 1.0F, .roughness = 0.1F, .ior = 1.72F}, .share = 0.22F, .swing = -1.2F, .laminae = {.contrast = 1.8F, .coherence = 0.28F}},
+            {.body = {.color = {0.0025F, 0.016F, 0.011F}, .free_path = {3.0e-5F, 4.0e-5F, 4.0e-5F}, .scattering = 1.0F, .roughness = 0.06F, .ior = 1.8F}, .share = 0.06F, .swing = 1.6F, .laminae = {.contrast = 2.8F, .coherence = 0.2F}}},
+        .purity = 0.15F, .grain = {.size = 0.0005F, .elongation = 4.0F, .shade = 0.18F},
+        .mottling = {.wavelength = 0.03F, .elongation = {4.0F, 4.0F}, .roughness = 0.65F, .octaves = 5U}},
+    .finish = {.relief = 1.0F, .swell_pitch = 0.02F, .easing = 0.0002F}
+};
+
 // --- [SANDSTONES]
 
 #define SANDY(quartz, iron, silt, feldspar) .layering = material_layering_dune, .minerals = {{.body = quartz}, {.body = iron, .share = 0.24F, .swing = 0.7F, .beds = {.contrast = 0.5F, .coherence = 0.3F}, .laminae = {.contrast = 0.8F, .coherence = 0.2F}}, {.body = silt, .share = 0.07F, .swing = 0.5F, .beds = {.contrast = 0.5F, .coherence = 0.3F}, .laminae = {.contrast = 0.9F, .coherence = 0.3F}}, {.body = feldspar, .share = 0.18F, .swing = -0.4F, .beds = {.contrast = 0.4F, .coherence = 0.3F}, .laminae = {.contrast = 0.8F, .coherence = 0.3F}}}, .purity = 0.8F, .grain = {.size = 0.0003F, .elongation = 0.9F, .shade = 0.4F, .relief = 1.6e-4F}, .mottling = {.wavelength = 0.05F, .elongation = {6.0F, 6.0F}, .roughness = 0.65F, .octaves = 6U}
@@ -545,9 +630,17 @@ PRESET material_banded_stone material_banded_stone_sandstone_red = {
     .rock = {SANDY(MINED(0.375F, 0.142F, 0.074F, 2.0e-4F, 0.72F), MINED(0.15F, 0.044F, 0.026F, 5.0e-5F, 0.8F), MINED(0.16F, 0.08F, 0.055F, 1.0e-4F, 0.75F), MINED(0.56F, 0.38F, 0.27F, 5.0e-4F, 0.6F)), .quarry = {23.0F, 6.0F, 0.0F}},
     FINISHED(0.7F)
 };
+PRESET material_banded_stone material_banded_stone_sandstone_picture = {
+    .rock = {BUFF, .rings = {.spacing = 0.006F, .growth = 0.16F, .wavelength = 0.5F, .roughness = 0.4F, .octaves = 4U, .gathering = 2.5F, .share = 0.75F, .mineral = 1U}, .quarry = {29.0F, 1.0F, 4.0F}},
+    FINISHED(0.7F)
+};
 PRESET material_banded_stone material_banded_stone_sandstone_split = {
     .rock = {BUFF, .cleft = {.amplitude = 0.009F, .reach = 0.12F, .hurst = 0.75F, .ductility = 0.1F}, .riser = 0.5F, .quarry = {2.0F, 0.7F, 1.0F}},
     FINISHED(0.75F)
+};
+PRESET material_banded_stone material_banded_stone_sandstone_weathered = {
+    .rock = {BUFF, .cleft = {.amplitude = 0.012F, .reach = 0.25F, .hurst = 0.75F, .ductility = 0.6F}, .riser = 1.0F, .recession = 0.035F, .quarry = {2.0F, 3.3F, 1.0F}},
+    FINISHED(0.8F)
 };
 PRESET material_banded_stone material_banded_stone_sandstone_pecked = {
     .rock = {BUFF, .quarry = {2.0F, 1.4F, 1.0F}}, .tooling = {{.pitch = {0.025F, 0.025F}, .depth = -0.004F, .rounding = 0.5F, .scatter = 0.9F, .spread = 0.5F}, {.pitch = {0.006F, 0.006F}, .depth = -6.0e-4F, .rounding = 0.5F, .scatter = 1.0F, .spread = 0.8F}},

@@ -136,7 +136,7 @@ static inline auto pitted(const material_corrosion_system& system, const Surface
     const auto [extent, inward] = swollen(pit, pitting.largest);
     const Dual<2> rim = saturate(1.0F - abs(inward - 0.5F * pitting.width) * (2.0F / pitting.width)) * pit.covered;
     const Dual<2> deep = extent * pitting.depth;
-    const Deposit outer{under.outer.depth * (1.0F - inward * pitting.cleared) + deep * rim * rim * (3.0F - 2.0F * rim) * pitting.rim, metal::mix(metal::mix(under.outer.age, age.value, inward.value), settled(age, system.outer.matter.turning).value, rim.value), under.outer.mottle, under.outer.mound * (1.0F - inward.value)};
+    const Deposit outer{under.outer.depth * (1.0F - inward * pitting.cleared) + deep * rim * rim * (3.0F - 2.0F * rim) * pitting.rim, metal::mix(metal::mix(under.outer.age, age.value, inward.value), settled(age, system.outer.matter.turning).value, rim.value), under.outer.mottle, under.outer.mound * (1.0F - inward.value) + deep.value * domed(inward).value};
     return {under.loss + deep * domed(inward), under.lifted, {under.inner.depth + inward * system.inner.limit, under.inner.age, under.inner.mottle, under.inner.mound}, outer};
 }
 
@@ -226,6 +226,9 @@ PRESET material_corrosion_product material_corrosion_product_magnetite = {
 PRESET material_corrosion_product material_corrosion_product_rust = {
     .matter = {.fresh = {.color = {0.36F, 0.13F, 0.02F}, .roughness = 0.86F}, .aged = {.color = {0.17F, 0.082F, 0.033F}, .roughness = 0.74F}, .dried = {.color = {0.115F, 0.078F, 0.056F}, .roughness = 0.6F}, .sealed = {.color = {0.062F, 0.05F, 0.043F}, .roughness = 0.5F}, .turning = 3.0F, .drying = 14.0F, .sealing = 70.0F, .burial = 0.0008F, .separation = 2.2F, .scattering = 150000.0F, .porosity = 0.35F, .ior = 2.0F},
     .density = 4090.0F, .metal = 0.629F, .share = 0.65F, .limit = 0.01F};
+PRESET material_corrosion_product material_corrosion_product_akaganeite = {
+    .matter = {.fresh = {.color = {0.34F, 0.115F, 0.022F}, .roughness = 0.88F}, .aged = {.color = {0.205F, 0.074F, 0.038F}, .roughness = 0.82F}, .dried = {.color = {0.17F, 0.06F, 0.038F}, .roughness = 0.8F}, .sealed = {.color = {0.07F, 0.036F, 0.022F}, .roughness = 0.74F}, .turning = 1.5F, .drying = 14.0F, .sealing = 200.0F, .burial = 0.0001F, .separation = 1.2F, .scattering = 150000.0F, .porosity = 0.45F, .ior = 1.95F},
+    .density = 3520.0F, .metal = 0.59F, .share = 0.65F, .limit = 0.01F};
 PRESET material_corrosion_product material_corrosion_product_nanogoethite = {
     .matter = {.fresh = {.color = {0.46F, 0.18F, 0.05F}, .roughness = 0.88F}, .aged = {.color = {0.2F, 0.082F, 0.038F}, .roughness = 0.8F}, .dried = {.color = {0.11F, 0.06F, 0.044F}, .roughness = 0.7F}, .sealed = {.color = {0.06F, 0.044F, 0.04F}, .roughness = 0.55F}, .turning = 3.5F, .drying = 18.0F, .sealing = 60.0F, .burial = 0.0004F, .separation = 1.5F, .scattering = 150000.0F, .porosity = 0.35F, .ior = 2.0F},
     .density = 4260.0F, .metal = 0.629F, .share = 0.65F, .limit = 0.0004F};
@@ -249,10 +252,15 @@ PRESET material_corrosion_product material_corrosion_product_hydrozincite = {
 // --- [SYSTEMS]
 
 PRESET material_corrosion_system material_corrosion_system_steel = {.metal = material_corrodibility_steel, .inner = material_corrosion_product_magnetite, .outer = material_corrosion_product_rust,
-    .attack = {.preference = {.edge = 1.0F, .seam = 1.0F, .pit = 1.0F, .moisture = 2.0F, .runoff = 1.0F, .reach = 0.002F, .clustering = 1.0F, .cluster = 0.08F}, .sites = {.spacing = 0.03F, .delay = 0.1F, .speed = 0.25F, .speed_spread = 1.5F, .raggedness = 0.45F, .generations = 5U}, .drift = {0.0F, 0.09F}, .grain = 0.02F, .seed = 11U},
+    .attack = {.preference = {.edge = 1.0F, .seam = 1.0F, .pit = 1.0F, .moisture = 2.0F, .runoff = 1.0F, .reach = 0.002F, .clustering = 1.3F, .cluster = 0.12F}, .sites = {.spacing = 0.016F, .delay = 0.12F, .speed = 0.08F, .speed_spread = 1.5F, .raggedness = 0.45F, .generations = 4U}, .drift = {0.0F, 0.06F}, .seed = 11U},
     .crust = {.sites = {.spacing = 0.012F, .delay = 0.06F, .speed = 0.1F, .speed_spread = 1.0F, .raggedness = 0.3F, .generations = 5U}, .relief = 0.03F, .gathering = 1.0F, .crystal = 0.001F, .crumble = 0.05F, .variation = 1.2F, .patch = 0.12F, .renewal = 8.0F},
-    .pitting = {.sites = {.spacing = 0.009F, .delay = 14.0F, .speed = 0.0009F, .speed_spread = 2.0F, .raggedness = 0.45F, .generations = 3U}, .depth = 0.08F, .rim = 0.05F, .width = 0.45F, .largest = 0.0025F, .cleared = 0.97F, .chloride = 300.0F},
     .scaling = {.sites = {.spacing = 0.06F, .delay = 200.0F, .speed = 0.0025F, .speed_spread = 1.5F, .raggedness = 0.8F, .generations = 5U}, .onset = 8.0F, .lift = 0.00006F, .lamella = 0.0001F, .step = 0.003F, .crack = 0.0F, .regrowth = 0.3F},
+    .bleed = 0.004F, .stain = 0.000004F};
+
+PRESET material_corrosion_system material_corrosion_system_marine_steel = {.metal = material_corrodibility_steel, .inner = material_corrosion_product_magnetite, .outer = material_corrosion_product_akaganeite,
+    .attack = {.preference = {.edge = 1.0F, .seam = 1.0F, .pit = 1.0F, .moisture = 2.0F, .runoff = 1.0F, .reach = 0.002F, .clustering = 1.0F, .cluster = 0.08F}, .sites = {.spacing = 0.03F, .delay = 0.1F, .speed = 0.25F, .speed_spread = 1.5F, .raggedness = 0.45F, .generations = 5U}, .drift = {0.0F, 0.09F}, .grain = 0.02F, .seed = 13U},
+    .crust = {.sites = {.spacing = 0.012F, .delay = 0.06F, .speed = 0.1F, .speed_spread = 1.0F, .raggedness = 0.3F, .generations = 5U}, .relief = 0.004F, .gathering = 1.0F, .crystal = 0.001F, .crumble = 0.04F, .variation = 0.5F, .patch = 0.12F, .renewal = 8.0F},
+    .pitting = {.sites = {.spacing = 0.0085F, .delay = 1.2F, .speed = 0.0012F, .speed_spread = 1.0F, .raggedness = 0.4F, .generations = 2U}, .depth = 0.12F, .rim = 0.1F, .width = 0.5F, .largest = 0.0016F, .cleared = 0.55F, .chloride = 300.0F},
     .bleed = 0.006F, .stain = 0.0000015F};
 
 PRESET material_corrosion_system material_corrosion_system_weathering_steel = {.metal = material_corrodibility_weathering_steel, .inner = material_corrosion_product_magnetite, .outer = material_corrosion_product_nanogoethite,
@@ -281,7 +289,7 @@ PRESET material_corrosion_system material_corrosion_system_zinc = {.metal = mate
 // --- [CORROSION]
 
 PRESET material_corrosion material_corrosion_flash_rust = {.system = material_corrosion_system_steel, .climate = material_climate_urban, .age = 0.05F};
-PRESET material_corrosion material_corrosion_pitted_rust = {.system = material_corrosion_system_steel, .climate = material_climate_marine, .age = 8.0F};
+PRESET material_corrosion material_corrosion_pitted_rust = {.system = material_corrosion_system_marine_steel, .climate = material_climate_marine, .age = 8.0F};
 PRESET material_corrosion material_corrosion_layered_rust = {.system = material_corrosion_system_steel, .climate = material_climate_industrial, .age = 25.0F};
 PRESET material_corrosion material_corrosion_weathering_steel_3_months = {.system = material_corrosion_system_weathering_steel, .climate = material_climate_urban, .age = 0.25F};
 PRESET material_corrosion material_corrosion_weathering_steel = {.system = material_corrosion_system_weathering_steel, .climate = material_climate_urban, .age = 2.0F};

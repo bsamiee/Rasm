@@ -3,9 +3,9 @@
 #include "../../shading/hash.h"
 #include "../../shading/medium.h"
 #include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
 #include "../../shading/projections.h"
 #include "../../shading/transport.h"
-#include "../../shading/primitives.h"
 #include "../simulation/domain.h"
 #ifdef __METAL_VERSION__
 #include "../simulation/combustion.h"
@@ -96,7 +96,9 @@ struct Fire {
         return metal::mix(spectrum.read(uint2(first, row)).rgb, spectrum.read(uint2(first + 1U, row)).rgb, place - float(first));
     }
 
-    auto emitted(const Burning_gas gas, const float rate) const -> float3 { return gas.soot * glow(layer.ambient_temperature + gas.excess, fire_row_soot) + rate * spectrum.read(uint2(0U, fire_row_reaction)).rgb; }
+    auto emitted(const Burning_gas gas, const float rate) const -> float3 {
+        return gas.soot * glow(layer.ambient_temperature + gas.excess, fire_row_soot) + rate * spectrum.read(uint2(0U, fire_row_reaction)).rgb;
+    }
 
     auto operator()(const float3 point) const -> shading::Medium {
         constexpr metal::sampler bounded(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear);
@@ -113,7 +115,12 @@ struct Fire {
     auto depth(const float3 point, const float3 toward, const float distance, const uint samples, const float offset) const -> float3 {
         const shading::Ray_interval held = inside(point, toward);
         const shading::Ray_path path{{held.first, metal::min(held.last, distance)}};
-        return shading::optical_depth(path, Steps<fire_most_shadow_samples>(samples), layer.shadow_growth, offset, [&](const float travelled, const float) { return (*this)(point + toward * travelled); });
+        constexpr metal::sampler bounded(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear);
+        return extinction()
+               * shading::marched(
+                   path, Steps<fire_most_shadow_samples>(samples), layer.shadow_growth, offset, 0.0F, [&](const uint, const float summed, const float, const float travelled, const float width) {
+                       return summed + width * Burning_gas::of(metal::max(quantity.sample(bounded, across(point + toward * travelled), metal::level(0.0F)), 0.0F)).soot;
+                   });
     }
 };
 

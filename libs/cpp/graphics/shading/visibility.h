@@ -83,6 +83,8 @@ struct Blocker {
     float opacity;
 };
 
+struct Dark {};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [SURFACES]
@@ -141,6 +143,13 @@ static inline auto occlusion_flux(const uint mask, const float2 normal) -> float
     return float4(covered.flux.x, whole.x, whole.yz - covered.flux.yz);
 }
 
+static inline auto brought(const Dark, const uint, const float2, const int2, const float3) -> float3 { return float3(0.0F); }
+
+template <typename Radiance>
+static inline auto brought(const Radiance radiance, const uint hidden, const float2 leaning, const int2 texel, const float3 toward) -> float3 {
+    return occlusion_flux(hidden, leaning).x * radiance(texel, toward);
+}
+
 template <typename Radiance>
 static inline auto sky_view(const metal::texture2d<float, metal::access::read> positions,
     const uint2 position,
@@ -188,7 +197,7 @@ static inline auto sky_view(const metal::texture2d<float, metal::access::read> p
                     const bool solid = hit.w > metal::fract(dither + float(at) * (math_golden_angle / math_tau));
                     const bool front = metal::dot(delta, normal) > 0.0F && metal::length_squared(delta) < parameters.radius * parameters.radius;
                     const uint hidden = solid && front ? sectors(metal::precise::atan2(float2(x), float2(z, z - parameters.thickness))) & ~found.mask : 0U;
-                    return hidden != 0U ? Searched{found.mask | hidden, found.light + occlusion_flux(hidden, leaning).x * radiance(texel, -delta)} : found;
+                    return hidden != 0U ? Searched{found.mask | hidden, found.light + brought(radiance, hidden, leaning, texel, -delta)} : found;
                 };
                 return marched({{1.0F, 1.0F + reach}}, steps, 2.0F, offset, initial, blocked, [](const Searched found) { return found.mask != ~0U; });
             };
@@ -241,14 +250,9 @@ static inline auto position_blocker(const metal::texture2d<float, metal::access:
 }
 
 template <uint Most = metal_shadow_most_steps, typename Read>
-static inline auto contact_occlusion(const metal_depth_view view,
-    const uint2 extent,
-    const uint2 origin,
-    const metal_contact_parameters contact,
-    const float offset,
-    const float3 start,
-    const float3 travel,
-    const Read read) -> float {
+static inline auto contact_occlusion(
+    const metal_depth_view view, const uint2 extent, const uint2 origin, const metal_contact_parameters contact, const float offset, const float3 start, const float3 travel, const Read read)
+    -> float {
     struct Hit {
         uint2 texel;
         Blocker blocker;

@@ -34,6 +34,7 @@ struct Voids {
     const uint width = state.get_width();
     const uint texels = width * state.get_height();
     const uint frame = texels / parameters.frames;
+    constexpr float vanishing = 87.0F;
     const float2 precision = 0.5F / float2(parameters.spread * parameters.spread, parameters.persistence * parameters.persistence);
     const auto apart = [](const uint4 sites, const uint index, const uint stride, const uint period) {
         const uint4 direct = metal::absdiff(sites / stride % period, uint4(index / stride % period));
@@ -44,14 +45,15 @@ struct Voids {
         const float4 least = metal::simd_min(low.crowding);
         return {least, metal::simd_min(metal::select(uint4(~0U), low.sites, low.crowding == least))};
     };
-    fold(Steps<noise_mask_limit_steps + 1U>(parameters.steps + 1U), uint4(~0U), [&](const uint step, const uint4 sites) {
+    fold(Steps<noise_mask_limit_steps + 1U>(metal::min(parameters.steps, uint(noise_mask_limit_visits) / texels) + 1U), uint4(~0U), [&](const uint step, const uint4 sites) {
         const uint rank = parameters.first + step;
         const Voids low = fold_share<noise_mask_limit_texels>(texels, {lane, lanes}, Voids::none(), [&](const uint index, const Voids held) {
             const uint2 at(index % width, index / width);
             const float4 crowding = rank == 0U ? FLT_EPSILON * FLT_EPSILON * unit_draws(pcg(uint4(at, parameters.seed, 0U))) : state.read(at);
             const float4 across = apart(sites, index, 1U, width) + apart(sites, index, width, frame / width);
             const float4 later = apart(sites, index, frame, parameters.frames);
-            const float4 near = metal::select(float4(0.0F), metal::exp(-precision.x * across - precision.y * later), sites != ~0U && (across == 0.0F || later == 0.0F));
+            const float4 distance = metal::select(float4(INFINITY), precision.x * across + precision.y * later, sites != ~0U && (across == 0.0F || later == 0.0F));
+            const float4 near = metal::any(distance < vanishing) ? metal::exp(-distance) : float4(0.0F);
             const float4 next = metal::select(metal::select(crowding + near, float4(-float(rank)), sites == index), crowding, crowding < 0.0F);
             state.write(next, at);
             return held.wider({metal::select(next, float4(INFINITY), next < 0.0F), uint4(index)});

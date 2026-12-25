@@ -190,7 +190,10 @@ struct Distribution {
         return apply_law(law, [&](const auto, const auto quantile) { return metal::clamp(quantile(tail), law.least, law.most); });
     }
 
-    auto moment(const int power) const -> float { return tail_mean(float2(0.0F, 1.0F), [&](const float rank) { return metal::powr((*this)(rank), float(power)); }); }
+    template <typename Value>
+    auto mean(const Value value) const {
+        return tail_mean(float2(0.0F, 1.0F), [&](const float rank) { return value((*this)(rank)); });
+    }
 
     auto operator()(const float rank) const -> float { return drawn(law, metal::mix(tails.x, tails.y, rank)); }
 };

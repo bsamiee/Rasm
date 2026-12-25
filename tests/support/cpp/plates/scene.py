@@ -10,7 +10,7 @@ import numpy
 from mathutils import Vector
 
 work = Path(sys.argv[-1]).parent
-PIXELS, SAMPLES = 480, 48
+PIXELS, SAMPLES = 480, 24
 TRUSTED = 0.5
 KEPT = Path.home() / ".local/share/plates/references"
 EMPTY = numpy.array((0.055, 0.055, 0.06, 1.0), numpy.float32)
@@ -187,7 +187,7 @@ def photographed(folder, extent):
 def staged(size):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
-    bpy.ops.mesh.primitive_grid_add(x_subdivisions=1000, y_subdivisions=1000, size=size, calc_uvs=True)
+    bpy.ops.mesh.primitive_grid_add(x_subdivisions=720, y_subdivisions=720, size=size, calc_uvs=True)
     panel = bpy.context.object
     panel.data.shade_smooth()
     world = bpy.data.worlds.new("room")

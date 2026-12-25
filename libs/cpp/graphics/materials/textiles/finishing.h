@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../coatings/dye.h"
 #include "../../shading/primitives.h"
+#include "../coatings/dye.h"
 #include "../stage.h"
 #include "../structure/strands.h"
 
@@ -38,6 +38,7 @@ inline auto material_pilling::operator()(const Surface_state held) const -> Surf
         float cover = 0.0F;
         float tone = 0.0F;
     };
+
     const Surface_location at = held.stock;
     const float strand = 3.0F * fiber;
     const Dual<2> noise = gradient_noise(branch(seed, 5U))(at.point.xy / strand, at.footprint() / strand);
@@ -50,9 +51,14 @@ inline auto material_pilling::operator()(const Surface_state held) const -> Surf
         const float cover = coverage(-inside).value;
         return {inside.value > 0.0F ? ball() : over.rise, metal::max(over.cover, cover), cover > over.cover ? noise.value : over.tone};
     };
-    const Pills pills = strewn<2>(Strewing{.share = -metal::log(metal::max(1.0F - share, FLT_EPSILON)), .size = size, .least = least, .stray = 0.5F * raggedness}, at, seed, Pills{}, rolled, [&](const Pills over, const Pills drawn, const Strewn_level sieve) -> Pills {
-        return {over.rise + drawn.rise * sieve.seen + sieve.bowls(2.0F * height), metal::mix(share, drawn.cover, sieve.seen), drawn.tone * sieve.seen};
-    });
+    const Pills pills = strewn<2>(Strewing{.share = -metal::log(metal::max(1.0F - share, FLT_EPSILON)), .size = size, .least = least, .stray = 0.5F * raggedness},
+        at,
+        seed,
+        Pills{},
+        rolled,
+        [&](const Pills over, const Pills drawn, const Strewn_level sieve) -> Pills {
+            return {over.rise + drawn.rise * sieve.seen + sieve.bowls(2.0F * height), metal::mix(share, drawn.cover, sieve.seen), drawn.tone * sieve.seen};
+        });
     return redyed(held, [&](const float3 own) { return own * metal::mix(1.0F, (1.0F - pale) * metal::exp(pills.tone), pills.cover); }).raised(pills.rise);
 }
 

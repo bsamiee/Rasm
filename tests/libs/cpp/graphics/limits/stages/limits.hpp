@@ -9,6 +9,17 @@
 
 namespace limits {
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Outlier {
+    std::string property;
+    double value;
+    double least;
+    double most;
+
+    auto excess() const -> double;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [VALUES]
@@ -25,6 +36,6 @@ auto shifted(const std::vector<std::byte>& record, std::size_t bytes) -> std::ve
 
 // --- [VERDICTS]
 
-auto outliers(std::span<const float> lanes, std::span<const Property> properties) -> std::vector<std::string>;
+auto outliers(std::span<const float> lanes, std::span<const Property> properties) -> std::vector<Outlier>;
 
 }

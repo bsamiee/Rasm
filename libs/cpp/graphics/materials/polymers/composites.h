@@ -1,11 +1,12 @@
 #pragma once
 
-#include "../coatings/paint.h"
-#include "../structure/strands.h"
-#include "../textiles/weave.h"
+#include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 #include "../coatings/films.h"
+#include "../coatings/paint.h"
 #include "../stage.h"
+#include "../structure/strands.h"
+#include "../textiles/weave.h"
 #include "../textiles/yarn.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

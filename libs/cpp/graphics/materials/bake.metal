@@ -1,5 +1,4 @@
 #include "graphics/imaging/relief/exposure.h"
-#include "graphics/imaging/relief/regions.h"
 #include "graphics/materials/composition.h"
 #include "graphics/materials/program.h"
 #include "graphics/shading/color.h"
@@ -112,8 +111,7 @@ auto own_share(const device float* const cuts, const constant Material_region& r
     metal::texture2d<float, metal::access::read> cuts [[texture(5)]],
     metal::texture2d<float, metal::access::read> lifts [[texture(6)]],
     constant Material_region& region [[buffer(2)]],
-    device Surface_state* after [[buffer(4)]],
-    const device Region* outlined [[buffer(5)]]) {
+    device Surface_state* after [[buffer(4)]]) {
     const Texel texel{region};
     const material_placement placement = region.placement;
     const uint2 extent = extent_of(region);
@@ -129,13 +127,13 @@ auto own_share(const device float* const cuts, const constant Material_region& r
     const auto drawn = [&] {
         const float2 texel_size(region.domain.texel_size);
         const float4 edge = distances.read(texel.pixel);
-        const uint unit = units.read(texel.pixel).x;
+        const uint unit = units.read(texel.pixel).y;
         const float4 lift = lifts.read(texel.pixel);
         const auto laid = [&] {
             const auto cut = surface_steps(cuts, texel.pixel, cuts.read(texel.pixel), same_chart(units, texel.pixel));
-            return risen.with<&Surface_state::stock, &Surface_state::element>(placed(cut, placement), outlined[unit].key + 1U).raised(Dual<2>(lift.x, lift.yz * texel_size));
+            return risen.with<&Surface_state::stock, &Surface_state::element>(placed(cut, placement), unit).raised(Dual<2>(lift.x, lift.yz * texel_size));
         };
-        return (unit != 0U ? laid() : risen).with<&Surface_state::edge>(Dual<2>(edge.x, edge.yz * texel_size));
+        return (unit != 0U ? laid() : risen).with<&Surface_state::edge>(Dual<2>(metal::clamp(edge.x, -FLT_MAX, FLT_MAX), edge.yz * texel_size));
     };
     after[texel.index] = metal::is_null_texture(distances) ? risen : drawn();
 }

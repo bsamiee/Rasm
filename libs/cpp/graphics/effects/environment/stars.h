@@ -39,57 +39,71 @@ static_assert(sizeof(Star_drawing) == 776U && alignof(Star_drawing) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto sinc(const float turn) -> float { return metal::abs(turn) < metal::sqrt(FLT_EPSILON) ? 1.0F : metal::sin(turn) / turn; }
+static inline auto sinc(const float3 turn) -> float3 { return metal::select(metal::sin(turn) / turn, float3(1.0F), metal::abs(turn) < metal::sqrt(FLT_EPSILON)); }
 
-static inline auto disc_transform(const float turn) -> float { return metal::abs(turn) < metal::sqrt(FLT_EPSILON) ? 1.0F : 2.0F * bessel(1U, turn) / turn; }
+static inline auto disc_transform(const float3 turn) -> float3 {
+    return metal::select(2.0F * float3(bessel<1U>(turn.x), bessel<1U>(turn.y), bessel<1U>(turn.z)) / turn, float3(1.0F), metal::abs(turn) < metal::sqrt(FLT_EPSILON));
+}
 
 struct Pupil {
     star_instrument shape;
-    float radius;
     float inner;
+    float radius;
+    float rim;
+    float half_side;
+    float whole;
 
-    Pupil(const star_instrument given)
-        : shape(given), radius(0.5F * given.aperture), inner(0.5F * given.aperture * given.obstruction) {}
+    struct Turned {
+        metal::float2x3 sum;
+        float2 axis;
+    };
 
-    auto rim() const -> float { return shape.edges > 2U ? radius * metal::cos(M_PI_F / float(shape.edges)) : radius; }
-
-    auto open() const -> float {
-        const float sides = float(shape.edges);
-        const float whole = shape.edges > 2U ? 0.5F * sides * radius * radius * metal::sin(math_tau / sides) : M_PI_F * radius * radius;
-        return whole - M_PI_F * inner * inner;
+    static auto of(const star_instrument given) -> Pupil {
+        const float radius = 0.5F * given.aperture;
+        const float half_turn = M_PI_F / float(metal::max(given.edges, 1U));
+        const bool polygon = given.edges > 2U;
+        const float2 corner = bearing(half_turn);
+        const float area = polygon ? float(given.edges) * radius * radius * corner.x * corner.y : M_PI_F * radius * radius;
+        return {given, radius * given.obstruction, radius, polygon ? radius * corner.x : radius, radius * corner.y, area};
     }
 
-    auto area() const -> float { return open() - float(shape.vanes) * shape.vane_width * (rim() - inner); }
+    auto open() const -> float { return whole - M_PI_F * inner * inner - float(shape.vanes) * shape.vane_width * (rim - inner); }
 
-    auto rimmed(const float2 wave) const -> float2 {
-        const float squared = metal::length_squared(wave);
+    auto rimmed(const float2 direction, const float3 scale) const -> metal::float2x3 {
         const float turn = math_tau / float(shape.edges);
-        const float half_side = radius * metal::sin(0.5F * turn);
-        const float2 sum = fold(Steps<star_instrument_edges>(shape.edges), float2(0.0F), [&](const uint index, const float2 held) {
-            const float2 out = bearing(shape.edge_angle + (float(index) + 0.5F) * turn);
-            const float across = metal::dot(wave, out);
-            const float phase = across * rim();
-            return held + float2(metal::sin(phase), metal::cos(phase)) * (across * 2.0F * half_side * sinc(metal::dot(wave, float2(-out.y, out.x)) * half_side));
-        });
-        return squared * radius * radius > FLT_EPSILON ? sum / squared : float2(open() + M_PI_F * inner * inner, 0.0F);
+        const metal::float2x2 onward = rotation(bearing(turn));
+        const metal::float2x3 sum = fold(Steps<star_instrument_edges>(shape.edges), Turned{metal::float2x3(0.0F), bearing(shape.edge_angle + 0.5F * turn)}, [&](const uint, const Turned held) {
+            const float3 across = metal::dot(direction, held.axis) * scale;
+            const float3 along = metal::dot(direction, float2(-held.axis.y, held.axis.x)) * half_side * scale;
+            const float3 weight = across * 2.0F * half_side * sinc(along);
+            return Turned{held.sum + metal::float2x3(weight * metal::sin(across * rim), weight * metal::cos(across * rim)), onward * held.axis};
+        }).sum;
+        const float3 squared = metal::length_squared(direction) * scale * scale;
+        const auto told = squared * radius * radius > FLT_EPSILON;
+        const float3 divisor = metal::select(float3(1.0F), squared, told);
+        return metal::float2x3(metal::select(float3(whole), sum[0] / divisor, told), metal::select(float3(0.0F), sum[1] / divisor, told));
     }
 
-    auto vaned(const float2 wave) const -> float2 {
-        const float half_length = 0.5F * (rim() - inner);
-        return fold(Steps<star_instrument_vanes>(shape.vanes), float2(0.0F), [&](const uint index, const float2 held) {
-            const float2 along = bearing(shape.vane_angle + float(index) * math_tau / float(shape.vanes));
-            const float phase = metal::dot(wave, along);
-            const float blocked = 2.0F * half_length * shape.vane_width * sinc(phase * half_length) * sinc(metal::dot(wave, float2(-along.y, along.x)) * 0.5F * shape.vane_width);
-            return held + blocked * bearing(phase * (inner + half_length));
-        });
+    auto vaned(const float2 direction, const float3 scale) const -> metal::float2x3 {
+        const float half_length = 0.5F * (rim - inner);
+        const metal::float2x2 onward = rotation(bearing(math_tau / float(metal::max(shape.vanes, 1U))));
+        return fold(Steps<star_instrument_vanes>(shape.vanes), Turned{metal::float2x3(0.0F), bearing(shape.vane_angle)}, [&](const uint, const Turned held) {
+            const float3 phase = metal::dot(direction, held.axis) * scale;
+            const float3 beside = metal::dot(direction, float2(-held.axis.y, held.axis.x)) * 0.5F * shape.vane_width * scale;
+            const float3 blocked = 2.0F * half_length * shape.vane_width * sinc(phase * half_length) * sinc(beside);
+            const float3 middle = phase * (inner + half_length);
+            return Turned{held.sum + metal::float2x3(blocked * metal::cos(middle), -blocked * metal::sin(middle)), onward * held.axis};
+        }).sum;
     }
 
-    auto energy(const float2 direction, const float wavelength) const -> float {
-        const float2 wave = direction * (math_tau / wavelength);
-        const float length = metal::length(wave);
-        const float2 whole = shape.edges > 2U ? rimmed(wave) : float2(M_PI_F * radius * radius * disc_transform(length * radius), 0.0F);
-        const float2 passed = whole - float2(M_PI_F * inner * inner * disc_transform(length * inner), 0.0F) - vaned(wave);
-        return metal::length_squared(passed) / (area() * wavelength * wavelength);
+    auto energy(const float2 direction, const float3 wavelengths) const -> float3 {
+        const float3 scale = math_tau / wavelengths;
+        const float3 length = metal::length(direction) * scale;
+        const auto round = [&] { return metal::float2x3(whole * disc_transform(length * radius), float3(0.0F)); };
+        const metal::float2x3 opened = shape.edges > 2U ? rimmed(direction, scale) : round();
+        const metal::float2x3 passed = opened - vaned(direction, scale);
+        const float3 real = passed[0] - M_PI_F * inner * inner * disc_transform(length * inner);
+        return (real * real + passed[1] * passed[1]) / (open() * wavelengths * wavelengths);
     }
 };
 

@@ -1,6 +1,5 @@
 #pragma once
 
-#include "finishes.h"
 #include "../../shading/primitives.h"
 #include "../stage.h"
 
@@ -155,6 +154,7 @@ static_assert(sizeof(material_section) == 152U && alignof(material_section) == 4
 
 #ifdef __METAL_VERSION__
 
+#include "finishes.h"
 #include "../../shading/strewing.h"
 
 struct Section_sample {
@@ -622,8 +622,12 @@ PRESET material_section material_section_flat_crown = {
 PRESET material_section material_section_scallop = {.corners = {{.place = 0.0F}, {.place = 0.5F, .height = 0.3F, .radius = 1.5F}}, .count = 2U};
 PRESET material_section material_section_low_scallop = {.corners = {{.place = 0.0F}, {.place = 0.5F, .height = 0.16F, .radius = 3.0F}}, .count = 2U};
 
+PRESET material_section material_section_rivet = {.corners = {{.height = 0.62F, .radius = 1.1F}, {.place = 0.92F, .height = 0.05F, .radius = 0.12F}, {.place = 1.0F}, {.place = 1.4F}}, .count = 4U, .mirrored = 1U};
+PRESET material_section material_section_bar = {.corners = {{.place = -0.35F, .height = 1.0F, .radius = 0.25F}, {.radius = 0.2F}}, .count = 2U};
+
 // --- [PROFILES]
 
+PRESET material_fasteners material_fasteners_rivets = {.head = material_section_rivet, .radius = 0.022F, .spacing = 0.31F, .stride = 2.0F, .place = 0.5F, .wander = 0.012F};
 PRESET material_fasteners material_fasteners_crest_screws = {.head = material_section_washer_head, .radius = 0.0075F, .spacing = 1.2192F, .stride = 3.0F, .place = 0.5F, .wander = 0.003F};
 PRESET material_fasteners material_fasteners_pan_screws = {.head = material_section_washer_head, .radius = 0.0075F, .spacing = 1.524F, .stride = 1.0F, .place = 0.22F, .wander = 0.004F};
 
@@ -694,6 +698,19 @@ PRESET material_profile material_profile_tall_seam = {
     .buckle = 1.1F,
     .coil = 8.0F
 };
+PRESET material_profile material_profile_lapped_plates = {
+    .section = {.corners = {{.place = 0.2F}, {.place = 0.6F}}, .count = 2U}, .sheet_length = 3.1F, .sheet_width = 1.2F, .end_lap = 0.05F, .side_lap = 0.06F, .pitch = 1.2F, .gauge = 0.004F, .tolerance = 0.003F, .canning = 0.002F, .buckle = 1.4F, .coil = 8.0F
+};
+PRESET material_profile material_profile_riveted_bands = {
+    .section = {.corners = {{.place = 0.012F, .height = 0.014F, .radius = 0.003F}, {.place = 0.122F, .height = 0.014F, .radius = 0.003F}, {.place = 0.128F, .radius = 0.003F}, {.place = 0.26F, .radius = 0.003F}, {.place = 0.266F, .height = 0.014F, .radius = 0.003F}}, .count = 5U},
+    .fasteners = material_fasteners_rivets,
+    .sheet_width = 1.12F,
+    .pitch = 0.28F,
+    .gauge = 0.006F,
+    .angle = 1.5708F,
+    .tolerance = 0.003F,
+    .coil = 8.0F
+};
 
 // --- [STAMPINGS]
 
@@ -740,6 +757,12 @@ PRESET material_stamping material_stamping_hexagons = {
     .tolerance = 3.0e-5F,
     .sides = 6U
 };
+PRESET material_stamping material_stamping_tread_grate = {
+    .section = material_section_bar, .gauge = 0.0028F, .pitch = {0.0417F, 0.0417F}, .extent = {0.034F, 0.0085F}, .corner = 0.0012F, .alternate = {1.570796F, 1.570796F}, .worn = 2.0e-4F, .traffic = 0.6F, .sides = 4U
+};
+PRESET material_stamping material_stamping_teardrop = {
+    .section = material_section_lug, .gauge = 0.0024F, .pitch = {0.0385F, 0.0385F}, .extent = {0.031F, 0.0085F}, .taper = 0.95F, .turn = 0.785398F, .alternate = {1.570796F, 1.570796F}, .worn = 3.0e-4F, .traffic = 0.5F
+};
 
 // --- [MESHES]
 
@@ -785,6 +808,7 @@ PRESET material_mesh material_mesh_flattened = {
 
 PRESET material_dents material_dents_hail = {.share = 0.012F, .size = 0.028F, .least = 0.35F, .depth = 0.03F, .spread = 0.7F};
 PRESET material_dents material_dents_footfall = {.share = 0.02F, .size = 0.12F, .least = 0.5F, .depth = 0.011F, .spread = 0.7F, .seed = 2U};
+PRESET material_dents material_dents_battered = {.share = 0.6F, .size = 0.03F, .least = 0.3F, .depth = 0.006F, .spread = 0.8F, .seed = 3U};
 
 // --- [WELDS]
 

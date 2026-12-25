@@ -1,7 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
-#include <magic_enum/magic_enum.hpp>
 
 #include <algorithm>
 #include <array>
@@ -86,11 +85,7 @@ TEST_CASE("An ACES rendering gives neutral light its flared contrast curve and t
         const auto& input = inverted ? display : scene;
         const auto& expected = inverted ? scene : display;
         const auto plane = image.plane(input, input.size());
-        const auto matches = [&](const auto& actual) { CHECK_THAT(actual | std::views::join, Catch::Matchers::RangeEquals(expected | std::views::join, test::Tolerance{1e-6, 5e-4})); };
-        std::ranges::for_each(magic_enum::enum_values<Program_linkage>(), [&](Program_linkage linkage) {
-            CAPTURE(linkage);
-            matches(image.color_program("aces", settings(inverted), plane, {tables}, linkage));
-        });
+        CHECK_THAT(image.color_program("aces", settings(inverted), plane, {tables}) | std::views::join, Catch::Matchers::RangeEquals(expected | std::views::join, test::Tolerance{1e-6, 5e-4}));
     });
 }
 

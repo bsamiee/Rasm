@@ -88,7 +88,7 @@ struct Crystallite {
     Dual<3> edge;
     float4 draw;
     float reach;
-    float arm;
+    float2 arm;
     float population;
     uint phase;
     uint key;
@@ -115,7 +115,6 @@ struct Crystal_brood {
     uint first;
     uint last;
     bool confluent;
-    bool mantled;
 };
 
 struct Crystal_species {
@@ -264,7 +263,7 @@ static inline auto bred(const material_crystals& crystals, const Habits habits, 
     const uint generation = habits(first).generation;
     const Crystal_brood kin = fold(
         Steps<material_crystal_siblings>(count - first),
-        Crystal_brood{.share = 0.0F, .finest = INFINITY, .covering = 0.0F, .richness = 0.0F, .affinity = 0.0F, .first = first, .last = first, .confluent = false, .mantled = false},
+        Crystal_brood{.share = 0.0F, .finest = INFINITY, .covering = 0.0F, .richness = 0.0F, .affinity = 0.0F, .first = first, .last = first, .confluent = false},
         [&](const uint, const Crystal_brood held) {
             const material_crystal_phase phase = habits(held.last);
             const float rich = phase.share * enriched(phase, richness);
@@ -275,8 +274,7 @@ static inline auto bred(const material_crystals& crystals, const Habits habits, 
                 .affinity = held.affinity + rich * phase.affinity,
                 .first = held.first,
                 .last = held.last + 1U,
-                .confluent = false,
-                .mantled = held.mantled || phase.mantle > 0.0F};
+                .confluent = false};
         },
         [&](const Crystal_brood held) { return habits(held.last).generation == generation; });
     const bool confluent = kin.last == count && crystals.confluent != 0U;
@@ -341,7 +339,9 @@ template <int Rank>
     constexpr float overlap = 0.75F;
     constexpr uint spare_bits = 0x1FFU;
     const auto patched = [&] { return drawn(int4(int3(metal::floor(seat.place / crystals.domain + overlap * float3(seat.words.xyz & spare_bits) * 0x1p-9F)), 0), crystals.seed); };
-    const float4 mood = crystals.domain > 0.0F ? patched() : float4(0.5F, 0.0F, 0.0F, 0.0F);
+    const bool patchy = crystals.domain > 0.0F;
+    const float4 mood = patchy ? patched() : float4(0.5F, 0.0F, 0.0F, 0.0F);
+    const auto gathered = [&] { return metal::powr(enriched(kind.habit, clustered(crystals, standard_draw(mood.x))) / kind.even, 1.0F / float(Rank)); };
     const uint4 words = pcg(seat.words);
     const float swinging = mood.z * (1.0F - metal::cos(crystals.swing));
     const auto swung = [&](const float3 pole) { return swinging > 0.0F ? shading::basis(pole) * shading::cap_direction(bearing(math_tau * mood.y), swinging) : pole; };
@@ -352,7 +352,7 @@ template <int Rank>
     const metal::float2x2 spin = rotation(math_tau * turn.z * (1.0F - kind.habit.alignment));
     return {level * metal::float3x3(float3(spin[0], 0.0F), float3(spin[1], 0.0F), float3(0.0F, 0.0F, 1.0F)),
         half_draws(words >> 16U),
-        kind.radius * metal::exp(kind.habit.spread * seat.size) * metal::powr(enriched(kind.habit, clustered(crystals, standard_draw(mood.x))) / kind.even, 1.0F / float(Rank)),
+        kind.radius * metal::exp(kind.habit.spread * seat.size) * (patchy ? gathered() : 1.0F),
         words.x ^ seat.words.w};
 }
 
@@ -414,11 +414,6 @@ static inline auto grown(const material_crystals& crystals, const Habits habits,
         Crystal_contest contest;
     };
 
-    struct Sample {
-        Crystallite crystal;
-        Dual<2> weight;
-    };
-
     const float pixel = at.footprint();
     const float richness = setting.enrichment.value;
     const uint count = fold(Steps<Phases>(), 0U, [&](const uint index, const uint last) { return habits(index).share > 0.0F ? index + 1U : last; });
@@ -444,9 +439,15 @@ static inline auto grown(const material_crystals& crystals, const Habits habits,
         const Dual<2> nearer = paired ? coverage(along(meeting, at), crystals.merging) : Dual<2>(1.0F);
         const float bared = brood.confluent || brood.last < count || before.open.value < 1.0F ? 0.0F : metal::max(1.0F - covered.value - (1.0F - resolved) * brood.covering, 0.0F);
 
-        const auto distinct = [&](const uint slot) {
-            const bool leading = (slot & 1U) == 0U;
-            const bool outer = (slot & 2U) != 0U;
+        const auto laid = [&](const Progress held, const Crystallite crystal, const Dual<2> share) {
+            const Dual<2> weight = min(share, held.open);
+            const Dual<2> kept = 1.0F - held.open + bared;
+            const auto visited = [&] { return with<&Progress::state, &Progress::open>(held, visit(held.state, crystal, kept.value > 0.0F ? weight / (kept + weight) : Dual<2>(1.0F)), held.open - weight); };
+            return weight.value > 0.0F ? visited() : held;
+        };
+
+        const auto distinct = [&](const uint place, const Progress held) {
+            const bool leading = place == 0U;
             const Dual<2> part = covered * (leading ? nearer : 1.0F - nearer);
             const auto described = [&] {
                 const Crystal_contender winner = leading ? won.first : won.second;
@@ -454,49 +455,55 @@ static inline auto grown(const material_crystals& crystals, const Habits habits,
                 const Crystal_seat seat = seated<Rank>(kind, nucleus_lattice<Rank>(at, kind.cell), winner.corner);
                 const Crystal_nucleus nucleus = nucleated<Rank>(crystals, kind, seat, setting);
                 const float3 local = -seat.offset * nucleus.frame;
-                const float mantle = 2.0F * kind.habit.mantle * nucleus.draw.w;
-                const Dual<3> rim = mantle > 0.0F ? (winner.front - Growth_front{1.0F - mantle, float3(0.0F)}).distance() : Dual<3>(-FLT_MAX);
-                const Dual<2> core = mantle > 0.0F ? coverage(along(rim, at)) : Dual<2>(1.0F);
-                const uint grown_as = outer ? metal::min(kind.habit.overgrowth, Phases - 1U) : winner.phase;
                 const float2 arm = kind.habit.arms > 0.0F ? arm_heading(kind.habit.arms, local.xy / float2(1.0F, kind.habit.width)) : float2(1.0F, 0.0F);
-                return Sample{{.frame = nucleus.frame,
-                                  .local = local,
-                                  .arrival = Dual<3>(winner.front.time, winner.front.slope),
-                                  .edge = max(max(outline, leading ? meeting : -meeting), outer ? -rim : rim),
-                                  .draw = outer ? nucleus.draw.wzyx : nucleus.draw,
-                                  .reach = growth_window * metal::sqrt(float(Rank)) * kind.cell,
-                                  .arm = metal::precise::atan2(arm.y, arm.x),
-                                  .population = 1.0F,
-                                  .phase = grown_as,
-                                  .key = outer ? branch(nucleus.key, grown_as) : nucleus.key},
-                    part * (outer ? 1.0F - core : core)};
+                const Dual<3> outward = max(outline, leading ? meeting : -meeting);
+                const Crystallite whole{.frame = nucleus.frame,
+                    .local = local,
+                    .arrival = Dual<3>(winner.front.time, winner.front.slope),
+                    .edge = outward,
+                    .draw = nucleus.draw,
+                    .reach = growth_window * metal::sqrt(float(Rank)) * kind.cell,
+                    .arm = arm,
+                    .population = 1.0F,
+                    .phase = winner.phase,
+                    .key = nucleus.key};
+                const float mantle = 2.0F * kind.habit.mantle * nucleus.draw.w;
+                const auto mantled = [&] {
+                    const Dual<3> rim = (winner.front - Growth_front{1.0F - mantle, float3(0.0F)}).distance();
+                    const Dual<2> core = coverage(along(rim, at));
+                    const uint grown_as = metal::min(kind.habit.overgrowth, Phases - 1U);
+                    const Crystallite crust = with<&Crystallite::edge, &Crystallite::draw, &Crystallite::phase, &Crystallite::key>(whole, max(outward, -rim), nucleus.draw.wzyx, grown_as, branch(nucleus.key, grown_as));
+                    return laid(laid(held, with<&Crystallite::edge>(whole, max(outward, rim)), part * core), crust, part * (1.0F - core));
+                };
+                return mantle > 0.0F ? mantled() : laid(held, whole, part);
             };
-            return part.value > 0.0F && (brood.mantled || !outer) ? described() : Sample{};
+            return part.value > 0.0F ? described() : held;
         };
 
-        const auto crowded = [&](const uint slot) {
-            const uint index = brood.first + slot - crowds;
+        const uint siblings = brood.last - brood.first;
+        const auto crowded = [&](const uint sibling, const Progress held) {
+            const uint index = brood.first + sibling;
             const material_crystal_phase phase = habits(index);
             const float block = metal::exp2(metal::ceil(metal::log2(pixel)));
-            const uint4 words = hashed(nucleus_lattice<Rank>(at, block).cell, branch(stream_of(brood), slot));
+            const uint4 words = hashed(nucleus_lattice<Rank>(at, block).cell, branch(stream_of(brood), crowds + sibling));
             const float4 draw = unit_draws(words);
             const float population = metal::max(1.0F, block * block / (phase.size * phase.size));
             const float mean = metal::min(1.0F, brood.covering * phase.share / brood.share * enriched(phase, richness) / brood.richness);
-            return Sample{{.frame = metal::float3x3(1.0F), .local = float3(0.0F), .arrival = Dual<3>(M_SQRT1_2_F), .edge = Dual<3>(-0.5F * phase.size), .draw = draw, .reach = 0.0F, .arm = 0.0F, .population = population, .phase = index, .key = words.x},
-                before.open * ((1.0F - resolved) * sampled_mean(mean, population, draw.y))};
+            const Crystallite crowd{.frame = metal::float3x3(1.0F),
+                .local = float3(0.0F),
+                .arrival = Dual<3>(M_SQRT1_2_F),
+                .edge = Dual<3>(-0.5F * phase.size),
+                .draw = draw,
+                .reach = 0.0F,
+                .arm = float2(1.0F, 0.0F),
+                .population = population,
+                .phase = index,
+                .key = words.x};
+            return laid(held, crowd, brood.confluent && sibling + 1U == siblings ? held.open : before.open * ((1.0F - resolved) * sampled_mean(mean, population, draw.y)));
         };
 
-        const uint start = resolved > 0.0F ? 0U : crowds;
-        const uint until = crowds + (resolved < 1.0F ? brood.last - brood.first : 0U);
-        const Progress shared = fold(Steps<crowds + (Phases < uint(material_crystal_siblings) ? Phases : uint(material_crystal_siblings))>(until - start), before, [&](const uint round, const Progress held) {
-            const uint slot = start + round;
-            const Sample found = slot < crowds ? distinct(slot) : crowded(slot);
-            const bool closing = brood.confluent && slot >= crowds && slot + 1U == until;
-            const Dual<2> weight = closing ? held.open : min(found.weight, held.open);
-            const Dual<2> kept = 1.0F - held.open + bared;
-            const auto visited = [&] { return with<&Progress::state, &Progress::open>(held, visit(held.state, found.crystal, kept.value > 0.0F ? weight / (kept + weight) : Dual<2>(1.0F)), held.open - weight); };
-            return weight.value > 0.0F ? visited() : held;
-        });
+        const Progress resolved_crystals = fold(Steps<2U>(resolved > 0.0F ? 2U : 0U), before, distinct);
+        const Progress shared = fold(Steps<(Phases < uint(material_crystal_siblings) ? Phases : uint(material_crystal_siblings))>(resolved < 1.0F ? siblings : 0U), resolved_crystals, crowded);
         return with<&Progress::open, &Progress::left>(shared, brood.confluent ? Dual<2>(0.0F) : shared.open, before.left * (1.0F - brood.covering));
     };
 
@@ -551,7 +558,7 @@ static inline auto ridged(const material_dendrite dendrite, const material_cryst
     const float3 pole = crystal.frame[2];
     const float facing = metal::dot(pole, outward);
     const float lying = distinct ? facing * facing : 1.0F / 3.0F;
-    const float2 arm = bearing(crystal.arm);
+    const float2 arm = crystal.arm;
     const float2 beside(-arm.y, arm.x);
     const float2 turn = habit.arms > 0.0F ? bearing(math_tau / habit.arms) : float2(1.0F, 0.0F);
     const float3 branch_axis(metal::copysign(turn.y, metal::dot(crystal.local.xy, beside)) * arm - turn.x * beside, 0.0F);

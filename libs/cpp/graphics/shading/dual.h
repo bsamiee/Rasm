@@ -18,10 +18,14 @@ template <int From, int To, typename T, typename Step>
 }
 
 template <typename T, typename Lane, int... Axis>
-[[gnu::always_inline]] static inline auto lanes_of(const Lane lane, metal::integer_sequence<int, Axis...>) -> metal::vec<T, sizeof...(Axis)> { return {T(lane(Axis))...}; }
+[[gnu::always_inline]] static inline auto lanes_of(const Lane lane, metal::integer_sequence<int, Axis...>) -> metal::vec<T, sizeof...(Axis)> {
+    return {T(lane(Axis))...};
+}
 
 template <int L, typename T, typename Lane>
-[[gnu::always_inline]] static inline auto lanes_of(const Lane lane) -> metal::vec<T, L> { return lanes_of<T>(lane, metal::make_integer_sequence<int, L>{}); }
+[[gnu::always_inline]] static inline auto lanes_of(const Lane lane) -> metal::vec<T, L> {
+    return lanes_of<T>(lane, metal::make_integer_sequence<int, L>{});
+}
 
 // --- [NUMBERS]
 
@@ -33,7 +37,11 @@ struct Dual {
     float variance;
     float slope_variance;
 
-    Dual(const float level = 0.0F, const metal::vec<float, N> rate = 0.0F, const metal::matrix<float, N, N> bend = metal::matrix<float, N, N>(0.0F), const float lost = 0.0F, const float lost_slope = 0.0F)
+    Dual(const float level = 0.0F,
+        const metal::vec<float, N> rate = 0.0F,
+        const metal::matrix<float, N, N> bend = metal::matrix<float, N, N>(0.0F),
+        const float lost = 0.0F,
+        const float lost_slope = 0.0F)
         : slope(rate), curvature(bend), value(level), variance(lost), slope_variance(lost_slope) {}
 
     static auto variable(const float level, const int axis) -> Dual {
@@ -65,11 +73,13 @@ struct Dual {
     friend auto operator*(const Dual a, const Dual b) -> Dual {
 #pragma METAL fp math_mode(fast)
         const float2 energy = float2(a.value * a.value, b.value * b.value) + float2(a.variance, b.variance);
-        return {a.value * b.value,
+        return {
+            a.value * b.value,
             a.slope * b.value + b.slope * a.value,
             a.curvature * b.value + b.curvature * a.value + outer(a.slope, b.slope) + outer(b.slope, a.slope),
             a.variance * energy.y + b.variance * a.value * a.value,
-            a.slope_variance * energy.y + b.slope_variance * energy.x + a.variance * metal::length_squared(b.slope) + b.variance * metal::length_squared(a.slope)};
+            a.slope_variance * energy.y + b.slope_variance * energy.x + a.variance * metal::length_squared(b.slope) + b.variance * metal::length_squared(a.slope)
+        };
     }
 
     friend auto operator/(const Dual a, const Dual b) -> Dual {
@@ -85,12 +95,14 @@ struct Dual {
         const Dual held = Dual(a.value, a.slope, a.curvature) + Dual(t.value, t.slope, t.curvature) * step;
         const float2 share = float2((1.0F - t.value) * (1.0F - t.value), t.value * t.value) + t.variance;
         const float2 lost(a.variance, b.variance);
-        return {held.value,
+        return {
+            held.value,
             held.slope,
             held.curvature,
             metal::dot(share, lost) + t.variance * step.value * step.value,
             metal::dot(share, float2(a.slope_variance, b.slope_variance)) + t.slope_variance * (step.value * step.value + lost.x + lost.y) + t.variance * metal::length_squared(step.slope)
-                + (lost.x + lost.y) * metal::length_squared(t.slope)};
+                + (lost.x + lost.y) * metal::length_squared(t.slope)
+        };
     }
 
     friend auto select(const Dual a, const Dual b, const bool second) -> Dual { return second ? b : a; }
@@ -103,7 +115,13 @@ struct Dual {
 
     friend auto squared(const Dual a) -> Dual {
         const Dual level = a.mapped(a.value * a.value, 2.0F * a.value, 2.0F);
-        return {level.value + a.variance, level.slope, level.curvature, level.variance + 2.0F * a.variance * a.variance, level.slope_variance + 4.0F * a.variance * (a.slope_variance + metal::length_squared(a.slope))};
+        return {
+            level.value + a.variance,
+            level.slope,
+            level.curvature,
+            level.variance + 2.0F * a.variance * a.variance,
+            level.slope_variance + 4.0F * a.variance * (a.slope_variance + metal::length_squared(a.slope))
+        };
     }
 
     friend auto sqrt(const Dual a) -> Dual {
@@ -127,40 +145,66 @@ struct Dual_vector {
     auto operator[](const int axis) const -> Dual<N> { return lanes[uint(axis)]; }
 
     template <typename Lane, int... Axis>
-    [[gnu::always_inline]] static auto made(const Lane lane, metal::integer_sequence<int, Axis...>) -> Dual_vector { return {{{lane(Axis)...}}}; }
+    [[gnu::always_inline]] static auto made(const Lane lane, metal::integer_sequence<int, Axis...>) -> Dual_vector {
+        return {{{lane(Axis)...}}};
+    }
 
     template <typename Lane>
-    [[gnu::always_inline]] static auto made(const Lane lane) -> Dual_vector { return made(lane, metal::make_integer_sequence<int, L>{}); }
+    [[gnu::always_inline]] static auto made(const Lane lane) -> Dual_vector {
+        return made(lane, metal::make_integer_sequence<int, L>{});
+    }
 
-    static auto variables(const metal::vec<float, L> at) -> Dual_vector { return made([&](const int axis) { return Dual<N>::variable(at[axis], axis); }); }
+    static auto variables(const metal::vec<float, L> at) -> Dual_vector {
+        return made([&](const int axis) { return Dual<N>::variable(at[axis], axis); });
+    }
 
-    auto value() const -> metal::vec<float, L> { return lanes_of<L, float>([&](const int axis) { return lanes[uint(axis)].value; }); }
+    auto value() const -> metal::vec<float, L> {
+        return lanes_of<L, float>([&](const int axis) { return lanes[uint(axis)].value; });
+    }
 
     template <int Rank>
     auto turned(const float2 heading) const -> Dual_vector {
         return unrolled<0, Rank - 1>(*this, [&](const int plane, const Dual_vector held) {
-            return made([&](const int axis) { return axis == plane ? held[plane] * heading.x - held[plane + 1] * heading.y : axis == plane + 1 ? held[plane] * heading.y + held[plane + 1] * heading.x : held[axis]; });
+            return made([&](const int axis) {
+                return axis == plane ? held[plane] * heading.x - held[plane + 1] * heading.y : axis == plane + 1 ? held[plane] * heading.y + held[plane + 1] * heading.x : held[axis];
+            });
         });
     }
 
-    friend auto operator+(const Dual_vector a, const Dual_vector b) -> Dual_vector { return made([&](const int axis) { return a[axis] + b[axis]; }); }
+    friend auto operator+(const Dual_vector a, const Dual_vector b) -> Dual_vector {
+        return made([&](const int axis) { return a[axis] + b[axis]; });
+    }
 
-    friend auto operator+(const Dual_vector a, const metal::vec<float, L> b) -> Dual_vector { return made([&](const int axis) { return a[axis] + b[axis]; }); }
+    friend auto operator+(const Dual_vector a, const metal::vec<float, L> b) -> Dual_vector {
+        return made([&](const int axis) { return a[axis] + b[axis]; });
+    }
 
     friend auto operator-(const Dual_vector a, const metal::vec<float, L> b) -> Dual_vector { return a + -b; }
 
-    friend auto operator*(const Dual_vector a, const Dual<N> b) -> Dual_vector { return made([&](const int axis) { return a[axis] * b; }); }
+    friend auto operator*(const Dual_vector a, const Dual<N> b) -> Dual_vector {
+        return made([&](const int axis) { return a[axis] * b; });
+    }
 
-    friend auto operator*(const Dual_vector a, const float b) -> Dual_vector { return made([&](const int axis) { return a[axis] * b; }); }
+    friend auto operator*(const Dual_vector a, const float b) -> Dual_vector {
+        return made([&](const int axis) { return a[axis] * b; });
+    }
 
-    friend auto operator*(const Dual_vector a, const metal::vec<float, L> b) -> Dual_vector { return made([&](const int axis) { return a[axis] * b[axis]; }); }
+    friend auto operator*(const Dual_vector a, const metal::vec<float, L> b) -> Dual_vector {
+        return made([&](const int axis) { return a[axis] * b[axis]; });
+    }
 
-    friend auto operator*(const metal::matrix<float, L, L> turn, const Dual_vector a) -> Dual_vector { return made([&](const int row) { return dot(a, lanes_of<L, float>([&](const int axis) { return turn[axis][row]; })); }); }
+    friend auto operator*(const metal::matrix<float, L, L> turn, const Dual_vector a) -> Dual_vector {
+        return made([&](const int row) { return dot(a, lanes_of<L, float>([&](const int axis) { return turn[axis][row]; })); });
+    }
 
     template <typename Other>
-    friend auto dot(const Dual_vector a, const Other b) -> Dual<N> { return unrolled<0, L>(Dual<N>(), [&](const int axis, const Dual<N> sum) { return sum + a[axis] * b[axis]; }); }
+    friend auto dot(const Dual_vector a, const Other b) -> Dual<N> {
+        return unrolled<0, L>(Dual<N>(), [&](const int axis, const Dual<N> sum) { return sum + a[axis] * b[axis]; });
+    }
 
-    friend auto length_squared(const Dual_vector a) -> Dual<N> { return unrolled<0, L>(Dual<N>(), [&](const int axis, const Dual<N> sum) { return sum + squared(a[axis]); }); }
+    friend auto length_squared(const Dual_vector a) -> Dual<N> {
+        return unrolled<0, L>(Dual<N>(), [&](const int axis, const Dual<N> sum) { return sum + squared(a[axis]); });
+    }
 
     friend auto length(const Dual_vector a) -> Dual<N> {
         return sqrt(unrolled<0, L>(Dual<N>(), [&](const int axis, const Dual<N> sum) { return sum + a[axis].mapped(a[axis].value * a[axis].value, 2.0F * a[axis].value, 2.0F); }));
@@ -204,14 +248,26 @@ static inline auto smootherstep(const Dual<N> a) -> Dual<N> {
 
 template <int N>
 static inline auto turn(const Dual<N> x, const Dual<N> y) -> Dual<N> {
-    const float2 inverse = float2(x.value, y.value) / metal::max(x.value * x.value + y.value * y.value, FLT_MIN);
+    constexpr float unwound = 0.408F;
+    constexpr float knee = 0.27F;
+    constexpr float blind = 0x1p30F;
+    const float2 at(x.value, y.value);
+    const float reach = metal::max(metal::length_squared(at), FLT_MIN);
+    const float2 inverse = at / reach;
     const float2 rate = float2(-inverse.y, inverse.x) / math_tau;
     const float2 bend = float2(2.0F * inverse.x * inverse.y, inverse.y * inverse.y - inverse.x * inverse.x) / math_tau;
-    return {metal::precise::atan2(y.value, x.value) / math_tau,
-        rate.x * x.slope + rate.y * y.slope,
+    const metal::vec<float, N> slope = rate.x * x.slope + rate.y * y.slope;
+    const float hidden = 0.5F * (x.variance + y.variance);
+    const float whole = reach + hidden;
+    const float2 share = (at.yx * at.yx + 0.5F * hidden) / whole;
+    const float scatter = metal::min(metal::dot(share, float2(x.variance, y.variance)) / reach, blind);
+    return {
+        metal::precise::atan2(y.value, x.value) / math_tau,
+        slope,
         rate.x * x.curvature + rate.y * y.curvature + Dual<N>::outer(x.slope, bend.x * x.slope + bend.y * y.slope) + Dual<N>::outer(y.slope, bend.y * x.slope - bend.x * y.slope),
-        rate.x * rate.x * x.variance + rate.y * rate.y * y.variance,
-        rate.x * rate.x * x.slope_variance + rate.y * rate.y * y.slope_variance};
+        metal::min(metal::log(1.0F + scatter + (8.0F * M_1_PI_F - 1.0F) * scatter * scatter / (scatter + knee)) / (math_tau * math_tau), unwound),
+        metal::max(metal::dot(share, float2(x.slope_variance, y.slope_variance)) / (whole * math_tau * math_tau) - hidden / whole * metal::length_squared(slope), 0.0F)
+    };
 }
 
 template <int N>
@@ -235,11 +291,12 @@ static inline auto composed(const Dual<L> outer, const Dual_vector<L, N> inner) 
     const auto pulled = [&](const metal::vec<float, L> rate) {
         return unrolled<0, Rank>(metal::vec<float, N>(0.0F), [&](const int axis, const metal::vec<float, N> held) { return held + rate[axis] * inner[axis].slope; });
     };
-    const auto bent = unrolled<0, Rank>(metal::matrix<float, N, N>(0.0F), [&](const int axis, const metal::matrix<float, N, N> held) {
-        return held + outer.slope[axis] * inner[axis].curvature + Dual<N>::outer(inner[axis].slope, pulled(outer.curvature[axis]));
-    });
+    const auto bent = unrolled<0, Rank>(metal::matrix<float, N, N>(0.0F),
+        [&](const int axis, const metal::matrix<float, N, N> held) { return held + outer.slope[axis] * inner[axis].curvature + Dual<N>::outer(inner[axis].slope, pulled(outer.curvature[axis])); });
     const float3 lost = unrolled<0, Rank>(float3(0.0F), [&](const int axis, const float3 held) {
-        return held + float3(outer.slope[axis] * outer.slope[axis] * float2(inner[axis].variance, inner[axis].slope_variance), (metal::length_squared(inner[axis].slope) + inner[axis].slope_variance) / float(Rank));
+        return held
+               + float3(outer.slope[axis] * outer.slope[axis] * float2(inner[axis].variance, inner[axis].slope_variance),
+                   (metal::length_squared(inner[axis].slope) + inner[axis].slope_variance) / float(Rank));
     });
     return {outer.value, pulled(outer.slope), bent, outer.variance + lost.x, outer.slope_variance * lost.z + lost.y};
 }

@@ -15,7 +15,7 @@ typedef struct ROLE(finish, 0.02F) material_beads {
     float share PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Area beads and their sockets take, 0 for none") USUAL(0.0F, 0.6F);
     float sunk PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Depth a bead sank into the film over its diameter") USUAL(0.4F, 0.8F);
     float lost PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the beads traffic tore out, each leaving its socket");
-    float ior PARAMETER(parameter_unit_one, 1.0F, 2.5F, "Index of refraction of a bead, which sets how much its face mirrors");
+    float ior PARAMETER(parameter_unit_one, 1.0F, 2.5F, "Index of refraction of a bead, which sets how much its face mirrors. The cone and skirt follow from it, so all 3 change together");
     float cone PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the sharp cone rays near the middle of a bead return in") USUAL(0.06F, 0.4F);
     float skirt PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the returned light in the wide lobe of the rays near its rim");
     float skirt_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of that lobe between the cone and 1") USUAL(0.0F, 0.3F);

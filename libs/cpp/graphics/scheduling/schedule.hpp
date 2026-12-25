@@ -57,7 +57,7 @@ struct Pass {
 
 struct Access {
     id<MTLAllocation> resource;
-    bool written;
+    bool written{};
 };
 
 struct Command {
@@ -139,7 +139,7 @@ private:
 
     Machine& machine_;
     id<MTL4CommandQueue> queue_;
-    scheduling_pace pace_;
+    scheduling_pace pace_{};
     std::shared_ptr<Outcome<>> fate_{std::make_shared<Outcome<>>()};
     std::shared_ptr<Machine::Frame> frame_{};
     bool claimed_{};

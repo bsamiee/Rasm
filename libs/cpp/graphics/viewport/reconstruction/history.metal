@@ -36,9 +36,9 @@ template <typename Depth>
         return sides.x * sides.y > 0.0F ? metal::min(metal::abs(sides.x), metal::abs(sides.y)) : 0.0F;
     };
     const float slope = rise(int2(1, 0)) + rise(int2(0, 1));
-    const shading::Surface before{here.distance + moved.w, here.normal};
-    const auto agreement = [&](const uint2 at) { return moved.z * before.agreement(shading::Surface::from(surface.read(at).xy), slope, settings); };
-    const shading::History history = shading::accumulated(settings, current, mean, state, id, shading::sample_position(id) + moved.xy, agreement);
+    const auto matches = shading::Surface{here.distance + moved.w, here.normal}.matching(slope, settings);
+    const auto agreement = [&](const uint2 at) { return matches(shading::Surface::from(surface.read(at).xy)); };
+    const shading::History history = shading::accumulated(settings, current, mean, state, id, shading::sample_position(id) + moved.xy, agreement, moved.z);
     output.write(history.mean, id);
     output_state.write(history.state(), id);
     output_surface.write(uint4(here.stored(), 0U, 0U), id);

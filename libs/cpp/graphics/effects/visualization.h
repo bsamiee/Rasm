@@ -1,6 +1,5 @@
 #pragma once
 
-#include <simd/matrix_types.h>
 #include <simd/vector_types.h>
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
@@ -16,7 +15,7 @@
 
 enum : uint32_t {
     shader_comparison_most_reach = 8U,
-    shader_most_series_samples = 1U << 20U,
+    shader_most_series_samples = 1U << 19U,
     shader_most_stroke_columns = 256U,
     shader_most_terrain_lights = 32U,
     shader_most_convolution_steps = 32U,
@@ -26,7 +25,8 @@ enum : uint32_t {
     shader_glyph_entry_continued = 1U << 31U,
     shader_most_atlas_curves = 1U << 10U,
     shader_most_extrusion_steps = 256U,
-    shader_most_tube_breaks = 64U
+    shader_most_tube_breaks = 64U,
+    shader_most_bevel_heights = 256U
 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -218,7 +218,7 @@ typedef struct shader_glyph_curve {
 } shader_glyph_curve;
 
 typedef struct shader_glyph_instance {
-    simd_float4x4 transform MEANING("Space of the glyph to clip space");
+    metal_packed_float4x4 transform MEANING("Space of the glyph to clip space");
     simd_float4 color;
     simd_float4 extent MEANING("Low corner and size of the quad in the space of the glyph");
     simd_float4 picture MEANING("Low corner and size of its bitmap there");
@@ -277,10 +277,11 @@ typedef struct shader_glyph_solid {
     float outline_width;
     float shadow_feather;
     float bevel MEANING("Texels from the edge over which the face rises");
-    float height MEANING("Texels it rises, 0 for a flat letter without light");
+    float height MEANING("Texels it rises, below 0 for a letter cut into its ground, 0 for a flat one without light");
     float refractive_index PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Index of the face, which sets how much it mirrors") USUAL(1.3F, 1.8F);
     float occlusion PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light a wall loses at its foot");
     uint32_t steps PARAMETER(parameter_unit_one, 1U, shader_most_extrusion_steps, "Steps along the extrusion");
+    uint32_t profile PARAMETER(parameter_unit_one, 0U, shader_most_bevel_heights, "Heights from 0 to 1 across the bevel, bound behind the lamps. 0 for a round edge, 2 for a straight cut");
 } shader_glyph_solid;
 
 typedef struct shader_glyph_neon {
@@ -498,7 +499,7 @@ static_assert(sizeof(shader_glyph_atlas) == 16U && alignof(shader_glyph_atlas) =
 static_assert(sizeof(shader_glyph_placement) == 12U && alignof(shader_glyph_placement) == 4U);
 static_assert(sizeof(shader_glyph_tile) == 20U && alignof(shader_glyph_tile) == 4U);
 static_assert(sizeof(shader_glyph_halo) == 12U && alignof(shader_glyph_halo) == 4U);
-static_assert(sizeof(shader_glyph_solid) == 240U && alignof(shader_glyph_solid) == 16U);
+static_assert(sizeof(shader_glyph_solid) == 256U && alignof(shader_glyph_solid) == 16U);
 static_assert(sizeof(shader_glyph_neon) == 176U && alignof(shader_glyph_neon) == 16U);
 static_assert(sizeof(shader_glyph_ink) == 96U && alignof(shader_glyph_ink) == 16U);
 static_assert(sizeof(shader_tube_break) == 16U && alignof(shader_tube_break) == 8U);

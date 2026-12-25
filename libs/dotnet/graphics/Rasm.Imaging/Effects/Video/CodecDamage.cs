@@ -32,7 +32,7 @@ public sealed record CodecDamage(
                         int.CreateSaturating(double.Max(1d, double.Round(context.Extent.Width * (double)lines / context.Extent.Height, MidpointRounding.ToEven))), lines)).As(),
                     RasterCodec.Jpeg.Validated(Quality, ColorType),
                     Fault.Unless(Generations >= 0, ImagingReason.Range, Generations))
-                .Apply(PixelPass (size, codec, _) => new PixelPass.Quantized(light, new QuantizationScheme.Jpeg(codec, Generations, size, VideoStandard.Encoding(context))))
+                .Apply(PixelPass (size, codec, _) => new PixelPass.Quantized(light, new QuantizationScheme.Jpeg(codec, Generations, size, VideoStandard.Encoding(context)) { Shown = Some(context.Extent) }))
                 .As())
             .Map(static coded => Some<EffectResult>(coded));
 }
