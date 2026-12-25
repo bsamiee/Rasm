@@ -18,7 +18,7 @@ const AppearanceMessage = UiSchema.TaggedEnum({ Changed: { scheme: AppearancePre
 const AppearanceChoice = Html.component({ name: 'AppearanceChoice', model: Schema.Null, message: AppearanceMessage, reads: { scheme: AppearancePreference.preference, locale: { provider: LocaleProvider, optional: true } } }).make({
     init: () => null,
     update: { Changed: ($, { scheme }) => $.run(AppearancePreference.preference.set(() => scheme)) },
-    view: (h) => InputChoice(h, { label: 'Appearance', presentation: 'segments', options: APPEARANCES, value: h.reads.scheme, onCommit: (scheme) => AppearanceMessage.Changed({ scheme }) }),
+    view: (h) => InputChoice(h, { label: 'Appearance', options: APPEARANCES, value: h.reads.scheme, onCommit: (scheme) => AppearanceMessage.Changed({ scheme }) }),
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

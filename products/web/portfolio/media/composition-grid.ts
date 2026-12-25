@@ -7,7 +7,16 @@ import type { Portfolio } from '#/model/portfolio';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const CompositionGrid = <Msg>(h: Html.H<Msg>, { composition, active, presentation, renderMedia, viewer }: Pick<Component.Props<typeof PlacementFigure>, 'active' | 'presentation' | 'renderMedia'> & { readonly composition: (typeof Portfolio.Composition)['Type']; readonly viewer?: { readonly open: number | undefined; readonly onOpen: (slot: number) => Msg; readonly onClose: Msg } }) => {
+const CompositionGrid = <Msg>(
+    h: Html.H<Msg>,
+    {
+        composition,
+        active,
+        presentation,
+        renderMedia,
+        viewer,
+    }: Pick<Component.Props<typeof PlacementFigure>, 'active' | 'presentation' | 'renderMedia'> & { readonly composition: (typeof Portfolio.Composition)['Type']; readonly viewer?: { readonly open: number | undefined; readonly onOpen: (slot: number) => Msg; readonly onClose: Msg } },
+) => {
     const ratios = Array.map(composition.items, Placement.aspectRatio);
     return h.div
         .class('composition')
@@ -16,13 +25,15 @@ const CompositionGrid = <Msg>(h: Html.H<Msg>, { composition, active, presentatio
             h.div
                 .class('composition-items')
                 .style({ '--ratio-max': `${Array.max(ratios, Number.Order)}`, '--ratio-sum': `${Number.sumAll(ratios)}` })
-                .children(composition.items.map((placement, slot) =>
+                .children(
+                    composition.items.map((placement, slot) =>
                         PlacementFigure(h, {
                             key: `${presentation}-${composition.id}-${slot}-${placement.asset.id}`,
                             props: { active, placement, presentation, ...(renderMedia !== undefined && { renderMedia }), ...(viewer !== undefined && { open: viewer.open === slot }) },
                             onEmit: { RequestedOpen: () => viewer?.onOpen(slot), RequestedClose: () => viewer?.onClose },
                         }),
-                    )),
+                    ),
+                ),
         );
 };
 

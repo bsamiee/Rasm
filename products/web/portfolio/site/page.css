@@ -146,6 +146,7 @@
     /* --- [SITE] */
 
     .site-header {
+        flex: 1;
         flex-wrap: nowrap;
         gap: var(--space-m);
         min-block-size: var(--header-height);

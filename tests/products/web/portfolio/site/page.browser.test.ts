@@ -30,13 +30,13 @@ it.effect.each([
 );
 
 it.effect(
-    'closes the contact sheet on Escape and returns focus to its Contact sheet button',
+    'closes the contact sheet on Escape and returns focus to its Overview button',
     Effect.fnUntraced(function* () {
         yield* Effect.promise(() => page.viewport(1280, 900));
         yield* BrowserCase.mount(SitePageCases.carouselControls, yield* attachElement('div'));
         yield* Effect.promise(async () => {
             const sheet = page.getByRole('dialog', { name: 'Contact sheet' });
-            const opener = page.getByRole('button', { name: 'Contact sheet' });
+            const opener = page.getByRole('button', { name: 'Overview' });
             await userEvent.click(opener);
 
             await expect.element(sheet).toBeVisible();
@@ -56,7 +56,7 @@ it.effect(
         yield* Effect.promise(() => page.viewport(1280, 900));
         yield* BrowserCase.mount(SitePageCases.carouselControls, yield* attachElement('div'));
         yield* Effect.promise(async () => {
-            await userEvent.click(page.getByRole('button', { name: 'Contact sheet' }));
+            await userEvent.click(page.getByRole('button', { name: 'Overview' }));
 
             await expect.element(page.getByRole('option', { name: 'Composition 1' })).toHaveFocus();
 
@@ -68,6 +68,30 @@ it.effect(
 
             await expect.element(page.getByRole('dialog', { name: 'Contact sheet' })).not.toBeInTheDocument();
             await expect.element(page.getByRole('status').filter({ hasText: '2 of 2' })).toBeInTheDocument();
+        });
+    }),
+);
+
+it.effect.each([{ width: 390 }, { width: 1280 }])(
+    'keeps each word of the appearance choice on one line and whole, at $width pixels',
+    Effect.fnUntraced(function* ({ width }) {
+        yield* Effect.promise(() => page.viewport(width, 900));
+        yield* BrowserCase.mount(SitePageCases.visitor, yield* attachElement('div'));
+        yield* Effect.promise(async () => {
+            const choice = page.getByRole('radiogroup', { name: 'Appearance' });
+
+            await expect.element(choice.getByRole('radio', { name: 'System' })).toBeVisible();
+
+            const measured = choice
+                .getByRole('radio')
+                .elements()
+                .map((option) => {
+                    const word = document.createRange();
+                    word.selectNodeContents(document.createTreeWalker(option, NodeFilter.SHOW_TEXT).nextNode() ?? option);
+                    return { name: option.textContent, lines: word.getClientRects().length, cut: option.scrollWidth > option.clientWidth };
+                });
+
+            expect(measured).toStrictEqual(['Light', 'Dark', 'System'].map((name) => ({ name, lines: 1, cut: false })));
         });
     }),
 );

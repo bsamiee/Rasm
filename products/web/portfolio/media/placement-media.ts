@@ -60,7 +60,12 @@ const PlacementMedia = Object.assign(
                 ? MediaStatus.failure(h, { asset: placement.asset, message: 'Video failed to play', onRetry: PlacementMediaMessage.ClickedRetry() })
                 : Match.value(placement).pipe(
                       Match.discriminatorsExhaustive('kind')({
-                          pdf: ({ asset, page }) => LazyPdfSheet(h, { key: `${asset.id}-${page.number}-${shown.whole}-${model.attempt}`, props: { asset, page, expanded: shown.whole }, fallback: (result) => (result._tag === 'Failure' ? MediaStatus.failure(h, { asset, message: 'PDF viewer failed to load', onRetry: PlacementMediaMessage.ClickedRetry(), attempt: model.attempt }) : MediaStatus.loading(h)) }),
+                          pdf: ({ asset, page }) =>
+                              LazyPdfSheet(h, {
+                                  key: `${asset.id}-${page.number}-${shown.whole}-${model.attempt}`,
+                                  props: { asset, page, expanded: shown.whole },
+                                  fallback: (result) => (result._tag === 'Failure' ? MediaStatus.failure(h, { asset, message: 'PDF viewer failed to load', onRetry: PlacementMediaMessage.ClickedRetry(), attempt: model.attempt }) : MediaStatus.loading(h)),
+                              }),
                           video: ({ poster, asset }) =>
                               shown.still && poster !== undefined
                                   ? Picture(h, { key: poster.id, props: { ...pictured(poster), alt, sizes: '100vw', priority: 'deferred' } })
