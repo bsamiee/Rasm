@@ -2,12 +2,17 @@ import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/ui.css';
 import { assert, expect, it } from '@effect/vitest';
 import { animationsOf } from '@rasm/testing/web/animations-of';
+import { nextFrame } from '@rasm/testing/web/next-frame';
 import { openCase } from '@rasm/testing/web/open-case';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
-import { Array, type Duration, Effect } from 'effect';
+import { Array, Effect } from 'effect';
 import { vi } from 'vitest';
 import { page } from 'vitest/browser';
 import { ToastsCases } from '#/overlays/toasts.cases';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const FRAME = 16;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -28,18 +33,23 @@ const waitForAnimations = Effect.andThen(
 
 const click = (name: string) => Effect.promise(() => getButton(name).click());
 
-const swipe = Effect.fnUntraced(function* (name: string, offsets: Array.NonEmptyReadonlyArray<number>, pause: Duration.Input) {
+const swipe = Effect.fnUntraced(function* (name: string, offsets: Array.NonEmptyReadonlyArray<number>, pause: number) {
     const swipeArea = getToast(name).element().querySelector('.part-Toasts-swipe-area');
     assert.isNotNull(swipeArea);
     const { right, top } = swipeArea.getBoundingClientRect();
-    const dispatch = (type: string, offset: number) =>
-        Effect.sync(() => {
-            swipeArea.dispatchEvent(new PointerEvent(type, { clientX: right - 6 + offset, clientY: top + 6, pointerId: 1, pointerType: 'touch', isPrimary: true, bubbles: true, cancelable: true, composed: true }));
-        });
-    yield* dispatch('pointerdown', 0);
-    yield* Effect.forEach(offsets, (offset) => Effect.andThen(dispatch('pointermove', offset), Effect.sleep('16 millis')));
+    const start = performance.now();
+    const dispatch = (type: string, offset: number, time: number) =>
+        Effect.andThen(
+            Effect.sync(() => {
+                const event = new PointerEvent(type, { clientX: right - 6 + offset, clientY: top + 6, pointerId: 7, pointerType: 'touch', isPrimary: true, buttons: type === 'pointerup' ? 0 : 1, bubbles: true, cancelable: true, composed: true });
+                swipeArea.dispatchEvent(Object.defineProperty(event, 'timeStamp', { value: start + time }));
+            }),
+            nextFrame,
+        );
+    yield* dispatch('pointerdown', 0, 0);
+    yield* Effect.forEach(offsets, (offset, index) => dispatch('pointermove', offset, FRAME * (index + 1)));
     yield* Effect.sleep(pause);
-    yield* dispatch('pointerup', Array.lastNonEmpty(offsets));
+    yield* dispatch('pointerup', Array.lastNonEmpty(offsets), FRAME * (offsets.length + 1) + pause);
 });
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -98,9 +108,8 @@ it.live(
         const { top, bottom } = element.getBoundingClientRect();
         yield* click('explain');
         yield* Effect.promise(() => expect.element(page.getByText('title blocks', { exact: false }).first()).toBeVisible());
-        yield* waitForAnimations;
+        yield* Effect.promise(() => expect.poll(() => Math.abs(element.getBoundingClientRect().bottom - bottom)).toBeLessThan(1));
         assert.strictEqual(getToast('Sheet renamed').element(), element);
-        assert.closeTo(element.getBoundingClientRect().bottom, bottom, 1);
         assert.isBelow(element.getBoundingClientRect().top, top);
     }),
 );

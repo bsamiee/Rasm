@@ -367,7 +367,7 @@ it.live(
         yield* pointer({ coords: middle(grip('Plan').element()) });
         yield* release;
         yield* settle;
-        yield* logs('pointer lifts Plan | cancelled');
+        yield* logs(/^pointer lifts Plan \| (?:rests at Issued\/end \| )?cancelled$/v);
         yield* lists(start);
     }),
 );

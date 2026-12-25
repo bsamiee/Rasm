@@ -19,7 +19,7 @@ const expectAbsent = (name: string) => Effect.promise(() => expect.element(page.
 const swipeDown = Effect.gen(function* () {
     const title = page.getByRole('heading', { name: 'Layers' }).element();
     const { left, top } = title.getBoundingClientRect();
-    const send = (type: string, travel: number) => Effect.sync(() => title.dispatchEvent(new PointerEvent(type, { clientX: left + 20, clientY: top + 4 + travel, pointerId: 1, pointerType: 'mouse', isPrimary: true, buttons: 1, bubbles: true, cancelable: true, composed: true })));
+    const send = (type: string, travel: number) => Effect.sync(() => title.dispatchEvent(new PointerEvent(type, { clientX: left + 20, clientY: top + 4 + travel, pointerId: 7, pointerType: 'mouse', isPrimary: true, buttons: 1, bubbles: true, cancelable: true, composed: true })));
     yield* send('pointerdown', 0);
     yield* Effect.forEach(
         Array.makeBy(8, (step) => (step + 1) * 40),
