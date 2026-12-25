@@ -11,7 +11,7 @@ import { Case } from 'effect/ui/testing';
 
 const Message = UiSchema.TaggedEnum({ Saved: {}, ReceivedRequest: { event: Schema.String }, ChangedOpen: { open: Schema.Boolean } });
 
-const PopupOptions = Schema.Struct({ confirmsEscape: Schema.optionalKey(Schema.Boolean), blocked: Schema.optionalKey(Schema.String) });
+const PopupOptions = Schema.Struct({ confirmBeforeClose: Schema.optionalKey(Schema.Boolean), blockedReason: Schema.optionalKey(Schema.String) });
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -57,7 +57,7 @@ const Plan = Html.component({ name: 'Plan', props: Schema.Struct({ ...PopupOptio
                     h.main
                         .attrs(region)
                         .children(
-                            drawPopup('Layers', '400px', { ...options, ...(controlled && { open: isOpen }) }, drawPopup('Styles', '200px', { confirmsEscape: true })),
+                            drawPopup('Layers', '400px', { ...options, ...(controlled && { open: isOpen }) }, drawPopup('Styles', '200px', { confirmBeforeClose: true })),
                             MenuPopup(h, {
                                 props: { items: [{ value: 'copy', label: 'Copy' }] },
                                 onEmit: { RequestedOpen: () => undefined, RequestedClose: () => undefined, Settled: () => undefined, Picked: () => undefined, Highlighted: () => undefined, RequestedQuery: () => undefined },
@@ -74,7 +74,7 @@ const Plan = Html.component({ name: 'Plan', props: Schema.Struct({ ...PopupOptio
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const PopupCases = Case.make(Plan, { free: {}, asking: { props: { confirmsEscape: true } }, blocked: { props: { blocked: 'Upload is running' } }, controlled: { props: { controlled: true } }, persian: { props: { confirmsEscape: true, language: 'fa' } } });
+const PopupCases = Case.make(Plan, { free: {}, asking: { props: { confirmBeforeClose: true } }, blocked: { props: { blockedReason: 'Upload is running' } }, controlled: { props: { controlled: true } }, persian: { props: { confirmBeforeClose: true, language: 'fa' } } });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
