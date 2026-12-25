@@ -177,7 +177,7 @@ struct ReflectedArguments: Sendable {
             }
         let shader = try ReflectedRecords.shared.layout(of: binding, holding: host, bytes: bytes?.count)
         let length = bytes?.count ?? binding.bufferDataSize
-        let isWhole = shader.stride == 0 || length == host?.stride || length.isMultiple(of: shader.stride)
+        let isWhole = host.map { host in shader.stride == 0 || length == host.stride || length.isMultiple(of: shader.stride) } ?? true
         try RenderingError.require(length >= binding.bufferDataSize && isWhole, .recordSize(binding: binding.name, host: length, shader: binding.bufferDataSize))
         return shader.references(in: bytes)
     }

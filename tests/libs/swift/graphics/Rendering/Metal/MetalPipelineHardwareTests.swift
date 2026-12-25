@@ -29,10 +29,38 @@ private struct GrownColor: BitwiseCopyable {
     let seed: UInt32
 }
 
-extension Trait where Self == ConditionTrait {
-    fileprivate static var withoutShaderValidation: Self {
-        .enabled(if: ProcessInfo.processInfo.environment["MTL_SHADER_VALIDATION"] != "1", "Metal's shader validation writes archives that its own loader refuses")
+private func withoutShaderValidation(_ body: @escaping @Sendable (any MTLDevice, URL) async throws -> Void) async throws {
+    _ = unsafe unsetenv("MTL_SHADER_VALIDATION")
+    try await GPU.provide(.metal4) { gpu in try await TemporaryFolder.provide(.temporaryDirectory) { folder in try await body(gpu.device, folder.url) } }
+}
+
+private func expectArchiveHoldsWhatWasMade(on device: any MTLDevice, in folder: URL) async throws {
+    let library = try PipelineLibrary(device: device, capture: .captureBinaries)
+    _ = try await library.pipeline(for: ComputeRequest("signal_color"))
+    let url = folder.appending(path: "captured.metallib")
+    try await library.serializeArchive(to: url)
+    let archive = try device.makeArchive(url: url)
+    func stored(_ name: String) throws -> any MTLComputePipelineState {
+        let function = MTL4LibraryFunctionDescriptor()
+        (function.library, function.name) = (library.library, name)
+        let descriptor = MTL4ComputePipelineDescriptor()
+        descriptor.computeFunctionDescriptor = function
+        descriptor.options = MTL4PipelineOptions(reflection: PipelineLibrary.bindingReflection)
+        return try archive.makeComputePipelineState(descriptor: descriptor)
     }
+    #expect(throws: Never.self) { try stored("signal_color") }
+    #expect(throws: (any Error).self, "A pipeline nobody asked for came out of the archive") { try stored(TimestampPrimer.functionName) }
+}
+
+private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) async throws {
+    let (picture, output) = (try device.output(.rgba8, 4, 4), try device.output(.rgba8, 4, 4))
+    let first = try Renderer(device: device, pipelineArchive: folder)
+    try await first.prepare(ImagePresentation().passes(picture, into: output))
+    try await first.flushPipelineArchive()
+    let second = try Renderer(device: device, pipelineArchive: folder)
+    _ = try await second.pipelineLibrary().pipeline(for: .vector(into: [.init(.bgra8Unorm)]))
+    try await second.flushPipelineArchive()
+    expectNoDifference(PipelineArchives(of: .rendering, in: folder).load { url in try? device.makeArchive(url: url) }.count, 2)
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -247,23 +275,8 @@ extension Trait where Self == ConditionTrait {
         await #expect(throws: RenderingError.functionNotFound(["missing"])) { try await library.machineLearningPipeline(functionName: "missing") }
     }
 
-    @Test(.temporaryFolder, .withoutShaderValidation) func anArchiveHoldsThePipelinesThatWereMade() async throws {
-        let device = try GPU.current.device
-        let library = try PipelineLibrary(device: device, capture: .captureBinaries)
-        _ = try await library.pipeline(for: ComputeRequest("signal_color"))
-        let url = try TemporaryFolder.current.url.appending(path: "captured.metallib")
-        try await library.serializeArchive(to: url)
-        let archive = try device.makeArchive(url: url)
-        func stored(_ name: String) throws -> any MTLComputePipelineState {
-            let function = MTL4LibraryFunctionDescriptor()
-            (function.library, function.name) = (library.library, name)
-            let descriptor = MTL4ComputePipelineDescriptor()
-            descriptor.computeFunctionDescriptor = function
-            descriptor.options = MTL4PipelineOptions(reflection: PipelineLibrary.bindingReflection)
-            return try archive.makeComputePipelineState(descriptor: descriptor)
-        }
-        #expect(throws: Never.self) { try stored("signal_color") }
-        #expect(throws: (any Error).self, "A pipeline nobody asked for came out of the archive") { try stored(TimestampPrimer.functionName) }
+    @Test func anArchiveHoldsThePipelinesThatWereMade() async {
+        await #expect(processExitsWith: .success) { try await withoutShaderValidation(expectArchiveHoldsWhatWasMade) }
     }
 
     @Test(.temporaryFolder) func drawsWhenItsPipelineArchiveCannotBeRead() async throws {
@@ -275,17 +288,8 @@ extension Trait where Self == ConditionTrait {
         #expect(!FileManager.default.fileExists(atPath: stale.path(percentEncoded: false)))
     }
 
-    @Test(.temporaryFolder, .withoutShaderValidation) func eachRunAddsItsPipelinesToTheArchivesOfTheRunsBefore() async throws {
-        let device = try GPU.current.device
-        let folder = try TemporaryFolder.current.url
-        let (picture, output) = (try device.output(.rgba8, 4, 4), try device.output(.rgba8, 4, 4))
-        let first = try Renderer(device: device, pipelineArchive: folder)
-        try await first.prepare(ImagePresentation().passes(picture, into: output))
-        try await first.flushPipelineArchive()
-        let second = try Renderer(device: device, pipelineArchive: folder)
-        _ = try await second.pipelineLibrary().pipeline(for: .vector(into: [.init(.bgra8Unorm)]))
-        try await second.flushPipelineArchive()
-        expectNoDifference(PipelineArchives(of: .rendering, in: folder).load { url in try? device.makeArchive(url: url) }.count, 2)
+    @Test func eachRunAddsItsPipelinesToTheArchivesOfTheRunsBefore() async {
+        await #expect(processExitsWith: .success) { try await withoutShaderValidation(expectArchiveOfEachRun) }
     }
 
     @Test(.gpu("ray tracing", isMet: { $0.supportsRaytracing })) func buildsAndRefitsAStructureInOneSubmissionAndCompactsIt() async throws {

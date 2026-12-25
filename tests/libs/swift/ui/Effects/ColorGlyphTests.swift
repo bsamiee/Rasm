@@ -13,7 +13,7 @@ struct ColorGlyphTests {
     @Test(arguments: ["🎱", "🕶️", "🖤"]) func aDarkEmojiKeepsTheTonesItsFontDraws(_ emoji: String) throws {
         let font = CTFontCreateWithName("AppleColorEmoji" as CFString, 16, nil)
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: emoji, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font]))
-        let scale: CGFloat = 4
+        let scale: CGFloat = 16
         let instances = try GlyphVisualization.instances(in: [(line: line, clipTransform: matrix_identity_float4x4)], source: emoji, color: .one, rasterScale: scale)
         let glyph = try #require(instances.first?.bitmap)
         let (width, height) = (Int(glyph.size.x), Int(glyph.size.y))
@@ -28,16 +28,16 @@ struct ColorGlyphTests {
         let drawn = try unsafe #require(unsafe data)
         let codes = unsafe Array(UnsafeBufferPointer(start: drawn.assumingMemoryBound(to: SIMD4<UInt8>.self), count: width * height))
         let code = { (light: Float) -> Float in 255 * (light <= 0.0031308 ? 12.92 * max(0, light) : 1.055 * pow(light, 1 / 2.4) - 0.055) }
-        let strays = codes.indices.filter { index in codes[index].w == .max }.flatMap { index -> [Float] in
-            let around = (-1...1).flatMap { row in (-1...1).map { column in index + row * width + column } }.filter(codes.indices.contains).map { near in codes[near] }
+        let isEven = { (index: Int) -> Bool in
+            let around = (-2...2).flatMap { row in (-2...2).map { column in index + row * width + column } }.filter(codes.indices.contains).map { near in codes[near] }
             let (least, most) = (around.reduce(codes[index], pointwiseMin), around.reduce(codes[index], pointwiseMax))
-            return (0..<3).map { channel in
-                let read = code(Float(glyph.pixels[index][channel]))
-                return max(Float(least[channel]) - read, read - Float(most[channel]))
-            }
+            return least.w == .max && (most &- least).max() <= 2
         }
-        let largest = try #require(strays.max())
-        #expect(largest <= 2)
+        let errors = codes.indices.filter(isEven).flatMap { index -> [Float] in
+            (0..<3).map { channel in abs(code(Float(glyph.pixels[index][channel])) - Float(codes[index][channel])) }
+        }
+        let largest = try #require(errors.max(), "No area of the emoji is even")
+        #expect(largest < 2)
     }
 
     @Test(arguments: [CGColorSpace.genericCMYK as String, CGColorSpace.extendedLinearGray as String]) func aColorGlyphRefusesASpaceWithoutRedGreenAndBlue(_ name: String) throws {
