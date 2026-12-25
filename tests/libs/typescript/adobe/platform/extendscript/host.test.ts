@@ -1,8 +1,7 @@
 import { assert, describe, it } from '@effect/vitest';
-import { Completion } from '@rasm/extendscript/completion';
 import { ExtendScriptHost } from '@rasm/extendscript/host.es5';
+import { ExtendScript } from '@rasm/extendscript/script';
 import { ObjectModelError } from '@rasm/object-model/errors';
-import { SearchError } from '@rasm/search/errors';
 import { Arbitrary, Effect, flow, Option, Schema, Struct } from 'effect';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -17,7 +16,7 @@ const Refusal = Schema.fromJsonString(Schema.Struct({ _tag: Schema.Literals(['Il
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const answered = flow(Schema.decodeEffect(Completion.Json), Effect.flatMap(Completion.decode(Schema.Json, SUBJECT)));
+const answered = flow(encodeURIComponent, ExtendScript.decode(Schema.Json, SUBJECT));
 const raising = (error: unknown) => (): never => {
     throw error;
 };
@@ -72,23 +71,8 @@ describe(ExtendScriptHost.reply, () => {
         }),
     );
 
-    it.effect.each([
-        { reason: { _tag: 'Ambiguous' }, candidates: ['Art', 'Guides'], query: 'Ink', expectedReason: 'Ambiguous' },
-        { reason: undefined, candidates: [], query: undefined, expectedReason: 'Missing' },
-    ] as const)(
-        'answers a $expectedReason lookup error preserving candidates and optional query',
-        Effect.fnUntraced(function* ({ reason, candidates, query, expectedReason }) {
-            const failed = yield* Effect.flip(answered(ExtendScriptHost.reply(raising({ _tag: 'SearchError', reason, subject: 'layer', query, candidates }))));
-            assert.instanceOf(failed, SearchError);
-            assert.deepStrictEqual(Struct.pick(failed, ['reason', 'subject', 'query', 'candidates']), { reason: { _tag: expectedReason }, subject: 'layer', query: Option.fromUndefinedOr(query), candidates });
-        }),
-    );
-
-    it.each([
-        { named: 'non-string argument message', error: { _tag: 'IllegalArgument', message: 7 }, message: '7' },
-        { named: 'unrecognized search reason', error: { _tag: 'SearchError', reason: { _tag: 'Unavailable' }, subject: 'layer', candidates: [], message: 'bad reason' }, message: 'bad reason' },
-    ])('treats an invalid structural error with $named as Thrown', ({ error, message }) => {
-        assert.deepStrictEqual(Schema.decodeSync(Refusal)(ExtendScriptHost.reply(raising(error))), { _tag: 'Thrown', message });
+    it('answers an illegal argument whose message is no text as Thrown', () => {
+        assert.deepStrictEqual(Schema.decodeSync(Refusal)(ExtendScriptHost.reply(raising({ _tag: 'IllegalArgument', message: 7 }))), { _tag: 'Thrown', message: '7' });
     });
 });
 

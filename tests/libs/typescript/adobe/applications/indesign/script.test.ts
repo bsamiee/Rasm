@@ -1,10 +1,11 @@
 import { runInNewContext } from 'node:vm';
 import { assert, it } from '@effect/vitest';
-import { Completion } from '@rasm/extendscript/completion';
+import { ExtendScript } from '@rasm/extendscript/script';
 import { bundleScript } from '@rasm/extendscript/vite';
 import { InDesignScript } from '@rasm/indesign/script.node';
+import { ObjectModelError } from '@rasm/object-model/errors';
 import { hostRequire } from '@rasm/testing/adobe/host-require';
-import { Cause, Context, Effect, Formatter, Function, Layer, Result, Schema } from 'effect';
+import { Array, Cause, Context, Effect, Formatter, Function, Layer, Option, Result, Schema, Struct } from 'effect';
 import { vi } from 'vitest';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -14,7 +15,7 @@ const LABEL = 'Run suite body';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const scripted = Effect.fnUntraced(function* (body: string, ran: (step: () => void) => void, denied: boolean = false) {
-    const host = yield* HostLibrary;
+    const envelope = InDesignScript.envelope({ host: yield* HostLibrary });
     const undo = vi.fn<(step: { readonly options: readonly unknown[]; readonly level: unknown }) => void>();
     const setResult = vi.fn<(reply: string) => void>();
     const scriptPreferences = { userInteractionLevel: 'INTERACT_WITH_ALL' };
@@ -33,11 +34,12 @@ const scripted = Effect.fnUntraced(function* (body: string, ran: (step: () => vo
         UserInteractionLevels: { NEVER_INTERACT: 'NEVER_INTERACT' },
     };
     const uxp = { script: { setResult } };
-    const restored: unknown = runInNewContext(`const original = () => 'previous stack'; Error.prepareStackTrace = original;\n${InDesignScript.wrap(`(function body() {\n${body}\n})`, host, LABEL)}\nError.prepareStackTrace === original;`, { require: hostRequire(denied ? { uxp } : { uxp, indesign }) });
-    const answers = yield* Effect.forEach(setResult.mock.calls, ([reply]) => decodeReply(reply));
+    const restored: unknown = runInNewContext(`const original = () => 'previous stack'; Error.prepareStackTrace = original;\n${envelope.wrap(`(function body() {\n${body}\n})`, LABEL)}\nError.prepareStackTrace === original;`, { require: hostRequire(denied ? { uxp } : { uxp, indesign }) });
+    const answers = yield* Effect.forEach(setResult.mock.calls, ([reply]) => Effect.result(decodeReply(reply)));
     return { steps: undo.mock.calls.flat(), answers, level: scriptPreferences.userInteractionLevel, restored };
 });
-const decodeReply = Schema.decodeEffect(Completion.UriComponent);
+const decodeReply = ExtendScript.decode(Schema.Struct({ result: Schema.Json }), LABEL);
+const refused = (answers: Effect.Success<ReturnType<typeof scripted>>['answers']) => Effect.fromOption(Array.head(answers)).pipe(Effect.flatMap(Effect.fromResult), Effect.flip, Effect.filterOrFail(Schema.is(ObjectModelError)));
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -66,7 +68,7 @@ it.layer(Effect.tryPromise({ try: () => bundleScript.call({ id: import.meta.file
     methods.effect(
         'runs as one undo step under its caller label with dialogs off, restores interaction level, and answers its value',
         Effect.fnUntraced(function* () {
-            assert.deepStrictEqual(yield* scripted('return 7;', ran), { steps: [{ options: ['UXPSCRIPT', [], 'ENTIRE_SCRIPT', LABEL], level: 'NEVER_INTERACT' }], answers: [{ _tag: 'Value', value: { result: 7 } }], level: 'INTERACT_WITH_ALL', restored: true });
+            assert.deepStrictEqual(yield* scripted('return 7;', ran), { steps: [{ options: ['UXPSCRIPT', [], 'ENTIRE_SCRIPT', LABEL], level: 'NEVER_INTERACT' }], answers: [Result.succeed({ result: 7 })], level: 'INTERACT_WITH_ALL', restored: true });
         }),
     );
 
@@ -77,7 +79,7 @@ it.layer(Effect.tryPromise({ try: () => bundleScript.call({ id: import.meta.file
     ])('answers the serializable result of $body', ({ body, result }) =>
         Effect.gen(function* () {
             const { answers } = yield* scripted(body, ran);
-            assert.deepStrictEqual(answers, [{ _tag: 'Value', value: { result } }]);
+            assert.deepStrictEqual<unknown>(answers, [Result.succeed({ result })]);
         }),
     );
 
@@ -86,8 +88,8 @@ it.layer(Effect.tryPromise({ try: () => bundleScript.call({ id: import.meta.file
         Effect.fnUntraced(function* () {
             const seen = vi.fn<(error: unknown) => void>();
             const { answers, level, restored } = yield* scripted("const first = 1;\nthrow new Error('boom ' + first);", rolledBack(seen));
-            const failure = yield* Schema.decodeUnknownEffect(Completion.cases.Thrown)(answers[0]);
-            assert.deepStrictEqual([failure.message, (failure.line ?? 0) - InDesignScript.offset, level, seen.mock.calls.length, restored], ['boom 1', 3, 'INTERACT_WITH_ALL', 1, true]);
+            const { reason, subject } = yield* refused(answers);
+            assert.deepStrictEqual([subject, reason, level, seen.mock.calls.length, restored], [`${LABEL}: boom 1`, { _tag: 'Thrown', line: Option.some(5) }, 'INTERACT_WITH_ALL', 1, true]);
         }),
     );
 
@@ -95,8 +97,7 @@ it.layer(Effect.tryPromise({ try: () => bundleScript.call({ id: import.meta.file
         'answers error number host error carries beside its message and body line',
         Effect.fnUntraced(function* () {
             const { answers } = yield* scripted("const number = 30_477;\nthrow Object.assign(new Error('Invalid value for set property'), { number });", rolledBack());
-            const failure = yield* Schema.decodeUnknownEffect(Completion.cases.Thrown)(answers[0]);
-            assert.deepStrictEqual([failure.message, failure.number, (failure.line ?? 0) - InDesignScript.offset], ['Invalid value for set property', 30_477, 3]);
+            assert.deepStrictEqual(Struct.pick(yield* refused(answers), ['subject', 'number', 'reason']), { subject: `${LABEL}: Invalid value for set property`, number: Option.some(30_477), reason: { _tag: 'Thrown', line: Option.some(5) } });
         }),
     );
 
@@ -104,26 +105,23 @@ it.layer(Effect.tryPromise({ try: () => bundleScript.call({ id: import.meta.file
         'refuses a body returning a promise without leaking its rejection',
         Effect.fnUntraced(function* () {
             const { answers, restored } = yield* scripted('return Promise.reject(new Error("rejected"));', ran);
-            assert.deepStrictEqual([answers.map(({ _tag }) => _tag), restored], [['IllegalArgument'], true]);
+            assert.deepStrictEqual([(yield* refused(answers)).reason, restored], [{ _tag: 'Invalid' }, true]);
         }),
     );
 
     methods.effect(
-        'answers a host module that fails to load as thrown, without running an undo step',
+        'answers a host module that fails to load as refused, without running an undo step',
         Effect.fnUntraced(function* () {
             const { answers, steps, restored } = yield* scripted('return 7;', ran, true);
-            assert.deepStrictEqual([answers.map(({ _tag }) => _tag), steps, restored], [['Thrown'], [], true]);
+            assert.deepStrictEqual([(yield* refused(answers)).reason, steps, restored], [{ _tag: 'Refused' }, [], true]);
         }),
     );
 
     methods.effect(
-        'answers thrown, and no value, when the host returns before it ran the body',
+        'refuses, with no value, when the host returns before it ran the body',
         Effect.fnUntraced(function* () {
             const { answers } = yield* scripted('return 7;', Function.constVoid);
-            assert.deepStrictEqual(
-                answers.map(({ _tag }) => _tag),
-                ['Thrown'],
-            );
+            assert.deepStrictEqual((yield* refused(answers)).reason, { _tag: 'Refused' });
         }),
     );
 });

@@ -7,6 +7,7 @@
         "@effect/vitest": "catalog:",
         "@rasm/acrobat": "workspace:*",
         "@rasm/extendscript": "workspace:*",
+        "@rasm/object-model": "workspace:*",
         "@rasm/testing": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",

@@ -11,7 +11,8 @@ describe('AlertSuppression', () => {
     it.effect(
         'hides alerts while a script runs and shows them again after it throws',
         Effect.fnUntraced(function* () {
-            const { code } = yield* ExtendScript.lower(`${ExtendScript.program('function () { throw application.app.userInteractionLevel; }', AlertSuppression.around)}\ntry { around(application, body, host); } catch (error) { error; }`, 'script.js');
+            const envelope = ExtendScript.envelope({ host: '', polyfills: '', around: AlertSuppression.around });
+            const { code } = yield* ExtendScript.lower(`${envelope.program('function () { throw application.app.userInteractionLevel; }')}\ntry { around(application, body, host); } catch (error) { error; }`, { filename: 'script.js' });
             const application = { app: { userInteractionLevel: 'interactive' }, UserInteractionLevel: { DONTDISPLAYALERTS: 'silent' } };
             assert.strictEqual(runEcmaScript(code, 3, { application, host: ExtendScriptHost }), 'silent');
             assert.strictEqual(application.app.userInteractionLevel, 'interactive');

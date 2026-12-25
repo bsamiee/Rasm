@@ -56,7 +56,7 @@ describe(ExtendScript.lower, () => {
     it.effect.each(MODERN)(
         'lowers $named to an executable strict ES3 script',
         Effect.fnUntraced(function* ({ code, expected }) {
-            const { code: lowered } = yield* ExtendScript.lower(code, 'body.js');
+            const { code: lowered } = yield* ExtendScript.lower(code, { filename: 'body.js' });
             assert.strictEqual(runInNewContext(code), expected);
             assert.strictEqual(runEcmaScript(lowered, 3), expected);
         }),
@@ -67,7 +67,7 @@ describe(ExtendScript.lower, () => {
         { expression: Expression },
         Effect.fnUntraced(function* ({ expression }) {
             const source = `x = ${printed(expression)};`;
-            const { code } = yield* ExtendScript.lower(source, 'body.js');
+            const { code } = yield* ExtendScript.lower(source, { filename: 'body.js' });
             assert.deepStrictEqual(evaluated(code), evaluated(source));
         }),
         { arbitrary: { seed: 2026 } },
@@ -76,7 +76,7 @@ describe(ExtendScript.lower, () => {
     it.effect(
         'keeps the syntax an explicitly supplied modern target runs, which ExtendScript refuses',
         Effect.fnUntraced(function* () {
-            const { code } = yield* ExtendScript.lower('const preset = { default: "paper" }; const ink = null ?? preset.default; ink || true && false;', 'target.js', { targets: { chrome: '120' } });
+            const { code } = yield* ExtendScript.lower('const preset = { default: "paper" }; const ink = null ?? preset.default; ink || true && false;', { filename: 'target.js', engine: { chrome: '120' } });
             assert.strictEqual(runInNewContext(code), 'paper');
             assert.throws(() => {
                 runEcmaScript(code, 3);
@@ -87,7 +87,7 @@ describe(ExtendScript.lower, () => {
     it.effect(
         'reports the SWC syntax diagnostic at the source line',
         Effect.fnUntraced(function* () {
-            const failed = yield* Effect.flip(ExtendScript.lower('var good = 1;\nvar other = good;\nvar broken = ;', 'syntax.js'));
+            const failed = yield* Effect.flip(ExtendScript.lower('var good = 1;\nvar other = good;\nvar broken = ;', { filename: 'syntax.js' }));
             assert.instanceOf(failed, ObjectModelError);
             assert.deepStrictEqual(failed.reason, { _tag: 'Thrown', line: Option.some(3) });
             assert.include(failed.subject, 'Expression expected');
@@ -97,10 +97,19 @@ describe(ExtendScript.lower, () => {
     it.effect(
         'maps a lowered line back to the TypeScript line it came from, and a line past the lowered code to none',
         Effect.fnUntraced(function* () {
-            const { code, origin } = yield* ExtendScript.lower("const first: number = 1; const second = first + 1;\nthrow new Error('marked ' + second);", 'body.ts');
+            const { code, origin } = yield* ExtendScript.lower("const first: number = 1; const second = first + 1;\nthrow new Error('marked ' + second);", { filename: 'body.ts' });
             const line = code.slice(0, code.indexOf('marked')).split('\n').length;
             assert.notStrictEqual(line, 2);
             assert.deepStrictEqual([origin(line), origin(code.split('\n').length + 1)], [Option.some(2), Option.none()]);
+        }),
+    );
+});
+
+describe(ExtendScript.decode, () => {
+    it.effect(
+        'reads a reply by URI component rules, a plus sign staying one, and decodes its value',
+        Effect.fnUntraced(function* () {
+            assert.strictEqual(yield* ExtendScript.decode(Schema.String, 'layer name')('%7B%22_tag%22%3A%22Value%22%2C%22value%22%3A%22a+b%2F%C3%A9%22%7D'), 'a+b/é');
         }),
     );
 });

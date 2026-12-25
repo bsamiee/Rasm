@@ -1,14 +1,13 @@
 {
     "name": "@rasm/extendscript",
     "private": true,
-    "description": "ExtendScript host runtime, completion protocol, ES3 lowering, OMV declarations, debug adapter, and Vite bundling",
+    "description": "ExtendScript host runtime, ES3 lowering, script envelopes and replies, OMV declarations, debug adapter, and Vite bundling",
     "type": "module",
     "sideEffects": false,
     "imports": {
         "#/*": "./*.ts"
     },
     "exports": {
-        "./completion": "./completion.ts",
         "./debug-adapter": "./debug-adapter.ts",
         "./declarations": "./declarations.ts",
         "./host.es5": "./host.es5.ts",

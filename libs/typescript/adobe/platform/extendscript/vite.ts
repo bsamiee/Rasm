@@ -36,7 +36,7 @@ const bundleScript = defineMacro(function bundleScript(...[entry, name]: [entry:
             (built) => 'output' in built,
             () => new Cause.NoSuchElementError(`bundle ${entries.join(', ')}: no output`),
         ),
-        Effect.flatMap(({ output }) => ExtendScript.lower(output[0].code, output[0].fileName)),
+        Effect.flatMap(({ output }) => ExtendScript.lower(output[0].code, { filename: output[0].fileName })),
         Effect.map(Struct.get('code')),
         Effect.runPromise,
     );

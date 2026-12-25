@@ -21,7 +21,7 @@ class HostCases<Module, State extends Schema.Json> extends Data.Class<{
                 '$name',
                 Effect.fnUntraced(function* ({ name, run, expected }) {
                     const opened = yield* state;
-                    const answered = yield* execute(`(async function body() {\n${call(run, opened)}\n})`, name);
+                    const answered = yield* execute(`(function body() {\n${call(run, opened)}\n})`, name);
                     assert.deepStrictEqual(Option.getOrUndefined(answered), expected(opened));
                 }),
             );

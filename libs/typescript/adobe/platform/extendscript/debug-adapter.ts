@@ -258,7 +258,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
             launch: Effect.fnUntraced(function* ({ program, specifier, engine, stopOnEntry }) {
                 const source = yield* fs.readFileString(program);
                 const total = source.length === 0 ? 0 : source.split('\n').length;
-                const lowered = ['.jsx', '.jsxinc'].includes(path.extname(program).toLowerCase()) ? undefined : yield* ExtendScript.lower(source, program);
+                const lowered = ['.jsx', '.jsxinc'].includes(path.extname(program).toLowerCase()) ? undefined : yield* ExtendScript.lower(source, { filename: program });
                 const code = lowered === undefined ? source : lowered.code;
                 const lineMap: LineMap = lowered === undefined ? { host: Option.liftPredicate(Number.between({ minimum: 1, maximum: total })), source: Function.identity } : buildLineMap(lowered.code, lowered.origin);
                 yield* Ref.update(state, (current) => ({ ...current, maps: Record.set(current.maps, program, lineMap), stop: stopOnEntry ? ('entry' as const) : ('breakpoint' as const) }));

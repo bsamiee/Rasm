@@ -42,6 +42,7 @@ describe('@rasm/extendscript', () => {
             const fs = yield* FileSystem.FileSystem;
             const folder = yield* fs.makeTempDirectoryScoped({ prefix: 'bench-extendscript-' });
             const [host, polyfills] = yield* Effect.promise(() => Promise.all([bundle('@rasm/extendscript/host.es5', 'host'), bundle(['es5-shim', 'es5-shim/es5-sham.js'])]));
+            const envelope = ExtendScript.envelope({ host, polyfills });
             const inputs = Array.map(Array.make(30, 300), (count) => {
                 const source = random.fork(`pages ${count}`);
                 const pages = Array.makeBy(count, (index) => ({
@@ -65,7 +66,7 @@ describe('@rasm/extendscript', () => {
             yield* Effect.promise(async () => {
                 await Workload.measure(bench, inputs, (workload) => [
                     workload('ExtendScript.lower+wrap pages', {
-                        work: ({ declaration }) => run(ExtendScript.lower(ExtendScript.program(`function () {\n${declaration}\nreturn ${SUMMARY}\n}`), 'pages.ts').pipe(Effect.map(({ code, map, origin }) => ({ code, map, origin, script: ExtendScript.wrap(code, { host, polyfills }) })))),
+                        work: ({ declaration }) => run(ExtendScript.lower(envelope.program(`function () {\n${declaration}\nreturn ${SUMMARY}\n}`), { filename: 'pages.ts' }).pipe(Effect.map(({ code, map, origin }) => ({ code, map, origin, script: envelope.wrap(code) })))),
                         verify: ({ code, origin, script }, { expected }) => {
                             assert.deepStrictEqual(origin(code.slice(0, code.indexOf('Proof-0')).split('\n').length), Option.some(3));
                             assert.lengthOf(parseEs3(script), 1);

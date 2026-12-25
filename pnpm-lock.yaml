@@ -4738,6 +4738,9 @@ importers:
       '@rasm/extendscript':
         specifier: workspace:*
         version: link:../../../../../../libs/typescript/adobe/platform/extendscript
+      '@rasm/object-model':
+        specifier: workspace:*
+        version: link:../../../../../../libs/typescript/adobe/platform/object-model
       '@rasm/testing':
         specifier: workspace:*
         version: link:../../../../../support/typescript/testing
