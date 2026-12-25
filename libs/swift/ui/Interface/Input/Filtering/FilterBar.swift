@@ -144,13 +144,10 @@ private struct FilterEditor<FieldID: Hashable & Sendable>: View {
 
     @ContentBuilder private func number(_ condition: Binding<FilterCondition.Comparison<Double>>, in bounds: ClosedRange<Double>?) -> some View {
         relation(condition.relation, among: FilterRelation.allCases, label: \.label)
-        let admitted = bounds.flatMap { NumericScale(in: $0) } ?? NumericScale()
-        admitted.map { scale in
-            HStack {
-                NumberField(LocalizedStringResource("Value", bundle: .module), value: condition.value, scale: scale, format: .number.locale(locale))
-                condition.wrappedValue.relation == .between
-                    ? NumberField(LocalizedStringResource("Upper bound", bundle: .module), value: condition.upperValue, scale: scale, format: .number.locale(locale)) : nil
-            }
+        let scale = bounds.map { NumericScale(in: $0) } ?? NumericScale()
+        HStack {
+            NumberField(LocalizedStringResource("Value", bundle: .module), value: condition.value, scale: scale)
+            condition.wrappedValue.relation == .between ? NumberField(LocalizedStringResource("Upper bound", bundle: .module), value: condition.upperValue, scale: scale) : nil
         }
     }
 

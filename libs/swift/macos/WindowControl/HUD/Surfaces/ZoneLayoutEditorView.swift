@@ -67,17 +67,17 @@ struct ZoneLayoutEditorView: View {
             Grid(alignment: .leading, horizontalSpacing: theme.spacing.item, verticalSpacing: theme.spacing.item) {
                 GridRow {
                     Toggle(LocalizedStringResource("Show Spacing", bundle: .module), isOn: $model.showSpacing)
-                    NumericScale(in: metrics.spacingRange, step: metrics.spacingStep).map { scale in
-                        ValueSlider(LocalizedStringResource("Spacing", bundle: .module), value: $model.spacing, scale: scale, unit: Text("pt", bundle: .module))
-                    }
+                    ValueSlider(
+                        LocalizedStringResource("Spacing", bundle: .module), value: $model.spacing, scale: NumericScale(in: metrics.spacingRange, step: metrics.spacingStep),
+                        unit: Text("pt", bundle: .module))
                 }
                 GridRow {
                     Picker(LocalizedStringResource("Overlap", bundle: .module), selection: $model.overlappingAlgorithm) {
                         ForEach(OverlappingZonesAlgorithm.allCases, id: \.self) { algorithm in Text(algorithm.title).tag(algorithm) }
                     }
-                    NumericScale(in: metrics.sensitivityRange, step: metrics.sensitivityStep).map { scale in
-                        ValueSlider(LocalizedStringResource("Sensitivity", bundle: .module), value: $model.sensitivityRadius, scale: scale, unit: Text("pt", bundle: .module))
-                    }
+                    ValueSlider(
+                        LocalizedStringResource("Sensitivity", bundle: .module), value: $model.sensitivityRadius, scale: NumericScale(in: metrics.sensitivityRange, step: metrics.sensitivityStep),
+                        unit: Text("pt", bundle: .module))
                 }
                 GridRow {
                     Picker(LocalizedStringResource("Hotkey", bundle: .module), selection: $model.quickHotkey) {
