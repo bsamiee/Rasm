@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import CustomDump
 internal import Testing
 
@@ -16,4 +17,9 @@ internal import Testing
         cooling.dwell(.tooltip, at: start + grace)
     ]
     expectNoDifference(delays, [.tooltip, warm, warm, warm, .tooltip])
+}
+
+@Test func cardOpenedByAKeyStaysUntilThePointerHasBeenOverIt() {
+    let presences = [false, true, false, true].reductions(HoverPresence.awaited) { presence, isInside in presence.next(isInside: isInside) }.dropFirst()
+    expectNoDifference(Array(presences), [.awaited, .inside, .left, .inside])
 }

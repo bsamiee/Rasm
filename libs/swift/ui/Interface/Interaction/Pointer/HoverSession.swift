@@ -32,16 +32,25 @@ enum HoverWarmth: Equatable, Sendable {
 }
 
 @MainActor public final class HoverSession {
+    @MainActor public final class Hold {
+        private let session: HoverSession
+
+        fileprivate init(_ session: HoverSession) {
+            self.session = session
+            session.warmth = session.warmth.opened
+        }
+
+        isolated deinit { session.warmth = session.warmth.closed(at: .now, grace: session.grace) }
+    }
+
     public var grace: Duration
-    private var warmth = HoverWarmth.cold
+    fileprivate var warmth = HoverWarmth.cold
 
     public init(grace: Duration = .milliseconds(400)) { self.grace = grace }
 
     public func dwell(_ dwell: HoverDwell) -> HoverDwell { warmth.dwell(dwell, at: .now) }
 
-    public func opened() { warmth = warmth.opened }
-
-    public func closed() { warmth = warmth.closed(at: .now, grace: grace) }
+    public func hold() -> Hold { Hold(self) }
 
     public func reset() { warmth = .cold }
 }
