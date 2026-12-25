@@ -3,6 +3,7 @@
 #include "../../shading/primitives.h"
 #include "../../shading/substances.h"
 #include "../coatings/films.h"
+#include "../coatings/strokes.h"
 #include "../stage.h"
 #include "../structure/strands.h"
 #include "alloys.h"

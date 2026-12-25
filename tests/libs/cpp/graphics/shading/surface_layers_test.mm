@@ -17,6 +17,7 @@
 #include "dispatch.hpp"
 
 extern "C" {
+#include "graphics/shading/fiber.h"
 #include "graphics/shading/surface_properties.h"
 }
 
@@ -187,6 +188,24 @@ TEST_CASE_METHOD(shading::Probes, "Random stacks reflect the same light with vie
     });
     const auto albedo = averaged(probe<std::array<float, 4>>("sampled_albedo_probe", count * repeats, surfaces, views, std::array{repeats}), repeats);
     std::ranges::for_each(albedo, [](const auto& sum) static { CHECK(std::ranges::max(sum | std::views::take(3)) <= 1.05); });
+}
+
+TEST_CASE_METHOD(shading::Probes, "A fiber that absorbs nothing returns all its light wherever it is struck, and its samples have a density of one", "[gpu][shading][reflectance]") {
+    constexpr std::uint32_t repeats = 512;
+    const auto fibers = shading::crossed([](float roughness, float spread, float tilt) static { return metal_fiber{.roughness = roughness, .spread = spread, .ior = 1.55F, .tilt = tilt}; },
+        std::array{0.3F, 0.7F}, std::array{0.3F, 0.8F}, std::array{0.0F, 0.05F});
+    constexpr std::array strikes{packed_float2{0, 0}, packed_float2{0.5F, 0.6F}, packed_float2{-0.4F, -0.9F}};
+    const auto struck = shading::crossed([](const metal_fiber& fiber, packed_float2) static { return fiber; }, fibers, strikes);
+    const auto places = shading::crossed([](const metal_fiber&, packed_float2 strike) static { return strike; }, fibers, strikes);
+    const auto drawn = probe<std::array<float, 2>>("fiber_probe", struck.size() * repeats, struck, places, std::array{repeats});
+    std::ranges::for_each(std::views::indices(struck.size()), [&](std::size_t item) {
+        const auto [light, density] = std::ranges::fold_left(std::span{drawn}.subspan(item * repeats, repeats), std::array<double, 2>{}, [](std::array<double, 2> held, const std::array<float, 2>& next) static {
+            return std::array{held[0] + (double(next[0]) / repeats), held[1] + (double(next[1]) / repeats)};
+        });
+        CAPTURE(struck[item].roughness, struck[item].spread, struck[item].tilt, places[item].x, places[item].y);
+        CHECK_THAT(light, WithinAbs(1, 0.04));
+        CHECK_THAT(density, WithinAbs(1, 0.04));
+    });
 }
 
 TEST_CASE_METHOD(shading::Probes, "A conductor built from its measured index keeps that index and its exact reflectance", "[gpu][shading][reflectance]") {

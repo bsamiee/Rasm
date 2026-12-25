@@ -32,8 +32,4 @@ static inline auto bessel(const float argument) -> float {
     return metal::abs(argument) < 0.5F * float(terms) ? near() : far();
 }
 
-static inline auto bessel(const uint order, const float argument) -> float {
-    return chosen<0U, 1U, 2U, 3U, 4U>(order, [&](const auto known) { return bessel<decltype(known)::value>(argument); });
-}
-
 #endif

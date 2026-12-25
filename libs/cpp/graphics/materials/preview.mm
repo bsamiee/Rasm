@@ -688,6 +688,8 @@ auto material_scene_destroy(material_scene* _Nullable scene) noexcept -> void { 
 
 // --- [SHEET]
 
+auto material_sheet_quick_read() noexcept -> material_sheet { return material_sheet_quick; }
+
 auto material_sheet_preview(const material_sheet_layer* layers,
     size_t layer_count,
     const material_sheet* _Nullable sheet,

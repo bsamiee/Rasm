@@ -18,7 +18,8 @@ internal static class Painting {
         return (from valid in IO.lift(Fault.Unless(
                     hatched.Layers.Count <= (int)InternalMetalTypes.hatch_most_layers && hatched.Following is >= 0f and <= 1f && hatched.Layers.ForAll(static layer =>
                         layer.Spacing is >= 1f and < float.PositiveInfinity && layer.Length >= 1f && layer.Length <= ratio * layer.Spacing && layer.Width >= 0f && layer.Width <= layer.Spacing
-                            && layer.Onset is >= 0f and <= 1f && layer.Softness is >= 0f and <= 1f && layer.Jitter is >= 0f and <= 1f), ImagingReason.Range, hatched))
+                            && layer.Onset is >= 0f and <= 1f && layer.Softness is >= 0f and <= 1f && layer.Jitter is >= 0f and <= 1f
+                            && layer.Shortening is >= 0f and <= 1f && layer.Thinning is >= 0f and <= 1f && layer.Taper is >= 0f and <= 1f), ImagingReason.Range, hatched))
                 from structure in hatched.Following > 0f ? Filtering.Structure(target, hatched.Smoothing).Map(static held => (MPSImage)held) : IO.pure(target.Source)
                 from drawn in target.Dispatch(KernelPrograms.Kernel(new Hatching {
                     ink = hatched.Ink, paper = hatched.Paper, luminance = hatched.Working.Luminance, angle = (float)hatched.Hand.Radians, following = hatched.Following,
@@ -26,22 +27,37 @@ internal static class Painting {
                 }, 1L + hatched.Layers.Count * 3L * (ratio + 3L)) with {
                     Companion = MemoryMarshal.AsBytes(new ReadOnlySpan<Hatch_layer>([.. hatched.Layers.Map(static layer => new Hatch_layer {
                         angle = (float)layer.Turn.Radians, spacing = layer.Spacing, length = layer.Length, width = layer.Width, onset = layer.Onset, softness = layer.Softness, jitter = layer.Jitter,
+                        shortening = layer.Shortening, thinning = layer.Thinning, taper = layer.Taper,
                     })])).ToArray(),
                 }, [target.Source, structure])
                 select drawn).Bracket();
     }
 
-    internal static IO<Unit> Wash(Target target, ImageFilter.Watercolor wash)
-        => (from valid in IO.lift(Fault.Unless(
-                wash.EdgeDarkening >= 0f && wash.Bleed >= 0f && wash.Granulation >= 0f && wash.Backrun >= 0f && wash.Wavelength is >= 1f and < float.PositiveInfinity
-                    && wash.PaperRepeat is > 0f and < float.PositiveInfinity && wash.Edge.High > wash.Edge.Low, ImagingReason.Range, wash))
-            from paper in target.Scope.Image(wash.Paper)
-            from regions in wash.Regions.Traverse(target.Read).As()
-            from washed in target.Dispatch(KernelPrograms.Kernel(new Watercolor {
-                luminance = wash.Working.Luminance, edge_least = wash.Edge.Low, edge_most = wash.Edge.High, edge_darkening = wash.EdgeDarkening, bleed = wash.Bleed,
-                granulation = wash.Granulation, bloom = wash.Backrun, scale = wash.Wavelength, paper_repeat = wash.PaperRepeat, paper_angle = (float)wash.PaperTurn.Radians, seed = wash.Seed,
-            }, regions.IsSome ? 46L : 7L) with { Constants = [((int)InternalMetalTypes.region_constant_numbers, regions.IsSome.Flag)] }, [target.Source, paper, .. regions.ToSeq()])
-            select washed).Bracket();
+    internal static IO<Unit> Wash(Target target, ImageFilter.Watercolor wash) {
+        KernelDispatch Stage(string entry, long taps) => Parameters.Of(new Watercolor {
+            water = wash.Water, unevenness = wash.Unevenness, wavelength = wash.Wavelength, staining = wash.Staining, flow = wash.Flow, spreading = wash.Spreading,
+            relief = wash.Relief, drying = wash.Drying, rim = wash.Rim, settling = wash.Settling, granulation = wash.Granulation, ending = wash.Ending, bare = wash.Bare,
+            paper_repeat = wash.PaperRepeat, paper_angle = (float)wash.PaperTurn.Radians, seed = wash.Seed,
+        }).Called(entry, taps) with { Constants = [((int)InternalMetalTypes.region_constant_numbers, wash.Regions.IsSome.Flag)] };
+        return (from valid in IO.lift(Fault.Unless(
+                    wash.Steps is >= 0 and <= 512 && wash.Wavelength is >= 1f and < float.PositiveInfinity && wash.PaperRepeat is > 0f and < float.PositiveInfinity
+                        && wash.Flow is >= 0f and <= 0.25f && wash.Spreading is >= 0f and <= 0.25f && wash.Ending >= 0.01f, ImagingReason.Range, wash))
+                from paper in target.Scope.Image(wash.Paper)
+                from regions in wash.Regions.Traverse(target.Read).As()
+                from sheet in target.Scratch
+                from first in target.Scratch
+                from stain in target.Scratch
+                from laid in target.Scope.Dispatch(Stage("watercolor_laid", 3L), first, [target.Source, paper], additionalDestinations: [stain, sheet])
+                from dried in toSeq(Range(0, wash.Steps)).FoldM((Floating: first, Settled: stain), (held, _) =>
+                    from next in target.Scratch
+                    from settled in target.Scratch
+                    from spread in target.Scope.Dispatch(Stage("watercolor_spread", regions.IsSome ? 17L : 12L), next, [held.Floating, held.Settled, sheet, .. regions.ToSeq()], additionalDestinations: [settled])
+                    from freed in IO.lift(held.Floating.Free)
+                    from released in IO.lift(held.Settled.Free)
+                    select (Floating: next, Settled: settled))
+                from drawn in target.Scope.Dispatch("watercolor_dried", target.Destination, [target.Source, dried.Floating, dried.Settled], 3L)
+                select drawn).Bracket();
+    }
 
     internal static IO<Unit> Stipple(Target target, ImageFilter.Stippled stippled) {
         (int width, int height) = (target.Extent.Width, target.Extent.Height);

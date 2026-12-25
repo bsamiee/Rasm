@@ -218,7 +218,9 @@ struct Haired {
 // --- [SECTIONS]
 
 static inline auto folded(const Dual<2> distance, const float reach, const float fullness, const float pixel) -> Dual<2> {
-    return exp(-powr(sqrt(distance * distance + 0.25F * pixel * pixel) * (1.0F / reach), fullness));
+    constexpr float faded = 32.0F;
+    const auto fallen = [&] { return exp(-powr(min(sqrt(distance * distance + 0.25F * pixel * pixel) * (1.0F / reach), metal::powr(faded, 1.0F / fullness)), fullness)); };
+    return metal::min(reach, fullness) > 0.0F ? fallen() : Dual<2>(0.0F);
 }
 
 static inline auto unresolved(const float lost) -> Dual<2> { return {0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, lost}; }
@@ -321,10 +323,10 @@ inline auto material_scales::grown(const Pelted at, const uint seed) const -> Sc
     const float narrow = metal::min(member.half_extent.x, member.half_extent.y);
     const float seen = noise_visibility(pixel / narrow);
     const float half_width = 0.5F * valley;
-    const Dual<2> fold = folded(max(member.edge, 0.0F), half_width * metal::exp2(-lap * member.rear) * metal::powr(M_LN2_F, -1.0F / fullness), fullness, pixel);
+    const Dual<2> fold = folded(max(member.edge, 0.0F), half_width * metal::exp2(-lap * member.rear) * metal::powr(M_LN2_F, -safe_div(1.0F, fullness)), fullness, pixel);
     const float2 leaned = tilt * normal_quantile(member.draw.xy);
     const float2 plate = metal::saturate(1.0F - skin / member.half_extent);
-    const float lost = depth * depth / (half_width * narrow) * (1.0F - noise_visibility(pixel / valley)) * pixel * pixel;
+    const float lost = safe_div(depth * depth, half_width * narrow) * (1.0F - noise_visibility(pixel / valley)) * pixel * pixel;
     return {member, ((1.0F - fold) * (member.along * leaned.x + member.across * leaned.y) - fold * depth) * seen + unresolved(lost), 1.0F - fold, seen, metal::mix(1.0F - plate.x * plate.y, coverage(member.edge - skin).value * float(skin > 0.0F), seen)};
 }
 
@@ -427,7 +429,7 @@ static inline auto haired(const material_follicles set, const Pelted skin, const
                 };
                 return swelling > 0.0F ? swollen() : open;
             };
-            return own.w >= set.closed && size > 0.0F ? grown() : held;
+            return own.w >= set.closed && size * set.radius > 0.0F ? grown() : held;
         });
     };
     const Haired found = seen > 0.0F ? stood() : before;
@@ -469,34 +471,37 @@ inline auto material_hide::operator()(const Surface_state held) const -> Surface
 // --- [REPTILE]
 
 inline auto material_reptile::operator()(const Surface_state held) const -> Surface_state {
-    const float pixel = held.stock.footprint();
-    const Pelted skin = anatomy.mapped(held.stock, branch(seed, 0U));
-    const Scale_relief scale = scales.grown(skin, branch(seed, 1U));
-    const Row_member member = scale.member;
-    const auto sensed = [&] {
-        const float2 center = member.half_extent * float2(organ_place) * float2(1.0F, 2.0F * member.draw.y - 1.0F);
-        return mound<2>(length(member.along - center.x, member.across - center.y), organ, pixel) * -organ;
-    };
-    const Dual<2> cleft = slit > 0.0F ? mound(member.across, slit, pixel) * (skin.kept() * scale.face.value) : Dual<2>();
-    const Dual<2> ridge = keel > 0.0F ? mound(member.across, keel_width, pixel) * (keel * skin.kept()) : Dual<2>();
-    const Dual<2> sense = member.draw.z < organ_share * float(organ > 0.0F) ? sensed() : Dual<2>();
-    const Surface_location own{float3(member.along.value + member.draw.x, member.across.value + member.draw.y, 0.0F), skin.at.dx, skin.at.dy};
-    const Creased lined = wrinkles.formed() ? creased(wrinkles, own) : Creased{};
+    const auto scaled = [&] {
+        const float pixel = held.stock.footprint();
+        const Pelted skin = anatomy.mapped(held.stock, branch(seed, 0U));
+        const Scale_relief scale = scales.grown(skin, branch(seed, 1U));
+        const Row_member member = scale.member;
+        const auto sensed = [&] {
+            const float2 center = member.half_extent * float2(organ_place) * float2(1.0F, 2.0F * member.draw.y - 1.0F);
+            return mound<2>(length(member.along - center.x, member.across - center.y), organ, pixel) * -organ;
+        };
+        const Dual<2> cleft = slit > 0.0F ? mound(member.across, slit, pixel) * (skin.kept() * scale.face.value) : Dual<2>();
+        const Dual<2> ridge = keel > 0.0F ? mound(member.across, keel_width, pixel) * (keel * skin.kept()) : Dual<2>();
+        const Dual<2> sense = member.draw.z < organ_share * float(organ > 0.0F) ? sensed() : Dual<2>();
+        const Surface_location own{float3(member.along.value + member.draw.x, member.across.value + member.draw.y, 0.0F), skin.at.dx, skin.at.dy};
+        const Creased lined = wrinkles.formed() ? creased(wrinkles, own) : Creased{};
 
-    const auto marked = [&](const float3 bare) {
-        const Surface_location middle{skin.at.point - float3(member.along.value, member.across.value, 0.0F), skin.at.dx, skin.at.dy};
-        const float distance = marking.scatter * normal_quantile(member.draw.x) - creased(marking.figure, middle).edge.value - 0.5F * marking.band;
-        const float beside = float(distance >= 0.0F && distance < marking.rim_width);
-        return metal::mix(metal::mix(bare, float3(marking.rim), beside * marking.rim_strength), float3(marking.color), float(distance < 0.0F) * marking.strength);
+        const auto marked = [&](const float3 bare) {
+            const Surface_location middle{skin.at.point - float3(member.along.value, member.across.value, 0.0F), skin.at.dx, skin.at.dy};
+            const float distance = marking.scatter * normal_quantile(member.draw.x) - creased(marking.figure, middle).edge.value - 0.5F * marking.band;
+            const float beside = float(distance >= 0.0F && distance < marking.rim_width);
+            return metal::mix(metal::mix(bare, float3(marking.rim), beside * marking.rim_strength), float3(marking.color), float(distance < 0.0F) * marking.strength);
+        };
+        const float narrow = metal::min(member.half_extent.x, member.half_extent.y);
+        const float edged = shading * metal::exp(-metal::max(member.edge.value, 0.0F) / (metal::max(rim, FLT_EPSILON) * narrow));
+        const float shade = metal::exp(variety * scale.seen * normal_quantile(member.draw.w)) * (1.0F - edged) * (1.0F - stain * cleft.value);
+        const float3 tone = (marking.band > 0.0F ? marked(float3(plate.color)) : float3(plate.color)) * shade;
+        const auto horn = with<&metal_surface_properties::base, &metal_surface_properties::subsurface, &metal_surface_properties::haze, &metal_surface_properties::haze_spread>(surfaced(plate, held.surface), float4(tone, 1.0F), float4(tone, plate.scattering), haze, haze_spread);
+        return held.raised(scale.height + ((ridge + sense - lined.depth) * scale.face - cleft * slit) * scale.seen)
+            .with<&Surface_state::surface, &Surface_state::pores, &Surface_state::edge, &Surface_state::element, &Surface_state::constituent>(
+                phase_mixed(horn, surfaced(hinge, held.surface), scale.bare), metal::max(1.0F - scale.face.value, lined.openness), -member.edge, member.element, held.constituent + uint(scale.bare > 0.5F));
     };
-    const float narrow = metal::min(member.half_extent.x, member.half_extent.y);
-    const float edged = shading * metal::exp(-metal::max(member.edge.value, 0.0F) / (metal::max(rim, FLT_EPSILON) * narrow));
-    const float shade = metal::exp(variety * scale.seen * normal_quantile(member.draw.w)) * (1.0F - edged) * (1.0F - stain * cleft.value);
-    const float3 tone = (marking.band > 0.0F ? marked(float3(plate.color)) : float3(plate.color)) * shade;
-    const auto horn = with<&metal_surface_properties::base, &metal_surface_properties::subsurface, &metal_surface_properties::haze, &metal_surface_properties::haze_spread>(surfaced(plate, held.surface), float4(tone, 1.0F), float4(tone, plate.scattering), haze, haze_spread);
-    return held.raised(scale.height + ((ridge + sense - lined.depth) * scale.face - cleft * slit) * scale.seen)
-        .with<&Surface_state::surface, &Surface_state::pores, &Surface_state::edge, &Surface_state::element, &Surface_state::constituent>(
-            phase_mixed(horn, surfaced(hinge, held.surface), scale.bare), metal::max(1.0F - scale.face.value, lined.openness), -member.edge, member.element, held.constituent + uint(scale.bare > 0.5F));
+    return scales.rows.laid() ? scaled() : held.with<&Surface_state::surface>(surfaced(plate, held.surface));
 }
 
 #endif

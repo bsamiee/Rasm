@@ -2,7 +2,8 @@
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/cells.h"
-#include "graphics/shading/procedural.h"
+#include "graphics/shading/filtered_fields.h"
+#include "graphics/shading/gradient_noise.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

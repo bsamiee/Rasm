@@ -64,7 +64,7 @@ internal static class QueueCommands {
                    Property.Of(static (Menu menu) => menu.Draft.Quality, static held => held.Samples),
                    Property.Of(static (Menu menu) => menu.Draft.Quality, static held => held.Seed),
                    Property.Of(static (Menu menu) => menu.Draft.Sun).Mapped(
-                       static sun => sun.Map(LocalDateTimePattern.VariablePrecisionIso.Format).IfNone(""),
+                       static sun => Conversions.Unset(sun.Map(LocalDateTimePattern.VariablePrecisionIso.Format)),
                        static text => Conversions.Present(text).Traverse(static typed => LocalDateTimePattern.VariablePrecisionIso.Parse(typed) is { Success: true } parsed
                            ? Fin.Succ(parsed.Value) : Fault.Of(RhinoReason.Invalid, typed)).As(),
                        Some<Func<Menu, Domain<string>>>(static _ => new Domain<string>.Text(new TextRules()))),

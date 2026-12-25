@@ -122,14 +122,17 @@ function(target_metallib target)
         stamp_units("${published}" "${sources}")
         set(listing "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${target}.json")
         set(folder "${CMAKE_SOURCE_DIR}/libs/cpp/graphics/materials")
+        list(TRANSFORM published REPLACE "[^/]+$" "*.json" OUTPUT_VARIABLE documents)
+        list(REMOVE_DUPLICATES documents)
         file(GLOB_RECURSE records CONFIGURE_DEPENDS "${folder}/*.h" "${folder}/*.json")
+        file(GLOB documents CONFIGURE_DEPENDS ${documents})
         file(GLOB program CONFIGURE_DEPENDS "${folder}/listing.*" "${folder}/*.jq")
         add_custom_command(
             OUTPUT "${listing}"
             COMMAND
                 "${CMAKE_COMMAND}" -E env "CC=${CMAKE_C_COMPILER}" "INTERFACE_DIGEST=${library_DIGEST}" "LISTING_DIGEST=${sources}/digest" "${folder}/listing.sh" "${listing}"
                 "${CMAKE_SOURCE_DIR}/libs/cpp" ${published}
-            DEPENDS ${published} ${records} ${library_DIGEST} "${sources}/digest" ${program}
+            DEPENDS ${published} ${records} ${documents} ${library_DIGEST} "${sources}/digest" ${program}
             VERBATIM
         )
         add_custom_target(${target}_listing ALL DEPENDS "${listing}")

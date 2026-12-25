@@ -5,7 +5,6 @@
 #include "../metals/sheet.h"
 #include "../organic/hide.h"
 #include "../stage.h"
-#include "../structure/relief.h"
 #include "../weathering/handling.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -166,6 +165,8 @@ typedef struct ROLE(substance, 0.1F) material_molded {
 
 #ifdef __METAL_VERSION__
 
+#include "../structure/relief.h"
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto clouded(const Surface_location at, const float patch, const float deviation, const uint seed) -> float {
@@ -195,7 +196,7 @@ inline auto material_granules::operator()(const Surface_state held) const -> Sur
             const material_granule kind = kinds[index];
             const float left = sum[0].w - kind.share;
             const float3 tone(kind.color);
-            return metal::float2x4(float4(metal::select(sum[0].rgb, tone, bool3(sum[0].w >= 0.0F && left < 0.0F)), left), sum[1] + kind.share * float4(tone - bare, 0.0F));
+            return metal::float2x4(float4(metal::select(sum[0].rgb, tone, bool3(sum[0].w >= 0.0F && left < 0.0F)), left), sum[1] + metal::min(kind.share, 1.0F - sum[1].w) * float4(tone - bare, 1.0F));
         });
         const float3 tone = metal::mix(picked[1].rgb, picked[0].rgb * lognormal(shade, normal_quantile(draw.y)), found.seen) * clouded(held.stock, patch, mottling, branch(seed, 1U));
         return held.raised(-found.depth).with<&Surface_state::surface, &Surface_state::pores, &Surface_state::edge, &Surface_state::element>(recolored(held.surface, metal::min(tone, 1.0F)), metal::max(held.pores, found.openness), max(held.edge, found.edge), found.element);
@@ -234,7 +235,9 @@ inline auto material_foaming::operator()(const Surface_state held) const -> Surf
         const Strewing law{.share = share / slimness, .size = size * swollen, .least = least, .ratio = ratio, .falloff = falloff, .levels = generations};
         const Dual<2> sunk = strewn<2>(law, at, branch(seed, 4U), Dual<2>(), deepest, joined) * (1.0F - skin);
         const float buried = metal::saturate(2.0F * sunk.value / (size * depth));
-        return held.raised(-sunk).with<&Surface_state::surface, &Surface_state::pores>(recolored(held.surface, metal::powr(held.surface.base.rgb, 1.0F + glow * buried)), metal::max(held.pores, buried));
+        const auto deepened = [&](const float3 color) { return metal::powr(metal::max(color, 0.0F), 1.0F + glow * buried); };
+        const auto shaded = with<&metal_surface_properties::conductor>(recolored(held.surface, deepened(held.surface.base.rgb)), float4(deepened(held.surface.conductor.rgb), held.surface.conductor.a));
+        return held.raised(-sunk).with<&Surface_state::surface, &Surface_state::pores>(shaded, metal::max(held.pores, buried));
     };
     return size * depth > 0.0F ? opened() : held;
 }
@@ -250,7 +253,7 @@ inline auto material_erosion::operator()(const Surface_state held) const -> Surf
         const Tooled_relief pebbled = struck({.share = 4.0F, .size = breadth * roughness, .least = 0.5F, .slope = -4.0F / (mean_over_peak * breadth), .spread = 0.3F, .softness = 0.1F * peak, .abundance = 1.0F, .grades = 2U}, held.stock, seed);
         return worked(held, {pebbled.height, pebbled.spread * exposed_power});
     };
-    return grade > 0.0F ? sparked() : held;
+    return grade * breadth > 0.0F ? sparked() : held;
 }
 
 inline auto material_etching::operator()(const Surface_state held) const -> Surface_state {
@@ -293,7 +296,7 @@ inline auto material_tread::operator()(const Surface_state held) const -> Surfac
         const Dual<2> beside = min(groove, slot);
         return held.raised(coverage(beside, draft) * -depth).with<&Surface_state::edge>(max(held.edge, -beside));
     };
-    return depth > 0.0F ? grooved() : held;
+    return metal::min3(depth, pitch, period) > 0.0F ? grooved() : held;
 }
 
 inline auto material_molding::operator()(const Surface_state held) const -> Surface_state {
@@ -317,7 +320,7 @@ inline auto material_molding::operator()(const Surface_state held) const -> Surf
         const float ragged = clouded(at, straying * gap, torn, branch(seed, 3U));
         return mound(from, gap, pixel) * (flash * ragged) + (coverage(-from, gap) * (1.0F - 2.0F * odd) + odd) * mismatch;
     };
-    return (surge > 0.0F ? stalled() : held).raised((rib > 0.0F ? sunken() : Dual<2>()) + (parting > 0.0F ? parted() : Dual<2>()));
+    return (surge * straying > 0.0F ? stalled() : held).raised((rib > 0.0F ? sunken() : Dual<2>()) + (parting > 0.0F ? parted() : Dual<2>()));
 }
 
 inline auto material_printing::operator()(const Surface_state held) const -> Surface_state {
@@ -441,6 +444,7 @@ PRESET material_granules material_granules_expanded_beads = {
 
 PRESET material_foaming material_foaming_flexible_slab = {.size = 0.0012F, .least = 0.4F, .share = 3.0F, .generations = 2U, .ratio = 0.6F, .falloff = 1.0F, .depth = 1.2F, .cut = 0.6F, .window = 0.15F, .film = 0.3F, .stretch = 1.4F, .irregularity = 0.1F, .glow = 1.0F, .seed = 1U};
 PRESET material_foaming material_foaming_cellulose_sponge = {.size = 0.0045F, .least = 0.3F, .share = 0.6F, .generations = 3U, .ratio = 0.2F, .falloff = 1.5F, .depth = 2.2F, .cut = 0.6F, .window = 0.75F, .film = 0.2F, .stretch = 4.0F, .irregularity = 0.2F, .turn = 1.3F, .swirl = 0.04F, .glow = 1.6F, .seed = 2U};
+PRESET material_foaming material_foaming_closed_cell_metal = {.size = 0.006F, .least = 0.5F, .share = 4.0F, .generations = 4U, .ratio = 0.6F, .falloff = 1.0F, .depth = 0.8F, .cut = 0.35F, .stretch = 1.3F, .irregularity = 0.2F, .swirl = 0.03F, .glow = 1.4F, .seed = 4U};
 PRESET material_foaming material_foaming_bead_voids = {.size = 0.0018F, .least = 0.3F, .share = 0.03F, .generations = 1U, .ratio = 0.5F, .falloff = 1.0F, .depth = 1.4F, .cut = 0.7F, .stretch = 2.0F, .irregularity = 0.2F, .swirl = 0.01F, .seed = 3U};
 
 // --- [WEAR]

@@ -2,11 +2,12 @@
 
 #include "../../shading/primitives.h"
 #include "../stage.h"
+#include "figure.h"
 #include "yarn.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_draft_words = 32, material_weave_figure_side = 32, material_sett_runs = 16, material_sett_dyes = 6, material_float_yarns = 16 };
+enum { material_draft_words = 32, material_sett_runs = 16, material_sett_dyes = 6, material_float_yarns = 16 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -45,11 +46,6 @@ typedef struct material_draft {
     }
 #endif
 } material_draft;
-
-typedef struct material_weave_figure {
-    uint32_t rows PARAMETER(parameter_unit_one, 0U, 4294967295U, "Quarter of the drawing, one bit per place, mirrored across both axes")[material_weave_figure_side];
-    simd_float2 extent PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of the whole mirrored drawing, 0 for none") USUAL(0.02F, 0.6F);
-} material_weave_figure;
 
 typedef struct material_sett {
     uint8_t dyes PARAMETER(parameter_unit_one, 0, 6, "Dye of each run of yarns, 0 the yarn's own color")[material_sett_runs];
@@ -94,18 +90,6 @@ struct Weave_bend {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [DRAWINGS]
-
-static inline auto figure_share(const material_weave_figure figure, const float2 at) -> float {
-    const float2 place = (1.0F - metal::abs(2.0F * metal::fract(at / figure.extent) - 1.0F)) * float(material_weave_figure_side);
-    const float2 local = metal::fract(place) - 0.5F;
-    const metal::float3x2 weights(0.5F * (0.5F - local) * (0.5F - local), 0.75F - local * local, 0.5F * (0.5F + local) * (0.5F + local));
-    const auto beside = [](const float at_place) { return uint3(metal::clamp(int(at_place) + int3(-1, 0, 1), 0, material_weave_figure_side - 1)); };
-    const metal::float2x3 across = metal::transpose(weights);
-    const uint3 lines = beside(place.y);
-    return fold(Steps<3U>(), 0.0F, [&](const uint line, const float sum) { return sum + across[1][line] * metal::dot(across[0], float3((uint3(figure.rows[lines[line]]) >> beside(place.x)) & 1U)); });
-}
 
 // --- [COLORS]
 
@@ -163,12 +147,12 @@ static inline auto weave_bend(const float at, const float pitch, const bool floa
 
 inline auto material_weave::operator()(const Surface_state held) const -> Surface_state {
     const bool back = reverse != 0U;
-    const bool drawn = metal::all(figure.extent > 0.0F);
+    const bool drawn = figure.drawn();
     const auto unit = [](const uint yarns, const uint repeat) { return float(yarns == 0U ? repeat : yarns % repeat == 0U ? yarns : yarns * repeat); };
     const Lattice_repeat grid =
         Lattice_repeat::fitted(held.period, float2(warp.pitch, weft.pitch), float2(unit(sett_yarns(warp.sett), ground.repeat().x), unit(sett_yarns(weft.sett), ground.repeat().y)));
     const float2 pitch = grid.pitch;
-    const auto drawing = [&](const float2 at) { return figure_share(with<&material_weave_figure::extent>(figure, Lattice_repeat::fitted(held.period, figure.extent, float2(1.0F)).pitch), at); };
+    const material_weave_figure motif = with<&material_weave_figure::extent>(figure, Lattice_repeat::fitted(held.period, figure.extent, float2(1.0F)).pitch);
 
     const float2 squash = 1.0F - float2(warp.compression, weft.compression);
     const float2 thickness(warp.yarn.diameter, weft.yarn.diameter);
@@ -187,7 +171,7 @@ inline auto material_weave::operator()(const Surface_state held) const -> Surfac
         const float2 first = metal::floor(point / pitch - 0.5F);
         const auto over = [&](const float2 cell) {
             const float2 place = back ? float2(-1.0F - cell.x, cell.y) : cell;
-            return (drawn && drawing((place + 0.5F) * pitch) > 0.5F ? pattern(place) : ground(place)) != back ? 1.0F : -1.0F;
+            return (drawn && motif.share((place + 0.5F) * pitch) > 0.5F ? pattern(place) : ground(place)) != back ? 1.0F : -1.0F;
         };
         const auto laid = [&](const uint index) {
             const uint side = index >> 1U;
@@ -228,11 +212,7 @@ inline auto material_weave::operator()(const Surface_state held) const -> Surfac
     const auto far = [&](const float width) {
         const float2 point = held.stock.point.xy + strayed;
         const auto patterned = [&] {
-            const float cell = 0.5F * metal::min(figure.extent.x, figure.extent.y) / float(material_weave_figure_side);
-            const float share = metal::smoothstep(-0.5F, 0.5F, (drawing(point) - 0.5F) / metal::max(width / cell, 1.0F));
-            const uint inked = fold(Steps<material_weave_figure_side>(), 0U, [&](const uint row, const uint sum) { return sum + metal::popcount(figure.rows[row]); });
-            const float mean = float(inked) / float(material_weave_figure_side * material_weave_figure_side);
-            return metal::mix(ground.interlacing(), pattern.interlacing(), metal::mix(share, mean, metal::smoothstep(0.25F, 1.0F, width / (2.0F * cell * float(material_weave_figure_side)))));
+            return metal::mix(ground.interlacing(), pattern.interlacing(), motif.inside(point, width));
         };
         const float3 laced = drawn ? patterned() : ground.interlacing();
         const float2 tops = back ? float2(1.0F - laced.x, laced.x) : float2(laced.x, 1.0F - laced.x);
@@ -366,6 +346,16 @@ PRESET material_weave material_weave_houndstooth = {
     .hairs = material_hairs_wool,
     .dyes = {{0.62F, 0.59F, 0.52F}, {0.018F, 0.016F, 0.017F}},
     .distortion = 0.0003F,
+    .distortion_reach = 0.02F,
+    .seed = 1U
+};
+
+PRESET material_weave material_weave_donegal = {
+    .warp = {.yarn = {.color = {0.035F, 0.034F, 0.037F}, .blend = {0.16F, 0.16F, 0.17F}, .blend_share = 0.15F, .fiber = material_fiber_wool, .diameter = 0.00095F, .reach = 0.008F, .drift = 5.3F, .shade = 0.06F, .wander = 0.08F, .twist = 300.0F, .unevenness = 0.18F, .slubs = 14.0F, .slub_length = 0.004F, .slub_swell = 0.7F, .slub_color = {0.72F, 0.69F, 0.62F}, .slub_share = 0.95F, .looseness = 0.55F}, .pitch = 0.00105F, .crimp = 0.5F, .compression = 0.3F},
+    .weft = {.yarn = {.color = {0.035F, 0.034F, 0.037F}, .blend = {0.16F, 0.16F, 0.17F}, .blend_share = 0.15F, .fiber = material_fiber_wool, .diameter = 0.00095F, .reach = 0.008F, .drift = 5.3F, .shade = 0.06F, .wander = 0.08F, .twist = 300.0F, .unevenness = 0.18F, .slubs = 14.0F, .slub_length = 0.004F, .slub_swell = 0.7F, .slub_color = {0.72F, 0.69F, 0.62F}, .slub_share = 0.95F, .looseness = 0.55F}, .pitch = 0.00115F, .crimp = 0.5F, .compression = 0.3F},
+    .ground = {.crossings = {0x9U}, .ends = 2U, .picks = 2U},
+    .hairs = material_hairs_wool,
+    .distortion = 0.0002F,
     .distortion_reach = 0.02F,
     .seed = 1U
 };

@@ -190,6 +190,8 @@ PRESET material_sheet material_sheet_quick = {
 
 // --- [SHEET]
 
+[[gnu::nothrow]] material_sheet material_sheet_quick_read();
+
 [[gnu::nothrow]] material_status material_sheet_preview(const material_sheet_layer* layers,
     size_t layer_count,
     const material_sheet* _Nullable sheet,

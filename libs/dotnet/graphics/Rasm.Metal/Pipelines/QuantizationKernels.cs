@@ -32,7 +32,15 @@ internal static class QuantizationKernels {
 
     private static KernelDispatch Dithered(string screened, Dither method, uint period, Quantized record)
         => method.Pattern.Match(
-            Left: thresholds => Parameters.Of(bind => record with { dither = Screened(thresholds, period, bind) }).Called(screened),
+            Left: thresholds => Parameters.Of(bind => record with {
+                dither = thresholds switch {
+                    ThresholdMap.Rounding => default,
+                    ThresholdMap.WhiteNoise => new() { period = period, source = Threshold_code.white, cell = 1f },
+                    ThresholdMap.BlueNoise => new() { period = period, source = Threshold_code.sequence, cell = 1f },
+                    ThresholdMap.Ordered ordered => new() { period = period, source = Threshold_code.screen, thresholds = bind(Texels(ordered, ordered.Thresholds)), cell = 1f },
+                    ThresholdMap.Mask mask => new() { period = period, source = Threshold_code.masks, thresholds = bind(mask.Values), frames = (uint)mask.Noise.Frames, cell = 1f },
+                },
+            }).Called(screened),
             Right: diffusion => {
                 (int rows, int columns) = (diffusion.Weights.Height, diffusion.Weights.Width);
                 return Parameters.Of(bind => record with {
@@ -48,15 +56,6 @@ internal static class QuantizationKernels {
                     WorkUnits = (long)Dither_tile.span * (long)Dither_tile.rows * (1L + (long)rows * columns),
                 };
             });
-
-    private static Dither_parameters Screened(ThresholdMap thresholds, uint period, Func<TextureBinding, metal_table_texture> bind)
-        => thresholds switch {
-            ThresholdMap.Rounding => default,
-            ThresholdMap.WhiteNoise => new() { period = period, source = Threshold_code.white, cell = 1f },
-            ThresholdMap.BlueNoise => new() { period = period, source = Threshold_code.sequence, cell = 1f },
-            ThresholdMap.Ordered ordered => new() { period = period, source = Threshold_code.screen, thresholds = bind(Texels(ordered, ordered.Thresholds)), cell = 1f },
-            ThresholdMap.Mask mask => new() { period = period, source = Threshold_code.masks, thresholds = bind(mask.Values), frames = (uint)mask.Noise.Frames, cell = 1f },
-        };
 
     private static Fin<PixelTable> Texels(object pattern, ReadOnlyMemory2D<float> samples)
         => s_tables.GetOrAdd(pattern, static (_, values) => PixelTable.Validated([.. values.ToArray().Cast<float>().Select(Vector4.CreateScalar)], values.Width), samples);

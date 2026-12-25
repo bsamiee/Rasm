@@ -150,13 +150,13 @@ static inline auto brought(const Radiance radiance, const uint hidden, const flo
     return occlusion_flux(hidden, leaning).x * radiance(texel, toward);
 }
 
-template <typename Radiance>
+template <typename View, typename Radiance>
 static inline auto sky_view(const metal::texture2d<float, metal::access::read> positions,
     const uint2 position,
     const float3 normal,
     const float3 facing,
     const metal_occlusion_parameters parameters,
-    const metal_depth_view view,
+    const View view,
     const Radiance radiance) -> Sky_view {
     struct Searched {
         uint mask;
@@ -242,16 +242,17 @@ static inline auto filtered_occlusion(const metal::texture2d<float, metal::acces
 
 // --- [SHADOWS]
 
-static inline auto position_blocker(const metal::texture2d<float, metal::access::read> positions, const metal_depth_view view) {
+template <typename View>
+static inline auto position_blocker(const metal::texture2d<float, metal::access::read> positions, const View view) {
     return [=](const uint2 at) {
         const float4 hit = positions.read(at);
         return covered(hit) ? Blocker{camera_pixel(view, float4(hit.xyz, 1.0F)).depth, metal::saturate(hit.w)} : Blocker{};
     };
 }
 
-template <uint Most = metal_shadow_most_steps, typename Read>
+template <uint Most = metal_shadow_most_steps, typename View, typename Read>
 static inline auto contact_occlusion(
-    const metal_depth_view view, const uint2 extent, const uint2 origin, const metal_contact_parameters contact, const float offset, const float3 start, const float3 travel, const Read read)
+    const View view, const uint2 extent, const uint2 origin, const metal_contact_parameters contact, const float offset, const float3 start, const float3 travel, const Read read)
     -> float {
     struct Hit {
         uint2 texel;

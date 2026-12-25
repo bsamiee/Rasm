@@ -99,8 +99,7 @@ static_assert(sizeof(Display_response) == 28U && alignof(Display_response) == 4U
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-PRESET Display_view display_view_front = {
-    .distance = 2.0F, .zoom = 1.0F, .photosite = 1.5F, .lamp = {-0.4F, 0.6F, 0.7F}, .lamp_radius = 0.1F, .headroom = 1.0F, .spill = 1.0F};
+PRESET Display_view display_view_front = {.distance = 2.0F, .zoom = 1.0F, .photosite = 1.5F, .lamp = {-0.4F, 0.6F, 0.7F}, .lamp_radius = 0.1F, .headroom = 1.0F, .spill = 1.0F};
 
 PRESET Display_primaries display_primaries_rec709 = {.red = {0.64F, 0.33F}, .green = {0.3F, 0.6F}, .blue = {0.15F, 0.06F}, .white = {0.3127F, 0.329F}};
 

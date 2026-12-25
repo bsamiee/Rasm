@@ -231,7 +231,7 @@ struct Reader {
     // --- [BASES]
 
     auto stand(const Listed& part, const Spot& spot, const std::string& place, id named) -> std::expected<void, Refusal> {
-        NSString* const text = as<NSString>(named);
+        auto* const text = as<NSString>(named);
         const auto name = text_of(text);
         const auto* const found = text != nil ? part.preset(name) : nullptr;
         const auto known = [&] {
@@ -275,7 +275,7 @@ struct Reader {
     // --- [NUMBERS]
 
     static auto number(id _Nullable value, const std::string& place, material_scalar scalar) -> std::expected<double, Refusal> {
-        NSNumber* const held = as<NSNumber>(value);
+        auto* const held = as<NSNumber>(value);
         const auto stated = held.doubleValue;
         const auto [least, most] = scalar == material_scalar_int32
                                        ? std::pair{static_cast<double>(std::numeric_limits<std::int32_t>::lowest()), static_cast<double>(std::numeric_limits<std::int32_t>::max())}
@@ -291,7 +291,7 @@ struct Reader {
     }
 
     static auto lanes_of(id _Nullable value, const std::string& place, std::size_t lanes) -> std::expected<packed_float4, Refusal> {
-        NSArray* const list = as<NSArray>(value);
+        auto* const list = as<NSArray>(value);
         const std::array single{value};
         NSArray* const row = lanes == 1U && value != nil ? [NSArray arrayWithObjects:single.data() count:1U] : list;
         std::array<float, most_lanes> made{};
@@ -330,12 +330,12 @@ struct Reader {
             return found != shared_lanes.end() ? std::expected<void, Refusal>{} : count(value, at, held.lane);
         };
         const auto image = [&](id value, const std::string& at) -> std::expected<void, Refusal> {
-            NSString* const path = as<NSString>(value);
+            auto* const path = as<NSString>(value);
             made.path = text_of(path);
             return path != nil ? std::expected<void, Refusal>{} : refused(at, std::format("is {}, no path", shown(value)));
         };
         const auto curve = [&](id value, const std::string& at) -> std::expected<void, Refusal> {
-            NSArray* const list = as<NSArray>(value);
+            auto* const list = as<NSArray>(value);
             const auto knots = std::span{held.curve.knots};
             const auto knot = [&](std::size_t index) {
                 const auto spot = std::format("{}[{}]", at, index);
@@ -364,7 +364,7 @@ struct Reader {
                    : key == "octaves"  ? count(value, at, held.octaves)
                    : key == "seed"     ? count(value, at, held.seed)
                    : key == "curve"    ? curve(value, at)
-                   : key == "offset"   ? lanes_of(value, at, 3U).transform([&](packed_float4 found) { held.offset = {found.x, found.y, found.z}; })
+                   : key == "offset"   ? lanes_of(value, at, 3U).transform([&](packed_float4 found) { held.offset = {.x = found.x, .y = found.y, .z = found.z}; })
                                        : refused(at, "is no value of a field");
         });
     }
@@ -469,7 +469,7 @@ struct Reader {
                            | std::ranges::to<std::vector>();
         const auto& part = *library.record(field.members.front()->part);
         const Spot all{.path = joined(path, field.key), .offset = spots.front().offset, .size = spots.back().offset + spots.back().size - spots.front().offset};
-        NSArray* const list = as<NSArray>(value);
+        auto* const list = as<NSArray>(value);
         NSDictionary<NSString*, id>* const changes = as<NSDictionary>(value);
         const auto called = [](const std::map<std::string, std::string>& names, const Spot& spot) static {
             const auto found = names.find(spot.path);
@@ -485,7 +485,7 @@ struct Reader {
             clear(all);
             return every(std::views::indices(std::size_t{list.count}), [&](std::size_t index) -> std::expected<void, Refusal> {
                 NSDictionary<NSString*, id>* const entry = as<NSDictionary>(list[index]);
-                NSString* const stated = as<NSString>(entry[@"name"]);
+                auto* const stated = as<NSString>(entry[@"name"]);
                 const auto name = text_of(stated);
                 const auto at = stated != nil ? joined(place, name) : std::format("{}[{}]", place, index);
                 const auto same = std::ranges::find_if(spots, [&](const Spot& spot) { return !name.empty() && called(before.names, spot) == name; });
@@ -514,7 +514,7 @@ struct Reader {
             return state(*library.record(member.part), {.path = joined(path, member.path), .offset = offset + member.offset, .size = size_of(member)}, place, value);
         };
         const auto row = [&]() -> std::expected<void, Refusal> {
-            NSArray* const list = as<NSArray>(value);
+            auto* const list = as<NSArray>(value);
             const auto first = spot(*field.controls.front());
             const auto last = spot(*field.controls.back());
             return value == NSNull.null                  ? restore({.path = joined(path, field.key), .offset = first.offset, .size = last.offset + last.size - first.offset}, place)
@@ -605,7 +605,7 @@ struct Chain {
     }
 
     auto surface(id _Nullable value, std::uint32_t absent, const std::string& place) -> std::expected<std::uint32_t, Refusal> {
-        NSArray* const list = as<NSArray>(value);
+        auto* const list = as<NSArray>(value);
         const auto held = named(text_of(as<NSString>(value)));
         return value == nil  ? std::expected<std::uint32_t, Refusal>{absent}
                : list != nil ? chained(list, 0U, place)
@@ -846,8 +846,8 @@ auto arranged(const material_library& library, std::vector<Stage> stages, std::s
 
 auto designed(const material_library& library, id value, std::span<const Stage> before = {}) -> std::expected<std::unique_ptr<material_design>, Refusal> {
     NSDictionary<NSString*, id>* const document = as<NSDictionary>(value);
-    NSArray* const formed = as<NSArray>(document[@"formed"]);
-    NSArray* const weathered = as<NSArray>(document[@"weathered"]);
+    auto* const formed = as<NSArray>(document[@"formed"]);
+    auto* const weathered = as<NSArray>(document[@"weathered"]);
     const auto strays = pairs(without(document != nil ? document : @{}, design_keys));
     Chain chain{.library = library};
     const auto carried = [&] {
@@ -876,7 +876,7 @@ auto tokens(std::string_view place) -> std::vector<std::string> {
     std::ranges::for_each(place, [&, fresh = true](char letter) mutable {
         fresh || letter == '[' ? void(found.emplace_back()) : void();
         fresh = letter == '.';
-        fresh ? void() : void(found.back().push_back(letter));
+        fresh ? void() : found.back().push_back(letter);
     });
     std::erase(found, std::string{});
     return found;
@@ -892,13 +892,13 @@ auto rebuilt(const material_design& design, const std::string& place, id value) 
     const auto steps = tokens(place);
     return parsed(design.text).and_then([&](id root) {
         const auto down = [](id held, const std::string& token) static -> id {
-            NSArray* const list = as<NSArray>(held);
+            auto* const list = as<NSArray>(held);
             const auto index = index_of(token);
             return token.starts_with('[') ? index < list.count ? list[index] : nil : as<NSDictionary>(held)[key_of(token)];
         };
         const id parent = std::ranges::fold_left(steps | std::views::take(std::max(steps.size(), 1UZ) - 1U), root, down);
         NSMutableDictionary<NSString*, id>* const keyed = as<NSMutableDictionary>(parent);
-        NSMutableArray* const listed = as<NSMutableArray>(parent);
+        auto* const listed = as<NSMutableArray>(parent);
         const bool indexed = !steps.empty() && steps.back().starts_with('[');
         const auto replace = [&] {
             value == NSNull.null ? [keyed removeObjectForKey:key_of(steps.back())]

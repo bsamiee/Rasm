@@ -74,6 +74,10 @@ typedef struct ROLE(substance, 1.0F) material_timber {
     material_oiling oiling;
     packed_float3 joint COLOR("Color of what gathers between the boards");
     float joint_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of what gathers there");
+    float opening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the space between the boards that opens to what lies behind them");
+    float rind_thickness PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Bark left on the stem, the board ending past it where the stem does, 0 for boards cut square") USUAL(0.0F, 0.03F);
+    packed_float3 rind COLOR("Color of that bark, linear Rec.709");
+    float rind_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of that bark");
     STAGE
 } material_timber;
 
@@ -93,7 +97,9 @@ PRESET material_sawing material_sawing_crown_random = {.leaf = {2.6F, 0.15F}, .d
 PRESET material_sawing material_sawing_crown_diagonal = {.leaf = {0.3F, 0.3F}, .distance = 0.11F, .heading = 0.7854F, .feed = 0.0006F, .match = material_match_box, .seed = 3U};
 PRESET material_sawing material_sawing_continuous = {.distance = 0.12F, .match = material_match_continuous, .seed = 3U};
 PRESET material_sawing material_sawing_half_round = {.leaf = {2.6F, 0.3F}, .distance = 0.16F, .arc = 3.0F, .feed = 0.0006F, .match = material_match_book, .seed = 3U};
+PRESET material_sawing material_sawing_round = {.leaf = {0.45F, 0.45F}, .pitch = 1.5708F, .stem_scatter = 3.0F, .turn_scatter = 6.2832F, .match = material_match_random, .seed = 3U};
 PRESET material_sawing material_sawing_rotary = {.distance = 0.14F, .arc = 7.1429F, .feed = 0.0015F, .seed = 3U};
+PRESET material_sawing material_sawing_laminated = {.distance = 0.12F, .crossing = 0.5F, .stem_scatter = 3.0F, .face_scatter = 0.16F, .pith_scatter = 0.16F, .turn_scatter = 6.2832F, .seed = 3U};
 
 // --- [TOOLS]
 
@@ -126,6 +132,8 @@ PRESET material_oiling material_oiling_hardwax = {.tint = {0.99F, 0.94F, 0.83F},
 PRESET material_oiling material_oiling_limed = {.tint = {1.0F, 0.98F, 0.94F}, .filler = {0.72F, 0.70F, 0.66F}, .filling = 0.7F, .uptake = 0.35F, .deepening = 0.5F, .roughness = 0.45F, .haze = 0.83F, .haze_spread = 1.0F};
 PRESET material_oiling material_oiling_amber = {.tint = {0.76F, 0.36F, 0.13F}, .uptake = 0.8F, .deepening = 0.9F, .roughness = 0.36F, .haze = 0.75F, .haze_spread = 1.0F};
 PRESET material_oiling material_oiling_honey = {.tint = {0.75F, 0.68F, 0.45F}, .uptake = 0.8F, .deepening = 0.9F, .roughness = 0.36F, .haze = 0.75F, .haze_spread = 1.0F};
+PRESET material_oiling material_oiling_golden = {.tint = {0.98F, 0.64F, 0.28F}, .uptake = 0.8F, .deepening = 0.9F, .roughness = 0.36F, .haze = 0.75F, .haze_spread = 1.0F};
+PRESET material_oiling material_oiling_ebonized = {.tint = {0.086F, 0.076F, 0.093F}, .uptake = 0.8F, .deepening = 0.9F, .roughness = 0.36F, .haze = 0.75F, .haze_spread = 1.0F};
 PRESET material_oiling material_oiling_brown = {.tint = {0.52F, 0.45F, 0.37F}, .uptake = 0.8F, .deepening = 0.9F, .roughness = 0.36F, .haze = 0.75F, .haze_spread = 1.0F};
 PRESET material_oiling material_oiling_smoked = {.tint = {0.14F, 0.14F, 0.15F}, .uptake = 0.8F, .deepening = 0.9F, .roughness = 0.36F, .haze = 0.75F, .haze_spread = 1.0F};
 PRESET material_oiling material_oiling_red_brown = {.tint = {0.19F, 0.10F, 0.09F}, .uptake = 0.8F, .deepening = 0.9F, .roughness = 0.36F, .haze = 0.75F, .haze_spread = 1.0F};
@@ -248,8 +256,14 @@ inline auto material_timber::operator()(const Surface_state held) const -> Surfa
     const Grown burnt = charring.degree > 0.0F ? charred(charring, planed, face) : planed;
     const Grown weathered = metal::max(greying.degree, greying.checks.pitch) > 0.0F ? greyed(greying, burnt, branch(key, 3U)) : burnt;
     const Grown soaked = oiling.uptake > 0.0F ? oiled(oiling, weathered) : weathered;
-    const Surface_state finished = soaked.state.with<&Surface_state::element>(key);
-    const auto gathered = [&] { return pointed(finished, profile.bedded(laid.state).with<&Surface_state::surface, &Surface_state::constituent>(dielectric_surface(float3(joint), joint_roughness), uint(material_wood_joint))); };
+    const auto rounded = [&] {
+        const Dual<2> beyond = soaked.grain.growth - wood.stem.radius;
+        const Dual<2> outside = beyond - rind_thickness;
+        const Surface_state barked = soaked.state.replaced(dielectric_surface(float3(rind), rind_roughness), coverage(-beyond), material_wood_rind);
+        return barked.with<&Surface_state::surface, &Surface_state::edge>(with<&metal_surface_properties::opacity>(barked.surface, barked.surface.opacity * coverage(outside).value), max(barked.edge, outside));
+    };
+    const Surface_state finished = (rind_thickness > 0.0F ? rounded() : soaked.state).with<&Surface_state::element>(key);
+    const auto gathered = [&] { return pointed(finished, profile.bedded(laid.state).with<&Surface_state::surface, &Surface_state::constituent>(with<&metal_surface_properties::opacity>(dielectric_surface(float3(joint), joint_roughness), 1.0F - opening), uint(material_wood_joint))); };
     return laid_out ? gathered() : finished;
 }
 

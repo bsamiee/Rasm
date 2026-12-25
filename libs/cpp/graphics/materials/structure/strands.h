@@ -171,6 +171,7 @@ inline auto material_strands::drawn(const Strand_guide guide) const -> Strand_sa
         const auto reached_by = [&](const float deviation) { return close + 0.5F * longest * metal::sin(metal::min(deviation, M_PI_2_F)); };
         const float fan = orientation_spread + (guide.closed ? metal::abs(orientation) + 0.5F * crossing : 0.0F);
         const float crowded = density * metal::exp2(length_spread + density_spread) / (bounded_moment(length_spread) * width * bounded_moment(width_spread) * (1.0F - 0.5F * taper));
+        const float richest = 1.0F / bounded_moment(density_spread);
         const uint sides = crossing > 0.0F ? 2U : 1U;
         const uint directions = guide.closed ? 1U : metal::max(Steps<material_strand_directions>(metal::ceil(2.0F * metal::sqrt(crowded * (reached_by(fan) - close)))).count, 1U);
 
@@ -233,16 +234,10 @@ inline auto material_strands::drawn(const Strand_guide guide) const -> Strand_sa
                 const auto draws = paired_draws(words);
                 const float4 first = draws[0];
                 const float4 second = draws[1];
-                const auto richness = [&] {
-                    const int bundle = int(metal::floor((line + 0.5F) * spacing / (2.5F * among.reach * scale)));
-                    return metal::fast::exp2(density_spread * (bounded_draw(unit_draws(pcg(uint3(as_type<uint2>(int2(column, bundle)), ~among.key))).x) - 1.0F)) / bounded_moment(density_spread);
-                };
-                const float full_length = columns * metal::fast::exp2(length_spread * (bounded_draw(first.z) - 1.0F));
-                const float occupancy = (guide.closed ? metal::max(full_length, circuit / sites) / columns : 1.0F) * (density_spread > 0.0F ? richness() : 1.0F);
                 const float radius = (line + first.y) * spacing;
                 const float drop = among.lattice.y - radius;
 
-                const auto strand = [&]() -> Strand_sample {
+                const auto strand = [&](const float full_length) -> Strand_sample {
                     const float size = bounded_draw(first.w);
                     const float half_length = 0.5F * full_length;
                     const float half_width = 0.5F * width * scale * metal::fast::exp2(width_spread * size);
@@ -259,42 +254,55 @@ inline auto material_strands::drawn(const Strand_guide guide) const -> Strand_sa
                     const bool wrapped = 2.0F * metal::abs(apart) > metal::abs(local.x) / half_length;
                     const float run = wrapped ? 2.0F * apart : local.x / half_length;
                     const float2 pace = metal::copysign(1.0F, run) * (wrapped ? 2.0F * sites * guide.along.slope : steps[0] / half_length);
-                    const float closing = metal::max3(taper, metal::min(metal::length(pace), 1.0F), FLT_EPSILON);
-                    const float end = metal::saturate((1.0F - metal::abs(run)) / closing);
-                    const float fullness = end * end * (3.0F - 2.0F * end);
-                    const float2 ending = pace * (-6.0F * end * (1.0F - end) / closing);
-                    const float narrowing = slant / (half_width * metal::max(fullness, finest));
-                    const float t = (local.y - 0.5F * arch * local.x) * narrowing;
-                    const float2 pinch = slant * slant * arch * bent * steps[0] + ending * (fullness > finest ? 1.0F / fullness : 0.0F);
-                    const float2 grade = (steps[1] - arch * steps[0]) * narrowing - metal::clamp(t, -1.0F, 1.0F) * pinch;
-                    const float span = metal::max(metal::length(grade), finest);
-                    const float2 reached = metal::clamp(t + float2(-0.5F, 0.5F) * span, -1.0F, 1.0F);
+                    const auto within = [&]() -> Strand_sample {
+                        const float closing = metal::max3(taper, metal::min(metal::length(pace), 1.0F), FLT_EPSILON);
+                        const float end = metal::saturate((1.0F - metal::abs(run)) / closing);
+                        const float fullness = end * end * (3.0F - 2.0F * end);
+                        const float2 ending = pace * (-6.0F * end * (1.0F - end) / closing);
+                        const float narrowing = slant / (half_width * metal::max(fullness, finest));
+                        const float t = (local.y - 0.5F * arch * local.x) * narrowing;
+                        const float2 pinch = slant * slant * arch * bent * steps[0] + ending * (fullness > finest ? 1.0F / fullness : 0.0F);
+                        const float2 grade = (steps[1] - arch * steps[0]) * narrowing - metal::clamp(t, -1.0F, 1.0F) * pinch;
+                        const float span = metal::max(metal::length(grade), finest);
+                        const float inverse = 1.0F / span;
+                        const float2 reached = metal::clamp(t + float2(-0.5F, 0.5F) * span, -1.0F, 1.0F);
 
-                    const auto cut = [&]() -> Strand_sample {
-                        const float whole_ends = (1.0F - 0.5F * taper) / (1.0F - 0.5F * closing);
-                        const float peak = depth * whole_ends * metal::fast::exp2(depth_spread * size);
-                        const float rise = peak * fullness;
-                        const float mean_level = (section.rise(reached.y) - section.rise(reached.x)) / span;
-                        const float mean_slope = (section.level(reached.y) - section.level(reached.x)) / span;
-                        const float mean_power = (section.power(reached.y) - section.power(reached.x)) / span;
-                        const float mean_bend = (section.slope(reached.y) - section.slope(reached.x)) / span;
-                        const float lost = shown * kept * rise * rise * metal::max(scale * scale * mean_power / whole_ends - kept * mean_slope * mean_slope, 0.0F);
-                        const Dual<2> height(rise * mean_level, rise * mean_slope * grade + ending * (peak * mean_level), Dual<2>::outer(grade, grade * (rise * mean_bend)));
-                        const Strand_sample own{height * kept,
-                            lost * outer(grade, grade),
-                            1.0F - kept * metal::min(whole_ends * (reached.y - reached.x) / span, 1.0F),
-                            safe_normalize(steps[0] + arch * steps[1]),
-                            float2(run, t),
-                            second.w * weight,
-                            words.x};
-                        const Dual<2> lesser = metal::abs(sum.height.value) < metal::abs(own.height.value) ? sum.height : own.height;
-                        const bool alike = effaced > 0.0F && sum.height.value * own.height.value > 0.0F;
-                        const Strand_sample piled = sum + own;
-                        return alike ? with<&Strand_sample::height>(piled, piled.height - lesser * effaced) : piled;
+                        const auto cut = [&]() -> Strand_sample {
+                            const float whole_ends = (1.0F - 0.5F * taper) / (1.0F - 0.5F * closing);
+                            const float peak = depth * whole_ends * metal::fast::exp2(depth_spread * size);
+                            const float rise = peak * fullness;
+                            const float mean_level = (section.rise(reached.y) - section.rise(reached.x)) * inverse;
+                            const float mean_slope = (section.level(reached.y) - section.level(reached.x)) * inverse;
+                            const float mean_power = (section.power(reached.y) - section.power(reached.x)) * inverse;
+                            const float mean_bend = (section.slope(reached.y) - section.slope(reached.x)) * inverse;
+                            const float lost = shown * kept * rise * rise * metal::max(scale * scale * mean_power / whole_ends - kept * mean_slope * mean_slope, 0.0F);
+                            const Dual<2> height(rise * mean_level, rise * mean_slope * grade + ending * (peak * mean_level), Dual<2>::outer(grade, grade * (rise * mean_bend)));
+                            const Strand_sample own{height * kept,
+                                lost * outer(grade, grade),
+                                1.0F - kept * metal::min(whole_ends * (reached.y - reached.x) * inverse, 1.0F),
+                                safe_normalize(steps[0] + arch * steps[1]),
+                                float2(run, t),
+                                second.w * weight,
+                                words.x};
+                            const Dual<2> lesser = metal::abs(sum.height.value) < metal::abs(own.height.value) ? sum.height : own.height;
+                            const bool alike = effaced > 0.0F && sum.height.value * own.height.value > 0.0F;
+                            const Strand_sample piled = sum + own;
+                            return alike ? with<&Strand_sample::height>(piled, piled.height - lesser * effaced) : piled;
+                        };
+                        return fullness > 0.0F && reached.y > reached.x ? cut() : sum;
                     };
-                    return fullness > 0.0F && reached.y > reached.x ? cut() : sum;
+                    return metal::abs(run) < 1.0F ? within() : sum;
                 };
-                return distinct && second.x < occupancy && metal::abs(drop) < among.beyond ? strand() : sum;
+                const auto occupied = [&]() -> Strand_sample {
+                    const auto richness = [&] {
+                        const int bundle = int(metal::floor((line + 0.5F) * spacing / (2.5F * among.reach * scale)));
+                        return metal::fast::exp2(density_spread * (bounded_draw(unit_draws(pcg(uint3(as_type<uint2>(int2(column, bundle)), ~among.key))).x) - 1.0F)) * richest;
+                    };
+                    const float full_length = columns * metal::fast::exp2(length_spread * (bounded_draw(first.z) - 1.0F));
+                    const float occupancy = (guide.closed ? metal::max(full_length, circuit / sites) / columns : 1.0F) * (density_spread > 0.0F ? richness() : 1.0F);
+                    return second.x < occupancy ? strand(full_length) : sum;
+                };
+                return distinct && metal::abs(drop) < among.beyond && second.x < (guide.closed ? metal::max(1.0F, circuit / (sites * columns)) : 1.0F) * richest ? occupied() : sum;
             };
             return fold_groups(Steps<Candidates + 2U * material_strand_directions>(), sides * directions, Strand_sample{Dual<2>(0.0F), spread_mean * left, metal::exp(-density * left)}, family, candidate) + Strand_sample{Dual<2>(raised * left)};
         };

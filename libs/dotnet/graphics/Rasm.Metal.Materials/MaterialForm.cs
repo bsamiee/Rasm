@@ -26,7 +26,7 @@ public static class MaterialForm {
         => new(Presets(step.Place, step.Stage, "Preset", preset => new JsonObject { ["stage"] = Stated(step.Stage), ["base"] = preset }).ToSeq()
             + Rows(step, "") + step.With.Map<Row<MaterialDesign>>(held => Step(design, held))) {
             Name = Titled(step.Stage.Name), Key = new Key.Named(step.Place),
-            Actions = [.. Second(step), Row.Change<MaterialDesign>("Remove", held => held.Edit(step.Place, null))],
+            Actions = [.. Second(step), Row.Change<MaterialDesign>("Remove", held => held.Edit(step.Place, value: null))],
         };
 
     private static Seq<Command<MaterialDesign>> Second(MaterialStep step) => step.Stage.Role is material_role.join ? [Added($"{step.Place}.with", step.With.Count)] : [];
@@ -62,29 +62,31 @@ public static class MaterialForm {
         return parameter switch {
             { Color: true } => Held("", name, static lanes => new Unicolour(ColourSpace.RgbLinear, lanes[0], lanes[1], lanes[2]),
                     static (lanes, color) => [color.RgbLinear.R, color.RgbLinear.G, color.RgbLinear.B, .. lanes.Skip(3)], new Domain<Unicolour>.Any())
-                .Cons(toSeq(Enumerable.Range(3, parameter.Lanes - 3)).Map(lane => Number(lane, $"[{lane}]", parameter.Meaning))),
+                .Cons(toSeq(Enumerable.Range(3, parameter.Lanes - 3)).Map(lane => Number(lane, Indexed(lane), parameter.Meaning))),
             { Cases: { IsEmpty: false } cases } => [Held("", name, static lanes => (int)lanes[0], static (_, value) => [value], new Domain<int>.Offered(toSeq(cases).Map(static held => (int)held.Value))) with {
-                Face = (_, value) => new Item<int>(Titled(toSeq(cases).Find(held => held.Value == value).Map(parameter.Named).IfNone(""))),
+                Face = (_, value) => toSeq(cases).Find(held => held.Value == value).Map(held => new Item<int>(Titled(parameter.Named(held)))).IfNone(() => Item.Of(value)),
             }],
             { Lanes: 1 } => [Number(0, "", name)],
-            _ => toSeq("XYZW").Take(parameter.Lanes).Map((axis, lane) => Number(lane, $"[{lane}]", $"{name} {axis}")),
+            _ => toSeq("XYZW").Take(parameter.Lanes).Map((axis, lane) => Number(lane, Indexed(lane), $"{name} {axis}")),
         };
 
         Row<MaterialDesign> Number(int lane, string suffix, string title)
             => Held(suffix, title, lanes => lanes[lane] * factor, (lanes, shown) => lanes.SetItem(lane, shown / factor), new Domain<double>.Measured(Scaled(parameter)));
 
         Field<MaterialDesign, T> Held<T>(string suffix, string title, Func<Arr<double>, T> read, Func<Arr<double>, T, Arr<double>> write, Domain<T> domain) where T : notnull
-            => new(Edited($"{place}{suffix}", title, design => Now(design).Bind(held => design.Lanes(held, parameter)).Map(read),
-                (design, next) => design.Edit(place, Stated(parameter, write(Now(design).Bind(held => design.Lanes(held, parameter)).IfNone(() => design.Standard(step, parameter)), next))), domain).Member with {
+            => new(Edited(string.Concat(place, suffix), title, design => Now(design).Bind(held => held.Lanes(parameter)).Map(read),
+                (design, next) => design.Edit(place, Stated(parameter, write(Now(design).Bind(held => held.Lanes(parameter)).IfNone(() => design.Standard(step, parameter)), next))), domain).Member with {
                 Default = Some<Func<MaterialDesign, Option<T>>>(design => Some(read(design.Standard(step, parameter)))),
             }) { Help = Some(parameter.Meaning) };
+
+        static string Indexed(int lane) => string.Create(CultureInfo.InvariantCulture, $"[{lane}]");
 
         Option<MaterialStep> Now(MaterialDesign design) => design.Steps.TraverseDepth().Find(held => string.Equals(held.Place, step.Place, StringComparison.Ordinal));
     }
 
     public static JsonNode Stated(MaterialParameter parameter, Arr<double> lanes) {
         JsonNode Lane(double lane) => parameter.Scalar is material_scalar.float32 ? (float)lane : (long)lane;
-        return (parameter.Lanes, toSeq(parameter.Cases).Find(held => held.Value == lanes[0]).Map(parameter.Named).ToNullable()) switch {
+        return (parameter.Lanes, toSeq(parameter.Cases).Find(held => held.Value == lanes[0]).Map(parameter.Named).ValueUnsafe()) switch {
             (1, { } name) => name,
             (1, _) => Lane(lanes[0]),
             _ => new JsonArray([.. lanes.Map(Lane)]),
@@ -128,5 +130,5 @@ public static class MaterialForm {
 
     public static string Titled(string name)
         => string.Join(' ', name.Split(['_', '[', ']'], StringSplitOptions.RemoveEmptyEntries).Where(static word => word is not "material")
-            .Select(static (word, index) => int.TryParse(word, CultureInfo.InvariantCulture, out int place) ? $"{place + 1}" : index is 0 ? $"{char.ToUpperInvariant(word[0])}{word[1..]}" : word));
+            .Select(static (word, index) => int.TryParse(word, CultureInfo.InvariantCulture, out int place) ? (place + 1).ToString(CultureInfo.InvariantCulture) : index is 0 ? $"{char.ToUpperInvariant(word[0])}{word[1..]}" : word));
 }

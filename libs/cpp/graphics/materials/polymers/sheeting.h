@@ -2,12 +2,10 @@
 
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
-#include "../glass/sheet.h"
 #include "../paper/crumpling.h"
 #include "../stage.h"
 #include "../structure/solids.h"
 #include "../structure/strands.h"
-#include "../weathering/liquids.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -60,6 +58,9 @@ typedef struct ROLE(finish, 0.3F) material_laminate {
 } material_laminate;
 
 #ifdef __METAL_VERSION__
+
+#include "../glass/sheet.h"
+#include "../weathering/liquids.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

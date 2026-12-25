@@ -528,7 +528,8 @@ static inline auto filled(const material_fractures& set, const Fractured& found)
     const float4 layered = filling.band > 0.0F && (near || beyond.value > least_share) ? laminated() : float4(0.0F);
     const Fractured torn = with<&Fractured::edge>(found, found.edge + split * metal::clamp(layered.y, -1.0F, 1.0F));
     const float depth = metal::saturate(-safe_div(torn.edge.value, found.opening));
-    const float core = metal::saturate(filling.core_share + depth - 1.0F + layered.z + filling.beading - 2.0F * found.gap) * float(filling.core_share > 0.0F);
+    const float granular = metal::saturate(safe_div(filling.bead, found.opening, 1.0F));
+    const float core = metal::saturate(filling.core_share + depth - 1.0F + layered.z + granular * (filling.beading - 2.0F * found.gap)) * float(filling.core_share > 0.0F);
     const auto seam = [&] { return max(torn.within(found.opening + residue) - torn.within(metal::max(found.opening - residue, 0.0F)), 0.0F); };
     const Dual<2> drawn_share = max(near ? torn.within((1.0F - 0.5F * batter) * found.opening, batter * found.opening) : 0.0F, beyond);
     const Dual<2> share = drawn_share + (1.0F - drawn_share) * found.unseen;

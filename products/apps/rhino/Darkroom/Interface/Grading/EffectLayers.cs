@@ -233,7 +233,7 @@ internal sealed record EffectLayers(DarkroomState Room, Form<DarkroomState> Pane
                 ToneMapping.AcesOutput => "ACES Output",
                 ToneMapping.AcesFitted => "ACES Fitted",
                 ToneMapping.PbrNeutral => "PBR Neutral",
-                ToneMapping.TonyMcMapface or ToneMapping.Sigmoid or ToneMapping.HablePiecewise or ToneMapping.Logarithmic
+                ToneMapping.TonyMcMapface or ToneMapping.Sigmoid or ToneMapping.DisplayPeak or ToneMapping.HablePiecewise or ToneMapping.Logarithmic
                     or ToneMapping.Photoreceptor or ToneMapping.Reinhard or ToneMapping.ReinhardExtended or ToneMapping.Hable
                     => StateShape.Worded(formation.State.View.GetType().Name),
             }), ("device", formation.State.Shown(DisplayDevice.Srgb) switch {

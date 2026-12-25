@@ -3,6 +3,7 @@
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 #include "../aggregates/matrix.h"
+#include "../aggregates/packing.h"
 #include "../stage.h"
 #include "../structure/fractures.h"
 #include "../structure/relief.h"
@@ -77,37 +78,47 @@ inline auto material_litter::operator()(const Surface_state held) const -> Surfa
     constexpr float swept_forward = 0.8F;
     constexpr float pale = 0.35F;
     constexpr float shaded = 0.45F;
+    constexpr float straying = 0.35F;
+    constexpr float fullest = 8.0F;
     const Surface_location at = held.stock;
     const float pixel = at.footprint();
     const bool sprung = blades > 1U;
     const Dual<2> laid_on = held.height * draping;
+    const Dual<2> strayed = ruggedness(at, mottle, brownian, branch(seed, 4U));
 
     const auto piece = [&](const Dual_vector<2, 2> stem, const float extent, const uint name) -> Litter_piece {
         const float4 draw = unit_draws(pcg(uint4(name, seed, 1U, 0U)));
         const float half_width = 0.5F * width * extent;
-        const Dual<2> run = min(max(stem[0] * (1.0F / extent), finest), 1.0F - finest);
-        const Dual<2> across = stem[1] - run * run * (bow * extent * (2.0F * draw.x - 1.0F));
-        const float2 ends = slimness * float2(1.0F, (1.0F - widest) / widest);
-        const Dual<2> fullness = powr(run * (1.0F / widest), ends.x) * powr((1.0F - run) * (1.0F / (1.0F - widest)), ends.y);
-        const Dual<2> beside = across * (1.0F / half_width);
-        const Dual<2> edge = max(abs(across) - fullness * half_width, max(-stem[0], stem[0] - extent));
-        const auto formed = [&] {
-            const auto ribbed = [&](const Dual<2> distance, const float half_span) { return coverage(abs(distance) - half_span, half_span); };
-            const Dual<2> order = (run - abs(beside) * (swept_forward * width)) * veins;
-            const Dual<2> nearest = (order - metal::rint(order.value)) * safe_div(extent, veins);
-            const float fine = noise_visibility(2.0F * safe_div(pixel * veins, extent));
-            const Dual<2> net = rib > 0.0F ? max(ribbed(across, rib * half_width), veins > 0.0F ? ribbed(nearest, 0.5F * rib * half_width) * fine : Dual<2>()) : Dual<2>();
-            const Dual<2> bent = run * (2.0F - run) * (lift * extent * draw.y) + beside * beside * (2.0F * cup * half_width);
-            return Litter_piece{bent + pile * draw.z + laid_on - net * crease, coverage(edge) * metal::min(1.0F, 2.0F * half_width * fullness.value / pixel), beside, net.value, name};
+        const float far = metal::max(metal::abs(stem[1].value) - half_width - bow * extent, metal::max(-stem[0].value, stem[0].value - extent));
+        const auto outlined = [&] {
+            const Dual<2> run = min(max(stem[0] * (1.0F / extent), finest), 1.0F - finest);
+            const Dual<2> across = stem[1] - run * run * (bow * extent * (2.0F * draw.x - 1.0F));
+            const float2 ends = slimness * float2(1.0F, (1.0F - widest) / widest);
+            const Dual<2> fullness = powr(run * (1.0F / widest), ends.x) * powr((1.0F - run) * (1.0F / (1.0F - widest)), ends.y);
+            const Dual<2> beside = across * (1.0F / half_width);
+            const Dual<2> edge = max(abs(across) - fullness * half_width, max(-stem[0], stem[0] - extent));
+            const auto formed = [&] {
+                constexpr float wrinkling = 0.2F;
+                constexpr float domed = 0.3F;
+                const float hollow = metal::copysign(cup * half_width, cup * (draw.w - domed));
+                const auto ribbed = [&](const Dual<2> distance, const float half_span) { return coverage(abs(distance) - half_span, half_span); };
+                const Dual<2> order = (run - abs(beside) * (swept_forward * width)) * veins;
+                const Dual<2> nearest = (order - metal::rint(order.value)) * safe_div(extent, veins);
+                const float fine = noise_visibility(2.0F * safe_div(pixel * veins, extent));
+                const Dual<2> net = rib > 0.0F ? max(ribbed(across, rib * half_width), veins > 0.0F ? ribbed(nearest, 0.5F * rib * half_width) * fine : Dual<2>()) : Dual<2>();
+                const Dual<2> bent = run * (2.0F - run) * (lift * extent * draw.y) + (beside * beside * 2.0F + strayed * wrinkling) * hollow;
+                return Litter_piece{bent + pile * draw.z + laid_on - net * crease, coverage(edge) * metal::min(1.0F, 2.0F * half_width * fullness.value / pixel), beside, net.value, name};
+            };
+            return edge.value < pixel ? formed() : Litter_piece{};
         };
-        return edge.value < pixel ? formed() : Litter_piece{};
+        return far < pixel ? outlined() : Litter_piece{};
     };
 
     const auto grown = [&](const Litter_heap heap, const Strewn<2> plant) {
         const uint4 words = pcg(plant.words + 1U);
         const float4 draw = unit_draws(words);
         const float2 center = at.point.xy - plant.local.value() * plant.radius;
-        const bool standing = clumping == 0.0F || normal_quantile(draw.x) < clumping / noise_deviation * gradient_noise(float3(center / clump, 0.0F), branch(seed, 2U));
+        const bool standing = clumping == 0.0F || normal_quantile(draw.x) < clumping / noise_deviation * (gradient_noise(float3(center / clump, 0.0F), branch(seed, 2U)) + 0.5F * gradient_noise(float3(3.0F * center / clump, 1.0F), branch(seed, 3U)));
         const auto loose = [&] { return heap.with(piece(rotation(-direction - disorder * (2.0F * draw.y - 1.0F)) * plant.local * plant.radius + float2(plant.radius, 0.0F), 2.0F * plant.radius, words.w)); };
         const auto rooted = [&] {
             const auto local = rotation(-direction) * plant.local;
@@ -117,7 +128,7 @@ inline auto material_litter::operator()(const Surface_state held) const -> Surfa
                 const uint4 own = pcg(uint4(words.w, uint(order + int(blades)) % blades, 3U, 0U));
                 const float4 chance = unit_draws(own);
                 const float angle = math_tau * (float(order) + chance.x) / float(blades);
-                return metal::abs(angle) <= disorder + math_tau / float(blades) ? so.with(piece(rotation(-angle) * local * plant.radius, plant.radius * metal::mix(least, 1.0F, chance.y), own.w)) : so;
+                return metal::abs(angle) <= disorder + math_tau / float(blades) ? so.with(piece(rotation(-angle) * local * plant.radius + float2(0.0F, straying * plant.radius * (chance.z - 0.5F)), plant.radius * metal::mix(least, 1.0F, chance.y), own.w)) : so;
             });
         };
         return !standing ? heap : sprung ? rooted() : loose();
@@ -138,19 +149,19 @@ inline auto material_litter::operator()(const Surface_state held) const -> Surfa
     const auto strewn_over = [&] {
         const float size = sprung ? 2.0F * length : length;
         const float portion = filled * width * (sprung ? 0.25F * float(blades) * metal::mix(least * least, 1.0F, 0.5F) : 1.0F) * M_2_PI_F * 2.0F;
-        const Strewing law{.share = safe_div(share, portion) * (clumping > 0.0F ? 2.0F : 1.0F), .size = size, .least = sprung ? 1.0F : least, .stray = 0.5F * bow};
-        const Litter_heap heap = strewn<2>(law, at, seed, Litter_heap{}, grown, [](const Litter_heap, const Litter_heap drawn, const Strewn_level) { return drawn; });
+        const float crowd = safe_div(share, portion) * (clumping > 0.0F ? 2.0F : 1.0F);
+        const Strewing law{.share = crowd, .size = size, .least = sprung ? 1.0F : least, .ratio = 1.0F, .levels = Steps<4U>(metal::ceil(crowd / fullest)).count, .stray = 0.5F * bow};
+        const Litter_heap heap = strewn<2>(law, at, seed, Litter_heap{}, grown, [](const Litter_heap so, const Litter_heap drawn, const Strewn_level) { return so.with(drawn.under).with(drawn.top); });
         const float seen = noise_visibility(safe_div(pixel, length * metal::sqrt(width)));
-        const float strayed = turning > 0.0F ? ruggedness(at, mottle, brownian, branch(seed, 4U)).value : 0.0F;
 
         const auto covered = [&](const Surface_state ground, const Litter_piece laid) {
             const auto painted = [&] {
                 const float4 draw = unit_draws(pcg(uint4(laid.name, seed, 5U, 0U)));
-                const float withered = metal::smoothstep(0.0F, 1.0F, metal::saturate(2.0F * turning * draw.w + 0.5F * turning * (strayed + 2.0F * laid.beside.value * laid.beside.value - 1.0F)));
+                const float withered = metal::smoothstep(0.0F, 1.0F, metal::saturate(2.0F * turning * draw.w + 0.5F * turning * (strayed.value + 2.0F * laid.beside.value * laid.beside.value - 1.0F)));
                 const material_constituent tissue = mingled(matter(draw.x), matter(draw.y), withered);
                 const metal_surface_properties plain = retoned(surfaced(tissue), lognormal(variety, normal_quantile(draw.z)));
-                const Dual<2> cover = laid.cover * coverage(ground.height - laid.rise) * seen;
-                return ground.replaced(recolored(plain, metal::mix(plain.base.rgb, metal::sqrt(plain.base.rgb), pale * laid.vein)), cover, 1U).raised((laid.rise - ground.height) * cover).with<&Surface_state::element>(cover.value > 0.5F ? laid.name : ground.element);
+                const float cover = laid.cover.value * coverage(ground.height - laid.rise).value * seen;
+                return ground.replaced(recolored(plain, metal::mix(plain.base.rgb, metal::sqrt(plain.base.rgb), pale * laid.vein)), cover, 1U).raised((laid.rise - ground.height) * cover).with<&Surface_state::element>(cover > 0.5F ? laid.name : ground.element);
             };
             return laid.cover.value > 0.0F ? painted() : ground;
         };
@@ -184,44 +195,44 @@ inline auto material_litter::operator()(const Surface_state held) const -> Surfa
 // --- [LEAVES]
 
 PRESET material_litter material_litter_autumn_leaves = {
-    .kinds = {{.body = {.color = {0.66F, 0.42F, 0.018F}, .roughness = 0.55F, .ior = 1.45F}, .share = 0.56F}, {.body = {.color = {0.24F, 0.33F, 0.022F}, .roughness = 0.5F, .ior = 1.45F}, .share = 0.2F}, {.body = {.color = {0.36F, 0.15F, 0.014F}, .roughness = 0.65F, .ior = 1.45F}, .share = 0.16F}, {.body = {.color = {0.1F, 0.045F, 0.018F}, .roughness = 0.75F, .ior = 1.45F}, .share = 0.08F}},
-    .share = 3.2F, .length = 0.075F, .least = 0.45F, .width = 0.6F, .widest = 0.45F, .slimness = 0.55F, .bow = 0.12F, .lift = 0.28F, .cup = 0.12F, .pile = 0.02F, .draping = 0.3F, .blades = 1U, .disorder = 3.1416F, .variety = 0.14F, .turning = 0.35F, .mottle = 0.012F, .rib = 0.035F, .veins = 8.0F, .crease = 0.0003F, .seed = 1U
+    .kinds = {{.body = {.color = {0.66F, 0.42F, 0.018F}, .roughness = 0.55F, .ior = 1.45F}, .share = 1.0F}, {.body = {.color = {0.24F, 0.33F, 0.022F}, .roughness = 0.5F, .ior = 1.45F}, .share = 1.0F}, {.body = {.color = {0.36F, 0.15F, 0.014F}, .roughness = 0.65F, .ior = 1.45F}, .share = 1.0F}, {.body = {.color = {0.1F, 0.045F, 0.018F}, .roughness = 0.75F, .ior = 1.45F}, .share = 1.0F}},
+    .share = 4.5F, .length = 0.075F, .least = 0.45F, .width = 0.6F, .widest = 0.45F, .slimness = 0.55F, .bow = 0.12F, .lift = 0.35F, .cup = 0.2F, .pile = 0.02F, .draping = 0.12F, .blades = 1U, .disorder = 3.1416F, .variety = 0.14F, .turning = 0.35F, .mottle = 0.012F, .rib = 0.035F, .veins = 8.0F, .crease = 0.0003F, .seed = 1U
 };
 PRESET material_litter material_litter_dry_leaves = {
-    .kinds = {{.body = {.color = {0.3F, 0.15F, 0.075F}, .roughness = 0.75F, .ior = 1.45F}, .share = 0.5F}, {.body = {.color = {0.42F, 0.28F, 0.17F}, .roughness = 0.78F, .ior = 1.45F}, .share = 0.35F}, {.body = {.color = {0.13F, 0.06F, 0.03F}, .roughness = 0.8F, .ior = 1.45F}, .share = 0.15F}},
-    .share = 0.4F, .length = 0.06F, .least = 0.35F, .width = 0.5F, .widest = 0.45F, .slimness = 0.6F, .bow = 0.3F, .lift = 0.4F, .cup = 0.28F, .pile = 0.012F, .draping = 0.5F, .blades = 1U, .disorder = 3.1416F, .clumping = 1.5F, .clump = 0.35F, .variety = 0.25F, .turning = 0.3F, .mottle = 0.006F, .rib = 0.04F, .veins = 7.0F, .crease = 0.0003F, .seed = 2U
+    .kinds = {{.body = {.color = {0.3F, 0.15F, 0.075F}, .roughness = 0.75F, .ior = 1.45F}, .share = 0.14F}, {.body = {.color = {0.42F, 0.28F, 0.17F}, .roughness = 0.78F, .ior = 1.45F}, .share = 0.14F}, {.body = {.color = {0.13F, 0.06F, 0.03F}, .roughness = 0.8F, .ior = 1.45F}, .share = 0.14F}},
+    .share = 0.14F, .length = 0.05F, .least = 0.35F, .width = 0.5F, .widest = 0.45F, .slimness = 0.6F, .bow = 0.3F, .lift = 0.4F, .cup = 0.28F, .pile = 0.012F, .draping = 0.15F, .blades = 1U, .disorder = 3.1416F, .clumping = 1.5F, .clump = 0.35F, .variety = 0.25F, .turning = 0.3F, .mottle = 0.006F, .rib = 0.04F, .veins = 7.0F, .crease = 0.0003F, .seed = 2U
 };
 PRESET material_litter material_litter_seedlings = {
-    .kinds = {{.body = {.color = {0.15F, 0.3F, 0.025F}, .roughness = 0.45F, .ior = 1.45F}, .share = 0.6F}, {.body = {.color = {0.055F, 0.16F, 0.03F}, .roughness = 0.45F, .ior = 1.45F}, .share = 0.3F}, {.body = {.color = {0.4F, 0.4F, 0.06F}, .roughness = 0.55F, .ior = 1.45F}, .share = 0.1F}},
-    .share = 0.9F, .length = 0.013F, .least = 0.5F, .width = 0.62F, .widest = 0.6F, .slimness = 0.55F, .bow = 0.1F, .lift = 0.7F, .cup = 0.12F, .pile = 0.008F, .draping = 0.8F, .blades = 5U, .disorder = 3.1416F, .clumping = 2.0F, .clump = 0.18F, .variety = 0.2F, .turning = 0.2F, .mottle = 0.003F, .rib = 0.06F, .veins = 5.0F, .crease = 0.0001F, .seed = 3U
+    .kinds = {{.body = {.color = {0.15F, 0.3F, 0.025F}, .roughness = 0.45F, .ior = 1.45F}, .share = 0.4F}, {.body = {.color = {0.055F, 0.16F, 0.03F}, .roughness = 0.45F, .ior = 1.45F}, .share = 0.4F}, {.body = {.color = {0.4F, 0.4F, 0.06F}, .roughness = 0.55F, .ior = 1.45F}, .share = 0.4F}},
+    .share = 0.4F, .length = 0.012F, .least = 0.5F, .width = 0.62F, .widest = 0.6F, .slimness = 0.55F, .bow = 0.1F, .lift = 0.7F, .cup = 0.12F, .pile = 0.008F, .draping = 0.3F, .blades = 5U, .disorder = 3.1416F, .clumping = 2.0F, .clump = 0.4F, .variety = 0.2F, .turning = 0.2F, .mottle = 0.003F, .rib = 0.06F, .veins = 5.0F, .crease = 0.0001F, .seed = 3U
 };
 
 // --- [STEMS]
 
 PRESET material_litter material_litter_twigs = {
-    .kinds = {{.body = {.color = {0.3F, 0.215F, 0.14F}, .roughness = 0.85F, .ior = 1.5F}, .share = 0.5F}, {.body = {.color = {0.15F, 0.1F, 0.07F}, .roughness = 0.9F, .ior = 1.5F}, .share = 0.35F}, {.body = {.color = {0.42F, 0.36F, 0.28F}, .roughness = 0.85F, .ior = 1.5F}, .share = 0.15F}},
-    .share = 0.06F, .length = 0.22F, .least = 0.15F, .width = 0.035F, .widest = 0.35F, .slimness = 0.12F, .bow = 0.3F, .lift = 0.08F, .cup = -0.5F, .pile = 0.008F, .draping = 0.35F, .blades = 1U, .disorder = 3.1416F, .variety = 0.3F, .turning = 0.4F, .mottle = 0.012F, .seed = 4U
+    .kinds = {{.body = {.color = {0.3F, 0.215F, 0.14F}, .roughness = 0.85F, .ior = 1.5F}, .share = 0.05F}, {.body = {.color = {0.15F, 0.1F, 0.07F}, .roughness = 0.9F, .ior = 1.5F}, .share = 0.05F}, {.body = {.color = {0.42F, 0.36F, 0.28F}, .roughness = 0.85F, .ior = 1.5F}, .share = 0.05F}},
+    .share = 0.05F, .length = 0.22F, .least = 0.15F, .width = 0.035F, .widest = 0.35F, .slimness = 0.12F, .bow = 0.3F, .lift = 0.08F, .cup = -0.5F, .pile = 0.008F, .draping = 0.2F, .blades = 1U, .disorder = 3.1416F, .variety = 0.3F, .turning = 0.4F, .mottle = 0.012F, .seed = 4U
 };
 PRESET material_litter material_litter_needles = {
     .kinds = {{.body = {.color = {0.27F, 0.135F, 0.055F}, .roughness = 0.6F, .ior = 1.45F}, .share = 0.6F}, {.body = {.color = {0.42F, 0.29F, 0.15F}, .roughness = 0.65F, .ior = 1.45F}, .share = 0.25F}, {.body = {.color = {0.11F, 0.05F, 0.025F}, .roughness = 0.7F, .ior = 1.45F}, .share = 0.15F}},
-    .share = 0.45F, .length = 0.06F, .least = 0.6F, .width = 0.022F, .widest = 0.3F, .slimness = 0.15F, .bow = 0.18F, .lift = 0.12F, .cup = -0.4F, .pile = 0.006F, .draping = 0.4F, .blades = 1U, .disorder = 3.1416F, .clumping = 1.0F, .clump = 0.25F, .variety = 0.25F, .seed = 5U
+    .share = 0.45F, .length = 0.06F, .least = 0.6F, .width = 0.022F, .widest = 0.3F, .slimness = 0.15F, .bow = 0.18F, .lift = 0.12F, .cup = -0.4F, .pile = 0.006F, .draping = 0.2F, .blades = 1U, .disorder = 3.1416F, .clumping = 1.0F, .clump = 0.25F, .variety = 0.25F, .seed = 5U
 };
 PRESET material_litter material_litter_straw = {
-    .kinds = {{.body = {.color = {0.5F, 0.36F, 0.17F}, .roughness = 0.6F, .ior = 1.45F}, .share = 0.65F}, {.body = {.color = {0.26F, 0.16F, 0.075F}, .roughness = 0.7F, .ior = 1.45F}, .share = 0.35F}},
-    .share = 0.3F, .length = 0.09F, .least = 0.3F, .width = 0.024F, .widest = 0.3F, .slimness = 0.3F, .bow = 0.3F, .lift = 0.15F, .cup = -0.2F, .pile = 0.005F, .draping = 0.6F, .blades = 1U, .disorder = 3.1416F, .clumping = 1.2F, .clump = 0.3F, .variety = 0.3F, .turning = 0.2F, .mottle = 0.02F, .seed = 6U
+    .kinds = {{.body = {.color = {0.5F, 0.36F, 0.17F}, .roughness = 0.6F, .ior = 1.45F}, .share = 0.2F}, {.body = {.color = {0.26F, 0.16F, 0.075F}, .roughness = 0.7F, .ior = 1.45F}, .share = 0.2F}},
+    .share = 0.2F, .length = 0.09F, .least = 0.3F, .width = 0.024F, .widest = 0.3F, .slimness = 0.3F, .bow = 0.3F, .lift = 0.15F, .cup = -0.2F, .pile = 0.005F, .draping = 0.2F, .blades = 1U, .disorder = 3.1416F, .clumping = 1.2F, .clump = 0.3F, .variety = 0.3F, .turning = 0.2F, .mottle = 0.02F, .seed = 6U
 };
 
 // --- [PLANTS]
 
 PRESET material_litter material_litter_grass = {
-    .kinds = {{.body = {.color = {0.11F, 0.2F, 0.028F}, .roughness = 0.45F, .ior = 1.45F}, .share = 0.55F}, {.body = {.color = {0.055F, 0.12F, 0.022F}, .roughness = 0.45F, .ior = 1.45F}, .share = 0.3F}, {.body = {.color = {0.3F, 0.29F, 0.07F}, .roughness = 0.55F, .ior = 1.45F}, .share = 0.15F}},
-    .share = 2.4F, .length = 0.035F, .least = 0.4F, .width = 0.11F, .widest = 0.25F, .slimness = 0.45F, .bow = 0.4F, .lift = 0.9F, .cup = 0.15F, .pile = 0.012F, .draping = 0.8F, .blades = 9U, .disorder = 3.1416F, .clumping = 0.8F, .clump = 0.12F, .variety = 0.25F, .turning = 0.25F, .mottle = 0.01F, .rib = 0.1F, .crease = 0.0001F, .seed = 7U
+    .kinds = {{.body = {.color = {0.11F, 0.2F, 0.028F}, .roughness = 0.45F, .ior = 1.45F}, .share = 1.0F}, {.body = {.color = {0.055F, 0.12F, 0.022F}, .roughness = 0.45F, .ior = 1.45F}, .share = 1.0F}, {.body = {.color = {0.3F, 0.29F, 0.07F}, .roughness = 0.55F, .ior = 1.45F}, .share = 1.0F}},
+    .share = 3.0F, .length = 0.04F, .least = 0.4F, .width = 0.08F, .widest = 0.25F, .slimness = 0.45F, .bow = 0.7F, .lift = 0.9F, .cup = 0.15F, .pile = 0.012F, .draping = 0.3F, .blades = 16U, .disorder = 3.1416F, .clumping = 0.8F, .clump = 0.12F, .variety = 0.25F, .turning = 0.25F, .mottle = 0.01F, .rib = 0.1F, .crease = 0.0001F, .seed = 7U
 };
 PRESET material_litter material_litter_moss_shoots = {
     .kinds = {{.body = {.color = {0.11F, 0.18F, 0.02F}, .roughness = 0.7F, .ior = 1.45F}, .share = 0.55F}, {.body = {.color = {0.045F, 0.085F, 0.012F}, .roughness = 0.75F, .ior = 1.45F}, .share = 0.3F}, {.body = {.color = {0.24F, 0.25F, 0.04F}, .roughness = 0.75F, .ior = 1.45F}, .share = 0.15F}},
-    .share = 3.0F, .length = 0.0045F, .least = 0.5F, .width = 0.24F, .widest = 0.3F, .slimness = 0.6F, .bow = 0.2F, .lift = 0.8F, .cup = 0.15F, .pile = 0.004F, .draping = 0.9F, .blades = 7U, .disorder = 3.1416F, .clumping = 0.8F, .clump = 0.05F, .variety = 0.25F, .turning = 0.2F, .mottle = 0.002F, .seed = 8U
+    .share = 3.0F, .length = 0.0045F, .least = 0.5F, .width = 0.2F, .widest = 0.3F, .slimness = 0.6F, .bow = 0.2F, .lift = 0.8F, .cup = 0.15F, .pile = 0.004F, .draping = 0.6F, .blades = 11U, .disorder = 3.1416F, .clumping = 0.8F, .clump = 0.05F, .variety = 0.25F, .turning = 0.2F, .mottle = 0.002F, .seed = 8U
 };
 PRESET material_litter material_litter_reindeer_lichen = {
-    .kinds = {{.body = {.color = {0.36F, 0.38F, 0.29F}, .roughness = 0.9F, .ior = 1.45F}, .share = 0.7F}, {.body = {.color = {0.24F, 0.255F, 0.18F}, .roughness = 0.92F, .ior = 1.45F}, .share = 0.3F}},
-    .share = 2.4F, .length = 0.011F, .least = 0.4F, .width = 0.13F, .widest = 0.3F, .slimness = 0.25F, .bow = 0.6F, .lift = 0.9F, .cup = -0.4F, .pile = 0.012F, .draping = 0.8F, .blades = 9U, .disorder = 3.1416F, .clumping = 1.6F, .clump = 0.07F, .variety = 0.15F, .turning = 0.15F, .mottle = 0.004F, .seed = 9U
+    .kinds = {{.body = {.color = {0.36F, 0.38F, 0.29F}, .roughness = 0.9F, .ior = 1.45F}, .share = 1.0F}, {.body = {.color = {0.24F, 0.255F, 0.18F}, .roughness = 0.92F, .ior = 1.45F}, .share = 1.0F}},
+    .share = 3.0F, .length = 0.011F, .least = 0.4F, .width = 0.09F, .widest = 0.3F, .slimness = 0.25F, .bow = 1.0F, .lift = 0.9F, .cup = -0.4F, .pile = 0.012F, .draping = 0.4F, .blades = 20U, .disorder = 3.1416F, .clumping = 1.6F, .clump = 0.07F, .variety = 0.15F, .turning = 0.15F, .mottle = 0.004F, .seed = 9U
 };

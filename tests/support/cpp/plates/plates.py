@@ -22,10 +22,10 @@ class Step(ctypes.Structure):
     _fields_ = [("form", ctypes.c_void_p), ("record", ctypes.c_void_p)]
 
 
-def rows_of(library: ctypes.CDLL, chain: str, extent: float, side: int, origin: tuple[float, float] = (0.0, 0.0)) -> numpy.ndarray:
+def rows_of(library: ctypes.CDLL, chain: str, extent: float, side: int, origin: tuple[float, float] = (0.0, 0.0), records: list[str] | None = None) -> numpy.ndarray:
     pairs = [part.split("/") for part in chain.split("+")]
     address = lambda name: ctypes.addressof(ctypes.c_char.in_dll(library, name))
-    steps = (Step * len(pairs))(*(Step(ctypes.cast(getattr(library, f"formed_{stage}"), ctypes.c_void_p).value, address(f"{stage}_{preset}")) for stage, preset in pairs))
+    steps = (Step * len(pairs))(*(Step(ctypes.cast(getattr(library, f"formed_{stage}"), ctypes.c_void_p).value, address(record)) for (stage, _), record in zip(pairs, records or [f"{stage}_{preset}" for stage, preset in pairs], strict=True)))
     held = numpy.empty((ROWS, side, side, 4), numpy.float32)
     corner = (ctypes.c_float * 2)(*origin)
     size = ctypes.c_uint.in_dll(library, "plate_state_size").value
@@ -74,9 +74,9 @@ def main(jobs: Path) -> None:
     channels = json.loads((BUILT / "channels.json").read_text())["channels"]
     ready, refused = [], []
     for subject in json.loads(jobs.read_text()):
-        name, chain, extent, close, side = subject["name"], subject["chain"], subject["size"], subject["close"], subject.get("side", 1024)
+        name, chain, extent, close, side = subject["name"], subject["chain"], subject["size"], subject["close"], subject.get("side", 1024 if subject.get("planes") else 768)
         try:
-            planes = {view: rows_of(library, chain, width, side, origin) for view, width, origin in (("whole", extent, (0.0, 0.0)), ("close", close, (0.31 * extent, 0.37 * extent)))}
+            planes = {view: rows_of(library, chain, width, side, origin, subject.get("records")) for view, width, origin in (("whole", extent, (0.0, 0.0)), ("close", close, (0.31 * extent, 0.37 * extent)))}
         except (AttributeError, ValueError) as error:
             refused.append(name)
             print(f"{name}: MISSING {str(error).rsplit(':', 1)[-1].strip()}", flush=True)

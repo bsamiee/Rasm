@@ -2,7 +2,6 @@
 
 #include "../../shading/hash.h"
 #include "../../shading/noise.h"
-#include "film_stocks.h"
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 #include "emulsions.h"
@@ -126,6 +125,7 @@ PRESET Film_burn film_burn_stuck_frame = {.heat = 1.5F, .beam = 3000.0F, .uneven
 
 #ifdef __METAL_VERSION__
 
+#include "film_stocks.h"
 #include "../../shading/color.h"
 #include "../../shading/fields.h"
 #include "../../shading/gradient_noise.h"

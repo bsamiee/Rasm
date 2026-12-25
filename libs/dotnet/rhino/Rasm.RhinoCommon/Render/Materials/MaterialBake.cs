@@ -20,6 +20,7 @@ using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -28,7 +29,14 @@ namespace Rasm.RhinoCommon.Render.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum MaterialDetail { Moving = 512, Resting = 2_048 }
+[SmartEnum]
+public sealed partial class MaterialDetail {
+    public static readonly MaterialDetail Moving = new(texels: 512, kept: 8);
+    public static readonly MaterialDetail Resting = new(texels: 2_048, kept: 256);
+
+    public int Texels { get; }
+    internal int Kept { get; }
+}
 
 public sealed record MaterialSlot(TextureType Role, ImmutableArray<float> Level, bool Varies);
 
@@ -44,8 +52,7 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Wid
         TextureType.PBR_Alpha, TextureType.Opacity, TextureType.PBR_OpacityIor, TextureType.PBR_OpacityRoughness, TextureType.Bump,
     ];
 
-    private static readonly ICache<string, Task<Fin<MaterialBake>>> s_resting = new ConcurrentLruBuilder<string, Task<Fin<MaterialBake>>>().WithCapacity(256).WithAtomicGetOrAdd().Build();
-    private static readonly ICache<string, Task<Fin<MaterialBake>>> s_moving = Shadowed(8);
+    private static readonly FrozenDictionary<MaterialDetail, ICache<string, Task<Fin<MaterialBake>>>> s_bakes = MaterialDetail.Items.ToFrozenDictionary(static detail => detail, Cache);
 
     [JsonIgnore] public string Folder { get; init; } = "";
 
@@ -55,20 +62,18 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Wid
         => UnitsNet.Length.FromMeters(Quantities.Exact(design.Steps.Map(static step => step.Stage.Width).Fold(0f, float.Max) switch { > 0f and var width => width, _ => 1d }));
 
     public static IO<MaterialBake> Of(MaterialDesign design, MaterialDetail detail)
-        => IO.lift(() => Started(design, detail)).Bind(static baking => Session.Waited(token => baking.WaitAsync(token))).Bind(static baked => IO.lift(baked));
+        => IO.lift(() => StartAsync(design, detail)).Bind(static baking => Session.Waited(token => baking.WaitAsync(token))).Bind(static baked => IO.lift(baked));
 
-    internal static Task<Fin<MaterialBake>> Started(MaterialDesign design, MaterialDetail detail)
-        => Cache(detail).GetOrAdd(design.To(), static (_, held) => Session.StartAsync(Kept(held.design, held.detail)), (design, detail));
+    internal static Task<Fin<MaterialBake>> StartAsync(MaterialDesign design, MaterialDetail detail)
+        => s_bakes[detail].GetOrAdd(design.To(), static (_, held) => Session.StartAsync(Kept(held.design, held.detail)), (design, detail));
 
     internal static Option<MaterialBake> Finished(MaterialDesign design, MaterialDetail detail)
-        => Cache(detail).TryGet(design.To(), out Task<Fin<MaterialBake>>? baking) && baking.IsCompletedSuccessfully ? baking.Result.ToOption() : None;
+        => s_bakes[detail].TryGet(design.To(), out Task<Fin<MaterialBake>>? baking) && baking is { IsCompletedSuccessfully: true, Result: var baked } ? baked.ToOption() : None;
 
-    private static ICache<string, Task<Fin<MaterialBake>>> Cache(MaterialDetail detail) => detail is MaterialDetail.Moving ? s_moving : s_resting;
-
-    private static ICache<string, Task<Fin<MaterialBake>>> Shadowed(int capacity) {
-        ICache<string, Task<Fin<MaterialBake>>> cache = new ConcurrentLruBuilder<string, Task<Fin<MaterialBake>>>().WithCapacity(capacity).WithAtomicGetOrAdd().Build();
+    private static ICache<string, Task<Fin<MaterialBake>>> Cache(MaterialDetail detail) {
+        ICache<string, Task<Fin<MaterialBake>>> cache = new ConcurrentLruBuilder<string, Task<Fin<MaterialBake>>>().WithCapacity(detail.Kept).WithAtomicGetOrAdd().Build();
         _ = Optional(cache.Events.Value).Iter(static events => events.ItemRemoved += static (_, removed) =>
-            ignore(removed.Value.ContinueWith(static ended => ended.Result.Iter(static bake => ignore(Session.Run(bake.Unshadowed))), CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default)));
+            ignore(removed.Value?.ContinueWith(static ended => ended.Result.Iter(static bake => ignore(Session.Run(bake.Unshadowed))), CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default)));
         return cache;
     }
 
@@ -84,11 +89,11 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Wid
     private static IO<MaterialBake> Formed(MaterialDesign design, MaterialDetail detail, string folder)
         => from library in MaterialLibrary.Default
            let span = Span(design)
-           from maps in library.Baked(design, Some(span), (int)detail)
+           from maps in library.Baked(design, Some(span), detail.Texels)
            let relief = Relieved(maps)
            from slots in s_roles.MapM(role => Slotted(maps, role, relief, Path.Join(folder, Named(role)), detail))
            let bake = new MaterialBake([.. slots], span.Meters.ToDouble(), relief.Meters.ToDouble()) { Folder = folder }
-           from stored in when(detail is MaterialDetail.Resting,
+           from stored in when(detail == MaterialDetail.Resting,
                IO.lift(FilePath.From(Path.Join(folder, Manifest)))
                    .Bind(file => FilePublication.Write(file, stream => IO.lift(() => JsonSerializer.Serialize(stream, bake)), durability: Durability.Atomic))
                >> bake.Unshadowed).As()
@@ -97,15 +102,16 @@ public sealed record MaterialBake(ImmutableArray<MaterialSlot> Slots, double Wid
     private static IO<MaterialSlot> Slotted(MaterialMaps maps, TextureType role, UnitsNet.Length relief, string path, MaterialDetail detail)
         => from pixels in IO.lift(() => MaterialTexture.Evaluated(maps, role, relief, whiteLuminance: Brightest(maps)))
            let slot = new MaterialSlot(role, Mean(pixels), Varied(pixels))
-           from published in when(slot.Varies, detail switch {
-               MaterialDetail.Moving => (from stream in use(static () => new MemoryStream())
-                                         from written in new ImageFile.Raster(pixels, Alpha: false, new RasterCodec.Png(Wide: false)).Write(FileMetadata.Empty, stream)
-                                         from bitmap in use(() => new Bitmap(stream))
-                                         from shadowed in Calls.Accepted(() => TextureCache.Set(path, bitmap)).OnMainThread
-                                         select unit).Bracket(),
-               _ => IO.lift(FilePath.From(path)).Bind(file => FilePublication.Write(file, stream =>
-                   new ImageFile.Raster(pixels, Alpha: false, new RasterCodec.Png(Wide: true)).Write(FileMetadata.Empty, stream), durability: Durability.Atomic)),
-           }).As()
+           from published in when(slot.Varies, detail.Switch(
+               (pixels, path),
+               moving: static held => (
+                   from stream in use(static () => new MemoryStream())
+                   from written in new ImageFile.Raster(held.pixels, Alpha: false, new RasterCodec.Png(Wide: false)).Write(FileMetadata.Empty, stream)
+                   from bitmap in use(() => new Bitmap(stream))
+                   from shadowed in Calls.Accepted(() => TextureCache.Set(held.path, bitmap)).OnMainThread
+                   select unit).Bracket(),
+               resting: static held => IO.lift(FilePath.From(held.path)).Bind(file => FilePublication.Write(file, stream =>
+                   new ImageFile.Raster(held.pixels, Alpha: false, new RasterCodec.Png(Wide: true)).Write(FileMetadata.Empty, stream), durability: Durability.Atomic)))).As()
            select slot;
 
     private IO<Unit> Unshadowed => MainLoop.Post(IO.lift(() => Files.Iter(static file => ignore(TextureCache.Remove(file.To())))));

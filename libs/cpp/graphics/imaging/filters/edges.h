@@ -5,6 +5,10 @@
 #include "../../shading/varying.h"
 #include "../color/keying.h"
 
+#ifdef __METAL_VERSION__
+#include "../../shading/hash.h"
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { line_profile_taps = 64, line_trace_taps = 32 };

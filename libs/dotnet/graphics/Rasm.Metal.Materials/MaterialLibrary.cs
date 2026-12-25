@@ -60,7 +60,7 @@ public sealed unsafe class MaterialLibrary : SafeHandleZeroOrMinusOneIsInvalid {
             material_status status = NativeMethods.material_library_open(
                 NativeMethods.InterfaceDigest, (void*)(nint)device.Handle, first, (nuint)sources.Length, folder, &made, error);
             return (status, (nint)made);
-        }, null, device.Name).Map(made => new MaterialLibrary((material_library*)made, device));
+        }, library: null, device.Name).Map(made => new MaterialLibrary((material_library*)made, device));
     }
 
     private static UnmanagedMemoryStream Embedded() {
@@ -108,7 +108,7 @@ public sealed unsafe class MaterialLibrary : SafeHandleZeroOrMinusOneIsInvalid {
 
     private static Option<Error> Cause(material_error* error) => error is null ? None : Some(Error.New(Text(NativeMethods.material_error_message_read(error))));
 
-    internal static string Text(sbyte* text) => Marshal.PtrToStringUTF8((nint)text) ?? "";
+    internal static string Text(sbyte* text) => Encoding.UTF8.GetString(MemoryMarshal.CreateReadOnlySpanFromNullTerminated((byte*)text));
 
     internal static ReadOnlySpan<material_node> Nodes(material_graph* graph) => new(graph->nodes, (int)graph->count);
 
@@ -133,7 +133,7 @@ public sealed unsafe class MaterialLibrary : SafeHandleZeroOrMinusOneIsInvalid {
             from program in use(MaterialProgram.Compiled(this, encoder.Textures, material))
             from target in use(IO.lift(() => encoder.Textures.Mapped(MaterialProgram.Shape(extent, 4))))
             from drawn in program.Pictured(target.Texture, sheet)
-            select MaterialProgram.Read(target.Texture, extent, 4, new PixelContent.Colors(AlphaConvention.Associated, ColorMetadata.LinearSrgb.Encoding), None)).Bracket();
+            select MaterialProgram.Read(target.Texture, extent, 4, new PixelContent.Colors(AlphaConvention.Associated, ColorMetadata.LinearSrgb.Encoding))).Bracket();
 
     // --- [USAGE]
 

@@ -4,12 +4,15 @@ using System.Text.Json.Nodes;
 using Rasm.Imaging;
 using Rasm.Imaging.Materials;
 using Rasm.Metal.Materials;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -24,21 +27,24 @@ namespace Rasm.RhinoCommon.Render.Materials;
 public sealed class MetalMaterial : DefinedMaterial<MetalMaterial, MaterialDesign>, IDefined<ContentDefinition<MaterialDesign>> {
     private const string Design = "design";
 
+    private static readonly Atom<Option<TimeProvider>> s_clock = Atom(Option<TimeProvider>.None);
+
     private readonly Atom<Option<MaterialBake>> _shown = Atom(Option<MaterialBake>.None);
 
     public MetalMaterial() => DefaultPreviewGeometryType = PreviewGeometryType.Plane;
 
     public static ContentDefinition<MaterialDesign> Definition { get; } = new(
         "Formed Material", "A surface made in the order it is built and weathered, to scale in every unit",
-        new IconResource.Embedded(typeof(MetalMaterial).Assembly, "material.svg"), Initial) {
+        new IconResource.Embedded(typeof(MetalMaterial).Assembly, "material.svg"),
+        toSeq(MaterialListing.Current.Stages).Find(static stage => stage.Role is material_role.substance && !stage.Presets.IsEmpty)
+            .ToFin(Fault.Of(ImagingReason.Missing, material_role.substance)).Bind(static stage => Varied(stage, stage.Presets[0])).ThrowIfFail()) {
         Fields = [ContentField.Whole<MaterialDesign, string>(Design)],
-        Form = [Seq(MaterialForm.Steps).In(TimeProvider.System, ContentDefinition<MaterialDesign>.Selected)],
+        Form = [static scope => IO.lift(static () => s_clock.Value.ToFin(Fault.Of(RhinoReason.Missing, typeof(TimeProvider))))
+            .Bind(clock => Seq(MaterialForm.Steps).In(clock, ContentDefinition.Selected<MaterialDesign>)(scope))],
         Embedded = Some<Func<MaterialDesign, IO<Seq<string>>>>(static design => MaterialBake.Of(design, MaterialDetail.Resting).Map(static bake => bake.Files.Map(static file => file.To()).Strict())),
     };
 
-    private static MaterialDesign Initial
-        => toSeq(MaterialListing.Current.Stages).Find(static stage => stage.Role is material_role.substance && !stage.Presets.IsEmpty)
-            .ToFin(Fault.Of(ImagingReason.Missing, material_role.substance)).Bind(static stage => Varied(stage, stage.Presets[0])).ThrowIfFail();
+    public static Registration Registered(TimeProvider clock) => new Registration.Scan(typeof(MetalMaterial), s_clock.SwapIO(_ => Some(clock)).Map(unit), Scanner.Contents);
 
     // --- [DESIGNS]
 
@@ -99,7 +105,8 @@ public sealed class MetalMaterial : DefinedMaterial<MetalMaterial, MaterialDesig
     public override object? GetParameter(string parameterName)
         => (from held in Binding.State.Control(parameterName)
             from lanes in Binding.State.Lanes(held.Step, held.Parameter)
-            select Read(held.Parameter, lanes)).IfNone(() => base.GetParameter(parameterName)!);
+            from shown in Read(held.Parameter, lanes)
+            select shown).IfNone(() => base.GetParameter(parameterName)!);
 
     public override bool SetParameter(string parameterName, object value)
         => Binding.State.Control(parameterName).Match(
@@ -108,11 +115,11 @@ public sealed class MetalMaterial : DefinedMaterial<MetalMaterial, MaterialDesig
                 .Match(Succ: next => base.SetParameter(Design, next.To()), Fail: static _ => false),
             None: () => base.SetParameter(parameterName, value));
 
-    private static object Read(MaterialParameter parameter, Arr<double> lanes)
+    private static Option<object> Read(MaterialParameter parameter, Arr<double> lanes)
         => (parameter, lanes) switch {
-            ({ Color: true }, _) => new Unicolour(ColourSpace.RgbLinear, lanes[0], lanes[1], lanes[2]).Rgb is var color
+            ( { Color: true }, _) => new Unicolour(ColourSpace.RgbLinear, lanes[0], lanes[1], lanes[2]).Rgb is var color
                 ? new Color4f((float)color.R, (float)color.G, (float)color.B, lanes.Count > 3 ? (float)lanes[3] : 1f) : default,
-            ({ Cases.IsEmpty: false }, _) => toSeq(parameter.Cases).Find(held => held.Value == lanes[0]).Map(held => parameter.Named(held)).IfNone(""),
+            ( { Cases.IsEmpty: false }, _) => toSeq(parameter.Cases).Find(held => held.Value == lanes[0]).Map<object>(held => parameter.Named(held)),
             (_, { Count: 1 }) => lanes[0],
             (_, { Count: 2 }) => new Vector2d(lanes[0], lanes[1]),
             (_, { Count: 3 }) => new Vector3d(lanes[0], lanes[1], lanes[2]),

@@ -4,6 +4,8 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <concepts>
+#include <cstdint>
 #include <limits>
 #include <ranges>
 #include <utility>
@@ -17,11 +19,16 @@ namespace {
 template <typename Visitor>
 auto typed(const Scalar scalar, const Visitor visitor) {
     switch (scalar) {
-    case Scalar::float32: return visitor(float{});
-    case Scalar::uint32: return visitor(std::uint32_t{});
-    case Scalar::int32: return visitor(std::int32_t{});
-    case Scalar::uint16: return visitor(std::uint16_t{});
-    case Scalar::uint8: return visitor(std::uint8_t{});
+    case Scalar::float32:
+        return visitor(float{});
+    case Scalar::uint32:
+        return visitor(std::uint32_t{});
+    case Scalar::int32:
+        return visitor(std::int32_t{});
+    case Scalar::uint16:
+        return visitor(std::uint16_t{});
+    case Scalar::uint8:
+        return visitor(std::uint8_t{});
     }
     std::unreachable();
 }
@@ -35,6 +42,13 @@ auto stored(std::vector<std::byte> record, const Control& control, const std::ra
     return record;
 }
 
+auto beside(const Control& control, const float) -> std::vector<double> {
+    const auto next = [](const double at, const float toward) static { return static_cast<double>(std::nextafter(static_cast<float>(at), toward)); };
+    return {next(control.least, -HUGE_VALF), next(control.most, HUGE_VALF), -control.most, 0.0, static_cast<double>(std::numeric_limits<float>::denorm_min()), -HUGE_VAL, HUGE_VAL, std::nan("")};
+}
+
+auto beside(const Control& control, const std::integral auto) -> std::vector<double> { return {control.least - 1.0, control.most + 1.0, 0.0, static_cast<double>(std::bit_cast<std::uint32_t>(0.6F))}; }
+
 }
 
 // --- [VALUES]
@@ -42,20 +56,12 @@ auto stored(std::vector<std::byte> record, const Control& control, const std::ra
 auto within(const Control& control) -> std::vector<double> { return {control.least, control.most}; }
 
 auto outside(const Control& control) -> std::vector<double> {
-    return typed(control.scalar, [&]<typename T>(T) {
-        using Limits = std::numeric_limits<T>;
-        const std::array ends{static_cast<double>(Limits::lowest()), static_cast<double>(Limits::max())};
-        const auto near = [&] {
-            if constexpr (std::floating_point<T>) {
-                const auto next = [](const double at, const float toward) { return static_cast<double>(std::nextafter(static_cast<float>(at), toward)); };
-                return std::vector{next(control.least, -HUGE_VALF), next(control.most, HUGE_VALF), -control.most, 0.0, static_cast<double>(Limits::denorm_min()), -HUGE_VAL, HUGE_VAL, std::nan("")};
-            } else {
-                return std::vector{control.least - 1.0, control.most + 1.0, 0.0, static_cast<double>(std::bit_cast<std::uint32_t>(0.6F))};
-            }
-        }();
-        return std::views::join(std::array{std::vector(ends.begin(), ends.end()), near})
-             | std::views::filter([&](const double value) { return !(value >= control.least && value <= control.most) && (std::floating_point<T> || (value >= ends[0] && value <= ends[1])); })
-             | std::ranges::to<std::vector>();
+    return typed(control.scalar, [&]<typename T>(const T scalar) {
+        constexpr auto lowest = static_cast<double>(std::numeric_limits<T>::lowest());
+        constexpr auto highest = static_cast<double>(std::numeric_limits<T>::max());
+        return std::views::join(std::array{std::vector{lowest, highest}, beside(control, scalar)})
+               | std::views::filter([&](const double value) { return !(value >= control.least && value <= control.most) && (std::floating_point<T> || (value >= lowest && value <= highest)); })
+               | std::ranges::to<std::vector>();
     });
 }
 
@@ -82,14 +88,13 @@ auto Outlier::excess() const -> double { return std::isfinite(value) ? std::max(
 
 auto outliers(const std::span<const float> lanes, const std::span<const Property> properties) -> std::vector<Outlier> {
     constexpr double half_step = 0x1p-11;
-    return properties
-         | std::views::transform([&](const Property& property) {
-               const auto held = lanes.subspan(property.first, property.lanes)
-                               | std::views::transform([&](const float value) { return Outlier{std::string{property.name}, static_cast<double>(value), property.least, property.most}; });
-               return std::ranges::max(held, {}, &Outlier::excess);
-           })
-         | std::views::filter([](const Outlier& worst) static { return worst.excess() > half_step * std::max(std::abs(worst.least), std::abs(worst.most)); })
-         | std::ranges::to<std::vector>();
+    return properties | std::views::transform([&](const Property& property) {
+        const auto held = lanes.subspan(property.first, property.lanes)
+                          | std::views::transform([&](const float value) { return Outlier{std::string{property.name}, static_cast<double>(value), property.least, property.most}; });
+        return std::ranges::max(held, {}, &Outlier::excess);
+    }) | std::views::filter([](const Outlier& worst) static {
+        return worst.excess() > half_step * std::max(std::abs(worst.least), std::abs(worst.most));
+    }) | std::ranges::to<std::vector>();
 }
 
 }

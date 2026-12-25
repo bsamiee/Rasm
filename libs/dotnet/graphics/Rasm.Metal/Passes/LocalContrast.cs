@@ -21,7 +21,7 @@ internal static class LocalContrast {
         int references = int.Max(2, (int)float.Ceiling((filter.Range.High - filter.Range.Low) / filter.Edge) + 1);
         int pairs = (references + 1) / 2;
         int levels = int.Max(2, int.Min(BitOperations.Log2((uint)target.Extent.ShortSide) - 1, int.Max(filter.Gains.Count - 1, 2 + BitOperations.Log2((uint)target.Extent.ShortSide) / 2)));
-        int veil = filter.Haze.Map(haze => int.Clamp((int)double.Round(double.Log2(target.Extent.ShortSide * haze.VeilShare)), 1, levels)).IfNone(1);
+        int veil = filter.Haze.Map(haze => int.Clamp((int)double.Round(double.Log2(target.Extent.ShortSide * haze.VeilShare), MidpointRounding.ToEven), 1, levels)).IfNone(1);
         bool measured = filter.Haze.Exists(static haze => haze.Veil.IsNone);
         bool shaped = filter.Contrast != Vector2.One || filter.Lift != Vector2.Zero || filter.Gains.Exists(static gain => gain is not 0f);
         Local_tone record = new() {

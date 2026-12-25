@@ -21,7 +21,7 @@ public readonly record struct MaterialPlane(material_property Property, IMTLText
 public readonly union MaterialSource(MaterialSurface, MaterialDesign);
 
 public sealed record MaterialAtlas(IMTLTexture Positions, Option<IMTLTexture> Charts = default) {
-    public float Gutter { get; init; } = 8f;
+    public uint Gutter { get; init; } = 8u;
 }
 
 public sealed record MaterialGiven {
@@ -63,13 +63,6 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
 
     private delegate material_status BakeCall(material_program* program, material_bake* bake, material_error** error);
 
-    private readonly struct Padded(nint pixels, nint donors) : IAction {
-        public void Invoke(int i) {
-            uint donor = ((uint*)donors)[i];
-            ((Vector4*)pixels)[i] = ((Vector4*)pixels)[donor is uint.MaxValue ? i : (int)donor];
-        }
-    }
-
     private readonly HashMap<PixelFrame, TextureLease> _images;
     private bool _disposing;
 
@@ -92,18 +85,15 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
 
     public static IO<MaterialProgram> Compiled(MaterialLibrary library, TexturePool textures, MaterialSource material, Func<string, IO<PixelFrame>>? opened = null)
         => material switch {
-            MaterialSurface surface => from surfaces in IO.lift(() => surface.Ordered)
-                                       from program in Lent(textures, surfaces.Bind(static node => node.Varying).Choose(static control => control.Image), images => Created(library, surfaces, surface.Formed, images))
-                                       select program,
-            MaterialDesign design => from pictures in design.Images.MapM(opened ?? (static path => ImageFile.Read(path)))
-                                     from program in Lent(textures, pictures, images => Created(library, design, pictures.Map(picture => images[picture].Texture).Strict(), images))
-                                     select program,
+            MaterialSurface surface => IO.lift(() => surface.Ordered).Bind(surfaces => Lent(
+                textures, surfaces.Bind(static node => node.Varying).Choose(static control => control.Image), images => Created(library, surfaces, surface.Formed, images))),
+            MaterialDesign design => design.Images.MapM(opened ?? (static path => ImageFile.Read(path))).Bind(pictures => Lent(
+                textures, pictures, images => Created(library, design, pictures.Choose(picture => images.Find(picture)).Map(static lease => lease.Texture).Strict(), images))),
         };
 
     private static IO<MaterialProgram> Lent(TexturePool textures, Seq<PixelFrame> pictures, Func<HashMap<PixelFrame, TextureLease>, Fin<MaterialProgram>> create)
-        => (from images in pictures.Distinct().Strict().MapM(image => use(IO.lift(() => Leased(textures, image))).Map(lease => (image, lease)))
-            from created in IO.lift(() => create(toHashMap(images)))
-            select created).BracketFail();
+        => pictures.Distinct().Strict().MapM(image => use(IO.lift(() => Leased(textures, image))).Map(lease => (image, lease)))
+            .Bind(images => IO.lift(() => create(toHashMap(images)))).BracketFail();
 
     private static Fin<TextureLease> Leased(TexturePool textures, PixelFrame image)
         => image.Content.Encoding.Match(Some: _ => textures.Leased(image, ColorMetadata.LinearSrgb.Encoding), None: () => textures.Leased(image));
@@ -122,9 +112,9 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
 
     private static Fin<MaterialProgram> Created(MaterialLibrary library, MaterialDesign design, Seq<IMTLTexture> pictures, HashMap<PixelFrame, TextureLease> images)
         => design.Read.ToFin(Fault.Of(MetalReason.Missing, nameof(MaterialLibrary))).Bind(held => MaterialLibrary.Held(held, () => {
-            pictures.Iter((texture, index) => NativeMethods.material_design_image_set(held.Native, (nuint)index, (void*)(nint)texture.Handle));
+            pictures.ToIterable().Iter((texture, index) => NativeMethods.material_design_image_set(held.Native, (nuint)index, (void*)(nint)texture.Handle));
             Fin<MaterialProgram> made = Created(library, NativeMethods.material_design_graph_read(held.Native), design.Steps.Map(static step => step.Stage.Name), images);
-            pictures.Iter((_, index) => NativeMethods.material_design_image_set(held.Native, (nuint)index, null));
+            pictures.ToIterable().Iter((_, index) => NativeMethods.material_design_image_set(held.Native, (nuint)index, texture: null));
             return made;
         }));
 
@@ -136,7 +126,7 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
 
     private static material_node Node(Pins pins, MaterialSurface surface, HashMap<MaterialSurface, uint> numbers, HashMap<PixelFrame, TextureLease> images) {
         material_varying[] varying = surface.Varying.Map(row => row.Control with {
-            field = row.Control.field with { image = (void*)row.Image.Map(image => (nint)images[image].Texture.Handle).IfNone((nint)row.Control.field.image) },
+            field = row.Control.field with { image = (void*)row.Image.Bind(images.Find).Map(static lease => (nint)lease.Texture.Handle).IfNone((nint)row.Control.field.image) },
         }).ToArray();
         return new() {
             stage = pins.Text(surface.Stage.Name),
@@ -178,9 +168,7 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
         => (from planes in properties.Distinct().Strict().MapM(property => use(IO.lift(() => encoder.Textures.Mapped(Shape(extent, property.Channel.Lanes))))
                 .Map(lease => new MaterialPlane(property, lease.Texture)))
             from baked in Bake(baking with { Planes = planes + baking.Planes })
-            from donors in baking.Atlas.Filter(static atlas => atlas.Gutter >= 1f).Match(
-                Some: atlas => encoder.AtlasDonors(atlas.Positions, extent, atlas.Gutter).Map(Some), None: static () => IO.pure(Option<IMTLBuffer>.None))
-            from maps in IO.lift(() => Gathered(planes.Map(plane => (plane.Property, Pixels: Read(plane.Texture, extent, plane.Property.Channel.Lanes, new PixelContent.Values(), donors))).Strict()))
+            from maps in IO.lift(() => Gathered(planes.Map(plane => (plane.Property, Pixels: Read(plane.Texture, extent, plane.Property.Channel.Lanes, new PixelContent.Values()))).Strict()))
             select maps with { Span = UnitsNet.Length.FromMeters(baking.Placement.texel * extent.Width) }).Bracket();
 
     internal static TextureShape Shape(PixelExtent extent, int lanes)
@@ -196,7 +184,7 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
         static bool Even(ReadOnlySpan<float> pixels) => MemoryMarshal.Cast<float, Int128>(pixels) is var texels && texels[1..].SequenceEqual(texels[..^1]);
     }
 
-    internal static PixelFrame Read(IMTLTexture texture, PixelExtent extent, int lanes, PixelContent content, Option<IMTLBuffer> donors)
+    internal static PixelFrame Read(IMTLTexture texture, PixelExtent extent, int lanes, PixelContent content)
         => new(default, extent, extent, content, pixels => {
             int stored = lanes > 2 ? 4 : lanes;
             Span<float> tail = pixels[^(extent.Width * extent.Height * stored)..];
@@ -206,7 +194,6 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
                 nint start = (nint)first;
                 nint source = (nint)packed;
                 _ = stored is 4 ? unit : Spread(new Span<float>((void*)start, pixels.Length), new ReadOnlySpan<float>((void*)source, tail.Length), stored);
-                donors.Iter(nearest => ParallelHelper.For(0, extent.Width * extent.Height, new Padded(start, nearest.Contents)));
             }
         });
 
@@ -221,8 +208,8 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
     internal IO<Unit> Pictured(IMTLTexture picture, Option<material_sheet> sheet)
         => IO.lift(() => Called((program, error) => {
             material_sheet_layer layer = new() { program = program };
-            material_sheet stated = sheet.IfNone(NativeMethods.material_sheet_quick with { views = material_view_flags.whole });
-            return NativeMethods.material_sheet_preview(&layer, 1, &stated, null, (void*)(nint)picture.Handle, error);
+            material_sheet stated = sheet.IfNone(static () => NativeMethods.material_sheet_quick_read() with { views = material_view_flags.whole });
+            return NativeMethods.material_sheet_preview(&layer, 1, &stated, studio: null, (void*)(nint)picture.Handle, error);
         }, nameof(material_sheet)));
 
     private Fin<Unit> Stated(MaterialBaking baking, BakeCall call)
@@ -250,6 +237,7 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
                             down = baking.Edges.Down,
                             overlap = (float)baking.Overlap.Meters,
                             feather = (float)baking.Feather.Meters,
+                            padding = baking.Atlas.Map(static atlas => atlas.Gutter).IfNone(0u),
                         },
                         environment = new() {
                             given = new() {
@@ -277,7 +265,7 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
                         plane_count = (nuint)planes.Length,
                         rows = Pointer(baking.Rows.Map(static rows => rows.Texture)),
                         row_mask = baking.Rows.Map(static rows => rows.Mask).IfNone(0u),
-                        pace = NativeMethods.scheduling_pace_shared with { command = (float)baking.Pace.Slice.TotalSeconds, share = (float)baking.Pace.Share },
+                        pace = PaceTypes.scheduling_pace_shared with { command = (float)baking.Pace.Slice.TotalSeconds, share = (float)baking.Pace.Share },
                     };
                     material_status status = call(program, &bake, error);
                     GC.KeepAlive(baking);

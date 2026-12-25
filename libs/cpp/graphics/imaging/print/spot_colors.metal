@@ -41,11 +41,18 @@ inline auto unfilmed(const Plate_films films, const uint count) -> Plate_films {
     const uint key = settings.key;
     const Band_spectrum paper = sheet_bands(process.stock);
     const float3 white = paper.color();
+    const auto plates = fold(Steps<print_limit_plates>(count), metal::array<Ink_layer, print_limit_plates>{}, [&](const uint plate, metal::array<Ink_layer, print_limit_plates> held) {
+        held[plate] = solved_ink(inks, plate);
+        return held;
+    });
+    const auto followed = [&](const Plate_films tones, const uint plate) {
+        const uint follows = process.plates[plate].follows;
+        return plate < count && follows > 0U && follows <= plate ? curved(process.plates[plate].curve, tones[plate - follows]) : tones[plate];
+    };
     const auto seen = [&](const Plate_films tones) {
         const float allowed = settings.gain_compensation * process.press.spread;
-        const auto grown = [&](const uint plate) { return spread_tone(process.plates[plate].screen, tones[plate], allowed); };
-        const Plate_films films{float4(grown(0U), grown(1U), grown(2U), grown(3U)), float4(grown(4U), grown(5U), grown(6U), grown(7U))};
-        return printed_reflectance(paper, count, [&](const uint plate) { return solved_ink(inks, plate); }, films, films).color() / white;
+        const Plate_films films = films_of([&](const uint plate) { return spread_tone(process.plates[plate].screen, followed(tones, plate), allowed); });
+        return printed_reflectance(paper, count, [&](const uint plate) { return plates[plate]; }, films).color() / white;
     };
     const auto full = [&](const uint plate) { return Plate_films{float4(plate == uint4(0U, 1U, 2U, 3U)), float4(plate == uint4(4U, 5U, 6U, 7U))}; };
     const float darkest = key < count ? rec709_luma(seen(full(key))) : fold(Steps<print_limit_plates>(count), 1.0F, [&](const uint plate, const float held) { return metal::min(held, rec709_luma(seen(full(plate)))); });
@@ -67,7 +74,7 @@ inline auto unfilmed(const Plate_films films, const uint count) -> Plate_films {
                 const Plate_films next{held.first + side * only.first, held.second + side * only.second};
                 return (rgb_to_oklab(seen(next)) - reached) / side;
             };
-            return plate < count ? moved() : float3(0.0F);
+            return plate < count && process.plates[plate].follows == 0U ? moved() : float3(0.0F);
         };
         const metal::float4x3 first(change(0U), change(1U), change(2U), change(3U));
         const metal::float4x3 second(change(4U), change(5U), change(6U), change(7U));
@@ -93,7 +100,8 @@ inline auto unfilmed(const Plate_films films, const uint count) -> Plate_films {
     const float black = key < count ? tones[key] : 0.0F;
     const float share = metal::saturate(safe_div(settings.ink_limit - black, tones.total() - black, 1.0F));
     const Plate_films kept = full(key);
-    written(output, {tones.first * metal::mix(float4(share), float4(1.0F), kept.first), tones.second * metal::mix(float4(share), float4(1.0F), kept.second)}, position);
+    const Plate_films limited{tones.first * metal::mix(float4(share), float4(1.0F), kept.first), tones.second * metal::mix(float4(share), float4(1.0F), kept.second)};
+    written(output, films_of([&](const uint plate) { return process.plates[plate].follows > 0U ? followed(limited, plate) : curved(process.plates[plate].curve, limited[plate]); }), position);
 }
 
 [[kernel]] void plate_separations(metal::array<metal::texture2d<float, metal::access::write>, 2> output [[texture(0)]],
@@ -150,13 +158,14 @@ inline auto unfilmed(const Plate_films films, const uint count) -> Plate_films {
         const float2 mark = inked(press.chatter.amount > 0.0F ? standing(edge) : edge);
         const float depth = safe_div(mark.y, press.rim);
         const float squeezed = press.rim > 0.0F && depth > 0.0F ? press.rim_gain * depth * metal::exp(1.0F - depth) : 0.0F;
-        const float film = metal::max(0.0F, 1.0F + squeezed + press.mottle.amount * mottled + press.streaks.amount * streaked);
-        const float reached = 1.0F - share_below(press.starvation, height, texel / stock.tooth_size);
+        const float film = metal::max(0.0F, 1.0F + squeezed + press.mottle.amount * mottled + press.streaks.amount * streaked) * washed(press.wash, point, texel, branch(own, 4U));
+        const float dried = press.dryness > 0.0F ? share_below(press.dryness, M_SQRT1_2_F * (streaked + height), texel / press.streaks.width) : 0.0F;
+        const float reached = (1.0F - share_below(press.starvation, height, texel / stock.tooth_size)) * (1.0F - dried);
+        const Strewing drops{.size = press.splatter.size, .least = 0.5F, .falloff = 2.0F, .levels = press.splatter.halvings + 1U, .spacing = press.splatter.spacing};
+        const float thrown = press.splatter.spacing > 0.0F ? specks(drops, point, texel, branch(own, 5U)) : 0.0F;
         const float ghost = press.ghost > 0.0F ? press.ghost * inked(edge_at(point + float2(press.ghost_offset))).x : 0.0F;
-        return mark.x * film_share(placed.x, film) * reached + ghost;
+        return metal::max(mark.x * film_share(placed.x, film) * reached + ghost, thrown);
     };
     const auto impressed = [&](const uint index) { return index < process.count ? struck(index) : 0.0F; };
-    written(output, {float4(impressed(0U), impressed(1U), impressed(2U), impressed(3U)),
-                        metal::is_null_texture(output[1]) ? float4(0.0F) : float4(impressed(4U), impressed(5U), impressed(6U), impressed(7U))},
-        position);
+    written(output, films_of(impressed), position);
 }

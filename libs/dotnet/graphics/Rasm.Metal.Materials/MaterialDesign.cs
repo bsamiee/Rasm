@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -12,6 +13,9 @@ namespace Rasm.Metal.Materials;
 public sealed record MaterialStep(string Place, MaterialStage Stage, Option<string> Base, ImmutableArray<byte> Controls, Seq<material_varying> Varying) {
     public Seq<MaterialStep> With { get; init; }
     public FrozenDictionary<string, string> Names { get; init; } = FrozenDictionary<string, string>.Empty;
+
+    public Option<Arr<double>> Lanes(MaterialParameter parameter)
+        => Varying.Exists(varying => varying.offset == (uint)parameter.Offset) ? None : Some(toArray(parameter.Read(Controls.AsSpan())));
 
     internal Option<MaterialPreset> Standing => Base.Bind(Stage.Preset);
 }
@@ -62,7 +66,7 @@ public sealed unsafe class MaterialDesign : DomainType<MaterialDesign, string>, 
         ReadOnlySpan<material_node> nodes = MaterialLibrary.Nodes(NativeMethods.material_design_graph_read(design));
         List<MaterialStep> rows = new(nodes.Length);
         for (int index = 0; index < nodes.Length; index++)
-            rows.AddRange(Step(nodes[index], MaterialLibrary.Text(NativeMethods.material_design_place_read(design, (nuint)index))));
+            rows.AddRange(Step(nodes[index], MaterialLibrary.Text(NativeMethods.material_design_place_read(design, (nuint)index))).ToSeq());
         ILookup<string, MaterialStep> outer = rows.Where(static row => row.Place.Length > 0).ToLookup(static row => Outer(row.Place), StringComparer.Ordinal);
         return Under("");
 
@@ -91,18 +95,15 @@ public sealed unsafe class MaterialDesign : DomainType<MaterialDesign, string>, 
     // --- [CONTROLS]
 
     public Option<string> Base(string place)
-        => toSeq(place.Split(['.', '[', ']'], StringSplitOptions.RemoveEmptyEntries)).FoldM(Optional(JsonNode.Parse(_text)), static (node, key) => (node, parseInt(key)) switch {
+        => toSeq(place.Split(['.', '[', ']'], StringSplitOptions.RemoveEmptyEntries)).Fold(Optional(JsonNode.Parse(_text)), static (found, key) => found.Bind(node => (node, parseInt(key)) switch {
             (JsonObject held, _) => Optional(held[key]),
             (JsonArray rows, { IsSome: true } at) => toSeq(rows).At(at.IfNone(0)).Bind(Optional),
             _ => Option<JsonNode>.None,
-        }).As().Bind(static node => Optional(node as JsonValue ?? (node as JsonObject)?["base"])).Bind(static name => Optional(name.GetValue<object>().ToString()));
+        })).Bind(static node => Optional(node as JsonValue ?? (node as JsonObject)?["base"])).Bind(static name => name is JsonValue held && held.TryGetValue(out string? text) ? Some(text) : None);
 
     public Option<(MaterialStep Step, MaterialParameter Parameter)> Control(string place)
         => Steps.TraverseDepth().Choose(step => toSeq(step.Stage.Parameters).Find(parameter => string.Equals($"{step.Place}.{parameter.Path}", place, StringComparison.Ordinal))
             .Map(parameter => (step, parameter))).Head;
-
-    public Option<Arr<double>> Lanes(MaterialStep step, MaterialParameter parameter)
-        => step.Varying.Exists(varying => varying.offset == (uint)parameter.Offset) ? None : Some(toArray(parameter.Read(step.Controls.AsSpan())));
 
     public Arr<double> Standard(MaterialStep step, MaterialParameter parameter)
         => (toSeq(step.Stage.Parts).Filter(part => parameter.Path.StartsWith($"{part.Path}.", StringComparison.Ordinal)).OrderByDescending(static part => part.Path.Length).AsIterable().ToSeq()
@@ -125,9 +126,9 @@ public sealed unsafe class MaterialDesign : DomainType<MaterialDesign, string>, 
 
     // --- [EQUALITY]
 
-    public bool Equals(MaterialDesign? other) => string.Equals(_text, other?._text, StringComparison.Ordinal);
+    public bool Equals([NotNullWhen(true)] MaterialDesign? other) => string.Equals(_text, other?._text, StringComparison.Ordinal);
 
-    public override bool Equals(object? obj) => obj is MaterialDesign other && Equals(other);
+    public override bool Equals([NotNullWhen(true)] object? obj) => obj is MaterialDesign other && Equals(other);
 
     public override int GetHashCode() => _text.GetHashCode(StringComparison.Ordinal);
 }

@@ -84,28 +84,27 @@ struct Tile_sink {
     auto operator()(const Quadratic_arc traced) const -> void {
         constexpr float grid = float(vector_pixel_steps);
         const auto snapped = [](const float2 at) { return metal::rint(at * grid) / grid; };
-        const Quadratic_arc arc{snapped(traced.start), traced.control, snapped(traced.end)};
-        const float2 low = metal::min3(arc.start, arc.control, arc.end);
-        const float2 high = metal::max3(arc.start, arc.control, arc.end);
+        const float2 start = snapped(traced.start);
+        const float2 end = snapped(traced.end);
+        const float2 low = metal::min3(start, traced.control, end);
+        const float2 high = metal::max3(start, traced.control, end);
         const float2 first = float2(placement.outline.first) * side;
         const float2 last = first + float2(placement.outline.extent) * side;
-        const auto pieces = [&] {
-            const float2 rise = arc.control - arc.start;
-            const float2 bend = (arc.end - arc.control) - rise;
-            const float2 turns = metal::select(metal::saturate(-rise / bend), float2(0.0F), bend == 0.0F);
-            const float3 cuts(metal::min(turns.x, turns.y), metal::max(turns.x, turns.y), 1.0F);
-            fold(Steps<3U>(), float3(arc.start, 0.0F), [&](const uint index, const float3 from) {
-                const auto piece = [&] {
-                    const Quadratic_arc part = arc.between(float2(from.z, cuts[index]));
-                    const float2 end = snapped(part.end);
-                    monotone({from.xy, metal::clamp(part.control, metal::min(from.xy, end), metal::max(from.xy, end)), end});
-                    return float3(end, cuts[index]);
-                };
-                return cuts[index] > from.z ? piece() : from;
-            });
-        };
         const bool reached = metal::any(low != high) && metal::all(low <= last) && high.y >= first.y;
-        reached ? (high.x < first.x ? monotone({arc.start, 0.5F * (arc.start + arc.end), arc.end}) : pieces()) : void();
+        const Quadratic_arc arc{start, high.x < first.x ? 0.5F * (start + end) : traced.control, end};
+        const float2 rise = arc.control - arc.start;
+        const float2 bend = (arc.end - arc.control) - rise;
+        const float2 turns = metal::select(metal::saturate(-rise / bend), float2(0.0F), bend == 0.0F);
+        const float3 cuts(metal::min(turns.x, turns.y), metal::max(turns.x, turns.y), 1.0F);
+        fold(Steps<3U>(reached ? 3U : 0U), float3(start, 0.0F), [&](const uint index, const float3 from) {
+            const auto piece = [&] {
+                const Quadratic_arc part = arc.between(float2(from.z, cuts[index]));
+                const float2 to = snapped(part.end);
+                monotone({from.xy, metal::clamp(part.control, metal::min(from.xy, to), metal::max(from.xy, to)), to});
+                return float3(to, cuts[index]);
+            };
+            return cuts[index] > from.z ? piece() : from;
+        });
     }
 };
 

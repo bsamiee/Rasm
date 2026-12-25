@@ -5,6 +5,10 @@
 #include "../stage.h"
 #include "units.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { material_unit_kinds = 4 };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(finish, 0.1F) material_bevel {
@@ -14,6 +18,7 @@ typedef struct ROLE(finish, 0.1F) material_bevel {
 } material_bevel;
 
 typedef struct ROLE(finish, 1.0F) material_unit_variety {
+    packed_float3 shade PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Natural logarithm of the color of each kind of unit over that of the body, 0 leaving it") USUAL(-2.0F, 1.0F)[material_unit_kinds];
     packed_float3 density PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Standard deviation between units of the natural logarithm of color, red, green and blue moving together") USUAL(0.0F, 0.3F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of roughness between units") USUAL(0.0F, 0.1F);
     float rise PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of how far a unit stands proud") USUAL(0.0F, 0.003F);
@@ -21,7 +26,7 @@ typedef struct ROLE(finish, 1.0F) material_unit_variety {
     STAGE
 } material_unit_variety;
 
-static_assert(sizeof(material_unit_variety) == 24U && alignof(material_unit_variety) == 4U);
+static_assert(sizeof(material_unit_variety) == 72U && alignof(material_unit_variety) == 4U);
 
 // --- [PRESETS] -------------------------------------------------------------------------
 
@@ -50,7 +55,7 @@ inline auto material_unit_variety::operator()(const Surface_state held) const ->
     const auto varied = [&] {
         const float4 draw = normal_quantile(unit_draws(pcg(uint4(unit, seed, 0U, 0U))));
         const Dual<2> inside = coverage(held.edge);
-        const auto toned = recolored(held.surface, held.surface.base.rgb * metal::exp(float3(density) * (draw.x * inside.value)));
+        const auto toned = recolored(held.surface, held.surface.base.rgb * metal::exp(inside.value * (float3(density) * draw.x + float3(shade[metal::min(held.part, uint(material_unit_kinds) - 1U)]))));
         return held.with<&Surface_state::surface>(with<&metal_surface_properties::roughness>(toned, metal::saturate(toned.roughness + roughness * draw.y * inside.value)))
             .raised(inside * (rise * draw.z));
     };

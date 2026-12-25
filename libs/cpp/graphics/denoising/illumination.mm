@@ -29,11 +29,11 @@ constexpr float least_reflectance = 0x1p-10F;
 
 static_assert(most_light * most_light < most_half);
 
-constexpr MTLTextureSwizzleChannels depth_first{MTLTextureSwizzleRed, MTLTextureSwizzleZero, MTLTextureSwizzleZero, MTLTextureSwizzleZero};
-constexpr MTLTextureSwizzleChannels normal_after{MTLTextureSwizzleZero, MTLTextureSwizzleRed, MTLTextureSwizzleGreen, MTLTextureSwizzleBlue};
-constexpr MTLTextureSwizzleChannels opaque{MTLTextureSwizzleRed, MTLTextureSwizzleGreen, MTLTextureSwizzleBlue, MTLTextureSwizzleOne};
-constexpr MTLTextureSwizzleChannels unweighted{MTLTextureSwizzleRed, MTLTextureSwizzleGreen, MTLTextureSwizzleBlue, MTLTextureSwizzleZero};
-constexpr MTLTextureSwizzleChannels white{MTLTextureSwizzleOne, MTLTextureSwizzleOne, MTLTextureSwizzleOne, MTLTextureSwizzleOne};
+constexpr MTLTextureSwizzleChannels depth_first{.red = MTLTextureSwizzleRed, .green = MTLTextureSwizzleZero, .blue = MTLTextureSwizzleZero, .alpha = MTLTextureSwizzleZero};
+constexpr MTLTextureSwizzleChannels normal_after{.red = MTLTextureSwizzleZero, .green = MTLTextureSwizzleRed, .blue = MTLTextureSwizzleGreen, .alpha = MTLTextureSwizzleBlue};
+constexpr MTLTextureSwizzleChannels opaque{.red = MTLTextureSwizzleRed, .green = MTLTextureSwizzleGreen, .blue = MTLTextureSwizzleBlue, .alpha = MTLTextureSwizzleOne};
+constexpr MTLTextureSwizzleChannels unweighted{.red = MTLTextureSwizzleRed, .green = MTLTextureSwizzleGreen, .blue = MTLTextureSwizzleBlue, .alpha = MTLTextureSwizzleZero};
+constexpr MTLTextureSwizzleChannels white{.red = MTLTextureSwizzleOne, .green = MTLTextureSwizzleOne, .blue = MTLTextureSwizzleOne, .alpha = MTLTextureSwizzleOne};
 constexpr MTLTextureSwizzleChannels black{};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -94,7 +94,7 @@ auto accepted(const metal_illumination_request& request) -> Outcome<> {
     return std::ranges::contains(required, nullptr)                ? failure(Cause::invalid, "missing commands, light, depth, normal or output")
            : !std::ranges::all_of(read, fits)                      ? failure(Cause::invalid, "every texture takes the size of the output")
            : !std::ranges::all_of(weights, positive)               ? failure(Cause::invalid, "input scale, tolerances and normal exponent must be finite and positive")
-           : !(request.renewal >= 0.0F && request.renewal <= 1.0F) ? failure(Cause::invalid, "renewal lies outside 0 to 1")
+           : !(std::abs(request.renewal - 0.5F) <= 0.5F)       ? failure(Cause::invalid, "renewal lies outside 0 to 1")
            : request.rounds < metal_illumination_fewest_rounds || request.rounds > metal_illumination_most_rounds ? failure(Cause::invalid, "the filter takes 2 to 16 rounds")
                                                                                                                   : Outcome<>{};
 }

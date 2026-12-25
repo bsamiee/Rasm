@@ -53,7 +53,7 @@ typedef struct ROLE(wear, 0.5F) material_growth {
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of that rim");
     float lifetime PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time after which the oldest part falls away and leaves a ring, 0 for never");
     float bleed PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance it soaks past the front");
-    float stain PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Thickness of what it leaves there");
+    float stain PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Thickness of what it leaves at the front, thinning out over that distance");
     float soaking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pores behind the front that fill with liquid");
     float fading PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pigment behind the front that light destroys");
     uint32_t reserved;
@@ -80,8 +80,6 @@ struct Deposit {
     float mound;
 
     auto worn(const float loss) const -> Deposit { return {max(depth - loss, 0.0F), age, mottle, mound}; }
-
-    auto within(const float inside, const float stain) const -> Deposit { return {depth * inside + stain * (1.0F - inside), age, mottle, mound * inside}; }
 };
 
 struct Swelling {
@@ -138,7 +136,7 @@ static inline auto laid(const metal_surface_properties host, const material_matt
         const float closed = 1.0F - (1.0F - reached(years, matter.sealing, layer.mottle.closing, matter.separation)) * metal::exp(-safe_div(layer.mound, matter.burial));
         const material_tone tone = matter.fresh.turned(matter.aged, turned).turned(matter.dried, dried).turned(matter.sealed, closed);
         const Pigment film = Pigment::from(metal_colorant{{tone.color, matter.scattering}, 1.0F}, air) * depth;
-        const float3 through = metal::saturate(film.direct().color());
+        const float3 through = metal::saturate((film * 2.0F).direct().color());
         const float shown = metal::max3(through.x, through.y, through.z);
         const float3 ground = host.base.rgb * (host.base.a * (1.0F - host.conductor.a));
         const float3 color = metal::saturate(safe_div(film.over(Band_spectrum::reflecting(ground)).color(), float3(1.0F - host.conductor.a * shown)));
@@ -151,6 +149,10 @@ static inline auto laid(const metal_surface_properties host, const material_matt
     return depth > 0.0F ? covered() : host;
 }
 
+static inline auto stained(const Surface_state held, const material_matter matter, const Dual<2> depth) -> Surface_state {
+    return depth.value * matter.scattering > FLT_EPSILON ? held.with<&Surface_state::surface>(laid(held.surface, matter, {depth, 0.0F, {}, 0.0F})) : held;
+}
+
 inline auto material_growth::operator()(const Surface_state held) const -> Surface_state {
     const auto grown = [&] {
         const Front front = fronts(held, age);
@@ -160,16 +162,16 @@ inline auto material_growth::operator()(const Surface_state held) const -> Surfa
         const Dual<2> left = lifetime > 0.0F ? exp(-max(since * (1.0F / lifetime) - 1.0F, 0.0F)) : Dual<2>(1.0F);
         const Deposit even{progress * left * (1.0F + edge * edge * rim) * thickness, since.value, {}, 0.0F};
         const Deposit skin = thickness > 0.0F ? crusted(crust, fronts, held, since, even) : even;
-        const Dual<2> share = 1.0F - (1.0F - front.covered) * (1.0F - front.beyond(bleed));
         const float wet = soaking * progress.value;
         const auto bleached = [&] { return with<&metal_surface_properties::base>(held.surface, float4(deep_reflectance(absorption_ratio(held.surface.base.rgb) * (1.0F - fading * progress.value), float3(1.0F)), held.surface.base.a)); };
         const metal_surface_properties dry = fading > 0.0F ? bleached() : held.surface;
         const metal_surface_properties host = wet * held.pores > 0.0F ? wetted(dry, held.pores, wet, matter.ior) : dry;
-        const Deposit seen = skin.within(safe_div(front.covered.value, share.value), stain).worn(held.surroundings.worn.value);
-        const float hidden = share.value * (1.0F - metal::exp(-seen.depth.value * matter.scattering));
-        return held.replaced(laid(host, matter, seen), share, held.constituent + 1U)
+        const Deposit seen = skin.worn(held.surroundings.worn.value);
+        const float hidden = front.covered.value * (1.0F - metal::exp(-seen.depth.value * matter.scattering));
+        return stained(held, matter, front.beyond(bleed) * stain)
+            .replaced(laid(host, matter, seen), front.covered, held.constituent + 1U)
             .raised(skin.depth * front.covered)
-            .with<&Surface_state::deposit, &Surface_state::moisture>(metal::max(held.deposit, hidden), metal::max(held.moisture, wet * share.value));
+            .with<&Surface_state::deposit, &Surface_state::moisture>(metal::max(held.deposit, hidden), metal::max(held.moisture, wet * front.covered.value));
     };
     return age > 0.0F ? grown() : held;
 }
@@ -182,7 +184,7 @@ inline auto material_growth::operator()(const Surface_state held) const -> Surfa
 
 PRESET material_matter material_matter_brochantite = {.fresh = {.color = {0.32F, 0.42F, 0.38F}, .roughness = 0.68F}, .aged = {.color = {0.17F, 0.245F, 0.21F}, .roughness = 0.6F}, .dried = {.color = {0.45F, 0.47F, 0.4F}, .roughness = 0.85F}, .sealed = {.color = {0.13F, 0.2F, 0.21F}, .roughness = 0.5F},
     .turning = 20.0F, .drying = 90.0F, .sealing = 110.0F, .separation = 1.8F, .scattering = 70000.0F, .porosity = 0.4F, .ior = 1.73F};
-PRESET material_matter material_matter_cuprite = {.fresh = {.color = {0.2F, 0.07F, 0.03F}, .roughness = 0.42F}, .aged = {.color = {0.055F, 0.03F, 0.02F}, .roughness = 0.38F}, .turning = 6.0F, .scattering = 150000.0F, .porosity = 0.05F, .ior = 2.7F};
+PRESET material_matter material_matter_cuprite = {.fresh = {.color = {0.17F, 0.042F, 0.016F}, .roughness = 0.34F}, .aged = {.color = {0.07F, 0.022F, 0.012F}, .roughness = 0.28F}, .turning = 6.0F, .scattering = 300000.0F, .porosity = 0.05F, .ior = 2.7F};
 PRESET material_matter material_matter_tenorite = {.fresh = {.color = {0.06F, 0.032F, 0.02F}, .roughness = 0.5F}, .aged = {.color = {0.021F, 0.018F, 0.016F}, .roughness = 0.45F}, .turning = 8.0F, .scattering = 150000.0F, .porosity = 0.05F, .ior = 2.7F};
 PRESET material_matter material_matter_chalcocite = {.fresh = {.color = {0.09F, 0.05F, 0.05F}, .roughness = 0.35F}, .aged = {.color = {0.022F, 0.02F, 0.024F}, .roughness = 0.3F}, .turning = 2.0F, .scattering = 400000.0F, .porosity = 0.05F, .ior = 2.7F};
 PRESET material_matter material_matter_acanthite = {.fresh = {.color = {0.075F, 0.055F, 0.05F}, .roughness = 0.35F}, .aged = {.color = {0.02F, 0.019F, 0.022F}, .roughness = 0.3F}, .turning = 2.0F, .scattering = 400000.0F, .porosity = 0.05F, .ior = 2.9F};

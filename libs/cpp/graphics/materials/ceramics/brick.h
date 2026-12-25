@@ -33,7 +33,7 @@ typedef struct ROLE(finish, 0.5F) material_firing {
     float heat PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Place of the batch in the kiln, too cool below 0");
     float spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of heat between units") USUAL(0.05F, 0.4F);
     float drift PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of heat across one unit") USUAL(0.05F, 0.4F);
-    float strays PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of units burned a step hotter than the rest") USUAL(0.0F, 0.15F);
+    float strays PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of units burned hotter than the rest, each by its own part of a step") USUAL(0.0F, 0.15F);
     float flash PARAMETER(parameter_unit_one, -2.0F, 2.0F, "Heat the flame added where it licked a face") USUAL(0.0F, 1.0F);
     float front PARAMETER(parameter_unit_meter, 0.0001F, 0.5F, "Distance over which a licked patch fades") USUAL(0.005F, 0.05F);
     float reach PARAMETER(parameter_unit_meter, 0.001F, 1.0F, "Distance between licked patches") USUAL(0.05F, 0.2F);
@@ -81,22 +81,22 @@ PRESET material_spots material_spots_ironstone = {.color = {0.62F, 0.5F, 0.38F},
 PRESET material_spots material_spots_slag = {.color = {0.16F, 0.1F, 0.07F}, .dark = {0.012F, 0.01F, 0.012F}, .opacity = 0.9F, .size = 0.004F, .share = 0.025F, .relief = 0.2F, .raggedness = 0.25F, .roughness = 0.15F, .halvings = 2U, .seed = 14U};
 PRESET material_spots material_spots_pebbles = {.color = {0.42F, 0.33F, 0.24F}, .dark = {0.02F, 0.02F, 0.022F}, .opacity = 1.0F, .size = 0.0042F, .share = 0.3F, .relief = 0.12F, .raggedness = 0.2F, .roughness = 0.75F, .halvings = 2U, .seed = 14U};
 
-PRESET material_matrix material_clay_buff = CLAY(0.43F, 0.25F, 0.141F, material_spots_grog, .relief = 0.0006F, .skin = 0.92F, .mottle = 0.03F, .roughness = 0.7F);
+PRESET material_matrix material_clay_buff = CLAY(0.42F, 0.262F, 0.165F, material_spots_grog, .relief = 0.0006F, .skin = 0.72F, .mottle = 0.08F, .roughness = 0.7F);
 PRESET material_matrix material_clay_ironstone = CLAY(0.43F, 0.262F, 0.138F, material_spots_ironstone, .relief = 0.0008F, .skin = 0.4F, .mottle = 0.08F, .roughness = 0.78F);
 PRESET material_matrix material_clay_red = CLAY(0.142F, 0.06F, 0.036F, material_spots_grog, .relief = 0.0006F, .skin = 0.5F, .mottle = 0.16F, .roughness = 0.8F);
-PRESET material_matrix material_clay_shale = CLAY(0.29F, 0.128F, 0.079F, material_spots_grog, .relief = 0.0006F, .skin = 0.9F, .mottle = 0.035F, .roughness = 0.68F);
+PRESET material_matrix material_clay_shale = CLAY(0.29F, 0.128F, 0.079F, material_spots_grog, .relief = 0.0006F, .skin = 0.72F, .mottle = 0.06F, .roughness = 0.68F);
 PRESET material_matrix material_clay_terracotta = CLAY(0.285F, 0.11F, 0.067F, material_spots_grog, .relief = 0.0005F, .skin = 0.7F, .mottle = 0.12F, .roughness = 0.74F);
 
 // --- [FORMING]
 
 PRESET material_forming material_forming_extruded = {
-    .marks = {.length = 0.12F, .length_spread = 1.0F, .width = 0.0009F, .width_spread = 1.2F, .depth = -0.00004F, .depth_spread = 1.0F, .orientation_spread = 0.015F, .density = 0.35F, .taper = 0.9F, .displaced = 0.2F, .seed = 11U},
-    .pores = PITS(0.002F, 0.003F, 0.4F, 1U), .swell = 0.0002F, .reach = 0.09F, .raggedness = 0.5F, .seed = 2U};
+    .marks = {.length = 0.12F, .length_spread = 1.0F, .width = 0.0011F, .width_spread = 1.2F, .depth = -0.00013F, .depth_spread = 1.0F, .orientation_spread = 0.015F, .density = 0.35F, .taper = 0.9F, .displaced = 0.2F, .seed = 11U},
+    .pores = PITS(0.0026F, 0.009F, 0.45F, 2U), .swell = 0.0002F, .reach = 0.09F, .raggedness = 0.5F, .seed = 2U};
 PRESET material_forming material_forming_dragged = {
     .marks = {.length = 0.007F, .length_spread = 1.4F, .width = 0.0013F, .width_spread = 1.2F, .depth = -0.0003F, .depth_spread = 1.2F, .orientation_spread = 0.3F, .density = 0.6F, .taper = 0.7F, .displaced = 0.35F, .seed = 11U},
     .pores = PITS(0.002F, 0.01F, 0.5F, 1U), .tear = 0.0004F, .swell = 0.0002F, .reach = 0.08F, .raggedness = 0.5F, .seed = 2U};
 PRESET material_forming material_forming_wirecut = {
-    .marks = {.length = 0.012F, .length_spread = 1.6F, .width = 0.0014F, .width_spread = 1.3F, .depth = -0.0004F, .depth_spread = 1.3F, .orientation = 1.5F, .orientation_spread = 0.12F, .density = 0.4F, .taper = 0.8F, .displaced = 0.3F, .seed = 11U},
+    .marks = {.length = 0.012F, .length_spread = 1.6F, .width = 0.0014F, .width_spread = 1.3F, .depth = -0.0007F, .depth_spread = 1.3F, .orientation = 1.5F, .orientation_spread = 0.12F, .density = 0.4F, .taper = 0.8F, .displaced = 0.3F, .seed = 11U},
     .pores = PITS(0.0045F, 0.035F, 0.45F, 2U), .tear = 0.0008F, .swell = 0.0003F, .reach = 0.06F, .raggedness = 0.5F, .seed = 2U};
 PRESET material_forming material_forming_waterstruck = {
     .marks = {.length = 0.03F, .length_spread = 1.2F, .width = 0.0012F, .width_spread = 1.0F, .depth = -0.00006F, .depth_spread = 1.0F, .curvature_spread = 15.0F, .orientation = 1.57F, .orientation_spread = 0.4F, .density = 0.12F, .taper = 0.9F, .displaced = 0.1F, .seed = 11U},
@@ -105,7 +105,7 @@ PRESET material_forming material_forming_waterstruck = {
 PRESET material_forming material_forming_sandfaced = {
     .marks = {.length = 0.012F, .length_spread = 1.6F, .width = 0.0006F, .width_spread = 1.4F, .depth = -0.00012F, .depth_spread = 1.4F, .curvature_spread = 30.0F, .orientation = 1.5708F, .orientation_spread = 0.5F, .density = 0.18F, .taper = 0.9F, .displaced = 0.4F, .seed = 11U},
     .creases = {.length = 0.02F, .length_spread = 1.4F, .width = 0.002F, .width_spread = 1.2F, .depth = -0.0005F, .depth_spread = 1.2F, .curvature_spread = 30.0F, .orientation_spread = 0.8F, .density = 0.008F, .taper = 0.9F, .displaced = 0.2F, .seed = 12U},
-    .sand = {TINTED(0.15F, 0.05F, 0.026F, 1.4F, 0.6F, 0.25F), .size = 0.0013F, .share = 0.55F, .relief = 0.45F, .raggedness = 0.2F, .roughness = 0.82F, .halvings = 1U, .seed = 6U},
+    .sand = {TINTED(0.16F, 0.062F, 0.036F, 1.8F, 0.45F, 0.5F), .size = 0.0016F, .share = 0.9F, .relief = 0.7F, .raggedness = 0.2F, .roughness = 0.82F, .halvings = 1U, .seed = 6U},
     .pores = PITS(0.005F, 0.015F, 0.45F, 2U), .tear = 0.0015F, .swell = 0.0004F, .reach = 0.05F, .raggedness = 0.5F, .cracked = 0.02F, .gape = 0.0006F, .seed = 2U};
 PRESET material_forming material_forming_handmade = {
     .marks = {.length = 0.02F, .length_spread = 1.5F, .width = 0.0005F, .width_spread = 1.0F, .depth = -0.00012F, .depth_spread = 1.0F, .curvature_spread = 20.0F, .orientation_spread = 1.0F, .density = 0.12F, .taper = 0.8F, .displaced = 0.3F, .seed = 11U},
@@ -114,7 +114,7 @@ PRESET material_forming material_forming_handmade = {
     .pores = PITS(0.004F, 0.025F, 0.5F, 2U), .tear = 0.0012F, .swell = 0.0009F, .reach = 0.05F, .raggedness = 0.5F, .cracked = 0.03F, .gape = 0.0008F, .seed = 2U};
 PRESET material_forming material_forming_pressed = {
     .marks = {.length = 0.05F, .length_spread = 1.5F, .width = 0.0004F, .width_spread = 1.0F, .depth = -0.00003F, .depth_spread = 1.0F, .orientation_spread = 1.4F, .density = 0.04F, .taper = 0.9F, .seed = 11U},
-    .pores = PITS(0.0012F, 0.002F, 0.3F, 1U), .swell = 0.0001F, .reach = 0.07F, .raggedness = 0.5F, .seed = 2U};
+    .pores = PITS(0.0018F, 0.006F, 0.35F, 1U), .swell = 0.00025F, .reach = 0.07F, .raggedness = 0.5F, .seed = 2U};
 
 // --- [FIRING]
 
@@ -125,9 +125,9 @@ PRESET material_firing material_firing_vitrified = {.soft = {1.45F, 1.12F, 0.95F
 
 // --- [POINTING]
 
-PRESET material_pointing material_pointing_cement = POINTING(MORTAR(0.27F, 0.243F, 0.202F, 0.0014F, .relief = 0.00025F), JOINT(0.0015F, 0.0018F, 1.5F), .smear = 0.03F, .reach = 0.005F);
-PRESET material_pointing material_pointing_lime = POINTING(MORTAR(0.225F, 0.188F, 0.132F, 0.0022F, .relief = 0.0006F), JOINT(0.0005F, 0.0F, 0.8F), .missing = 0.02F, .cavity = 0.01F, .crumble = 0.04F, .smear = 0.07F, .reach = 0.014F);
-PRESET material_pointing material_pointing_sanded = POINTING(MORTAR(0.27F, 0.225F, 0.17F, 0.0017F, .relief = 0.00045F), JOINT(0.0012F, 0.0014F, 1.5F), .missing = 0.012F, .cavity = 0.007F, .crumble = 0.035F, .smear = 0.04F, .reach = 0.012F);
+PRESET material_pointing material_pointing_cement = POINTING(MORTAR(0.27F, 0.243F, 0.202F, 0.0014F, .relief = 0.00025F), JOINT(0.0055F, 0.002F, 3.0F), .smear = 0.03F, .reach = 0.005F);
+PRESET material_pointing material_pointing_lime = POINTING(MORTAR(0.225F, 0.188F, 0.132F, 0.0022F, .relief = 0.0006F), JOINT(0.0032F, 0.0008F, 0.8F), .missing = 0.02F, .cavity = 0.01F, .crumble = 0.04F, .smear = 0.07F, .reach = 0.014F);
+PRESET material_pointing material_pointing_sanded = POINTING(MORTAR(0.27F, 0.225F, 0.17F, 0.0017F, .relief = 0.00045F), JOINT(0.0045F, 0.0016F, 2.0F), .missing = 0.012F, .cavity = 0.007F, .crumble = 0.035F, .smear = 0.04F, .reach = 0.012F);
 
 // --- [WALLS]
 
@@ -137,17 +137,17 @@ PRESET material_brick material_brick_dragged = {.clay = CLAY(0.112F, 0.028F, 0.0
     .units = WALL(running, 0.2365F, 0.07F, 0.0105F, 0.0095F, .tolerance = material_tolerance_machined, .edge = material_edge_crisp), .pointing = material_pointing_cement};
 PRESET material_brick material_brick_wirecut = {.clay = material_clay_ironstone, .forming = material_forming_wirecut,
     .firing = {.soft = {1.1F, 1.22F, 1.45F}, .flashed = 0.15F, .hard = {0.92F, 0.76F, 0.55F}, .sintered = 0.6F, .heart = {1.0F, 0.95F, 0.9F}, .spread = 0.2F, .drift = 0.4F, .strays = 0.02F, .flash = 0.5F, .front = 0.06F, .reach = 0.07F, .raggedness = 0.5F, .rim = 0.1F, .margin = 0.004F, .seed = 3U},
-    .units = WALL(running, 0.2695F, 0.0887F, 0.0105F, 0.0105F, .tolerance = material_tolerance_machined, .edge = material_edge_crisp), .pointing = POINTING(MORTAR(0.27F, 0.255F, 0.235F, 0.0012F, .relief = 0.0003F), JOINT(0.0015F, 0.0018F, 1.5F), .smear = 0.03F, .reach = 0.005F)};
+    .units = WALL(running, 0.2695F, 0.0887F, 0.0105F, 0.0105F, .tolerance = material_tolerance_machined, .edge = material_edge_crisp), .pointing = POINTING(MORTAR(0.27F, 0.255F, 0.235F, 0.0012F, .relief = 0.0003F), JOINT(0.0065F, 0.002F, 3.0F), .smear = 0.03F, .reach = 0.005F)};
 PRESET material_brick material_brick_pressed = {.clay = material_clay_shale, .forming = material_forming_pressed, .firing = material_firing_even,
     .units = WALL(running, 0.1995F, 0.0607F, 0.0085F, 0.009F, .tolerance = {.shift = {0.0008F, 0.0004F}, .size = {0.0006F, 0.0003F}, .tilt = {0.004F, 0.01F}, .turn = 0.001F, .thickness = 0.0005F, .wander = 0.00015F, .reach = 0.03F, .raggedness = 0.5F, .drift = 0.0008F, .span = 2.0F}, .edge = material_edge_eased), .pointing = material_pointing_cement};
 PRESET material_brick material_brick_waterstruck = {.clay = material_clay_terracotta, .forming = material_forming_waterstruck, .firing = material_firing_flashed,
     .units = {.size = {0.0907F, 0.127F}, .joint = {0.0028F, 0.003F}, .depth = 0.006F, .cell = {.corners = {{.reach = {0.0F, 0.0F, 0.0F, 0.0F}}, {.reach = {1.0F, 0.0F, 0.0F, 1.0F}}}, .parts = {{.sides = 2U}}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.375F, 0.0F, 0.0F, 1.0F}}, .scatter = {0.1F, 0.0F}, .tolerance = material_tolerance_molded, .edge = material_edge_handled, .cut = {1.0F, 1.0F, 1.0F}, .turns = 2U, .seed = 5U},
     .pointing = POINTING(MORTAR(0.24F, 0.125F, 0.075F, 0.001F, .relief = 0.0003F), JOINT(0.003F, 0.0F, 1.5F), .smear = 0.05F, .reach = 0.01F)};
-PRESET material_brick material_brick_sandfaced = {.clay = CLAY(0.15F, 0.05F, 0.026F, material_spots_grog, .relief = 0.0004F, .skin = 0.5F, .mottle = 0.13F, .roughness = 0.785F), .forming = material_forming_sandfaced, .firing = material_firing_clamp,
+PRESET material_brick material_brick_sandfaced = {.clay = CLAY(0.142F, 0.054F, 0.031F, material_spots_grog, .relief = 0.0004F, .skin = 0.5F, .mottle = 0.13F, .roughness = 0.785F), .forming = material_forming_sandfaced, .firing = material_firing_clamp,
     .units = WALL(flemish, 0.25F, 0.0685F, 0.0117F, 0.0117F, .scatter = {0.03F, 0.0F}, .tolerance = material_tolerance_molded, .edge = material_edge_handled), .pointing = material_pointing_sanded};
-PRESET material_brick material_brick_molded = {.clay = CLAY(0.315F, 0.118F, 0.06F, material_spots_grog, .relief = 0.0005F, .skin = 0.6F, .mottle = 0.1F, .roughness = 0.82F), .forming = material_forming_sandfaced,
+PRESET material_brick material_brick_molded = {.clay = CLAY(0.29F, 0.124F, 0.07F, material_spots_grog, .relief = 0.0005F, .skin = 0.6F, .mottle = 0.1F, .roughness = 0.82F), .forming = material_forming_sandfaced,
     .firing = {.soft = {1.12F, 1.22F, 1.25F}, .flashed = 0.2F, .hard = {0.55F, 0.82F, 1.0F}, .sintered = 0.72F, .heart = {1.0F, 0.95F, 0.95F}, .spread = 0.18F, .drift = 0.24F, .strays = 0.06F, .flash = 0.4F, .front = 0.05F, .reach = 0.12F, .raggedness = 0.5F, .rim = -0.2F, .margin = 0.008F, .seed = 3U},
-    .units = WALL(running, 0.216F, 0.0577F, 0.015F, 0.016F, .tolerance = material_tolerance_molded, .edge = material_edge_handled), .pointing = POINTING(MORTAR(0.215F, 0.185F, 0.145F, 0.0012F, .relief = 0.0005F), JOINT(0.001F, 0.0018F, 1.0F), .smear = 0.08F, .reach = 0.012F)};
+    .units = WALL(running, 0.216F, 0.0577F, 0.015F, 0.016F, .tolerance = material_tolerance_molded, .edge = material_edge_handled), .pointing = POINTING(MORTAR(0.215F, 0.185F, 0.145F, 0.0012F, .relief = 0.0005F), JOINT(0.0045F, 0.0018F, 1.5F), .smear = 0.08F, .reach = 0.012F)};
 PRESET material_brick material_brick_handmade = {.clay = material_clay_red, .forming = material_forming_handmade, .firing = material_firing_clamp,
     .units = WALL(flemish, 0.225F, 0.0703F, 0.013F, 0.013F, .tolerance = material_tolerance_molded, .edge = material_edge_handled), .pointing = material_pointing_lime};
 PRESET material_brick material_brick_clinker = {.clay = CLAY(0.05F, 0.041F, 0.038F, material_spots_slag, .relief = 0.0005F, .skin = 0.55F, .mottle = 0.16F, .roughness = 0.62F), .forming = material_forming_waterstruck, .firing = material_firing_vitrified,
@@ -202,7 +202,7 @@ inline auto material_forming::operator()(const Surface_state held) const -> Surf
 inline auto material_firing::operator()(const Surface_state held) const -> Surface_state {
     const float4 draw = unit_draws(int4(int(held.element), 0, 0, 0), seed);
     const float2 kiln = normal_quantile(draw.xy);
-    const float between = spread * kiln.x + float(draw.z < strays);
+    const float between = spread * kiln.x + metal::max(1.0F - safe_div(draw.z, strays, INFINITY), 0.0F);
     const float across = drift * ruggedness(held.stock, reach, raggedness, branch(seed, 1U)).value;
     const auto licked = [&] { return flash * exceeding(ruggedness(held.stock, reach, raggedness, branch(seed, 2U)), 0.5F * front / reach - kiln.y, front / reach).value; };
     const auto scorched = [&] { return rim * metal::exp(metal::min(held.edge.value, 0.0F) / margin + undulation(held.stock, farthest_deviation * margin, branch(seed, 3U)).value); };

@@ -3,7 +3,6 @@
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 #else
-#include <simd/vector_types.h>
 #include <stdint.h>
 #endif
 

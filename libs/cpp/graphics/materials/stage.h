@@ -88,6 +88,7 @@ struct Surface_state {
     float deposit;
     float wear;
     uint element;
+    uint part;
     uint constituent;
 
     template <auto... Member, typename... Values>

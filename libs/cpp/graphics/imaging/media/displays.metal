@@ -36,9 +36,8 @@ inline auto unworn(const metal::texture2d<float> burnt, const float2 place, cons
 }
 
 template <uint Axis>
-[[kernel]] void display_halo(metal::texture2d<float, metal::access::write> halo [[texture(0)]],
-    metal::texture2d<float, metal::access::read> picture [[texture(1)]],
-    constant Display_face& face [[buffer(0)]]) {
+[[kernel]] void display_halo(
+    metal::texture2d<float, metal::access::write> halo [[texture(0)]], metal::texture2d<float, metal::access::read> picture [[texture(1)]], constant Display_face& face [[buffer(0)]]) {
     constexpr float deviations = 3.0F;
     constexpr float widest = 64.0F;
     const uint2 at = grid_position();
@@ -58,9 +57,8 @@ template <uint Axis>
 INSTANTIATE_KERNEL("display_halo_across", display_halo, 0U);
 INSTANTIATE_KERNEL("display_halo_down", display_halo, 1U);
 
-[[kernel]] void tube_beam(metal::texture2d<float, metal::access::write> beam [[texture(0)]],
-    metal::texture2d<float, metal::access::read> picture [[texture(1)]],
-    constant Display_tube& tube [[buffer(0)]]) {
+[[kernel]] void tube_beam(
+    metal::texture2d<float, metal::access::write> beam [[texture(0)]], metal::texture2d<float, metal::access::read> picture [[texture(1)]], constant Display_tube& tube [[buffer(0)]]) {
     constexpr float samples_per_radius = 4.0F;
     const uint2 at = grid_position();
     const display::Raster raster{&tube};
@@ -99,7 +97,9 @@ INSTANTIATE_KERNEL("display_halo_down", display_halo, 1U);
     const display::Raster raster{&tube};
     const auto half_of = [](const metal::texture2d<float> plane, const float2 place, const float row) { return plane.sample(smooth, float2(place.x, 0.5F * (place.y + row)), metal::level(0.0F)).rgb; };
     const auto landed = [&](const float2 place) { return display::Beam{unworn(burnt, place, tube.screen.wear) * half_of(beam, place, 0.0F), half_of(beam, place, 1.0F)}; };
-    const auto older = [&](const float2 place, const display::Beam current) { return metal::is_null_texture(prior) ? current.energy : unworn(burnt, place, tube.screen.wear) * half_of(prior, place, 0.0F); };
+    const auto older = [&](const float2 place, const display::Beam current) {
+        return metal::is_null_texture(prior) ? current.energy : unworn(burnt, place, tube.screen.wear) * half_of(prior, place, 0.0F);
+    };
     const auto glow = [&](const float2 point) { return raster.gathered() * halo.sample(bordered, point / raster.swept() + 0.5F, metal::level(0.0F)).rgb; };
     const auto light = [&](const display::Sight sight) { return float4(raster.shown(view, sight, landed, older, glow), 1.0F); };
     output.write(display::viewed(tube.screen.face, view, float2(at) + 0.5F, float2(texture_extent(output)), light, glow), at);

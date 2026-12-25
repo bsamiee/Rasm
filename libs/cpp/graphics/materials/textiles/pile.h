@@ -3,6 +3,7 @@
 #include "../../shading/primitives.h"
 #include "../stage.h"
 #include "../structure/nap.h"
+#include "figure.h"
 #include "yarn.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -35,6 +36,8 @@ typedef struct ROLE(substance, 0.1F) material_pile {
     material_tufts tufts;
     material_nap nap MEANING("Length and lie of the pile, strands beyond its cover trodden flat and those of a clump leaning together");
     material_wales wales;
+    material_weave_figure figure MEANING("Drawing shorn into the pile");
+    float shorn PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Length of the pile inside that drawing over the length around it") USUAL(0.2F, 1.0F);
     material_hairs hairs;
     packed_float3 backing COLOR("Color of the ground cloth, linear Rec.709");
     packed_float3 heather COLOR("Color of a second yarn");
@@ -92,6 +95,8 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
         return Cloth_sample::lying(yarn.fiber, float3(backing) * (1.0F - nap.hollow), float3(1.0F, 0.0F, 0.0F), float3(0.0F, 0.0F, 1.0F), 0.0F, 1.0F, 0U) * share;
     };
 
+    const auto sheared = [&](const float2 at) { return figure.drawn() ? metal::mix(1.0F, shorn, metal::smoothstep(0.0F, 1.0F, figure.share(at))) : 1.0F; };
+
     const auto near = [&](const float2 point, const float pixel) {
         const Nap_lie lie = nap.lying(point, pixel);
         const float2 carried = lie.lean * lie.upright * nap.length;
@@ -108,7 +113,7 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
                 const float4 form = unit_draws(pcg(key));
                 const Pile_band band = pile_band(wales, root.x, 0.0F);
                 const float length =
-                    nap.length * metal::mix(tufts.trodden, 1.0F, float(form.w < nap.cover)) * metal::max(1.0F + tufts.height_spread * triangular * triangular_quantile(draw.z), 0.0F) * band.level;
+                    nap.length * metal::mix(tufts.trodden, 1.0F, float(form.w < nap.cover)) * metal::max(1.0F + tufts.height_spread * triangular * triangular_quantile(draw.z), 0.0F) * band.level * sheared(root);
                 const float2 tilt = lie.lean + together.x * spread(unit_draws(clumped).xy) + together.y * spread(form.xy);
                 const float stand = metal::rsqrt(1.0F + metal::length_squared(tilt)) * length;
                 const float2 way = bearing(math_tau * form.z);
@@ -135,7 +140,7 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
             return metal::distance(point - 0.5F * carried, root) < reach ? rooted(apart, root) : held_strand;
         });
         const auto lit = [&] {
-            const float depth = 1.0F - nap.hollow * metal::saturate(1.0F - top.level / nap.length);
+            const float depth = 1.0F - nap.hollow * metal::saturate(1.0F - top.level / metal::max(nap.length * sheared(point), FLT_MIN));
             const float3 dyed = unit_draws(uint2(top.clump)).x < heather_share ? float3(heather) : float3(yarn.color);
             const Yarn_section section = yarn_section(yarn, top.path, pixel);
             return yarn_shaded(yarn, section, dyed * (top.tone * depth), pixel) * section.cover + ground(1.0F - section.cover);
@@ -150,8 +155,11 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
         const float yarns = heather_share > 0.0F ? metal::smoothstep(-0.5F, 0.5F, normal_quantile(heather_share) + tuft.rise.value / noise_deviation) : 0.0F;
         const float3 color = metal::mix(metal::mix(float3(yarn.color), float3(yarn.blend), yarn.blend_share), float3(heather), yarns)
                              * (tuft.lie.tone * metal::exp(yarn.shade * tuft.rise.value / noise_deviation + yarn.fiber.mottle * fiber));
-        const float standing = nap.length * band.level * tuft.lie.upright;
-        const float2 slope = float2(band.slope * nap.length * tuft.lie.upright, 0.0F) + tuft.rise.slope * (standing * tufts.height_spread / noise_deviation);
+        const float left = sheared(point);
+        const float reach = metal::max(figure.cell(), FLT_MIN);
+        const float2 shear = figure.drawn() ? (float2(sheared(point + float2(reach, 0.0F)), sheared(point + float2(0.0F, reach))) - left) / metal::max(reach, width) : float2(0.0F);
+        const float standing = nap.length * band.level * tuft.lie.upright * left;
+        const float2 slope = nap.length * tuft.lie.upright * (float2(band.slope * left, 0.0F) + band.level * shear) + tuft.rise.slope * (standing * tufts.height_spread / noise_deviation);
         return Cloth_sample::lying(yarn.fiber,
                    color,
                    tuft.lie.axis(),
@@ -213,6 +221,17 @@ PRESET material_pile material_pile_boucle = {
     .nap = {.lean = 0.3F, .disorder = 0.9F, .length = 0.003F, .clump = 0.004F, .hollow = 0.2F, .cover = 1.0F, .seed = 7U},
     .hairs = material_hairs_wool,
     .backing = {0.5F, 0.46F, 0.38F},
+    .seed = 5U
+};
+
+PRESET material_pile material_pile_sheared_fur = {
+    .yarn = {.color = {0.27F, 0.165F, 0.175F}, .fiber = material_fiber_pile, .diameter = 0.00006F, .reach = 0.012F, .drift = 5.3F, .shade = 0.08F, .wander = 0.06F, .twist = 80.0F, .looseness = 0.1F},
+    .tufts = {.pitch = {0.00016F, 0.00016F}, .trodden = 0.5F, .stagger = 0.5F, .scatter = 0.9F, .gathering = 0.6F, .height_spread = 0.12F, .bow = 1.2F},
+    .nap = {.direction = -1.57F, .lean = 0.9F, .disorder = 0.3F, .strokes = 0.3F, .stroke_length = 0.05F, .stroke_width = 0.02F, .length = 0.006F, .clump = 0.0016F, .hollow = 0.5F, .cover = 1.0F, .seed = 7U},
+    .figure = {.rows = {0xE0000000U, 0xF0000000U, 0xF8000000U, 0x7C000000U, 0x3E000000U, 0x1F000000U, 0xF800000U, 0x7C00000U, 0x3E00000U, 0x1F00000U, 0xF80000U, 0x7C0000U, 0x3E0000U, 0x1F0000U, 0xF8000U, 0x7C000U, 0x3E000U, 0x1F000U, 0xF800U, 0x7C00U, 0x3E00U, 0x1F00U, 0xF80U, 0x7C0U, 0x3E0U, 0x1F0U, 0xF8U, 0x7CU, 0x3EU, 0x1FU, 0xFU, 0x7U}, .extent = {0.06F, 0.06F}},
+    .shorn = 0.35F,
+    .hairs = {.fiber = material_fiber_pile, .color = {1.0F, 1.0F, 1.0F}, .paling = 0.2F, .fuzz = 0.3F, .lie = 0.5F},
+    .backing = {0.12F, 0.07F, 0.075F},
     .seed = 5U
 };
 

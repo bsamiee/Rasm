@@ -94,7 +94,15 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
     static ScalerCache() => _ = NativeLibrary.TryLoad(Constants.MetalFXLibrary, out _);
 
     internal Fin<Lifetime<LockedScaler<IMTLFXSpatialScaler>>> Spatial(SpatialKey key)
-        => PipelineCache.Cached(_spatial, key, missing => CreatedSpatial(missing).Map(static made => new LockedScaler<IMTLFXSpatialScaler>(made)));
+        => PipelineCache.Cached(_spatial, key, missing => Fault.Unless(MTLFXSpatialScalerDescriptor.SupportsDevice(device), MetalReason.Missing, device.Name)
+            .Bind(_ => Descriptor<MTLFXSpatialScalerDescriptor>(NativeMethods.metal_fx_spatial_descriptor_create, missing)).Bind<IMTLFXSpatialScaler>(made => {
+                using MTLFXSpatialScalerDescriptor descriptor = made;
+                (descriptor.InputWidth, descriptor.InputHeight) = ((nuint)missing.Input.Width, (nuint)missing.Input.Height);
+                (descriptor.OutputWidth, descriptor.OutputHeight) = ((nuint)missing.Output.Width, (nuint)missing.Output.Height);
+                (descriptor.ColorTextureFormat, descriptor.OutputTextureFormat) = (missing.ColorFormat, missing.OutputFormat);
+                descriptor.ColorProcessingMode = missing.Mode;
+                return PipelineCache.Refused(descriptor.Create(device), error: null, missing);
+            }).Map(static made => new LockedScaler<IMTLFXSpatialScaler>(made)));
 
     internal Fin<Lifetime<LockedScaler<IMTLFXTemporalScaler>>> Temporal(TemporalHistory history, TemporalKey key)
         => _histories.GetValue(history, static _ => new()).Open(key, CreatedTemporal);
@@ -129,17 +137,6 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
             };
             return PipelineCache.Refused(descriptor.Create(device), error: null, key);
         });
-
-    private Fin<IMTLFXSpatialScaler> CreatedSpatial(SpatialKey key)
-        => Fault.Unless(MTLFXSpatialScalerDescriptor.SupportsDevice(device), MetalReason.Missing, device.Name)
-            .Bind(_ => Descriptor<MTLFXSpatialScalerDescriptor>(NativeMethods.metal_fx_spatial_descriptor_create, key)).Bind(made => {
-                using MTLFXSpatialScalerDescriptor descriptor = made;
-                (descriptor.InputWidth, descriptor.InputHeight) = ((nuint)key.Input.Width, (nuint)key.Input.Height);
-                (descriptor.OutputWidth, descriptor.OutputHeight) = ((nuint)key.Output.Width, (nuint)key.Output.Height);
-                (descriptor.ColorTextureFormat, descriptor.OutputTextureFormat) = (key.ColorFormat, key.OutputFormat);
-                descriptor.ColorProcessingMode = key.Mode;
-                return PipelineCache.Refused(descriptor.Create(device), error: null, key);
-            });
 
     private Fin<IMTLFXTemporalScaler> CreatedTemporal(TemporalKey key)
         => (from supported in Fault.Unless(MTLFXTemporalScalerDescriptor.SupportsDevice(device), MetalReason.Missing, device.Name)

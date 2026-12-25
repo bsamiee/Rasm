@@ -1,11 +1,11 @@
 #pragma once
 
+#include "../../shading/parameter.h"
+#include "../../shading/primitives.h"
 #include "../../shading/projections.h"
 #include "../../shading/sampling.h"
 #include "../../shading/varying.h"
 #include "displacements.h"
-#include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
 
 #ifdef __METAL_VERSION__
 #include "../lens/lens.h"
@@ -351,7 +351,7 @@ static inline auto footprint_light(const Map_parameters map, const float3 center
         const float edge = metal::max(metal::abs(before.z - center.z), metal::abs(after.z - center.z));
         return edge > metal::sqrt(FLT_EPSILON) ? metal::max(reach, 2.0F) : reach;
     };
-    const float most = metal::min3(2.0F * float(metal::max(1, map.reach)) + 1.0F, float(Most), metal::floor(metal::sqrt(float(traces))));
+    const float most = metal::min3(2.0F * float(metal::max(1, map.reach)) + 1.0F, float(Most), metal::floor(metal::sqrt(float(metal::max(traces, 1U)))));
     const auto covered = [&] { return uint2(metal::clamp(metal::ceil(float2(spanned(float2(1.0F, 0.0F)), spanned(float2(0.0F, 1.0F))) - metal::sqrt(FLT_EPSILON)), 1.0F, most)); };
     const uint2 taps = map.sampling == metal_sampling_code_nearest ? uint2(1U) : covered();
     const auto averaged = [&] {

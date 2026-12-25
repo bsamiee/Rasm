@@ -3,7 +3,6 @@
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 #include "../stage.h"
-#include "../structure/solids.h"
 #include "fronts.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -38,6 +37,8 @@ typedef struct ROLE(wear, 0.2F) material_frost {
 } material_frost;
 
 #ifdef __METAL_VERSION__
+
+#include "../structure/solids.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -100,7 +101,7 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
         return held.replaced(crystal, inside * (1.0F - (1.0F - dusted) * (1.0F - feathered)), held.constituent)
             .raised((grown.ridge + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, grown.hidden)) * thin * (height * inside));
     };
-    return hours > 0.0F ? crystallized() : held;
+    return metal::min3(hours, growth.sites.spacing, growth.sites.speed) > 0.0F ? crystallized() : held;
 }
 
 #endif

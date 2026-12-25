@@ -34,22 +34,22 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     // --- [PIPELINES]
 
     internal IO<Lifetime<ComputeProgram>> Kernel(KernelDispatch dispatch)
-        => IO.lift(() => Cached(_kernels, (dispatch.Library, Entry: dispatch.Function, dispatch.Constants, dispatch.Steps), key => Compiled(key.Library, key.Entry, key.Constants, key.Steps, (_, archive, function, linked) => {
+        => IO.lift(() => Cached(_kernels, (dispatch.Library, Entry: dispatch.Function, dispatch.Constants, dispatch.Steps), key => Compiled<ComputeProgram>(key.Library, key.Entry, key.Constants, key.Steps, (_, archive, function, linked) => {
             using MTL4PipelineOptions reflected = new() { ShaderReflection = MTL4ShaderReflection.BindingInfo };
             using MTL4ComputePipelineDescriptor descriptor = new() { Label = key.Entry, Options = reflected, ComputeFunctionDescriptor = function };
             linked.Iter(steps => descriptor.StaticLinkingDescriptor = steps);
-            return archive.Built(
+            return archive.Built<ComputeProgram>(
                 found => ComputeProgram.Of(found.CreateComputePipelineState(descriptor, out NSError? _)),
                 compiler => (ComputeProgram.Of(compiler.CreateComputePipelineState(descriptor, compilerTaskOptions: null, out NSError? error)), error), key);
         })));
 
     internal IO<Lifetime<IMTLRenderPipelineState>> Drawing(KernelDispatch dispatch, MTLPixelFormat target)
         => IO.lift(() => Cached(_draws, (dispatch.Library, Entry: dispatch.Steps.IsEmpty ? dispatch.Function : $"{dispatch.Function}_fragment", dispatch.Constants, dispatch.Steps, Target: target),
-            key => Compiled(key.Library, key.Entry, key.Constants, key.Steps, (library, archive, function, linked) => Described(library, "present_vertex").Bind(triangle => {
+            key => Compiled<IMTLRenderPipelineState>(key.Library, key.Entry, key.Constants, key.Steps, (library, archive, function, linked) => Described(library, "present_vertex").Bind<IMTLRenderPipelineState>(triangle => {
                 using MTL4RenderPipelineDescriptor descriptor = new() { Label = key.Entry, VertexFunctionDescriptor = triangle, FragmentFunctionDescriptor = function };
                 descriptor.ColorAttachments.GetObject(0).PixelFormat = key.Target;
                 linked.Iter(steps => descriptor.FragmentStaticLinkingDescriptor = steps);
-                return archive.Built(
+                return archive.Built<IMTLRenderPipelineState>(
                     found => found.CreateRenderPipelineState(descriptor, out _),
                     compiler => (compiler.CreateRenderPipelineState(descriptor, compilerTaskOptions: null, out NSError? error), error), key);
             }))));
@@ -100,7 +100,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
 
     private static MTLFunctionStitchingGraph Stitched(Seq<string> steps) {
         MTLFunctionStitchingInputNode[] inputs = [.. Enumerable.Range(0, 4).Select(static index => new MTLFunctionStitchingInputNode((nuint)index))];
-        Seq<MTLFunctionStitchingFunctionNode> nodes = steps.Tail.Fold(Seq(new MTLFunctionStitchingFunctionNode(steps[0], [.. inputs], [])), (held, name) => {
+        Seq<MTLFunctionStitchingFunctionNode> nodes = steps.Tail.Fold(steps.Take(1).Map(name => new MTLFunctionStitchingFunctionNode(name, [.. inputs], [])).Strict(), (held, name) => {
             MTLFunctionStitchingFunctionNode step = new(StepFunction, [held.Count is 1 ? inputs[3] : held[^2]], []);
             return held.Add(step).Add(new MTLFunctionStitchingFunctionNode(name, [held[^1], inputs[1], inputs[2], step], []));
         });

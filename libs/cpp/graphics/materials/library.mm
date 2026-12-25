@@ -156,8 +156,10 @@ auto broken(const Listed& stage, std::span<const std::byte> record, std::span<co
         const std::string_view path{parameter.path};
         const auto part = path.substr(0U, path.ends_with(']') ? path.size() : path.rfind('.') + 1U);
         const auto empty = [&](const material_parameter& other) {
+            const auto end = other.offset + other.lanes * scalar_size(other.scalar);
+            const auto drives = [&](const material_varying& control) { return control.offset < end && other.offset < control.offset + control.lanes * sizeof(float); };
             return !std::string_view{other.path}.starts_with(part)
-                   || std::ranges::all_of(record.subspan(other.offset, other.lanes * scalar_size(other.scalar)), [](std::byte held) static { return held == std::byte{}; });
+                   || (std::ranges::none_of(varying, drives) && std::ranges::all_of(record.subspan(other.offset, other.lanes * scalar_size(other.scalar)), [](std::byte held) static { return held == std::byte{}; }));
         };
         return !part.empty() && std::ranges::all_of(stage.parameters, empty);
     };

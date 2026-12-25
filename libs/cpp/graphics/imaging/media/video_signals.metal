@@ -8,9 +8,8 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void video_scan(metal::texture2d<float, metal::access::write> signal [[texture(0)]],
-    metal::texture2d<float, metal::access::read> picture [[texture(1)]],
-    constant Video_path& path [[buffer(0)]]) {
+[[kernel]] void video_scan(
+    metal::texture2d<float, metal::access::write> signal [[texture(0)]], metal::texture2d<float, metal::access::read> picture [[texture(1)]], constant Video_path& path [[buffer(0)]]) {
     const uint2 at = grid_position();
     const float2 step = float2(texture_extent(picture)) / float2(texture_extent(signal));
     const float4 seen = area_average(picture, (float2(at) + 0.5F) * step, step);

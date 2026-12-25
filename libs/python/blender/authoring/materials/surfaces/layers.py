@@ -6,7 +6,8 @@ from itertools import accumulate, starmap
 from typing import Final
 
 from rasm.materials.surfaces.closures import Bsdf, bsdf_socket, stock_default
-from rasm.materials.surfaces.inputs import product
+from rasm.materials.surfaces.inputs import arithmetic, product
+from rasm.nodes.expressions.lowering import folded
 from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, Term, vector
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -17,14 +18,8 @@ _SHARES: Final[Mapping[str, str]] = {"coat": "coat_weight", "film": "film_weight
 
 
 def mix_terms(factor: Scalar, first: Term, second: Term, /) -> Term:
-    """Blend shader terms while preserving identical inputs and exact endpoints."""
-    if factor == 0.0 or first == second:
-        return first
-    if factor == 1.0:
-        return second
-    if isinstance(factor, float) and isinstance(first, float | int) and isinstance(second, float | int):
-        return first + factor * (second - first)
-    return mixed(factor, first, second)
+    """Blends shader terms, equal ones, an end of the range and literals needing no node."""
+    return folded(mixed(factor, first, second))
 
 
 def layered[T](blend: Callable[[Scalar, T, T], T], factors: tuple[Scalar, ...], terms: tuple[T, ...], /) -> T:
@@ -56,9 +51,14 @@ def _weighted(factors: tuple[Scalar, ...], weights: tuple[Scalar, ...], /) -> tu
     """Turns coverage by whole layers into coverage by the share of each layer that `weights` state."""
     if all(weight == weights[0] for weight in weights[1:]):
         return factors
-    layers = tuple(map(product, factors[1:], weights[1:]))
-    wholes = accumulate(zip(factors[1:], layers, strict=True), lambda whole, layer: math("MULTIPLY_ADD", whole, math("SUBTRACT", 1.0, layer[0]), layer[1]), initial=weights[0])
-    return (factors[0], *(math("DIVIDE", layer, whole) for layer, whole in zip(layers, tuple(wholes)[1:], strict=True)))
+
+    def widened(held: tuple[Scalar, Scalar], row: tuple[Scalar, Scalar], /) -> tuple[Scalar, Scalar]:
+        (_, whole), (factor, weight) = held, row
+        layer = product(factor, weight)
+        total = arithmetic("ADD", product(whole, arithmetic("SUBTRACT", 1.0, factor)), layer)
+        return arithmetic("DIVIDE", layer, total), total
+
+    return tuple(share for share, _ in accumulate(zip(factors[1:], weights[1:], strict=True), widened, initial=(factors[0], weights[0])))
 
 
 def _phase_term(ports: Mapping[str, str], kind: Bsdf, phase: Mapping[str, Term], name: str, /) -> Term:

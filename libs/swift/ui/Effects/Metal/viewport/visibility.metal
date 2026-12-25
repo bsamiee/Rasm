@@ -78,7 +78,7 @@ static inline auto reflection_distance(const metal::texture2d<float, metal::acce
         const auto lit = [&] { return metal::dot(normals.read(uint2(texel)).xyz, toward) > 0.0F ? lighting.read(uint2(texel)).rgb : float3(0.0F); };
         return metal::is_null_texture(lighting) ? float3(0.0F) : lit();
     };
-    const shading::Sky_view seen = shading::sky_view(positions, p, safe_normalize(normals.read(p).xyz), facing, settings.occlusion, settings.camera, sent);
+    const shading::Sky_view seen = shading::sky_view(positions, p, safe_normalize(normals.read(p).xyz), facing, settings.occlusion, view, sent);
     output.write(float4(seen.occlusion, seen.open), p);
     each(Steps<1U>(uint(!metal::is_null_texture(bounced))), [&](const uint) { bounced.write(float4(seen.bounced, 1.0F), p); });
 }
@@ -150,7 +150,7 @@ static inline auto reflection_distance(const metal::texture2d<float, metal::acce
     const float3 light = settings.light;
     const float3 normal = safe_normalize(normals.read(p).xyz);
     const auto shadow = [&] {
-        const metal_depth_view view = settings.camera;
+        const viewport::View view = viewport::View::from(settings.camera);
         const float3 start = center.xyz + normal * settings.normal_bias;
         const float draw = sample_sequence(p, settings.seed, 0U)(0U).scalar();
         return shading::contact_occlusion(view, texture_extent(positions), p, settings.contact, draw, start, light * settings.length, shading::position_blocker(positions, view));
@@ -186,7 +186,8 @@ static inline auto reflection_distance(const metal::texture2d<float, metal::acce
     const uint2 group [[threadgroup_position_in_grid]],
     const uint2 position [[thread_position_in_threadgroup]]) {
     const pyramids::Tile<pyramids::Minimum> tile{levels, memory, position};
-    const auto depth = [view = viewport::View::from(camera)](const float4 point) { return float4(view.distance(point)); };
+    const viewport::View view = viewport::View::from(camera);
+    const auto depth = [&view](const float4 point) { return float4(view.distance(point)); };
     pyramids::pyramid(tile, pyramids::texels(tile, positions, depth), texture_extent(positions), group, scratch);
 }
 

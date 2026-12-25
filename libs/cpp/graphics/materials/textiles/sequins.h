@@ -2,6 +2,7 @@
 
 #include "../../shading/primitives.h"
 #include "../stage.h"
+#include "figure.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,6 +21,7 @@ typedef struct ROLE(finish, 0.1F) material_sequins {
     float lean PARAMETER(parameter_unit_radian, 0.0F, 1.0F, "Standard deviation of the lean of a disc, which makes each flash alone") USUAL(0.03F, 0.3F);
     float shade PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of tone between discs") USUAL(0.0F, 0.2F);
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.002F, "Thickness of a disc") USUAL(0.00005F, 0.0003F);
+    material_weave_figure figure MEANING("Area the discs are sewn in, all over without one");
     uint32_t seed MEANING("Draw of the discs");
     STAGE
 } material_sequins;
@@ -72,10 +74,12 @@ inline auto material_sequins::operator()(const Surface_state held) const -> Surf
             const Dual<2> rise = u * (lean * draw.x) + v * (lean * draw.y - overlap) + (cup != 0.0F ? walled() * cup : Dual<2>(0.0F)) + thickness;
             return {rise, cover, row, key};
         };
-        return cover > 0.0F && row > over.order ? lying() : over;
+        const auto sewn = [&] { return !figure.drawn() || figure.share(float2((column + shift) * pitch.x, row * pitch.y)) > 0.5F; };
+        return cover > 0.0F && row > over.order && sewn() ? lying() : over;
     });
     const float filled = M_PI_F * radius * radius * (1.0F - hole * hole) / (pitch.x * pitch.y);
-    const float cover = metal::mix(1.0F - metal::exp(-filled), top.cover, seen);
+    const float area = figure.drawn() ? figure.inside(at.point.xy, at.footprint()) : 1.0F;
+    const float cover = metal::mix((1.0F - metal::exp(-filled)) * area, top.cover, seen);
     const float hidden = 2.0F * lean * lean + cup * cup;
     const float tone = metal::exp(shade * seen * normal_quantile(unit_draws(pcg(top.key))).x);
     const auto plain = dielectric_surface(metal::saturate(float3(color) * tone), roughness);

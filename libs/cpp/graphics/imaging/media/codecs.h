@@ -48,11 +48,11 @@ static_assert(sizeof(Codec_prediction) == 44U && alignof(Codec_prediction) == 4U
 PRESET Codec_prediction codec_prediction_stream = {.correction = {.quality = 40, .color = jpeg_color_code_ratio420}, .slice = 40U, .interval = 48U};
 
 PRESET Codec_prediction codec_prediction_packet_loss = {
-    .correction = {.quality = 30, .color = jpeg_color_code_ratio420}, .damage = {.keys = 0.004F, .vectors = 0.002F, .luma = 0.002F, .chroma = 0.004F}, .slice = 40U, .interval = 48U};
+    .correction = {.quality = 30, .color = jpeg_color_code_ratio420}, .damage = {.keys = 0.004F, .vectors = 0.002F, .luma = 0.002F, .chroma = 0.004F}, .slice = 40U, .interval = 48U
+};
 
 PRESET Codec_prediction codec_prediction_stale_color = {.correction = {.quality = 40, .color = jpeg_color_code_ratio420}, .damage = {.keys = 1.0F, .chroma = 1.0F}};
 
 PRESET Codec_prediction codec_prediction_datamosh = {.correction = {.quality = 40, .color = jpeg_color_code_ratio420}, .damage = {.keys = 1.0F, .luma = 1.0F, .chroma = 1.0F}};
 
-PRESET Codec_prediction codec_prediction_datamosh_bloom = {
-    .correction = {.quality = 40, .color = jpeg_color_code_ratio420}, .damage = {.keys = 1.0F, .luma = 1.0F, .chroma = 1.0F}, .overshoot = 1.0F};
+PRESET Codec_prediction codec_prediction_datamosh_bloom = {.correction = {.quality = 40, .color = jpeg_color_code_ratio420}, .damage = {.keys = 1.0F, .luma = 1.0F, .chroma = 1.0F}, .overshoot = 1.0F};

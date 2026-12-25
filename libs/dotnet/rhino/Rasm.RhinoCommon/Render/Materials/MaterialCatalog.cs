@@ -3,7 +3,6 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Materials;
-using Rasm.Imaging.Pixels;
 using Rasm.Metal.Materials;
 using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents;
@@ -68,11 +67,11 @@ public sealed record MaterialCatalog(RhinoDoc Document, Seq<Guid> Selected, Seq<
     public static RhinoInterface<MaterialCatalog> Shown(Type identity, TimeProvider clock)
         => new(identity, new(
             new Tool<MaterialCatalog>("Materials", new Group<MaterialCatalog> {
-                Content = static (snapshot, _, _, query) => snapshot.Targets.Head.ToSeq().Bind(catalog => Offered(query.Value.IfNone(""), snapshot.Format.Culture)),
+                Content = static (snapshot, _, _, query) => snapshot.Targets.Head.ToSeq().Bind(catalog => Offered(query.Value.Map(static text => Search.Of(text.Trim())), snapshot.Format.Culture)),
             }) {
                 Actions = [Row.Run<MaterialCatalog>("Open Design", static catalog => Asked(FileChoice.Open, "Open Design", catalog.Document).Bind(static file => IO.lift(() => Opened(file.To()))).Bind(catalog.Assign))],
             },
-            new Tool<MaterialCatalog>("This File", new Group<MaterialCatalog> { Content = static (snapshot, _, _, _) => snapshot.Targets.Head.ToSeq().Bind(static catalog => catalog.Listed) }),
+            new Tool<MaterialCatalog>("This File", new Group<MaterialCatalog>(s_kept)),
             new Tool<MaterialCatalog>("Edit", MaterialForm.Steps.Under<MaterialCatalog>(static catalog => catalog.Design, static (catalog, design) => catalog with { Design = Some(design) })) {
                 Shown = static catalog => catalog.Design.IsSome,
                 Actions = [Row.Run<MaterialCatalog>("Save Design", static catalog => IO.lift(catalog.Design.ToFin(Fault.Of(RhinoReason.Missing, nameof(Design)))).Bind(design =>
@@ -100,10 +99,9 @@ public sealed record MaterialCatalog(RhinoDoc Document, Seq<Guid> Selected, Seq<
 
     // --- [ROWS]
 
-    private static Seq<Row<MaterialCatalog>> Offered(string text, CultureInfo culture) {
-        Search search = Search.Of(text.Trim());
-        return s_substances.Map(substance => (substance.Stage, Varieties: substance.Varieties
-                .Filter(variety => search.Terms.IsEmpty || variety.Terms.Exists(term => search.Matches(term, culture))).Strict()))
+    private static Seq<Row<MaterialCatalog>> Offered(Option<Search> search, CultureInfo culture)
+        => s_substances.Map(substance => (substance.Stage, Varieties: substance.Varieties
+                .Filter(variety => search.ForAll(asked => asked.Terms.IsEmpty || variety.Terms.Exists(term => asked.Matches(term, culture)))).Strict()))
             .Filter(static substance => !substance.Varieties.IsEmpty)
             .Map(static substance => Tiles(substance.Stage.Name, MaterialForm.Titled(substance.Stage.Name), _ => substance.Varieties, static variety => variety.Key,
                 static variety => variety.Design, static (_, variety) => new Item<MaterialVariety>(variety.Name) {
@@ -111,13 +109,11 @@ public sealed record MaterialCatalog(RhinoDoc Document, Seq<Guid> Selected, Seq<
                     Note = Some(string.Create(CultureInfo.CurrentCulture, $"{variety.Stage.Width:0.##} m")),
                     Picture = Some<ItemPicture>(new ItemPicture.Live(variety, size => IO.lift(() => variety.Design).Bind(design => Pictured(design, size)))),
                 })).Strict();
-    }
 
-    private Seq<Row<MaterialCatalog>> Listed
-        => [Tiles("kept", "This File", static catalog => catalog.Kept, static material => new Key.Named(material.Id.ToString("D")),
+    private static readonly Row<MaterialCatalog> s_kept = Tiles("kept", "This File", static catalog => catalog.Kept, static material => new Key.Named(material.Id.ToString("D")),
             static material => material.Binding.Read(), static (_, material) => new Item<MetalMaterial>(material.Name) {
                 Picture = Some<ItemPicture>(new ItemPicture.Live((material.Id, material.Binding.State), size => IO.lift(() => material.Binding.Read()).Bind(design => Pictured(design, size)))),
-            })];
+            });
 
     private static Row<MaterialCatalog> Tiles<T>(string key, string name, Func<MaterialCatalog, Seq<T>> rows, Func<T, Key> identity, Func<T, Fin<MaterialDesign>> design,
         Func<MaterialCatalog, T, Item<T>> face) where T : notnull
@@ -141,7 +137,7 @@ public sealed record MaterialCatalog(RhinoDoc Document, Seq<Guid> Selected, Seq<
                from library in MaterialLibrary.Default
                from picture in library.Pictured(design, side)
                from encoded in IO.lift(MaterialTexture.Displayed(picture))
-               from written in FilePublication.Write(file, stream => new ImageFile.Raster(encoded, Alpha: true, new RasterCodec.Png(Wide: false)).Write(FileMetadata.Empty, stream), durability: Durability.Atomic)
+               from written in FilePublication.Write(file, stream => new Rasm.Imaging.Files.ImageFile.Raster(encoded, Alpha: true, new RasterCodec.Png(Wide: false)).Write(FileMetadata.Empty, stream), durability: Durability.Atomic)
                select written).As()
            from source in IO.lift(() => Rasm.Skia.Media.ImageSource.Encoded.Validated(SKData.Create(file.To())))
            select (Rasm.Skia.Media.ImageSource)source;
@@ -152,7 +148,7 @@ public sealed record MaterialCatalog(RhinoDoc Document, Seq<Guid> Selected, Seq<
         => from hovered in Hovered(Document).SwapIO(_ => design)
            from tried in design.Filter(_ => !Selected.IsEmpty).Match(
                Some: held => MaterialBake.Of(held, MaterialDetail.Moving).Bind(bake => IO.lift(() => {
-                   Material worn = new();
+                   Rhino.DocObjects.Material worn = new();
                    _ = bake.Written(worn, Document.ModelUnits);
                    return new ObjectLook(new ObjectScope { Objects = Selected }, [new LookEffect.Shaded(worn)]);
                })).OnMainThread.Bind(look => when(Hovered(Document).Value.Exists(held.Equals), Looks(Document).SwapIO(_ => Seq(look)).Map(unit)).As()),
@@ -181,11 +177,9 @@ public sealed record MaterialCatalog(RhinoDoc Document, Seq<Guid> Selected, Seq<
                       select unit);
 
     private static IO<MaterialCatalog> Read(RhinoDoc doc)
-        => from selection in Selection.Read(doc)
-           from catalog in IO.lift(() => {
-               Seq<Guid> selected = selection.Objects.Map(static row => row.Id).Strict();
-               Option<MetalMaterial> edited = selected.Choose(id => Optional(doc.Objects.FindId(id)?.GetRenderMaterial(frontMaterial: true) as MetalMaterial)).Head;
-               return new MaterialCatalog(doc, selected, toSeq(doc.RenderMaterials.OfType<MetalMaterial>()).Strict(), edited, edited.Map(static material => material.Binding.State));
-           }).OnMainThread
-           select catalog;
+        => Selection.Read(doc).Bind(selection => IO.lift(() => {
+            Seq<Guid> selected = selection.Objects.Map(static row => row.Id).Strict();
+            Option<MetalMaterial> edited = selected.Choose(id => Optional(doc.Objects.FindId(id)?.GetRenderMaterial(frontMaterial: true) as MetalMaterial)).Head;
+            return new MaterialCatalog(doc, selected, toSeq(doc.RenderMaterials.OfType<MetalMaterial>()).Strict(), edited, edited.Map(static material => material.Binding.State));
+        })).OnMainThread;
 }

@@ -1,13 +1,15 @@
 #pragma once
 
-#include "../../shading/blend.h"
-#include "../../shading/color.h"
 #include "../../shading/fields.h"
 #include "../../shading/hash.h"
 #include "../../shading/noise.h"
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 #include "../../shading/scatter.h"
+#ifdef __METAL_VERSION__
+#include "../../shading/blend.h"
+#include "../../shading/color.h"
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

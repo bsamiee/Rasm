@@ -1,12 +1,10 @@
 #pragma once
 
 #include "../../shading/parameter.h"
-#include "../../shading/primitives.h"
 #include "../aggregates/minerals.h"
 #include "../aggregates/packing.h"
 #include "../ground/granular.h"
 #include "../stage.h"
-#include "../structure/fractures.h"
 #include "concrete.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -21,6 +19,9 @@ typedef struct ROLE(substance, 1.0F) material_rammed_earth {
 } material_rammed_earth;
 
 #ifdef __METAL_VERSION__
+
+#include "../../shading/primitives.h"
+#include "../structure/fractures.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

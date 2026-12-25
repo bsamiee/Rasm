@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
@@ -11,6 +12,7 @@ using Rasm.Skia.Editing.Values;
 using UnitsNet;
 using Wacton.Unicolour;
 using Wacton.Unicolour.Datasets;
+using static Rasm.Imaging.Media.MediaTypes;
 
 namespace Rasm.Imaging.Effects;
 
@@ -152,67 +154,46 @@ public sealed record PaletteMapping(
 }
 
 public sealed record Halftone(
-    SpotFunction Shape,
-    [property: Description("Distance between neighboring dots of each screen")] ShortSideLength Size,
-    [property: Description("Mono prints luminance on the key plate alone, process splits color over four inks")] Separation Separation,
-    HalftoneScreen Cyan,
-    HalftoneScreen Magenta,
-    HalftoneScreen Yellow,
-    HalftoneScreen Key,
-    [property: Description("Ink level past which each plate adds dots crossed at a right angle, 1 for none")] float CrossOnset,
-    [property: Description("Color the key plate prints")] Unicolour KeyColor,
-    [property: Description("Color under the inks, and none prints over the picture")] Option<Unicolour> Paper) : IEffect<Halftone>, IDomains<Halftone> {
+    [property: Description("Inks, plates, press and stock")] Print_process Process,
+    [property: Description("Distance between neighboring dots of the first plate")] ShortSideLength Size) : IEffect<Halftone>, IDomains<Halftone> {
     public static Seq<DomainRule<Halftone>> Domains { get; } = [
         DomainRule.Of(static (Halftone state) => state.Size, static _ => Scale.Free with { Usual = Some((0.005d, 0.08d)) }),
     ];
 
-    public static Halftone Default { get; } = new(
-        SpotFunction.Round, ShortSideLength.Create(PixelExtent.Reference.Share(8d)), Separation.Mono, HalftoneScreen.Cyan,
-        HalftoneScreen.Magenta, HalftoneScreen.Yellow, HalftoneScreen.Default, 1f,
-        Css.Black, Css.White);
+    public static Halftone Default { get; } = new(print_process_newsprint with { count = 1u }, ShortSideLength.Create(PixelExtent.Reference.Share(8d)));
+    public static Halftone Newsprint { get; } = Default with { Process = print_process_newsprint };
+    public static Halftone Offset { get; } = Default with { Process = print_process_offset };
+    public static Halftone Risograph { get; } = Default with { Process = print_process_risograph.Screened(static screen => screen with { ruling = 75f, lattice = screen_lattice_square, mark = screen_mark_round, grain = default }) };
+    public static Halftone ScreenPrint { get; } = Default with { Process = print_process_screen_print };
 
-    [Range(0f, 0.25f)]
-    [Description("Increase in covered area when the plate prints a 50 percent tint")]
-    public float DotGain { get; init; } = 0.06f;
+    [Description("Mark every plate prints in place of its own")]
+    public Option<Screen_mark> Mark { get; init; }
 
-    [Range(0f, 1f)]
-    [Description("Share of neutral ink replaced with the black plate")]
-    public float BlackReplacement { get; init; } = 1f;
+    [Description("Times the grains of a screen push each other apart")]
+    [Range(1, 32)] public int Rounds { get; init; } = 6;
 
-    [Range(1f, 4f)]
-    [Description("Maximum total ink coverage, with 3 permitting 300 percent coverage over the four plates")]
-    public float InkLimit { get; init; } = 3f;
+    public static Halftone Lines { get; } = Default with { Mark = Some(screen_mark_line) };
+    public static Halftone CrossedLines { get; } = Default with { Mark = Some(screen_mark_crossed_lines) };
+    public static Halftone Stars { get; } = Default with { Mark = Some(screen_mark_star) };
 
-    [Range(0f, float.MaxValue, MinimumIsExclusive = true)]
-    [Description("Exponent applied to the ink demand on each plate, with larger values opening the midtones")]
-    public float InkGamma { get; init; } = 1f;
+    [Description("Colors on white that take the place of the plates' own inks, first plate first")]
+    public Seq<Unicolour> Inks { get; init; }
 
-    [Description("Color of a solid of the cyan plate over white paper")]
-    public Unicolour CyanInk { get; init; } = new(ColourSpace.RgbLinear, 0.0015d, 0.3535d, 0.772d);
+    [Description("Color of the sheet in place of the stock's own")]
+    public Option<Unicolour> Paper { get; init; }
 
-    [Description("Color of a solid of the magenta plate over white paper")]
-    public Unicolour MagentaInk { get; init; } = new(ColourSpace.RgbLinear, 0.7977d, 0.004d, 0.2162d);
-
-    [Description("Color of a solid of the yellow plate over white paper")]
-    public Unicolour YellowInk { get; init; } = new(ColourSpace.RgbLinear, 1d, 0.8512d, 0.0015d);
-
-    public static Halftone Process { get; } = Default with { Separation = Separation.Process };
-
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => from pitch in Fault.Unless(Size > 0f, ImagingReason.Range, Size)
-           from inks in Fault.Unless(DotGain is >= 0f and <= 0.25f && BlackReplacement is >= 0f and <= 1f && InkLimit is >= 1f and <= 4f
-               && InkGamma is > 0f and < float.PositiveInfinity && CrossOnset is >= 0f and <= 1f, ImagingReason.Range, (DotGain, BlackReplacement, InkLimit, InkGamma, CrossOnset))
-           let canvas = context.Window.Map(static region => region.Extent).IfNone(context.Extent)
-           let centerOffset = context.Window.Map(region => new Vector2(region.Origin.X, region.Origin.Y)
-               + new Vector2(context.Extent.Width - canvas.Width, context.Extent.Height - canvas.Height) * 0.5f).IfNone(Vector2.Zero)
-           let linear = context.Decoded(input)
-           let screened = context.Field(new ProceduralField.Halftone(
-               linear, Cyan, Magenta, Yellow, Key, Size.Pixels(canvas), CrossOnset, Shape, Separation, KeyColor, Paper,
-               new ColorEncoding(context.Working, new Transfer.Linear())) {
-               DotGain = DotGain, BlackReplacement = BlackReplacement, InkLimit = InkLimit, InkGamma = InkGamma, CenterOffset = centerOffset,
-               CyanInk = CyanInk, MagentaInk = MagentaInk, YellowInk = YellowInk,
-           })
-           select Some<EffectResult>(context.Encoded(screened));
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
+        PixelExtent canvas = context.Window.Map(static region => region.Extent).IfNone(context.Extent);
+        Vector2 origin = context.Window.Map(static region => new Vector2(region.Origin.X, region.Origin.Y)).IfNone(Vector2.Zero);
+        ColorEncoding light = ColorMetadata.LinearSrgb.Encoding;
+        float ruling = Process.plates[0].screen.ruling;
+        float texel = (float)(UnitsNet.Length.FromInches(1m).Meters.ToDouble() / (ruling * Size.Pixels(canvas)));
+        Print_process inked = Mark.Fold(Process, static (held, mark) => held.Screened(screen => screen with { mark = mark })).Inked(Inks.Map(ink => light.Gamut.Linear(ink).AsVector3())) with { texel_size = texel };
+        return from valid in Fault.Unless(float.IsNormal(texel) && texel > 0f && Process.count is >= 1u and <= (uint)Print_limit.plates && Rounds is >= 1 and <= 32, ImagingReason.Range, (Size, ruling, Process.count, Rounds))
+               let process = Paper.Map(paper => light.Gamut.Linear(paper).AsVector3()).Fold(inked, static (held, paper) => held.On(paper))
+               let corner = (origin - new Vector2(canvas.Width, canvas.Height) / 2f) * texel
+               select Some<EffectResult>(new PixelPass.Positional(input.Converted(context.Encoding, light), new PositionalOperation.Halftone(process, corner, Rounds)).Converted(light, context.Encoding));
+    }
 }
 
 public sealed record GlyphCells(

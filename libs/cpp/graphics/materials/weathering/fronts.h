@@ -95,9 +95,8 @@ struct Front_ground {
     Dual<2> along;
     Dual<2> across;
     Dual<2> rate;
-    Surface_location turned;
+    Unit_fields bends;
     float grain;
-    Dual<2> outline;
 
     auto colony(const int3 site) const -> Colony {
         const float4 draws = unit_draws(int4(site, 0), seed);
@@ -105,9 +104,8 @@ struct Front_ground {
     }
 
     auto strayed(const int size) const -> Dual<2> {
-        const float finest = metal::max(turned.footprint(), metal::ldexp(grain, -size));
-        const auto smoothed = [&] { return Unit_fields{wander(turned.point, grain, growth_hurst, 1.0F, finest, branch(seed, 2U)), turned, 1.0F}[2]; };
-        return (size > 0 ? outline - smoothed() : outline) * (sites.raggedness * sites.spacing * metal::exp2(-growth_hurst * float(size)));
+        const auto smoothed = [&] { return Unit_fields{wander(bends.at.point, grain, growth_hurst, 1.0F, metal::max(bends.at.footprint(), metal::ldexp(grain, -size)), branch(seed, 2U)), bends.at, bends.scale}[2]; };
+        return (size > 0 ? bends[2] - smoothed() : bends[2]) * (sites.raggedness * sites.spacing * metal::exp2(-growth_hurst * float(size)));
     }
 
     auto place(const int size) const -> float2 { return metal::ldexp(float2(along.value, across.value) / cell, int2(size)); }
@@ -117,8 +115,10 @@ struct Front_ground {
 
 template <uint Octaves = wander_octaves>
 static inline auto unit_fields(const Surface_location at, const float reach, const float hurst, const uint seed) -> Unit_fields {
-    const Wander field = wander<Octaves>(at.point, reach, hurst, 1.0F, at.footprint(), seed);
-    return {field, at, 1.0F / field.deviation};
+    constexpr metal::float3x3 oblique(float3(2.0F, -2.0F, 1.0F) / 3.0F, float3(1.0F, 2.0F, 2.0F) / 3.0F, float3(-2.0F, -1.0F, 2.0F) / 3.0F);
+    const Surface_location turned = oblique * at;
+    const Wander field = wander<Octaves>(turned.point, reach, hurst, 1.0F, at.footprint(), seed);
+    return {field, turned, 1.0F / field.deviation};
 }
 
 static inline auto growth_rate(const material_preference preference, const Surface_state held, const uint seed) -> Dual<2> {
@@ -161,7 +161,7 @@ inline auto material_fronts::drawn(const Surface_state held) const -> Front_grou
     const Surface_location at = turned * held.site;
     const float longest = grain > 0.0F ? grain : sites.spacing;
     const Unit_fields ground = sites.raggedness + wander > 0.0F ? unit_fields(at, longest, growth_hurst, branch(seed, 2U)) : Unit_fields{};
-    return {sites, seed, axis, sites.spacing * float2(stretch, 1.0F / stretch), carry, plane_axis(held.site, axis) + ground[0] * wander, plane_axis(held.site, side) + ground[1] * wander, growth_rate(preference, held, branch(seed, 1U)), at, longest, ground[2]};
+    return {sites, seed, axis, sites.spacing * float2(stretch, 1.0F / stretch), carry, plane_axis(held.site, axis) + ground[0] * wander, plane_axis(held.site, side) + ground[1] * wander, growth_rate(preference, held, branch(seed, 1U)), ground, longest};
 }
 
 inline auto material_fronts::operator()(const Surface_state held, const Dual<2> dose) const -> Front {
@@ -244,11 +244,12 @@ inline auto material_fronts::operator()(const Surface_state held, const Dual<2> 
         const Dual<2> passed = exposure - first.arrival;
         const Dual<2> reached = coverage(-passed);
         const Dual<2> covered = 1.0F - (1.0F - reached) * (1.0F - mean.covered);
-        const float unresolved = safe_div(covered.value - reached.value, covered.value);
+        const float spotted = covered.value - reached.value;
+        const float unresolved = safe_div(spotted, covered.value);
         const float seen = 1.0F - unresolved;
         const uint4 words = hashed(int4(race.winner, 1), seed);
         return {(passed * seen + mean.age * unresolved) / ground.rate,
-            passed * (first.pace * seen) + mean.depth * unresolved,
+            passed * (first.pace * (1.0F - spotted)) + mean.depth * spotted,
             (second.arrival - first.arrival) * (0.5F * first.pace * seen) + 0.5F * sites.spacing * unresolved,
             first.path * seen,
             covered,

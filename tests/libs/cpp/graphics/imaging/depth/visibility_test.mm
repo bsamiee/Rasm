@@ -85,9 +85,9 @@ TEST_CASE("Sun shadows cover the floor behind a raised block at maximum steps an
         const Render_shadow settings{
             .view = {.camera = surface.camera(), .depth = {}, .jitter = {}},
             .contact = {.bias = 0.02F, .thickness = 0.45F, .growth = 1, .soft = {}, .clearance = 0, .fade = 0, .steps = 128},
-            .sun = {diagonal, 0, diagonal},
+            .sun = {.x = diagonal, .y = 0, .z = diagonal},
             .sun_cosine = 0.99998917F,
-            .up = {0, 0, 1},
+            .up = {.x = 0, .y = 0, .z = 1},
             .reach = 4,
             .strength = 1,
             .grazing = 0,

@@ -5,7 +5,6 @@
 #include "../layouts/units.h"
 #include "../stage.h"
 #include "../structure/solids.h"
-#include "sheet.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -45,6 +44,8 @@ typedef struct ROLE(substance, 1.0F) material_photovoltaic {
 } material_photovoltaic;
 
 #ifdef __METAL_VERSION__
+
+#include "sheet.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

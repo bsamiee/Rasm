@@ -143,7 +143,7 @@ public closed class PixelPass {
                 PositionalOperation.Channels channels when channels.Alpha == ChannelSource.SourceAlpha
                     && pass.Input.Content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Opaque
                     => pass.Input.Content.WithAlpha(AlphaConvention.Straight),
-                PositionalOperation.Channels => pass.Input.Content,
+                PositionalOperation.Channels or PositionalOperation.Halftone => pass.Input.Content,
                 PositionalOperation.Opaque => pass.Input.Content.WithAlpha(AlphaConvention.Opaque),
                 PositionalOperation.Unpremultiply => pass.Input.Content.WithAlpha(AlphaConvention.Straight),
             },

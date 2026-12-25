@@ -1,8 +1,7 @@
 #pragma once
 
-#include "primitives.h"
-
 #ifdef __METAL_VERSION__
+#include "primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

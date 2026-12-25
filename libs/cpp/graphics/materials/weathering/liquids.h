@@ -1,7 +1,6 @@
 #pragma once
 
 #include "../../shading/parameter.h"
-#include "../../shading/pigment.h"
 #include "../../shading/primitives.h"
 #include "../stage.h"
 #include "../structure/solids.h"
@@ -49,6 +48,8 @@ typedef struct ROLE(wear, 1.0F) material_liquid {
 } material_liquid;
 
 #ifdef __METAL_VERSION__
+
+#include "../../shading/pigment.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

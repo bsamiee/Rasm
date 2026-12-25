@@ -8,14 +8,13 @@
 #include "../../shading/fields.h"
 #include "../../shading/gradient_noise.h"
 #include "../../shading/medium.h"
-#include "../../shading/procedural.h"
 #include "../../shading/projections.h"
 #include "sky.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { cloud_most_steps = 256, cloud_most_shadow_steps = 64, cloud_most_near_steps = 8 };
+enum { cloud_most_steps = 192, cloud_most_shadow_steps = 64, cloud_most_near_steps = 6 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
