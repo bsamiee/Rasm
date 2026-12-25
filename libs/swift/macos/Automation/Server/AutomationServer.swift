@@ -14,6 +14,7 @@ public import JSONRPC
 internal import Logging
 internal import MemberwiseInit
 internal import Processes
+internal import Search
 internal import ServiceLifecycle
 internal import System
 
@@ -26,11 +27,9 @@ private struct ServerClaim: Codable, Hashable, Sendable {
     let server: String
     let scope: String
 
-    var predicate: NSPredicate { NSCompoundPredicate(orPredicateWithSubpredicates: prefixes.map { prefix in NSPredicate(format: "%K BEGINSWITH %@", NSMetadataItemCFBundleIdentifierKey, prefix) }) }
-
     static func declared(by installation: Installation) throws(ApplicationError) -> Self? { try installation.infoPlistValue(Self.self, forKey: "AutomationServerClaim") }
 
-    func matches(_ application: NSRunningApplication) -> Bool { application.bundleIdentifier.map { identifier in prefixes.contains(where: identifier.hasPrefix) } ?? false }
+    func covers(_ bundleIdentifier: String?) -> Bool { bundleIdentifier.map { identifier in prefixes.contains(where: identifier.hasPrefix) } ?? false }
 }
 
 private struct ClaimedInstallation: Encodable, Sendable {
@@ -106,22 +105,22 @@ extension AutomationRequest {
         let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: String(reflecting: Self.self))
         defer { ProcessInfo.processInfo.endActivity(activity) }
         _ = try await requiresConsole ? LoginSession.require() : nil
-        let matching: @Sendable () -> NSPredicate = { claim?.predicate ?? NSPredicate(value: true) }
-        let predicate = matching()
+        let matching: @Sendable (String?) -> Bool = { identifier in claim?.covers(identifier) ?? true }
+        let isClaimed: @Sendable (Installation) -> Bool = { installation in matching(installation.identifier) }
+        let claimed = { (url: URL) throws(AutomationError) -> Installation in
+            switch try AutomationError.catching({ try Installation(at: url) }) {
+            case let installation where isClaimed(installation): installation
+            default: throw .outsideClaim
+            }
+        }
         switch self {
-        case .subscribe: return await Self.subscribe(claim: claim, matching: matching, sessions: sessions, listeningPortLifetime: configuration.listeningPortLifetime, clock: clock)
+        case .subscribe: return await Self.subscribe(matching: matching, sessions: sessions, listeningPortLifetime: configuration.listeningPortLifetime, clock: clock)
         case .installations(let name):
-            return
-                switch await Installation.search(
-                    NSCompoundPredicate(andPredicateWithSubpredicates: [
-                        predicate, NSPredicate(format: "%K CONTAINS[cd] %@ OR %K CONTAINS[cd] %@", NSMetadataItemDisplayNameKey, name, NSMetadataItemFSNameKey, name)
-                    ])
-                ).first(where: { _ in true })
-            {
-            case let found?: .value(ClaimedListing(found))
+            return switch await Installation.search(named: name).first(where: { _ in true }) {
+            case let found?: .value(ClaimedListing(found.filter(isClaimed)))
             case nil: throw AutomationError.refused
             }
-        case .installation(let url): return try .value(AutomationError.catching { try ClaimedInstallation(Installation(at: url, matching: predicate)) })
+        case .installation(let url): return try .value(AutomationError.catching { try ClaimedInstallation(claimed(url)) })
         case .pasteboard(let content): return try await .value(Pasteboard(reading: content))
         case .watch(let process, let mode):
             func snapshot() async throws(AutomationError) -> RunningApplication.Snapshot {
@@ -144,12 +143,17 @@ extension AutomationRequest {
         case .query(let process, let query): return try await .value(sessions.resolve(process, matching: matching).query(query))
         case .actions(let process, let ref): return try await .value(sessions.resolve(process, matching: matching).actions(for: ref))
         case .intern(let process, let locators): return try await .value(sessions.resolve(process, matching: matching).intern(locators))
-        case .installationsOpening(let document): return try await .value(ClaimedListing(AutomationError.catching { try await Installation.opening(document, matching: predicate) }))
+        case .installationsOpening(let document):
+            let listing = try await AutomationError.catching { try await Installation.opening(document) }
+            let opening = listing.filter(isClaimed)
+            return switch opening.installations.isEmpty {
+            case false: .value(ClaimedListing(opening))
+            case true:
+                throw .unmatched(
+                    SearchError(subject: "application opening \(document.isFileURL ? document.path(percentEncoded: false) : document.absoluteString)", candidates: listing.installations.map(\.name)))
+            }
         case .launch(let url, let documents, let arguments, let environment, let new, let opening):
-            return try .stream(
-                sessions.launch(
-                    AutomationError.catching { try Installation(at: url, matching: predicate) }, opening: documents, with: opening, arguments: arguments, environment: environment, newInstance: new
-                ).map(\.self))
+            return try .stream(sessions.launch(claimed(url), opening: documents, with: opening, arguments: arguments, environment: environment, newInstance: new).map(\.self))
         case .act(let process, let steps, let record, let observe, let through, let batch):
             var policy = configuration.actionPolicy
             policy.observations = observe ?? policy.observations
@@ -158,7 +162,7 @@ extension AutomationRequest {
             return try await .value(sessions.resolve(process, matching: matching).perform(steps, record: record, policy: policy, clock: clock))
         case .activate(let process): return try await .value(sessions.resolve(process, matching: matching).activate())
         case .quit(let process, let mode, let limit): return try await .value(QuitResult(sessions.resolve(process, matching: matching).quit(mode, within: limit?.duration)))
-        case .dictionary(let url): return try await .value(sessions.scriptingDictionary(of: AutomationError.catching { try Installation(at: url, matching: predicate) }))
+        case .dictionary(let url): return try await .value(sessions.scriptingDictionary(of: claimed(url)))
         case .execute(let process, let arguments): return try await .value(ExecuteResult(sessions.resolve(process, matching: matching).execute(arguments: arguments)))
         case .capture(let process, let source, let longestSide, .still(let annotations, let text)):
             return try await .value(CaptureResult(sessions.resolve(process, matching: matching).capture(source, longestSide: longestSide, annotations: annotations, recognizeText: text ?? false)))
@@ -177,12 +181,12 @@ extension AutomationRequest {
     }
 
     private static func subscribe<Timing: Clock<Duration> & Sendable>(
-        claim: ServerClaim?, matching: @Sendable () -> NSPredicate, sessions: SessionRegistry, listeningPortLifetime: Duration, clock: Timing
+        matching: @escaping @Sendable (String?) -> Bool, sessions: SessionRegistry, listeningPortLifetime: Duration, clock: Timing
     ) async -> JSONRPC::Server.Response {
-        let claimed: @Sendable (NSRunningApplication) -> Bool = { application in claim.map { claim in claim.matches(application) } ?? true }
-        let listings = await Installation.search(matching(), in: .directories(FileManager.default.urls(for: .applicationDirectory, in: .allDomainsMask))).map { listing in
-            [Pushed.installations(ClaimedListing(listing))]
-        }
+        let claimed: @Sendable (NSRunningApplication) -> Bool = { application in matching(application.bundleIdentifier) }
+        let listings = await Installation.search(in: .directories(FileManager.default.urls(for: .applicationDirectory, in: .allDomainsMask))).map { listing in
+            listing.filter { installation in matching(installation.identifier) }
+        }.removeDuplicates().map { listing in [Pushed.installations(ClaimedListing(listing))] }
         let ports: [ProcessInstance: (at: Timing.Instant, status: InstanceState.Activity.Status, read: Result<[in_port_t], Errno>)] = [:]
         let instances = sessions.states(of: claimed).reductions(into: (ports: ports, pushed: [Pushed]())) { held, states in
             let now = clock.now

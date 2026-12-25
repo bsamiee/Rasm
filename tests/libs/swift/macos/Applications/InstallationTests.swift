@@ -87,10 +87,9 @@ private func application(_ name: String, _ plist: [String: Any] = [:], in folder
         expectNoDifference(try Installation(at: folder.appending(component: "Reader.app")).identifier, "com.example.reader")
     }
 
-    @Test func refusesAnApplicationOutsideTheScopeOfItsCaller() throws {
-        let bundle = try application("Fixture", in: TemporaryFolder.current.url)
-        let other = NSPredicate(format: "%K == %@", NSMetadataItemCFBundleIdentifierKey, "com.example.other")
-        #expect(throws: ApplicationError.outsideScope) { try Installation(at: bundle, matching: other) }
+    @Test(arguments: [("café", true), ("CAFE", true), ("Coffee.app", true), ("tea", false)]) func findsAnApplicationByItsNameOrItsFile(text: String, found: Bool) throws {
+        let bundle = try application("Coffee", ["CFBundleDisplayName": "Café"], in: TemporaryFolder.current.url)
+        #expect(try Installation(at: bundle).isNamed(text) == found)
     }
 
     @Test func refusesABundleWithoutAnInfoPlist() throws {

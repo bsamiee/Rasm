@@ -354,7 +354,7 @@ struct ProtocolTests {
         expectNoDifference(searches, recorded)
 
         let appFailures: [ApplicationError] = [
-            ApplicationError.absent, ApplicationError.alreadyRunning, ApplicationError.notRunning, ApplicationError.outsideScope, ApplicationError.refused, ApplicationError.unmatched(searchMissing),
+            ApplicationError.absent, ApplicationError.alreadyRunning, ApplicationError.notRunning, ApplicationError.refused, ApplicationError.unmatched(searchMissing),
             ApplicationError.system(.noSuchFileOrDirectory), ApplicationError.foundation(NSError(domain: NSCocoaErrorDomain, code: 1))
         ]
         try appFailures.forEach { failure in

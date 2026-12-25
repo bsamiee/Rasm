@@ -45,11 +45,10 @@ extension RunningApplication {
             }
     }
 
-    public init(_ process: ProcessInstance, matching predicate: NSPredicate = NSPredicate(value: true)) throws(ApplicationError) {
+    public init(_ process: ProcessInstance) throws(ApplicationError) {
         self =
             switch try NSRunningApplication(processIdentifier: process.pid).map(Self.init(_:)) {
-            case let running? where running.process == process && running.application.matches(predicate): running
-            case let running? where running.process == process: throw .outsideScope
+            case let running? where running.process == process: running
             default: throw .notRunning
             }
     }
@@ -166,7 +165,3 @@ extension RunningApplication {
         }
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension NSRunningApplication { func matches(_ predicate: NSPredicate) -> Bool { Installation.matches(predicate, bundleIdentifier: bundleIdentifier, displayName: localizedName, bundle: bundleURL) } }

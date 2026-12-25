@@ -136,7 +136,6 @@ extension AutomationError {
             case .absent, .noExecutable: .absent
             case .alreadyRunning, .multipleInstancesProhibited: .alreadyRunning
             case .notRunning: .system(.noSuchProcess)
-            case .outsideScope: .outsideClaim
             case .refused: .refused
             case .cancelled: .cancelled
             case .unmatched(let miss): .unmatched(miss)

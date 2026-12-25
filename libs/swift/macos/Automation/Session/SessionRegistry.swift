@@ -350,8 +350,8 @@ public actor SessionRegistry {
     public nonisolated func withSession<Value>(for target: Target, _ body: (ApplicationSession) async throws(AutomationError) -> Value) async throws(AutomationError) -> Value {
         let app: RunningApplication =
             switch target {
-            case .instance(let identity): try instance(identity.process, matching: { NSPredicate(value: true) })
-            case .processIdentifier(let pid): try instance(AutomationError.catching { try ProcessInstance(of: pid) }, matching: { NSPredicate(value: true) })
+            case .instance(let identity): try instance(identity.process, matching: { _ in true })
+            case .processIdentifier(let pid): try instance(AutomationError.catching { try ProcessInstance(of: pid) }, matching: { _ in true })
             case .bundleIdentifier(let identifier):
                 switch try matchingBundle(identifier) {
                 case let app?: app
@@ -447,7 +447,7 @@ public actor SessionRegistry {
         return entry
     }
 
-    nonisolated func resolve(_ process: ProcessInstance, matching: () -> NSPredicate) async throws(AutomationError) -> ApplicationSession {
+    nonisolated func resolve(_ process: ProcessInstance, matching: (String?) -> Bool) async throws(AutomationError) -> ApplicationSession {
         try await session(for: instance(process, matching: matching))
     }
 
@@ -474,9 +474,10 @@ public actor SessionRegistry {
         _ = await entry?.ended.stream().first { _ in true }
     }
 
-    private nonisolated func instance(_ process: ProcessInstance, matching: () -> NSPredicate) throws(AutomationError) -> RunningApplication {
-        switch Result(catching: { () throws(ApplicationError) in try RunningApplication(process, matching: matching()) }) {
-        case .success(let found): found
+    private nonisolated func instance(_ process: ProcessInstance, matching: (String?) -> Bool) throws(AutomationError) -> RunningApplication {
+        switch Result(catching: { () throws(ApplicationError) in try RunningApplication(process) }) {
+        case .success(let found) where matching(found.bundleIdentifier): found
+        case .success: throw .outsideClaim
         case .failure(let error) where [.notRunning, .system(.noSuchProcess)].contains(error): throw AutomationError.absent
         case .failure(let error): throw AutomationError(error)
         }
@@ -487,18 +488,20 @@ public actor SessionRegistry {
     // --- [DIAGNOSTICS]
 
     nonisolated func diagnostics(
-        of application: (url: URL, instance: ProcessInstance?)?, folders: [LogLine.Folder], since: Duration?, limit: Int, find: String?, matching: () -> NSPredicate
+        of application: (url: URL, instance: ProcessInstance?)?, folders: [LogLine.Folder], since: Duration?, limit: Int, find: String?, matching: (String?) -> Bool
     ) async throws(AutomationError) -> DiagnosticsReport {
         let running = try application?.instance.map { (process: ProcessInstance) throws(AutomationError) -> RunningApplication in try instance(process, matching: matching) }
         let origin: (writes: (CrashReport) -> Bool, source: Result<LogEntry.Source, AutomationError>) =
             switch (running, application) {
             case (let running?, _): ({ report in report.isWritten(by: running.process) }, .success(.process(running.process)))
             case (nil, let application?):
-                switch Bundle(url: try AutomationError.catching { try Installation(at: application.url, matching: matching()).url }).flatMap({ bundle in
-                    bundle.executableURL.map { executable in (bundle: bundle, executable: executable) }
-                }) {
-                case let installed?: ({ report in report.isWritten(by: installed.bundle) }, .success(.executable(installed.executable)))
-                case nil: ({ _ in false }, .failure(AutomationError.absent))
+                switch try AutomationError.catching({ try Installation(at: application.url) }) {
+                case let installation where !matching(installation.identifier): throw .outsideClaim
+                case let installation:
+                    switch Bundle(url: installation.url).flatMap({ bundle in bundle.executableURL.map { executable in (bundle: bundle, executable: executable) } }) {
+                    case let installed?: ({ report in report.isWritten(by: installed.bundle) }, .success(.executable(installed.executable)))
+                    case nil: ({ _ in false }, .failure(AutomationError.absent))
+                    }
                 }
             case (nil, nil):
                 ({ report in report.isWritten(by: Bundle.main) }, Result { () throws(AutomationError) -> LogEntry.Source in try .process(AutomationError.catching { try ProcessInstance.current() }) })

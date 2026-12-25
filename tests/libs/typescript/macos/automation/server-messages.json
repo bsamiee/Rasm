@@ -93,7 +93,6 @@
                     { "_tag": "ApplicationError", "reason": "absent", "values": [], "message": "/Applications/Missing.app absent" },
                     { "_tag": "ApplicationError", "reason": "alreadyRunning", "values": [], "message": "Mail already running" },
                     { "_tag": "ApplicationError", "reason": "notRunning", "values": [], "message": "Notes not running" },
-                    { "_tag": "ApplicationError", "reason": "outsideScope", "values": [], "message": "Finder outside scope" },
                     { "_tag": "ApplicationError", "reason": "refused", "values": [], "message": "Preview refused" },
                     { "_tag": "ApplicationError", "reason": "unmatched", "values": ["No app"], "message": "TextEdit unmatched No app" },
                     { "_tag": "ApplicationError", "reason": "codeSigning", "values": ["App.app absent"], "message": "App.app code signing App.app absent" },

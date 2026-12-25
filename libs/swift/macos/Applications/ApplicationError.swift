@@ -18,7 +18,6 @@ public import System
     case alreadyRunning
     case multipleInstancesProhibited(running: ProcessInstance)
     case notRunning
-    case outsideScope
     case refused
     case noExecutable
     case cancelled

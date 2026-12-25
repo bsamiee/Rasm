@@ -159,16 +159,16 @@ private struct BundleInfo: Decodable {
 }
 
 extension Installation {
-    public init(at url: URL, matching predicate: NSPredicate = NSPredicate(value: true)) throws(ApplicationError) { try self.init(resolvedDirectory: Self.resolvedBundle(url), matching: predicate) }
+    public init(at url: URL) throws(ApplicationError) { try self.init(resolvedDirectory: Self.resolvedBundle(url)) }
 
-    public init?(bundleIdentifier: String, matching predicate: NSPredicate = NSPredicate(value: true)) throws(ApplicationError) {
+    public init?(bundleIdentifier: String) throws(ApplicationError) {
         switch NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) {
-        case let url?: try self.init(at: url, matching: predicate)
+        case let url?: try self.init(at: url)
         case nil: return nil
         }
     }
 
-    init(resolvedDirectory bundle: URL, matching predicate: NSPredicate = NSPredicate(value: true)) throws(ApplicationError) {
+    init(resolvedDirectory bundle: URL) throws(ApplicationError) {
         let application = Bundle(url: bundle)
         let read: (plist: Data, info: Info)? = try application.flatMap { _ throws(ApplicationError) in
             try ApplicationError.catching {
@@ -185,24 +185,18 @@ extension Installation {
         let scriptability: Result<Bool, ApplicationError> = values.map { resources in resources.applicationIsScriptable == true }
         self =
             switch (read, read?.info.identifier) {
-            case ((let plist, let info)?, let identifier?) where Self.matches(predicate, bundleIdentifier: identifier, displayName: name, bundle: bundle):
+            case ((let plist, let info)?, let identifier?):
                 Self(
                     url: bundle, identifier: identifier, name: name, executable: info.executableName.flatMap { _ in application?.executableURL },
                     architectures: application?.executableArchitectures.map { architectures in Set(architectures.map(\.int32Value)) }, quarantine: quarantine, info: info, plist: plist,
                     scriptability: scriptability, intents: Result { () throws(ApplicationError) in try application.map(AppIntent.declared(by:)) ?? [] })
-            case (.some, .some): throw .outsideScope
             case (nil, _), (_, nil): throw .absent
             }
     }
 
     public func runs(_ instance: NSRunningApplication) -> Bool { !instance.isTerminated && instance.bundleIdentifier == identifier && instance.bundleURL.map(Self.resolvedDirectory) == url }
 
-    func matches(_ predicate: NSPredicate) -> Bool { Self.matches(predicate, bundleIdentifier: identifier, displayName: name, bundle: url) }
-
-    static func matches(_ predicate: NSPredicate, bundleIdentifier: String?, displayName: String? = nil, bundle: URL? = nil) -> Bool {
-        predicate.evaluate(
-            with: [NSMetadataItemCFBundleIdentifierKey: bundleIdentifier, NSMetadataItemDisplayNameKey: displayName, NSMetadataItemFSNameKey: bundle?.lastPathComponent].compactMapValues(\.self))
-    }
+    func isNamed(_ text: String) -> Bool { [name, url.lastPathComponent].contains { title in title.localizedStandardContains(text) } }
 
     public func infoPlistValue<Value: Decodable>(_: Value.Type, forKey key: String) throws(ApplicationError) -> Value? {
         try ApplicationError.catching { try PropertyListDecoder().decode(KeyedValue<Value>.self, from: plist, configuration: StringCodingKey(stringValue: key)).value }
