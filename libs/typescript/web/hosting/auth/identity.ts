@@ -1,5 +1,4 @@
 import { CacheControl } from '@rasm/http/message/cache-control';
-import { redactHeaders } from '@rasm/http/message/redact-headers';
 import { Egress } from '@rasm/http/policy/egress';
 import { OriginPolicy } from '@rasm/http/policy/origin';
 import { ResponsePolicy } from '@rasm/http/policy/response';
@@ -94,7 +93,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
                 }).pipe(
                     Effect.map(({ user: provided, logout, redactedHeaders }) => ({
                         user: resolveUser(provided),
-                        routes: Layer.mergeAll(HttpRouter.addAll([HttpRouter.route('GET', Session.paths.signIn, redirectBack), ...HttpServerResponse.redirect(logout).pipe(withNoStore, Effect.succeed, signOut)]), redactHeaders(redactedHeaders)),
+                        routes: Layer.mergeAll(HttpRouter.addAll([HttpRouter.route('GET', Session.paths.signIn, redirectBack), ...HttpServerResponse.redirect(logout).pipe(withNoStore, Effect.succeed, signOut)]), Layer.effect(Headers.CurrentRedactedNames, Headers.CurrentRedactedNames.useSync(Array.union(redactedHeaders)))),
                     })),
                 ),
         });

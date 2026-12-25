@@ -1,5 +1,5 @@
 import { Database } from '@rasm/database/database';
-import { ContentSecurity } from '@rasm/http/policy/content-security';
+import { ContentSecurityPolicy } from '@rasm/http/policy/content-security';
 import { ResponsePolicy } from '@rasm/http/policy/response';
 import { ObjectStorage } from '@rasm/object-storage/storage';
 import { Identity } from '@rasm/web-hosting/auth/identity';
@@ -34,7 +34,7 @@ const SITE_CSP = {
     'img-src': ["'self'", 'data:', 'blob:'],
     'media-src': ["'self'", 'blob:'],
     'worker-src': ["'self'", 'blob:'],
-} as const satisfies ContentSecurity;
+} as const satisfies ContentSecurityPolicy;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -130,8 +130,8 @@ const Documents = {
             const services = yield* Layer.build(Layer.merge(Router.static({ routes: SiteRoute, url: request.url }), AtomRegistry.layerOptions({ initialValues: [Appearance.initial(request)] })));
             const route = yield* Effect.provideContext(Router.currentRoute(SiteRoute), services);
             const found = SiteRoute.match(route, { Work: ({ search: { project } }) => project === undefined || data.portfolio.entries.some(({ id }) => id === project), NotFound: () => false });
-            const contentSecurity = import.meta.env.PROD && session === 'allowed' ? ContentSecurity.merge(SITE_CSP, { 'connect-src': [(yield* ObjectStorage.use(({ endpoint }) => endpoint)).origin] }) : SITE_CSP;
-            return yield* HtmlRenderer.render(Site, { origin, published: data, route, session }, { status: HttpStatus.fromLiteral(found ? 'OK' : 'NotFound'), ...(import.meta.env.PROD && { responses: ResponsePolicy.make({ contentSecurity }) }) }).pipe(Effect.provideContext(services));
+            const contentSecurityPolicy = import.meta.env.PROD && session === 'allowed' ? ContentSecurityPolicy.merge(SITE_CSP, { 'connect-src': [(yield* ObjectStorage.use(({ endpoint }) => endpoint)).origin] }) : SITE_CSP;
+            return yield* HtmlRenderer.render(Site, { origin, published: data, route, session }, { status: HttpStatus.fromLiteral(found ? 'OK' : 'NotFound'), ...(import.meta.env.PROD && { responses: ResponsePolicy.make({ contentSecurityPolicy }) }) }).pipe(Effect.provideContext(services));
         }, guardStorage),
     ),
 } as const;

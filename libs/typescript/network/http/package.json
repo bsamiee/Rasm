@@ -18,7 +18,6 @@
         "./message/body-bytes": "./message/body-bytes.ts",
         "./message/cache-control": "./message/cache-control.ts",
         "./message/problem": "./message/problem.ts",
-        "./message/redact-headers": "./message/redact-headers.ts",
         "./message/signature": "./message/signature.ts",
         "./policy/content-security": "./policy/content-security.ts",
         "./policy/egress": "./policy/egress.ts",

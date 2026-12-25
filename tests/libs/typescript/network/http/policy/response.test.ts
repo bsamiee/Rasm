@@ -12,15 +12,26 @@ it.each([
     { scheme: 'https', expected: 'max-age=31536000; includeSubDomains; preload' },
     { scheme: 'http', expected: undefined },
 ] as const)('headers sends $expected as Strict-Transport-Security over $scheme', ({ scheme, expected }) => {
-    const policy = ResponsePolicy.make({ hsts: { maxAge: Duration.days(365), includeSubDomains: true, preload: true } });
+    const policy = ResponsePolicy.make({ strictTransportSecurity: { maxAge: Duration.days(365), includeSubDomains: true, preload: true } });
     assert.strictEqual(policy.headers(scheme)['Strict-Transport-Security'], expected);
+});
+
+it.each([
+    { policy: {}, expected: ['strict-origin-when-cross-origin', '?1', 'DENY', undefined] },
+    { policy: { referrerPolicy: false, originAgentCluster: false, frameOptions: false, crossOriginOpenerPolicy: 'noopener-allow-popups' }, expected: [undefined, '?0', undefined, 'noopener-allow-popups'] },
+] as const)('headers states the opt-outs of $policy', ({ policy, expected }) => {
+    const headers = ResponsePolicy.make(policy).headers('https');
+    assert.deepStrictEqual<readonly (string | undefined)[]>(
+        ['Referrer-Policy', 'Origin-Agent-Cluster', 'X-Frame-Options', 'Cross-Origin-Opener-Policy'].map((name) => headers[name]),
+        expected,
+    );
 });
 
 it('headers serializes allowlists, endpoints, and content security directives', () => {
     const policy = ResponsePolicy.make({
         permissionsPolicy: { camera: [], geolocation: ['self', 'https://maps.example'], fullscreen: ['*'] },
         reportingEndpoints: { default: new URL('https://reports.example/csp') },
-        contentSecurity: { 'default-src': ["'self'", 'https://cdn.example'], 'object-src': [], sandbox: ['allow-scripts', 'allow-forms'], 'upgrade-insecure-requests': true, 'report-to': 'default' },
+        contentSecurityPolicy: { 'default-src': ["'self'", 'https://cdn.example'], 'object-src': [], sandbox: ['allow-scripts', 'allow-forms'], 'upgrade-insecure-requests': true, 'report-to': 'default' },
     });
     assert.deepStrictEqual(Struct.pick(policy.headers('https'), ['Permissions-Policy', 'Reporting-Endpoints', 'Content-Security-Policy']), {
         'Permissions-Policy': 'camera=(), geolocation=(self "https://maps.example"), fullscreen=(*)',
@@ -32,7 +43,7 @@ it('headers serializes allowlists, endpoints, and content security directives', 
 it.effect(
     'issue adds one nonce of 128 bits or more to script and style sources and keeps the sources each directive inherited',
     Effect.fnUntraced(function* () {
-        const policy = ResponsePolicy.make({ contentSecurity: { 'default-src': ["'self'"], 'script-src': ["'none'"] }, nonceStyles: true });
+        const policy = ResponsePolicy.make({ contentSecurityPolicy: { 'default-src': ["'self'"], 'script-src': ["'none'"] }, nonceStyles: true });
         const { headers, nonces } = yield* policy.issue();
         const nonce = nonces.script;
         assertDefined(nonce);
@@ -52,7 +63,7 @@ it.effect(
 it.effect(
     'middleware adds its headers for the request scheme and keeps the headers a response already has',
     Effect.fnUntraced(function* () {
-        const policy = ResponsePolicy.make({ frameOptions: 'DENY', hsts: { maxAge: Duration.minutes(1) } });
+        const policy = ResponsePolicy.make({ frameOptions: 'DENY', strictTransportSecurity: { maxAge: Duration.minutes(1) } });
         const handle = HttpEffect.toWebHandler(policy.middleware()(Effect.succeed(HttpServerResponse.empty({ headers: { 'x-frame-options': 'SAMEORIGIN' } }))));
         const { headers } = yield* Effect.promise(() => handle(new Request('https://app.example/')));
         assert.deepStrictEqual([headers.get('x-frame-options'), headers.get('x-content-type-options'), headers.get('strict-transport-security')], ['SAMEORIGIN', 'nosniff', 'max-age=60']);
@@ -62,7 +73,7 @@ it.effect(
 it.effect(
     'layerConfig reads a policy a deployment states, and sends its headers on a request another policy of the router refuses',
     Effect.fnUntraced(function* () {
-        const settings = ConfigProvider.fromUnknown({ responses: { frameOptions: 'SAMEORIGIN', hsts: { maxAge: '2 days', preload: 'true' } } });
+        const settings = ConfigProvider.fromUnknown({ responses: { frameOptions: 'SAMEORIGIN', strictTransportSecurity: { maxAge: '2 days', preload: 'true' } } });
         const routes = Layer.mergeAll(ResponsePolicy.layerConfig(Config.schema(ResponsePolicy, 'responses')), OriginPolicy.layer({ trustedOrigins: [] }), HttpRouter.add('POST', '/', HttpServerResponse.empty()));
         const { handler, dispose } = HttpRouter.toWebHandler(Layer.provide(routes, ConfigProvider.layer(settings)), { disableLogger: true });
         yield* Effect.addFinalizer(() => Effect.promise(dispose));

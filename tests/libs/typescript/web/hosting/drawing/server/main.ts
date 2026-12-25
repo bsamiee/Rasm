@@ -15,7 +15,7 @@ import { hosting } from '#/drawing/hosting';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const responses = ResponsePolicy.make({ contentSecurity: { 'default-src': ["'none'"], 'script-src': ["'self'"] } });
+const responses = ResponsePolicy.make({ contentSecurityPolicy: { 'default-src': ["'none'"], 'script-src': ["'self'"] } });
 
 const DrawingsPage = Html.component({ name: 'DrawingsPage', model: Schema.Struct({}), message: Schema.Never }).make({ init: () => ({}), update: ($) => $.model, view: (h) => h.h1('Drawings') });
 

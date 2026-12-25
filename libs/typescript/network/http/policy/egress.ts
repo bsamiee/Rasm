@@ -2,7 +2,7 @@ import { Array, type Config, Effect, Function, Layer, Match, Option, Record, Res
 import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest, Url } from 'effect/http';
 import { Host, IpNetwork, NetAddress } from 'effect/net';
 import ipaddr from 'ipaddr.js';
-import { defaultField } from '#/default-field';
+import { withDefault } from '#/with-default';
 import { HttpError } from '#/errors';
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -17,12 +17,12 @@ const bracketed = /^\[(?<address>.+)\]$/v;
 const HostPattern = Schema.String.check(Schema.makeFilter((pattern) => Result.isSuccess(parsePattern(pattern)), { expected: 'host, or domain with leading dot matching subdomains only' }));
 
 class Egress extends Schema.Class<Egress, { readonly brand: unique symbol }>('Egress')({
-    protocols: defaultField(Schema.NonEmptyArray(Schema.Literals(Record.keys(defaultPorts))), ['https:']),
+    protocols: withDefault(Schema.NonEmptyArray(Schema.Literals(Record.keys(defaultPorts))), ['https:']),
     ports: Schema.Port.pipe(Schema.NonEmptyArray, Schema.optionalKey),
     hosts: HostPattern.pipe(Schema.Array, Schema.optionalKey),
-    allowPrivate: defaultField(Schema.Boolean, false),
-    blockedNetworks: defaultField(Schema.Array(Schema.IpNetworkFromString), []),
-    redirects: defaultField(Schema.Natural, 0),
+    allowPrivate: withDefault(Schema.Boolean, false),
+    blockedNetworks: withDefault(Schema.Array(Schema.IpNetworkFromString), []),
+    redirects: withDefault(Schema.Natural, 0),
 }) {
     static readonly publicOnly = Egress.make({});
 

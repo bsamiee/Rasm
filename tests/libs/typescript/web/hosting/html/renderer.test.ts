@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { CacheControl } from '@rasm/http/message/cache-control';
-import { ContentSecurity } from '@rasm/http/policy/content-security';
+import { ContentSecurityPolicy } from '@rasm/http/policy/content-security';
 import { ResponsePolicy } from '@rasm/http/policy/response';
 import { validateHtml } from '@rasm/testing/web/validate-html';
 import { HostingError } from '@rasm/web-hosting/errors';
@@ -83,7 +83,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const adversarial = { title: `Sheet ${NONCE_PLACEHOLDER}`, sheet: `User text ${NONCE_PLACEHOLDER}` };
         const { headers, html } = yield* renderPage(adversarial, {
-            responses: ResponsePolicy.make({ contentSecurity: ContentSecurity.merge({ 'script-src': ["'self'"], 'style-src': ["'self'"], 'style-src-attr': ["'unsafe-inline'"], 'connect-src': ["'self'"] }, { 'connect-src': ['https://bucket.example'] }), nonceStyles: true }),
+            responses: ResponsePolicy.make({ contentSecurityPolicy: ContentSecurityPolicy.merge({ 'script-src': ["'self'"], 'style-src': ["'self'"], 'style-src-attr': ["'unsafe-inline'"], 'connect-src': ["'self'"] }, { 'connect-src': ['https://bucket.example'] }), nonceStyles: true }),
         });
         const policy = yield* Effect.fromNullishOr(headers.get('content-security-policy'));
         const nonce = yield* String.match(/'nonce-(?<nonce>[^']+)'/v)(policy).pipe(Option.flatMap(Array.get(1)), Effect.fromOption);
@@ -160,7 +160,7 @@ it.effect(
 it.effect(
     'serves a routed app under one nonce per response, with 404 for its catch-all route',
     Effect.fnUntraced(function* () {
-        const pages = htmlRoutes(SitePage, { routes: SiteRoute, responses: ResponsePolicy.make({ contentSecurity: { 'script-src': ["'self'"] } }) }).pipe(Layer.provide(renderer()));
+        const pages = htmlRoutes(SitePage, { routes: SiteRoute, responses: ResponsePolicy.make({ contentSecurityPolicy: { 'script-src': ["'self'"] } }) }).pipe(Layer.provide(renderer()));
         const { handler } = yield* Effect.acquireRelease(
             Effect.sync(() => HttpRouter.toWebHandler(pages, { disableLogger: true })),
             ({ dispose }) => Effect.promise(dispose),

@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import type { HttpError } from '@rasm/http/errors';
 import { OriginPolicy } from '@rasm/http/policy/origin';
-import { Effect, Function, type Record } from 'effect';
+import { Array, Effect, Function, type Record } from 'effect';
 import { HttpEffect, HttpServerRequest, HttpServerResponse } from 'effect/http';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -57,16 +57,34 @@ it.effect.each([
     }),
 );
 
+it.effect.each(['API.Example', 'bücher.example', '192.0.2.10', '[2001:DB8::1]'])(
+    'checkAuthority admits %s on the port a policy states and on no other, over http and https',
+    Effect.fnUntraced(function* (name) {
+        const ports = [80, 443, 8443];
+        const asked = Array.cartesian(['http', 'https'], Array.cartesian(ports, ports));
+        const admitted = yield* Effect.forEach(asked, ([scheme, [stated, port]]) => {
+            const { host, href } = new URL(`${scheme}://${name}:${port}/`);
+            return OriginPolicy.make({ hosts: [`${name}:${stated}`] })
+                .checkAuthority()
+                .pipe(Effect.isSuccess, Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(new Request(href, { headers: { host } }))));
+        });
+        assert.deepStrictEqual(
+            admitted,
+            asked.map(([, [stated, port]]) => stated === port),
+        );
+    }),
+);
+
 it.effect.each([
     { host: 'app.example', reason: undefined },
     { host: 'app.example:9443', reason: undefined },
-    { host: 'api.example:8443', reason: undefined },
-    { host: 'api.example', reason: { _tag: 'Authority', authority: 'api.example' } },
+    { host: 'one.tenants.example', reason: undefined },
+    { host: 'tenants.example', reason: { _tag: 'Authority', authority: 'tenants.example' } },
     { host: 'app.example.evil.example', reason: { _tag: 'Authority', authority: 'app.example.evil.example' } },
 ] as const)(
-    'checkAuthority answers host $host with reason $reason',
+    'checkAuthority answers host $host with reason $reason under a host of any port and the subdomains of another',
     Effect.fnUntraced(function* ({ host, reason }) {
-        const policy = OriginPolicy.make({ hosts: ['app.example', 'api.example:8443'] });
+        const policy = OriginPolicy.make({ hosts: ['app.example', '.tenants.example'] });
         assert.deepStrictEqual(yield* refusal(policy.checkAuthority(), { headers: { host } }), reason);
     }),
 );
@@ -79,9 +97,17 @@ it.effect.each([
     { request: 'a page', init: { headers: { host: 'app.example', origin: 'https://evil.example' } }, status: 204 },
     { request: 'a WebSocket of its own page', init: { headers: { host: 'app.example', upgrade: 'websocket', origin: 'https://app.example' } }, status: 204 },
 ])(
-    'middleware answers $request with $status',
+    'answers $request with $status, in its middleware and in a handler that checks for itself',
     Effect.fnUntraced(function* ({ init, status }) {
-        const handle = HttpEffect.toWebHandler(OriginPolicy.make({ hosts: ['app.example'] }).middleware()(Effect.succeed(HttpServerResponse.empty())));
-        assert.strictEqual((yield* Effect.promise(() => handle(new Request('https://app.example/', init)))).status, status);
+        const policy = OriginPolicy.make({ hosts: ['app.example'] });
+        const app = Effect.succeed(HttpServerResponse.empty());
+        const handlers = [policy.middleware()(app), Effect.andThen(Effect.andThen(policy.checkAuthority(), policy.checkCrossOrigin()), app)];
+        const statuses = yield* Effect.forEach(handlers, (handler) =>
+            Effect.map(
+                Effect.promise(() => HttpEffect.toWebHandler(handler)(new Request('https://app.example/', init))),
+                (response) => response.status,
+            ),
+        );
+        assert.deepStrictEqual(statuses, [status, status]);
     }),
 );
