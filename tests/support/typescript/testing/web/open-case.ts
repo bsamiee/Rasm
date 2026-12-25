@@ -13,6 +13,7 @@ const openCase = Effect.fnUntraced(function* (state: Parameters<typeof BrowserCa
     const container = yield* attachElement(tag);
     container.style.cssText = style;
     yield* BrowserCase.mount<Case.AnyComponent, never>(state, container);
+    yield* Effect.addFinalizer(() => Effect.sync(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined)));
     const mod = navigator.userAgent.includes('Macintosh') ? ('Meta' as const) : ('Control' as const);
     const keys = (text: string) => Effect.promise(() => userEvent.keyboard(text));
     return {

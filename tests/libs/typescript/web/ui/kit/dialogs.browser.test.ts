@@ -105,6 +105,25 @@ it.live(
 );
 
 it.live(
+    'closes a panel beside the page once a person presses into an embedded page',
+    Effect.fnUntraced(function* () {
+        const { container, focused, keys, reads } = yield* openCase(DialogCases.beside);
+        yield* Effect.promise(() => expect.poll(() => container.querySelector('iframe')?.contentDocument?.querySelectorAll('input').length).toBe(1));
+        yield* keys('{Tab}{Enter}');
+        yield* focused(page.getByRole('button', { name: 'Save' }));
+        yield* Effect.promise(() =>
+            expect
+                .poll(async () => {
+                    await userEvent.click(page.getByTitle('Preview'));
+                    return document.activeElement === container.querySelector('iframe');
+                })
+                .toBe(true),
+        );
+        yield* reads('Reports', 'focus-out');
+    }),
+);
+
+it.live(
     'takes the name typed in a dialog that an open menu holds',
     Effect.fnUntraced(function* () {
         const { keys } = yield* openCase(DialogCases.menu);

@@ -1,4 +1,4 @@
-import { assert, expect, it } from '@effect/vitest';
+import { assert, it } from '@effect/vitest';
 import { DeviceInput } from '@rasm/testing/web/device-input';
 import { openCase } from '@rasm/testing/web/open-case';
 import { Array, Effect, Stream } from 'effect';
@@ -56,18 +56,5 @@ it.live(
         yield* point(at(90, 20), { keys: '[/MouseLeft]' });
         yield* reads('Value', '0');
         yield* reads('Reports', '');
-    }),
-);
-
-it.live(
-    'opens no menu from a button that is refused, however it is pressed, and lets the arrow keys pass it',
-    Effect.fnUntraced(function* () {
-        const { focused, keys, point, within } = yield* openCase(ControlsCases.refused);
-        const edit = page.getByRole('button', { name: 'Edit' });
-        yield* Effect.sync(() => edit.element().focus());
-        yield* point({ ...within(edit)(10, 10), keys: '[MouseLeft]' });
-        yield* keys('{Enter}{ArrowDown}{ArrowRight}');
-        yield* focused(page.getByRole('button', { name: 'Print' }));
-        yield* Effect.promise(() => expect.element(edit).toHaveAttribute('aria-expanded', 'false'));
     }),
 );

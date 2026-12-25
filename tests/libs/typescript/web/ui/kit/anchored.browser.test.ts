@@ -203,12 +203,17 @@ it.effect(
 it.effect(
     'leaves the button of an open modal popover to the pointer',
     Effect.fnUntraced(function* () {
-        const { point, settles, shows } = yield* open('modalPopover');
+        const { shows } = yield* open('modalPopover');
         const trigger = button('Walls').element();
         yield* press('Walls');
         yield* shows('data-open');
-        yield* pass(0);
-        yield* point(at(700, 20), at(340, 215));
-        yield* settles(() => trigger.matches(':hover'), true);
+        yield* Effect.promise(() =>
+            expect
+                .poll(async () => {
+                    await userEvent.pointer([at(700, 20), at(340, 215)]);
+                    return trigger.matches(':hover');
+                })
+                .toBe(true),
+        );
     }),
 );

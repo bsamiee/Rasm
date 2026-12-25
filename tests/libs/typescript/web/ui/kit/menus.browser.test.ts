@@ -149,6 +149,7 @@ it.effect(
         yield* shows(item('Share'));
         const at = within(item('Share'));
         yield* point(at(70, 14), at(72, 16));
+        yield* highlights('Share');
         yield* pass('1 second');
         yield* shows(item('Mail'));
         yield* point(at(69, 29), at(68, 44), at(67, 59), at(66, 74));

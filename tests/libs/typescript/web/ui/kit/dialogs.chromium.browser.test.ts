@@ -63,15 +63,3 @@ it.live(
         assert.strictEqual(moved('y'), 0);
     }),
 );
-
-it.live(
-    'closes a panel beside the page once a person presses into an embedded page',
-    Effect.fnUntraced(function* () {
-        const { container, focused, keys, reads } = yield* openCase(DialogCases.beside);
-        yield* Effect.promise(() => expect.poll(() => container.querySelector('iframe')?.contentDocument?.querySelectorAll('input').length).toBe(1));
-        yield* keys('{Tab}{Enter}');
-        yield* focused(page.getByRole('button', { name: 'Save' }));
-        yield* Effect.promise(() => userEvent.click(page.getByTitle('Preview')));
-        yield* reads('Reports', 'focus-out');
-    }),
-);
