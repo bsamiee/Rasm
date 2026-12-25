@@ -15,6 +15,7 @@ import { createProjectRootMappings } from 'nx/src/project-graph/utils/find-proje
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { getAllFileDataInContext, getNxWorkspaceFilesFromContext } from 'nx/src/utils/workspace-context';
 import { InferenceReport } from '#/inference-report';
+import { Separators } from '#/separators';
 import { Trace } from '#/trace';
 import { TraceEvent } from '#/trace-event';
 
@@ -271,4 +272,7 @@ const rows = await Array.reduce(
         return [...done, { ...Struct.pick(change, ['kind', 'subject']), moved, stale, reverted: moved ? await compared(await inferFrom(turned), base) : [] }];
     },
 );
-writeFileSync(report, Schema.encodeSync(Schema.fromJsonString(InferenceReport))({ refused: base.refused, stable: isBase(await inferFrom()), rows }));
+const stable = isBase(await inferFrom());
+Separators.windows = true;
+const windows = await inferFrom();
+writeFileSync(report, Schema.encodeSync(Schema.fromJsonString(InferenceReport))({ refused: base.refused, stable, separated: windows.graph === null ? windows.refused : differences(windows.stated, base.stated), rows }));

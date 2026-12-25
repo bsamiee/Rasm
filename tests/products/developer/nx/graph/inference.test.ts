@@ -57,10 +57,10 @@ const it = Workspace.it.extend('inferred', ({ workspace, scratch }) => async (pl
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it.for(PLUGINS)('%s infers from its cache what it infers without one, after each change to what it reads and once that change is reverted', { concurrent: true, timeout: Duration.toMillis('4 minutes') }, async (plugin, { inferred }) => {
+it.for(PLUGINS)('%s infers one graph from the same files, with its cache as without one, after each change to what it reads and once that change is reverted, and under Windows path separators', { concurrent: true, timeout: Duration.toMillis('4 minutes') }, async (plugin, { inferred }) => {
     const { rows, ...base } = await inferred(plugin);
 
-    expect(base).toStrictEqual({ refused: [], stable: true });
+    expect(base).toStrictEqual({ refused: [], stable: true, separated: [] });
     expect(rows.filter(({ moved }) => moved)).not.toStrictEqual([]);
     expect(rows.filter(({ stale, reverted }) => stale.length + reverted.length > 0)).toStrictEqual([]);
 });
