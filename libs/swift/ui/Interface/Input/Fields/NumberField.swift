@@ -30,7 +30,7 @@ public struct NumberField: View {
         let limits = scale.boundedRange.map { [$0.lowerBound, $0.upperBound].map { scale.formatted($0, as: format) } } ?? []
         HStack(spacing: theme.field.spacing ?? theme.spacing.xs) {
             ZStack(alignment: .trailing) {
-                ForEach([shown] + limits, id: \.self) { Text(verbatim: $0).fixedSize().hidden().accessibilityHidden(true) }
+                ForEach(Set([shown] + limits).sorted(), id: \.self) { Text(verbatim: $0).fixedSize().hidden().accessibilityHidden(true) }
                 TextField(text: Binding(get: { draft ?? shown }, set: { (draft, isRefused) = ($0 == shown ? nil : $0, false) })) { Text(title) }.textFieldStyle(.plain).multilineTextAlignment(
                     .trailing
                 ).autocorrectionDisabled().writingToolsBehavior(.disabled).focused($isFocused).onSubmit { commit() }.onExitCommand(perform: draft == nil ? nil : { cancel() }).onKeyPress(

@@ -20,7 +20,7 @@ public struct SecretField: View {
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.appearsActive) private var appearsActive
     @State private var isRevealed = false
-    @State private var keepsFocus = false
+    @State private var caret: NSRange?
     @FocusState private var focus: Focus?
 
     public init(
@@ -32,8 +32,8 @@ public struct SecretField: View {
         HStack(spacing: theme.field.spacing ?? theme.spacing.xs) {
             Group {
                 switch isRevealed {
-                case true: TextField(text: $text, prompt: prompt) { Text(title) }.focused($focus, equals: .revealed).onAppear { focus = keepsFocus ? .revealed : focus }
-                case false: SecureField(text: $text, prompt: prompt) { Text(title) }.focused($focus, equals: .masked).onAppear { focus = keepsFocus ? .masked : focus }
+                case true: TextField(text: $text, prompt: prompt) { Text(title) }.focused($focus, equals: .revealed).onAppear { focus = caret == nil ? focus : .revealed }
+                case false: SecureField(text: $text, prompt: prompt) { Text(title) }.focused($focus, equals: .masked).onAppear { focus = caret == nil ? focus : .masked }
                 }
             }.textFieldStyle(.plain).textContentType(contentType).autocorrectionDisabled().writingToolsBehavior(.disabled)
 
@@ -42,15 +42,22 @@ public struct SecretField: View {
                 isRevealed ? (LocalizedStringResource("Hide value", bundle: .module), "eye.slash") : (LocalizedStringResource("Show value", bundle: .module), "eye")
             reveal == .never
                 ? nil
-                : IconButton(toggle.title, systemImage: toggle.symbol) { (isRevealed, keepsFocus) = (!isRevealed, true) }.imageScale(.small).foregroundStyle(.theme(.secondary)).focused(
-                    $focus, equals: .toggle
-                ).padding(.vertical, -theme.controls.fieldVerticalInset)
-        }.fieldFrame().onChange(of: focus) { previous, current in conceal(when: reveal == .untilResigned && current == nil && previous != .masked) }.onChange(of: isEnabled && appearsActive) {
-            _, isActive in conceal(when: reveal == .untilResigned && !isActive)
-        }.onChange(of: reveal) { conceal(when: reveal == .never) }
+                : IconButton(toggle.title, systemImage: toggle.symbol) { (caret, isRevealed) = (editor?.selectedRange() ?? NSRange(location: text.utf16.count, length: 0), !isRevealed) }.imageScale(
+                    .small
+                ).foregroundStyle(.theme(.secondary)).focused($focus, equals: .toggle).padding(.vertical, -theme.controls.fieldVerticalInset)
+        }.fieldFrame().onChange(of: focus) { previous, current in
+            switch (current, caret) {
+            case (.masked, let range?), (.revealed, let range?):
+                editor?.setSelectedRange(range)
+                caret = nil
+            default: conceal(when: reveal == .untilResigned && current == nil && previous != .masked)
+            }
+        }.onChange(of: isEnabled && appearsActive) { _, isActive in conceal(when: reveal == .untilResigned && !isActive) }.onChange(of: reveal) { conceal(when: reveal == .never) }
     }
 
-    private func conceal(when resigned: Bool) { (isRevealed, keepsFocus) = (isRevealed && !resigned, keepsFocus && !resigned) }
+    private var editor: NSTextView? { NSApp.keyWindow?.firstResponder as? NSTextView }
+
+    private func conceal(when resigned: Bool) { (isRevealed, caret) = (isRevealed && !resigned, resigned ? nil : caret) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

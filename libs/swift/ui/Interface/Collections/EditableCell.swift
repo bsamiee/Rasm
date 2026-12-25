@@ -49,7 +49,7 @@ public struct EditableCell<Format: ParseableFormatStyle>: View where Format.Form
                 commit
             ).onExitCommand(perform: edit.text.map { _ in { edit = CellEdit() } })
             feedback.caption.map { message in Image(systemName: "exclamationmark.circle").foregroundStyle(theme.colors[feedback.role ?? .destructive]).help(message).accessibilityLabel(message) }
-        }.onChange(of: isFocused, commit)
+        }.preference(key: FieldDraftKey.self, value: edit.validation).onChange(of: isFocused, commit)
     }
 }
 
