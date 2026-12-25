@@ -379,4 +379,84 @@ portfolio.describe('first draft', () => {
         expect(stored).toMatchObject({ portfolio: { entries: [{ title: 'Harbour Library' }] } });
         expect(stored).not.toHaveProperty('portfolio.name');
     });
+
+    portfolio('gives back the edits of a tab that went without saving, over a newer draft as well, until they are saved or discarded', { tag: ['@engines', '@webkit'] }, async ({ owner, request, app: { headers } }) => {
+        const reopen = async (tab: Page) => {
+            const next = await tab.context().newPage();
+            await tab.close();
+            await edit(next);
+            return next;
+        };
+        const title = (tab: Page) => entries(tab).getByRole('button', { name: /^Harbour Library/v });
+        await create(owner, 'Harbour Library');
+        await expect(editing(owner).getByText('Unsaved draft')).toBeVisible();
+
+        const restored = await reopen(owner);
+        await expect(title(restored)).toBeVisible();
+        await expect(editing(restored).getByText('Unsaved edits restored from this device')).toBeVisible();
+        await expect(editing(restored).getByRole('alert')).toBeHidden();
+
+        expect(await request.put('/api/draft', { headers: { ...headers.owner, ...headers.sameOrigin, ...UNREVISED }, data: { name: 'Second tab' } }).then((response) => response.status())).toBe(204);
+        const behind = await reopen(restored);
+        await expect(title(behind)).toBeVisible();
+        await expect(editing(behind).getByRole('alert')).toContainText('Draft revision 1 saved in another tab');
+        await editing(behind).getByRole('button', { name: 'Replace newer draft' }).click();
+        await behind.getByRole('alertdialog').getByRole('button', { name: 'Replace newer draft' }).click();
+        await expect(editing(behind).getByText('Draft saved. Published work unchanged')).toBeVisible();
+
+        const saved = await reopen(behind);
+        await expect(editing(saved).getByText('Private draft')).toBeVisible();
+        await title(saved).click();
+        await editing(saved).getByText('Entry details', { exact: true }).click();
+        await editing(saved).getByRole('textbox', { name: 'Title' }).fill('Quay Pavilion');
+
+        const changed = await reopen(saved);
+        await expect(entries(changed).getByRole('button', { name: /^Quay Pavilion/v })).toBeVisible();
+        await editing(changed).getByRole('button', { name: 'Discard edits' }).click();
+        await changed.getByRole('alertdialog').getByRole('button', { name: 'Discard edits' }).click();
+        await expect(title(changed)).toBeVisible();
+
+        const discarded = await reopen(changed);
+        await expect(title(discarded)).toBeVisible();
+        await expect(editing(discarded).getByText('Private draft')).toBeVisible();
+    });
+
+    portfolio('asks before signing out over unsaved edits, and stays or leaves as answered', { tag: ['@engines', '@webkit'] }, async ({ owner }) => {
+        const signOut = async (answer: string) => {
+            await editing(owner).getByRole('link', { name: 'Sign out' }).click();
+            await owner.getByRole('alertdialog', { name: 'Sign out without saving' }).getByRole('button', { name: answer }).click();
+        };
+        await edit(owner);
+        await editing(owner).getByRole('tab', { name: 'Profile and hero' }).click();
+        await editing(owner).getByRole('textbox', { name: 'Display name' }).fill('Studio Rasm');
+
+        await signOut('Keep');
+
+        await expect(editing(owner).getByRole('textbox', { name: 'Display name' })).toHaveValue('Studio Rasm');
+        await signOut('Sign out without saving');
+        await owner.waitForURL('/');
+    });
+
+    portfolio('returns focus to the row of the entry it comes back from', { tag: ['@engines', '@webkit'] }, async ({ owner }) => {
+        await create(owner, 'Harbour Library');
+
+        await editing(owner).getByRole('button', { name: 'Back to entries' }).click();
+
+        await expect(entries(owner).getByRole('button', { name: /^Harbour Library/v })).toBeFocused();
+    });
+
+    portfolio('opens, edits and saves in a browser that refuses the site its storage', { tag: ['@engines', '@webkit'] }, async ({ owner }) => {
+        await owner.addInitScript(() =>
+            Object.defineProperty(globalThis, 'localStorage', {
+                get: () => {
+                    throw new DOMException('Storage is blocked', 'SecurityError');
+                },
+            }),
+        );
+        await create(owner, 'Harbour Library');
+
+        await editing(owner).getByRole('button', { name: 'Save draft' }).click();
+
+        await expect(editing(owner).getByText('Draft saved. Published work unchanged')).toBeVisible();
+    });
 });

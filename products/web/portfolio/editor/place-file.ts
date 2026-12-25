@@ -1,11 +1,11 @@
 import { ActionMenu } from '@rasm/web-ui/collection/action-menu';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { Array, Option, Record, Schema, Struct } from 'effect';
-import { SecureRandom } from 'effect/crypto';
-import { UiSchema } from 'effect/ui';
+import { Command, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { Button, Checkbox, CheckboxGroup } from 'effect/ui/kit';
 import { Check } from 'lucide';
+import { EditorState } from '#/editor/state';
 import { MediaFigure } from '#/media/figure';
 import { Asset } from '#/model/asset';
 import { Labels } from '#/model/labels';
@@ -18,7 +18,7 @@ const PlaceFileProps = Schema.Struct({ assets: Schema.toType(Asset.Library.schem
 
 const PlaceFileModel = Schema.Struct({ order: Schema.Array(Schema.String) });
 
-const PlaceFileMessage = UiSchema.TaggedEnum({ SelectedAsset: { assetId: Asset.Id }, UpdatedOrder: { order: Schema.Array(Schema.String) }, ResetOrder: {}, ClickedAdd: {} });
+const PlaceFileMessage = UiSchema.TaggedEnum({ SelectedAsset: { assetId: Asset.Id }, UpdatedOrder: { order: Schema.Array(Schema.String) }, ClickedAdd: {}, MadeIds: { ids: Schema.Array(Schema.String) } });
 
 const PlaceFileEvents = UiSchema.TaggedEnum({ SelectedAsset: { assetId: Schema.NullOr(Asset.Id) }, AddedCompositions: { compositions: PortfolioComposition.pipe(Schema.toType, Schema.Array) } });
 
@@ -37,12 +37,11 @@ const AssetMenu = ActionMenu.of(Asset);
 
 const PlaceFile = Html.component({ name: 'PlaceFile', props: PlaceFileProps, model: PlaceFileModel, message: PlaceFileMessage, events: PlaceFileEvents }).make({
     init: () => ({ order: [] }),
-    onPropsChange: (props, prev) => (props.assetId === prev.assetId ? undefined : PlaceFileMessage.ResetOrder()),
     update: {
         SelectedAsset: ($, { assetId }) => $.evolve({ order: [] }).emit(PlaceFileEvents.SelectedAsset({ assetId })),
         UpdatedOrder: ($, { order }) => $.evolve({ order }),
-        ResetOrder: ($) => $.evolve({ order: [] }),
-        ClickedAdd: ($) => $.evolve({ order: [] }).emit(PlaceFileEvents.AddedCompositions({ compositions: selection($.props, $.model.order).chosen.map((placement) => PortfolioComposition.make({ id: PortfolioComposition.fields.id.make(SecureRandom.uuidV7Unsafe()), items: [placement] })) })),
+        ClickedAdd: ($) => $.run(Command.map(EditorState.MakeIds.make({ count: selection($.props, $.model.order).chosen.length }), (ids) => PlaceFileMessage.MadeIds({ ids }))),
+        MadeIds: ($, { ids }) => $.evolve({ order: [] }).emit(PlaceFileEvents.AddedCompositions({ compositions: Array.zipWith(ids, selection($.props, $.model.order).chosen, (id, placement) => PortfolioComposition.make({ id: PortfolioComposition.fields.id.make(id), items: [placement] })) })),
     },
     view: (h, model) => {
         const { assets } = h.props;

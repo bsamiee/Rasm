@@ -1,12 +1,13 @@
 import '#/editor/panel.css';
+import { Session } from '@rasm/web-hosting/auth/session';
 import { Icon } from '@rasm/web-ui/display/icon';
 import { FormField } from '@rasm/web-ui/form/field';
 import { OverlayDialog } from '@rasm/web-ui/overlay/dialog';
 import { Overlay, OverlayConfirm } from '@rasm/web-ui/overlay/host';
-import { Array, Effect, Function, Layer, Match, Optic, Option, Predicate, Record, Schema, Stream, Struct, UndefinedOr } from 'effect';
+import { Array, Function, Layer, Match, Optic, Option, Predicate, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { SecureRandom } from 'effect/crypto';
-import { Command, Component, Mount, type Renderer, UiSchema, type View } from 'effect/ui';
-import { Html, HtmlCommand } from 'effect/ui/html';
+import { Command, Component, type Renderer, Router, Subscription, UiSchema, type View } from 'effect/ui';
+import { Html, HtmlCommand, HtmlSubscription } from 'effect/ui/html';
 import { Button, FileDropRejectReason, Form, Tabs, Toaster, Toolbar } from 'effect/ui/kit';
 import { ArrowLeft } from 'lucide';
 import { Compositions } from '#/editor/compositions';
@@ -27,10 +28,13 @@ import { Portfolio, PortfolioComposition } from '#/model/portfolio';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
+const signOut = Labels.confirm('Sign out without saving', 'Edits stay on this device. Files not uploaded have to be added again');
+const discard = Labels.confirm('Discard edits', 'Loads the saved draft. Uploaded files stay in library');
 const reload = Labels.confirm('Reload', 'Discards unsaved edits. Uploaded files stay in library. Edits stay if reload fails');
 
 const SaveRef = Html.ref('EditorSave', 'button');
 const CreateRef = Html.ref('EditorCreate', 'button');
+const EntryRowRef = Html.ref('EditorEntryRow', 'button');
 const HeadingRef = Html.ref('EditorHeading', 'h3');
 const EntryRef = Html.ref('EditorEntry', 'div');
 const ComposingRef = Html.ref('EditorComposing', 'div');
@@ -66,11 +70,15 @@ const EditorModel = Schema.Struct({
     uploadNotices: Schema.Array(Schema.String),
     selectedUploadId: Schema.NullOr(Schema.String),
     choosingComposition: Schema.Boolean,
+    restored: Schema.Boolean,
+    online: Schema.Boolean,
+    leaving: Schema.Boolean,
 });
 
 const confirmed = {
     ConfirmedReplaceDraft: { revision: Schema.Natural },
     ConfirmedReloadDraft: {},
+    ConfirmedSignOut: {},
     RemovedEntries: { keys: Schema.Array(Schema.String) },
     UpdatedCompositions: { entry: Portfolio.Entry.fields.id, compositions: PortfolioComposition.pipe(Schema.toType, Schema.Array) },
     ConfirmedDeleteAsset: { id: Asset.Id },
@@ -87,6 +95,8 @@ const EditorMessage = UiSchema.TaggedEnum({
     RetriedLoad: {},
     CompletedLoadDraft: { outcome: EditorState.DraftLoad },
     CompletedReloadDraft: { outcome: EditorState.DraftLoad },
+    RestoredEdits: EditorState.RestoredEdits.fields,
+    ChangedConnection: { online: Schema.Boolean },
     ArmedSubmit: { publish: Schema.Boolean },
     SubmittedForm: {},
     CompletedSaveDraft: { outcome: EditorState.SaveDraftOutcome },
@@ -97,10 +107,13 @@ const EditorMessage = UiSchema.TaggedEnum({
     OpenedPlace: { entry: Portfolio.Entry.fields.id, asset: Schema.NullOr(Asset.Id) },
     ChangedPlaceAsset: { asset: Schema.NullOr(Asset.Id) },
     AddedPlacedCompositions: { entry: Portfolio.Entry.fields.id, compositions: PortfolioComposition.pipe(Schema.toType, Schema.Array) },
-    CreatedEntry: { kind: Portfolio.Entry.fields.kind },
+    RequestedEntry: { kind: Portfolio.Entry.fields.kind },
+    CreatedEntry: Struct.pick(Portfolio.Entry.fields, ['id', 'kind']),
     ReorderedEntries: { entries: Portfolio.Entry.pipe(Schema.toType, Schema.Array) },
     ToggledEntryDetails: { open: Schema.Boolean },
     UpdatedEntryField: { entry: Portfolio.Entry.fields.id, key: EditorState.EntryField, value: Schema.String },
+    RequestedUnpair: { entry: Portfolio.Entry.fields.id, composition: PortfolioComposition.fields.id },
+    UnpairedComposition: { entry: Portfolio.Entry.fields.id, composition: PortfolioComposition.fields.id, second: PortfolioComposition.fields.id },
     UpdatedEntryKind: { entry: Portfolio.Entry.fields.id, kind: Portfolio.Entry.fields.kind },
     ClearedEntryCover: { entry: Portfolio.Entry.fields.id },
     ToggledChoosingComposition: {},
@@ -132,28 +145,13 @@ const EditorMessage = UiSchema.TaggedEnum({
 
 const isTab = Schema.is(EditorState.Tab);
 
-const MountUnsavedGuard = Mount.makeStream('UnsavedGuard', { args: { dirty: Schema.Boolean } }, (_node: HTMLElement, initial, changes) =>
-    changes.pipe(
-        Stream.prepend([initial]),
-        Stream.map(Struct.get('dirty')),
-        Stream.changes,
-        Stream.switchMap((dirty) =>
-            dirty
-                ? Stream.fromEffect(
-                      Effect.callback<never>((_, signal) => {
-                          globalThis.addEventListener(
-                              'beforeunload',
-                              (event) => {
-                                  event.preventDefault();
-                              },
-                              { signal },
-                          );
-                      }),
-                  )
-                : Stream.empty,
-        ),
-    ),
-);
+const warnOnUnload = Subscription.direct<null, never>('Editor.UnloadWarning', undefined, null, () => {
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    globalThis.addEventListener('beforeunload', warn);
+    return () => globalThis.removeEventListener('beforeunload', warn);
+});
+
+const isUnsaved = ({ document, uploads }: typeof EditorModel.Type) => uploads.some(EditorState.isPendingUpload) || (EditorState.DraftLoad.guards.Loaded(document) && document.draft.portfolio !== document.draft.saved);
 
 const focusControl = <T extends HTMLElement>(ref: Renderer.Ref<T>) => HtmlCommand.Focus.make({ ref }).pipe(Command.asNoop);
 
@@ -166,9 +164,11 @@ const uploadFileCommand = ({ id, file, destination }: typeof EditorState.UploadI
 
 const editDraft = (model: typeof EditorModel.Type, update: (draft: typeof EditorState.Draft.Type) => typeof EditorState.Draft.Type): typeof EditorModel.Type => (EditorState.DraftLoad.guards.Loaded(model.document) ? { ...model, document: EditorState.DraftLoad.Loaded({ draft: update(model.document.draft) }) } : model);
 
-const draftStatus = Match.type<{ readonly busy: (typeof EditorModel.Type)['busy']; readonly dirty: boolean; readonly saved: (typeof EditorModel.Type)['saveResult'] }>().pipe(
+const draftStatus = Match.type<{ readonly busy: (typeof EditorModel.Type)['busy']; readonly dirty: boolean; readonly online: boolean; readonly restored: boolean; readonly saved: (typeof EditorModel.Type)['saveResult'] }>().pipe(
     Match.when({ busy: 'reloading' }, () => 'Loading latest draft…'),
     Match.when({ busy: 'saving' }, () => 'Saving…'),
+    Match.when({ dirty: true, restored: true }, () => 'Unsaved edits restored from this device'),
+    Match.when({ dirty: true, online: false }, () => 'Unsaved draft. Browser is offline, edits stay on this device'),
     Match.when({ dirty: true }, () => 'Unsaved draft'),
     Match.when({ saved: true }, () => 'Draft saved and published'),
     Match.when({ saved: false }, () => 'Draft saved. Published work unchanged'),
@@ -199,15 +199,29 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
             uploadNotices: [],
             selectedUploadId: null,
             choosingComposition: false,
+            restored: false,
+            online: true,
+            leaving: false,
         }).run(loadDraftCommand(), loadRecoveryCommand()),
+    subscriptions: ({ model }) => [HtmlSubscription.onConnectivity((online) => EditorMessage.ChangedConnection({ online })), isUnsaved(model) && !model.leaving && warnOnUnload],
     onPropsChange: (props, prev) => (props.open && !prev.open ? EditorMessage.OpenedDialog() : undefined),
     update: {
         OpenedDialog: ($) => (EditorState.DraftLoad.guards.Failed($.model.document) ? $.evolve({ document: EditorState.DraftLoad.Loading() }).run(loadRecoveryCommand(), loadDraftCommand()) : $.run(loadRecoveryCommand())),
         RequestedClose: ($) => $.emit(EditorEvents.RequestedClose()),
         RetriedLoad: ($) => $.evolve({ document: EditorState.DraftLoad.Loading() }).run(loadDraftCommand()),
-        CompletedLoadDraft: ($, { outcome }) => $.evolve({ document: outcome }),
+        CompletedLoadDraft: ($, { outcome }) => {
+            const loaded = $.evolve({ document: outcome });
+            return EditorState.DraftLoad.guards.Loaded(outcome) ? loaded.run(Command.map(EditorState.RestoreEdits.make({ draft: outcome.draft }), (restored) => (restored === null ? Component.noop : EditorMessage.RestoredEdits(restored)))) : loaded;
+        },
+        RestoredEdits: ($, { draft, conflict }) => $.evolve({ document: EditorState.DraftLoad.Loaded({ draft }), restored: draft.portfolio !== draft.saved, saveError: conflict === null ? null : EditorState.SaveDraftOutcome.cases.Failed.make({ error: conflict, portfolio: draft.portfolio }) }),
+        ChangedConnection: ($, { online }) => (online && EditorState.DraftLoad.guards.Failed($.model.document) ? $.evolve({ online, document: EditorState.DraftLoad.Loading() }).run(loadDraftCommand()) : $.evolve({ online })),
+        ConfirmedSignOut: ($) => $.evolve({ leaving: true }).run(Router.Load.make({ href: Session.paths.signOut }).pipe(Command.asNoop)),
         CompletedReloadDraft: ($, { outcome }) =>
-            EditorState.DraftLoad.matchOrElse(outcome, { Loaded: () => $.evolve({ busy: null, reloadError: null, saveError: null, saveResult: null, document: outcome }).run(focusControl(SaveRef)), Failed: ({ error }) => $.evolve({ busy: null, reloadError: error }) }, () => $.model),
+            EditorState.DraftLoad.matchOrElse(
+                outcome,
+                { Loaded: () => $.evolve({ busy: null, reloadError: null, restored: false, saveError: null, saveResult: null, document: outcome }).run(focusControl(SaveRef), EditorState.DropEdits.make({})), Failed: ({ error }) => $.evolve({ busy: null, reloadError: error }) },
+                () => $.model,
+            ),
         ArmedSubmit: ($, { publish }) => $.evolve({ pendingPublish: publish }),
         SubmittedForm: ($) =>
             EditorState.DraftLoad.guards.Loaded($.model.document) && $.model.busy === null
@@ -219,7 +233,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
         CompletedSaveDraft: ($, { outcome }) =>
             EditorState.SaveDraftOutcome.match(outcome, {
                 Saved: ({ portfolio, assets, revision, publish }) => {
-                    const updated = $.set(editDraft($.model, Struct.assign({ saved: portfolio, revision }))).evolve({ busy: null, saveError: null, saveResult: publish });
+                    const updated = $.set(editDraft($.model, Struct.assign({ saved: portfolio, revision }))).evolve({ busy: null, restored: false, saveError: null, saveResult: publish });
                     return publish ? updated.emit(EditorEvents.Published({ published: { portfolio, assets } })) : updated;
                 },
                 Failed: (failed) => $.evolve({ busy: null, saveError: failed }),
@@ -234,15 +248,16 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
                 uploadDestination: EditorState.UploadDestination.cases.Entry.make({ id: entry }),
                 choosingComposition: false,
             }).run(focusControl(HeadingRef)),
-        ReturnedToEntries: ($, { last }) => $.evolve({ workspace: EditorState.Workspace.cases.Entries.make({ last }), choosingComposition: false }),
+        ReturnedToEntries: ($, { last }) => $.evolve({ workspace: EditorState.Workspace.cases.Entries.make({ last }), choosingComposition: false }).run(focusControl(last === null ? CreateRef : EntryRowRef.at(last))),
         OpenedPlace: ($, { entry, asset }) => $.evolve({ tab: 'entries' as const, workspace: EditorState.Workspace.cases.Place.make({ entry, asset }), uploadDestination: EditorState.UploadDestination.cases.Entry.make({ id: entry }) }).run(focusControl(HeadingRef)),
         ChangedPlaceAsset: ($, { asset }) => ($.model.workspace._tag === 'Place' ? $.evolve({ workspace: { ...$.model.workspace, asset } }) : $.model),
         AddedPlacedCompositions: ($, { entry, compositions }) =>
             $.set(editDraft($.model, EditorState.updateEntry(entry, Struct.evolve({ compositions: Array.appendAll(compositions) }))))
                 .evolve({ workspace: EditorState.Workspace.cases.Entry.make({ entry, composition: compositions[0]?.id ?? null }), tab: 'entries' as const })
                 .run(focusControl(HeadingRef)),
-        CreatedEntry: ($, { kind }) => {
-            const created = Portfolio.Entry.make({ id: Portfolio.Entry.fields.id.make(SecureRandom.uuidV7Unsafe()), kind });
+        RequestedEntry: ($, { kind }) => $.run(Command.map(EditorState.MakeIds.make({ count: 1 }), ([id]) => EditorMessage.CreatedEntry({ kind, id: Portfolio.Entry.fields.id.make(id) }))),
+        CreatedEntry: ($, { id, kind }) => {
+            const created = Portfolio.Entry.make({ id, kind });
             return $.set(editDraft($.model, EditorState.updatePortfolio(Optic.id<Portfolio>().key('entries').modify(Array.append(created)))))
                 .evolve({ tab: 'entries' as const, workspace: EditorState.Workspace.cases.Entry.make({ entry: created.id, composition: null }), entryDetailsOpen: true, uploadDestination: EditorState.UploadDestination.cases.Entry.make({ id: created.id }) })
                 .run(focusTitle);
@@ -269,6 +284,9 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
         ClearedEntryCover: ($, { entry }) => editDraft($.model, EditorState.updateEntry(entry, Struct.omit(['cover']))),
         ToggledChoosingComposition: ($) => $.evolve({ choosingComposition: (choosing) => !choosing }),
         SelectedComposition: ($, { entry, composition }) => $.evolve({ workspace: EditorState.Workspace.cases.Entry.make({ entry, composition }), choosingComposition: false }),
+        RequestedUnpair: ($, { entry, composition }) => $.run(Command.map(EditorState.MakeIds.make({ count: 1 }), ([id]) => EditorMessage.UnpairedComposition({ entry, composition, second: PortfolioComposition.fields.id.make(id) }))),
+        UnpairedComposition: ($, { entry, composition, second }) =>
+            editDraft($.model, EditorState.updateEntry(entry, Struct.evolve({ compositions: Array.flatMap((candidate: PortfolioComposition) => (candidate.id === composition ? candidate.items.map((item, slot) => ({ ...candidate, id: slot === 0 ? candidate.id : second, items: [item] as const })) : [candidate])) }))),
         UpdatedCompositions: ($, { entry, compositions }) => editDraft($.model, EditorState.updateEntry(entry, Struct.assign({ compositions }))),
         SetHero: ($, { placement }) => editDraft($.model, EditorState.updateHero(placement ?? undefined)),
         SetEntryCover: ($, { entry, placement }) => editDraft($.model, EditorState.updateEntry(entry, Struct.assign({ cover: placement }))),
@@ -393,7 +411,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
         const entriesList = (draft: typeof EditorState.Draft.Type, last: Portfolio['entries'][number]['id'] | null) => [
             h.div.attr('data-row', '').children(
                 Portfolio.Entry.fields.kind.literals.map((kind) =>
-                    Button(h, { ...(kind === 'project' && { element: h.button.ref(CreateRef) }), onPress: EditorMessage.CreatedEntry({ kind }) })
+                    Button(h, { ...(kind === 'project' && { element: h.button.ref(CreateRef) }), onPress: EditorMessage.RequestedEntry({ kind }) })
                         .class('button', kind === 'project' ? 'button-outline' : 'button-ghost')
                         .children(`New ${kind}`),
                 ),
@@ -401,6 +419,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
             Entries.List(h, {
                 entries: draft.portfolio.entries,
                 last,
+                rowRef: EntryRowRef,
                 isLocked: (keys) => model.uploads.some((item) => EditorState.isPendingUpload(item) && EditorState.UploadDestination.guards.Entry(item.destination) && keys.has(item.destination.id)),
                 onSelect: (entry) => EditorMessage.OpenedEntry({ entry, composition: null }),
                 onReorder: (entries) => EditorMessage.ReorderedEntries({ entries }),
@@ -424,7 +443,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
                 body: h.div
                     .class('editor')
                     .attr('data-scroll', '')
-                    .onMount(MountUnsavedGuard({ dirty: pendingCount > 0 || (EditorState.DraftLoad.guards.Loaded(model.document) && model.document.draft.portfolio !== model.document.draft.saved) }))
+                    .onMount(EditorState.KeepEdits({ draft: EditorState.DraftLoad.guards.Loaded(model.document) ? model.document.draft : null }))
                     .children(
                         Overlay.Host(h, { key: 'overlay' }),
                         EditorState.DraftLoad.match(model.document, {
@@ -467,7 +486,12 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
                                                         .children('Publish'),
                                                 ),
                                         }),
-                                        h.output(draftStatus({ busy: model.busy, dirty: draft.portfolio !== draft.saved, saved: model.saveResult })),
+                                        h.output(draftStatus({ ...Struct.pick(model, ['busy', 'online', 'restored']), dirty: draft.portfolio !== draft.saved, saved: model.saveResult })),
+                                        model.restored
+                                            ? Button(h, { props: { disabled: working }, onPress: EditorMessage.Confirming({ prompt: discard, action: Confirmed.ConfirmedReloadDraft() }) })
+                                                  .class('button', 'button-ghost')
+                                                  .children(discard.title)
+                                            : undefined,
                                         Option.match(Option.fromNullOr(model.saveError), {
                                             onNone: () => undefined,
                                             onSome: ({ error, portfolio }) =>
@@ -506,7 +530,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
                                 h.fieldset.attr('disabled', working ? '' : undefined).children(
                                     Tabs(h, {
                                         key: 'editor-tabs',
-                                        props: { value: model.tab, tabs: EditorState.Tab.literals.map((value) => ({ value, disabled: working, keepMounted: value === 'profile' })) },
+                                        props: { value: model.tab, tabs: EditorState.Tab.literals.map((value) => ({ value, disabled: working, keepMounted: value !== 'files' })) },
                                         onEmit: { Selected: ({ value }) => (isTab(value) ? EditorMessage.SelectedTab({ tab: value }) : undefined) },
                                         view: (tabs) =>
                                             tabs.root(h.div).children(
@@ -562,6 +586,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
                                                                                       onSelect: (composition) => EditorMessage.SelectedComposition({ entry: entry.id, composition }),
                                                                                       onUpload: EditorMessage.RequestedUploadForEntry({ entry: entry.id }),
                                                                                       onPlace: EditorMessage.OpenedPlace({ entry: entry.id, asset: null }),
+                                                                                      onUnpair: (composition) => EditorMessage.RequestedUnpair({ entry: entry.id, composition }),
                                                                                       onUpdateCompositions: (compositions) => EditorMessage.UpdatedCompositions({ entry: entry.id, compositions }),
                                                                                       onRemove: (prompt, compositions) => EditorMessage.Confirming({ prompt, action: Confirmed.UpdatedCompositions({ entry: entry.id, compositions }) }),
                                                                                       onUseHero: (placement) => EditorMessage.SetHero({ placement }),
@@ -633,6 +658,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
                                                                             onField: (name, value) => EditorMessage.UpdatedProfileField({ name, value }),
                                                                             onHero: (placement) => EditorMessage.SetHero({ placement: placement ?? null }),
                                                                             onChooseHero: EditorMessage.RequestedChooseHero(),
+                                                                            onSignOut: isUnsaved(model) ? EditorMessage.Confirming({ prompt: signOut, action: Confirmed.ConfirmedSignOut() }) : undefined,
                                                                         }),
                                                                     ),
                                                         }),

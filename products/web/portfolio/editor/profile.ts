@@ -31,9 +31,10 @@ const Profile = <Msg>(
         readonly onField: (name: typeof EditorState.ProfileField.Type, value: string) => Msg;
         readonly onHero: (placement: typeof Placement.Type | undefined) => Msg;
         readonly onChooseHero: Msg;
+        readonly onSignOut: Msg | undefined;
     },
 ) => {
-    const { portfolio, assets, issue, heroHeadingRef, onField, onHero, onChooseHero } = options;
+    const { portfolio, assets, issue, heroHeadingRef, onField, onHero, onChooseHero, onSignOut } = options;
     return [
         ...Record.collect(profileFields, (name, row) => {
             const path = [name];
@@ -57,7 +58,11 @@ const Profile = <Msg>(
                           .children('Clear hero'),
                   }),
               ],
-        h.a.class('quiet-link').attrs({ href: Session.paths.signOut, target: '_top' }).children('Sign out'),
+        h.a
+            .class('quiet-link')
+            .attrs({ href: Session.paths.signOut, rel: 'external' })
+            .on('click', () => onSignOut, { preventDefault: true })
+            .children('Sign out'),
     ];
 };
 
