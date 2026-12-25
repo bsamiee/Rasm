@@ -14,7 +14,7 @@ const event = CloudEvent.make({ id: 'evt-17', source: '/orders', type: 'com.exam
 
 it.each([
     [Extension.DistributedTracing, Extension.DistributedTracing.write({ traceparent: '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01', tracestate: 'vendor=value' })],
-    [Extension.Sampling, Extension.Sampling.write({ sampledrate: 1 })],
+    [Extension.SampledRate, Extension.SampledRate.write({ sampledrate: 1 })],
     [Extension.Dataref, Extension.Dataref.write({ dataref: 'https://storage.example/payloads/9' })],
     [Extension.RecordedTime, Extension.RecordedTime.write({ recordedtime: DateTime.makeUnsafe('2026-06-01T11:59:59.500Z') })],
     [Extension.Correlation, Extension.Correlation.write({ correlationid: 'request-9', causationid: 'evt-2' })],
@@ -32,12 +32,12 @@ it.each([
 });
 
 it('reads an event without an extension as absent', () => {
-    assert.deepStrictEqual(Extension.Sampling.read(event), Result.succeedNone);
+    assert.deepStrictEqual(Extension.SampledRate.read(event), Result.succeedNone);
 });
 
 it.each([
     { extension: Extension.DistributedTracing, extensions: { tracestate: 'vendor=value' }, subject: 'traceparent,tracestate' },
-    { extension: Extension.Sampling, extensions: { sampledrate: 0 }, subject: 'sampledrate' },
+    { extension: Extension.SampledRate, extensions: { sampledrate: 0 }, subject: 'sampledrate' },
     { extension: Extension.Correlation, extensions: { correlationid: '' }, subject: 'correlationid,causationid' },
     { extension: Extension.Severity, extensions: { severitynumber: -1 }, subject: 'severitynumber,severitytext' },
     { extension: Extension.Descriptor, extensions: { describedby: 'https://registry.example/descriptors/pump7#v2' }, subject: 'describedby' },

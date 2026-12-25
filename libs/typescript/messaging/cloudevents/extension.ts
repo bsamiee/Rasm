@@ -9,7 +9,7 @@ type Fields = Schema.Struct<Schema.Struct.Fields> & { readonly Encoded: CloudEve
 
 class Extension<S extends Fields = Fields> extends Data.Class<{ readonly schema: S }> {
     static readonly AuthContext = new Extension({ schema: Schema.Struct({ authtype: CloudEvent.NonEmptyString, authid: Schema.optionalKey(CloudEvent.NonEmptyString), authclaims: Schema.optionalKey(CloudEvent.String) }) });
-    static readonly BusinessActivity = new Extension({ schema: Schema.Struct({ ...Struct.Record(['bamtxid', 'bampid', 'bamptxid', 'bamptxsid'], CloudEvent.NonEmptyString), bamptxsstatus: Schema.optionalKey(CloudEvent.NonEmptyString), bamptxcompleted: Schema.optionalKey(CloudEvent.Boolean) }) });
+    static readonly BusinessActivityMonitoring = new Extension({ schema: Schema.Struct({ ...Struct.Record(['bamtxid', 'bampid', 'bamptxid', 'bamptxsid'], CloudEvent.NonEmptyString), bamptxsstatus: Schema.optionalKey(CloudEvent.NonEmptyString), bamptxcompleted: Schema.optionalKey(CloudEvent.Boolean) }) });
     static readonly Correlation = new Extension({ schema: Schema.Struct({ correlationid: Schema.optionalKey(CloudEvent.NonEmptyString), causationid: Schema.optionalKey(CloudEvent.NonEmptyString) }).check(Schema.isMinProperties(1)) });
     static readonly DataClassification = new Extension({ schema: Schema.Struct({ dataclassification: CloudEvent.NonEmptyString, dataregulation: Schema.optionalKey(CloudEvent.NonEmptyString), datacategory: Schema.optionalKey(CloudEvent.NonEmptyString) }) });
     static readonly Dataref = new Extension({ schema: Schema.Struct({ dataref: CloudEvent.UriReference }) });
@@ -22,7 +22,7 @@ class Extension<S extends Fields = Fields> extends Data.Class<{ readonly schema:
     static readonly OpcUa = new Extension({ schema: Schema.Struct(Struct.Record(['opcuametadatamajorversion', 'opcuametadataminorversion', 'opcuastatus'], Schema.optionalKey(CloudEvent.Integer))) });
     static readonly Partitioning = new Extension({ schema: Schema.Struct({ partitionkey: CloudEvent.NonEmptyString }) });
     static readonly RecordedTime = new Extension({ schema: Schema.Struct({ recordedtime: CloudEvent.Timestamp }) });
-    static readonly Sampling = new Extension({ schema: Schema.Struct({ sampledrate: CloudEvent.Integer.check(Schema.isGreaterThan(0)) }) });
+    static readonly SampledRate = new Extension({ schema: Schema.Struct({ sampledrate: CloudEvent.Integer.check(Schema.isGreaterThan(0)) }) });
     static readonly Sequence = new Extension({ schema: Schema.Struct({ sequence: CloudEvent.NonEmptyString, sequencetype: Schema.optionalKey(CloudEvent.NonEmptyString) }) });
     static readonly Severity = new Extension({ schema: Schema.Struct({ severitynumber: CloudEvent.Integer.check(Schema.isGreaterThanOrEqualTo(0)), severitytext: Schema.optionalKey(CloudEvent.NonEmptyString) }) });
     static readonly Verifiability = new Extension({ schema: Schema.Struct({ dssematerial: CloudEvent.Binary }) });

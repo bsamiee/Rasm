@@ -136,7 +136,7 @@ class CloudEvent<T = unknown> extends Schema.Class<CloudEvent, { readonly brand:
     };
 
     payload(): Result.Result<Option.Option<Payload>, CloudEventError> {
-        return Result.transposeMapOption(this.data, (value: unknown): Result.Result<Payload, CloudEventError> => (Predicate.isUint8Array(value) ? Result.succeed(Payload.Binary({ bytes: value })) : contentOf(parseMediaType(this.datacontenttype)).hold(value)));
+        return Result.transposeMapOption(this.data, (value: unknown): Result.Result<Payload, CloudEventError> => (Predicate.isUint8Array(value) ? Result.succeed(Payload.Binary({ bytes: value })) : contentOf(parseMediaType(this.datacontenttype)).toPayload(value)));
     }
 
     body(): Result.Result<Option.Option<{ readonly bytes: Uint8Array; readonly contentType: string }>, CloudEventError> {
@@ -231,14 +231,14 @@ const encodeText = (text: string, contentType: string) => ({
 });
 
 const decodeJson = (content: Uint8Array | string) => Result.flatMap(CloudEvent.decodeText(content), (text) => Result.mapError(parseJson(text.trimStart()), malformedData));
-const holdJson = (value: unknown) => Result.succeed(Payload.Json({ value }));
-const holdText = (value: unknown) => (Predicate.isString(value) ? Result.succeed(Payload.Text({ text: value })) : Result.fail(malformedData()));
+const toJsonPayload = (value: unknown) => Result.succeed(Payload.Json({ value }));
+const toTextPayload = (value: unknown) => (Predicate.isString(value) ? Result.succeed(Payload.Text({ text: value })) : Result.fail(malformedData()));
 
 const contents = {
-    json: { hold: holdJson, decode: decodeJson },
-    text: { hold: holdText, decode: CloudEvent.decodeText },
-    binary: { hold: holdText, decode: Result.succeed<Uint8Array | string> },
-    unspecified: { hold: holdJson, decode: (content: Uint8Array | string) => (Predicate.isString(content) ? Result.succeed(content) : Result.orElse(decodeJson(content), () => Result.succeed(content))) },
+    json: { toPayload: toJsonPayload, decode: decodeJson },
+    text: { toPayload: toTextPayload, decode: CloudEvent.decodeText },
+    binary: { toPayload: toTextPayload, decode: Result.succeed<Uint8Array | string> },
+    unspecified: { toPayload: toJsonPayload, decode: (content: Uint8Array | string) => (Predicate.isString(content) ? Result.succeed(content) : Result.orElse(decodeJson(content), () => Result.succeed(content))) },
 };
 
 const contentOf = Match.type<ReturnType<typeof parseMediaType>>().pipe(

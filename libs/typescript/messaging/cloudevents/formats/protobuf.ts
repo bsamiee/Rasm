@@ -99,15 +99,13 @@ const toMessage = (event: CloudEvent): Result.Result<object, unknown> =>
         const content = yield* Result.transposeMapOption(
             yield* event.payload(),
             Match.valueTags({
-                Binary: ({ bytes }) =>
-                    Result.succeed({ data: event.dataschema !== undefined && isMessage(event.datacontenttype) ? EventData.cases.proto_data.make({ value: { type_url: event.dataschema.replace(DEFAULT_SCHEME, ''), value: bytes } }) : EventData.cases.binary_data.make({ value: bytes }) }),
+                Binary: ({ bytes }) => Result.succeed({ data: event.dataschema !== undefined && isMessage(event.datacontenttype) ? EventData.cases.proto_data.make({ value: { type_url: event.dataschema.replace(DEFAULT_SCHEME, ''), value: bytes } }) : EventData.cases.binary_data.make({ value: bytes }) }),
                 Text: ({ text }) => Result.succeed({ data: EventData.cases.text_data.make({ value: text }) }),
-                Json: ({ value }) =>
-                    event.datacontenttype === undefined && Predicate.isString(value) ? Result.succeed({ data: EventData.cases.text_data.make({ value }) }) : Result.map(encodeJson(value), (text) => ({ data: EventData.cases.text_data.make({ value: text }), datacontenttype: 'application/json' })),
+                Json: ({ value }) => (event.datacontenttype === undefined && Predicate.isString(value) ? Result.succeed({ data: EventData.cases.text_data.make({ value }) }) : Result.map(encodeJson(value), (text) => ({ data: EventData.cases.text_data.make({ value: text }), datacontenttype: 'application/json' }))),
             }),
         );
-        const { data, ...implied } = Option.getOrElse(content, () => ({ data: undefined }));
-        const attributes: CloudEvent['extensions'] = { ...implied, ...Struct.omit(event.attributes(), ['specversion', 'id', 'source', 'type']) };
+        const { data, ...impliedAttributes } = Option.getOrElse(content, () => ({ data: undefined }));
+        const attributes: CloudEvent['extensions'] = { ...impliedAttributes, ...Struct.omit(event.attributes(), ['specversion', 'id', 'source', 'type']) };
         return yield* encodeEvent({ ...Struct.pick(event, ['id', 'source', 'type']), spec_version: event.specversion, attributes: Record.map(attributes, (value, name) => ({ attr: { _tag: name === 'dataschema' ? 'ce_uri' : attributeCase(value), value } })), ...(data !== undefined && { data }) });
     });
 
@@ -119,12 +117,12 @@ const fromMessage = (wire: unknown): Result.Result<CloudEvent, unknown> =>
         const content = yield* Result.transposeMapOption(
             Option.fromUndefinedOr(data),
             EventData.match({
-                binary_data: ({ value }) => Result.succeed({ value, implied: {} }),
-                text_data: ({ value: text }) => Result.map(CloudEvent.decodeData(text, contentType), (value) => ({ value, implied: {} })),
-                proto_data: ({ value: { type_url: typeUrl, value } }) => Result.succeed({ value, implied: { datacontenttype: isMessage(contentType) ? contentType : MESSAGE, dataschema: typeUrl.includes('://') ? typeUrl : `https://${typeUrl}` } }),
+                binary_data: ({ value }) => Result.succeed({ value, impliedAttributes: {} }),
+                text_data: ({ value: text }) => Result.map(CloudEvent.decodeData(text, contentType), (value) => ({ value, impliedAttributes: {} })),
+                proto_data: ({ value: { type_url: typeUrl, value } }) => Result.succeed({ value, impliedAttributes: { datacontenttype: isMessage(contentType) ? contentType : MESSAGE, dataschema: typeUrl.includes('://') ? typeUrl : `https://${typeUrl}` } }),
             }),
         );
-        return yield* CloudEvent.fromAttributes({ ...values, ...Option.getOrUndefined(content)?.implied, ...context, specversion }, Option.map(content, Struct.get('value')));
+        return yield* CloudEvent.fromAttributes({ ...values, ...Option.getOrUndefined(content)?.impliedAttributes, ...context, specversion }, Option.map(content, Struct.get('value')));
     });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
