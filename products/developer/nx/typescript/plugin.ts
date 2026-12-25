@@ -9,6 +9,7 @@ import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Cause, Effect, Function, Match, Option, Order, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { matchGlobPaths } from 'nx/src/native';
 import { openSolution } from '#/programs';
 import { Supported } from '#/supported';
 import { handle } from '#/worker';
@@ -143,13 +144,14 @@ const plugin = Plugin({
             const graph = Plugin.imports({ workspaceRoot, file: config, files: reply.loaded, specifiers: [kind, ...reply.specifiers] });
             const roots = graph.workspace.map(Struct.get('root'));
             const packages = roots.map((root) => posix.join(escapeGlob(root), WORKSPACE_SOURCES));
+            const covered = packages.length === 0 ? [] : matchGlobPaths(packages, [...reply.loaded]);
             return {
                 ...Struct.omit(reply, ['loaded', 'specifiers']),
                 ...graph,
                 config,
                 folder: posix.dirname(config),
                 roots,
-                inputs: [...reply.loaded.filter((at) => !packages.some((files) => posix.matchesGlob(at, files))).map((at) => NxWorkspace.fileset(at)), ...packages.map((files) => posix.join('{workspaceRoot}', files)), { externalDependencies: [...graph.packages] }],
+                inputs: [...reply.loaded.filter((_, index) => covered[index] !== true).map((at) => NxWorkspace.fileset(at)), ...packages.map((files) => posix.join('{workspaceRoot}', files)), { externalDependencies: [...graph.packages] }],
                 sources: reply.loaded.map(escapeGlob),
             };
         });
@@ -333,7 +335,7 @@ const plugin = Plugin({
                                 inputs: [
                                     '{workspaceRoot}/**/*.{js,mjs,cjs,jsx,ts,tsx,mts,cts,json,jsonc,json5}',
                                     ...Array.dedupe(enabled.flatMap(({ config, isRootOnly }) => Option.getOrElse(decodePaths(config), Array.empty<string>).map((at) => posix.join(isRootOnly === true ? '{workspaceRoot}' : '{workspaceRoot}/**', at)))),
-                                    ...(posix.matchesGlob(context.options.knipConfig ?? '', SCRIPTS) ? [posix.join('{workspaceRoot}', STYLESHEETS)] : []),
+                                    ...(matchGlobPaths([SCRIPTS], [...Array.fromNullishOr(context.options.knipConfig)])[0] === true ? [posix.join('{workspaceRoot}', STYLESHEETS)] : []),
                                     ...Array.dedupe([...Array.fromNullishOr(context.options.knipConfig), ...catalogFiles, getLockFileName(manager)]).map((at) => NxWorkspace.fileset(at)),
                                     { dependentTasksOutputFiles: GENERATED_SOURCES },
                                     { externalDependencies: ['knip'] },

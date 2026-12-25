@@ -179,12 +179,15 @@ it('refuses the graph when the jscpd configuration file is malformed, naming it'
     await expect(workspace.write({ ...ROOT, '.jscpd.json': '{not json' }).graph(plugin, { jscpdConfig: '.jscpd.json' })).rejects.toSatisfy(matchError(/^\.jscpd\.json: undecodable/v));
 });
 
-it('hashes the files Knip reads, and no file of a framework Knip never loads', async ({ workspace }) => {
+it.for([
+    { config: '.config/knip.json', text: '{"ignoreBinaries":["uv"]}', stylesheets: [] },
+    { config: '.config/knip.config.ts', text: "export default { ignoreBinaries: ['uv'] };\n", stylesheets: ['site/page.css'] },
+])('hashes the files Knip reads under $config, its stylesheets ($stylesheets) where a compiler of the config can read them, and no file of a framework Knip never loads', async ({ config, text, stylesheets }, { workspace }) => {
     const graph = await workspace
         .install(Workspace.typescript, new URL('../package.json', import.meta.resolve('knip')).href)
         .write({
             ...ROOT,
-            '.config/knip.json': '{"ignoreBinaries":["uv"]}',
+            [config]: text,
             '.github/workflows/ci.yml': 'on: push\n',
             'libs/lib/package.json': '{"name":"lib"}',
 
@@ -194,11 +197,11 @@ it('hashes the files Knip reads, and no file of a framework Knip never loads', a
             'crates/core/Cargo.toml': '[package]\nname = "core"\n',
             'libs/lib/pyproject.toml': '[project]\nname = "lib"\n',
         })
-        .graph(plugin, { knipConfig: '.config/knip.json' });
+        .graph(plugin, { knipConfig: config });
 
     const { files } = await workspace.planned({ graph, target: 'check--knip', project: 'root' });
 
-    expect(files.toSorted()).toStrictEqual(['.config/knip.json', '.github/workflows/ci.yml', 'libs/lib/index.ts', 'libs/lib/package.json', 'package-lock.json', 'package.json']);
+    expect(files.toSorted()).toStrictEqual([config, '.github/workflows/ci.yml', 'libs/lib/index.ts', 'libs/lib/package.json', 'package-lock.json', 'package.json', ...stylesheets]);
 });
 
 it('lets Knip load a configuration through a CommonJS package that holds the source of a module as text', async ({ workspace }) => {
