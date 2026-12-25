@@ -33,7 +33,7 @@ interface Host {
 type ModalOptions = Omit<ExecuteAsModalOptions, 'commandName'>;
 
 const Module = Schema.declare((module): module is Host => Array.every(['action', 'app', 'constants', 'core', 'imaging'] satisfies readonly (keyof Host)[], (key) => Predicate.hasProperty(module, key)));
-const Identified = Schema.Struct({ id: Schema.Int });
+const idKey = { id: ({ id }: { readonly id: number }) => id };
 const Tool = Schema.Struct({ id: Schema.String, label: Schema.String, classId: Schema.String }).pipe(Schema.encodeKeys({ id: 'key', label: 'title' }));
 const View = Schema.Struct({ viewInfo: Schema.Struct({ activeView: Schema.Struct({ globalBounds: Schema.Struct(Struct.Record(['left', 'top', 'right', 'bottom'], Schema.Finite)) }) }), viewTransform: Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]) });
 
@@ -52,24 +52,24 @@ class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/applicatio
             Stream.share({ capacity: 'unbounded' }),
         );
         yield* notifications.pipe(Stream.runDrain, Effect.tapCause(Effect.logError), Effect.forkScoped);
-        const channel = Containment.kind({ items: (document: Document) => document.channels, key: { fields: { name: Schema.String } }, by: { name: (document, name) => document.channels.getByName(String(name)) }, owner: Struct.get('parent') });
+        const channel = Containment.kind({ items: (document: Document) => document.channels, key: { name: Struct.get('name') }, by: { name: (document, name) => document.channels.getByName(String(name)) }, owner: Struct.get('parent') });
         return {
             ...host,
             notifications,
             operations: held.pipe(Ref.get, Effect.map(Record.values)),
             containment: new Containment(host.app, {
-                document: Containment.kind({ items: (photoshop: Host['app']) => photoshop.documents, key: Identified }),
-                textFont: Containment.kind({ items: (photoshop: Host['app']) => photoshop.fonts, key: { fields: { postScriptName: Schema.String } }, by: { postScriptName: (photoshop, name) => photoshop.fonts.getByName(String(name)) } }),
-                layer: Containment.kind({ items: (owner: Document | Document['layers'][number]) => owner.layers, key: Identified, nested: true, owner: ({ document }) => document }),
-                artboard: Containment.kind({ items: (document: Document) => document.artboards, key: Identified }),
+                document: Containment.kind({ items: (photoshop: Host['app']) => photoshop.documents, key: idKey }),
+                textFont: Containment.kind({ items: (photoshop: Host['app']) => photoshop.fonts, key: { postScriptName: Struct.get('postScriptName') }, by: { postScriptName: (photoshop, name) => photoshop.fonts.getByName(String(name)) } }),
+                layer: Containment.kind({ items: (owner: Document | Document['layers'][number]) => owner.layers, key: idKey, nested: true, owner: ({ document }) => document }),
+                artboard: Containment.kind({ items: (document: Document) => document.artboards, key: idKey }),
                 componentChannel: channel,
                 alphaChannel: channel,
                 colorSampler: Containment.kind({ items: (document: Document) => document.colorSamplers, owner: Struct.get<ColorSampler, 'parent'>('parent') }),
                 countItem: Containment.kind({ items: (document: Document) => document.countItems, owner: ({ parent }) => parent.parent }),
-                guide: Containment.kind({ items: (document: Document) => document.guides, key: Identified, owner: Struct.get('parent') }),
-                historyState: Containment.kind({ items: (document: Document) => document.historyStates, key: Identified, owner: Struct.get('parent') }),
-                layerComp: Containment.kind({ items: (document: Document) => document.layerComps, key: Identified, owner: Struct.get('parent') }),
-                pathItem: Containment.kind({ items: (document: Document) => document.pathItems, key: Identified, owner: Struct.get('parent') }),
+                guide: Containment.kind({ items: (document: Document) => document.guides, key: idKey, owner: Struct.get('parent') }),
+                historyState: Containment.kind({ items: (document: Document) => document.historyStates, key: idKey, owner: Struct.get('parent') }),
+                layerComp: Containment.kind({ items: (document: Document) => document.layerComps, key: idKey, owner: Struct.get('parent') }),
+                pathItem: Containment.kind({ items: (document: Document) => document.pathItems, key: idKey, owner: Struct.get('parent') }),
             }),
         };
     }),

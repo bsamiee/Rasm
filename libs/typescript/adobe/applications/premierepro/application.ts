@@ -12,7 +12,6 @@ import { Array, Cause, Context, Effect, Layer, MutableRef, Option, Path, Predica
 // --- [TYPES] ---------------------------------------------------------------------------
 
 const Module = Schema.declare((module): module is premierepro => Array.every(['Project', 'Exporter', 'EventManager', 'Constants'] satisfies readonly (keyof premierepro)[], (key) => Predicate.hasProperty(module, key)));
-const SequenceKey = Schema.Struct({ guid: Schema.Unknown });
 
 class PremierePro extends Context.Service<PremierePro>()('@rasm/premierepro/application/PremierePro', { make: UxpHost.require('premierepro', Module) }) {
     // --- [OBJECTS]
@@ -22,7 +21,7 @@ class PremierePro extends Context.Service<PremierePro>()('@rasm/premierepro/appl
         const project = yield* PremierePro.project;
         const sequences = yield* Option.match(project, { onNone: () => Effect.succeed(Array.empty<Sequence>()), onSome: (open) => Effect.tryPromise({ try: () => open.getSequences(), catch: ObjectModelError.refused(`sequences of project ${open.name}`) }) });
         const active = Option.getOrUndefined(project);
-        const containment = new Containment({ project: active }, { project: Containment.kind({ property: (root: { readonly project: Project | undefined }) => root.project }), sequence: Containment.kind({ items: () => sequences, key: SequenceKey, owner: () => active }) });
+        const containment = new Containment({ project: active }, { project: Containment.kind({ property: (root: { readonly project: Project | undefined }) => root.project }), sequence: Containment.kind({ items: () => sequences, key: { guid: Struct.get('guid') }, owner: () => active }) });
         return { containment, sequences };
     });
 
