@@ -257,7 +257,7 @@ portfolio('uploads a photograph dropped for an entry and shows it to visitors on
     await expect.poll(() => shown.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
 });
 
-portfolio('uploads a photograph chosen from the device beside a smaller copy, without the place it was taken at', async ({ owner, request, app: { headers } }) => {
+portfolio('uploads photographs chosen from the device through one worker, each beside a smaller copy and without the place it was taken at', async ({ owner, request, app: { headers } }) => {
     await edit(owner);
     const picture = await owner.evaluate(async () => {
         const context = new OffscreenCanvas(1200, 800).getContext('2d');
@@ -266,17 +266,18 @@ portfolio('uploads a photograph chosen from the device beside a smaller copy, wi
         const bytes = await blob?.bytes();
         return bytes?.toBase64() ?? '';
     });
+    const names = ['site.jpg', 'court.jpg', 'stair.jpg'];
     const tagged = await writeMetadata(new File([Uint8Array.fromBase64(picture)], 'site.jpg'), { GPSLatitude: 30, GPSLatitudeRef: 'N', GPSLongitude: 97, GPSLongitudeRef: 'W', Copyright: 'Studio' });
     await editing(owner).getByRole('tab', { name: 'Files' }).click();
     const [chooser] = await Promise.all([owner.waitForEvent('filechooser'), editing(owner).getByRole('button', { name: 'Choose files' }).click()]);
-    await chooser.setFiles({ name: 'site.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(tagged.data ?? new ArrayBuffer()) });
-    const [begun] = await Promise.all([owner.waitForRequest((sent) => sent.method() === 'POST' && new URL(sent.url()).pathname === '/api/assets'), editing(owner).getByRole('button', { name: 'Upload 1 file' }).click()]);
+    await chooser.setFiles(names.map((name) => ({ name, mimeType: 'image/jpeg', buffer: Buffer.from(tagged.data ?? new ArrayBuffer()) })));
+    const [begun] = await Promise.all([owner.waitForRequest((sent) => sent.method() === 'POST' && new URL(sent.url()).pathname === '/api/assets'), editing(owner).getByRole('button', { name: 'Upload 3 files' }).click()]);
     const { id, renditions } = decodeUpload(begun.postDataJSON());
-    await expect(editing(owner).getByRole('progressbar', { name: 'site.jpg upload progress' })).toHaveAttribute('aria-valuetext', 'Uploaded');
+    await Promise.all(names.map((name) => expect(editing(owner).getByRole('progressbar', { name: `${name} upload progress` })).toHaveAttribute('aria-valuetext', 'Uploaded')));
     const stored = await request.get(`/api/assets/${id}`, { headers: headers.owner });
     const body = await stored.body();
     const tags = (file: Uint8Array<ArrayBuffer>) => parseMetadata(new File([file], 'site.jpg'), { args: ['-S', '-n', '-GPSLatitude', '-Copyright'] }).then(({ data }) => data);
-    expect({ chosen: await tags(new Uint8Array(tagged.data ?? new ArrayBuffer())), stored: await tags(new Uint8Array(body)), smaller: renditions.every(({ width }) => width < 1200) }).toStrictEqual({ chosen: 'GPSLatitude: 30\nCopyright: Studio\n', stored: 'Copyright: Studio\n', smaller: true });
+    expect({ chosen: await tags(new Uint8Array(tagged.data ?? new ArrayBuffer())), stored: await tags(new Uint8Array(body)), smaller: renditions.every(({ width }) => width < 1200), workers: owner.workers().filter((worker) => worker.url().includes('runner.worker')).length }).toStrictEqual({ chosen: 'GPSLatitude: 30\nCopyright: Studio\n', stored: 'Copyright: Studio\n', smaller: true, workers: 1 });
 });
 
 portfolio('deletes a library file no work places, and refuses to delete a file the published page places', async ({ app: { content, headers }, request }) => {

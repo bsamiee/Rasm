@@ -19,7 +19,7 @@ import { RequestAlert } from '#/editor/request-alert';
 import { EditorState } from '#/editor/state';
 import { Uploads } from '#/editor/uploads/queue';
 import { UploadRecovery } from '#/editor/uploads/recovery';
-import { Uploader } from '#/editor/uploads/uploader';
+import { UploadFile } from '#/editor/uploads/upload-file';
 import { Api } from '#/model/api';
 import { Asset } from '#/model/asset';
 import { Labels } from '#/model/labels';
@@ -137,7 +137,7 @@ const EditorMessage = UiSchema.TaggedEnum({
     RetriedUpload: { id: Schema.String },
     RemovedUpload: { id: Schema.String },
     ClearedCompletedUploads: {},
-    ReceivedUploadEvent: { id: Schema.String, event: Uploader.Event },
+    ReceivedUploadEvent: { id: Schema.String, event: UploadFile.Event },
     LocatedField: { path: FormField.Path, snapshot: Schema.toType(Portfolio) },
 });
 
@@ -160,7 +160,7 @@ const loadRecoveryCommand = () => Command.map(EditorState.LoadRecovery.make({}),
 const saveDraftCommand = (args: Parameters<typeof EditorState.SaveDraft.make>[0]) => Command.map(EditorState.SaveDraft.make(args), (outcome) => EditorMessage.CompletedSaveDraft({ outcome }));
 const markUpload = (id: (typeof EditorState.UploadItem.Type)['id'], status: (previous: typeof EditorState.UploadStatus.Type) => typeof EditorState.UploadStatus.Type) => Array.map((item: typeof EditorState.UploadItem.Type) => (item.id === id ? { ...item, status: status(item.status) } : item));
 
-const uploadFileCommand = ({ id, file, destination }: typeof EditorState.UploadItem.Type) => Command.map(Uploader.UploadFile.make({ file, destination }), (event) => EditorMessage.ReceivedUploadEvent({ id, event }));
+const uploadFileCommand = ({ id, file, destination }: typeof EditorState.UploadItem.Type) => Command.map(UploadFile.make({ file, destination }), (event) => EditorMessage.ReceivedUploadEvent({ id, event }));
 
 const editDraft = (model: typeof EditorModel.Type, update: (draft: typeof EditorState.Draft.Type) => typeof EditorState.Draft.Type): typeof EditorModel.Type => (EditorState.DraftLoad.guards.Loaded(model.document) ? { ...model, document: EditorState.DraftLoad.Loaded({ draft: update(model.document.draft) }) } : model);
 
@@ -346,7 +346,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
             return $.evolve({ uploads: Array.filter(({ id }) => !doneIds.has(id)), selectedUploadId: (selected) => (selected !== null && doneIds.has(selected) ? null : selected) });
         },
         ReceivedUploadEvent: ($, { id, event }) =>
-            Uploader.Event.matchOrElse(
+            UploadFile.Event.matchOrElse(
                 event,
                 {
                     Completed: ({ asset, compositions }) => {
@@ -674,7 +674,7 @@ const Panel = Html.component({ name: 'Editor', props: EditorProps, model: Editor
     },
 });
 
-const EditorPanel = Component.provide(Panel, Layer.effectContext(Overlay.make));
+const EditorPanel = Component.provide(Panel, [Layer.effectContext(Overlay.make), UploadFile.layer]);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
