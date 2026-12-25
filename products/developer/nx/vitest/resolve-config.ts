@@ -17,10 +17,14 @@ const resolutionError = (cause: unknown) => new Cause.UnknownError(cause, Error.
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const handle = Effect.fnUntraced(function* ({ entry }: { readonly entry: string }) {
+const resolveVitestConfig = Effect.fnUntraced(function* ({ entry }: { readonly entry: string }) {
     Object.assign(process.env, { NODE_ENV: process.env['NODE_ENV'] ?? 'test', TEST: 'true', VITEST: 'true' });
     const folder = dirname(entry);
-    const require: { (specifier: 'vite'): { readonly resolveConfig: (...args: [...Parameters<typeof Vite.resolveConfig>, patchConfig?: undefined, patchPlugins?: (plugins: Vite.Plugin[]) => void]) => ReturnType<typeof Vite.resolveConfig> }; (specifier: 'vitest/node'): { readonly resolveConfig: typeof resolveConfig }; (specifier: 'vitest/config'): { readonly configDefaults: typeof configDefaults } } = createRequire(entry);
+    const require: {
+        (specifier: 'vite'): { readonly resolveConfig: (...args: [...Parameters<typeof Vite.resolveConfig>, patchConfig?: undefined, patchPlugins?: (plugins: Vite.Plugin[]) => void]) => ReturnType<typeof Vite.resolveConfig> };
+        (specifier: 'vitest/node'): { readonly resolveConfig: typeof resolveConfig };
+        (specifier: 'vitest/config'): { readonly configDefaults: typeof configDefaults };
+    } = createRequire(entry);
     const resolveVitest = Effect.tryPromise({
         try: () =>
             retryOnRequireEsmRace(() =>
@@ -48,8 +52,11 @@ const handle = Effect.fnUntraced(function* ({ entry }: { readonly entry: string 
                         return Array.getSomes([file, Option.flatMapNullishOr(decoded, Struct.get('outputDir'))]).map((at) => resolve(root, at));
                     }),
                     triggers: Array.difference(forceRerunTriggers, require('vitest/config').configDefaults.forceRerunTriggers),
-                    listed: Predicate.isNotNullish(projects),
-                    globs: Array.fromNullishOr(projects).flat().filter(Predicate.isString).flatMap((glob) => (glob.startsWith('!') ? [] : [resolve(root, glob.replace('<rootDir>', root))])),
+                    hasProjects: Predicate.isNotNullish(projects),
+                    globs: Array.fromNullishOr(projects)
+                        .flat()
+                        .filter(Predicate.isString)
+                        .flatMap((glob) => (glob.startsWith('!') ? [] : [resolve(root, glob.replace('<rootDir>', root))])),
                     projects: declared.flatMap(({ hidden, viteConfig, projectConfig }) => {
                         const { name, setupFiles, globalSetup, browser, benchmark } = projectConfig;
                         return hidden === true || benchmark.enabled
@@ -61,7 +68,7 @@ const handle = Effect.fnUntraced(function* ({ entry }: { readonly entry: string 
                                       base: resolve(projectConfig.root, ...Array.fromNullishOr(projectConfig.dir)),
                                       loaded: viteConfig.configFileDependencies,
                                       setup: [...setupFiles, ...Array.ensure(globalSetup)],
-                                      written: browser.enabled ? [browser.screenshotDirectory, browser.trace.mode === 'off' || browser.trace.mode === 'retain-on-failure' ? undefined : browser.trace.tracesDir].filter(Predicate.isNotNullish) : [],
+                                      outputs: browser.enabled ? [browser.screenshotDirectory, browser.trace.mode === 'off' || browser.trace.mode === 'retain-on-failure' ? undefined : browser.trace.tracesDir].filter(Predicate.isNotNullish) : [],
                                       providers: browser.enabled ? Array.fromNullishOr(browser.provider?.name) : [],
                                       benchmark: { include: [...benchmark.include, ...benchmark.includeSource], exclude: benchmark.exclude, ...(benchmark.provider !== undefined && { provider: benchmark.provider }) },
                                       test: { include: [...projectConfig.include, ...Array.fromNullishOr(projectConfig.includeSource).flat()], exclude: projectConfig.exclude },
@@ -87,4 +94,4 @@ const handle = Effect.fnUntraced(function* ({ entry }: { readonly entry: string 
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-export { handle };
+export { resolveVitestConfig };
