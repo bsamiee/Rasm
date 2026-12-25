@@ -28,8 +28,16 @@ const FORWARD = { Local: 1, Remote: 2, Dynamic: 3 } as const;
 const STREAMLOCAL = 0xff_ff_ff_fe;
 const MAX_REPLY_LENGTH = 256 * 1024;
 const dialects = {
-    posix: { shell: { name: 'sh', flag: '-c' }, enter: (folder: string) => `cd -- ${folder} || exit $?\n`, assign: (name: string, value: string) => `export ${name}=${value}\n`, start: 'exec ', pipe: { stdout: ' 2>/dev/null | ', stderr: ' 2>&1 >/dev/null | ', all: ' 2>&1 | ' } },
-    powershell: { shell: { name: 'powershell', flag: '-Command' }, enter: (folder: string) => `Set-Location -LiteralPath ${folder} -ErrorAction Stop; `, assign: (name: string, value: string) => `$env:${name}=${value}; `, start: '', pipe: { stdout: ' 2>$null | ', all: ' 2>&1 | ' } },
+    posix: { own: 'sh -c ', flag: '-c', enter: (folder: string) => `cd -- ${folder} || exit $?\n`, assign: (name: string, value: string) => `export ${name}=${value}\n`, start: 'exec ', end: '', pipe: { stdout: ' 2>/dev/null | ', stderr: ' 2>&1 >/dev/null | ', all: ' 2>&1 | ' } },
+    powershell: {
+        own: '& (Get-Process -Id $PID).Path -Command ',
+        flag: '-Command',
+        enter: (folder: string) => `Set-Location -LiteralPath ${folder} -ErrorAction Stop; `,
+        assign: (name: string, value: string) => `$env:${name}=${value}; `,
+        start: '',
+        end: '; $ok = $?; exit $(if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } else { [int]!$ok })',
+        pipe: { stdout: ' 2>$null | ', all: ' 2>&1 | ' },
+    },
 } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -382,7 +390,7 @@ const remoteLine = (target: ChildProcess.Command, login: Dialect, overrides: Non
     const stages = commands.map(({ command, args, options: { shell = false, cwd, env = {}, additionalFds = {} } }) =>
         Result.gen(function* () {
             const format = /(?:^|[\/\\])(?:powershell|pwsh)(?:\.exe)?$/iv.test(Predicate.isString(shell) ? shell : login) ? 'powershell' : 'posix';
-            const { enter, assign, start, shell: interpreter } = dialects[format];
+            const { own, flag, enter, assign, start, end } = dialects[format];
             const variables = Record.toEntries(Record.filter({ ...env, ...overrides }, Predicate.isString)).filter(([name]) => !granted.has(name));
             const refusals = [
                 [!Record.isEmptyRecord(additionalFds), 'a remote process has no additional descriptors'],
@@ -393,13 +401,17 @@ const remoteLine = (target: ChildProcess.Command, login: Dialect, overrides: Non
             const refusal = Array.findFirst(refusals, ([refused]) => refused);
             yield* Option.isSome(refusal) ? Result.fail(refuse(refusal.value[1])) : Result.succeed(refusal);
             const setup = yield* Result.all([...Array.fromNullishOr(cwd).map((folder) => Result.map(CommandLine.quote(folder, { format }), enter)), ...variables.map(([name, value]) => Result.map(CommandLine.quote(value, { format }), (quoted) => assign(name, quoted)))]);
-            const plain = Array.make(command, ...args);
-            const line = yield* shell === false ? Result.map(CommandLine.join(plain, { format }), (joined) => `${start}${joined}`) : Result.succeed(command);
-            return yield* CommandLine.join(shell === false && setup.length === 0 ? plain : [Predicate.isString(shell) ? shell : interpreter.name, interpreter.flag, `${setup.join('')}${line}`], { format: login });
+            const line = yield* shell === false ? CommandLine.join([command, ...args], { format }) : Result.succeed(command);
+            const script = `${setup.join('')}${shell === false && setup.length > 0 ? start : ''}${line}`;
+            const direct = login === 'powershell' && commands.length === 1 ? !Predicate.isString(shell) : shell === false && setup.length === 0;
+            const nested = Predicate.isString(shell) ? CommandLine.join([shell, flag, `${script}${end}`], { format: login }) : Result.map(CommandLine.quote(`${script}${end}`, { format: login }), (quoted) => `${own}${quoted}`);
+            return yield* direct ? Result.succeed(script) : nested;
         }),
     );
     const pipes = pipeOptions.map(({ from = 'stdout', to = 'stdin' }) => Result.fromNullishOr(to === 'stdin' ? new Map(Record.toEntries<string, string>(dialects[login].pipe)).get(from) : undefined, () => refuse(`a remote pipeline has no pipe from ${from} to ${to}`)));
-    return Result.all({ lines: Result.all(stages), joints: Result.all(pipes) }).pipe(Result.mapBoth({ onFailure: (error) => (error._tag === 'PlatformError' ? error : refuse(error.message, error)), onSuccess: ({ lines, joints }) => Array.zipWith(lines, [...joints, ''], (line, pipe) => `${line}${pipe}`).join('') }));
+    return Result.all({ lines: Result.all(stages), joints: Result.all(pipes) }).pipe(
+        Result.mapBoth({ onFailure: (error) => (error._tag === 'PlatformError' ? error : refuse(error.message, error)), onSuccess: ({ lines, joints }) => `${Array.zipWith(lines, [...joints, ''], (line, pipe) => `${line}${pipe}`).join('')}${dialects[login].end}` }),
+    );
 };
 
 // --- [RELAYING]
