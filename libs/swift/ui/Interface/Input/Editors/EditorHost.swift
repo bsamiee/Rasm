@@ -843,7 +843,7 @@ struct EditorHost: NSViewRepresentable {
             }
         }
 
-        var provider: UUID? {
+        var provider: CodeHighlighter.ID? {
             switch self {
             case .code(let provider): provider?.id
             case .markdown(let configuration): configuration.id

@@ -1,17 +1,15 @@
 internal import Algorithms
+internal import AppKit
 private import Concurrency
 public import Foundation
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct CodeHighlighter: Sendable {
-    let id = UUID()
-    let highlight: @Sendable (String?, String) async -> CodeSyntaxSnapshot?
-
-    public init(_ highlight: @escaping @Sendable (String?, String) async -> CodeSyntaxSnapshot?) { self.highlight = highlight }
-
-    @concurrent func render(_ source: String) async -> CodeSyntaxSnapshot? { await highlight(nil, source) }
+public enum MarkdownMarks: Hashable, Sendable {
+    case shown
+    case dimmed
+    case hidden
 }
 
 public struct MarkdownEditingConfiguration: Sendable {
@@ -28,16 +26,17 @@ public struct MarkdownEditingConfiguration: Sendable {
 
     public static let standard = Self()
 
-    let id = UUID()
+    let id = CodeHighlighter.ID()
     let parse: @Sendable (String) -> AttributedString
     let directiveRole: @Sendable (AttributeContainer) -> SyntaxRole?
     let highlight: CodeHighlighter?
     let assistance: TextAssistance
+    let marks: MarkdownMarks
     let open: (@MainActor @Sendable (Link) -> Bool)?
 
     public init<Scope: AttributeScope>(
-        directives: Scope.Type = AttributeScopes.FoundationAttributes.self, allowsExtendedAttributes: Bool? = nil, baseURL: URL? = nil, highlight: CodeHighlighter? = nil,
-        assistance: TextAssistance = .prose, role: @escaping @Sendable (AttributeContainer) -> SyntaxRole? = { _ in nil }, open: (@MainActor @Sendable (Link) -> Bool)? = nil
+        directives: Scope.Type = AttributeScopes.FoundationAttributes.self, allowsExtendedAttributes: Bool? = nil, baseURL: URL? = nil, highlight: CodeHighlighter? = .standard,
+        assistance: TextAssistance = .prose, marks: MarkdownMarks = .shown, role: @escaping @Sendable (AttributeContainer) -> SyntaxRole? = { _ in nil }, open: (@MainActor @Sendable (Link) -> Bool)? = nil
     ) {
         let extends = allowsExtendedAttributes ?? (Scope.self != AttributeScopes.FoundationAttributes.self)
         parse = { source in
@@ -50,6 +49,7 @@ public struct MarkdownEditingConfiguration: Sendable {
         directiveRole = role
         self.highlight = highlight
         self.assistance = assistance
+        self.marks = marks
         self.open = open
     }
 }
@@ -61,6 +61,7 @@ struct MarkdownSourceRendering: Sendable {
         let level: Int?
         let target: MarkdownEditingConfiguration.Link?
         let role: SyntaxRole?
+        let isCell: Bool
     }
 
     var runs: [Run]
@@ -102,7 +103,8 @@ struct MarkdownSourceRendering: Sendable {
             let kinds = run.presentationIntent?.components.map(\.kind) ?? []
             return Run(
                 range: range, intent: kinds.contains { kind in kind.isCodeBlock } ? .code : run.inlinePresentationIntent ?? [], level: kinds.lazy.compactMap(\.headingLevel).first,
-                target: run.imageURL.map(MarkdownEditingConfiguration.Link.media) ?? run.link.map(MarkdownEditingConfiguration.Link.document), role: configuration.directiveRole(run.attributes))
+                target: run.imageURL.map(MarkdownEditingConfiguration.Link.media) ?? run.link.map(MarkdownEditingConfiguration.Link.document), role: configuration.directiveRole(run.attributes),
+                isCell: kinds.contains { kind in kind.isTableCell })
         }
         let code = placed.compactMap { run, range -> (language: String?, text: String, range: NSRange)? in
             switch run.presentationIntent?.components.first?.kind {
@@ -122,9 +124,6 @@ public struct MarkdownEditor: View {
     private let prompt: LocalizedStringResource?
     private let scrollToken: ScrollToken?
 
-    @Environment(\.theme) private var theme
-    @Environment(\.editorMetrics) private var metrics
-
     public init(
         _ title: LocalizedStringResource, session: EditorSession, configuration: MarkdownEditingConfiguration = .standard, prompt: LocalizedStringResource? = nil, scrollToken: ScrollToken? = nil
     ) {
@@ -139,13 +138,7 @@ public struct MarkdownEditor: View {
         EditorHost(
             title: title, session: session, presentation: session.presentation, mode: .markdown(configuration),
             configuration: .init(showsLineNumbers: false, wrapsLines: true, highlightsCurrentLine: false, assistance: configuration.assistance), prompt: prompt, scrollToken: scrollToken
-        ).overlay(alignment: .topLeading) {
-            (session.document.content.string.isEmpty ? prompt : nil).map { prompt in
-                Text(prompt).font(theme.typography.body).foregroundStyle(theme.colors.secondary).padding(.horizontal, metrics.textContainerInset.width + 5).padding(
-                    .vertical, metrics.textContainerInset.height
-                ).allowsHitTesting(false).accessibilityHidden(true)
-            }
-        }.windowFocusScope()
+        ).windowFocusScope()
     }
 }
 
@@ -174,7 +167,31 @@ extension CodeHighlighter {
     }
 }
 
+extension MarkdownMarks {
+    static func ranges(in line: String, at location: Int, runs: some Collection<MarkdownSourceRendering.Run>) -> RangeSet<Int> {
+        let end = location + line.trimmingSuffix(while: \.isNewline).utf16.count
+        let start = min(end, location + (MarkdownLineOpening(line[...])?.length ?? 0))
+        let covered = RangeSet(runs.map { run in run.range.lowerBound..<run.range.upperBound })
+        return runs.isEmpty || runs.contains(where: \.isCell) ? RangeSet() : RangeSet(start..<end).subtracting(covered)
+    }
+
+    func apply(to line: NSMutableAttributedString, at range: NSRange, runs: [MarkdownSourceRendering.Run], isRevealed: Bool, dimmed: NSColor) {
+        let start = runs.partitioningIndex { run in run.range.upperBound > range.location }
+        let marks = self == .shown ? RangeSet() : Self.ranges(in: line.string, at: range.location, runs: runs[start...].prefix { run in run.range.location < range.upperBound })
+        let vanishing = NSFont.systemFont(ofSize: 0.1)
+        let look: [NSAttributedString.Key: Any] = self == .hidden && !isRevealed ? [.font: vanishing, .kern: -vanishing.pointSize, .foregroundColor: NSColor.clear] : [.foregroundColor: dimmed]
+        marks.ranges.forEach { mark in line.addAttributes(look, range: NSRange(location: mark.lowerBound - range.location, length: mark.count)) }
+    }
+}
+
 extension PresentationIntent.Kind {
+    fileprivate var isTableCell: Bool {
+        switch self {
+        case .tableCell: true
+        default: false
+        }
+    }
+
     fileprivate var isCodeBlock: Bool {
         switch self {
         case .codeBlock: true

@@ -6,5 +6,5 @@
     "singleQuote": true,
     "sortImports": { "newlinesBetween": false, "partitionByComment": true, "partitionByNewline": true },
 
-    "ignorePatterns": ["*.css", "*.html", "*.md", "*.toml", "*.{yaml,yml}", ".clang-format", ".clang-tidy", ".clangd", "vcpkg.json", "packages*.lock.json", "*.icon/", "*.xcassets/", "/plugins/*/*/skills/*/assets/", "/tests/benchmarks/typescript/oxlint/fixtures/"]
+    "ignorePatterns": ["*.min.js", "*.css", "*.html", "*.md", "*.toml", "*.{yaml,yml}", ".clang-format", ".clang-tidy", ".clangd", "vcpkg.json", "packages*.lock.json", "*.icon/", "*.xcassets/", "/plugins/*/*/skills/*/assets/", "/tests/benchmarks/typescript/oxlint/fixtures/"]
 }

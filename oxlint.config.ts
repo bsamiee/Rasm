@@ -307,7 +307,7 @@ export default defineConfig({
         'unicorn/throw-new-error': 'off',
     },
 
-    ignorePatterns: ['libs/typescript/macos/darwin/sdk.ts', 'tests/libs/typescript/adobe/platform/object-model/globals/**', 'tests/benchmarks/typescript/oxlint/fixtures/**'],
+    ignorePatterns: ['**/*.min.js', 'libs/typescript/macos/darwin/sdk.ts', 'tests/libs/typescript/adobe/platform/object-model/globals/**', 'tests/benchmarks/typescript/oxlint/fixtures/**'],
     overrides: [
         {
             files: ['**/*.config.ts', '**/codegen.ts', '**/server/main{,.worker}.ts', '**/nx/*/{icons,plugin,sdks,worker-types}.ts', '**/{oxlint,stylelint}/*/plugin.ts', '**/version-actions.ts', '**/conformance/*/rule.ts', '**/tests/support/typescript/bench/browser-provider.ts'],

@@ -127,10 +127,12 @@ func expressionScopes(_ limit: Int) -> SwiftSetting { .unsafeFlags(["-warn-long-
 func dependency(_ name: String) -> Target.Dependency { packageOf[name].map { package in .product(name: name, package: package) } ?? .target(name: name) }
 
 func library(
-    _ name: String, _ path: String, _ dependencies: [String], exclude: [String] = [], packageAccess: Bool = true, swift: [SwiftSetting] = swiftSettings, linker: [LinkerSetting]? = nil,
-    plugins: [Target.PluginUsage]? = nil
+    _ name: String, _ path: String, _ dependencies: [String], exclude: [String] = [], resources: [Resource]? = nil, packageAccess: Bool = true, swift: [SwiftSetting] = swiftSettings,
+    linker: [LinkerSetting]? = nil, plugins: [Target.PluginUsage]? = nil
 ) -> Target {
-    .target(name: name, dependencies: dependencies.map(dependency), path: path, exclude: exclude, packageAccess: packageAccess, swiftSettings: swift, linkerSettings: linker, plugins: plugins)
+    .target(
+        name: name, dependencies: dependencies.map(dependency), path: path, exclude: exclude, resources: resources, packageAccess: packageAccess, swiftSettings: swift, linkerSettings: linker,
+        plugins: plugins)
 }
 
 func suites(of subject: Target, at folder: String? = nil, _ suite: Suite) -> [Target] {
@@ -328,7 +330,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             [
                 "Color", "Concurrency", "Containers", "Desktop", "Encoding", "Files", "Keyboard", "Pointer", "Search", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "Clocks",
                 "ConcurrencyExtras", "HashTreeCollections", "IdentifiedCollections", "Logging", "MemberwiseInit", "OrderedCollections", "Tagged", "_RopeModule"
-            ], swift: resourceSwiftSettings),
+            ], resources: [.copy("Input/Editors/highlightjs")], swift: resourceSwiftSettings),
         [
             "Color", "Concurrency", "Containers", "Desktop", "Encoding", "Files", "Keyboard", "Pointer", "Search", "Algorithms", "AsyncAlgorithms", "CasePathsCore", "Clocks", "IdentifiedCollections",
             "OrderedCollections", "PropertyBased"

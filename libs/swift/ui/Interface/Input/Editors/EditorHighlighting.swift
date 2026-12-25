@@ -7,7 +7,7 @@ internal import Foundation
 @MainActor final class EditorHighlighting {
     private struct Request: Hashable, Sendable {
         let version: EditorDocumentVersion
-        let provider: UUID
+        let provider: CodeHighlighter.ID
     }
 
     private struct Work: Sendable {
@@ -26,8 +26,9 @@ internal import Foundation
     private var awaited: Request?
     private var result: Highlight?
     private var cache = BoundedCache<Request, Highlight>(capacity: 16)
-    private var parsed: (provider: UUID, blocks: [MarkdownBlock: MarkdownSourceRendering])?
+    private var parsed: (provider: CodeHighlighter.ID, blocks: [MarkdownBlock: MarkdownSourceRendering])?
     private var restyled = RangeSet<Int>()
+    var stylesSpans = false
     private lazy var worker = Worker<Work>(name: "Editor highlighting", bufferingPolicy: .bufferingNewest(1)) { [weak self] work in await self?.render(work) }
 
     var spans: [CodeSyntaxSpan] {
@@ -104,10 +105,11 @@ internal import Foundation
     }
 
     private func publish(_ value: Highlight?) {
-        let before = markdownRuns
+        let (runsBefore, spansBefore) = (markdownRuns, stylesSpans ? spans : [])
         result = value
-        let ranges = Set(before).symmetricDifference(markdownRuns).map { run in run.range.lowerBound..<run.range.upperBound }
-        restyled.formUnion(RangeSet(ranges))
+        let changedRuns = Set(runsBefore).symmetricDifference(markdownRuns).map(\.range)
+        let changedSpans = Set(spansBefore).symmetricDifference(stylesSpans ? spans : []).map(\.range)
+        restyled.formUnion(RangeSet((changedRuns + changedSpans).map { range in range.lowerBound..<range.upperBound }))
     }
 
     func clear() {
