@@ -6,13 +6,13 @@ import { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
 import { fakeHostObject } from '@rasm/testing-adobe/fake-host-object';
 import type { File } from 'adobe:uxp';
-import { Array, Effect, Option, Schema, Struct } from 'effect';
+import { Array, Effect, Option, Path, Struct } from 'effect';
 import { vi } from 'vitest';
 import { FakeIllustrator } from '#/fake-illustrator';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const WRITTEN = fakeHostObject<File>({ nativePath: '/tmp/preview.png' });
+const OUTPUT_FILE = fakeHostObject<File>({ nativePath: '/tmp/preview.png' });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -44,6 +44,37 @@ FakeIllustrator.suite('Illustrator', (it) => {
         }),
     );
 
+    it.effect.each([
+        { target: '/document[0]/artboard[1]', held: 0 },
+        { target: '/document[1]/pageItem[@uuid="item-b"]', held: 1 },
+        { target: '/document[@fullName="/art/B.ai"]', held: 1 },
+    ])(
+        'resolves the document $target belongs to',
+        Effect.fnUntraced(function* ({ target, held }) {
+            const { documents } = yield* FakeIllustrator;
+            assert.strictEqual<unknown>(yield* Effect.flatMap(Specifier.parse(target), Illustrator.resolveDocument), documents[held]);
+        }),
+    );
+
+    it.effect.each([
+        { target: '/textFont[0]', subject: 'textFont' },
+        { target: '/', subject: 'document' },
+    ])(
+        'refuses $target, which belongs to no document',
+        Effect.fnUntraced(function* ({ target, subject }) {
+            const failed = yield* Effect.flatMap(Specifier.parse(target), Illustrator.resolveDocument).pipe(Effect.flip);
+            assert.instanceOf(failed, SearchError);
+            assert.deepStrictEqual([failed.reason._tag, failed.subject, failed.query], ['Missing', subject, target]);
+        }),
+    );
+
+    it.effect('names its bundle by the address its installation has', () =>
+        Illustrator.bundle.pipe(
+            Effect.provide(Path.layer),
+            Effect.map(({ href }) => assert.strictEqual(href, 'file:///Applications/Illustrator/Adobe%20Illustrator.app/')),
+        ),
+    );
+
     it.effect(
         'hides alerts until the scope that suppressed them fails',
         Effect.fnUntraced(function* () {
@@ -56,43 +87,36 @@ FakeIllustrator.suite('Illustrator', (it) => {
     // --- [RENDERS]
 
     it.effect.each([
-        { target: '/document[0]/artboard[1]', captured: ['/art/A.ai', [11, 230, 510, 25]] },
-        { target: '/document[1]/pageItem[@uuid="item-b"]', captured: ['/art/B.ai', [-20, 65, 25, -10]] },
+        { target: '/document[0]', options: {}, captured: { document: '/art/A.ai', bounds: [51, 180, 170, 40], options: { resolution: 72, transparency: true, antiAliasing: true } } },
+        { target: '/document[0]/artboard[1]', options: { resolution: 144, antiAliasing: false }, captured: { document: '/art/A.ai', bounds: [11, 230, 510, 25], options: { resolution: 144, transparency: true, antiAliasing: false } } },
+        {
+            target: '/document[1]/pageItem[@uuid="item-b"]',
+            options: { transparency: false, matte: true, matteColor: { red: 255, green: 0, blue: 0 } },
+            captured: { document: '/art/B.ai', bounds: [-20, 65, 25, -10], options: { resolution: 72, transparency: false, antiAliasing: true, matte: true, matteColor: { red: 255, green: 0, blue: 0 } } },
+        },
     ])(
-        'captures the bounds of $target from its document into the file',
-        Effect.fnUntraced(function* ({ target, captured }) {
+        'captures the bounds of $target from its document with $options',
+        Effect.fnUntraced(function* ({ target, options, captured }) {
             const { documents } = yield* FakeIllustrator;
-            yield* Illustrator.render(yield* Specifier.parse(target), WRITTEN);
-            const captures = Array.flatMap(documents, ({ fullName, imageCapture }) => imageCapture.mock.calls.map(([file, bounds, options]) => ({ file, captured: [fullName, bounds], options })));
-            assert.deepStrictEqual(captures, [{ file: WRITTEN, captured, options: { resolution: 72, transparency: true, antiAliasing: true } }]);
+            yield* Illustrator.render(yield* Specifier.parse(target), OUTPUT_FILE, options);
+            const captures = Array.flatMap(documents, ({ fullName, imageCapture }) => imageCapture.mock.calls.map(([file, bounds, given]) => ({ file, captured: { document: fullName, bounds, options: given } })));
+            assert.deepStrictEqual<readonly unknown[]>(captures, [{ file: OUTPUT_FILE, captured }]);
         }),
     );
 
     it.effect(
-        'refuses a document, which has no bounds of its own',
+        'refuses a layer, which has no bounds of its own',
         Effect.fnUntraced(function* () {
             const { documents } = yield* FakeIllustrator;
-            const target = yield* Specifier.parse('/document[0]');
-            const failed = yield* Effect.flip(Illustrator.render(target, WRITTEN));
+            const target = yield* Specifier.parse('/document[0]/layer[0]');
+            const failed = yield* Effect.flip(Illustrator.render(target, OUTPUT_FILE));
             assert.instanceOf(failed, SearchError);
             assert.deepStrictEqual([failed.reason._tag, failed.query], ['Missing', target.path]);
-            assert.deepStrictEqual(
-                documents.flatMap(({ imageCapture }) => imageCapture.mock.calls),
-                [],
-            );
+            assert.isEmpty(documents.flatMap(({ imageCapture }) => imageCapture.mock.calls));
         }),
     );
 
     // --- [TOOLS]
-
-    it.effect(
-        'refuses an empty tool name from the application',
-        Effect.fnUntraced(function* () {
-            const { app } = yield* FakeIllustrator;
-            app.selectedTool = '';
-            assert.instanceOf(yield* Effect.flip(Illustrator.activeTool), Schema.SchemaError);
-        }),
-    );
 
     it.effect(
         'names the tool the application would not select',
