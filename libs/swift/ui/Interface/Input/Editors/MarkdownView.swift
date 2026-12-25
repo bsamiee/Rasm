@@ -207,7 +207,9 @@ private struct MarkdownCodeBlockView: View {
                 }
             }
 
-            ScrollView(.horizontal) { Text(text).font(theme.typography.code).foregroundStyle(syntax[.plain].swiftUIColor).frame(maxWidth: .infinity, alignment: .leading) }
+            ScrollView(.horizontal) {
+                Text(text).accessibilityTextContentType(.sourceCode).font(theme.typography.code).foregroundStyle(syntax[.plain].swiftUIColor).frame(maxWidth: .infinity, alignment: .leading)
+            }
         }.padding(theme.spacing.sm).background(syntax.canvas.swiftUIColor, in: shape).hairlineBorder(theme.colors.borderSubtle, in: shape)
     }
 }

@@ -313,7 +313,8 @@ public struct CodeEditor: View {
             }
             EditorHost(
                 title: title, session: session, presentation: session.presentation, mode: .code(highlight), configuration: configuration, diffMarkers: diffMarkers, findQuery: findQuery,
-                breakpoints: breakpoints, scrollToken: scrollToken, onSelectionChange: onSelectionChange)
+                breakpoints: breakpoints, scrollToken: scrollToken, onSelectionChange: onSelectionChange
+            ).accessibilityTextContentType(.sourceCode)
         }.windowFocusScope()
     }
 }
