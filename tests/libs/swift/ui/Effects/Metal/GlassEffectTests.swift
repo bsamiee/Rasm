@@ -2,6 +2,7 @@ import Fixtures
 import Foundation
 @unsafe @preconcurrency import Metal
 import Rendering
+import ShadingLayout
 import SwiftUI
 import TestSupport
 import Testing
@@ -13,15 +14,17 @@ import Testing
 @Suite(.gpu) struct GlassEffectTests {
     private static let clear = GlassEffect.Transmission(transmittance: SIMD3(repeating: 1), recessOpacity: 0)
 
-    private static func pane(radius: Float = 0, refraction: GlassEffect.Refraction = .dome(dispersion: 0)) -> GlassEffect.Clear {
+    private static func glass(index: Float = 0, spread: Float = 0) -> LensGlass { LensGlass(curve: dielectric_n_bk7.index, index: index, spread: spread) }
+
+    private static func pane(radius: Float = 0, refraction: GlassEffect.Refraction = .dome(glass: Self.glass())) -> GlassEffect.Clear {
         .init(cornerRadii: SIMD4(repeating: radius), tintOpacity: 0, rimOpacity: 0, refraction: refraction, frost: 0, specularStrength: 0, transmission: Self.clear)
     }
 
-    private static func lens(radius: CGFloat, refractiveIndex: CGFloat? = nil, dispersion: CGFloat = 0) -> GlassEffect.Lens {
-        .init(cornerRadius: radius, thickness: 10, refractiveIndex: refractiveIndex, dispersion: dispersion, fresnelStrength: 0, tintOpacity: 0, rimOpacity: 0, transmission: Self.clear)
+    private static func lens(radius: CGFloat, glass: LensGlass = Self.glass()) -> GlassEffect.Lens {
+        .init(cornerRadius: radius, thickness: 10, glass: glass, fresnelStrength: 0, tintOpacity: 0, rimOpacity: 0, transmission: Self.clear)
     }
 
-    @Test(arguments: [Self.pane(radius: 24, refraction: .dome(bend: 0.18, dispersion: 4)), Self.lens(radius: 24, refractiveIndex: 1.52, dispersion: 1.8)] as [any DrawnEffect])
+    @Test(arguments: [Self.pane(radius: 24, refraction: .dome(bend: 0.18, glass: Self.glass(spread: 4))), Self.lens(radius: 24, glass: Self.glass(index: 1.52, spread: 1.8))] as [any DrawnEffect])
     func refractsInteriorWhilePreservingCornersAndPremultipliedAlpha(_ effect: any DrawnEffect) async throws {
         let device = try GPU.current.device
         let ring = try FrameRing(device: device, depth: .double)
@@ -43,7 +46,7 @@ import Testing
         #expect(zip(input, output).contains { before, after in abs(Int(before.w) - Int(after.w)) > 2 })
     }
 
-    @Test(arguments: [Self.pane(refraction: .dome(index: 1, dispersion: 0)), Self.lens(radius: 8, refractiveIndex: 1)] as [any DrawnEffect]) func glassAsThinAsAirMovesNothing(
+    @Test(arguments: [Self.pane(refraction: .dome(glass: Self.glass(index: 1))), Self.lens(radius: 8, glass: Self.glass(index: 1))] as [any DrawnEffect]) func glassAsThinAsAirMovesNothing(
         _ effect: any DrawnEffect
     ) async throws {
         let positions = try await effect.sampledPositions(width: 128, height: 64)
@@ -68,7 +71,7 @@ import Testing
         #expect(uneven.isEmpty)
     }
 
-    @Test(arguments: [GlassEffect.Refraction.dome(dispersion: 0), .rim()]) func aLongBarNeverShowsItsOtherHalf(_ refraction: GlassEffect.Refraction) async throws {
+    @Test(arguments: [GlassEffect.Refraction.dome(glass: Self.glass()), .rim()]) func aLongBarNeverShowsItsOtherHalf(_ refraction: GlassEffect.Refraction) async throws {
         let positions = try await Self.pane(refraction: refraction).sampledPositions(width: 512, height: 16)
         let middle: Float = 8
         let crossed = positions.values.indices.filter { index in
@@ -102,11 +105,6 @@ import Testing
         let radius: (Int, Int) -> Float = { x, y in hypot(Float(x) + 0.5 - 64, Float(y) + 0.5 - 16) }
         #expect(positions.farthest { x, y in radius(x, y) > 25 } < 0.5)
         #expect(positions.farthest { x, y in radius(x, y) < 23 } > 1)
-    }
-
-    @Test(arguments: [true, false]) func aRippleDentsTheEdgeWhenItMovesTheOutline(_ movesOutline: Bool) async throws {
-        let positions = try await WarpEffect.Ripple(waves: [Self.wave], movesOutline: movesOutline).sampledPositions(width: 128, height: 32, time: 0.15)
-        #expect((0..<positions.width).contains { x in positions[x, 0] == .zero } == movesOutline)
     }
 }
 

@@ -15,15 +15,16 @@ struct BackgroundEffectTests {
 
     @Test func aPatternThatRanForDaysMovesAsInItsFirstMinute() {
         let (day, frame) = (10.0 * 86_400, 1.0 / 120)
-        let steps = (0..<120).map { index in Self.record(of: Truchet(speed: 0.16), at: day + Double(index) * frame, as: Truchet.self).phase }
+        let steps = (0..<120).map { index in Self.record(of: Truchet(speed: 0.16), at: day + Double(index) * frame, as: EffectsLayout.Truchet.self).phase }
         expectNoDifference(Set(steps).count, 120)
         #expect(steps.allSatisfy { phase in (0..<1).contains(phase) })
     }
 
     @Test func aPlasmaThatRanForDaysStepsEvenly() {
         let (day, frame) = (10.0 * 86_400, 1.0 / 120)
-        let phases = (0..<120).map { index in Self.record(of: Plasma(), at: day + Double(index) * frame, as: PlasmaFieldRecord.self).phase }
-        #expect(phases.allSatisfy { phase in phase.min() >= 0 && phase.max() <= 2 * .pi })
+        let plasma = WarpEffect.Noise(basis: .magic(depth: 3), evolution: 1.4)
+        let phases = (0..<120).map { index in plasma.layout(cell: CGSize(width: 1, height: 1), rise: 0, evolution: 0, time: day + Double(index) * frame).evolution }
+        #expect(phases.allSatisfy { phase in (0...(2 * .pi)).contains(phase) })
         expectNoDifference(Set(phases).count, 120)
     }
 
@@ -37,7 +38,7 @@ struct BackgroundEffectTests {
         let pulse = HexPulse(events: [.init(origin: SIMD2(0.5, 0.5), time: 2)])
         let window = try #require(pulse.animationWindows(in: CGSize(width: 100, height: 100), budget: .full)?.first)
         expectNoDifference(window.lowerBound, 2)
-        expectNoDifference(Self.record(of: pulse, at: window.upperBound, as: HexPulse.self).waves, 0)
-        expectNoDifference(Self.record(of: pulse, at: window.upperBound - 0.01, as: HexPulse.self).waves, 1)
+        expectNoDifference(Self.record(of: pulse, at: window.upperBound, as: EffectsLayout.HexPulse.self).waves, 0)
+        expectNoDifference(Self.record(of: pulse, at: window.upperBound - 0.01, as: EffectsLayout.HexPulse.self).waves, 1)
     }
 }

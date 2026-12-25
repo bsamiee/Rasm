@@ -102,7 +102,7 @@ private let gridPatterns: KeyValuePairs<String, PatternGrid.Pattern> = ["grid": 
 
 private let strokePositions: KeyValuePairs<String, StrokePosition> = ["inside": .inside, "center": .center, "outside": .outside]
 
-private let pyramidReductions: KeyValuePairs<String, MipPyramid.Reduction> = ["average": .average, "minimum": .minimum, "maximum": .maximum]
+private let pyramidReductions: KeyValuePairs<String, PyramidReduction> = ["average": .average, "minimum": .minimum, "maximum": .maximum]
 
 private let weatherKinds: KeyValuePairs<String, WeatherLayer.Kind> = ["rain": .rain, "snow": .snow]
 
@@ -201,13 +201,6 @@ internal enum SimulationSuite {
             }
         }
 
-        registerMetalWorkload("Plasma.encodeField", tags: ["resolution": resolution.label]) { () async throws(RenderingError) in
-            let surfaces = try sharedSurfaces(resolution)
-            return WorkloadDescriptor(label: "Sim.plasmaField", trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
-                try .texture(Plasma().encodeField(width: resolution.width, height: resolution.height, context: EffectContext(time: Double(frame) * 0.1), into: &graph))
-            }
-        }
-
         strokePositions.forEach { name, position in
             registerMetalWorkload("AlphaOutline.encode", tags: ["position": name, "resolution": resolution.label]) { () async throws(RenderingError) in
                 let surfaces = try sharedSurfaces(resolution)
@@ -253,8 +246,8 @@ internal enum SimulationSuite {
             return WorkloadDescriptor(label: "Sim.bounceLight", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [positions, normals, motion], evolves: true) {
                 frame, graph throws(RenderingError) in
                 try PlatformImagePass.bounceLight(
-                    lighting: frame == 0 ? surfaces.naturalA : surfaces.naturalB, position: positions, normals: normals, motion: motion, destination: surfaces.output, frame: UInt32(frame + 1),
-                    radiusPixels: 24, radiusWorld: 1.2, positionTolerance: 0.15, session: session, into: &graph)
+                    lighting: frame == 0 ? surfaces.naturalA : surfaces.naturalB, position: positions, normals: normals, motion: motion, destination: surfaces.output, eye: .zero, previousEye: .zero,
+                    frame: UInt32(frame + 1), radiusPixels: 24, radiusWorld: 1.2, positionTolerance: 0.15, session: session, into: &graph)
             }
         }
 
@@ -308,10 +301,9 @@ internal enum SimulationSuite {
                     device: surfaces.device, width: resolution.width, height: resolution.height, pixelFormat: .r16Float, usage: [.shaderRead, .shaderWrite], storageMode: .private)
                 let current = try defaultViewportCamera(width: resolution.width, height: resolution.height, shift: 0)
                 let previous = try defaultViewportCamera(width: resolution.width, height: resolution.height, shift: 0.04)
-                let inverseCurrent = simd_inverse(current.clipFromWorld)
                 return WorkloadDescriptor(label: "Sim.frameInputs", outputTexture: motion, trackedAllocations: [depthA, depthB, ids, motion, reactive]) { frame, graph throws(RenderingError) in
                     try PlatformImagePass.frameInputs(
-                        depth: frame == 0 ? depthA : depthB, objectIDs: ids, motion: motion, reactive: reactive, inverseViewProjection: inverseCurrent, previousViewProjection: previous.clipFromWorld,
+                        depth: frame == 0 ? depthA : depthB, objectIDs: ids, motion: motion, reactive: reactive, camera: current, previous: previous,
                         previousFromCurrent: Array(repeating: matrix_identity_float4x4, count: 10), reactivity: Array(repeating: Float(0.25), count: 10), into: &graph)
                 }
             }
@@ -323,7 +315,7 @@ internal enum SimulationSuite {
                 let clouds = CloudLayer(sun: simd_normalize(SIMD3(0.4, 0.5, 0.75)), steps: mode.steps, seed: 13)
                 let session = ComputeEffectSession(device: surfaces.device)
                 return WorkloadDescriptor(label: "Sim.clouds", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
-                    try clouds.encode(to: surfaces.output, at: Double(frame) * 0.5 + 1, session: session, into: &graph, history: mode.temporal ? surfaces.naturalA : nil)
+                    try clouds.encode(to: surfaces.output, at: Double(frame) * 0.5 + 1, session: session, into: &graph, history: mode.temporal ? CloudLayer.History(picture: surfaces.naturalA) : nil)
                 }
             }
         }

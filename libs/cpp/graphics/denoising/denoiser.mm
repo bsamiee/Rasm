@@ -505,8 +505,6 @@ auto open_device(id<MTLCommandQueue> queue) -> Outcome<std::unique_ptr<metal_den
 
 }
 
-extern "C" uint64_t metal_denoiser_interface_digest() noexcept { return denoising_interface_digest; }
-
 extern "C" const char* metal_error_message_read(const metal_error* _Nullable error) noexcept { return error != nullptr ? error->message.c_str() : ""; }
 
 extern "C" void metal_error_destroy(const metal_error* _Nullable error) noexcept { const std::unique_ptr<const metal_error> owned{error}; }
@@ -553,6 +551,11 @@ extern "C" const metal_denoiser_interface* metal_denoiser_interface_read() noexc
         .destroy = metal_denoiser_destroy,
         .execute = metal_denoiser_execute,
         .sync = metal_denoiser_sync,
+        .illumination_filter_create = metal_illumination_filter_create,
+        .illumination_filter_destroy = metal_illumination_filter_destroy,
+        .illumination_filter_encode = metal_illumination_filter_encode,
+        .fx_spatial_descriptor_create = metal_fx_spatial_descriptor_create,
+        .fx_temporal_descriptor_create = metal_fx_temporal_descriptor_create,
     };
     return &table;
 }

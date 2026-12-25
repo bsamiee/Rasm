@@ -104,8 +104,7 @@ internal enum FinishingSuite {
         }
 
         registerEffect("FinishingWatercolor.encode") { surfaces throws(RenderingError) in
-            try FinishingEffect.Watercolor(
-                paperHeight: scalarR16Texture(device: surfaces.device, width: 256, height: 256, frame: 0), flattenRadius: 6, granulation: 0.35)
+            try FinishingEffect.Watercolor(paperHeight: scalarR16Texture(device: surfaces.device, width: 256, height: 256, frame: 0), flattenRadius: 6, granulation: 0.35)
         }
 
         [1_024, 8_192].forEach { dots in

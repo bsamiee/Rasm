@@ -152,7 +152,7 @@ public struct ShardTransition: Equatable, Sendable {
         let pull: Float = weight.isFinite ? max(0, weight) : 0
         var shard = Shard()
         let outline = Data(elements: corners.map { (corner: SIMD2<Float>) -> SIMD2<Float> in corner - home })
-        unsafe withUnsafeMutableBytes(of: &shard.outline) { bytes in unsafe bytes.copyBytes(from: outline) }
+        withUnsafeMutableBytes(of: &shard.outline) { bytes in unsafe bytes.copyBytes(from: outline) }
         shard.home = home
         shard.radius = corners.map { (corner: SIMD2<Float>) -> Float in simd_distance(corner, home) }.max() ?? 0
         shard.release = piece.delay

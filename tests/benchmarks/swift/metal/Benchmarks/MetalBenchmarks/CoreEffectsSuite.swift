@@ -34,7 +34,8 @@ private struct LiquidRow: Sendable {
 private let blurs: [(name: String, scale: String, blur: any DrawnEffect)] = [
     ("gaussian", "r4", BlurEffect.Gaussian(radius: 4)), ("gaussian", "r16", BlurEffect.Gaussian(radius: 16)), ("dualKawase", "p2", BlurEffect.DualKawase(radius: 24, passes: 2)),
     ("dualKawase", "p4", BlurEffect.DualKawase(radius: 24, passes: 4)), ("progressive", "r24", BlurEffect.Progressive(radius: Varying(24, follows: .linear(start: .top, end: .bottom)))),
-    ("backdrop", "r28", BlurEffect.Backdrop(radius: 28)), ("directional", "s20", BlurEffect.Directional(zoom: 20)), ("spectralRainbow", "s12", BlurEffect.Directional(travel: 12, zoom: 0, dispersion: 1))
+    ("backdrop", "r28", BlurEffect.Backdrop(radius: 28)), ("directional", "s20", BlurEffect.Directional(zoom: 20)),
+    ("spectralRainbow", "s12", BlurEffect.Directional(travel: 12, zoom: 0, dispersion: 1))
 ]
 
 private let flint = LensGlass(curve: dielectric_n_sf11.index, index: 0, spread: 2.5)
@@ -53,10 +54,9 @@ private let liquids: KeyValuePairs<String, any DrawnEffect> = [
 ]
 
 private let lights: KeyValuePairs<String, any DrawnEffect> = [
-    "bloom": LightingEffect.Bloom(), "halation": LightingEffect.Halation(), "lensFlare": LightingEffect.LensFlare(), "godRays": LightingEffect.GodRays(),
-    "rimLight": LightingEffect.RimLight(), "layerStylesSDF": LightingEffect.LayerStyles(outerGlow: .init(radius: 6, opacity: 0.65), innerGlow: .init(radius: 6, opacity: 0.25)),
-    "backlitIconTile": LightingEffect.BacklitIconTile(), "ambientWash": LightingEffect.AmbientWash(), "radianceCascades": LightingEffect.RadianceCascades(),
-    "indirectLighting": LightingEffect.IndirectLighting()
+    "bloom": LightingEffect.Bloom(), "halation": LightingEffect.Halation(), "lensFlare": LightingEffect.LensFlare(), "godRays": LightingEffect.GodRays(), "rimLight": LightingEffect.RimLight(),
+    "layerStylesSDF": LightingEffect.LayerStyles(outerGlow: .init(radius: 6, opacity: 0.65), innerGlow: .init(radius: 6, opacity: 0.25)), "backlitIconTile": LightingEffect.BacklitIconTile(),
+    "ambientWash": LightingEffect.AmbientWash(), "radianceCascades": LightingEffect.RadianceCascades(), "indirectLighting": LightingEffect.IndirectLighting()
 ]
 
 private let opticsCatalog: KeyValuePairs<String, any DrawnEffect> = [
@@ -90,9 +90,7 @@ private func warmCube() throws(RenderingError) -> ColorCube {
         })
 }
 
-private let foils: KeyValuePairs<String, FoilRelief> = [
-    "flat": .flat, "etched": .etched, "liquid": .liquid, "crackedIce": .crackedIce, "spiral": .spiral, "sunburst": .sunburst
-]
+private let foils: KeyValuePairs<String, FoilRelief> = ["flat": .flat, "etched": .etched, "liquid": .liquid, "crackedIce": .crackedIce, "spiral": .spiral, "sunburst": .sunburst]
 
 private let finishCatalog: KeyValuePairs<[String: String], any DrawnEffect> = [
     ["variant": "glitter"]: SurfaceFinishEffect.Glitter(), ["variant": "metallicCoat", "preset": "brushedAluminum"]: SurfaceFinishEffect.MetallicCoat(.brushedAluminum),

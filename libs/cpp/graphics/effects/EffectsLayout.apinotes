@@ -377,7 +377,6 @@ Tags:
 
     - { Name: shader_image_pairing, SwiftName: ImagePairing, EnumKind: CFClosedEnum }
     - { Name: shader_particle_emitter, SwiftName: ParticleEmitter, EnumKind: CFClosedEnum }
-    - { Name: shader_particle_emission, SwiftName: ParticleEmission }
     - { Name: shader_particle_occasion, SwiftName: ParticleOccasion, EnumKind: CFClosedEnum }
     - Name: shader_particle_births
       SwiftName: ParticleBirthsRecord
@@ -685,12 +684,6 @@ Enumerators:
     # --- [GLASS]
 
     - { Name: shader_liquid_mass_units, SwiftName: liquidMassUnits }
-
-
-
-    # --- [COLOR]
-
-
 
     # --- [ATMOSPHERE]
 

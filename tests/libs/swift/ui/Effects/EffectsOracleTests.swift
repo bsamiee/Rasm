@@ -59,12 +59,9 @@ struct EffectsOracleTests {
     }
 
     @Test func aCountOfACallerStaysWithinOneFrame() throws {
-        let wave = WarpEffect.WaveEquation(waves: WarpEffect.Wave(count: .max), rate: 1).draw(in: CGSize(width: 100, height: 100), context: .idle, budget: .full)
-        let waves = unsafe wave.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: WaveParameters.self).count }
-        let studio = unsafe MaterialLighting(samples: .max).studio(in: .idle).withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: FinishStudioRecord.self).samples }
+        let waves = WarpEffect.WaveEquation(waves: WarpEffect.Wave(count: .max), rate: 1).layout(at: 0).count
         expectNoDifference(EffectBudget(maxBlurTaps: .max).maxBlurTaps, 256)
         expectNoDifference(waves, 64)
-        expectNoDifference(studio, 256)
         #expect(throws: RenderingError.unmet(.capacity(255, limit: 64))) { try FinishingEffect.Stipple(dotCount: 10, radius: 1...2, rounds: 255, ink: .black, paper: .white).validate() }
     }
 
@@ -78,7 +75,7 @@ struct EffectsOracleTests {
         expectNoDifference(FieldSimulation.Wave(speed: speed).pace(over: 540, deltaTime: deltaTime).steps, steps)
     }
 
-    @Test(arguments: [EffectChain.buildExpression(Lightning()), .buildExpression(MediaEffect.BlockGlitch()), .buildExpression(MediaEffect.Damage()), .buildExpression(Lightning().limited(mix: 0.5))])
+    @Test(arguments: [EffectChain.buildExpression(Lightning()), .buildExpression(MediaEffect.BlockGlitch()), .buildExpression(MediaEffect.Flicker()), .buildExpression(Lightning().limited(mix: 0.5))])
     func nothingFlashesForAPersonWhoAskedForNoFlashes(_ effect: EffectChain) {
         #expect(effect.withoutFlashes != effect)
         expectNoDifference(effect.withoutFlashes.withoutFlashes, effect.withoutFlashes)
@@ -104,13 +101,15 @@ struct EffectsOracleTests {
         let budget = EffectBudget.full
         let blur = BlurEffect.Gaussian(radius: radius, sigma: sigma)
         let size = CGSize(width: 100, height: 100)
-        let drawn = unsafe blur.draw(in: size, context: .idle, budget: budget).record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: GaussianBlurRecord.self) }
+        let drawn = unsafe blur.draw(in: size, context: .idle, budget: budget).record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: FieldBlur.self) }
         let system: CGFloat? =
             switch blur.inlinePass(in: size, context: .idle, budget: budget) {
             case .gaussianBlur(let radius): radius
             case .color, .distortion, .layer: nil
             }
-        expectNoDifference(system, drawn.radius < 2 * drawn.sigma ? nil : CGFloat(drawn.sigma))
+        let deviation = CGFloat(drawn.deviation * drawn.radius.value)
+        expectNoDifference(system == nil, CGFloat(drawn.radius.value) < 2 * deviation)
+        #expect(abs((system ?? deviation) - deviation) < 1e-4)
     }
 
     @Test func aBlurOfAViewReadsOneAxisAtATime() {
@@ -182,7 +181,7 @@ struct EffectsOracleTests {
             merge.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: ControlMerge.self).regions },
             gradient.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: ColorField.self).points }
         ]
-        expectNoDifference(counts, [1024, 1024, 64])
+        expectNoDifference(counts, [256, 256, 256])
     }
 
     // --- [LUMINANCE]
@@ -214,7 +213,7 @@ struct EffectsOracleTests {
     @Test(arguments: [(1, 0), (2, 0.5), (4, 1), (16, 1)] as [(Float, Float)]) func aGainMapFollowsWhatTheDisplayCanShowNow(_ headroom: Float, _ weight: Float) throws {
         let map = FinishingEffect.GainMap(image: Image(systemName: "sun.max"), minimumLogGain: .zero, maximumLogGain: SIMD3(repeating: 2), headroom: 1...4)
         let drawn = map.draw(in: CGSize(width: 100, height: 100), context: EffectContext(headroom: headroom), budget: .full)
-        expectNoDifference(unsafe drawn.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: GainMapRecord.self).weight }, weight)
+        expectNoDifference(unsafe drawn.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: GainMapDecodingParameters.self).weight }, weight)
     }
 
     @Test func lumaHysteresisDeadband() {

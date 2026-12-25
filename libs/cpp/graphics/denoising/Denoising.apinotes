@@ -36,6 +36,16 @@ Tags:
           - { Name: depth_tolerance, SwiftName: depthTolerance }
           - { Name: normal_exponent, SwiftName: normalExponent }
           - { Name: luminance_tolerance, SwiftName: luminanceTolerance }
+    - Name: metal_denoiser_interface
+      SwiftName: DenoiserInterface
+      Fields:
+          - { Name: error_message_read, SwiftName: errorMessage }
+          - { Name: error_destroy, SwiftName: destroyError }
+          - { Name: illumination_filter_create, SwiftName: createIlluminationFilter }
+          - { Name: illumination_filter_destroy, SwiftName: destroyIlluminationFilter }
+          - { Name: illumination_filter_encode, SwiftName: encodeIlluminationFilter }
+          - { Name: fx_spatial_descriptor_create, SwiftName: createSpatialScalerDescriptor }
+          - { Name: fx_temporal_descriptor_create, SwiftName: createTemporalScalerDescriptor }
 
 # --- [ENUMERATORS] ----------------------------------------------------------------------
 

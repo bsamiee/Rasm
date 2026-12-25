@@ -23,9 +23,9 @@ internal import simd
             let record = ContactShadow.standard.with { shadow in
                 shadow.light = SIMD3(-1, 0, -0.2)
                 shadow.length = 0.5
-                shadow.thickness = 0.2
-                shadow.steps = 16
-                shadow.depthFade = depths
+                shadow.contact.thickness = 0.2
+                shadow.contact.steps = 16
+                shadow.contact.soft = depths
             }
             _ = try await Renderer.shared(for: device).run([record.pass(surface, camera: camera, into: target)])
             return try target.raster(.rgba32)[9, 2].x
@@ -38,14 +38,17 @@ internal import simd
     @Test func aStillViewIsTheMeanOfItsSamplesAndAMovedSurfaceStartsAgain() async throws {
         let device = try GPU.current.device
         let colors: [Float] = [0.25, 1, 0.5]
-        let places = try [Float(0), 5].map { moved in try device.texture(.rgba32, 2, 1) { x, _ in SIMD4<Float>(Float(x) * moved, 0, 0, 1) } }
+        let camera = try #require(ViewportCamera(clipFromWorld: matrix_identity_float4x4))
+        let depths = try [Float(0.2), 0.9].map { moved in try device.texture(.r32, 2, 1) { x, _ in x == 0 ? 0.2 : moved } }
         func sample(_ value: Float) throws -> any MTLTexture { try device.texture(.rgba32, 2, 1) { _, _ in SIMD4<Float>(value, value, value, 1) } }
-        let first = AccumulatedView(color: try sample(colors[0]), positions: places[0])
-        let held = try device.output(.rgba32, 2, 1)
-        let target = try device.output(.rgba32, 2, 1)
-        let second = try first.adding(color: sample(colors[1]), positions: places[0], disocclusionDistance: 0.1, into: held)
-        let third = try second.next.adding(color: sample(colors[2]), positions: places[1], disocclusionDistance: 0.1, into: target)
-        _ = try await Renderer.shared(for: device).run([second.pass, third.pass])
+        let views = try colors.map { _ in try AccumulatedView(color: device.output(.rgba32, 2, 1), state: device.output(.rgba32, 2, 1), surface: device.output(Texels<SIMD2<UInt32>>(.rg32Uint), 2, 1))
+        }
+        let passes = try [
+            views[0].accumulating(sample(colors[0]), depth: depths[0], camera: camera), views[1].accumulating(sample(colors[1]), depth: depths[0], camera: camera, onto: views[0]),
+            views[2].accumulating(sample(colors[2]), depth: depths[1], camera: camera, onto: views[1])
+        ]
+        _ = try await Renderer.shared(for: device).run(passes)
+        let target = views[2].color
         let drawn = try target.raster(.rgba32)
         #expect(abs(drawn[0, 0].x - 1.75 / 3) < 1e-5)
         #expect(drawn[1, 0].x == 0.5)

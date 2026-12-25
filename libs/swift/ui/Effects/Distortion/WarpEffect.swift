@@ -84,6 +84,14 @@ public enum WarpEffect: Sendable {
             case wave(kind: WaveKind = .bands, profile: WaveProfile = .sine, phase: Float = 0, detailScale: Float = 1)
             case shard(sharpness: Float = 1, count: UInt32 = 1)
             case white
+
+            fileprivate var period: Double? {
+                switch self {
+                case .magic: 2 * .pi
+                case .wave: 1
+                case .perlin, .voronoi, .gabor, .shard, .white: nil
+                }
+            }
         }
 
         public var basis: Basis = .perlin()
@@ -95,13 +103,13 @@ public enum WarpEffect: Sendable {
         public var evolution: CGFloat = 0
 
         internal func layout(cell: CGSize, rise: CGFloat, evolution extra: CGFloat, time: Double) -> NoiseSourceParameters {
-            let elapsed = Float(time)
+            let turned = Double(evolution + extra) * time
             var source = NoiseSourceParameters()
             source.scaleX = max(.leastNormalMagnitude, Float(cell.width))
             source.scaleY = max(.leastNormalMagnitude, Float(cell.height))
-            source.driftX = Float(drift.width) * elapsed
-            source.driftY = Float(drift.height + rise) * elapsed
-            source.evolution = Float(evolution + extra) * elapsed
+            source.driftX = Float(Double(drift.width) * time)
+            source.driftY = Float(Double(drift.height + rise) * time)
+            source.evolution = Float(basis.period.map { period in turned.truncatingRemainder(dividingBy: period) } ?? turned)
             source.octaves = octaves.layout
             source.distortion = max(0, distortion)
             source.stages = min(stages, 4)

@@ -74,12 +74,13 @@ typedef struct shader_order {
     shader_coverage coverage MEANING("Any coverage, white changing last");
     simd_float2 center PARAMETER("1", 0.0F, 1.0F, "Point the order grows from, in shares of the frame");
     simd_float2 modes PARAMETER("1", 0.0F, 32.0F, "Half waves of a standing wave across and down the short side. Above 0 the order gathers on its still lines");
-    float angle PARAMETER("rad", -6.2831853F, 6.2831853F, "Heading of the first side, and the ray a turn starts from");
+    float angle PARAMETER("rad", -6.2831853F, 6.2831853F, "Heading of the first side, and the ray a turn starts from where its center lies inside the frame");
     float corners PARAMETER("1", 0.0F, 64.0F, "Sides of the outline that grows. 0 is a circle, 1 a straight edge, 2 a slit, 4 a diamond or a square");
     float inset PARAMETER("1", 0.0F, 0.95F, "How far those sides draw in to a star");
     float winding PARAMETER("1", -1.0F, 1.0F, "Share of the order that runs around the center. 0 closes in, 1 sweeps like a clock, less winds a spiral, below 0 turns back");
     float turns PARAMETER("1", 0.0F, 32.0F, "Turns an arm of that spiral makes on its way out");
     float repeats PARAMETER("1", 0.0F, 256.0F, "Times the order runs its course across the frame. Up to 1 it runs once");
+    float stagger PARAMETER("1", 0.0F, 1.0F, "Share of the order the last of those runs waits. 0 starts them together, 1 runs them one after another");
     float branches PARAMETER("1", 0.0F, 64.0F, "Channels that leave the center and fork. 0 for none");
     float roughness PARAMETER("1", 0.0F, 1.0F, "Share of the order noise decides, or the disorder of the branches");
     float grain PARAMETER("1", 0.1F, 4096.0F, "Features of that noise along the short side");
@@ -136,10 +137,10 @@ typedef struct shader_order_transition {
     TRANSITION(1U, 64U)
 } shader_order_transition;
 
-static_assert(sizeof(shader_order) == 144U && alignof(shader_order) == 16U);
+static_assert(sizeof(shader_order) == 160U && alignof(shader_order) == 16U);
 static_assert(sizeof(shader_front) == 64U && alignof(shader_front) == 16U);
 static_assert(sizeof(shader_flow) == 64U && alignof(shader_flow) == 8U);
-static_assert(sizeof(shader_order_transition) == 496U && alignof(shader_order_transition) == 16U);
+static_assert(sizeof(shader_order_transition) == 512U && alignof(shader_order_transition) == 16U);
 
 // --- [MOTION]
 
@@ -268,7 +269,7 @@ typedef struct shader_cloth_transition {
     TRANSITION(4U, 384U)
 } shader_cloth_transition;
 
-static_assert(sizeof(shader_prism_transition) == 384U && alignof(shader_prism_transition) == 16U);
+static_assert(sizeof(shader_prism_transition) == 400U && alignof(shader_prism_transition) == 16U);
 static_assert(sizeof(shader_panel_transition) == 208U && alignof(shader_panel_transition) == 16U);
 static_assert(sizeof(shader_page_transition) == 208U && alignof(shader_page_transition) == 16U);
 static_assert(sizeof(shader_cloth_transition) == 192U && alignof(shader_cloth_transition) == 16U);
@@ -351,7 +352,7 @@ typedef struct shader_melt_transition {
 static_assert(sizeof(shader_shatter_transition) == 288U && alignof(shader_shatter_transition) == 16U);
 static_assert(sizeof(shader_shard) == 88U && alignof(shader_shard) == 4U);
 static_assert(sizeof(shader_shard_pose) == 52U && alignof(shader_shard_pose) == 4U);
-static_assert(sizeof(shader_sand_transition) == 352U && alignof(shader_sand_transition) == 16U);
+static_assert(sizeof(shader_sand_transition) == 368U && alignof(shader_sand_transition) == 16U);
 static_assert(sizeof(shader_melt_transition) == 176U && alignof(shader_melt_transition) == 16U);
 
 // --- [PRESETS] -------------------------------------------------------------------------

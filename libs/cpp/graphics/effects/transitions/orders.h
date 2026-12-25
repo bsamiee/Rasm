@@ -65,12 +65,36 @@ struct Even_noise {
 
 // --- [OUTLINES]
 
+struct Turn_span {
+    float start;
+    float reach = math_tau;
+
+    static auto seen(const float2 half_size, const float2 origin, const float angle) -> Turn_span {
+        constexpr float margin = 1e-4F;
+        const auto beside = [&](const float2 corner) {
+            const float2 arm = half_size * corner - origin;
+            return metal::precise::atan2(origin.y * arm.x - origin.x * arm.y, -metal::dot(origin, arm));
+        };
+        const auto outside = [&] {
+            const float4 ends(beside(float2(1.0F, 1.0F)), beside(float2(-1.0F, 1.0F)), beside(float2(1.0F, -1.0F)), beside(float2(-1.0F, -1.0F)));
+            const float first = metal::min(metal::min3(ends.x, ends.y, ends.z), ends.w) - margin;
+            const float last = metal::max(metal::max3(ends.x, ends.y, ends.z), ends.w) + margin;
+            return Turn_span{metal::precise::atan2(-origin.y, -origin.x) + first, last - first};
+        };
+        return metal::all(metal::abs(origin) < half_size) ? Turn_span{angle} : outside();
+    }
+
+    auto operator()(const float2 point) const -> float {
+        return metal::all(point == 0.0F) ? 0.0F : metal::fract((metal::precise::atan2(point.y, point.x) - start) / math_tau) * (math_tau / reach);
+    }
+};
+
 struct Outline {
     float corners;
     float inset;
     float angle;
 
-    auto turn(const float2 point) const -> float { return metal::all(point == 0.0F) ? 0.0F : metal::fract((metal::precise::atan2(point.y, point.x) - angle) / math_tau); }
+    auto turn(const float2 point) const -> float { return Turn_span{angle}(point); }
 
     auto operator()(const float2 point) const -> float {
         const auto facing = [&] {
@@ -96,6 +120,7 @@ struct Order_field {
     shader_order order;
     Outline outline;
     Outline hole;
+    Turn_span sweep;
     metal::float2x2 aligned;
     float2 origin;
     float2 range;
@@ -115,6 +140,7 @@ struct Order_field {
             .order = order,
             .outline = outline,
             .hole = hole,
+            .sweep = order.winding != 0.0F ? Turn_span::seen(half_size, origin, order.angle) : Turn_span{order.angle},
             .aligned = rotation(-order.angle),
             .origin = origin,
             .range = outline.range(half_size, origin),
@@ -130,7 +156,7 @@ struct Order_field {
     auto outlined(const float2 point) const -> float {
         const float gauge = (outline(point) - range.x) / (range.y - range.x);
         const auto wound = [&] {
-            const float arms = order.turns * gauge - metal::copysign(outline.turn(point), order.winding);
+            const float arms = order.turns * gauge - metal::copysign(sweep(point), order.winding);
             return metal::mix(gauge, metal::ceil(arms) - arms, metal::abs(order.winding));
         };
         return order.winding != 0.0F ? wound() : gauge;
@@ -200,7 +226,13 @@ struct Order_field {
         const float2 point = held.center - origin;
         const float shape = order.branches > 0.0F ? forking(point) : metal::any(order.modes > 0.0F) ? standing(aligned * point) : outlined(point);
         const float guided = metal::saturate(order.influence > 0.0F ? metal::mix(shape, pictures.coverage(order.coverage, metal::saturate(at.frame_uv(held.center))), order.influence) : shape);
-        const float plain = order.repeats > 1.0F ? metal::fract(guided * order.repeats) : guided;
+        const auto repeated = [&] {
+            const float last = metal::ceil(order.repeats) - 1.0F;
+            const float run = guided * order.repeats;
+            const float place = metal::min(metal::floor(run), last);
+            return metal::mix(run - place, place / last, order.stagger);
+        };
+        const float plain = order.repeats > 1.0F ? repeated() : guided;
         const float2 grained = aligned * held.center / float2(metal::max(order.stretch, 1.0F), 1.0F);
         const Even_noise noise{.grain = order.grain, .smoothness = order.smoothness, .step = step};
         const float rough = order.roughness > 0.0F && order.branches <= 0.0F ? metal::mix(plain, noise(grained, branch(seed, 2U)), order.roughness) : plain;

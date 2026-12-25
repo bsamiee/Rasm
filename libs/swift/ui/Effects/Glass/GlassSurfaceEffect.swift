@@ -58,7 +58,8 @@ public enum GlassEffect: Sendable {
                 switch refraction {
                 case .dome(let bend, let height, let glass):
                     (glass.held, abs(Float(bend)) * halfLength, abs(Float(bend)) * halfLength, 0, max(0, height.map { Float($0) } ?? (halfSide * abs(Float(bend)) * 4)))
-                case .rim(let pull, let depth, let glass): (glass.held, Float(max(0, depth)), min(Float(max(0, pull)), halfSide) / max(glass.held.steepest, .ulpOfOne), Float(max(0, depth)), 0)
+                case .rim(let pull, let depth, let glass):
+                    (glass.held, Float(max(0, depth)), glass.held.steepest > 0 ? min(Float(max(0, pull)), halfSide) / glass.held.steepest : 0, Float(max(0, depth)), 0)
                 }
             let body = lighting.glass(
                 in: context, lens: optics.glass, reflectance: SIMD2(0, Float(max(0, specularStrength))), transmission: transmission, thickness: optics.thickness, lift: optics.lift,

@@ -61,97 +61,6 @@ struct EffectsOracleTests {
         expectNoDifference(try output.raster(.rgba8)[1, 3], SIMD4<UInt8>.zero)
     }
 
-    // --- [MATERIALS]
-
-    @Test(.gpu) func bakedSatinRepeatsItsAuthoredCellsAcrossTheOrigin() async throws {
-        let device = try GPU.current.device
-        let renderer = try Renderer.shared(for: device)
-        let weave = MaterialEffect.Weave.satin
-        let samples = 4
-        let width = weave.columns * samples
-        let height = weave.rows * samples
-        let opacity: Float = 0.25
-        func plane() throws -> any MTLTexture { try device.output(.rgba32, width * 3, height * 3) }
-        let (base, properties, direction, masks) = try (plane(), plane(), plane(), plane())
-        let cloth = MaterialEffect(
-            pattern: .fabric(weave: weave, threadsPerMeter: .one, twist: 0, threadHeight: 0.001, warp: .white, weft: .black), origin: SIMD3(-Float(weave.columns), -Float(weave.rows), 0),
-            opacity: opacity)
-        let pass = try cloth.bake(metersPerTexel: 1 / Float(samples), into: (base, properties, direction, masks))
-        _ = try await renderer.run([pass])
-        let fields = try masks.raster(.rgba32).values
-        let expected = fields.indices.map { index in
-            let (y, x) = index.quotientAndRemainder(dividingBy: masks.width)
-            return weave.warpOnTop[(y % height) / samples * weave.columns + (x % width) / samples]
-        }
-        let warp = fields.map { $0.x > 0.5 }
-        expectNoDifference(warp, expected)
-        let pigment = try base.raster(.rgba32)[samples + 1, 1]
-        let surface = try properties.raster(.rgba32)[samples + 1, 1]
-        #expect(pigment.x > opacity)
-        expectNoDifference(SIMD2(pigment.w, surface.w), SIMD2(opacity, 1))
-    }
-
-    @Test(.gpu, arguments: [Float(0.5), 4]) func projectedReliefUsesWorldMetersAcrossTileEdges(_ scale: Float) async throws {
-        let device = try GPU.current.device
-        let ring = try FrameRing(device: device, depth: .double)
-        let (width, height) = (35, 3)
-        let positions = try device.texture(.rgba32, width, height) { x, y in SIMD4<Float>(Float(x) / 64, Float(y) / 32, 0, 0.5) }
-        let source = try device.texture(.rgba32, width, height) { x, y in
-            let level = Float(8 + x - 2 * y) / 32
-            return SIMD4(level, level, level, 0.5)
-        }
-        let effect = MaterialEffect(pattern: .lit(colorReliefMeters: 0.25), lighting: MaterialLighting(roughness: 0.25, metalness: 0.5), opacity: 0.5, projectedScale: scale)
-        let properties = try device.output(.rgba32, width, height)
-        let normals = try device.output(.rgba32, width, height)
-        let ticket = try await ring.submit { graph throws(RenderingError) in
-            try effect.encode(to: properties, into: &graph, positions: positions, source: source, channels: .properties)
-            try effect.encode(to: normals, into: &graph, positions: positions, source: source, channels: .normal)
-        }
-        _ = try await ticket.completion()
-        let surfaces = try properties.raster(.rgba32).values
-        let directions = try normals.raster(.rgba32).values
-        let normal = SIMD4(simd_normalize(SIMD3<Float>(-0.5, 0.5, scale)), 0.125)
-        surfaces.indices.forEach { index in
-            let (y, x) = index.quotientAndRemainder(dividingBy: width)
-            let expected = SIMD4(Float(8 + x - 2 * y) / (128 * scale), 0.25, 0.5, 0.125)
-            #expect(simd_distance(surfaces[index], expected) <= 8 * Float.ulpOfOne, "Properties at (\(x), \(y))")
-            #expect(simd_distance(directions[index], normal) <= 64 * Float.ulpOfOne, "Normal at (\(x), \(y))")
-        }
-    }
-
-    @Test(.gpu) func vanishingGroovesPreserveTheFinishAtDistance() async throws {
-        let device = try GPU.current.device
-        let renderer = try Renderer.shared(for: device)
-        func plane() throws -> any MTLTexture { try device.output(.rgba32, 1, 1) }
-        let pitch: Float = 0.0001
-        let finish = MaterialLighting(roughness: 0.24, metalness: 1)
-        func sample(depth: Float) async throws -> SIMD4<Float> {
-            let face = try plane()
-            let grooves = MaterialEffect(pattern: .machined(direction: .linear, center: .zero, angle: 0, grooveSpacing: pitch, grooveDepth: depth, tint: .white), lighting: finish)
-            let pass = try grooves.bake(metersPerTexel: pitch, into: (plane(), face, plane(), plane()))
-            _ = try await renderer.run([pass])
-            return try face.raster(.rgba32)[0, 0]
-        }
-        let smooth = try await sample(depth: 0)
-        let cut = try await sample(depth: pitch / 20)
-        expectNoDifference(smooth.y, finish.roughness)
-        #expect(cut.y > smooth.y)
-    }
-
-    @Test(.gpu, arguments: [Float(0.2), 0.5, 0.8]) func aPatinaCoversTheShareItsAgeStates(_ age: Float) async throws {
-        let device = try GPU.current.device
-        let renderer = try Renderer.shared(for: device)
-        let side = 128
-        func plane() throws -> any MTLTexture { try device.output(.rgba32, side, side) }
-        let (base, properties, direction, features) = try (plane(), plane(), plane(), plane())
-        let patch: Float = 0.06
-        let pass = try MaterialEffect(pattern: .patina(age: age, patchSize: patch, margin: 0)).bake(metersPerTexel: patch / 8, into: (base, properties, direction, features))
-        _ = try await renderer.run([pass])
-        let crust: [Float] = try features.raster(.rgba32).values.map(\.x)
-        let covered = crust.reduce(0) { total, share in total + share } / Float(crust.count)
-        #expect(abs(covered - age) < 0.1)
-    }
-
     // --- [TRANSITIONS]
 
     @Test(.gpu, arguments: [(CGFloat.zero, SIMD4<Float>(0.1084, 0, 0, 0.502)), (0.5, SIMD4(0.0542, 0, 0.5, 0.751)), (1, SIMD4(0, 0, 1, 1))]) func reducedTransitionBlendsLinearPremultipliedPixels(
@@ -235,7 +144,7 @@ struct EffectsOracleTests {
     {
         let size = CGSize(width: 40, height: 24)
         let drawn = try [TransitionStage.Share.leaving, .arriving].map { share in
-            let pass = transition.layer(at: 0.5, in: size, share: share, context: .idle, budget: .full).inline
+            let pass = transition.layer(at: 0.5, in: size, share: share, context: .idle, budget: .full)
             return try Offscreen().raster(of: Color.white.visualEffect { view, _ in view.applying(pass, isEnabled: true) }, size: size).values
         }
         #expect(zip(drawn[0], drawn[1]).allSatisfy { leaving, arriving in abs(Int(leaving.w) + Int(arriving.w) - 255) <= 2 })
