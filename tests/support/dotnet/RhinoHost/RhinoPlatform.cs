@@ -6,6 +6,7 @@ using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.Threading;
 using Rasm.Storage.Files;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.Traversals;
@@ -207,7 +208,7 @@ internal static partial class RhinoProcess {
     internal static IO<RhinoView> Floating(RhinoDoc doc, string title, DefinedViewportProjection projection, Size size)
         => (from view in Scopes.Acquired(IO.lift(() => Conversions.Required(doc.Views.Add(title, projection, new Rectangle(System.Drawing.Point.Empty, size), floating: true))),
                 static view => Calls.Accepted(view.Close).OnMainThread)
-            from sized in (Bound() >> IO.lift(() => Viewports.Resize(view, size))).Bracket()
+            from sized in (Bound() >> MainLoop.Turn >> IO.lift(() => Viewports.Resize(view, size))).Bracket()
             select view).OnMainThread;
 
     private sealed class HostSkin : Skin;
