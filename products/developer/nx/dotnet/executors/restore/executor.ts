@@ -105,7 +105,7 @@ const prepare = Effect.fnUntraced(function* ({ root, projectGraph, projectName, 
         { discard: true },
     );
     yield* Record.isEmptyRecord(rows) ? Effect.void : fs.writeFileString(record, Formatter.formatJson({ ...restored, ...read(rows) }));
-}, Effect.scoped);
+}, Runtime.provide);
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
