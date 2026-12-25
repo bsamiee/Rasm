@@ -453,7 +453,8 @@ enum SessionAnswer: Equatable {
     private static func isPrimaryClick(_ event: NSEvent) -> Bool { event.type == .leftMouseDown && (!event.modifierFlags.contains(.control) || event.modifierFlags.contains(.command)) }
 
     private func itemContains(_ event: NSEvent) -> Bool {
-        (event.window == nil || event.window === (unsafe statusItem?.button?.window)) && itemFrame?.contains(event.window?.convertPoint(toScreen: event.locationInWindow) ?? event.locationInWindow) == true
+        (event.window == nil || event.window === (unsafe statusItem?.button?.window))
+            && itemFrame?.contains(event.window?.convertPoint(toScreen: event.locationInWindow) ?? event.locationInWindow) == true
     }
 }
 

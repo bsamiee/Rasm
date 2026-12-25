@@ -3,6 +3,7 @@ internal import Color
 internal import CustomDump
 internal import Fixtures
 internal import Foundation
+internal import IdentifiedCollections
 internal import SwiftUI
 internal import TestSupport
 internal import Testing
@@ -126,6 +127,13 @@ struct ContainersAndPickersTests {
             expectNoDifference(seen, [expected])
             expectNoDifference(current, expected)
         }
+    }
+
+    @Test(arguments: [("key", "terms"), ("terms", "done"), ("done", nil), ("withdrawn", nil)]) func stepAddedByTheWorkOfAnotherComesNext(finished: String, next: String?) {
+        let shown = IdentifiedArray(uniqueElements: ["key", "done"].map { GuidedStep(id: $0, title: "") })
+        let updated = IdentifiedArray(uniqueElements: ["key", "terms", "done"].map { GuidedStep(id: $0, title: "") })
+        expectNoDifference(shown.element(after: "key")?.id, "done")
+        expectNoDifference(updated.element(after: finished)?.id, next)
     }
 
     // --- [PICKERS]
