@@ -10,8 +10,7 @@ private enum Diagnostic: Hashable, Sendable {
     struct Cause: Hashable, Sendable {
         let parent: Int?
         let domain: String
-        let code: Int
-        let reason: String?
+        let name: String
     }
 
     case error(Logger.Level, [Cause])
@@ -74,13 +73,8 @@ package struct ThrottledLogHandler: LogHandler {
     package func log(event: LogEvent) {
         let outgoing: LogEvent? = (handler.logLevel <= event.level ? event : nil).flatMap { event in
             let diagnostic: Diagnostic =
-                event.error.map { error in
-                    .error(
-                        event.level,
-                        error.loggedCauses().map { cause in
-                            .init(parent: cause.parent, domain: (cause.error as NSError).domain, code: (cause.error as NSError).code, reason: (cause.error as? any DomainError)?.reason.name)
-                        })
-                } ?? .message(event.level, event.message.description, metadata: metadata.mapValues(\.description))
+                event.error.map { error in .error(event.level, error.loggedCauses().map { cause in .init(parent: cause.parent, domain: cause.identity.domain, name: cause.identity.name) }) }
+                ?? .message(event.level, event.message.description, metadata: metadata.mapValues(\.description))
             let count = occurrences.record(diagnostic)
             return switch count {
             case 1: event

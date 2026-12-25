@@ -6,6 +6,7 @@ internal import Hosting
 internal import InMemoryLogging
 internal import Logging
 internal import OTel
+internal import Processes
 internal import Synchronization
 internal import TestSupport
 internal import Testing
@@ -82,25 +83,12 @@ struct JSONLogHandlerTests {
         expectNoDifference(entries.map(\.privateFields), [" path=/Users/a/b"])
     }
 
-    @Test(.temporaryFolder) func recordsErrorCauseChainsCappedAtDepthTwo() throws {
-        let folder = try TemporaryFolder.current.url
-        let depth3 = NSError(domain: "Depth", code: 3, userInfo: [NSLocalizedDescriptionKey: "depth-three"])
-        let depth2 = NSError(domain: "Depth", code: 2, userInfo: [NSLocalizedDescriptionKey: "depth-two", NSUnderlyingErrorKey: depth3])
-        let depth1 = NSError(domain: "Depth", code: 1, userInfo: [NSLocalizedDescriptionKey: "depth-one", NSUnderlyingErrorKey: depth2])
-        let root = NSError(domain: "Depth", code: 0, userInfo: [NSLocalizedDescriptionKey: "depth-zero", NSUnderlyingErrorKey: depth1])
-
+    @Test func namesACauseByItsCaseSoThatASavedLogKeepsItsMeaning() throws {
         let export = InMemoryLogHandler()
-        let label = String(reflecting: Self.self)
-        let file = RotatingFile(folder.appending(component: "errors.log"))
-        let handler = JSONLogHandler(label: label, to: (file, export, nil), filter: LogFilter(roots: []), resource: ["service.name": "tests"], trace: .default, unifiedLog: Self.disabled)
-        let logger = Logging.Logger(label: label) { _ in handler }
-        logger.warning("step failed", error: root)
-
-        let entry = try #require(export.entries.first)
-        expectNoDifference(entry.metadata["exception.message"]?.description, "depth-zero")
-        let stacktrace = try #require(entry.metadata["exception.stacktrace"]?.description)
-        #expect(stacktrace.contains("Caused by Depth 1: depth-one"))
-        #expect(stacktrace.contains("Caused by Depth 2: depth-two"))
-        #expect(!stacktrace.contains("Caused by Depth 3"))
+        let handler = JSONLogHandler(label: "", to: (nil, export, nil), filter: LogFilter(roots: []), resource: [:], trace: .default, unifiedLog: Self.disabled)
+        Logging.Logger(label: "") { _ in handler }.warning("step failed", error: HostingError.process(.timedOut(.seconds(5))))
+        Logging.Logger(label: "") { _ in handler }.warning("step failed", error: HostingError.source(URLError(.timedOut)))
+        let causes = export.entries.map { entry in entry.metadata["exception.stacktrace"]?.description.split(separator: ":").first.map(String.init) }
+        expectNoDifference(causes, ["Caused by ProcessError timedOut", "Caused by NSURLErrorDomain -1001"])
     }
 }

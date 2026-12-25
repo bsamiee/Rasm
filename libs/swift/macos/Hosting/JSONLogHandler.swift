@@ -199,6 +199,8 @@ extension Error {
     }
 }
 
+extension ErrorCause { var identity: (domain: String, name: String) { ((error as NSError).domain, (error as? any DomainError)?.reason.name ?? String((error as NSError).code)) } }
+
 extension Logging.Logger.Level {
     var severity: (text: String, number: Int) {
         switch self {
@@ -233,7 +235,7 @@ extension LogEvent {
             ] : [:]
         return error.map { error in
             let logged = error.loggedCauses(maximumDepth: configuration.errorMaximumCauseDepth)
-            let causes = logged.dropFirst().map { cause in "Caused by \((cause.error as NSError).domain) \((cause.error as NSError).code): \(cause.message)" }
+            let causes = logged.dropFirst().map { cause in "Caused by \(cause.identity.domain) \(cause.identity.name): \(cause.message)" }
             let stack = causes + (level >= configuration.backtraceMinimumLevel ? backtraceDescriptions() : [])
             let exception: [String: Logging.Logger.MetadataValue?] = [
                 OTelAttribute.exception.type: .attributed(String(reflecting: type(of: error)), attributes: [LogPrivacy.public]),
