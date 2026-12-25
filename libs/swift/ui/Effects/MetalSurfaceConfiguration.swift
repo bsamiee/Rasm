@@ -29,6 +29,20 @@ public import Rendering
         case spatial
     }
 
+    public enum ToneMapping: Equatable, Hashable, Sendable {
+        case none
+        case hdr10(luminance: ClosedRange<Float>, reference: Float = 100)
+        case hlg
+
+        var metadata: CAEDRMetadata? {
+            switch self {
+            case .none: nil
+            case .hdr10(let luminance, let reference): .hdr10(minLuminance: luminance.lowerBound, maxLuminance: luminance.upperBound, opticalOutputScale: reference)
+            case .hlg: .hlg
+            }
+        }
+    }
+
     public var label: String = "Effects.MetalSurface"
     public var pixels: PixelContract = .edr
     public var preferredFrameRateRange: CAFrameRateRange = .default
@@ -46,6 +60,7 @@ public import Rendering
     public var minimumResolution: Double = 0.5
     public var upscaling: Upscaling = .compositor
     public var isOpaque: Bool = false
+    public var toneMapping: ToneMapping = .none
 
     var attachmentColorSpace: PixelColorSpace { pixels.drawableColorSpace.stored(in: pixels.drawablePixelFormat) }
 

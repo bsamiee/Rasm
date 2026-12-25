@@ -158,6 +158,11 @@ struct EffectsOracleTests {
 
     // --- [LUMINANCE]
 
+    @Test func aColorReachesAnHDRVideoSurfaceInItsPrimaries() {
+        let red = EffectContext.convertLinearDisplayP3(SIMD4(1, 0, 0, 1), to: .extendedLinearBT2020)
+        #expect(simd_distance(red, SIMD4(0.753833, 0.045744, -0.001210, 1)) < 0.0005)
+    }
+
     @Test(arguments: [(1, 0), (2, 0.5), (4, 1), (16, 1)] as [(Float, Float)]) func aGainMapFollowsWhatTheDisplayCanShowNow(_ headroom: Float, _ weight: Float) throws {
         let map = try FinishingGainMap(minimumLogGain: .zero, maximumLogGain: SIMD3(repeating: 2), headroom: 1...4)
         let drawn = FinishingEffect.gainMap(Image(systemName: "sun.max"), map).draw(in: CGSize(width: 100, height: 100), context: EffectContext(headroom: headroom), budget: .full)

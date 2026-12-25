@@ -39,10 +39,9 @@ static inline auto blur_linear_source(const float4 color, const metal_display_en
     return transferred(encoding) ? map_unpremultiplied(color, [](const float3 rgb) { return srgb_decoded(rgb); }) : color;
 }
 
-static inline auto blur_store_color(const float4 color, const bool p3, const metal_display_encoding encoding) -> float4 {
-    const float3 native = wide_gamut(encoding) == p3 ? color.rgb : (p3 ? display_p3_to_srgb : srgb_to_display_p3) * color.rgb;
-    const float4 associated(native, color.a);
-    return transferred(encoding) ? map_unpremultiplied(associated, [](const float3 rgb) { return srgb_encoded(rgb); }) : associated;
+static inline auto blur_store_color(const float4 color, const metal_display_encoding source, const metal_display_encoding target) -> float4 {
+    const float4 associated(gamut_converted(color.rgb, source, target), color.a);
+    return transferred(target) ? map_unpremultiplied(associated, [](const float3 rgb) { return srgb_encoded(rgb); }) : associated;
 }
 
 [[gnu::always_inline]] static inline auto blur_sample(const metal::texture2d<float> image, const float2 uv, const float lod = 0.0F) -> float4 {
@@ -62,23 +61,26 @@ struct Blur_surface {
 
     auto bounds() const -> float4 { return float4(0.0F, 0.0F, frame.extent); }
 
-    auto place() const -> Coverage_place { return {bounds(), position(), frame.pixel_length, p3() ? metal_display_encoding_linear_display_p3 : metal_display_encoding_linear_srgb, {}}; }
+    auto place() const -> Coverage_place {
+        const auto decoded = p3() ? metal_display_encoding_linear_display_p3 : metal_display_encoding_linear_srgb;
+        return {bounds(), position(), frame.pixel_length, transferred(frame.source_encoding) ? decoded : frame.source_encoding, {}};
+    }
 
     auto texel(const uint level = 0U) const -> float2 { return frame.extent / float2(texture_extent(input, level)); }
 
     auto p3() const -> bool { return wide_gamut(frame.source_encoding); }
 
-    auto srgb(const float4 color) const -> float4 { return p3() ? float4(display_p3_to_srgb * color.rgb, color.a) : color; }
+    auto srgb(const float4 color) const -> float4 { return float4(gamut_decoded(color.rgb, frame.source_encoding), color.a); }
 
     auto raw() const -> float4 { return source.read(pixel + frame.origin); }
 
     auto original() const -> float4 { return frame.aligned != 0U ? blur_linear_source(raw(), frame.source_encoding) : blur_sample(source, uv); }
 
-    auto copied() const -> float4 { return frame.aligned != 0U && frame.source_encoding == frame.destination_encoding ? raw() : blur_store_color(original(), p3(), frame.destination_encoding); }
+    auto copied() const -> float4 { return frame.aligned != 0U && frame.source_encoding == frame.destination_encoding ? raw() : blur_store_color(original(), frame.source_encoding, frame.destination_encoding); }
 
     auto rendered(const float4 color, const bool native = true) const -> float4 {
         const float4 masked = mask >= 1.0F ? color : metal::mix(native ? original() : srgb(original()), color, mask);
-        return blur_store_color(masked, native && p3(), frame.destination_encoding);
+        return blur_store_color(masked, native ? frame.source_encoding : metal_display_encoding_linear_srgb, frame.destination_encoding);
     }
 
     auto taps(const shader_blur_edge edge, const uint level = 0U) const {
@@ -169,7 +171,7 @@ INSTANTIATE_KERNEL("blur_kawase_upsample", blur_pyramid, Blur_pass::upsample);
     constant metal_display_encoding& source [[buffer(0)]],
     constant metal_display_encoding& target [[buffer(1)]],
     const uint2 gid [[thread_position_in_grid]]) {
-    output.write(blur_store_color(input.read(gid), wide_gamut(source), target), gid);
+    output.write(blur_store_color(input.read(gid), source, target), gid);
 }
 
 [[kernel]] void bokeh_radius(const metal::texture2d<float, metal::access::write> output [[texture(0)]],

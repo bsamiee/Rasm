@@ -573,7 +573,7 @@ extension PixelEncoding {
     fileprivate var filtersLinearly: Bool {
         switch (encoding, alpha) {
         case (.displayP3, _), (.srgb, _), (_, .straight): false
-        case (.linearSRGB, _), (.linearDisplayP3, _): true
+        case (.linearSRGB, _), (.linearDisplayP3, _), (.linearBT2020, _): true
         }
     }
 }

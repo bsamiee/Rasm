@@ -11,6 +11,8 @@
 #ifdef __METAL_VERSION__
 constexpr constant float3 rec709_luma_weights(0.2126F, 0.7152F, 0.0722F);
 constexpr constant metal::float3x3 srgb_to_display_p3(float3(0.82246197F, 0.03319420F, 0.01708263F), float3(0.17753803F, 0.96680580F, 0.07239744F), float3(0.0F, 0.0F, 0.91051993F));
+constexpr constant metal::float3x3 srgb_to_bt2020(float3(0.62740390F, 0.06909729F, 0.01639144F), float3(0.32928304F, 0.91954040F, 0.08801331F), float3(0.04331307F, 0.01136232F, 0.89559525F));
+constexpr constant metal::float3x3 bt2020_to_srgb(float3(1.66049100F, -0.12455047F, -0.01815076F), float3(-0.58764114F, 1.13289990F, -0.10057890F), float3(-0.07284986F, -0.00834942F, 1.11872966F));
 constexpr constant metal::float3x3 display_p3_to_srgb(float3(1.22494018F, -0.04205695F, -0.01963755F), float3(-0.22494018F, 1.04205695F, -0.07863605F), float3(0.0F, 0.0F, 1.09827360F));
 #endif
 
@@ -20,7 +22,8 @@ typedef enum metal_display_encoding : uint32_t {
     metal_display_encoding_linear_srgb,
     metal_display_encoding_linear_display_p3,
     metal_display_encoding_display_p3,
-    metal_display_encoding_srgb
+    metal_display_encoding_srgb,
+    metal_display_encoding_linear_bt2020
 } metal_display_encoding;
 
 typedef enum metal_pixel_alpha : uint32_t { metal_pixel_alpha_premultiplied, metal_pixel_alpha_straight, metal_pixel_alpha_opaque } metal_pixel_alpha;
@@ -119,14 +122,26 @@ static inline auto transferred(const metal_display_encoding encoding) -> bool { 
 
 static inline auto wide_gamut(const metal_display_encoding encoding) -> bool { return encoding == metal_display_encoding_linear_display_p3 || encoding == metal_display_encoding_display_p3; }
 
+static inline auto gamut_encoded(const float3 rgb, const metal_display_encoding encoding) -> float3 {
+    return wide_gamut(encoding) ? srgb_to_display_p3 * rgb : encoding == metal_display_encoding_linear_bt2020 ? srgb_to_bt2020 * rgb : rgb;
+}
+
+static inline auto gamut_decoded(const float3 rgb, const metal_display_encoding encoding) -> float3 {
+    return wide_gamut(encoding) ? display_p3_to_srgb * rgb : encoding == metal_display_encoding_linear_bt2020 ? bt2020_to_srgb * rgb : rgb;
+}
+
+static inline auto gamut_converted(const float3 rgb, const metal_display_encoding source, const metal_display_encoding target) -> float3 {
+    const bool shared = wide_gamut(source) == wide_gamut(target) && (source == metal_display_encoding_linear_bt2020) == (target == metal_display_encoding_linear_bt2020);
+    return shared ? rgb : gamut_encoded(gamut_decoded(rgb, source), target);
+}
+
 static inline auto display_encoded(const float3 rgb, const metal_display_encoding encoding) -> float3 {
-    const float3 linear = wide_gamut(encoding) ? srgb_to_display_p3 * rgb : rgb;
+    const float3 linear = gamut_encoded(rgb, encoding);
     return transferred(encoding) ? srgb_encoded(linear) : linear;
 }
 
 static inline auto display_decoded(const float3 rgb, const metal_display_encoding encoding) -> float3 {
-    const float3 linear = transferred(encoding) ? srgb_decoded(rgb) : rgb;
-    return wide_gamut(encoding) ? display_p3_to_srgb * linear : linear;
+    return gamut_decoded(transferred(encoding) ? srgb_decoded(rgb) : rgb, encoding);
 }
 
 template <bool Encode>

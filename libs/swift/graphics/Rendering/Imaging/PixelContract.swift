@@ -35,6 +35,7 @@ public enum PixelColorSpace: CaseIterable, Hashable, Sendable {
     case extendedLinearSRGB
     case extendedSRGB
     case sRGB
+    case extendedLinearBT2020
 
     public var name: CFString {
         switch self {
@@ -43,6 +44,7 @@ public enum PixelColorSpace: CaseIterable, Hashable, Sendable {
         case .extendedLinearSRGB: CGColorSpace.extendedLinearSRGB
         case .extendedSRGB: CGColorSpace.extendedSRGB
         case .sRGB: CGColorSpace.sRGB
+        case .extendedLinearBT2020: CGColorSpace.extendedLinearITUR_2020
         }
     }
 
@@ -54,10 +56,17 @@ public enum PixelColorSpace: CaseIterable, Hashable, Sendable {
         case .extendedLinearDisplayP3: .linearDisplayP3
         case .displayP3: .displayP3
         case .extendedSRGB, .sRGB: .srgb
+        case .extendedLinearBT2020: .linearBT2020
         }
     }
 
-    public var linear: Self { displayEncoding.linear == .linearDisplayP3 ? .extendedLinearDisplayP3 : .extendedLinearSRGB }
+    public var linear: Self {
+        switch displayEncoding {
+        case .linearDisplayP3, .displayP3: .extendedLinearDisplayP3
+        case .linearSRGB, .srgb: .extendedLinearSRGB
+        case .linearBT2020: .extendedLinearBT2020
+        }
+    }
 
     public func stored(in format: MTLPixelFormat) -> Self { format.appliesSRGBTransfer ? linear : self }
 }
@@ -237,6 +246,7 @@ extension DisplayEncoding {
         switch self {
         case .linearSRGB, .srgb: .linearSRGB
         case .linearDisplayP3, .displayP3: .linearDisplayP3
+        case .linearBT2020: .linearBT2020
         }
     }
 }

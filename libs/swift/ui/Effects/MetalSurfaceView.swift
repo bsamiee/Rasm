@@ -21,6 +21,7 @@ private struct SurfaceDisplaySignature: Equatable, Sendable {
     let ringDepth: RingDepth
     let contentsGravity: CALayerContentsGravity
     let isOpaque: Bool
+    let toneMapping: MetalSurfaceConfiguration.ToneMapping
 }
 
 private struct PreparationKey: Equatable, Sendable {
@@ -455,7 +456,8 @@ private struct SurfaceHostState: Sendable {
             layer.name = configuration.label
             let resolvedCapabilities = device.map { SurfaceCapabilities(device: $0, screen: unsafe window?.screen) }
             capabilities = resolvedCapabilities
-            let effectivePixels = resolvedCapabilities?.resolvedPixels(for: configuration.pixels, isOpaque: configuration.isOpaque) ?? configuration.pixels
+            let mapsTones = configuration.toneMapping != .none
+            let effectivePixels = resolvedCapabilities?.resolvedPixels(for: configuration.pixels, isOpaque: configuration.isOpaque && !mapsTones) ?? configuration.pixels
             let upscales = configuration.upscaling == .spatial && content.program.form == .passes && device.map(MTLFXSpatialScalerDescriptor.supportsMetal4FX) == true
             let access = upscales ? .shaderReadWrite : configuration.drawableAccess
             hostState.pixels = effectivePixels
@@ -469,7 +471,7 @@ private struct SurfaceHostState: Sendable {
                 SurfaceDisplaySignature(
                     deviceID: resolvedDevice.registryID, pixelFormat: effectivePixels.drawablePixelFormat, colorSpace: effectivePixels.drawableColorSpace, dynamicRange: dynamicRange,
                     headroom: headroom, drawableAccess: access, presentsWithTransaction: configuration.presentsWithTransaction, ringDepth: configuration.ringDepth,
-                    contentsGravity: configuration.contentsGravity, isOpaque: configuration.isOpaque)
+                    contentsGravity: configuration.contentsGravity, isOpaque: configuration.isOpaque, toneMapping: configuration.toneMapping)
             }
             let changed = hostState.displaySignature != nextSignature
             (changed ? layer : nil).map { layer in
@@ -477,10 +479,11 @@ private struct SurfaceHostState: Sendable {
                 CATransaction.setDisableActions(true)
                 layer.pixelFormat = effectivePixels.drawablePixelFormat
                 layer.colorspace = effectivePixels.drawableColorSpace.cgColorSpace
-                layer.wantsExtendedDynamicRangeContent = dynamicRange != .standard
+                layer.wantsExtendedDynamicRangeContent = mapsTones || dynamicRange != .standard
+                layer.edrMetadata = configuration.toneMapping.metadata
                 layer.preferredDynamicRange = dynamicRange.layerDynamicRange
-                layer.contentsHeadroom = headroom
-                layer.toneMapMode = dynamicRange == .standard ? .automatic : .ifSupported
+                layer.contentsHeadroom = mapsTones ? 0 : headroom
+                layer.toneMapMode = mapsTones || dynamicRange == .standard ? .automatic : .ifSupported
                 layer.presentsWithTransaction = configuration.presentsWithTransaction
                 layer.framebufferOnly = access == .renderAttachment
                 layer.maximumDrawableCount = configuration.ringDepth.rawValue

@@ -17,7 +17,7 @@ static inline auto glass_frost(const Site at, const float2 texel, const float ra
     constexpr metal::sampler trilinear(metal::coord::normalized, metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_edge);
     const float lod = metal::min(metal::fast::log2(metal::max(radius, 1.0F)), float(at.image.get_num_mip_levels() - 1U));
     const float4 color = float4(at.image.sample(trilinear, texel / float2(at.image.get_width(), at.image.get_height()), metal::level(lod)));
-    return wide_gamut(at.encoding) ? float4(display_p3_to_srgb * color.rgb, color.a) : color;
+    return float4(gamut_decoded(color.rgb, at.encoding), color.a);
 }
 
 struct Clear_glass {

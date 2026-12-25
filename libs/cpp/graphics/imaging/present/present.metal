@@ -125,9 +125,7 @@ auto mapped_color(const float4 linear, constant Present_color& color, const floa
     const bool encode = transferred(color.destination.encoding);
     const float peak = color.destination_peak;
     const auto transform_light = [&](const float3 light) {
-        const bool source_wide = wide_gamut(color.source.encoding);
-        const bool target_wide = wide_gamut(color.destination.encoding);
-        const float3 gamut = source_wide == target_wide ? light : source_wide ? display_p3_to_srgb * light : srgb_to_display_p3 * light;
+        const float3 gamut = gamut_converted(light, color.source.encoding, color.destination.encoding);
         const float3 mapped = peak <= 0.0F ? gamut : color.source_peak > peak ? rolled_highlights(gamut, color.source_peak, peak) : metal::clamp(gamut, 0.0F, peak);
         return encode ? srgb_encoded(mapped) : mapped;
     };
