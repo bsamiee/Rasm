@@ -215,7 +215,7 @@ private struct AdjustableModifier: ViewModifier {
 
 extension Adjustment {
     init(_ parts: [AdjustableAxis], pointer: AdjustmentPointer, theme: Theme, size: CGSize, layoutDirection: LayoutDirection, thumbRadius: CGFloat = 0) {
-        let standard = theme.adjustment.distance ?? theme.spacing.lg + theme.spacing.xs
+        let standard = theme.adjustment.distance.map { distance in max(distance, 1) } ?? theme.spacing.lg + theme.spacing.xs
         let distance: CGFloat =
             switch pointer {
             case .steps(let every?, _) where every > 0: every

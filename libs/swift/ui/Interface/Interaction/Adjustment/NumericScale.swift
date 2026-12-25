@@ -71,6 +71,8 @@ public struct NumericScale: Hashable, Sendable {
         }
     }
 
+    func ticks(along length: CGFloat, every spacing: CGFloat) -> [Double] { ticks(fitting: Int(min(max(length / max(spacing, 1), 0), 10_000))) }
+
     func marks(around value: Double, within steps: Int) -> [(index: Double, value: Double)] {
         let nearest = ((clamp(value) - origin) / increment).rounded()
         return (0...2 * max(steps, 0)).map { offset in

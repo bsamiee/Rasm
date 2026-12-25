@@ -29,6 +29,10 @@ struct NumericScaleTests {
         #expect(0...1 ~= scale.fraction(of: value))
     }
 
+    @Test(arguments: [(100, 0, 4), (100, -5, 4), (100, 50, 0), (0, 0, 0), (.greatestFiniteMagnitude, 0, 4)] as [(CGFloat, CGFloat, Int)]) func aTrackOfAnyLengthAndSpacingDrawsWhatFits(
+        length: CGFloat, spacing: CGFloat, count: Int
+    ) { #expect(NumericScale(in: 0...3, step: 1).ticks(along: length, every: spacing).count == count) }
+
     @Test(.timeLimit(.minutes(1))) func ticksFarFromZeroEnd() {
         let far = NumericScale(in: 0...1e300, step: 1).restricted(to: 1e299...1e299)
         #expect(far.ticks(fitting: 10) == [1e299])

@@ -170,7 +170,7 @@ public struct ValueSlider<MinimumLabel: View, MaximumLabel: View>: View {
         Slider(value: Binding(get: { thumb ?? scale.clamp(values.x) }, set: move), in: scale.range, neutralValue: scale.neutral, enabledBounds: part.admitted.range) {
             title
         } ticks: {
-            SliderTickContentForEach(scale.ticks(fitting: Int(width / (theme.slider.tickSpacing ?? theme.spacing.lg))), id: \.self) { SliderTick($0) }
+            SliderTickContentForEach(scale.ticks(along: width, every: theme.slider.tickSpacing ?? theme.spacing.lg), id: \.self) { SliderTick($0) }
         } onEditingChanged: { began in
             began ? $values.begin() : $values.end()
             withAnimation(theme.motion.animation(.micro, policy: motionPolicy)) { thumb = nil }
@@ -223,7 +223,7 @@ struct SliderTrack<Track: View>: View {
                     switch showsScale {
                     case true:
                         Capsule().fill(.theme(isEnabled ? metrics.fillColor : .disabled)).modifier(placement(abs(filled[1] - filled[0]) * line.length, thickness, (filled[0] + filled[1]) / 2))
-                        ForEach(scale.ticks(fitting: Int(line.length / (metrics.tickSpacing ?? theme.spacing.lg))), id: \.self) { tick in
+                        ForEach(scale.ticks(along: line.length, every: metrics.tickSpacing ?? theme.spacing.lg), id: \.self) { tick in
                             let isNeutral = tick == scale.neutral
                             Capsule().fill(.theme(isNeutral ? metrics.fillColor : metrics.tickColor)).modifier(
                                 placement(max(pixelLength, metrics.tickWidth), thickness * (isNeutral ? metrics.neutralTickLength : metrics.tickLength), scale.fraction(of: tick)))

@@ -13,11 +13,11 @@ public import SwiftUI
 }
 
 struct ColorCheckerboard: View {
-    @Environment(\.configuredTheme.colorEditor.checkerboardTile) private var tile
+    @Environment(\.configuredTheme.colorEditor.checkerboardTile) private var stated
     @Environment(\.resolvedPalette) private var palette
 
     var body: some View {
-        let (light, dark) = (palette[.canvas].swiftUIColor, palette[.border].swiftUIColor)
+        let (light, dark, tile) = (palette[.canvas].swiftUIColor, palette[.border].swiftUIColor, max(stated, 1))
         Image(size: CGSize(width: 2 * tile, height: 2 * tile)) { context in
             context.fill(Path(CGRect(x: 0, y: 0, width: 2 * tile, height: 2 * tile)), with: .color(light))
             context.fill(Path { $0.addRects([CGRect(x: tile, y: 0, width: tile, height: tile), CGRect(x: 0, y: tile, width: tile, height: tile)]) }, with: .color(dark))
