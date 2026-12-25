@@ -1,5 +1,5 @@
 import { formatForAria } from '@tanstack/hotkeys';
-import { Array, type Effect, Option, Predicate, Schema, SchemaGetter, Struct } from 'effect';
+import { Array, Option, Predicate, Schema, Struct } from 'effect';
 import type { AtomRegistry } from 'effect/reactivity';
 import type { Component, View } from 'effect/ui';
 import { Html } from 'effect/ui/html';
@@ -48,25 +48,25 @@ interface MenubarOptions<Msg, R> extends StyleOptions {
 
 const MenuOptions = MenuProps.mapFields(Struct.assign(popup.fields));
 
-const EffectsById = Schema.declare((value): value is ReadonlyMap<string, Effect.Effect<unknown, string>> => value instanceof Map).pipe(Schema.encodeTo(Schema.Null, { decode: SchemaGetter.forbidden(() => 'an action comes from the view that draws it'), encode: SchemaGetter.succeed(null) }));
-
 // --- [STATE] ---------------------------------------------------------------------------
 
 const MenuPopup = popup(Menu, MenuOptions);
 
 const ActionMenuState = decorate(
-    Html.component({ name: 'Menu', props: Schema.Struct({ menu: MenuOptions, effects: EffectsById, searchable: Schema.Boolean }), model: Schema.Struct({ query: Schema.String }), message: MenuEvents, events: MenuEvents, reads: { locale: { provider: LocaleProvider, optional: true } }, restore: false }).make({
-        init: () => ({ query: '' }),
-        update: {
-            RequestedOpen: ($, event) => $.emit(event),
-            RequestedClose: ($, event) => $.emit(event),
-            Highlighted: ($, event) => $.emit(event),
-            RequestedQuery: ($, { query }) => $.set({ query }),
-            Settled: ($, event) => $.set({ query: event.open ? $.model.query : '' }).emit(event),
-            Picked: ($, event) => Option.match(Option.fromNullishOr($.props.effects.get(event.value)), { onNone: () => $.emit(event), onSome: (run) => $.run(ActionButton.start(event.value, run, $.reads.locale)) }),
+    Html.component({ name: 'Menu', props: Schema.Struct({ menu: MenuOptions, effects: ActionButton.EffectsById, searchable: Schema.Boolean }), model: Schema.Struct({ query: Schema.String }), message: MenuEvents, events: MenuEvents, reads: { locale: { provider: LocaleProvider, optional: true } }, restore: false }).make(
+        {
+            init: () => ({ query: '' }),
+            update: {
+                RequestedOpen: ($, event) => $.emit(event),
+                RequestedClose: ($, event) => $.emit(event),
+                Highlighted: ($, event) => $.emit(event),
+                RequestedQuery: ($, { query }) => $.set({ query }),
+                Settled: ($, event) => $.set({ query: event.open ? $.model.query : '' }).emit(event),
+                Picked: ($, event) => Option.match(Option.fromNullishOr($.props.effects.get(event.value)), { onNone: () => $.emit(event), onSome: (run) => $.run(ActionButton.start(event.value, run, $.reads.locale)) }),
+            },
+            parts: (p, { query }) => p.child(MenuPopup, { props: { ...p.props.menu, ...(p.props.searchable && { query, autoHighlight: true }) }, onEmit: (event) => event, parts: (parts) => ({ ...parts, labels: LocaleProvider.text(p.reads.locale) }) }),
         },
-        parts: (p, { query }) => p.child(MenuPopup, { props: { ...p.props.menu, ...(p.props.searchable && { query, autoHighlight: true }) }, onEmit: (event) => event, parts: (parts) => ({ ...parts, labels: LocaleProvider.text(p.reads.locale) }) }),
-    }),
+    ),
 );
 
 type Parts = Component.Headless.Parts<typeof ActionMenuState>;

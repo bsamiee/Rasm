@@ -5,7 +5,7 @@ import { SearchMatcher } from '@rasm/search/matcher';
 import { KeyScope } from '@rasm/web-interaction/keyboard/scope';
 import { Shortcuts } from '@rasm/web-interaction/keyboard/shortcuts';
 import { Hover } from '@rasm/web-interaction/pointer/hover';
-import { areHotkeysEqual, formatForAria, getHotkeyManager, type Hotkey, isHotkeySequence, parseHotkey, resolveHotkeys } from '@tanstack/hotkeys';
+import { type AppHotkeyBinding, formatForAria, getHotkeyManager, isHotkeySequence, parseHotkey, resolveHotkeys } from '@tanstack/hotkeys';
 import { Array, Effect, Equal, Function, Match, MutableRef, Number, Option, Predicate, Queue, Record, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Command, Component, Mount, UiSchema, type View } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
@@ -27,7 +27,7 @@ const DEFAULT_KEYS = {
     select: ['Enter'],
     back: ['Backspace'],
     escape: ['Escape'],
-} as const satisfies Record.ReadonlyRecord<string, readonly Hotkey[]>;
+} as const satisfies Record.ReadonlyRecord<string, readonly AppHotkeyBinding[]>;
 
 const OPTION_ATTRIBUTE = 'data-command-option';
 
@@ -124,9 +124,9 @@ const OptionRef = Html.ref('CommandOption', 'div');
 
 // --- [LISTING]
 
-const parseChords = (hotkey: Hotkey) => resolveHotkeys(hotkey).flatMap((resolved) => (isHotkeySequence(resolved) ? [] : [parseHotkey(resolved)].flat()));
+const parseChords = (hotkey: AppHotkeyBinding) => resolveHotkeys(hotkey).flatMap((resolved) => (isHotkeySequence(resolved) ? [] : [parseHotkey(resolved)].flat()));
 
-const isTypedText = (hotkey: Hotkey): boolean => !parseChords(hotkey).some(({ ctrl, meta, alt, key = '' }) => ctrl || meta || alt || key.length > 1);
+const isTypedText = (hotkey: AppHotkeyBinding): boolean => !parseChords(hotkey).some(({ ctrl, meta, alt, key = '' }) => ctrl || meta || alt || key.length > 1);
 
 const rankCommands = SearchMatcher.default.rank({
     fields: {
@@ -161,7 +161,7 @@ const buildIndex = Function.memoize(({ offers, recentIds }: RegistryValue) =>
             recentCommands,
             scopedCommands: new Set(lists.flatMap((list) => (list.isScoped ? list.commands : []))),
             formCommands: commands.filter(({ form }) => form !== undefined),
-            hotkeys: Array.dedupeWith([...new Set(commands.flatMap((command) => [command, ...command.actions]).flatMap(({ shortcut }) => Array.fromNullishOr(shortcut).filter((hotkey) => !isTypedText(hotkey))))], areHotkeysEqual),
+            hotkeys: Array.dedupeWith([...new Set(commands.flatMap((command) => [command, ...command.actions]).flatMap(({ shortcut }) => Array.fromNullishOr(shortcut).filter((hotkey) => !isTypedText(hotkey))))], CommandRegistry.isSameHotkey),
             childrenById: Map.groupBy(commands, ({ parentId }) => parentId),
             searchableById: Map.groupBy(searchableCommands, ({ parentId }) => parentId).set('', searchableCommands),
             queryResultsById: Map.groupBy(queryResults, ({ parentId }) => parentId).set('', queryResults),
@@ -222,7 +222,7 @@ const buildListing = (registry: RegistryValue, reachableOffers: typeof Reachable
 
 const REPEATING_ACTIONS: ReadonlySet<string> = new Set(['next', 'previous', 'nextGroup', 'previousGroup']);
 
-const canHandleKey = (action: typeof KeyAction.Type, hotkey: Hotkey, { isEmpty, isNested, isOpen }: { readonly isEmpty: boolean; readonly isNested: boolean; readonly isOpen: boolean }): boolean => {
+const canHandleKey = (action: typeof KeyAction.Type, hotkey: AppHotkeyBinding, { isEmpty, isNested, isOpen }: { readonly isEmpty: boolean; readonly isNested: boolean; readonly isOpen: boolean }): boolean => {
     const leavesCaret = isEmpty || parseChords(hotkey).some(({ ctrl, meta }) => ctrl || meta);
     const conditions: Partial<Record.ReadonlyRecord<typeof KeyAction.Type, boolean>> = { first: leavesCaret, last: leavesCaret, back: isEmpty && isNested, escape: !isEmpty || isNested };
     return isOpen && (conditions[action] ?? true);
@@ -230,14 +230,14 @@ const canHandleKey = (action: typeof KeyAction.Type, hotkey: Hotkey, { isEmpty, 
 
 const FieldShortcuts = Mount.makeStream('CommandFieldShortcuts', { args: { bindings: Schema.Array(KeyBinding), hotkeys: Hotkeys, enabledHotkeys: Hotkeys, ...Struct.Record(['isNested', 'isOpen'], Schema.Boolean), scope: Schema.String } }, (node: HTMLInputElement, args, changes) => {
     const latestArgs = MutableRef.make(args);
-    const canRunHotkey = (hotkey: Hotkey) => (node.value === '' || !Shortcuts.editsText(hotkey)) && MutableRef.get(latestArgs).enabledHotkeys.some((enabledHotkey) => areHotkeysEqual(enabledHotkey, hotkey));
+    const canRunHotkey = (hotkey: AppHotkeyBinding) => (node.value === '' || !Shortcuts.editsText(hotkey)) && MutableRef.get(latestArgs).enabledHotkeys.some((enabledHotkey) => CommandRegistry.isSameHotkey(enabledHotkey, hotkey));
     return changes.pipe(
         Stream.tap((nextArgs) => Effect.sync(() => MutableRef.set(latestArgs, nextArgs))),
         Stream.map(Struct.pick(['bindings', 'hotkeys', 'scope'])),
         Stream.changesWith((left, right) => Equal.equals(left, right)),
         Stream.switchMap(({ bindings, hotkeys, scope }) => {
             const bindingsById: Record.ReadonlyRecord<string, typeof KeyBinding.Type> = Record.fromEntries(bindings.map((binding, index) => [`${index}`, binding]));
-            const hotkeysById: Record.ReadonlyRecord<string, Hotkey> = Record.fromEntries(hotkeys.map((hotkey, index) => [`${index}`, hotkey]));
+            const hotkeysById: Record.ReadonlyRecord<string, AppHotkeyBinding> = Record.fromEntries(hotkeys.map((hotkey, index) => [`${index}`, hotkey]));
             const listKeys = Shortcuts.stream(
                 Record.map(bindingsById, ({ hotkey, action }) => ({ hotkey, scope, options: { conflictBehavior: 'allow' as const, requireReset: !REPEATING_ACTIONS.has(action) } })),
                 { target: node, accepts: (id) => Option.exists(Record.get(bindingsById, id), ({ action, hotkey }) => canHandleKey(action, hotkey, { ...MutableRef.get(latestArgs), isEmpty: node.value === '' })) },
@@ -268,7 +268,7 @@ const exclusiveScopes = Stream.callback<string | undefined>((queue) => {
 
 const PaletteTrigger = Mount.makeStream('CommandPaletteTrigger', { args: { shortcut: Schema.optional(CommandRegistry.HotkeySchema), isInline: Schema.Boolean, isOpen: Schema.Boolean, offerIds: Schema.Array(Schema.String), incompleteCommandId: Schema.NullOr(Schema.String) } }, (node: HTMLElement, args, changes) => {
     const requestOpen = (formCommandId: string | null) => Message.RequestedOpen({ offers: CommandRegistry.findReachableOffers(node), formCommandId });
-    const listenFor = (hotkey: Hotkey, scope?: string) => Shortcuts.stream({ open: { hotkey, ...(scope !== undefined && { scope }) } }, { whileModal: true });
+    const listenFor = (hotkey: AppHotkeyBinding, scope?: string) => Shortcuts.stream({ open: { hotkey, ...(scope !== undefined && { scope }) } }, { whileModal: true });
     const shortcutPresses = changes.pipe(
         Stream.map(({ shortcut }) => shortcut),
         Stream.changesWith((left, right) => Equal.equals(left, right)),
@@ -401,7 +401,7 @@ const Palette = decorate(
                         Match.orElse((navigation) => highlight(findTargetIndex(navigation, isRepeat, listing))),
                     ),
                 PressedShortcut: ({ hotkey }) => {
-                    const hasHotkey = ({ shortcut }: RegisteredCommand) => shortcut !== undefined && areHotkeysEqual(shortcut, hotkey);
+                    const hasHotkey = ({ shortcut }: RegisteredCommand) => shortcut !== undefined && CommandRegistry.isSameHotkey(shortcut, hotkey);
                     const action = highlightedCommand?.actions.find(hasHotkey);
                     const selectListed = () => UndefinedOr.match(commands.find(hasHotkey), { onUndefined: keepModel, onDefined: (command) => select(command) });
                     return highlightedCommand === undefined || action === undefined ? selectListed() : select(highlightedCommand, action.id);
@@ -441,7 +441,7 @@ const Palette = decorate(
             const enabledHotkeys = isOpen ? [...actions, ...commands].flatMap((command) => Array.fromNullishOr(command.shortcut)) : [];
             const visibleShortcuts = Array.dedupeWith(
                 commands.flatMap((command) => Array.fromNullishOr(command.shortcut).map((hotkey) => ({ id: command.id, hotkey }))),
-                (left, right) => areHotkeysEqual(left.hotkey, right.hotkey),
+                (left, right) => CommandRegistry.isSameHotkey(left.hotkey, right.hotkey),
             );
             const scope = p.id('scope');
             const statusId = p.id('status');
@@ -496,7 +496,7 @@ const Palette = decorate(
                             )
                             .value(page.query)
                             .on('input', ({ value }) => Message.ChangedQuery({ query: value }))
-                            .onMount(FieldShortcuts({ bindings: keyBindings, hotkeys: hotkeys.filter((commandHotkey) => !keyBindings.some(({ hotkey }) => areHotkeysEqual(hotkey, commandHotkey))), enabledHotkeys, isNested: pages.length > 1, isOpen, scope })),
+                            .onMount(FieldShortcuts({ bindings: keyBindings, hotkeys: hotkeys.filter((commandHotkey) => !keyBindings.some(({ hotkey }) => CommandRegistry.isSameHotkey(hotkey, commandHotkey))), enabledHotkeys, isNested: pages.length > 1, isOpen, scope })),
                     ),
                     breadcrumb: p.part('button', (b, depth: number) => b.attrs({ type: 'button' }).on('click', Message.ClickedBreadcrumb({ depth }))),
                     list: p.part('div', (b, commandList: (typeof lists)[number]) =>
@@ -550,7 +550,7 @@ const CommandPalette = <Msg, R = never>(
         key = 'command-palette',
     }: {
         readonly placement?: typeof Placement.Type;
-        readonly shortcut?: Hotkey;
+        readonly shortcut?: NonNullable<AppHotkeyBinding>;
         readonly placeholder?: string;
         readonly open?: boolean | undefined;
         readonly onOpen?: (open: boolean) => Msg;
