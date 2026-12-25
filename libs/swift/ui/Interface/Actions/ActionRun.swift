@@ -69,10 +69,8 @@ public enum ActionConcurrencyPolicy: Hashable, CaseIterable, Sendable {
                 let outcome = await Result { () async throws(Failure) in try await action(started) }
                 settle(outcome, for: started, onCompletion: onCompletion)
             }
-            switch isCurrent(started) {
-            case true: task = next
-            case false: next.cancel()
-            }
+            let superseded = isCurrent(started) ? exchange(&task, with: next) : next
+            superseded?.cancel()
             return true
         }
     }

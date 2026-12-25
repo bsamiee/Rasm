@@ -268,11 +268,6 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
         let execution = run.execution
         let isIndicated = indicatedSince != nil && presentation.indicator != nil
         let isStoppable = concurrency == .cancelWhileRunning && run.isRunning
-        let hidesTitle =
-            switch presentation.indicator?.placement {
-            case .inPlaceOfLabel?: isIndicated
-            case .beside?, nil: false
-            }
         let value: Text? =
             switch (execution, run.statusMessage) {
             case (.idle, _), (.succeeded, _): nil
@@ -294,20 +289,16 @@ public struct AsyncActionButton<Label: View, Failure: Error>: View {
         }
         let shake = presentation.feedback.failure ?? .init(amplitude: 0, cycles: 0)
         run.attach(owner, action: start)
-        return Button(role: role) {
-            switch isStoppable {
-            case true: run.cancel()
-            case false: _ = start()
-            }
-        } label: {
-            ActionLabel(run: run, isIndicated: isIndicated, isStoppable: isStoppable, isHovered: isHovered, title: label)
-        }.accessibilityAddTraits(run.isRunning ? .updatesFrequently : []).accessibilityLabel { existing in
+        let press: @MainActor () -> Void = isStoppable ? run.cancel : { _ = start() }
+        return Button(role: role, action: press) { ActionLabel(run: run, isIndicated: isIndicated, isStoppable: isStoppable, isHovered: isHovered, title: label) }.accessibilityAddTraits(
+            run.isRunning ? .updatesFrequently : []
+        ).accessibilityLabel { existing in
             isStoppable ? Text("Stop", bundle: .module) : nil
-            switch hidesTitle {
-            case true: label
-            case false: existing
+            switch presentation.indicator?.placement {
+            case .inPlaceOfLabel? where isIndicated: label
+            case .inPlaceOfLabel?, .beside?, nil: existing
             }
-        }.shake(shake.amplitude, cycles: shake.cycles, duration: shake.duration, trigger: run.failures).onHover { isInside in isHovered = isInside }.accessibilityValue(
+        }.shake(shake.amplitude, cycles: shake.cycles, duration: shake.duration, trigger: run.failures).onHoverIntent { isInside in isHovered = isInside }.accessibilityValue(
             value ?? Text(verbatim: ""), isEnabled: value != nil
         ).environment(\.actionExecution, execution).environment(\.actionStatusMessage, run.statusMessage).task(id: run.isRunning) {
             let look = presentation.indicator ?? .init()
