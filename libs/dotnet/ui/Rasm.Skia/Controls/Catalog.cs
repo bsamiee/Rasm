@@ -158,7 +158,7 @@ public sealed record Catalog(params Seq<Exhibit> Exhibits) : View.Component {
         Seq<Span> Spans(Seq<Span> spans) => spans.Map(span => span with { States = span.States.TryAdd(state) });
 
         View prepared = state == StyleState.Rest && width.IsNone ? view : view switch {
-            Component component => new Adaptive(context => Marked(component.Drawn(context with { Width = width.IfNone(context.Width) }))) {
+            Component component => new Adaptive(context => Marked(component.Drawn(context with { Width = width.IfNone(() => context.Width) }))) {
                 Key = component.Key,
                 BoxSizing = component.BoxSizing,
                 Style = component.Style,

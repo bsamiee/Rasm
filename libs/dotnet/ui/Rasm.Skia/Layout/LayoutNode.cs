@@ -27,15 +27,14 @@ internal sealed partial class NodeTrait {
     public static readonly NodeTrait Shifting = new(1u << 6, static layout => layout.View is View.Scroll
         || layout.Children.Exists(static child => child.View.BoxSizing.Sticks.IsSome));
     public static readonly NodeTrait Listing = new(1u << 7, static layout => layout.View is View.List);
-    public static readonly NodeTrait Drawing = new(1u << 8, static layout => layout.View is View.Component);
-    public static readonly NodeTrait Hosting = new(1u << 9, static layout => layout.View is View.Native || (layout.View.Style.Role.IsSome && layout.Style.Backdrop.IsSome));
-    public static readonly NodeTrait Transiting = new(1u << 10, static layout => layout.Style.Transition.Exists(static curve => curve.Animates));
-    public static readonly NodeTrait Shortcut = new(1u << 11, static layout => layout.View.Spoken.Shortcut.IsSome);
-    public static readonly NodeTrait Blended = new(1u << 12, static layout => layout.Style.Cascaded.Blend.IsSome);
-    public static readonly NodeTrait Extended = new(1u << 13, static layout =>
+    public static readonly NodeTrait Hosting = new(1u << 8, static layout => layout.View is View.Native || (layout.View.Style.Role.IsSome && layout.Style.Backdrop.IsSome));
+    public static readonly NodeTrait Transiting = new(1u << 9, static layout => layout.Style.Transition.Exists(static curve => curve.Animates));
+    public static readonly NodeTrait Shortcut = new(1u << 10, static layout => layout.View.Spoken.Shortcut.IsSome);
+    public static readonly NodeTrait Blended = new(1u << 11, static layout => layout.Style.Cascaded.Blend.IsSome);
+    public static readonly NodeTrait Extended = new(1u << 12, static layout =>
         layout.View is View.Image { Source.Info: { ColorType: SKColorType.RgbaF16 or SKColorType.RgbaF32 } or { ColorSpace.IsSrgb: false } });
-    public static readonly NodeTrait LivePicture = new(1u << 14, static layout => layout.View is Controls.Images.LivePicture);
-    public static readonly NodeTrait Opening = new(1u << 15, static layout => layout.View is View.Opening || !layout.View.Behavior.Menu.IsEmpty);
+    public static readonly NodeTrait LivePicture = new(1u << 13, static layout => layout.View is Controls.Images.LivePicture);
+    public static readonly NodeTrait Opening = new(1u << 14, static layout => layout.View is View.Opening || !layout.View.Behavior.Menu.IsEmpty);
 
     [UseDelegateFromConstructor]
     internal partial bool Marks(LayoutNode layout);
@@ -102,6 +101,7 @@ internal closed record LayoutNode {
     internal Option<(float CrossExtent, VirtualExtentIndex Index)> Virtual { get; init; }
     internal bool Mirrors { get; init; }
     internal SKSize Offer { get; init; }
+    internal Option<Context.Measurement> Scope { get; init; }
     internal SKSize Intrinsic { get; init; }
     internal SKRect Frame { get; init { field = value; Settled = None; } }
     internal SKRect Data { get; init { field = value; Settled = None; } }
@@ -156,6 +156,11 @@ internal closed record LayoutNode {
     // --- [PLACEMENT]
 
     internal Sizing Sized(PhysicalAxis along) => along.Map(horizontal: View.BoxSizing.Width, vertical: View.BoxSizing.Height);
+
+    internal SKSize Room(LayoutPass pass, SKSize offer)
+        => new(float.MaxNumber(0f, (float.IsFinite(offer.Width) ? offer.Width : pass.Width) - 2f * Inset), float.MaxNumber(0f, offer.Height - 2f * Inset));
+
+    internal bool Adapts(LayoutPass pass, SKSize offer) => Scope.Exists(scope => scope.Adapts(Room(pass, offer)));
 
     internal Option<SKMatrix> Transform => View.Style.Transform.Map(turn => Turned(turn, SKPoint.Empty));
 

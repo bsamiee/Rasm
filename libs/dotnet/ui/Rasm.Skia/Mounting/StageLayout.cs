@@ -250,8 +250,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
                 Prior = tree.Index,
                 Shown = tree.Shown,
                 Changed = toHashSet((toHashSet(tree.Pass.Live.Keys).Union(pass.Live.Keys).ToSeq().Filter(path => tree.Pass.Live.Find(path) != pass.Live.Find(path))
-                    + (tree.Pass.Hovered == pass.Hovered ? [] : Seq(tree.Pass.Hovered, pass.Hovered).Somes())
-                    + tree.Window.Width.CompareTo(pass.Width) switch { 0 => [], _ => tree.Layout.Bearing(NodeTrait.Drawing).Map(static node => node.Path) }).Bind(static path => path.Inits)),
+                    + (tree.Pass.Hovered == pass.Hovered ? [] : Seq(tree.Pass.Hovered, pass.Hovered).Somes())).Bind(static path => path.Inits)),
             });
 
     private Option<(float Darkest, float Lightest)> Beneath(PaneFrame frame) {

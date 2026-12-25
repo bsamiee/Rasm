@@ -45,7 +45,7 @@ internal static partial class Layouts {
 
     internal static SKSize Preferred(LayoutPass pass, LayoutNode layout, SKSize offered) {
         LayoutPass measured = pass with { Height = offered.Height };
-        LayoutNode candidate = layout.View is View.Component && layout.Offer != offered
+        LayoutNode candidate = layout.Adapts(measured, offered)
             ? Built(measured, layout.Cascade, layout.Path, layout.View, Some(layout), Some(offered)) : layout;
         HashMap<Key, HashMap<int, float>> groups = Lattice.Columns(candidate);
         LayoutNode shared = Shared(candidate, groups);
@@ -111,7 +111,7 @@ internal static partial class Layouts {
         bool changed = pass.Changed.Contains(path);
         SKSize offer = node is View.Component ? allocated.IfNone(Provisional) : SKSize.Empty;
         Option<LayoutNode> reusable = prior.Filter(kept => kept.Path == path && !changed && kept.Mirrors == pass.Mirrors
-            && kept.Cascade.Equals(cascade) && (node is not View.Component || kept.Offer == offer) && Listed(pass, kept));
+            && kept.Cascade.Equals(cascade) && !kept.Adapts(pass, offer) && Listed(pass, kept));
 
         LayoutPass descendants = node is View.Plotted && pass.Mirrors ? pass with { Mirrors = false } : pass;
         return (reusable.Filter(kept => ActionallySame(kept.View, node) && kept.View.Equals(node))
@@ -171,10 +171,9 @@ internal static partial class Layouts {
             }, list));
             HashMap<Seq<Key>, LayoutNode> earlier = prior.Map(static held => HashMap<Seq<Key>, LayoutNode>()
                 .AddOrUpdateRange(held.Members.Map(static child => (child.Path, child)))).IfNone([]);
-            LayoutPass nearby = node is View.Component ? descendants with {
-                Width = float.MaxNumber(0f, (float.IsFinite(offer.Width) ? offer.Width : pass.Width) - 2f * shell.Inset),
-                Height = float.MaxNumber(0f, offer.Height - 2f * shell.Inset),
-            } : descendants;
+            Option<Context.Measurement> scope = node.Case<View.Component>().Map(_ => shell.Room(pass, offer))
+                .Map(room => new Context.Measurement(descendants with { Width = room.Width, Height = room.Height }, path));
+            LayoutPass nearby = scope.Map(static held => held.Pass).IfNone(descendants);
             Seq<(LayoutNode Layout, int Ordinal)> built = (node switch {
                 View.List list => window.Map(held => Visible(pass, held, list)).IfNone([])
                     .Map(held => (held.Key, Element: list.Element(held.Key), held.Index))
@@ -183,11 +182,11 @@ internal static partial class Layouts {
                         with { Role = held.Element.Style.Role | Some(list.Rows) },
                     }, Ordinal: held.Index)),
                 View.Overflowing overflowing => Collapsible(overflowing),
-                View.Component component => Segments([new Context.Measurement(nearby, path).Drawn(component, new Context(cascade.Theme, inner.Enclosing.Phase, pass.Tier, pass.Format, nearby.Width) {
+                View.Component component => Segments(scope.Map(held => held.Drawn(component, new Context(cascade.Theme, inner.Enclosing.Phase, pass.Tier, pass.Format, nearby.Width) {
                     Enclosing = inner,
                     Height = nearby.Height,
                     Hovered = pass.Hovered.Filter(hover => hover.StartsWith(path)).Map(hover => hover.Skip(path.Count).Strict()),
-                })]),
+                })).ToSeq()),
                 View.Flex or View.Grid or View.Scroll or View.Layers or View.Fitted or View.Opening or View.Plotted
                     or View.Mark or View.Text or View.Glyph or View.Image or View.Native => FixedMembers(node),
             }).Map(member => (Member: member, At: path.Add(member.Segment)))
@@ -200,6 +199,7 @@ internal static partial class Layouts {
                 Virtual = window.Bind(static held => held.Layout.Virtual),
                 Mirrors = pass.Mirrors,
                 Offer = offer,
+                Scope = scope,
                 Members = members,
                 Children = members.Take((node.Case<View.Overflowing>().Map(static overflowing => overflowing.Views.Count)
                     | node.Case<View.Fitted>().Map(static _ => 1)).IfNone(members.Count)).Strict(),
@@ -307,9 +307,9 @@ internal static partial class Layouts {
     internal static LayoutNode Placed(LayoutPass pass, LayoutNode layout, PhysicalAxis along, float start, float extent) {
         SKRect frame = along.Spanned(layout.Frame, start, extent);
         SKSize offer = along == PhysicalAxis.Horizontal ? new SKSize(extent, layout.Offer.Height) : new SKSize(layout.Offer.Width, extent);
-        return pass.Adapts && layout.View is View.Component && layout.Offer != offer ? Redrawn()
+        return pass.Adapts && layout.Adapts(pass, offer) ? Redrawn()
             : Reused(layout, pass.Prior).Filter(held => held.Frame.Size == layout.Frame.Size && along.Of(layout.Frame.Size).CompareTo(extent) is 0)
-                .Map(_ => Moved(layout, along, start)).IfNone(() => PlacedAxis(pass, layout with { Frame = frame }, along));
+                .Map(_ => Moved(layout, along, start)).IfNone(() => PlacedAxis(pass, layout with { Frame = frame, Offer = offer }, along));
 
         LayoutNode Redrawn() {
             LayoutNode built = Built(pass, layout.Cascade, layout.Path, layout.View, Some(layout), Some(offer)) with { Frame = frame };
