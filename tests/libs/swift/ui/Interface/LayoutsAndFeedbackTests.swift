@@ -35,13 +35,50 @@ struct LayoutsAndFeedbackTests {
                         geometry.frame(in: .named("rows")).minX
                     } action: { start in
                         starts[width] = start
-                    }.alignedColumn(1, fills: true)
+                    }.alignedColumn(1, width: .filling)
                 }
             }
         }.alignedColumns().coordinateSpace(.named("rows"))
 
         let host = Offscreen().host(rows, size: CGSize(width: 320, height: 80))
         withExtendedLifetime(host) { expectNoDifference(starts, [32: 92, 80: 92]) }
+    }
+
+    @MainActor @Test(arguments: [(280, 120, 160), (200, 120, 80), (150, 110, 40)] as [(CGFloat, CGFloat, CGFloat)]) func theColumnOfLeastPriorityGivesWayFirst(
+        available: CGFloat, name: CGFloat, detail: CGFloat
+    ) {
+        var shown: [Int: CGFloat] = [:]
+        let cell = { (column: Int, ideal: CGFloat) in
+            Color.clear.frame(minWidth: 0, idealWidth: ideal, maxWidth: ideal, minHeight: 10).onGeometryChange(for: CGFloat.self) { geometry in
+                geometry.size.width
+            } action: { width in
+                shown[column] = width
+            }
+        }
+        let row = HStack(spacing: 0) {
+            cell(0, 120).alignedColumn(0, width: .shared(priority: 1))
+            cell(1, 160).alignedColumn(1, width: .shared(minimum: 40))
+        }.alignedColumns()
+        let host = Offscreen().host(row, size: CGSize(width: available, height: 20))
+        withExtendedLifetime(host) { expectNoDifference(shown, [0: name, 1: detail]) }
+    }
+
+    @MainActor @Test func balancedLinesKeepTheirNumberAndTakeLessWidth() {
+        let text = Text(verbatim: "Drop a folder here to add every file inside it now").font(.system(size: 13))
+        let (wrapped, balanced) = (Offscreen().host(text.frame(width: 260)).fittingSize, Offscreen().host(text.balancedLines().fittedWidth(maxWidth: 260)).fittingSize)
+        expectNoDifference(balanced.height, wrapped.height)
+        #expect(balanced.width < 230)
+    }
+
+    @Test func layersComeApartAboutTheMiddleOfTheirView() {
+        let size = CGSize(width: 100, height: 60)
+        let middle = CGPoint(x: 50, y: 30)
+        let placed = { (level: CGFloat, spread: LayerSpread) in LayerPlacement(spread: spread, level: level).effectValue(size: size) }
+        #expect(placed(1, LayerSpread()).isIdentity)
+        let (near, far) = (placed(1, LayerSpread(distance: 200)), placed(-1, LayerSpread(distance: 200)))
+        #expect([near, far].allSatisfy { placement in hypot(middle.applying(placement).x - 50, middle.applying(placement).y - 30) < 1e-9 })
+        #expect(CGPoint.zero.applying(near).x < 0)
+        #expect(CGPoint.zero.applying(far).x > 0)
     }
 
     @Test(arguments: [(10.3, 0.5, 10.5), (10.2, 0.5, 10), (10.6, 1, 11), (7.25, 0, 7.25)] as [(CGFloat, CGFloat, CGFloat)]) func lengthsRoundToTheNearestDevicePixel(
