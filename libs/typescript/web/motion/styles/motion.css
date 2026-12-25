@@ -1,3 +1,5 @@
+@layer base, motion;
+
 @import './properties.css';
 @import './arrangement.css';
 @import './stagger.css';

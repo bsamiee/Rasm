@@ -103,7 +103,7 @@
         }
     }
 
-    [part~='Composer']:has([part~='Composer-field']:focus-visible) > [part~='inputGroup'] { outline: var(--focus-ring) solid var(--tone-border); outline-offset: calc(-1 * var(--border-width)); }
+    [part~='Composer']:has([part~='Composer-field']:focus-visible) > [part~='inputGroup'] { outline: var(--focus-ring) solid var(--focus-color, var(--tone-border)); outline-offset: calc(-1 * var(--border-width)); }
 
     [part~='Composer-toolbar'] { display: flex; gap: var(--space-2xs); align-items: center; }
 
@@ -118,7 +118,7 @@
 
         > input { position: absolute; inset: 0; opacity: 0; }
 
-        &:has(> input:focus-visible) { outline: var(--focus-ring) solid var(--tone-border); }
+        &:has(> input:focus-visible) { outline: var(--focus-ring) solid var(--focus-color, var(--tone-border)); }
     }
 
     [part~='Composer-list'] { position: absolute; inset-block-end: calc(100% + var(--space-2xs)); inset-inline: 0; z-index: var(--z-index-raised); max-block-size: 40svb; padding: var(--space-3xs); overflow-block: auto; overscroll-behavior: contain; list-style: ''; }

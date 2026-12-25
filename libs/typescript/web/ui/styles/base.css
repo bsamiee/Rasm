@@ -17,7 +17,7 @@
 
     ::placeholder { color: var(--color-muted); }
 
-    :focus-visible { outline: var(--focus-ring) solid var(--tone-border); outline-offset: var(--focus-ring); }
+    :focus-visible { outline: var(--focus-ring) solid var(--focus-color, var(--tone-border)); outline-offset: var(--focus-ring); }
 
     :where(kbd) { padding-inline: var(--space-3xs); font: var(--text--1) / var(--leading--1) var(--font-code); color: var(--color-secondary); background: var(--color-panel); border: var(--border-width) solid var(--color-separator-strong); border-radius: calc(var(--radius-control) / 2); }
 

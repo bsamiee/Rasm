@@ -10,6 +10,7 @@
 @layer tokens {
     :root {
         --accent-active: var(--color-accent-fill);
+        --focus-color: var(--color-accent-border);
         --header-height: 5.75rem;
         --index-width: clamp(11rem, 12vi, 18rem);
         --line: 1px solid var(--color-separator-strong);
@@ -226,7 +227,7 @@
 
         > a { align-self: start; padding-block-end: var(--space-m); }
 
-        [part~='links'] { display: grid; grid-template-columns: max-content minmax(0, 1fr); padding-block-end: var(--space-3xs); padding-inline: var(--space-3xs); margin-inline: calc(var(--space-3xs) * -1); counter-reset: ordinal; scrollbar-width: thin; }
+        [part~='links'] { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-3xs); padding-block-end: var(--space-3xs); padding-inline: var(--space-3xs); margin-inline: calc(var(--space-3xs) * -1); counter-reset: ordinal; scrollbar-width: thin; }
 
         :is([part~='links'] > li, [part~='item']) { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; }
 

@@ -4,6 +4,7 @@ import { assert, expect, it, vi } from '@effect/vitest';
 import { attachElement } from '@rasm/testing/web/attach-element';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { HeadingLevel } from '@rasm/web-ui/heading-level';
+import { InputSelect } from '@rasm/web-ui/input/select';
 import { LocaleProvider } from '@rasm/web-ui/localization';
 import { OverlayDialog } from '@rasm/web-ui/overlays/dialog';
 import { OverlayDrawer } from '@rasm/web-ui/overlays/drawer';
@@ -27,19 +28,23 @@ const Props = Schema.Struct({
     alert: Schema.optional(Schema.Boolean),
     lines: Schema.optional(Schema.Int),
     hasFooter: Schema.optional(Schema.Boolean),
+    sizes: Schema.optional(Schema.Array(Schema.String)),
 });
 
 const Region = Html.component({ name: 'Region', props: Props, model: Schema.Array(Schema.String), message: Message, reads: { locale: { provider: LocaleProvider, optional: true } } }).make({
     init: () => [],
     update: ($, { open, reason }) => $.set([...$.model, `${open ? 'open' : 'close'} ${reason}`]),
     view: (h, requests) => {
-        const { kind, side, placement, narrow, alert, lines = 1, hasFooter = true } = h.props;
+        const { kind, side, placement, narrow, alert, lines = 1, hasFooter = true, sizes } = h.props;
         const shared = {
             title: 'Export drawing',
             description: 'Choose output format',
             trigger: h.button.children('Open export'),
             onOpen: (open: boolean, reason: string) => Message.Requested({ open, reason }),
-            children: () => h.section.attr('aria-label', 'Formats').children(Array.from({ length: lines }, (_, line) => h.p.key(`${line}`).children(`Format ${line}`))),
+            children: () =>
+                sizes === undefined
+                    ? h.section.attr('aria-label', 'Formats').children(Array.from({ length: lines }, (_, line) => h.p.key(`${line}`).children(`Format ${line}`)))
+                    : InputSelect(h, { key: 'size', label: 'Size', value: sizes[0] ?? '', options: sizes.map((size) => ({ value: size, label: size })), onCommit: (size) => Message.Requested({ open: true, reason: size }) }),
             footer: hasFooter ? () => h.button.attr('type', 'button').children('Export') : undefined,
         };
         return h.div.children(h.output.attr('aria-label', 'Requests').children(requests.join(', ')), kind === 'dialog' ? OverlayDialog(h, { ...shared, placement, narrow, alert }) : OverlayDrawer(h, { ...shared, side }));
@@ -92,6 +97,21 @@ it.live.each([{ kind: 'dialog' }, { kind: 'drawer' }] as const)(
 
         assert.closeTo(body.getBoundingClientRect().bottom, bottom, 2);
         assert.isAbove(bottom - popup.getByText('Format 79').element().getBoundingClientRect().bottom, 16);
+    }),
+);
+
+it.live(
+    'opens a list inside a drawer in its own place, and picks from it by one press while it still arrives',
+    Effect.fnUntraced(function* () {
+        const container = yield* openPopup({ kind: 'drawer', side: 'end', sizes: ['A4', 'A3'] });
+        yield* measure(page.getByRole('dialog'));
+        yield* attachElement('style', { textContent: ':root { --motion-spatial: 600s linear }' });
+        yield* Effect.promise(() => userEvent.click(page.getByRole('combobox', { name: 'Size' })));
+        const option = page.getByRole('option', { name: 'A3' });
+        const list = (yield* Effect.promise(() => option.findElement())).closest(`[part~='popup']`);
+        assert.strictEqual(list?.getBoundingClientRect().left, list?.closest(`[part~='positioner']`)?.getBoundingClientRect().left);
+        yield* Effect.promise(() => userEvent.click(option, { force: true }));
+        yield* Effect.promise(() => expect.poll(() => container.querySelector('output')?.textContent).toBe('open trigger-press, open A3'));
     }),
 );
 

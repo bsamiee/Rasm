@@ -64,7 +64,7 @@
             padding-inline-end: var(--field-margin);
         }
 
-        &:has(> :is(input, textarea):focus-visible) { outline: var(--focus-ring) solid var(--tone-border); outline-offset: calc(-1 * var(--border-width)); }
+        &:has(> :is(input, textarea):focus-visible) { outline: var(--focus-ring) solid var(--focus-color, var(--tone-border)); outline-offset: calc(-1 * var(--border-width)); }
 
         @media (pointer: coarse) { font-size: max(1rem, var(--control-font-size)); }
     }

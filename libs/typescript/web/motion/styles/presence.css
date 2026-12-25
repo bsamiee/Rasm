@@ -1,5 +1,24 @@
 /* --- [MOTION] ----------------------------------------------------------------------- */
 
+@layer base {
+    :where([data-presence] > *) {
+        --enter-filter: initial;
+        --enter-opacity: initial;
+        --enter-rotate: initial;
+        --enter-scale: initial;
+        --enter-x: initial;
+        --enter-y: initial;
+        --exit-filter: initial;
+        --exit-opacity: initial;
+        --exit-rotate: initial;
+        --exit-scale: initial;
+        --exit-x: initial;
+        --exit-y: initial;
+        --rest-x: initial;
+        --rest-y: initial;
+    }
+}
+
 @layer motion {
     :where(:root, [dir]) {
         --inline-direction: 1;
