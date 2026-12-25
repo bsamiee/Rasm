@@ -76,7 +76,7 @@
           in
           {
             packages = {
-              inherit (pkgs) claude-code;
+              inherit (inputs.platform.inputs.llm-agents.packages.${system}) claude-code;
               carapace-exports = product ./libs/typescript/system/shell/programs/carapace.nix { };
             }
             // lib.optionalAttrs (system == "x86_64-linux") (
