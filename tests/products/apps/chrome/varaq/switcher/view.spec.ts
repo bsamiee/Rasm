@@ -92,6 +92,21 @@ it('returns a latched panel to held stepping on Alt+Tab and switches to the sele
     await expect.poll(() => switcher.activeUrl()).toBe('https://atlas.test/');
 });
 
+it('switches to the tab an Alt+Tab steps to where Alt goes up before the step is drawn', async ({ switcher }) => {
+    await switcher.openTab('https://atlas.test/', 'Atlas');
+    await switcher.openTab('https://beacon.test/', 'Beacon');
+    await switcher.open();
+    const panel = await switcher.triggerAction();
+
+    await panel.locator('.query-input').evaluate((field) => {
+        field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', altKey: true, bubbles: true, cancelable: true }));
+        field.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', bubbles: true }));
+    });
+
+    await expect(switcher.host).toHaveCount(0);
+    await expect.poll(() => switcher.activeUrl()).toBe('https://atlas.test/');
+});
+
 it('latches and filters by a typed key on a page whose Permissions-Policy refuses the keyboard map', async ({ page, switcher }) => {
     await switcher.openTab('https://safe.test/', 'Safe');
     await switcher.open({ headers: { 'permissions-policy': 'keyboard-map=()' } });
