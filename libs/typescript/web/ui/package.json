@@ -23,6 +23,7 @@
         "./decorate": "./decorate.ts",
         "./display/avatar": "./display/avatar.ts",
         "./display/icon": "./display/icon.ts",
+        "./display/list-item": "./display/list-item.ts",
         "./errors": "./errors.ts",
         "./form/choice": "./form/choice.ts",
         "./form/error-summary": "./form/error-summary.ts",
