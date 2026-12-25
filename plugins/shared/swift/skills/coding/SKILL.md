@@ -496,7 +496,8 @@ struct Inspector: View {
 }
 ```
 
-- `NSObject` subclasses take no isolation from a protocol, so one conforming to `NSApplicationDelegate` states `@MainActor`
+- Conformances listed in a type's declaration isolate it, and one added in an extension leaves it nonisolated
+- AppKit delegate protocols stay unmarked and isolate their methods, so a class conforming to `NSApplicationDelegate` states `@MainActor`
 - `nonisolated` on a type keeps it off the main actor under a `MainActor` target default, where a split target stood
 - `swift format` prints the file default `default nonisolated` as `defaultnonisolated`, which fails to compile, so attributes sit on declarations
 - `default` opening a statement parses as a file default, so an expression statement naming a parameter `default` takes backticks

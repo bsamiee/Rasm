@@ -204,7 +204,7 @@ Target settings (`swift:build`), protocols, and superclasses decide where unmark
 |  [01]   | `NonisolatedNonsendingByDefault`    | Nonisolated `async` functions run on their caller's actor |
 |  [02]   | `InferIsolatedConformances`         | Conformances of isolated types hold on their actor        |
 |  [03]   | `.defaultIsolation(MainActor.self)` | Every declaration of the target runs on `MainActor`       |
-|  [04]   | `@MainActor` protocol or superclass | Members of the conforming type or subclass run there      |
+|  [04]   | `@MainActor` protocol or superclass | Members of a type whose declaration lists it run there    |
 
 - `nonisolated struct Model: Codable` decodes off the main actor under a `MainActor` default, where a plain one conforms on `MainActor`
 - Nonisolated `async` functions read their caller's actor as `#isolation`, and a `withTaskGroup` body only by capturing an `isolated` parameter
