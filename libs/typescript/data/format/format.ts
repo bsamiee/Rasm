@@ -3,7 +3,6 @@ import { Array, BigDecimal, type ByteSize, Data, DateTime, Duration, Function, I
 // --- [VALUES] --------------------------------------------------------------------------
 
 const BYTE_UNITS = ['byte', 'kilobyte', 'megabyte', 'gigabyte', 'terabyte', 'petabyte'] as const;
-const PADDED = { useGrouping: false, maximumFractionDigits: 0, maximumSignificantDigits: undefined, roundingPriority: undefined } as const satisfies Intl.NumberFormatOptions;
 const RELATIVE_UNITS: Array.NonEmptyReadonlyArray<{ readonly unit: Intl.RelativeTimeFormatUnit; readonly size: number }> = [
     { unit: 'year', size: Duration.toMillis('365 days') },
     { unit: 'month', size: Duration.toMillis('30 days') },
@@ -37,6 +36,7 @@ class Format extends Data.Class<{
 }> {
     static readonly of = Function.memoize((locale: Intl.Locale) => new Format({ locales: locale }));
     readonly #numbers = memoize((options?: Intl.NumberFormatOptions) => new Intl.NumberFormat(this.locales, { maximumFractionDigits: 2, maximumSignificantDigits: 3, roundingPriority: 'morePrecision', signDisplay: 'negative', ...this.numberFormat, ...options }));
+    readonly #padded = memoize((minimumIntegerDigits: number | undefined) => new Intl.NumberFormat(this.locales, { useGrouping: false, minimumIntegerDigits }));
     readonly #plurals = memoize((type: Intl.PluralRuleType) => new Intl.PluralRules(this.locales, { ...this.#numbers(undefined).resolvedOptions(), type }));
     readonly #lists = memoize((options?: Intl.ListFormatOptions) => new Intl.ListFormat(this.locales, { ...this.listFormat, ...options }));
     readonly #durations = memoize((options?: Intl.DurationFormatOptions) => new Intl.DurationFormat(this.locales, { ...this.durationFormat, ...options }));
@@ -67,8 +67,11 @@ class Format extends Data.Class<{
     }
 
     paddedNumber(value: number | bigint, total: number | bigint = value) {
-        const widest = this.parts(total, PADDED).find(({ type }) => type === 'integer')?.value ?? '';
-        return this.number(value, { ...PADDED, minimumIntegerDigits: Iterable.size(widest) });
+        const widest =
+            this.#padded(undefined)
+                .formatToParts(total)
+                .find(({ type }) => type === 'integer')?.value ?? '0';
+        return this.#padded(Iterable.size(widest)).format(value);
     }
 
     bytes(size: ByteSize.ByteSize, options?: Intl.NumberFormatOptions) {

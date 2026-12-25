@@ -30,7 +30,7 @@ class Digits extends Schema.Class<Digits, { readonly brand: unique symbol }>('Di
 
     // --- [CODECS]
 
-    static readonly System = Schema.Literals(Intl.supportedValuesOf('numberingSystem')).pipe(
+    static readonly System = Schema.Literals(Intl.supportedValuesOf('numberingSystem').filter((system) => system !== 'hanidec')).pipe(
         Schema.decodeTo(Schema.instanceOf(Digits), SchemaTransformation.transformEffect({ decode: (system, options) => Effect.fromOption(Digits.of(system), () => new SchemaIssue.InvalidValue({ expected: 'a numbering system of ten decimal digits' }, system, options)), encode: ({ system }) => Effect.succeed(system) })),
     );
     static readonly Numeral = Schema.String.check(Schema.isPattern(/^\s*[+\-]?\p{Nd}+\s*$/v)).pipe(Schema.decodeTo(Schema.NumberFromString.check(Schema.isInt()), { decode: SchemaGetter.transform(Digits.fold), encode: SchemaGetter.passthrough() }));

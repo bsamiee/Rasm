@@ -65,9 +65,15 @@ it.each([
     { locales: 'en', value: 7, total: 9, shown: '7' },
     { locales: 'en', value: 7, total: 10, shown: '07' },
     { locales: 'en', value: 1234, total: 1500, shown: '1234' },
+    { locales: 'en', value: 7, total: Infinity, shown: '7' },
     { locales: 'en-u-nu-mathmono', value: 9, total: 10, shown: '𝟶𝟿' },
 ])('pads $value of $total in $locales to $shown without grouping', ({ locales, value, total, shown }) => {
     assert.strictEqual(new Format({ locales }).paddedNumber(value, total), shown);
+});
+
+it.each([{ style: 'currency' as const, currency: 'EUR' }, { style: 'percent' as const }, { signDisplay: 'always' as const }, { notation: 'compact' as const }, { minimumFractionDigits: 1 }])('pads an ordinal in plain digits beside numbers shown under $0', (numberFormat) => {
+    const format = new Format({ locales: 'en', numberFormat });
+    assert.deepStrictEqual([format.paddedNumber(7, 10), format.paddedNumber(1.5, 10), format.paddedNumber(1234)], ['07', '01.5', '1234']);
 });
 
 it.each([
