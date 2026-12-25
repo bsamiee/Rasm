@@ -14,6 +14,7 @@
     "exports": {
         "./errors": "./errors.ts",
         "./grammar": "./grammar.ts",
+        "./lookup": "./lookup.ts",
         "./matcher": "./matcher.ts",
         "./package.json": "./package.json"
     },

@@ -42,7 +42,7 @@ const search = Effect.fnUntraced(function* (mode: Mode, { find, change, options,
     const scopes = yield* Effect.forEach(within ?? [yield* InDesign.currentDocument], (each) =>
         Effect.fromOption(
             Option.liftPredicate(each, (held): held is InDesignDOMObject<unknown> & Pick<Document, `${'find' | 'change'}${Mode}`> => Predicate.hasProperty(held, members.change)),
-            () => SearchError.of({ subject: `${mode} search target`, query: Option.some(each.toSpecifier()) }),
+            () => SearchError.from({ _tag: 'Missing' }, `${mode} search target`, { query: each.toSpecifier() })(),
         ),
     );
     const answers = yield* Effect.forEach(

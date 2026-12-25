@@ -16,7 +16,9 @@ class ServerConfig extends Schema.Opaque<ServerConfig>()(Schema.Struct({ mcpServ
     static readonly read = (file: URL) => Effect.flatMap(filePath(file), readAt);
     static readonly serverUrl = (file: URL, name: string) =>
         Effect.flatMap(filePath(file), (at) =>
-            Effect.flatMap(readAt(at), ({ mcpServers }) => Effect.fromOption(Option.flatMap(Record.get(mcpServers, name), Struct.get('url')), () => SearchError.of({ subject: `URL for MCP server in ${at}`, query: Option.some(name), candidates: Record.keys(Record.filter(mcpServers, ({ url }) => Option.isSome(url))) }))),
+            Effect.flatMap(readAt(at), ({ mcpServers }) =>
+                Effect.fromOption(Option.flatMap(Record.get(mcpServers, name), Struct.get('url')), () => SearchError.from({ _tag: 'Missing' }, `URL for MCP server in ${at}`, { query: name, candidates: Record.keys(Record.filter(mcpServers, ({ url }) => Option.isSome(url))) })()),
+            ),
         );
 }
 

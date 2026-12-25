@@ -1,6 +1,5 @@
 import { OpenTui } from '@effect/ui-opentui';
 import { Format } from '@rasm/format/format';
-import { Grammar } from '@rasm/search/grammar';
 import { SearchMatcher } from '@rasm/search/matcher';
 import { Array, Cause, Effect, Number, Option, Schema, Struct, UndefinedOr } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
@@ -38,7 +37,7 @@ const Event = UiSchema.TaggedEnum({ Highlighted: { item: Item, index: Schema.Int
 
 const enabled = ({ disabled }: typeof Item.Type) => disabled !== true;
 
-const rank = SearchMatcher.default.rank({ fields: { label: { value: Struct.get('label'), weight: 3 }, detail: { value: ({ detail = '' }: typeof Item.Type) => detail, weight: 1.5 }, cells: { value: ({ cells = [] }) => cells } }, grammar: Grammar.empty });
+const rank = SearchMatcher.default.rank({ fields: { label: { value: Struct.get('label'), weight: 3 }, detail: { value: ({ detail = '' }: typeof Item.Type) => detail, weight: 1.5 }, cells: { value: ({ cells = [] }) => cells } }, grammar: {} });
 
 const results = ({ items }: Pick<typeof Props.Type, 'items'>, { query }: Pick<typeof State.Type, 'query'>) => items.pipe(AsyncResult.value, Option.match({ onNone: Array.empty, onSome: (all) => rank(all, query) }));
 

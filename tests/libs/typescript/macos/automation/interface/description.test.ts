@@ -273,7 +273,7 @@ describe('InterfaceDescription.fromToolbar', () => {
         'refuses a description within another root',
         Effect.fnUntraced(function* () {
             const { source } = yield* toolbarSource();
-            assert.deepStrictEqual(stated(yield* Effect.flip(source.describe({ within: PANEL }))), { subject: 'toolbar container', reason: { _tag: 'Missing' }, query: Option.some(Formatter.format(PANEL)), candidates: [Formatter.format(TOOLBAR)] });
+            assert.deepStrictEqual(stated(yield* Effect.flip(source.describe({ within: PANEL }))), { subject: 'toolbar container', reason: { _tag: 'Missing' }, query: Formatter.format(PANEL), candidates: [Formatter.format(TOOLBAR)] });
         }),
     );
 
@@ -293,7 +293,7 @@ describe('InterfaceDescription.fromToolbar', () => {
         'refuses a selection the host reads back as another tool',
         Effect.fnUntraced(function* () {
             const { source } = yield* toolbarSource();
-            assert.deepStrictEqual(stated(yield* Effect.flip(source.operate({ _tag: 'press', locator: HAND }))), { subject: 'active tool', reason: { _tag: 'Missing' }, query: Option.some('hand'), candidates: ['select', 'Selection'] });
+            assert.deepStrictEqual(stated(yield* Effect.flip(source.operate({ _tag: 'press', locator: HAND }))), { subject: 'active tool', reason: { _tag: 'Missing' }, query: 'hand', candidates: ['select', 'Selection'] });
         }),
     );
 
@@ -341,7 +341,7 @@ describe('InterfaceDescription.fromToolbar', () => {
 
     it.effect.each([
         { name: 'sets an option of the active tool by its path below the tool', tool: TOOLS[1], outcome: 'set', calls: [['pen', ['stroke', 'thickness'], 27]] },
-        { name: 'refuses an option of an inactive tool', tool: TOOLS[0], outcome: { subject: 'current tool option', reason: { _tag: 'Missing' }, query: Option.some('pen'), candidates: ['select'] }, calls: [] },
+        { name: 'refuses an option of an inactive tool', tool: TOOLS[0], outcome: { subject: 'current tool option', reason: { _tag: 'Missing' }, query: 'pen', candidates: ['select'] }, calls: [] },
     ])(
         '$name',
         Effect.fnUntraced(function* ({ tool, outcome, calls }) {
@@ -531,7 +531,7 @@ describe('InterfaceDescription.merge', () => {
             const calls = yield* Ref.make<readonly (typeof InterfaceDescription.Operation.Type)[]>([]);
             const merged = InterfaceDescription.merge(recordingSource(PANEL, 'panel', calls), recordingSource(MENU, 'menuBar', calls));
             assert.deepStrictEqual(yield* merged.roots, [PANEL, MENU]);
-            assert.deepStrictEqual(stated(yield* Effect.flip(merged.operate({ _tag: 'press', locator: CHOICE }))), { subject: 'interface source root', reason: { _tag: 'Missing' }, query: Option.some(Formatter.format(TOOLBAR)), candidates: [Formatter.format(PANEL), Formatter.format(MENU)] });
+            assert.deepStrictEqual(stated(yield* Effect.flip(merged.operate({ _tag: 'press', locator: CHOICE }))), { subject: 'interface source root', reason: { _tag: 'Missing' }, query: Formatter.format(TOOLBAR), candidates: [Formatter.format(PANEL), Formatter.format(MENU)] });
             assert.deepStrictEqual(yield* Ref.get(calls), []);
         }),
     );

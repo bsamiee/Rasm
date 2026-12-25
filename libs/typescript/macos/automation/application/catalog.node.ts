@@ -60,8 +60,8 @@ const lookup = Effect.fnUntraced(function* <E, R>({ rows, query, further, prefer
           );
     const names = Array.groupBy(found, Struct.get('name'));
     const refusal = Array.match(found, {
-        onEmpty: () => SearchError.of({ subject: 'application installed or running', query: Option.some(query), candidates: Array.dedupe(all.map(Struct.get('name'))) }),
-        onNonEmpty: (several) => SearchError.of({ reason: { _tag: 'Ambiguous' }, subject: 'application', query: Option.some(query), candidates: several.map((row) => (names[row.name]?.length === 1 ? row.name : `${row.name} (${row.url.href})`)) }),
+        onEmpty: () => SearchError.from({ _tag: 'Missing' }, 'application installed or running', { query, candidates: Array.dedupe(all.map(Struct.get('name'))) })(),
+        onNonEmpty: (several) => SearchError.from({ _tag: 'Ambiguous' }, 'application', { query, candidates: several.map((row) => (names[row.name]?.length === 1 ? row.name : `${row.name} (${row.url.href})`)) })(),
     });
     return yield* Predicate.isTupleOf(found, 1) ? Effect.succeed(found[0]) : refusal;
 });
@@ -120,7 +120,7 @@ const make = Effect.fnUntraced(function* <E extends Error = never, R = never>({
         const locate = Effect.fnUntraced(function* (url: URL) {
             const stated = yield* client.installation({ url }).pipe(Effect.filterOrFail(Predicate.not(isBackground), (entry) => new Cause.IllegalArgumentError(`${entry.name}: activation policy ${entry.activationPolicy}, no window to drive`)));
             const offered = yield* offer([stated]);
-            return yield* Effect.fromOption(Option.firstSomeOf([Record.get(byBundle, stated.url.href), Array.head(offered)]), () => SearchError.of({ subject: 'listed application', query: Option.some(given) }));
+            return yield* Effect.fromOption(Option.firstSomeOf([Record.get(byBundle, stated.url.href), Array.head(offered)]), SearchError.from({ _tag: 'Missing' }, 'listed application', { query: given }));
         });
         return yield* Option.match(bundle, { onNone: () => lookup({ rows: entries, query: given, further: search, prefer }), onSome: (url) => Option.match(Record.get(byBundle, url.href), { onSome: Effect.succeed, onNone: () => locate(url) }) }).pipe(Effect.flatMap(remember));
     });

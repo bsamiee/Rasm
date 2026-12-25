@@ -10,7 +10,7 @@ import { layer as httpPlatformLayer } from '@effect/platform-node/NodeHttpPlatfo
 import { make } from '@effect/platform-node/NodeHttpServer';
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer as nodeServices } from '@effect/platform-node/NodeServices';
-import { SearchError } from '@rasm/search/errors';
+import { lookup } from '@rasm/search/lookup';
 import { NodeTelemetry } from '@rasm/telemetry/telemetry.node';
 import { Array, Config, ConfigProvider, Console, Context, Deferred, Duration, Effect, FileSystem, Function, Layer, Match, Option, Path, Record, Schema, Stream, String, Struct } from 'effect';
 import { McpClient, type McpProtocol, McpSchema, McpServer } from 'effect/ai';
@@ -82,7 +82,7 @@ class Cli extends Context.Service<Cli, { readonly cache: (owner: string, kind: s
                     const { tool: target, given, handle } = args;
                     const hostPort = yield* Effect.fromOption(args.address, () => CliError.UserError.make({ cause: 'no server address', userMessage: 'No server address, set --listen' }));
                     const [client, { cache }, files] = yield* Effect.all([connectClient(name, manifest.version)(hostPort), folders, FileSystem.FileSystem]);
-                    const tool = yield* SearchError.single(yield* client.listTools(), { subject: 'tool', query: Option.some(target), names: (each) => [each.name] });
+                    const tool = yield* lookup(yield* client.listTools(), { subject: 'tool', name: target, names: (each) => [each.name] });
                     const result = yield* client.callTool({ tool, arguments: { ...given, ...Record.getSomes({ handle }) } });
                     const results = cache(name, 'results');
                     const save = (data: Uint8Array, mimeType: string | undefined) =>

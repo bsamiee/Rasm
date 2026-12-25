@@ -206,7 +206,7 @@ class InterfaceOutline extends Data.Class<{
         const root = Array.headNonEmpty(chain);
         const wantedContainer = holder(root);
         const subject = Option.getOrElse(nameOf(wanted), () => (wanted.live ? `${wanted.element.ref}` : wanted.element._tag));
-        const alike = (candidates: readonly string[]) => Result.fail(SearchError.of({ reason: { _tag: 'Ambiguous' }, subject: `item reaching ${subject}`, candidates }));
+        const alike = (candidates: readonly string[]) => Result.fail(SearchError.from({ _tag: 'Ambiguous' }, `item reaching ${subject}`, { candidates })());
         return Match.value({ doubled: Array.findFirst(links, (found) => found.length > 1), reached: root.live || inMenu(root), shown: Option.match(wantedContainer, { onNone: Array.empty<Container>, onSome: ({ locator }) => this.#open(locator) }), wantedContainer }).pipe(
             Match.when({ doubled: Option.isSome }, ({ doubled }) => alike(Array.getSomes(Array.map(doubled.value, (each) => nameOf(each))))),
             Match.when({ reached: true }, () => Result.succeed(Array.filter(Array.window(chain, 2), ([, next]) => !inMenu(next)).map(Array.headNonEmpty))),
@@ -286,7 +286,7 @@ class InterfaceOutline extends Data.Class<{
         const { last, descends } = split(at);
         const pools: readonly (readonly Node[])[] = recalling ? [nodes, this.recall()] : [nodes];
         const miss = (candidates: readonly Node[], reason: SearchError['reason']['_tag'] = 'Missing') =>
-            SearchError.of({ reason: { _tag: reason }, subject: 'control, option, or container', query: Option.some(at), candidates: candidates.flatMap((node) => (node.live ? [[node.element.ref, ...Option.toArray(node.path)].join(' ')] : Option.toArray(node.uniquePath))) });
+            SearchError.from({ _tag: reason }, 'control, option, or container', { query: at, candidates: candidates.flatMap((node) => (node.live ? [[node.element.ref, ...Option.toArray(node.path)].join(' ')] : Option.toArray(node.uniquePath))) })();
         return Array.findFirst(Array.cartesian(pools, [(name: string) => SearchMatcher.default.equivalence(name, last), SearchMatcher.default.containsWords(last)]), ([pool, test]) =>
             Option.liftPredicate(
                 pool.filter((each) => Option.exists(each.name, test) && descends(each.above)),

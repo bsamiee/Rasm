@@ -40,7 +40,7 @@ const readings = Effect.fn('readings')(function* (found: InDesignDOMObject<unkno
     const view = new InDesignObject({ object: found });
     const specifier = found.toSpecifier();
     const missing = (wanted ?? []).filter((name) => !Predicate.hasProperty(found, name));
-    yield* missing.length === 0 ? Effect.void : SearchError.of({ subject: `field of ${specifier}`, query: Option.some(missing.join(', ')), candidates: Record.keys(fields) });
+    yield* missing.length === 0 ? Effect.void : SearchError.from({ _tag: 'Missing' }, `field of ${specifier}`, { query: missing.join(', '), candidates: Record.keys(fields) })();
     const held =
         wanted === undefined
             ? Record.map(yield* view.properties(), (value) => Result.succeed(value))

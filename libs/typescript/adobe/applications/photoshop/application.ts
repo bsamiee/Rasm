@@ -113,7 +113,7 @@ class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/applicatio
         );
     static readonly render = Effect.fnUntraced(function* (target: Specifier, file: File, options?: Parameters<Document['saveAs']['png']>[1]) {
         const { containment } = yield* Photoshop;
-        const [found, stored] = yield* Effect.all([Effect.filterOrFail(containment.resolve(target), isExportable, () => SearchError.of({ subject: 'document, layer, or artboard', query: Option.some(target.path) })), Effect.orDie(decodeStored(file))]);
+        const [found, stored] = yield* Effect.all([Effect.filterOrFail(containment.resolve(target), isExportable, () => SearchError.from({ _tag: 'Missing' }, 'document, layer, or artboard', { query: target.path })()), Effect.orDie(decodeStored(file))]);
         return yield* Photoshop.modal(
             `Render ${target.leaf}`,
             Effect.fnUntraced(function* ({ hostControl }) {

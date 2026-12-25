@@ -36,7 +36,7 @@ describe(DeclarationCatalog, () => {
         'refuses $name as $reason._tag among $candidates without reading a definition',
         Effect.fnUntraced(function* ({ name, enumerations, reason, candidates }) {
             const refused = yield* Effect.flip(new DeclarationCatalog({ classes: { Atlas: unread }, enumerations }).definition(name));
-            assert.deepStrictEqual(Struct.pick(refused, ['_tag', 'reason', 'query', 'candidates']), { _tag: 'SearchError', reason, query: Option.some(name), candidates });
+            assert.deepStrictEqual(Struct.pick(refused, ['_tag', 'reason', 'query', 'candidates']), { _tag: 'SearchError', reason, query: name, candidates });
         }),
     );
 });

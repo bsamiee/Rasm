@@ -6,6 +6,7 @@ import { Grammar } from '#/grammar';
 // --- [VALUES] --------------------------------------------------------------------------
 
 const SCORES = { match: 16, exact: 20, prefix: 12, word: 8, left: 6, right: 4, together: 10, near: 16, gap: -2, ordered: 4 } as const;
+const UNPARSED = Grammar.empty.parse('');
 const MISSED = Number.Number.NEGATIVE_INFINITY;
 const WORD_CHARS = String.String.raw`[\p{L}\p{Nd}]`;
 const WORD_SHAPE = String.String.raw`\p{L}\p{Nd}|\p{Nd}\p{L}|\p{Ll}\p{Lu}`;
@@ -72,15 +73,16 @@ class SearchMatcher extends Data.Class<{ readonly locales?: Intl.LocalesArgument
         return Array.match(this.#words(phrase), { onEmpty: () => Function.constFalse, onNonEmpty: (wanted) => (text: string) => equivalence(text, phrase) || contains(Array.window(this.#words(text), wanted.length), wanted) });
     }
 
-    rank<A, const Field extends string, S extends string = never, F extends string = never, G extends string = never>({
+    rank<A, const Field extends string, S extends string = never, G extends string = never>({
         fields,
-        grammar,
+        grammar: stated,
         prior = Function.constant(0),
     }: {
-        readonly fields: Record.ReadonlyRecord<Field, { readonly value: (item: A) => string | readonly string[]; readonly weight?: number; readonly initials?: boolean }>;
-        readonly grammar?: Grammar<A, S, F, G>;
+        readonly fields: Record.ReadonlyRecord<Field, { readonly value: (item: A) => string | readonly string[]; readonly weight?: number; readonly initials?: boolean; readonly aliases?: readonly string[]; readonly matches?: (item: A, value: string) => boolean }>;
+        readonly grammar?: Grammar<A, S, Field, G> | Omit<Exclude<ConstructorParameters<typeof Grammar<A, S, Field, G>>[0], undefined>, 'fields'>;
         readonly prior?: (item: A, position: number) => number;
-    }): (items: readonly A[], query: string | ReturnType<Grammar<A, S, F, G>['parse']>) => readonly Ranked<A, Field>[] {
+    }): (items: readonly A[], query: string | ReturnType<Grammar<A, S, Field, G>['parse']>) => readonly Ranked<A, Field>[] {
+        const grammar = stated === undefined || stated instanceof Grammar ? stated : new Grammar<A, S, Field, G>({ ...stated, fields });
         const read = (item: A) => {
             const texts = Record.toEntries(fields).flatMap(([field, { value, weight = 1, initials = true }]) => Array.ensure(value(item)).map((source, position): Text => ({ field, position, weight, initials, source, ...fold(source) })));
             return { texts, joined: texts.map(({ lower }) => lower).join('\n') };
@@ -90,8 +92,8 @@ class SearchMatcher extends Data.Class<{ readonly locales?: Intl.LocalesArgument
             rows: items.map((item, position) => ({ item, position, prior: prior(item, position), ...(Predicate.isObjectOrArray(item) ? readOnce(item) : read(item)) })),
             latest: MutableRef.make<{ readonly query: unknown; readonly ranked: readonly Ranked<A, Field>[] } | undefined>(undefined),
         }));
-        const search = (rows: ReturnType<typeof listOf>['rows'], query: string | ReturnType<Grammar<A, S, F, G>['parse']>): readonly Ranked<A, Field>[] => {
-            const { filters, negated, phrases, scopes, terms } = Predicate.isString(query) ? (grammar?.parse(query) ?? { ...Grammar.empty.parse(''), terms: query.split(/\s+/v) }) : query;
+        const search = (rows: ReturnType<typeof listOf>['rows'], query: string | ReturnType<Grammar<A, S, Field, G>['parse']>): readonly Ranked<A, Field>[] => {
+            const { filters, negated, phrases, scopes, terms } = Predicate.isString(query) ? (grammar?.parse(query) ?? { ...UNPARSED, terms: query.split(/\s+/v) }) : query;
             const unwanted = foldAll(negated);
             const sought = new Map(filters.map((filter) => [filter, this.#exact(fold(filter.value).lower)]));
             const named = new Set<string>(Record.keys(fields));

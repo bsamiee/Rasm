@@ -1,4 +1,5 @@
 import { SearchError } from '@rasm/search/errors';
+import { lookup } from '@rasm/search/lookup';
 import { SearchMatcher } from '@rasm/search/matcher';
 import { Array, Cache, Context, Data, Duration, Effect, Equal, Exit, Function, Hash, Layer, Number, Option, Order, Record, Schema, SchemaGetter, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
@@ -106,11 +107,11 @@ class Face extends Schema.Class<Face, { readonly brand: unique symbol }>('Face')
             ),
         );
         const { member, variations } = yield* Option.match(selection, {
-            onNone: () => Effect.map(SearchError.single(members, { subject: 'face in collection', names: ({ base, index }) => [Option.getOrElse(base.names.postscriptName, () => `face ${index}`)] }), (single) => ({ member: single, variations: single.base.variations })),
+            onNone: () => Effect.map(lookup(members, { subject: 'face in collection', names: ({ base, index }) => [Option.getOrElse(base.names.postscriptName, () => `face ${index}`)] }), (single) => ({ member: single, variations: single.base.variations })),
             onSome: () =>
                 named.pipe(
                     Option.orElse(Function.constant(generated)),
-                    Effect.fromOption(() => SearchError.of({ subject: 'face or instance', query: selection, candidates: Array.getSomes(Array.map(rows, (row) => row.names.postscriptName)) })),
+                    Effect.fromOption(() => SearchError.from({ _tag: 'Missing' }, 'face or instance', { query: Option.getOrUndefined(selection), candidates: Array.getSomes(Array.map(rows, (row) => row.names.postscriptName)) })()),
                 ),
         });
         const tables = yield* Tables.of(member.handle, subject);

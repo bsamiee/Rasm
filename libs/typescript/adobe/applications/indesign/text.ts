@@ -1,5 +1,6 @@
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { SearchError } from '@rasm/search/errors';
+import { lookup } from '@rasm/search/lookup';
 import { CharacterStyle } from '@rasm/typography/style/character';
 import { ParagraphStyle } from '@rasm/typography/style/paragraph';
 import type indesign from 'adobe:indesign';
@@ -16,10 +17,10 @@ class InDesignText extends Data.Class<{ readonly text: indesign.Text | indesign.
     static readonly of = (found: unknown) =>
         Option.liftPredicate(InDesign.is.TextContainer(found) && !InDesign.is.Text(found) ? found.texts.item(0) : found, Predicate.or(Predicate.or(InDesign.is.Text, InDesign.is.TextDefault), InDesign.is.ParagraphStyle)).pipe(
             Option.map((text) => new InDesignText({ text })),
-            Effect.fromOption(() => SearchError.of({ subject: 'text', query: Option.map(Option.liftPredicate(found, InDesign.is.Object), (each) => each.toSpecifier()) })),
+            Effect.fromOption(() => SearchError.from({ _tag: 'Missing' }, 'text', { query: InDesign.is.Object(found) ? found.toSpecifier() : undefined })()),
         );
     static readonly selected = InDesign.selection.pipe(
-        Effect.flatMap((selected) => SearchError.single(selected, { subject: 'selection', names: (item) => [item.toSpecifier()] })),
+        Effect.flatMap((selected) => lookup(selected, { subject: 'selection', names: (item) => [item.toSpecifier()] })),
         Effect.flatMap(InDesignText.of),
     );
 
@@ -66,7 +67,7 @@ class InDesignText extends Data.Class<{ readonly text: indesign.Text | indesign.
                     ),
                 catch: ObjectModelError.refused(`style runs of ${text.toSpecifier()}`),
             });
-            const kerned = yield* Effect.forEach(kerning === 0 ? [] : [text], (range) => (InDesign.is.Text(range) ? kern(range, encoded.kerning) : SearchError.of({ subject: 'text range', query: Option.some(range.toSpecifier()) })));
+            const kerned = yield* Effect.forEach(kerning === 0 ? [] : [text], (range) => (InDesign.is.Text(range) ? kern(range, encoded.kerning) : SearchError.from({ _tag: 'Missing' }, 'text range', { query: range.toSpecifier() })()));
             return yield* InDesign.commit(`Adjust ${Struct.keys(deltas).join(', ')} of ${text.toSpecifier()}`, Effect.forEach([...runs, ...Array.flatten(kerned)], ([object, values]) => new InDesignObject({ object }).write(values)).pipe(Effect.map(flow(Array.flatten, Array.dedupe))));
         });
     }

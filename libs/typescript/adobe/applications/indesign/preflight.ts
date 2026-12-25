@@ -1,6 +1,6 @@
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Specifier } from '@rasm/object-model/specifier';
-import { SearchError } from '@rasm/search/errors';
+import { lookup } from '@rasm/search/lookup';
 import type indesign from 'adobe:indesign';
 import { Array, Effect, flow, Option, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 import { InDesign } from '#/application';
@@ -51,7 +51,7 @@ class PreflightProcess extends Schema.Opaque<PreflightProcess>()(
                         Option.flatMapNullishOr(Struct.get('appliedProfile')),
                         Option.getOrElse(() => preflightWorkingProfile),
                     );
-                const chosen = yield* Predicate.isString(requested) ? SearchError.single(profiles, { subject: 'preflight profile', query: Option.some(requested), names: (each) => [each.name] }) : Effect.succeed(requested);
+                const chosen = yield* Predicate.isString(requested) ? lookup(profiles, { subject: 'preflight profile', name: requested, names: (each) => [each.name] }) : Effect.succeed(requested);
                 const refused = ObjectModelError.refused(`preflight of ${target.toSpecifier()} under ${chosen.name}`);
                 const finished = profile === undefined ? Option.flatMap(live, flow(PreflightProcess.aggregated, Result.getSuccess)) : Option.none();
                 const waited = Effect.acquireRelease(Effect.try({ try: () => app.preflightProcesses.add(target, chosen), catch: refused }), (process) => Effect.orDie(Effect.try({ try: () => process.remove(), catch: refused }))).pipe(

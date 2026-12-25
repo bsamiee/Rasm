@@ -25,7 +25,7 @@ const Integration = Context.Reference<{
             run: Effect.fnUntraced(function* ({ row, live }, code) {
                 const client = yield* AutomationClient;
                 const { script, command } = yield* client.dictionary({ url: row.url });
-                yield* Effect.fromOption(script, () => SearchError.of({ subject: `script command in the dictionary of ${row.name}`, candidates: command.map(Struct.get('name')) }));
+                yield* Effect.fromOption(script, () => SearchError.from({ _tag: 'Missing' }, `script command in the dictionary of ${row.name}`, { candidates: command.map(Struct.get('name')) })());
                 const { reply, ...ran } = yield* client.execute({ instance: live.instance, arguments: { direct: code } });
                 return { result: Option.some(reply), ...ran };
             }),

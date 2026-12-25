@@ -67,7 +67,7 @@ const controls = ({ _obj: owner, ...held }: typeof ActionObject.Type, path: type
     });
 const update = ({ _obj: owner, ...held }: typeof ActionObject.Type, [key, ...below]: Array.NonEmptyReadonlyArray<string>, to: unknown): Result.Result<unknown, SearchError | ObjectModelError> => {
     const value = held[key];
-    const unmatched = Result.fail(SearchError.of({ subject: `option of ${owner}`, query: Option.some(key), candidates: Record.keys(held) }));
+    const unmatched = Result.fail(SearchError.from({ _tag: 'Missing' }, `option of ${owner}`, { query: key, candidates: Record.keys(held) })());
     return Array.match(below, {
         onEmpty: () =>
             Record.has(held, key)
@@ -165,7 +165,7 @@ const toolbar = {
         ),
         apply: Effect.fnUntraced(function* ({ pointer, path = [], modifiers, hold, every, jitter }: typeof Action.PointerInput.Type) {
             const [{ classId, title }, document] = yield* Effect.all([Photoshop.activeTool, Effect.fromOption(Option.fromNullishOr(app.activeDocument), ObjectModelError.unavailable('active document'))]);
-            const { member, carries, draw } = yield* Effect.fromOption(Record.get(routes, classId), () => SearchError.of({ subject: 'tool Photoshop draws through a member', query: Option.some(classId), candidates: Record.keys(routes) }));
+            const { member, carries, draw } = yield* Effect.fromOption(Record.get(routes, classId), () => SearchError.from({ _tag: 'Missing' }, 'tool Photoshop draws through a member', { query: classId, candidates: Record.keys(routes) })());
             const samples = Array.prepend(path, pointer);
             const points = Array.map(samples, ([x, y]) => [x, y] as const);
             const [[x0, y0], [x1, y1]] = [Array.headNonEmpty(points), Array.lastNonEmpty(points)];

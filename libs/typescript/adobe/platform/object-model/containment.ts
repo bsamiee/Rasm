@@ -70,10 +70,9 @@ class Containment<const Name extends string = string> {
         this.kinds = kinds;
     }
 
-    readonly resolve = (specifier: Specifier): Effect.Effect<object, SearchError> => {
-        const query = Option.some(specifier.path);
-        return UndefinedOr.match(specifier.end, {
-            onDefined: () => SearchError.of({ subject: 'range', query }),
+    readonly resolve = (specifier: Specifier): Effect.Effect<object, SearchError> =>
+        UndefinedOr.match(specifier.end, {
+            onDefined: () => SearchError.from({ _tag: 'Missing' }, 'range', { query: specifier.path })(),
             onUndefined: () =>
                 Effect.reduce(
                     specifier.steps,
@@ -85,11 +84,13 @@ class Containment<const Name extends string = string> {
                             onUndefined: () => ({ found: defined?.property === undefined ? readProperty(container, kind.replace(/^@/v, '')) : UndefinedOr.liftThrowable(defined.property)(container), missed: absent }),
                             onDefined: (held) => defined?.find?.(container, held) ?? { found: undefined, missed: absent },
                         });
-                        return Effect.fromOption(Option.liftPredicate(found, Predicate.isObjectKeyword), () => SearchError.of({ subject: kind, query, ...missed(kind) }));
+                        return Effect.fromOption(Option.liftPredicate(found, Predicate.isObjectKeyword), () => {
+                            const { subject, candidates } = { subject: kind, candidates: [], ...missed(kind) };
+                            return SearchError.from({ _tag: 'Missing' }, subject, { query: specifier.path, candidates })();
+                        });
                     },
                 ),
         });
-    };
 
     reference(value: object): Option.Option<typeof Specifier.Reference.Type> {
         return Option.map(this.#steps([value]), (steps) => Specifier.Reference.make({ type: readTypeName(value), specifier: Specifier.make({ steps }).path, name: Option.liftPredicate(readProperty(value, 'name'), Predicate.isString), valid: true }));

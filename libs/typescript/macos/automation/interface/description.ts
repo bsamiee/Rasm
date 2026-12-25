@@ -1,4 +1,5 @@
 import { SearchError } from '@rasm/search/errors';
+import { lookup } from '@rasm/search/lookup';
 import { Array, Cause, Combiner, Effect, Equal, Exit, Formatter, Function, flow, HashMap, Iterable, Match, Optic, Option, Predicate, Record, Result, Schema, SchemaTransformation, Stream, Struct, Tuple, UndefinedOr } from 'effect';
 import { Rpc, RpcGroup } from 'effect/rpc';
 import { Action } from '#/action';
@@ -104,16 +105,16 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
             Effect.andThen(select(id), current).pipe(
                 Effect.filterOrFail(
                     (taken) => taken.id === id,
-                    (taken) => SearchError.of({ subject: 'active tool', query: Option.some(id), candidates: [taken.id, taken.label] }),
+                    (taken) => SearchError.from({ _tag: 'Missing' }, 'active tool', { query: id, candidates: [taken.id, taken.label] })(),
                 ),
             );
         const reading = state.pipe(Effect.map(Struct.get('pointer')), Effect.result);
         return {
             roots: Effect.succeed([TOOLBAR]),
-            describe: ({ within }: { readonly within?: typeof LocatorPath.Type }) => (within === undefined || Equal.equals(within, TOOLBAR) ? description : Effect.fail(SearchError.of({ subject: 'toolbar container', query: Option.some(Formatter.format(within)), candidates: [Formatter.format(TOOLBAR)] }))),
+            describe: ({ within }: { readonly within?: typeof LocatorPath.Type }) => (within === undefined || Equal.equals(within, TOOLBAR) ? description : Effect.fail(SearchError.from({ _tag: 'Missing' }, 'toolbar container', { query: Formatter.format(within), candidates: [Formatter.format(TOOLBAR)] })())),
             operate: Operation.match({
                 pointer: Effect.fnUntraced(function* ({ locator, input }: typeof Operation.cases.pointer.Type): Effect.fn.Return<typeof Action.Route.cases.source.Type, E | SearchError | Cause.NoSuchElementError, R> {
-                    const active = yield* Effect.fromOption(Equal.equals(locator, CANVAS) ? Option.fromUndefinedOr(canvas) : Option.none(), () => SearchError.of({ subject: 'canvas', query: Option.some(Formatter.format(locator)), candidates: canvas === undefined ? [] : [Formatter.format(CANVAS)] }));
+                    const active = yield* Effect.fromOption(Equal.equals(locator, CANVAS) ? Option.fromUndefinedOr(canvas) : Option.none(), () => SearchError.from({ _tag: 'Missing' }, 'canvas', { query: Formatter.format(locator), candidates: canvas === undefined ? [] : [Formatter.format(CANVAS)] })());
                     const {
                         frame: [[left, top]],
                         transform: [a, b, c, d, tx, ty],
@@ -123,25 +124,25 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
                 }),
                 press: Effect.fnUntraced(function* ({ locator, to }: typeof Operation.cases.press.Type): Effect.fn.Return<void, E | SearchError | Cause.IllegalArgumentError, R> {
                     const [root, control, ...below] = locator;
-                    const [role, key] = yield* Effect.fromOption(Equal.equals([root], TOOLBAR) ? Option.fromUndefinedOr(control) : Option.none(), () => SearchError.of({ subject: 'toolbar control', query: Option.some(Formatter.format(locator)) }));
+                    const [role, key] = yield* Effect.fromOption(Equal.equals([root], TOOLBAR) ? Option.fromUndefinedOr(control) : Option.none(), () => SearchError.from({ _tag: 'Missing' }, 'toolbar control', { query: Formatter.format(locator) })());
                     yield* Match.value({ role, path: Array.map(below, Tuple.get(1)), to }).pipe(
                         Match.withReturnType<Effect.Effect<unknown, E | SearchError | Cause.IllegalArgumentError, R>>(),
                         Match.when(
                             { role: 'choice', path: Array.isReadonlyArrayEmpty, to: Match.string },
                             ({ to: named }) =>
                                 listed?.pipe(
-                                    Effect.flatMap((tools) => SearchError.single(tools, { subject: 'tool', query: Option.some(named), names: ({ id, label }) => [label, id] })),
+                                    Effect.flatMap((tools) => lookup(tools, { subject: 'tool', name: named, names: ({ id, label }) => [label, id] })),
                                     Effect.flatMap(({ id }) => take(id)),
                                 ) ?? take(named),
                         ),
                         Match.when({ role: 'tool', path: Array.isReadonlyArrayEmpty, to: Match.undefined }, () => take(key)),
                         Match.when({ role: 'tool', path: Array.isReadonlyArrayNonEmpty }, ({ path }) =>
-                            Effect.fromOption(Option.fromUndefinedOr(options), () => SearchError.of({ subject: 'tool option', query: Option.some(key) })).pipe(
+                            Effect.fromOption(Option.fromUndefinedOr(options), SearchError.from({ _tag: 'Missing' }, 'tool option', { query: key })).pipe(
                                 Effect.tap(() =>
                                     Effect.filterOrFail(
                                         current,
                                         ({ id }) => id === key,
-                                        ({ id }) => SearchError.of({ subject: 'current tool option', query: Option.some(key), candidates: [id] }),
+                                        ({ id }) => SearchError.from({ _tag: 'Missing' }, 'current tool option', { query: key, candidates: [id] })(),
                                     ),
                                 ),
                                 Effect.flatMap((toolOptions) => toolOptions.operate(key, path, to)),
@@ -176,7 +177,7 @@ class InterfaceDescription extends Schema.Opaque<InterfaceDescription>()(
             const rooted = yield* Effect.forEach(sources, (source) => Effect.map(source.roots, (roots) => [source, roots] as const), { concurrency: 'unbounded' });
             return yield* Array.findFirst(rooted, ([, roots]) => Array.contains(roots, root)).pipe(
                 Option.map(Tuple.get(0)),
-                Effect.fromOption(() => SearchError.of({ subject: 'interface source root', query: Option.some(Formatter.format(root)), candidates: rooted.flatMap(([, roots]) => roots.map((held) => Formatter.format(held))) })),
+                Effect.fromOption(() => SearchError.from({ _tag: 'Missing' }, 'interface source root', { query: Formatter.format(root), candidates: rooted.flatMap(([, roots]) => roots.map((held) => Formatter.format(held))) })()),
             );
         });
         return {

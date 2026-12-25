@@ -57,7 +57,7 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/a
     static readonly execute = (code: string, label: string) => AfterEffects.use(({ containment }) => containment.evaluate(code, { step: (call) => AfterEffects.commit(label, call) }));
     static readonly render = Effect.fnUntraced(function* (target: Specifier, { nativePath }: Pick<File, 'nativePath'>, { time, resolutionFactor = [1, 1] }: Partial<Pick<typeof Composition.Type, 'time' | 'resolutionFactor'>> = {}) {
         const { containment, CompItem } = yield* AfterEffects;
-        const composition = yield* Effect.flatMap(containment.resolve(target), (found) => Effect.mapError(decodeComposition(found), () => SearchError.of({ subject: CompItem.name, query: Option.some(target.path) })));
+        const composition = yield* Effect.flatMap(containment.resolve(target), (found) => Effect.mapError(decodeComposition(found), SearchError.from({ _tag: 'Missing' }, CompItem.name, { query: target.path })));
         const refused = ObjectModelError.refused(`saveFrameToPng to ${nativePath}`);
         yield* preserve(composition, { resolutionFactor });
         const deferred = yield* Effect.try({ try: (): unknown => composition.saveFrameToPng(time ?? composition.time, nativePath), catch: refused }).pipe(Effect.flatMap((value) => Effect.mapError(decodeDeferred(value), refused)));
@@ -70,13 +70,13 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/a
         current: AfterEffects.use(({ app: { project }, ToolType }) =>
             Effect.fromOption(
                 Record.findFirst(ToolType, (type) => type === project.toolType),
-                () => SearchError.of({ subject: 'tool type', query: Option.some(`${project.toolType}`), candidates: Record.keys(ToolType) }),
+                () => SearchError.from({ _tag: 'Missing' }, 'tool type', { query: `${project.toolType}`, candidates: Record.keys(ToolType) })(),
             ),
         ).pipe(Effect.map(([id]) => ({ id, label: id }))),
         listed: AfterEffects.useSync(({ ToolType }) => Record.collect(ToolType, (id) => ({ id, label: id }))),
         select: (id: string) =>
             AfterEffects.use(({ app: { project }, ToolType }) =>
-                Effect.fromOption(Record.get(ToolType, id), () => SearchError.of({ subject: 'tool type', query: Option.some(id), candidates: Record.keys(ToolType) })).pipe(
+                Effect.fromOption(Record.get(ToolType, id), () => SearchError.from({ _tag: 'Missing' }, 'tool type', { query: id, candidates: Record.keys(ToolType) })()).pipe(
                     Effect.flatMap((toolType) => Effect.try({ try: () => Object.assign(project, { toolType } satisfies Partial<typeof project>), catch: ObjectModelError.refused(`tool type ${id}`) })),
                 ),
             ),

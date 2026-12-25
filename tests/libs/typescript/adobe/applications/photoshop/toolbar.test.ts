@@ -71,7 +71,7 @@ FakePhotoshop.suite('toolbar', (it) => {
             action.batchPlay.mockResolvedValue([{ currentToolOptions: OPTIONS }]);
             const failed = yield* Effect.flip(toolbar.options.operate('paintbrushTool', path, 12));
             assert.instanceOf(failed, SearchError);
-            assert.deepStrictEqual(failed.query, Option.some(missing));
+            assert.deepStrictEqual(failed.query, missing);
             assert.isEmpty(core.executeAsModal.mock.calls);
         }),
     );
@@ -259,7 +259,7 @@ FakePhotoshop.suite('toolbar', (it) => {
             core.getActiveTool.mockResolvedValue({ classId: 'unsupportedTool', key: 'unsupported', title: 'Unsupported' });
             const failed = yield* Effect.flip(toolbar.canvas.apply({ pointer: [17, 19], modifiers: [] }));
             assert.instanceOf(failed, SearchError);
-            assert.deepStrictEqual(failed.query, Option.some('unsupportedTool'));
+            assert.deepStrictEqual(failed.query, 'unsupportedTool');
             assert.isEmpty(core.executeAsModal.mock.calls);
         }),
     );

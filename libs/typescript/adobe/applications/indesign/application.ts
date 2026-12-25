@@ -3,6 +3,7 @@ import { ObjectModelError } from '@rasm/object-model/errors';
 import { preserve } from '@rasm/object-model/preserve';
 import { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
+import { lookup } from '@rasm/search/lookup';
 import { UxpHost } from '@rasm/uxp/host';
 import { UxpPlugin } from '@rasm/uxp/plugin';
 import indesign, {
@@ -138,9 +139,9 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/application/I
         const { enumerations } = yield* InDesign.use(Struct.get('model'));
         const known = yield* Effect.fromOption(
             Option.liftPredicate(enumeration, (name): name is keyof Enumerations => Record.has(enumerations, name)),
-            () => SearchError.of({ subject: 'enumeration', query: Option.some(enumeration), candidates: Record.keys(enumerations) }),
+            () => SearchError.from({ _tag: 'Missing' }, 'enumeration', { query: enumeration, candidates: Record.keys(enumerations) })(),
         );
-        return yield* SearchError.single<Enumerator>(yield* InDesign.enumerators(known), { subject: `${enumeration} member`, query: Option.some(member), names: (each) => [each.toString()] });
+        return yield* lookup<Enumerator>(yield* InDesign.enumerators(known), { subject: `${enumeration} member`, name: member, names: (each) => [each.toString()] });
     });
 
     // --- [EVENTS]
@@ -158,13 +159,13 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/application/I
         return Option.liftPredicate(open, Predicate.isTupleOf(1)).pipe(
             Option.map(([only]) => only),
             Option.orElse(() => Option.flatMap(Option.liftThrowable((): unknown => app.activeWindow.parent)(), Option.liftPredicate(InDesign.is.Document))),
-            Effect.fromOption(() => SearchError.of({ subject: 'document', candidates: Array.map(open, (each) => each.toSpecifier()) })),
+            Effect.fromOption(() => SearchError.from({ _tag: 'Missing' }, 'document', { candidates: Array.map(open, (each) => each.toSpecifier()) })()),
         );
     });
     static readonly selection = InDesign.use(({ app }) => Effect.try({ try: (): readonly InDesignDOMObject<unknown>[] => (app.windows.length === 0 ? [] : app.selection), catch: ObjectModelError.refused('selection') }));
     static readonly resolveAll = Effect.fn('InDesign.resolveAll')(function* (specifier: Specifier) {
         const { app, ScriptLanguage } = yield* InDesign;
-        const query = Option.some(specifier.path);
+        const query = specifier.path;
         const resolvePath = (path: string, requested = readIdKind(path)) =>
             Option.liftThrowable((): unknown => app.doScript('resolve(arguments[0])', ScriptLanguage.JAVASCRIPT, [path]))().pipe(
                 Option.map(Array.ensure<unknown>),
@@ -176,13 +177,13 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/application/I
         const refuseSelected = Specifier.Selector.match({
             Index: () => {
                 const siblings = listResolved(specifier.collection.path);
-                return SearchError.of({ subject: Array.match(siblings, { onEmpty: () => 'object', onNonEmpty: (all) => `object among indexes 0 to ${all.length - 1}` }), query });
+                return SearchError.from({ _tag: 'Missing' }, Array.match(siblings, { onEmpty: () => 'object', onNonEmpty: (all) => `object among indexes 0 to ${all.length - 1}` }), { query })();
             },
             Key: () => {
                 const siblings = listResolved(specifier.collection.path);
                 return held(({ array }) => Option.exists(Array.head(siblings), ({ constructorName }) => Option.contains(array, constructorName))).pipe(
                     Effect.map((related) => related.filter(InDesign.is.Named).filter(({ name }) => Option.contains(specifier.name, name))),
-                    Effect.flatMap((related) => SearchError.of({ subject: 'object', query, candidates: Array.dedupe(Array.map([...siblings, ...related], (each) => each.toSpecifier())) })),
+                    Effect.flatMap((related) => SearchError.from({ _tag: 'Missing' }, 'object', { query, candidates: Array.dedupe(Array.map([...siblings, ...related], (each) => each.toSpecifier())) })()),
                 );
             },
         });
@@ -191,22 +192,22 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/application/I
             const found = Array.findFirst(collections, (every) => every.toSpecifier() === specifier.path);
             return yield* Effect.fromOption(
                 Option.map(found, (every) => every.getElements()),
-                () => SearchError.of({ subject: 'object', query, candidates: Array.map(collections, (every) => every.toSpecifier()) }),
+                () => SearchError.from({ _tag: 'Missing' }, 'object', { query, candidates: Array.map(collections, (every) => every.toSpecifier()) })(),
             );
         });
         return yield* Option.match(resolvePath(specifier.path, specifier.idKind), {
             onSome: Effect.succeed,
             onNone: () =>
                 Match.value(specifier).pipe(
-                    Match.when({ end: Match.defined }, () => SearchError.of({ subject: 'range', query })),
+                    Match.when({ end: Match.defined }, () => SearchError.from({ _tag: 'Missing' }, 'range', { query })()),
                     Match.when({ isCollection: true }, () => listCollection),
-                    Match.orElse(({ selector }) => Option.match(selector, { onNone: () => SearchError.of({ subject: 'object', query }), onSome: refuseSelected })),
+                    Match.orElse(({ selector }) => Option.match(selector, { onNone: () => SearchError.from({ _tag: 'Missing' }, 'object', { query })(), onSome: refuseSelected })),
                 ),
         });
     });
     static readonly resolve = (specifier: Specifier) =>
         InDesign.resolveAll(specifier).pipe(
-            Effect.filterOrFail(Predicate.isTupleOf(1), (found) => SearchError.of({ reason: { _tag: found.length === 0 ? 'Missing' : 'Ambiguous' }, subject: 'object', query: Option.some(specifier.path), candidates: Array.map(found, (each) => each.toSpecifier()) })),
+            Effect.filterOrFail(Predicate.isTupleOf(1), (found) => SearchError.from({ _tag: found.length === 0 ? 'Missing' : 'Ambiguous' }, 'object', { query: specifier.path, candidates: Array.map(found, (each) => each.toSpecifier()) })()),
             Effect.map(([only]) => only),
         );
 
@@ -231,7 +232,7 @@ class InDesign extends Context.Service<InDesign>()('@rasm/indesign/application/I
         const found = yield* Effect.filterOrFail(
             InDesign.resolve(target),
             (value): value is Document | Page | Spread | PageItem => InDesign.is.Document(value) || (InDesign.is.Page(value) && InDesign.is.Spread(value.parent)) || InDesign.is.Spread(value) || InDesign.is.PageItem(value),
-            () => SearchError.of({ subject: 'document, document page, spread, or page item', query: Option.some(target.path) }),
+            () => SearchError.from({ _tag: 'Missing' }, 'document, document page, spread, or page item', { query: target.path })(),
         );
         const { source, range } = Match.value(found).pipe(
             Match.when(InDesign.is.Document, (each) => ({ source: each, range: { pageString: '+1', exportingSpread: true } })),

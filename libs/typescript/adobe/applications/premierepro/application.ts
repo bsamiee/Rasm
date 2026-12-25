@@ -54,7 +54,7 @@ class PremierePro extends Context.Service<PremierePro>()('@rasm/premierepro/appl
         const found = yield* containment.resolve(target);
         const sequence = yield* Effect.fromOption(
             Array.findFirst(sequences, (held) => held === found),
-            () => SearchError.of({ subject: 'sequence', query: Option.some(target.path) }),
+            SearchError.from({ _tag: 'Missing' }, 'sequence', { query: target.path }),
         );
         const refused = ObjectModelError.refused(`exportSequenceFrame of sequence ${sequence.name} to ${nativePath}`);
         const [at, frame] = yield* Effect.tryPromise({ try: () => Promise.all([time ?? sequence.getPlayerPosition(), sequence.getFrameSize()]), catch: refused });

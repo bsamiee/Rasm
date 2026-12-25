@@ -25,7 +25,7 @@ FakeInDesign.suite('InDesign', (it) => {
             Object.assign(app, { doScript: () => FakeInDesign.domObject('Spread', '/document[@id=1]/spread[@id=7]', { spreadHidden: false }) });
             const failed = yield* Effect.flip(InDesign.resolve(yield* Specifier.parse('/document[@id=1]/page[@id=7]')));
             assert.strictEqual(failed._tag, 'SearchError');
-            assert.deepStrictEqual(failed.query, Option.some('/document[@id=1]/page[@id=7]'));
+            assert.deepStrictEqual(failed.query, '/document[@id=1]/page[@id=7]');
         }),
     );
 

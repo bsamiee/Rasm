@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import { layer } from '@effect/platform-node/NodeServices';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { SearchError } from '@rasm/search/errors';
+import { lookup } from '@rasm/search/lookup';
 import { DebugSession, Event, ExitedEvent, Handles, InitializedEvent, OutputEvent, Response, Scope, Source, StackFrame, TerminatedEvent, Thread } from '@vscode/debugadapter';
 import type { DebugProtocol } from '@vscode/debugprotocol';
 import { parse } from 'acorn-loose';
@@ -226,7 +227,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
             const specifier = yield* Effect.try({ try: () => core.ResolveApplicationSpecifier(requested), catch: ObjectModelError.refused(`application specifier ${requested}`) });
             yield* Effect.filterOrFail(Effect.try({ try: () => core.IsApplicationRunning(specifier), catch: ObjectModelError.refused(`running status of ${specifier}`) }), Predicate.isTruthy, ObjectModelError.unavailable(`running instance of ${specifier}`));
             const { engines } = yield* query(`connection to ${specifier}`, () => protocol.Connect(specifier, 60), Engines);
-            const host = { specifier, engine: yield* SearchError.single(Array.map(engines, Struct.get('@name')), { subject: `engine of ${specifier}`, query: engine, names: Array.of }), mode };
+            const host = { specifier, engine: yield* lookup(Array.map(engines, Struct.get('@name')), { subject: `engine of ${specifier}`, name: Option.getOrUndefined(engine), names: Array.of }), mode };
             yield* patch({ host: Option.some(host) });
             yield* send(new InitializedEvent());
             yield* Deferred.await(configured);
@@ -370,7 +371,7 @@ class Engine extends Context.Service<Engine>()('@rasm/extendscript/debug-adapter
         };
         return {
             dispatch: ({ command, arguments: args = {} }: DebugProtocol.Request) =>
-                Effect.fromOption(Record.get(requests, command), () => SearchError.of({ subject: 'debug request', query: Option.some(command), candidates: Record.keys(requests) })).pipe(
+                Effect.fromOption(Record.get(requests, command), () => SearchError.from({ _tag: 'Missing' }, 'debug request', { query: command, candidates: Record.keys(requests) })()).pipe(
                     Effect.flatMap((answer) => answer(args)),
                     Effect.withSpan(command),
                 ),

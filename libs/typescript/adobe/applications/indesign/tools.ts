@@ -132,13 +132,13 @@ const call = Effect.fn('InDesignTools.call')(function* (request: Tool.Parameters
         onNone: () => Effect.succeed({ receiver: found, kind: before.type }),
         onSome: (field) =>
             Effect.try({ try: (): unknown => Reflect.get(found, field), catch: ObjectModelError.refused(`${before.specifier} ${field}`) }).pipe(
-                Effect.filterOrFail(InDesign.is.Collection, () => SearchError.of({ subject: `collection of ${before.specifier}`, query: Option.some(field), candidates: Record.keys(Record.filter(fields, ({ collection }) => Option.isSome(collection))) })),
+                Effect.filterOrFail(InDesign.is.Collection, () => SearchError.from({ _tag: 'Missing' }, `collection of ${before.specifier}`, { query: field, candidates: Record.keys(Record.filter(fields, ({ collection }) => Option.isSome(collection))) })()),
                 Effect.map((held) => ({ receiver: held, kind: held.constructorName })),
             ),
     });
     const { methods } = yield* InDesign.declaration(kind);
     const refused = ObjectModelError.refused(`${kind} ${method}`);
-    const invoked = yield* Effect.try({ try: (): unknown => Reflect.get(receiver, method), catch: refused }).pipe(Effect.filterOrFail(Predicate.isFunction, () => SearchError.of({ subject: `method of ${kind}`, query: Option.some(method), candidates: Record.keys(methods) })));
+    const invoked = yield* Effect.try({ try: (): unknown => Reflect.get(receiver, method), catch: refused }).pipe(Effect.filterOrFail(Predicate.isFunction, () => SearchError.from({ _tag: 'Missing' }, `method of ${kind}`, { query: method, candidates: Record.keys(methods) })()));
     const parameters = Option.getOrElse(Record.get(methods, method), Array.empty<readonly string[]>);
     const positioned = yield* Effect.forEach(request.arguments, (value, index) => Effect.flatMap(native(value), (held) => object.decode(held, Option.getOrElse(Array.get(parameters, index), Array.empty<string>))));
     const properties = yield* nativeOptional(request.properties);
@@ -175,7 +175,7 @@ const adjustText = Effect.fn('InDesignTools.adjust')(function* ({ target, deltas
 });
 const preflight = Effect.fn('InDesignTools.preflight')(function* ({ document, profile }: Tool.Parameters<typeof InDesignTools.tools.preflight>) {
     const target = yield* document.pipe(
-        Option.map((specifier) => InDesign.resolve(specifier).pipe(Effect.filterOrFail(InDesign.is.Document, () => SearchError.of({ subject: 'open document', query: Option.some(specifier.path) })))),
+        Option.map((specifier) => InDesign.resolve(specifier).pipe(Effect.filterOrFail(InDesign.is.Document, () => SearchError.from({ _tag: 'Missing' }, 'open document', { query: specifier.path })()))),
         Effect.transposeOption,
     );
     return yield* PreflightProcess.run({ document: Option.getOrUndefined(target), profile: Option.getOrUndefined(profile) });

@@ -141,7 +141,7 @@ const list = Effect.fnUntraced(function* ({ documents = [], installed = false }:
     const opening = Record.values(Record.intersection(openers, bundles, (found, row) => ({ row, opens: found.map(Struct.get('document')) })));
     const scope = Array.isReadonlyArrayEmpty(documents) ? entries.map((row) => ({ row, opens: Array.empty<URL>() })) : opening;
     const subject = `application opening ${CONJUNCTION.format(documents.map(Struct.get('href')))}`;
-    yield* Array.isReadonlyArrayNonEmpty(documents) && Array.isReadonlyArrayEmpty(opening) ? SearchError.of({ subject, candidates: entries.map(Struct.get('name')) }) : Effect.void;
+    yield* Array.isReadonlyArrayNonEmpty(documents) && Array.isReadonlyArrayEmpty(opening) ? SearchError.from({ _tag: 'Missing' }, subject, { candidates: entries.map(Struct.get('name')) })() : Effect.void;
 
     const registeredBundles = new Set(registered.installations.map(({ url }) => url.href));
     const shown = scope

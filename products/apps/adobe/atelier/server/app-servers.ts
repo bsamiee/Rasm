@@ -25,7 +25,7 @@ const NATIVE = Record.fromEntries([
                     Effect.flatMap((held) =>
                         Effect.fromOption(
                             Array.findFirst(held, ({ plugin }) => Option.fromUndefinedOr(plugin.AIMCPServer?.AuthToken)),
-                            () => SearchError.of({ subject: `MCP server token in the preferences of ${row.name}` }),
+                            SearchError.from({ _tag: 'Missing' }, `MCP server token in the preferences of ${row.name}`),
                         ),
                     ),
                     Effect.map((token): Record.ReadonlyRecord<string, string> => ({ authorization: `Bearer ${token}` })),
@@ -64,7 +64,7 @@ const AppServers = {
                             endpoint: Effect.gen(function* () {
                                 const instances = yield* client.instances.get;
                                 const open = yield* instances.pipe(ports, Effect.fromResult);
-                                const at = yield* Effect.fromOption(port(open), () => SearchError.of({ subject: `MCP server port ${row.name} listens on`, candidates: served.ports.map(String) }));
+                                const at = yield* Effect.fromOption(port(open), () => SearchError.from({ _tag: 'Missing' }, `MCP server port ${row.name} listens on`, { candidates: served.ports.map(String) })());
                                 const headers = yield* 'headers' in served ? served.headers(row) : Effect.succeed(Record.empty<string, string>());
                                 return { url: new URL(served.path, `http://${Host.formatHostPort(Host.hostPortUnsafe(served.server, at))}`), headers };
                             }),

@@ -1,5 +1,6 @@
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { SearchError } from '@rasm/search/errors';
+import { lookup } from '@rasm/search/lookup';
 import type { Document, EventListener, FindChangeDropShadowSetting, FindChangeInnerShadowSetting, InDesignDOMObject, MenuAction } from 'adobe:indesign';
 import { Array, Cause, Data, Effect, Function, flow, Match, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { InDesign } from '#/application';
@@ -80,7 +81,7 @@ class InDesignObject extends Data.Class<{ readonly object: InDesignDOMObject<unk
                 (held: unknown): held is string => Predicate.isString(held) && Array.isReadonlyArrayNonEmpty(classes),
                 (text) =>
                     Effect.partition(classes, (kind) => this.#named(kind, text)).pipe(
-                        Effect.flatMap(([[native], missed]) => (native === undefined ? SearchError.of({ subject: missed.map(({ subject }) => subject).join(' or '), query: Option.some(text), candidates: missed.flatMap(({ candidates }) => candidates) }) : Effect.succeed(native))),
+                        Effect.flatMap(([[native], missed]) => (native === undefined ? SearchError.from({ _tag: 'Missing' }, missed.map(({ subject }) => subject).join(' or '), { query: text, candidates: missed.flatMap(({ candidates }) => candidates) })() : Effect.succeed(native))),
                     ),
             ),
             Match.when(Array.isArray, (items: readonly unknown[]): Effect.Effect<unknown, SearchError, InDesign> => Effect.forEach(items, (item) => this.decode(item, classes))),
@@ -100,7 +101,7 @@ class InDesignObject extends Data.Class<{ readonly object: InDesignDOMObject<unk
                     Option.flatten,
                     Option.match({
                         onNone: (): Effect.Effect<unknown, SearchError> => Effect.succeed(text),
-                        onSome: (held) => SearchError.single((InDesign.is.Collection(held) ? held.everyItem().getElements() : Array.ensure(held)).filter(InDesign.is.Named), { subject: kind, query: Option.some(text), names: (each) => [each.toSpecifier(), each.name] }),
+                        onSome: (held) => lookup((InDesign.is.Collection(held) ? held.everyItem().getElements() : Array.ensure(held)).filter(InDesign.is.Named), { subject: kind, name: text, names: (each) => [each.toSpecifier(), each.name] }),
                     }),
                 ),
             ),
@@ -136,7 +137,7 @@ const decodeWrites = Effect.fnUntraced(function* (target: InDesignObject, values
         Record.toEntries(values),
         Effect.fnUntraced(function* ([field, value]: readonly [string, unknown]) {
             const refused = ObjectModelError.refused(`${specifier} ${field}`);
-            yield* Predicate.hasProperty(object, field) ? Effect.void : SearchError.of({ subject: `field of ${specifier}`, query: Option.some(field), candidates: Record.keys(fields) });
+            yield* Predicate.hasProperty(object, field) ? Effect.void : SearchError.from({ _tag: 'Missing' }, `field of ${specifier}`, { query: field, candidates: Record.keys(fields) })();
             yield* target.unavailable(field, Fields.isPlain(value) ? 'read' : 'write').pipe(Option.map(refused), Effect.transposeOption);
             const held: unknown = Fields.isPlain(value) ? yield* Effect.try({ try: (): unknown => Reflect.get(object, field), catch: refused }) : undefined;
             return yield* Fields.isPlain(value) && InDesign.is.Object(held)

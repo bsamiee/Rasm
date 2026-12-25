@@ -107,7 +107,7 @@ FakeInDesign.suite('InDesignObject', (suite) => {
         Effect.fnUntraced(function* () {
             const page = FakeInDesign.domObject('Page', '/page[0]', { label: 'before' });
             const exit = yield* Effect.exit(new InDesignObject({ object: page }).write({ missingA: 1, label: 'after', missingB: 2 }));
-            assert.sameMembers(Exit.match(exit, { onSuccess: () => [], onFailure: (cause) => cause.reasons.filter(Cause.isFailReason).map(({ error }) => (error._tag === 'SearchError' ? Option.getOrUndefined(error.query) : error._tag)) }), ['missingA', 'missingB']);
+            assert.sameMembers(Exit.match(exit, { onSuccess: () => [], onFailure: (cause) => cause.reasons.filter(Cause.isFailReason).map(({ error }) => (error._tag === 'SearchError' ? error.query : error._tag)) }), ['missingA', 'missingB']);
             assert.strictEqual(page.label, 'before');
         }),
     );

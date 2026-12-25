@@ -261,7 +261,7 @@ const select = Effect.fnUntraced(function* <P>(route: Route<P>, at: string, rows
     const target = yield* Array.isReadonlyArrayNonEmpty(Array.tailNonEmpty(peers)) ? route(peers, given) : Effect.succeed(Array.headNonEmpty(peers));
     return yield* Effect.fromOption(
         Array.findFirst(rows, ({ peer }) => Equal.equals(peer, target)),
-        () => McpSchema.InvalidParams.make({ message: SearchError.of({ subject: `target serving ${at}`, candidates: Array.map(rows, Struct.get('label')) }).message }),
+        () => McpSchema.InvalidParams.make({ message: SearchError.from({ _tag: 'Missing' }, `target serving ${at}`, { candidates: Array.map(rows, Struct.get('label')) })().message }),
     );
 });
 const partitionUpstream = <A, P>(sources: readonly Upstream<P>[], items: (source: Upstream<P>) => readonly A[], key: (item: A) => string, localKeys: ReadonlySet<string>) => {

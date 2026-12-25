@@ -69,7 +69,7 @@ const InDesignInterface = InterfaceDescription.merge(
                 onDefined: Effect.fnUntraced(function* (locator) {
                     const [, area] = Array.lastNonEmpty(locator);
                     yield* Option.liftPredicate(area, (named) => !Equal.equals(locator, areaAt(named))).pipe(
-                        Option.map((named) => SearchError.of({ subject: 'menu area', query: Option.some(named), candidates: Array.dedupe(menuActions.everyItem().area) })),
+                        Option.map((named) => SearchError.from({ _tag: 'Missing' }, 'menu area', { query: named, candidates: Array.dedupe(menuActions.everyItem().area) })()),
                         Effect.transposeOption,
                     );
                     return yield* Effect.try({
@@ -105,13 +105,13 @@ const InDesignInterface = InterfaceDescription.merge(
             const { panels, menuActions } = app;
             const text = Formatter.format(payload.locator);
             const refused = ObjectModelError.refused(text);
-            const { locator, to } = yield* Match.valueTags(payload, { press: (press) => Effect.succeed(press), pointer: () => SearchError.of({ subject: 'canvas of the workspace', query: Option.some(text) }) });
+            const { locator, to } = yield* Match.valueTags(payload, { press: (press) => Effect.succeed(press), pointer: () => SearchError.from({ _tag: 'Missing' }, 'canvas of the workspace', { query: text })() });
             yield* Match.value([Array.headNonEmpty(locator)[0], ...Array.map(Array.tailNonEmpty(locator), ([, identifier]) => identifier)]).pipe(
                 Match.when([panels.constructorName, Match.string], ([, name]) =>
                     Effect.try({ try: () => panels.itemByName(name), catch: refused }).pipe(
                         Effect.filterOrFail(
                             ({ isValid }) => isValid,
-                            () => SearchError.of({ subject: 'panel', query: Option.some(name) }),
+                            () => SearchError.from({ _tag: 'Missing' }, 'panel', { query: name })(),
                         ),
                         Effect.flatMap((panel) => (to === undefined || Predicate.isBoolean(to) ? new InDesignObject({ object: panel }).write({ visible: to ?? !panel.visible } satisfies Partial<Panel>) : Effect.fail(ObjectModelError.invalid(`${text} takes no value, or a boolean`)()))),
                     ),
@@ -119,7 +119,7 @@ const InDesignInterface = InterfaceDescription.merge(
                 Match.when([menuActions.constructorName, Match.string, Match.string], (identifiers) =>
                     Specifier.parse(Array.lastNonEmpty(identifiers)).pipe(
                         Effect.flatMap(InDesign.resolve),
-                        Effect.filterOrFail(InDesign.is.MenuAction, () => SearchError.of({ subject: 'menu action', query: Option.some(Array.lastNonEmpty(identifiers)) })),
+                        Effect.filterOrFail(InDesign.is.MenuAction, () => SearchError.from({ _tag: 'Missing' }, 'menu action', { query: Array.lastNonEmpty(identifiers) })()),
                         Effect.filterOrFail(
                             (action) => to === undefined || (Predicate.isBoolean(to) && Option.isNone(new InDesignObject({ object: action }).unavailable('checked', 'read'))),
                             () => ObjectModelError.invalid(`${text} takes no value, or a boolean where its action holds a checked state`)(),
@@ -127,7 +127,7 @@ const InDesignInterface = InterfaceDescription.merge(
                         Effect.flatMap((action) => (to === undefined || to !== action.checked ? Effect.try({ try: action.invoke.bind(action), catch: refused }) : Effect.void)),
                     ),
                 ),
-                Match.orElse(() => SearchError.of({ subject: 'control of the workspace', query: Option.some(text) })),
+                Match.orElse(() => SearchError.from({ _tag: 'Missing' }, 'control of the workspace', { query: text })()),
             );
         }),
     },

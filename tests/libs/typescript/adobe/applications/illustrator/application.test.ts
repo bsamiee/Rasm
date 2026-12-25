@@ -40,7 +40,7 @@ FakeIllustrator.suite('Illustrator', (it) => {
             const { containment } = yield* Illustrator;
             const target = yield* Specifier.parse('/document[0]/pageItem[@uuid="item-b"]');
             const failed = yield* Effect.flip(containment.resolve(target));
-            assert.deepStrictEqual([failed.reason._tag, failed.subject, failed.query], ['Missing', 'pageItem', Option.some(target.path)]);
+            assert.deepStrictEqual([failed.reason._tag, failed.subject, failed.query], ['Missing', 'pageItem', target.path]);
         }),
     );
 
@@ -75,7 +75,7 @@ FakeIllustrator.suite('Illustrator', (it) => {
             const target = yield* Specifier.parse('/document[0]');
             const failed = yield* Effect.flip(Illustrator.render(target, WRITTEN));
             assert.instanceOf(failed, SearchError);
-            assert.deepStrictEqual([failed.reason._tag, failed.query], ['Missing', Option.some(target.path)]);
+            assert.deepStrictEqual([failed.reason._tag, failed.query], ['Missing', target.path]);
             assert.deepStrictEqual(
                 documents.flatMap(({ imageCapture }) => imageCapture.mock.calls),
                 [],

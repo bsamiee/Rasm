@@ -67,7 +67,7 @@ const makeScriptRunner = Effect.fnUntraced(function* (links: { readonly peers: E
                             }),
                         ),
                     ]),
-                    () => SearchError.of({ subject: `linked plugin or script command in the dictionary of ${row.name}`, candidates: commands }),
+                    SearchError.from({ _tag: 'Missing' }, `linked plugin or script command in the dictionary of ${row.name}`, { candidates: commands }),
                 );
             }),
             onSome: (peer) => Effect.succeed(Route.Linked({ peer })),

@@ -39,7 +39,7 @@ FakeAfterEffects.suite('AfterEffects', (it) => {
             const [own, foreign] = yield* Effect.all([Specifier.parse('/project/item[@id=17]/layer[@id=25]'), Specifier.parse('/project/item[@id=17]/layer[@id=49]')]);
             assert.strictEqual(yield* containment.resolve(own), comp.layers[1]);
             const failed = yield* Effect.flip(containment.resolve(foreign));
-            assert.deepStrictEqual([failed.reason._tag, failed.subject, failed.query], ['Missing', 'layer', Option.some(foreign.path)]);
+            assert.deepStrictEqual([failed.reason._tag, failed.subject, failed.query], ['Missing', 'layer', foreign.path]);
         }),
     );
 

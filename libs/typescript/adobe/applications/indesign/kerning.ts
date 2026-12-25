@@ -51,7 +51,7 @@ const kern = Effect.fnUntraced(function* (range: Text, thousandths: number) {
         },
         catch: refused,
     });
-    const found = yield* Effect.fromOption(gap(end.glyphs, end.index), () => SearchError.of({ subject: 'kerned gap', query: Option.some(range.toSpecifier()) }));
+    const found = yield* Effect.fromOption(gap(end.glyphs, end.index), () => SearchError.from({ _tag: 'Missing' }, 'kerned gap', { query: range.toSpecifier() })());
     return yield* Effect.try({
         try: () => {
             const points = end.container.insertionPoints;

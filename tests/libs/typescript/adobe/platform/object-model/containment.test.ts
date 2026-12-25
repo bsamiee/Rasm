@@ -74,7 +74,7 @@ describe('Containment.resolve', () => {
     ])(
         'refuses $specifier as a missing $subject among $candidates',
         Effect.fnUntraced(function* ({ specifier, subject, candidates }) {
-            assert.deepStrictEqual(yield* refuse(DOCUMENTS, specifier), { _tag: 'SearchError', reason: { _tag: 'Missing' }, subject, query: Option.some(specifier), candidates });
+            assert.deepStrictEqual(yield* refuse(DOCUMENTS, specifier), { _tag: 'SearchError', reason: { _tag: 'Missing' }, subject, query: specifier, candidates });
         }),
     );
 
@@ -94,7 +94,7 @@ describe('Containment.resolve', () => {
         'refuses a listed item whose lookup $outcome',
         Effect.fnUntraced(function* ({ lookup }) {
             const swatch = Containment.kind({ items: ({ swatches }: typeof palette) => swatches, key: NAMED, by: { name: lookup } });
-            assert.deepStrictEqual(yield* refuse(new Containment(palette, { swatch }), '/swatch[@name="Copper"]'), { _tag: 'SearchError', reason: { _tag: 'Missing' }, subject: 'swatch', query: Option.some('/swatch[@name="Copper"]'), candidates: ['Copper'] });
+            assert.deepStrictEqual(yield* refuse(new Containment(palette, { swatch }), '/swatch[@name="Copper"]'), { _tag: 'SearchError', reason: { _tag: 'Missing' }, subject: 'swatch', query: '/swatch[@name="Copper"]', candidates: ['Copper'] });
         }),
     );
 
@@ -111,7 +111,7 @@ describe('Containment.resolve', () => {
         Effect.fnUntraced(function* () {
             const containment = new Containment(palette, { '@active': Containment.kind({ property: ({ swatches }: typeof palette) => swatches[0] }) });
             assert.strictEqual(yield* resolve(containment, '/@active'), copper);
-            assert.deepStrictEqual(yield* refuse(containment, '/@active[0]'), { _tag: 'SearchError', reason: { _tag: 'Missing' }, subject: '@active', query: Option.some('/@active[0]'), candidates: [] });
+            assert.deepStrictEqual(yield* refuse(containment, '/@active[0]'), { _tag: 'SearchError', reason: { _tag: 'Missing' }, subject: '@active', query: '/@active[0]', candidates: [] });
         }),
     );
 
@@ -120,7 +120,7 @@ describe('Containment.resolve', () => {
         Effect.fnUntraced(function* () {
             const layer = { name: 'Loop' };
             const containment = new Containment(layer, { layer: Containment.kind({ items: (owner: typeof layer) => [owner], nested: true, key: NAMED }) });
-            assert.deepStrictEqual(yield* refuse(containment, '/layer[@name="Ink"]'), { _tag: 'SearchError', reason: { _tag: 'Missing' }, subject: 'layer', query: Option.some('/layer[@name="Ink"]'), candidates: ['Loop'] });
+            assert.deepStrictEqual(yield* refuse(containment, '/layer[@name="Ink"]'), { _tag: 'SearchError', reason: { _tag: 'Missing' }, subject: 'layer', query: '/layer[@name="Ink"]', candidates: ['Loop'] });
         }),
     );
 

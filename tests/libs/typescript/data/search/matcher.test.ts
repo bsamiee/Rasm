@@ -1,5 +1,4 @@
 import { assert, it } from '@effect/vitest';
-import { Grammar } from '@rasm/search/grammar';
 import { SearchMatcher } from '@rasm/search/matcher';
 import { Array, Option, Order, Record, Schema, Struct } from 'effect';
 import { vi } from 'vitest';
@@ -13,8 +12,8 @@ const Words = Schema.Array(Word);
 
 const rankNames = SearchMatcher.default.rank({ fields: { name: { value: (name: string) => name } } });
 const rankTabs = SearchMatcher.default.rank({
-    fields: { title: { value: ({ title }: (typeof tabs)[number]) => title, weight: 3 }, host: { value: ({ host }) => host, weight: 2 }, tags: { value: ({ tags }) => tags } },
-    grammar: new Grammar({ scopes: { pinned: { prefixes: ['/p'], matches: ({ pinned }: (typeof tabs)[number]) => pinned } }, fields: { host: { aliases: ['site'] } }, flags: { muted: { key: 'is', values: ['muted', 'silent'], matches: ({ muted }) => muted } } }),
+    fields: { title: { value: ({ title }: (typeof tabs)[number]) => title, weight: 3 }, host: { aliases: ['site'], value: ({ host }) => host, weight: 2 }, tags: { value: ({ tags }) => tags } },
+    grammar: { scopes: { pinned: { prefixes: ['/p'], matches: ({ pinned }) => pinned } }, flags: { muted: { key: 'is', values: ['muted', 'silent'], matches: ({ muted }) => muted } } },
 });
 const tabs = [
     { id: 'launch', title: 'cafe\u{301} 🚀 launch', host: 'github.com', tags: ['ﬁle', 'misc', '۴۲'], pinned: true, muted: true },
@@ -188,7 +187,7 @@ it.each([
         { id: 'apart', title: 'GitHub Open Tracking Issues', host: 'example.com', path: '/all' },
         { id: 'adjacent', title: 'GitHub Issues', host: 'docs.example.com', path: '/guide' },
     ];
-    const rank = SearchMatcher.default.rank({ fields: { title: { value: ({ title }: (typeof pages)[number]) => title, weight: 3 }, host: { value: ({ host }) => host, weight: 2 }, path: { value: ({ path }) => path } }, grammar: Grammar.empty });
+    const rank = SearchMatcher.default.rank({ fields: { title: { value: ({ title }: (typeof pages)[number]) => title, weight: 3 }, host: { value: ({ host }) => host, weight: 2 }, path: { value: ({ path }) => path } }, grammar: {} });
     assert.deepStrictEqual(
         rank(pages, query).map(({ item }) => item.id),
         ids,

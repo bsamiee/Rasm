@@ -7,7 +7,7 @@ import { Specifier } from '@rasm/object-model/specifier';
 import { SearchError } from '@rasm/search/errors';
 import { UxpHost } from '@rasm/uxp/host';
 import type { File } from 'adobe:uxp';
-import { Array, Context, Effect, Option, Path, Predicate, Schema, Struct } from 'effect';
+import { Array, Context, Effect, Path, Predicate, Schema, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -45,7 +45,7 @@ class Illustrator extends Context.Service<Illustrator>()('@rasm/illustrator/appl
     static readonly render = Effect.fnUntraced(function* (target: Specifier, file: File, { resolution = 72, transparency = true, antiAliasing = true }: Partial<ConstructorParameters<(typeof Globals.Type)['ImageCaptureOptions']>[0]> = {}) {
         const { containment, ImageCaptureOptions } = yield* Illustrator;
         const [found, first] = yield* Effect.all([containment.resolve(target), containment.resolve(Specifier.make({ steps: Array.take(target.steps, 1) }))]);
-        const [document, { bounds }] = yield* Effect.mapError(Effect.all([decodeDocument(first), decodeRect(found)]), () => SearchError.of({ subject: 'document, artboard, or page item', query: Option.some(target.path) }));
+        const [document, { bounds }] = yield* Effect.mapError(Effect.all([decodeDocument(first), decodeRect(found)]), SearchError.from({ _tag: 'Missing' }, 'document, artboard, or page item', { query: target.path }));
         yield* Effect.try({ try: () => document.imageCapture(file, bounds, new ImageCaptureOptions({ resolution, transparency, antiAliasing })), catch: ObjectModelError.refused(`imageCapture of ${bounds.join(' ')} to ${file.nativePath}`) });
     });
 

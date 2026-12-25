@@ -12,7 +12,7 @@ import { Upstream } from '@rasm/mcp/client/upstream';
 import { PeerTools } from '@rasm/mcp/protocol/peer-tools';
 import { Specifier } from '@rasm/object-model/specifier';
 import { Peer } from '@rasm/rpc/transport/peer';
-import { SearchError } from '@rasm/search/errors';
+import { lookup } from '@rasm/search/lookup';
 import { UxpPeer } from '@rasm/uxp/peer';
 import { Array, Effect, Function, Layer, Option, Path, Predicate, Schema } from 'effect';
 import { type Rpc, type RpcGroup, RpcSerialization } from 'effect/rpc';
@@ -66,7 +66,7 @@ Cli.run(
                             run: yield* makeScriptRunner(links, identifier),
                         },
                         render: Effect.fnUntraced(function* (row, id) {
-                            const [target, { client }] = yield* Effect.all([decodeSpecifier(id), links.peers.pipe(Effect.flatMap((peers) => SearchError.single(peers.filter(matching(row, UxpPeer.Render)), { subject: `linked plugin of ${row.name} rendering objects`, names: ({ key }) => [key] })))]);
+                            const [target, { client }] = yield* Effect.all([decodeSpecifier(id), links.peers.pipe(Effect.flatMap((peers) => lookup(peers.filter(matching(row, UxpPeer.Render)), { subject: `linked plugin of ${row.name} rendering objects`, names: ({ key }) => [key] })))]);
                             return { image: (yield* client.render({ target })).image, title: target.leaf };
                         }),
                         logs: applications.logs,

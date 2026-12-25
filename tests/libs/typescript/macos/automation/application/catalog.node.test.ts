@@ -119,7 +119,7 @@ describe('ApplicationCatalog.find', () => {
             const { service } = yield* search(rows);
             const error = yield* Effect.flip(service.find(query));
             assertInstanceOf(error, SearchError);
-            assert.deepStrictEqual({ reason: error.reason._tag, query: error.query, candidates: error.candidates }, { reason, query: Option.some(query), candidates });
+            assert.deepStrictEqual({ reason: error.reason._tag, query: error.query, candidates: error.candidates }, { reason, query, candidates });
         }),
     );
 
