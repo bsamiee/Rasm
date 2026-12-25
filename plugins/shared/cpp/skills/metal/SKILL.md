@@ -131,8 +131,10 @@ Threads of different threadgroups exchange memory through `coherent(device)` and
 - `access::read_write` textures take `image.fence()` between one thread's write and its next read of the same texel
 
 Loops and folds end by their own arithmetic whatever their buffers hold, as a command that never ends keeps every window of the Mac from drawing:
-- `min(count, limit)` bounds each count read from memory, as a record at a wrong offset or one nobody wrote holds billions
+- `min(count, limit)` beside the loop bounds each count from a buffer, texture, or function constant, as a record at a wrong offset holds billions
 - `subsat(end, first)` stops at 0, where `end - first` and `count - 1U` wrap near 2³² for an empty or reversed range
+- Limits of nested loops multiply with each other and the thread count, so their product decides each one
+- Loops ending on a state (`while (t < far)`) take a limit as well, as `t += 1` stops moving a `half` at 2¹¹ and a `float` at 2²⁴
 - Endless loops are undefined in MSL, so the compiler can delete one and the bounds checks around it
 
 Metal 4.1 sampler reads limit each offset component to `-8...7`. Add wider displacements to the signed coordinate before calling `read`, as in `image.read(edge, first + int2(tap))`. For a small stencil, fold over static tap offsets and let the sampler extend the edge. Dispatch one thread per destination texel across a destination that has the source dimensions and separate storage.
@@ -249,24 +251,28 @@ Math mode flags (`-fmetal-math-mode`, `MTLCompileOptions.mathMode`) permit these
 
 ## [06]-[LONG_WORK_AND_FAULTS]
 
-Every app and the window server share one GPU, so the display waits behind a long command buffer. macOS ends one after seconds, or sooner while the display waits, but that limit can fail to act and leave the Mac to a restart:
+Every app and the window server share one GPU, so the display waits behind a long command buffer. Metal cancels no committed buffer, macOS can let an endless kernel run on, and killing its process can leave it running until a restart, so limits act before the commit:
 - Split long work over command buffers shorter than a display refresh, as dispatches within one buffer share its time limit
-- Size each buffer from the GPU interval in the last commit's feedback, and cut one heavy dispatch into tiles spread over buffers
+- Submit the smallest unit first, then size each buffer from the GPU interval in the last feedback, under a fixed limit
+- Cut one heavy dispatch into tiles spread over buffers, as a dispatch longer than the display waits fails in a buffer of its own
 - Clamp settings that multiply work (samples, iterations, substeps) where the host builds their record as well as in the shader
+- Copy indirect dispatch counts through a kernel that writes 0 for a grid past its limit, as the GPU runs whatever their buffer holds
 - Bound each CPU wait (`waitUntilSignaledValue:timeoutMS:`) and return an error its caller sees
+- Time the oldest unfinished commit on a dispatch timer and give the device up after 3 seconds, as the window server waits 5
+- Wait for an event on the host and commit after it, as a buffer waiting on one counts as running
 
 `MTL4CommitFeedback.error` reads `MTL4CommandQueueErrorTimeout` for every fault, so walk `underlyingErrors` to the code of domain `IOGPUCommandQueueErrorDomain`:
 
-| [INDEX] | [CODE]   | [FAULT]                                    | [ANSWER]                                      |
-| :-----: | :------- | :----------------------------------------- | :-------------------------------------------- |
-|  [01]   | 2, 3, 14 | Timeout, hang, display kept waiting        | Smaller work, or none until its input changes |
-|  [02]   | 4        | Submissions refused after repeated faults  | GPU work of the process ends                  |
-|  [03]   | 5        | Discarded beside a fault of other work     | Same work submitted again                     |
-|  [04]   | 8        | Out of memory                              | Caches freed, then one smaller attempt        |
-|  [05]   | 11       | Address outside an allocation or residency | Shader withdrawn and logged as a defect       |
+| [INDEX] | [CODE]            | [FAULT]                                                        | [ANSWER]                                      |
+| :-----: | :---------------- | :------------------------------------------------------------- | :-------------------------------------------- |
+|  [01]   | 2, 3, 14          | Timeout, hang, display kept waiting                            | Smaller work, or none until its input changes |
+|  [02]   | 4                 | Submissions refused after repeated faults                      | GPU work of the process ends                  |
+|  [03]   | 5                 | Discarded beside a fault of other work                         | Same work submitted again                     |
+|  [04]   | 8                 | Out of memory                                                  | Caches freed, then one smaller attempt        |
+|  [05]   | 9, 10, 11, 16, 17 | Invalid resource or input, address, protection, or stack fault | Shader withdrawn and logged as a defect       |
 
 - One commit can hold a hang and buffers discarded behind it, so its work is blameless only where every leaf reads 5
-- Refused work still gets its feedback while its queue signals no event, so the CPU signals each event a waiter needs
+- Failed and refused work can leave its events unsignaled, so its feedback stores the error, then the CPU signals each event a waiter needs
 
 ## [07]-[VALIDATION]
 

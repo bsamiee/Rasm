@@ -60,7 +60,7 @@ struct GPU {
     }
 
     func submit(
-        _ buffers: [any MTLBuffer], resident textures: [any MTLTexture] = [], within limit: DispatchTimeInterval = .seconds(10),
+        _ buffers: [any MTLBuffer], resident textures: [any MTLTexture] = [], within limit: DispatchTimeInterval = .seconds(3),
         encode: (any MTL4CommandBuffer, any MTL4ArgumentTable) throws -> Void
     ) async throws {
         let allocator = try #require(device.makeCommandAllocator()), commands = try #require(device.makeCommandBuffer())
@@ -78,7 +78,11 @@ struct GPU {
             defer { commands.endCommandBuffer() }
             try encode(commands, table)
         }
-        let options = MTL4CommitOptions(), overdue = DispatchWorkItem { fatalError("GPU command passed its limit") }
+        let options = MTL4CommitOptions()
+        let overdue = DispatchWorkItem {
+            _ = try? FileDescriptor.standardError.writeAll("GPU command passed its limit\n".utf8)
+            _exit(EXIT_FAILURE)
+        }
         defer { overdue.cancel() }
         DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + limit, execute: overdue)
         let failure = await withCheckedContinuation { finished in
@@ -112,11 +116,13 @@ extension MTLBuffer {
 ```
 
 - Commands that never end keep the whole desktop from drawing, and `.timeLimit` cancels a task and no command, so a dispatch timer ends the run
+- `_exit` runs no destructor and writes no crash report, each of which can wait on the command that hangs
+- Killed runs can leave their command on the GPU until a restart, so loop limits are proven on a CPU build before a case submits their shader
 - Buffers read before commit feedback arrives hold contents from before the dispatch or partial results
 - Feedback errors report a timeout, memory, or revoked access, while loads from a bad address return zero and stores vanish with no error
 - Buffers missing from the residency set can still read correctly, so shader validation alone finds them
 - `makeDefaultLibrary(bundle: .module)` loads the library a package target built, with the flags its product runs
-- Each case opens its own queue and library on its scoped device, so cases run in parallel
+- Cases open their own queue and library on the scoped device and run one at a time, as a long command spends the time limit of every other
 
 ## [03]-[REFERENCE]
 

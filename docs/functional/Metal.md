@@ -91,7 +91,8 @@ static inline auto strongest(const metal::array<float3, 9> window, constant meta
 ```
 
 - Derive static tap indices with `metal::integer_sequence` when the stencil follows one pattern
-- Clamp a count read from a buffer to the limit its fold states, as garbage in one record runs a command until the Mac freezes
+- Clamp a count read from memory to the limit its fold states, as garbage in one record runs a command until the Mac freezes
+- Count steps in `uint` and derive positions from the count, as a `half` or `float` counter stops moving once its spacing passes the step
 - Define the fold over a half-open range with positive stride and an initial accumulator. Keep its traversal at constant stack depth
 - Put termination on the state before the next step. A covered pixel can stop sampling early when the step has no collective operations
 - Tail-position lambdas can consume GPU stack per element, since inlining gives no bound across specializations and instrumentation modes

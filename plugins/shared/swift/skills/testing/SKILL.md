@@ -299,6 +299,7 @@ Exit tests run their body in a child process and judge how it ends, so a precond
 - `observing: [\.standardErrorContent]` fills that field of its result, and an unlisted stream is empty
 - `SWIFT_BACKTRACE=enable=yes` makes each exit test's child write a crash report before it ends, which adds seconds per test
 - Recursion over outside data takes an exit test at a depth past a task's 512 KB stack and one over a cycle, as an overflow ends every other test
+- Exit tests wait for their child with no limit and past cancellation, so a body that can hang starts a dispatch timer calling `_exit`
 - Throwing and optional initializers take ordinary tests, and exit tests cover a caller's broken promise or a process that must survive
 
 ## [09]-[RUNS]

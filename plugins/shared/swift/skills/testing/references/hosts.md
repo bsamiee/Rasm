@@ -132,7 +132,7 @@ Test plans select test targets and cases and configure the test environment. Put
 ```
 
 - Each configuration runs the selected tests under the conditions it varies. Put settings common to all configurations in `defaultOptions`
-- `testTimeoutsEnabled` allows each test 600 seconds until `defaultTestExecutionTimeAllowance` states less, in whole minutes
+- `testTimeoutsEnabled` ends the test process at a test's allowance, 600 seconds until `defaultTestExecutionTimeAllowance` states less
 - `testInteropMode` (`none`, `limited` by default, `complete`, `strict`) decides if XCTest API in a Swift Testing test warns, fails, or traps
 - Pass one-run settings to the test runner with `TEST_RUNNER_<NAME>=<value>` on `xcodebuild`
 - Set `XCUIApplication.launchArguments` or `launchEnvironment` for per-launch app values
