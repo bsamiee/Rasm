@@ -34,11 +34,11 @@ class Ui extends Context.Service<Ui>()('@rasm/claude-mods/session/ui', {
             (write) => Semaphore.withPermit(bandLock, Effect.uninterruptible(write)),
         );
         yield* Effect.addFinalizer(() => Effect.flatMap(Ref.get(state.bands), (groups) => Effect.forEach(Record.keys(groups), (group) => Effect.ignore(writeBand(group, {}), { log: 'Warn', message: 'band not cleared' }), { discard: true })));
-        const paint = (box: PromptBox, decorate: (box: PromptBox) => PromptDecoration[], repaints: number): Effect.Effect<PromptPainted, ModError> =>
+        const raster = (box: PromptBox, decorate: (box: PromptBox) => PromptDecoration[], repaints: number): Effect.Effect<PromptPainted, ModError> =>
             Effect.filterOrElse(
                 engine.prompt.paint({ text: box.text, decorations: decorate(box) }),
                 (painted) => painted.isPainted || painted.text === box.text || repaints === 0,
-                (painted) => paint(painted, decorate, repaints - 1),
+                (painted) => raster(painted, decorate, repaints - 1),
             );
         const openShown = Effect.fnUntraced(function* (pane: PaneOpenArgs, reveal: Omit<UiScrollArgs, 'in'>) {
             const [placed, draws] = yield* Effect.all([engine.ui.panes(), PubSub.subscribe(state.drawnPanes)]);
@@ -102,7 +102,7 @@ class Ui extends Context.Service<Ui>()('@rasm/claude-mods/session/ui', {
                     );
                 },
             },
-            paintDraft: (decorate: (box: PromptBox) => PromptDecoration[], { repaints = 8 }: { readonly repaints?: number } = {}) => Effect.flatMap(engine.prompt.read(), (box) => paint(box, decorate, repaints)),
+            paintDraft: (decorate: (box: PromptBox) => PromptDecoration[], { repaints = 8 }: { readonly repaints?: number } = {}) => Effect.flatMap(engine.prompt.read(), (box) => raster(box, decorate, repaints)),
         };
     }),
 }) {
