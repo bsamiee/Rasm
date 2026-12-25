@@ -48,6 +48,13 @@ private struct GrownColor: BitwiseCopyable {
         #expect(ShaderBundle.refusal(of: names, for: shaderInterfaceDigest ^ 1) != nil)
     }
 
+    @Test func aFunctionIsUnusedUntilAPipelineIsMadeOfIt() async throws {
+        let library = try PipelineLibrary(device: GPU.current.device)
+        #expect(library.unusedFunctionNames.contains("signal_color"))
+        _ = try await library.computePipeline(functionName: "signal_color")
+        #expect(!library.unusedFunctionNames.contains("signal_color"))
+    }
+
     @Test func scratchArenaAlignsNonPowerOfTwoGrowsAndResetsWithoutShrinking() throws {
         let device = try GPU.current.device
         var arena = ScratchArena(device: device, initialCapacity: 4_096)

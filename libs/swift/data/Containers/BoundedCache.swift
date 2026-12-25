@@ -25,6 +25,7 @@ public struct BoundedCache<Key: Hashable, Value> {
 
     public var count: Int { indices.count }
     public var isEmpty: Bool { indices.isEmpty }
+    public var keys: [Key] { entries.map(\.key) }
     public var totalCost: Int { Int(clamping: cost) }
 
     // --- [LOOKUPS]

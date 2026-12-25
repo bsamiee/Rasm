@@ -206,6 +206,8 @@ struct PipelineCache<Key: Hashable & Sendable, Value: Sendable>: ~Copyable, Send
 
     init(limit: Int? = nil) { entries = Mutex(BoundedCache(capacity: limit)) }
 
+    var keys: [Key] { entries.withLock { $0.keys } }
+
     func value(for key: Key, start: () -> Task<Result<Value, RenderingError>, Never>) async throws(RenderingError) -> Value {
         let entry = entries.withLock { cache in
             switch cache[key] {
@@ -322,6 +324,12 @@ public actor PipelineLibrary {
         case let refusal?: throw .unmet(refusal)
         case nil: return library
         }
+    }
+
+    package nonisolated var unusedFunctionNames: Set<String> {
+        let computed = computeCache.keys.flatMap { [$0.functionName] + $0.linkage.functions }
+        let rendered = renderCache.keys.flatMap { [$0.vertexFunction, $0.fragmentFunction] }
+        return functionNames.subtracting(computed).subtracting(rendered)
     }
 
     // --- [ARCHIVES]
