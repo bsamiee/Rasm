@@ -29,20 +29,7 @@ final class MetalFXResources: Sendable {
 
     private static let defaultSpatialCacheCapacity = 8
 
-    private let compiler = Mutex<(any MTL4Compiler)?>(nil)
     private let spatialScalers = Mutex(BoundedCache<SpatialKey, any MTL4FXSpatialScaler>(capacity: defaultSpatialCacheCapacity))
-
-    func compiler(for device: any MTLDevice) throws(RenderingError) -> any MTL4Compiler {
-        try compiler.withLock { compiler throws(RenderingError) in
-            switch compiler {
-            case let cached?: return cached
-            case nil:
-                let created = try RenderingError.bridging(as: { error in .creationFailed(.compiler, error) }) { try device.makeCompiler(descriptor: MTL4CompilerDescriptor()) }
-                compiler = created
-                return created
-            }
-        }
-    }
 
     func spatial(source: any MTLTexture, target: any MTLTexture, mode: MTLFXSpatialScalerColorProcessingMode, device: any MTLDevice) throws(RenderingError) -> any MTL4FXSpatialScaler {
         let layout = ScalingLayout(input: source, output: target)
@@ -63,7 +50,7 @@ final class MetalFXResources: Sendable {
                 descriptor.outputWidth = layout.output.x
                 descriptor.outputHeight = layout.output.y
                 descriptor.colorProcessingMode = mode
-                return switch descriptor.makeSpatialScaler(device: device, compiler: try compiler(for: device)) {
+                return switch descriptor.makeSpatialScaler(device: device, compiler: try device.sharedCompiler()) {
                 case let scaler?: scaler
                 case nil: throw .unavailable(.spatialScaler)
                 }
@@ -100,8 +87,8 @@ private final class EffectHistory<Configuration: Equatable & Sendable, Effect: S
     func reset() { state.withLock { $0 = State() } }
 
     func encode(
-        _ configuration: Configuration, at time: Double, after previousTime: Double?, depthReversed: Bool, into graph: inout PassGraph,
-        make: (any MTL4Compiler) throws(RenderingError) -> Effect, _ encode: (Effect, Bool, inout PassGraph) throws(RenderingError) -> Void
+        _ configuration: Configuration, at time: Double, after previousTime: Double?, depthReversed: Bool, into graph: inout PassGraph, make: (any MTL4Compiler) throws(RenderingError) -> Effect,
+        _ encode: (Effect, Bool, inout PassGraph) throws(RenderingError) -> Void
     ) throws(RenderingError) {
         let identity = ObjectIdentifier(self)
         let history = graph.history
@@ -121,7 +108,7 @@ private final class EffectHistory<Configuration: Equatable & Sendable, Effect: S
             let effect: Effect =
                 switch previous {
                 case let previous?: previous.effect
-                case nil: try make(history.metalFX.compiler(for: device))
+                case nil: try make(device.sharedCompiler())
                 }
             let submission = Submission(configuration, revision: revision, time: time, depthReversed: depthReversed, effect: effect)
             state.recording = submission
@@ -247,8 +234,9 @@ public final class TemporalUpscaler: Sendable {
             return lower...upper
         }
         let configuration = Configuration(
-            layout: layout, depth: frame.depth.pixelFormat, motion: frame.motion.pixelFormat, reactiveMask: frame.reactiveMask?.pixelFormat, automaticExposure: frame.exposure.map { $0.texture == nil } ?? false,
-            jitteredMotion: frame.motionIncludesJitter, outputResolutionMotion: motionAtOutputResolution, dynamicScale: dynamicScale)
+            layout: layout, depth: frame.depth.pixelFormat, motion: frame.motion.pixelFormat, reactiveMask: frame.reactiveMask?.pixelFormat,
+            automaticExposure: frame.exposure.map { $0.texture == nil } ?? false, jitteredMotion: frame.motionIncludesJitter, outputResolutionMotion: motionAtOutputResolution,
+            dynamicScale: dynamicScale)
         try history.encode(
             configuration, at: frame.time, after: frame.previousTime, depthReversed: frame.depthReversed, into: &graph,
             make: { compiler throws(RenderingError) in try Self.makeScaler(configuration, device: device, compiler: compiler) }
@@ -392,9 +380,7 @@ public final class TemporalDenoiser: Sendable {
         scaler.outputTexture = frame?.output
     }
 
-    private static func makeScaler(
-        for frame: Frame, _ configuration: Configuration, device: any MTLDevice, compiler: any MTL4Compiler
-    ) throws(RenderingError) -> any MTL4FXTemporalDenoisedScaler {
+    private static func makeScaler(for frame: Frame, _ configuration: Configuration, device: any MTLDevice, compiler: any MTL4Compiler) throws(RenderingError) -> any MTL4FXTemporalDenoisedScaler {
         let descriptor = MTLFXTemporalDenoisedScalerDescriptor()
         let layout = configuration.layout
         descriptor.colorTextureFormat = layout.inputFormat

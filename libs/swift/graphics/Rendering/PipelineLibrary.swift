@@ -113,7 +113,6 @@ public actor PipelineLibrary {
     public nonisolated let library: any MTLLibrary
     private nonisolated let functionNames: Set<String>
     private nonisolated let compiler: any MTL4Compiler
-    private nonisolated let archivingCompiler: (any MTL4Compiler)?
     private let serializer: (any MTL4PipelineDataSetSerializer)?
     private nonisolated let lookupArchives: Mutex<[any MTL4Archive]>
     private nonisolated let computeCache = PipelineCache<ComputeRequest, any MTLComputePipelineState>()
@@ -137,10 +136,6 @@ public actor PipelineLibrary {
         case let refusal?: throw .unmet(refusal)
         case nil: ()
         }
-        let compilerDescriptor = MTL4CompilerDescriptor()
-        compilerDescriptor.label = "MetalPipeline.Compiler"
-        let compilerFailure: (NSError) -> RenderingError = { error in .creationFailed(.compiler, error) }
-        let compiler = try RenderingError.bridging(as: compilerFailure) { try device.makeCompiler(descriptor: compilerDescriptor) }
         let archiveConfiguration: MTL4PipelineDataSetSerializerConfiguration? = capture.isEmpty ? nil : capture
         let archiveFailure: (NSError) -> RenderingError = { error in .creationFailed(.pipelineArchive, error) }
         let archivePair: (compiler: any MTL4Compiler, serializer: any MTL4PipelineDataSetSerializer)? = try archiveConfiguration.map { configuration throws(RenderingError) in
@@ -157,8 +152,11 @@ public actor PipelineLibrary {
         self.device = device
         self.library = library
         self.functionNames = functionNames
-        self.compiler = compiler
-        self.archivingCompiler = archivePair?.compiler
+        self.compiler =
+            switch archivePair {
+            case let archive?: archive.compiler
+            case nil: try device.sharedCompiler()
+            }
         self.serializer = archivePair?.serializer
         self.lookupArchives = Mutex(lookupArchives)
     }
@@ -258,9 +256,8 @@ public actor PipelineLibrary {
         }
         pipelineDescriptor.supportIndirectCommandBuffers = supportIndirectCommandBuffers ? .enabled : .disabled
         pipelineDescriptor.options = MTL4PipelineOptions(reflection: reflection)
-        let activeCompiler = archivingCompiler ?? compiler
         let taskOptions = Self.makeTaskOptions(archives: lookupArchives.withLock { $0 })
-        return try await Self.compileCompute(compiler: activeCompiler, descriptor: pipelineDescriptor, taskOptions: taskOptions, label: resolvedLabel)
+        return try await Self.compileCompute(compiler: compiler, descriptor: pipelineDescriptor, taskOptions: taskOptions, label: resolvedLabel)
     }
 
     public func makeTimestampPrimer() async throws(RenderingError) -> TimestampPrimer {
@@ -269,7 +266,7 @@ public actor PipelineLibrary {
     }
 
     private nonisolated func compile(_ request: ComputeRequest) async throws(RenderingError) -> any MTLComputePipelineState {
-        let compiler = request.function == TimestampPrimer.functionName ? compiler : (archivingCompiler ?? compiler)
+        let compiler = try request.function == TimestampPrimer.functionName ? device.sharedCompiler() : compiler
         let archives = lookupArchives.withLock { $0 }
         let descriptor = Self.makeDescriptor(request, library: library)
         let dynamicLinking: MTL4PipelineStageDynamicLinkingDescriptor?
@@ -359,11 +356,10 @@ public actor PipelineLibrary {
     }
 
     private nonisolated func compile(_ request: RenderRequest) async throws(RenderingError) -> any MTLRenderPipelineState {
-        try await Self.compileRender(Self.makeDescriptor(request, library: library), label: request.label, compiler: archivingCompiler ?? compiler, archives: lookupArchives.withLock { $0 })
+        try await Self.compileRender(Self.makeDescriptor(request, library: library), label: request.label, compiler: compiler, archives: lookupArchives.withLock { $0 })
     }
 
     private nonisolated func specialize(_ base: any MTLRenderPipelineState, to request: RenderRequest) async throws(RenderingError) -> any MTLRenderPipelineState {
-        let compiler = archivingCompiler ?? compiler
         let descriptor = Self.makeDescriptor(request, library: library)
         do {
             return switch compiler.pipelineDataSetSerializer {
@@ -380,7 +376,7 @@ public actor PipelineLibrary {
         let options = descriptor.options ?? MTL4PipelineOptions(reflection: [])
         options.shaderReflection.formUnion(reflection)
         descriptor.options = options
-        return try await Self.compileRender(descriptor, label: label, compiler: archivingCompiler ?? compiler, archives: lookupArchives.withLock { $0 })
+        return try await Self.compileRender(descriptor, label: label, compiler: compiler, archives: lookupArchives.withLock { $0 })
     }
 
     private nonisolated static func makeDescriptor(_ request: RenderRequest, library: any MTLLibrary) -> sending MTL4PipelineDescriptor {
@@ -455,8 +451,7 @@ public actor PipelineLibrary {
     ) async throws(RenderingError) -> any MTL4MachineLearningPipelineState {
         try validateFunctionNames(CollectionOfOne(functionName))
         let key = MachineLearningPipelineKey(functionName: functionName, inputDimensions: inputDimensions, reflectionRawValue: reflection.rawValue)
-        let activeCompiler = archivingCompiler ?? compiler
-        return try await mlCache.value(for: key) { [library] () async throws(RenderingError) in try await Self.compileMachineLearningPipeline(key, library: library, compiler: activeCompiler) }
+        return try await mlCache.value(for: key) { [library, compiler] () async throws(RenderingError) in try await Self.compileMachineLearningPipeline(key, library: library, compiler: compiler) }
     }
 
     private nonisolated static func compileMachineLearningPipeline(

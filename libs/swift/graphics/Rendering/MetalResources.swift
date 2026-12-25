@@ -1,5 +1,29 @@
+internal import Foundation
 internal import ImagingLayout
 @unsafe @preconcurrency public import Metal
+internal import Synchronization
+
+// --- [COMPILERS] -----------------------------------------------------------------------
+
+private let compilers = Mutex<[ObjectIdentifier: any MTL4Compiler]>([:])
+
+extension MTLDevice {
+    func sharedCompiler() throws(RenderingError) -> any MTL4Compiler {
+        try compilers.withLock { compilers throws(RenderingError) in
+            let key = ObjectIdentifier(self)
+            switch compilers[key] {
+            case let compiler?: return compiler
+            case nil:
+                let descriptor = MTL4CompilerDescriptor()
+                descriptor.label = "Rendering.Compiler"
+                let refusal: (NSError) -> RenderingError = { error in .creationFailed(.compiler, error) }
+                let compiler = try RenderingError.bridging(as: refusal) { try makeCompiler(descriptor: descriptor) }
+                compilers[key] = compiler
+                return compiler
+            }
+        }
+    }
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
