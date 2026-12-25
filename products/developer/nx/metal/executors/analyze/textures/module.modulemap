@@ -1,0 +1,4 @@
+module textures {
+    header "textures.h"
+    export *
+}

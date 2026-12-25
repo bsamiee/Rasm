@@ -1,5 +1,6 @@
 using Darkroom.Interface.Cameras;
 using System.Drawing;
+using System.Linq.Expressions;
 using Darkroom.Interface.Picture;
 using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
@@ -12,6 +13,7 @@ using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Input;
+using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Viewport.Cameras;
@@ -26,6 +28,7 @@ using Rasm.Skia.Editing;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Styling;
 using Rhino;
+using Rhino.Render;
 
 namespace Darkroom.Interface.Views;
 
@@ -84,7 +87,12 @@ internal static class ViewRows {
                             return Changed(room.Document, held.Id, DarkroomWords.Write(LocalText.Culture, "Undo.View.Size", ("view", held.Label), ("size", SizeOf(size))),
                                 current => current with { Size = size });
                         }))),
-                Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Clay"), held => ClayFor(room, held)),
+                Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Clay"), held => Asked(room, held, "Views.Clay", static item => item.Clay, new Clay())),
+                Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Quality"), held => RenderQuality.Of(room.Document)
+                    .Bind(quality => Asked(room, held, "Views.Quality", static item => item.Quality, quality))),
+                Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Environment"), held => EnvironmentFor(room, held)),
+                Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Sun"), held => SunSite.MomentOf(room.Document)
+                    .Bind(moment => Asked(room, held, "Views.Sun", static item => item.Sun, moment))),
                 Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Overscan"), held => Asked(room, held, Row.Of(static (QueuedRender item) => item.Overscan),
                     static _ => DarkroomWords.Write(LocalText.Culture, "Views.Overscan"))),
                 Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Series"), held => held.Series.Map(series => series.Moves ? CameraMotion.Timed(room, held, series)
@@ -154,15 +162,27 @@ internal static class ViewRows {
             next => Changed(room.Document, entry.Id, commit(next), current => field.Member.Read(next)
                 .ToFin(Fault.Of(DarkroomReason.Missing, field.Member.Name)).Bind(value => field.Member.Written(current, value))));
 
-    private static IO<Unit> ClayFor(DarkroomState room, QueuedRender entry)
-        => DarkroomPanel.Asked(room.Document, new Question<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Clay"), entry,
-               new Group<QueuedRender>([
-                   new Field<QueuedRender, bool>(Property.Of(static (QueuedRender held) => held.Clay)
-                       .Mapped(static clay => clay.IsSome, enabled => Conversions.Present(enabled, entry.Clay.IfNone(static () => new Clay())))),
-                   .. Group.Derived<Clay>().Map(static fields => fields.Under<QueuedRender>(
-                       static held => held.Clay, static (held, clay) => held with { Clay = Some(clay) }))])) {
+    private static IO<Unit> Asked<T>(DarkroomState room, QueuedRender entry, string key, Expression<Func<QueuedRender, Option<T>>> part, T initial) where T : notnull {
+        string title = DarkroomWords.Write(LocalText.Culture, key);
+        Property<QueuedRender, Option<T>> member = Property.Of(part);
+        return DarkroomPanel.Asked(room.Document, new Question<QueuedRender>(title, entry, new Group<QueuedRender>([
+            new Field<QueuedRender, bool>(member.Mapped(static held => held.IsSome,
+                enabled => Conversions.Present(enabled, member.Read(entry).Flatten().IfNone(initial)))),
+            .. Group.Derived<T>().Map(fields => fields.Under<QueuedRender>(
+                held => member.Read(held).Flatten(), (held, value) => member.Written(held, Some(value))))])) {
             Accept = Some(DarkroomWords.Write(LocalText.Culture, "Views.Apply")),
-        }, next => Changed(room.Document, entry.Id, DarkroomWords.Write(LocalText.Culture, "Views.Clay"), current => current with { Clay = next.Clay }));
+        }, next => Changed(room.Document, entry.Id, title, current => member.Written(current, member.Read(next).Flatten())));
+    }
+
+    private static IO<Unit> EnvironmentFor(DarkroomState room, QueuedRender entry)
+        => from held in Contents.Rows(room.Document, RenderContentKind.Environment)
+           let names = toHashMap(held.Map(static content => (content.Id, content.Name)))
+           from chosen in Chosen(room, "Views.Environment", entry.Environment, [None, .. held.Map(static content => Some(content.Id))],
+               id => new Item<Option<Guid>>(id.Match(
+                   Some: key => names.Find(key).IfNone(static () => DarkroomWords.Write(LocalText.Culture, "Views.UnavailableEnvironment")),
+                   None: static () => DarkroomWords.Write(LocalText.Culture, "Views.DocumentEnvironment"))),
+               id => Changed(room.Document, entry.Id, DarkroomWords.Write(LocalText.Culture, "Views.Environment"), current => current with { Environment = id }))
+           select chosen;
 
     private static IO<Unit> Renamed(DarkroomState room, QueuedRender entry, Edit<string> edit)
         => when(edit.Phase == EditPhase.Commit, IO.lift(edit.From(Some(entry.Label)).Map(static name => name.Trim()))

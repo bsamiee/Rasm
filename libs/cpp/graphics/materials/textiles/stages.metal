@@ -1,4 +1,5 @@
 #include "graphics/materials/program.h"
+#include "graphics/materials/textiles/embroidery.h"
 #include "graphics/materials/textiles/finishing.h"
 #include "graphics/materials/textiles/knit.h"
 #include "graphics/materials/textiles/pile.h"
@@ -7,6 +8,7 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
+MATERIAL_STAGE(material_embroidery);
 MATERIAL_STAGE(material_folds);
 MATERIAL_STAGE(material_hairs);
 MATERIAL_STAGE(material_knit);

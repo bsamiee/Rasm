@@ -11,8 +11,6 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Restoration {
-    private static readonly PixelExtent s_profile = PixelExtent.Validated(1, 1).ThrowIfFail();
-    private static readonly PixelExtent s_deviations = PixelExtent.Validated(2, 1).ThrowIfFail();
     private static readonly MTLSize s_cells = new(32, 32, 1);
 
     // --- [EXTREMA]
@@ -31,10 +29,10 @@ internal static class Restoration {
         => lines switch {
             [] => target.Scope.Copy(target.Source, target.Destination, target.Extent),
             [var only] => Extreme(target, only),
-            [var first, .. var rest] => (
+            [var first, ..] => (
                 from held in target.Scratch
                 from encoded in Extreme(target with { Destination = held }, first)
-                from finished in Extremes(target with { Source = held }, rest)
+                from finished in Extremes(target with { Source = held }, lines.Tail)
                 select finished).Bracket(),
         };
 
@@ -67,12 +65,12 @@ internal static class Restoration {
                 select restored).Bracket();
 
         IO<MPSImage> Measured()
-            => from profile in target.Scope.Scratch(s_profile)
+            => from profile in target.Scope.Scratch(Statistics.Texel)
                from measured in target.Scope.Dispatch(cells.Called("noise_measurement", 576L) with { GroupLimit = Some(s_cells) }, profile, [target.Source])
                select (MPSImage)profile;
 
         IO<MPSImage> Level(MPSImage noisy, PixelExtent extent, int levels)
-            => from deviations in target.Scope.Scratch(s_deviations, 1)
+            => from deviations in target.Scope.Scratch(Statistics.Bounds, 1)
                from measured in target.Scope.Dispatch(cells.Called("noise_deviations", 576L) with { GroupLimit = Some(s_cells), Block = (2, 1) }, deviations, [noisy])
                from filtered in target.Scope.Scratch(extent)
                from smoothed in target.Scope.Dispatch(record.Called("noise_filtered", 49L), filtered, [noisy, deviations])
@@ -141,7 +139,7 @@ internal static class Restoration {
                     from back in target.Scope.Scratch(extent)
                     from estimated in target.Scope.Dispatch(KernelPrograms.Kernel(filter.Parameters(sweep.Refined.Flag), 14L), front,
                         [target.Source, matte, held.Front, held.Back], additionalDestinations: [back])
-                    from freed in IO.lift(() => (Freed(held.Front), Freed(held.Back)))
+                    from freed in IO.lift(() => sweep.Refined ? (Freed(held.Front), Freed(held.Back)) : (unit, unit))
                     select (Front: (MPSImage)front, Back: (MPSImage)back))
                 from matted in target.Scope.Dispatch("foreground_matted", target.Destination, [solved.Front, matte])
                 select matted).Bracket();

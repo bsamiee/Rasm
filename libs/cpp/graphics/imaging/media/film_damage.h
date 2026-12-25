@@ -128,7 +128,7 @@ struct Film_mark {
 
     template <typename Point>
     auto noise(const Point at, const float scale, const uint stream) const -> float {
-        return gradient_noise(Noise_point(at / scale), branch(key, stream));
+        return gradient_noise(at / scale, branch(key, stream));
     }
 
     template <typename Point>
@@ -255,7 +255,7 @@ struct Film_strip {
     auto scattered(const Film_marks kind, const float2 point, const float blur) const -> Film_wear {
         constexpr float square_centimeter = 1.0E+8F;
         constexpr float largest = 2.5F;
-        constexpr uint most = 64U;
+        constexpr uint most = 128U;
         constexpr uint neighbors = 3U;
         const uint field = seeded(kind.seed);
         const float turned = kind.shape == film_mark_code_stroke ? metal::sin(metal::min(metal::abs(kind.angle) + largest * kind.angle_spread + 0.5F * kind.curl, M_PI_2_F)) : 1.0F;
@@ -278,7 +278,7 @@ struct Film_strip {
             const float2 apart = place - (float2(corner) + where.xy) * cell;
             const auto gathered = [&] {
                 const float2 along = float2((float(corner.x) + where.x) * cell.x, (float(corner.y + row) + where.y) * cell.y) / kind.burst;
-                const float level = normal_survival(-3.0F * gradient_noise(Noise_point(along), branch(field, 1U)));
+                const float level = normal_survival(-3.0F * gradient_noise(along, branch(field, 1U)));
                 return kind.gathering == 0.0F || where.w * (1.0F - kind.gathering) < 4.0F * (level - kind.gathering);
             };
             const bool present = where.z * float(places) < expected && metal::all(metal::abs(apart) < reach);
@@ -312,22 +312,21 @@ static inline auto damaged(const float4 dyes, const uint2 at, const Film_damage 
     const float2 point = shading::sample_position(at + uint2(film.origin.x, film.origin.y)) * film.format.pixel - 0.5F * float2(film.frame);
     const Film_strip strip{film, point};
     const Film_wear worn = fold(Steps<most>(film.populations), Film_wear{0.0F, 0.0F}, [&](const uint index, const Film_wear held) { return held + strip(marks[index]); });
-    const auto uneven = [&] { return 2.0F * film.unevenness * gradient_noise(Noise_point((point + float2(0.0F, float(film.index) * film.pitch)) / film.unevenness_size), seeded(film.seed)); };
+    const auto uneven = [&] { return 2.0F * film.unevenness * gradient_noise((point + float2(0.0F, float(film.index) * film.pitch)) / film.unevenness_size, seeded(film.seed)); };
     const float developed = film.unevenness > 0.0F ? 1.0F + uneven() : 1.0F;
     return float4(dyes.rgb * layers_kept(depths, worn.depth) * (1.0F - float3(film.fading)) * developed, dyes.a + worn.density);
 }
 
 template <typename Marks>
 static inline auto damaged(const float4 color, const uint2 at, const Picture_damage picture, const Marks marks) -> float4 {
-    const constant Film_layer* const layers = film_stock(picture.stock, nullptr)->layers;
     const float4 dyes(metal::max(-metal::log10(metal::max(unpremultiply_translucent(color).rgb, FLT_MIN)), 0.0F), 0.0F);
-    const float4 left = damaged(dyes, at, picture.damage, marks, layered([&](const int layer) { return layers[layer].depth; }));
+    const float4 left = damaged(dyes, at, picture.damage, marks, Film_curve{film_stock(picture.stock, nullptr), {}}.depths());
     return float4(color.a * metal::exp10(-left.rgb - left.a), color.a);
 }
 
 static inline auto flicker(const float4 color, const Flicker_gain parameters) -> float4 {
     const uint field = seeded(parameters.seed);
-    const float stops = parameters.depth * fbm(Noise_point(parameters.position + unit_draws(int4(0), field).x), parameters.octaves, field);
+    const float stops = parameters.depth * fbm(parameters.position + unit_draws(int4(0), field).x, parameters.octaves, field);
     return float4(color.rgb * metal::exp2(stops), color.a);
 }
 #endif

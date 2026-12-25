@@ -3,6 +3,7 @@
 from collections.abc import Iterable, Mapping
 from contextlib import ExitStack
 from enum import Enum
+from functools import partial
 import inspect
 from typing import get_args, override, Self, TypeAliasType
 
@@ -11,13 +12,14 @@ from expression import Option, option
 import msgspec
 
 from rasm.datablocks.rna.enums import titled
-from rasm.datablocks.rna.paths import RnaPath, Struct
+from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
-from rasm.datablocks.rna.writes import differing, written
-from rasm.nodes.interfaces.collections import Item
+from rasm.datablocks.rna.writes import differing
+from rasm.nodes.interfaces.collections import Item, NodeItems
 from rasm.nodes.interfaces.sockets import socket_at
 from rasm.nodes.interfaces.zones import VariableItems, ZoneSection
-from rasm.records.faults import Outcome
+from rasm.nodes.trees.writes import written_member
+from rasm.records.faults import combined, Outcome, typed
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -67,31 +69,33 @@ class MenuItems(VariableItems, frozen=True, kw_only=True):
 
     @property
     @override
-    def declared(self) -> tuple[tuple[ZoneSection, tuple[MenuItem, ...]], ...]:
+    def sections(self) -> tuple[tuple[ZoneSection, tuple[MenuItem, ...]], ...]:
         return ((ZoneSection.MENU, self.items),)
 
-    def _menu(self, live: bpy.types.Node, /) -> Outcome[tuple[Struct, Value]]:
+    def _choice(self, live: bpy.types.Node, namespace: str, /) -> Outcome[tuple[bpy.types.NodeSocketMenu, Value]]:
         """Reads the menu socket beside the native item name it should hold."""
 
-        def chosen(menu: bpy.types.NodeSocket) -> tuple[Struct, Value]:
-            names = tuple(entry.name for entry in getattr(live, ZoneSection.MENU.value))
-            held = getattr(menu, "default_value", None)
+        def named(menu: bpy.types.NodeSocketMenu, collections: tuple[tuple[NodeItems, tuple[Item, ...]], ...], /) -> tuple[bpy.types.NodeSocketMenu, Value]:
+            names = tuple(name for native, _ in collections for name in native.names)
             match self.selected:
                 case None:
-                    return menu, held if held in names else next(iter(names), held)
-                case item:
-                    return menu, dict(zip(self.items, names)).get(item, item.name)
+                    return menu, menu.default_value if menu.default_value in names else next(iter(names), menu.default_value)
+                case MenuItem(name=name):
+                    return menu, {item.name: native for native, item in zip(names, self.items)}.get(name, name)
 
-        return socket_at(live.inputs, "Menu").map(chosen)
+        return combined(named, socket_at(live.inputs, "Menu").bind(partial(typed, bpy.types.NodeSocketMenu, live)), self.collections(live, namespace))
 
     @override
     def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:
         entries = super().holds(live, namespace)
-        return entries if self.selected is None else entries.bind(lambda held: self._menu(live).map(lambda pair: held and not differing(pair[0], {("default_value",): pair[1]})))
+        return entries if self.selected is None else combined(lambda held, choice: held and not differing(choice[0], {("default_value",): choice[1]}), entries, self._choice(live, namespace))
 
     @override
     def apply(self, live: bpy.types.Node, namespace: str, scope: Option[ExitStack], rollback: ExitStack, /) -> Outcome[None]:
-        return super().apply(live, namespace, scope, rollback).bind(lambda _: self._menu(live)).bind(lambda pair: written(pair[0], ("default_value",), pair[1])).map(lambda _: None)
+        def chosen(choice: tuple[bpy.types.NodeSocketMenu, Value], /) -> Outcome[bool]:
+            return written_member(rollback, partial(socket_at, live.inputs, "Menu"), ("default_value",), choice[1])
+
+        return super().apply(live, namespace, scope, rollback).bind(lambda _: self._choice(live, namespace)).bind(chosen).map(lambda _: None)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

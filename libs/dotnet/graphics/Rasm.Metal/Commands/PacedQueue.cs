@@ -14,6 +14,8 @@ public sealed record GpuPace {
 
     public static GpuPace Unrested { get; } = new(Default.Slice, 1d);
 
+    public static NodaTime.Duration Longest { get; } = NodaTime.Duration.FromMilliseconds(100);
+
     public NodaTime.Duration Slice { get; }
 
     public double Share { get; }
@@ -21,7 +23,7 @@ public sealed record GpuPace {
     private GpuPace(NodaTime.Duration slice, double share) => (Slice, Share) = (slice, share);
 
     public static Fin<GpuPace> Validated(NodaTime.Duration slice, double share)
-        => Fault.Unless(slice > NodaTime.Duration.Zero && share is > 0d and <= 1d, ImagingReason.Range, (slice, share)).Map(_ => new GpuPace(slice, share));
+        => Fault.Unless(slice > NodaTime.Duration.Zero && slice <= Longest && share is > 0d and <= 1d, ImagingReason.Range, (slice, share)).Map(_ => new GpuPace(slice, share));
 
     internal NodaTime.Duration Rest(NodaTime.Duration ran) => ran * (1d / Share - 1d);
 }

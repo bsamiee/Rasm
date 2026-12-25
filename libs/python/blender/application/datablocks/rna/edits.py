@@ -6,10 +6,10 @@ from contextlib import ExitStack
 from expression import Error, identity, Ok
 
 from rasm.datablocks.errors import HostReason
-from rasm.datablocks.rna.paths import rna, rna_definition, RnaPath, Struct
+from rasm.datablocks.rna.paths import rna_definition, RnaPath, Struct
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.assignments import Applied, applied_tree, owned_tree, updated_curve, written_members
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -30,7 +30,7 @@ def assigned(root: Struct, members: Mapping[RnaPath, Value | Struct]) -> Outcome
         return Ok(None)
     try:
         written = flat() if all(len(path) == 1 and isinstance(path[0], str) for path in members) else applied_tree(root, owned_tree(members), identity)
-        return accumulated((written.outcome, *(Error(Fault.of(Reason.ABSENT, root, member=rna(path))) for path in written.skipped))).map(lambda _: None)
+        return written.required(root)
     except ReferenceError as error:
         return Error(Fault.of(HostReason.REFUSED, root, error))
 

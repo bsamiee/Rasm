@@ -12,67 +12,85 @@
 struct Drape_point {
     float2 place;
     float2 tangent;
-    float width;
 };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [FOLDS]
-
 struct Meander {
+    float share;
     float amplitude;
+    float4 waves;
 
     static auto gathered(const float share) -> Meander {
         const float start = 2.0F * metal::sqrt(2.0F * metal::max(1.0F - metal::sqrt(metal::min(share, 1.0F)), 0.0F));
-        return {fold(Steps<2U>(), start, [&](const uint, const float held) { return held + safe_div(bessel(0U, held) - share, bessel(1U, held)); })};
+        const float amplitude = fold(Steps<2U>(), start, [&](const uint, const float held) { return held + safe_div(bessel(0U, held) - share, bessel(1U, held)); });
+        return {share, amplitude, M_1_PI_F * float4(bessel(1U, amplitude), bessel(2U, amplitude), bessel(3U, amplitude), bessel(4U, amplitude)) / float4(1.0F, 2.0F, 3.0F, 4.0F)};
     }
 
+    auto crest() const -> float { return 2.0F * (waves.x + waves.z); }
+
     auto operator()(const float along) const -> Drape_point {
-        const float phase = math_tau * along;
-        const auto wave = [&](const uint order, const float shape) { return bessel(order, amplitude) * shape / float(order); };
-        const float across = bessel(0U, amplitude) * along + M_1_PI_F * (wave(2U, metal::sin(2.0F * phase)) + wave(4U, metal::sin(4.0F * phase)));
-        const float height = M_1_PI_F * (wave(1U, 1.0F - metal::cos(phase)) + wave(3U, 1.0F - metal::cos(3.0F * phase)));
-        return {float2(across, height), bearing(amplitude * metal::sin(phase)), 1.0F};
+        const float2 phase = bearing(math_tau * along);
+        const float2 twice(2.0F * phase.x * phase.x - 1.0F, 2.0F * phase.x * phase.y);
+        const float across = share * along + waves.y * twice.y + 2.0F * waves.w * twice.x * twice.y;
+        return {float2(across, waves.x * (1.0F - phase.x) + waves.z * (1.0F - phase.x * (2.0F * twice.x - 1.0F))), bearing(amplitude * phase.y)};
+    }
+};
+
+struct Pleat {
+    float2 low;
+    float2 size;
+    Meander curve;
+
+    auto operator()(const float along) const -> Drape_point {
+        const Drape_point point = curve(along);
+        return {float2(low.y, 0.0F) + point.place * size.x, point.tangent};
     }
 };
 
 struct Drape {
     float folds;
-    float irregularity;
+    float2 unevenness;
     float share;
     float start;
     uint field;
 
-    auto bound(const float index) const -> float2 {
+    static auto of(const shader_cloth_transition& settings, const float opened, const uint field) -> Drape {
         constexpr float2 widest(0.7F, 0.3F);
+        return {metal::max(metal::floor(settings.folds / float(settings.leaves)), 1.0F), settings.irregularity * widest, metal::max(1.0F - opened, 1.0F / settings.fullness), opened, field};
+    }
+
+    auto bound(const float index) const -> float2 {
         const bool inner = index > 0.0F && index < folds;
-        const float2 draw = inner ? irregularity * widest * (unit_draws(int4(int(index), 0, 0, 0), field).xy - 0.5F) : float2(0.0F);
+        const float2 draw = inner ? unevenness * (unit_draws(int4(int(index), 0, 0, 0), field).xy - 0.5F) : float2(0.0F);
         const float material = (index + draw.x) / folds;
         return float2(material, start + share * (material + (1.0F - share) * draw.y / folds));
     }
 
-    auto operator()(const float along) const -> Drape_point {
-        const float index = metal::clamp(metal::floor(along * folds), 0.0F, folds - 1.0F);
-        const float home = index - float(along < bound(index).x) + float(along >= bound(index + 1.0F).x && index + 1.0F < folds);
-        const float2 low = bound(home);
-        const float2 size = bound(home + 1.0F) - low;
-        const Drape_point point = Meander::gathered(size.y / size.x)((along - low.x) / size.x);
-        return {float2(low.y, 0.0F) + point.place * size.x, point.tangent, size.x};
+    auto pleat(const float index) const -> Pleat {
+        const float2 low = bound(index);
+        const float2 size = bound(index + 1.0F) - low;
+        return {low, size, Meander::gathered(size.y / size.x)};
+    }
+
+    auto crest() const -> float { return M_2_PI_F * metal::sqrt(1.0F - share) / folds; }
+
+    auto pleats(const float2 beneath) const -> float2 {
+        constexpr float overhang = 0.25F * M_1_PI_F;
+        const float2 crossed = folds * (beneath.x + beneath.y * float2(0.0F, crest() * (1.0F + unevenness.x)) - start) / share;
+        const float slack = (1.0F - share) * (0.5F * unevenness.y + overhang * (1.0F + unevenness.x) / share) + 0.5F * unevenness.x;
+        return metal::floor(float2(metal::max(metal::min(crossed.x, crossed.y) - slack, 0.0F), metal::min(metal::max(crossed.x, crossed.y) + slack, folds - 1.0F)));
     }
 };
 
-// --- [TRANSITION]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Pictures>
 inline auto shader_cloth_transition::operator()(const Transition_location at, const Pictures pictures) const -> float4 {
-    constexpr float samples_per_fold = 12.0F;
-    constexpr uint most_samples = 40U;
-    constexpr float highest_fold = 1.4F * M_1_PI_F;
+    constexpr uint most_pleats = 16U;
+    constexpr uint samples = 12U;
     const float2 drawn = bearing(angle);
     const float2 hanging = float2(-drawn.y, drawn.x) * (drawn.x < 0.0F ? -1.0F : 1.0F);
     const Eye_ray sight = Eye_ray::through(at, perspective, at.jitter);
-    const Lamp lamp = Lamp::of(light);
-    const float2 half_size(metal::dot(metal::abs(drawn), at.half_size()), metal::dot(metal::abs(hanging), at.half_size()));
+    const float2 half_size = extent_along(drawn, at.half_size());
     const bool parted = leaves > 1U;
     const float sense = parted && metal::dot(sight.point, drawn) < 0.0F ? -1.0F : 1.0F;
     const float2 heading = sense * drawn;
@@ -80,49 +98,49 @@ inline auto shader_cloth_transition::operator()(const Transition_location at, co
     const float origin = parted ? 0.0F : -half_size.x;
     const float down = metal::saturate(0.5F + 0.5F * metal::dot(sight.point, hanging) / half_size.y);
     const float opened = at.progress * (1.0F - metal::min(4.0F * sway / size, 1.0F) * down * down * (1.0F - at.progress));
-    const Drape drape{metal::max(metal::floor(folds / float(leaves)), 1.0F), irregularity, metal::max(1.0F - opened, 1.0F / fullness), opened, branch(frame.seed, parted && sense < 0.0F ? 1U : 0U)};
-    const float deepest = highest_fold / drape.folds * metal::sqrt(1.0F - drape.share);
+    const Drape drape = Drape::of(*this, opened, branch(frame.seed, sense < 0.0F ? 1U : 0U));
     const float2 beneath((metal::dot(sight.point, heading) - origin) / size, metal::dot(sight.rising().xy, heading));
-    const auto gap = [&](const Drape_point point) { return point.place.x - beneath.x - beneath.y * point.place.y; };
     const auto rate = [&](const Drape_point point) { return point.tangent.x - beneath.y * point.tangent.y; };
-    const float2 ends = (beneath.x + beneath.y * float2(0.0F, deepest) - drape.start) / drape.share;
-    const float slack = 0.75F * (1.0F - drape.share) / drape.folds;
-    const float low = metal::max(metal::min(ends.x, ends.y) - slack, 0.0F);
-    const float high = metal::min(metal::max(ends.x, ends.y) + slack, 1.0F);
-    const uint steps = high > low ? metal::min(uint(metal::ceil((high - low) * drape.folds * samples_per_fold)), most_samples) : 0U;
-    const float stride = (high - low) / float(metal::max(steps, 1U));
-    const float3 found = fold(Steps<most_samples>(steps), float3(gap(drape(low)), -1.0F, -1.0F), [&](const uint index, const float3 held) {
-        const float first = low + float(index) * stride;
-        const float after = gap(drape(first + stride));
-        const auto crossed = [&] {
-            const float root = fold(Steps<3U>(), first + stride * held.x / (held.x - after), [&](const uint, const float along) {
-                const Drape_point point = drape(along);
-                return metal::clamp(along - safe_div(gap(point), rate(point)), first, first + stride);
-            });
-            const float height = drape(root).place.y;
-            return height > held.z ? float3(after, root, height) : float3(after, held.yz);
-        };
-        return held.x * after <= 0.0F && held.x != after ? crossed() : float3(after, held.yz);
+    const float2 ends = drape.pleats(beneath);
+    const float3 found = fold(Steps<most_pleats>(ends.y - ends.x + 1.0F), float3(-1.0F), [&](const uint offset, const float3 highest) {
+        const float index = ends.x + float(offset);
+        const Pleat pleat = drape.pleat(index);
+        const auto gap = [&](const Drape_point point) { return (point.place.x - beneath.x - beneath.y * point.place.y) / pleat.size.x; };
+        return fold(Steps<samples>(), float4(highest, gap(pleat(0.0F))), [&](const uint sample, const float4 held) {
+            const float2 span = float2(uint2(sample, sample + 1U)) / float(samples);
+            const float after = gap(pleat(span.y));
+            const auto crossed = [&] {
+                const float root = fold(Steps<3U>(), metal::mix(span.x, span.y, held.w / (held.w - after)), [&](const uint, const float along) {
+                    const Drape_point point = pleat(along);
+                    return metal::clamp(along - safe_div(gap(point), rate(point)), span.x, span.y);
+                });
+                const float height = pleat(root).place.y;
+                return height > held.x ? float3(height, root, index) : held.xyz;
+            };
+            return float4(held.w * after <= 0.0F && held.w != after ? crossed() : held.xyz, after);
+        }).xyz;
     });
     const auto hung = [&] {
         constexpr float edge_on = 0.05F;
-        const Drape_point point = drape(found.y);
+        const Pleat pleat = drape.pleat(found.z);
+        const Drape_point point = pleat(found.y);
         const float turned = metal::copysign(metal::max(metal::abs(rate(point)), edge_on), rate(point));
         const auto step = [&](const float2 offset) { return (heading * (metal::dot(offset, heading) / turned) + hanging * metal::dot(offset, hanging)) * at.pixel / at.extent; };
-        const metal::float2x2 steps_across(step(float2(1.0F, 0.0F)), step(float2(0.0F, 1.0F)));
-        const float2 source = heading * (origin + found.y * size) + hanging * metal::dot(sight.at(point.place.y * size).xy, hanging);
+        const metal::float2x2 steps(step(float2(1.0F, 0.0F)), step(float2(0.0F, 1.0F)));
+        const float2 source = heading * (origin + (pleat.low.x + found.y * pleat.size.x) * size) + hanging * metal::dot(sight.at(point.place.y * size).xy, hanging);
         const float3 front(-point.tangent.y * heading, point.tangent.x);
-        const float groove = 0.5F * point.width * drape.share;
-        const float sky = groove / metal::length(float2(groove, metal::max(deepest - point.place.y, 0.0F)));
-        return lit(light, pictures.first(at.frame_uv(source) - steps_across * at.jitter, steps_across), front.z < 0.0F ? -front : front, sight.toward(), 1.0F, metal::mix(1.0F, sky, light.shadow));
+        const float groove = 0.5F * pleat.size.y;
+        const float sky = groove / metal::length(float2(groove, metal::max(pleat.curve.crest() * pleat.size.x - point.place.y, 0.0F)));
+        return lit(light, pictures.first(at.frame_uv(source) - steps * at.jitter, steps), front.z < 0.0F ? -front : front, sight.toward(), 1.0F, metal::mix(1.0F, sky, light.shadow));
     };
     const auto bared = [&] {
-        const float height = 0.5F * deepest * size;
-        const float along = (metal::dot(sight.point + lamp.slide() * height, heading) - origin) / size - drape.start;
-        const float shade = lamp.shaded(metal::min(along, drape.share - along) * size, height / metal::max(lamp.direction.z, FLT_EPSILON), at.step().y + 0.5F * height);
+        const Lamp lamp = Lamp::leaving(light, at.progress);
+        const float height = 0.5F * drape.crest() * size;
+        const float along = (metal::dot(sight.point + lamp.slide(height), heading) - origin) / size - drape.start;
+        const float shade = lamp.shaded(metal::min(along, drape.share - along) * size, lamp.travel(height), at.step().y + 0.5F * height);
         return dimmed(printed(at, perspective, [](const Eye_ray eye) { return eye.point; }, pictures.second), shade);
     };
-    return found.y >= 0.0F ? hung() : bared();
+    return found.x >= 0.0F ? hung() : bared();
 }
 
 #endif

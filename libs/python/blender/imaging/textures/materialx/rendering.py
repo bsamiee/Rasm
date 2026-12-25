@@ -28,7 +28,7 @@ from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.multilayer import Multilayer, Pass, PassRole
 from rasm.records.faults import accumulated, completed, Fault, Outcome, Reason
 from rasm.textures.materialx.documents import materialx_document, materialx_library, materialx_search
-from rasm.textures.materialx.preparation import bind_texture_node, expand_graph, linearize_literals, reachable_nodes, read_texture
+from rasm.textures.materialx.preparation import bind_texture_node, expand_graph, limited_octaves, linearize_literals, reachable_nodes, read_texture
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -90,6 +90,7 @@ def baked(
     coordinates used by the shader. Color texels enter scene-linear space before
     filtering, and color parts convert to the requested encoding after evaluation.
     Numeric components, signed values, and alpha retain their authored interpretation.
+    A node whose implementation the document brings along runs as written, so its loops have to end.
 
     Returns:
         Published EXR path or a fault from graph, texture, or output processing.
@@ -163,7 +164,8 @@ def baked(
                 return read_texture(path, layer, width, encoding, working_name, color_config).map(loader.register)
 
             return (
-                linearize_literals(nodes, color_config, working_name)
+                limited_octaves(nodes, context)
+                .bind(lambda _: linearize_literals(nodes, color_config, working_name))
                 .bind(lambda _: completed(bind_texture_node(node, context, texture) for node in nodes))
                 .bind(
                     lambda _: _capture(

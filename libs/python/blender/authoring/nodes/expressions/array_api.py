@@ -5,7 +5,7 @@ from math import e
 from typing import Final
 
 from rasm.nodes.expressions.choices import where
-from rasm.nodes.expressions.terms import clamped, Expr, math, vector, xyz
+from rasm.nodes.expressions.terms import clamped, elementwise, Expr, vector, xyz
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -13,30 +13,23 @@ from rasm.nodes.expressions.terms import clamped, Expr, math, vector, xyz
 class ExpressionNamespace:
     """Elementwise functions over expressions under their Array API names, `EXPRESSIONS` the namespace a map written over numpy takes."""
 
-    sqrt = staticmethod(partial(math, "SQRT"))
-    sin = staticmethod(partial(math, "SINE"))
-    cos = staticmethod(partial(math, "COSINE"))
-    asin = staticmethod(partial(math, "ARCSINE"))
-    atan2 = staticmethod(partial(math, "ARCTAN2"))
-    floor = staticmethod(partial(math, "FLOOR"))
-    minimum = staticmethod(partial(math, "MINIMUM"))
-    maximum = staticmethod(partial(math, "MAXIMUM"))
-    logical_or = staticmethod(partial(math, "MAXIMUM"))
-    less = staticmethod(partial(math, "LESS_THAN"))
-    greater = staticmethod(partial(math, "GREATER_THAN"))
-    logical_and = staticmethod(partial(math, "MULTIPLY"))
+    abs = staticmethod(partial(elementwise, "ABSOLUTE"))
+    asin = staticmethod(partial(elementwise, "ARCSINE"))
+    atan2 = staticmethod(partial(elementwise, "ARCTAN2"))
     clip = staticmethod(clamped)
+    cos = staticmethod(partial(elementwise, "COSINE"))
+    exp2 = staticmethod(partial(elementwise, "POWER", 2.0))
+    floor = staticmethod(partial(elementwise, "FLOOR"))
+    greater = staticmethod(partial(elementwise, "GREATER_THAN"))
+    less = staticmethod(partial(elementwise, "LESS_THAN"))
+    logical_and = staticmethod(partial(elementwise, "MULTIPLY"))
+    logical_or = staticmethod(partial(elementwise, "MAXIMUM"))
+    maximum = staticmethod(partial(elementwise, "MAXIMUM"))
+    minimum = staticmethod(partial(elementwise, "MINIMUM"))
+    negative = staticmethod(partial(elementwise, "MULTIPLY", -1.0))
+    sin = staticmethod(partial(elementwise, "SINE"))
+    sqrt = staticmethod(partial(elementwise, "SQRT"))
     where = staticmethod(where)
-
-    @staticmethod
-    def negative(x: Expr, /) -> Expr:
-        """Negation in the operand's shape."""
-        return -x
-
-    @staticmethod
-    def abs(x: Expr, /) -> Expr:
-        """Magnitude of every component."""
-        return abs(x)
 
     @staticmethod
     def hypot(x1: Expr, x2: Expr, /) -> Expr:
@@ -46,12 +39,7 @@ class ExpressionNamespace:
     @staticmethod
     def log(x: Expr, /) -> Expr:
         """Natural logarithm."""
-        return math("LOGARITHM", x, e)
-
-    @staticmethod
-    def exp2(x: Expr, /) -> Expr:
-        """Two raised to the power."""
-        return math("POWER", 2.0, x)
+        return elementwise("LOGARITHM", x, e)
 
     @staticmethod
     def less_equal(x1: Expr, x2: Expr | float, /) -> Expr:

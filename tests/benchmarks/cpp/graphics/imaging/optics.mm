@@ -439,8 +439,8 @@ auto flare_workload(const Compute_harness& harness, const benchmark::State& stat
             const auto frame = [&](id<MTLBuffer> occluded, id<MTLBuffer> layer, id<MTLTexture> depth) -> std::vector<Step> {
                 return {
                     kernel({.entry = "flare_occlusion"}, aperture, weights, {depth}, {occluded}),
-                    kernel({.entry = "image_sum_columns"}, columns, column_totals, {weights}),
-                    kernel({.entry = "image_pyramid"}, mean, visibility, {column_totals}),
+                    kernel({.entry = "image_sum"}, columns, column_totals, {weights}),
+                    kernel({.entry = "image_sum"}, mean, visibility, {column_totals}),
                     kernel({.entry = "flare_layer"}, extent, output, {table, visibility}, {layer})
                 };
             };

@@ -27,7 +27,7 @@ struct Guide_marks {
 static inline auto zone_active(const overlay_flags flags) -> bool { return (flags & (overlay_flags_hovered | overlay_flags_active | overlay_flags_highlighted)) != 0U; }
 
 static inline auto zone_bounds(const overlay_zone_instance& zone, const overlay_frame& frame) -> float4 {
-    const float lit = zone_active(zone.flags) ? metal::max(0.5F * (zone.sensitivity_halo + zone.halo_width) + 0.5F * zone.sensitivity_halo, zone.glow_radius * frame.glow_extent) : 0.0F;
+    const float lit = zone_active(zone.flags) ? metal::max(0.5F * (zone.sensitivity_halo + zone.halo_width), zone.glow_radius * frame.glow_extent) : 0.0F;
     const float shadow = overlay_shadow_extent(frame);
     const float2 shift = metal::select(float2(0.0F), float2(zone.shadow_offset), shadow > 0.0F);
     return float4(zone.bounds.xy + metal::min(shift - shadow, -lit), zone.bounds.xy + zone.bounds.zw + metal::max(shift + shadow, lit));
@@ -40,14 +40,16 @@ static inline auto zone_sample(const overlay_zone_instance zone, const float2 po
     const float2 local = point - box.center;
     const bool continuous = ((zone.flags | frame.flags) & overlay_flags_continuous_corners) != 0U;
     const Field_contour contour = box.contour(local, zone.corner_radii, continuous);
-    return {box,
+    return {
+        box,
         metal::float4x4(zone.fill_color, zone.accent_color, zone.border_color, float4(zone.border_width, zone.glow_radius, zone.sensitivity_halo, zone.halo_width)),
         contour,
         frame.shadow_color.a > 0.0F && metal::any(zone.shadow_offset != 0.0F) ? box.contour(local - zone.shadow_offset, zone.corner_radii, continuous).distance : contour.distance,
         metal::max(corner_radius(zone.corner_radii, local), 0.25F * metal::min(box.half_size.x, box.half_size.y)),
         float(zone_active(zone.flags)),
         zone.progress,
-        ((zone.flags | frame.flags) & overlay_flags_reduce_transparency) != 0U};
+        ((zone.flags | frame.flags) & overlay_flags_reduce_transparency) != 0U
+    };
 }
 
 static inline auto zone_surface(const Zone_sample zone, const Overlay_vertex_out in, const device overlay_zone_pass_uniforms& uniforms) -> half4 {
@@ -80,14 +82,16 @@ static inline auto zone_surface(const Zone_sample zone, const Overlay_vertex_out
 static inline auto zone_merged(const Zone_sample held, const Zone_sample own, const float reach) -> Zone_sample {
     const auto [distance, share] = sdf_smin_cubic_blend(held.contour.distance, own.contour.distance, reach);
     const auto mixed = [share = share](const auto first, const auto second) { return first * (1.0F - share) + second * share; };
-    return {{mixed(held.box.center, own.box.center), mixed(held.box.half_size, own.box.half_size)},
+    return {
+        {mixed(held.box.center, own.box.center), mixed(held.box.half_size, own.box.half_size)},
         mixed(held.look, own.look),
         {distance, mixed(held.contour.slope, own.contour.slope)},
         sdf_smin_cubic_blend(held.shadow, own.shadow, reach).x,
         mixed(held.corner, own.corner),
         mixed(held.activity, own.activity),
         mixed(held.progress, own.progress),
-        share < 0.5F ? held.opaque : own.opaque};
+        share < 0.5F ? held.opaque : own.opaque
+    };
 }
 
 // --- [GUIDES]
@@ -159,17 +163,17 @@ static inline auto guide_marks(const overlay_tiling_guide_instance guide, const 
             const float2 beyond = metal::abs(in.point - box.center - shift) - box.half_size;
             return metal::max(beyond.x, beyond.y);
         };
-        const bool near = apart(float2(0.0F)) <= metal::max(held.contour.distance + reach, 0.0F) || (uniforms.frame.shadow_color.a > 0.0F && apart(zone.shadow_offset) <= metal::max(held.shadow + reach, 0.0F));
+        const bool near =
+            apart(float2(0.0F)) <= metal::max(held.contour.distance + reach, 0.0F) || (uniforms.frame.shadow_color.a > 0.0F && apart(zone.shadow_offset) <= metal::max(held.shadow + reach, 0.0F));
         return near ? zone_merged(held, zone_sample(zone, in.point, uniforms.frame), reach) : held;
     };
     const Zone_sample merged = fold(Steps<overlay_most_merged_zones - 1>(metal::subsat(uniforms.zone_count, 1U)), zone_sample(zones[0], in.point, uniforms.frame), joined);
     return zone_surface(merged, in, uniforms);
 }
 
-[[vertex]] auto window_control_tiling_guide_vertex(const uint vertex_id [[vertex_id]],
-    const uint instance_id [[instance_id]],
-    const device overlay_frame& frame [[buffer(0)]],
-    const device overlay_tiling_guide_instance* const guides [[buffer(1)]]) -> Overlay_vertex_out {
+[[vertex]] auto window_control_tiling_guide_vertex(
+    const uint vertex_id [[vertex_id]], const uint instance_id [[instance_id]], const device overlay_frame& frame [[buffer(0)]], const device overlay_tiling_guide_instance* const guides [[buffer(1)]])
+    -> Overlay_vertex_out {
     const float4 bounds = guides[instance_id].bounds;
     return overlay_vertex(frame, vertex_id, bounds.xy, bounds.xy + bounds.zw, instance_id);
 }
@@ -185,5 +189,8 @@ static inline auto guide_marks(const overlay_tiling_guide_instance guide, const 
     const Guide_marks marks = guide_marks(guide, local, box.half_size, in.point - guide.pointer);
     const float outline = marks.outlined ? field_stroke(edge.distance + 0.5F * guide.line_width, guide.line_width, band) : 0.0F;
     const float ink = metal::max3(outline, field_stroke(marks.line, guide.line_width, frame.pixel), field_coverage(marks.grip, frame.pixel));
-    return overlay_surface(frame, {premultiply(guide.secondary_color), inside * field_coverage(marks.region, frame.pixel), 0.0F, float4(0.0F), premultiply(guide.primary_color, ink * inside)}, guide.progress, in.position.xy);
+    return overlay_surface(frame,
+        {premultiply(guide.secondary_color), inside * field_coverage(marks.region, frame.pixel), 0.0F, float4(0.0F), premultiply(guide.primary_color, ink * inside)},
+        guide.progress,
+        in.position.xy);
 }

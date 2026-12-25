@@ -368,7 +368,7 @@ internal enum SimulationSuite {
                     return WorkloadDescriptor(label: "Sim.ocean", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [workspace.waveMaps]) {
                         frame, graph throws(RenderingError) in
                         try ocean.evolve(spectrum, in: workspace, at: Double(frame) * 0.5 + 1, into: &graph)
-                        try ocean.encode(workspace, to: surfaces.output, into: &graph, sky: skyLookup)
+                        try ocean.encode(workspace, of: spectrum, to: surfaces.output, into: &graph, sky: skyLookup)
                     }
                 }
             }

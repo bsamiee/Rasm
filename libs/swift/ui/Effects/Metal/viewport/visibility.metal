@@ -6,9 +6,11 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto depth_crease(const metal::texture2d<float, metal::access::read> positions, const shader_view_camera view, const uint2 p, const float depth, const int radius) -> float {
+static inline auto depth_crease(const metal::depth2d<float, metal::access::read> scene, const shader_view_camera view, const uint2 p, const float depth, const int radius) -> float {
+    const uint2 size = texture_extent(scene);
     const auto nearer = [&](const int tap) {
-        const float neighbor = viewport::positive_depth(view, clamped(positions, int2(p) + radius * int2(tap % 3 - 1, tap / 3 - 1)));
+        const uint2 at = uint2(metal::clamp(int2(p) + radius * int2(tap % 3 - 1, tap / 3 - 1), int2(0), int2(size) - 1));
+        const float neighbor = viewport::surface_distance(view, size, at, scene.read(at));
         return metal::isfinite(neighbor) ? metal::max(depth - metal::fast::log2(neighbor), 0.0F) : 0.0F;
     };
     const auto average = [&](const auto... tap) { return (... + nearer(tap)) / float(sizeof...(tap)); };
@@ -132,18 +134,18 @@ static inline auto reflection_distance(const metal::texture2d<float, metal::acce
 }
 
 [[kernel]] void viewport_eye_dome_shade(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float, metal::access::read> positions [[texture(1)]],
+    const metal::depth2d<float, metal::access::read> scene [[texture(1)]],
     const metal::texture2d<float, metal::access::read> color [[texture(2)]],
     const constant shader_view_style& settings [[buffer(0)]],
     const uint2 p [[thread_position_in_grid]]) {
     const shader_view_camera view = settings.camera;
     const float4 base = color.read(p);
-    const float center = viewport::positive_depth(view, positions.read(p));
+    const float center = viewport::surface_distance(view, texture_extent(scene), p, scene.read(p));
     const float4 style = settings.style;
     const auto shade = [&]() {
         const float depth = metal::fast::log2(center);
-        const float foreground = style.w < 1.0F || style.y == style.z ? depth_crease(positions, view, p, depth, int(style.y)) : 0.0F;
-        const float surround = style.w > 0.0F && style.y != style.z ? depth_crease(positions, view, p, depth, int(style.z)) : foreground;
+        const float foreground = style.w < 1.0F || style.y == style.z ? depth_crease(scene, view, p, depth, int(style.y)) : 0.0F;
+        const float surround = style.w > 0.0F && style.y != style.z ? depth_crease(scene, view, p, depth, int(style.z)) : foreground;
         const float gain = metal::fast::exp2(-style.x * metal::mix(foreground, surround, style.w));
         return float4(gain * base.rgb, base.a);
     };

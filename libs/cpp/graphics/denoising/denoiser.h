@@ -52,6 +52,8 @@ static_assert(alignof(metal_denoise_plane) == 8U);
 static_assert(sizeof(metal_denoise_request) == 160U);
 static_assert(alignof(metal_denoise_request) == 8U);
 
+enum { metal_illumination_most_rounds = 16 };
+
 typedef struct metal_light_layer {
     void* _Nullable light;
     void* _Nullable albedo;

@@ -8,7 +8,7 @@ const CALL = new RegExp(String.raw`\bcall\b[^\n@]*@(?<callee>${NAME})\(`, 'gv');
 const BLOCK = new RegExp(String.raw`^(?=(?:${NAME}):)`, 'mv');
 const HEADER = new RegExp(String.raw`^(?<block>${NAME}):`, 'gmv');
 const LABEL = new RegExp(String.raw`^(?:${NAME})(?=:)`, 'v');
-const INSTRUCTION = /^ {2}(?![^\n]*@llvm\.(?:assume|dbg|lifetime|experimental\.noalias))\S/gmv;
+const INSTRUCTION = /^ {2}(?!%"bound |[^\n]*@llvm\.(?:assume|dbg|lifetime|experimental\.noalias))\S/gmv;
 const PLACE = /!dbg (?<at>!\d+)/v;
 const REPEAT = /!llvm\.loop (?<loop>!\d+)/v;
 const LOOP = /^(?<loop>!\d+) = distinct !\{(?<parts>[^\}]+)\}$/gmv;
@@ -22,6 +22,7 @@ const LIMIT = new RegExp(String.raw`^Loop %(?<header>${NAME}): max backedge-take
 const EXTREMUM_DECLARATION = /^declare [^\n]*@(?:llvm\.[su](?:max|min)|air\.(?:max|min)\.[su])\.(?:v\d+)?i\d+\([^\n]*\n/gmv;
 const EXTREMUM = /@air\.(?<side>max|min)\.(?<sign>[su])\.(?=(?:v\d+)?i\d+\()/gv;
 const CLAMP = /^ *%(?<result>\S+) = (?:tail )?call (?<type>i\d+) @air\.clamp\.(?<sign>[su])\.i\d+\((?<value>[^,]+), (?<least>[^,]+), \S+ (?<most>[^\)]+)\)/gmv;
+const CHOICE = /^ *%(?<result>[\w$\-.]+) = select i1 (?<test>[^,]+), (?<type>i(?:16|32|64|8)) (?<one>[^,]+), i\d+ (?<other>[^\n,]+)/gmv;
 const NATIVE = /@llvm\.[su](?:max|min)\.(?:v(?<lanes>\d+))?(?<element>i\d+)(?=\()/gv;
 const EXTENT = /^ *%\S+ = (?:tail )?call i32 @air\.get_(?:array_size|depth|height|width)_(?!texture_buffer)[^\n]*$/gmv;
 const TEXTURE_EXTENT = 32_768;
@@ -34,7 +35,17 @@ const Air = {
     native: (air: string): string => {
         const text = air
             .replaceAll(EXTREMUM_DECLARATION, '')
-            .replaceAll(CLAMP, '  %"least $<result>" = call $<type> @llvm.$<sign>max.$<type>($<value>, $<least>)\n  %$<result> = call $<type> @llvm.$<sign>min.$<type>($<type> %"least $<result>", $<type> $<most>)')
+            .replaceAll(CLAMP, '  %"bound $<result>" = call $<type> @llvm.$<sign>max.$<type>($<value>, $<least>)\n  %$<result> = call $<type> @llvm.$<sign>min.$<type>($<type> %"bound $<result>", $<type> $<most>)')
+            .replaceAll(
+                CHOICE,
+                [
+                    '  %"bound $<result>" = select i1 $<test>, $<type> $<one>, $<type> $<other>',
+                    '  %"bound most $<result>" = call $<type> @llvm.umax.$<type>($<type> $<one>, $<type> $<other>)',
+                    '  %"bound least $<result>" = call $<type> @llvm.umin.$<type>($<type> $<one>, $<type> $<other>)',
+                    '  %"bound raised $<result>" = call $<type> @llvm.umax.$<type>($<type> %"bound $<result>", $<type> %"bound least $<result>")',
+                    '  %$<result> = call $<type> @llvm.umin.$<type>($<type> %"bound raised $<result>", $<type> %"bound most $<result>")',
+                ].join('\n'),
+            )
             .replaceAll(EXTREMUM, '@llvm.$<sign>$<side>.')
             .replaceAll(EXTENT, `$&, !range !{i32 0, i32 ${TEXTURE_EXTENT + 1}}`);
         const declarations = Array.fromIterable(text.matchAll(NATIVE)).map(([name, lanes, element]) => pipe(lanes === undefined ? element : `<${lanes} x ${element}>`, (type) => `declare ${type} ${name}(${type}, ${type})\n`));

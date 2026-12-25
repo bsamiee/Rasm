@@ -12,10 +12,26 @@ constexpr constant uint digit_bits = 8U;
 constexpr constant uint radix_turns = radix_block / radix_threads;
 constexpr constant uint radix_waves = 16U;
 constexpr constant uint radix_most_blocks = 1U << 20U;
+constexpr constant uint row_most_texels = 1U << 15U;
 
 static_assert(1U << row_levels == sort_row_texels && 1U << digit_bits == radix_digits);
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Row_key {
+    uint rank;
+    uint place;
+    bool opens;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto row_key(const float4 value, const int channel) -> Row_key {
+    const bool spanned = channel == 0;
+    const bool member = !spanned || value.y != float(span_place_outside);
+    const uint rank = ordered_float(spanned ? value.x : value[metal::abs(channel) - 1]);
+    return {channel < 0 ? ~rank : rank, (uint(member) << 1U) | uint(spanned && value.z != 0.0F), !member || (spanned && value.y == float(span_place_start))};
+}
 
 static inline auto active_lanes(const bool held) -> uint { return uint(static_cast<metal::simd_vote::vote_t>(metal::simd_ballot(held))); }
 
@@ -51,13 +67,7 @@ static inline auto lanes_alike(const uint digit, const bool held) -> uint {
         const float key = measured();
         const auto jittered = [&] { return metal::fma(-parameters.jitter, 2.0F * unit_draws(int4(0, int(position.y), 0, 0), seeded(parameters.seed)).x - 1.0F, key); };
         const float shifted = parameters.jitter > 0.0F ? jittered() : key;
-        const float metric = hue ? metal::fract(shifted) : shifted;
-        const bool wrapped = parameters.low > parameters.high;
-        const bool descending = parameters.descending != 0U;
-        const bool2 within(metric >= parameters.low, metric <= parameters.high);
-        const bool member = wrapped ? metal::any(within) : metal::all(within);
-        const bool later = wrapped && (within.x == descending);
-        return metal::isfinite(metric) ? float4(descending ? -metric : metric, float(member), float(later), 0.0F) : float4(0.0F);
+        return span_key(hue ? metal::fract(shifted) : shifted, parameters.low, parameters.high, parameters.descending != 0U);
     };
     output.write(stored.a > 0.0F && present(stored) ? keyed() : float4(0.0F), position);
 }
@@ -77,12 +87,9 @@ static inline auto lanes_alike(const uint digit, const bool held) -> uint {
     const uint shift = word_bits + levels;
     const ulong carried = (4UL << shift) - 1UL;
     each_share<sort_row_texels>(size, lane, threads, [&](const uint x) {
-        const float4 value = x < width ? keys.read(uint2(x, group.y)) : float4(0.0F);
-        const bool member = x < width && (channel != 0 || value.y != 0.0F);
-        const uint phase = uint(channel == 0 && value.z != 0.0F);
-        const uint segment = (member ? 0U : (x + 1U) << 2U) | (uint(member) << 1U) | phase;
-        const uint rank = ordered_float(channel == 0 ? value.x : value[metal::abs(channel) - 1]);
-        row[x] = as_type<uint2>((ulong(segment) << shift) | (ulong(channel < 0 ? ~rank : rank) << levels) | ulong(x));
+        const Row_key key = row_key(x < width ? keys.read(uint2(x, group.y)) : float4(0.0F), channel);
+        const uint segment = (key.opens || x >= width ? (x + 1U) << 2U : 0U) | key.place;
+        row[x] = as_type<uint2>((ulong(segment) << shift) | (ulong(key.rank) << levels) | ulong(x));
     });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     each(Steps<row_levels>(channel == 0 ? levels : 0U), [&](const uint level) {
@@ -112,6 +119,32 @@ static inline auto lanes_alike(const uint digit, const bool held) -> uint {
         });
     });
     each_share<sort_row_texels>(width, lane, threads, [&](const uint x) { output.write(input.read(uint2(uint(as_type<ulong>(row[x])) & (size - 1U), group.y)), uint2(x, group.y)); });
+}
+
+[[kernel]] void row_ranks(const metal::texture2d<float, metal::access::read> keys [[texture(0)]],
+    device uint2* const pairs [[buffer(0)]],
+    device uint* const runs [[buffer(1)]],
+    constant int& channel [[buffer(2)]],
+    const uint row [[threadgroup_position_in_grid]]) {
+    const uint width = keys.get_width();
+    const uint first = row * width;
+    const auto key_at = [&](const uint x) { return row_key(keys.read(uint2(x, row)), channel); };
+    static_cast<void>(simd_scan<row_most_texels>(width, [&](const uint x) { return uint(x == 0U || key_at(x).opens); }, [&](const uint x, const uint through) {
+        const Row_key key = key_at(x);
+        pairs[first + x] = uint2(key.rank, first + x);
+        runs[first + x] = ((first + through - 1U) << 2U) | key.place;
+    }));
+}
+
+[[kernel]] void row_runs(device uint2* const pairs [[buffer(0)]], const device uint* const runs [[buffer(1)]], const uint index [[thread_position_in_grid]]) { pairs[index].x = runs[pairs[index].y]; }
+
+[[kernel]] void row_texels(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    const metal::texture2d<float, metal::access::read> input [[texture(1)]],
+    const device uint2* const pairs [[buffer(0)]]) {
+    const uint2 position = grid_position();
+    const uint width = input.get_width();
+    const uint place = pairs[position.y * width + position.x].y;
+    output.write(input.read(uint2(place % width, place / width)), position);
 }
 
 [[kernel]] void normal_scores(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> ranks [[texture(1)]]) {

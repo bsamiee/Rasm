@@ -92,13 +92,13 @@ internal static class PixelKernels {
                         defect_weights = profile.Weights,
                         defect_crosstalk = (float)profile.Crosstalk,
                         defect_softness = (float)profile.Softness,
-                    })).Called(noise),
+                    })).Called(noise, taps: 1L + noise.Hot.Cells),
             PositionalOperation.PictureGrain grain => Films.Grained(grain).Called(grain),
             PositionalOperation.BrightPass bright => Parameters.Of(bright.Parameters()).Called(bright),
-            PositionalOperation.PictureDamage damage => Films.Damaged(damage).Called(damage),
+            PositionalOperation.PictureDamage damage => Films.Worn(damage.Wear).Map(units => Films.Damaged(damage).Called(damage, taps: units)),
             PositionalOperation.FlickerGain flicker => Parameters.Of(new Flicker_gain {
                 depth = flicker.Depth, position = flicker.Position, octaves = flicker.Flutter.Parameters(), seed = flicker.Seed.Parameters(),
-            }).Called(flicker),
+            }).Called(flicker, taps: 2L * flicker.Flutter.Parameters().Folds),
             PositionalOperation.Channels channels => Parameters.Of(bind => new Channels_parameters {
                 source = bind(channels.Source), red = channels.Red.Code(), green = channels.Green.Code(), blue = channels.Blue.Code(), alpha = channels.Alpha.Code(),
             }).Called(channels),

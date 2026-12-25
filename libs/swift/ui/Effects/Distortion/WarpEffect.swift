@@ -562,23 +562,21 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
             let vertical = axis == .vertical
             let lineLength = vertical ? source.height : source.width
             let lineCount = vertical ? source.width : source.height
-            try RenderingError.require(pixel.isFinite && pixel > 0 && 1...PixelSortRecord.maximumLineLength ~= lineLength && lineCount > 0, .parameters)
+            try RenderingError.require(pixel.isFinite && pixel > 0, .parameters)
             let record = Self.sortRecord(
                 low: low, high: high, spanLength: spanLength, vertical: vertical, descending: descending, jitter: jitter, seed: seed, metric: metric, scale: Float(budget.sampleScale), pixel: pixel)
-            let padded = DescendingKeySort.paddedLength(for: lineLength)
-            let keys = try session.resources(of: Self.self, for: (lineCount, padded), in: graph) { allocator throws(RenderingError) in
-                try allocator.buffer(of: SIMD2<UInt32>.self, count: lineCount * padded, label: "Warp.SortKeys")
+            let (places, keys, order) = try session.resources(of: Self.self, for: (lineCount, lineLength), in: graph) { allocator throws(RenderingError) in
+                (
+                    try allocator.texture(width: lineLength, height: lineCount, pixelFormat: .r32Float, label: "Warp.Places"),
+                    try allocator.texture(width: lineLength, height: lineCount, pixelFormat: .rgba32Float, label: "Warp.SortKeys"),
+                    try allocator.texture(width: lineLength, height: lineCount, pixelFormat: .r32Float, label: "Warp.Order")
+                )
             }
-            graph.residency.retain(keys)
-            let pipeline = try EffectLibrary.computePipeline("pixel_sort_keys", device: device)
             let encoding = context.destination.stored(in: source.pixelFormat).displayEncoding
-            let keyPass = Pass(
-                pipeline: pipeline, bindings: Pass.bindings([source], buffers: [.buffer(keys), .value(encoding), .value(record), .value(UInt32(padded))]),
-                grid: .threadgroups(MTLSize(width: lineCount, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: pipeline.threadExecutionWidth, height: 1, depth: 1)))
-            let sortPasses = DescendingKeySort.passes(keys, length: padded, runs: lineCount) { kernel, arguments, grid in EffectLibrary.pass(kernel.function, buffers: arguments, grid: grid) }
             let output = context.destination.stored(in: destination.pixelFormat).displayEncoding
-            let gatherPass = EffectLibrary.pass(
-                "pixel_sort_gather", textures: [destination, source], buffers: [.buffer(keys), .value(record), .value(UInt32(padded)), .value(encoding), .value(output)])
+            let keyPass = EffectLibrary.pass("pixel_sort_keys", textures: [places, keys, source], buffers: [.value(encoding), .value(record)])
+            let sortPasses = try ImageSorting.rows(of: places, by: keys, into: order)
+            let gatherPass = EffectLibrary.pass("pixel_sort_gather", textures: [destination, source, order], buffers: [.value(record), .value(encoding), .value(output)])
             try EffectLibrary.encode([keyPass] + sortPasses + [gatherPass], into: &graph, label: "Effects.pixel_sort")
         default:
             let effect = isEnabled(context: context, budget: budget) ? draw(in: context.size(of: destination), context: context, budget: budget) : .unchanged

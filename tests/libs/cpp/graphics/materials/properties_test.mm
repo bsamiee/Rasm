@@ -107,9 +107,10 @@ auto each_case(std::invocable<const Case&> auto check) -> void {
 auto baked(std::span<const Formed> chain, Region region) -> Baked { return checked(bakery().bake(chain, region)); }
 
 auto spent(const auto& work) -> material_usage {
-    static_cast<void>(bakery().usage());
+    const double before = bakery().usage().seconds;
     checked(work().transform([](const auto&) static {}));
-    return bakery().usage();
+    const auto after = bakery().usage();
+    return {.longest = after.longest, .seconds = after.seconds - before, .peak = after.peak};
 }
 
 auto first_run_failure() -> std::string {
@@ -284,7 +285,7 @@ TEST_CASE("no command holds the screen, whatever the material, its size or its w
         const auto used = spent(work);
         CAPTURE(tried.name, used.seconds, used.longest);
         CHECK(used.seconds > 0.0);
-        CHECK(used.longest <= longest);
+        REQUIRE(used.longest <= longest);
         return used.seconds;
     };
     const auto tried = cases();

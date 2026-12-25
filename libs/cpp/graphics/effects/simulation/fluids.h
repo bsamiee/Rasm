@@ -117,7 +117,7 @@ static inline auto active_share(const fluid_source source, const float time, con
 
 static inline auto supplied(const fluid_source source, const float3 point, const float width, const float time, const float interval) -> float {
     const float share = occupied(source.shape, point, width) * active_share(source, time, interval);
-    const auto patchy = [&] { return metal::saturate(1.0F - source.variation * (0.5F - gradient_noise(Noise_point(float4(point / source.patch, time / source.patch_life)), source.seed))); };
+    const auto patchy = [&] { return metal::saturate(1.0F - source.variation * (0.5F - gradient_noise(float4(point / source.patch, time / source.patch_life), source.seed))); };
     return share > 0.0F && source.variation > 0.0F ? share * patchy() : share;
 }
 

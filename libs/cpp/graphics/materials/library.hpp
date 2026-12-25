@@ -22,11 +22,14 @@ struct Listed {
     std::string name;
     std::size_t size;
     std::uint32_t surfaces;
+    material_role role;
+    float width;
     std::deque<std::string> text{};
     std::deque<std::vector<material_case>> cases{};
     std::deque<std::vector<std::byte>> records{};
     std::vector<material_parameter> parameters{};
     std::vector<material_preset> presets{};
+    std::vector<material_member> members{};
 };
 
 }
@@ -35,7 +38,9 @@ struct material_library {
     std::unique_ptr<graphics::scheduling::Machine> machine;
     id<MTL4CommandQueue> queue;
     std::vector<std::unique_ptr<graphics::materials::Listed>> listings{};
+    std::vector<std::unique_ptr<graphics::materials::Listed>> components{};
     std::vector<material_stage> stages{};
+    std::vector<material_stage> parts{};
     std::vector<material_channel> channels{};
     std::deque<std::string> names{};
 

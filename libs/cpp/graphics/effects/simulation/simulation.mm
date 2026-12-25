@@ -39,7 +39,7 @@ auto simulation_library_open(uint64_t interface_digest,
             });
         };
         return valid({{interface_digest == simulation_interface_digest, "the caller was built against other versions of simulation.h and its records"}})
-            .and_then([&] { return Pipelines::open(borrowed<id<MTLDevice>>(device)); })
+            .and_then([&] { return Pipelines::open(borrowed<id<MTLDevice>>(device), {}, simulation_interface_digest); })
             .and_then(open)
             .and_then(queued);
     });

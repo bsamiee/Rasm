@@ -10,6 +10,7 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.datablocks.errors import attempt
+from rasm.datablocks.rna.paths import struct_at
 from rasm.datablocks.rna.units import length_scale
 from rasm.datablocks.snapshots.restoration import temporary
 from rasm.image_data.pixels.arrays import pixels
@@ -35,7 +36,7 @@ def surface_positions(context: bpy.types.Context, receiver: bpy.types.Object, sh
         return Error(Fault.of(Reason.ABSENT, receiver, member=uv_map))
     rows, columns = shape
     object_position = Expr.of(bpy.types.ShaderNodeTexCoord, socket="Object", socket_type=bpy.types.NodeSocketVector)
-    metric = vector("MULTIPLY", object_position, tuple(receiver.matrix_world.to_scale() * length_scale(scene.unit_settings)))
+    metric = vector("MULTIPLY", object_position, (receiver.matrix_world.to_scale() * length_scale(scene.unit_settings))[:])
 
     def packed(positions: Plane, charts: Plane, /) -> tuple[Plane, NDArray[numpy.uint32]]:
         numbers = numpy.rint(charts[::-1, :, 0]).astype(numpy.uint32)
@@ -50,14 +51,19 @@ def surface_positions(context: bpy.types.Context, receiver: bpy.types.Object, sh
             scope.callback(lambda: mesh.attributes.remove(mesh.attributes[name]))
             numbers = numpy.empty(len(mesh.polygons), numpy.float32)
             numbers[list(chain.from_iterable(islands))] = numpy.repeat(numpy.arange(1, len(islands) + 1), tuple(map(len, islands)))
-            attribute.data.foreach_set("value", numbers)
 
             def read(images: tuple[bpy.types.Image, ...], /) -> Outcome[tuple[Plane, NDArray[numpy.uint32]]]:
                 scope.callback(bpy.data.batch_remove, ids=images)
                 return combined(packed, *map(pixels, images))
 
             bakes = (Bake(image=(columns, rows), source=ShaderField(value=term), clear=True, margin=0) for term in (metric, geometry_mask(name)))
-            return bake_maps(context, receiver, bakes, uv_map=uv_map).bind(read)
+            return (
+                struct_at(attribute, ("data",), bpy.types.bpy_prop_collection)
+                .to_result_with(lambda: Fault.of(Reason.ABSENT, attribute, member="data"))
+                .map(lambda data: data.foreach_set("value", numbers))
+                .bind(lambda _: bake_maps(context, receiver, bakes, uv_map=uv_map))
+                .bind(read)
+            )
 
     return attempt(receiver, baked).bind(identity)
 

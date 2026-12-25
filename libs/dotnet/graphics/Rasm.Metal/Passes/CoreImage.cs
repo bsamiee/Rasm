@@ -36,6 +36,7 @@ public static class GlyphFonts {
 
 internal static class CoreImageRendering {
     private const int ClusterPasses = 20;
+    private const int MostHysteresisPasses = 20;
 
     private static readonly Option<int> s_clusters = Clusters();
 
@@ -59,20 +60,28 @@ internal static class CoreImageRendering {
                 PaletteSource.Reduced reduced => Reduce(scope, input, extent, reduced.Count),
                 PaletteSource.Mapped mapped => scope.Image(mapped.Lights),
             }
+            let colors = (long)entries.Width * (long)entries.Height
+            from held in IO.lift(Fault.Unless(colors <= (long)Palette_limit.entries, ImagingReason.Range, colors))
             from written in dither.Match(
                 Some: dispatch => scope.Dispatch(dispatch with {
-                    WorkUnits = dispatch.WorkUnits + (long)entries.Width * (long)entries.Height * dispatch.Block.Width * dispatch.Block.Height,
+                    WorkUnits = dispatch.WorkUnits + colors * dispatch.Block.Width * dispatch.Block.Height,
                 }, destination, [input, entries]),
                 None: () => Textured(entries.Texture)
-                    .Bind(entriesImage => Filter(scope, input, destination, image => new CIPalettize { InputImage = image, PaletteImage = entriesImage, Perceptual = false })))
+                    .Bind(entriesImage => Filter(scope, input, destination, colors * extent.Width * extent.Height,
+                        image => new CIPalettize { InputImage = image, PaletteImage = entriesImage, Perceptual = false })))
             select written).Bracket();
 
-    internal static IO<(MPSImage Colors, MPSImage Means)> ClusterMeans(CommandScope scope, MPSImage input, PixelExtent extent, Sample_region region, int count, bool stored)
+    internal static IO<(MPSImage Colors, PixelExtent Extent, MPSImage Means)> ClusterMeans(
+        CommandScope scope, MPSImage input, PixelExtent covered, Sample_region region, int count, bool stored)
         => from strip in IO.lift(PixelExtent.Validated(count, 1))
-           from colors in scope.Scratch(extent)
+           from taken in scope.Scratch(covered)
            from seeds in scope.Scratch(strip)
            from means in scope.Scratch(strip)
-           from covered in scope.Dispatch(new Color_samples { region = region, stored = stored.Flag }, colors, [input])
+           from filled in scope.Dispatch(new Color_samples { region = region, stored = stored.Flag }, taken, [input])
+           let samples = long.Max((long)count * (long)Palette_limit.cluster_samples, CommandStream.WatchdogBudget / ((long)ClusterPasses * count))
+           from extent in IO.lift(() => (long)covered.Width * covered.Height <= samples ? covered : Sampled(covered, (int)samples))
+           from colors in extent == covered ? IO.pure<MPSImage>(taken)
+               : scope.Scratch(extent).Bind(image => Filtering.Encode(scope, new ImageFilter.Scale(extent, Sampling.Nearest), taken, image).Map(_ => (MPSImage)image))
            from picked in scope.Execute(new LevelPicks(extent, count), [colors], [seeds])
            from clustered in stored && count <= (int)Palette_limit.clusters
                ? scope.Dispatch(Parameters.Of((uint)ClusterPasses).Called("palette_centroids") with {
@@ -81,12 +90,12 @@ internal static class CoreImageRendering {
                    WorkUnits = (long)ClusterPasses * extent.Width * extent.Height * count,
                }, means, [colors, seeds])
                : s_clusters.Exists(most => count <= most)
-                   ? Textured(seeds.Texture).Bind(centers => Filter(scope, colors, means, image => new CIKMeans {
+                   ? Textured(seeds.Texture).Bind(centers => Filter(scope, colors, means, (long)ClusterPasses * extent.Width * extent.Height * count, image => new CIKMeans {
                        InputImage = image, InputExtent = new CGRect(0, 0, extent.Width, extent.Height), InputCount = count,
                        InputPasses = ClusterPasses, Perceptual = false, Means = centers,
                    }))
                    : Cluster(scope, colors, extent, seeds, count, means)
-           select ((MPSImage)colors, (MPSImage)means);
+           select (colors, extent, (MPSImage)means);
 
     private static IO<MPSImage> Reduce(CommandScope scope, MPSImage input, PixelExtent extent, int count) {
         long samples = (long)count * (long)Palette_limit.cluster_samples;
@@ -123,7 +132,7 @@ internal static class CoreImageRendering {
         return Fitted(field.Font, ink.Map(static held => held.Item), side).Using(
             font => from tiles in ink.MapM(held => Tile(held.Item, font, new Point(held.Index % field.Columns, rows - 1 - held.Index / field.Columns), side))
                     from atlas in tiles.FoldM(CIImage.ClearImage, static (atlas, tile) => use(() => tile.CreateByCompositingOverImage(atlas)))
-                    from written in Render(scope, atlas, destination, flipped: true)
+                    from written in Render(scope, atlas, destination, nameof(CIAttributedTextImageGenerator), (long)destination.Width * (long)destination.Height, flipped: true)
                     select written,
             static font => IO.lift(font.Dispose));
     }
@@ -164,9 +173,10 @@ internal static class CoreImageRendering {
     internal static IO<Unit> Canny(Target target, ImageFilter.Canny settings)
         => IO.lift(Fault.Unless(
                 settings.Low is >= 0f and <= 1f && settings.High >= settings.Low && settings.High <= 1f
-                    && settings.Sigma.ForAll(static sigma => sigma is >= 0f and < float.PositiveInfinity) && settings.HysteresisPasses.ForAll(static passes => passes >= 0),
+                    && settings.Sigma.ForAll(static sigma => sigma is >= 0f and < float.PositiveInfinity) && settings.HysteresisPasses.ForAll(static passes => passes is >= 0 and <= MostHysteresisPasses),
                 ImagingReason.Range, settings))
-            .Bind(_ => Filter(target.Scope, target.Source, target.Destination, image => {
+            .Bind(_ => Filter(target.Scope, target.Source, target.Destination, long.CreateSaturating(
+                (double)target.Extent.Width * target.Extent.Height * (16d + 12d * settings.Sigma.IfNone(0f) + settings.HysteresisPasses.IfNone(1))), image => {
                 CICannyEdgeDetector filter = new() {
                     InputImage = image, ThresholdLow = settings.Low, ThresholdHigh = settings.High, Perceptual = settings.Perceptual,
                 };
@@ -175,19 +185,20 @@ internal static class CoreImageRendering {
                 return filter;
             })).Bracket();
 
-    private static IO<Unit> Filter(CommandScope scope, MPSImage source, MPSImage destination, Func<CIImage, CIFilter> create)
+    private static IO<Unit> Filter(CommandScope scope, MPSImage source, MPSImage destination, long units, Func<CIImage, CIFilter> create)
         => from image in Textured(source.Texture)
            from filter in use(() => create(image))
            from output in Output(filter, filter.Name)
-           from rendered in Render(scope, output, destination, flipped: false)
+           from rendered in Render(scope, output, destination, filter.Name, units, flipped: false)
            select rendered;
 
     private static IO<CIImage> Output(CIFilter filter, object subject) => use(IO.lift(() => Optional(filter.OutputImage).ToFin(Fault.Of(MetalReason.Refused, subject))));
 
-    private static IO<Unit> Render(CommandScope scope, CIImage image, MPSImage destination, bool flipped)
+    private static IO<Unit> Render(CommandScope scope, CIImage image, MPSImage destination, string operation, long units, bool flipped)
         => from extent in destination.Colored
            from context in IO.lift(scope.Encoder.Context.Value)
-           let root = scope.Stream.Settled().RootCommandBuffer
+           from counted in IO.lift(() => scope.Stream.Settled().Spent(operation, units))
+           let root = scope.Stream.RootCommandBuffer
            from target in use(() => new CIRenderDestination(destination.Texture, root) {
                AlphaMode = CIRenderDestinationAlphaMode.Premultiplied, ColorSpace = null, Clamped = false, Dithered = false, Flipped = flipped,
            })

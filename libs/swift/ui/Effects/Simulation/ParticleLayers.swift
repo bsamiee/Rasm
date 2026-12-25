@@ -145,7 +145,7 @@ public enum ParticleLayers: Sendable {
 
         init(count: UInt64, device: any MTLDevice, options: MTLResourceOptions) throws(RenderingError) {
             try RenderingError.require(1...(UInt64(1) << (UInt32.bitWidth - 2)) ~= count, .parameters)
-            halfSlots = DescendingKeySort.paddedLength(for: Int(count))
+            halfSlots = Int(count)
             drawOffset = 2 * halfSlots * MemoryLayout<SIMD2<UInt32>>.stride
             countsOffset = drawOffset + MemoryLayout<MTLDrawPrimitivesIndirectArguments>.stride
             dispatchOffset = countsOffset + MemoryLayout<SIMD2<UInt32>>.stride
@@ -268,7 +268,7 @@ public enum ParticleLayers: Sendable {
         let layout = ImageLattice(images: images, extent: extent, spacing: spacing, aligned: false)
         let keys = try ImageKeys(count: layout.count, device: ring.device, options: .storageModeShared)
         let ticket = try await ring.submit(label: "Image particle correspondence", after: producers) { graph throws(RenderingError) in
-            let passes = sortImagePoints(images, keys: keys, order: order, minimumAlpha: minimumAlpha, layout: layout, groupWidth: 1)
+            let passes = try sortImagePoints(images, keys: keys, order: order, minimumAlpha: minimumAlpha, layout: layout, groupWidth: 1)
             try EffectLibrary.encode(passes, into: &graph, label: "Image particle correspondence")
         }
         _ = try await ticket.completion()
@@ -349,7 +349,7 @@ public enum ParticleLayers: Sendable {
             let pipeline = try EffectLibrary.computePipeline(function, device: device, constants: [2: .uint32(pairing.mode.rawValue)])
             let grid = MTLSize(width: pairing.count, height: 1, depth: 1)
             let group = try Renderer.threadgroupSize(for: .threads(grid), pipeline: pipeline)
-            let sortPasses = pairing.dynamic.map { sortImagePoints(images, keys: $0.keys, order: $0.order, minimumAlpha: $0.minimumAlpha, layout: layout, groupWidth: UInt32(group.width)) } ?? []
+            let sortPasses = try pairing.dynamic.map { dynamic throws(RenderingError) in try sortImagePoints(images, keys: dynamic.keys, order: dynamic.order, minimumAlpha: dynamic.minimumAlpha, layout: layout, groupWidth: UInt32(group.width)) } ?? []
             let dispatchGrid: Pass.Grid = pairing.dynamic.map { .indirect(arguments: $0.keys.buffer, offset: $0.keys.dispatchOffset) } ?? .threads(grid)
             let evaluate = Pass(
                 pipeline: pipeline, bindings: Pass.bindings(images, buffers: [.buffer(particles), .value(layout.grids), .value(layout.bounds), .value(motion), pairing.argument]), grid: dispatchGrid)
@@ -362,14 +362,14 @@ public enum ParticleLayers: Sendable {
 
     private static func particleLimit(on device: any MTLDevice) -> Int { min(Int(UInt32.max), device.maxBufferLength / particleStride) }
 
-    private static func sortImagePoints(_ images: [any MTLTexture], keys: ImageKeys, order: ImageOrder, minimumAlpha: Float, layout: ImageLattice, groupWidth: UInt32) -> [Pass] {
+    private static func sortImagePoints(_ images: [any MTLTexture], keys: ImageKeys, order: ImageOrder, minimumAlpha: Float, layout: ImageLattice, groupWidth: UInt32) throws(RenderingError) -> [Pass] {
         let halfSlots = keys.halfSlots
         let ordering = SIMD4(UInt32(halfSlots), order.rawValue, UInt32(imageParticleVertices), groupWidth)
         let threshold = SIMD4(layout.pixels.x, layout.pixels.y, minimumAlpha, 0)
         let evaluate = EffectLibrary.pass(
             "image_particle_keys", textures: images, buffers: [.buffer(keys.buffer), .value(layout.grids), .value(layout.bounds), .value(ordering), .value(threshold)],
             grid: .threads(MTLSize(width: 2 * halfSlots, height: 1, depth: 1)))
-        let passes = DescendingKeySort.passes(keys.buffer, length: halfSlots, runs: 2) { kernel, buffers, grid in EffectLibrary.pass(kernel.function, buffers: buffers, grid: grid) }
+        let passes = try ImageSorting.pairs(in: keys.buffer, at: [0, halfSlots * MemoryLayout<SIMD2<UInt32>>.stride], count: halfSlots, descending: true)
         let coverageBindings: [Pass.Argument] = [
             .buffer(keys.buffer), .value(ordering), .buffer(keys.buffer, offset: keys.drawOffset), .buffer(keys.buffer, offset: keys.countsOffset), .buffer(keys.buffer, offset: keys.dispatchOffset)
         ]

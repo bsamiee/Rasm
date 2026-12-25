@@ -122,7 +122,7 @@ struct Matcher {
 
 template <uint... Tap>
 static inline auto window_of(const metal::texture2d<float> image, const int2 id, metal::integer_sequence<uint, Tap...>) -> metal::array<half3, sizeof...(Tap)> {
-    return {{half3(metal::sqrt(metal::max(clamped(image, id, int2(int(Tap) % window_side, int(Tap) / window_side) - patch_radius - 1).rgb, 0.0F)))...}};
+    return {{half3(metal::sqrt(metal::max(image.read(edge_texels, id, int2(int(Tap) % window_side, int(Tap) / window_side) - patch_radius - 1).rgb, 0.0F)))...}};
 }
 
 static inline auto matched(const metal::texture2d<float> reference, const metal::texture2d<float> target, const metal::texture2d<float> coarse, const Optical_flow settings, const uint2 id) -> float4 {

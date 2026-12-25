@@ -1,4 +1,6 @@
 using System.Numerics;
+using System.Runtime.Intrinsics;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Materials;
 using Rasm.Imaging.Pixels;
@@ -13,6 +15,8 @@ namespace Rasm.Imaging.Tests;
 
 public sealed class MaterialMapsTests(Fixtures fixtures) {
     private static PixelFrame Row(params ReadOnlySpan<Vector4> texels) => PixelFrame.Row(texels, new PixelContent.Values()).ThrowIfFail();
+
+    private static PixelFrame Photograph(Vector4 texel) => PixelFrame.Row([texel], new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb)).ThrowIfFail();
 
     private static material_texel Sampled(MaterialMaps maps, int x) => maps.Sample(new(x, 0)).IfNone(static () => throw new InvalidOperationException(nameof(MaterialMaps.Sample)));
 
@@ -63,6 +67,52 @@ public sealed class MaterialMapsTests(Fixtures fixtures) {
         Expect.Close([0.25f, anisotropy], [lobe.Roughness, lobe.Anisotropy], 1e-5f);
         Assert.Equal(anisotropy > 0f, lobe.Tangent.IsSome);
         lobe.Tangent.Iter(tangent => Assert.Equal(degrees, tangent.Degrees, 1e-3));
+    }
+
+    [Fact]
+    public void PicturesOfAColorBecomeLinearWhereMeasuredPropertiesKeepTheirSamples() {
+        MaterialMaps maps = MaterialMaps.Of(material_texel.Unformed, HashMap(
+            (material_property.@base, Photograph(new(new Vector3(0.5f), 0.25f))), (material_property.roughness, Photograph(new(0.5f))))).ThrowIfFail();
+        metal_surface_properties surface = Sampled(maps, 0).surface;
+
+        Expect.Close([0.21404114f, 0.21404114f, 0.21404114f, 0.25f, 0.5f], [surface.@base[0], surface.@base[1], surface.@base[2], surface.@base[3], surface.roughness], 1e-5f);
+    }
+
+    [Fact]
+    public void APresetFillsEachFieldOfItsRecordAndLeavesTheOthersZero()
+        => Assert.Equal(
+            new material_texture { color = Vector128.Create(0.02f, 0.02f, 0.02f, 1f), normal = Vector3.UnitZ, roughness = 0.02f, ior = 1.5f, film = 0.42f, film_ior = 1.33f },
+            MaterialListing.Current.Preset<material_texture>("soap_film").ThrowIfFail());
+
+    [Fact]
+    public void AControlOfOneLaneStatesItsPlaceItsScalarAndItsEnds() {
+        material_varying control = MaterialSurface.Vary(static (ref material_texture stage) => ref stage.film, 0.25f, 0.75f).Control;
+
+        Assert.Equal((56u, 1u, material_scalar.float32, 0.25f, 0.75f), (control.offset, control.lanes, control.scalar, control.least.X, control.most.X));
+    }
+
+    [Fact]
+    public void ASurfaceUsedTwiceIsFormedOnceAndBeforeWhatReadsIt() {
+        MaterialSurface stone = MaterialSurface.Of(default(material_texture));
+        MaterialSurface wet = stone.Then(default(material_texture));
+        MaterialSurface joined = stone.Joined(wet, default(material_mixture));
+
+        Assert.Equal(Seq(stone, wet, joined), joined.Ordered);
+    }
+
+    [Theory]
+    [InlineData("{\"unheard_of\":[1]}")]
+    [InlineData("{\"specular_roughness\":[0.5,0.5]}")]
+    [InlineData("{\"specular_roughness\":[7]}")]
+    public async Task ATexelAttributeOutsideItsListingIsRefused(string attribute) {
+        string path = await fixtures.PathAsync("refused.exr");
+        CancellationToken token = TestContext.Current.CancellationToken;
+        MaterialMaps maps = MaterialMaps.Of(material_texel.Unformed, HashMap((material_property.height, Row(Vector4.One)))).ThrowIfFail();
+        ImageFile.Exr file = maps.Exr();
+        await using (FileStream stream = File.Create(path))
+            await (file with { Fields = file.Fields.SetItem("material:texel", attribute) }).Write(FileMetadata.Empty, stream).RunAsync(token);
+
+        Assert.NotEmpty((await MaterialExr.Read(path).RequireFailureAsync()).Faults<ImagingReason>());
     }
 
     [Fact]

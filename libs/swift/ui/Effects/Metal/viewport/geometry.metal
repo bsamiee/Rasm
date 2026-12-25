@@ -27,11 +27,23 @@ struct Triangle_varying {
     float3 world;
 };
 
+struct Xray_vertex {
+    float4 position [[position]];
+    float planes [[clip_distance]][2];
+    float3 normal [[user(normal)]];
+    float4 color [[user(color)]];
+    uint object [[flat, user(object)]];
+};
+
 struct Xray_varying {
     float4 position [[position]];
-    float3 normal;
-    float4 color;
-    uint object [[flat]];
+    float3 normal [[user(normal)]];
+    float4 color [[user(color)]];
+    uint object [[flat, user(object)]];
+};
+
+struct Scene_depth {
+    float value [[depth(any)]];
 };
 
 struct Xray_density {
@@ -109,7 +121,7 @@ static inline auto dash_coverage(const float2 arc, const float phase, const floa
 
 [[fragment]] float4 viewport_draft_fragment(const Draft_varying in [[stage_in]],
     const constant shader_draft_lines& settings [[buffer(0)]],
-    const metal::texture2d<float, metal::access::read> scene [[texture(0), function_constant(line_occlusion)]]) {
+    const metal::depth2d<float, metal::access::read> scene [[texture(0), function_constant(line_occlusion)]]) {
     const float2 pixel = in.position.xy;
     const float2 a = in.endpoints.xy;
     const float2 b = in.endpoints.zw;
@@ -126,7 +138,7 @@ static inline auto dash_coverage(const float2 arc, const float phase, const floa
     const float arc = (in.segment.w > 0.0F ? progress : perspective) * in.arc.y;
     const float arc_aa = metal::max(metal::fwidth(arc), 1e-6F);
     const float4 visibility = settings.visibility;
-    const float depth_delta = line_occlusion ? ndc_depth - shading::scene_depth(settings.camera.projection, scene.read(uint2(pixel))) - visibility.x : -INFINITY;
+    const float depth_delta = line_occlusion ? ndc_depth - scene.read(uint2(pixel)) - visibility.x : -INFINITY;
     const bool hidden = depth_delta > 0.0F;
     const shader_draft_stroke pen = hidden ? settings.hidden : settings.visible;
     const float4 stroke = pen.color;
@@ -177,6 +189,11 @@ static inline auto dash_coverage(const float2 arc, const float phase, const floa
     return float4(corner * 2.0F - 1.0F, 0.0F, 1.0F);
 }
 
+[[fragment]] Scene_depth viewport_scene_depth(
+    const float4 pixel [[position]], const constant shader_view_camera& camera [[buffer(0)]], const metal::texture2d<float, metal::access::read> positions [[texture(0)]]) {
+    return {metal::saturate(shading::scene_depth(camera.projection, positions.read(uint2(pixel.xy))))};
+}
+
 [[fragment]] float4 viewport_section_cap(const float4 pixel [[position]],
     const constant shader_section_cut& settings [[buffer(0)]],
     const metal::texture2d<float, metal::access::read> winding [[texture(0)]],
@@ -204,24 +221,21 @@ static inline auto dash_coverage(const float2 arc, const float phase, const floa
     return filled ? color : float4(0.0F);
 }
 
-[[vertex]] Xray_varying viewport_xray_vertex(const uint vertex_number [[vertex_id]], const constant shader_xray& settings [[buffer(0)]], const device float4* geometry [[buffer(1)]]) {
+[[vertex]] Xray_vertex viewport_xray_vertex(const uint vertex_number [[vertex_id]], const constant shader_xray& settings [[buffer(0)]], const device float4* geometry [[buffer(1)]]) {
     const uint index = vertex_number * 3U;
-    const float3 point = geometry[index].xyz;
-    return {settings.camera.projection * float4(point, 1.0F), geometry[index + 1U].xyz, geometry[index + 2U], as_type<uint>(geometry[index].w)};
+    const float4 clip = settings.camera.projection * float4(geometry[index].xyz, 1.0F);
+    return {viewport::brought_forward(clip, settings.selection.y), {clip.z, clip.w - clip.z}, geometry[index + 1U].xyz, geometry[index + 2U], as_type<uint>(geometry[index].w)};
 }
 
-[[fragment]] Xray_density viewport_xray_accumulate(
-    const Xray_varying in [[stage_in]], const constant shader_xray& settings [[buffer(0)]], const metal::texture2d<float, metal::access::read> scene [[texture(0)]]) {
-    const shader_view_camera view = settings.camera;
+[[fragment]] Xray_density viewport_xray_accumulate(const Xray_varying in [[stage_in]], const constant shader_xray& settings [[buffer(0)]]) {
     const float4 style = settings.style;
     const float4 selection = settings.selection;
-    const float3 incoming = -viewport::view_ray(view, texture_extent(scene), in.position.xy).direction;
+    const float3 incoming = -viewport::view_ray(settings.camera, uint2(selection.zw), in.position.xy).direction;
     const float cosine = metal::saturate(metal::abs(metal::dot(shading::unit(in.normal), incoming)));
     const float rim = metal::mix(style.z, 1.0F, metal::fast::powr(1.0F - cosine, style.y));
     const bool focus = in.object == as_type<uint>(selection.x);
     const float density = rim * metal::max(0.0F, in.color.a) * style.x * (focus ? 1.0F : style.w);
-    const bool visible = !(in.position.z - shading::scene_depth(view.projection, scene.read(uint2(in.position.xy))) > selection.y);
-    return {visible ? float4(in.color.rgb * density, density) : float4(0.0F)};
+    return {float4(in.color.rgb * density, density)};
 }
 
 [[fragment]] float4 viewport_xray_resolve(const Xray_density accumulated) {

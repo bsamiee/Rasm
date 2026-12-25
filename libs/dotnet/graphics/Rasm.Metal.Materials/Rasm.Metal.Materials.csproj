@@ -24,13 +24,14 @@
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../Rasm.Metal/Rasm.Metal.csproj" />
+        <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Native Library">
         <NativeLibrary Include="$(_NativeLibrary)" />
-        <InterfaceHeader Include="$(NativeIncludeRoot)graphics/materials/*.h" />
+        <InterfaceHeader Include="$(NativeIncludeRoot)graphics/materials/**/*.h" />
         <BindingHeader Include="$(NativeIncludeRoot)graphics/scheduling/pace.h;$(NativeIncludeRoot)graphics/materials/materials.h" LibraryPath="$(_NativeLibrary)" IncludeDirectory="$(NativeIncludeRoot)"
-            Access="Public" Using="Rasm.Imaging.Materials;Rasm.Imaging.Shading" />
+            Using="Rasm.Imaging.Materials;Rasm.Imaging.Shading" />
         <EmbeddedResource Include="$(NativeOutputRoot)xcode/$(_NativeLibrary)/$(_NativeLibrary).metallib" LogicalName="$(AssemblyName).metallib" WithCulture="false" Condition="$([MSBuild]::IsOSPlatform('OSX'))" />
     </ItemGroup>
 </Project>

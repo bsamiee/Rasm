@@ -13,6 +13,7 @@ constexpr constant float gray_card = 0.18F;
 constexpr constant float points_per_stop = 12.0F;
 constexpr constant float decades_per_stop = 0.30103F;
 constexpr constant uint film_wavelengths = 41U;
+constexpr constant float lens_foot = 0.25F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -131,9 +132,9 @@ struct Film_chain {
             : at < film_stage_entry_inhibition  ? float4(crystals.fog, 0.0F)
             : at < film_stage_entry_spread      ? float4(film.inhibition()[int(at - film_stage_entry_inhibition)], 0.0F)
             : at < film_stage_entry_halation    ? float4(at == film_stage_entry_spread + film_spread_code_light ? held(&Film_layer::scatter)
-                                                          : float3(at == film_stage_entry_spread + film_spread_code_inhibitor ? stock.inhibitor_reach : settings.lens), 0.0F)
+                                                          : float3(at == film_stage_entry_spread + film_spread_code_inhibitor ? stock.inhibitor_reach : settings.lens), at == film_stage_entry_spread + film_spread_code_lens ? lens_foot : 0.0F)
             : at < film_stage_entry_depth       ? float4(held(&Film_layer::halation) * metal::exp10(-2.0F * backing * stock.antihalation), stock.base)
-                                                : float4(held(&Film_layer::depth), stock.base_index);
+                                                : float4(film.depths(), stock.base_index);
     }
 
     auto entry(const uint at) const -> float4 {
@@ -193,8 +194,8 @@ static inline auto along_line(const metal::texture2d<float, metal::access::read>
     metal::texture2d<float, metal::access::read> table [[texture(2)]],
     constant Film_spread& parameters [[buffer(0)]]) {
     const uint2 at = grid_position();
-    const float3 deviation = Film_table{table}.deviation(parameters.format.stage, parameters.cause) / parameters.format.pixel;
-    output.write(float4(spread_light(along_line(light, at, parameters.vertical != 0U), deviation), light.read(at).a), at);
+    const float4 spot = Film_table{table}.spread(parameters.format.stage, parameters.cause);
+    output.write(float4(spread_light(along_line(light, at, parameters.vertical != 0U), spot.xyz / parameters.format.pixel, spot.w), light.read(at).a), at);
 }
 
 [[kernel]] void film_reduction(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> finer [[texture(1)]]) {

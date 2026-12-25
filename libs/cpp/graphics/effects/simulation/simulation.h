@@ -7,6 +7,7 @@
 #include "combustion.h"
 #include "fluids.h"
 #include "neighbor_grid.h"
+#include "ocean.h"
 #include "particles.h"
 #include "waves.h"
 
@@ -57,6 +58,8 @@ typedef struct simulation_fluid simulation_fluid;
 
 typedef struct simulation_waves simulation_waves;
 
+typedef struct simulation_ocean simulation_ocean;
+
 typedef struct simulation_particles simulation_particles;
 
 // --- [SCENES]
@@ -99,6 +102,12 @@ typedef struct simulation_drawing {
     uint32_t light_cells PARAMETER("1", 1, simulation_most_light_cells, "Cells along the longest side of the grid that carries light from the flame to the smoke");
     uint32_t reserved;
 } simulation_drawing;
+
+typedef struct simulation_foam {
+    packed_float2 breaking PARAMETER("1", 0.0F, 10.0F, "Squeeze of the surface at which foam starts and is full");
+    packed_float2 drift PARAMETER("m/s", -100.0F, 100.0F, "Way foam travels over the water");
+    float half_life PARAMETER("s", 0.0F, __FLT_MAX__, "Time in which half the foam is gone. 0 keeps it on breaking crests alone");
+} simulation_foam;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -155,6 +164,20 @@ typedef struct simulation_drawing {
 [[gnu::nothrow]] MEANING("Volume texture of height and rate that holds until the next advance") void* simulation_waves_state_read(const simulation_waves* waves);
 
 [[gnu::nothrow]] void simulation_waves_destroy(simulation_waves* _Nullable waves);
+
+// --- [OCEAN]
+
+[[gnu::nothrow]] simulation_status simulation_ocean_create(simulation_library* library, const ocean_sea* sea, uint32_t side, simulation_ocean* _Nullable* _Nonnull ocean, const simulation_error* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] simulation_status simulation_ocean_advance(simulation_ocean* ocean, double time, float choppiness, const simulation_foam* _Nullable foam, const simulation_error* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] MEANING("Array texture of ocean_maps layers that repeats over each band. The kernel render_ocean draws it") void* simulation_ocean_waves_read(const simulation_ocean* ocean);
+
+[[gnu::nothrow]] MEANING("Array texture of the waves in each band. The first texel of a band holds the variance of its slopes") void* simulation_ocean_spectrum_read(const simulation_ocean* ocean);
+
+[[gnu::nothrow]] MEANING("Array texture of foam, null after an advance without foam") void* _Nullable simulation_ocean_foam_read(const simulation_ocean* ocean);
+
+[[gnu::nothrow]] void simulation_ocean_destroy(simulation_ocean* _Nullable ocean);
 
 // --- [NEIGHBORS]
 

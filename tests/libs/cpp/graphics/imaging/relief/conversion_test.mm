@@ -27,7 +27,7 @@ namespace imaging {
 TEST_CASE("Heights return from the normals they shaded on a tile of any size, and relaxation holds them", "[gpu][relief]") {
     const auto [width, height] = GENERATE(table<std::size_t, std::size_t>({{64U, 64U}, {61U, 45U}}));
     with_image(width, height, [&](const Image& image) {
-        constexpr double pitch = 0.002;
+        constexpr float pitch = 0.002F;
         const auto signal = [&](std::size_t x, std::size_t y) {
             const double u = 2.0 * std::numbers::pi * static_cast<double>(x) / static_cast<double>(width);
             const double v = 2.0 * std::numbers::pi * static_cast<double>(y) / static_cast<double>(height);
@@ -64,7 +64,7 @@ TEST_CASE("Heights return from the normals they shaded on a tile of any size, an
         });
         const auto observed = image.read(relaxed, steps);
         const auto mean = std::ranges::fold_left(observed, 0.0, [](double sum, const auto& texel) static { return sum + double{texel[0]}; }) / static_cast<double>(observed.size());
-        const auto missed = std::views::transform([&](std::size_t at) { return std::abs(observed[at][0] - mean - signal(at % width, at / width)); });
+        const auto missed = std::views::transform([&](std::size_t at) { return std::abs(double{observed[at][0]} - mean - signal(at % width, at / width)); });
         const auto worst = std::ranges::max(std::views::indices(observed.size()) | missed);
         CAPTURE(width, height, worst);
         CHECK(worst < 0.04 * 0.003);
@@ -96,7 +96,7 @@ TEST_CASE("Normals report the slope variance a coarser texel hides", "[gpu][reli
 TEST_CASE("Reductions in one step or two hold the range, mean, variance and histogram of an uneven field, holes left out", "[gpu][relief]") {
     constexpr auto width = 13UZ;
     constexpr auto height = 7UZ;
-    const auto [split, hole] = GENERATE(table<std::size_t, std::size_t>({{1U, 5U}, {3U, width * height}}));
+    const auto [split, hole] = GENERATE(table<std::size_t, std::size_t>({{1U, 45U}, {3U, width * height}}));
     with_image(1U, 1U, [&](const Image& image) {
         constexpr double base = 1000.0;
         const auto signal = [&](std::size_t at) { return at == hole ? std::numeric_limits<double>::quiet_NaN() : base + (0.125 * static_cast<double>((at * 37U) % 91U)); };
@@ -146,10 +146,10 @@ TEST_CASE("Padding copies every plane from the donor texel and leaves texels wit
         const auto copied = image.read(first, steps);
         const auto scaled = checked(image.gpu.read_texture<std::array<float, 4>>(second));
         std::ranges::for_each(std::views::indices(donors.size()), [&](std::size_t at) {
-            const auto from = static_cast<float>(donors[at] == ~0U ? at : donors[at]);
+            const auto from = donors[at] == ~0U ? at : std::size_t{donors[at]};
             CAPTURE(at);
-            CHECK(copied[at][0] == from);
-            CHECK(scaled[at][0] == -2.0F * from);
+            CHECK(static_cast<std::size_t>(copied[at][0]) == from);
+            CHECK(static_cast<std::size_t>(-0.5F * scaled[at][0]) == from);
         });
     });
 }

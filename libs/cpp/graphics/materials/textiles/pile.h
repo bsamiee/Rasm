@@ -5,7 +5,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_tuft_reach = 3 };
+enum { material_tuft_reach = 5 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -131,3 +131,76 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
 
 // --- [PRESETS] -------------------------------------------------------------------------
 
+PRESET material_pile material_pile_velvet = {
+    .yarn = {.color = {0.52F, 0.02F, 0.045F, 1.0F}, .fiber = material_fiber_pile, .diameter = 0.00019F, .reach = 0.012F, .shade = 0.06F, .wander = 0.06F, .twist = 80.0F},
+    .tufts = {.pitch = {0.00018F, 0.00018F}, .stagger = 0.5F, .scatter = 0.7F, .height_spread = 0.03F, .splay = 0.4F},
+    .nap = {.direction = -1.2F, .lean = 0.35F, .disorder = 0.16F, .strokes = 0.25F, .stroke_length = 0.05F, .stroke_width = 0.018F, .length = 0.0015F, .clump = 0.0006F, .hollow = 0.5F, .cover = 1.0F, .seed = 7U},
+    .hairs = {.color = {1.0F, 1.0F, 1.0F, 0.25F}, .fuzz = 0.55F, .lie = 0.25F},
+    .backing = {0.1F, 0.006F, 0.012F, 1.0F},
+    .seed = 5U
+};
+
+PRESET material_pile material_pile_crushed_velvet = {
+    .yarn = {.color = {0.07F, 0.044F, 0.2F, 1.0F}, .fiber = material_fiber_pile, .diameter = 0.00019F, .reach = 0.012F, .shade = 0.06F, .wander = 0.06F, .twist = 80.0F},
+    .tufts = {.pitch = {0.00018F, 0.00018F}, .stagger = 0.5F, .scatter = 0.7F, .height_spread = 0.04F, .splay = 0.4F},
+    .nap = {.direction = -1.2F, .lean = 0.3F, .disorder = 0.15F, .strokes = 2.2F, .stroke_length = 0.03F, .stroke_width = 0.008F, .length = 0.0014F, .clump = 0.0006F, .hollow = 0.6F, .cover = 1.0F, .seed = 7U},
+    .hairs = {.color = {1.0F, 1.0F, 1.0F, 0.25F}, .fuzz = 0.6F, .lie = 0.25F},
+    .backing = {0.01F, 0.008F, 0.03F, 1.0F},
+    .seed = 5U
+};
+
+PRESET material_pile material_pile_corduroy = {
+    .yarn = {.color = {0.46F, 0.24F, 0.09F, 1.0F}, .fiber = material_fiber_cotton, .diameter = 0.0002F, .reach = 0.012F, .shade = 0.06F, .wander = 0.06F, .twist = 80.0F},
+    .tufts = {.pitch = {0.00019F, 0.0002F}, .stagger = 0.5F, .scatter = 0.6F, .height_spread = 0.08F, .splay = 0.4F},
+    .nap = {.direction = -1.57F, .lean = 0.25F, .disorder = 0.18F, .strokes = 0.15F, .stroke_length = 0.08F, .stroke_width = 0.03F, .length = 0.0013F, .clump = 0.0005F, .hollow = 0.5F, .cover = 1.0F, .seed = 7U},
+    .wales = {.width = 0.00231F, .valley = 0.2F, .crown = 0.75F},
+    .hairs = {.color = {1.0F, 1.0F, 1.0F, 0.25F}, .fuzz = 0.3F, .lie = 0.25F},
+    .backing = {0.13F, 0.062F, 0.022F, 1.0F},
+    .seed = 5U
+};
+
+PRESET material_pile material_pile_terry = {
+    .yarn = {.color = {0.008F, 0.11F, 0.52F, 1.0F}, .fiber = material_fiber_cotton, .diameter = 0.00031F, .reach = 0.012F, .shade = 0.05F, .wander = 0.06F, .twist = 582.0F, .unevenness = 0.08F, .looseness = 0.15F},
+    .tufts = {.pitch = {0.00077F, 0.00088F}, .stagger = 0.5F, .scatter = 0.7F, .height_spread = 0.18F, .looped = 1.0F, .reach = 1.0F, .bow = 0.9F},
+    .nap = {.direction = -0.6F, .lean = 0.85F, .disorder = 0.45F, .strokes = 0.2F, .stroke_length = 0.04F, .stroke_width = 0.02F, .length = 0.004F, .clump = 0.0016F, .hollow = 0.3F, .cover = 1.0F, .seed = 7U},
+    .hairs = material_hairs_cotton,
+    .backing = {0.003F, 0.04F, 0.2F, 1.0F},
+    .seed = 5U
+};
+
+PRESET material_pile material_pile_boucle = {
+    .yarn = {.color = {0.8F, 0.74F, 0.62F, 1.0F}, .fiber = material_fiber_wool, .diameter = 0.0016F, .reach = 0.004F, .shade = 0.05F, .wander = 0.06F, .twist = 160.0F, .unevenness = 0.2F, .looseness = 0.6F},
+    .tufts = {.pitch = {0.0019F, 0.0019F}, .stagger = 0.5F, .scatter = 0.95F, .height_spread = 0.25F, .looped = 1.0F, .reach = 1.3F, .bow = 1.5F},
+    .nap = {.lean = 0.3F, .disorder = 0.9F, .length = 0.003F, .clump = 0.004F, .hollow = 0.2F, .cover = 1.0F, .seed = 7U},
+    .hairs = material_hairs_wool,
+    .backing = {0.5F, 0.46F, 0.38F, 1.0F},
+    .seed = 5U
+};
+
+PRESET material_pile material_pile_carpet_loop = {
+    .yarn = {.color = {0.68F, 0.58F, 0.38F, 1.0F}, .blend = {0.6F, 0.47F, 0.27F, 0.3F}, .fiber = material_fiber_wool, .diameter = 0.0125F, .reach = 0.012F, .shade = 0.04F, .wander = 0.06F, .twist = 12.0F, .unevenness = 0.15F, .looseness = 0.7F},
+    .tufts = {.pitch = {0.0125F, 0.014F}, .stagger = 0.5F, .scatter = 0.55F, .height_spread = 0.2F, .looped = 1.0F, .reach = 0.45F, .bow = 0.2F},
+    .nap = {.direction = 1.57F, .lean = 0.1F, .disorder = 0.12F, .length = 0.008F, .clump = 0.0125F, .hollow = 0.15F, .cover = 1.0F, .seed = 7U},
+    .hairs = material_hairs_wool,
+    .backing = {0.4F, 0.33F, 0.2F, 1.0F},
+    .heather = {0.52F, 0.3F, 0.09F, 0.06F},
+    .seed = 5U
+};
+
+PRESET material_pile material_pile_carpet_cut = {
+    .yarn = {.color = {0.055F, 0.046F, 0.036F, 1.0F}, .blend = {0.13F, 0.105F, 0.075F, 0.3F}, .fiber = material_fiber_wool, .diameter = 0.00055F, .reach = 0.012F, .shade = 0.14F, .wander = 0.06F, .twist = 60.0F, .unevenness = 0.1F, .looseness = 0.4F},
+    .tufts = {.pitch = {0.0016F, 0.0016F}, .stagger = 0.5F, .scatter = 0.95F, .gathering = 0.75F, .height_spread = 0.12F, .bow = 0.8F},
+    .nap = {.direction = -1.2F, .lean = 0.55F, .disorder = 0.4F, .strokes = 0.2F, .stroke_length = 0.25F, .stroke_width = 0.08F, .length = 0.006F, .clump = 0.0088F, .hollow = 0.45F, .cover = 1.0F, .seed = 7U},
+    .hairs = material_hairs_wool,
+    .backing = {0.012F, 0.01F, 0.008F, 1.0F},
+    .heather = {0.26F, 0.2F, 0.03F, 0.04F},
+    .seed = 5U
+};
+
+PRESET material_pile material_pile_felt = {
+    .yarn = {.color = {0.2F, 0.21F, 0.22F, 1.0F}, .fiber = material_fiber_wool, .diameter = 0.0001F, .reach = 0.012F, .shade = 0.05F, .wander = 0.06F},
+    .tufts = {.pitch = {0.0003F, 0.0003F}},
+    .hairs = {.strands = {.length = 0.004F, .length_spread = 1.0F, .width = 0.00008F, .width_spread = 0.8F, .depth = 0.00002F, .depth_spread = 0.6F, .curvature_spread = 900.0F, .orientation_spread = 3.1416F, .density = 1.5F, .density_spread = 1.6F, .taper = 0.4F, .seed = 9U}, .color = {0.3F, 0.31F, 0.32F, 0.3F}, .lift = 0.00004F, .fuzz = 0.35F, .lie = 0.6F},
+    .backing = {0.19F, 0.2F, 0.21F, 1.0F},
+    .seed = 5U
+};

@@ -1,7 +1,7 @@
 using System.Drawing;
 using System.Numerics;
-using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance.Helpers;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging.Materials;
@@ -13,33 +13,39 @@ public sealed record MaterialMaps {
         public void Invoke(int i) => pixels[i] = value(maps.Texel(i));
     }
 
-    private readonly ImmutableArray<(material_property Property, PixelFrame Pixels)> _planes;
-
     public material_texel Uniform { get; }
+    public ImmutableArray<(MaterialChannel Channel, PixelFrame Pixels)> Planes { get; }
     public Point DisplayOrigin { get; init; }
 
-    private MaterialMaps(material_texel uniform, ImmutableArray<(material_property Property, PixelFrame Pixels)> planes) => (Uniform, _planes) = (uniform, planes);
+    private MaterialMaps(material_texel uniform, ImmutableArray<(MaterialChannel Channel, PixelFrame Pixels)> planes) => (Uniform, Planes) = (uniform, planes);
 
-    public Seq<(material_property Property, PixelFrame Pixels)> Planes => toSeq(_planes);
-    public PixelExtent Extent => _planes[0].Pixels.Extent;
-    public Rectangle Window => _planes[0].Pixels.Window;
+    public PixelExtent Extent => Planes[0].Pixels.Extent;
+    public Rectangle Window => Planes[0].Pixels.Window;
 
     public static Fin<MaterialMaps> Of(material_texel uniform, HashMap<material_property, PixelFrame> planes)
-        => from first in planes.Values.ToSeq().Head.ToFin(Fault.Of(ImagingReason.NoSamples, nameof(planes)))
+        => from first in toSeq(planes.Values).Head.ToFin(Fault.Of(ImagingReason.NoSamples, nameof(planes)))
            from valid in uniform.Validated()
-           from aligned in Fault.Unless(planes.Values.ForAll(plane => (plane.Window, plane.Extent) == (first.Window, first.Extent)),
+           from aligned in Fault.Unless(toSeq(planes.Values).ForAll(plane => (plane.Window, plane.Extent) == (first.Window, first.Extent)),
                ImagingReason.Mismatch, planes.Map(static plane => plane.Window))
-           let raised = planes.Find(material_property.coat_height).IsSome ? planes
-               : planes.Find(material_property.height).Fold(planes, static (held, height) => held.Add(material_property.coat_height, height))
-           select new MaterialMaps(valid, [.. raised.AsEnumerable().OrderBy(static plane => plane.Key).Select(static plane => (plane.Key, plane.Value.Straight))]);
+           let raised = planes.Find(material_property.height).Fold(planes, static (held, height) => held.TryAdd(material_property.coat_height, height))
+           select new MaterialMaps(valid, [.. toSeq(raised.Map(static (property, pixels) => (property.Channel, Pixels: Measured(property.Channel, pixels))).Values)
+               .OrderBy(static plane => plane.Channel.Property)]);
 
-    public Option<PixelFrame> Plane(material_property property) => Planes.Find(plane => plane.Property == property).Map(static plane => plane.Pixels);
+    private static PixelFrame Measured(MaterialChannel channel, PixelFrame pixels) {
+        PixelFrame straight = pixels.UInt32Samples.IsSome ? pixels.Map(pixels.Content, identity) : pixels.Straight;
+        ColorEncoding linear = ColorMetadata.LinearSrgb.Encoding;
+        return straight.Content.Encoding.Filter(stated => channel.Color && stated != linear).Match(
+            Some: stated => straight.Map(new PixelContent.Colors(AlphaConvention.Straight, linear), stated.Transform(linear)),
+            None: () => straight);
+    }
+
+    public Option<PixelFrame> Plane(material_property property) => toSeq(Planes).Find(plane => plane.Channel.Property == property).Map(static plane => plane.Pixels);
 
     public Option<material_texel> Sample(Point texel)
         => Window.Contains(texel) ? Some(Texel((texel.Y - Window.Y) * Window.Width + texel.X - Window.X)) : None;
 
     public PixelFrame Evaluate(PixelContent content, Func<material_texel, Vector4> value) {
-        PixelFrame shape = _planes[0].Pixels;
+        PixelFrame shape = Planes[0].Pixels;
         Vector4[] pixels = GC.AllocateUninitializedArray<Vector4>(shape.Size.Width * shape.Size.Height);
         ParallelHelper.For(0, pixels.Length, new Evaluating(this, value, pixels), 1 << 12);
         return new PixelFrame(shape.Origin, shape.Size, shape.Extent, content, pixels);
@@ -47,8 +53,10 @@ public sealed record MaterialMaps {
 
     private material_texel Texel(int index) {
         material_texel texel = Uniform;
-        foreach ((material_property property, PixelFrame pixels) in _planes.AsSpan())
-            texel = property.Channel is { IsStored: true, Lanes: var lanes } ? texel.With(property, pixels.Block.Slice(4 * index, lanes)) : texel;
+        foreach ((MaterialChannel channel, PixelFrame pixels) in Planes.AsSpan()) {
+            if (!channel.Derived)
+                pixels.Block.Slice(4 * index, channel.Lanes).CopyTo(MaterialTexels.At(ref texel, channel));
+        }
         return texel;
     }
 }

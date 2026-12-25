@@ -10,7 +10,7 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct metal_pigment {
-    packed_float3 color MEANING("Color of an opaque film of this substance alone, linear Rec.709");
+    packed_float3 color COLOR("Color of an opaque film of this substance alone, linear Rec.709");
     float scattering PARAMETER(parameter_unit_per_meter, 0.0F, 2.0E+6F, "Light turned back per meter of the undiluted substance") USUAL(5.0E+3F, 1.5E+6F);
 } metal_pigment;
 

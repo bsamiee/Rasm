@@ -33,36 +33,28 @@ internal static class Enhancements {
         };
 
     private static IO<Unit> Guided(CommandScope scope, Enhancement.Guided filter, PixelExtent extent, MPSImage destination) {
-        int rows = (extent.Height - 1) / filter.Downsample + 1;
-        int width = (extent.Width - 1) / filter.Downsample + 1;
-        const int Channels = 4;
+        PixelExtent grid = PixelExtent.Validated((extent.Width - 1) / filter.Downsample + 1, (extent.Height - 1) / filter.Downsample + 1).ThrowIfFail();
         uint radius = (uint)((int.Min(filter.Radius, int.Max(extent.Width, extent.Height)) - 1) / filter.Downsample + 1);
-        return (from fields in IO.lift(PixelExtent.Validated(width, checked(rows * Channels)))
-                from picture in scope.Image(filter.Picture)
+        return (from picture in scope.Image(filter.Picture)
                 from guide in scope.Image(filter.Guide)
                 from source in IO.lift(picture.Dimensions)
                 from guidance in IO.lift(guide.Dimensions)
                 let external = !ReferenceEquals(picture, guide)
-                let intervals = Intervals(width, source.Width, guidance.Width) * (long)Intervals(rows, source.Height, guidance.Height)
-                from moments in scope.Scratch(fields)
-                from prepared in scope.Dispatch(Kernel(new Guided_moments {
-                    rows = (uint)rows, channels = Channels, luminance = filter.Luminance, external_guide = external.Flag,
-                }, external ? 2L * intervals : intervals) with { Block = (1, Channels) }, moments, [picture, guide])
-                from fitted in Seq((X: true, Epsilon: 0f), (X: false, filter.Epsilon), (X: true, Epsilon: 0f), (X: false, Epsilon: 0f))
-                    .Filter(step => (step.X ? width : rows) > 1 || step.Epsilon > 0f)
-                    .FoldM(moments, (prior, step) => scope.Chain(fields, prior, (input, output) => scope.Dispatch(new Guided_average {
-                        radius = radius, rows = (uint)rows, column = (!step.X).Flag, tolerance = step.Epsilon,
-                    }, output, [input], GatherReads(step.X ? width : rows, radius))))
-                from restored in scope.Dispatch(new Guided_reconstruction { rows = (uint)rows, channels = Channels, luminance = filter.Luminance },
-                    destination, [guide, fitted], Channels + (extent == guidance ? 1L : 4L))
+                let light = Parameters.Of(new Guide_light { luminance = filter.Luminance, external = external.Flag })
+                let texels = long.Max(Resampling.FootprintReads(source, grid), Resampling.FootprintReads(guidance, grid))
+                from moments in scope.Scratch(grid, 12)
+                from prepared in scope.Dispatch(light.Called("guided_moments", external ? 2L * texels : texels) with { WritesLayers = true }, moments, [picture, guide])
+                from across in Averaged(moments, column: false, 0f, 12)
+                from fitted in Averaged(across, column: true, filter.Epsilon, 8)
+                from smoothed in Averaged(fitted, column: false, 0f, 8)
+                from finished in Averaged(smoothed, column: true, 0f, 8)
+                from restored in scope.Dispatch(light.Called("guided_reconstruction", 3L), destination, [guide, finished])
                 select restored).Bracket();
 
-        static int Intervals(int length, int picture, int guide)
-            => Segments(picture, length) + (picture == guide ? 0 : Segments(guide, length) - 1);
-
-        static long GatherReads(int length, uint radius) {
-            long span = long.Min(length, 2L * radius + 1L);
-            return span is 1L ? 1L : span / 2L + 2L;
-        }
+        IO<MPSTemporaryImage> Averaged(MPSTemporaryImage prior, bool column, float tolerance, int channels)
+            => scope.Chain(grid, prior, (input, output) => scope.Dispatch(
+                Kernel(new Guided_average { radius = radius, column = column.Flag, tolerance = tolerance },
+                    (long)prior.FeatureChannels / 4L * (long.Min(column ? grid.Height : grid.Width, 2L * radius + 1L) / 2L + 2L)) with { WritesLayers = true },
+                output, [input]), channels: channels);
     }
 }

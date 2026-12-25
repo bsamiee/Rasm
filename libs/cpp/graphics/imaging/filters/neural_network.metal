@@ -11,7 +11,7 @@ namespace {
 
 inline auto narrowed(const float4 value, const float gain) -> float4 {
     const float4 known = metal::select(value, 0.0F, metal::isnan(value));
-    return gain > 0.0F ? metal::copysign(metal::log2(1.0F + gain * metal::abs(known)), known) : known;
+    return metal::clamp(gain > 0.0F ? metal::copysign(metal::log2(1.0F + gain * metal::abs(known)), known) : known, -FLT_MAX, FLT_MAX);
 }
 
 inline auto widened(const float4 value, const float gain) -> float4 { return gain > 0.0F ? metal::copysign((metal::exp2(metal::abs(value)) - 1.0F) / gain, value) : value; }

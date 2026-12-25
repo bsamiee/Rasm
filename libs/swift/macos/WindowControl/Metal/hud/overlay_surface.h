@@ -50,7 +50,9 @@ static inline auto overlay_vertex(const overlay_frame& frame, const uint vertex_
     return overlay_vertex(frame, metal::mix(low - bleed, high + bleed, float2(uint2(vertex_id, vertex_id >> 1U) & 1U)), instance_index);
 }
 
-static inline auto overlay_shadow_extent(const overlay_frame& frame) -> float { return frame.shadow_color.a > 0.0F ? metal::max(frame.shadow_feather, 0.5F) * float(overlay_standard_falloff_extent) : 0.0F; }
+static inline auto overlay_shadow_extent(const overlay_frame& frame) -> float {
+    return frame.shadow_color.a > 0.0F ? metal::max(frame.shadow_feather, 0.5F) * float(overlay_standard_falloff_extent) : 0.0F;
+}
 
 static inline auto overlay_reach(const overlay_frame& frame, const float glow_radius) -> float { return metal::max(glow_radius * frame.glow_extent, overlay_shadow_extent(frame)); }
 

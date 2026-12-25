@@ -118,7 +118,7 @@ internal static class WarpMaps {
             Displacement.Turbulence turbulence => turbulence.Source.Parameters(turbulence.Time)
                 .Map(source => (Displacement_code.turbulence, Parameters.Of(new Turbulence_parameters {
                     source = source, amount = turbulence.Amount, seed = turbulence.Seed.Parameters(),
-                }), 1L + 2L * (long)float.Ceiling(source.octaves.detail))),
+                }), (source is { basis: metal_noise_basis_code.perlin, perlin.fractal: metal_fractal_code.fbm } ? 2L : 4L) * source.Units)),
             Displacement.Kaleidoscope kaleidoscope => (Displacement_code.kaleidoscope, Parameters.Of(kaleidoscope.Parameters()), 1L),
         };
 }

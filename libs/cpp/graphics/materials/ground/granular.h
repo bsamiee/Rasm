@@ -48,7 +48,7 @@ typedef struct ROLE(substance, 1.0F) material_bed {
     float relief PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of its height over them") USUAL(0.00005F, 0.005F);
     float persistence PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Relief each halving of that distance keeps") USUAL(0.4F, 0.7F);
     float speckle PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of tone between grains") USUAL(0.0F, 0.25F);
-    float mottle PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of tone between places") USUAL(0.0F, 0.2F);
+    float mottle PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Standard deviation of the logarithm of tone between places") USUAL(0.0F, 0.2F);
     float patch PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between those places") USUAL(0.1F, 1.0F);
     float moisture PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pores water fills, which darkens the bed and levels its grains");
     float porosity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light that passes through those pores") USUAL(0.4F, 0.95F);
@@ -66,7 +66,7 @@ typedef struct ROLE(substance, 1.0F) material_stones {
 } material_stones;
 
 typedef struct ROLE(wear, 0.5F) material_rind {
-    simd_float4 tint COLOR("Color of a thin outer skin over that of the body beneath, and the share of the face that kept it");
+    simd_float4 tint TINT("Color of a thin outer skin over that of the body beneath, and the share of the face that kept it");
     float thickness PARAMETER(parameter_unit_meter, -0.05F, 0.05F, "Height the skin stands above the body where it broke away") USUAL(0.0F, 0.002F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Longest distance between places that lost it") USUAL(0.02F, 0.3F);
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Departure of its border each halving of that distance keeps") USUAL(0.4F, 0.75F);
@@ -202,24 +202,32 @@ inline auto material_granular::operator()(const Surface_state held) const -> Sur
 
 #define FINES(red, green, blue) {.color = {red, green, blue, 1.0F}, .roughness = 0.92F, .ior = 1.5F}
 #define DESERT .grain = 0.0009F, .relief = 0.00008F, .persistence = 0.6F, .speckle = 0.12F, .mottle = 0.03F, .patch = 0.5F, .porosity = 0.8F
-#define SAND_GRAINS {.aggregate = material_aggregate_sand, .exposure = {.recess = 0.0005F}, .roughness = 0.55F}
 
 // --- [FEET]
 
 PRESET material_treads material_treads_boots = {.sole = {0.105F, 0.3F}, .lugs = {0.013F, 0.004F}, .spacing = 0.65F, .share = 0.6F, .depth = 0.02F, .rim = 0.002F, .steepness = 3.0F, .crumbling = 0.0015F, .direction = 1.2F, .disorder = 0.35F, .seed = 1U};
+
+// --- [PARTS]
+
+PRESET material_bed material_bed_rippled_sand = {
+    .body = FINES(0.285F, 0.212F, 0.155F), .swell = {.amplitude = 0.006F, .reach = 0.9F, .hurst = 0.8F, .ductility = 1.0F},
+    .ripples = {.wavelength = 0.09F, .index = 18.0F, .repose = 0.576F, .wind = 1.5708F, .run = 9.0F, .spread = 0.12F, .sorting = 0.14F, .seed = 7U}, DESERT, .seed = 8U
+};
+PRESET material_stones material_stones_sand = {.aggregate = material_aggregate_sand, .exposure = {.recess = 0.0005F}, .roughness = 0.55F};
+PRESET material_rind material_rind_silt = {.tint = {1.2F, 1.22F, 1.24F, 0.6F}, .thickness = 0.0007F, .reach = 0.11F, .raggedness = 0.7F, .seed = 6U};
 
 // --- [GRAVEL]
 
 PRESET material_granular material_granular_river_pebbles = {
     .bed = {.body = FINES(0.24F, 0.185F, 0.125F), .swell = {.amplitude = 0.012F, .reach = 0.6F, .hurst = 0.7F, .ductility = 1.0F}, .grain = 0.003F, .relief = 0.0005F, .persistence = 0.6F, .speckle = 0.2F, .mottle = 0.1F, .patch = 0.3F, .porosity = 0.8F, .seed = 1U},
     .stones = {.aggregate = {.packing = {.grading = {.openings = {0.14F, 0.075F, 0.038F, 0.018F}, .passing = {1.0F, 0.78F, 0.42F, 0.16F}, .finest = 0.008F}, .shape = material_particle_shape_river, .volume = 0.62F, .film = 0.0002F, .alignment = 0.35F, .patch = 0.5F, .segregation = 0.3F, .seed = 2U},
-            .kinds = {material_particle_kind_limestone, material_particle_kind_sandstone, material_particle_kind_granite, material_particle_kind_verona, material_particle_kind_basalt}, .shares = {0.34F, 0.28F, 0.16F, 0.12F, 0.1F}, .fining = {-0.1F, 0.1F, 0.0F, 0.1F, 0.0F}},
+            .kinds = {material_particle_kind_limestone, material_particle_kind_sandstone, material_particle_kind_granite, material_particle_kind_verona, material_particle_kind_basalt}, .shares = {0.18F, 0.36F, 0.12F, 0.16F, 0.18F}, .fining = {-0.1F, 0.1F, 0.0F, 0.1F, 0.0F}},
         .exposure = {.recess = 0.055F}, .face = {.amplitude = 0.0006F, .reach = 0.02F, .hurst = 0.7F, .ductility = 0.7F}, .roughness = 0.62F, .dusting = 0.08F}
 };
 PRESET material_granular material_granular_crushed_stone = {
     .bed = {.body = FINES(0.17F, 0.145F, 0.125F), .swell = {.amplitude = 0.006F, .reach = 0.35F, .hurst = 0.6F, .ductility = 0.8F}, .grain = 0.002F, .relief = 0.0004F, .persistence = 0.6F, .speckle = 0.2F, .porosity = 0.8F, .seed = 3U},
     .stones = {.aggregate = {.packing = {.grading = {.openings = {0.016F, 0.0125F, 0.008F, 0.004F}, .passing = {1.0F, 0.72F, 0.14F, 0.03F}, .finest = 0.002F}, .shape = material_particle_shape_crushed, .volume = 0.6F, .film = 0.0001F, .alignment = 0.2F, .seed = 4U},
-            .kinds = {material_particle_kind_granite, material_particle_kind_sandstone, material_particle_kind_limestone, material_particle_kind_basalt, material_particle_kind_ironstone}, .shares = {0.72F, 0.12F, 0.08F, 0.05F, 0.03F}},
+            .kinds = {material_particle_kind_granite, material_particle_kind_sandstone, material_particle_kind_limestone, material_particle_kind_basalt, material_particle_kind_ironstone}, .shares = {0.58F, 0.08F, 0.03F, 0.29F, 0.02F}},
         .exposure = {.recess = 0.016F}, .face = {.amplitude = 0.0004F, .reach = 0.006F, .hurst = 0.8F, .ductility = 0.15F}, .roughness = 0.78F, .dusting = 0.15F}
 };
 PRESET material_granular material_granular_scree = {
@@ -231,18 +239,13 @@ PRESET material_granular material_granular_scree = {
 
 // --- [SAND]
 
-PRESET material_granular material_granular_rippled_sand = {
-    .bed = {.body = FINES(0.285F, 0.212F, 0.155F), .swell = {.amplitude = 0.006F, .reach = 0.9F, .hurst = 0.8F, .ductility = 1.0F},
-        .ripples = {.wavelength = 0.09F, .index = 18.0F, .repose = 0.576F, .wind = 1.5708F, .run = 9.0F, .spread = 0.12F, .sorting = 0.14F, .seed = 7U}, DESERT, .seed = 8U},
-    .stones = SAND_GRAINS
-};
+PRESET material_granular material_granular_rippled_sand = {.bed = material_bed_rippled_sand, .stones = material_stones_sand};
 PRESET material_granular material_granular_trodden_sand = {
     .bed = {.body = FINES(0.32F, 0.205F, 0.115F), .swell = {.amplitude = 0.012F, .reach = 0.5F, .hurst = 0.8F, .ductility = 1.0F},
         .ripples = {.wavelength = 0.075F, .index = 22.0F, .repose = 0.576F, .wind = 1.2F, .run = 7.0F, .spread = 0.18F, .sorting = 0.06F, .seed = 9U},
         .treads = {.sole = {0.1F, 0.29F}, .spacing = 0.7F, .share = 0.55F, .depth = 0.03F, .rim = 0.006F, .steepness = 0.65F, .crumbling = 0.003F, .direction = 0.4F, .disorder = 0.5F, .seed = 10U}, DESERT, .seed = 11U},
-    .stones = SAND_GRAINS
+    .stones = material_stones_sand
 };
 
 #undef FINES
 #undef DESERT
-#undef SAND_GRAINS

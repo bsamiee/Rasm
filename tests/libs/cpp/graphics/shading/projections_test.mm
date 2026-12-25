@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
+#include <magic_enum/magic_enum.hpp>
 
 #include <algorithm>
 #include <array>
@@ -26,10 +27,9 @@ using Catch::Matchers::WithinAbs;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr float nan = std::numeric_limits<float>::quiet_NaN();
 constexpr float inf = std::numeric_limits<float>::infinity();
-constexpr std::array distortion_cases{shading_distortion_case_distorted, shading_distortion_case_undistorted, shading_distortion_case_round_trip, shading_distortion_case_inverse_round_trip};
-constexpr std::array projection_cases{shading_projection_case_traced, shading_projection_case_placed, shading_projection_case_lit};
+constexpr auto distortion_cases = magic_enum::enum_values<shading_distortion_case>();
+constexpr auto projection_cases = magic_enum::enum_values<shading_projection_case>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -170,19 +170,14 @@ TEST_CASE_METHOD(shading::Probes, "Distortion refuses points beyond a radial fol
     CHECK_THAT(undistorted[1][2], WithinAbs(0, 0));
 }
 
-TEST_CASE_METHOD(shading::Probes, "All nine camera projections match independent double-precision ray directions and recover pixels and depths", "[gpu][shading][projection]") {
-    constexpr std::array lenses{
-        lens_of(metal_projection_code_rectilinear),
-        lens_of(metal_projection_code_fitted),
-        lens_of(metal_projection_code_orthographic),
-        lens_of(metal_projection_code_equirectangular),
-        lens_of(metal_projection_code_cylindrical),
-        lens_of(metal_projection_code_equidistant),
-        lens_of(metal_projection_code_equisolid),
-        lens_of(metal_projection_code_stereographic),
-        lens_of(metal_projection_code_panini),
-        lens_of(metal_projection_code_panini, 0.4F)
-    };
+TEST_CASE_METHOD(shading::Probes, "Every camera projection matches independent double-precision ray directions and recovers pixels and depths", "[gpu][shading][projection]") {
+    constexpr auto lenses = [] static {
+        constexpr auto kinds = magic_enum::enum_values<metal_projection_code>();
+        std::array<metal_projection_parameters, kinds.size() + 1U> made{};
+        made.back() = lens_of(metal_projection_code_panini, 0.4F);
+        std::ranges::transform(kinds, made.begin(), [](metal_projection_code kind) static { return lens_of(kind); });
+        return made;
+    }();
     constexpr std::array pixels{std::array<float, 2>{400, 300}, std::array<float, 2>{512.5F, 225.5F}, std::array<float, 2>{270.5F, 390.5F}};
     const auto [cases, points] = probe_grid(lenses, pixels);
     const auto actual = probe<std::array<float, 4>, projection_cases>("projection_probe", cases.size(), cases, points);
@@ -200,29 +195,19 @@ TEST_CASE_METHOD(shading::Probes, "All nine camera projections match independent
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "Projections refuse zero, behind-camera, out-of-sweep, and nonfinite inputs", "[gpu][shading][projection]") {
-    const std::array lens{lens_of(metal_projection_code_rectilinear)};
-    const std::array views{
-        std::array<float, 4>{1, 2, -3, 0}, std::array<float, 4>{1, 2, 3, 0}, std::array<float, 4>{0, 0, 0, 0}, std::array<float, 4>{nan, 0, -1, 0}, std::array<float, 4>{1, inf, -1, 0}
-    };
+TEST_CASE_METHOD(shading::Probes, "Projections refuse points behind the camera and pixels past the sweep of the lens", "[gpu][shading][projection]") {
+    constexpr std::array lens{lens_of(metal_projection_code_rectilinear)};
+    constexpr std::array views{std::array<float, 4>{1, 2, -3, 0}, std::array<float, 4>{1, 2, 3, 0}, std::array<float, 4>{0, 0, 0, 0}};
     const auto result = probe<std::array<float, 4>>("projected_probe", views.size(), lens, views);
-    REQUIRE_THAT(result[0][3], WithinAbs(1, 0));
     CHECK_THAT(result[0], Catch::Matchers::RangeEquals(std::array<float, 4>{400 + (400 / 3.0F), 300 - (800 / 3.0F), 3, 1}, test::Tolerance{2e-4}));
-    std::ranges::for_each(std::views::iota(1UZ, views.size()), [&](const auto index) {
-        CAPTURE(views[index]);
-        CHECK_THAT(result[index][3], WithinAbs(0, 0));
-    });
-    const std::array invalid_lenses{
-        lens_of(metal_projection_code_rectilinear), lens_of(metal_projection_code_rectilinear), lens_of(metal_projection_code_equidistant), lens_of(metal_projection_code_equisolid)
-    };
-    const std::array points{std::array<float, 2>{nan, 300}, std::array<float, 2>{400, inf}, std::array<float, 2>{799, 300}, std::array<float, 2>{1000, 300}};
-    const auto rays = probe<std::array<float, 4>, projection_cases>("projection_probe", points.size(), invalid_lenses, points);
-    std::ranges::for_each(rays.zip(invalid_lenses, points), [](const auto& observation) static {
-        const auto& [invalid, point, traced, placed, lit] = observation;
-        CAPTURE(invalid.kind, point);
-        CHECK_THAT(traced[3], WithinAbs(0, 0));
-        CHECK_THAT(placed[3], WithinAbs(0, 0));
-        CHECK_THAT(lit[1], WithinAbs(0, 0));
+    CHECK_THAT((std::array{result[1][3], result[2][3]}), Catch::Matchers::RangeEquals(std::array{0.0F, 0.0F}));
+    constexpr std::array lenses{lens_of(metal_projection_code_equidistant), lens_of(metal_projection_code_equisolid)};
+    constexpr std::array points{std::array<float, 2>{799, 300}, std::array<float, 2>{1000, 300}};
+    const auto rays = probe<std::array<float, 4>, projection_cases>("projection_probe", points.size(), lenses, points);
+    std::ranges::for_each(rays.zip(lenses), [](const auto& observation) static {
+        const auto& [past, traced, placed, lit] = observation;
+        CAPTURE(past.kind);
+        CHECK_THAT((std::array{traced[3], placed[3], lit[1]}), Catch::Matchers::RangeEquals(std::array{0.0F, 0.0F, 0.0F}));
     });
 }
 

@@ -48,6 +48,11 @@ static inline auto released(const float4 turn, const float3 vector) -> float3 { 
 
 // --- [SHARDS]
 
+static inline auto pane_thickness(const shader_shatter_transition& settings) -> float {
+    constexpr float thinnest = 0x1p-10F;
+    return metal::max(settings.thickness / settings.side, thinnest);
+}
+
 struct Placed_shard {
     const shader_shard* shard;
     uint index;
@@ -64,9 +69,11 @@ struct Placed_shard {
         return {shards + index, index, position, quaternion_product(quaternion_about(float3(pose.spin) * moved), float4(pose.attitude)), thickness, loose};
     }
 
+    auto bounds() const -> float4 { return float4(position, shard->radius + thickness); }
+
     auto cut(const shading::Ray_segment ray) const -> Solid_hit {
         const shading::Ray_segment inside{released(attitude, ray.origin - position), released(attitude, ray.direction)};
-        const Solid_hit sheet = Solid_hit{}.cut(inside, float3(0.0F, 0.0F, 1.0F), 0.0F, 0U).cut(inside, float3(0.0F, 0.0F, -1.0F), thickness, 1U);
+        const Solid_hit sheet = Solid_hit{}.between(inside, float3(0.0F, 0.0F, 1.0F), float2(0.0F, thickness), uint2(0U, 1U));
         const Solid_hit hit = fold(Steps<shader_transition_limit_corners>(shard->corners), sheet, [&](const uint corner, const Solid_hit held) {
             const Shard_edge edge = Shard_edge::of(*shard, corner);
             return held.cut(inside, float3(edge.outward, 0.0F), edge.distance, 2U);
@@ -96,15 +103,14 @@ struct Shattered {
 
     template <typename Pictures>
     auto operator()(const Transition_location at, const Pictures pictures) const -> float4 {
-        constexpr float thinnest = 0x1p-10F;
-        constexpr float eye_height = 4.0F;
+        constexpr float farthest_eye = 64.0F;
         const shader_transition_light& light = settings.light;
         const float interval = settings.frame.shutter.interval;
         const float seconds = settings.frame.progress * interval;
         const float moment = (at.progress - settings.frame.progress) * interval;
-        const float thickness = metal::max(settings.thickness / settings.side, thinnest);
+        const float thickness = pane_thickness(settings);
         const float wall = -settings.depth / settings.side - thickness;
-        const Lamp lamp = Lamp::of(light);
+        const Lamp lamp = Lamp::leaving(light, at.progress);
         const Eye_ray sight = Eye_ray::through(at, settings.perspective, at.jitter);
         const uint tile = Shard_tiles::start(uint2(at.uv * at.extent) / uint(shader_transition_limit_tile), at.extent);
         const auto listed = [&](const uint start) {
@@ -118,7 +124,7 @@ struct Shattered {
                 });
             };
         };
-        const Traced<Placed_shard> found = nearest<Placed_shard>(listed(tile), sight.falling(eye_height));
+        const Traced<Placed_shard> found = nearest<Placed_shard>(listed(tile), sight.falling(farthest_eye));
         const auto shown = [&] {
             const Placed_shard piece = found.solid;
             const shader_shard& shard = *piece.shard;
@@ -135,7 +141,7 @@ struct Shattered {
             });
             const float width = settings.bevel / settings.side;
             const float chipped = opening * ramp(width - rim.z, width) * float(width > 0.0F && found.hit.face < 2U);
-            const float2 lean = piece.loose > 0.0F ? float2(0.0F) : 2.0F * settings.settle * opening * (unit_draws(int4(int(piece.index), 0, 0, 0), branch(settings.frame.seed, 1U)).xy - 0.5F);
+            const float2 lean = 2.0F * settings.settle * opening * (unit_draws(int4(int(piece.index), 0, 0, 0), branch(settings.frame.seed, 1U)).xy - 0.5F);
             const float3 surface = found.hit.face < 2U ? metal::normalize(found.hit.normal + rotated(piece.attitude, float3(rim.xy * chipped + lean, 0.0F))) : found.hit.normal;
             const auto refracted = [&] {
                 constexpr float edge_on = 0.2F;
@@ -174,42 +180,41 @@ struct Grain {
 
 template <typename Pictures>
 struct Grain_field {
-    enum : uint { index_bits = 24U, priorities = 255U };
-
     const shader_sand_transition& settings;
     const Pictures& pictures;
     Order_field<Pictures> order;
     float2 extent;
+    uint across;
+    uint index_bits;
 
     static auto of(const shader_sand_transition& settings, const float2 extent, const Pictures& pictures) -> Grain_field {
-        return {settings, pictures, Order_field<Pictures>::of(settings.order, settings.frame.seed, Transition_location{float2(0.5F), extent}, pictures), extent};
+        const auto cells = uint2(metal::ceil(extent / settings.grain));
+        return {settings, pictures, Order_field<Pictures>::of(settings.order, settings.frame.seed, Transition_location{float2(0.5F), extent}, pictures), extent, cells.x, 32U - metal::clz(cells.x * cells.y)};
     }
 
-    auto across() const -> uint { return uint(metal::ceil(extent.x / settings.grain)); }
-
-    auto key(const uint2 cell, const float priority) const -> uint { return (uint(priority * float(priorities)) << index_bits) | (cell.y * across() + cell.x); }
+    auto key(const uint2 cell, const float priority) const -> uint { return (uint(priority * float(UINT_MAX >> index_bits)) << index_bits) | (cell.y * across + cell.x); }
 
     auto cell(const uint key) const -> uint2 {
         const uint index = metal::extract_bits(key, 0U, index_bits);
-        return uint2(index % across(), index / across());
+        return uint2(index % across, index / across);
     }
 
     auto loose(const float2 home) const -> float { return settings.frame.progress - settings.pour * order(settings.order, Transition_location{home / extent, extent}); }
 
     auto grain(const uint2 cell) const -> Grain {
+        constexpr float standard_gravity = 9.80665F;
         const float2 home = (float2(cell) + 0.5F) * settings.grain;
         const float4 draw = unit_draws(int4(int2(cell), 0, 0), branch(settings.frame.seed, 1U));
         const float seconds = metal::max(loose(home), 0.0F) * settings.frame.shutter.interval;
-        const float settling = settings.settling * metal::mix(1.0F, 2.0F * draw.x, settings.variety);
-        const float response = metal::max(safe_div(settling, metal::abs(settings.gravity)), FLT_EPSILON);
+        const float response = settings.settling / standard_gravity * metal::mix(1.0F, 2.0F * draw.x, settings.variety);
         const float carried = seconds - response * (1.0F - metal::exp(-seconds / response));
         const Transition_location at{home / extent, extent};
         const auto stirred = [&] {
-            const Noise_point place{float3((at.point() * settings.side + carried * settings.wind) / settings.eddy, seconds)};
-            const float2 slope = gradient_differential(place, branch(settings.frame.seed, 2U)).derivative.xy;
+            const float3 place((at.point() * settings.side + carried * settings.wind) / settings.eddy, seconds);
+            const float2 slope = gradient_noise_slope(place, branch(settings.frame.seed, 2U)).xy;
             return settings.turbulence * seconds * float2(slope.y, -slope.x);
         };
-        const float2 moved = carried * (settings.wind + float2(0.0F, metal::copysign(settling, settings.gravity))) + (settings.turbulence > 0.0F && seconds > 0.0F ? stirred() : float2(0.0F));
+        const float2 moved = carried * (settings.wind + float2(0.0F, settings.gravity * response)) + (settings.turbulence > 0.0F && seconds > 0.0F ? stirred() : float2(0.0F));
         return {home, home + moved * at.side() / settings.side, draw, seconds > 0.0F && settings.frame.progress < 1.0F - settings.clearing * draw.y};
     }
 };
@@ -266,8 +271,9 @@ inline auto shader_melt_transition::operator()(const Transition_location at, con
     const float thinning = 1.0F + fallen * stretch / whole.y;
     const float under = point.y - fallen * (1.0F - stretch);
     const float below = under * metal::rsqrt(1.0F + lean * lean);
+    const float formed = metal::saturate(fallen / bead);
     const auto film = [&] {
-        const float curve = metal::saturate(1.0F - below / bead);
+        const float curve = formed * metal::saturate(1.0F - below / bead);
         const float2 inward = metal::normalize(float2(-lean, 1.0F));
         const float swelling = metal::clamp(thickness * runs * lean / metal::max(fallen, bead), -1.0F, 1.0F);
         const float3 normal = metal::normalize(float3(-inward * curve - float2(swelling, 0.0F), metal::sqrt(1.0F - curve * curve) + FLT_EPSILON));
@@ -275,10 +281,10 @@ inline auto shader_melt_transition::operator()(const Transition_location at, con
         return lit(light, pictures.first(float2(point.x, under / thinning) / whole - steps * at.jitter, steps), normal, float3(0.0F, 0.0F, 1.0F), 1.0F, 1.0F);
     };
     const auto bared = [&] {
-        const Lamp lamp = Lamp::of(light);
+        const Lamp lamp = Lamp::leaving(light, at.progress);
         const float contact = safe_div(thickness * thickness, below * below + thickness * thickness);
-        const float cast = lamp.shaded(thickness * metal::max(lamp.slide().y, 0.0F) + below, thickness, at.step().y);
-        return dimmed(pictures.second(at.uv), metal::max(0.5F * light.shadow * light.ambient * contact, cast));
+        const float cast = lamp.shaded(lamp.slide(thickness).y + below, lamp.travel(thickness), at.step().y);
+        return dimmed(pictures.second(at.uv), metal::max(0.5F * lamp.depth * light.ambient * contact, cast));
     };
     return below >= 0.0F ? film() : bared();
 }

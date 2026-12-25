@@ -249,20 +249,33 @@ static_assert(sizeof(overlay_window_proxy_instance) == 96U + sizeof(shader_order
 
 PRESET overlay_border_look overlay_border_look_solid = {.high = FIRST, FLAT};
 PRESET overlay_border_look overlay_border_look_glow = {.high = PAINTED(0.65F, 0.0F, 0.35F, 0.0F), FLAT};
-PRESET overlay_border_look overlay_border_look_rotating_gradient = {.low = FIRST, .high = SECOND, .waves = {1.0F, 0.0F, 0.0F, 0.0F}, .drift = -1.0F, .offset = 0.5F, .rise = 0.5F, .fall = 0.5F, .rest = 1.0F};
+PRESET overlay_border_look overlay_border_look_rotating_gradient = {
+    .low = FIRST, .high = SECOND, .waves = {1.0F, 0.0F, 0.0F, 0.0F}, .drift = -1.0F, .offset = 0.5F, .rise = 0.5F, .fall = 0.5F, .rest = 1.0F
+};
 PRESET overlay_border_look overlay_border_look_aurora = {
-    .low = PAINTED(0.45F, 0.0F, 0.0F, 0.0F), .high = PAINTED(0.45F, 0.0F, 0.0F, 0.55F), .waves = {1.0F, 0.0F, 0.0F, 0.0F}, .drift = 1.0F, .rise = 1.0F, .bend = 0.1F, .grain = 2.0F, .split = 1.0F / 3.0F, .rest = 1.0F};
+    .low = PAINTED(0.45F, 0.0F, 0.0F, 0.0F),
+    .high = PAINTED(0.45F, 0.0F, 0.0F, 0.55F),
+    .waves = {1.0F, 0.0F, 0.0F, 0.0F},
+    .drift = 1.0F,
+    .rise = 1.0F,
+    .bend = 0.1F,
+    .grain = 2.0F,
+    .split = 1.0F / 3.0F,
+    .rest = 1.0F
+};
 PRESET overlay_border_look overlay_border_look_sheen = {
-    .low = FIRST, .high = SECOND, .waves = {0.0F, 0.0F, 0.5F, 0.0F}, .heading = {0.70710678F, 0.70710678F}, .drift = -1.0F, .offset = 0.5F, .rise = 0.1F, .fall = 0.1F, .rest = 1.0F};
+    .low = FIRST, .high = SECOND, .waves = {0.0F, 0.0F, 0.5F, 0.0F}, .heading = {0.70710678F, 0.70710678F}, .drift = -1.0F, .offset = 0.5F, .rise = 0.1F, .fall = 0.1F, .rest = 1.0F
+};
 PRESET overlay_border_look overlay_border_look_ring = {.low = SECOND, .high = FIRST, .waves = {0.0F, 0.0F, 0.0F, 1.0F}, .rise = 0.25F, .fall = 0.25F, .rest = 1.0F};
 PRESET overlay_border_look overlay_border_look_chromatic_rim = {
-    .low = FIRST, .high = SECOND, .waves = {0.0F, 0.0F, 0.0F, 0.5F}, .offset = 0.375F, .rise = 0.5F, .hold = 0.25F, .split = 0.175F, .rest = 1.0F};
+    .low = FIRST, .high = SECOND, .waves = {0.0F, 0.0F, 0.0F, 0.5F}, .offset = 0.375F, .rise = 0.5F, .hold = 0.25F, .split = 0.175F, .rest = 1.0F
+};
 PRESET overlay_border_look overlay_border_look_dashed = {.low = FIRST, .high = FIRST, .period = 6.0F, .drift = 1.0F, .hold = 0.6F};
 PRESET overlay_border_look overlay_border_look_breathing_glow = {.low = FIRST, .high = PAINTED(0.35F, 0.0F, 0.65F, 0.0F), .drift = 1.0F, .rise = 0.5F, .fall = 0.5F, .rest = 0.55F};
 PRESET overlay_border_look overlay_border_look_corner_brackets = {.low = FIRST, .high = FIRST, .hold = 1.0F, .corner = 0.2F, .arm = 4.0F};
-PRESET overlay_border_look overlay_border_look_magnetic_snap = {
-    .low = FIRST, .high = SECOND, .drift = 1.0F, .rise = 0.5F, .fall = 0.5F, .trough = 0.65F, .corner = 0.16F, .arm = 4.0F, .rest = 0.65F};
-PRESET overlay_border_look overlay_border_look_neon_pulse = {.low = PAINTED(0.9F, 0.0F, 0.0F, 0.1F),
+PRESET overlay_border_look overlay_border_look_magnetic_snap = {.low = FIRST, .high = SECOND, .drift = 1.0F, .rise = 0.5F, .fall = 0.5F, .trough = 0.65F, .corner = 0.16F, .arm = 4.0F, .rest = 0.65F};
+PRESET overlay_border_look overlay_border_look_neon_pulse = {
+    .low = PAINTED(0.9F, 0.0F, 0.0F, 0.1F),
     .high = PAINTED(0.0F, 0.75F, 0.0F, 0.25F),
     .waves = {1.0F, 0.0F, 0.0F, 0.0F},
     .drift = -1.0F,
@@ -272,8 +285,11 @@ PRESET overlay_border_look overlay_border_look_neon_pulse = {.low = PAINTED(0.9F
     .fall = 0.17F,
     .rest = 0.85F,
     .gas = 1.0F,
-    .gain = 1.0F};
-PRESET overlay_border_look overlay_border_look_liquid_shimmer = {.low = FIRST, .high = SECOND, .waves = {3.0F, 0.0F, 0.0F, 0.0F}, .drift = 1.0F, .rise = 0.5F, .fall = 0.5F, .bend = 0.45F, .grain = 3.0F, .rest = 1.0F};
+    .gain = 1.0F
+};
+PRESET overlay_border_look overlay_border_look_liquid_shimmer = {
+    .low = FIRST, .high = SECOND, .waves = {3.0F, 0.0F, 0.0F, 0.0F}, .drift = 1.0F, .rise = 0.5F, .fall = 0.5F, .bend = 0.45F, .grain = 3.0F, .rest = 1.0F
+};
 
 #undef PAINTED
 #undef FLAT

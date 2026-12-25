@@ -30,6 +30,8 @@ def declared($kind): [.inner[] | select(.kind == $kind and .name != null)];
 
 def records: declared("RecordDecl") | map(select(.completeDefinition) | {key: .name, value: [.inner[]? | select(.kind == "FieldDecl")]}) | from_entries;
 
+def roles: declared("RecordDecl") | map(select(.completeDefinition) | {key: .name, value: annotations(2)} | select(.value != null)) | from_entries;
+
 def enumerations: declared("EnumDecl") | map({key: .name, value: [.inner[]? | select(.kind == "EnumConstantDecl")]}) | from_entries;
 
 def presets: declared("VarDecl") | map({name, type: (.type.qualType | sub("^const "; ""))});

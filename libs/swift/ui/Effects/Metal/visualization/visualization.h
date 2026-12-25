@@ -2,38 +2,50 @@
 
 #include <metal_stdlib>
 
-#include "graphics/shading/fields.h"
+#include "graphics/shading/geometry.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/sampling.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant float4 outside_clip(2.0F, 2.0F, 0.0F, 1.0F);
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Visualization_ramp {
-    const constant float4* colors;
+template <typename Colors>
+struct Color_ramp {
+    Colors colors;
+    uint count;
 
-    auto read(const uint2 at) const -> float4 { return colors[at.x]; }
+    auto read(const uint2 at) const -> float4 { return float4(colors[at.x]); }
+
+    auto operator()(const float share) const -> float4 { return ramp_sample(*this, 0U, count, 0.0F, share); }
 };
+
+template <typename Colors>
+Color_ramp(Colors, uint) -> Color_ramp<Colors>;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto visualization_ramp(const constant float4* const colors, const uint count, const float value) -> float4 { return ramp_sample(Visualization_ramp{colors}, 0U, count, 0.0F, value); }
+static inline auto quad_corner(const uint corner) -> float2 { return float2(corner & 1U, corner >> 1U); }
 
-static inline auto visualization_clip(const float2 pixel, const float2 extent) -> float4 { return float4(pixel / extent * float2(2.0F, -2.0F) + float2(-1.0F, 1.0F), 0.0F, 1.0F); }
+static inline auto clip_position(const float2 pixel, const float2 viewport) -> float4 { return float4(shading::clip_to_ndc(pixel, viewport), 0.0F, 1.0F); }
 
-static inline auto strip_corner(const uint corner) -> float2 { return float2(corner & 1U, corner >> 1U); }
+// --- [REVEALS]
 
-static inline auto glyph_reveal_opacity(const float2 position, const float phase, const float2 ink) -> float {
-    const auto printed = [&]() {
-        const float noise = sample_sequence(as_type<uint2>(int2(metal::floor(position / ink.x))), 0U, 0U)(0U).scalar();
-        const float spread = metal::min(0.5F, ink.y);
-        const float threshold = metal::mix(spread, 1.0F - spread, noise);
-        return spread > 0.0F ? smootherstep(threshold - spread, threshold + spread, phase) : metal::step(threshold, phase);
+static inline auto reveal_opacity(const float2 position, const float phase, const float grain, const float softness) -> float {
+    const auto printed = [&] {
+        const float spread = metal::min(0.5F, softness);
+        const float threshold = metal::mix(spread, 1.0F - spread, sample_sequence(as_type<uint2>(int2(metal::floor(position / grain))), 0U, 0U)(0U).scalar());
+        return smootherstep(threshold - spread, threshold + spread, phase);
     };
-    return phase <= 0.0F || phase >= 1.0F || ink.x <= 0.0F ? phase : printed();
+    return phase <= 0.0F || phase >= 1.0F || grain <= 0.0F ? phase : printed();
 }
 
-template <typename Weight, typename Sample>
-static inline auto glyph_reveal_sample(const Sample tap, const float radius) -> decltype(tap(0.0F)) {
-    const auto center = tap(0.0F);
-    return radius > 0.0F ? center * Weight(0.4F) + (tap(-radius) + tap(radius)) * Weight(0.3F) : center;
+template <typename Sample>
+static inline auto swept(const Sample tap, const float reach) -> decltype(tap(0.0F)) {
+    using Color = decltype(tap(0.0F));
+    const float node = metal::sqrt(3.0F / 5.0F) * reach;
+    return reach > 0.0F ? Color((8.0F * float4(tap(0.0F)) + 5.0F * (float4(tap(-node)) + float4(tap(node)))) / 18.0F) : tap(0.0F);
 }

@@ -36,7 +36,7 @@ auto sampled(const metal::texture2d<float, metal::access::read> source, const Sa
 
 auto measured(const metal::texture2d<float, metal::access::read> source, const uint2 position, const Luminance_samples parameters) -> float4 {
     const float4 color = sampled(source, parameters.region, position, parameters.stored);
-    const float level = parameters.greatest != 0U ? metal::max3(color.r, color.g, color.b) : metal::dot(color.rgb, float3(parameters.weights));
+    const float level = parameters.greatest != 0U ? channel_range(color.rgb).y : metal::dot(color.rgb, float3(parameters.weights));
     const float value = parameters.logarithmic != 0U ? metal::log2(metal::max(level, parameters.floor)) : level;
     return color.a > 0.0F && metal::isfinite(level) ? float4(float3(value), 1.0F) : float4(float3(parameters.uncovered), 0.0F);
 }
@@ -102,7 +102,7 @@ INSTANTIATE_KERNEL("reduced_value", measured_texels, Reduced_value);
     const float3 delta = metal::abs(color.rgb - other.rgb);
     const float sum = delta.r + delta.g + delta.b;
     const bool covered = color.a > 0.0F && other.a > 0.0F && metal::isfinite(sum);
-    output.write(covered ? float4(metal::max3(delta.r, delta.g, delta.b), sum, 0.0F, 1.0F) : float4(0.0F), position);
+    output.write(covered ? float4(channel_range(delta).y, sum, 0.0F, 1.0F) : float4(0.0F), position);
 }
 
 [[kernel, max_total_threads_per_threadgroup(tone_threads)]] void tile_tones(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -131,10 +131,11 @@ INSTANTIATE_KERNEL("reduced_value", measured_texels, Reduced_value);
         });
     };
     const auto extremes = [&] {
-        const float2 identity(INFINITY, -INFINITY);
-        const auto combine = [](const float2 left, const float2 right) { return float2(metal::fmin(left.x, right.x), metal::fmax(left.y, right.y)); };
-        const auto simd = [](const float2 value) { return float2(metal::simd_min(value.x), metal::simd_max(value.y)); };
-        return group_reduced(observed(identity, [&](const float2 held, const float y) { return combine(held, float2(y)); }), identity, extrema, merged, wave, waves, simd, combine);
+        const float2 none(-INFINITY);
+        const auto greater = [](const float2 left, const float2 right) { return metal::max(left, right); };
+        const float2 own = observed(none, [](const float2 held, const float y) { return metal::max(held, float2(-y, y)); });
+        const float2 ends = group_reduced(own, none, extrema, merged, wave, waves, [](const float2 value) { return metal::simd_max(value); }, greater);
+        return float2(-ends.x, ends.y);
     };
     const auto ranked = [&] {
         cumulative_histogram(counts, cumulative, index, stride, wave, [&](const auto vote) {
@@ -156,15 +157,10 @@ INSTANTIATE_KERNEL("reduced_value", measured_texels, Reduced_value);
     const uint2 size [[threads_per_threadgroup]]) {
     constexpr uint words = 4U;
     threadgroup metal::atomic_uint sums[words];
-    const uint stride = size.x * size.y;
     const uint4 place = pcg(uint4(position, source.get_width(), source.get_height()));
     const uint4 partial = metal::simd_sum(pcg(as_type<uint4>(source.read(position)) ^ place));
-    each_share<words>(words, index, stride, [&](const uint word) { metal::atomic_store_explicit(&sums[word], 0U, metal::memory_order_relaxed); });
-    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    each(Steps<words>(metal::simd_is_first() ? words : 0U), [&](const uint word) { return metal::atomic_fetch_add_explicit(&sums[word], partial[word], metal::memory_order_relaxed); });
-    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    each_share<words>(words, index, stride, [&](const uint word) {
-        return metal::atomic_fetch_add_explicit(&digest[word], metal::atomic_load_explicit(&sums[word], metal::memory_order_relaxed), metal::memory_order_relaxed);
+    add_tallies(digest, sums, words, index, size.x * size.y, [&](const auto held) {
+        each(Steps<words>(metal::simd_is_first() ? words : 0U), [&](const uint word) { return metal::atomic_fetch_add_explicit(&held[word], partial[word], metal::memory_order_relaxed); });
     });
 }
 

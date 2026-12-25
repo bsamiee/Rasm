@@ -34,8 +34,11 @@ inline auto clear_of(const metal::texture2d<float, metal::access::read> depth, c
     const auto light = [&] {
         const auto spectrum = [&](const Flare_ramp ramp, const float share) { return ramp_sample(table, ramp.first, ramp.count, ramp.offset, share); };
         const float2 at = float2(position) + 0.5F;
-        const float3 reflected = metal::is_null_texture(record.reflections) ? float3(0.0F) : record.ghost_gain * reflected_light(record.lens, record.reflections, at, source.xy, extent);
-        return reflected + flare_light(record, float3(at, metal::min(extent.x, extent.y)), spectrum).rgb;
+        const Lens lens = record.lens;
+        const bool traced = !metal::is_null_texture(record.reflections) && lens.focus.focal_length > 0.0F && lens.focus.sensor_height > 0.0F;
+        const float3 reflected = traced && record.ghost_gain > 0.0F ? record.ghost_gain * reflected_light(lens, record.reflections, at, source.xy, extent) : float3(0.0F);
+        const Flare_layer drawn = with<&Flare_layer::ghost_count>(Flare_layer(record), traced ? 0 : record.ghost_count);
+        return reflected + flare_light(drawn, float3(at, metal::min(extent.x, extent.y)), spectrum).rgb;
     };
     const bool shown = !metal::isnan(source.z);
     output.write(float4(shown && visible > 0.0F ? visible * light() : float3(0.0F), float(shown)), position);

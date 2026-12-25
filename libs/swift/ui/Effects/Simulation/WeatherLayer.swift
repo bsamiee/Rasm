@@ -77,6 +77,8 @@ public enum WeatherLayer: Sendable {
         let validTrail = appearance.trailLengthInCells >= 0 && appearance.opacityFalloff > 0
         let valid = [validDistance, validMotion, validAppearance, validScatter, validTrail, scalar.allSatisfy(\.isFinite), light.isFinite].allSatisfy(\.self)
         try RenderingError.require(valid, .parameters)
+        let planes = Int((Double(layers) * Double(distance.upperBound) / (Double(distance.upperBound) - Double(distance.lowerBound))).rounded(.up)) + 1
+        try RenderingError.require(planes <= WeatherRecord.maximumPlanes, .capacity(planes, limit: WeatherRecord.maximumPlanes))
         let slope = Double(4.1) * pow(Double(max(rate, .leastNormalMagnitude)), -0.21)
         let reference = Double(4.1) * pow(8.0, -0.21)
         let concentration = rate == 0 ? 0 : rain ? exp((reference - slope) * 0.7) * reference / slope : sqrt(Double(rate) / 2)
@@ -91,8 +93,12 @@ public enum WeatherLayer: Sendable {
             scatter: scatter.record(at: Double(time)), tint: tintColor, camera: camera, wind: velocity, view: SIMD2(distance.lowerBound, distance.upperBound), shutter: shutter, gusts: gusts,
             sway: sway, haze: boundedHaze, layers: UInt32(layers), gustRate: gustFrequency ?? -1, trailCells: appearance.trailLengthInCells, tailWidth: appearance.tailWidth,
             tailOpacity: appearance.tailOpacity, headOpacity: appearance.headOpacity, trailFalloff: appearance.opacityFalloff, edgeSoftness: appearance.edgeSoftness)
-        let effect = EffectLibrary.pass("weather_layer", textures: [destination, source, worldPosition, rayDirections], buffers: [.value(record)])
-        try EffectLibrary.encode([effect], into: &graph)
+        let frame = try graph.scratch.allocate(WeatherFrameRecord())
+        let schedule = try graph.scratch.allocate([WeatherPlaneRecord](repeating: WeatherPlaneRecord(), count: planes).span)
+        let buffers: [Pass.Argument] = [.value(record), .buffer(frame.buffer, offset: frame.offset), .buffer(schedule.buffer, offset: schedule.offset)]
+        let plan = EffectLibrary.pass("weather_plan", textures: [rayDirections], buffers: buffers, grid: .threads(MTLSize(width: planes, height: 1, depth: 1)))
+        let effect = EffectLibrary.pass("weather_layer", textures: [destination, source, worldPosition, rayDirections], buffers: buffers)
+        try EffectLibrary.encode([plan, effect], into: &graph)
     }
 
     public static func cover(
@@ -115,7 +121,7 @@ public enum WeatherLayer: Sendable {
         let record = SnowCoverRecord(
             tint: tint, sun: appearance.directLight, sky: appearance.diffuseLight, light: direction / directionSquared.squareRoot(), slope: slope, amount: min(max(0, amount), 1), grain: grain,
             height: height, feather: feather, erosion: edgeNoise, shade: depthShade, seed: seed, sparkle: appearance.sparkle, sparkleDensity: appearance.sparkleDensity,
-            occlusion: appearance.edgeOcclusion, relief: appearance.relief, skyFill: appearance.skyFill, sparkleScale: appearance.sparkleScale, reserved: 0)
+            occlusion: appearance.edgeOcclusion, relief: appearance.relief, skyFill: appearance.skyFill, sparkleScale: appearance.sparkleScale)
         let effect = EffectLibrary.pass("snow_cover", textures: [destination, source, worldPosition, normals, skyExposure], buffers: [.value(record)])
         try EffectLibrary.encode([effect], into: &graph)
     }

@@ -52,11 +52,12 @@ public sealed class ContentTests(Fixtures fixtures) {
             (material_property.opacity, Row(new(0.125f), new(0.875f))),
             (material_property.height, Row(new(-0.0005f), new(0.0005f))),
             (material_property.roughness, Row(new(0.375f), new(0.625f))),
+            (material_property.slope_variance, Row(new(0f), new(0.25f))),
             (material_property.coat, Row(new(1f, 1f, 1f, 0.25f), new(1f, 1f, 1f, 0.75f))),
             (material_property.coat_roughness, Row(new(0.125f), new(0.875f))))).ThrowIfFail();
         Dictionary<TextureType, (RenderMaterial.StandardChildSlots Slot, float Left, float Right)> expected = new() {
             [TextureType.PBR_Alpha] = (RenderMaterial.StandardChildSlots.PbrAlpha, 0.125f, 0.875f),
-            [TextureType.PBR_Roughness] = (RenderMaterial.StandardChildSlots.PbrRoughness, 0.375f, 0.625f),
+            [TextureType.PBR_Roughness] = (RenderMaterial.StandardChildSlots.PbrRoughness, 0.375f, float.RootN(float.Pow(0.625f, 4f) + 0.25f, 4)),
             [TextureType.PBR_Displacement] = (RenderMaterial.StandardChildSlots.PbrDisplacement, 0.25f, 0.75f),
             [TextureType.PBR_Clearcoat] = (RenderMaterial.StandardChildSlots.PbrClearcoat, 0.25f, 0.75f),
             [TextureType.PBR_ClearcoatRoughness] = (RenderMaterial.StandardChildSlots.PbrClearcoatRoughness, 0.125f, 0.875f),
@@ -73,7 +74,7 @@ public sealed class ContentTests(Fixtures fixtures) {
                 from samples in IO.lift(() => {
                     (_, float left, float right) = expected[role];
                     Assert.IsType<PixelContent.Values>(frame.Content);
-                    Assert.Equal((new Vector4(new Vector3(left), 1f), new Vector4(new Vector3(right), 1f)), (frame.View.Span[0, 0], frame.View.Span[0, 1]));
+                    Expect.Close([left, left, left, 1f, right, right, right, 1f], frame.Block, 1e-6f);
                 })
                 from encoded in new Imaging.Files.ImageFile.Raster(frame, Alpha: false, new RasterCodec.Png(Wide: true)).Write(FileMetadata.Empty, stream)
                 select path).Bracket();

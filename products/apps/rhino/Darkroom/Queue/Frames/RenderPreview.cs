@@ -61,9 +61,11 @@ internal static class RenderPreview {
                    Overscan = 0d,
                    Closes = true,
                }
-               from accepted in Accept(doc, tile, settings)
+               from selected in entry.PreviewMoment(doc, source.Moment.To(), None)
+               let moment = new RenderMoment(Some(source.Moment), prior.Time) { Settings = selected.Moment.Settings }
+               from accepted in Accept(doc, tile.ForMoment(moment), settings)
                from stamp in DocumentEvents.Stamp(doc)
-               from merged in tile.Take(doc, new RenderMoment(Some(source.Moment), prior.Time), None, take =>
+               from merged in tile.Take(doc, moment, None, take =>
                    DarkroomEffect.Definition.Run(Some(doc), EffectChain.Empty)
                        .Bind(run => use(GradedFrame.Open(run with { Working = prior.Working }, take)))
                        .Bind(rendered => KeptFrames.Patch(source, prior, rendered, region, settings.KeptSide, Some(stamp))))

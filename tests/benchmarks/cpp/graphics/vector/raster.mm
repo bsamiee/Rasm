@@ -20,13 +20,12 @@
 
 #include "bench/deterministic_lcg.hpp"
 #include "bench/runner.hpp"
-#include "metal/compute.hpp"
-#include "metal/runner.hpp"
-
 #include "graphics/shading/blend.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/vector/paints.h"
 #include "graphics/vector/paths.h"
+#include "metal/compute.hpp"
+#include "metal/runner.hpp"
 
 namespace bench {
 
@@ -100,7 +99,8 @@ auto make_drawing(vector_view view, std::uint32_t count, std::uint32_t frame) ->
     const auto unit = [&lcg](double low, double span) { return static_cast<float>(low + (span * lcg.next_unit())); };
     Drawing drawing;
     const auto shape = [](simd_float4 box, std::uint32_t paint) static {
-        return vector_shape{.transform = {.rows = {{box.z, 0}, {0, box.w}, {box.x, box.y}}},
+        return vector_shape{
+            .transform = {.rows = {{box.z, 0}, {0, box.w}, {box.x, box.y}}},
             .bounds = {0, 0, 1, 1},
             .first_curve = 0U,
             .curve_count = 4U,
@@ -110,7 +110,8 @@ auto make_drawing(vector_view view, std::uint32_t count, std::uint32_t frame) ->
             .over = vector_none,
             .fill_rule = vector_fill_rule_non_zero,
             .blend_mode = static_cast<std::uint16_t>(blending_mode_code_normal),
-            .drawn = 1U};
+            .drawn = 1U
+        };
     };
     const auto solid = [&](simd_float4 color) {
         drawing.paints.emplace_back().tint = color;
@@ -154,19 +155,22 @@ auto numbered(std::initializer_list<id<MTLBuffer>> buffers) -> std::vector<test:
 }
 
 auto trace(const Shared_buffers& shared, const Scene_buffers& scene, id<MTLBuffer> view, std::uint32_t curves, std::string label) -> Dispatch {
-    return {.entry = "vector_segments",
+    return {
+        .entry = "vector_segments",
         .grid = MTLSizeMake(curves, 1U, 1U),
         .buffers = numbered({view, scene.shapes, scene.placements, scene.tiles, scene.segments, shared.curves, shared.contours, shared.stations, scene.strokes, shared.unused, shared.unused}),
-        .pass_label = std::move(label)};
+        .pass_label = std::move(label)
+    };
 }
 
 auto counting(const Shared_buffers& shared, const Scene_buffers& scene, std::uint32_t curves, std::uint32_t shapes) -> std::vector<Step> {
-    return {Fill{.buffer = scene.tiles, .value = 0U},
+    return {
+        Fill{.buffer = scene.tiles, .value = 0U},
         trace(shared, scene, scene.counted, curves, "segment_counts"),
-        Dispatch{.entry = "vector_tiles",
-            .buffers = {{.index = 2U, .buffer = scene.placements}, {.index = 3U, .buffer = scene.tiles}},
-            .threadgroups = MTLSizeMake(shapes, 1U, 1U),
-            .pass_label = "tiles"}};
+        Dispatch{
+            .entry = "vector_tiles", .buffers = {{.index = 2U, .buffer = scene.placements}, {.index = 3U, .buffer = scene.tiles}}, .threadgroups = MTLSizeMake(shapes, 1U, 1U), .pass_label = "tiles"
+        }
+    };
 }
 
 auto draw(const Shared_buffers& shared, const Scene_buffers& scene, const vector_view& view, std::uint32_t curves, Vector_path path) -> std::vector<Step> {
@@ -177,41 +181,54 @@ auto draw(const Shared_buffers& shared, const Scene_buffers& scene, const vector
     const auto compute = [&] {
         const test::metal::Buffer_binding rows{.index = 8U, .buffer = scene.rows};
         const test::metal::Buffer_binding row_shapes{.index = 9U, .buffer = scene.row_shapes};
-        steps.emplace_back(Dispatch{.entry = "vector_tile_rows",
-            .buffers = {resolve[0], resolve[1], resolve[2], rows, row_shapes},
-            .threadgroups = MTLSizeMake(grid.y, 1U, 1U),
-            .pass_label = "tile_rows"});
-        steps.emplace_back(Dispatch{.entry = "vector_tile_bins",
+        steps.emplace_back(
+            Dispatch{.entry = "vector_tile_rows", .buffers = {resolve[0], resolve[1], resolve[2], rows, row_shapes}, .threadgroups = MTLSizeMake(grid.y, 1U, 1U), .pass_label = "tile_rows"});
+        steps.emplace_back(Dispatch{
+            .entry = "vector_tile_bins",
             .grid = MTLSizeMake(grid.x, grid.y, 1U),
             .buffers = {resolve[0], resolve[1], resolve[2], resolve[3], resolve[5], resolve[6], resolve[7], rows, row_shapes},
             .simd_rows = true,
-            .pass_label = "tile_bins"});
-        steps.emplace_back(Dispatch{.entry = "vector_resolve_compute",
-            .grid = MTLSizeMake(view.width, view.height, 1U),
-            .buffers = resolve,
-            .textures = {{.index = 0, .texture = shared.output}},
-            .pass_label = "resolve"});
+            .pass_label = "tile_bins"
+        });
+        steps.emplace_back(Dispatch{
+            .entry = "vector_resolve_compute", .grid = MTLSizeMake(view.width, view.height, 1U), .buffers = resolve, .textures = {{.index = 0, .texture = shared.output}}, .pass_label = "resolve"
+        });
     };
     const auto render = [&] {
-        steps.emplace_back(Render_pass{.label = "vector_render",
+        steps.emplace_back(Render_pass{
+            .label = "vector_render",
             .colors = {{.texture = shared.output, .clear = MTLClearColorMake(double(background.x), double(background.y), double(background.z), double(background.w))}},
-            .draws = {{.vertex_entry = "vector_quad_vertex",
-                .fragment_entry = "vector_resolve_fragment",
-                .vertex_buffers = {resolve[0], resolve[1], resolve[2]},
-                .fragment_buffers = {resolve[0], resolve[1], resolve[2], resolve[3], resolve[4], resolve[7], resolve[8], resolve[9], resolve[10]},
-                .primitive = MTLPrimitiveTypeTriangleStrip,
-                .vertex_count = 4U,
-                .instance_count = view.shape_count}}});
+            .draws = {
+                {.vertex_entry = "vector_quad_vertex",
+                    .fragment_entry = "vector_resolve_fragment",
+                    .vertex_buffers = {resolve[0], resolve[1], resolve[2]},
+                    .fragment_buffers = {resolve[0], resolve[1], resolve[2], resolve[3], resolve[4], resolve[7], resolve[8], resolve[9], resolve[10]},
+                    .primitive = MTLPrimitiveTypeTriangleStrip,
+                    .vertex_count = 4U,
+                    .instance_count = view.shape_count}
+            }
+        });
     };
     path == Vector_path::compute ? compute() : render();
     return steps;
 }
 
-auto prepared(const Compute_harness& harness, const Shared_buffers& shared, vector_view view, const Drawing& drawing, Vector_path path) -> std::expected<std::vector<Step>, test::metal::Compute_error> {
+auto prepared(const Compute_harness& harness, const Shared_buffers& shared, vector_view view, const Drawing& drawing, Vector_path path)
+    -> std::expected<std::vector<Step>, test::metal::Compute_error> {
     const auto grid = vector_tile_grid(view);
     view.shape_count = static_cast<std::uint32_t>(drawing.shapes.size());
-    const auto bound = [&](id<MTLBuffer> counted, id<MTLBuffer> shapes, id<MTLBuffer> placements, id<MTLBuffer> tiles, id<MTLBuffer> bins, id<MTLBuffer> references, id<MTLBuffer> paints, id<MTLBuffer> strokes, id<MTLBuffer> rows, id<MTLBuffer> row_shapes) {
-        return Scene_buffers{.counted = counted,
+    const auto bound = [&](id<MTLBuffer> counted,
+                           id<MTLBuffer> shapes,
+                           id<MTLBuffer> placements,
+                           id<MTLBuffer> tiles,
+                           id<MTLBuffer> bins,
+                           id<MTLBuffer> references,
+                           id<MTLBuffer> paints,
+                           id<MTLBuffer> strokes,
+                           id<MTLBuffer> rows,
+                           id<MTLBuffer> row_shapes) {
+        return Scene_buffers{
+            .counted = counted,
             .view = counted,
             .shapes = shapes,
             .placements = placements,
@@ -222,7 +239,8 @@ auto prepared(const Compute_harness& harness, const Shared_buffers& shared, vect
             .paints = paints,
             .strokes = strokes,
             .rows = rows,
-            .row_shapes = row_shapes};
+            .row_shapes = row_shapes
+        };
     };
     return lift(bound,
         harness.upload(std::array{view}),
@@ -237,21 +255,18 @@ auto prepared(const Compute_harness& harness, const Shared_buffers& shared, vect
         harness.buffer(std::max<std::size_t>(drawing.storage.row_shapes, 1U) * sizeof(std::uint32_t)))
         .and_then([&](Scene_buffers scene) {
             auto sizing = counting(shared, scene, drawing.storage.curves, view.shape_count);
-            sizing.insert(sizing.begin(),
-                Dispatch{.entry = "vector_measure", .buffers = numbered({shared.contours, shared.curves, shared.stations}), .threadgroups = MTLSizeMake(1U, 1U, 1U)});
-            return harness.run(sizing)
-                .and_then([&](const auto&) { return harness.read<vector_tile>(scene.tiles); })
-                .and_then([&](const std::vector<vector_tile>& tiles) {
-                    view.segment_capacity = tiles.front().first + 1U;
-                    return lift(
-                        [&](id<MTLBuffer> settled, id<MTLBuffer> segments) {
-                            scene.view = settled;
-                            scene.segments = segments;
-                            return draw(shared, scene, view, drawing.storage.curves, path);
-                        },
-                        harness.upload(std::array{view}),
-                        harness.buffer(std::size_t{view.segment_capacity} * sizeof(vector_segment)));
-                });
+            sizing.insert(sizing.begin(), Dispatch{.entry = "vector_measure", .buffers = numbered({shared.contours, shared.curves, shared.stations}), .threadgroups = MTLSizeMake(1U, 1U, 1U)});
+            return harness.run(sizing).and_then([&](const auto&) { return harness.read<vector_tile>(scene.tiles); }).and_then([&](const std::vector<vector_tile>& tiles) {
+                view.segment_capacity = tiles.front().first + 1U;
+                return lift(
+                    [&](id<MTLBuffer> settled, id<MTLBuffer> segments) {
+                        scene.view = settled;
+                        scene.segments = segments;
+                        return draw(shared, scene, view, drawing.storage.curves, path);
+                    },
+                    harness.upload(std::array{view}),
+                    harness.buffer(std::size_t{view.segment_capacity} * sizeof(vector_segment)));
+            });
         });
 }
 
@@ -261,7 +276,8 @@ auto prepared(const Compute_harness& harness, const Shared_buffers& shared, vect
     @autoreleasepool {
         const Extent extent = extent_of(state);
         const auto count = static_cast<std::uint32_t>(state.range(2));
-        const vector_view view{.transform = {.c0 = {1, 0, 0}, .c1 = {0, 1, 0}, .c2 = {0, 0, 1}},
+        const vector_view view{
+            .transform = {.c0 = {1, 0, 0}, .c1 = {0, 1, 0}, .c2 = {0, 0, 1}},
             .background = background,
             .width = extent.width,
             .height = extent.height,
@@ -270,30 +286,35 @@ auto prepared(const Compute_harness& harness, const Shared_buffers& shared, vect
             .segment_capacity = 0U,
             .tolerance = 0x1p-9F,
             .dither = 0,
-            .encoding = metal_display_encoding_linear_srgb};
+            .encoding = metal_display_encoding_linear_srgb
+        };
         run_workload(state, context, [&](const Compute_harness& harness) {
             const auto curves = diamond_curves();
             const std::array scenes{make_drawing(view, count, 0U), make_drawing(view, count, 1U)};
             const MTLTextureUsage usage = MTLTextureUsageShaderRead | (path == Vector_path::render ? MTLTextureUsageRenderTarget : MTLTextureUsageShaderWrite);
-            const auto shared = lift([](id<MTLBuffer> held, id<MTLBuffer> contours, id<MTLBuffer> stations, id<MTLBuffer> unused, id<MTLTexture> output) {
-                return Shared_buffers{.curves = held, .contours = contours, .stations = stations, .unused = unused, .output = output};
-            },
+            const auto shared = lift(
+                [](id<MTLBuffer> held, id<MTLBuffer> contours, id<MTLBuffer> stations, id<MTLBuffer> unused, id<MTLTexture> output) {
+                    return Shared_buffers{.curves = held, .contours = contours, .stations = stations, .unused = unused, .output = output};
+                },
                 harness.upload(curves),
                 harness.upload(std::array{vector_contour{.first_curve = 0U, .curve_count = static_cast<std::uint32_t>(curves.size()), .closed = 1U, .length = 0}}),
                 harness.buffer(curves.size() * sizeof(vector_station)),
                 harness.upload(std::array<std::uint32_t, 64>{}),
                 harness.texture(extent.size(), MTLPixelFormatRGBA16Float, usage));
             return shared.and_then([&](const Shared_buffers& held) {
-                return test::metal::collected(scenes | std::views::transform([&](const Drawing& scene) { return prepared(harness, held, view, scene, path); }))
-                    .transform([&](std::vector<std::vector<Step>> commands) {
-                        return Gpu_workload{.frames = std::move(commands),
-                            .output = held.output,
-                            .pixels = extent.pixels(),
-                            .bytes = extent.pixels() * sizeof(std::array<_Float16, 4>) + scenes.front().shapes.size() * sizeof(vector_shape)
-                                     + scenes.front().storage.references * sizeof(vector_tile_reference),
-                            .complexity = extent.pixels() * count,
-                            .mode = mode};
-                    });
+                return test::metal::collected(scenes | std::views::transform([&](const Drawing& scene) {
+                    return prepared(harness, held, view, scene, path);
+                })).transform([&](std::vector<std::vector<Step>> commands) {
+                    return Gpu_workload{
+                        .frames = std::move(commands),
+                        .output = held.output,
+                        .pixels = extent.pixels(),
+                        .bytes =
+                            extent.pixels() * sizeof(std::array<_Float16, 4>) + scenes.front().shapes.size() * sizeof(vector_shape) + scenes.front().storage.references * sizeof(vector_tile_reference),
+                        .complexity = extent.pixels() * count,
+                        .mode = mode
+                    };
+                });
             });
         });
     }

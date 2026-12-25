@@ -7,6 +7,7 @@ using MathNet.Numerics.Statistics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Procedural;
 using SixLabors.ImageSharp.Processing.Processors.Quantization;
 
 namespace Rasm.Imaging.Quantization;
@@ -28,7 +29,9 @@ public closed record ThresholdMap {
     }
     public sealed record WhiteNoise : ThresholdMap;
     public sealed record BlueNoise : ThresholdMap;
-    public sealed record Mask(PixelPass Values, int Frames = 1) : ThresholdMap;
+    public sealed record Mask(PixelExtent Extent, ProceduralField.NoiseMask Noise) : ThresholdMap {
+        public PixelPass Values => new PixelPass.Generated(Extent, Noise with { Domain = NoiseMaskDomain.Uniform });
+    }
 
     public static ThresholdMap Bayer8 { get; } = Bayer(8).ThrowIfFail();
 

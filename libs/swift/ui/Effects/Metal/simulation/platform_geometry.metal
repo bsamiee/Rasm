@@ -8,7 +8,6 @@
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/numerics/iteration.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -16,12 +15,17 @@ constexpr constant metal::array<float, 4> blade_spine = {{0.0F, 0.36F, 0.72F, 1.
 constexpr constant uint blade_pairs = uint(blade_spine.size()) - 1U;
 constexpr constant uint blade_vertices = 2U * blade_pairs + 1U;
 constexpr constant uint blade_triangles = blade_vertices - 2U;
+constexpr constant uint patch_gathers = 1024U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Cover_vertex {
     float4 position [[position]];
     float3 ink;
+};
+
+struct Cover_batch {
+    uint2 patches[shader_ground_cover_capacity];
 };
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -60,15 +64,49 @@ struct Cover_vertex {
     output.write(valid ? shade_ray() : float4(0.0F), gid);
 }
 
+[[object, max_total_threads_per_threadgroup(shader_ground_cover_capacity), max_total_threadgroups_per_mesh_grid(shader_ground_cover_capacity)]] void ground_cover_cull(object_data Cover_batch& batch
+    [[payload]],
+    metal::mesh_grid_properties grid,
+    metal::texture2d<float> terrain [[texture(0)]],
+    constant shader_ground_cover& cover [[buffer(0)]],
+    const uint2 patch [[thread_position_in_grid]]) {
+    constexpr metal::sampler nearest(metal::coord::normalized, metal::address::clamp_to_edge);
+    const float2 extent(terrain.get_width(), terrain.get_height());
+    const float2 texels = extent / float2(cover.patches);
+    const float2 first = metal::floor(float2(patch) * texels - 0.5F);
+    const uint2 blocks = uint2(0.5F * (metal::floor(float2(patch + 1U) * texels + 0.5F) - first)) + 1U;
+    const uint gathers = blocks.x * blocks.y;
+    const auto seen = [&] {
+        const float2 heights = fold(Steps<patch_gathers>(gathers), float2(INFINITY, -INFINITY), [&](const uint index, const float2 held) {
+            const float4 block = terrain.gather(nearest, (first + 1.0F + 2.0F * float2(index % blocks.x, index / blocks.x)) / extent);
+            return float2(metal::min(held.x, metal::min3(block.x, block.y, metal::min(block.z, block.w))), metal::max(held.y, metal::max3(block.x, block.y, metal::max(block.z, block.w))));
+        });
+        const float2 size = cover.bounds.zw / float2(cover.patches);
+        const float2 middle = cover.bounds.xy + (float2(patch) + 0.5F) * size;
+        const float3 center(middle.x, 0.5F * (heights.x + heights.y), middle.y);
+        const float3 half_size = 0.5F * float3(size.x, heights.y - heights.x, size.y) + cover.reach;
+        const metal::float4x4 rows = metal::transpose(cover.clip);
+        const auto within = [&](const auto... plane) { return (... && (metal::dot(plane, float4(center, 1.0F)) + metal::dot(metal::abs(plane.xyz), half_size) >= 0.0F)); };
+        return within(rows[3] + rows[0], rows[3] - rows[0], rows[3] + rows[1], rows[3] - rows[1], rows[2], rows[3] - rows[2]);
+    };
+    const uint kept = uint(gathers > patch_gathers || seen());
+    const uint rank = metal::simd_prefix_exclusive_sum(kept);
+    const uint count = metal::simd_sum(kept);
+    each(Steps<1U>(kept), [&](const uint) { batch.patches[rank] = patch; });
+    each(Steps<1U>(uint(metal::simd_is_first())), [&](const uint) { grid.set_threadgroups_per_grid(uint3(count, 1U, 1U)); });
+}
+
 [[mesh, max_total_threads_per_threadgroup(shader_ground_cover_capacity)]] void ground_cover(
     metal::mesh<Cover_vertex, void, shader_ground_cover_capacity * blade_vertices, shader_ground_cover_capacity * blade_triangles, metal::topology::triangle> shape,
+    const object_data Cover_batch& batch [[payload]],
     metal::texture2d<float> terrain [[texture(0)]],
     metal::texture2d<float> density [[texture(1)]],
     constant shader_ground_cover& cover [[buffer(0)]],
     const device shader_ground_species* const species [[buffer(1)]],
-    const uint2 patch [[threadgroup_position_in_grid]],
+    const uint group [[threadgroup_position_in_grid]],
     const uint lane [[thread_position_in_threadgroup]]) {
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+    const uint2 patch = batch.patches[group];
     const uint4 words = hashed(int4(as_type<int2>(patch), int(lane), 0), cover.seed);
     const float2 jitter = unit_draws(words).xy;
     const float4 draw = unit_draws(pcg(words));
@@ -81,22 +119,23 @@ struct Cover_vertex {
     const float2 position((float(lane - first) + jitter.x) / float(columns), (float(first) + jitter.y * float(columns)) / float(cover.blades));
     const float2 uv = (float2(patch) + position) / float2(cover.patches);
     const float2 plane = cover.bounds.xy + uv * cover.bounds.zw;
-    const auto elevation = [&](const float2 at) { return terrain.sample(linear, at, metal::level(0.0F)).r; };
-    const float3 root(plane.x, elevation(uv), plane.y);
-    const float lod = metal::smoothstep(0.25F * cover.viewer.w, cover.viewer.w, metal::distance(root, cover.viewer.xyz));
     const uint selected = partition_point(0U, cover.species - 1U, [&](const uint index) { return draw.w >= species[index].cumulative_weight; });
-    const shader_ground_species plant = species[selected];
-    const auto present = [&] {
-        const float2 dimensions = float2(density.get_width(), density.get_height());
-        const float placed = covered(cover.cover, {float4(0.0F, 0.0F, dimensions), uv * dimensions, 1.0F, metal_display_encoding_linear_srgb, {}}, [&] { return plant.tint; });
-        const float mass =
-            cover.clump > 0.0F && cover.clustering > 0.0F ? metal::mix(1.0F, metal::smoothstep(-0.56F, 0.35F, gradient_noise(plane / cover.clump, branch(cover.seed, 1U))), cover.clustering) : 1.0F;
-        return draw.x < metal::saturate(density.sample(linear, uv, metal::level(0.0F)).r) * placed * mass * (1.0F - cover.thinning * lod);
-    };
-    const uint kept = uint(present());
-    const uint index = metal::simd_prefix_exclusive_sum(kept);
+    const device shader_ground_species& plant = species[selected];
+    const float2 dimensions = float2(density.get_width(), density.get_height());
+    const float placed = covered(cover.cover, {float4(0.0F, 0.0F, dimensions), uv * dimensions, 1.0F, metal_display_encoding_linear_srgb, {}}, [&] { return plant.tint; });
+    const float mass =
+        cover.clump > 0.0F && cover.clustering > 0.0F ? metal::mix(1.0F, metal::smoothstep(-0.56F, 0.35F, gradient_noise(plane / cover.clump, branch(cover.seed, 1U))), cover.clustering) : 1.0F;
+    const float share = metal::saturate(density.sample(linear, uv, metal::level(0.0F)).r) * placed * mass;
+    const auto distant = [&](const float distance) { return metal::smoothstep(0.25F * cover.viewer.w, cover.viewer.w, distance); };
+    const auto standing = [&](const float lod) { return draw.x < share * (1.0F - cover.thinning * lod); };
+    const auto elevation = [&](const float2 at) { return terrain.sample(linear, at, metal::level(0.0F)).r; };
+    const bool rooted = standing(distant(metal::distance(plane, cover.viewer.xz)));
+    const float3 root(plane.x, rooted ? elevation(uv) : 0.0F, plane.y);
+    const float lod = distant(metal::distance(root, cover.viewer.xyz));
+    const uint kept = uint(rooted && standing(lod));
+    const uint rank = metal::simd_prefix_exclusive_sum(kept);
     shape.set_primitive_count(blade_triangles * metal::simd_sum(kept));
-    const auto blade = [&] {
+    each(Steps<1U>(kept), [&](const uint) {
         const float height = metal::mix(plant.height.x, plant.height.y, draw.z);
         const float2 facing = bearing(math_tau * draw.y);
         constexpr float3 up(0.0F, 1.0F, 0.0F);
@@ -106,53 +145,30 @@ struct Cover_vertex {
             const float2 high = metal::clamp(uv + texel, 0.5F * texel, 1.0F - 0.5F * texel);
             const float2 rise(elevation(float2(high.x, uv.y)) - elevation(float2(low.x, uv.y)), elevation(float2(uv.x, high.y)) - elevation(float2(uv.x, low.y)));
             const float2 slope = safe_div(rise, (high - low) * cover.bounds.zw);
-            const float3 normal = safe_normalize(float3(-slope.x, 1.0F, -slope.y));
-            return safe_normalize(metal::mix(up, normal, cover.terrain_alignment));
+            return safe_normalize(metal::mix(up, safe_normalize(float3(-slope.x, 1.0F, -slope.y)), cover.terrain_alignment));
         };
         const float3 axis = cover.terrain_alignment > 0.0F ? planted() : up;
         const float3 heading(facing.x, 0.0F, facing.y);
         const float3 across = safe_normalize(heading - metal::dot(heading, axis) * axis);
-        const float3 lean = metal::cross(across, axis);
         const float3 air((plane - cover.gust_origin) / cover.gust_wavelength, cover.gust_phase);
-        const float gust = 0.5F + 0.5F * gradient_noise(air, branch(cover.seed, 2U));
-        const float sway = metal::mix(cover.sway, 1.0F, gust);
+        const float sway = metal::mix(cover.sway, 1.0F, 0.5F + 0.5F * gradient_noise(air, branch(cover.seed, 2U)));
         const float3 wind = cover.wind - metal::dot(cover.wind, axis) * axis;
-        const float3 bend = height * (sway * plant.flexibility * wind + lean * (0.26F * (0.4F + 0.6F * draw.x)));
-        const float droop = metal::min(height * 0.28F, 0.32F * metal::length(bend.xz));
+        const float3 bend = height * (sway * plant.flexibility * wind + metal::cross(across, axis) * metal::mix(plant.lean.x, plant.lean.y, draw.x));
+        const float droop = metal::min(plant.droop.x * metal::length(bend.xz), plant.droop.y * height);
         const float4 base = cover.clip * float4(root, 1.0F);
         const float4 breadth = cover.clip * float4(across * (plant.half_width * metal::mix(1.0F, cover.distant_width, lod)), 0.0F);
-        const auto spine = [&](const float t) {
-            const float3 offset = axis * (height * t) + (bend - up * (droop * t)) * (t * t);
-            return base + cover.clip * float4(offset, 0.0F);
-        };
-        constexpr metal::array<float3, blade_spine.size()> lighting = {{float3(0.32F, 0.36F, 0.28F), float3(0.64F, 0.68F, 0.58F), float3(0.94F, 0.96F, 0.84F), float3(1.18F, 1.14F, 0.78F)}};
-        const auto shade = [&](const uint section, const float t) {
-            const float3 base_ink = plant.tint.rgb * lighting[section];
-            const float3 low = plant.root.a > 0.0F ? plant.root.rgb : plant.tint.rgb * lighting[0U];
-            const float3 high = plant.tip.a > 0.0F ? plant.tip.rgb : plant.tint.rgb * lighting[blade_pairs];
-            const float3 ink = plant.root.a > 0.0F || plant.tip.a > 0.0F ? t < 0.5F ? metal::mix(low, plant.tint.rgb, 2.0F * t) : metal::mix(plant.tint.rgb, high, 2.0F * t - 1.0F) : base_ink;
-            return ink * (0.84F + 0.32F * draw.x);
-        };
-        const uint start = blade_vertices * index;
+        const float tint = metal::mix(1.0F - plant.tint_spread, 1.0F + plant.tint_spread, draw.x);
         const float3 width(1.0F, cover.taper);
-        each(
-            [&](const uint point) {
-                const uint section = point / 2U;
-                const float t = blade_spine[section];
-                const float span = section < blade_pairs ? width[section] * (2.0F * float(point & 1U) - 1.0F) : 0.0F;
-                shape.set_vertex(start + point, Cover_vertex{spine(t) + span * breadth, shade(section, t)});
-            },
-            metal::make_integer_sequence<uint, blade_vertices>{});
-        each(
-            [&](const uint corner) {
-                const uint triangle = corner / 3U;
-                const uint3 winding = (triangle & 1U) != 0U ? uint3(2U, 1U, 3U) : uint3(0U, 1U, 2U);
-                shape.set_index(3U * blade_triangles * index + corner, metal::uchar(start + (triangle & ~1U) + winding[corner % 3U]));
-            },
-            metal::make_integer_sequence<uint, 3U * blade_triangles>{});
-        return 0;
-    };
-    static_cast<void>(kept != 0U ? blade() : 0);
+        const uint start = blade_vertices * rank;
+        each(Steps<blade_vertices>(), [&](const uint point) {
+            const uint section = point / 2U;
+            const float t = blade_spine[section];
+            const float3 offset = axis * (height * t) + (bend - up * (droop * t)) * (t * t);
+            const float span = section < blade_pairs ? width[section] * (2.0F * float(point & 1U) - 1.0F) : 0.0F;
+            shape.set_vertex(start + point, Cover_vertex{base + cover.clip * float4(offset, 0.0F) + span * breadth, plant.ink[int(section)] * tint});
+        });
+        each(Steps<3U * blade_triangles>(), [&](const uint corner) { shape.set_index(3U * blade_triangles * rank + corner, metal::uchar(start + corner / 3U + corner % 3U)); });
+    });
 }
 
 [[fragment]] auto ground_cover_ink(const Cover_vertex in [[stage_in]]) -> float4 { return float4(in.ink, 1.0F); }

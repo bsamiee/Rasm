@@ -19,7 +19,7 @@ public enum ImageFinish: Sendable {
     }
 
     case glitch(GlitchCorruption, densityCoverage: (any MTLTexture)? = nil, sizeCoverage: (any MTLTexture)? = nil, gainCoverage: (any MTLTexture)? = nil)
-    case jpeg(quality: Int32, color: JPEGColorSpace, generations: Int32 = 1, codedSize: SIMD2<UInt32>? = nil)
+    case jpeg(JPEGParameters)
 
     public func pass(from image: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
         switch self {
@@ -27,15 +27,12 @@ public enum ImageFinish: Sendable {
             try ImageGPU.match([image], target)
             try RenderingError.require(settings.stops.isFinite, .parameters)
             return try Self.glitch(settings, \.blocks, settings.aspect, density, size, gain, into: target, reading: [image], function: "glitch_corruption")
-        case .jpeg(let quality, let color, let generations, let codedSize):
-            try ImageGPU.match([], target, sampling: [image])
-            let limit = UInt32(target.device.maximumTexture2DExtent)
-            let colorCodes = JPEGColorSpace.luminance.rawValue...JPEGColorSpace.ycck.rawValue
-            try RenderingError.require(
-                (1...100).contains(quality) && colorCodes.contains(color.rawValue) && generations >= 0
-                    && (codedSize.map { size in (1...limit).contains(size.x) && (1...limit).contains(size.y) } ?? true), .parameters)
-            let record = JPEGParameters(quality: quality, color: color, generations: generations, hasCodedSize: codedSize == nil ? 0 : 1, width: codedSize?.x ?? 0, height: codedSize?.y ?? 0)
-            return ImageGPU.kernel("jpeg", into: target, reading: [image], buffers: [.value(record)])
+        case .jpeg(let settings):
+            try ImageGPU.match([image], target)
+            try RenderingError.require((1...100).contains(settings.quality), .parameters)
+            let tile = MTLSize(width: Int(JPEGLimit.tileWidth.rawValue), height: Int(JPEGLimit.tileHeight.rawValue), depth: 1)
+            let tiles = MTLSize(width: 1 + (target.width - 1) / tile.width, height: 1 + (target.height - 1) / tile.height, depth: 1)
+            return ImageGPU.kernel("jpeg_generation", into: target, reading: [image], buffers: [.value(settings)], grid: .threadgroups(tiles, threadsPerThreadgroup: tile))
         }
     }
 
@@ -167,15 +164,5 @@ public enum ImageQuantization: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension JPEGColorSpace {
-    public var minimumCodedUnit: SIMD2<Int> {
-        let lumaBlocks: SIMD2<Int> =
-            switch self {
-            case .yCbCr422: SIMD2(2, 1)
-            case .yCbCr420: SIMD2(2, 2)
-            case .yCbCr411: SIMD2(4, 1)
-            case .yCbCr410: SIMD2(4, 2)
-            case .luminance, .yCbCr444, .rgb, .cmyk, .ycck: SIMD2(repeating: 1)
-            }
-        return lumaBlocks &* 8
-    }
+    public var minimumCodedUnit: SIMD2<Int> { SIMD2(8 << Int(rawValue >> 8 & 3), 8 << Int(rawValue >> 12 & 3)) }
 }

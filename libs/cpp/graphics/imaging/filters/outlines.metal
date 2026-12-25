@@ -24,10 +24,13 @@ inline auto marked(const metal::texture2d<float, metal::access::read> depth, con
         return metal::all(partner >= 0 && partner < extent) && edge(uint2(partner)) ? depth.read(uint2(partner)).r : NAN;
     };
     const float own = depth.read(position).r;
-    const float4 others(crossed(int2(1, 0)), crossed(int2(-1, 0)), crossed(int2(0, 1)), crossed(int2(0, -1)));
+    const float4 others(crossed(int2(1, 0)), crossed(int2(0, 1)), crossed(int2(-1, 0)), crossed(int2(0, -1)));
     const float2 nearest = metal::fmin(others.xy, others.zw);
+    const bool4 level = own == others;
+    const bool4 leading(true, true, false, false);
+    const float2 sides(metal::any(own < others || (level && leading)), metal::any(own > others || (level && !leading)));
     const float4 held = first != 0U ? float4(0.0F, 0.0F, own, 0.0F) : prior.read(position);
-    return float4(metal::max(held.xy, float2(metal::any(own < others), metal::any(own >= others))), metal::fmin(held.z, metal::fmin(nearest.x, nearest.y)), 0.0F);
+    return float4(metal::max(held.xy, sides), metal::fmin(held.z, metal::fmin(nearest.x, nearest.y)), 0.0F);
 }
 
 }
@@ -117,37 +120,35 @@ INSTANTIATE_KERNEL("outlines_int_identity", outlines_identity, int);
     };
     const float2 at = parameters.wobble > 0.0F ? wandering() : pixel;
     const float4 held = parameters.first != 0 ? float4(0.0F) : layer.read(position);
-    const auto painted = [&](const int2 site, const float alignment) {
-        const float2 point = float2(site);
-        const float2 offset = at - point;
-        const float distance = metal::length(offset);
-        const float2 center = point + 0.5F;
-        const float2 uv = center / float2(texture_extent(output));
-        const float pixels = varied(parameters.pixels, uv);
-        const float depth = parameters.has_world != 0U || parameters.has_taper != 0U ? claims.read(uint2(site)).z : 0.0F;
-        const auto projected_width = [&] {
-            const auto lens = parameters.camera.lens;
-            const float2 normal = distance > 0.0F ? offset / distance : float2(1.0F, 0.0F);
-            const float2 half_pixel = 0.5F * normal;
-            const float span = metal::distance(projection_point(lens, center - half_pixel, depth), projection_point(lens, center + half_pixel, depth));
-            return present(span) && span > 0.0F ? metal::min(parameters.meters / span, pixels) : pixels;
-        };
-        const float width = parameters.has_world != 0U && surface_depth(depth) ? projected_width() : pixels;
-        const float3 scale = parameters.has_taper != 0U ? ramp_sample(taper, 0U, taper.get_width(), 0.0F, surface_depth(depth) ? parameters.near / depth : 0.0F).rgb : float3(1.0F);
-        const float spread = (1.0F + alignment) * width * metal::max3(scale.r, scale.g, scale.b);
-        const float coverage = stroke_coverage(offset, distance, spread);
-        const auto unbroken = [&] {
-            const float shade = 0.5F + 0.5F * gradient_noise(point / parameters.spacing, branch(seed, 2U));
-            const float feather = metal::min(1.0F / parameters.spacing, 0.25F);
-            return metal::smoothstep(parameters.breaks - feather, parameters.breaks + feather, shade);
-        };
-        return coverage > 0.0F && parameters.breaks > 0.0F ? coverage * unbroken() : coverage;
-    };
     const auto inked = [&](const float4 label) {
         const int4 sites = flood_sites(label);
-        const float front = sites.x >= 0 ? painted(sites.xy, -parameters.alignment) : 0.0F;
-        const float back = sites.z >= 0 ? painted(sites.zw, parameters.alignment) : 0.0F;
-        return metal::max(front, back);
+        const float4 offsets = at.xyxy - float4(sites);
+        const float2 reach = metal::select(float2(INFINITY), float2(metal::length(offsets.xy), metal::length(offsets.zw)), sites.xz >= 0);
+        const bool behind = reach.y < reach.x;
+        const bool paired = metal::abs(reach.x - reach.y) < 1.5F;
+        const auto painted = [&](const int2 site) {
+            const float2 across = behind == paired ? offsets.xy : offsets.zw;
+            const float2 center = float2(site) + 0.5F;
+            const float pixels = varied(parameters.pixels, center / float2(texture_extent(output)));
+            const float depth = parameters.has_world != 0U || parameters.has_taper != 0U ? claims.read(uint2(site)).z : 0.0F;
+            const auto projected_width = [&] {
+                const auto lens = parameters.camera.lens;
+                const float2 half_pixel = 0.5F * (metal::any(across != 0.0F) ? metal::normalize(across) : float2(1.0F, 0.0F));
+                const float span = metal::distance(projection_point(lens, center - half_pixel, depth), projection_point(lens, center + half_pixel, depth));
+                return present(span) && span > 0.0F ? metal::min(parameters.meters / span, pixels) : pixels;
+            };
+            const float tapered = parameters.has_taper != 0U ? channel_range(ramp_sample(taper, 0U, taper.get_width(), 0.0F, surface_depth(depth) ? parameters.near / depth : 0.0F).rgb).y : 1.0F;
+            const float width = tapered * (parameters.has_world != 0U && surface_depth(depth) ? projected_width() : pixels);
+            const float aligned = 0.5F * (reach.x + reach.y) + (behind ? -0.5F : 0.5F) * parameters.alignment * width;
+            const float coverage = stroke_coverage(across, metal::abs(paired ? aligned : metal::min(reach.x, reach.y)), width);
+            const auto unbroken = [&] {
+                const float shade = normal_survival(-gradient_noise(float2(site) / parameters.spacing, branch(seed, 2U)) / noise_deviation);
+                const float feather = metal::min(1.0F / parameters.spacing, 0.25F);
+                return metal::smoothstep(parameters.breaks - feather, parameters.breaks + feather, shade);
+            };
+            return coverage > 0.0F && parameters.breaks > 0.0F ? coverage * unbroken() : coverage;
+        };
+        return metal::any(sites.xz >= 0) ? painted(behind ? sites.zw : sites.xy) : 0.0F;
     };
     constexpr auto clamp = metal_wrap_mode_code_clamp;
     const float coverage =

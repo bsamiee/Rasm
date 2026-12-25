@@ -11,6 +11,16 @@ namespace {
 constexpr MTLResourceOptions pooled = MTLResourceStorageModePrivate | MTLResourceHazardTrackingModeUntracked;
 constexpr auto shortest_buffer = 16UZ;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Block {
+    std::size_t length;
+    std::size_t alignment;
+    Lifetime alive;
+    std::function<id<MTLResource> _Nullable(id<MTLHeap>, std::size_t)> place;
+    std::size_t offset{};
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto described(const Shape& shape, MTLResourceOptions options) -> MTLTextureDescriptor* {
@@ -32,39 +42,35 @@ auto fits(id<MTLDevice> device, std::size_t length) -> bool { return device.curr
 auto refusal(std::size_t length) -> std::string { return std::format("{} bytes do not fit in the memory of the GPU", length); }
 
 auto block_of(id<MTLDevice> device, const Transient& request) -> Block {
-    const auto [length, alignment] = request.content.visit(Overloaded{
-        [&](const Shape& shape) { return [device heapTextureSizeAndAlignWithDescriptor:described(shape, pooled)]; },
-        [&](std::size_t bytes) { return [device heapBufferSizeAndAlignWithLength:std::max(bytes, shortest_buffer) options:pooled]; }
+    return request.content.visit<Block>(Overloaded{
+        [&](const Shape& shape) {
+            MTLTextureDescriptor* const descriptor = described(shape, pooled);
+            const auto [length, alignment] = [device heapTextureSizeAndAlignWithDescriptor:descriptor];
+            const auto place = [=](id<MTLHeap> heap, std::size_t offset) -> id<MTLResource> { return [heap newTextureWithDescriptor:descriptor offset:offset]; };
+            return Block{.length = length, .alignment = alignment, .alive = request.alive, .place = place};
+        },
+        [&](std::size_t bytes) {
+            const auto [length, alignment] = [device heapBufferSizeAndAlignWithLength:std::max(bytes, shortest_buffer) options:pooled];
+            const auto place = [length](id<MTLHeap> heap, std::size_t offset) -> id<MTLResource> { return [heap newBufferWithLength:length options:pooled offset:offset]; };
+            return Block{.length = length, .alignment = alignment, .alive = request.alive, .place = place};
+        }
     });
-    return {.length = length, .alignment = alignment, .alive = request.alive};
 }
 
-auto placed(id<MTLHeap> heap, const Transient& request, std::size_t offset) -> id<MTLResource> _Nullable {
-    return request.content.visit<id<MTLResource>>(Overloaded{
-        [&](const Shape& shape) { return [heap newTextureWithDescriptor:described(shape, pooled) offset:offset]; },
-        [&](std::size_t bytes) { return [heap newBufferWithLength:std::max(bytes, shortest_buffer) options:pooled offset:offset]; }
+auto pack(std::span<Block> blocks) -> void {
+    auto largest = blocks | std::views::transform([](Block& block) static { return &block; }) | std::ranges::to<std::vector>();
+    std::ranges::stable_sort(largest, std::ranges::greater{}, &Block::length);
+    std::ranges::for_each(std::views::indices(largest.size()), [&](std::size_t rank) {
+        auto& [length, alignment, alive, _, offset] = *largest[rank];
+        const auto rivals = largest | std::views::take(rank) | std::views::filter([&](const Block* other) {
+            return other->alive.first <= alive.last && alive.first <= other->alive.last;
+        }) | std::ranges::to<std::vector>();
+        const auto open = [&](std::size_t start) { return std::ranges::none_of(rivals, [&](const Block* other) { return other->offset < start + length && start < other->offset + other->length; }); };
+        const auto after = rivals | std::views::transform([&](const Block* other) { return aligned(other->offset + other->length, alignment); }) | std::ranges::to<std::vector>();
+        offset = open(0U) ? 0U : std::ranges::min(after | std::views::filter(open));
     });
 }
 
-}
-
-auto packed(std::span<const Block> blocks) -> Packing {
-    auto largest = std::views::indices(blocks.size()) | std::ranges::to<std::vector>();
-    std::ranges::stable_sort(largest, std::ranges::greater{}, [&](std::size_t index) { return blocks[index].length; });
-    Packing made{.offsets = std::vector<std::size_t>(blocks.size()), .length = 0U};
-    std::vector<std::size_t> settled{};
-    std::ranges::for_each(largest, [&](std::size_t index) {
-        const auto& [length, alignment, alive] = blocks[index];
-        const auto start = std::ranges::fold_left(settled, 0UZ, [&](std::size_t from, std::size_t other) {
-            const auto begin = made.offsets[other];
-            const bool together = blocks[other].alive.first <= alive.last && alive.first <= blocks[other].alive.last;
-            return together && begin < from + length ? std::max(from, aligned(begin + blocks[other].length, alignment)) : from;
-        });
-        made.offsets[index] = start;
-        made.length = std::max(made.length, start + length);
-        settled.insert(std::ranges::upper_bound(settled, start, {}, [&](std::size_t other) { return made.offsets[other]; }), index);
-    });
-    return made;
 }
 
 // --- [RESOURCES] -----------------------------------------------------------------------
@@ -90,18 +96,18 @@ auto buffer(id<MTLDevice> device, std::span<const std::byte> contents) -> Outcom
 }
 
 auto Transients::open(id<MTLDevice> device, std::span<const Transient> requests) -> Outcome<Transients> {
-    const auto packing = packed(requests | std::views::transform([device](const Transient& request) { return block_of(device, request); }) | std::ranges::to<std::vector>());
+    auto blocks = requests | std::views::transform([device](const Transient& request) { return block_of(device, request); }) | std::ranges::to<std::vector>();
+    pack(blocks);
+    const auto length = std::ranges::fold_left(blocks, shortest_buffer, [](std::size_t held, const Block& block) static { return std::max(held, block.offset + block.length); });
     MTLHeapDescriptor* const descriptor = [MTLHeapDescriptor new];
     descriptor.type = MTLHeapTypePlacement;
     descriptor.resourceOptions = pooled;
-    descriptor.size = std::max(packing.length, shortest_buffer);
-    const auto refused = refusal(packing.length);
-    return required<id<MTLHeap>>(fits(device, packing.length) ? [device newHeapWithDescriptor:descriptor] : nil, nil, refused, Cause::out_of_memory).and_then([&](id<MTLHeap> heap) {
-        std::vector<id<MTLResource>> resources{};
-        return each(std::views::zip(requests, packing.offsets), [&](const auto& pair) {
-            const auto& [request, offset] = pair;
-            return required<id<MTLResource>>(placed(heap, request, offset), nil, refused, Cause::out_of_memory).transform([&](id<MTLResource> made) { resources.push_back(made); });
-        }).transform([&] { return Transients{heap, std::move(resources)}; });
+    descriptor.size = length;
+    return required<id<MTLHeap>>(fits(device, length) ? [device newHeapWithDescriptor:descriptor] : nil, nil, refusal(length), Cause::out_of_memory).and_then([&](id<MTLHeap> heap) {
+        Transients made{.heap = heap, .resources = {}};
+        return each(blocks, [&](const Block& block) {
+            return required<id<MTLResource>>(block.place(heap, block.offset), nil, refusal(length), Cause::out_of_memory).transform([&](id<MTLResource> placed) { made.resources.push_back(placed); });
+        }).transform([&] { return made; });
     });
 }
 

@@ -1,4 +1,6 @@
 module OverlayLayout {
+    use EffectsLayout
+    use ShadingLayout
 
     // --- [HEADERS] ---------------------------------------------------------------------
 

@@ -21,7 +21,7 @@ typedef struct material_lighting {
     const metal_light* _Nullable lights MEANING("Lights with positions in units of size, their pictures taken from the list below");
     void* _Nullable const* _Nullable pictures MEANING("Texture across the face of each light, null for an even one, or null where every light is even");
     size_t light_count;
-    void* _Nullable panorama MEANING("Equirectangular map of the surroundings in linear light, null for the backdrop");
+    void* _Nullable panorama MEANING("Equirectangular map of the surroundings in linear light, with every level so small lamps in it stay whole. Null for the backdrop");
     metal_studio backdrop MEANING("Surroundings without a panorama");
     metal_packed_quaternion turn MEANING("Rotation from the scene to the panorama, all 0 for none");
     packed_float3 gain MEANING("Factor on the radiance of the surroundings");
@@ -106,15 +106,7 @@ PRESET metal_light material_lights_photographic[] = {
 PRESET material_lighting material_lighting_photographic = {
     .lights = material_lights_photographic,
     .light_count = sizeof(material_lights_photographic) / sizeof(metal_light),
-    .backdrop =
-        {.sky = {0.39F, 0.47F, 0.59F},
-            .ground = 0.25F,
-            .horizon = {0.56F, 0.42F, 0.3F},
-            .horizon_height = -0.18F,
-            .softbox = {0.85F, 0.85F, 0.85F},
-            .softbox_side = -0.37F,
-            .horizon_width = 0.12F,
-            .softbox_width = 0.11F},
+    .backdrop = metal_studio_photographic,
     .gain = {1.0F, 1.0F, 1.0F},
     .size = 1.0F,
     .side = 512U,

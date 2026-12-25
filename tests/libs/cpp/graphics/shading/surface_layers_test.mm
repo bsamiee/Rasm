@@ -1,8 +1,11 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
+#include <magic_enum/magic_enum.hpp>
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <complex>
 #include <cstddef>
@@ -10,9 +13,11 @@
 #include <numbers>
 #include <random>
 #include <ranges>
+#include <span>
 #include <string_view>
 #include <vector>
 
+#include "catch2/tolerance.hpp"
 #include "dispatch.hpp"
 
 extern "C" {
@@ -40,24 +45,7 @@ struct Item {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto white(auto change) -> metal_surface_properties {
-    metal_surface_properties surface{};
-    surface.base = {1, 1, 1, 1};
-    surface.conductor = {1, 1, 1, 0};
-    surface.edge = {1, 1, 1};
-    surface.specular = {1, 1, 1, 1};
-    surface.roughness = 0.3F;
-    surface.ior = 1.5F;
-    surface.opacity = 1;
-    surface.transmission = {1, 1, 1, 0};
-    surface.subsurface = {1, 1, 1, 0};
-    surface.subsurface_radius = {0.001F, 0.0005F, 0.00025F, 0};
-    surface.coat = {1, 1, 1, 0};
-    surface.coat_ior = 1.6F;
-    surface.coat_darkening = 1;
-    surface.fuzz_roughness = 0.5F;
-    surface.fuzz = {1, 1, 1, 0};
-    surface.film_ior = 1.4F;
-    surface.conductor_weight = 1;
+    metal_surface_properties surface = metal_surface_properties_dielectric;
     change(surface);
     return surface;
 }
@@ -81,39 +69,67 @@ auto finishes(float roughness) -> std::vector<Finish> {
         {"dusty dielectric", rough([](Surface& at) static { at.diffuse_roughness = 1; }), 0.03},
         {"metal", rough([](Surface& at) static { at.conductor.w = 1; }), 0.03},
         {"half metal", rough([](Surface& at) static { at.conductor.w = 0.5F; }), 0.03},
-        {"hazy metal", rough([](Surface& at) static { at.conductor.w = 1, at.haze = 0.5F, at.haze_spread = 0.4F; }), 0.03},
-        {"returning metal", rough([](Surface& at) static { at.conductor.w = 1, at.retroreflection = 0.5F; }), 0.03},
-        {"brushed metal", rough([](Surface& at) static { at.conductor.w = 1, at.anisotropy.x = 0.98F; }), 0.08},
-        {"filmed metal", rough([](Surface& at) static { at.conductor.w = 1, at.film_weight = 1, at.film_thickness = 0.4F; }), 0.03},
+        {"hazy metal", rough([](Surface& at) static { at.conductor.w = 1; at.haze = 0.5F; at.haze_spread = 0.4F; }), 0.03},
+        {"crossed metal", rough([](Surface& at) static { at.conductor.w = 1; at.anisotropy.x = 0.9F; at.haze = 0.5F; at.haze_crossing = 1; }), 0.08},
+        {"returning metal", rough([](Surface& at) static { at.conductor.w = 1; at.retroreflection = 0.5F; }), 0.03},
+        {"brushed metal", rough([](Surface& at) static { at.conductor.w = 1; at.anisotropy.x = 0.98F; }), 0.08},
+        {"filmed metal", rough([](Surface& at) static { at.conductor.w = 1; at.film_weight = 1; at.film_thickness = 0.4F; }), 0.03},
         {"glass", rough([](Surface& at) static { at.transmission.w = 1; }), 0.04},
-        {"pane", rough([](Surface& at) static { at.transmission.w = 1, at.thin_wall = 1; }), 0.04},
-        {"leaf", rough([](Surface& at) static { at.subsurface.w = 1, at.thin_wall = 1; }), 0.03},
-        {"marble slab", rough([](Surface& at) static { at.subsurface.w = 1, at.thickness = 0.002F; }), 0.03},
+        {"pane", rough([](Surface& at) static { at.transmission.w = 1; at.thin_wall = 1; }), 0.04},
+        {"leaf", rough([](Surface& at) static { at.subsurface.w = 1; at.thin_wall = 1; }), 0.03},
+        {"marble slab", rough([](Surface& at) static { at.subsurface.w = 1; at.thickness = 0.002F; }), 0.03},
         {"coated body", rough([](Surface& at) static { at.coat.w = 1; }), 0.04},
-        {"coated metal", rough([](Surface& at) static { at.conductor.w = 1, at.coat.w = 1; }), 0.05},
-        {"satin coated metal", rough([](Surface& at) static { at.conductor.w = 1, at.coat.w = 1, at.coat_roughness = 0.4F; }), 0.1},
-        {"coated glass", rough([](Surface& at) static { at.transmission.w = 1, at.coat.w = 1; }), 0.05},
+        {"coated metal", rough([](Surface& at) static { at.conductor.w = 1; at.coat.w = 1; }), 0.05},
+        {"satin coated metal", rough([](Surface& at) static { at.conductor.w = 1; at.coat.w = 1; at.coat_roughness = 0.4F; }), 0.1},
+        {"coated glass", rough([](Surface& at) static { at.transmission.w = 1; at.coat.w = 1; }), 0.05},
         {"fuzzy body", rough([](Surface& at) static { at.fuzz.w = 1; }), 0.08},
-        {"fuzzy metal", rough([](Surface& at) static { at.conductor.w = 1, at.fuzz.w = 1; }), 0.08},
-        {"fuzzy lacquer", rough([](Surface& at) static { at.conductor.w = 1, at.coat.w = 0.5F, at.fuzz.w = 1; }), 0.12},
+        {"fuzzy metal", rough([](Surface& at) static { at.conductor.w = 1; at.fuzz.w = 1; }), 0.08},
+        {"fuzzy lacquer", rough([](Surface& at) static { at.conductor.w = 1; at.coat.w = 0.5F; at.fuzz.w = 1; }), 0.12},
     };
 }
 
 auto items(auto roughnesses, auto cosines) -> std::vector<Item> {
-    return roughnesses | std::views::transform(finishes) | std::views::join
-         | std::views::transform([&](const Finish& finish) { return cosines | std::views::transform([finish](double cosine) { return Item{finish, direction(cosine, 0.4)}; }) | std::ranges::to<std::vector>(); })
-         | std::views::join | std::ranges::to<std::vector>();
+    const auto all = roughnesses | std::views::transform(finishes) | std::views::join | std::ranges::to<std::vector>();
+    return shading::crossed([](const Finish& finish, double cosine) static { return Item{.finish = finish, .view = direction(cosine, 0.4)}; }, all, cosines);
 }
 
 auto averaged(const std::vector<std::array<float, 4>>& values, std::size_t repeats) -> std::vector<std::array<double, 4>> {
-    const auto mean = [repeats](auto group) {
-        std::array<double, 4> sum{};
-        for (const auto& value : group) {
-            std::ranges::transform(sum, value, sum.begin(), [repeats](double held, float next) { return held + double(next) / double(repeats); });
-        }
-        return sum;
-    };
-    return values | std::views::chunk(repeats) | std::views::transform(mean) | std::ranges::to<std::vector>();
+    return std::views::indices(values.size() / repeats) | std::views::transform([&, repeats](std::size_t group) {
+        return std::ranges::fold_left(std::span{values}.subspan(group * repeats, repeats), std::array<double, 4>{}, [repeats](std::array<double, 4> held, const auto& value) {
+            std::ranges::transform(held, value, held.begin(), [repeats](double sum, float next) { return sum + (double(next) / static_cast<double>(repeats)); });
+            return held;
+        });
+    }) | std::ranges::to<std::vector>();
+}
+
+auto stacks(std::mt19937& engine, std::size_t count) -> std::vector<metal_surface_properties> {
+    std::uniform_real_distribution<float> unit;
+    const auto draw = [&] { return unit(engine); };
+    const auto between = [&](float low, float high) { return low + (high - low) * draw(); };
+    return std::views::indices(count) | std::views::transform([&](std::size_t) {
+        return white([&](metal_surface_properties& at) {
+            at.base = {draw(), draw(), draw(), 1};
+            at.conductor = {draw(), draw(), draw(), draw()};
+            at.edge = {draw(), draw(), draw()};
+            at.specular = {draw(), draw(), draw(), draw()};
+            at.roughness = between(0.2F, 1);
+            at.diffuse_roughness = draw();
+            at.ior = between(1, 2.5F);
+            at.anisotropy = {between(-0.6F, 0.6F), between(-0.6F, 0.6F)};
+            at.haze = draw();
+            at.haze_spread = draw();
+            at.retroreflection = draw();
+            at.subsurface = {draw(), draw(), draw(), draw()};
+            at.coat = {draw(), draw(), draw(), draw()};
+            at.coat_roughness = between(0.2F, 0.8F);
+            at.coat_ior = between(1.2F, 2);
+            at.coat_darkening = draw();
+            at.fuzz = {draw(), draw(), draw(), draw()};
+            at.fuzz_roughness = between(0.2F, 1);
+            at.film_weight = draw();
+            at.film_thickness = draw();
+        });
+    }) | std::ranges::to<std::vector>();
 }
 
 auto exact_reflectance(std::complex<double> index, double cosine) -> double {
@@ -158,33 +174,9 @@ TEST_CASE_METHOD(shading::Probes, "Random stacks reflect the same light with vie
     constexpr std::size_t count = 512;
     constexpr std::uint32_t repeats = 64;
     std::mt19937 engine{7};
+    const auto surfaces = stacks(engine, count);
     std::uniform_real_distribution<float> unit;
-    const auto draw = [&] { return unit(engine); };
-    const auto between = [&](float low, float high) { return low + (high - low) * draw(); };
-    const auto surfaces = std::views::indices(count) | std::views::transform([&](std::size_t) {
-        return white([&](metal_surface_properties& at) {
-            at.base = {draw(), draw(), draw(), 1};
-            at.conductor = {draw(), draw(), draw(), draw()};
-            at.edge = {draw(), draw(), draw()};
-            at.specular = {draw(), draw(), draw(), draw()};
-            at.roughness = between(0.2F, 1);
-            at.diffuse_roughness = draw();
-            at.ior = between(1, 2.5F);
-            at.anisotropy = {between(-0.6F, 0.6F), between(-0.6F, 0.6F)};
-            at.haze = draw();
-            at.haze_spread = draw();
-            at.retroreflection = draw();
-            at.subsurface = {draw(), draw(), draw(), draw()};
-            at.coat = {draw(), draw(), draw(), draw()};
-            at.coat_roughness = between(0.2F, 0.8F);
-            at.coat_ior = between(1.2F, 2);
-            at.coat_darkening = draw();
-            at.fuzz = {draw(), draw(), draw(), draw()};
-            at.fuzz_roughness = between(0.2F, 1);
-            at.film_weight = draw();
-            at.film_thickness = draw();
-        });
-    }) | std::ranges::to<std::vector>();
+    const auto between = [&](float low, float high) { return low + (high - low) * unit(engine); };
     const auto headings = [&] { return std::views::indices(count) | std::views::transform([&](std::size_t) { return direction(double(between(0.1F, 1)), double(between(0, 6))); }) | std::ranges::to<std::vector>(); };
     const auto views = headings();
     const auto lights = headings();
@@ -200,16 +192,35 @@ TEST_CASE_METHOD(shading::Probes, "Random stacks reflect the same light with vie
 TEST_CASE_METHOD(shading::Probes, "A conductor built from its measured index keeps that index and its exact reflectance", "[gpu][shading][reflectance]") {
     constexpr std::array measured{packed_float4{1.09F, 6.57F, 0, 0}, packed_float4{0.16F, 3.47F, 0, 0}, packed_float4{0.90F, 2.58F, 0, 0}, packed_float4{2.88F, 3.05F, 0, 0}, packed_float4{3.16F, 3.30F, 0, 0}};
     constexpr std::array cosines{1.0F, 0.7F, 0.4F, 1.0F / 7.0F};
-    const auto pairs = std::views::cartesian_product(measured, cosines) | std::ranges::to<std::vector>();
-    const auto indices = pairs | std::views::elements<0> | std::ranges::to<std::vector>();
-    const auto angles = pairs | std::views::elements<1> | std::ranges::to<std::vector>();
-    const auto result = probe<std::array<float, 4>>("conductor_probe", pairs.size(), indices, angles);
+    const auto indices = shading::crossed([](packed_float4 index, float) static { return index; }, measured, cosines);
+    const auto angles = shading::crossed([](packed_float4, float cosine) static { return cosine; }, measured, cosines);
+    const auto result = probe<std::array<float, 4>>("conductor_probe", indices.size(), indices, angles);
     std::ranges::for_each(std::views::zip(indices, angles, result), [](const auto& entry) static {
         const auto& [index, cosine, actual] = entry;
         CAPTURE(index.x, index.y, cosine);
         CHECK_THAT(double(actual[0]), WithinAbs(exact_reflectance({double(index.x), double(index.y)}, double(cosine)), 0.02));
         CHECK_THAT(double(actual[1]), WithinRel(double(index.x), 0.08));
         CHECK_THAT(double(actual[2]), WithinRel(double(index.y), 0.05));
+    });
+}
+
+TEST_CASE_METHOD(shading::Probes, "Either whole share of a mixture, or any share of like parts, returns that part in every property", "[gpu][shading][reflectance]") {
+    using Record = std::array<float, sizeof(metal_surface_properties) / sizeof(float)>;
+    std::mt19937 engine{11};
+    auto parts = stacks(engine, 128);
+    parts.push_back(metal_surface_properties_dielectric);
+    parts.push_back(white([](metal_surface_properties& at) static { at.conductor.w = 1; }));
+    parts.push_back(white([](metal_surface_properties& at) static { at.opacity = 0; }));
+    constexpr auto cases = magic_enum::enum_values<shading_mixture_case>();
+    const auto mixed = probe<Record, cases>("mixture_probe", parts.size(), parts);
+    std::ranges::for_each(mixed.zip(parts), [](const auto& entry) static {
+        const auto& [part, first, second, alike] = entry;
+        CAPTURE(part.conductor.w, part.opacity, part.haze, part.roughness);
+        const auto whole = std::bit_cast<Record>(part);
+        constexpr test::Tolerance rounding{1e-5, 1e-4};
+        CHECK_THAT(first, Catch::Matchers::RangeEquals(whole, rounding));
+        CHECK_THAT(second, Catch::Matchers::RangeEquals(whole, rounding));
+        CHECK_THAT(alike, Catch::Matchers::RangeEquals(whole, rounding));
     });
 }
 

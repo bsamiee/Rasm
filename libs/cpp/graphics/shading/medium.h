@@ -167,19 +167,9 @@ struct Medium {
     auto extinction() const -> float3 { return absorption + scattering; }
 
     friend auto operator*(const Medium medium, const float density) -> Medium { return {medium.absorption * density, medium.scattering * density, medium.emission * density}; }
-
-    friend auto operator+(const Medium a, const Medium b) -> Medium { return {a.absorption + b.absorption, a.scattering + b.scattering, a.emission + b.emission}; }
 };
 
 static inline auto extinguishing(const float3 extinction, const float3 albedo) -> Medium { return {extinction * (1.0F - albedo), extinction * albedo, float3(0.0F)}; }
-
-static inline auto medium_of(const metal_medium_coefficients medium) -> Medium { return {float3(medium.absorption), float3(medium.scattering), float3(0.0F)}; }
-
-static inline auto medium_of(const metal_medium_tint medium) -> Medium {
-    return extinguishing(-metal::log(metal::clamp(float3(medium.color), FLT_MIN, 1.0F)) / metal::max(medium.depth, FLT_EPSILON), float3(medium.albedo));
-}
-
-static inline auto medium_of(const metal_medium_free_path medium) -> Medium { return extinguishing(1.0F / metal::max(float3(medium.length), FLT_EPSILON), float3(medium.albedo)); }
 
 static inline auto extinction_efficiency(const float diameter, const float ior, const float3 wavelengths) -> float3 {
     const float3 shift = (math_tau * diameter * (ior - 1.0F)) / wavelengths;
@@ -188,26 +178,21 @@ static inline auto extinction_efficiency(const float diameter, const float ior, 
     return metal::select(2.0F - 4.0F * metal::sin(shift) / shift + 8.0F * half_sine * half_sine, shallow, shift < 0.1F);
 }
 
-static inline auto medium_of(const metal_medium_droplets drops) -> Medium {
-    const float fraction = safe_div(drops.content, drops.liquid_density);
-    const float3 scattering = (1.5F * fraction / metal::max(drops.diameter, FLT_MIN)) * extinction_efficiency(drops.diameter, drops.liquid_ior, primary_wavelengths);
-    return {fraction * float3(drops.liquid_absorption), scattering, float3(0.0F)};
-}
-
-static inline auto medium_of(const metal_medium_parameters parameters) -> Medium {
-    const auto held = [&] {
-        switch (parameters.code) {
-        case metal_medium_code_coefficients:
-            return medium_of(parameters.coefficients);
-        case metal_medium_code_tint:
-            return medium_of(parameters.tint);
-        case metal_medium_code_free_path:
-            return medium_of(parameters.free_path);
-        case metal_medium_code_droplets:
-            return medium_of(parameters.droplets);
-        }
+static inline auto medium_of(const metal_medium_parameters medium) -> Medium {
+    const auto tinted = [tint = medium.tint] {
+        return extinguishing(-metal::log(metal::clamp(float3(tint.color), FLT_MIN, 1.0F)) / metal::max(tint.depth, FLT_EPSILON), float3(tint.albedo));
     };
-    return held() + Medium{float3(0.0F), float3(0.0F), float3(parameters.emission)};
+    const auto flown = [path = medium.free_path] { return extinguishing(1.0F / metal::max(float3(path.length), FLT_EPSILON), float3(path.albedo)); };
+    const auto misted = [drops = medium.droplets] {
+        const float fraction = safe_div(drops.content, drops.liquid_density);
+        const float3 scattering = (1.5F * fraction / metal::max(drops.diameter, FLT_MIN)) * extinction_efficiency(drops.diameter, drops.liquid_ior, primary_wavelengths);
+        return Medium{fraction * float3(drops.liquid_absorption), scattering, float3(0.0F)};
+    };
+    const Medium held = medium.code == metal_medium_code_tint        ? tinted()
+                        : medium.code == metal_medium_code_free_path ? flown()
+                        : medium.code == metal_medium_code_droplets  ? misted()
+                                                                     : Medium{float3(medium.coefficients.absorption), float3(medium.coefficients.scattering), float3(0.0F)};
+    return {held.absorption, held.scattering, float3(medium.emission)};
 }
 
 static inline auto phase_of(const metal_medium_parameters parameters) -> Lobed_phase {

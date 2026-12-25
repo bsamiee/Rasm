@@ -2,10 +2,10 @@
 
 from collections.abc import Mapping
 from functools import cached_property, partial
-from typing import get_args, Literal, Self
+from typing import Literal, Self
 
 import bpy
-from expression import Option, option, try_downcast
+from expression import Error, Ok, option
 import msgspec
 
 from rasm.datablocks.ids.marks import identifier, Key
@@ -14,29 +14,34 @@ from rasm.datablocks.rna.paths import RnaPath, Struct, struct_at
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.graphs.content import SocketMap
 from rasm.nodes.interfaces.declarations import Side
-from rasm.nodes.interfaces.sockets import interface_of
+from rasm.nodes.interfaces.sockets import interface_of, interface_sockets
 from rasm.nodes.trees.editing import group_tree
 from rasm.nodes.trees.links import SocketAddress
+from rasm.nodes.trees.writes import recalled
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.stores import ContentHash
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+type Address = tuple[Side | Literal["TOGGLE"], Key]
 type InterfaceItem = bpy.types.NodeTreeInterfaceSocket | bpy.types.NodeTreeInterfacePanel
 type RuntimeNodeOwner = bpy.types.NodesModifier | bpy.types.SceneCompositorEffect | bpy.types.SequencerCompositorModifierData | bpy.types.CompositorStrip
 
 
 class InterfaceKeys(msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Stored item identifiers by side and key, resolved against the current native interface."""
+    """Stored item identifiers by side and key, resolved against the current native interface, and the curve or ramp last drawn in each."""
 
     tree: bpy.types.NodeTree
     slot: str
-    stored: Mapping[tuple[Side, Key], str | int]
+    stored: Mapping[Address, str | int]
+    drawn: Mapping[str | int, ContentHash]
 
     @classmethod
     def of(cls, tree: bpy.types.NodeTree, namespace: str, /) -> Self:
         """Reads the identifiers a tree stores under a namespace."""
         slot = identifier(namespace, "interface")
-        return cls(tree=tree, slot=slot, stored={(row["side"], row["key"]): row["identifier"] for row in tree.get(slot, ())})
+        rows = recalled(tree, slot, tuple[tuple[tuple[Side | Literal["TOGGLE"], str], str | int, ContentHash | None], ...]) or ()
+        return cls(tree=tree, slot=slot, stored={address: native for address, native, _ in rows}, drawn={native: stamp for _, native, stamp in rows if stamp is not None})
 
     @classmethod
     def of_owner(cls, owner: RuntimeNodeOwner, namespace: str, /) -> Outcome[Self]:
@@ -54,56 +59,56 @@ class InterfaceKeys(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return {item.identifier: item for item in interface_of(self.tree).items_tree if isinstance(item, bpy.types.NodeTreeInterfaceSocket | bpy.types.NodeTreeInterfacePanel)}
 
     @property
-    def resolved(self) -> dict[tuple[Side, Key], InterfaceItem]:
-        """Live items by side and key, removed items left out."""
+    def resolved(self) -> dict[Address, InterfaceItem]:
+        """Live items by side and key, removed items left out, with the toggle each panel holds whoever added it."""
         live = self.live
-        return {address: live[identifier] for address, identifier in self.stored.items() if identifier in live}
+        held = {address: live[native] for address, native in self.stored.items() if native in live}
+        toggles: dict[Address, InterfaceItem] = {
+            ("TOGGLE", key): child
+            for (_, key), item in held.items()
+            if isinstance(item, bpy.types.NodeTreeInterfacePanel)
+            for child in item.interface_items
+            if isinstance(child, bpy.types.NodeTreeInterfaceSocket) and child.is_panel_toggle
+        }
+        return toggles | held
 
     @cached_property
     def sockets(self) -> SocketMap:
         """Socket identifiers a user of the tree shows on each side, a panel's key naming its toggle where no input takes it."""
         items = self.resolved.items()
-        sides = {side: {key: str(item.identifier) for (held, key), item in items if held == side} for side in ("INPUT", "OUTPUT")}
-        toggles = {key: socket.identifier for (_, key), item in items for socket in self.toggle(item).to_list()}
-        return SocketMap(inputs=toggles | sides["INPUT"], outputs=sides["OUTPUT"])
-
-    @staticmethod
-    def toggle(item: bpy.types.NodeTreeInterfaceItem | None) -> Option[bpy.types.NodeTreeInterfaceSocket]:
-        """Panel toggle socket, `Nothing` for items without one."""
-        children = item.interface_items if isinstance(item, bpy.types.NodeTreeInterfacePanel) else ()
-        return option.of_optional(next((child for child in children if isinstance(child, bpy.types.NodeTreeInterfaceSocket) and child.is_panel_toggle), None))
+        toggles, inputs, outputs = ({key: str(item.identifier) for (held, key), item in items if held == side} for side in ("TOGGLE", "INPUT", "OUTPUT"))
+        return SocketMap(inputs=toggles | inputs, outputs=outputs)
 
     def item[T: bpy.types.NodeTreeInterfaceItem](self, key: Key, kind: type[T], /) -> Outcome[T]:
         """Live item of a kind at a key, input before output, `absent` fault naming the key otherwise."""
         resolved = self.resolved
-        held = (item for side in get_args(Side.__value__) if (item := try_downcast(kind, resolved.get((side, key)))) is not None)
+        sides: tuple[Side | Literal["TOGGLE"], ...] = ("INPUT", "OUTPUT", "PANEL", "TOGGLE")
+        held = (item for side in sides if isinstance(item := resolved.get((side, key)), kind))
         return option.of_optional(next(held, None)).to_result_with(partial(Fault.of, Reason.ABSENT, interface_of(self.tree), member=key))
+
+    def native(self, key: Key, /, *, side: Literal["INPUT", "OUTPUT"] = "INPUT") -> str:
+        """Identifier of the socket a declared key or panel toggle names, a native identifier naming itself."""
+        return self.sockets.side(output=side == "OUTPUT").get(key, key)
 
     def socket(self, key: Key, /, *, side: Literal["INPUT", "OUTPUT"] = "INPUT") -> Outcome[bpy.types.NodeTreeInterfaceSocket]:
         """Resolves a declared key, panel toggle, or native identifier on the requested side."""
-        native = self.sockets.side(output=side == "OUTPUT").get(key, key)
-        return (
-            option
-            .of_optional(try_downcast(bpy.types.NodeTreeInterfaceSocket, self.live.get(native)))
-            .filter(lambda socket: socket.in_out == side)
-            .to_result_with(partial(Fault.of, Reason.ABSENT, self.tree, member=key))
-        )
+        native = self.native(key, side=side)
+        held = (socket for socket in interface_sockets(self.tree, side) if socket.identifier == native)
+        return option.of_optional(next(held, None)).to_result_with(partial(Fault.of, Reason.ABSENT, self.tree, member=key))
 
     def inputs[V](self, values: Mapping[Key, V], /) -> Outcome[tuple[tuple[str, V], ...]]:
         """Bind input values to current identifiers without retaining generated RNA wrappers."""
-        return accumulated(self.socket(key).map(lambda socket: (socket.identifier, value)) for key, value in values.items())
+        held = frozenset(socket.identifier for socket in interface_sockets(self.tree))
+        rows = ((key, self.native(key), value) for key, value in values.items())
+        return accumulated(Ok((native, value)) if native in held else Error(Fault.of(Reason.ABSENT, self.tree, member=key)) for key, native, value in rows)
 
     def node_socket(self, node: bpy.types.Node, key: Key, /, *, side: Literal["INPUT", "OUTPUT"] = "INPUT") -> Outcome[bpy.types.NodeSocket]:
         """Resolves a group node's live socket by declared key or native interface identifier."""
-        return self.socket(key, side=side).bind(lambda socket: SocketAddress(node=node, identifier=socket.identifier, output=side == "OUTPUT").socket())
+        return SocketAddress(node=node, identifier=self.native(key, side=side), output=side == "OUTPUT").socket()
 
     def bound(self, owner: RuntimeNodeOwner, key: Key, /, *, side: Literal["INPUT", "OUTPUT"] = "INPUT") -> Outcome[Struct]:
         """Resolves the current generated property for the owner from which this interface was read."""
-        return self.socket(key, side=side).bind(lambda socket: runtime_socket(owner, socket.identifier, side=side))
-
-    def store(self, items: Mapping[tuple[Side, Key], str | int], /) -> None:
-        """Writes item identifiers by side and key as the tree's stored list."""
-        self.tree[self.slot] = [{"side": side, "key": key, "identifier": identifier} for (side, key), identifier in items.items()]
+        return runtime_socket(owner, self.native(key, side=side), side=side)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

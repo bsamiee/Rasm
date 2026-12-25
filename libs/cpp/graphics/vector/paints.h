@@ -75,9 +75,7 @@ struct Paint_blend {
 
     auto perceptual() const -> bool { return interpolation != vector_interpolation_encoded; }
 
-    auto entered(const float4 straight) const -> float4 {
-        return premultiply(perceptual() ? float4(rgb_to_oklab(display_decoded(straight.rgb, encoding)), straight.a) : straight);
-    }
+    auto entered(const float4 straight) const -> float4 { return premultiply(perceptual() ? float4(rgb_to_oklab(display_decoded(straight.rgb, encoding)), straight.a) : straight); }
 
     auto between(const float4 from, const float4 to, const float share) const -> float4 {
         constexpr float achromatic = 0x1p-16F;
@@ -115,9 +113,7 @@ struct Bicubic_patch {
     }
 
     auto surface(const float4 across, const float4 down) const -> float2 {
-        const auto row = [&](const uint first) {
-            return points[first] * across.x + points[first + 1U] * across.y + points[first + 2U] * across.z + points[first + 3U] * across.w;
-        };
+        const auto row = [&](const uint first) { return points[first] * across.x + points[first + 1U] * across.y + points[first + 2U] * across.z + points[first + 3U] * across.w; };
         return row(0U) * down.x + row(4U) * down.y + row(8U) * down.z + row(12U) * down.w;
     }
 
@@ -273,15 +269,22 @@ static inline auto patch_hit(const Bicubic_patch patch, const uint2 cell, const 
         const Patch_hit seed = tried(float2(index % (sides + 1U), index / (sides + 1U)) / float(sides));
         return seed.squared < held.squared ? seed : held;
     });
+
     struct Descent {
         Patch_hit hit;
         bool gained;
     };
-    return fold(Steps<8U>(), Descent{nearest, true}, [&](const uint, const Descent held) {
-        const Patch_hit next = tried(patch.approached(held.hit.uv, target));
-        const bool gained = next.squared < held.hit.squared;
-        return Descent{gained ? next : held.hit, gained};
-    }, [&](const Descent held) { return held.gained && held.hit.squared > closeness; }).hit;
+
+    return fold(
+        Steps<8U>(),
+        Descent{nearest, true},
+        [&](const uint, const Descent held) {
+            const Patch_hit next = tried(patch.approached(held.hit.uv, target));
+            const bool gained = next.squared < held.hit.squared;
+            return Descent{gained ? next : held.hit, gained};
+        },
+        [&](const Descent held) { return held.gained && held.hit.squared > closeness; })
+        .hit;
 }
 
 template <typename Place>
@@ -291,16 +294,20 @@ static inline auto mesh_color(const vector_paint paint, const device vector_mesh
     const float closeness = 0x1p-12F * reach;
     const uint2 patches = mesh_patches(paint);
     const uint count = metal::min(patches.x * patches.y, uint(vector_patch_limit));
-    const auto hit = fold(Steps<vector_patch_limit>(count), Patch_hit{float2(0.0F), uint2(0U), INFINITY}, [&](const uint step, const Patch_hit held) {
-        const uint index = count - 1U - step;
-        const uint2 cell(index % patches.x, index / patches.x);
-        const float4 hull = float4(hulls[paint.first + cell.y * paint.columns + cell.x]);
-        const auto nearer = [&] {
-            const Patch_hit found = patch_hit(mesh_patch(paint, points, cell), cell, target, closeness);
-            return found.squared < held.squared ? found : held;
-        };
-        return metal::length_squared(metal::max(metal::max(hull.xy - target, target - hull.zw), 0.0F)) < held.squared ? nearer() : held;
-    }, [&](const Patch_hit held) { return held.squared > closeness; });
+    const auto hit = fold(
+        Steps<vector_patch_limit>(count),
+        Patch_hit{float2(0.0F), uint2(0U), INFINITY},
+        [&](const uint step, const Patch_hit held) {
+            const uint index = count - 1U - step;
+            const uint2 cell(index % patches.x, index / patches.x);
+            const float4 hull = float4(hulls[paint.first + cell.y * paint.columns + cell.x]);
+            const auto nearer = [&] {
+                const Patch_hit found = patch_hit(mesh_patch(paint, points, cell), cell, target, closeness);
+                return found.squared < held.squared ? found : held;
+            };
+            return metal::length_squared(metal::max(metal::max(hull.xy - target, target - hull.zw), 0.0F)) < held.squared ? nearer() : held;
+        },
+        [&](const Patch_hit held) { return held.squared > closeness; });
     const auto weights = [&](const float t) {
         const float4 cubic = 0.5F * float4(((2.0F - t) * t - 1.0F) * t, (3.0F * t - 5.0F) * t * t + 2.0F, ((4.0F - 3.0F * t) * t + 1.0F) * t, (t - 1.0F) * t * t);
         return metal::mix(float4(0.0F, 1.0F - t, t, 0.0F), cubic, paint.smoothness);

@@ -84,11 +84,10 @@ template <int Levels>
 static inline auto bolt_vertex(const Bolt_path parameters, const int2 at, const float2 start, const float2 direction, const float length) -> float2 {
     constexpr int segments = 1 << Levels;
     const auto displaced = [&](const uint order, const float offset) -> float {
-        const uint level = order + 1U;
-        const int step = segments >> level;
+        const int step = segments >> (order + 1U);
         const int middle = (at.x / (2 * step)) * (2 * step) + step;
-        const float tent = 1.0F - float(metal::abs(at.x - middle) << level) / float(segments);
-        const float persistence = level == 1 ? 1.0F : parameters.roughness > 0.0F ? metal::fast::powr(parameters.roughness, float(level - 1)) : 0.0F;
+        const float tent = 1.0F - float(metal::abs(at.x - middle)) / float(step);
+        const float persistence = order == 0U ? 1.0F : metal::fast::powr(parameters.roughness, float(order));
         return offset + tent * parameters.displacement * length * persistence * (2.0F * bolt_draw(parameters, int3(middle, at.y, 0)) - 1.0F);
     };
     const int vertex_depth = Levels - metal::ctz(at.x | segments);
@@ -151,24 +150,17 @@ static inline auto bolt_nearer(const Field_sample first, const Field_sample seco
     return second.distance < first.distance || (second.distance == first.distance && second.width > first.width) ? second : first;
 }
 
-static inline auto bolt_halo(const float distance, const float width, const float reach, const float gain, const float falloff = 1.0F) -> float {
-    const float away = metal::max(0.0F, distance);
-    const float radius = metal::max(width / reach, 1e-4F);
-    const float fall = away / reach;
-    const float tight = metal::fast::exp(-fall * 18.0F * falloff) * radius / (radius + 0.75F * fall * fall);
-    const float inner = 0.32F * metal::fast::exp(-fall * 6.0F * falloff) * metal::fast::sqrt(radius) / (0.04F + fall);
-    const float outer = 0.055F * metal::fast::exp(-fall * 1.4F * falloff) * metal::fast::sqrt(radius) / (0.16F + fall);
-    return gain * (tight + inner + outer);
-}
-
-static inline auto bolt_sheath(const float distance, const float width, const float reach, const float gain, const float falloff = 1.0F) -> float {
-    const float away = metal::max(0.0F, distance);
-    const float radius = metal::max(width / reach, 1e-4F);
-    const float fall = away / reach;
-    const float thickness_scale = metal::smoothstep(0.0F, 0.0020F, radius);
-    const float gain_scale = metal::smoothstep(0.0F, 0.30F, gain);
-    const float sheath = metal::fast::exp(-fall * 10.5F * falloff) * (0.52F * radius / (radius + 0.12F * fall) + 0.38F * metal::fast::exp(-fall * 14.0F * falloff));
-    return metal::saturate(thickness_scale * gain_scale * sheath);
+static inline auto bolt_glow(const Field_sample stroke, const float reach, const float gain, const float falloff = 1.0F) -> float2 {
+    constexpr float4 decay(18.0F, 6.0F, 1.4F, 10.5F);
+    constexpr float3 weight(1.0F, 0.32F, 0.055F);
+    constexpr float2 core(0.04F, 0.16F);
+    const float radius = metal::max(stroke.width / reach, 1e-4F);
+    const float fall = metal::max(stroke.distance, 0.0F) / reach;
+    const float4 faded = metal::fast::exp(-fall * falloff * decay);
+    const float3 halo(radius / (radius + 0.75F * fall * fall), metal::fast::sqrt(radius) / (core + fall));
+    const float sheath = faded.w * (0.52F * radius / (radius + 0.12F * fall) + 0.38F * metal::fast::exp(-fall * falloff * 14.0F));
+    const float shown = metal::smoothstep(0.0F, 0.002F, radius) * metal::smoothstep(0.0F, 0.3F, gain);
+    return reach > 0.0F && stroke.width > 0.0F && gain > 0.0F ? float2(gain * metal::dot(faded.xyz * weight, halo), metal::saturate(shown * sheath)) : float2(0.0F);
 }
 
 static inline auto shape_coverages(const Shape_layer style, const Field_sample field, const float2 point, const uint key, const float pixel = 0.0F) -> float2 {

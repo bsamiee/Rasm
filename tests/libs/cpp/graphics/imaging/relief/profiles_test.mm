@@ -68,7 +68,7 @@ TEST_CASE("Distances reach a disc's edge through the nearest tile seam, inside a
             const bool seam = (0.5 * width * texel[0]) - std::abs(u) < 2.0 * coarse || (0.5 * height * texel[1]) - std::abs(v) < 2.0 * coarse;
             CAPTURE(x, y, across, level, expected);
             CHECK(errors.emplace_back(std::abs(double{found[0]} - expected)) < 0.5 * coarse);
-            CHECK((std::abs(expected) < 2.0 * coarse || expected < -0.5 * radius || seam || ((found[1] * u) + (found[2] * v)) / reach > 0.95));
+            CHECK((std::abs(expected) < 2.0 * coarse || expected < -0.5 * radius || seam || ((double{found[1]} * u) + (double{found[2]} * v)) / reach > 0.95));
         });
         CHECK(std::ranges::fold_left(errors, 0.0, std::plus{}) < 0.1 * coarse * static_cast<double>(errors.size()));
         const Relief_profile profile{.start = -0.04F, .width = 0.08F, .rise = 2.0F, .entries = 3U};
@@ -76,7 +76,7 @@ TEST_CASE("Distances reach a disc's edge through the nearest tile seam, inside a
         const auto ground = image.solid({0.5F, 0.25F, 1.0F, 1.0F}, width, height);
         const auto cut = image.pass("relief_profile", {distances, ground, curve}, {image.uniform(profile)});
         image.each_pixel(cut, [&](std::size_t x, std::size_t y, const auto& shaped) {
-            const double place = 2.0 * std::clamp((observed[(y * width) + x][0] + 0.04) / 0.08, 0.0, 1.0);
+            const double place = 2.0 * std::clamp((double{observed[(y * width) + x][0]} + 0.04) / 0.08, 0.0, 1.0);
             CHECK_THAT(shaped[0], Catch::Matchers::WithinAbs(0.5 + (2.0 * (place < 1.0 ? place : 1.0 - (0.75 * (place - 1.0)))), 1e-4));
             CHECK(shaped[1] == 0.25F);
         });

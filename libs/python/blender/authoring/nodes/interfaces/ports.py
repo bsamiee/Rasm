@@ -1,17 +1,15 @@
 """Group ports declared by socket type, annotation, or stock input."""
 
-import builtins
-from collections.abc import Iterable, Mapping
-from enum import Enum, EnumType
-from types import MappingProxyType, UnionType
-from typing import Final, get_args, get_origin, Literal, Self, Union
+from collections.abc import Mapping
+from enum import Enum
+from types import GenericAlias, MappingProxyType, UnionType
+from typing import Annotated, Final, get_args, get_origin, Literal, Self, TypeAliasType, TypeIs, Union
 
 import bpy
 from expression import NOTHING, Option, option, Some, try_downcast
 from expression.extra.result import catch
 import msgspec.structs
 import numpy
-from typing_inspection.introspection import AnnotationSource, inspect_annotation
 
 from rasm.datablocks.ids.marks import Key
 from rasm.datablocks.ids.references import IdName
@@ -56,7 +54,7 @@ VECTORS: Final[Mapping[tuple[type[bpy.types.NodeSocket], int], type[bpy.types.No
 
 
 class Fixed(msgspec.Struct, frozen=True):
-    """Marks a field whose value shapes the graph itself (`Annotated[int, Fixed]`), so its panel shows no socket for it."""
+    """Marks a value that shapes the graph itself (`Annotated[int, Fixed]`), so no panel shows a socket for it or for anything it holds."""
 
 
 class Socket(msgspec.Struct, frozen=True, kw_only=True):
@@ -85,82 +83,59 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
     control: Edited | None = None
 
     @classmethod
-    def of(cls, key: Key, annotation: object, default: object = None, /, *, metadata: Iterable[object] = ()) -> Option[Self]:
-        """Builds the socket a typed value declares, its value type a class, a union of one with types that connect to it, or a tuple of equal lanes.
+    def of(cls, key: Key, annotation: object, default: object = None, /) -> Option[Self]:
+        """Builds the socket of a value type, a union of one with types that connect to it, or a tuple of equal lanes, a socket class or `StockInput` in its metadata stating the class.
 
-        Limits, meaning, unit (`extra["unit"]` in the Unified Code for Units of Measure) and
-        usual range (`extra["usual"]`) come from its `msgspec.Meta`. A socket class or
-        `StockInput` in its metadata states the class in place of the one its type gives.
+        Limits and meaning come from its `msgspec.Meta`, as do its unit in the Unified Code for
+        Units of Measure (`extra["unit"]`) and usual range (`extra["usual"]`).
+
+        Returns:
+            The socket, Nothing for a type no socket holds or a value marked `Fixed`.
         """
-        members = union_members(annotation, tuple(metadata))
-        held = tuple(entry for kind, settings in members for entry in (*settings, kind))
-        stated = next((entry for entry in held if isinstance(entry, StockInput) or (isinstance(entry, type) and issubclass(entry, bpy.types.NodeSocket))), None)
-        ports = tuple((get_origin(kind) or kind, port) for kind, settings in members for port in cls._typed(key, kind, settings).to_list())
-        typed = next((port for kind, port in ports if len(ports) == 1 or kind is type(default)), None)
-        if any(entry is Fixed for entry in held) or (typed is None and stated is None):
-            return NOTHING
-        port = cls._described(key, members[0][1]) if typed is None else typed
+        members = value_types(annotation)
+        entries = tuple(entry for kind, metadata in members for entry in (*metadata, kind))
+        stated = next(filter(states_socket, entries), None)
+        ports = {get_origin(kind) or kind: port for kind, metadata in members if (port := cls._typed(key, kind, metadata, stated)) is not None}
+        port = ports.get(type(default)) or (next(iter(ports.values())) if len(ports) == 1 else cls._typed(key, stated, members[0][1], stated))
         value = MenuItem.of(default).name if isinstance(default, Enum) else default if isinstance(default, bool | int | float | str | tuple | IdName) else None
-        return Some(
-            msgspec.structs.replace(
-                port,
-                kind=stated or port.kind,
-                items=port.items if stated in {None, bpy.types.NodeSocketMenu} else (),
-                default_value=value,
-                control=default if isinstance(default, Edited) else None,
-            )
-        )
+        return NOTHING if port is None or Fixed in entries else Some(msgspec.structs.replace(port, default_value=value, control=try_downcast(Edited, default)))
 
     @classmethod
-    def _typed(cls, key: Key, kind: object, settings: tuple[object, ...], /) -> Option[Self]:
-        """Socket a value type gives by itself."""
-        port = cls._described(key, settings)
-        choices, lanes = get_args(kind) if get_origin(kind) is Literal else (), get_args(kind) if get_origin(kind) is tuple else ()
-        items: tuple[MenuItem, ...] = ()
-        shape: type[bpy.types.NodeSocket] | None
-        match kind:
-            case builtins.bool:
-                shape = bpy.types.NodeSocketBool
-            case builtins.int:
-                shape = bpy.types.NodeSocketInt
-            case builtins.float:
-                unit = next((code for meta in described_by(settings) if (code := (meta.extra or {}).get("unit")) is not None), None)
-                shape = UNITS.get(unit, bpy.types.NodeSocketFloatFactor if (port.min_value, port.max_value) == (0.0, 1.0) else bpy.types.NodeSocketFloat)
-            case builtins.str:
-                shape = bpy.types.NodeSocketString
-            case EnumType():
-                shape, items = bpy.types.NodeSocketMenu, MenuItems.of(kind).items
-            case _ if choices and all(isinstance(choice, str) for choice in choices):
-                shape, items = bpy.types.NodeSocketMenu, tuple(MenuItem(name=choice) for choice in choices)
-            case _ if lanes and Ellipsis not in lanes:
-                match tuple(dict.fromkeys(cls.of(key, lane, metadata=described_by(settings)[::-1]) for lane in lanes)):
-                    case (Some(some=lane),):
-                        port, shape = lane, VECTORS.get((lane.refined, len(lanes))) or VECTORS.get((lane.base, len(lanes)))
-                    case _:
-                        shape = None
-            case _:
-                shape = None
-        return NOTHING if shape is None else Some(msgspec.structs.replace(port, kind=shape, items=items))
+    def _typed(cls, key: Key, kind: object, metadata: tuple[object, ...], stated: type[bpy.types.NodeSocket] | StockInput | None, /, lanes: int = 0) -> Self | None:
+        """Socket one value type gives under the metadata around it, None for a type no socket holds."""
+        sides = get_args(kind) if get_origin(kind) is tuple and not lanes else ()
+        if sides and sides.count(sides[0]) == len(sides):
+            return next((port for held, settings in value_types(sides[0], metadata) if (port := cls._typed(key, held, settings, stated, len(sides))) is not None), None)
 
-    @classmethod
-    def _described(cls, key: Key, settings: tuple[object, ...], /) -> Self:
-        """Float socket with the limits and meaning its metadata states, the outermost first."""
-        metas = described_by(settings)
+        metas = tuple(entry for entry in reversed(metadata) if isinstance(entry, msgspec.Meta))
 
-        def limit(*stated: float | None) -> float | None:
-            return next((bound for bound in stated if bound is not None and abs(bound) < SINGLE_MAX), None)
+        def limit(*bounds: float | None) -> float | None:
+            return next((bound for bound in bounds if bound is not None and abs(bound) < SINGLE_MAX), None)
 
+        low, high = limit(*(meta.ge for meta in metas), *(meta.gt for meta in metas)), limit(*(meta.le for meta in metas), *(meta.lt for meta in metas))
         extra = {name: value for meta in reversed(metas) for name, value in (meta.extra or {}).items()}
-        unit, (low, high) = extra.get("unit", "1"), extra.get("usual", (None, None))
+        unit, usual = extra.get("unit", "1"), extra.get("usual", (None, None))
+        names = get_args(kind) if get_origin(kind) is Literal else ()
+        named = tuple(MenuItem(name=name) for name in names) if all(isinstance(name, str) for name in names) else ()
+        items = MenuItems.of(kind).items if isinstance(kind, type) and issubclass(kind, Enum) else named
+        number = UNITS.get(unit, bpy.types.NodeSocketFloatFactor if (low, high) == (0.0, 1.0) else bpy.types.NodeSocketFloat)
+        carriers = {bool: bpy.types.NodeSocketBool, int: bpy.types.NodeSocketInt, float: number, str: bpy.types.NodeSocketString}
+        scalar = bpy.types.NodeSocketMenu if items else kind if states_socket(kind) else carriers.get(kind)
+        shape = VECTORS.get((scalar, lanes)) or VECTORS.get((base_socket(scalar), lanes)) if lanes and scalar is not None and not isinstance(scalar, StockInput) else scalar
+        if shape is None:
+            return None
+
+        shown = stated or shape
         measured = "" if unit == "1" else f" {unit}"
-        meaning = next((text for meta in metas if (text := (meta.extra_json_schema or {}).get("description", meta.description)) is not None), "")
-        usual = f"Usually {low:g} to {high:g}{measured}" if low is not None and high is not None else f"In{measured}" if measured and unit not in UNITS else ""
+        ranged = f"Usually {usual[0]:g} to {usual[1]:g}{measured}" if None not in usual else ""
+        carried = shown in {UNITS.get(unit), VECTORS.get((UNITS.get(unit), lanes))}
         return cls(
             key=key,
-            kind=bpy.types.NodeSocketFloat,
-            description=". ".join(filter(None, (str(meaning).removesuffix("."), usual))),
-            min_value=limit(*(meta.ge for meta in metas), *(meta.gt for meta in metas)),
-            max_value=limit(*(meta.le for meta in metas), *(meta.lt for meta in metas)),
+            kind=shown,
+            description=". ".join(filter(None, (meaning(metadata).removesuffix("."), ranged or ("" if carried or not measured else f"In{measured}")))),
+            min_value=low,
+            max_value=high,
+            items=items if shown is bpy.types.NodeSocketMenu else (),
         )
 
     @property
@@ -187,7 +162,7 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
     def members(self) -> dict[RnaPath, Value]:
         """Interface members by path in write order: subtype, dimensions, finite bounds, default, and socket attributes."""
         kind = self.refined
-        plain, limited = kind is base_socket(kind), self.min_value is not None or self.max_value is not None
+        plain, limited = kind is self.base, self.min_value is not None or self.max_value is not None
         match NOTHING if plain and not limited else catch(kind.bl_rna.properties.__getitem__, exception=KeyError)("default_value").to_option():
             case Some(bpy.types.FloatProperty() | bpy.types.IntProperty() as prop):
                 bounded = limited or prop.hard_min > -SINGLE_MAX or prop.hard_max < SINGLE_MAX
@@ -207,35 +182,46 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
 
     def resolved(self, specs: Mapping[StockInput, StockSpec], /) -> "Socket":
         """Applies native defaults to the socket while preserving explicit overrides."""
-        match specs.get(self.kind) if isinstance(self.kind, StockInput) else None:
-            case StockSpec() as spec:
-                return msgspec.structs.replace(
-                    self,
-                    kind=spec.kind,
-                    description=self.description or spec.description,
-                    min_value=spec.min_value if self.min_value is None else self.min_value,
-                    max_value=spec.max_value if self.max_value is None else self.max_value,
-                    default_value=spec.default_value if self.default_value is None else self.default_value,
-                )
-            case None:
-                return self
+        spec = specs.get(self.kind) if isinstance(self.kind, StockInput) else None
+        return (
+            self
+            if spec is None
+            else msgspec.structs.replace(
+                self,
+                kind=spec.kind,
+                description=self.description or spec.description,
+                min_value=spec.min_value if self.min_value is None else self.min_value,
+                max_value=spec.max_value if self.max_value is None else self.max_value,
+                default_value=spec.default_value if self.default_value is None else self.default_value,
+            )
+        )
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def union_members(annotation: object, metadata: tuple[object, ...] = (), /) -> tuple[tuple[object, tuple[object, ...]], ...]:
+def value_types(annotation: object, metadata: tuple[object, ...] = (), /) -> tuple[tuple[object, tuple[object, ...]], ...]:
     """Types a value may take beneath aliases and unions, each with the metadata on it and around it, innermost first."""
-    declared = inspect_annotation(annotation, annotation_source=AnnotationSource.ANY, unpack_type_aliases="eager")
-    settings = (*declared.metadata, *metadata)
-    return (
-        tuple(member for held in get_args(declared.type) for member in union_members(held, settings)) if get_origin(declared.type) in {Union, UnionType} else ((declared.type, settings),)
-    )
+    origin, arguments = get_origin(annotation), get_args(annotation)
+    match annotation if origin is None else origin:
+        case TypeAliasType(__type_params__=parameters, __value__=value):
+            return value_types(get_args(GenericAlias(tuple, (*parameters, value))[arguments])[-1] if arguments else value, metadata)
+        case _ if origin is Annotated:
+            return value_types(arguments[0], (*arguments[1:], *metadata))
+        case _ if origin in {Union, UnionType}:
+            return tuple(member for held in arguments for member in value_types(held, metadata))
+        case _:
+            return ((annotation, metadata),)
 
 
-def described_by(settings: tuple[object, ...], /) -> tuple[msgspec.Meta, ...]:
-    """Constraints and descriptions among metadata, outermost first."""
-    return tuple(held for held in reversed(settings) if isinstance(held, msgspec.Meta))
+def states_socket(entry: object, /) -> TypeIs[type[bpy.types.NodeSocket] | StockInput]:
+    """Whether metadata names a socket class or the stock input declaring one."""
+    return isinstance(entry, StockInput) or (isinstance(entry, type) and issubclass(entry, bpy.types.NodeSocket))
+
+
+def meaning(metadata: tuple[object, ...], /) -> str:
+    """Outermost description among metadata, empty without one."""
+    return next((entry.description for entry in reversed(metadata) if isinstance(entry, msgspec.Meta) and entry.description is not None), "")
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

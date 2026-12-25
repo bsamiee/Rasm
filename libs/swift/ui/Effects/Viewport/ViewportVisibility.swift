@@ -56,12 +56,12 @@ public struct ViewportVisibility: Sendable {
     }
 
     public func eyeDomeShade(
-        positions: any MTLTexture, camera: ViewportCamera, color: any MTLTexture, strength: Float, shortRadius: Int, longRadius: Int, longRangeInfluence: Float, to target: any MTLTexture,
+        depth: any MTLTexture, camera: ViewportCamera, color: any MTLTexture, strength: Float, shortRadius: Int, longRadius: Int, longRangeInfluence: Float, to target: any MTLTexture,
         into graph: inout PassGraph
     ) throws(RenderingError) {
         let settings = SIMD4(max(0, strength), Float(min(max(1, shortRadius), 128)), Float(min(max(1, longRadius), 128)), min(max(0, longRangeInfluence), 1))
         try graph.encode(
-            viewportComputePass(eyeDome, to: target, from: [positions, color], uniforms: .value(ViewStyleRecord(camera: camera.uniforms, style: settings)), device: graph.commandQueue.device),
+            viewportComputePass(eyeDome, to: target, from: [depth, color], uniforms: .value(ViewStyleRecord(camera: camera.uniforms, style: settings)), device: graph.commandQueue.device),
             label: "viewport_eye_dome_shade")
     }
 

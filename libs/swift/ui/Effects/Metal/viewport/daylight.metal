@@ -10,14 +10,15 @@ constant bool energy_weighted [[function_constant(1)]];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto visibility(const metal::raytracing::instance_acceleration_structure scene, const float3 origin, const float3 direction, const float distance, const uint ray_mask) -> float {
-    const metal::raytracing::ray probe(origin, direction, 0.0F, distance);
-    metal::raytracing::intersector<metal::raytracing::instancing> query;
-    constexpr auto triangles = metal::raytracing::geometry_type::triangle;
-    query.assume_geometry_type(ray_mask <= UCHAR_MAX ? triangles : triangles | metal::raytracing::geometry_type::curve);
-    query.force_opacity(metal::raytracing::forced_opacity::opaque);
-    query.accept_any_intersection(true);
-    return float(query.intersect(probe, scene, ray_mask & UCHAR_MAX).type == metal::raytracing::intersection_type::none);
+static inline auto visibility(const metal::raytracing::instance_acceleration_structure scene, const float3 surface, const float3 normal, const float4 tracing) {
+    return [=, origin = shading::lifted(surface, normal, tracing.x), mask = as_type<uint>(tracing.z)](const float3 direction) {
+        constexpr auto triangles = metal::raytracing::geometry_type::triangle;
+        metal::raytracing::intersector<metal::raytracing::instancing> query;
+        query.assume_geometry_type(mask <= UCHAR_MAX ? triangles : triangles | metal::raytracing::geometry_type::curve);
+        query.force_opacity(metal::raytracing::forced_opacity::opaque);
+        query.accept_any_intersection(true);
+        return float(query.intersect(metal::raytracing::ray(origin, direction, 0.0F, tracing.y), scene, mask & UCHAR_MAX).type == metal::raytracing::intersection_type::none);
+    };
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -35,7 +36,7 @@ static inline auto visibility(const metal::raytracing::instance_acceleration_str
         const float3 normal = shading::unit(normals.read(p).xyz);
         const float3 direction = shading::basis(sun.xyz) * sample_sequence(p, as_type<uint>(tracing.w), 0U)(0U).cap(1.0F - sun.w);
         const bool sunward = metal::dot(direction, settings.up.xyz) > 0.0F && metal::dot(direction, normal) > 0.0F;
-        return sunward ? 1.0F - visibility(scene, shading::lifted(world.xyz, normal, tracing.x), direction, tracing.y, as_type<uint>(tracing.z)) : 1.0F;
+        return sunward ? 1.0F - visibility(scene, world.xyz, normal, tracing)(direction) : 1.0F;
     };
     output.write(float4(world.w > 0.0F ? shadow() : 0.0F), p);
 }
@@ -50,15 +51,13 @@ static inline auto visibility(const metal::raytracing::instance_acceleration_str
     const uint2 p [[thread_position_in_grid]]) {
     const float4 world = positions.read(p);
     const auto integrate = [&]() {
-        const float4 tracing = settings.tracing;
         const float3 normal = shading::unit(normals.read(p).xyz);
-        const float3 origin = shading::lifted(world.xyz, normal, tracing.x);
-        const uint mask = as_type<uint>(tracing.z);
+        const auto visible = visibility(scene, world.xyz, normal, settings.tracing);
         return fold(Steps<shader_sun_most_positions>(settings.count), has_accumulation ? previous.read(p).r : 0.0F, [&](const uint index, const float total) {
             const float4 sun = sunlight[index];
             const float cosine = metal::dot(normal, sun.xyz);
             const float weight = energy_weighted ? sun.w * cosine : sun.w;
-            return cosine > 0.0F ? metal::fma(weight, visibility(scene, origin, sun.xyz, tracing.y, mask), total) : total;
+            return cosine > 0.0F ? metal::fma(weight, visible(sun.xyz), total) : total;
         });
     };
     output.write(float4(world.w > 0.0F ? integrate() : 0.0F), p);
@@ -75,16 +74,14 @@ static inline auto visibility(const metal::raytracing::instance_acceleration_str
     const auto integrate = [&]() {
         const float3 normal = shading::unit(normals.read(p).xyz);
         const float4 sky = settings.sky;
-        const float4 tracing = settings.tracing;
-        const uint sequence = as_type<uint>(tracing.w);
+        const uint sequence = as_type<uint>(settings.tracing.w);
         const metal::float3x3 frame = shading::basis(normal);
-        const float3 origin = shading::lifted(world.xyz, normal, tracing.x);
+        const auto visible = visibility(scene, world.xyz, normal, settings.tracing);
         return fold(Steps<shader_ray_most_samples>(settings.sampling.x), has_accumulation ? previous.read(p).rg : float2(0.0F), [&](const uint index, const float2 held) {
             const float3 direction = frame * sample_sequence(p, sequence + index, 0U)(0U).hemisphere();
             const float altitude = metal::dot(sky.xyz, direction);
             const float weight = energy_weighted ? (1.0F + sky.w * (2.0F * metal::max(altitude, 0.0F) - 1.0F)) : 1.0F;
-            const float visible = altitude > 0.0F ? visibility(scene, origin, direction, tracing.y, as_type<uint>(tracing.z)) : 0.0F;
-            return held + float2(weight * visible, weight);
+            return held + float2(altitude > 0.0F ? weight * visible(direction) : 0.0F, weight);
         });
     };
     output.write(float4(world.w > 0.0F ? integrate() : float2(0.0F), 0.0F, world.w), p);

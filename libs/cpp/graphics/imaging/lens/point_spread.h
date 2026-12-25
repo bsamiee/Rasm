@@ -4,7 +4,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { pupil_edge_limit = 128, pupil_wavelengths = 16 };
+enum { pupil_edge_limit = 128 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -29,7 +29,7 @@ typedef struct Eye_spread {
 
 typedef struct Defocus_spread {
     Spread_block block;
-    Lens_pupil pupil;
+    Lens_pupil pupil MEANING("Opening seen from the middle of the picture, where barrel and swirl change nothing");
     packed_float4 radii MEANING("Blur of red, green, blue and alpha in pixels");
     SPREAD
 } Defocus_spread;
@@ -53,8 +53,8 @@ static_assert(__builtin_offsetof(Defocus_spread, radii) == 56U && __builtin_offs
 
 constexpr constant float airy_zero = 3.83170597F;
 constexpr constant float eye_core_degrees = 0.02F;
-constexpr constant float2 eye_core(0.384F, 2.61E+6F);
-constexpr constant metal::float2x2 eye_scatter(float2(0.478F, 20.91F), float2(0.138F, 72.37F));
+constexpr constant float eye_core = 0.384F * 2.61E+6F;
+constexpr constant float2 eye_scatter(0.478F * 20.91F, 0.138F * 72.37F);
 
 static inline auto spread_center(const Spread_block block) -> int2 { return int2(block.width, block.height) / 2; }
 
@@ -74,40 +74,39 @@ static inline auto gaussian_mass(const float2 offset, const float step) -> float
 inline auto Eye_spread::operator()(const float2 offset) const -> float4 {
     const auto scatter = [&](const float2 at) {
         const float inverse = 1.0F / (degrees_per_pixel * metal::length(at) + eye_core_degrees);
-        return metal::dot(float2(eye_scatter[0].x * eye_scatter[0].y * inverse, eye_scatter[1].x * eye_scatter[1].y), float2(inverse * inverse));
+        return inverse * inverse * (eye_scatter.x * inverse + eye_scatter.y);
     };
-    const float node = 0.5F * metal::rsqrt(3.0F);
-    const auto halo = [&](const auto... corner) { return (... + scatter(offset + node * (2.0F * float2(corner & 1, corner >> 1) - 1.0F))) / float(sizeof...(corner)); };
+    const auto middle = [&] {
+        const float reach = 0.5F * M_2_SQRTPI_F * degrees_per_pixel;
+        const float outer = reach + eye_core_degrees;
+        return eye_scatter.x / (eye_core_degrees * outer * outer) + 2.0F * eye_scatter.y * (metal::log(outer / eye_core_degrees) - reach / outer) / (reach * reach);
+    };
     const float2 core = gaussian_mass(offset, degrees_per_pixel / eye_core_degrees);
-    return float4(eye_core.x * eye_core.y * core.x * core.y + halo(0, 1, 2, 3));
+    const bool central = metal::all(offset == 0.0F) && degrees_per_pixel > metal::sqrt(FLT_EPSILON);
+    return float4(eye_core * core.x * core.y + (central ? middle() : box_average(scatter, offset, float2(1.0F))));
 }
 
 // --- [OPENING]
 
 inline auto Defocus_spread::operator()(const float2 offset) const -> float4 {
-    return iris_pixel(pupil.iris, iris_radii(1.0F, metal::clamp(pupil.axial_color, -1.0F, 1.0F)), float4(radii), offset);
+    const float4 channels = pupil.channels();
+    const float4 landed = safe_div(float4(iris_outline(pupil.iris)(offset).x), float4(radii) * channels);
+    return iris_pixel(pupil.iris, channels.rgb, float4(radii), offset) * spherical_density(landed, pupil.aberration());
 }
 
-struct Pupil_transform {
-    Iris_boundary boundary;
-    float squeeze;
-    float obstruction;
-    float area;
-    uint edges;
-
-    static auto of(const metal_iris_parameters iris, const float farthest) -> Pupil_transform {
-        const uint blades = uint(metal::clamp(iris.blades, 3, int(pupil_edge_limit)));
-        const uint wanted = uint(metal::ceil(M_PI_F * metal::sqrt(farthest)));
-        const uint each_blade = iris.roundness > 0.0F ? metal::clamp((wanted + blades - 1U) / blades, 1U, metal::max(uint(pupil_edge_limit) / blades, 1U)) : 1U;
-        return {iris_radius(iris), iris.squeeze, metal::saturate(iris.obstruction), iris_area(iris), blades * each_blade};
-    }
-
-    auto corner(const uint index) const -> float2 {
+inline auto Diffraction_spread::operator()(const float2 offset) const -> float4 {
+    const metal_spectral_quadrature range = visible_light;
+    const float scale = airy_zero / radius;
+    const float farthest = scale * photopic_wavelength / range.shortest * 0.5F * metal::length(float2(block.width, block.height));
+    const Iris_boundary boundary = iris_radius(iris);
+    const uint blades = uint(metal::clamp(iris.blades, 3, int(pupil_edge_limit)));
+    const uint bends = iris.roundness > 0.0F ? uint(metal::ceil(M_PI_F * metal::sqrt(farthest) / float(blades))) : 1U;
+    const uint edges = blades * metal::clamp(bends, 1U, uint(pupil_edge_limit) / blades);
+    const auto corner = [&](const uint index) {
         const float angle = boundary.phase + math_tau * float(index) / float(edges);
-        return bearing(angle) * boundary(angle) * float2(1.0F / squeeze, 1.0F);
-    }
-
-    auto amplitude(const float4 across, const float4 down) const -> Phasor {
+        return bearing(angle) * boundary(angle) * float2(1.0F / iris.squeeze, 1.0F);
+    };
+    const auto amplitude = [&](const float4 across, const float4 down) {
         struct Outline {
             Phasor sum;
             float2 corner;
@@ -120,28 +119,20 @@ struct Pupil_transform {
             const float4 slit = metal::select(metal::sin(swept) / swept, float4(1.0F), metal::abs(swept) < metal::sqrt(FLT_EPSILON));
             return Outline{held.sum + Phasor::turned((across * middle.x + down * middle.y) / -math_tau) * (slit * (across * edge.y - down * edge.x)), next};
         }).sum * (1.0F / (across * across + down * down));
-    }
-
-    auto energy(const float4 across, const float4 down) const -> float4 {
-        const auto hollow = [&] { return amplitude(across, down) - amplitude(obstruction * across, obstruction * down) * (obstruction * obstruction); };
-        const float4 light = (obstruction > 0.0F ? hollow() : amplitude(across, down)).power();
-        return metal::select(light, float4(area * area), across * across + down * down < metal::sqrt(FLT_EPSILON));
-    }
-};
-
-inline auto Diffraction_spread::operator()(const float2 offset) const -> float4 {
-    const metal_spectral_quadrature range = visible_light;
-    const float scale = airy_zero / radius;
-    const float farthest = scale * photopic_wavelength / range.shortest * 0.5F * metal::length(float2(block.width, block.height));
-    const Pupil_transform pupil = Pupil_transform::of(iris, farthest);
-    const Sample_sequence places = sample_sequence(uint2(0U), 0U, 0U, pupil_wavelengths);
+    };
+    const Sample_sequence places = sample_sequence(uint2(0U), 0U, 0U, range.count);
+    const float area = iris_area(iris);
+    const float hole = metal::saturate(iris.obstruction);
     const auto light = [&](const Wavelengths at) -> float4 {
         const uint4 index = uint4(metal::max((at.length - range.shortest) / at.spacing, 0.0F));
         const auto placed = [&](const int lane) { return offset + places(index[lane]).square - 0.5F; };
-        const metal::float4x2 place(placed(0), placed(1), placed(2), placed(3));
-        const metal::float2x4 axes = metal::transpose(place);
+        const metal::float2x4 axes = metal::transpose(metal::float4x2(placed(0), placed(1), placed(2), placed(3)));
         const float4 frequency = scale / metal::mix(float4(1.0F), at.length / photopic_wavelength, dispersion);
-        return pupil.energy(frequency * axes[0], frequency * axes[1]) * frequency * frequency / (math_tau * math_tau * pupil.area);
+        const float4 across = frequency * axes[0];
+        const float4 down = frequency * axes[1];
+        const Phasor whole = amplitude(across, down);
+        const Phasor open = hole > 0.0F ? whole - amplitude(hole * across, hole * down) * (hole * hole) : whole;
+        return metal::select(open.power(), float4(area * area), across * across + down * down < metal::sqrt(FLT_EPSILON)) * frequency * frequency / (math_tau * math_tau * area);
     };
     const metal_daylight white = illuminant_d65;
     return float4(observed(range, white, light).reflectance(gamut), float(metal::all(offset == 0.0F)));

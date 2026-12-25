@@ -20,6 +20,7 @@
 
     <ItemGroup Label="Metal" Condition="'$(EmbedMetalLibrary)' == 'true'">
         <MetalSource Include="**/*.metal" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder);@(MetalSource)" Condition="'$(EnableDefaultItems)' == 'true'" />
+        <MetalSource Include="$(_MetalObjects)layout.metal" Condition="'@(MetalSource)' != ''" />
         <MetalSource Update="@(MetalSource)" Air="$(_MetalObjects)$([MSBuild]::MakeRelative('$(MSBuildProjectDirectory)', '%(FullPath)').Replace('../', '_/')).air" />
         <Metal Remove="@(MetalSource)" />
         <MetalHeader Include="$(MSBuildThisFileDirectory)../include/**/*.h" Condition="'@(MetalSource)' != ''" />
@@ -27,7 +28,7 @@
         <_MetalDefine Include="$(MetalDefineConstants)" Condition="'$(MetalDefineConstants)' != ''" />
         <UpToDateCheckInput Include="@(MetalSource);@(MetalHeader);$(MetalConfigFile)" Condition="'@(MetalSource)' != ''" />
         <EmbeddedResource Include="$(_MetalLibrary)" LogicalName="$(AssemblyName).metallib" WithCulture="false" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true'" />
-        <FileWrites Include="$(_MetalLibrary);@(MetalSource->'%(Air)');@(MetalSource->'%(Air).headers');$(_MetalObjects)compile.inputs;$(_MetalObjects)link.inputs" Condition="'@(MetalSource)' != ''" />
+        <FileWrites Include="$(_MetalLibrary);$(_MetalObjects)layout.metal;$(_MetalObjects)layout.g.cs;@(MetalSource->'%(Air)');@(MetalSource->'%(Air).headers');$(_MetalObjects)compile.inputs;$(_MetalObjects)link.inputs" Condition="'@(MetalSource)' != ''" />
         <NxRuntimeInput Include="$(_MetalVersion)" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true'" />
         <NxCheckTarget Include="AnalyzeMetal" Platforms="macOS" Condition="'@(MetalSource)' != ''" />
     </ItemGroup>
@@ -53,6 +54,18 @@
         <PropertyGroup>
             <_MetalDefines>@(_MetalDefine->'-D%(Identity)'->Distinct(), ' ')</_MetalDefines>
         </PropertyGroup>
+    </Target>
+
+    <Target Name="StampMetalLayout" BeforeTargets="_ReadMetalHeaders;BeforeCompile;CoreCompile" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true' and '$(DesignTimeBuild)' != 'true'">
+        <ItemGroup>
+            <_LayoutHeader Include="@(BindingHeader)" />
+            <_LayoutHeader Remove="@(BindingHeader->HasMetadata('LibraryPath'))" />
+            <_LayoutScript Include="$(MSBuildThisFileDirectory)../cmake/digest.cmake;$(RepositoryRoot).config/cmake/digest.cmake" />
+            <Compile Include="$(_MetalObjects)layout.g.cs" />
+        </ItemGroup>
+        <MakeDir Directories="$(_MetalObjects)" />
+        <Exec Command="cmake &quot;-Dinterface_headers:STRING=@(_LayoutHeader->'%(FullPath)')&quot; &quot;-Dinterface_root:PATH=$(_NativeIncludeRoot)&quot; &quot;-Dinterface_output:STRING=layout.metal;layout.g.cs&quot; '-Dinterface_content:STRING=[[visible]] void layout_@digest@() {};[assembly: System.Reflection.AssemblyMetadata(&quot;layout&quot;, &quot;@digest@&quot;)]' -P &quot;@(_LayoutScript->Exists()->'%(FullPath)')&quot;"
+            WorkingDirectory="$(_MetalObjects)" StandardOutputImportance="low" />
     </Target>
 
     <Target Name="_ReadMetalHeaders" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true' and '$(DesignTimeBuild)' != 'true'" Outputs="%(MetalSource.Air)">

@@ -111,10 +111,19 @@ public sealed record SunSite {
             (place.Latitude.Degrees.ToDouble(), place.Longitude.Degrees.ToDouble(), north.Degrees.ToDouble()))));
 
     public Step<Sun> Dated(LocalDateTime local)
-        => Step.Write<Sun>(sun => IO.lift(() => Universal(InstantOf(local)))
-            .Bind(_ => IO.lift(() => sun.SetDateTime(DateTime.SpecifyKind(local.ToDateTimeUnspecified(), DateTimeKind.Local), DateTimeKind.Local))));
+        => Step.Write<Sun>(sun => IO.lift(() => Universal(InstantOf(local))).Bind(_ => IO.lift(() => {
+            sun.ManualControlOn = false;
+            sun.SetDateTime(DateTime.SpecifyKind(local.ToDateTimeUnspecified(), DateTimeKind.Local), DateTimeKind.Local);
+        })));
 
     public static Step<Sun> At(LocalDateTime local) => Step.Then<Sun>(sun => IO.lift(() => Read(sun)).Bind(site => site.Dated(local).Run(sun)));
+
+    public static Step<RenderSettings> Lighting(LocalDateTime local, params Seq<Step<Sun>> site)
+        => RenderSettingsSource.Part(static settings => settings.Sun,
+            [.. site, At(local), Step.Set<Sun, bool>(static sun => sun.Enabled, static (sun, on) => sun.Enabled = on, value: true)]);
+
+    public static IO<LocalDateTime> MomentOf(RhinoDoc doc)
+        => RenderSettingsSource.Read(doc, static settings => use(() => settings.Sun).Bind(static sun => IO.lift(() => Moment(sun))).Bracket());
 
     public IO<LocalDateTime> Now(TimeProvider clock) => IO.lift(() => clock.GetCurrentInstant().WithOffset(Wall).LocalDateTime.With(TimeAdjusters.TruncateToSecond));
 

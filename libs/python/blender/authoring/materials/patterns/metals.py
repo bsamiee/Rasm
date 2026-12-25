@@ -48,161 +48,141 @@ Alloy.FERRITIC_STAINLESS_STEEL = Alloy((2.194, 1.904, 1.494), (3.481, 3.170, 2.7
 Alloy.IRON = Alloy((2.911, 2.950, 2.585), (3.089, 2.932, 2.767))
 Alloy.GOLD = Alloy((0.156, 0.424, 1.383), (3.602, 2.472, 1.915))
 
+
+class AlloySurface(msgspec.Struct, frozen=True, kw_only=True):
+    """Optical constants and roughness of the bare metal."""
+
+    color: Color = (0.82, 0.55, 0.32, 1.0)
+    edge_tint: Color = (0.95, 0.91, 0.87, 1.0)
+    roughness: Factor = 0.31
+    polished_roughness: Factor = 0.17
+    optical_fit: Factor = 1.0
+    refractive_index: Annotated[Term, bpy.types.NodeSocketVector] = Alloy.TIN_BRONZE.refractive_index
+    extinction: Annotated[Term, bpy.types.NodeSocketVector] = Alloy.TIN_BRONZE.extinction
+
+
+class Forming(msgspec.Struct, frozen=True, kw_only=True):
+    """Relief left by forming and hammering."""
+
+    form_pitch_m: Scalar = 0.033
+    form_height_m: Scalar = 0.00017
+    hammered: Factor = 0.0
+    grain_pitch_m: Scalar = 0.00061
+    grain_height_m: Scalar = 0.000003
+    reference_coarse_m: Scalar = 0.0
+    reference_relief_m: Scalar = 0.0
+
+
+class Machining(msgspec.Struct, frozen=True, kw_only=True):
+    """Marks of turning and brushing."""
+
+    tool_origin_m: Annotated[Term, bpy.types.NodeSocketVector] = (0.0, 0.0, 0.0)
+    tool_axis: Annotated[Term, bpy.types.NodeSocketVector] = (0.0, 0.0, 1.0)
+    tool_direction: Annotated[Term, bpy.types.NodeSocketVector] = (1.0, 0.0, 0.0)
+    turning: Factor = 0.0
+    axial_feed: Factor = 0.0
+    tool_pitch_m: Scalar = 0.00056
+    tool_depth_m: Scalar = 0.0000048
+    tool_cusp: Scalar = 0.14
+    tool_crosshatch: Factor = 0.0
+    tool_crosshatch_angle: Scalar = tau / 4.0
+    brush_length_m: Scalar = 0.0075
+    brush_depth_m: Scalar = 0.000007
+    brush_anisotropy: Factor = 0.58
+    footprint_m: Scalar = 0.0
+    footprint_u_m: Annotated[Term, bpy.types.NodeSocketVector] = (0.0, 0.0, 0.0)
+    footprint_v_m: Annotated[Term, bpy.types.NodeSocketVector] = (0.0, 0.0, 0.0)
+
+
+class Service(msgspec.Struct, frozen=True, kw_only=True):
+    """Exposure, cleaning and handling since the metal was finished."""
+
+    dose: Scalar = 0.0
+    exposure: Factor = 0.85
+    oxygen: Factor = 1.0
+    shelter: Factor = 0.0
+    residence: Factor = 0.65
+    solute_delivery: Factor = 0.0
+    wash: Factor = 0.0
+    wear: Factor = 0.0
+    prior_polish: Factor = 0.0
+    prior_cut_m: Scalar = 0.0
+    scratch_distance_m: Scalar = 1.0
+    scratch_half_width_m: Scalar = 0.00024
+    scratch_depth_m: Scalar = 0.000035
+    wet_film_m: Scalar = 0.0
+    wet_roughness: Factor = 0.095
+
+
+class Oxide(msgspec.Struct, frozen=True, kw_only=True):
+    """Film the metal grows into itself."""
+
+    initial_oxide: Factor = 0.0
+    growth: Scalar = 0.8
+    pitch_m: Scalar = 0.013
+    color: Color = (0.085, 0.035, 0.019, 1.0)
+    roughness: Factor = 0.47
+    ior: Ior = 1.67
+    coverage: Factor = 1.0
+    thickness_m: Scalar = 0.000010
+    absorption_m: Scalar = 0.000011
+    film_thickness_um: Scalar = 0.0
+    film_ior: Ior = 2.4
+    film_coverage: Factor = 1.0
+
+
+class Deposit(msgspec.Struct, frozen=True, kw_only=True):
+    """Crust that settles on the oxide."""
+
+    initial_deposit: Scalar = 0.0
+    growth: Scalar = 0.52
+    capture: Factor = 0.75
+    spread: Scalar = 0.26
+    pitch_m: Scalar = 0.017
+    crystal_pitch_m: Scalar = 0.0018
+    color: Color = (0.035, 0.21, 0.14, 1.0)
+    roughness: Factor = 0.76
+    ior: Ior = 1.52
+    thickness_m: Scalar = 0.000016
+
+
+class Pitting(msgspec.Struct, frozen=True, kw_only=True):
+    """Pits that corrosion opens."""
+
+    prior_pitting: Factor = 0.0
+    pit_rate: Scalar = 0.85
+    passivation: Factor = 0.8
+    pit_pitch_m: Scalar = 0.0035
+    pit_radius_m: Scalar = 0.0009
+    pit_depth_m: Scalar = 0.00014
+
+
+class Scale(msgspec.Struct, frozen=True, kw_only=True):
+    """Random stream and scale of the scene and mesh."""
+
+    seed: Scalar = 0.0
+    meters_per_unit: Scalar = 1.0
+    geometry_step_m: Scalar = 0.0
+    corrosion_displacement: Factor = 0.0
+    coarse_bump: Factor = 0.0
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-@grouped(
-    kind=bpy.types.ShaderNodeTree,
-    panels={
-        "alloy": ("alloy_color", "edge_tint", "alloy_roughness", "polished_roughness", "optical_fit", "refractive_index", "extinction"),
-        "forming": ("form_pitch_m", "form_height_m", "hammered", "grain_pitch_m", "grain_height_m", "reference_coarse_m", "reference_relief_m"),
-        "machining": (
-            "tool_origin_m",
-            "tool_axis",
-            "tool_direction",
-            "turning",
-            "axial_feed",
-            "tool_pitch_m",
-            "tool_depth_m",
-            "tool_cusp",
-            "tool_crosshatch",
-            "tool_crosshatch_angle",
-            "brush_length_m",
-            "brush_depth_m",
-            "brush_anisotropy",
-            "footprint_m",
-            "footprint_u_m",
-            "footprint_v_m",
-        ),
-        "service": (
-            "dose",
-            "exposure",
-            "oxygen",
-            "shelter",
-            "residence",
-            "solute_delivery",
-            "wash",
-            "wear",
-            "prior_polish",
-            "prior_cut_m",
-            "scratch_distance_m",
-            "scratch_half_width_m",
-            "scratch_depth_m",
-            "wet_film_m",
-            "wet_roughness",
-        ),
-        "oxide": (
-            "initial_oxide",
-            "oxide_growth",
-            "oxide_pitch_m",
-            "oxide_color",
-            "oxide_roughness",
-            "oxide_ior",
-            "oxide_coverage",
-            "oxide_thickness_m",
-            "oxide_absorption_m",
-            "film_thickness_um",
-            "film_ior",
-            "film_coverage",
-        ),
-        "deposit": (
-            "initial_deposit",
-            "deposit_growth",
-            "deposit_capture",
-            "deposit_spread",
-            "deposit_pitch_m",
-            "crystal_pitch_m",
-            "deposit_color",
-            "deposit_roughness",
-            "deposit_ior",
-            "deposit_thickness_m",
-        ),
-        "pitting": ("prior_pitting", "pit_rate", "passivation", "pit_pitch_m", "pit_radius_m", "pit_depth_m"),
-        "scale": ("seed", "meters_per_unit", "geometry_step_m", "corrosion_displacement", "coarse_bump"),
-    },
-)
+@grouped(kind=bpy.types.ShaderNodeTree)
 def metal(
     position_m: Annotated[Expr, bpy.types.NodeSocketVector],
     /,
     *,
-    alloy_color: Color = (0.82, 0.55, 0.32, 1.0),
-    edge_tint: Color = (0.95, 0.91, 0.87, 1.0),
-    alloy_roughness: Factor = 0.31,
-    polished_roughness: Factor = 0.17,
-    optical_fit: Factor = 1.0,
-    refractive_index: Annotated[Term, bpy.types.NodeSocketVector] = Alloy.TIN_BRONZE.refractive_index,
-    extinction: Annotated[Term, bpy.types.NodeSocketVector] = Alloy.TIN_BRONZE.extinction,
-    form_pitch_m: Scalar = 0.033,
-    form_height_m: Scalar = 0.00017,
-    hammered: Factor = 0.0,
-    grain_pitch_m: Scalar = 0.00061,
-    grain_height_m: Scalar = 0.000003,
-    reference_coarse_m: Scalar = 0.0,
-    reference_relief_m: Scalar = 0.0,
-    tool_origin_m: Annotated[Term, bpy.types.NodeSocketVector] = (0.0, 0.0, 0.0),
-    tool_axis: Annotated[Term, bpy.types.NodeSocketVector] = (0.0, 0.0, 1.0),
-    tool_direction: Annotated[Term, bpy.types.NodeSocketVector] = (1.0, 0.0, 0.0),
-    turning: Factor = 0.0,
-    axial_feed: Factor = 0.0,
-    tool_pitch_m: Scalar = 0.00056,
-    tool_depth_m: Scalar = 0.0000048,
-    tool_cusp: Scalar = 0.14,
-    tool_crosshatch: Factor = 0.0,
-    tool_crosshatch_angle: Scalar = tau / 4.0,
-    brush_length_m: Scalar = 0.0075,
-    brush_depth_m: Scalar = 0.000007,
-    brush_anisotropy: Factor = 0.58,
-    footprint_m: Scalar = 0.0,
-    footprint_u_m: Annotated[Term, bpy.types.NodeSocketVector] = (0.0, 0.0, 0.0),
-    footprint_v_m: Annotated[Term, bpy.types.NodeSocketVector] = (0.0, 0.0, 0.0),
-    dose: Scalar = 0.0,
-    exposure: Factor = 0.85,
-    oxygen: Factor = 1.0,
-    shelter: Factor = 0.0,
-    residence: Factor = 0.65,
-    solute_delivery: Factor = 0.0,
-    wash: Factor = 0.0,
-    wear: Factor = 0.0,
-    prior_polish: Factor = 0.0,
-    prior_cut_m: Scalar = 0.0,
-    scratch_distance_m: Scalar = 1.0,
-    scratch_half_width_m: Scalar = 0.00024,
-    scratch_depth_m: Scalar = 0.000035,
-    wet_film_m: Scalar = 0.0,
-    wet_roughness: Factor = 0.095,
-    initial_oxide: Factor = 0.0,
-    oxide_growth: Scalar = 0.8,
-    oxide_pitch_m: Scalar = 0.013,
-    oxide_color: Color = (0.085, 0.035, 0.019, 1.0),
-    oxide_roughness: Factor = 0.47,
-    oxide_ior: Ior = 1.67,
-    oxide_coverage: Factor = 1.0,
-    oxide_thickness_m: Scalar = 0.000010,
-    oxide_absorption_m: Scalar = 0.000011,
-    film_thickness_um: Scalar = 0.0,
-    film_ior: Ior = 2.4,
-    film_coverage: Factor = 1.0,
-    initial_deposit: Scalar = 0.0,
-    deposit_growth: Scalar = 0.52,
-    deposit_capture: Factor = 0.75,
-    deposit_spread: Scalar = 0.26,
-    deposit_pitch_m: Scalar = 0.017,
-    crystal_pitch_m: Scalar = 0.0018,
-    deposit_color: Color = (0.035, 0.21, 0.14, 1.0),
-    deposit_roughness: Factor = 0.76,
-    deposit_ior: Ior = 1.52,
-    deposit_thickness_m: Scalar = 0.000016,
-    prior_pitting: Factor = 0.0,
-    pit_rate: Scalar = 0.85,
-    passivation: Factor = 0.8,
-    pit_pitch_m: Scalar = 0.0035,
-    pit_radius_m: Scalar = 0.0009,
-    pit_depth_m: Scalar = 0.00014,
-    seed: Scalar = 0.0,
-    meters_per_unit: Scalar = 1.0,
-    geometry_step_m: Scalar = 0.0,
-    corrosion_displacement: Factor = 0.0,
-    coarse_bump: Factor = 0.0,
+    alloy: AlloySurface = AlloySurface(),
+    forming: Forming = Forming(),
+    machining: Machining = Machining(),
+    service: Service = Service(),
+    oxide: Oxide = Oxide(),
+    deposit: Deposit = Deposit(),
+    pitting: Pitting = Pitting(),
+    scale: Scale = Scale(),
 ) -> dict[str, Term]:
     """Shades a formed conductor with repeated tool passes and weathered surface layers.
 
@@ -233,95 +213,95 @@ def metal(
     """
 
     def noise(pitch: Scalar, stream: int, /, *, at: Expr = position_m, detail: float = 1.0) -> Expr:
-        return metric_noise(at, pitch, seed=math("ADD", seed, stream), detail=detail)
+        return metric_noise(at, pitch, seed=math("ADD", scale.seed, stream), detail=detail)
 
     def site(pitch: Scalar, stream: int, warp: Expr, /) -> MarkedSite:
-        return marked_sites(position_m, xyz(pitch, pitch, pitch), seed=math("ADD", seed, stream), jitter=1.0, distortion=warp)
+        return marked_sites(position_m, xyz(pitch, pitch, pitch), seed=math("ADD", scale.seed, stream), jitter=1.0, distortion=warp)
 
-    scratch = profile(math("SUBTRACT", scratch_half_width_m, math("ABSOLUTE", scratch_distance_m)), (0.0, scratch_half_width_m))
-    cut = scratch * scratch_depth_m
-    maintained, elapsed = unit_factor(wear), positive(dose)
-    polish = 1.0 - (1.0 - unit_factor(prior_polish)) * math("EXPONENT", -elapsed * maintained)
+    scratch = profile(math("SUBTRACT", service.scratch_half_width_m, math("ABSOLUTE", service.scratch_distance_m)), (0.0, service.scratch_half_width_m))
+    cut = scratch * service.scratch_depth_m
+    maintained, elapsed = unit_factor(service.wear), positive(service.dose)
+    polish = 1.0 - (1.0 - unit_factor(service.prior_polish)) * math("EXPONENT", -elapsed * maintained)
     abrasion = mixed(scratch, polish, 1.0)
-    cast, grain = noise(form_pitch_m, 0), noise(grain_pitch_m, 3)
+    cast, grain = noise(forming.form_pitch_m, 0), noise(forming.grain_pitch_m, 3)
     drift = vector("SUBTRACT", cast.at("Color", bpy.types.NodeSocketColor), 0.5)
-    hammer = site(form_pitch_m, 5, drift * form_pitch_m)
+    hammer = site(forming.form_pitch_m, 5, drift * forming.form_pitch_m)
     dents = profile(hammer.distance, (0.05, 0.63)) * mixed(hammer.marks["Red"], 0.45, 1.0)
-    formed = mixed(hammered, cast, dents)
-    contact = position_m + drift * deposit_pitch_m
-    skin = noise(oxide_pitch_m, 1, at=contact, detail=4.0)
+    formed = mixed(forming.hammered, cast, dents)
+    contact = position_m + drift * deposit.pitch_m
+    skin = noise(oxide.pitch_m, 1, at=contact, detail=4.0)
     nucleation = profile(skin + (0.5 - formed) * 0.5, (0.28, 0.72))
-    attack = unit_factor(exposure) * unit_factor(residence)
-    growth = attack * unit_factor(oxygen) * positive(oxide_growth) * (2.0 * nucleation) ** 2.0
-    clusters = noise(deposit_pitch_m, 2, at=contact, detail=5.0)
-    aggregates = noise(math("SQRT", math("MULTIPLY", crystal_pitch_m, deposit_pitch_m)), 7, detail=3.0)
-    grains = noise(crystal_pitch_m, 4, detail=2.0)
-    supply = positive(solute_delivery)
+    attack = unit_factor(service.exposure) * unit_factor(service.residence)
+    growth = attack * unit_factor(service.oxygen) * positive(oxide.growth) * (2.0 * nucleation) ** 2.0
+    clusters = noise(deposit.pitch_m, 2, at=contact, detail=5.0)
+    aggregates = noise(math("SQRT", math("MULTIPLY", deposit.crystal_pitch_m, deposit.pitch_m)), 7, detail=3.0)
+    grains = noise(deposit.crystal_pitch_m, 4, detail=2.0)
+    supply = positive(service.solute_delivery)
     deposition = clusters + (aggregates - 0.5) * 0.5 + (skin - formed) * 0.25
-    reception = profile(deposition + unit_factor(shelter) * (1.0 - deposition), (0.30, 0.74))
-    capture = unit_factor(deposit_capture) * positive(deposit_growth) * reception
-    oxidized, deposited, oxide_time = _uptake(elapsed, growth, maintained, initial_oxide, initial_deposit, supply, capture, positive(wash))
-    pitting = 1.0 - (1.0 - unit_factor(prior_pitting)) * math("EXPONENT", -positive(pit_rate) * attack * positive(elapsed - unit_factor(passivation) * oxide_time))
+    reception = profile(deposition + unit_factor(service.shelter) * (1.0 - deposition), (0.30, 0.74))
+    capture = unit_factor(deposit.capture) * positive(deposit.growth) * reception
+    oxidized, deposited, oxide_time = _uptake(elapsed, growth, maintained, oxide.initial_oxide, deposit.initial_deposit, supply, capture, positive(service.wash))
+    pitted = 1.0 - (1.0 - unit_factor(pitting.prior_pitting)) * math("EXPONENT", -positive(pitting.pit_rate) * attack * positive(elapsed - unit_factor(pitting.passivation) * oxide_time))
     roughening = vector("SUBTRACT", aggregates.at("Color", bpy.types.NodeSocketColor), 0.5)
-    pit = site(pit_pitch_m, 6, roughening * pit_radius_m)
-    radius = math("MINIMUM", pit.support_m, pit_radius_m * pit.marks["Green"] ** 2.0)
-    initiation = profile(pitting * reception, (pit.marks["Red"], 1.0))
+    pit = site(pitting.pit_pitch_m, 6, roughening * pitting.pit_radius_m)
+    radius = math("MINIMUM", pit.support_m, pitting.pit_radius_m * pit.marks["Green"] ** 2.0)
+    initiation = profile(pitted * reception, (pit.marks["Red"], 1.0))
     aperture = radius * math("SQRT", initiation)
     distance = aperture - pit.distance_m
     mouth = profile(distance, (0.0, 0.18 * aperture))
-    erosion = initiation * pit_depth_m * pit.marks["Blue"] * profile(distance, (0.0, 0.74 * aperture))
+    erosion = initiation * pitting.pit_depth_m * pit.marks["Blue"] * profile(distance, (0.0, 0.74 * aperture))
     rim = profile(1.31 * aperture - pit.distance_m, (0.0, 0.31 * aperture)) * (1.0 - mouth)
-    compact = oxide_thickness_m * mixed(skin, 0.5, 1.5)
-    remaining_cut = positive(cut - deposited * deposit_thickness_m)
-    deposit_state = positive(deposited - cut / deposit_thickness_m)
+    compact = oxide.thickness_m * mixed(skin, 0.5, 1.5)
+    remaining_cut = positive(cut - deposited * deposit.thickness_m)
+    deposit_state = positive(deposited - cut / deposit.thickness_m)
     oxide_state = positive(oxidized - remaining_cut / compact)
     oxide_height = oxide_state * positive(compact)
-    deposit_height = deposit_state * positive(deposit_thickness_m)
-    oxide = unit_factor(oxide_coverage) * profile(oxide_state, (0.0, 1.0)) * (oxide_height > 0.0)
-    transmission = math("EXPONENT", -2.0 * oxide_height / math("MAXIMUM", oxide_absorption_m, 1e-12))
-    deposit = mixed(math("GREATER_THAN", deposit_spread, 0.0), deposit_state > 0.0, 1.0 - math("EXPONENT", -deposit_state / deposit_spread))
-    alloy = (1.0 - oxide) * (1.0 - deposit)
-    coarse = reference_coarse_m + (2.0 * formed - 1.0) * form_height_m
+    deposit_height = deposit_state * positive(deposit.thickness_m)
+    oxide_share = unit_factor(oxide.coverage) * profile(oxide_state, (0.0, 1.0)) * (oxide_height > 0.0)
+    transmission = math("EXPONENT", -2.0 * oxide_height / math("MAXIMUM", oxide.absorption_m, 1e-12))
+    deposit_share = mixed(math("GREATER_THAN", deposit.spread, 0.0), deposit_state > 0.0, 1.0 - math("EXPONENT", -deposit_state / deposit.spread))
+    bare_share = (1.0 - oxide_share) * (1.0 - deposit_share)
+    coarse = forming.reference_coarse_m + (2.0 * formed - 1.0) * forming.form_height_m
 
     machined, brush, across, direction_weight, variance = _tool_marks(
-        position_m - tool_origin_m,
-        tool_axis,
-        tool_direction,
-        turning,
-        axial_feed,
-        tool_pitch_m,
-        math("MULTIPLY", 1.0 - polish, tool_depth_m),
-        (footprint_m, footprint_u_m, footprint_v_m),
-        brush_length_m,
-        math("MULTIPLY", 1.0 - polish, brush_depth_m),
-        tool_crosshatch,
-        tool_crosshatch_angle,
-        tool_cusp,
-        math("ADD", seed, 8.0),
+        position_m - machining.tool_origin_m,
+        machining.tool_axis,
+        machining.tool_direction,
+        machining.turning,
+        machining.axial_feed,
+        machining.tool_pitch_m,
+        math("MULTIPLY", 1.0 - polish, machining.tool_depth_m),
+        (machining.footprint_m, machining.footprint_u_m, machining.footprint_v_m),
+        machining.brush_length_m,
+        math("MULTIPLY", 1.0 - polish, machining.brush_depth_m),
+        machining.tool_crosshatch,
+        machining.tool_crosshatch_angle,
+        machining.tool_cusp,
+        math("ADD", scale.seed, 8.0),
     )
-    grain_relief = (2.0 * grain - 1.0) * grain_height_m * resolved(footprint_m, grain_pitch_m)
-    crystals = mixed(resolved(footprint_m, crystal_pitch_m), 0.5, grains)
-    texture = (crystals - 0.5) * math("MINIMUM", deposit_height, crystal_pitch_m) * (1.0 - polish)
-    retention = math("EXPONENT", -(oxide_height + deposit_height) / grain_pitch_m)
-    cut_depth = positive(remaining_cut - oxidized * compact) + prior_cut_m
+    grain_relief = (2.0 * grain - 1.0) * forming.grain_height_m * resolved(machining.footprint_m, forming.grain_pitch_m)
+    crystals = mixed(resolved(machining.footprint_m, deposit.crystal_pitch_m), 0.5, grains)
+    texture = (crystals - 0.5) * math("MINIMUM", deposit_height, deposit.crystal_pitch_m) * (1.0 - polish)
+    retention = math("EXPONENT", -(oxide_height + deposit_height) / forming.grain_pitch_m)
+    cut_depth = positive(remaining_cut - oxidized * compact) + service.prior_cut_m
     loss = erosion + cut_depth
-    stock = reference_relief_m + grain_relief * (1.0 - abrasion) + machined + brush - loss
+    stock = forming.reference_relief_m + grain_relief * (1.0 - abrasion) + machined + brush - loss
     oxidized_height = stock + oxide_height
     crust_height = oxidized_height + deposit_height + texture
 
-    face, edge = _conductor_fit(refractive_index, extinction)
-    base = mixed(optical_fit, alloy_color, face)
-    tint = mixed(optical_fit, edge_tint, edge)
-    gloss = mixed(abrasion, alloy_roughness, polished_roughness)
-    liquid = positive(wet_film_m)
+    face, edge = _conductor_fit(alloy.refractive_index, alloy.extinction)
+    base = mixed(alloy.optical_fit, alloy.color, face)
+    tint = mixed(alloy.optical_fit, alloy.edge_tint, edge)
+    gloss = mixed(abrasion, alloy.roughness, alloy.polished_roughness)
+    liquid = positive(service.wet_film_m)
     water_depth = (liquid > 0.0) * positive(liquid - crust_height)
-    wet = profile(water_depth, (0.0, math("MAXIMUM", abs(math("ADD", grain_height_m, 0.0)), 0.000001)))
-    coat = Coat(weight=wet, roughness=wet_roughness, ior=1.333, height_m=coarse + crust_height + water_depth)
-    physical_dry = unit_factor(optical_fit) * (1.0 - wet)
+    wet = profile(water_depth, (0.0, math("MAXIMUM", abs(math("ADD", forming.grain_height_m, 0.0)), 0.000001)))
+    coat = Coat(weight=wet, roughness=service.wet_roughness, ior=1.333, height_m=coarse + crust_height + water_depth)
+    physical_dry = unit_factor(alloy.optical_fit) * (1.0 - wet)
 
     tangent = shading_vector(across, vector_type="VECTOR", to="WORLD")
-    film = math("GREATER_THAN", film_thickness_um, 0.0) * unit_factor(film_coverage) * (1.0 - scratch)
-    direction = direction_weight * brush_anisotropy * (1.0 - polish)
+    film = math("GREATER_THAN", oxide.film_thickness_um, 0.0) * unit_factor(oxide.film_coverage) * (1.0 - scratch)
+    direction = direction_weight * machining.brush_anisotropy * (1.0 - polish)
     fields = SurfaceFields(
         base_color=base,
         roughness=gloss,
@@ -330,17 +310,17 @@ def metal(
         height_m=coarse,
         residual_m=stock,
         coat=msgspec.structs.replace(coat, weight=wet / (1.0 - physical_dry)),
-        conductor=(refractive_index, extinction, physical_dry),
+        conductor=(alloy.refractive_index, alloy.extinction, physical_dry),
         orientation=Orientation.from_tangent(tangent, direction),
         slope_variance=variance,
-        film=ThinFilm(film_thickness_um, film_ior, film),
+        film=ThinFilm(oxide.film_thickness_um, oxide.film_ior, film),
     )
     oxidized_fields = SurfaceFields(
-        base_color=mixed(transmission, oxide_color * mixed(nucleation, 0.36, 1.08), base),
+        base_color=mixed(transmission, oxide.color * mixed(nucleation, 0.36, 1.08), base),
         specular_color=mixed(transmission, (1.0, 1.0, 1.0, 1.0), tint),
-        roughness=mixed(transmission, oxide_roughness, gloss),
+        roughness=mixed(transmission, oxide.roughness, gloss),
         metalness=transmission,
-        substrate_ior=oxide_ior,
+        substrate_ior=oxide.ior,
         height_m=coarse,
         residual_m=oxidized_height,
         coat=coat,
@@ -348,31 +328,31 @@ def metal(
         slope_variance=variance * retention**2,
     )
     crust_fields = SurfaceFields(
-        base_color=deposit_color * (aggregates + 0.5) * (0.5 + crystals),
-        roughness=mixed(crystals, deposit_roughness, math("ADD", deposit_roughness, 0.13, clamp=True)),
+        base_color=deposit.color * (aggregates + 0.5) * (0.5 + crystals),
+        roughness=mixed(crystals, deposit.roughness, math("ADD", deposit.roughness, 0.13, clamp=True)),
         diffuse_roughness=crystals,
-        substrate_ior=deposit_ior,
+        substrate_ior=deposit.ior,
         metalness=0.0,
         height_m=coarse,
         residual_m=crust_height,
         coat=coat,
     )
-    layers = ((oxide, oxidized_fields), (deposit, crust_fields))
-    growth_m = (1.0 - alloy) * oxide_height * resolved(geometry_step_m, oxide_pitch_m) + deposit * deposit_height * resolved(geometry_step_m, deposit_pitch_m)
-    removed_m = erosion * resolved(geometry_step_m, aperture) + cut_depth * resolved(geometry_step_m, scratch_half_width_m)
-    geometry = coarse + unit_factor(corrosion_displacement) * (growth_m - removed_m)
-    return fields.outputs(meters_per_unit, coarse_bump=coarse_bump, layers=layers, geometry_m=geometry, phase_fields=("base_color", "roughness", "substrate_ior")) | {
+    layers = ((oxide_share, oxidized_fields), (deposit_share, crust_fields))
+    growth_m = (1.0 - bare_share) * oxide_height * resolved(scale.geometry_step_m, oxide.pitch_m) + deposit_share * deposit_height * resolved(scale.geometry_step_m, deposit.pitch_m)
+    removed_m = erosion * resolved(scale.geometry_step_m, aperture) + cut_depth * resolved(scale.geometry_step_m, service.scratch_half_width_m)
+    geometry = coarse + unit_factor(scale.corrosion_displacement) * (growth_m - removed_m)
+    return fields.outputs(scale.meters_per_unit, coarse_bump=scale.coarse_bump, layers=layers, geometry_m=geometry, phase_fields=("base_color", "roughness", "substrate_ior")) | {
         "alloy_edge_tint": tint,
-        "alloy": alloy,
-        "oxide": oxide * (1.0 - deposit),
-        "deposit": deposit,
+        "alloy": bare_share,
+        "oxide": oxide_share * (1.0 - deposit_share),
+        "deposit": deposit_share,
         "oxide_state": oxide_state,
         "deposit_state": deposit_state,
-        "pitting_state": pitting,
+        "pitting_state": pitted,
         "oxide_transmission": transmission,
         "oxide_height_m": oxide_height,
         "deposit_height_m": deposit_height,
-        "film_weight": alloy * film,
+        "film_weight": bare_share * film,
         "pits": mouth,
         "pit_depth_m": erosion,
         "pit_rim": rim,

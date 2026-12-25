@@ -26,7 +26,7 @@ typedef struct material_parting {
     float reach PARAMETER(parameter_unit_meter, 0.0001F, 10.0F, "Distance along a contact over which its film swells and dies");
     float swelling PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Rise and fall of the film along its reach over its thickness") USUAL(0.0F, 3.0F);
     float suture PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height of the teeth that pressure dissolved into the contact, 0 for a plain film") USUAL(0.0F, 0.02F);
-    float tooth PARAMETER(parameter_unit_meter, 0.0001F, 0.5F, "Width of a tooth");
+    float tooth PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Width of a tooth, 0 for none");
     material_contact contact MEANING("Contacts it lies on");
     uint32_t mineral PARAMETER(parameter_unit_one, 0, material_banded_minerals - 1, "Mineral of the film");
 } material_parting;
@@ -93,7 +93,7 @@ typedef struct ROLE(substance, 1.0F) material_banded_stone {
 
 #ifdef __METAL_VERSION__
 
-#include "../../shading/voronoi.h"
+#include "../../shading/cells.h"
 
 struct Crystal {
     float3 travel;
@@ -171,10 +171,9 @@ static inline auto crystal(const material_banded_grain grain, const Strata_point
     const float3 reach = metal::sqrt(steps[0] * steps[0] + steps[1] * steps[1]);
     const float span = metal::max(metal::max3(reach.x, reach.y, reach.z), FLT_MIN);
     const float cluster = metal::exp2(metal::max(0.0F, metal::ceil(metal::log2(sampled * span))));
-    const Cell_lattice lattice{Noise_point(block.position() / (cluster * habit)), 1.0F, field};
-    const Voronoi_neighbors near = voronoi_ranked(lattice, 2.0F);
-    const float edge = 0.5F * (near.second.order - near.first.order) / metal::distance(near.first.site, near.second.site);
-    return {axes * ((near.first.site - lattice.point.local).xyz * cluster * habit), unit_draws(near.first.cell, branch(field, 1U)), metal::saturate(0.5F + edge * cluster / span) / cluster};
+    const auto near = Cells<>{{}, 1.0F, 0.0F}(placed(block.position() / (cluster * habit)).branched(field));
+    const float edge = 0.5F * (near.other.order - near.first.order) / metal::distance(near.first.from, near.other.from);
+    return {axes * (near.first.from * cluster * habit), unit_draws(near.first.cell, branch(field, 1U)), metal::saturate(0.5F + edge * cluster / span) / cluster};
 }
 
 static inline auto crystallized(const Rock_texture rock, const float draw, const float share) -> Rock_texture {
@@ -229,16 +228,15 @@ static inline auto embedded(const material_inclusion kind, const uint scale, con
     const float height = kind.spacing * metal::exp2(-float(scale));
     const float3 cell = height * float3(kind.elongation, lean.x + kind.elongation * lean.y, kind.elongation);
     const uint stream = branch(field, scale);
-    const Cell_lattice lattice{Noise_point(at.position() / cell), 1.0F, stream};
-    const Voronoi_neighbors near = voronoi_ranked(lattice, 2.0F);
-    const float3 apart = (lattice.point.local - near.first.site).xyz;
+    const auto near = Cells<>{{}, 1.0F, 0.0F}(placed(at.position() / cell).branched(stream));
+    const float3 apart = -near.first.from;
     const float4 draw = unit_draws(near.first.cell, branch(stream, 1U));
     const auto common = [&](const uint lane, const float3 lengths) { return gradient_noise(branch(field, uint(material_inclusion_scales) + lane)).scaled(1.0F / lengths)(at.position() / cell - apart).value / noise_deviation; };
     const float shared = kind.alignment > 0.0F ? common(0U, float3(company)) : 0.0F;
     const float crowd = kind.gathering > 0.0F ? metal::exp2(kind.gathering * (common(1U, float3(company, 1.0F, company)) - 0.5F * M_LN2_F * kind.gathering)) : 1.0F;
     const float turn = kind.tilt * metal::mix(2.0F * draw.z - 1.0F, metal::clamp(shared, -1.0F, 1.0F), kind.alignment);
     const float heading = math_tau * draw.y * (1.0F - kind.alignment);
-    const float edge = 0.5F * (near.second.order - near.first.order) / metal::distance(near.first.site, near.second.site);
+    const float edge = 0.5F * (near.other.order - near.first.order) / metal::distance(near.first.from, near.other.from);
     return {turned(float3(metal::sin(heading), 0.0F, metal::cos(heading)), turn) * Dual_vector<3, 3>::made([&](const int axis) { return axes[axis].mapped(apart[axis] * cell[axis], 1.0F); }),
         height,
         0.5F * kind.size * height * metal::sqrt(metal::saturate(1.0F - safe_div(draw.x, kind.occupancy * porosity * crowd, 1.0F))),
@@ -313,7 +311,7 @@ inline auto material_banded::operator()(const Surface_state held) const -> Surfa
     const float2 varied_crystal = lump.deviation * (2.0F * lump.draw.yz - 1.0F);
     const material_constituent made{metal::saturate(mean.color * (1.0F + grain.shade * varied_crystal.x)), mean.radius, metal::max(mean.roughness, texture.roughness), mean.ior, mean.metalness, mean.relief};
     const Layer lamina = layers.lamina;
-    const auto tread = [&] { return rise + along((saturate((lamina.place - 1.0F) / riser + 1.0F) - lamina.place) * lamina.thickness, face); };
+    const auto tread = [&] { return rise + along((saturate((lamina.place - 1.0F) / metal::max(riser, FLT_EPSILON) + 1.0F) - lamina.place) * lamina.thickness, face); };
     return held.replaced(surfaced(made, held.surface), 1.0F, texture.dominant())
         .with<&Surface_state::pores, &Surface_state::element>(texture.pores, branch(held.element, lamina.key))
         .raised((split ? tread() : Dual<2>(0.0F)) - texture.depth + Dual<2>(mean.relief + 0.5F * grain.relief * varied_crystal.y));

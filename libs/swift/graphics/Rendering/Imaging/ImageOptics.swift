@@ -28,8 +28,8 @@ public enum ImageLightPath: Sendable {
             return (
                 visible,
                 [
-                    measured, ImageGPU.kernel("image_sum_columns", into: columns, reading: [aperture]),
-                    ImageGPU.kernel("image_pyramid", into: visible, reading: [columns])
+                    measured, ImageGPU.kernel("image_sum", into: columns, reading: [aperture]),
+                    ImageGPU.kernel("image_sum", into: visible, reading: [columns])
                 ]
             )
         }
@@ -59,7 +59,8 @@ public enum ImageLightPath: Sendable {
     public func pass(into target: any MTLTexture) throws(RenderingError) -> Pass {
         switch self {
         case .flare(let settings, let spectrum, let visibility, let reflections):
-            try ImageGPU.match([], target, sampling: [spectrum.texture, visibility])
+            let reads = reflections.map { [$0] } ?? []
+            try ImageGPU.match([], target, sampling: [spectrum.texture, visibility] + reads)
             let spectra = settings.spectra
             let ramps = [spectra.hotspot, spectra.starburst, spectra.bar, spectra.ring, spectra.ghosts]
             try RenderingError.require(
@@ -71,7 +72,8 @@ public enum ImageLightPath: Sendable {
                         let samples = UInt64(ramp.first)..<(UInt64(ramp.first) + UInt64(ramp.count))
                         return samples.isEmpty || (samples.upperBound <= UInt64(spectrum.count) && (0...0.5).contains(ramp.offset))
                     }, .parameters)
-            return ImageGPU.kernel("flare_layer", into: target, reading: [spectrum.texture, visibility], buffers: [.value(settings)])
+            return ImageGPU.kernel(
+                "flare_layer", into: target, reading: [spectrum.texture, visibility], buffers: [.value(ImageGPU.attach(settings, [(\.reflections, reflections)]))], indirectReads: reads)
         case .visibility(let settings, let depth):
             try ImageGPU.match([], target, sampling: [depth])
             try RenderingError.require(settings.radius.isFinite && settings.radius >= 0, .parameters)

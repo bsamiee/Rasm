@@ -48,66 +48,37 @@ auto linear_srgb(double lightness, double chroma, double degrees) -> std::array<
 
 auto hue_of(const std::array<double, 3>& lab) -> std::complex<double> { return {lab[1], lab[2]}; }
 
-// --- [FIXTURES] ------------------------------------------------------------------------
-
-struct Mixing : shading::Probes {
-    struct Samples {
-        std::array<float, 4> start;
-        std::array<float, 4> finish;
-        std::vector<std::array<float, 4>> mixed;
-    };
-
-    auto mix(double chroma) const -> Samples {
-        const auto start = linear_srgb(0.5, chroma, 30);
-        const auto finish = linear_srgb(0.7, 0.09, 200);
-        const auto inputs = amounts | std::views::transform([from = std::bit_cast<packed_float4>(start), to = std::bit_cast<packed_float4>(finish)](float amount) {
-            return shading_mix_input{.from = from, .to = to, .amount = amount};
-        }) | std::ranges::to<std::vector>();
-        return {.start = start, .finish = finish, .mixed = probe<std::array<float, 4>>("perceptual_probe", inputs.size(), inputs)};
-    }
-};
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_METHOD(Mixing, "Perceptual mixing returns its endpoints unchanged and blends Oklab lightness and chroma linearly between them", "[gpu][shading][color]") {
+TEST_CASE_METHOD(shading::Probes, "Perceptual mixing blends Oklab lightness and chroma linearly and turns hue forward along the shorter arc", "[gpu][shading][color]") {
     const auto chroma = GENERATE(0.0, 5e-4, 0.06);
     CAPTURE(chroma);
-    const auto [from, to, mixes] = mix(chroma);
-    const auto start = oklab(from);
-    const auto end = oklab(to);
+    const auto from = linear_srgb(0.5, chroma, 30);
+    const auto to = linear_srgb(0.7, 0.09, 200);
+    const auto inputs = amounts | std::views::transform([&](float amount) {
+        return shading_mix_input{.from = std::bit_cast<packed_float4>(from), .to = std::bit_cast<packed_float4>(to), .amount = amount};
+    }) | std::ranges::to<std::vector>();
+    const auto mixes = probe<std::array<float, 4>>("perceptual_probe", inputs.size(), inputs);
     CHECK(mixes.front() == from);
     CHECK(mixes.back() == to);
-    std::ranges::for_each(std::views::iota(1UZ, amounts.size() - 1U), [&](std::size_t at) {
+    const auto start = oklab(from);
+    const auto end = oklab(to);
+    const double sweep = std::arg(hue_of(end) * std::conj(hue_of(start)));
+    const auto turned = std::views::iota(1UZ, amounts.size() - 1U) | std::views::transform([&](std::size_t at) {
         const auto amount = double(amounts[at]);
         const auto mixed = oklab(mixes[at]);
+        const auto hue = hue_of(mixed);
         CAPTURE(amount);
         CHECK_THAT(mixed[0], WithinAbs(std::lerp(start[0], end[0], amount), precision));
-        CHECK_THAT(std::abs(hue_of(mixed)), WithinAbs(std::lerp(std::abs(hue_of(start)), std::abs(hue_of(end)), amount), precision));
+        CHECK_THAT(std::abs(hue), WithinAbs(std::lerp(std::abs(hue_of(start)), std::abs(hue_of(end)), amount), precision));
         CHECK(mixes[at][3] == 1.0F);
-    });
-}
-
-TEST_CASE_METHOD(Mixing, "Perceptual mixing turns hue forward along the shorter arc as the amount grows", "[gpu][shading][color]") {
-    const auto [from, to, mixes] = mix(0.06);
-    const auto start = hue_of(oklab(from));
-    const double sweep = std::arg(hue_of(oklab(to)) * std::conj(start));
-    const auto turned = std::views::iota(1UZ, amounts.size() - 1U)
-                        | std::views::transform([&](std::size_t at) { return std::arg(hue_of(oklab(mixes[at])) * std::conj(start)) / sweep; })
-                        | std::ranges::to<std::vector>();
+        CHECK((chroma > 0 || std::abs(std::arg(hue * std::conj(hue_of(end)))) < precision / std::abs(hue)));
+        return chroma > 0 ? std::arg(hue * std::conj(hue_of(start))) / sweep : amount;
+    }) | std::ranges::to<std::vector>();
     CAPTURE(turned);
     CHECK(turned.front() > 0.0);
     CHECK(turned.back() < 1.0);
     CHECK(std::ranges::adjacent_find(turned, std::ranges::greater_equal{}) == turned.end());
-}
-
-TEST_CASE_METHOD(Mixing, "Perceptual mixing from gray takes the end hue at every amount", "[gpu][shading][color]") {
-    const auto [_, to, mixes] = mix(0.0);
-    const auto end = hue_of(oklab(to));
-    std::ranges::for_each(std::views::iota(1UZ, amounts.size() - 1U), [&](std::size_t at) {
-        const auto mixed = hue_of(oklab(mixes[at]));
-        CAPTURE(amounts[at]);
-        CHECK_THAT(std::arg(mixed * std::conj(end)), WithinAbs(0.0, precision / std::abs(mixed)));
-    });
 }
 
 }

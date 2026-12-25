@@ -77,8 +77,8 @@ internal sealed class CommandScope {
         => Temporary(extent, int.MaxValue, channels, format: format).Bind(static image => use(() => image, static held => IO.lift(held.Free)));
 
     internal IO<MPSTemporaryImage> Chain(PixelExtent extent, MPSTemporaryImage prior, Func<MPSTemporaryImage, MPSTemporaryImage, IO<Unit>> step,
-        MPSImageFeatureChannelFormat format = MPSImageFeatureChannelFormat.Float32)
-        => from next in Scratch(extent, format: format)
+        MPSImageFeatureChannelFormat format = MPSImageFeatureChannelFormat.Float32, int channels = 4)
+        => from next in Scratch(extent, channels, format)
            from encoded in step(prior, next)
            from freed in IO.lift(prior.Free)
            select next;
@@ -162,7 +162,7 @@ internal sealed class CommandScope {
                 from textures in kernel.Textures.MapM(Image)
                 from extent in kernel.Extent.Match(Some: static stated => IO.pure(stated), None: () => IO.lift(textures[0].Dimensions))
                 from image in Produced(node, new TensorImage(extent, 4), destination =>
-                    kernel.Tables.MapM(Table).Bind(tables => EncodeKernel(kernel, extent, destination, textures + tables)).Bracket())
+                    kernel.Tables.MapM(Table).Bind(tables => Dispatch(kernel.Dispatch, destination, textures + tables)).Bracket())
                 select image,
             Work.Render render => render.Encode(this, node),
         };
@@ -259,11 +259,11 @@ internal sealed class CommandScope {
         => Dispatch(new KernelDispatch(typeof(CommandScope).Assembly, entry, Parameters.NoArguments) { WorkUnits = workUnits }, destination, inputs);
 
     internal IO<Unit> Dispatch(
-        KernelDispatch dispatch, MPSImage destination, Seq<MPSImage> inputs, Option<IMTLBuffer> inputBuffer = default, Option<PixelExtent> codedExtent = default,
+        KernelDispatch dispatch, MPSImage destination, Seq<MPSImage> inputs, Option<IMTLBuffer> inputBuffer = default,
         ReadOnlyMemory<float> inlineWeights = default, Seq<MPSImage> additionalDestinations = default)
         => Reading([dispatch], inputs, handles => dispatch.Encode(
             Stream, destination.Texture,
-            (additionalDestinations + inputs).Map(static image => Some(image.Texture)), handles[0], codedExtent, inputBuffer, inlineWeights));
+            (additionalDestinations + inputs).Map(static image => Some(image.Texture)), handles[0], inputBuffer, inlineWeights));
 
     internal IO<Unit> DispatchSlots(KernelDispatch dispatch, MPSImage destination, Seq<Option<MPSImage>> slots, ReadOnlyMemory<float> inlineWeights = default)
         => Reading([dispatch], slots.Choose(identity).Strict(), handles => dispatch.Encode(
@@ -307,24 +307,6 @@ internal sealed class CommandScope {
         => Reading(layers.Map(static layer => layer.Blend), backdrop.Cons(layers.Map(static layer => layer.Layer)), handles =>
             KernelDispatch.Draw(Stream, destination.Texture, layers.Map((layer, index) =>
                 (layer.Blend, layer.Layer.Texture, index is 0 ? handles[index].Add((PixelKernels.GroundOffset, backdrop.Texture)) : handles[index]))));
-
-    private IO<Unit> EncodeKernel(Work.Kernel kernel, PixelExtent extent, MPSImage destination, Seq<MPSImage> inputs)
-        => kernel.Coded.Match(
-            Some: coded => coded.Resampling.Match(
-                Some: steps => (coded.Extent == extent, inputs[0].Texture.PixelFormat == destination.Texture.PixelFormat, steps.Into.IsEmpty) switch {
-                    (true, true, _) => Copy(inputs[0], destination, extent),
-                    (true, false, _) => Dispatch(kernel.Dispatch with { WorkUnits = 1L }, destination, inputs),
-                    (false, _, true) => Dispatch(kernel.Dispatch, destination, inputs, codedExtent: Some(coded.Extent)),
-                    (false, _, false) =>
-                        from signal in Temporary(extent, 1, 4, TargetKind.Drawn)
-                        from encoded in Stitched(steps.Into, inputs[0], signal, identity)
-                        from resized in Temporary(extent, 1, 4)
-                        from sampled in Dispatch(kernel.Dispatch, resized, [signal], codedExtent: Some(coded.Extent))
-                        from decoded in Stitched(steps.Back, resized, destination, identity)
-                        select decoded,
-                },
-                None: () => Dispatch(kernel.Dispatch, destination, inputs, codedExtent: Some(coded.Extent))),
-            None: () => Dispatch(kernel.Dispatch, destination, inputs));
 
     private IO<Seq<(int Offset, MPSImage Image)>> Handles(KernelDispatch dispatch)
         => dispatch.Parameters.Bindings.MapM(binding => Handle(binding.Source).Map(image => (binding.Offset, Image: image)));

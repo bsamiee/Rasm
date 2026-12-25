@@ -23,33 +23,33 @@ typedef struct ROLE(finish, 0.1F) material_spangle {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_spangle::operator()(const Surface_state held) const -> Surface_state {
+    constexpr uint ripple_stream = 32U;
     const Surface_location at = held.stock;
-    const float4 wave = gradient_noise_slope(float3(at.point.xy, 0.0F) / ripple_pitch, branch(growth.seed, 16U)) * noise_visibility(at.footprint() / ripple_pitch);
 
-    struct Section {
-        metal_surface_properties surface;
+    struct Spangle {
         Dual<2> relief;
+        float2 grain;
+        float tone;
+        float spread;
+        float dulled;
         uint key;
     };
 
-    const Section coated = grown<2>(growth, at, fabric_setting(growth), Section{held.surface, 0.0F, 0U}, [&](const Section before, const Crystallite crystal, const Dual<2> share) {
+    const Spangle coated = grown<2>(growth, at, fabric_setting(growth), Spangle{0.0F, float2(0.0F), 1.0F, 0.0F, 0.0F, 0U}, [&](const Spangle before, const Crystallite crystal, const Dual<2> share) {
         const Dendrite_ridge ridge = ridged(dendrite, growth.phases[crystal.phase], crystal, at);
-        const float tone = metal::exp(conductor.a * standard_draw(crystal.draw.z) / metal::sqrt(crystal.population));
-        const float2 turned = ridge.across * ridge.across;
-        auto zinc = held.surface;
-        zinc.conductor = float4(metal::saturate(conductor.rgb * tone), 1.0F);
-        zinc.edge = edge.rgb;
-        zinc.roughness = metal::mix(roughness.x, roughness.y, ridge.upright);
-        zinc.anisotropy = anisotropy * float2(turned.y - turned.x, -2.0F * ridge.across.x * ridge.across.y);
-        auto film = held.surface;
-        film.base = float4(oxide.rgb, 1.0F);
-        film.roughness = zinc.roughness;
-        const auto skin = phase_mixed(zinc, film, oxide.a * ridge.upright);
-        const bool whole = share.value >= 1.0F;
-        return Section{whole ? skin : phase_mixed(before.surface, skin, share.value), whole ? ridge.relief : mix(before.relief, ridge.relief, share), share.value > 0.5F ? crystal.key : before.key};
+        const float spread = metal::powr(metal::mix(roughness.x, roughness.y, ridge.upright), 4.0F);
+        const Spangle next{ridge.relief, spread * ridge.grain, exponential_draw(conductor.a * metal::rsqrt(crystal.population), crystal.draw.z), spread, oxide.a * ridge.upright, crystal.key};
+        const auto shared = [&](const auto old, const auto fresh) { return metal::mix(old, fresh, share.value); };
+        return share.value < 1.0F ? Spangle{mix(before.relief, next.relief, share), shared(before.grain, next.grain), shared(before.tone, next.tone), shared(before.spread, next.spread), shared(before.dulled, next.dulled), share.value > 0.5F ? next.key : before.key} : next;
     });
-    const Dual<2> drained = along(Dual<3>(wave.w, float3(wave.xy / ripple_pitch, 0.0F)) * ripple, at);
-    return held.replaced(coated.surface, 1.0F, 0U).with<&Surface_state::element>(held.element ^ coated.key).raised(coated.relief + drained);
+    auto film = dielectric_surface(oxide.rgb, metal::sqrt(metal::sqrt(coated.spread)));
+    film.opacity = held.surface.opacity;
+    auto zinc = film;
+    zinc.conductor = float4(metal::saturate(conductor.rgb * coated.tone), 1.0F);
+    zinc.edge = edge.rgb;
+    zinc.anisotropy = slope_moment(anisotropy, 0.0F).x * safe_div(coated.grain, float2(coated.spread));
+    const Dual<2> drained = along(gradient_noise(branch(growth.seed, ripple_stream)).scaled(1.0F / ripple_pitch)(at) * ripple, at);
+    return held.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::element>(phase_mixed(zinc, film, coated.dulled), 0U, held.element ^ coated.key).raised(coated.relief + drained);
 }
 
 #endif

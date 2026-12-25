@@ -14,7 +14,7 @@ typedef struct ROLE(finish, 0.01F) material_flakes {
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the face of one flake");
     float shell PARAMETER(parameter_unit_micrometer, 0.0F, 3.0F, "Thickness of the clear shell around a pearl, 0 for bare metal") USUAL(0.05F, 0.7F);
     float shell_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of that thickness between flakes over the mean");
-    float shell_ior PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Index of refraction of the shell");
+    float shell_ior PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Index of refraction of the shell, 0 without one");
     uint32_t seed MEANING("Draw of the flakes");
     STAGE
 } material_flakes;
@@ -29,7 +29,7 @@ typedef struct ROLE(finish, 0.3F) material_paint {
 
 #ifdef __METAL_VERSION__
 
-#include "../../shading/voronoi.h"
+#include "../../shading/cells.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -38,9 +38,9 @@ inline auto material_flakes::operator()(const Surface_state held) const -> Surfa
     const auto scattered = [&] {
         const float count = metal::max(pixel * pixel / (size * size), 1.0F);
         const float pitch = metal::max(size, pixel);
-        const Voronoi_site nearest = voronoi_nearest({Noise_point(held.site.point.xy / pitch), 1.0F, seed}, 2.0F);
+        const auto nearest = Cells<>{{}, 1.0F, 0.0F}(placed(held.site.point.xy / pitch).branched(seed)).first;
         const float4 draw = unit_draws(nearest.cell, branch(seed, 1U));
-        const float4 lean = normal_draws(nearest.cell, branch(seed, 2U));
+        const float4 lean = normal_quantile(unit_draws(nearest.cell, branch(seed, 2U)));
         const float deviation = metal::sqrt(cover * (1.0F - cover) / count);
         const float share = count > 1.0F ? metal::saturate(cover + deviation * lean.z) : float(draw.x < cover);
         const float2 slope = tilt * metal::rsqrt(count) * lean.xy;

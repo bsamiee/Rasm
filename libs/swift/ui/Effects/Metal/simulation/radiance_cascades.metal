@@ -7,6 +7,7 @@
 
 constant bool radiance_merges [[function_constant(0)]];
 constant bool radiance_half_storage [[function_constant(1)]];
+constexpr constant uint radiance_most_cells = 1U << 15U;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -71,7 +72,7 @@ static inline auto trace_segment(const metal::texture2d<float, metal::access::re
     const auto active = [&](const Crossing held) { return held.t < extent && held.ray.a > 0.0001F && metal::all(uint2(held.cell) < size); };
     const float4 empty(0.0F, 0.0F, 0.0F, 1.0F);
     const bool inside = metal::all(origin >= 0.0F) && metal::all(origin < float2(size));
-    return inside ? fold(0U, size.x + size.y, 1U, Crossing{int2(metal::floor(origin)), crossings, 0.0F, empty}, trace, active).ray : empty;
+    return inside ? fold(Steps<radiance_most_cells>(size.x + size.y), Crossing{int2(metal::floor(origin)), crossings, 0.0F, empty}, trace, active).ray : empty;
 }
 
 static inline auto cone_average(const metal::texture2d<float, metal::access::sample> atlas, const uint side, const uint first, const float2 uv) -> float4 {

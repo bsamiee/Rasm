@@ -197,8 +197,8 @@ struct Sheet_form {
 
 static inline auto swell(const float2 point, const float2 size, const float angle, const uint field) -> Dual<2> {
     const metal::float2x2 frame = rotation(-angle);
-    const auto sample = gradient_differential(float2(frame * point / size), field);
-    return {sample.value / noise_deviation, metal::transpose(frame) * (sample.derivative.xy / size) / noise_deviation};
+    const float4 noise = gradient_noise_slope(float2(frame * point / size), field) / noise_deviation;
+    return {noise.w, metal::transpose(frame) * (noise.xy / size)};
 }
 
 static inline auto roughened(const float2 point, const float size, const float texel, const uint field, const float falloff = 0.8F) -> float {

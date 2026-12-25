@@ -43,8 +43,7 @@ constexpr constant uint histogram_capacity = 256U;
     device metal::atomic_uint* bins [[buffer(2)]],
     const uint index [[thread_index_in_threadgroup]],
     const uint2 size [[threads_per_threadgroup]]) {
-    constexpr uint slots_held = histogram_planes * histogram_capacity;
-    threadgroup metal::atomic_uint held[slots_held];
+    threadgroup metal::atomic_uint held[histogram_planes * histogram_capacity];
     const float4 stored = source.read(grid_position());
     const float4 color = parameters.alpha == metal_pixel_alpha_premultiplied ? unpremultiply_translucent(stored) : stored;
     const float4 levels = float4(color.rgb, metal::dot(color.rgb, float3(parameters.luminance)));
@@ -53,21 +52,10 @@ constexpr constant uint histogram_capacity = 256U;
     const float4 logarithmic = metal::log2(metal::max(positive, parameters.floor)) - base;
     const float4 stops = metal::fma(float4(parameters.linear_span), metal::min(positive, parameters.floor) / parameters.floor, logarithmic);
     const uint stride = parameters.bins;
-    const uint lanes = size.x * size.y;
     const bool4 counted = bool4(parameters.alpha == metal_pixel_alpha_opaque || (color.a > 0.0F && metal::isfinite(color.a))) && !metal::isnan(levels);
     const uint4 slots = uint4(0U, 1U, 2U, 3U) * stride + uint4(metal::select(float4(0.0F), metal::clamp(stops * parameters.bins_per_stop, 0.0F, float(stride - 1U)), counted));
-    const auto accumulated = [&](const auto histogram) { each(Steps<histogram_planes>(), [&](const uint plane) { return counted[plane] ? histogram_vote(histogram, slots[plane], 1U) : 0U; }); };
-    const auto gathered = [&] {
-        each_share<slots_held>(histogram_planes * stride, index, lanes, [&](const uint bin) { metal::atomic_store_explicit(&held[bin], 0U, metal::memory_order_relaxed); });
-        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        accumulated(&held[0]);
-        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        each_share<slots_held>(histogram_planes * stride, index, lanes, [&](const uint bin) {
-            const uint tally = metal::atomic_load_explicit(&held[bin], metal::memory_order_relaxed);
-            return tally != 0U ? metal::atomic_fetch_add_explicit(&bins[bin], tally, metal::memory_order_relaxed) : 0U;
-        });
-    };
-    stride <= histogram_capacity ? gathered() : accumulated(bins);
+    const auto accumulated = [&](const auto histogram) -> void { each(Steps<histogram_planes>(), [&](const uint plane) { return counted[plane] ? histogram_vote(histogram, slots[plane], 1U) : 0U; }); };
+    stride <= histogram_capacity ? add_tallies(bins, held, histogram_planes * stride, index, size.x * size.y, accumulated) : accumulated(bins);
 }
 
 template <typename Channel>

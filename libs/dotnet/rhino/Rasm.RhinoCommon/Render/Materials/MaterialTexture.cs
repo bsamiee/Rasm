@@ -66,7 +66,8 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
         float span = (float)heightSpan.Meters;
         float white = (float)whiteLuminance.CandelasPerSquareMeter;
         return role switch {
-            TextureType.PBR_BaseColor => Color(static surface => Vector3.Lerp(surface.@base.AsVector3() * surface.@base[3], surface.conductor.AsVector3() * surface.conductor_weight, surface.conductor[3])),
+            TextureType.PBR_BaseColor => Color(static surface => Vector3.Lerp(
+                surface.@base.AsVector3() * surface.@base[3], surface.conductor.AsVector3() * surface.conductor_weight, surface.conductor[3])),
             TextureType.PBR_SubsurfaceScattering => Color(static surface => surface.subsurface.AsVector3()),
             TextureType.PBR_Emission when white is > 0f and < float.PositiveInfinity => Color(surface => surface.emission.AsVector3() * (surface.emission[3] / white)),
             TextureType.PBR_Alpha => Scalar(static texel => texel.surface.opacity),
@@ -75,7 +76,7 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
             TextureType.PBR_OpacityRoughness or TextureType.PBR_Roughness => Scalar(static texel => {
                 RoughnessLobe lobe = texel.surface.SpecularLobe;
                 float ratio = 1f - lobe.Anisotropy;
-                return lobe.Roughness * float.RootN(2f * ratio / (1f + ratio * ratio), 4);
+                return Resolved(lobe.Roughness, 2f * ratio / (1f + ratio * ratio), texel.slope_variance);
             }),
             TextureType.PBR_Metallic => Scalar(static texel => texel.surface.conductor[3]),
             TextureType.PBR_Specular => Scalar(static texel => {
@@ -85,7 +86,7 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
             TextureType.PBR_Subsurface => Scalar(static texel => texel.surface.subsurface[3]),
             TextureType.PBR_Sheen => Scalar(static texel => texel.surface.fuzz[3]),
             TextureType.PBR_Clearcoat => Scalar(static texel => texel.surface.coat[3]),
-            TextureType.PBR_ClearcoatRoughness => Scalar(static texel => texel.surface.coat_roughness),
+            TextureType.PBR_ClearcoatRoughness => Scalar(static texel => Resolved(texel.surface.coat_roughness, 1f, texel.coat_slope_variance)),
             TextureType.PBR_Anisotropic => Scalar(static texel => float.Min(1f, texel.surface.SpecularLobe.Anisotropy / 0.9f)),
             TextureType.PBR_Anisotropic_Rotation => Scalar(texel => {
                 float angle = turns + 0.25f * float.Atan2Pi(texel.surface.anisotropy[1], texel.surface.anisotropy[0]);
@@ -95,6 +96,8 @@ public sealed record MaterialTexture(TextureType Role, ContentSource Source) {
             TextureType.PBR_ClearcoatBump when span is > 0f and < float.PositiveInfinity => Scalar(texel => Height(texel.coat_height)),
             _ => Fault.Of(RhinoReason.Unsupported, role),
         };
+
+        static float Resolved(float roughness, float narrowing, float hidden) => float.RootN(float.Min(float.Pow(roughness, 4f) * narrowing + hidden, 1f), 4);
 
         float Height(float meters) => float.Clamp(0.5f + meters / span, 0f, 1f);
 

@@ -32,7 +32,6 @@ static inline auto flood_label(const int4 sites) -> float4 { return float4(sites
 static inline auto flood_sites(const float4 label) -> int4 { return int4(metal::rint(label * flood_label_scale)) - 1; }
 
 static inline auto flooded(const metal::texture2d<float, metal::access::read> labels, const uint2 position, const int step) -> int4 {
-    constexpr metal::sampler border(metal::coord::pixel, metal::address::clamp_to_zero);
     const int2 own = int2(position);
     const auto distances = [&](const int4 sites) {
         const int4 delta = sites - own.xyxy;
@@ -45,7 +44,7 @@ static inline auto flooded(const metal::texture2d<float, metal::access::read> la
     const int4 held = flood_sites(labels.read(position));
     return fold(Steps<8U>(), Nearest{held, distances(held)}, [&](const uint tap, const Nearest nearest) {
         const int cell = int(tap + tap / 4U);
-        const int4 sites = flood_sites(labels.read(border, own + step * int2(cell % 3 - 1, cell / 3 - 1)));
+        const int4 sites = flood_sites(clamped(labels, own + step * int2(cell % 3 - 1, cell / 3 - 1)));
         const int2 squared = distances(sites);
         const bool2 earlier = sites.yw < nearest.sites.yw || (sites.yw == nearest.sites.yw && sites.xz < nearest.sites.xz);
         const bool2 closer = squared < nearest.squared || (squared == nearest.squared && squared < INT_MAX && earlier);

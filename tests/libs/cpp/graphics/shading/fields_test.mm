@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
+#include <magic_enum/magic_enum.hpp>
 
 #include <algorithm>
 #include <array>
@@ -30,7 +31,6 @@ using Catch::Matchers::WithinAbs;
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr float inf = std::numeric_limits<float>::infinity();
-constexpr std::array csg_cases{shading_csg_case_inverted, shading_csg_case_union, shading_csg_case_difference, shading_csg_case_intersection, shading_csg_case_morph};
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -108,7 +108,7 @@ TEST_CASE_METHOD(shading::Probes, "Smoothed field boundaries minimize the weight
     });
     const auto fields = rows | std::views::transform([](const auto& row) static { return std::array{std::get<0>(row), 2.0F, std::get<1>(row), 4.0F}; }) | std::ranges::to<std::vector>();
     const auto amounts = rows | std::views::elements<2> | std::ranges::to<std::vector<float>>();
-    const auto actual = probe<std::array<float, 2>, csg_cases>("csg_probe", fields.size(), fields, amounts);
+    const auto actual = probe<std::array<float, 2>, magic_enum::enum_values<shading_csg_case>()>("csg_probe", fields.size(), fields, amounts);
     std::ranges::for_each(actual.zip(fields, amounts), [](const auto& observation) static {
         const auto& [field, smoothing, inverted, joined, difference, intersection, morph] = observation;
         const auto [first_distance, first_width, second_distance, second_width] = field;
@@ -166,7 +166,7 @@ TEST_CASE_METHOD(shading::Probes, "At full stack depth every translated disc con
 TEST_CASE_METHOD(shading::Probes, "Halftone screens distribute thresholds uniformly over their unit cells", "[gpu][shading][fields]") {
     constexpr std::uint32_t side = 256;
     constexpr std::size_t area = std::size_t{side} * std::size_t{side};
-    constexpr std::size_t spots = std::size_t{metal_spot_function_code_cross} + 1U;
+    constexpr auto spots = magic_enum::enum_count<metal_spot_function_code>();
     constexpr double coverage = (0.55 - 0.1) / (1.0 - 0.1);
     const auto actual = probe<std::array<float, 2>>("spot_probe", spots * area, std::array{side});
     std::ranges::for_each(std::views::indices(spots), [&](std::size_t spot) {

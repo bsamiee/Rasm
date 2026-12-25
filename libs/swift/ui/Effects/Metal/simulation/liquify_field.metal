@@ -4,6 +4,10 @@
 #include "graphics/shading/distortion.h"
 #include "graphics/shading/primitives.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant uint liquify_most_strokes = 1U << 16U;
+
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void field_zero(metal::texture2d<float, metal::access::write> output [[texture(0)]], const uint2 gid [[thread_position_in_grid]]) { output.write(float4(0.0F), gid); }
@@ -34,7 +38,7 @@
         };
         return metal::all(metal::abs(at - stroke.center) < stroke.radius) ? warped() : at;
     };
-    const float2 start = fold(0U, count, 1U, p, [&](const uint index, const float2 at) { return origin(at, strokes[count - 1U - index]); });
+    const float2 start = fold(Steps<liquify_most_strokes>(count), p, [&](const uint index, const float2 at) { return origin(at, strokes[count - 1U - index]); });
     const auto interpolated = [&] {
         constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
         const float2 texel = start - 0.5F;

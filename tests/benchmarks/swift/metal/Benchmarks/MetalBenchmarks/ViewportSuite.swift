@@ -11,14 +11,14 @@ private enum ViewportMeshMode: String, CaseIterable, Sendable {
     case layeredTransparency
 
     func encode(
-        using drawing: ViewportDrawing, mesh: ViewportGeometryBuffer<ViewportMeshVertex>, camera: ViewportCamera, plane: ViewportPlane, positions: any MTLTexture,
+        using drawing: ViewportDrawing, mesh: ViewportGeometryBuffer<ViewportMeshVertex>, camera: ViewportCamera, plane: ViewportPlane, positions: any MTLTexture, depth: any MTLTexture,
         section: ViewportDrawing.SectionMaterial, to target: any MTLTexture, into graph: inout PassGraph
     ) throws(RenderingError) {
         switch self {
         case .sectionCap: try drawing.sectionCap(closedMesh: mesh, camera: camera, plane: plane, positions: positions, material: section, surfaceBias: 0.02, to: target, into: &graph, load: .clear)
-        case .xray: try drawing.xray(mesh, camera: camera, opaquePositions: positions, density: 0.45, rimExponent: 2.2, minimumDensity: 0.1, depthBias: 0.02, to: target, into: &graph, load: .clear)
+        case .xray: try drawing.xray(mesh, camera: camera, depth: depth, density: 0.45, rimExponent: 2.2, minimumDensity: 0.1, depthBias: 0.02, to: target, into: &graph, load: .clear)
         case .layeredTransparency:
-            try drawing.layeredTransparency(mesh, camera: camera, opaquePositions: positions, tint: SIMD4(0.75, 0.88, 1, 0.5), depthBias: 0.02, to: target, into: &graph, load: .clear)
+            try drawing.layeredTransparency(mesh, camera: camera, depth: depth, tint: SIMD4(0.75, 0.88, 1, 0.5), depthBias: 0.02, to: target, into: &graph, load: .clear)
         }
     }
 }
@@ -34,6 +34,7 @@ private struct SplatRow: Sendable {
 private struct VisibilityFrame {
     let visibility: ViewportVisibility
     let surface: ViewportSurfaces
+    let depth: any MTLTexture
     let selected: any MTLTexture
     let color: any MTLTexture
     let history: ViewportVisibility.History
@@ -71,7 +72,7 @@ private enum VisibilityPass: Sendable {
             try view.visibility.cavityShade(view.surface, camera: view.camera, color: view.color, ridgeGain: 0.6, valleyGain: 0.8, stride: 3, maximumCavityDepth: 0.5, to: target, into: &graph)
         case .eyeDomeShade:
             try view.visibility.eyeDomeShade(
-                positions: view.surface.worldPosition, camera: view.camera, color: view.color, strength: 1.4, shortRadius: 2, longRadius: 8, longRangeInfluence: 0.45, to: target, into: &graph)
+                depth: view.depth, camera: view.camera, color: view.color, strength: 1.4, shortRadius: 2, longRadius: 8, longRangeInfluence: 0.45, to: target, into: &graph)
         case .contactShadow(let steps):
             try view.visibility.contactShadow(
                 view.surface, camera: view.camera, lightDirection: SIMD3(0.4, 0.7, 0.5), length: 0.8, thickness: 0.12, normalBias: 0.01, fadeFrom: 0.7, sequence: view.sequence, to: target,
@@ -239,11 +240,12 @@ internal enum ViewportSuite {
                     let positions = try worldPositionTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
                     let camA = try defaultViewportCamera(width: resolution.width, height: resolution.height, shift: 0)
                     let camB = try defaultViewportCamera(width: resolution.width, height: resolution.height, shift: 0.08)
+                    let depth = try await prepareOnGPU(on: surfaces.device, label: "SceneDepth") { graph throws(RenderingError) in try ViewportSurfaces.depth(of: positions, camera: camA, into: &graph) }
                     let stroke = ViewportDrawing.Stroke(width: 2, color: SIMD4(0.95, 0.95, 0.98, 1))
                     let hidden = ViewportDrawing.HiddenStroke(
-                        occlusion: positions, stroke: ViewportDrawing.Stroke(width: 1, color: SIMD4(0.5, 0.5, 0.6, 0.5), dash: [6, 4]), depthBias: 0.02, fade: 0.5, fadeDepth: 4)
+                        depth: depth, stroke: ViewportDrawing.Stroke(width: 1, color: SIMD4(0.5, 0.5, 0.6, 0.5), dash: [6, 4]), depthBias: 0.02, fade: 0.5, fadeDepth: 4)
                     let pencil = ViewportDrawing.Pencil(passes: 2, overshoot: 4, wobble: 1.2, pressure: 0.75, paperGrain: 0.2)
-                    return WorkloadDescriptor(label: "Viewport.draftingLines", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [positions, segments.buffer]) {
+                    return WorkloadDescriptor(label: "Viewport.draftingLines", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [depth, segments.buffer]) {
                         frame, graph throws(RenderingError) in
                         try drawing.draftingLines(segments, camera: frame == 0 ? camA : camB, stroke: stroke, to: surfaces.output, into: &graph, hiddenStyle: hidden, pencilStyle: pencil, load: .clear)
                     }
@@ -259,10 +261,11 @@ internal enum ViewportSuite {
                     let positions = try worldPositionTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
                     let camA = try defaultViewportCamera(width: resolution.width, height: resolution.height, shift: 0)
                     let camB = try defaultViewportCamera(width: resolution.width, height: resolution.height, shift: 0.08)
-                    return WorkloadDescriptor(label: "Viewport.splats", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [positions, splats.buffer, harmonics.buffer]) {
+                    let depth = try await prepareOnGPU(on: surfaces.device, label: "SceneDepth") { graph throws(RenderingError) in try ViewportSurfaces.depth(of: positions, camera: camA, into: &graph) }
+                    return WorkloadDescriptor(label: "Viewport.splats", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [depth, splats.buffer, harmonics.buffer]) {
                         frame, graph throws(RenderingError) in
                         try splatsRenderer.draw(
-                            splats, harmonics: harmonics, degree: row.degree, camera: frame == 0 ? camA : camB, opaquePositions: positions, supportSigma: 3, minimumPixelVariance: 0.3,
+                            splats, harmonics: harmonics, degree: row.degree, camera: frame == 0 ? camA : camB, depth: depth, supportSigma: 3, minimumPixelVariance: 0.3,
                             to: surfaces.output, into: &graph, load: .clear)
                     }
                 }
@@ -280,19 +283,20 @@ internal enum ViewportSuite {
                     let camera = try defaultViewportCamera(width: resolution.width, height: resolution.height)
                     let ground = try defaultViewportPlane()
                     let session = ComputeEffectSession(device: surfaces.device)
-                    let (depthA, depthB, colorPyramid) = try await prepareOnGPU(on: surfaces.device, label: "VisibilityPyramids") { graph throws(RenderingError) in
+                    let (depthA, depthB, colorPyramid, sceneA, sceneB) = try await prepareOnGPU(on: surfaces.device, label: "VisibilityPyramids") { graph throws(RenderingError) in
                         try (
                             visibility.buildDepthPyramid(positions: positionsA, camera: camera, into: &graph), visibility.buildDepthPyramid(positions: positionsB, camera: camera, into: &graph),
-                            PlatformImagePass.imagePyramid(source: surfaces.naturalA, levels: reflectionLevels, session: session, into: &graph)
+                            PlatformImagePass.imagePyramid(source: surfaces.naturalA, levels: reflectionLevels, session: session, into: &graph),
+                            ViewportSurfaces.depth(of: positionsA, camera: camera, into: &graph), ViewportSurfaces.depth(of: positionsB, camera: camera, into: &graph)
                         )
                     }
                     return WorkloadDescriptor(
                         label: "Viewport.\(name)", outputTexture: surfaces.output,
-                        trackedAllocations: surfaces.allocations + [positionsA, positionsB, normalsA, normalsB, intermediate, depthA, depthB, colorPyramid]
+                        trackedAllocations: surfaces.allocations + [positionsA, positionsB, normalsA, normalsB, intermediate, depthA, depthB, colorPyramid, sceneA, sceneB]
                     ) { frame, graph throws(RenderingError) in
                         let view = VisibilityFrame(
                             visibility: visibility, surface: ViewportSurfaces(worldPosition: frame == 0 ? positionsA : positionsB, worldNormal: frame == 0 ? normalsA : normalsB),
-                            selected: frame == 0 ? positionsB : positionsA, color: frame == 0 ? surfaces.naturalA : surfaces.naturalB,
+                            depth: frame == 0 ? sceneA : sceneB, selected: frame == 0 ? positionsB : positionsA, color: frame == 0 ? surfaces.naturalA : surfaces.naturalB,
                             history: .resting(color: frame == 0 ? positionsB : positionsA, positions: frame == 0 ? positionsB : positionsA, accumulatedSamples: 3),
                             camera: camera, ground: ground, depthPyramid: frame == 0 ? depthA : depthB, colorPyramid: colorPyramid, intermediate: intermediate, sequence: UInt32(frame))
                         try pass.encode(view, to: surfaces.output, into: &graph)
@@ -338,10 +342,11 @@ internal enum ViewportSuite {
                         let cameraA = try defaultViewportCamera(width: resolution.width, height: resolution.height)
                         let cameraB = try defaultViewportCamera(width: resolution.width, height: resolution.height, shift: 0.1)
                         let plane = try defaultViewportPlane()
+                        let depth = try await prepareOnGPU(on: surfaces.device, label: "SceneDepth") { graph throws(RenderingError) in try ViewportSurfaces.depth(of: positions, camera: cameraA, into: &graph) }
                         let section = ViewportDrawing.SectionMaterial(color: SIMD4(0.85, 0.35, 0.25, 1), ink: SIMD4(0.1, 0.1, 0.12, 1), spacing: 8, angle: 0.785, hatchWidth: 1.5, cutWidth: 2)
-                        return WorkloadDescriptor(label: "Viewport.\(mode.rawValue)", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [positions, mesh.buffer]) {
+                        return WorkloadDescriptor(label: "Viewport.\(mode.rawValue)", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [positions, depth, mesh.buffer]) {
                             frame, graph throws(RenderingError) in
-                            try mode.encode(using: drawing, mesh: mesh, camera: frame == 0 ? cameraA : cameraB, plane: plane, positions: positions, section: section, to: surfaces.output, into: &graph)
+                            try mode.encode(using: drawing, mesh: mesh, camera: frame == 0 ? cameraA : cameraB, plane: plane, positions: positions, depth: depth, section: section, to: surfaces.output, into: &graph)
                         }
                     }
                 }

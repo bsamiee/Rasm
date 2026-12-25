@@ -1,0 +1,119 @@
+#include "graphics/effects/simulation/simulation.hpp"
+
+using graphics::scheduling::bytes;
+using graphics::scheduling::Outcome;
+using graphics::scheduling::Pass;
+using graphics::scheduling::Shape;
+using graphics::scheduling::texture;
+using graphics::simulation::reported;
+using graphics::simulation::valid;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct simulation_ocean {
+    simulation_library library;
+    ocean_sea sea;
+    id<MTLTexture> spectrum;
+    id<MTLTexture> rows;
+    id<MTLTexture> waves;
+    std::array<id<MTLTexture> _Nullable, 2> foam{};
+    std::optional<double> foamed{};
+    bool drawn{};
+};
+
+namespace {
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto layered(MTLPixelFormat format, std::size_t side, std::size_t slices) -> Shape { return {.format = format, .extent = {side, side, 1U}, .slices = slices, .type = MTLTextureType2DArray}; }
+
+auto over(id<MTLTexture> target) -> MTLSize { return {target.width, target.height, target.arrayLength}; }
+
+auto transform(const char* kernel, id<MTLTexture> output, id<MTLTexture> input) -> Pass {
+    constexpr auto lanes_in_group = 32UZ;
+    const auto side = output.width;
+    const auto lanes = side / ocean_radix;
+    const auto lines = std::clamp(lanes_in_group / lanes, 1UZ, side);
+    return {
+        .kernel = {kernel, {{ocean_constant_side, static_cast<std::uint32_t>(side)}}},
+        .grid = {lanes, side, output.arrayLength},
+        .textures = {output, input},
+        .group = MTLSize{lanes, lines, 1U},
+        .scratch = 2U * side * lines * sizeof(simd_float4)
+    };
+}
+
+}
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+auto simulation_ocean_create(simulation_library* library, const ocean_sea* sea, uint32_t side, simulation_ocean** ocean, const simulation_error** error) noexcept -> simulation_status {
+    return reported(error, [&] {
+        const std::array sizes{sea->sizes.x, sea->sizes.y, sea->sizes.z};
+        const std::array positive{sizes[0], sea->fetch, sea->depth, sea->minimum_wind_speed, sea->peak_enhancement};
+        const bool sound = std::ranges::all_of(positive, [](float value) static { return value > 0.0F && std::isfinite(value); }) && std::isfinite(sizes[2]) && std::isfinite(sea->wind.x + sea->wind.y);
+        const auto made = [&](MTLPixelFormat format, std::size_t slices) { return texture(library->device(), layered(format, side, slices)); };
+        return valid({
+                         {std::has_single_bit(side) && side >= ocean_radix && side <= ocean_longest_side, std::format("an ocean has a power of 2 from {} to {} waves along a side", +ocean_radix, +ocean_longest_side)},
+                         {sound && sizes[0] < sizes[1] && sizes[1] < sizes[2], "a sea has bands of growing size, and a fetch, depth and least wind above zero"},
+                     })
+            .and_then([&] { return made(MTLPixelFormatRGBA32Float, ocean_bands); })
+            .and_then([&](id<MTLTexture> spectrum) {
+                return made(MTLPixelFormatRGBA16Float, ocean_maps).and_then([&](id<MTLTexture> rows) {
+                    return made(MTLPixelFormatRGBA16Float, ocean_maps).transform([&](id<MTLTexture> waves) {
+                        *ocean = new simulation_ocean{.library = *library, .sea = *sea, .spectrum = spectrum, .rows = rows, .waves = waves};
+                    });
+                });
+            });
+    });
+}
+
+auto simulation_ocean_advance(simulation_ocean* ocean, double time, float choppiness, const simulation_foam* _Nullable foam, const simulation_error** error) noexcept -> simulation_status {
+    return reported(error, [&] {
+        const auto grown = [&](id<MTLTexture> _Nullable __strong& held) {
+            return foam != nullptr && held == nil ? texture(ocean->library.device(), layered(MTLPixelFormatR16Float, ocean->waves.width, ocean_bands)).transform([&](id<MTLTexture> made) { held = made; })
+                                                  : Outcome<>{};
+        };
+        const auto advanced = [&] {
+            const auto whole = static_cast<float>(time);
+            const ocean_motion motion{.sizes = ocean->sea.sizes, .time = {whole, static_cast<float>(time - static_cast<double>(whole))}, .choppiness = choppiness};
+            auto rows = transform("ocean_rows", ocean->rows, ocean->spectrum);
+            rows.arguments = {{0U, bytes(motion)}};
+            std::vector<Pass> passes{};
+            ocean->drawn ? void() : passes.push_back({.kernel = {"ocean_spectrum"}, .grid = over(ocean->spectrum), .textures = {ocean->spectrum}, .arguments = {{0U, bytes(ocean->sea)}}});
+            passes.append_range(std::array{rows, transform("ocean_columns", ocean->waves, ocean->rows)});
+            const auto foaming = [&] {
+                const auto elapsed = ocean->foamed.transform([&](double before) { return time - before; });
+                const bool kept = elapsed && *elapsed >= 0.0 && foam->half_life > 0.0F;
+                const auto passed = kept ? static_cast<float>(*elapsed) : 0.0F;
+                const ocean_crests crests{.sizes = ocean->sea.sizes,
+                    .displacement = {foam->drift.x * passed, foam->drift.y * passed},
+                    .breaking = foam->breaking,
+                    .retention = kept ? std::exp2(-passed / foam->half_life) : 0.0F};
+                return Pass{.kernel = {"ocean_foam"}, .grid = over(ocean->foam[1]), .textures = {ocean->foam[1], ocean->waves, ocean->foam[0]}, .arguments = {{0U, bytes(crests)}}};
+            };
+            foam != nullptr ? passes.push_back(foaming()) : void();
+            auto schedule = ocean->library.schedule();
+            return schedule.run(passes).and_then([&] { return schedule.finish(); }).transform([&] {
+                ocean->drawn = true;
+                foam != nullptr ? std::ranges::swap(ocean->foam[0], ocean->foam[1]) : void();
+                ocean->foamed = foam != nullptr ? std::optional{time} : std::nullopt;
+            });
+        };
+        return valid({
+                         {std::isfinite(time) && choppiness >= 0.0F && std::isfinite(choppiness), "a time is finite, and choppiness a number from zero up"},
+                         {foam == nullptr || (foam->breaking.x < foam->breaking.y && foam->half_life >= 0.0F), "foam starts below the squeeze at which it is full, and has a half life from zero up"},
+                     })
+            .and_then([&] { return grown(ocean->foam[0]); })
+            .and_then([&] { return grown(ocean->foam[1]); })
+            .and_then(advanced);
+    });
+}
+
+auto simulation_ocean_waves_read(const simulation_ocean* ocean) noexcept -> void* { return (__bridge void*)ocean->waves; }
+
+auto simulation_ocean_spectrum_read(const simulation_ocean* ocean) noexcept -> void* { return (__bridge void*)ocean->spectrum; }
+
+auto simulation_ocean_foam_read(const simulation_ocean* ocean) noexcept -> void* _Nullable { return ocean->foamed ? (__bridge void*)ocean->foam[0] : nullptr; }
+
+auto simulation_ocean_destroy(simulation_ocean* _Nullable ocean) noexcept -> void { delete ocean; }

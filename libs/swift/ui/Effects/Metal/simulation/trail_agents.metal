@@ -6,6 +6,7 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant float deposit_units = 0x1p12F;
+constexpr constant uint placement_attempts = 8U;
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -36,7 +37,7 @@ constexpr constant float deposit_units = 0x1p12F;
             return element.share > 0.0F && element.size > 0.0F && inside ? float4(position, draws.z * math_tau, element.gain * element.share) : held;
         };
         const auto searching = [](const float4 held) { return held.w < 0.0F; };
-        const float4 place_found = fold(0U, 8U, 1U, float4(0.0F, 0.0F, 0.0F, -1.0F), sample, searching);
+        const float4 place_found = fold(Steps<placement_attempts>(), float4(0.0F, 0.0F, 0.0F, -1.0F), sample, searching);
         return searching(place_found) ? float4(0.0F) : place_found;
     };
     agents[index] = starts.elements.levels > 0U ? clustered() : float4(draws.xy * extent, draws.z * math_tau, 1.0F);

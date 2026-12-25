@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 using Rasm.Imaging.Shading;
@@ -21,6 +20,11 @@ public readonly record struct RoughnessLobe(float Roughness, float Anisotropy, O
 public static class MaterialTexels {
     private static readonly FrozenDictionary<material_property, MaterialChannel> s_channels = MaterialListing.Current.Channels.ToFrozenDictionary(static channel => channel.Property);
 
+    private static readonly Seq<MaterialChannel> s_stored
+        = toSeq(MaterialListing.Current.Channels).Filter(static channel => !channel.Derived && !MaterialListing.Current.Channels.Any(wider => wider.Covers(channel))).Strict();
+
+    private static readonly material_texel s_unformed = s_stored.Fold(default(material_texel), static (texel, channel) => texel.With(channel.Property, channel.Unformed.AsSpan()));
+
     extension(material_property property) {
         public MaterialChannel Channel => s_channels[property];
     }
@@ -34,47 +38,40 @@ public static class MaterialTexels {
     }
 
     extension(metal_surface_properties surface) {
-        public RoughnessLobe SpecularLobe {
-            get {
-                float narrow = (1f - surface.haze) * float.Pow(surface.roughness, 4f);
-                float broad = surface.haze * float.Pow(float.Lerp(surface.roughness, 1f, surface.haze_spread), 4f);
-                float variance = narrow + broad;
-                float stretch = variance > 0f ? (narrow + (broad * (1f - (2f * surface.haze_crossing)))) / variance : 1f;
-                return RoughnessLobe.Of(float.RootN(variance, 4), surface.anisotropy * stretch);
-            }
-        }
+        public RoughnessLobe SpecularLobe
+            => RoughnessLobe.Of(float.RootN(float.Lerp(
+                float.Pow(surface.roughness, 4f), float.Pow(float.Lerp(surface.roughness, 1f, surface.haze_spread), 4f), surface.haze), 4), surface.anisotropy);
 
         public RoughnessLobe CoatLobe => RoughnessLobe.Of(surface.coat_roughness, surface.coat_anisotropy);
     }
 
     extension(material_texel) {
-        internal static int Lanes => Unsafe.SizeOf<material_texel>() / sizeof(float);
+        public static Seq<MaterialChannel> Stored => s_stored;
 
-        public static Seq<MaterialChannel> Stored { get; }
-            = toSeq(MaterialListing.Current.Channels).Filter(static channel => channel.IsStored && !MaterialListing.Current.Channels.Any(wider => wider.Covers(channel))).Strict();
-
-        public static material_texel Unformed { get; }
-            = material_texel.Stored.Fold(default(material_texel), static (texel, channel) => texel.With(channel.Property, channel.Unformed.AsSpan()));
+        public static material_texel Unformed => s_unformed;
     }
 
     extension(material_texel texel) {
-        public Vector4 Values(material_property property) {
-            Vector4 values = default;
-            At(ref texel, property).CopyTo(MemoryMarshal.CreateSpan(ref values.X, Unsafe.SizeOf<Vector4>() / sizeof(float)));
-            return values;
-        }
+        public Vector4 Values(material_property property) => Padded(At(ref texel, property.Channel));
 
         public material_texel With(material_property property, ReadOnlySpan<float> values) {
-            values.CopyTo(At(ref texel, property));
+            values.CopyTo(At(ref texel, property.Channel));
             return texel;
         }
 
         public Fin<material_texel> Validated()
-            => Fault.Unless(
-                MaterialListing.Current.Channels.All(channel => !channel.IsStored || !At(ref texel, channel.Property).ContainsAnyExceptInRange(channel.Least, channel.Most)),
-                ImagingReason.Range, texel).Map(_ => texel);
+            => toSeq(s_channels.Values).Filter(channel => !channel.Derived && At(ref texel, channel).ContainsAnyExceptInRange(channel.Least, channel.Most)).Strict() switch {
+                [] => texel,
+                var outside => Fault.Of(ImagingReason.Range, outside.Map(channel => (channel.Name, texel.Values(channel.Property)))),
+            };
     }
 
-    private static Span<float> At(ref material_texel texel, material_property property)
-        => MemoryMarshal.Cast<material_texel, float>(new Span<material_texel>(ref texel)).Slice((int)property, property.Channel.Lanes);
+    internal static Span<float> At(ref material_texel texel, MaterialChannel channel)
+        => MemoryMarshal.Cast<material_texel, float>(new Span<material_texel>(ref texel)).Slice((int)channel.Property, channel.Lanes);
+
+    internal static Vector4 Padded(ReadOnlySpan<float> lanes) {
+        Vector4 padded = default;
+        lanes.CopyTo(MemoryMarshal.Cast<Vector4, float>(new Span<Vector4>(ref padded)));
+        return padded;
+    }
 }

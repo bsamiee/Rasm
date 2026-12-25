@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterable
 from functools import cache, partial
 from itertools import starmap
 from pathlib import Path
+from typing import Final
 
 from expression import Error, Ok, option, Some
 from expression.collections import seq
@@ -22,6 +23,10 @@ from rasm.rasters.files.images import display_pixels, headers, opened, read_pixe
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.textures.materialx.documents import materialx_filename
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_MOST_OCTAVES: Final = 256
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -79,6 +84,33 @@ def read_texture(path: Path, layer: str, width: int, encoding: str | None, targe
         return space_processor(config, encoded, target).bind(lambda cpu: plane.map(partial(converted, cpu))).bind(partial(display_pixels, spec))
 
     return opened(path, decoded, options=Some(options))
+
+
+def _connected(port: Input, /) -> bool:
+    return bool(port.getNodeName() or port.getNodeGraphString() or port.getOutputString())
+
+
+def limited_octaves(nodes: Iterable[Node], context: GenContext, /) -> Outcome[None]:
+    """Adds up the octaves of fractal noise one pixel evaluates, twice in noise of 2 or 4 lanes, against what one GPU command finishes in time.
+
+    Returns:
+        Fault naming the file and node where another node drives the count, or the largest node where the sum is too high.
+    """
+
+    def counted(node: Node, port: Input, /) -> Outcome[tuple[int, str]]:
+        place = f"{node.getActiveSourceUri()}:{node.getNamePath()}"
+        match port.getValue():
+            case int(count) if not _connected(port):
+                return Ok((max(count, 0) * (2 - context.getTypeDesc(node.getType()).getSize() % 2), place))
+            case _:
+                return Error(Fault.of(Reason.OUTSIDE, place, port.getNodeName() or port.getNodeGraphString() or port.getValueString(), member="a constant count of octaves"))
+
+    def summed(counts: tuple[tuple[int, str], ...], /) -> Outcome[None]:
+        octaves = sum(count for count, _ in counts)
+        return Ok(None) if octaves <= _MOST_OCTAVES else Error(Fault.of(Reason.OUTSIDE, max(counts)[1], octaves, member=f"at most {_MOST_OCTAVES} octaves of noise for one pixel"))
+
+    stated = ((node, next((port for owner in (node, node.getNodeDef()) if owner is not None and (port := owner.getInput("octaves")) is not None), None)) for node in nodes)
+    return completed(counted(node, option.of_optional(port.getInterfaceInput()).default_value(port)) for node, port in stated if port is not None).bind(summed)
 
 
 def _texture_definition(node: Node, target: str, /) -> NodeDef | None:
@@ -159,9 +191,6 @@ def bind_texture_node(node: Node, context: GenContext, register: Callable[[Path,
 
     ports = {port.getName(): authored(port) for port in definition.getActiveInputs()}
 
-    def connected(port: Input) -> bool:
-        return bool(port.getNodeName() or port.getNodeGraphString() or port.getOutputString())
-
     def value(name: str) -> str:
         return ports[name].getValueString() if name in ports else ""
 
@@ -169,7 +198,7 @@ def bind_texture_node(node: Node, context: GenContext, register: Callable[[Path,
     default = ports.get("default")
     if not files or default is None:
         return Ok(None)
-    if any(map(connected, files.values())):
+    if any(map(_connected, files.values())):
         return Error(Fault.of(Reason.OUTSIDE, node.getNamePath(), member="static texture filenames"))
     if not any(file.getValueString() for file in files.values()):
         node.addInput("in", node.getType()).copyContentFrom(node.getActiveInput("default") or default)
@@ -178,14 +207,14 @@ def bind_texture_node(node: Node, context: GenContext, register: Callable[[Path,
         node.setCategory("dot")
         return Ok(None)
     samplers = tuple((name, ports[name]) for name in ("uaddressmode", "vaddressmode", "filtertype", "layer") if name in ports)
-    if any(connected(port) for _, port in samplers):
+    if any(_connected(port) for _, port in samplers):
         return Error(Fault.of(Reason.OUTSIDE, node.getNamePath(), member="static texture address and filter modes"))
     if value("filtertype") == "cubic":
         return Error(Fault.of(Reason.OUTSIDE, node.getNamePath(), "cubic", member="Metal texture filters"))
     width = context.getTypeDesc(node.getType()).getSize()
     if "constant" in {value("uaddressmode"), value("vaddressmode")}:
         colors = tuple(numpy.asarray(default.getValue(), dtype=numpy.float32).ravel())
-        if connected(default) or not any(colors == (level,) * min(width, 3) + (1.0,) * max(width - 3, 0) for level in (0.0, 1.0)):
+        if _connected(default) or not any(colors == (level,) * min(width, 3) + (1.0,) * max(width - 3, 0) for level in (0.0, 1.0)):
             return Error(Fault.of(Reason.OUTSIDE, node.getNamePath(), default.getValueString(), member="opaque black or white Metal border"))
         samplers = (*samplers, ("default", default))
     for name, port in samplers:

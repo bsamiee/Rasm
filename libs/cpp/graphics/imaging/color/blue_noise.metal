@@ -61,9 +61,8 @@ struct Voids {
     });
 }
 
-[[kernel]] void noise_mask_values(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> ranks [[texture(1)]],
-    constant Noise_mask_parameters& parameters [[buffer(0)]]) {
+[[kernel]] void noise_mask_values(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> ranks [[texture(1)]], constant Noise_mask_parameters& parameters [[buffer(0)]]) {
     const uint2 texel = grid_position();
     const uint2 stored = texture_extent(ranks);
     const float4 level = (-ranks.read(texel) - 0.5F) / float(stored.x * stored.y);

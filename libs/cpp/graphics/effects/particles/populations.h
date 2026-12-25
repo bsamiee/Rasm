@@ -133,7 +133,7 @@ struct Sprite {
         const auto rounded = [&] {
             const float2 axis = facing.upright() ? float2(1.0F, 0.0F) : facing.lean;
             const float2 along(metal::dot(offset, axis) / facing.squeeze, metal::dot(offset, float2(-axis.y, axis.x)));
-            return disc_coverage(element.size, along, drawn.softness, float2(pixel / facing.squeeze, pixel));
+            return soft_disc_coverage(element.size, along, drawn.softness, float2(pixel / facing.squeeze, pixel));
         };
         const auto outlined = [&] {
             const float size = metal::max(element.size, pixel);

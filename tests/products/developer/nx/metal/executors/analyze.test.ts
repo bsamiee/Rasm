@@ -47,8 +47,12 @@ describe('analyze executor', () => {
         expect(written).not.toHaveBeenCalled();
     });
 
-    it('passes nested loops whose counts from memory end at a constant, and a walk that ends early', async ({ analyzing }) => {
-        await expect(analyzing(swept('metal::min(record.count, 64U)', 'metal::clamp(record.inner, 1U, 256U)'))).resolves.toStrictEqual({ success: true });
+    it.for([
+        { case: 'nested counts from memory that end at a constant', rows: 'metal::min(record.count, 64U)', columns: 'metal::clamp(record.inner, 1U, 256U)' },
+        { case: 'a count chosen between two constants', rows: '(record.count > 1U ? 8U : 4U)', columns: '4U' },
+        { case: 'a count converted from a float before its limit', rows: 'metal::min(uint(as_type<float>(record.count)), 64U)', columns: '4U' },
+    ])('passes $case, beside a walk that ends early', async ({ rows, columns }, { analyzing }) => {
+        await expect(analyzing(swept(rows, columns))).resolves.toStrictEqual({ success: true });
     });
 
     it.for([

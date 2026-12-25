@@ -23,7 +23,7 @@ typedef struct Region_rule {
 
 typedef struct Region_tally {
     uint32_t regions MEANING("Entries in use, the unused first one included. Above the capacity, later regions are lost. The buffer opens with the tally of the image, then holds one per row");
-    uint32_t unfinished MEANING("Walks cut off. Above 0, repeat region_joins, region_roots and region_offsets before the later passes");
+    uint32_t unfinished MEANING("Walks cut off, which shorten what a later one walks. Above 0, repeat region_joins, region_roots and region_offsets before the later passes");
 } Region_tally;
 
 typedef struct Region_link {

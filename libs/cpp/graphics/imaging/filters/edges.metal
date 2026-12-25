@@ -12,29 +12,34 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
-constexpr constant float line_profile = 0.7F;
-constexpr constant float surround_ratio = 1.6F;
-constexpr constant uint profile_taps = 5U;
-constexpr constant uint trace_steps = 6U;
+constexpr constant float line_deviation = 0.7F;
+constexpr constant float surround_deviation = 1.6F * line_deviation;
+constexpr constant float line_response_gain = 1.0F / 0.177F;
+constexpr constant float bilinear_variance = 1.0F / 6.0F;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+namespace {
+
+inline auto hexcone_saturation(const float3 rgb) -> float {
+    const float2 range = channel_range(rgb);
+    return safe_div(range.y - range.x, metal::max(metal::abs(range.y), range.y - range.x));
+}
+
+}
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[stitchable]] auto edge_source_hue(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 {
-    const float value = metal::max3(color.r, color.g, color.b);
-    const float range = sat(color.rgb);
+    const float value = channel_range(color.rgb).y;
     const float2 sector = color.r >= value ? float2(color.g - color.b, 0.0F) : color.g >= value ? float2(color.b - color.r, 2.0F) : float2(color.r - color.g, 4.0F);
-    const float phase = (safe_div(sector.x, range) + sector.y) / 3.0F;
-    const float chroma = safe_div(range, metal::max(metal::abs(value), range));
-    return float4(float2(metal::cospi(phase), metal::sinpi(phase)) * (chroma / math_tau), 0.0F, color.a);
+    const float phase = (safe_div(sector.x, sat(color.rgb)) + sector.y) / 3.0F;
+    return float4(float2(metal::cospi(phase), metal::sinpi(phase)) * (hexcone_saturation(color.rgb) / math_tau), 0.0F, color.a);
 }
 
-[[stitchable]] auto edge_source_saturation(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 {
-    const float value = metal::max3(color.r, color.g, color.b);
-    const float range = sat(color.rgb);
-    return float4(float3(safe_div(range, metal::max(metal::abs(value), range))), color.a);
-}
+[[stitchable]] auto edge_source_saturation(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return float4(float3(hexcone_saturation(color.rgb)), color.a); }
 
-[[stitchable]] auto edge_source_value(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return float4(float3(metal::max3(color.r, color.g, color.b)), color.a); }
+[[stitchable]] auto edge_source_value(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return float4(float3(channel_range(color.rgb).y), color.a); }
 
 [[stitchable]] auto edge_source_alpha(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return color.aaaa; }
 
@@ -69,7 +74,7 @@ constexpr constant uint trace_steps = 6U;
         const float2 uv = shading::sample_position(uint2(seed)) / float2(texture_extent(output));
         const auto narrowed = [&] {
             const float3 response = strength.read(uint2(seed)).rgb;
-            return metal::mix(1.0F, metal::saturate(metal::max3(response.r, response.g, response.b)), parameters.width_by_strength);
+            return metal::mix(1.0F, metal::saturate(channel_range(response).y), parameters.width_by_strength);
         };
         const float width = varied(parameters.width, uv) * (parameters.width_by_strength > 0.0F ? narrowed() : 1.0F);
         const float2 offset = float2(int2(position) - seed);
@@ -86,21 +91,24 @@ constexpr constant uint trace_steps = 6U;
     metal::texture2d<float, metal::access::read> tensor [[texture(2)]],
     constant Coherent_lines& lines [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const Orientation form = Orientation::of(tensor.read(position).xyz);
+    const float3 form = tensor.read(position).xyz;
+    const float2 along = Orientation::of(form).along;
     const float2 center = shading::sample_position(position);
-    const float spacing = 0.5F * lines.width;
-    const float sigma = line_profile * lines.width;
-    const auto weighted = [&](const float2 at, const float distance) {
-        const float squared = distance * distance;
-        const float2 weights = gaussian_weight(float2(squared, squared / (surround_ratio * surround_ratio)), sigma);
-        return float4(weights * metal::saturate(straight_luma(source.sample(linear_clamp, at))), weights);
+    const float reach = 2.5F * surround_deviation * lines.width;
+    const float spacing = metal::max(metal::min(0.5F * lines.width, 1.0F), reach / float(line_profile_taps));
+    const float2 stated = lines.width * lines.width * float2(line_deviation * line_deviation, surround_deviation * surround_deviation);
+    const float2 variance = metal::max(stated - bilinear_variance, 0.25F * stated);
+    const auto weighted = [&](const float distance) {
+        const float4 texel = source.sample(linear_clamp, center + distance * float2(-along.y, along.x));
+        const float2 weights = metal::exp(-0.5F * distance * distance / variance);
+        return float4(weights * metal::clamp(rec709_luma(texel.rgb), 0.0F, texel.a), weights * texel.a);
     };
-    const float4 sum = fold(Steps<profile_taps>(), weighted(center, 0.0F), [&](const uint tap, const float4 held) {
+    const float4 sum = fold(Steps<line_profile_taps>(metal::ceil(reach / spacing)), weighted(0.0F), [&](const uint tap, const float4 held) {
         const float distance = float(tap + 1U) * spacing;
-        const float2 across = distance * float2(-form.along.y, form.along.x);
-        return held + weighted(center + across, distance) + weighted(center - across, distance);
+        return held + weighted(distance) + weighted(-distance);
     });
-    output.write(float4(sum.y / sum.w - sum.x / sum.z, form.along, form.coherence), position);
+    const float2 light = safe_div(sum.xy, sum.zw);
+    output.write(float4(line_response_gain * (light.y - light.x), Orientation::doubled(form), 1.0F), position);
 }
 
 [[kernel]] void coherent_lines(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -108,26 +116,25 @@ constexpr constant uint trace_steps = 6U;
     metal::texture2d<float> response [[texture(2)]],
     constant Coherent_lines& lines [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const float4 local = response.read(position);
-    const float step = 0.5F * lines.width * lines.coherence * local.w;
+    const float3 local = response.read(position).xyz;
+    const Orientation form = Orientation::of(local.yz);
+    const float reach = lines.width * lines.coherence * form.coherence;
+    const Steps<line_trace_taps> taps(metal::ceil(reach));
 
-    struct Walk {
-        float2 at;
-        float2 heading;
+    struct Trace {
+        Streamline path;
         float2 sum;
     };
 
-    const auto traced = [&](const float2 heading) {
-        const Walk start{shading::sample_position(position), heading, float2(0.0F)};
-        return fold(Steps<trace_steps>(step > 0.0F ? trace_steps : 0U), start, [&](const uint index, const Walk held) {
-            const float2 at = held.at + step * held.heading;
-            const float4 found = response.sample(linear_clamp, at);
-            const float2 turned = safe_normalize(metal::dot(found.yz, held.heading) < 0.0F ? -found.yz : found.yz);
-            const float distance = float(index + 1U);
-            return Walk{at, metal::any(turned != 0.0F) ? turned : held.heading, held.sum + gaussian_weight(distance * distance, 0.5F * float(trace_steps)) * float2(found.x, 1.0F)};
+    const auto traced = [&](const float side, const float2 start) {
+        const float spacing = reach / float(metal::max(taps.count, 1U));
+        return fold(taps, Trace{{shading::sample_position(position), side * form.along}, start}, [&](const uint tap, const Trace held) {
+            const float3 found = response.sample(linear_clamp, held.path.ahead(spacing)).xyz;
+            const float distance = float(tap + 1U) * spacing;
+            return Trace{held.path.turned(spacing, Orientation::of(found.yz)), held.sum + gaussian_weight(distance * distance, 0.5F * reach) * float2(found.x, 1.0F)};
         }).sum;
     };
-    const float2 mean = float2(local.x, 1.0F) + traced(local.yz) + traced(-local.yz);
+    const float2 mean = traced(-1.0F, traced(1.0F, float2(local.x, 1.0F)));
     const float ink = metal::smoothstep(0.0F, 1.0F, (mean.x / mean.y - lines.threshold) / metal::max(lines.softness, FLT_MIN));
     output.write(metal::mix(float4(lines.paper), float4(lines.ink), ink) * source.read(position).a, position);
 }

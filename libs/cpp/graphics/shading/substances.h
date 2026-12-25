@@ -19,6 +19,27 @@ static_assert(sizeof(metal_measured_lobe) == 24U && alignof(metal_measured_lobe)
 
 #define SOURCE(text) [[clang::annotate("source", text)]]
 
+// --- [PIGMENTS]
+
+PRESET metal_pigment pigment_titanium_white SOURCE("US 4908391 Table II, scattering of 0.12 rutile by volume. Color assumed") = {{0.9F, 0.9F, 0.88F}, 1.48E+6F};
+PRESET metal_pigment pigment_zinc_white SOURCE("fligt/revigo-spectra, CC0, oil film of 100 um") = {{0.836F, 0.85F, 0.796F}, 3.1E+5F};
+PRESET metal_pigment pigment_lead_white SOURCE("fligt/revigo-spectra, CC0, oil film of 100 um, per meter of paint") = {{0.931F, 0.928F, 0.871F}, 5.9E+4F};
+PRESET metal_pigment pigment_lime SOURCE("Assumed, no measurement found") = {{0.87F, 0.86F, 0.82F}, 9.0E+4F};
+PRESET metal_pigment pigment_yellow_ochre SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque color of French JCLES. Scattering assumed") = {{0.445F, 0.174F, 0.064F}, 2.0E+5F};
+PRESET metal_pigment pigment_iron_oxide_yellow SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque color of 920. Scattering assumed") = {{0.459F, 0.229F, 0.067F}, 2.0E+5F};
+PRESET metal_pigment pigment_iron_oxide_orange SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque color of 960. Scattering assumed") = {{0.34F, 0.119F, 0.065F}, 2.0E+5F};
+PRESET metal_pigment pigment_iron_oxide_red SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque color of 110 M. Scattering assumed") = {{0.233F, 0.064F, 0.054F}, 2.0E+5F};
+PRESET metal_pigment pigment_raw_umber SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque color of Cyprus raw. Scattering assumed") = {{0.115F, 0.06F, 0.05F}, 1.0E+5F};
+PRESET metal_pigment pigment_burnt_umber SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque color of Cyprus dark. Scattering assumed") = {{0.063F, 0.046F, 0.048F}, 1.0E+5F};
+PRESET metal_pigment pigment_chrome_oxide_green SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque color of DD. Scattering assumed") = {{0.139F, 0.151F, 0.089F}, 2.0E+5F};
+PRESET metal_pigment pigment_viridian SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque color. Scattering fligt/revigo-spectra, CC0, oil film of 100 um, per meter of paint") = {{0.035F, 0.127F, 0.105F}, 9.7E+3F};
+PRESET metal_pigment pigment_phthalo_green SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque color of dark bluish. Scattering assumed") = {{0.026F, 0.044F, 0.053F}, 3.0E+4F};
+PRESET metal_pigment pigment_phthalo_blue SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque color. Scattering assumed") = {{0.047F, 0.046F, 0.101F}, 3.0E+4F};
+PRESET metal_pigment pigment_cobalt_turquoise SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque color of light. Scattering assumed as cobalt blue") = {{0.0F, 0.258F, 0.38F}, 8.5E+4F};
+PRESET metal_pigment pigment_ultramarine SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque color of dark. Scattering fligt/revigo-spectra, CC0, oil film of 100 um") = {{0.061F, 0.031F, 0.377F}, 1.1E+4F};
+PRESET metal_pigment pigment_cadmium_orange SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque color of no. 1. Scattering assumed") = {{0.699F, 0.07F, 0.044F}, 2.0E+5F};
+PRESET metal_pigment pigment_ivory_black SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque color of genuine. Scattering from its ratio and absorption of bone black in fligt/revigo-spectra, CC0, oil film of 100 um") = {{0.051F, 0.044F, 0.052F}, 3.1E+5F};
+
 #if __STDC_HOSTED__ || defined(__METAL_VERSION__)
 
 // --- [CONDUCTORS]
@@ -144,27 +165,6 @@ PRESET metal_medium_coefficients medium_salt_powder SOURCE("Narasimhan 2006 thro
 PRESET metal_medium_coefficients medium_sugar_powder SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {12.638F, 31.051F, 50.124F}, .scattering = {0.22272F, 0.25513F, 0.271F}};
 PRESET metal_medium_coefficients medium_suisse_mocha_powder SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {17502.0F, 27004.0F, 35433.0F}, .scattering = {2797.9F, 3545.2F, 4336.5F}};
 PRESET metal_medium_coefficients medium_pacific_ocean_surface_water SOURCE("Narasimhan 2006 through pbrt-v4 src/pbrt/media.cpp") = {.absorption = {31.845F, 31.324F, 30.147F}, .scattering = {0.1764F, 0.32095F, 0.19617F}};
-
-// --- [PIGMENTS]
-
-PRESET metal_pigment pigment_titanium_white SOURCE("US 4908391 Table II, scattering of 0.12 rutile by volume. Color assumed") = {{0.9F, 0.9F, 0.88F}, 1.48E+6F};
-PRESET metal_pigment pigment_zinc_white SOURCE("fligt/revigo-spectra, CC0, oil film of 100 um") = {{0.836F, 0.85F, 0.796F}, 3.1E+5F};
-PRESET metal_pigment pigment_lead_white SOURCE("fligt/revigo-spectra, CC0, oil film of 100 um, per meter of paint") = {{0.931F, 0.928F, 0.871F}, 5.9E+4F};
-PRESET metal_pigment pigment_lime SOURCE("Assumed, no measurement found") = {{0.87F, 0.86F, 0.82F}, 9.0E+4F};
-PRESET metal_pigment pigment_yellow_ochre SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque color of French JCLES. Scattering assumed") = {{0.445F, 0.174F, 0.064F}, 2.0E+5F};
-PRESET metal_pigment pigment_iron_oxide_yellow SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque color of 920. Scattering assumed") = {{0.459F, 0.229F, 0.067F}, 2.0E+5F};
-PRESET metal_pigment pigment_iron_oxide_orange SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque color of 960. Scattering assumed") = {{0.34F, 0.119F, 0.065F}, 2.0E+5F};
-PRESET metal_pigment pigment_iron_oxide_red SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque color of 110 M. Scattering assumed") = {{0.233F, 0.064F, 0.054F}, 2.0E+5F};
-PRESET metal_pigment pigment_raw_umber SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque color of Cyprus raw. Scattering assumed") = {{0.115F, 0.06F, 0.05F}, 1.0E+5F};
-PRESET metal_pigment pigment_burnt_umber SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque color of Cyprus dark. Scattering assumed") = {{0.063F, 0.046F, 0.048F}, 1.0E+5F};
-PRESET metal_pigment pigment_chrome_oxide_green SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque color of DD. Scattering assumed") = {{0.139F, 0.151F, 0.089F}, 2.0E+5F};
-PRESET metal_pigment pigment_viridian SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque color. Scattering fligt/revigo-spectra, CC0, oil film of 100 um, per meter of paint") = {{0.035F, 0.127F, 0.105F}, 9.7E+3F};
-PRESET metal_pigment pigment_phthalo_green SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque color of dark bluish. Scattering assumed") = {{0.026F, 0.044F, 0.053F}, 3.0E+4F};
-PRESET metal_pigment pigment_phthalo_blue SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque color. Scattering assumed") = {{0.047F, 0.046F, 0.101F}, 3.0E+4F};
-PRESET metal_pigment pigment_cobalt_turquoise SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque color of light. Scattering assumed as cobalt blue") = {{0.0F, 0.258F, 0.38F}, 8.5E+4F};
-PRESET metal_pigment pigment_ultramarine SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque color of dark. Scattering fligt/revigo-spectra, CC0, oil film of 100 um") = {{0.061F, 0.031F, 0.377F}, 1.1E+4F};
-PRESET metal_pigment pigment_cadmium_orange SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque color of no. 1. Scattering assumed") = {{0.699F, 0.07F, 0.044F}, 2.0E+5F};
-PRESET metal_pigment pigment_ivory_black SOURCE("Deborah 2022 Hyperspectral Pigments, Zenodo 5592485, CC BY 4.0, opaque color of genuine. Scattering from its ratio and absorption of bone black in fligt/revigo-spectra, CC0, oil film of 100 um") = {{0.051F, 0.044F, 0.052F}, 3.1E+5F};
 
 // --- [ALBEDOS]
 

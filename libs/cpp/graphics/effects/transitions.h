@@ -214,11 +214,11 @@ typedef struct shader_prism_transition {
     shader_transition_light light;
     simd_float4 ground MEANING("Wall and floor behind the prisms, linear, clear at alpha 0");
     simd_float4 side MEANING("Color of the cut edges, linear");
-    simd_float2 count PARAMETER("1", 1.0F, 512.0F, "Prisms across and down");
+    simd_float2 count PARAMETER("1", 1.0F, 512.0F, "Prisms across and down, in rows that follow the angle");
     float angle PARAMETER("rad", -6.2831853F, 6.2831853F, "Heading each prism turns toward");
     float turn PARAMETER("rad", 0.1F, 3.1415927F, "Angle between the pictures: a quarter turn is a cube, a half turn a card");
     float perspective PARAMETER("1", 0.0F, 1.0F, "Short side of the frame over the distance of the eye");
-    float thickness PARAMETER("1", 0.0F, 0.5F, "Thickness of a card, in short sides");
+    float thickness PARAMETER("1", 0.0F, 0.5F, "Thickness of a card, in short sides, at most its width");
     float stagger PARAMETER("1", 0.0F, 0.95F, "Share of the transition the last prism waits");
     float lift PARAMETER("1", 0.0F, 1.0F, "Rise toward the eye halfway, in short sides");
     float recede PARAMETER("1", 0.0F, 4.0F, "Retreat from the eye halfway, in short sides");
@@ -309,7 +309,7 @@ typedef struct shader_shard {
     packed_float2 home MEANING("Middle on the pane, in short sides");
     float radius MEANING("Farthest corner from the middle, 0 for no shard");
     float release MEANING("Seconds until it comes loose");
-    float fall MEANING("Factor on gravity that brings it out of the frame in time");
+    float fall MEANING("Pull downward that brings it out of the frame in time, in short sides a second squared");
     uint32_t corners;
 } shader_shard;
 
@@ -328,7 +328,7 @@ typedef struct shader_sand_transition {
     float grain PARAMETER("px", 1.0F, 64.0F, "Width of a grain") USUAL(1.0F, 4.0F);
     float side PARAMETER("m", 0.01F, 100.0F, "Short side of the frame");
     float gravity PARAMETER("m/s2", -100.0F, 100.0F, "Pull downward");
-    float settling PARAMETER("m/s", 0.01F, 100.0F, "Speed at which air holds a grain. 0.5 for dust, 8 for coarse sand");
+    float settling PARAMETER("m/s", 0.01F, 100.0F, "Speed at which air holds a grain falling on Earth. 0.5 for dust, 8 for coarse sand");
     float variety PARAMETER("1", 0.0F, 1.0F, "Spread of that speed between grains");
     float turbulence PARAMETER("m", 0.0F, 10.0F, "Farthest eddies carry a grain aside in a second");
     float eddy PARAMETER("m", 0.001F, 10.0F, "Size of those eddies");

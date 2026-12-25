@@ -21,14 +21,14 @@ internal sealed record TensorImage(PixelExtent Extent, int Channels = 4) {
 internal abstract record GraphPass(Seq<TensorImage> Feeds, Seq<TensorImage> Targets) {
     protected GraphPass(PixelExtent extent) : this([new(extent)], [new(extent)]) { }
 
+    internal virtual long Operations => 1L << 2;
+
     internal abstract Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds);
 }
 
 internal sealed record Executable(
-    MPSGraphExecutable Compiled, (Seq<TensorImage> Shapes, Seq<int> Order) Feeds, (Seq<TensorImage> Shapes, Seq<int> Order) Targets) : IDisposable {
-    private const long OperationsPerTexel = 1L << 4;
-
-    internal long WorkUnits { get; } = OperationsPerTexel * (Feeds.Shapes + Targets.Shapes).Sum(static image => (long)image.Extent.Width * image.Extent.Height);
+    MPSGraphExecutable Compiled, long Operations, (Seq<TensorImage> Shapes, Seq<int> Order) Feeds, (Seq<TensorImage> Shapes, Seq<int> Order) Targets) : IDisposable {
+    internal long WorkUnits { get; } = Operations * (Feeds.Shapes + Targets.Shapes).Sum(static image => (long)image.Extent.Width * image.Extent.Height);
 
     internal Fin<(Seq<MPSImage> Feeds, Seq<MPSImage> Targets)> Bound(Seq<MPSImage> feeds, Seq<MPSImage> targets)
         => (Ordered(Feeds, feeds), Ordered(Targets, targets)).Apply(static (read, written) => (read, written)).As();
@@ -61,7 +61,7 @@ internal sealed class GraphCache(IMTLDevice device) : IDisposable {
         Seq<MPSGraphTensor> targets = pass.Build(graph, feeds).Strict();
         MPSGraphExecutable compiled = Compiled(graph, inputs, feeds, targets);
         return Try.lift(() => (Ordered(compiled.FeedTensors, feeds), Ordered(compiled.TargetTensors, targets))
-            .Apply((feedOrder, targetOrder) => new Executable(compiled, (inputs, feedOrder), (outputs, targetOrder))).As()
+            .Apply((feedOrder, targetOrder) => new Executable(compiled, pass.Operations, (inputs, feedOrder), (outputs, targetOrder))).As()
             .ToFin(Fault.Of(MetalReason.Refused, pass))).Run().MapFail(error => {
                 compiled.Dispose();
                 return error;

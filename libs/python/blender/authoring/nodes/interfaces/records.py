@@ -1,21 +1,24 @@
 """Controls of records and of tuples of records, read as sockets and set from values or expressions."""
 
 from collections.abc import Iterator, Mapping
-from enum import EnumType
+from enum import Enum
 from functools import partial
-from itertools import starmap
-from types import MemberDescriptorType
-from typing import get_args, get_origin, NamedTuple, Protocol, runtime_checkable
+from math import isclose
+from operator import getitem
+from types import GenericAlias, MemberDescriptorType
+from typing import Annotated, get_args, get_origin, Protocol, runtime_checkable, Self, Union
 
-from expression import Error, NOTHING, Ok, Option, option
+from expression import Error, Ok, Option, option
 from expression.extra.result import catch
 import msgspec.structs
+import numpy
 
 from rasm.datablocks.ids.marks import Key
+from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.graphs.content import Content
 from rasm.nodes.interfaces.menus import MenuItem
-from rasm.nodes.interfaces.ports import Socket, union_members
+from rasm.nodes.interfaces.ports import Fixed, Socket, value_types
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import words
 
@@ -27,18 +30,31 @@ class Socketed(Protocol):
     """Record stating the group sockets its fields take (a stock node's settings) in place of the sockets its field types give."""
 
     @property
-    def sockets(self) -> "tuple[Socket, ...]":
+    def sockets(self) -> tuple[Socket, ...]:
         """Group sockets keyed by field name."""
         ...
 
 
-class Part(NamedTuple):
-    """Named part of a record or tuple: a control with its socket, or a value holding parts of its own."""
+class Part(msgspec.Struct, frozen=True):
+    """Named value of a record, tuple or signature: a control with its socket, or a value holding parts of its own."""
 
     name: str
     value: object
     annotation: object
     socket: Option[Socket]
+
+    @classmethod
+    def of(cls, name: str, value: object, annotation: object, /) -> Self:
+        """Builds the part with the socket its type gives."""
+        return cls(name, value, annotation, Socket.of(name, annotation, value))
+
+    def controls(self, *path: object) -> Iterator[tuple[Key, "Part"]]:
+        """The part itself or every control within it, with its item key under a path."""
+        return iter(((item_key(*path, self.name), self),)) if self.socket.is_some() else controls(self.value, *path, self.name, annotation=self.annotation)
+
+    def bound(self, values: Mapping[Key, object], *path: object) -> object:
+        """Returns the value with every control `values` holds set to it."""
+        return values.get(item_key(*path, self.name), self.value) if self.socket.is_some() else bound(self.value, values, *path, self.name, annotation=self.annotation)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -62,50 +78,46 @@ def item_key(*parts: object) -> Key:
 def parts(held: object, annotation: object = None, /) -> tuple[Part, ...]:
     """Fields of a record in order, or members of a tuple, none for any other value.
 
-    A tuple of declared length (`tuple[Wave, Wave]`) names its members by position. In a
-    tuple of any length a record goes by its class, numbered from its second occurrence, so
-    a new stage renames no other.
+    Returns:
+        Fields by name, and members by position. A record in a tuple of any length goes by its
+        class, numbered from its second occurrence, so a stage added after others renames none.
     """
+    types = value_types(annotation)
+    fixed = tuple(entry for _, metadata in types for entry in metadata if entry is Fixed)
     match held:
-        case Content():
+        case Content() | IdName():
             return ()
+        case msgspec.Struct() if isinstance(held, Socketed) and not fixed:
+            sockets = {socket.key: socket for socket in held.sockets}
+            return tuple(Part(field.name, getattr(held, field.name), field.type, option.of_optional(sockets.get(field.name))) for field in msgspec.structs.fields(held))
         case msgspec.Struct():
-            declared = {socket.key: socket for socket in held.sockets} if isinstance(held, Socketed) else None
-            return tuple(
-                Part(field.name, value, field.type, Socket.of(field.name, field.type, value) if declared is None else option.of_optional(declared.get(field.name)))
-                for field in msgspec.structs.fields(held)
-                for value in (getattr(held, field.name),)
-            )
+            return tuple(Part.of(field.name, getattr(held, field.name), annotated(field.type, fixed)) for field in msgspec.structs.fields(held))
         case tuple():
-            lanes = next((get_args(kind) for kind, _ in union_members(annotation) if get_origin(kind) is tuple), ())
-            if len(lanes) == len(held) and Ellipsis not in lanes:
-                return tuple(Part(str(index), value, lane, Socket.of(str(index), lane, value)) for index, (value, lane) in enumerate(zip(held, lanes, strict=True), 1))
-            names = tuple(item_key(type(value)) for value in held)
-            return tuple(Part(f"{name}_{count}" if (count := names[:index].count(name)) > 1 else name, value, None, NOTHING) for index, (name, value) in enumerate(zip(names, held, strict=True), 1))
+            kind, metadata = next(((kind, metadata) for kind, metadata in types if get_origin(kind) is tuple), (tuple[object, ...], ()))
+            lanes, classes = get_args(kind), tuple(item_key(type(value)) for value in held)
+            listed = Ellipsis in lanes
+            shared = tuple(msgspec.Meta(description=entry.description, extra=entry.extra) if isinstance(entry, msgspec.Meta) else entry for entry in metadata)
+            members = tuple(Part.of(str(index), value, annotated(lane, shared)) for index, (value, lane) in enumerate(zip(held, lanes[:1] * len(held) if listed else lanes, strict=True), 1))
+            named = (name if (count := classes[:index].count(name)) == 1 else f"{name}_{count}" for index, name in enumerate(classes, 1))
+            return tuple(msgspec.structs.replace(part, name=name) if listed and part.socket.is_none() else part for part, name in zip(members, named, strict=True))
         case _:
             return ()
 
 
 def controls(held: object, /, *path: object, annotation: object = None) -> Iterator[tuple[Key, Part]]:
     """Every control at any depth with its item key under a path."""
-    for part in parts(held, annotation):
-        if part.socket.is_some():
-            yield item_key(*path, part.name), part
-        else:
-            yield from controls(part.value, *path, part.name, annotation=part.annotation)
+    return (row for part in parts(held, annotation) for row in part.controls(*path))
 
 
 def bound[T](held: T, values: Mapping[Key, object], /, *path: object, annotation: object = None) -> T:
     """Returns the same record or tuple with each control `values` holds set to it, whether a value or the expression that reads its socket."""
-    rows = tuple(
-        (part, values.get(item_key(*path, part.name), part.value) if part.socket.is_some() else bound(part.value, values, *path, part.name, annotation=part.annotation)) for part in parts(held, annotation)
-    )
-    changes = {part.name: value for part, value in rows if value is not part.value}
+    held_parts = parts(held, annotation)
+    changes = {part.name: value for part in held_parts if (value := part.bound(values, *path)) is not part.value}
     match held:
         case msgspec.Struct() if changes:
             return msgspec.structs.replace(held, **changes)
         case tuple() if changes:
-            return type(held)(value for _, value in rows)
+            return type(held)(changes.get(part.name, part.value) for part in held_parts)
         case _:
             return held
 
@@ -113,10 +125,20 @@ def bound[T](held: T, values: Mapping[Key, object], /, *path: object, annotation
 def decoded[T: msgspec.Struct](record: T, values: Mapping[Key, Value], /, *path: object) -> Outcome[T]:
     """Decodes a record from socket values by item key, every control without a value keeping the record's."""
 
-    def read(key: Key, part: Part) -> Outcome[tuple[Key, object]]:
-        choices = next((kind for kind, _ in union_members(part.annotation) if isinstance(kind, EnumType)), ())
-        value = MenuItem.member(choices, str(values[key])).map(lambda member: member.value).default_value(values[key])
-        return catch(msgspec.convert, exception=msgspec.ValidationError)(value, part.annotation).map_error(partial(Fault.of, Reason.INVALID, type(record), member=key)).map(lambda held: (key, held))
+    def read(key: Key, part: Part, socket: Socket) -> Outcome[tuple[Key, object]]:
+        held = values[key]
+        choices = (choice for kind, _ in value_types(part.annotation) if isinstance(kind, type) and issubclass(kind, Enum) for choice in kind)
+
+        def exact[V](lane: V) -> V | float:
+            """Gives back the limit a socket rounded to single precision."""
+            limits = (limit for limit in (socket.min_value, socket.max_value) if limit is not None)
+            return next((limit for limit in limits if isclose(limit, lane, rel_tol=float(numpy.finfo(numpy.float32).eps))), lane) if isinstance(lane, float) else lane
+
+        def converted() -> Outcome[object]:
+            value = tuple(map(exact, held)) if isinstance(held, tuple) else exact(held)
+            return catch(msgspec.convert, exception=msgspec.ValidationError)(value, value_form(part.annotation)).map_error(partial(Fault.of, Reason.INVALID, type(record), member=key))
+
+        return MenuItem.member(choices, str(held)).map(Ok[object]).default_with(converted).map(lambda value: (key, value))
 
     def rebuilt(rows: tuple[tuple[Key, object], ...]) -> Outcome[T]:
         try:
@@ -124,9 +146,24 @@ def decoded[T: msgspec.Struct](record: T, values: Mapping[Key, Value], /, *path:
         except (TypeError, ValueError) as error:
             return Error(Fault.of(Reason.INVALID, type(record), error))
 
-    return accumulated(starmap(read, ((key, part) for key, part in controls(record, *path) if key in values))).bind(rebuilt) if values else Ok(record)
+    return accumulated(read(key, part, socket) for key, part in controls(record, *path) if key in values for socket in part.socket.to_list()).bind(rebuilt) if values else Ok(record)
+
+
+def value_form(annotation: object, /) -> object:
+    """Type of the values a control takes, without the types that only connect to it."""
+    forms = tuple(
+        annotated(GenericAlias(tuple, tuple(lane if lane is Ellipsis else value_form(lane) for lane in get_args(kind))) if get_origin(kind) is tuple else kind, metadata)
+        for kind, metadata in value_types(annotation)
+        if kind is IdName or not (isinstance(kind, type) and issubclass(kind, msgspec.Struct))
+    )
+    return getitem(Union, forms) if forms else object
+
+
+def annotated(kind: object, metadata: tuple[object, ...], /) -> object:
+    """Type under metadata, innermost first."""
+    return getitem(Annotated, (kind, *metadata)) if metadata else kind
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["bound", "decoded", "item_key"]
+__all__ = ["bound", "controls", "decoded", "item_key"]

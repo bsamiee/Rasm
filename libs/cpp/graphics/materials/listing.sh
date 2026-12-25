@@ -15,7 +15,7 @@ filter=(jq -L "$folder")
 # --- [DECLARATIONS] ---------------------------------------------------------------------
 
 for source in "$@"; do printf '#include "%s"\n' "$(realpath "$source")"; done >"$work/stages.h"
-"${compiler[@]}" -ffreestanding -fsyntax-only -Xclang -ast-dump=json "$work/stages.h" >"$work/declarations.json"
+"${compiler[@]}" -nostdlibinc -fsyntax-only -Xclang -ast-dump=json "$work/stages.h" >"$work/declarations.json"
 
 # --- [OUTPUT] ---------------------------------------------------------------------------
 

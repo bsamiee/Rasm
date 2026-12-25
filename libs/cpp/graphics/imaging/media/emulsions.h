@@ -93,7 +93,7 @@ typedef struct Film_tables {
     float adaptation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the lamp's color the eye takes for white");
     float projection PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Light of the projector over the one that shows clear film as white, in stops");
     float flare PARAMETER(parameter_unit_one, 0.0F, 0.1F, "Stray light on the screen as a share of white") USUAL(0.0F, 0.01F);
-    float lens PARAMETER(parameter_unit_micrometer, 0.0F, 100.0F, "Deviation of the spot the projector or scanner lens draws on the film") USUAL(2.0F, 12.0F);
+    float lens PARAMETER(parameter_unit_micrometer, 0.0F, 100.0F, "Deviation of the core of the spot the projector or scanner lens draws on the film") USUAL(2.0F, 12.0F);
     metal_working_gamut working MEANING("Primaries of the picture");
 } Film_tables;
 
@@ -128,16 +128,18 @@ static_assert(sizeof(Film_format) == 8U && sizeof(Film_spread) == 16U && sizeof(
 // --- [SPREAD]
 
 template <typename Read>
-static inline auto spread_light(const Read read, const float3 deviation) -> float3 {
+static inline auto spread_light(const Read read, const float3 deviation, const float foot = 0.0F) -> float3 {
+    constexpr float foot_width = 2.3F;
     constexpr float extent = 3.0F;
     constexpr uint most = 64U;
     constexpr float texel_variance = 1.0F / 12.0F;
     const float3 falloff = -0.5F / (deviation * deviation + texel_variance);
-    const float reach = metal::ceil(extent * metal::max3(deviation.x, deviation.y, deviation.z));
+    const float3 wider = -0.5F / (foot_width * foot_width * deviation * deviation + texel_variance);
+    const float reach = metal::ceil(extent * (foot > 0.0F ? foot_width : 1.0F) * metal::max3(deviation.x, deviation.y, deviation.z));
     const float stride = metal::max(metal::ceil(reach / float(most)), 1.0F);
     const metal::float2x3 held = fold(Steps<most>(reach / stride), metal::float2x3(read(0), float3(1.0F)), [&](const uint tap, const metal::float2x3 sum) {
         const float apart = stride * float(tap + 1U);
-        const float3 weight = metal::select(float3(0.0F), metal::exp(falloff * apart * apart), deviation > 0.0F);
+        const float3 weight = metal::select(float3(0.0F), metal::mix(metal::exp(falloff * apart * apart), metal::exp(wider * apart * apart), foot), deviation > 0.0F);
         return sum + metal::float2x3(weight * (read(int(apart)) + read(-int(apart))), 2.0F * weight);
     });
     return held[0] / held[1];
@@ -180,6 +182,11 @@ struct Film_curve {
     }
 
     auto used() const -> float3 { return float3(term<&Film_characteristic::contrast>() > 0.0F); }
+
+    auto depths() const -> float3 {
+        const float3 states = used();
+        return layered([&](const int channel) { return stock->layers[states[channel] > 0.0F ? channel : 0].depth; });
+    }
 
     auto mean(const float3 dye) const -> float3 { return metal::dot(dye, used()) / metal::max(metal::dot(used(), float3(1.0F)), 1.0F); }
 
@@ -323,7 +330,7 @@ struct Film_table {
         return {matrix(stage, film_stage_entry_crystals), entry(stage, film_stage_entry_ceiling).xyz, entry(stage, film_stage_entry_fog).xyz, law.y, law.x};
     }
 
-    auto deviation(const film_stage_code stage, const film_spread_code cause) const -> float3 { return entry(stage, film_stage_entry_spread + uint(cause)).xyz; }
+    auto spread(const film_stage_code stage, const film_spread_code cause) const -> float4 { return entry(stage, film_stage_entry_spread + uint(cause)); }
 
     auto returned(const film_stage_code stage) const -> float3 { return entry(stage, film_stage_entry_halation).xyz; }
 

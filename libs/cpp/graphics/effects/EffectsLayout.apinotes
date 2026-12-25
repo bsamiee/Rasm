@@ -317,6 +317,8 @@ Tags:
           - { Name: head_opacity, SwiftName: headOpacity }
           - { Name: trail_falloff, SwiftName: trailFalloff }
           - { Name: edge_softness, SwiftName: edgeSoftness }
+    - { Name: shader_weather_frame, SwiftName: WeatherFrameRecord }
+    - { Name: shader_weather_plane, SwiftName: WeatherPlaneRecord }
 
     # --- [GROUND_COVER]
 
@@ -324,6 +326,7 @@ Tags:
       SwiftName: GroundCoverSpeciesRecord
       Fields:
           - { Name: half_width, SwiftName: halfWidth }
+          - { Name: tint_spread, SwiftName: tintSpread }
           - { Name: cumulative_weight, SwiftName: cumulativeWeight }
     - Name: shader_ground_cover
       SwiftName: GroundCoverRecord
@@ -448,7 +451,7 @@ Tags:
 
     - { Name: shader_picture_fit, SwiftName: PictureFit, EnumKind: CFClosedEnum }
     - { Name: shader_picture_edge, SwiftName: PictureEdge, EnumKind: CFClosedEnum }
-    - { Name: shader_transition_limit, SwiftName: TransitionLimit, EnumKind: CFOpenEnum }
+    - { Name: shader_transition_limit, SwiftName: TransitionLimit, EnumKind: CFEnum }
     - { Name: shader_transition_frame, SwiftName: TransitionFrame }
     - { Name: shader_transition_light, SwiftName: TransitionLight }
     - Name: shader_order
@@ -488,10 +491,6 @@ Tags:
 
     - { Name: shader_image_pairing, SwiftName: ImagePairing, EnumKind: CFClosedEnum }
     - { Name: shader_particle_emitter, SwiftName: ParticleEmitter, EnumKind: CFClosedEnum }
-    - Name: shader_key_step
-      SwiftName: KeySortStepRecord
-      Fields:
-          - { Name: direction_mask, SwiftName: directionMask }
     - Name: shader_particle_uniforms
       SwiftName: ParticleUniforms
       Fields:
@@ -579,11 +578,27 @@ Tags:
           - { Name: mean_square, SwiftName: meanSquare }
           - { Name: finite_count, SwiftName: finiteCount }
           - { Name: sample_count, SwiftName: sampleCount }
-    - { Name: shader_series_style, SwiftName: SeriesStyleRecord }
-    - { Name: shader_waveform_style, SwiftName: WaveformStyleRecord }
+    - Name: shader_series_style
+      SwiftName: SeriesStyleRecord
+      Fields:
+          - { Name: fill_opacity, SwiftName: fillOpacity }
+    - Name: shader_waveform_style
+      SwiftName: WaveformStyleRecord
+      Fields:
+          - { Name: rms_contrast, SwiftName: rmsContrast }
+    - { Name: shader_plot_region, SwiftName: PlotRegionRecord }
+    - Name: shader_density_grid
+      SwiftName: DensityGridRecord
+      Fields:
+          - { Name: cell_size, SwiftName: cellSize }
     - { Name: shader_density_style, SwiftName: DensityStyleRecord }
     - { Name: shader_scatter_mark, SwiftName: ScatterMarkRecord }
-    - { Name: shader_scatter_style, SwiftName: ScatterStyleRecord }
+    - Name: shader_scatter_style
+      SwiftName: ScatterStyleRecord
+      Fields:
+          - { Name: outline_width, SwiftName: outlineWidth }
+    - { Name: shader_treemap_node, SwiftName: TreemapNodeRecord }
+    - { Name: shader_treemap_style, SwiftName: TreemapStyleRecord }
     - { Name: shader_image_comparison, SwiftName: ImageComparisonRecord }
     - Name: shader_heat_cells
       SwiftName: HeatCellsRecord
@@ -593,29 +608,106 @@ Tags:
           - { Name: hatch_angle, SwiftName: hatchAngle }
           - { Name: hatch_width, SwiftName: hatchWidth }
           - { Name: hatch_phase, SwiftName: hatchPhase }
+    - { Name: shader_terrain_light, SwiftName: TerrainLightRecord }
+    - { Name: shader_hillshade, SwiftName: HillshadeRecord }
+    - { Name: shader_convolution_field, SwiftName: ConvolutionFieldRecord }
     - { Name: shader_line_convolution, SwiftName: LineConvolutionRecord }
-    - Name: shader_glyph_neon_response
-      SwiftName: GlyphNeonResponseRecord
+    - { Name: shader_spectrogram_column, SwiftName: SpectrogramColumnRecord }
+    - Name: shader_spectrogram
+      SwiftName: SpectrogramRecord
       Fields:
+          - { Name: first_bin, SwiftName: firstBin }
+          - { Name: last_bin, SwiftName: lastBin }
+    - { Name: shader_glyph_curve, SwiftName: GlyphCurveRecord }
+    - Name: shader_glyph_instance
+      SwiftName: GlyphInstanceRecord
+      Fields:
+          - { Name: first_texel, SwiftName: firstTexel }
+    - { Name: shader_glyph_drawing, SwiftName: GlyphDrawingRecord }
+    - { Name: shader_glyph_atlas, SwiftName: GlyphAtlasRecord }
+    - { Name: shader_glyph_placement, SwiftName: GlyphPlacementRecord }
+    - { Name: shader_glyph_tile, SwiftName: GlyphTileRecord }
+    - { Name: shader_glyph_halo, SwiftName: GlyphHaloRecord }
+    - Name: shader_glyph_solid
+      SwiftName: GlyphSolidRecord
+      Fields:
+          - { Name: shadow_offset, SwiftName: shadowOffset }
+          - { Name: outline_width, SwiftName: outlineWidth }
+          - { Name: shadow_feather, SwiftName: shadowFeather }
+    - Name: shader_glyph_neon
+      SwiftName: GlyphNeonRecord
+      Fields:
+          - { Name: wall_offset, SwiftName: wallOffset }
+          - { Name: bloom_halo, SwiftName: bloomHalo }
+          - { Name: wall_halo, SwiftName: wallHalo }
+          - { Name: core_share, SwiftName: coreShare }
           - { Name: core_gain, SwiftName: coreGain }
           - { Name: gas_gain, SwiftName: gasGain }
-          - { Name: bloom_gain, SwiftName: bloomGain }
-          - { Name: bloom_at_break, SwiftName: bloomAtBreak }
           - { Name: gas_falloff, SwiftName: gasFalloff }
           - { Name: gas_opacity, SwiftName: gasOpacity }
+          - { Name: bloom_gain, SwiftName: bloomGain }
+          - { Name: bloom_at_break, SwiftName: bloomAtBreak }
+          - { Name: wall_light, SwiftName: wallLight }
           - { Name: luminous_opacity, SwiftName: luminousOpacity }
-          - { Name: halo_shoulder, SwiftName: haloShoulder }
-    - Name: shader_glyph_ink_response
-      SwiftName: GlyphInkResponseRecord
+    - Name: shader_glyph_ink
+      SwiftName: GlyphInkRecord
       Fields:
+          - { Name: fiber_stretch, SwiftName: fiberStretch }
+          - { Name: fiber_scale, SwiftName: fiberScale }
+          - { Name: stroke_width, SwiftName: strokeWidth }
+          - { Name: bleed_share, SwiftName: bleedShare }
+          - { Name: paper_height, SwiftName: paperHeight }
           - { Name: settled_deposit, SwiftName: settledDeposit }
           - { Name: paper_grain, SwiftName: paperGrain }
           - { Name: center_depletion, SwiftName: centerDepletion }
-          - { Name: bleed_share, SwiftName: bleedShare }
-    - { Name: shader_glyph_style, SwiftName: GlyphStyleRecord }
-    - { Name: shader_dry_media, SwiftName: DryMediaRecord }
+    - { Name: shader_tube_break, SwiftName: TubeBreakRecord }
+    - { Name: shader_reveal_line, SwiftName: RevealLineRecord }
+    - { Name: shader_reveal_slot, SwiftName: RevealSlotRecord }
+    - { Name: shader_glyph_reveal, SwiftName: GlyphRevealRecord }
+    - { Name: shader_group_reveal, SwiftName: GroupRevealRecord }
+    - Name: shader_radial_gauge
+      SwiftName: RadialGaugeRecord
+      Fields:
+          - { Name: start_cap, SwiftName: startCap }
+          - { Name: end_cap, SwiftName: endCap }
+          - { Name: inner_radius, SwiftName: innerRadius }
+          - { Name: track_opacity, SwiftName: trackOpacity }
+          - { Name: glow_radius, SwiftName: glowRadius }
+          - { Name: glow_opacity, SwiftName: glowOpacity }
+          - { Name: glow_falloff, SwiftName: glowFalloff }
+          - { Name: tick_length, SwiftName: tickLength }
+          - { Name: tick_width, SwiftName: tickWidth }
+    - Name: shader_dry_media
+      SwiftName: DryMediaRecord
+      Fields:
+          - { Name: page_origin, SwiftName: pageOrigin }
+          - { Name: grain_size, SwiftName: grainSize }
+          - { Name: pressure_curve, SwiftName: pressureCurve }
+          - { Name: tilt_response, SwiftName: tiltResponse }
+          - { Name: coarse_grain, SwiftName: coarseGrain }
+          - { Name: grain_ratio, SwiftName: grainRatio }
+          - { Name: tooth_grain, SwiftName: toothGrain }
+    - { Name: shader_dry_substrate, SwiftName: DrySubstrateRecord }
+    - { Name: shader_stroke_vertex, SwiftName: StrokeVertexRecord }
+    - Name: shader_stroke_piece
+      SwiftName: StrokePieceRecord
+      Fields:
+          - { Name: vertex_index, SwiftName: vertexIndex }
+    - Name: shader_stroke_track
+      SwiftName: StrokeTrackRecord
+      Fields:
+          - { Name: pulse_length, SwiftName: pulseLength }
+          - { Name: pulse_phase, SwiftName: pulsePhase }
+          - { Name: pulse_feather, SwiftName: pulseFeather }
+          - { Name: arrow_apex, SwiftName: arrowApex }
+          - { Name: pressure_radius, SwiftName: pressureRadius }
     - { Name: shader_flow_emission, SwiftName: FlowEmissionRecord }
     - { Name: shader_flow_particle, SwiftName: FlowParticleRecord }
+    - { Name: shader_flow_step, SwiftName: FlowStepRecord }
+    - Name: shader_trail_style
+      SwiftName: TrailStyleRecord
+      Fields:
+          - { Name: age_falloff, SwiftName: ageFalloff }
 
     # --- [SIMULATION]
 
@@ -673,28 +765,23 @@ Enumerators:
     - { Name: shader_rib_profile_flat, SwiftName: block }
     - { Name: shader_liquid_mass_units, SwiftName: liquidMassUnits }
 
-    # --- [BLUR]
 
-
-    # --- [WARPING]
-
-    - { Name: shader_sort_line_limit, SwiftName: PixelSortRecord.maximumLineLength }
 
     # --- [COLOR]
 
     - { Name: shader_cdl_space_agx_log, SwiftName: agxLog }
     - { Name: shader_tone_curve_pbr_neutral, SwiftName: pbrNeutral }
 
-    # --- [MATERIALS]
-
 
     # --- [ATMOSPHERE]
 
     - { Name: shader_weather_maximum_layers, SwiftName: WeatherRecord.maximumLayers }
+    - { Name: shader_weather_maximum_planes, SwiftName: WeatherRecord.maximumPlanes }
 
     # --- [GROUND_COVER]
 
-    - { Name: shader_ground_cover_capacity, SwiftName: GroundCoverRecord.bladeCapacity }
+    - { Name: shader_ground_cover_capacity, SwiftName: GroundCoverRecord.groupCapacity }
+    - { Name: shader_ground_cover_most_patches, SwiftName: GroundCoverRecord.mostPatches }
 
     # --- [OCEAN]
 
@@ -707,9 +794,6 @@ Enumerators:
 
     - { Name: shader_ink_plate_capacity, SwiftName: SpotInkRecord.plateCapacity }
 
-    # --- [PARTICLES]
-
-    - { Name: shader_key_block_stages, SwiftName: KeySortStepRecord.blockStages }
 
     # --- [VISUALIZATION]
 

@@ -38,8 +38,8 @@
     metal::texture3d<float, metal::access::read> current [[texture(2)]],
     metal::texture3d<float> mean [[texture(3)]],
     metal::texture3d<float> state [[texture(4)]],
-    constant Froxel_history& settings [[buffer(0)]],
-    const uint3 id [[thread_position_in_grid]]) {
+    constant Froxel_history& settings [[buffer(0)]]) {
+    const uint3 id = grid_index();
     constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const float3 size(current.get_width(), current.get_height(), current.get_depth());

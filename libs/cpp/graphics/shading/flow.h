@@ -161,8 +161,7 @@ struct Moving_picture {
             const float4 candidate = maximum.read(place);
             const float2 moved = bounded(candidate.xy);
             const float2 low = float2(place * tile);
-            const float2 beyond = metal::abs(at - metal::clamp(at, low, low + float(tile)));
-            const bool crosses = metal::all(beyond <= metal::abs(moved) * span + 1.0F);
+            const bool crosses = metal::all(metal::abs(at - metal::clamp(at, low, low + float(tile))) <= metal::abs(moved) * span + 1.0F);
             return candidate.w > 0.0F && crosses && metal::length_squared(moved - own) > metal::length_squared(held - own) && nearer(center, candidate.z) <= 0 ? moved : held;
         });
     }

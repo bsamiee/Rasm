@@ -154,9 +154,10 @@ inline auto mean_color(const float4 stored) -> float4 { return stored.a > 0.0F ?
             float3 edge;
         };
 
-        const Tile hit = at_rank({float4(point, 0.0F, 0.0F), cells.dimensions}, step, [&](const auto place) {
+        const Tile hit = placed(float4(point, 0.0F, 0.0F), cells.dimensions, step, [&](const auto place) {
             const auto stray = gradient_noise(branch(field, 0U)).vector(cells.distortion);
-            const auto at = (cells.distortion != 0.0F ? place.moved(place.at + stray(place)) : place).branched(field);
+            const auto strayed = cells.distortion != 0.0F ? place.moved(place.at + stray(place)) : place;
+            const auto at = strayed.branched(field);
             const auto found = Cells<>{{euclidean ? 2.0F : voronoi.exponent}, voronoi.randomness, 0.0F}(at);
             const auto border = [&] {
                 const auto wall = found.lifted(found.nearest_wall().gap);
@@ -164,7 +165,7 @@ inline auto mean_color(const float4 stored) -> float4 { return stored.a > 0.0F ?
                 const float slope = metal::length(gradient);
                 return slope > 0.0F ? float3(wall.value, -gradient) / slope : interior;
             };
-            const auto site = [&] { return voronoi_sample({lanes_of<4, float>([&](const int axis) { return axis < cells.dimensions ? at.at[axis % decltype(at)::lanes].value : 0.0F; }), cells.dimensions}, cells.octaves, voronoi, field, step).site.xy; };
+            const auto site = [&] { return voronoi_sample(strayed, cells.octaves, voronoi, field).site.xy; };
             const auto local = at.at.value() + found.first.from;
             return Tile{int2(found.first.cell[0], found.first.cell[1]), plain ? float2(local[0], local[1]) : site(), reach > 0.0F ? border() : interior};
         });

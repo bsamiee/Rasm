@@ -51,7 +51,7 @@ internal static class QuantizationKernels {
             ThresholdMap.Rounding => default,
             ThresholdMap.WhiteNoise or ThresholdMap.BlueNoise => new() { period = period },
             ThresholdMap.Ordered ordered => new() { period = period, thresholds = bind(Texels(ordered, ordered.Thresholds)) },
-            ThresholdMap.Mask mask => new() { period = period, thresholds = bind(mask.Values), frames = (uint)mask.Frames },
+            ThresholdMap.Mask mask => new() { period = period, thresholds = bind(mask.Values), frames = (uint)mask.Noise.Frames },
         };
 
     private static Fin<PixelTable> Texels(object pattern, ReadOnlyMemory2D<float> samples)

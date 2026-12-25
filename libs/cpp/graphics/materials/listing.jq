@@ -1,12 +1,13 @@
 include "declarations";
 
 records as $records
+| roles as $roles
 | enumerations as $enumerations
 | presets as $presets
 | scalars as $scalars
 | def measured: {measured: .};
 def cases: [.[] | .name | {name: ., value: measured}];
-def limits: annotations(4) as $limits
+def limits: (annotations(5) // annotations(4)) as $limits
     | {meaning: (if $limits == null then annotations(1) as $words | if $words == null then "" else $words[0] | literal end else $limits[3] | literal end)}
         + (if $limits == null then {unit: 0, code: "1"} else {unit: ($limits[0] | constant), code: ("parameter_unit_code(\($limits[0] | constant))" | measured), least: ($limits[1] | constant), most: ($limits[2] | constant)} end)
     | with_entries(select(.value != null));
@@ -17,17 +18,26 @@ def controls($type; $path): ($records[$type] // error("no record \($type) for \(
     | if .name == "reserved" then empty
       elif $scalars[$held.name] == null and $enumerations[$held.name] == null then controls($held.name; "\($place).")
       else ($scalars[$held.name] // ["uint32", 1]) as $scalar | annotations(2) as $usual
-          | {path: $place, scalar: $scalar[0], lanes: $scalar[1], cases: ($enumerations[$held.name] // [] | cases)} + limits
+          | {path: $place, scalar: $scalar[0], lanes: $scalar[1], cases: ($enumerations[$held.name] // [] | cases), color: (annotations(5) != null)} + limits
               + (if $usual == null then {} else {usual_least: ($usual[0] | constant), usual_most: ($usual[1] | constant)} | with_entries(select(.value != null)) end)
       end;
+def members($type; $path): $records[$type][]
+    | held as $held
+    | select($records[$held.name] != null and $scalars[$held.name] == null)
+    | "\($path)\(.name)\(if $held.count == null then "" else range($held.count | tonumber) | "[\(.)]" end)" as $place
+    | {path: $place, part: $held.name}, members($held.name; "\($place).");
 def lanes_of($place): . as $scalar | {float32: "float", uint32: "uint32_t", int32: "int32_t", uint16: "uint16_t", uint8: "uint8_t"}[$scalar.scalar] as $type | [range($scalar.lanes) | "((const \($type)*)&\($place))[\(.)]" | measured];
-{
-    stages: [declared("TypedefDecl")[].name | capture("^material_(?<form>formed|joined)_(?<name>\\w+)$") | .name as $name | [controls($name; "")] as $controls | {
-        name: $name,
-        surfaces: (if .form == "joined" then 2 else 1 end),
-        parameters: $controls,
-        presets: [$presets[] | select(.type == $name) | .name as $preset | {name: ($preset | ltrimstr("\($name)_")), values: ($controls | map(. as $control | {key: .path, value: ($control | lanes_of("\($preset).\($control.path)"))}) | from_entries)}]
-    }],
+def described: . as $name | [controls($name; "")] as $controls | {
+    name: $name,
+    parameters: $controls,
+    parts: [members($name; "")],
+    presets: [$presets[] | select(.type == $name) | .name as $preset | {name: ($preset | ltrimstr("\($name)_") | ltrimstr("material_")), values: ($controls | map(. as $control | {key: .path, value: ($control | lanes_of("\($preset).\($control.path)"))}) | from_entries)}]
+};
+[declared("TypedefDecl")[].name | capture("^material_(?<form>formed|joined)_(?<name>\\w+)$")] as $published
+| [$published[] | .form as $form | .name | ($roles[.] // error("\(.) states no ROLE")) as $role | described + {surfaces: (if $form == "joined" then 2 else 1 end), role: ($role[0] | constant | $enumerations.material_role[.].name | ltrimstr("material_role_")), width: ($role[1] | constant)}] as $stages
+| {
+    stages: $stages,
+    parts: ([$stages[].parts[].part] | unique | map(select(. as $part | any($published[]; .name == $part) | not) | described)),
     channels: [$enumerations.material_property // [] | .[] | (.name | ltrimstr("material_property_")) as $name | annotations(2) as $channel | annotations(3) as $exchange
         | ($exchange // [] | .[1:] | map(literal) | map(select(. != ""))) as $inputs
         | {name: $name, property: (.name | measured), derived: ("\(.name) * sizeof(float) >= sizeof(material_texel)" | measured), source: ($channel[0] | constant), lanes: ($channel[1] | constant), color: ($exchange != null and ($exchange[0] | constant) == 1), inputs: $inputs, exchange: ($inputs[0] // $name)} + limits

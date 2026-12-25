@@ -19,9 +19,7 @@ internal closed record Work {
     public sealed record Cached(IMTLTexture Texture) : Work;
     public sealed record FusedChain(PixelPass Source, Seq<KernelDispatch> Steps) : Work;
     public sealed record Layers(PixelPass Backdrop, Seq<(KernelDispatch Blend, PixelPass Layer)> Drawn) : Work;
-    public sealed record Kernel(KernelDispatch Dispatch, Seq<PixelPass> Textures = default, Seq<PixelTable> Tables = default, Option<PixelExtent> Extent = default) : Work {
-        internal Option<(PixelExtent Extent, Option<(Seq<KernelDispatch> Into, Seq<KernelDispatch> Back)> Resampling)> Coded { get; init; }
-    }
+    public sealed record Kernel(KernelDispatch Dispatch, Seq<PixelPass> Textures = default, Seq<PixelTable> Tables = default, Option<PixelExtent> Extent = default) : Work;
 
     public sealed record Render(
         Func<StructuralHash, Fin<(XxHash128 Digest, Seq<UInt128> Edges)>> Digest,

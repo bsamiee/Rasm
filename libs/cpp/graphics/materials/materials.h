@@ -6,6 +6,7 @@
 #include "../scheduling/pace.h"
 #include "../shading/parameter.h"
 #include "program.h"
+#include "stage.h"
 #include "texel.h"
 
 #ifdef __cplusplus
@@ -54,12 +55,21 @@ typedef struct material_parameter {
     float usual_most;
     const material_case* cases;
     size_t case_count;
+    uint32_t color MEANING("1 where the first 3 lanes are a color in linear Rec.709");
+    uint32_t reserved;
 } material_parameter;
 
 typedef struct material_preset {
     const char* name;
     const void* record;
 } material_preset;
+
+typedef struct material_member {
+    const char* path MEANING("Place inside the record");
+    const char* part MEANING("Name of the record that sits there");
+    uint32_t offset;
+    uint32_t reserved;
+} material_member;
 
 typedef struct material_stage {
     const char* name;
@@ -68,7 +78,11 @@ typedef struct material_stage {
     size_t parameter_count;
     const material_preset* presets;
     size_t preset_count;
-    uint32_t surfaces;
+    const material_member* members MEANING("Records this one is made of, at any depth");
+    size_t member_count;
+    material_role role;
+    uint32_t surfaces MEANING("Surfaces it takes, 0 for a part");
+    float width MEANING("Meters a picture spans to show it, 0 for a part");
     uint32_t reserved;
 } material_stage;
 
@@ -95,7 +109,7 @@ typedef struct material_shaders {
 } material_shaders;
 
 typedef struct material_usage {
-    double longest MEANING("Seconds of the longest command");
+    double longest MEANING("Seconds of the longest command since the library opened");
     double seconds MEANING("Seconds of all commands");
     uint64_t peak MEANING("Bytes the largest command kept resident");
 } material_usage;
@@ -187,9 +201,11 @@ typedef struct material_bake {
 
 [[gnu::nothrow]] size_t material_library_stages_read(const material_library* library, const material_stage* _Nullable* _Nonnull stages);
 
+[[gnu::nothrow]] MEANING("Records stages are made of, with the presets of each") size_t material_library_parts_read(const material_library* library, const material_stage* _Nullable* _Nonnull parts);
+
 [[gnu::nothrow]] size_t material_library_channels_read(const material_library* library, const material_channel* _Nullable* _Nonnull channels);
 
-[[gnu::nothrow]] MEANING("Usage since the call before, which starts the next count") material_usage material_library_usage_take(material_library* library);
+[[gnu::nothrow]] material_usage material_library_usage_read(const material_library* library);
 
 [[gnu::nothrow]] void material_library_destroy(material_library* _Nullable library);
 

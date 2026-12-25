@@ -22,7 +22,12 @@ namespace Rasm.Metal.Commands;
 internal sealed class CommandStream : MPSCommandBuffer {
     private enum Submission { Open, Submitted, Abandoned }
 
-    private const long WatchdogBudget = 1L << 30;
+    private const double UnitsPerSecond = 6e10;
+    private const long ParallelGroups = 1L << 5;
+
+    internal const long WatchdogBudget = 1L << 30;
+    internal const long GroupBudget = WatchdogBudget >> 6;
+    private const long CoreBudget = WatchdogBudget >> 3;
 
     private static readonly ConditionalWeakTable<IMTLCommandBuffer, TaskCompletionSource<Fin<Unit>>> s_submissions = [];
 
@@ -348,12 +353,12 @@ internal sealed class CommandStream : MPSCommandBuffer {
     }
 
     internal Fin<Seq<MTLRegion>> Regions(string operation, nuint width, nuint height, long workUnits, MTLSize group) {
-        long most = WatchdogBudget / long.Max(workUnits, 1L);
-        long texels = long.Min(most, _queue.UnitsPerSlice(operation, _pace) / long.Max(workUnits, 1L));
+        long units = long.Max(workUnits, 1L);
+        long texels = long.Min(WatchdogBudget / units, long.Max(_queue.UnitsPerSlice(operation, _pace) / units, ParallelGroups * group.Width * group.Height));
         nint minimumRows = nint.Min((nint)height, group.Height);
         nint wide = AlignedLength((nint)width, (nint)(texels / minimumRows), group.Width);
         nint tall = AlignedLength((nint)height, (nint)(texels / wide), group.Height);
-        return most < (long)nint.Min((nint)width, group.Width) * minimumRows
+        return CoreBudget / units < (long)nint.Min((nint)width, group.Width) * minimumRows
             ? Fault.Of(MetalReason.Timeout, (workUnits, group.Width, group.Height))
             : toSeq(Range(0, (int)(((nint)height + tall - 1) / tall))).Bind(row => toSeq(Range(0, (int)(((nint)width + wide - 1) / wide))).Map(column =>
                 MTLRegion.Create2D(column * wide, row * tall, nint.Min(wide, (nint)width - column * wide), nint.Min(tall, (nint)height - row * tall))));
@@ -361,6 +366,12 @@ internal sealed class CommandStream : MPSCommandBuffer {
         static nint AlignedLength(nint extent, nint available, nint alignment)
             => available >= extent ? extent : nint.Max(alignment, available / alignment * alignment);
     }
+
+    internal static Fin<Seq<MTLRegion>> Whole(nuint width, nuint height, long workUnits)
+        => Bounded((Int128)width * height * workUnits, (width, height, workUnits)).Map(_ => Seq(MTLRegion.Create2D(0, 0, (nint)width, (nint)height)));
+
+    internal static Fin<Unit> Bounded(Int128 workUnits, object subject)
+        => Fault.Unless(workUnits <= (Int128)(GpuPace.Longest.TotalSeconds * UnitsPerSecond), MetalReason.Timeout, subject);
 
     internal IO<Unit> Joined()
         => _segments.Count is 0 && _completions.Count is 0 ? IO.pure(unit)

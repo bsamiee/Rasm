@@ -1,6 +1,5 @@
 """Applies captured RNA values in native order, reporting writes by path."""
 
-from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping
 import copy
 from functools import partial
@@ -20,7 +19,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import LEADING, sequenced
 from rasm.datablocks.snapshots.capture import MAX_DEPTH
 from rasm.records.faults import accumulated, Fault, Faults, Outcome, Reason
-from rasm.records.trees import Owner, Tree
+from rasm.records.trees import gathered, Owner, Tree
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -70,6 +69,10 @@ class Applied(msgspec.Struct, frozen=True, kw_only=True):
         """Classifies one member write as written, unchanged, or refused, each fault naming the member by its full path."""
         return answer.map(lambda prior: cls(written=(path,)) if prior.is_some() else cls(unchanged=(path,))).default_with(lambda faults: cls.refused(at_path(path, faults)))
 
+    def required(self, subject: object) -> Outcome[None]:
+        """Returns the outcome with a fault for every path the subject lacks."""
+        return accumulated((self.outcome, *(Error(Fault.of(Reason.ABSENT, subject, member=rna(path))) for path in self.skipped))).map(lambda _: None)
+
     def then(self, step: Callable[[], Self]) -> Self:
         """Joins the outcome of a step that runs once this one holds."""
         return type(self).join((self, step())) if self.outcome.is_ok() else self
@@ -80,12 +83,10 @@ class Applied(msgspec.Struct, frozen=True, kw_only=True):
 
 def owned_tree[P: RnaPath, W](values: Mapping[P, W], /) -> Tree[W, RnaPath, RnaPath]:
     """Places each member value under the owner path its last identifier names, shallow owners first."""
-    rows: defaultdict[RnaPath, list[tuple[RnaPath, W]]] = defaultdict(list)
-    for path, value in values.items():
-        last = max((index for index, step in enumerate(path) if isinstance(step, str)), default=0)
-        rows[path[:last]].append((path[last:], value))
+    lasts = (max((index for index, step in enumerate(path) if isinstance(step, str)), default=0) for path in values)
+    rows = gathered((path[:last], (path[last:], value)) for (path, value), last in zip(values.items(), lasts, strict=True))
     owners = tuple(sorted(rows, key=len))
-    return Tree(roots=owners, rows=tuple((owner, Owner[W, RnaPath, RnaPath](rows=tuple(rows[owner]))) for owner in owners))
+    return Tree(roots=owners, rows=tuple((owner, Owner[W, RnaPath, RnaPath](rows=rows[owner])) for owner in owners))
 
 
 def applied_tree[W](owner: Native, tree: Tree[W, RnaPath, RnaPath], projected: Callable[[W], Value | Struct | Tree[W, RnaPath, RnaPath]]) -> Applied:
@@ -181,16 +182,12 @@ def applied_tree[W](owner: Native, tree: Tree[W, RnaPath, RnaPath], projected: C
 
         def phases() -> Iterator[Applied]:
             leading = frozenset((prop.identifier,) for prop in LEADING)
-            rows: defaultdict[RnaPath, list[tuple[RnaPath, W]]] = defaultdict(list)
-            for key, held in owners.items():
-                for name, value in held.rows:
-                    if name in leading:
-                        rows[name].append((key, value))
+            rows = gathered((name, (key, value)) for key, held in owners.items() for name, value in held.rows if name in leading)
             for prop in LEADING:
                 name: RnaPath = (prop.identifier,)
                 leads = tuple(
                     (struct, key, Descriptor(root=type(struct), prop=prop), value)
-                    for key, value in rows[name]
+                    for key, value in rows.get(name, ())
                     for struct in struct_at(target_owner, key, bpy.types.bpy_struct).to_list()
                     if try_downcast(bpy.types.Property, rna_definition(struct).properties.get(prop.identifier)) == prop
                 )
@@ -215,7 +212,7 @@ def is_compound[W](value: Value | Struct | Tree[W, RnaPath, RnaPath], /) -> Type
 
 
 def written_members[W](struct: Native, key: RnaPath, rows: tuple[tuple[RnaPath, W], ...], apply: Callable[[Native, RnaPath, Descriptor, W], Applied], depth: int = 0, /) -> Applied:
-    """Apply members in RNA dependency order and report any unresolved paths."""
+    """Apply members in RNA dependency order and report any unresolved paths, numbers a second time where a later write moved the limits that clamped them."""
     schema = defined(struct).to_optional()
 
     def locate(path: RnaPath) -> Option[tuple[Native, Descriptor]]:
@@ -228,7 +225,13 @@ def written_members[W](struct: Native, key: RnaPath, rows: tuple[tuple[RnaPath, 
     resolved = tuple((path, value, locate(path)) for path, value in rows)
     ordered = sequenced((descriptor.owner, holder, descriptor, value) for _, value, found in resolved for holder, descriptor in found.to_list())
     remaining = tuple((path, value) for path, value, found in resolved if found.is_none())
-    written = Applied.join(apply(holder, key, descriptor, value) for _, holder, descriptor, value in ordered)
+    first = tuple(apply(holder, key, descriptor, value) for _, holder, descriptor, value in ordered)
+    second = Applied.join(
+        apply(holder, key, descriptor, value)
+        for (_, holder, descriptor, value), report in zip(ordered, first, strict=True)
+        if report.written and isinstance(descriptor.prop, bpy.types.IntProperty | bpy.types.FloatProperty)
+    )
+    written = Applied.join((*first, Applied(outcome=second.outcome)))
     match remaining:
         case ():
             return written

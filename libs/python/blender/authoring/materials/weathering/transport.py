@@ -4,7 +4,7 @@ from collections.abc import Callable, Mapping
 from typing import Annotated
 
 import bpy
-from msgspec import Meta
+import msgspec
 
 from rasm.materials.weathering.exposure import receiver_transform
 from rasm.materials.weathering.meshes import edge_faces, face_delivery, face_of, face_sum, mesh_count, on_corner, packet, packet_cloud, points, positive, published, sampled_index, selected, together
@@ -16,6 +16,62 @@ from rasm.nodes.geometry.matrices import composed, inverted, transform, transfor
 from rasm.nodes.geometry.zones import simulation_zone
 from rasm.nodes.graphs.groups import grouped
 from rasm.nodes.interfaces.zones import SocketItem
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+
+class Exposure(msgspec.Struct, frozen=True, kw_only=True):
+    """Interval of supply and drying, and the state it continues."""
+
+    initial_attribute: Annotated[Term, bpy.types.NodeSocketString, msgspec.Meta(description="Prefix of an earlier exposure to continue. Empty starts with dry stock.")] = ""
+    initial_geometry: Annotated[Expr | None, bpy.types.NodeSocketGeometry, msgspec.Meta(description="Previous exposure mesh with the same face order. Empty reads the input mesh.")] = None
+    events_attribute: Annotated[Term, bpy.types.NodeSocketString, msgspec.Meta(description="Prefix of first-contact packets from Runoff on this face topology.")] = ""
+    release_events: Annotated[bool | Expr, bpy.types.NodeSocketBool, msgspec.Meta(description="Publish dated outlet packets for first-contact relay.")] = False
+    start_time: Annotated[Scalar, msgspec.Meta(description="Exposure interval start in seconds on the packet timeline.")] = 0.0
+    wet_time: Annotated[Scalar, msgspec.Meta(description="Seconds of continuous supply.")] = 1.0
+    dry_time: Annotated[Scalar, msgspec.Meta(description="Seconds after supply ends.")] = 0.0
+    time_step: Annotated[Scalar, msgspec.Meta(description="Maximum step length in seconds. Zero suspends transport.")] = 1.0 / 24.0
+    evaporation: Annotated[Scalar, msgspec.Meta(description="Evaporation from fully wetted film in meters per second.")] = 0.0
+
+
+class Flow(msgspec.Struct, frozen=True, kw_only=True):
+    """Forces and mobility of the film."""
+
+    gravity: Annotated[Term, bpy.types.NodeSocketVector, msgspec.Meta(description="World gravity in meters per second squared.")] = (0.0, 0.0, -9.80665)
+    meters_per_unit: Annotated[Scalar, msgspec.Meta(description="Physical length of one world coordinate unit in meters.")] = 1.0
+    viscosity: Annotated[Scalar, msgspec.Meta(description="Kinematic viscosity in square meters per second.")] = 1.0e-6
+    permeability: Annotated[Scalar, bpy.types.NodeSocketFloatFactor, msgspec.Meta(description="Relative face mobility. Zero closes surface flow across its edges.")] = 1.0
+    edge_conductivity: Annotated[Scalar, bpy.types.NodeSocketFloatFactor, msgspec.Meta(description="Relative surface mobility across shared edges. Zero creates a barrier.")] = 1.0
+    chart: Annotated[int | Expr, bpy.types.NodeSocketInt, msgspec.Meta(description="Wettable face region. Shared edges connect faces of equal chart ID.")] = 0
+    outlet: Annotated[Scalar, bpy.types.NodeSocketFloatFactor, msgspec.Meta(description="Relative discharge mobility on one-face boundary edges. Zero seals the edge.")] = 0.0
+
+
+class Wetting(msgspec.Struct, frozen=True, kw_only=True):
+    """Contact between film and surface."""
+
+    surface_tension: Annotated[Scalar, msgspec.Meta(description="Surface tension divided by liquid density, in cubic meters per second squared.")] = 7.28e-5
+    depth: Annotated[Scalar, msgspec.Meta(description="Surface relief depth at half coverage in meters. Zero models continuous surface contact.")] = 0.0
+    affinity: Annotated[Scalar, msgspec.Meta(description="Cosine of the equilibrium contact angle. A face field can describe different exposed phases.")] = 0.0
+    contact_hysteresis: Annotated[Scalar, msgspec.Meta(description="Difference between receding and advancing contact-angle cosines, evaluated on edges.")] = 0.0
+    pinning_depth: Annotated[Scalar, msgspec.Meta(description="Immobile surface film stored in unresolved texture, in meters.")] = 0.0
+
+
+class Pores(msgspec.Struct, frozen=True, kw_only=True):
+    """Storage and uptake under the surface."""
+
+    pore_capacity: Annotated[Scalar, msgspec.Meta(description="Accessible pore storage as equivalent liquid depth in meters.")] = 0.0
+    sorptivity: Annotated[Scalar, msgspec.Meta(description="Primary uptake in meters per square root second. Capacity limits wet-front advance.")] = 0.0
+    uptake_rate: Annotated[Scalar, msgspec.Meta(description="Secondary approach rate to pore saturation in inverse seconds.")] = 1.0
+    pore_drying: Annotated[Scalar, msgspec.Meta(description="Pore drying rate in inverse seconds. Drying transports solute to the pore mouth.")] = 0.0
+
+
+class Solute(msgspec.Struct, frozen=True, kw_only=True):
+    """Dissolved species the water carries."""
+
+    concentration: Annotated[Scalar, msgspec.Meta(description="Solute supplied in kilograms per cubic meter of liquid.")] = 0.0
+    solubility: Annotated[Scalar, msgspec.Meta(description="Maximum dissolved mass in kilograms per cubic meter of film.")] = 1.0
+    dissolution_rate: Annotated[Scalar, msgspec.Meta(description="Redissolution rate of wetted surface crystals in inverse seconds.")] = 1.0
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -36,50 +92,17 @@ def simulate(geometry: Expr, advance: Callable[[Expr, Expr, Expr], Expr], /, *, 
     return simulation_zone(state, lambda elapsed, held: {"Geometry": advance(held["Geometry"], held["Time"], elapsed), "Time": held["Time"] + elapsed})["Geometry"]
 
 
-@grouped(
-    kind=bpy.types.GeometryNodeTree,
-    members={"is_modifier": True},
-    panels={
-        "exposure": ("initial_attribute", "initial_geometry", "events_attribute", "release_events", "start_time", "wet_time", "dry_time", "time_step", "evaporation"),
-        "flow": ("gravity", "meters_per_unit", "viscosity", "permeability", "edge_conductivity", "chart", "outlet"),
-        "wetting": ("surface_tension", "wetting_depth", "wetting_affinity", "contact_hysteresis", "pinning_depth"),
-        "pores": ("pore_capacity", "sorptivity", "uptake_rate", "pore_drying"),
-        "solute": ("concentration", "solubility", "dissolution_rate"),
-    },
-)
+@grouped(kind=bpy.types.GeometryNodeTree, members={"is_modifier": True})
 def transport(
     geometry: Annotated[Expr, bpy.types.NodeSocketGeometry],
-    supply: Annotated[Scalar, Meta(description="Film input per unit area in meters per second. Evaluated on faces.")],
+    supply: Annotated[Scalar, msgspec.Meta(description="Film input per unit area in meters per second. Evaluated on faces.")],
     *,
-    attribute: Annotated[Term, bpy.types.NodeSocketString, Meta(description="Prefix for the film, pore, deposit and discharge attributes.")] = "water",
-    initial_attribute: Annotated[Term, bpy.types.NodeSocketString, Meta(description="Prefix of an earlier exposure to continue. Empty starts with dry stock.")] = "",
-    initial_geometry: Annotated[Expr | None, bpy.types.NodeSocketGeometry, Meta(description="Previous exposure mesh with the same face order. Empty reads the input mesh.")] = None,
-    events_attribute: Annotated[Term, bpy.types.NodeSocketString, Meta(description="Prefix of first-contact packets from Runoff on this face topology.")] = "",
-    release_events: Annotated[bool | Expr, bpy.types.NodeSocketBool, Meta(description="Publish dated outlet packets for first-contact relay.")] = False,
-    start_time: Annotated[Scalar, Meta(description="Exposure interval start in seconds on the packet timeline.")] = 0.0,
-    wet_time: Annotated[Scalar, Meta(description="Seconds of continuous supply.")] = 1.0,
-    dry_time: Annotated[Scalar, Meta(description="Seconds after supply ends.")] = 0.0,
-    time_step: Annotated[Scalar, Meta(description="Maximum step length in seconds. Zero suspends transport.")] = 1.0 / 24.0,
-    evaporation: Annotated[Scalar, Meta(description="Evaporation from fully wetted film in meters per second.")] = 0.0,
-    gravity: Annotated[Term, bpy.types.NodeSocketVector, Meta(description="World gravity in meters per second squared.")] = (0.0, 0.0, -9.80665),
-    meters_per_unit: Annotated[Scalar, Meta(description="Physical length of one world coordinate unit in meters.")] = 1.0,
-    viscosity: Annotated[Scalar, Meta(description="Kinematic viscosity in square meters per second.")] = 1.0e-6,
-    permeability: Annotated[Scalar, bpy.types.NodeSocketFloatFactor, Meta(description="Relative face mobility. Zero closes surface flow across its edges.")] = 1.0,
-    edge_conductivity: Annotated[Scalar, bpy.types.NodeSocketFloatFactor, Meta(description="Relative surface mobility across shared edges. Zero creates a barrier.")] = 1.0,
-    chart: Annotated[int | Expr, bpy.types.NodeSocketInt, Meta(description="Wettable face region. Shared edges connect faces of equal chart ID.")] = 0,
-    outlet: Annotated[Scalar, bpy.types.NodeSocketFloatFactor, Meta(description="Relative discharge mobility on one-face boundary edges. Zero seals the edge.")] = 0.0,
-    surface_tension: Annotated[Scalar, Meta(description="Surface tension divided by liquid density, in cubic meters per second squared.")] = 7.28e-5,
-    wetting_depth: Annotated[Scalar, Meta(description="Surface relief depth at half coverage in meters. Zero models continuous surface contact.")] = 0.0,
-    wetting_affinity: Annotated[Scalar, Meta(description="Cosine of the equilibrium contact angle. A face field can describe different exposed phases.")] = 0.0,
-    contact_hysteresis: Annotated[Scalar, Meta(description="Difference between receding and advancing contact-angle cosines, evaluated on edges.")] = 0.0,
-    pinning_depth: Annotated[Scalar, Meta(description="Immobile surface film stored in unresolved texture, in meters.")] = 0.0,
-    pore_capacity: Annotated[Scalar, Meta(description="Accessible pore storage as equivalent liquid depth in meters.")] = 0.0,
-    sorptivity: Annotated[Scalar, Meta(description="Primary uptake in meters per square root second. Capacity limits wet-front advance.")] = 0.0,
-    uptake_rate: Annotated[Scalar, Meta(description="Secondary approach rate to pore saturation in inverse seconds.")] = 1.0,
-    pore_drying: Annotated[Scalar, Meta(description="Pore drying rate in inverse seconds. Drying transports solute to the pore mouth.")] = 0.0,
-    concentration: Annotated[Scalar, Meta(description="Solute supplied in kilograms per cubic meter of liquid.")] = 0.0,
-    solubility: Annotated[Scalar, Meta(description="Maximum dissolved mass in kilograms per cubic meter of film.")] = 1.0,
-    dissolution_rate: Annotated[Scalar, Meta(description="Redissolution rate of wetted surface crystals in inverse seconds.")] = 1.0,
+    attribute: Annotated[Term, bpy.types.NodeSocketString, msgspec.Meta(description="Prefix for the film, pore, deposit and discharge attributes.")] = "water",
+    exposure: Exposure = Exposure(),
+    flow: Flow = Flow(),
+    wetting: Wetting = Wetting(),
+    pores: Pores = Pores(),
+    solute: Solute = Solute(),
 ) -> Expr:
     """Propagate water and one soluble species through wet and dry exposure.
 
@@ -102,7 +125,7 @@ def transport(
         water volume and solute mass on the geometry's point cloud.
     """
     integer, direction, matrix = bpy.types.NodeSocketInt, bpy.types.NodeSocketVector, bpy.types.NodeSocketMatrix
-    frame = composed(transform(scale=positive(meters_per_unit)), receiver_transform())
+    frame = composed(transform(scale=positive(flow.meters_per_unit)), receiver_transform())
     inverse = inverted(frame)
     normal_frame = Expr.of(bpy.types.FunctionNodeTransposeMatrix, inverse, socket_type=matrix)
     original_normal = Expr.of(bpy.types.GeometryNodeInputNormal, socket="True Normal", socket_type=direction)
@@ -110,18 +133,18 @@ def transport(
     determinant = Expr.of(bpy.types.FunctionNodeMatrixDeterminant, frame)
     area = Expr.of(bpy.types.GeometryNodeInputMeshFaceArea) * abs(determinant) * vector("LENGTH", covector)
     normal = vector("NORMALIZE", covector)
-    pressure = positive(-vector("DOT_PRODUCT", gravity, normal))
+    pressure = positive(-vector("DOT_PRODUCT", flow.gravity, normal))
     center = transformed(POSITION, frame, kind=bpy.types.FunctionNodeTransformDirection)
     mesh, face = capture(geometry, "FACE", {"Area": area, "Normal": normal, "Pressure": pressure, "Center": center})
 
-    first, second, left, right, shared, release = edge_faces(chart)
+    first, second, left, right, shared, release = edge_faces(flow.chart)
 
     def sides(value: Term) -> tuple[Expr, Expr]:
         return at_index(value, "FACE", left), at_index(value, "FACE", right)
 
     left_area, right_area = sides(face["Area"])
-    joined = shared * positive(edge_conductivity)
-    opening = joined + release * positive(outlet)
+    joined = shared * positive(flow.edge_conductivity)
+    opening = joined + release * positive(flow.outlet)
 
     ends = Expr(kind=bpy.types.GeometryNodeInputMeshEdgeVertices, socket="Position 1", socket_type=direction)
     start, end = (transformed(ends.at(f"Position {side}", direction), frame, kind=bpy.types.FunctionNodeTransformDirection) for side in (1, 2))
@@ -140,8 +163,8 @@ def transport(
 
     left_outward, right_outward = outward(first, left_normal), outward(second, right_normal)
     left_distance, right_distance = (abs(vector("DOT_PRODUCT", midpoint - center, normal)) for center, normal in ((left_center, left_outward), (right_center, right_outward)))
-    left_crest, right_crest = (-vector("DOT_PRODUCT", gravity, outward) * distance for outward, distance in ((left_outward, left_distance), (right_outward, right_distance)))
-    left_mobility, right_mobility = sides(positive(permeability) / positive(viscosity))
+    left_crest, right_crest = (-vector("DOT_PRODUCT", flow.gravity, outward) * distance for outward, distance in ((left_outward, left_distance), (right_outward, right_distance)))
+    left_mobility, right_mobility = sides(positive(flow.permeability) / positive(flow.viscosity))
     resistance = left_distance / left_mobility + shared * right_distance / right_mobility
     active = (left_area > 0.0) * (left_mobility > 0.0) * switched(shared, 1.0, (right_area > 0.0) * (right_mobility > 0.0))
     angle = math("ARCTAN2", vector("DOT_PRODUCT", right_normal, left_outward), vector("DOT_PRODUCT", left_normal, right_normal))
@@ -172,21 +195,21 @@ def transport(
     tangent_lever = lever - vector("PROJECT", lever, face["Normal"])
 
     cell_area = face["Area"]
-    storage = cell_area * positive(pore_capacity)
-    pinned = cell_area * positive(pinning_depth)
-    tension, texture = positive(surface_tension), positive(wetting_depth)
-    affinity = math("MAXIMUM", -1.0, math("MINIMUM", wetting_affinity, 1.0))
+    storage = cell_area * positive(pores.pore_capacity)
+    pinned = cell_area * positive(wetting.pinning_depth)
+    tension, texture = positive(wetting.surface_tension), positive(wetting.depth)
+    affinity = math("MAXIMUM", -1.0, math("MINIMUM", wetting.affinity, 1.0))
     mesh, capillary = capture(mesh, "FACE", {"Damping": face_sum(on_corner(edge["Coupling"])) / cell_area, "Curvature": face_sum(on_corner(edge["Curvature"])) / cell_area})
-    soluble = positive(solubility)
+    soluble = positive(solute.solubility)
     supply_rate = positive(supply) * cell_area
-    drying, uptake, dissolution = (positive(rate) for rate in (pore_drying, uptake_rate, dissolution_rate))
-    exposure, rest, step_size = (positive(interval) for interval in (wet_time, dry_time, time_step))
-    wet_steps, dry_steps = (float_to_int(interval / step_size, rounding_mode="CEILING") for interval in (exposure, rest))
-    has_events = compare("NOT_EQUAL", events_attribute, "")
-    interval, incoming_mass = (packet(events_attribute, field) for field in ("interval", "mass"))
-    destination = packet(events_attribute, "face", integer)
+    drying, uptake, dissolution = (positive(rate) for rate in (pores.pore_drying, pores.uptake_rate, solute.dissolution_rate))
+    soaking, rest, step_size = (positive(interval) for interval in (exposure.wet_time, exposure.dry_time, exposure.time_step))
+    wet_steps, dry_steps = (float_to_int(interval / step_size, rounding_mode="CEILING") for interval in (soaking, rest))
+    has_events = compare("NOT_EQUAL", exposure.events_attribute, "")
+    interval, incoming_mass = (packet(exposure.events_attribute, field) for field in ("interval", "mass"))
+    destination = packet(exposure.events_attribute, "face", integer)
     landed = compare("GREATER_EQUAL", destination, 0)
-    arrivals = packet_cloud(geometry, events_attribute, landed)
+    arrivals = packet_cloud(geometry, exposure.events_attribute, landed)
     empty = points(mesh, selection=False)
 
     def fraction(rate: Expr, elapsed: Expr) -> Expr:
@@ -197,13 +220,13 @@ def transport(
 
     def step(iteration: Expr, held: Mapping[str, Expr]) -> Mapping[str, Expr]:
         wet = compare("LESS_THAN", iteration, wet_steps)
-        elapsed = switched(wet, rest / dry_steps, exposure / wet_steps)
-        begin = start_time + switched(wet, exposure + (iteration - wet_steps) * elapsed, iteration * elapsed)
+        elapsed = switched(wet, rest / dry_steps, soaking / wet_steps)
+        begin = exposure.start_time + switched(wet, soaking + (iteration - wet_steps) * elapsed, iteration * elapsed)
         overlap = positive(math("MINIMUM", begin + elapsed, interval["X"] + interval["Y"]) - math("MAXIMUM", begin, interval["X"]))
         delivered = switched(has_events, xyz(), face_delivery(mesh, arrivals, destination, vector("SCALE", incoming_mass, overlap / interval["Y"])))
         continuous = supply_rate * elapsed * wet
         incoming = 0.5 * (continuous + delivered["X"])
-        incoming_salt = 0.5 * (continuous * positive(concentration) + delivered["Y"])
+        incoming_salt = 0.5 * (continuous * positive(solute.concentration) + delivered["Y"])
         state, salts = held["State"], held["Solutes"]
         volume = state["X"] + incoming
         depth = volume / cell_area
@@ -229,7 +252,7 @@ def transport(
         donor_pressure = at_index(face["Pressure"], "FACE", donor)
         depth_at_crest = switched(crest > 0.0, mobile_depth, positive(mobile_depth - crest / donor_pressure) * (donor_pressure > 0.0))
         contact = abs(wetted(left_depth) - shared * wetted(right_depth))
-        threshold = tension * positive(contact_hysteresis) * contact / math("MAXIMUM", mobile_depth, at_index(texture, "FACE", donor))
+        threshold = tension * positive(wetting.contact_hysteresis) * contact / math("MAXIMUM", mobile_depth, at_index(texture, "FACE", donor))
         gradient = math("SIGN", driving) * positive(abs(driving) - threshold)
         mobility = edge["Conductance"] * depth_at_crest**3.0
         demand = mobility * gradient
@@ -255,17 +278,17 @@ def transport(
         pore_loss = fraction(drying, elapsed - contact_time)
         absorbed = state["Y"] * (1.0 - pore_loss)
         absorbed_depth = absorbed / cell_area
-        wetting = positive(sorptivity) ** 2.0 * contact_time
-        front = wetting / (math("SQRT", absorbed_depth**2.0 + wetting) + absorbed_depth)
+        uptake = positive(pores.sorptivity) ** 2.0 * contact_time
+        front = uptake / (math("SQRT", absorbed_depth**2.0 + uptake) + absorbed_depth)
         pore_room = positive(storage - absorbed)
         capacity = front * cell_area + pore_room * fraction(uptake, contact_time)
         pore_fill = math("MINIMUM", remaining, math("MINIMUM", pore_room, capacity))
-        solute = positive(mobile_salt - elapsed * net["Y"] + incoming_salt)
-        to_pores = (pore_fill / remaining) * math("MINIMUM", solute, remaining * soluble)
-        film = positive(remaining - pore_fill - contact_time * cell_area * positive(evaporation))
-        in_solution = math("MINIMUM", solute - to_pores, film * soluble)
+        mobile_solute = positive(mobile_salt - elapsed * net["Y"] + incoming_salt)
+        to_pores = (pore_fill / remaining) * math("MINIMUM", mobile_solute, remaining * soluble)
+        film = positive(remaining - pore_fill - contact_time * cell_area * positive(exposure.evaporation))
+        in_solution = math("MINIMUM", mobile_solute - to_pores, film * soluble)
         drained_salt = salts["Y"] * pore_loss
-        crystals = salts["X"] - redissolved + (offered - dissolved) + (solute - to_pores - in_solution) + drained_salt
+        crystals = salts["X"] - redissolved + (offered - dissolved) + (mobile_solute - to_pores - in_solution) + drained_salt
 
         surface, updated = capture(
             work,
@@ -293,19 +316,19 @@ def transport(
             {"face": integer_math("SUBTRACT", 0, 3), "mass": parcel["Mass"], "launch": parcel["Launch"], "interval": xyz(begin, elapsed)},
             domain="POINT",
         )
-        return {"Geometry": surface, **updated, **outputs, "Events": switched(release_events, empty, together(held["Events"], history))}
+        return {"Geometry": surface, **updated, **outputs, "Events": switched(exposure.release_events, empty, together(held["Events"], history))}
 
-    continuing = compare("NOT_EQUAL", initial_attribute, "")
-    supplied = mesh_count(initial_geometry, "FACE")
-    previous = switched(supplied > 0.0, geometry, initial_geometry)
+    continuing = compare("NOT_EQUAL", exposure.initial_attribute, "")
+    supplied = mesh_count(exposure.initial_geometry, "FACE")
+    previous = switched(supplied > 0.0, geometry, exposure.initial_geometry)
 
     def previous_field(field: Expr) -> Expr:
         return sampled_index(previous, field, index, domain="FACE")
 
     def read(field: str) -> Expr:
-        return switched(continuing, 0.0, positive(previous_field(packet(initial_attribute, field, bpy.types.NodeSocketFloat))))
+        return switched(continuing, 0.0, positive(previous_field(packet(exposure.initial_attribute, field, bpy.types.NodeSocketFloat))))
 
-    prior_area = packet(initial_attribute, "area", bpy.types.NodeSocketFloat)
+    prior_area = packet(exposure.initial_attribute, "area", bpy.types.NodeSocketFloat)
     original_area = switched(previous_field(prior_area.at("Exists", bpy.types.NodeSocketBool)), cell_area, previous_field(prior_area))
     saved_pores = read("pore_water") * original_area
     saved_salt = read("pore_solute") * original_area

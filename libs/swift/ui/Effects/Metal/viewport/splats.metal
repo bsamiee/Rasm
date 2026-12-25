@@ -110,7 +110,7 @@ static inline auto spherical_color(const device float4* coefficients, const floa
     const uint key = index < count ? project_splat() : 0U;
     const uint living = metal::simd_sum(uint(key > 0U));
     keys[index] = uint2(key, index);
-    each(0U, uint(metal::simd_is_first() && living > 0U), 1U, [&](const uint) { metal::atomic_fetch_add_explicit(draw + 1U, living, metal::memory_order_relaxed); });
+    each(Steps<1U>(uint(metal::simd_is_first() && living > 0U)), [&](const uint) { metal::atomic_fetch_add_explicit(draw + 1U, living, metal::memory_order_relaxed); });
 }
 
 [[vertex]] Splat_vertex viewport_splat_vertex(const uint index [[vertex_id]],
@@ -123,14 +123,12 @@ static inline auto spherical_color(const device float4* coefficients, const floa
     return {splat.clip + float4(corner.x * splat.axes.xy + corner.y * splat.axes.zw, 0.0F, 0.0F), settings.extent.z * corner, splat.color};
 }
 
-[[fragment]] float4 viewport_splat_fragment(
-    const Splat_vertex in [[stage_in]], const metal::texture2d<float, metal::access::read> opaque [[texture(0)]], const constant shader_splat_view& settings [[buffer(0)]]) {
+[[fragment]] float4 viewport_splat_fragment(const Splat_vertex in [[stage_in]], const constant shader_splat_view& settings [[buffer(0)]]) {
     const float r2 = metal::length_squared(in.gaussian);
     const float limit2 = settings.extent.z * settings.extent.z;
-    const bool visible = r2 < limit2 && in.position.z <= shading::scene_depth(settings.camera.projection, opaque.read(uint2(in.position.xy)));
     const auto shaded = [&] {
         const float profile = metal::fast::exp(-0.5F * r2) * optical_coverage(0.5F * (limit2 - r2)) / optical_coverage(0.5F * limit2);
         return shading::with_coverage(float4(in.color.rgb, 1.0F), in.color.a * profile);
     };
-    return visible ? shaded() : float4(0.0F);
+    return r2 < limit2 ? shaded() : float4(0.0F);
 }

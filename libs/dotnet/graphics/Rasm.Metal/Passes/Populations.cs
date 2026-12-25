@@ -16,9 +16,6 @@ public static class Populations {
     private const int MostTiles = 1 << 10;
     private const int PitchesPerTile = 8;
 
-    internal static long Taps(PointPopulation points)
-        => 9L * points.Elements.Places.Levels * (points.Elements.Places.Layers + points.Clusters.Map(static held => 1L + held.Shape.KnotCount).IfNone(0L));
-
     internal static Population_layer Layer(ProceduralField.PopulationLayer layer, Func<PixelPass, metal_table_texture> bind, metal_field_program_parameters program)
         => new() {
             population = layer.Points.Parameters(bind),
@@ -44,7 +41,7 @@ public static class Populations {
 
     extension(population_element element) {
         [Description("Four uniform draws, the first two following rank as far as the population ties tint and phase to it")]
-        public Vector4 Draws => new Vector4(element.draw[0] & ushort.MaxValue, element.draw[0] >> 16, element.draw[1] & ushort.MaxValue, element.draw[1] >> 16) / ushort.MaxValue;
+        public unsafe Vector4 Draws => new Vector4(element.draw[0] & ushort.MaxValue, element.draw[0] >> 16, element.draw[1] & ushort.MaxValue, element.draw[1] >> 16) / ushort.MaxValue;
 
         [Description("Rotation out of the plane facing the viewer")]
         public Quaternion Turn {
@@ -73,7 +70,8 @@ public static class Populations {
                    from held in encoder.Emitted(
                        new population_emission {
                            population = population.Parameters(static _ => default), origin = center - new Vector2(side / 2f), tile = side / tiles, clearance = clearance, contact = contact, tiles = tiles,
-                       }, ((population.Elements.Places.Levels + 1) * population.Elements.Places.Layers) + 1)
+                       }, ((population.Elements.Places.Levels + 1) * population.Elements.Places.Layers) + 1,
+                       (long)PitchesPerTile * PitchesPerTile * (1L + (clearance > 0f || contact > 0f ? population.Cells : 0L)))
                    select held;
         }
     }

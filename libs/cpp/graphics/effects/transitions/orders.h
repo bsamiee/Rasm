@@ -3,10 +3,10 @@
 #ifdef __METAL_VERSION__
 
 #include "graphics/effects/image_pair.h"
+#include "graphics/shading/cells.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
-#include "graphics/shading/voronoi.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -130,10 +130,8 @@ static inline auto branching_order(const float2 point, const shader_order& order
 static inline auto piece_of(const shader_order& order, const float2 point, const uint field) -> Piece {
     const float2 place = point / order.cell;
     const auto scattered = [&] {
-        const Cell_lattice lattice{place, order.jitter, field};
-        const Voronoi_site site = voronoi_nearest(lattice, 2.0F);
-        const float2 offset = (lattice.point.local - site.site).xy;
-        return Piece{point - offset * order.cell, offset, site.cell};
+        const auto nearest = Cells<>{{}, order.jitter, 0.0F}(placed(place + 0.5F).branched(field)).first;
+        return Piece{point + nearest.from * order.cell, -nearest.from, int4(nearest.cell, 0, 0)};
     };
     const auto regular = [&] {
         const bool hexagonal = order.hexagonal != 0U;

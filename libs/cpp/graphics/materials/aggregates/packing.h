@@ -282,17 +282,17 @@ struct Particle_window {
     Particle_grade grade;
     Surface_column column;
     Surface_column sought;
-    Lattice_point origin;
+    Lattice<3> origin;
     float3 face;
     float3 first;
     uint3 count;
     float margin;
 
-    auto words(const float3 cell, const uint field) const -> uint4 { return pcg(uint4(as_type<uint3>(lattice_neighbor(origin.cell, float4(cell, 0.0F)).xyz), field)); }
+    auto words(const float3 cell, const uint field) const -> uint4 { return pcg(uint4(as_type<uint3>(origin.neighbor(int3(cell))), field)); }
 
     auto site(const float3 cell) const -> float4 { return float4(cell, 0.0F) + unit_draws(words(cell, grade.field)); }
 
-    auto world(const float3 place) const -> float3 { return (origin.origin.xyz + place) * grade.pitch; }
+    auto world(const float3 place) const -> float3 { return (origin.origin + place) * grade.pitch; }
 
     auto occupied(const float3 place) const -> float {
         return grade.occupancy * (stock.segregation > 0.0F ? 1.0F + stock.segregation * gradient_noise(world(place) / stock.patch, stock.seed) : 1.0F);
@@ -367,10 +367,10 @@ static inline auto particle_window(const material_packing stock, const uint inde
     const float behind = metal::dot(face - column.top, column.normal);
     const float lift = behind < 2.0F * grade.half_length(grade.sizes.y) + stock.film + margin ? metal::clamp(behind, 0.0F, metal::min(grade.reach(grade.sizes.y) + stock.film, span - 2.0F * reach)) : 0.0F;
     const Surface_column sought{column.below(-lift), column.normal, metal::min(column.depth + lift, span - 2.0F * reach)};
-    const Lattice_point origin = lattice_split(column.top / grade.pitch);
+    const Lattice<3> origin = lattice_at(column.top / grade.pitch);
     const float3 bottom = sought.below(sought.depth);
-    const float3 first = metal::floor((metal::min(sought.top, bottom) - reach) / grade.pitch) - origin.origin.xyz;
-    const float3 last = metal::floor((metal::max(sought.top, bottom) + reach) / grade.pitch) - origin.origin.xyz;
+    const float3 first = metal::floor((metal::min(sought.top, bottom) - reach) / grade.pitch) - origin.origin;
+    const float3 last = metal::floor((metal::max(sought.top, bottom) + reach) / grade.pitch) - origin.origin;
     return {stock, grade, column, sought, origin, face, first, 1U + metal::min(uint3(metal::max(last - first, 0.0F)), particle_span - 1U), margin};
 }
 

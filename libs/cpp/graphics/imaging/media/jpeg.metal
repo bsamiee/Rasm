@@ -20,13 +20,13 @@
     const uint2 inside = local % jpeg::side;
     const uint place = inside.y * jpeg::side + inside.x;
     const auto at = [&](const threadgroup float4* const held) { return [=](const uint2 sample) { return held[sample.y * tile.x + sample.x]; }; };
-    const auto block = [&](const threadgroup float4* const held) { return [=](const uint index) { return held[own - place + index % jpeg::side + index / jpeg::side * (tile.x) - inside.y * (tile.x - jpeg::side)]; }; };
+    const auto block = [&](const threadgroup float4* const held) { return [=](const uint index) { return held[own - inside.y * tile.x - inside.x + index / jpeg::side * tile.x + index % jpeg::side]; }; };
     const auto stage = [&](threadgroup float4* const held, const float4 value) {
         held[own] = value;
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     };
     const float4 shade = unpremultiply(clamped(input, int2(position)));
-    stage(planes, shade.a > 0.0F ? coding.encoded(shade.rgb) : float4(jpeg::missing));
+    stage(planes, shade.a > 0.0F ? coding.encoded(shade.rgb) : float4(NAN));
     stage(spectra, float4(planes[own].x, metal::all(local << coding.shift < tile) ? coding.pooled(local, at(planes)) : float3(0.0F)));
     stage(planes, coding.mended(place, block(spectra)));
     stage(spectra, coding.transformed<1U, true>(place, block(planes)));

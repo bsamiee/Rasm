@@ -9,8 +9,8 @@ typedef struct ROLE(finish, 0.1F) material_nap {
     float lean PARAMETER(parameter_unit_radian, 0.0F, 1.5F, "Angle of the fibers from upright") USUAL(0.1F, 1.0F);
     float disorder PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of one tuft's lean, as a slope") USUAL(0.05F, 0.6F);
     float strokes PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Lean that hands and feet left over the surface, as a slope") USUAL(0.0F, 0.8F);
-    float stroke_length PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Length of one stroke") USUAL(0.02F, 0.4F);
-    float stroke_width PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Width of one stroke") USUAL(0.01F, 0.1F);
+    float stroke_length PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Length of one stroke") USUAL(0.02F, 0.4F);
+    float stroke_width PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Width of one stroke") USUAL(0.01F, 0.1F);
     float length PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Length of the raised fibers") USUAL(0.0002F, 0.015F);
     float clump PARAMETER(parameter_unit_meter, 0.00001F, 0.1F, "Width of a tuft of fibers that lean together") USUAL(0.0001F, 0.003F);
     float hollow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light lost between upright fibers, seen from above") USUAL(0.2F, 0.8F);
@@ -50,7 +50,7 @@ inline auto material_nap::lying(const float2 point, const float width) const -> 
         const float2 local = point * rotation(angle) / float2(stroke_length, stroke_width);
         return bearing(angle) * (2.0F * metal::smoothstep(-0.3F, 0.3F, gradient_noise(branch(seed, layer))(local, width / metal::min(stroke_length, stroke_width)).value) - 1.0F);
     };
-    const float2 swept = strokes > 0.0F ? 0.5F * strokes * (stroked(0U) + stroked(1U)) : float2(0.0F);
+    const float2 swept = strokes * stroke_length * stroke_width > 0.0F ? 0.5F * strokes * (stroked(0U) + stroked(1U)) : float2(0.0F);
     const float2 slope = bearing(direction) * metal::tan(lean) + swept;
     const float2 held = slope * metal::min(1.0F, steepest / metal::max(metal::length(slope), FLT_MIN));
     const float stand = metal::rsqrt(1.0F + metal::length_squared(held));

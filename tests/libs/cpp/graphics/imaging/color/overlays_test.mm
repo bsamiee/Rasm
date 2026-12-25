@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <algorithm>
@@ -82,17 +83,15 @@ TEST_CASE("Quarter-size light places a signed isoline at the interpolated stop a
     });
 }
 
-TEST_CASE("Isolation traces the caller's coverage boundary and leaves the interior hatched by its filtered duty", "[gpu][color]") {
-    constexpr std::size_t side = 9;
+TEST_CASE("Isolation outlines hard and soft masks alike with exactly the stated width of ink", "[gpu][color]") {
+    constexpr std::size_t side = 24;
     constexpr float boundary = 0.375F;
-    const auto filter_width = GENERATE(0.0F, 1.0F, 3.0F, std::numeric_limits<float>::infinity());
-    CAPTURE(filter_width);
-    const auto distance = [](std::size_t x, std::size_t y) static {
-        constexpr auto center = static_cast<int>(side / 2U);
-        return std::max(std::abs(static_cast<int>(x) - center), std::abs(static_cast<int>(y) - center));
-    };
-    with_image(side, side, [&](const Image& image) {
-        const auto mask = image.plane(side, side, [&](std::size_t x, std::size_t y) { return std::array{distance(x, y) == 0 ? boundary : static_cast<float>(distance(x, y) <= 2), 0.0F, 0.0F, 1.0F}; });
+    const auto width = GENERATE(1.0F, 3.0F);
+    const auto softness = GENERATE(0.0F, 12.0F);
+    CAPTURE(width, softness);
+    with_image(side, 1, [&](const Image& image) {
+        const auto covered = [=](std::size_t x) { return std::clamp(((static_cast<float>(x) + 0.5F - (static_cast<float>(side) / 2)) / std::max(softness, 1.0F)) + 0.5F, 0.0F, 1.0F); };
+        const auto mask = image.plane(side, 1, [=](std::size_t x, std::size_t) { return std::array{covered(x), 0.0F, 0.0F, 1.0F}; });
         const auto outline = image.solid(red);
         const auto hatch = image.solid(blue);
         const Isolation_parameters settings{
@@ -102,22 +101,22 @@ TEST_CASE("Isolation traces the caller's coverage boundary and leaves the interi
             .luminance = {.x = 0.25F, .y = 0.25F, .z = 0.5F},
             .saturation = 0,
             .dim = 0.5F,
-            .line_width = 1,
+            .line_width = width,
             .outline_opacity = 1,
             .hatch_pitch = hatch_pitch,
             .hatch_opacity = 1,
             .boundary = boundary,
-            .hatch_geometry = {.turn = hatching.turn, .duty = hatching.duty, .phase = hatching.phase, .filter_width = filter_width}
+            .hatch_geometry = {.turn = hatching.turn, .duty = hatching.duty, .phase = hatching.phase, .filter_width = std::numeric_limits<float>::infinity()}
         };
-        const auto actual = image.color_program("isolation", settings, image.solid(subject, side, side), {mask, outline, hatch});
-        image.each_pixel(actual, [&](std::size_t x, std::size_t y, const auto& pixel) {
-            const auto ring = distance(x, y);
-            const float ink = hatched(x, y, filter_width);
-            const std::array interior{std::lerp(subject[0], blue[0], ink), std::lerp(subject[1], blue[1], ink), std::lerp(subject[2], blue[2], ink), 1.0F};
-            const auto expected = ring == 4 ? std::array{0.25F, 0.25F, 0.25F, 1.0F} : ring == 1 ? interior : red;
-            CAPTURE(x, y, ring);
-            CHECK_THAT(pixel, Catch::Matchers::RangeEquals(expected, test::Tolerance{1e-6}));
+        float inked = 0;
+        image.each_pixel(image.color_program("isolation", settings, image.solid(subject, side, 1), {mask, outline, hatch}), [&](std::size_t x, std::size_t, const auto& pixel) {
+            const auto base = covered(x) >= boundary ? std::array{0.375F, 0.125F, 0.75F, 1.0F} : std::array{0.25F, 0.25F, 0.25F, 1.0F};
+            const float ink = (pixel[0] - base[0]) / (1 - base[0]);
+            inked += ink;
+            CAPTURE(x, ink);
+            CHECK_THAT(pixel, Catch::Matchers::RangeEquals(std::array{std::lerp(base[0], 1.0F, ink), std::lerp(base[1], 0.0F, ink), std::lerp(base[2], 0.0F, ink), 1.0F}, test::Tolerance{1e-6}));
         });
+        CHECK_THAT(inked, Catch::Matchers::WithinRel(width, 1e-3F));
     });
 }
 

@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
+#include <magic_enum/magic_enum.hpp>
 #include <simd/vector_types.h>
 
 #include <algorithm>
@@ -30,8 +31,8 @@ namespace {
 
 constexpr float nan = std::numeric_limits<float>::quiet_NaN();
 constexpr float inf = std::numeric_limits<float>::infinity();
-constexpr std::array borders{metal_wrap_mode_code_black, metal_wrap_mode_code_clamp, metal_wrap_mode_code_mirror, metal_wrap_mode_code_periodic};
-constexpr std::array sample_cases{shading_sample_case_straight, shading_sample_case_associated};
+constexpr auto borders = magic_enum::enum_values<metal_wrap_mode_code>();
+constexpr auto sample_cases = magic_enum::enum_values<shading_sample_case>();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -153,25 +154,52 @@ TEST_CASE_METHOD(shading::Probes, "Separable linear, cubic, and Lanczos filters 
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "Nearest sampling selects the correct texel across successive periods of each border rule", "[gpu][shading][sampling]") {
+TEST_CASE_METHOD(shading::Probes, "Nearest sampling selects the texel of each border rule in successive periods, and none at a position that is no number", "[gpu][shading][sampling]") {
     constexpr std::array image{std::array<float, 4>{1, 0, 0, 1}, std::array<float, 4>{0, 1, 0, 1}, std::array<float, 4>{0, 0, 1, 1}};
-    const auto points = std::views::iota(-8, 10) | std::views::transform([](int x) static { return std::array{float(x) + 0.5F, 0.5F}; });
+    constexpr std::array lost{std::array{nan, 0.5F}, std::array{0.5F, inf}, std::array{-inf, 0.5F}};
+    const auto points = std::views::concat(std::views::iota(-8, 10) | std::views::transform([](int x) static { return std::array{float(x) + 0.5F, 0.5F}; }), lost);
     const auto inputs = sample_grid(points, nearest_filter);
     const auto result = texture_probe<std::array<float, 4>, std::array{shading_sample_case_straight}>("sample_probe", inputs.size(), MTLSizeMake(image.size(), 1, 1), image, inputs);
     std::ranges::for_each(std::views::zip(inputs, result), [&](const auto& row) {
         const auto [input, pixel] = row;
-        CAPTURE(input.point.x, input.wrap);
-        const auto at = wrap_index(input.wrap, int(std::floor(input.point.x)), int(image.size()));
+        CAPTURE(input.point.x, input.point.y, input.wrap);
+        const auto at = std::isfinite(input.point.x + input.point.y) ? wrap_index(input.wrap, int(std::floor(input.point.x)), int(image.size())) : std::nullopt;
         CHECK(pixel == (at ? image[std::size_t(*at)] : std::array<float, 4>{}));
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "Nonfinite sample positions cannot select an edge texel", "[gpu][shading][sampling]") {
-    constexpr std::array<std::array<float, 4>, 1> image{{{1, 1, 1, 1}}};
-    constexpr std::array invalid{std::array{nan, 0.5F}, std::array{0.5F, inf}, std::array{-inf, 0.5F}};
-    const auto inputs = sample_grid(invalid, nearest_filter);
-    const auto result = texture_probe<std::array<float, 4>, std::array{shading_sample_case_straight}>("sample_probe", inputs.size(), MTLSizeMake(image.size(), 1, 1), image, inputs);
-    CHECK_THAT(result, Catch::Matchers::RangeEquals(std::views::repeat(std::array<float, 4>{}, inputs.size())));
+TEST_CASE_METHOD(shading::Probes, "Windows and box averages read the texels their offsets name and repeat the edge past it", "[gpu][shading][sampling]") {
+    constexpr int width = 5;
+    constexpr int height = 4;
+    constexpr auto edged = [](int x, int y) static {
+        const auto at = static_cast<float>((std::clamp(y, 0, height - 1) * width) + std::clamp(x, 0, width - 1));
+        return std::array{at, at * at, 20 - at, 1.0F};
+    };
+    const auto image = shading::crossed([edged](int y, int x) { return edged(x, y); }, std::views::iota(0, height), std::views::iota(0, width));
+    const auto places = shading::crossed([](int x, int y) static { return std::array{x, y}; }, std::views::iota(-3, width + 3), std::views::iota(-3, height + 3));
+    const auto windows = texture_probe<std::array<float, 4>>("window_probe", places.size() * 9U, MTLSizeMake(width, height, 1), image, places);
+    std::ranges::for_each(std::views::indices(windows.size()), [&](std::size_t at) {
+        const auto [x, y] = places[at / 9U];
+        const auto tap = static_cast<int>(at % 9U);
+        CAPTURE(x, y, tap);
+        CHECK(windows[at] == edged(x + (tap % 3) - 1, y + (tap / 3) - 1));
+    });
+    const auto boxes = shading::crossed([](float x, float y, float across, float down) static { return std::array{x, y, across, down}; },
+        std::array{0.0F, 0.75F, 2.5F, 4.875F},
+        std::array{0.5F, 3.625F},
+        std::array{0.5F, 1.0F, 3.25F},
+        std::array{1.0F, 2.75F});
+    const auto averages = texture_probe<std::array<float, 4>>("area_probe", boxes.size(), MTLSizeMake(width, height, 1), image, boxes);
+    std::ranges::for_each(std::views::zip(boxes, averages), [&](const auto& entry) {
+        const auto& [box, average] = entry;
+        CAPTURE(box);
+        const auto share = [](double center, double span, int texel) static { return std::max(std::min(center + (span / 2), texel + 1.0) - std::max(center - (span / 2), double(texel)), 0.0) / span; };
+        const auto reached = std::views::iota(-3, width + 3);
+        const auto summed = [&](std::size_t channel) {
+            return std::ranges::fold_left(shading::crossed([&](int x, int y) { return share(double(box[0]), double(box[2]), x) * share(double(box[1]), double(box[3]), y) * double(edged(x, y)[channel]); }, reached, reached), 0.0, std::plus{});
+        };
+        CHECK_THAT(average, Catch::Matchers::RangeEquals(std::array{summed(0), summed(1), summed(2), 1.0}, test::Tolerance{0, 5e-6}));
+    });
 }
 
 TEST_CASE_METHOD(shading::Probes, "Signed-lobe reconstruction clears negative alpha and retains straight color on overshoot", "[gpu][shading][sampling]") {

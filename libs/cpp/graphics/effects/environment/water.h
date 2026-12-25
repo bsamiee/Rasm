@@ -8,7 +8,7 @@
 #endif
 
 #include "../../shading/color.h"
-#include "../atmosphere.h"
+#include "sky.h"
 #include "../simulation/ocean.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

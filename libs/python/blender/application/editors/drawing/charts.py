@@ -17,7 +17,7 @@ from numpy.typing import NDArray
 from rasm.editors.drawing.canvas import Canvas
 from rasm.editors.drawing.fonts import Align, FontStyle
 from rasm.editors.drawing.rectangles import Rect
-from rasm.editors.drawing.state import Blend, blended, draw_batch, mapped, Polyline
+from rasm.editors.drawing.state import Blend, blended, draw_batch, limited_fill, mapped, Polyline
 from rasm.editors.resources.theme import Color, display_color, Metrics, Spacing
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -98,6 +98,8 @@ class Layer(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         else:
             polyline: Polyline = "POLYLINE_UNIFORM_COLOR" if uniform else "POLYLINE_FLAT_COLOR"
             name, program = polyline, partial(Canvas.lines, width=self.width, shader=polyline)
+        corners = points if indices is None else points[indices.ravel()]
+        edges = numpy.diff(corners.reshape(-1, 3, 2), axis=1) if primitive == "TRIS" else numpy.diff(corners, axis=0)[:: 1 if primitive == "LINE_STRIP" else 2]
         attributes = (("pos", points),) if uniform else (("pos", points), ("color", colors))
         batch = batch_for_shader(
             gpu.shader.from_builtin(name),
@@ -106,7 +108,13 @@ class Layer(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             indices=None if indices is None else memoryview(indices),
         )
         paint = partial(draw_batch, batch, color=tuple(map(float, colors[0]))) if uniform else partial(draw_batch, batch)
-        return lambda canvas: paint(program(canvas))
+
+        def painted(canvas: Canvas, /) -> None:
+            drawn = edges @ (numpy.asarray(gpu.matrix.get_projection_matrix() @ gpu.matrix.get_model_view_matrix())[:2, :2].T * numpy.divide(gpu.state.viewport_get()[2:], 2.0))
+            limited_fill(abs(numpy.linalg.det(drawn)) / 2.0 if primitive == "TRIS" else numpy.linalg.norm(drawn, axis=-1) * canvas.metrics.line(self.width))
+            paint(program(canvas))
+
+        return painted
 
     def drawn(self, canvas: Canvas) -> None:
         """Draws cached geometry under its blend."""

@@ -55,11 +55,7 @@ public struct ImageLocalTone: Sendable {
             return .value(record)
         }
         let sizes = (1...levels).map { level in (width: 1 + (source.width - 1) >> level, height: 1 + (source.height - 1) >> level) }
-        let fields = try sizes.map { size throws(RenderingError) in
-            let layers = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: size.width, height: size.height, mipmapped: false)
-            (layers.textureType, layers.arrayLength, layers.storageMode, layers.usage) = (.type2DArray, 1 + pairs * (haze == nil ? 1 : 2), .private, [.shaderRead, .shaderWrite])
-            return try target.device.texture(layers)
-        }
+        let fields = try sizes.map { size throws(RenderingError) in try target.layers(1 + pairs * (haze == nil ? 1 : 2), width: size.width, height: size.height, format: .rgba16Float) }
         let changes = try sizes.map { size throws(RenderingError) in try ImageGPU.surface(target, width: size.width, height: size.height, format: .r16Float) }
         let sky = try ImageGPU.surface(target, width: 32, height: 32, format: .rgba16Float)
         let group = MTLSize(width: 32, height: 32, depth: 1)
@@ -72,7 +68,7 @@ public struct ImageLocalTone: Sendable {
                             grid: .threadgroups(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: group))
                     ] : []
             } ?? []
-        let reduced = (1..<levels).map { level in ImageGPU.kernel("local_tone_reduce", into: fields[level], reading: [fields[level - 1]], grid: .threads(sizes[level])) }
+        let reduced = (1..<levels).map { level in ImageGPU.kernel("local_tone_reduce", into: fields[level], reading: [fields[level - 1]]) }
         let collapsed = (1...levels).reversed().map { level in
             let coarser = min(level, levels - 1)
             return ImageGPU.kernel(
@@ -96,22 +92,21 @@ public struct ImageGuidedFilter: Sendable {
     ) throws(RenderingError) -> [Pass] {
         let variance = tolerance * tolerance
         try RenderingError.require(radius > 0 && variance > 0 && variance.isFinite && downsample > 0 && (channels == 1 || channels == 4), .parameters)
-        let (width, rows) = (1 + (source.width - 1) / downsample, 1 + (source.height - 1) / downsample)
-        let weights = (x: luminance.x, y: luminance.y, z: luminance.z)
-        let planes = (try ImageGPU.surface(source, width: width, height: rows * Int(channels)), try ImageGPU.surface(source, width: width, height: rows * Int(channels)))
-        let reach = UInt32(1 + (min(max(source.width, source.height), radius) - 1) / downsample)
-        func averaged(_ column: UInt32, _ tolerance: Float) -> Pass {
-            ImageGPU.kernel(
-                "guided_average", into: column == 0 ? planes.1 : planes.0, reading: [column == 0 ? planes.0 : planes.1],
-                buffers: [.value(GuidedAverageParameters(radius: reach, rows: UInt32(rows), column: column, tolerance: tolerance))])
+        let grid = (width: 1 + (target.width - 1) / downsample, height: 1 + (target.height - 1) / downsample)
+        let reach = UInt32(1 + (min(max(target.width, target.height), radius) - 1) / downsample)
+        let light = Pass.Argument.value(GuideLightParameters(luminance: .init(x: luminance.x, y: luminance.y, z: luminance.z), external: guide == nil ? 0 : 1))
+        let pairs = try (channels == 1 ? [1, 1] : [3, 2]).map { layers throws(RenderingError) in
+            (try source.layers(layers, width: grid.width, height: grid.height, format: .rgba32Float), try source.layers(layers, width: grid.width, height: grid.height, format: .rgba32Float))
         }
-        let moments = GuidedMomentsParameters(luminance: .init(x: weights.x, y: weights.y, z: weights.z), rows: UInt32(rows), channels: channels, externalGuide: guide == nil ? 0 : 1)
-        let restored = GuidedReconstructionParameters(luminance: .init(x: weights.x, y: weights.y, z: weights.z), rows: UInt32(rows), channels: channels)
-        return [
+        let (moments, fit) = (pairs[0], pairs[1])
+        func averaged(_ input: any MTLTexture, _ output: any MTLTexture, column: UInt32, tolerance: Float = 0) -> Pass {
             ImageGPU.kernel(
-                "guided_moments", into: planes.0, reading: [source, guide ?? source], buffers: [.value(moments)], grid: .threads(MTLSize(width: width, height: rows, depth: 1))),
-            averaged(0, 0), averaged(1, variance), averaged(0, 0), averaged(1, 0),
-            ImageGPU.kernel("guided_reconstruction", into: target, reading: [guide ?? source, planes.0], buffers: [.value(restored)])
+                "guided_average", into: output, reading: [input], buffers: [.value(GuidedAverageParameters(radius: reach, column: column, tolerance: tolerance))], grid: .threads(grid))
+        }
+        return [
+            ImageGPU.kernel("guided_moments", into: moments.0, reading: [source, guide ?? source], buffers: [light], grid: .threads(grid)),
+            averaged(moments.0, moments.1, column: 0), averaged(moments.1, fit.0, column: 1, tolerance: variance), averaged(fit.0, fit.1, column: 0), averaged(fit.1, fit.0, column: 1),
+            ImageGPU.kernel("guided_reconstruction", into: target, reading: [guide ?? source, fit.0], buffers: [light])
         ]
     }
 }
@@ -120,4 +115,12 @@ public struct ImageGuidedFilter: Sendable {
 
 extension Pass.Grid {
     fileprivate static func threads(_ size: (width: Int, height: Int)) -> Self { .threads(MTLSize(width: size.width, height: size.height, depth: 1)) }
+}
+
+extension MTLTexture {
+    fileprivate func layers(_ count: Int, width: Int, height: Int, format: MTLPixelFormat) throws(RenderingError) -> any MTLTexture {
+        let layout = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
+        (layout.textureType, layout.arrayLength, layout.storageMode, layout.usage) = (.type2DArray, count, .private, [.shaderRead, .shaderWrite])
+        return try device.texture(layout)
+    }
 }

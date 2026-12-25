@@ -10,7 +10,13 @@ constexpr constant uint glass_layer_count = 4U;
 
 struct Glass_vertex {
     float4 position [[position]];
-    float4 color;
+    float planes [[clip_distance]][2];
+    float4 color [[user(color)]];
+};
+
+struct Glass_varying {
+    float4 position [[position]];
+    float4 color [[user(color)]];
 };
 
 struct Glass_layers {
@@ -63,17 +69,16 @@ static inline auto composite(const Glass_layers layers, const float4 tail, metal
 [[fragment]] Glass_store viewport_glass_initialize() { return empty_layers(metal::make_integer_sequence<uint, glass_layer_count>{}); }
 
 [[vertex]] Glass_vertex viewport_glass_vertex(const uint index [[vertex_id]], const constant shader_glass_layers& settings [[buffer(0)]], const device float4* geometry [[buffer(1)]]) {
-    return {settings.camera.projection * float4(geometry[index * 3U].xyz, 1.0F), geometry[index * 3U + 2U]};
+    const float4 clip = settings.camera.projection * float4(geometry[index * 3U].xyz, 1.0F);
+    return {viewport::brought_forward(clip, settings.depth_bias), {clip.z, clip.w - clip.z}, geometry[index * 3U + 2U]};
 }
 
-[[fragment]] Glass_store viewport_glass_accumulate(const Glass_vertex in [[stage_in]],
+[[fragment]] Glass_store viewport_glass_accumulate(const Glass_varying in [[stage_in]],
     const Glass_layers previous [[imageblock_data]],
-    const constant shader_glass_layers& settings [[buffer(0)]],
-    const metal::texture2d<float, metal::access::read> scene [[texture(0)]]) {
-    const float nearest = shading::scene_depth(settings.camera.projection, scene.read(uint2(in.position.xy)));
+    const constant shader_glass_layers& settings [[buffer(0)]]) {
     const float4 color = metal::clamp(in.color * settings.tint, float4(0.0F), float4(FLT_MAX, FLT_MAX, FLT_MAX, 1.0F));
-    const bool visible = color.a > 0.0F && in.position.z <= nearest + settings.depth_bias;
-    return visible ? insert(previous, premultiply(color), in.position.z, settings.tail_depth_falloff, metal::make_integer_sequence<uint, glass_layer_count>{}) : Glass_store{previous};
+    const float depth = in.position.z + settings.depth_bias;
+    return color.a > 0.0F ? insert(previous, premultiply(color), depth, settings.tail_depth_falloff, metal::make_integer_sequence<uint, glass_layer_count>{}) : Glass_store{previous};
 }
 
 [[fragment]] float4 viewport_glass_resolve(const Glass_layers layers [[imageblock_data]], const constant shader_glass_layers& settings [[buffer(0)]]) {

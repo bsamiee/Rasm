@@ -49,7 +49,7 @@ struct Crack_web {
         constexpr float2 sector_range(5.0F, 28.0F);
         const float2 origin = (2.0F * settings.impact - 1.0F) * half_size;
         const float reach = metal::length(half_size + metal::abs(origin));
-        const float length = safe_div(settings.energy, settings.toughness * settings.thickness * settings.side);
+        const float length = safe_div(settings.energy, settings.toughness * pane_thickness(settings) * settings.side * settings.side);
         const float sectors = metal::clamp(metal::round(length / ((1.0F + ring_length) * reach)), sector_range.x, sector_range.y);
         const float ratio = 1.0F + math_tau / sectors;
         return {origin, reach, core_share * reach, sectors, metal::ceil(-metal::log(core_share) / metal::log(ratio)) + 1.0F, ratio, settings.irregularity, branch(settings.frame.seed, 0U)};
@@ -79,7 +79,8 @@ struct Crack_web {
         const bool split = row > 0U && row + 1U < uint(rings) && draw.x < disorder;
         const uint turn = draw.y < 0.5F ? 0U : 1U;
         const Outline half_cell = Outline{{}, 0U}.with(corners[turn]).with(corners[(turn + 1U + part) % 4U]).with(corners[(turn + 2U + part) % 4U]);
-        const Outline whole = Outline{{}, 0U}.with(corners[0]).with(corners[1]).with(corners[2]).with(corners[3]);
+        const Outline tip = Outline{{}, 0U}.with(corners[0]).with(corners[1]).with(corners[2]);
+        const Outline whole = row > 0U ? tip.with(corners[3]) : tip;
         return row >= uint(rings) || (!split && part == 1U) ? Outline{{}, 0U} : split ? half_cell : whole;
     }
 };
@@ -131,7 +132,7 @@ struct Contact {
         packed_float2(home),
         formed ? size : 0.0F,
         release,
-        metal::max(safe_div(2.0F * drop * settings.side, settings.gravity * flight * flight, 1.0F), 1.0F),
+        metal::max(settings.gravity / settings.side, safe_div(2.0F * drop, flight * flight)),
         formed ? outline.count : 0U};
     poses[index] = shader_shard_pose{packed_float3(float3(home, 0.0F)), packed_float3(velocity), packed_float3(levered + thrown), metal_packed_quaternion(float4(0.0F, 0.0F, 0.0F, 1.0F))};
 }
@@ -145,13 +146,13 @@ struct Contact {
     constexpr float solidity = 0.7F;
     constexpr float coplanar = 0.1F;
     constexpr float friction = 0.4F;
-    const shader_shard shard = shards[index];
-    const shader_shard_pose pose = poses[index];
+    const device shader_shard& shard = shards[index];
+    const device shader_shard_pose& pose = poses[index];
     const float stride = settings.frame.progress * settings.frame.shutter.interval / float(metal::clamp(settings.steps, 1U, uint(shader_transition_limit_steps)));
     const auto loose = [&](const float release) { return metal::clamp(float(step + 1U) * stride - release, 0.0F, stride); };
     const float time = shard.radius > 0.0F ? loose(shard.release) : 0.0F;
     const auto struck = [&](const uint other, const Contact held) {
-        const shader_shard_pose near = poses[other];
+        const device shader_shard_pose& near = poses[other];
         const float radius = shards[other].radius;
         const float3 offset = float3(pose.position) - float3(near.position);
         const auto pushed = [&] {
@@ -162,11 +163,11 @@ struct Contact {
             const float impulse = -(1.0F + settings.bounce) * closing * share;
             return Contact{held.velocity + impulse * normal, held.spin + friction * impulse / shard.radius * metal::cross(normal, safe_normalize(relative))};
         };
-        const bool apart = other != index && radius > 0.0F && loose(shards[other].release) > 0.0F && metal::abs(offset.z) > metal::max(settings.thickness / settings.side, coplanar * shard.radius);
+        const bool apart = other != index && radius > 0.0F && loose(shards[other].release) > 0.0F && metal::abs(offset.z) > metal::max(pane_thickness(settings), coplanar * shard.radius);
         return apart && metal::length(offset) < solidity * (shard.radius + radius) ? pushed() : held;
     };
     const Contact met = fold(Steps<shader_transition_limit_shards>(settings.bounce > 0.0F && time > 0.0F ? uint(shader_transition_limit_shards) : 0U), Contact{float3(pose.velocity), float3(pose.spin)}, struck);
-    const float3 pull(0.0F, settings.gravity / settings.side * shard.fall * time, 0.0F);
+    const float3 pull(0.0F, shard.fall * time, 0.0F);
     moved[index] = shader_shard_pose{packed_float3(float3(pose.position) + time * (met.velocity + 0.5F * pull)),
         packed_float3(met.velocity + pull),
         packed_float3(met.spin),
@@ -185,20 +186,20 @@ struct Contact {
     const Lamp lamp = Lamp::of(settings.light);
     const float seconds = settings.frame.progress * settings.frame.shutter.interval;
     const float open = settings.frame.shutter.exposure > 0.0F ? settings.frame.shutter.reach() * settings.frame.shutter.interval : 0.0F;
-    const float wall = -(settings.depth + settings.thickness) / settings.side;
+    const float thickness = pane_thickness(settings);
+    const float wall = -settings.depth / settings.side - thickness;
     const uint start = Shard_tiles::start(tile, extent);
     const auto overlapped = [&](const float2 middle, const float radius) { return metal::distance_squared(middle, metal::clamp(middle, low, high)) <= radius * radius; };
     const auto listed = [&](const uint index) {
-        const shader_shard_pose pose = poses[index];
+        const device shader_shard_pose& pose = poses[index];
         const float3 middle(pose.position);
         const float swept = seconds + open > shards[index].release ? open * metal::length(float3(pose.velocity)) : 0.0F;
-        const float radius = shards[index].radius + settings.thickness / settings.side + swept;
+        const float radius = shards[index].radius + thickness + swept;
         const float nearest_scale = 1.0F - settings.perspective * (middle.z + radius);
         const float2 projected = middle.xy / metal::max(1.0F - settings.perspective * middle.z, FLT_EPSILON);
         const float height = middle.z - wall;
-        const float slant = metal::max(lamp.direction.z, FLT_EPSILON);
         const bool seen = nearest_scale <= 0.0F || overlapped(projected, radius * (1.0F + settings.perspective * metal::length(projected)) / nearest_scale);
-        return uint2(seen, overlapped(middle.xy - lamp.slide() * height, (radius + height / slant * lamp.radius + 1.0F / side) / slant));
+        return uint2(seen, overlapped(middle.xy - lamp.slide(height), lamp.travel(radius + lamp.travel(height + radius) * lamp.radius + 1.0F / side)));
     };
     each(Steps<Shard_tiles::words>(), [&](const uint word) {
         const uint2 masks = fold(Steps<32U>(), uint2(0U), [&](const uint bit, const uint2 held) { return shards[32U * word + bit].radius > 0.0F ? held | (listed(32U * word + bit) << bit) : held; });

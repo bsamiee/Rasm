@@ -103,21 +103,14 @@ internal sealed class PassGraph {
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashKernel(Work.Kernel kernel) {
         XxHash128 identity = new XxHash128().Integer(2).Integer(kernel.Textures.Count)
             .Sequence(kernel.Tables, static (written, table) => written.Digest(TexturePool.Digest(table)))
-            .Optional(kernel.Extent, static (written, extent) => written.ExtentValue(extent))
-            .Optional(kernel.Coded, static (written, coded) => written.ExtentValue(coded.Extent).Flag(coded.Resampling.IsSome));
-        return from dispatch in HashDispatch((identity, []), kernel.Dispatch)
-               from sources in kernel.Textures.FoldM(dispatch, HashPass).As()
-               from sampled in kernel.Coded.Bind(static coded => coded.Resampling).Match(
-                   Some: steps => (steps.Into + steps.Back).FoldM(
-                       (Digest: sources.Digest.Integer(steps.Into.Count).Integer(steps.Back.Count), sources.Edges), HashDispatch).As(),
-                   None: () => sources)
-               select sampled;
+            .Optional(kernel.Extent, static (written, extent) => written.ExtentValue(extent));
+        return HashDispatch((identity, []), kernel.Dispatch).Bind(dispatch => kernel.Textures.FoldM(dispatch, HashPass).As());
     }
 
     private Fin<(XxHash128 Digest, Seq<UInt128> Edges)> HashDispatch((XxHash128 Digest, Seq<UInt128> Edges) held, KernelDispatch dispatch)
         => dispatch.Parameters.Bindings.FoldM(
             (Digest: held.Digest.Integer(StructuralHash.s_library(dispatch.Library)).Text(dispatch.Function).Bytes(dispatch.Parameters.Bytes.Span).Bytes(dispatch.Companion.Span)
-                .Integer(dispatch.WorkUnits).Flag(dispatch.SupportsRegions).Flag(dispatch.Vertical).Integer(dispatch.Block.Width).Integer(dispatch.Block.Height)
+                .Integer(dispatch.WorkUnits).Flag(dispatch.SupportsRegions).Flag(dispatch.Vertical).Flag(dispatch.WritesLayers).Integer(dispatch.Block.Width).Integer(dispatch.Block.Height)
                 .Optional(dispatch.GroupLimit, static (digest, limit) => digest.Integer(limit.Width).Integer(limit.Height).Integer(limit.Depth))
                 .Optional(dispatch.ThreadgroupMemory, static (digest, length) => digest.Integer(length))
                 .Integer(dispatch.Parameters.Bindings.Count), held.Edges),
@@ -209,17 +202,26 @@ internal sealed class PassGraph {
 
     private static Seq<KernelDispatch> ColorSteps(ColorTransform transform, PixelPass input) => Straight(input, ColorKernels.Encode(transform, input));
 
-    private static Work.Kernel Jpeg(QuantizationScheme.Jpeg jpeg, PixelPass input, Option<(Seq<KernelDispatch> Into, Seq<KernelDispatch> Back)> resampling)
+    private static Work.Kernel Jpeg(QuantizationScheme.Jpeg jpeg, PixelPass input)
         => new(
             Parameters.Of(new Jpeg_parameters {
                 quality = jpeg.Codec.Quality, color = jpeg.Codec.Color.Map(
                     luminance: Jpeg_color_code.luminance, ratio444: Jpeg_color_code.ratio444, ratio422: Jpeg_color_code.ratio422, ratio420: Jpeg_color_code.ratio420,
-                    ratio411: Jpeg_color_code.ratio411, ratio410: Jpeg_color_code.ratio410, rgb: Jpeg_color_code.rgb, cmyk: Jpeg_color_code.cmyk, ycck: Jpeg_color_code.ycck), generations = jpeg.Generations, has_coded = jpeg.Coded.IsSome.Flag,
-                width = (uint)jpeg.Coded.Map(static coded => coded.Width).IfNone(0), height = (uint)jpeg.Coded.Map(static coded => coded.Height).IfNone(0),
-            }).Called(jpeg, taps: 576L * long.Max(jpeg.Generations, 1)),
-            [input]) {
-            Coded = jpeg.Coded.Map(coded => (coded, resampling)),
-        };
+                    ratio411: Jpeg_color_code.ratio411, ratio410: Jpeg_color_code.ratio410, rgb: Jpeg_color_code.rgb, cmyk: Jpeg_color_code.cmyk, ycck: Jpeg_color_code.ycck),
+            }).Called("jpeg_generation", taps: 64L * (long)Jpeg_limit.tile_width * (long)Jpeg_limit.tile_height) with {
+                GroupLimit = Some(new MTLSize((nint)Jpeg_limit.tile_width, (nint)Jpeg_limit.tile_height, 1)), Block = ((int)Jpeg_limit.tile_width, (int)Jpeg_limit.tile_height),
+            },
+            [input]);
+
+    private static PixelPass Compressed(PixelPass input, QuantizationScheme.Jpeg jpeg) {
+        QuantizationScheme.Jpeg generation = jpeg with { Generations = 1, Coded = None, Encoding = new Transfer.Linear() };
+        PixelPass Resized(PixelPass pass, PixelExtent extent) => new PixelPass.Filtered(pass, new ImageFilter.Scale(extent, Sampling.Linear));
+        PixelPass signal = new PixelPass.Point(input, jpeg.Encoding.Encode);
+        PixelPass coded = Range(0, int.Min(jpeg.Generations, (int)Jpeg_limit.generations))
+            .Fold(jpeg.Coded.Map(extent => Resized(signal, extent)).IfNone(signal), (pass, _) => new PixelPass.Quantized(pass, generation));
+        PixelPass shown = jpeg.Coded.Map(_ => input.Recolored(Resized(coded, input.Extent))).IfNone(coded);
+        return new PixelPass.Point(shown, jpeg.Encoding.Decode);
+    }
 
     private Fin<UInt128> Lowering(PixelPass pass)
         => pass switch {
@@ -268,13 +270,8 @@ internal sealed class PassGraph {
                 QuantizationScheme.Palette palette => Lower(owner, Work.Transform(owner.Input, (Palette: palette, Dither: QuantizationKernels.Palette(palette)),
                     static (scope, state, source, destination) => CoreImageRendering.Palettized(scope, state.Palette, state.Dither, source, destination))),
                 QuantizationScheme.Jpeg { Generations: <= 0, Coded.IsNone: true } => Digest(owner.Input),
-                QuantizationScheme.Jpeg { Generations: > 0, Encoding: not Transfer.Linear } jpeg =>
-                    Digest(new PixelPass.Point(new PixelPass.Quantized(new PixelPass.Point(owner.Input, jpeg.Encoding.Encode), jpeg with {
-                        Encoding = new Transfer.Linear(),
-                    }), jpeg.Encoding.Decode)),
-                QuantizationScheme.Jpeg { Generations: > 0 } jpeg => Lower(owner, Jpeg(jpeg, owner.Input, None)),
-                QuantizationScheme.Jpeg jpeg => Lower(owner, Jpeg(jpeg, owner.Input, Some((ColorSteps(jpeg.Encoding.Encode, owner.Input),
-                    ColorSteps(jpeg.Encoding.Decode, owner.Input))))),
+                QuantizationScheme.Jpeg { Generations: 1, Coded.IsNone: true, Encoding: Transfer.Linear } jpeg => Lower(owner, Jpeg(jpeg, owner.Input)),
+                QuantizationScheme.Jpeg jpeg => Digest(Compressed(owner.Input, jpeg)),
             },
             PixelPass.Sorted { Order: SortOrder.Spans { Direction.Transposed: true } spans } sorted => Digest(spans.Pass(sorted.Input)),
             PixelPass.Sorted sorted => Lower(sorted, Work.Transform(sorted.Input, sorted.Order, Sorting.Sorted)),

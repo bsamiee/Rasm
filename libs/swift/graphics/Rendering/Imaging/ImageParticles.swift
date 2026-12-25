@@ -149,19 +149,9 @@ public struct ImageParticles: Sendable {
         let placed = ImageGPU.kernel(
             "dust_field", into: field, reading: [lattice.texture], buffers: [.value(DustField(particles: bound, width: UInt32(target.width), height: UInt32(target.height)))],
             grid: .threads(MTLSize(width: candidateCount, height: bands, depth: 1)), indirectReads: textures)
-        let sorted = try Self.sorted(field, rows: bands)
+        let motes = try ImageGPU.surface(field, height: bands)
         let draw = ImageGPU.kernel(
-            "particle_layer", into: target, reading: [sorted.output, colors.texture, field, shutter.texture, quadrature.texture], buffers: [.value(bound)], indirectReads: textures)
-        return [placed, sorted.pass, draw]
-    }
-
-    private static func sorted(_ field: any MTLTexture, rows: Int) throws(RenderingError) -> (output: any MTLTexture, pass: Pass) {
-        let limit = Int(SpanParameters.rowLimit)
-        try RenderingError.require(field.width <= limit, .capacity(field.width, limit: limit))
-        let size = 1 << (Int.bitWidth - max(1, field.width - 1).leadingZeroBitCount)
-        let output = try ImageGPU.surface(field, height: rows)
-        let bindings = Pass.bindings([output, field, field], buffers: [.value(Int32(-1))]).merging([.threadgroupMemory(0): .threadgroupMemory(size * MemoryLayout<SIMD2<UInt32>>.stride)]) { bound, _ in bound }
-        let grid = Pass.Grid.threadgroups(MTLSize(width: 1, height: rows, depth: 1), threadsPerThreadgroup: MTLSize(width: min(size / 2, 256), height: 1, depth: 1))
-        return (output, Pass("sort_rows", bindings: bindings, library: .rendering, grid: grid))
+            "particle_layer", into: target, reading: [motes, colors.texture, field, shutter.texture, quadrature.texture], buffers: [.value(bound)], indirectReads: textures)
+        return try [placed] + ImageSorting.rows(of: field, by: field, into: motes, channel: -1) + [draw]
     }
 }

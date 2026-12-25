@@ -1,0 +1,1434 @@
+#pragma once
+
+#include <bit>
+#include <cfloat>
+#include <climits>
+#include <concepts>
+#include <cstddef>
+#include <cstdint>
+#include <initializer_list>
+#include <limits>
+#include <new>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+
+// --- [LANGUAGE] ------------------------------------------------------------------------
+
+#define constant constant_space
+#define device
+#define thread
+#define threadgroup threadgroup_space
+#define threadgroup_imageblock
+#define object_data
+#define ray_data
+#define kernel
+#define vertex
+#define fragment
+#define coherent(...)
+
+#define M_PI_F 3.14159265358979323846F
+#define M_PI_2_F 1.57079632679489661923F
+#define M_PI_4_F 0.785398163397448309616F
+#define M_1_PI_F 0.318309886183790671538F
+#define M_2_PI_F 0.636619772367581343076F
+#define M_2_SQRTPI_F 1.12837916709551257390F
+#define M_SQRT2_F 1.41421356237309504880F
+#define M_SQRT1_2_F 0.707106781186547524401F
+#define M_E_F 2.71828182845904523536F
+#define M_LN2_F 0.693147180559945309417F
+#define M_LN10_F 2.30258509299404568402F
+#define M_LOG2E_F 1.44269504088896340736F
+#define M_LOG10E_F 0.434294481903251827651F
+#define M_PI_H half(M_PI_F)
+#define M_1_PI_H half(M_1_PI_F)
+#define MAXFLOAT FLT_MAX
+#define HUGE_VALF __builtin_huge_valf()
+#define INFINITY __builtin_inff()
+#define NAN __builtin_nanf("")
+#define HALF_MAX half(65504.0F)
+#define HALF_MIN half(0x1p-14F)
+#define HALF_EPSILON half(0x1p-10F)
+#define MAXHALF HALF_MAX
+
+using uchar = unsigned char;
+using ushort = unsigned short;
+using uint = unsigned int;
+using ulong = unsigned long;
+using half = _Float16;
+
+constexpr auto operator""_H(const long double value) -> half { return static_cast<half>(value); }
+
+namespace metal {
+
+using ::half;
+using ::uchar;
+using ::uint;
+using ::ulong;
+using ::ushort;
+using std::bool_constant;
+using std::declval;
+using std::enable_if_t;
+using std::false_type;
+using std::index_sequence;
+using std::integer_sequence;
+using std::integral_constant;
+using std::is_class_v;
+using std::is_same_v;
+using std::make_index_sequence;
+using std::make_integer_sequence;
+using std::numeric_limits;
+using std::true_type;
+
+// --- [VECTORS] -------------------------------------------------------------------------
+
+template <typename T>
+concept Scalar = std::is_arithmetic_v<T> || std::same_as<T, half>;
+
+template <typename T, int N>
+struct vec;
+
+template <typename T, int N>
+struct packed_vec;
+
+template <typename T>
+struct lanes_of {
+    using element = T;
+    static constexpr int count = Scalar<T> ? 1 : std::is_enum_v<T> ? 1 : 0;
+};
+
+template <typename T, int N>
+struct lanes_of<vec<T, N>> {
+    using element = T;
+    static constexpr int count = N;
+};
+
+template <typename T, int N>
+struct lanes_of<packed_vec<T, N>> : lanes_of<vec<T, N>> {};
+
+template <typename T>
+inline constexpr int lanes_v = lanes_of<std::remove_cvref_t<T>>::count;
+
+template <typename T>
+using element_t = lanes_of<std::remove_cvref_t<T>>::element;
+
+template <typename T>
+concept Lanes = lanes_v<T> > 0;
+
+template <typename T>
+concept Vector = lanes_v<T> > 1;
+
+template <Lanes T>
+constexpr auto lane(const T& value, const int at) -> element_t<T> {
+    if constexpr (Vector<T>) {
+        return value.lanes[at];
+    } else {
+        return value;
+    }
+}
+
+#define SWIZZLE_LANE(name, at)                                                                                                                                                                          \
+    __declspec(property(get = get_##name, put = put_##name)) T name;                                                                                                                                    \
+    constexpr auto get_##name() const -> T {                                                                                                                                                            \
+        static_assert(at < Count);                                                                                                                                                                      \
+        return lanes[at];                                                                                                                                                                               \
+    }                                                                                                                                                                                                   \
+    constexpr auto put_##name(const T value) -> T {                                                                                                                                                     \
+        static_assert(at < Count);                                                                                                                                                                      \
+        return lanes[at] = value;                                                                                                                                                                       \
+    }
+
+#define SWIZZLE(name, size, ...)                                                                                                                                                                        \
+    __declspec(property(get = get_##name, put = put_##name)) vec<T, size> name;                                                                                                                         \
+    constexpr auto get_##name() const -> vec<T, size> { return gathered<__VA_ARGS__>(); }                                                                                                               \
+    constexpr auto put_##name(const vec<T, size> value) -> vec<T, size> { return scattered<__VA_ARGS__>(value); }
+
+#define SWIZZLE_4(a, i, b, j, c, k, X, Y, Z, W)                                                                                                                                                         \
+    SWIZZLE(a##b##c##X, 4, i, j, k, 0) SWIZZLE(a##b##c##Y, 4, i, j, k, 1) SWIZZLE(a##b##c##Z, 4, i, j, k, 2) SWIZZLE(a##b##c##W, 4, i, j, k, 3)
+#define SWIZZLE_3(a, i, b, j, X, Y, Z, W)                                                                                                                                                               \
+    SWIZZLE(a##b##X, 3, i, j, 0) SWIZZLE(a##b##Y, 3, i, j, 1) SWIZZLE(a##b##Z, 3, i, j, 2) SWIZZLE(a##b##W, 3, i, j, 3) SWIZZLE_4(a, i, b, j, X, 0, X, Y, Z, W) SWIZZLE_4(a, i, b, j, Y, 1, X, Y, Z, W) \
+        SWIZZLE_4(a, i, b, j, Z, 2, X, Y, Z, W) SWIZZLE_4(a, i, b, j, W, 3, X, Y, Z, W)
+#define SWIZZLE_2(a, i, X, Y, Z, W)                                                                                                                                                                     \
+    SWIZZLE(a##X, 2, i, 0) SWIZZLE(a##Y, 2, i, 1) SWIZZLE(a##Z, 2, i, 2) SWIZZLE(a##W, 2, i, 3) SWIZZLE_3(a, i, X, 0, X, Y, Z, W) SWIZZLE_3(a, i, Y, 1, X, Y, Z, W) SWIZZLE_3(a, i, Z, 2, X, Y, Z, W)  \
+        SWIZZLE_3(a, i, W, 3, X, Y, Z, W)
+#define SWIZZLES(X, Y, Z, W)                                                                                                                                                                            \
+    SWIZZLE_LANE(X, 0) SWIZZLE_LANE(Y, 1) SWIZZLE_LANE(Z, 2) SWIZZLE_LANE(W, 3) SWIZZLE_2(X, 0, X, Y, Z, W) SWIZZLE_2(Y, 1, X, Y, Z, W) SWIZZLE_2(Z, 2, X, Y, Z, W) SWIZZLE_2(W, 3, X, Y, Z, W)
+
+#define VECTOR_BODY(name)                                                                                                                                                                               \
+    static constexpr int Count = N;                                                                                                                                                                     \
+    T lanes[N]{};                                                                                                                                                                                       \
+    constexpr name() = default;                                                                                                                                                                         \
+    template <typename U>                                                                                                                                                                               \
+        requires(lanes_v<U> == 1)                                                                                                                                                                       \
+    constexpr name(const U value) {                                                                                                                                                                     \
+        for (T& held : lanes) held = static_cast<T>(value);                                                                                                                                             \
+    }                                                                                                                                                                                                   \
+    template <typename... Parts>                                                                                                                                                                        \
+        requires(sizeof...(Parts) > 1 && (Lanes<Parts> && ...) && (lanes_v<Parts> + ...) == N)                                                                                                          \
+    constexpr name(const Parts&... parts) {                                                                                                                                                             \
+        int next = 0;                                                                                                                                                                                   \
+        const auto append = [&](const auto& part) {                                                                                                                                                     \
+            for (int at = 0; at < lanes_v<decltype(part)>; ++at) lanes[next++] = static_cast<T>(lane(part, at));                                                                                        \
+        };                                                                                                                                                                                              \
+        (append(parts), ...);                                                                                                                                                                           \
+    }                                                                                                                                                                                                   \
+    template <std::same_as<T>... Parts>                                                                                                                                                                 \
+        requires(sizeof...(Parts) > 1 && sizeof...(Parts) < N)                                                                                                                                          \
+    constexpr name(const Parts... parts)                                                                                                                                                                \
+        : lanes{parts...} {}                                                                                                                                                                            \
+    constexpr auto operator[](const std::convertible_to<int> auto at) -> T& { return lanes[at]; }                                                                                                                  \
+    constexpr auto operator[](const std::convertible_to<int> auto at) const -> const T& { return lanes[at]; }                                                                                                      \
+    template <std::size_t At>                                                                                                                                                                           \
+    constexpr auto get() const -> T {                                                                                                                                                                   \
+        return lanes[At];                                                                                                                                                                               \
+    }                                                                                                                                                                                                   \
+    template <int... At>                                                                                                                                                                                \
+    constexpr auto gathered() const -> vec<T, sizeof...(At)> {                                                                                                                                          \
+        static_assert(((At < N) && ...));                                                                                                                                                               \
+        return {lanes[At]...};                                                                                                                                                                          \
+    }                                                                                                                                                                                                   \
+    template <int... At>                                                                                                                                                                                \
+    constexpr auto scattered(const vec<T, sizeof...(At)> value) -> vec<T, sizeof...(At)> {                                                                                                              \
+        static_assert(((At < N) && ...));                                                                                                                                                               \
+        int next = 0;                                                                                                                                                                                   \
+        ((lanes[At] = value.lanes[next++]), ...);                                                                                                                                                       \
+        return value;                                                                                                                                                                                   \
+    }                                                                                                                                                                                                   \
+    SWIZZLES(x, y, z, w)                                                                                                                                                                                \
+    SWIZZLES(r, g, b, a)
+
+template <typename T, int N>
+struct alignas(sizeof(T) * (N == 3 ? 4 : N)) vec {
+    VECTOR_BODY(vec)
+
+    constexpr vec(const packed_vec<T, N> value) {
+        for (int at = 0; at < N; ++at) lanes[at] = value.lanes[at];
+    }
+
+    template <typename U>
+        requires(!std::same_as<U, T>)
+    explicit constexpr vec(const vec<U, N> value) {
+        for (int at = 0; at < N; ++at) lanes[at] = static_cast<T>(value.lanes[at]);
+    }
+
+    template <typename U>
+        requires(!std::same_as<U, T>)
+    explicit constexpr vec(const packed_vec<U, N> value)
+        : vec(vec<U, N>(value)) {}
+};
+
+template <typename T, int N>
+struct packed_vec {
+    VECTOR_BODY(packed_vec)
+
+    constexpr packed_vec(const vec<T, N> value) {
+        for (int at = 0; at < N; ++at) lanes[at] = value.lanes[at];
+    }
+
+    template <typename U>
+        requires(!std::same_as<U, T>)
+    explicit constexpr packed_vec(const vec<U, N> value)
+        : packed_vec(vec<T, N>(value)) {}
+};
+
+#undef VECTOR_BODY
+#undef SWIZZLES
+#undef SWIZZLE_2
+#undef SWIZZLE_3
+#undef SWIZZLE_4
+#undef SWIZZLE
+#undef SWIZZLE_LANE
+
+// --- [LANEWISE]
+
+template <int... Count>
+constexpr auto widest() -> int {
+    int most = 0;
+    ((most = Count > most ? Count : most), ...);
+    return most;
+}
+
+template <typename... T>
+inline constexpr int width_v = widest<lanes_v<T>...>();
+
+template <typename First, typename... Rest>
+struct shared_element : std::conditional_t<Vector<First>, std::type_identity<element_t<First>>, shared_element<Rest...>> {};
+
+template <typename Last>
+struct shared_element<Last> {
+    using type = element_t<Last>;
+};
+
+template <typename... T>
+using shared_t = std::conditional_t<(width_v<T...> > 1), typename shared_element<T...>::type, std::common_type_t<element_t<T>...>>;
+
+template <typename T, int N>
+using shaped_t = std::conditional_t<N == 1, std::type_identity<T>, std::type_identity<vec<T, N>>>::type;
+
+template <typename Operation, Lanes... T>
+constexpr auto lanewise(const Operation operation, const T&... values) {
+    using Shared = shared_t<T...>;
+    using Result = decltype(operation((static_cast<void>(values), Shared{})...));
+    if constexpr (width_v<T...> == 1) {
+        return static_cast<Result>(operation(static_cast<Shared>(values)...));
+    } else {
+        vec<Result, width_v<T...>> result;
+        for (int at = 0; at < width_v<T...>; ++at) result.lanes[at] = operation(static_cast<Shared>(lane(values, at))...);
+        return result;
+    }
+}
+
+template <typename... T>
+concept Vectors = (Lanes<T> && ...) && (Vector<T> || ...);
+
+#define VECTOR_OPERATOR(symbol, result)                                                                                                                                                                 \
+    template <typename A, typename B>                                                                                                                                                                   \
+        requires Vectors<A, B>                                                                                                                                                                          \
+    constexpr auto operator symbol(const A left, const B right) {                                                                                                                                     \
+        return lanewise([]<typename T>(const T a, const T b) { return static_cast<result>(a symbol b); }, left, right);                                                                                 \
+    }
+
+#define VECTOR_ASSIGNMENT(symbol)                                                                                                                                                                       \
+    template <Vector A, Lanes B>                                                                                                                                                                        \
+    constexpr auto operator symbol##=(A& left, const B right) -> A& {                                                                                                                                  \
+        return left = A(left symbol right);                                                                                                                                                             \
+    }
+
+VECTOR_OPERATOR(+, T)
+VECTOR_OPERATOR(-, T)
+VECTOR_OPERATOR(*, T)
+VECTOR_OPERATOR(/, T)
+VECTOR_OPERATOR(%, T)
+VECTOR_OPERATOR(&, T)
+VECTOR_OPERATOR(|, T)
+VECTOR_OPERATOR(^, T)
+VECTOR_OPERATOR(<<, T)
+VECTOR_OPERATOR(>>, T)
+VECTOR_OPERATOR(==, bool)
+VECTOR_OPERATOR(!=, bool)
+VECTOR_OPERATOR(<, bool)
+VECTOR_OPERATOR(>, bool)
+VECTOR_OPERATOR(<=, bool)
+VECTOR_OPERATOR(>=, bool)
+VECTOR_OPERATOR(&&, bool)
+VECTOR_OPERATOR(||, bool)
+VECTOR_ASSIGNMENT(+)
+VECTOR_ASSIGNMENT(-)
+VECTOR_ASSIGNMENT(*)
+VECTOR_ASSIGNMENT(/)
+VECTOR_ASSIGNMENT(%)
+VECTOR_ASSIGNMENT(&)
+VECTOR_ASSIGNMENT(|)
+VECTOR_ASSIGNMENT(^)
+VECTOR_ASSIGNMENT(<<)
+VECTOR_ASSIGNMENT(>>)
+
+#undef VECTOR_ASSIGNMENT
+#undef VECTOR_OPERATOR
+
+template <Vector A>
+constexpr auto operator-(const A value) {
+    return lanewise([]<typename T>(const T a) { return static_cast<T>(-a); }, value);
+}
+
+template <Vector A>
+constexpr auto operator+(const A value) {
+    return lanewise([](const auto a) { return a; }, value);
+}
+
+template <Vector A>
+constexpr auto operator~(const A value) {
+    return lanewise([]<typename T>(const T a) { return static_cast<T>(~a); }, value);
+}
+
+template <Vector A>
+constexpr auto operator!(const A value) {
+    return lanewise([](const auto a) { return !a; }, value);
+}
+
+// --- [MATRICES] ------------------------------------------------------------------------
+
+template <typename T, int Columns, int Rows>
+struct matrix {
+    vec<T, Rows> columns[Columns]{};
+
+    constexpr matrix() = default;
+
+    template <Scalar U>
+    explicit constexpr matrix(const U diagonal) {
+        for (int at = 0; at < (Columns < Rows ? Columns : Rows); ++at) columns[at].lanes[at] = static_cast<T>(diagonal);
+    }
+
+    template <typename... Values>
+        requires(sizeof...(Values) == Columns && Columns > 1 && ((lanes_v<Values> == Rows) && ...))
+    constexpr matrix(const Values&... values)
+        : columns{vec<T, Rows>(values)...} {}
+
+    constexpr matrix(const std::initializer_list<vec<T, Rows>> values) {
+        int next = 0;
+        for (const vec<T, Rows>& column : values) columns[next++] = column;
+    }
+
+    template <Scalar... Values>
+        requires(sizeof...(Values) == Columns * Rows)
+    constexpr matrix(const Values... values) {
+        const T held[]{static_cast<T>(values)...};
+        for (int at = 0; at < Columns * Rows; ++at) columns[at / Rows].lanes[at % Rows] = held[at];
+    }
+
+    template <typename U>
+        requires(!std::same_as<U, T>)
+    explicit constexpr matrix(const matrix<U, Columns, Rows>& other) {
+        for (int at = 0; at < Columns; ++at) columns[at] = vec<T, Rows>(other.columns[at]);
+    }
+
+    template <std::size_t At>
+    constexpr auto get() const -> vec<T, Rows> {
+        return columns[At];
+    }
+
+    constexpr auto operator[](const std::convertible_to<int> auto at) -> vec<T, Rows>& { return columns[at]; }
+
+    constexpr auto operator[](const std::convertible_to<int> auto at) const -> const vec<T, Rows>& { return columns[at]; }
+};
+
+template <typename T, int C, int R, typename V>
+    requires(lanes_v<V> == C && C > 1)
+constexpr auto operator*(const matrix<T, C, R>& left, const V& right) -> vec<T, R> {
+    vec<T, R> sum;
+    for (int at = 0; at < C; ++at) sum = sum + left.columns[at] * static_cast<T>(lane(right, at));
+    return sum;
+}
+
+template <typename T, int C, int R, typename V>
+    requires(lanes_v<V> == R && R > 1)
+constexpr auto operator*(const V& left, const matrix<T, C, R>& right) -> vec<T, C> {
+    vec<T, C> product;
+    for (int column = 0; column < C; ++column)
+        for (int row = 0; row < R; ++row) product.lanes[column] += static_cast<T>(lane(left, row)) * right.columns[column].lanes[row];
+    return product;
+}
+
+template <typename T, int C, int R, int K>
+constexpr auto operator*(const matrix<T, C, R>& left, const matrix<T, K, C>& right) -> matrix<T, K, R> {
+    matrix<T, K, R> product;
+    for (int at = 0; at < K; ++at) product.columns[at] = left * right.columns[at];
+    return product;
+}
+
+template <typename T, int C, int R, Scalar S>
+constexpr auto operator*(const matrix<T, C, R>& left, const S scale) -> matrix<T, C, R> {
+    matrix<T, C, R> product;
+    for (int at = 0; at < C; ++at) product.columns[at] = left.columns[at] * static_cast<T>(scale);
+    return product;
+}
+
+template <typename T, int C, int R, Scalar S>
+constexpr auto operator*(const S scale, const matrix<T, C, R>& right) -> matrix<T, C, R> {
+    return right * scale;
+}
+
+template <typename T, int C, int R>
+constexpr auto operator+(const matrix<T, C, R>& left, const matrix<T, C, R>& right) -> matrix<T, C, R> {
+    matrix<T, C, R> sum;
+    for (int at = 0; at < C; ++at) sum.columns[at] = left.columns[at] + right.columns[at];
+    return sum;
+}
+
+template <typename T, int C, int R>
+constexpr auto operator-(const matrix<T, C, R>& left, const matrix<T, C, R>& right) -> matrix<T, C, R> {
+    return left + right * T(-1);
+}
+
+template <typename T, int C, int R, Scalar S>
+constexpr auto operator/(const matrix<T, C, R>& left, const S scale) -> matrix<T, C, R> {
+    matrix<T, C, R> quotient;
+    for (int at = 0; at < C; ++at) quotient.columns[at] = left.columns[at] / static_cast<T>(scale);
+    return quotient;
+}
+
+template <typename T, int C, int R>
+constexpr auto operator+=(matrix<T, C, R>& left, const matrix<T, C, R>& right) -> matrix<T, C, R>& {
+    return left = left + right;
+}
+
+template <typename T, int C, int R>
+constexpr auto operator-=(matrix<T, C, R>& left, const matrix<T, C, R>& right) -> matrix<T, C, R>& {
+    return left = left - right;
+}
+
+template <typename T, int C, int R, Scalar S>
+constexpr auto operator*=(matrix<T, C, R>& left, const S scale) -> matrix<T, C, R>& {
+    return left = left * scale;
+}
+
+template <typename T, int C, int R, Scalar S>
+constexpr auto operator/=(matrix<T, C, R>& left, const S scale) -> matrix<T, C, R>& {
+    return left = left / scale;
+}
+
+template <typename T, int C, int R>
+constexpr auto operator-(const matrix<T, C, R>& value) -> matrix<T, C, R> {
+    return value * T(-1);
+}
+
+template <typename T, int C, int R>
+constexpr auto transpose(const matrix<T, C, R>& value) -> matrix<T, R, C> {
+    matrix<T, R, C> turned;
+    for (int column = 0; column < C; ++column)
+        for (int row = 0; row < R; ++row) turned.columns[row].lanes[column] = value.columns[column].lanes[row];
+    return turned;
+}
+
+template <typename T, int N>
+constexpr auto determinant(const matrix<T, N, N>& value) -> T {
+    if constexpr (N == 1) {
+        return value.columns[0].lanes[0];
+    } else if constexpr (N == 2) {
+        return value.columns[0].lanes[0] * value.columns[1].lanes[1] - value.columns[1].lanes[0] * value.columns[0].lanes[1];
+    } else {
+        T sum{};
+        for (int skipped = 0; skipped < N; ++skipped) {
+            matrix<T, N - 1, N - 1> minor;
+            for (int column = 0; column < N - 1; ++column)
+                for (int row = 0; row < N - 1; ++row) minor.columns[column].lanes[row] = value.columns[column + (column >= skipped)].lanes[row + 1];
+            sum += (skipped % 2 == 0 ? T(1) : T(-1)) * value.columns[skipped].lanes[0] * determinant(minor);
+        }
+        return sum;
+    }
+}
+
+#define MATRICES(T, prefix)                                                                                                                                                                             \
+    using prefix##2x2 = matrix<T, 2, 2>;                                                                                                                                                                \
+    using prefix##2x3 = matrix<T, 2, 3>;                                                                                                                                                                \
+    using prefix##2x4 = matrix<T, 2, 4>;                                                                                                                                                                \
+    using prefix##3x2 = matrix<T, 3, 2>;                                                                                                                                                                \
+    using prefix##3x3 = matrix<T, 3, 3>;                                                                                                                                                                \
+    using prefix##3x4 = matrix<T, 3, 4>;                                                                                                                                                                \
+    using prefix##4x2 = matrix<T, 4, 2>;                                                                                                                                                                \
+    using prefix##4x3 = matrix<T, 4, 3>;                                                                                                                                                                \
+    using prefix##4x4 = matrix<T, 4, 4>;
+MATRICES(float, float)
+MATRICES(half, half)
+#undef MATRICES
+
+// --- [CONTAINERS] ----------------------------------------------------------------------
+
+template <typename T, std::size_t N>
+struct array {
+    T values[N];
+
+    static constexpr auto size() -> std::size_t { return N; }
+
+    constexpr auto data() -> T* { return values; }
+
+    constexpr auto data() const -> const T* { return values; }
+
+    constexpr auto begin() const -> const T* { return values; }
+
+    constexpr auto end() const -> const T* { return values + N; }
+
+    template <std::size_t At>
+    constexpr auto get() const -> const T& {
+        return values[At];
+    }
+
+    constexpr auto operator[](const std::convertible_to<int> auto at) -> T& { return values[at]; }
+
+    constexpr auto operator[](const std::convertible_to<int> auto at) const -> const T& { return values[at]; }
+};
+
+template <typename First, typename... Rest>
+array(First, Rest...) -> array<First, 1 + sizeof...(Rest)>;
+
+// --- [MATH] ----------------------------------------------------------------------------
+
+#define LANEWISE_1(name, ...)                                                                                                                                                                           \
+    template <Lanes A>                                                                                                                                                                                  \
+    constexpr auto name(const A value) {                                                                                                                                                               \
+        return lanewise([]<typename T>(const T a) { return __VA_ARGS__; }, value);                                                                                                                      \
+    }
+#define LANEWISE_2(name, ...)                                                                                                                                                                           \
+    template <Lanes A, Lanes B>                                                                                                                                                                         \
+    constexpr auto name(const A first, const B second) {                                                                                                                                              \
+        return lanewise([]<typename T>(const T a, const T b) { return __VA_ARGS__; }, first, second);                                                                                                   \
+    }
+#define LANEWISE_3(name, ...)                                                                                                                                                                           \
+    template <Lanes A, Lanes B, Lanes C>                                                                                                                                                                \
+    constexpr auto name(const A first, const B second, const C third) {                                                                                                                              \
+        return lanewise([]<typename T>(const T a, const T b, const T c) { return __VA_ARGS__; }, first, second, third);                                                                                 \
+    }
+
+template <typename T>
+constexpr auto floating(const auto value) -> T {
+    return static_cast<T>(value);
+}
+
+LANEWISE_1(acos, T(__builtin_acosf(float(a))))
+LANEWISE_1(acosh, T(__builtin_acoshf(float(a))))
+LANEWISE_1(asin, T(__builtin_asinf(float(a))))
+LANEWISE_1(asinh, T(__builtin_asinhf(float(a))))
+LANEWISE_1(atan, T(__builtin_atanf(float(a))))
+LANEWISE_1(atanh, T(__builtin_atanhf(float(a))))
+LANEWISE_1(ceil, T(__builtin_ceilf(float(a))))
+LANEWISE_1(cos, T(__builtin_cosf(float(a))))
+LANEWISE_1(cosh, T(__builtin_coshf(float(a))))
+LANEWISE_1(cospi, T(__builtin_cosf(M_PI_F* __builtin_remainderf(float(a), 2.0F))))
+LANEWISE_1(exp, T(__builtin_expf(float(a))))
+LANEWISE_1(exp10, T(__builtin_powf(10.0F, float(a))))
+LANEWISE_1(exp2, T(__builtin_exp2f(float(a))))
+LANEWISE_1(floor, T(__builtin_floorf(float(a))))
+LANEWISE_1(fract, T(__builtin_fminf(float(a) - __builtin_floorf(float(a)), 0x1.fffffep-1F)))
+LANEWISE_1(ilogb, int(__builtin_ilogbf(float(a))))
+LANEWISE_1(log, T(__builtin_logf(float(a))))
+LANEWISE_1(log10, T(__builtin_log10f(float(a))))
+LANEWISE_1(log2, T(__builtin_log2f(float(a))))
+LANEWISE_1(rint, T(__builtin_rintf(float(a))))
+LANEWISE_1(round, T(__builtin_roundf(float(a))))
+LANEWISE_1(rsqrt, T(1.0F / __builtin_sqrtf(float(a))))
+LANEWISE_1(sin, T(__builtin_sinf(float(a))))
+LANEWISE_1(sinh, T(__builtin_sinhf(float(a))))
+LANEWISE_1(sinpi, T(__builtin_sinf(M_PI_F* __builtin_remainderf(float(a), 2.0F))))
+LANEWISE_1(sqrt, T(__builtin_sqrtf(float(a))))
+LANEWISE_1(tan, T(__builtin_tanf(float(a))))
+LANEWISE_1(tanh, T(__builtin_tanhf(float(a))))
+LANEWISE_1(tanpi, T(__builtin_tanf(M_PI_F* __builtin_remainderf(float(a), 1.0F))))
+LANEWISE_1(trunc, T(__builtin_truncf(float(a))))
+LANEWISE_1(saturate, T(__builtin_fminf(__builtin_fmaxf(float(a), 0.0F), 1.0F)))
+LANEWISE_1(sign, T(a > T(0) ? 1.0F : a < T(0) ? -1.0F : 0.0F))
+LANEWISE_1(isfinite, bool(__builtin_isfinite(float(a))))
+LANEWISE_1(isinf, bool(__builtin_isinf(float(a))))
+LANEWISE_1(isnan, bool(__builtin_isnan(float(a))))
+LANEWISE_1(isnormal, bool(__builtin_isnormal(float(a))))
+LANEWISE_1(signbit, bool(__builtin_signbit(float(a))))
+LANEWISE_1(popcount, T(std::popcount(std::make_unsigned_t<T>(a))))
+LANEWISE_1(clz, T(std::countl_zero(std::make_unsigned_t<T>(a))))
+LANEWISE_1(ctz, T(std::countr_zero(std::make_unsigned_t<T>(a))))
+LANEWISE_1(reverse_bits, T(__builtin_bitreverse32(std::uint32_t(a)) >> (32 - 8 * sizeof(T))))
+LANEWISE_2(atan2, T(__builtin_atan2f(float(a), float(b))))
+LANEWISE_2(copysign, T(__builtin_copysignf(float(a), float(b))))
+LANEWISE_2(divide, T(a / b))
+LANEWISE_2(fdim, T(a > b ? a - b : T(0)))
+LANEWISE_2(fmax, T(__builtin_fmaxf(float(a), float(b))))
+LANEWISE_2(fmin, T(__builtin_fminf(float(a), float(b))))
+LANEWISE_2(fmod, T(__builtin_fmodf(float(a), float(b))))
+LANEWISE_2(nextafter, T(__builtin_nextafterf(float(a), float(b))))
+LANEWISE_2(pow, T(__builtin_powf(float(a), float(b))))
+LANEWISE_2(powr, T(__builtin_powf(__builtin_fmaxf(float(a), 0.0F), float(b))))
+LANEWISE_2(step, T(b < a ? T(0) : T(1)))
+LANEWISE_2(addsat, T(__builtin_elementwise_add_sat(a, b)))
+LANEWISE_2(subsat, T(__builtin_elementwise_sub_sat(a, b)))
+LANEWISE_2(hadd, T((a & b) + ((a ^ b) >> 1)))
+LANEWISE_2(rhadd, T((a | b) - ((a ^ b) >> 1)))
+LANEWISE_2(mulhi, T((std::conditional_t<std::is_signed_v<T>, std::int64_t, std::uint64_t>(a) * b) >> 32))
+LANEWISE_2(absdiff, std::make_unsigned_t<T>(a > b ? a - b : b - a))
+LANEWISE_2(rotate, T(std::rotl(std::make_unsigned_t<T>(a), int(b))))
+LANEWISE_3(fma, T(__builtin_fmaf(float(a), float(b), float(c))))
+LANEWISE_3(mix, T(a + (b - a) * c))
+LANEWISE_3(smoothstep, T([](const float t) { return t * t * (3.0F - 2.0F * t); }(__builtin_fminf(__builtin_fmaxf((float(c) - float(a)) / (float(b) - float(a)), 0.0F), 1.0F))))
+
+template <typename T>
+constexpr auto absolute(const T a) -> T {
+    if constexpr (std::unsigned_integral<T>) {
+        return a;
+    } else if constexpr (std::signed_integral<T>) {
+        return a < T(0) ? T(-a) : a;
+    } else {
+        return T(__builtin_fabsf(float(a)));
+    }
+}
+
+template <typename T>
+constexpr auto least(const T a, const T b) -> T {
+    if constexpr (std::integral<T>) {
+        return b < a ? b : a;
+    } else {
+        return T(__builtin_fminf(float(a), float(b)));
+    }
+}
+
+template <typename T>
+constexpr auto greatest(const T a, const T b) -> T {
+    if constexpr (std::integral<T>) {
+        return a < b ? b : a;
+    } else {
+        return T(__builtin_fmaxf(float(a), float(b)));
+    }
+}
+
+LANEWISE_1(abs, absolute(a))
+LANEWISE_1(fabs, absolute(a))
+LANEWISE_2(min, least(a, b))
+LANEWISE_2(max, greatest(a, b))
+LANEWISE_3(min3, least(least(a, b), c))
+LANEWISE_3(max3, greatest(greatest(a, b), c))
+LANEWISE_3(median3, greatest(least(a, b), least(greatest(a, b), c)))
+LANEWISE_3(clamp, least(greatest(a, b), c))
+
+template <Lanes A, Lanes B>
+constexpr auto ldexp(const A value, const B exponent) {
+    return lanewise([]<typename T>(const T a, const T b) { return T(__builtin_ldexpf(float(a), int(b))); }, value, exponent);
+}
+
+template <Lanes A>
+constexpr auto sincos(const A angle, A& cosine) -> A {
+    cosine = cos(angle);
+    return sin(angle);
+}
+
+template <Lanes A>
+constexpr auto modf(const A value, A& whole) -> A {
+    whole = trunc(value);
+    return A(value - whole);
+}
+
+#undef LANEWISE_1
+#undef LANEWISE_2
+#undef LANEWISE_3
+
+// --- [FUNCTION_OBJECTS]
+
+struct plus {
+    constexpr auto operator()(const auto left, const auto right) const { return left + right; }
+};
+
+struct minus {
+    constexpr auto operator()(const auto left, const auto right) const { return left - right; }
+};
+
+struct multiplies {
+    constexpr auto operator()(const auto left, const auto right) const { return left * right; }
+};
+
+// --- [RELATIONS]
+
+template <Lanes A>
+constexpr auto all(const A value) -> bool {
+    bool held = true;
+    for (int at = 0; at < lanes_v<A>; ++at) held = held && bool(lane(value, at));
+    return held;
+}
+
+template <Lanes A>
+constexpr auto any(const A value) -> bool {
+    bool held = false;
+    for (int at = 0; at < lanes_v<A>; ++at) held = held || bool(lane(value, at));
+    return held;
+}
+
+template <Lanes A, Lanes B, Lanes C>
+constexpr auto select(const A otherwise, const B chosen, const C choice) {
+    using T = shared_t<A, B>;
+    constexpr int width = width_v<A, B, C>;
+    vec<T, widest<width, 2>()> result;
+    for (int at = 0; at < width; ++at) result.lanes[at] = bool(lane(choice, at)) ? static_cast<T>(lane(chosen, at)) : static_cast<T>(lane(otherwise, at));
+    if constexpr (width == 1) {
+        return result.lanes[0];
+    } else {
+        return result;
+    }
+}
+
+template <typename T, int C, int R>
+constexpr auto select(const matrix<T, C, R>& otherwise, const matrix<T, C, R>& chosen, const bool choice) -> matrix<T, C, R> {
+    return choice ? chosen : otherwise;
+}
+
+// --- [GEOMETRY]
+
+template <Lanes A, Lanes B>
+constexpr auto dot(const A left, const B right) -> shared_t<A, B> {
+    shared_t<A, B> sum{};
+    for (int at = 0; at < width_v<A, B>; ++at) sum += static_cast<shared_t<A, B>>(lane(left, at)) * static_cast<shared_t<A, B>>(lane(right, at));
+    return sum;
+}
+
+template <Lanes A, Lanes B>
+constexpr auto cross(const A left, const B right) {
+    const vec<element_t<A>, 3> a(left);
+    const vec<element_t<A>, 3> b(right);
+    return vec<element_t<A>, 3>(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x);
+}
+
+template <Lanes A>
+constexpr auto length_squared(const A value) {
+    return dot(value, value);
+}
+
+template <Lanes A>
+constexpr auto length(const A value) {
+    return sqrt(length_squared(value));
+}
+
+template <Lanes A, Lanes B>
+constexpr auto distance(const A left, const B right) {
+    return length(left - right);
+}
+
+template <Lanes A, Lanes B>
+constexpr auto distance_squared(const A left, const B right) {
+    return length_squared(left - right);
+}
+
+template <Lanes A>
+constexpr auto normalize(const A value) {
+    return value * rsqrt(length_squared(value));
+}
+
+template <Lanes A, Lanes B>
+constexpr auto reflect(const A incident, const B normal) {
+    return incident - normal * (2 * dot(normal, incident));
+}
+
+template <Lanes A, Lanes B>
+constexpr auto refract(const A incident, const B normal, const element_t<A> eta) {
+    const auto cosine = dot(normal, incident);
+    const auto squared = element_t<A>(1) - eta * eta * (element_t<A>(1) - cosine * cosine);
+    return squared < element_t<A>(0) ? A(0) : A(incident * eta - normal * (eta * cosine + sqrt(squared)));
+}
+
+template <Lanes A, Lanes B, Lanes C>
+constexpr auto faceforward(const A normal, const B incident, const C reference) {
+    return dot(incident, reference) < 0 ? normal : A(-normal);
+}
+
+// --- [INTEGERS]
+
+template <Lanes A>
+constexpr auto extract_bits(const A value, const uint offset, const uint bits) {
+    return lanewise([=]<typename T>(const T a) { return bits == 0U ? T(0) : T(T(std::make_unsigned_t<T>(a) << (sizeof(T) * 8U - offset - bits)) >> (sizeof(T) * 8U - bits)); }, value);
+}
+
+template <Lanes A, Lanes B>
+constexpr auto insert_bits(const A base, const B inserted, const uint offset, const uint bits) {
+    return lanewise(
+        [=]<typename T>(const T a, const T b) {
+            const T mask = bits >= sizeof(T) * 8U ? T(~T(0)) : T(((T(1) << bits) - T(1)) << offset);
+            return T((a & ~mask) | ((b << offset) & mask));
+        },
+        base, inserted);
+}
+
+constexpr auto interleave(const vec<ushort, 2> value) -> uint {
+    uint code = 0U;
+    for (uint bit = 0U; bit < 16U; ++bit) code |= ((uint(value.x) >> bit & 1U) << (2U * bit)) | ((uint(value.y) >> bit & 1U) << (2U * bit + 1U));
+    return code;
+}
+
+constexpr auto deinterleave(const uint code) -> vec<ushort, 2> {
+    uint x = 0U;
+    uint y = 0U;
+    for (uint bit = 0U; bit < 16U; ++bit) {
+        x |= (code >> (2U * bit) & 1U) << bit;
+        y |= (code >> (2U * bit + 1U) & 1U) << bit;
+    }
+    return {ushort(x), ushort(y)};
+}
+
+namespace fast {
+using namespace ::metal;
+}
+
+namespace precise {
+using namespace ::metal;
+}
+
+// --- [PACKING]
+
+constexpr auto quantized(const float value, const float scale) -> uint { return uint(__builtin_rintf(saturate(value) * scale)); }
+
+constexpr auto pack_float_to_unorm4x8(const vec<float, 4> value) -> uint {
+    return quantized(value.x, 255.0F) | quantized(value.y, 255.0F) << 8U | quantized(value.z, 255.0F) << 16U | quantized(value.w, 255.0F) << 24U;
+}
+
+constexpr auto unpack_unorm4x8_to_float(const uint code) -> vec<float, 4> {
+    return vec<float, 4>(float(code & 255U), float(code >> 8U & 255U), float(code >> 16U & 255U), float(code >> 24U)) / 255.0F;
+}
+
+constexpr auto pack_float_to_unorm2x16(const vec<float, 2> value) -> uint { return quantized(value.x, 65535.0F) | quantized(value.y, 65535.0F) << 16U; }
+
+constexpr auto unpack_unorm2x16_to_float(const uint code) -> vec<float, 2> { return vec<float, 2>(float(code & 65535U), float(code >> 16U)) / 65535.0F; }
+
+constexpr auto pack_float_to_snorm10a2(const vec<float, 4> value) -> uint {
+    const auto field = [](const float lane, const float scale, const uint mask) { return uint(int(__builtin_rintf(clamp(lane, -1.0F, 1.0F) * scale))) & mask; };
+    return field(value.x, 511.0F, 1023U) | field(value.y, 511.0F, 1023U) << 10U | field(value.z, 511.0F, 1023U) << 20U | field(value.w, 1.0F, 3U) << 30U;
+}
+
+constexpr auto unpack_snorm10a2_to_float(const uint code) -> vec<float, 4> {
+    const auto field = [code](const uint offset, const uint bits, const float scale) { return max(float(int(code << (32U - offset - bits)) >> (32U - bits)) / scale, -1.0F); };
+    return {field(0U, 10U, 511.0F), field(10U, 10U, 511.0F), field(20U, 10U, 511.0F), field(30U, 2U, 1.0F)};
+}
+
+// --- [DERIVATIVES] ---------------------------------------------------------------------
+
+template <Lanes A>
+constexpr auto dfdx(const A) -> A {
+    return A(0);
+}
+
+template <Lanes A>
+constexpr auto dfdy(const A) -> A {
+    return A(0);
+}
+
+template <Lanes A>
+constexpr auto fwidth(const A) -> A {
+    return A(0);
+}
+
+namespace interpolation {
+struct perspective {};
+struct no_perspective {};
+}
+
+template <typename T, typename>
+struct interpolant {
+    T value;
+
+    auto interpolate_at_center() const -> T { return value; }
+
+    auto interpolate_at_centroid() const -> T { return value; }
+
+    auto interpolate_at_offset(const vec<float, 2>) const -> T { return value; }
+
+    auto interpolate_at_sample(const uint) const -> T { return value; }
+};
+
+inline auto discard_fragment() -> void {}
+
+inline auto get_num_samples() -> uint { return 1U; }
+
+// --- [GROUPS] --------------------------------------------------------------------------
+
+enum class mem_flags { mem_none = 0, mem_device = 1, mem_threadgroup = 2, mem_texture = 4, mem_threadgroup_imageblock = 8, mem_object_data = 16 };
+
+constexpr auto operator|(const mem_flags left, const mem_flags right) -> mem_flags { return mem_flags(int(left) | int(right)); }
+
+inline auto threadgroup_barrier(const mem_flags, const auto...) -> void {}
+
+inline auto simdgroup_barrier(const mem_flags, const auto...) -> void {}
+
+struct simd_vote {
+    using vote_t = std::uint64_t;
+    vote_t mask = 0U;
+
+    constexpr simd_vote() = default;
+
+    explicit constexpr simd_vote(const vote_t held)
+        : mask(held) {}
+
+    explicit constexpr operator vote_t() const { return mask; }
+
+    constexpr auto all() const -> bool { return mask != 0U; }
+
+    constexpr auto any() const -> bool { return mask != 0U; }
+};
+
+using quad_vote = simd_vote;
+
+#define LANE_ALONE(name)                                                                                                                                                                                \
+    template <typename T>                                                                                                                                                                               \
+    constexpr auto name(const T value, const auto...) -> T {                                                                                                                                            \
+        return value;                                                                                                                                                                                   \
+    }
+LANE_ALONE(simd_sum)
+LANE_ALONE(simd_product)
+LANE_ALONE(simd_min)
+LANE_ALONE(simd_max)
+LANE_ALONE(simd_or)
+LANE_ALONE(simd_and)
+LANE_ALONE(simd_xor)
+LANE_ALONE(simd_any)
+LANE_ALONE(simd_all)
+LANE_ALONE(simd_broadcast)
+LANE_ALONE(simd_broadcast_first)
+LANE_ALONE(simd_shuffle)
+LANE_ALONE(simd_shuffle_xor)
+LANE_ALONE(simd_shuffle_up)
+LANE_ALONE(simd_shuffle_down)
+LANE_ALONE(simd_prefix_inclusive_sum)
+LANE_ALONE(quad_sum)
+LANE_ALONE(quad_min)
+LANE_ALONE(quad_max)
+LANE_ALONE(quad_or)
+LANE_ALONE(quad_any)
+LANE_ALONE(quad_all)
+LANE_ALONE(quad_broadcast)
+LANE_ALONE(quad_shuffle)
+#undef LANE_ALONE
+
+template <typename T>
+constexpr auto simd_prefix_exclusive_sum(const T) -> T {
+    return T(0);
+}
+
+constexpr auto simd_is_first() -> bool { return true; }
+
+constexpr auto simd_ballot(const bool held) -> simd_vote { return simd_vote(held ? 1U : 0U); }
+
+constexpr auto simd_active_threads_mask() -> simd_vote { return simd_vote(1U); }
+
+// --- [ATOMICS]
+
+enum memory_order { memory_order_relaxed, memory_order_acquire, memory_order_release, memory_order_acq_rel, memory_order_seq_cst };
+
+template <typename T>
+struct atomic {
+    T value;
+};
+
+using atomic_int = atomic<int>;
+using atomic_uint = atomic<uint>;
+using atomic_ulong = atomic<ulong>;
+using atomic_float = atomic<float>;
+using atomic_bool = atomic<bool>;
+
+template <typename T>
+constexpr auto atomic_load_explicit(const volatile atomic<T>* const held, const auto...) -> T {
+    return held->value;
+}
+
+template <typename T>
+constexpr auto atomic_store_explicit(volatile atomic<T>* const held, const std::type_identity_t<T> value, const auto...) -> void {
+    held->value = value;
+}
+
+template <typename T>
+constexpr auto atomic_exchange_explicit(volatile atomic<T>* const held, const std::type_identity_t<T> value, const auto...) -> T {
+    const T before = held->value;
+    held->value = value;
+    return before;
+}
+
+template <typename T>
+constexpr auto atomic_compare_exchange_weak_explicit(volatile atomic<T>* const held, T* const expected, const std::type_identity_t<T> value, const auto...) -> bool {
+    const T before = held->value;
+    const bool equal = before == *expected;
+    held->value = equal ? value : before;
+    *expected = before;
+    return equal;
+}
+
+#define ATOMIC_FETCH(name, ...)                                                                                                                                                                         \
+    template <typename T>                                                                                                                                                                               \
+    constexpr auto atomic_fetch_##name##_explicit(volatile atomic<T>* const held, const std::type_identity_t<T> b, const auto...) -> T {                                                                \
+        const T a = held->value;                                                                                                                                                                        \
+        held->value = __VA_ARGS__;                                                                                                                                                                      \
+        return a;                                                                                                                                                                                       \
+    }
+ATOMIC_FETCH(add, a + b)
+ATOMIC_FETCH(sub, a - b)
+ATOMIC_FETCH(min, least(a, b))
+ATOMIC_FETCH(max, greatest(a, b))
+ATOMIC_FETCH(or, a | b)
+ATOMIC_FETCH(and, a& b)
+ATOMIC_FETCH(xor, a ^ b)
+#undef ATOMIC_FETCH
+
+// --- [TEXTURES] ------------------------------------------------------------------------
+
+template <typename Texel, int Width, int Height>
+struct block_color {
+    Texel texels[Width * Height];
+
+    template <int X, int Y>
+    constexpr auto value() const -> Texel {
+        static_assert(X < Width && Y < Height);
+        return texels[Y * Width + X];
+    }
+
+    template <std::size_t At>
+    constexpr auto get() const -> const Texel& {
+        return texels[At];
+    }
+};
+
+template <typename Value>
+struct sparse_color {
+    Value held;
+    bool loaded = true;
+
+    constexpr auto resident() const -> bool { return loaded; }
+
+    constexpr auto value() const -> Value { return held; }
+};
+
+enum class access { read, write, read_write, sample };
+enum class coord { normalized, pixel };
+enum class filter { nearest, linear, bicubic };
+enum class mag_filter { nearest, linear, bicubic };
+enum class min_filter { nearest, linear, bicubic };
+enum class mip_filter { none, nearest, linear };
+enum class address { clamp_to_edge, clamp_to_zero, clamp_to_border, repeat, mirrored_repeat };
+enum class s_address { clamp_to_edge, clamp_to_zero, clamp_to_border, repeat, mirrored_repeat };
+enum class t_address { clamp_to_edge, clamp_to_zero, clamp_to_border, repeat, mirrored_repeat };
+enum class r_address { clamp_to_edge, clamp_to_zero, clamp_to_border, repeat, mirrored_repeat };
+enum class border_color { transparent_black, opaque_black, opaque_white };
+enum class compare_func { never, less, less_equal, greater, greater_equal, equal, not_equal, always };
+enum class reduction { weighted_average, minimum, maximum };
+enum class component { x, y, z, w };
+
+struct max_anisotropy {
+    explicit constexpr max_anisotropy(const int) {}
+};
+
+struct lod_clamp {
+    constexpr lod_clamp(const float, const float) {}
+};
+
+struct sampler {
+    bool pixels = false;
+    bool linear = false;
+    address wrap = address::clamp_to_edge;
+
+    constexpr sampler() = default;
+
+    template <typename... Options>
+        requires(sizeof...(Options) > 0 && !(std::same_as<Options, sampler> || ...))
+    constexpr sampler(const Options... options) {
+        (accept(options), ...);
+    }
+
+private:
+    constexpr auto accept(const coord space) -> void { pixels = space == coord::pixel; }
+
+    constexpr auto accept(const filter chosen) -> void { linear = chosen != filter::nearest; }
+
+    constexpr auto accept(const address chosen) -> void { wrap = chosen; }
+
+    constexpr auto accept(const auto) -> void {}
+};
+
+struct bias {
+    float value;
+};
+
+struct level {
+    float lod;
+};
+
+struct min_lod_clamp {
+    float lod;
+};
+
+struct gradient2d {
+    vec<float, 2> dPdx, dPdy;
+
+    constexpr gradient2d(const vec<float, 2> x, const vec<float, 2> y)
+        : dPdx(x), dPdy(y) {}
+};
+
+struct Extent {
+    static constexpr uint edge = 16384U;
+    static constexpr uint layers = 2048U;
+    static constexpr uint levels = 15U;
+};
+
+struct Image {
+    uint width = 0U;
+    uint height = 0U;
+    uint depth = 1U;
+    uint levels = 1U;
+    vec<float, 4>* texels = nullptr;
+};
+
+constexpr auto wrapped(const address mode, const int at, const uint size) -> int {
+    const int span = int(size);
+    switch (mode) {
+    case address::repeat: return span == 0 ? -1 : ((at % span) + span) % span;
+    case address::mirrored_repeat: {
+        const int turn = span == 0 ? 0 : ((at % (2 * span)) + 2 * span) % (2 * span);
+        return span == 0 ? -1 : turn < span ? turn : 2 * span - 1 - turn;
+    }
+    case address::clamp_to_edge: return clamp(at, 0, span - 1);
+    default: return at < 0 || at >= span ? -1 : at;
+    }
+}
+
+template <typename T, int Dimensions>
+struct Texture {
+    using Texel = vec<T, 4>;
+    using Position = shaped_t<float, Dimensions>;
+    using Cell = shaped_t<int, Dimensions>;
+
+    const Image* image = nullptr;
+
+    auto get_width(const uint = 0U) const -> uint { return min(image->width, Extent::edge); }
+
+    auto get_height(const uint = 0U) const -> uint { return min(image->height, Extent::edge); }
+
+    auto get_depth(const uint = 0U) const -> uint { return min(image->depth, Extent::layers); }
+
+    auto get_array_size() const -> uint { return min(image->depth, Extent::layers); }
+
+    auto get_num_mip_levels() const -> uint { return min(image->levels, Extent::levels); }
+
+    auto get_num_samples() const -> uint { return 1U; }
+
+    auto fence() const -> void {}
+
+protected:
+    auto held(const int x, const int y, const int z) const -> Texel {
+        const bool inside = x >= 0 && y >= 0 && z >= 0 && uint(x) < image->width && uint(y) < image->height && uint(z) < image->depth;
+        return inside ? Texel(image->texels[(std::size_t(z) * image->height + std::size_t(y)) * image->width + std::size_t(x)]) : Texel(T(0));
+    }
+
+    auto store(const Texel& value, const int x, const int y, const int z) const -> void {
+        if (x >= 0 && y >= 0 && z >= 0 && uint(x) < image->width && uint(y) < image->height && uint(z) < image->depth) {
+            image->texels[(std::size_t(z) * image->height + std::size_t(y)) * image->width + std::size_t(x)] = vec<float, 4>(value);
+        }
+    }
+
+    auto tap(const sampler& by, const int x, const int y, const int z) const -> Texel { return held(wrapped(by.wrap, x, image->width), wrapped(by.wrap, y, image->height), z); }
+
+    auto filtered(const sampler& by, const vec<float, 2> at, const int layer) const -> Texel {
+        const vec<float, 2> pixel = by.pixels ? at : at * vec<float, 2>(float(image->width), float(image->height));
+        if (!by.linear) return tap(by, int(floor(pixel.x)), int(floor(pixel.y)), layer);
+        const vec<float, 2> corner = floor(pixel - 0.5F);
+        const vec<float, 2> share = pixel - 0.5F - corner;
+        const int x = int(corner.x);
+        const int y = int(corner.y);
+        const auto row = [&](const int line) { return mix(vec<float, 4>(tap(by, x, line, layer)), vec<float, 4>(tap(by, x + 1, line, layer)), share.x); };
+        return Texel(mix(row(y), row(y + 1), share.y));
+    }
+};
+
+template <typename T, access Mode = access::sample>
+struct texture2d : Texture<T, 2> {
+    using Texel = vec<T, 4>;
+
+    template <std::integral U>
+    auto read(const vec<U, 2> at, const uint = 0U) const -> Texel {
+        return this->held(int(at.x), int(at.y), 0);
+    }
+
+    auto read(const sampler by, const vec<int, 2> at, const vec<int, 2> offset = vec<int, 2>(0), const uint = 0U) const -> Texel { return this->tap(by, at.x + offset.x, at.y + offset.y, 0); }
+
+    auto sample(const sampler by, const vec<float, 2> at, const auto...) const -> Texel { return this->filtered(by, at, 0); }
+
+    template <int Width, int Height>
+    auto block_read(const sampler by, const vec<int, 2> at, const vec<int, 2> offset = vec<int, 2>(0)) const -> block_color<Texel, Width, Height> {
+        block_color<Texel, Width, Height> block;
+        for (int cell = 0; cell < Width * Height; ++cell) block.texels[cell] = this->tap(by, at.x + offset.x + cell % Width, at.y + offset.y + cell / Width, 0);
+        return block;
+    }
+
+    template <int Width, int Height>
+    auto block_read(const vec<int, 2> at) const -> block_color<Texel, Width, Height> {
+        return block_read<Width, Height>(sampler(coord::pixel, address::clamp_to_border), at);
+    }
+
+    template <int Width, int Height>
+    auto block_read(const vec<uint, 2> at) const -> block_color<Texel, Width, Height> {
+        return block_read<Width, Height>(vec<int, 2>(at));
+    }
+
+    auto gather(const sampler by, const vec<float, 2> at, const vec<int, 2> offset = vec<int, 2>(0), const component channel = component::x) const -> Texel {
+        const vec<float, 2> pixel = by.pixels ? at : at * vec<float, 2>(float(this->image->width), float(this->image->height));
+        const int x = int(floor(pixel.x - 0.5F)) + offset.x;
+        const int y = int(floor(pixel.y - 0.5F)) + offset.y;
+        const int lane = int(channel);
+        return {this->tap(by, x, y + 1, 0).lanes[lane], this->tap(by, x + 1, y + 1, 0).lanes[lane], this->tap(by, x + 1, y, 0).lanes[lane], this->tap(by, x, y, 0).lanes[lane]};
+    }
+
+    template <std::integral U>
+    auto write(const Texel value, const vec<U, 2> at, const uint = 0U) const -> void {
+        this->store(value, int(at.x), int(at.y), 0);
+    }
+
+    auto atomic_load(const vec<uint, 2> at) const -> Texel { return read(at); }
+
+    auto atomic_store(const Texel value, const vec<uint, 2> at) const -> void { write(value, at); }
+
+    auto atomic_fetch_add(const vec<uint, 2> at, const Texel value) const -> Texel { return exchanged(at, read(at) + value); }
+
+    auto atomic_fetch_min(const vec<uint, 2> at, const Texel value) const -> Texel { return exchanged(at, min(read(at), value)); }
+
+    auto atomic_fetch_max(const vec<uint, 2> at, const Texel value) const -> Texel { return exchanged(at, max(read(at), value)); }
+
+private:
+    auto exchanged(const vec<uint, 2> at, const Texel value) const -> Texel {
+        const Texel before = read(at);
+        write(value, at);
+        return before;
+    }
+};
+
+template <typename T, access Mode = access::sample>
+struct texture2d_array : Texture<T, 2> {
+    using Texel = vec<T, 4>;
+
+    template <std::integral U>
+    auto read(const vec<U, 2> at, const uint layer, const uint = 0U) const -> Texel {
+        return this->held(int(at.x), int(at.y), int(layer));
+    }
+
+    auto read(const sampler by, const vec<int, 2> at, const uint layer, const vec<int, 2> offset = vec<int, 2>(0), const uint = 0U) const -> Texel {
+        return this->tap(by, at.x + offset.x, at.y + offset.y, int(layer));
+    }
+
+    auto sample(const sampler by, const vec<float, 2> at, const uint layer, const auto...) const -> Texel { return this->filtered(by, at, int(layer)); }
+
+    template <std::integral U>
+    auto write(const Texel value, const vec<U, 2> at, const uint layer, const uint = 0U) const -> void {
+        this->store(value, int(at.x), int(at.y), int(layer));
+    }
+};
+
+template <typename T, access Mode = access::sample>
+struct texture3d : Texture<T, 3> {
+    using Texel = vec<T, 4>;
+
+    template <std::integral U>
+    auto read(const vec<U, 3> at, const uint = 0U) const -> Texel {
+        return this->held(int(at.x), int(at.y), int(at.z));
+    }
+
+    auto read(const sampler by, const vec<int, 3> at, const vec<int, 3> offset = vec<int, 3>(0), const uint = 0U) const -> Texel {
+        return this->tap(by, at.x + offset.x, at.y + offset.y, wrapped(by.wrap, at.z + offset.z, this->image->depth));
+    }
+
+    auto sparse_sample(const sampler by, const vec<float, 3> at, const auto... options) const -> sparse_color<Texel> { return {sample(by, at, options...)}; }
+
+    auto sample(const sampler by, const vec<float, 3> at, const auto...) const -> Texel {
+        const float layer = by.pixels ? at.z : at.z * float(this->image->depth);
+        return this->filtered(by, at.xy, clamp(int(floor(layer)), 0, int(this->image->depth) - 1));
+    }
+
+    template <std::integral U>
+    auto write(const Texel value, const vec<U, 3> at, const uint = 0U) const -> void {
+        this->store(value, int(at.x), int(at.y), int(at.z));
+    }
+};
+
+template <typename T, access Mode = access::sample>
+struct depth2d : Texture<T, 2> {
+    template <std::integral U>
+    auto read(const vec<U, 2> at, const uint = 0U) const -> T {
+        return this->held(int(at.x), int(at.y), 0).x;
+    }
+
+    template <int Width, int Height>
+    auto block_read(const sampler by, const vec<int, 2> at, const vec<int, 2> offset = vec<int, 2>(0)) const -> block_color<T, Width, Height> {
+        block_color<T, Width, Height> block;
+        for (int cell = 0; cell < Width * Height; ++cell) block.texels[cell] = this->tap(by, at.x + offset.x + cell % Width, at.y + offset.y + cell / Width, 0).x;
+        return block;
+    }
+
+    auto sample(const sampler by, const vec<float, 2> at, const auto...) const -> T { return this->filtered(by, at, 0).x; }
+};
+
+template <typename T, int Dimensions>
+auto is_null_texture(const Texture<T, Dimensions>& texture) -> bool {
+    return texture.image == nullptr;
+}
+
+template <typename Signature>
+struct visible_function_table;
+
+template <typename Result, typename... Arguments>
+struct visible_function_table<Result(Arguments...)> {
+    Result (*const* entries)(Arguments...) = nullptr;
+
+    auto operator[](const uint at) const { return entries[at]; }
+
+    auto size() const -> uint { return 0U; }
+};
+
+}
+
+template <typename T, int N>
+struct std::tuple_size<metal::vec<T, N>> : std::integral_constant<std::size_t, N> {};
+
+template <std::size_t At, typename T, int N>
+struct std::tuple_element<At, metal::vec<T, N>> {
+    using type = T;
+};
+
+template <typename T, std::size_t N>
+struct std::tuple_size<metal::array<T, N>> : std::integral_constant<std::size_t, N> {};
+
+template <std::size_t At, typename T, std::size_t N>
+struct std::tuple_element<At, metal::array<T, N>> {
+    using type = T;
+};
+
+template <typename T, int Width, int Height>
+struct std::tuple_size<metal::block_color<T, Width, Height>> : std::integral_constant<std::size_t, Width * Height> {};
+
+template <std::size_t At, typename T, int Width, int Height>
+struct std::tuple_element<At, metal::block_color<T, Width, Height>> {
+    using type = T;
+};
+
+template <typename T, int C, int R>
+struct std::tuple_size<metal::matrix<T, C, R>> : std::integral_constant<std::size_t, C> {};
+
+template <std::size_t At, typename T, int C, int R>
+struct std::tuple_element<At, metal::matrix<T, C, R>> {
+    using type = metal::vec<T, R>;
+};
+
+// --- [MESHES] --------------------------------------------------------------------------
+
+#include <metal_mesh>
+
+// --- [NAMES] ---------------------------------------------------------------------------
+
+template <typename To, typename From>
+constexpr auto as_type(const From value) -> To {
+    static_assert(sizeof(To) == sizeof(From));
+    return __builtin_bit_cast(To, value);
+}
+
+#define VECTORS(T, prefix)                                                                                                                                                                              \
+    using prefix##2 = metal::vec<T, 2>;                                                                                                                                                                 \
+    using prefix##3 = metal::vec<T, 3>;                                                                                                                                                                 \
+    using prefix##4 = metal::vec<T, 4>;
+#define PACKED_VECTORS(T, prefix)                                                                                                                                                                       \
+    using packed_##prefix##2 = metal::packed_vec<T, 2>;                                                                                                                                                 \
+    using packed_##prefix##3 = metal::packed_vec<T, 3>;                                                                                                                                                 \
+    using packed_##prefix##4 = metal::packed_vec<T, 4>;                                                                                                                                                 \
+    namespace metal {                                                                                                                                                                                   \
+    using ::packed_##prefix##2;                                                                                                                                                                         \
+    using ::packed_##prefix##3;                                                                                                                                                                         \
+    using ::packed_##prefix##4;                                                                                                                                                                         \
+    }
+VECTORS(bool, bool)
+VECTORS(char, char)
+VECTORS(uchar, uchar)
+VECTORS(short, short)
+VECTORS(ushort, ushort)
+VECTORS(int, int)
+VECTORS(uint, uint)
+VECTORS(long, long)
+VECTORS(ulong, ulong)
+VECTORS(half, half)
+VECTORS(float, float)
+PACKED_VECTORS(uchar, uchar)
+PACKED_VECTORS(short, short)
+PACKED_VECTORS(ushort, ushort)
+PACKED_VECTORS(int, int)
+PACKED_VECTORS(uint, uint)
+PACKED_VECTORS(half, half)
+PACKED_VECTORS(float, float)
+#undef PACKED_VECTORS
+#undef VECTORS
+
+using simd_float2 = float2;
+using simd_float3 = float3;
+using simd_float4 = float4;
+using simd_half2 = half2;
+using simd_half4 = half4;
+using simd_int2 = int2;
+using simd_int4 = int4;
+using simd_uint2 = uint2;
+using simd_uint3 = uint3;
+using simd_uint4 = uint4;
+using simd_float2x2 = metal::float2x2;
+using simd_float3x3 = metal::float3x3;
+using simd_float4x4 = metal::float4x4;
+
+inline bool function_constants_defined = true;
+
+inline auto is_function_constant_defined(const auto&) -> bool { return function_constants_defined; }

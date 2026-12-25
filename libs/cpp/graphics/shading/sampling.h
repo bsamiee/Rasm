@@ -169,13 +169,13 @@ template <typename State, typename Step>
     });
 }
 
-static inline auto area_average(const metal::texture2d<float, metal::access::read> image, const float2 center, const float2 footprint, const metal::sampler border = edge_texels) -> float4 {
+static inline auto area_average(const metal::texture2d<float, metal::access::read> image, const float2 center, const float2 footprint) -> float4 {
     const Footprint covered(center, footprint);
     const uint pairs = (covered.count.x + 1U) / 2U;
     return fold(Steps<Footprint::side * Footprint::side / 2U>(pairs * covered.count.y), float4(0.0F), [&](const uint index, const float4 held) {
         const int2 at = covered.first + int2(int(2U * (index % pairs)), int(index / pairs));
         const float2 share = covered.share(at);
-        const auto read = image.block_read<2, 1>(border, at);
+        const auto read = image.block_read<2, 1>(edge_texels, at);
         return held + share.y * (share.x * read.value<0, 0>() + covered.share(at + int2(1, 0)).x * read.value<1, 0>());
     });
 }

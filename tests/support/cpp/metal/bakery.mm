@@ -74,7 +74,7 @@ auto Bakery::channels() const -> std::span<const material_channel> {
     return viewed(listed, count);
 }
 
-auto Bakery::usage() const -> material_usage { return material_library_usage_take(library()); }
+auto Bakery::usage() const -> material_usage { return material_library_usage_read(library()); }
 
 // --- [PROGRAMS]
 

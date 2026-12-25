@@ -12,6 +12,7 @@
 #include "graphics/shading/perceptual.h"
 #include "graphics/shading/projections.h"
 #include "graphics/shading/random/sequences.h"
+#include "graphics/shading/surface_properties.h"
 #include "graphics/vector/bezier.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -36,7 +37,9 @@ typedef enum shading_sample_case : uint32_t { shading_sample_case_straight, shad
 
 typedef enum shading_association_case : uint32_t { shading_association_case_unpremultiplied, shading_association_case_repremultiplied, shading_association_case_translucent } shading_association_case;
 
-typedef enum shading_pcg_case : uint32_t { shading_pcg_case_three, shading_pcg_case_four } shading_pcg_case;
+typedef enum shading_hash_case : uint32_t { shading_hash_case_three_words, shading_hash_case_four_words, shading_hash_case_plane, shading_hash_case_volume, shading_hash_case_four_axes } shading_hash_case;
+
+typedef enum shading_mixture_case : uint32_t { shading_mixture_case_first, shading_mixture_case_second, shading_mixture_case_alike } shading_mixture_case;
 
 typedef enum shading_spectral_case : uint32_t {
     shading_spectral_case_indices,
@@ -62,6 +65,7 @@ typedef struct shading_noise_input {
     metal_noise_source_parameters source;
     packed_float4 point;
     uint32_t field;
+    float footprint;
 } shading_noise_input;
 
 typedef struct shading_segment_input {
@@ -85,7 +89,7 @@ typedef struct shading_lens_input {
 
 static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input) == 4);
 static_assert(sizeof(shading_mix_input) == 36 && alignof(shading_mix_input) == 4);
-static_assert(sizeof(shading_noise_input) == 124 && alignof(shading_noise_input) == 4);
+static_assert(sizeof(shading_noise_input) == 128 && alignof(shading_noise_input) == 4);
 static_assert(sizeof(shading_segment_input) == 16 && sizeof(shading_slab_input) == 12);
 static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) == 4);
 
@@ -234,24 +238,69 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
     }());
 }
 
-[[kernel]] void blend_alpha_probe(
-    device packed_float4* output [[buffer(0)]], const device packed_float4* colors [[buffer(1)]], const device uint* modes [[buffer(2)]], uint index [[thread_position_in_grid]]) {
-    const device packed_float4* const pair = colors + 2U * index;
-    const half4 back = half4(float4(pair[0]));
-    const half4 front = half4(float4(pair[1]));
-    output[index] = packed_float4(float4(blend_premultiplied(signal_blending(static_cast<Blending_mode_code>(modes[0])), float4(back), float4(front))));
-}
-
 [[kernel]] void perceptual_probe(device packed_float4* output [[buffer(0)]], const device shading_mix_input* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
     const auto item = inputs[index];
     output[index] = packed_float4(perceptual_mix(float4(item.from), float4(item.to), item.amount));
 }
 
+[[kernel]] void window_probe(device packed_float4* output [[buffer(0)]],
+    const device packed_int2* places [[buffer(1)]],
+    metal::texture2d<float, metal::access::read> image [[texture(0)]],
+    uint index [[thread_position_in_grid]]) {
+    constexpr uint taps = 9U;
+    const int2 place(places[index / taps]);
+    output[index] = packed_float4(clamped_window(image, place, clamped(image, place))[index % taps]);
+}
+
+[[kernel]] void area_probe(device packed_float4* output [[buffer(0)]],
+    const device packed_float4* boxes [[buffer(1)]],
+    metal::texture2d<float, metal::access::read> image [[texture(0)]],
+    uint index [[thread_position_in_grid]]) {
+    const float4 box(boxes[index]);
+    output[index] = packed_float4(area_average(image, box.xy, box.zw));
+}
+
+[[kernel]] void mixture_probe(
+    device metal_surface_properties* output [[buffer(0)]], const device metal_surface_properties* parts [[buffer(1)]], uint index [[thread_position_in_grid]], uint count [[threads_per_grid]]) {
+    constexpr float middle = 0.375F;
+    const metal_surface_properties part = parts[index];
+    const metal_surface_properties other = parts[count - 1U - index];
+    switch (shading_mixture_case(probe_case)) {
+    case shading_mixture_case_first:
+        output[index] = phase_mixed(part, other, 0.0F);
+        break;
+    case shading_mixture_case_second:
+        output[index] = phase_mixed(other, part, 1.0F);
+        break;
+    case shading_mixture_case_alike:
+        output[index] = phase_mixed(part, part, middle);
+        break;
+    }
+}
+
 // --- [NOISE]
 
-[[kernel]] void pcg_probe(device packed_uint4* output [[buffer(0)]], const device packed_uint4* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    const uint4 words = uint4(inputs[index]);
-    output[index] = packed_uint4(shading_pcg_case(probe_case) == shading_pcg_case_three ? uint4(pcg(words.xyz), 0U) : pcg(words));
+[[kernel]] void hash_probe(device packed_float4* output [[buffer(0)]], constant uint& side [[buffer(1)]], constant uint& seed [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+    const uint2 cell(index % side, index / side);
+    output[index] = packed_float4(unit_draws([&]() -> uint4 {
+        switch (shading_hash_case(probe_case)) {
+        case shading_hash_case_three_words:
+            return uint4(pcg(uint3(cell, seed)), pcg(uint3(cell, seed + 1U)).x);
+        case shading_hash_case_four_words:
+            return pcg(uint4(cell, seed, 1U));
+        case shading_hash_case_plane:
+            return hashed(int2(cell), seed);
+        case shading_hash_case_volume:
+            return hashed(int3(int2(cell), -7), seed);
+        case shading_hash_case_four_axes:
+            return hashed(int4(int2(cell), -7, 11), seed);
+        }
+    }()));
+}
+
+[[kernel]] void quantile_probe(device packed_float3* output [[buffer(0)]], const device float* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    const float p = inputs[index];
+    output[index] = packed_float3(normal_quantile(p), normal_quantile_from_tail(p <= 0.5F ? -p : 1.0F - p), erfinv(2.0F * p - 1.0F));
 }
 
 [[kernel]] void unit_draws_probe(device float* output [[buffer(0)]], const device uint* words [[buffer(1)]], uint index [[thread_position_in_grid]]) {
@@ -272,16 +321,9 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
     output[index] = packed_float2(light(code).x, sum / float(draws));
 }
 
-[[kernel]] void quantile_probe(device packed_float2* output [[buffer(0)]], const device float* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    const float p = inputs[index];
-    output[index] = packed_float2(normal_quantile(p), normal_quantile_from_tail(p <= 0.5F ? -p : 1.0F - p));
-}
-
-[[kernel]] void erfinv_probe(device float* output [[buffer(0)]], const device float* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) { output[index] = erfinv(inputs[index]); }
-
 [[kernel]] void noise_probe(device float* output [[buffer(0)]], const device shading_noise_input* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
     const auto item = inputs[index];
-    output[index] = noise_sample(item.source, float4(item.point), item.field).value;
+    output[index] = noise_sample(item.source, float4(item.point), item.field, item.footprint).value;
 }
 
 // --- [MEDIA]
@@ -384,5 +426,10 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
     metal_table_texture rule [[texture(0)]],
     uint index [[thread_position_in_grid]]) {
     output[index] = iris_mass(irises[index / count], radii[index / count], 0.0F, float4(boxes[index % count]), rule);
+}
+
+[[kernel]] void iris_point_probe(device packed_float2* output [[buffer(0)]], const device metal_iris_parameters* irises [[buffer(1)]], constant uint& side [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+    const uint cell = index % (side * side);
+    output[index] = packed_float2(iris_point(irises[index / (side * side)], (float2(cell % side, cell / side) + 0.5F) / float(side)));
 }
 #endif

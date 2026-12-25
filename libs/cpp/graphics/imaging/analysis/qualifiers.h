@@ -26,7 +26,7 @@ typedef struct Level_key {
     packed_float3 luminance;
     float low;
     float high;
-    float softness MEANING("Half the width of the edge at each bound: stops for light, turns for hue, share of the range for saturation and coverage");
+    float softness MEANING("Half the width of the edge centered on each bound: stops for light, turns for hue, share of the range for saturation and coverage");
     Level_channel_code channel;
 } Level_key;
 
@@ -42,15 +42,3 @@ static_assert(sizeof(Geometry_key_code) == 4U && alignof(Geometry_key_code) == 4
 static_assert(sizeof(Peak_key) == 20U && alignof(Peak_key) == 4U);
 static_assert(sizeof(Level_key) == 28U && alignof(Level_key) == 4U);
 static_assert(sizeof(Geometry_key) == 24U && alignof(Geometry_key) == 4U);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-#ifdef __METAL_VERSION__
-static inline auto hue_window(const float hue, const float low, const float high, const float softness) -> float {
-    const float span = high - low;
-    const float radius = 0.5F * (span >= 1.0F ? 1.0F : metal::fract(span));
-    const float center = hue - metal::fract(low) - radius;
-    const float distance = metal::abs(center - metal::rint(center)) - radius;
-    return softness > 0.0F ? 1.0F - smootherstep(0.0F, softness, distance) : float(distance <= 0.0F);
-}
-#endif

@@ -1,9 +1,11 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 using Darkroom.Looks;
+using NodaTime;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
@@ -12,6 +14,7 @@ using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
 using Rhino;
+using Rhino.Render;
 
 namespace Darkroom.Queue.Planning;
 
@@ -53,6 +56,9 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) : 
     public RenderRegion Region { get; init; } = new RenderRegion.Full();
     public double Overscan { get; init; }
     public Option<Clay> Clay { get; init; }
+    public Option<RenderQuality> Quality { get; init; }
+    public Option<Guid> Environment { get; init; }
+    public Option<LocalDateTime> Sun { get; init; }
     public Option<AnimationSeries> Series { get; init; }
     public Option<CameraFraming> Framing { get; init; }
     public Option<Guid> SourceId { get; init; }
@@ -118,6 +124,7 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) : 
 
     internal IO<RenderJob> JobFor(RhinoDoc doc)
         => from source in Source(doc)
+           from environment in Environment.Traverse(id => Contents.Resolve(doc, RenderContentKind.Environment, new ContentSource.Existing(id))).As()
            let resolved = this with { SourceId = None, View = source }
            from camera in Framing.IsSome ? resolved.Camera(doc).Map(Some) : IO.pure(Option<CameraView>.None)
            select resolved.Job with { Camera = camera };
@@ -146,7 +153,12 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) : 
                 (RenderRegion.Action or RenderRegion.Title or RenderRegion.Share or RenderRegion.Pixels, _) => new RenderStart.Region(View.Target, Region),
             },
             Overscan = Overscan,
-            Settings = [ChannelRequest.Including(GradedFrame.CaptureChannels)],
+            Settings = [
+                ChannelRequest.Including(GradedFrame.CaptureChannels),
+                .. Quality.Map(static quality => quality.Chosen).IfNone([]),
+                .. Environment.Map(RenderEnvironments.Throughout).ToSeq(),
+                .. Sun.Map(static local => SunSite.Lighting(local)).ToSeq(),
+            ],
             Material = Clay.Map(static clay => clay.Material),
         };
 

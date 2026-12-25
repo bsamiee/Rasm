@@ -27,9 +27,7 @@ struct Rough_diffuse {
     float3 albedo;
     float roughness;
 
-    auto directional(const float cosine) const -> float {
-        return metal::fma(roughness, polynomial(fujii_retro, float3(1.0F - cosine)), 1.0F) / metal::fma(roughness, fujii_flattening, 1.0F);
-    }
+    auto directional(const float cosine) const -> float { return metal::fma(roughness, polynomial(fujii_retro, float3(1.0F - cosine)), 1.0F) / metal::fma(roughness, fujii_flattening, 1.0F); }
 
     auto operator()(const float3 view, const float3 light) const -> float3 {
         const float scale = 1.0F / metal::fma(roughness, fujii_flattening, 1.0F);

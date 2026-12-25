@@ -172,7 +172,7 @@ Contracts the shared MSBuild files and `MsbuildAnalyzer` read:
 |  [04]   | `NeedsMacOSDeploymentTarget`                          | Deployment target, and a `SupportedOSPlatform` per `SupportedPlatform`      |
 |  [05]   | `NativeLibrary` (`NxImplicitDependency`)              | Library name, and the C++ project holding it where another builds it        |
 |  [06]   | `NativeAsset`                                         | File to copy or pack for a runtime identifier and native preset             |
-|  [07]   | `BindingHeader`, `BindingRemap`                       | ClangSharp binding sets keyed by `MethodClassName`, visible by `Access`     |
+|  [07]   | `BindingHeader`, `BindingRemap`                       | ClangSharp binding sets by `MethodClassName`, with `Access` and `Presets`   |
 |  [08]   | `FetchedResource` (`Sha256`)                          | URL downloaded once into fetched store, verified, and embedded              |
 |  [09]   | `NxImplicitDependency`                                | Implicit edge to a project (root targets derive it from `NativeLibrary`)    |
 |  [10]   | `NxOutput`                                            | Generated file a build supplies to consumers from outside its output folder |

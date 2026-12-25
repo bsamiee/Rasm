@@ -25,13 +25,13 @@ from rasm.nodes.interfaces.declarations import Interface
 from rasm.nodes.interfaces.edits import edited_interface
 from rasm.nodes.interfaces.keys import InterfaceKeys
 from rasm.nodes.interfaces.sockets import socket_at, socket_index
-from rasm.nodes.interfaces.zones import is_zone
+from rasm.nodes.interfaces.zones import is_zone, VariableItems
 from rasm.nodes.trees.editing import created, group_set, group_tree, new_group, tree_of
 from rasm.nodes.trees.layout import arrange_tree
 from rasm.nodes.trees.links import endpoints, preserve_links, reconcile_links, SocketAddress, top_first
 from rasm.nodes.trees.ownership import owned, OwnedNodes
 from rasm.nodes.trees.traversal import predecessors
-from rasm.nodes.trees.writes import applied_changes, written_member
+from rasm.nodes.trees.writes import applied_changes, recalled, remembered, written_member
 from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason
 from rasm.records.trees import reached
 
@@ -174,7 +174,10 @@ class _Reconciliation:
                     yield parent.bind(lambda frame: written_member(self.rollback, partial(Ok, node), ("parent",), frame))
             for key, content in contents.items():
                 node = selected[key]
-                yield self.place(content, node) if isinstance(content, NodeGroup) else content.reconcile(node, self.namespace, scope=Some(self.resources), rollback=self.rollback)
+                edit = self.place(content, node) if isinstance(content, NodeGroup) else content.reconcile(node, self.namespace, scope=Some(self.resources), rollback=self.rollback)
+                yield edit
+                if isinstance(content, VariableItems) and edit.default_value(value=False):
+                    self.retired.extend(native.prune for native, _ in content.collections(node, self.namespace).default_value(()))
 
             wires = self._links(graph.links, keyed(), original)
             yield wires.map(lambda result: result[1])
@@ -208,7 +211,7 @@ class _Reconciliation:
         inventory = {node: key for entries in (original, keyed.nodes) for key, node in entries.items()}
         targets = frozenset(keyed.nodes.values())
         slot = identifier(self.namespace, "node_links")
-        prior = tree.get(slot)
+        prior = recalled(tree, slot, tuple[tuple[Key, str, Key, str], ...])
 
         def address(link: bpy.types.NodeLink) -> tuple[Key, str, Key, str]:
             source, outlet, target, inlet = endpoints(link)
@@ -224,7 +227,7 @@ class _Reconciliation:
             claimed = (
                 candidates
                 if prior is None
-                else tuple(link for link in matched_items(((address(link), link) for link in candidates), msgspec.json.decode(prior, type=tuple[tuple[Key, str, Key, str], ...])) if link is not None)
+                else tuple(link for link in matched_items(((address(link), link) for link in candidates), prior) if link is not None)
             )
             claim = frozenset(claimed)
             artist = tuple(link for link in tree.links if link not in claim)
@@ -236,18 +239,7 @@ class _Reconciliation:
 
         def remember(edit: tuple[tuple[bpy.types.NodeLink, ...], bool]) -> Outcome[bool]:
             connected, changed = edit
-            stamp = msgspec.json.encode(tuple(sorted(address(link) for link in connected)))
-            if stamp == prior:
-                return Ok(changed)
-
-            def restore(_: None) -> bool:
-                if prior is None:
-                    self.rollback.callback(tree.pop, slot, None)
-                else:
-                    self.rollback.callback(tree.__setitem__, slot, prior)
-                return True
-
-            return attempt(slot, tree.__setitem__, slot, stamp).map(restore)
+            return remembered(tree, slot, tuple(sorted(address(link) for link in connected)), self.rollback).map(lambda stored: changed or stored)
 
         return accumulated(map(resolve, links)).bind(apply)
 
@@ -273,29 +265,17 @@ def _edited[T](namespace: str, run: Callable[["_Reconciliation"], Outcome[T]], s
 
 
 @overload
-def install_group(
-    group: NodeGroup, namespace: str, *, of: Option[bpy.types.ID] = NOTHING, scope: Option[ExitStack] = NOTHING
-) -> Outcome[bpy.types.NodeTree]: ...
+def install_group(group: NodeGroup, namespace: str, *, of: Option[bpy.types.ID] = NOTHING, scope: Option[ExitStack] = NOTHING) -> Outcome[bpy.types.NodeTree]: ...
 
 
 @overload
 def install_group[T](
-    group: NodeGroup,
-    namespace: str,
-    *,
-    use: Callable[[bpy.types.NodeTree, ExitStack], Outcome[T]],
-    of: Option[bpy.types.ID] = NOTHING,
-    scope: Option[ExitStack] = NOTHING,
+    group: NodeGroup, namespace: str, *, use: Callable[[bpy.types.NodeTree, ExitStack], Outcome[T]], of: Option[bpy.types.ID] = NOTHING, scope: Option[ExitStack] = NOTHING
 ) -> Outcome[T]: ...
 
 
 def install_group[T](
-    group: NodeGroup,
-    namespace: str,
-    *,
-    use: Callable[[bpy.types.NodeTree, ExitStack], Outcome[T]] | None = None,
-    of: Option[bpy.types.ID] = NOTHING,
-    scope: Option[ExitStack] = NOTHING,
+    group: NodeGroup, namespace: str, *, use: Callable[[bpy.types.NodeTree, ExitStack], Outcome[T]] | None = None, of: Option[bpy.types.ID] = NOTHING, scope: Option[ExitStack] = NOTHING
 ) -> Outcome[bpy.types.NodeTree | T]:
     """Install a group under its saved namespace, keeping any resources the consumer acquires in the same scope."""
 

@@ -14,7 +14,7 @@
 enum {
     flare_face_limit = 24,
     flare_reflection_limit = flare_face_limit * (flare_face_limit - 1) / 2,
-    flare_reflection_columns = 6,
+    flare_reflection_columns = 8,
     flare_ghost_limit = 64,
     ray_sample_limit = 512
 };
@@ -43,7 +43,7 @@ typedef struct Flare_spectra {
 } Flare_spectra;
 
 typedef struct Flare_layer {
-    metal_table_texture reflections MEANING("Rows the kernel lens_ghosts wrote, which replace the ghosts stated below");
+    metal_table_texture reflections MEANING("Rows the kernel lens_ghosts wrote, which replace the ghosts stated below where the lens states its focal length and sensor");
     Lens lens;
     Anchor_parameters anchor;
     metal_noise_source_parameters streaks;
@@ -52,31 +52,31 @@ typedef struct Flare_layer {
     metal_packed_float3x2 frame;
     Flare_spectra spectra;
     float hotspot_gain;
-    float hotspot_size;
-    float hotspot_band;
+    float hotspot_size MEANING("Radius of the light source in short sides of the picture, which holds half of the glow and widens each spike");
+    float hotspot_band MEANING("Pixels by which haze softens the glow");
     float starburst_gain;
-    float starburst_length;
-    float starburst_density;
-    float starburst_sharpness;
-    float shimmer;
+    float starburst_length MEANING("Reach of the star in short sides");
+    float starburst_density MEANING("Rays of dust around a whole turn");
+    float starburst_sharpness MEANING("Power on rays and spikes, which thins them");
+    float shimmer MEANING("Place in the noise of the rays, which moves them with time");
     float bar_gain;
-    float bar_length;
-    float bar_thickness;
-    packed_float2 bar_turn;
+    float bar_length MEANING("Reach of the streak to either side in short sides");
+    float bar_thickness MEANING("Pixels between the points at half of the light across the streak");
+    packed_float2 bar_turn MEANING("Direction across the streak");
     float ring_gain;
-    float ring_radius;
-    float ring_width;
-    float ring_band;
-    float ring_magnification;
+    float ring_radius MEANING("Radius of the halo in short sides");
+    float ring_width MEANING("Width of the halo in short sides");
+    float ring_band MEANING("Pixels over which the edges of the halo fade");
+    float ring_magnification MEANING("Place of the halo along the line from the source through the middle, 1 at the source and 0 at the middle");
     float ghost_gain;
-    float ghost_size;
-    float ghost_first;
-    float ghost_last;
-    float ghost_variation;
-    float ghost_softness;
+    float ghost_size MEANING("Radius of the widest ghost in pixels");
+    float ghost_first MEANING("Place of the first ghost, 1 at the source, 0 at the middle, below 0 across from the source");
+    float ghost_last MEANING("Place of the last ghost");
+    float ghost_variation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which ghosts differ in size and spacing");
+    float ghost_softness MEANING("Fade at the rim of a ghost over its radius");
     int32_t ghost_count;
-    float bar_fall;
-    float ghost_spacing;
+    float bar_fall MEANING("Power of the fade along the streak");
+    float ghost_spacing MEANING("Power that gathers ghosts at the first place, 1 for even steps");
 } Flare_layer;
 
 typedef struct Flare_occlusion {
@@ -129,103 +129,95 @@ static inline auto falloff_power(const float share, const float power) -> float 
 
 // --- [REFLECTIONS]
 
-struct Paraxial {
-    float4 height;
-    float4 slope;
-
-    auto drifted(const float distance) const -> Paraxial { return {height + distance * slope, slope}; }
-
-    auto refracted(const float4 before, const float4 behind, const float curvature) const -> Paraxial { return {height, (before * slope - (behind - before) * curvature * height) / behind}; }
-
-    auto reflected(const float curvature) const -> Paraxial { return {height, slope + 2.0F * curvature * height}; }
-};
-
 struct Reflection {
-    metal::float2x4 sensor;
+    metal::float2x4 height;
+    metal::float2x4 angle;
     metal::float2x4 blades;
+    metal::float2x4 rim;
     float4 light;
-    float extent;
 
-    static auto read(const metal_table_texture table, const uint row) -> Reflection {
-        const auto column = [&](const uint index) { return table.read(uint2(index, row)); };
-        return {{column(0U), column(1U)}, {column(2U), column(3U)}, column(4U), column(5U).x};
+    auto operator[](const uint column) const -> float4 {
+        const auto least = [](const float4 values) {
+            const float2 pair = metal::min(values.xy, values.zw);
+            return metal::min(pair.x, pair.y);
+        };
+        const float4 bounds(least(angle[0]), -least(-angle[0]), -least(-metal::abs(height[0])), -least(-light));
+        const metal::array<float4, uint(flare_reflection_columns)> columns{{bounds, height[0], angle[0], blades[0], blades[1], rim[0], rim[1], light}};
+        return columns[column];
     }
-
-    auto operator[](const uint column) const -> float4 { return column < 2U ? sensor[int(column)] : column < 4U ? blades[int(column) - 2] : column == 4U ? light : float4(extent); }
 };
 
-static inline auto reflection_light() -> Spectral_sample {
-    const metal_spectral_quadrature range{.shortest = visible_light.shortest, .longest = visible_light.longest, .count = 4U, .offset = visible_light.offset, .averaging = visible_light.averaging};
-    return range(0U);
-}
+static inline auto reflection_light() -> Spectral_sample { return with<&metal_spectral_quadrature::count>(metal_spectral_quadrature(visible_light), 4U)(0U); }
 
 static inline auto traced_reflection(constant Lens_ghosts& lens, const uint row) -> Reflection {
     const Wavelengths at = reflection_light().at;
-    const uint far = uint(0.5F * (1.0F + metal::sqrt(float(8U * row + 1U))));
+    const uint far = uint(metal::rint(metal::sqrt(float(2U * row + 2U))));
     const uint near = row - far * (far - 1U) / 2U;
     const uint count = metal::min(lens.count, uint(flare_face_limit));
     const auto behind = [&](const uint face) { return face == 0U ? float4(1.0F) : refractive_index(lens.faces[face - 1U].index, lens.faces[face - 1U].dispersion)(at); };
 
-    struct Path {
-        Paraxial height;
-        Paraxial angle;
-        Reflection seen;
-    };
-
-    const auto crossed = [&](const uint step, const Path held) {
+    const auto crossed = [&](const uint step, const Reflection held) -> Reflection {
         const bool returning = step > far && step <= 2U * far - near;
+        const bool mirrored = step == far || step == 2U * far - near;
         const uint index = step <= far ? step : returning ? 2U * far - step : step - 2U * (far - near);
         const Lens_face face = lens.faces[index];
-        const bool mirrored = step == far || step == 2U * far - near;
-        const float curvature = returning ? -face.curvature : face.curvature;
         const float4 front = behind(index);
         const float4 back = behind(index + 1U);
-        const float middle = 0.25F * metal::dot(front, float4(1.0F));
-        const auto turned = [&](const Paraxial ray) {
-            return face.blades != 0U ? ray : mirrored ? ray.reflected(curvature) : returning ? ray.refracted(back, front, curvature) : ray.refracted(front, back, curvature);
+        const float4 before = returning ? -back : front;
+        const float4 after = mirrored ? -before : returning ? -front : back;
+        const float distance = returning != mirrored ? -lens.faces[metal::max(index, 1U) - 1U].thickness : face.thickness;
+        const auto passed = [&](const metal::float2x4 ray) {
+            const float4 slope = (before * ray[1] - (after - before) * face.curvature * ray[0]) / after;
+            return metal::float2x4(ray[0] + distance * slope, slope);
         };
-        const float4 reflectance = face.blades != 0U ? float4(0.0F) : film_light(1.0F, at, face.coating, Phasor(back), middle).reflected;
-        const bool leftward = returning != mirrored;
-        const float distance = leftward ? lens.faces[metal::max(index, 1U) - 1U].thickness : face.thickness;
-        const Paraxial height = turned(held.height);
-        const Paraxial angle = turned(held.angle);
-        const Reflection seen{
-            held.seen.sensor, face.blades != 0U ? metal::float2x4(height.height, angle.height) * (1.0F / face.extent) : held.seen.blades, held.seen.light * (mirrored ? reflectance : 1.0F - reflectance), held.seen.extent
+        const auto tighter = [&](const metal::float2x4 clip) {
+            const metal::float2x4 here = metal::float2x4(held.height[0], held.angle[0]) * safe_div(1.0F, face.extent);
+            const bool4 closer = metal::abs(here[0]) > metal::abs(clip[0]);
+            return metal::float2x4(metal::select(clip[0], here[0], closer), metal::select(clip[1], here[1], closer));
         };
-        return Path{height.drifted(distance), angle.drifted(distance), seen};
+        const bool stop = face.blades != 0U;
+        const float4 reflectance = stop ? float4(0.0F) : film_light(1.0F, at, face.coating, Phasor(back), 0.25F * metal::dot(front, float4(1.0F))).reflected;
+        return {passed(held.height), passed(held.angle), stop ? tighter(held.blades) : held.blades, stop ? held.rim : tighter(held.rim), held.light * (mirrored ? reflectance : 1.0F - reflectance)};
     };
-    const Path start{{1.0F, 0.0F}, {0.0F, 1.0F}, {{0.0F, 0.0F}, {0.0F, 0.0F}, 1.0F, lens.faces[0].extent}};
-    const Path path = fold(Steps<3U * uint(flare_face_limit)>(far < count ? count + 2U * (far - near) : 0U), start, crossed);
-    return {{path.height.height, path.angle.height}, path.seen.blades, far < count ? path.seen.light : float4(0.0F), path.seen.extent};
+    const metal::float2x4 none(0.0F);
+    const Reflection start{{float4(lens.faces[0].extent), float4(0.0F)}, {float4(0.0F), float4(1.0F)}, none, none, float(far < count)};
+    return fold(Steps<3U * uint(flare_face_limit)>(far < count ? count + 2U * (far - near) : 0U), start, crossed);
 }
 
 static inline auto reflected_light(const Lens lens, const metal_table_texture table, const float2 at, const float2 source, const float2 extent) -> float3 {
     const float pixel = lens.focus.sensor_height / extent.y;
     const float2 point = pixel * (at - 0.5F * extent);
     const float2 angle = pixel * (source - 0.5F * extent) / lens.focus.focal_length;
-    const Iris_boundary boundary = iris_radius(lens.pupil.iris);
-    const float2 axes(lens.pupil.iris.squeeze, 1.0F);
+    const float obstruction = metal::saturate(lens.pupil.iris.obstruction);
+    const auto outline = iris_outline(lens.pupil.iris);
     const Seen_bundle colors = seen_bundle(reflection_light());
-    const float picture = pixel * pixel * extent.x * extent.y;
-    return fold(Steps<uint(flare_reflection_limit)>(table.get_height()), float3(0.0F), [&](const uint row, const float3 held) {
-        const Reflection ghost = Reflection::read(table, row);
-        const float4 size = metal::copysign(metal::max(metal::abs(ghost.sensor[0]), pixel / ghost.extent), ghost.sensor[0]);
-        const float4 across = (point.x - ghost.sensor[1] * angle.x) / size;
-        const float4 down = (point.y - ghost.sensor[1] * angle.y) / size;
-        const float4 inside = 0.5F + (ghost.extent - metal::sqrt(across * across + down * down)) * metal::abs(size) / pixel;
-        const auto seen = [&] {
-            const metal::float2x4 pupil(ghost.blades[0] * across + ghost.blades[1] * angle.x, ghost.blades[0] * down + ghost.blades[1] * angle.y);
-            const float4 ramp = pixel * metal::abs(ghost.blades[0] / size);
-            const auto open = [&](const int lane) {
-                const float reached = boundary.outline(float2(pupil[0][lane], pupil[1][lane]) * axes).x;
-                const float2 rims = metal::saturate(0.5F + (float2(1.0F, metal::saturate(lens.pupil.iris.obstruction)) - reached) / metal::max(ramp[lane], FLT_EPSILON));
-                return rims.x - (lens.pupil.iris.obstruction > 0.0F ? rims.y : 0.0F);
-            };
-            const float4 share = metal::saturate(inside) * float4(open(0), open(1), open(2), open(3));
-            return colors(ghost.light * share * picture / (M_PI_F * ghost.extent * ghost.extent * size * size));
+    const auto seen = [&](const uint row) {
+        const auto column = [&](const uint index) { return table.read(uint2(index, row)); };
+        const float4 stated = column(1U);
+        const float4 shift = column(2U);
+        const float4 size = metal::copysign(metal::max(metal::abs(stated), pixel), stated);
+        const metal::float2x4 pupil((point.x - shift * angle.x) / size, (point.y - shift * angle.y) / size);
+        const auto landed = [&](const float4 height, const float4 slope) { return metal::float2x4(height * pupil[0] + slope * angle.x, height * pupil[1] + slope * angle.y); };
+        const auto inside = [&](const float edge, const float4 reached, const float4 height) { return metal::saturate(0.5F + (edge - reached) * safe_div(metal::abs(size), pixel * metal::abs(height), float4(FLT_MAX))); };
+        const auto disc = [&](const float4 height, const float4 slope) {
+            const metal::float2x4 spot = landed(height, slope);
+            return inside(1.0F, metal::sqrt(spot[0] * spot[0] + spot[1] * spot[1]), height);
         };
-        return metal::any(inside > 0.0F && ghost.light > 0.0F) ? held + seen() : held;
-    });
+        const float4 stop = column(3U);
+        const metal::float2x4 spot = landed(stop, column(4U));
+        const auto reached = [&](const int lane) { return outline(float2(spot[0][lane], spot[1][lane])).x; };
+        const float4 rim(reached(0), reached(1), reached(2), reached(3));
+        const float4 open = inside(1.0F, rim, stop) - metal::select(float4(0.0F), inside(obstruction, rim, stop), obstruction > 0.0F && stop != 0.0F);
+        return colors(column(7U) * disc(1.0F, 0.0F) * disc(column(5U), column(6U)) * open * (pixel * pixel * extent.x * extent.y) / (M_PI_F * size * size));
+    };
+    return metal::max(fold(Steps<uint(flare_reflection_limit)>(table.get_height()),
+                          float3(0.0F),
+                          [&](const uint row, const float3 held) {
+                              const float4 bounds = table.read(uint2(0U, row));
+                              const bool near = metal::length(segment_offset(point, bounds.x * angle, bounds.y * angle)) < metal::max(bounds.z, pixel) + pixel;
+                              return bounds.w > 0.0F && near ? held + seen(row) : held;
+                          }),
+        0.0F);
 }
 
 // --- [ELEMENTS]
@@ -235,6 +227,8 @@ struct Flare {
     Flare_layer record;
     Spectrum spectrum;
     float side;
+    float corner;
+    float3 channels;
     metal::float2x2 axes;
     float2 center;
     float2 offset;
@@ -243,72 +237,61 @@ struct Flare {
 
     auto footprint(const float2 normal) const -> float { return metal::abs(metal::dot(normal, axes[0])) + metal::abs(metal::dot(normal, axes[1])); }
 
+    auto footprint_angle() const -> float { return metal::min(safe_div(footprint(float2(-heading.y, heading.x)), distance, M_PI_F), M_PI_F); }
+
     auto colored(const Flare_ramp ramp, const float3 light, const float place) const -> float3 {
         const float4 color = metal::any(light > 0.0F) ? spectrum(ramp, place) : float4(0.0F);
         return metal::max(light, 0.0F) * color.rgb * color.a;
     }
 
     auto glow() const -> float3 {
-        constexpr float edge_level = 0.125F;
+        constexpr float half_of_light = 3.0F;
         const float spread = metal::max(record.hotspot_size, footprint(heading));
         const float softness = record.hotspot_band / side;
-        const float reach = distance * metal::rsqrt(spread * spread + softness * softness);
-        const float scatter = 1.0F + reach * reach * (metal::powr(edge_level, -2.0F / 3.0F) - 1.0F);
+        const float scatter = 1.0F + half_of_light * distance * distance / (spread * spread + softness * softness);
         return colored(record.spectra.hotspot, float3(record.hotspot_gain * metal::powr(scatter, -1.5F)), metal::saturate(0.5F * distance / spread));
     }
 
     auto rays() const -> float {
-        constexpr float2 contrast(1.75F, 0.45F);
-        const float angular = distance > 0.0F ? footprint(float2(-heading.y, heading.x)) / distance : INFINITY;
+        constexpr float2 noise_range(0.26F, 0.83F);
         const float turns = record.starburst_density / math_tau;
-        const float resolved = record.starburst_density > 0.0F ? metal::saturate(1.0F - angular * turns) : 1.0F;
+        const float resolved = metal::saturate(1.0F - footprint_angle() * turns);
         const float grain = resolved > 0.0F ? metal::mix(0.5F, basis_sample(record.streaks, float4(turns * heading, record.shimmer, 0.0F), seeded(record.field)).value, resolved) : 0.5F;
-        return metal::powr(metal::max(metal::saturate(contrast.x * grain - contrast.y), FLT_MIN), record.starburst_sharpness);
+        return metal::saturate((grain - noise_range.x) / (noise_range.y - noise_range.x));
     }
 
     auto spikes() const -> float {
-        constexpr float2 decay(16.0F, 4.0F);
         const metal_iris_parameters iris = record.lens.pupil.iris;
-        const float sector = math_tau / float(iris.blades * (1 + iris.blades % 2));
-        const float angle = metal::precise::atan2(-heading.y, heading.x) - iris.rotation;
-        const float rate = decay.x + decay.y * record.starburst_sharpness;
-        const float half_arc = metal::max(0.5F * metal::min(distance > 0.0F ? footprint(float2(-heading.y, heading.x)) / distance : INFINITY, sector), FLT_EPSILON);
-        const float delta = metal::abs(angle - sector * metal::rint(angle / sector));
-        const auto mass = [&](const float to) { return metal::copysign(1.0F - metal::exp(-rate * metal::abs(to)), to); };
-        const float end = delta + half_arc;
-        const float reached = end <= 0.5F * sector ? mass(end) : 2.0F * mass(0.5F * sector) - mass(sector - end);
-        return iris_circular(iris) ? 0.0F : half_arc * rate > metal::sqrt(FLT_EPSILON) ? (reached - mass(delta - half_arc)) / (2.0F * half_arc * rate) : metal::exp(-rate * delta);
+        const float blades = float(metal::max(3, iris.blades));
+        const float repeats = iris.blades % 2 == 0 ? 0.5F * blades : blades;
+        const float bent = repeats * metal::asin(metal::saturate(iris.roundness) * metal::sinpi(1.0F / blades));
+        const float slit = repeats * (metal::min(safe_div(record.hotspot_size, distance, M_PI_F), M_PI_F) + 0.5F * footprint_angle());
+        const float width = slit + metal::tan(metal::min(bent, M_PI_2_F * (1.0F - 0x1p-12F)));
+        const float across = repeats * (metal::precise::atan2(heading.y, heading.x) - iris.rotation - M_PI_F / blades);
+        const float ratio = metal::sin(across) / metal::sinh(metal::min(width, 0.5F * float(FLT_MAX_EXP)));
+        return slit / (width * (1.0F + ratio * ratio));
     }
 
     auto starburst() const -> float3 {
-        constexpr float blade_share = 0.65F;
-        constexpr float blade_fade = 1.5F;
-        constexpr float2 dispersion(0.35F, 4.0F);
-        const float share = distance / record.starburst_length;
-        const float fade = 1.0F - share;
-        const float spread = dispersion.x * share * metal::clamp(dispersion.y * record.lens.pupil.axial_color, -1.0F, 1.0F);
-        const auto light = [&] { return record.starburst_gain * fade * fade * (rays() + blade_share * spikes() * metal::exp(-blade_fade * share)) * float3(1.0F + spread, 1.0F, 1.0F - spread); };
-        return fade > 0.0F ? colored(record.spectra.starburst, light(), share) : float3(0.0F);
+        const float3 fade = metal::saturate(1.0F - safe_div(float3(distance), record.starburst_length * channels, float3(1.0F)));
+        const auto light = [&](const float shape) { return metal::powr(metal::max(shape, FLT_MIN), record.starburst_sharpness); };
+        return metal::any(fade > 0.0F) ? colored(record.spectra.starburst, record.starburst_gain * fade * fade * (light(rays()) + light(spikes())), distance / record.starburst_length) : float3(0.0F);
     }
 
     auto streak() const -> float3 {
-        constexpr float sheen = 0.35F;
         const float2 turn = float2(record.bar_turn);
         const float share = metal::abs(wedge(offset, turn)) / record.bar_length;
-        const float across = metal::abs(metal::dot(offset, turn)) * side;
-        const float core = field_stroke(across, record.bar_thickness, footprint(turn) * side);
-        const float light = metal::mix(sheen * metal::exp(-across / metal::max(record.bar_thickness, 1.0F)), 1.0F, core);
-        return colored(record.spectra.bar, float3(record.bar_gain * falloff_power(1.0F - share, record.bar_fall) * light), share);
+        const float width = metal::max(record.bar_thickness, footprint(turn) * side);
+        const float across = 2.0F * metal::dot(offset, turn) * side / width;
+        return colored(record.spectra.bar, float3(record.bar_gain * falloff_power(1.0F - share, record.bar_fall) * record.bar_thickness / (width * (1.0F + across * across))), share);
     }
 
     auto ring() const -> float3 {
-        constexpr float dispersion = 0.6F;
         const float2 radial = center + offset - record.ring_magnification * center;
-        const float delta = metal::length(radial) - record.ring_radius;
+        const float3 delta = metal::length(radial) - record.ring_radius * channels;
         const float band = metal::max(record.ring_band, footprint(safe_normalize(radial)) * side);
-        const float3 shift = dispersion * record.lens.pupil.axial_color * record.ring_width * float3(-1.0F, 0.0F, 1.0F);
-        const auto light = [&](const float moved) { return field_stroke((delta + moved) * side, record.ring_width * side, band); };
-        return colored(record.spectra.ring, record.ring_gain * float3(light(shift.x), light(shift.y), light(shift.z)), delta / record.ring_width + 0.5F);
+        const auto light = [&](const float across) { return field_stroke(across * side, record.ring_width * side, band); };
+        return colored(record.spectra.ring, record.ring_gain * float3(light(delta.r), light(delta.g), light(delta.b)), delta.g / record.ring_width + 0.5F);
     }
 
     auto ghost(const uint index, const float3 held) const -> float3 {
@@ -322,7 +305,7 @@ struct Flare {
         const float2 normal = safe_normalize(delta);
         const float softness = record.ghost_softness * radius + side * footprint(metal::any(normal != 0.0F) ? normal : heading) - 1.0F;
         const auto light = [&] {
-            const auto opening = lens_opening(record.lens.pupil, middle);
+            const auto opening = lens_opening(record.lens.pupil, safe_div(middle, float2(corner)) * image_to_view_axis);
             return record.ghost_gain * iris_area(iris) * record.ghost_size * record.ghost_size * opening(metal::copysign(1.0F, size) * delta * image_to_view_axis, float4(radius), 1.0F, softness).rgb;
         };
         return radius > 0.0F && metal::length(delta) <= (iris.circumradius * radius + 0.5F * (softness + 1.0F)) / metal::min(iris.squeeze, 1.0F) ? held + colored(record.spectra.ghosts, light(), place) : held;
@@ -344,7 +327,7 @@ static inline auto flare_light(const Flare_layer record, const float3 pixel, con
     const metal::float2x2 axes(frame[0], frame[1]);
     const float2 offset = axes * (pixel.xy - source.xy);
     const float distance = metal::length(offset);
-    const Flare<Spectrum> flare{record, spectrum, pixel.z, axes, frame * float3(source.xy - 0.5F, 1.0F), offset, distance, distance > 0.0F ? offset / distance : float2(1.0F, 0.0F)};
+    const Flare<Spectrum> flare{record, spectrum, pixel.z, metal::length(frame[2]), record.lens.pupil.channels().rgb, axes, frame * float3(source.xy - 0.5F, 1.0F), offset, distance, distance > 0.0F ? offset / distance : float2(1.0F, 0.0F)};
     return metal::isnan(source.z) ? float4(0.0F) : float4(flare.light(), 1.0F);
 }
 

@@ -68,6 +68,19 @@ static_assert(sizeof(metal_light) == 80U && alignof(metal_light) == 8U);
 static_assert(__builtin_offsetof(metal_light, center) == 16U && __builtin_offsetof(metal_light, radiance) == 64U);
 static_assert(sizeof(metal_environment) == 48U && __builtin_offsetof(metal_environment, gain) == 32U);
 
+// --- [PRESETS] -------------------------------------------------------------------------
+
+PRESET metal_studio metal_studio_photographic = {
+    .sky = {0.39F, 0.47F, 0.59F},
+    .ground = 0.25F,
+    .horizon = {0.56F, 0.42F, 0.3F},
+    .horizon_height = -0.18F,
+    .softbox = {0.85F, 0.85F, 0.85F},
+    .softbox_side = -0.37F,
+    .horizon_width = 0.12F,
+    .softbox_width = 0.11F
+};
+
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
 #endif

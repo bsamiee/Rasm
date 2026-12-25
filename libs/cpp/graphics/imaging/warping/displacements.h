@@ -13,6 +13,10 @@
 
 enum { wave_count_limit = 64, pole_count_limit = 8 };
 
+#ifdef __METAL_VERSION__
+constexpr constant float relief_slope_gain = 8.0F;
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum Displacement_code : uint32_t { displacement_code_twirl, displacement_code_bulge, displacement_code_wave, displacement_code_turbulence, displacement_code_kaleidoscope, displacement_code_poles } Displacement_code;
@@ -122,16 +126,17 @@ static inline auto displaced(const float2 offset, const Bulge_parameters bulge) 
 
 static inline auto displaced(const float2 offset, const Wave_parameters wave) -> float2 {
     const bool rings = wave.radius > 0.0F;
+    const int count = metal::min(wave.count, int(wave_count_limit));
     const float reach = rings || wave.decay > 0.0F ? metal::fast::length(offset) : 0.0F;
     const auto banded = [&](const int index) -> float4 {
-        const float2 direction = bearing(wave.direction + wave.spread * (float(index) - float(wave.count - 1) / 2.0F) / float(metal::max(wave.count - 1, 1)));
+        const float2 direction = bearing(wave.direction + wave.spread * (float(index) - float(count - 1) / 2.0F) / float(metal::max(count - 1, 1)));
         return float4(direction * float2(1.0F, -1.0F), -direction.yx);
     };
     const auto rippled = [&]() __attribute__((always_inline)) {
         const uint field = seeded(wave.seed);
         const float2 spoke = safe_normalize(offset);
         const float4 ring = rings ? float4(spoke, rotation(-wave.turn) * spoke) : float4(0.0F);
-        const float2 sum = fold(Steps<uint(wave_count_limit)>(uint(wave.count)), float2(0.0F), [&](const uint index, const float2 held) {
+        const float2 sum = fold(Steps<uint(wave_count_limit)>(uint(count)), float2(0.0F), [&](const uint index, const float2 held) {
             const float4 draw = unit_draws(int4(0), branch(field, index));
             const float4 frame = rings ? ring : banded(int(index));
             const float wavelength = metal::mix(wave.wavelength.x, wave.wavelength.y, draw.x);
@@ -140,9 +145,9 @@ static inline auto displaced(const float2 offset, const Wave_parameters wave) ->
             const float center = rings ? smootherstep(metal::saturate(safe_div(2.0F * reach, metal::abs(wavelength)))) : 1.0F;
             return held + frame.zw * (crest * center * metal::mix(wave.amplitude.x, wave.amplitude.y, draw.y));
         });
-        return offset + float2(wave.amount) * sum * (rings ? 1.0F - reach / wave.radius : 1.0F) * metal::fast::exp(-reach * wave.decay) / float(wave.count);
+        return offset + float2(wave.amount) * sum * (rings ? 1.0F - reach / wave.radius : 1.0F) * metal::fast::exp(-reach * wave.decay) / float(count);
     };
-    return wave.count <= 0 || (rings && reach >= wave.radius) ? offset : rippled();
+    return count <= 0 || (rings && reach >= wave.radius) ? offset : rippled();
 }
 
 static inline auto displaced(const float2 offset, const Turbulence_parameters turbulence) -> float2 { return turbulent(offset, turbulence.source, turbulence.seed, turbulence.amount); }
@@ -163,8 +168,14 @@ static inline auto displaced(const float2 offset, const Poles field) -> float2 {
         const float2 toward = float2(pole.position) - offset;
         const float distance = metal::max(metal::length(toward), pole.core);
         const float2 along = toward / metal::max(distance, FLT_MIN);
-        return held - metal::powr(pole.core / metal::max(distance, FLT_MIN), pole.exponent) * (pole.strength * along + pole.circulation * float2(-along.y, along.x));
+        return held - metal::pow(pole.core / metal::max(distance, FLT_MIN), pole.exponent) * (pole.strength * along + pole.circulation * float2(-along.y, along.x));
     });
+}
+
+template <typename Field>
+static inline auto displaced(const float2 point, const float2 center, const float side, const Field field) -> float2 {
+    const float2 offset = (point - center) / side;
+    return point + side * (displaced(offset, field) - offset);
 }
 
 static inline auto shaken_point(const float2 at, const float2 extent, const Pose_shake_parameters shake, const float time) -> float2 {

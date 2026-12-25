@@ -46,6 +46,73 @@ class _Unit(msgspec.Struct, frozen=True):
     header: Expr
 
 
+class Bond(msgspec.Struct, frozen=True, kw_only=True):
+    """Units, joints and the order they are laid in."""
+
+    length_m: _Length = 0.215
+    height_m: _Length = 0.065
+    joint_m: _Length = 0.01
+    tolerance_m: _Length = 0.0012
+    running_offset: Factor = 0.5
+    header_course_interval: _HeaderInterval = 0
+    alternate_headers: Annotated[bool, msgspec.Meta(description="Alternate stretchers and headers within each non-heading course.")] = False
+    herringbone: Annotated[bool, msgspec.Meta(description="Lay perpendicular units on a square module equal to one course pitch.")] = False
+    lay_relief_m: Annotated[_Length, msgspec.Meta(description="Variation in unit seating and tilt in meters, independent of bond tolerance.")] = 0.0012
+
+
+class Pointing(msgspec.Struct, frozen=True, kw_only=True):
+    """Mortar and the tool that struck it."""
+
+    recess_m: _Length = 0.0036
+    joint_tool_m: Annotated[Scalar, msgspec.Meta(description="Shoulder height above the joint center. Positive cups the section and negative crowns it.")] = 0.0011
+    bed_slope_m: Annotated[Scalar, msgspec.Meta(description="Signed height difference from the lower to the upper lip of a weather-struck bed.")] = 0.0
+    sand_pitch_m: _Length = 0.0011
+    spall_fill: Annotated[Factor, msgspec.Meta(description="Fraction of edge loss filled during pointing. Zero retains the clay beneath later damage.")] = 0.0
+    mortar_color: Color = (0.19, 0.175, 0.147, 1.0)
+    mortar_roughness: Factor = 0.9
+
+
+class Clay(msgspec.Struct, frozen=True, kw_only=True):
+    """Fired units, their skin and their damage."""
+
+    color: Color = (0.35, 0.099, 0.038, 1.0)
+    flashed_color: Color = (0.145, 0.052, 0.031, 1.0)
+    mineral_color: Color = (0.46, 0.34, 0.21, 1.0)
+    roughness: Factor = 0.77
+    arris_m: _Length = 0.0013
+    spall_m: _Length = 0.0032
+    spall_pitch_m: _Length = 0.033
+    spall_density: Factor = 0.13
+    face_relief_m: _Length = 0.0017
+    grain_pitch_m: _Length = 0.0023
+    drag: Annotated[Factor, msgspec.Meta(description="Blend from compressed mold skin to a directional scored face.")] = 0.24
+
+
+class ClayDonor(msgspec.Struct, frozen=True, kw_only=True):
+    """Measured fields that replace the clay skin."""
+
+    clay_capture: Factor = 0.0
+    clay_capture_color: Color = (1.0, 1.0, 1.0, 1.0)
+    clay_capture_fields: _Capture = (0.0, 0.0, 0.77)
+
+
+class MortarDonor(msgspec.Struct, frozen=True, kw_only=True):
+    """Measured fields that replace the mortar face."""
+
+    mortar_capture: Factor = 0.0
+    mortar_capture_color: Color = (1.0, 1.0, 1.0, 1.0)
+    mortar_capture_fields: _Capture = (0.0, 0.0, 0.9)
+
+
+class Relief(msgspec.Struct, frozen=True, kw_only=True):
+    """Scale of the scene, the mesh and the sample."""
+
+    meters_per_unit: _Length = 1.0
+    geometry_step_m: Annotated[_Length, msgspec.Meta(description="Rest-space mesh interval in meters. Zero retains the full contact profile for dense geometry.")] = 0.0
+    footprint_m: Annotated[_Length, msgspec.Meta(description="Projected sample width in meters for procedural variation and coverage.")] = 0.0
+    coarse_bump: Factor = 0.0
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -135,59 +202,18 @@ def _herringbone(point: Expr, width: Expr, pitch: Expr, gap: Scalar, /) -> _Unit
     return _Unit(start, start * pitch + half, 2.0 * half - xyz(gap, gap), upright)
 
 
-@grouped(
-    kind=bpy.types.ShaderNodeTree,
-    panels={
-        "bond": ("length_m", "height_m", "joint_m", "tolerance_m", "running_offset", "header_course_interval", "alternate_headers", "herringbone", "lay_relief_m"),
-        "pointing": ("recess_m", "joint_tool_m", "bed_slope_m", "sand_pitch_m", "spall_fill", "mortar_color", "mortar_roughness"),
-        "clay": ("clay_color", "flashed_color", "mineral_color", "clay_roughness", "arris_m", "spall_m", "spall_pitch_m", "spall_density", "face_relief_m", "grain_pitch_m", "drag"),
-        "clay_donor": ("clay_capture", "clay_capture_color", "clay_capture_fields"),
-        "mortar_donor": ("mortar_capture", "mortar_capture_color", "mortar_capture_fields"),
-        "relief": ("meters_per_unit", "geometry_step_m", "footprint_m", "coarse_bump"),
-    },
-)
+@grouped(kind=bpy.types.ShaderNodeTree)
 def masonry(
     position_m: _Frame,
     /,
     *,
-    length_m: _Length = 0.215,
-    height_m: _Length = 0.065,
-    joint_m: _Length = 0.01,
-    tolerance_m: _Length = 0.0012,
-    running_offset: Factor = 0.5,
-    header_course_interval: _HeaderInterval = 0,
-    alternate_headers: Annotated[bool, msgspec.Meta(description="Alternate stretchers and headers within each non-heading course.")] = False,
-    herringbone: Annotated[bool, msgspec.Meta(description="Lay perpendicular units on a square module equal to one course pitch.")] = False,
-    lay_relief_m: Annotated[_Length, msgspec.Meta(description="Variation in unit seating and tilt in meters, independent of bond tolerance.")] = 0.0012,
-    recess_m: _Length = 0.0036,
-    joint_tool_m: Annotated[Scalar, msgspec.Meta(description="Shoulder height above the joint center. Positive cups the section and negative crowns it.")] = 0.0011,
-    bed_slope_m: Annotated[Scalar, msgspec.Meta(description="Signed height difference from the lower to the upper lip of a weather-struck bed.")] = 0.0,
-    spall_fill: Annotated[Factor, msgspec.Meta(description="Fraction of edge loss filled during pointing. Zero retains the clay beneath later damage.")] = 0.0,
-    sand_pitch_m: _Length = 0.0011,
-    mortar_color: Color = (0.19, 0.175, 0.147, 1.0),
-    mortar_roughness: Factor = 0.9,
-    clay_color: Color = (0.35, 0.099, 0.038, 1.0),
-    flashed_color: Color = (0.145, 0.052, 0.031, 1.0),
-    mineral_color: Color = (0.46, 0.34, 0.21, 1.0),
-    clay_roughness: Factor = 0.77,
-    arris_m: _Length = 0.0013,
-    spall_m: _Length = 0.0032,
-    spall_pitch_m: _Length = 0.033,
-    spall_density: Factor = 0.13,
-    face_relief_m: _Length = 0.0017,
-    grain_pitch_m: _Length = 0.0023,
-    drag: Annotated[Factor, msgspec.Meta(description="Blend from compressed mold skin to a directional scored face.")] = 0.24,
-    clay_capture: Factor = 0.0,
-    clay_capture_color: Color = (1.0, 1.0, 1.0, 1.0),
-    clay_capture_fields: _Capture = (0.0, 0.0, 0.77),
-    mortar_capture: Factor = 0.0,
-    mortar_capture_color: Color = (1.0, 1.0, 1.0, 1.0),
-    mortar_capture_fields: _Capture = (0.0, 0.0, 0.9),
-    meters_per_unit: _Length = 1.0,
-    geometry_step_m: Annotated[_Length, msgspec.Meta(description="Rest-space mesh interval in meters. Zero retains the full contact profile for dense geometry.")] = 0.0,
-    footprint_m: Annotated[_Length, msgspec.Meta(description="Projected sample width in meters for procedural variation and coverage.")] = 0.0,
-    coarse_bump: Factor = 0.0,
     seed: Scalar = 0.0,
+    bond: Bond = Bond(),
+    pointing: Pointing = Pointing(),
+    clay: Clay = Clay(),
+    clay_donor: ClayDonor = ClayDonor(),
+    mortar_donor: MortarDonor = MortarDonor(),
+    relief: Relief = Relief(),
 ) -> dict[str, Term]:
     """Builds a wall with laid clay, tooled mortar and complementary relief bands.
 
@@ -203,26 +229,26 @@ def masonry(
     point = xyz(position_m["X"], position_m["Y"])
     layout = masonry_layout(
         point,
-        length_m=length_m,
-        height_m=height_m,
-        joint_m=joint_m,
-        tolerance_m=tolerance_m,
-        running_offset=running_offset,
-        header_course_interval=header_course_interval,
-        alternate_headers=alternate_headers,
-        herringbone=herringbone,
+        length_m=bond.length_m,
+        height_m=bond.height_m,
+        joint_m=bond.joint_m,
+        tolerance_m=bond.tolerance_m,
+        running_offset=bond.running_offset,
+        header_course_interval=bond.header_course_interval,
+        alternate_headers=bond.alternate_headers,
+        herringbone=bond.herringbone,
         seed=seed,
     )
     identity = layout.at("unit_id")
     local, size = (layout.at(name) for name in ("face_position_m", "face_size_m"))
     head, bed = (layout.at(name) for name in ("head_position_m", "bed_position_m"))
-    span = math("MAXIMUM", joint_m, 2.0**-16)
+    span = math("MAXIMUM", bond.joint_m, 2.0**-16)
     half_gap = span * 0.5
     feather = math("MAXIMUM", span * 0.014, 2.0**-17)
     state = WhiteNoise(noise_dimensions="4D").node(identity, seed, socket="Color", socket_type=bpy.types.NodeSocketColor)
     pose = WhiteNoise(noise_dimensions="4D").node(identity, math("ADD", seed, 1.0), socket="Color", socket_type=bpy.types.NodeSocketColor)
     face_seed = state["Green"] * 23.0 + seed
-    grain_pitch = math("MAXIMUM", grain_pitch_m, feather)
+    grain_pitch = math("MAXIMUM", clay.grain_pitch_m, feather)
     meso_pitch = grain_pitch * 4.0
     axis = vector("MINIMUM", vector("MAXIMUM", local / (size * 0.5), (-1.0, -1.0, 0.0)), (1.0, 1.0, 0.0))
     x, y = axis["X"], axis["Y"]
@@ -230,61 +256,61 @@ def masonry(
     fold = metric_noise(local * (0.62, 1.0, 1.0), size["Y"], seed=face_seed, detail=4.0)
     grains = metric_noise(local, grain_pitch, seed=face_seed + 1.0, detail=2.0)
     clay_deformation = xyz((pose["Red"] - 0.5) * y, (pose["Green"] - 0.5) * (1.0 - x * x)) + (stock - 0.5) * xyz(0.85, 0.85)
-    radius = math("MINIMUM", math("MULTIPLY", arris_m, mixed(pose["Blue"], 0.56, 1.35)), size["Y"] * 0.42)
+    radius = math("MINIMUM", math("MULTIPLY", clay.arris_m, mixed(pose["Blue"], 0.56, 1.35)), size["Y"] * 0.42)
     abrasion = vector("SUBTRACT", grains.at("Color", bpy.types.NodeSocketColor), 0.5)
-    formed = local - (clay_deformation + abrasion * 0.65) * math("MINIMUM", radius, half_gap * 0.42) * mixed(drag, 1.34, 0.42)
+    formed = local - (clay_deformation + abrasion * 0.65) * math("MINIMUM", radius, half_gap * 0.42) * mixed(clay.drag, 1.34, 0.42)
     inward = size * 0.5 - abs(formed)
     edge_radius = radius * (0.42 + 1.16 * stock)
     rim = _rounding(inward, edge_radius)
-    pitch = math("MAXIMUM", spall_pitch_m, feather)
-    reach = math("MINIMUM", spall_m, math("MINIMUM", size["Y"] * 0.26, pitch * 0.28))
+    pitch = math("MAXIMUM", clay.spall_pitch_m, feather)
+    reach = math("MINIMUM", clay.spall_m, math("MINIMUM", size["Y"] * 0.26, pitch * 0.28))
     fracture = (stock - 0.5) * reach
-    cut, loss = _spall(formed + xyz(fracture, fracture), inward, identity + xyz(0.0, 0.0, seed), reach, pitch, spall_density)
+    cut, loss = _spall(formed + xyz(fracture, fracture), inward, identity + xyz(0.0, 0.0, seed), reach, pitch, clay.spall_density)
     loss = loss * (0.5 + grains)
     outline = math("MINIMUM", rim, cut)
-    support = mixed(spall_fill, rim, outline)
+    support = mixed(pointing.spall_fill, rim, outline)
     wear = edge_radius * (1.0 - profile(rim, (0.0, edge_radius + feather)))
     broken = profile(loss - wear, (0.0, feather + reach * 0.18))
 
     bed_weight = layout.at("bed_weight")
-    settle = metric_noise(xyz(bed["X"], point["Y"] - bed["Y"]), math("MULTIPLY", length_m, 0.42), seed=math("ADD", seed, 3.0), detail=1.1) - 0.5
+    settle = metric_noise(xyz(bed["X"], point["Y"] - bed["Y"]), math("MULTIPLY", bond.length_m, 0.42), seed=math("ADD", seed, 3.0), detail=1.1) - 0.5
     stroke = bed["Y"] - settle * half_gap * 0.54
-    struck = math("MULTIPLY", bed_slope_m, 0.5) * math("MINIMUM", math("MAXIMUM", stroke / half_gap, -1.0), 1.0)
-    tool = mixed(bed_weight, _joint_height(head["Y"], half_gap, joint_tool_m), _joint_height(stroke, half_gap, joint_tool_m) + struck + settle * half_gap * 0.42)
-    mortar_donor, clay_donor = (Expr.of(bpy.types.ShaderNodeSeparateXYZ, capture) for capture in (mortar_capture_fields, clay_capture_fields))
+    struck = math("MULTIPLY", pointing.bed_slope_m, 0.5) * math("MINIMUM", math("MAXIMUM", stroke / half_gap, -1.0), 1.0)
+    tool = mixed(bed_weight, _joint_height(head["Y"], half_gap, pointing.joint_tool_m), _joint_height(stroke, half_gap, pointing.joint_tool_m) + struck + settle * half_gap * 0.42)
+    mortar_sample, clay_sample = (Expr.of(bpy.types.ShaderNodeSeparateXYZ, capture) for capture in (mortar_donor.mortar_capture_fields, clay_donor.clay_capture_fields))
     head_pack, bed_pack = (metric_noise(frame * (0.20, 1.0, 1.0), meso_pitch, seed=math("ADD", seed, 2.0), detail=1.3) for frame in (head, bed))
     packing = mixed(bed_weight, head_pack, bed_pack) - 0.5
     strike = metric_noise(point, span, seed=math("ADD", seed, 7.0), detail=3.5) - 0.5
-    mortar_m = tool - recess_m + mixed(mortar_capture, (packing + strike) * span * 0.24, mortar_donor.at("X"))
+    mortar_m = tool - pointing.recess_m + mixed(mortar_donor.mortar_capture, (packing + strike) * span * 0.24, mortar_sample.at("X"))
 
     tilt = vector("DOT_PRODUCT", axis, xyz(pose["Red"] - 0.5, pose["Green"] - 0.5))
     bow = (1.0 - vector("DOT_PRODUCT", axis, axis) * 0.5) * (state["Blue"] - 0.5)
     lip = 1.0 - profile(rim, (0.0, grain_pitch * 2.4))
-    clay_skin = math("MULTIPLY", clay_capture, 1.0 - broken)
-    face_height = math("MULTIPLY", lay_relief_m, tilt + pose["Blue"] - 0.5) + math("MULTIPLY", face_relief_m, bow + (fold - 0.5) * (1.0 - clay_skin))
-    clay_top = face_height + mixed(clay_skin, math("MULTIPLY", face_relief_m, lip * (math("SUBTRACT", 1.0, drag)) * 0.19), clay_donor.at("X"))
+    clay_skin = math("MULTIPLY", clay_donor.clay_capture, 1.0 - broken)
+    face_height = math("MULTIPLY", bond.lay_relief_m, tilt + pose["Blue"] - 0.5) + math("MULTIPLY", clay.face_relief_m, bow + (fold - 0.5) * (1.0 - clay_skin))
+    clay_top = face_height + mixed(clay_skin, math("MULTIPLY", clay.face_relief_m, lip * (math("SUBTRACT", 1.0, clay.drag)) * 0.19), clay_sample.at("X"))
     contact = clay_top - math("MAXIMUM", wear, loss) - mortar_m
     cover = profile(support, (-feather, feather))
-    pixel_width = math("MAXIMUM", feather, math("MINIMUM", math("MULTIPLY", footprint_m, 0.5), half_gap))
-    geo_width = math("MAXIMUM", feather, geometry_step_m)
+    pixel_width = math("MAXIMUM", feather, math("MINIMUM", math("MULTIPLY", relief.footprint_m, 0.5), half_gap))
+    geo_width = math("MAXIMUM", feather, relief.geometry_step_m)
     represented = resolved(geo_width * 3.0, reach + feather)
     geo_contact = clay_top - math("MAXIMUM", wear * resolved(geo_width * 3.0, radius + feather), loss * represented) - mortar_m
     geo_lift = profile(mixed(represented, rim, support), (-geo_width * 0.5, geo_width * 0.5)) * geo_contact
     coarse = mortar_m + geo_lift
-    edge_relief = (cover * contact - geo_lift) * resolved(footprint_m, span)
+    edge_relief = (cover * contact - geo_lift) * resolved(relief.footprint_m, span)
 
-    kiln = metric_noise(layout.at("unit_center_m"), math("MULTIPLY", length_m, 2.7), seed=math("ADD", seed, 4.0), detail=1.0)
+    kiln = metric_noise(layout.at("unit_center_m"), math("MULTIPLY", bond.length_m, 2.7), seed=math("ADD", seed, 4.0), detail=1.0)
     reduction = state["Red"] * 0.59 + kiln * 0.41
     draft = vector("DOT_PRODUCT", axis, xyz((state["Green"] - 0.5) * 0.78, math("SIGN", state["Blue"] - 0.5)))
-    front = metric_noise(local, math("MULTIPLY", height_m, 0.19), seed=face_seed + 3.0, detail=0.85) - 0.5
+    front = metric_noise(local, math("MULTIPLY", bond.height_m, 0.19), seed=face_seed + 3.0, detail=0.85) - 0.5
     firing_front = reduction + draft * 0.19 + front * 0.42 + (fold - 0.5) * 0.85
     flash = profile(firing_front, (0.31, 0.74))
-    near = resolved(footprint_m, height_m)
+    near = resolved(relief.footprint_m, bond.height_m)
     firing = mixed(near, 0.19 + kiln * 0.13, flash)
-    fired = mixed(firing, clay_color, flashed_color) * mixed(state["Blue"], 0.52, 1.32)
+    fired = mixed(firing, clay.color, clay.flashed_color) * mixed(state["Blue"], 0.52, 1.32)
 
-    fine = resolved(footprint_m, grain_pitch)
-    meso = resolved(footprint_m, meso_pitch)
+    fine = resolved(relief.footprint_m, grain_pitch)
+    meso = resolved(relief.footprint_m, meso_pitch)
     score_frame = local * xyz(mixed(layout.at("header"), 0.13, 0.32), 1.0) / (grain_pitch * 2.2) + xyz(face_seed, face_seed)
     gabor = Gabor(scale=1.0, frequency=1.28, anisotropy=0.97, orientation_2d=pi * 0.5).node(score_frame, socket="Value")
     score = profile(gabor, (0.53, 0.74)) * (1.0 - broken)
@@ -292,39 +318,39 @@ def masonry(
     compaction = profile(fold + (stock - 0.5) * 0.84, (0.32, 0.69))
     pore = profile(0.5 - grain, (0.08, 0.25)) * (1.0 - compaction)
     mineral = profile(grains, (0.60, 0.75)) * profile(stock, (0.31, 0.52))
-    sand = metric_noise(point, sand_pitch_m, seed=math("ADD", seed, 5.0), detail=2.4) - 0.5
-    grit = sand * resolved(footprint_m, sand_pitch_m)
+    sand = metric_noise(point, pointing.sand_pitch_m, seed=math("ADD", seed, 5.0), detail=2.4) - 0.5
+    grit = sand * resolved(relief.footprint_m, pointing.sand_pitch_m)
     fines = fine * (mineral * 0.05 - pore * 0.17) * grain_pitch
-    texture = math("MULTIPLY", face_relief_m, (stock - 0.5) * (1.0 - 0.64 * compaction) - score * drag * 0.31) * meso + fines
-    exposed = mixed(0.22 + mineral * fine * 0.25, clay_color, mineral_color)
-    pigmented = mixed(broken, fired, exposed) * (1.0 + (stock - 0.5) * meso * 0.20 - score * drag * meso * 0.12 - pore * fine * 0.32)
+    texture = math("MULTIPLY", clay.face_relief_m, (stock - 0.5) * (1.0 - 0.64 * compaction) - score * clay.drag * 0.31) * meso + fines
+    exposed = mixed(0.22 + mineral * fine * 0.25, clay.color, clay.mineral_color)
+    pigmented = mixed(broken, fired, exposed) * (1.0 + (stock - 0.5) * meso * 0.20 - score * clay.drag * meso * 0.12 - pore * fine * 0.32)
     dust = profile(grains + (stock - 0.5) * 0.53, (0.43, 0.81)) * (1.0 - compaction)
-    clay_pigment = mixed((mineral * 0.64 + dust * 0.36) * fine, pigmented, mineral_color)
-    sanded = mortar_color * (1.0 + grit * 1.28 + packing * meso * 0.46 + strike * 0.52)
+    clay_pigment = mixed((mineral * 0.64 + dust * 0.36) * fine, pigmented, clay.mineral_color)
+    sanded = pointing.mortar_color * (1.0 + grit * 1.28 + packing * meso * 0.46 + strike * 0.52)
 
-    header_ratio = math("DIVIDE", 1.0, header_course_interval)
-    head_frequency = mixed(header_ratio, math("DIVIDE", alternate_headers, 3.0), 1.0)
-    course_pitch = math("ADD", height_m, joint_m)
-    stretch_pitch = math("ADD", length_m, joint_m)
-    module = mixed(herringbone, stretch_pitch / (1.0 + head_frequency), size["X"] + joint_m)
-    area_fill = (1.0 - joint_m / module) * (height_m / course_pitch)
+    header_ratio = math("DIVIDE", 1.0, bond.header_course_interval)
+    head_frequency = mixed(header_ratio, math("DIVIDE", bond.alternate_headers, 3.0), 1.0)
+    course_pitch = math("ADD", bond.height_m, bond.joint_m)
+    stretch_pitch = math("ADD", bond.length_m, bond.joint_m)
+    module = mixed(bond.herringbone, stretch_pitch / (1.0 + head_frequency), size["X"] + bond.joint_m)
+    area_fill = (1.0 - bond.joint_m / module) * (bond.height_m / course_pitch)
     clay_area = mixed(near, area_fill, profile(support, (-pixel_width, pixel_width)))
-    residual = edge_relief + mixed(clay_area, mixed(mortar_capture, grit * sand_pitch_m * 0.36, mortar_donor.at("Y")), mixed(clay_skin, texture, clay_donor.at("Y")))
-    clay = SurfaceFields(
-        base_color=mixed(clay_skin, clay_pigment, clay_capture_color),
-        roughness=mixed(clay_skin, math("ADD", clay_roughness, 0.11 * pore * fine + 0.17 * broken - 0.10 * firing, clamp=True), clay_donor.at("Z")),
+    residual = edge_relief + mixed(clay_area, mixed(mortar_donor.mortar_capture, grit * pointing.sand_pitch_m * 0.36, mortar_sample.at("Y")), mixed(clay_skin, texture, clay_sample.at("Y")))
+    clay_surface = SurfaceFields(
+        base_color=mixed(clay_skin, clay_pigment, clay_donor.clay_capture_color),
+        roughness=mixed(clay_skin, math("ADD", clay.roughness, 0.11 * pore * fine + 0.17 * broken - 0.10 * firing, clamp=True), clay_sample.at("Z")),
         diffuse_roughness=0.36 + 0.25 * broken + pore * fine * (1.0 - clay_skin) * 0.16,
         height_m=coarse,
         residual_m=residual,
-        slope_variance=(1.0 - clay_skin) * ((1.0 - fine**2.0) * 0.035 + (1.0 - meso**2.0) * (math("DIVIDE", face_relief_m, meso_pitch) * 0.38) ** 2.0),
+        slope_variance=(1.0 - clay_skin) * ((1.0 - fine**2.0) * 0.035 + (1.0 - meso**2.0) * (math("DIVIDE", clay.face_relief_m, meso_pitch) * 0.38) ** 2.0),
     )
     mortar = SurfaceFields(
-        base_color=mixed(mortar_capture, sanded, mortar_capture_color),
-        roughness=mixed(mortar_capture, math("ADD", mortar_roughness, sand * fine * 0.25 - packing * meso * 0.12, clamp=True), mortar_donor.at("Z")),
-        diffuse_roughness=0.58 + sand * fine * (math("SUBTRACT", 1.0, mortar_capture)) * 0.19,
+        base_color=mixed(mortar_donor.mortar_capture, sanded, mortar_donor.mortar_capture_color),
+        roughness=mixed(mortar_donor.mortar_capture, math("ADD", pointing.mortar_roughness, sand * fine * 0.25 - packing * meso * 0.12, clamp=True), mortar_sample.at("Z")),
+        diffuse_roughness=0.58 + sand * fine * (math("SUBTRACT", 1.0, mortar_donor.mortar_capture)) * 0.19,
         height_m=coarse,
         residual_m=residual,
-        slope_variance=(math("SUBTRACT", 1.0, mortar_capture)) * (1.0 - fine**2.0) * 0.046,
+        slope_variance=(math("SUBTRACT", 1.0, mortar_donor.mortar_capture)) * (1.0 - fine**2.0) * 0.046,
     )
     layout_fields: dict[str, Term] = {
         "unit_id": identity,
@@ -335,13 +361,13 @@ def masonry(
         "clay": clay_area,
         "mortar": 1.0 - clay_area,
         "arris_damage": cover * broken,
-        "flashing": cover * firing * (math("SUBTRACT", 1.0, clay_capture)) * (1.0 - broken),
+        "flashing": cover * firing * (math("SUBTRACT", 1.0, clay_donor.clay_capture)) * (1.0 - broken),
         "mineral": cover * mineral * fine * (1.0 - clay_skin),
         "pore": cover * pore * fine * (1.0 - clay_skin),
         "outline_m": outline,
         "contact_m": contact,
     }
-    return mortar.outputs(meters_per_unit, coarse_bump=coarse_bump, layers=((clay_area, clay),)) | layout_fields
+    return mortar.outputs(relief.meters_per_unit, coarse_bump=relief.coarse_bump, layers=((clay_area, clay_surface),)) | layout_fields
 
 
 def _rounding(inward: Expr, radius: Expr, /) -> Expr:

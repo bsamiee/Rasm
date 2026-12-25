@@ -3,6 +3,7 @@
 #include "graphics/imaging/filters/kuwahara.h"
 #include "graphics/imaging/filters/structure_tensor.h"
 #include "graphics/shading/color.h"
+#include "graphics/shading/gradient_noise.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/sampling.h"
@@ -11,6 +12,8 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
+constexpr constant uint bristle_field = 0x42727368U;
+constexpr constant float bristle_contrast = 0.54F / noise_deviation;
 
 namespace {
 
@@ -29,7 +32,7 @@ inline auto brush_finish(const metal::texture2d<float, metal::access::read> sour
         const auto tap = [&](const int2 offset) { return clamped(source, int2(position), offset).rgb; };
         const float3 across = tap(int2(1, 0)) - tap(int2(-1, 0));
         const float3 down = tap(int2(0, 1)) - tap(int2(0, -1));
-        const float strength = 0.5F * metal::fast::sqrt(metal::length_squared(across) + metal::length_squared(down));
+        const float strength = 0.5F * metal::fast::length(float2(metal::fast::length(across), metal::fast::length(down)));
         const float hold = finish.high > finish.low ? metal::smoothstep(finish.low, finish.high, strength) : float(strength >= finish.low);
         return metal::mix(paint, source.read(position), finish.hold * hold);
     };
@@ -39,7 +42,7 @@ inline auto brush_finish(const metal::texture2d<float, metal::access::read> sour
     const float narrow = metal::min(pitch.x, pitch.y);
     const auto woven = [&] {
         const uint seed = as_type<uint>(weave.seed);
-        const float2 grid = (rotation(-weave.rotation) * (float2(position) + 0.5F)) / pitch;
+        const float2 grid = (rotation(-weave.rotation) * shading::sample_position(position)) / pitch;
         const int2 yarn = int2(metal::floor(grid));
         const float2 cell = metal::fract(grid) - 0.5F;
         const float2 draws = float2(unit_draws(int4(yarn.x, yarn.y >> 2, 0, 0), seed ^ 0x4C696E65U).x, unit_draws(int4(yarn.x >> 2, yarn.y, 0, 0), seed ^ 0x57656674U).x);
@@ -130,24 +133,15 @@ inline auto reduce_sectors(const Sector_state& state, const float center, const 
     const uint2 position = grid_position();
     const bool raw = window.square_values != 0U;
     const uint count = uint(window.reach) + 1U;
-    const float2 axis = float2(window.across, window.down);
-    const float2 first = float2(position) + 0.5F - float(window.reach) * axis;
     const uint stride = raw ? 1U : 2U;
-    const auto sample = [&](const float2 at, const float mass) {
-        const float4 value = values.sample(linear_clamp, at);
-        return mass * metal::float2x4(value, raw ? value * value : squares.sample(linear_clamp, at));
-    };
-    const uint along = uint(window.down == 1);
-    const bool cardinal = (window.across == 1 && window.down == 0) || (window.across == 0 && window.down == 1);
-    const int offset = int(position[along]) - window.reach;
-    const int length = int(texture_extent(values)[along]);
-    const uint inner = cardinal ? uint(metal::clamp(-offset, 0, int(count))) : 0U;
-    const uint end = cardinal ? uint(metal::clamp(length - offset, int(inner), int(count))) : count;
-    const auto edge = [&](const uint tap, const uint amount) { return amount > 0U ? sample(first + float(tap) * axis, float(amount)) : metal::float2x4(0.0F); };
-    const auto totals = fold(Steps<box_reach + 1U>((end - inner + stride - 1U) / stride), edge(0U, inner) + edge(count - 1U, count - end), [&](const uint step, const metal::float2x4 sum) {
-        const uint at = inner + step * stride;
-        const float share = float(metal::min(end - at, stride));
-        return sum + sample(first + (float(at) + 0.5F * (share - 1.0F)) * axis, share);
+    const float2 axis = float2(window.across, window.down);
+    const float2 first = shading::sample_position(position) - float(window.reach) * axis;
+    const auto totals = fold(Steps<box_reach + 1U>((count + stride - 1U) / stride), metal::float2x4(0.0F), [&](const uint step, const metal::float2x4 sum) {
+        const uint at = step * stride;
+        const float share = float(metal::min(count - at, stride));
+        const float2 place = first + (float(at) + 0.5F * (share - 1.0F)) * axis;
+        const float4 value = values.sample(linear_clamp, place);
+        return sum + share * metal::float2x4(value, raw ? value * value : squares.sample(linear_clamp, place));
     });
     const float scale = 1.0F / float(count);
     mean.write(totals[0] * scale, position);
@@ -174,7 +168,7 @@ inline auto reduce_sectors(const Sector_state& state, const float center, const 
     constant Kuwahara_quadrants_varied_parameters& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const int2 extent = int2(texture_extent(output));
-    const float2 uv = (float2(position) + 0.5F) / float2(extent);
+    const float2 uv = shading::sample_position(position) / float2(extent);
     const float requested = metal::max(varied(parameters.reach, uv), 0.0F);
     const float radius = parameters.fractional != 0U ? requested : metal::floor(requested);
     const int reach = int(radius);
@@ -204,11 +198,13 @@ inline auto reduce_sectors(const Sector_state& state, const float center, const 
     const uint2 position = grid_position();
     const float4 pixel = source.read(position);
     const float3 straight = unpremultiply(pixel).rgb;
-    const float2 uv = (float2(position) + 0.5F) / float2(texture_extent(output));
+    const float2 uv = shading::sample_position(position) / float2(texture_extent(output));
     const float radius = varied(parameters.radius, uv);
     const Orientation flow = Orientation::of(structure.read(position).xyz);
     const float stretch = 1.0F + parameters.eccentricity * flow.coherence;
-    const float4 frame(flow.along, radius * stretch, radius / stretch);
+    const float2 stated(radius * stretch, radius / stretch);
+    const float stride = metal::max(metal::ceil(metal::max(stated.x, stated.y) / float(kuwahara_reach)), 1.0F);
+    const float4 frame(flow.along, stated / stride);
     const auto filtered = [&] {
         const metal::float2x2 axes = metal::float2x2(frame.xy / frame.z, float2(-frame.y, frame.x) / frame.w);
         const metal::float2x2 form = axes * metal::transpose(axes);
@@ -218,15 +214,14 @@ inline auto reduce_sectors(const Sector_state& state, const float center, const 
         const float support = 1.0F + (feather > 0.0F ? padding : 0.0F);
         const int2 bound = int2(metal::floor(float2(metal::length(frame.zw * frame.xy), metal::length(frame.zw * frame.yx)) + 0.5F));
         const auto row = [&](const int down) -> int2 {
-            const float middle = -form[0].y * float(down);
             const float dy = float(down);
             const float reach = metal::sqrt(metal::max(metal::fma(-area * dy, dy, support * support * form[0].x), 0.0F));
-            const float2 ends = (middle + float2(-reach, reach)) / form[0].x;
+            const float2 ends = (float2(-reach, reach) - form[0].y * dy) / form[0].x;
             return metal::clamp(int2(float2(metal::ceil(ends.x), metal::floor(ends.y))), -bound.x, bound.x);
         };
         const auto weights = sector_weights();
         const auto tap = [&](const int2 offset) __attribute__((always_inline)) -> float3 {
-            const float4 sample = clamped(source, int2(position) + offset);
+            const float4 sample = clamped(source, int2(position) + int(stride) * offset);
             return (unpremultiply(sample).rgb - straight) * metal::saturate(sample.a / pixel.a);
         };
         const Sector_state center = gathered(Sector_state{}, weights(float2(0.0F)) * 0.5F, metal::float2x3(0.0F));
@@ -250,7 +245,7 @@ inline auto reduce_sectors(const Sector_state& state, const float center, const 
         const float4 total = reduce_sectors(sectors, metal::dot(straight, float3(1.0F / 3.0F)), parameters.sharpness);
         return total.w > 0.0F ? float4(metal::fma(total.rgb, float3(pixel.a / total.w), pixel.rgb), pixel.a) : pixel;
     };
-    const float4 paint = pixel.a > 0.0F && metal::max(frame.z, frame.w) > 0.5F ? filtered() : pixel;
+    const float4 paint = pixel.a > 0.0F && metal::max(stated.x, stated.y) > 0.5F ? filtered() : pixel;
     output.write(brush_finish(source, paint, position, parameters.finish), position);
 }
 
@@ -263,55 +258,46 @@ inline auto reduce_sectors(const Sector_state& state, const float center, const 
     const uint2 position = grid_position();
     const float2 extent = float2(texture_extent(output));
     const float4 pixel = source.read(position);
-    const float2 cells = float2(texture_extent(paint));
-    const float2 center = float2(position) + 0.5F;
-    const float2 at = center * cells / extent - 0.5F;
+    const float2 center = shading::sample_position(position);
+    const float2 at = center * float2(texture_extent(paint)) / extent - 0.5F;
     const float2 corner = metal::floor(at);
     const float2 blend = at - corner;
     const float3 straight = unpremultiply(pixel).rgb;
     const float tone = 0.05F + metal::max(metal::dot(straight, float3(1.0F / 3.0F)), 0.0F);
-    const auto agreed = [&](const int2 offset) __attribute__((always_inline)) {
-        const float4 color = unpremultiply(clamped(paint, int2(corner) + offset));
-        const float2 tent = metal::select(1.0F - blend, blend, bool2(offset));
-        const float3 apart = (color.rgb - straight) / tone;
-        const float agreement = metal::fast::exp(-4.0F * metal::length_squared(apart)) + 1e-4F;
-        return float4(color.rgb, 1.0F) * (tent.x * tent.y * color.a * agreement);
+    const auto agreed = [&](const float4 stored, const float share) __attribute__((always_inline)) {
+        const float4 color = unpremultiply(stored);
+        const float agreement = metal::exp(-4.0F * metal::length_squared((color.rgb - straight) / tone)) + 1e-4F;
+        return float4(color.rgb, 1.0F) * (share * color.a * agreement);
     };
-    const auto grain = [&](const float2 point) __attribute__((always_inline)) {
-        const float2 lattice = point / brush.bristle;
-        const int2 cell = int2(metal::floor(lattice));
-        const float2 fraction = lattice - float2(cell);
-        const float2 smooth = fraction * fraction * (3.0F - 2.0F * fraction);
-        const auto draw = [&](const int2 shift) { return unit_draws(int4(cell + shift, 0, 0), 0x42727368U).x; };
-        return metal::mix(metal::mix(draw(int2(0, 0)), draw(int2(1, 0)), smooth.x), metal::mix(draw(int2(0, 1)), draw(int2(1, 1)), smooth.x), smooth.y);
-    };
+    const auto grain = [&](const float2 point) __attribute__((always_inline)) { return gradient_noise(point / brush.bristle, bristle_field); };
 
     struct Trace {
-        float4 walker;
+        Streamline path;
         float2 grain;
     };
 
     const auto relief = [&] {
-        const Orientation form = Orientation::of(structure.sample(flow_sampler, center / extent).xyz);
-        const uint steps = uint(metal::ceil(brush.length / brush.bristle));
+        const auto flow = [&](const float2 point) { return Orientation::of(structure.sample(flow_sampler, point / extent).xyz); };
+        const Orientation form = flow(center);
+        const float length = metal::min(brush.length, float(brush_trace_steps) * brush.bristle);
         const float start = grain(center);
-        const auto walked = [&](const uint step, const Trace held) {
-            const float reach = metal::min(brush.bristle, brush.length - float(step) * brush.bristle);
-            const float2 point = metal::fma(held.walker.zw, float2(reach), held.walker.xy);
-            const float sampled = grain(point);
-            const auto turned = [&] {
-                const float2 tangent = Orientation::of(structure.sample(flow_sampler, point / extent).xyz).along;
-                return float4(point, metal::dot(tangent, held.walker.zw) < 0.0F ? -tangent : tangent);
-            };
-            return Trace{step + 1U < steps ? turned() : held.walker, float2(sampled, metal::fma(reach, held.grain.x + sampled, held.grain.y))};
+        const auto traced = [&](const float side) {
+            return fold(Steps<brush_trace_steps>(metal::ceil(length / brush.bristle)), Trace{{center, side * form.along}, float2(start, 0.0F)}, [&](const uint step, const Trace held) {
+                const float reach = metal::min(brush.bristle, length - float(step) * brush.bristle);
+                const float2 point = held.path.ahead(reach);
+                const float sampled = grain(point);
+                return Trace{held.path.turned(reach, flow(point)), float2(sampled, metal::fma(reach, held.grain.x + sampled, held.grain.y))};
+            }).grain.y;
         };
-        const auto traced = [&](const float side) { return fold(Steps<brush_trace_steps>(steps), Trace{float4(center, side * form.along), float2(start, 0.0F)}, walked).grain.y; };
-        const float mean = (traced(1.0F) + traced(-1.0F)) / (4.0F * brush.length);
-        const float coherence = metal::smoothstep(0.15F, 0.6F, form.coherence);
-        return metal::fast::exp2(0.5F * brush.impasto * coherence * metal::clamp(2.5F * (mean - 0.5F), -1.0F, 1.0F));
+        const float mean = (traced(1.0F) + traced(-1.0F)) / (4.0F * length);
+        return metal::exp2(0.5F * brush.impasto * metal::smoothstep(0.15F, 0.6F, form.coherence) * metal::clamp(bristle_contrast * mean, -1.0F, 1.0F));
     };
     const auto painted = [&] {
-        const float4 sum = agreed(int2(0, 0)) + agreed(int2(1, 0)) + agreed(int2(0, 1)) + agreed(int2(1, 1));
+        const auto row = [&](const int down, const float share) {
+            const auto [left, right] = clamped_pair<2, 1>(paint, int2(corner), int2(0, down));
+            return agreed(left, (1.0F - blend.x) * share) + agreed(right, blend.x * share);
+        };
+        const float4 sum = row(0, 1.0F - blend.y) + row(1, blend.y);
         const float gain = brush.impasto > 0.0F && brush.length > 0.0F && brush.bristle >= 1.0F ? relief() : 1.0F;
         return brush_finish(source, float4(safe_div(sum.rgb, float3(sum.a), straight) * (gain * pixel.a), pixel.a), position, brush.finish);
     };

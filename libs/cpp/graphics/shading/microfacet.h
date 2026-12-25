@@ -17,16 +17,35 @@ constexpr constant float steepest_moment = 1.0F - 0x1p-12F;
 constexpr constant float2 turned_spread(1.014F, -0.887F);
 constexpr constant float double_crossing = 0.73F;
 constexpr constant float coat_blur = 0.132F;
-constexpr constant Rational<3U, 5U> shadowed_share{{{4.5163F, {1, 4, 0}}, {2.8178F, {2, 3, 0}}, {0.7979F, {1, 2, 0}}}, {{1.0F, {3, 0, 0}}, {4.7381F, {1, 4, 0}}, {4.631F, {1, 2, 0}}, {-0.9495F, {0, 4, 0}}, {2.288F, {0, 3, 0}}}};
+constexpr constant Rational<3U, 5U> shadowed_share{
+    {{4.5163F, {1, 4, 0}}, {2.8178F, {2, 3, 0}}, {0.7979F, {1, 2, 0}}}, {{1.0F, {3, 0, 0}}, {4.7381F, {1, 4, 0}}, {4.631F, {1, 2, 0}}, {-0.9495F, {0, 4, 0}}, {2.288F, {0, 3, 0}}}
+};
 constexpr constant Rational<1U, 3U> mean_shadowed_share{{{3.2119F, {0, 2, 0}}}, {{1.0F, {0, 0, 0}}, {2.2715F, {0, 1, 0}}, {2.1445F, {0, 2, 0}}}};
-constexpr constant Rational<4U, 3U> facet_cosine{{{1.0F, {2, 0, 0}}, {50.9463F, {0, 3, 0}}, {25.9803F, {1, 2, 0}}, {1.5055F, {0, 2, 0}}}, {{1.0F, {1, 0, 0}}, {73.7449F, {0, 3, 0}}, {33.7832F, {0, 2, 0}}}};
+constexpr constant Rational<4U, 3U> facet_cosine{
+    {{1.0F, {2, 0, 0}}, {50.9463F, {0, 3, 0}}, {25.9803F, {1, 2, 0}}, {1.5055F, {0, 2, 0}}}, {{1.0F, {1, 0, 0}}, {73.7449F, {0, 3, 0}}, {33.7832F, {0, 2, 0}}}
+};
 constexpr constant Rational<2U, 2U> mean_facet_cosine{{{0.4858F, {0, 0, 0}}, {1.3405F, {0, 1, 0}}}, {{1.0F, {0, 0, 0}}, {1.5847F, {0, 1, 0}}}};
-constexpr constant Rational<5U, 5U> strayed_entering{{{0.07578F, {0, 1, 0}}, {0.59046F, {0, 3, 0}}, {0.09138F, {1, 3, 0}}, {1.18121F, {0, 3, 2}}, {-1.98756F, {1, 3, 2}}}, {{1.0F, {1, 0, 1}}, {1.24723F, {0, 1, 0}}, {1.67224F, {0, 3, 1}}, {3.24314F, {3, 0, 2}}, {-1.03098F, {0, 1, 2}}}};
-constexpr constant Rational<4U, 4U> mean_strayed_entering{{{0.09067F, {0, 1, 1}}, {0.36498F, {0, 2, 1}}, {0.10045F, {0, 3, 0}}, {-0.05082F, {0, 1, 3}}}, {{1.0F, {0, 2, 3}}, {0.35328F, {0, 2, 0}}, {4.23288F, {0, 0, 2}}, {-3.30931F, {0, 0, 3}}}};
-constexpr constant Rational<7U, 5U> strayed_leaving{{{0.46347F, {3, 3, 0}}, {0.94101F, {0, 2, 2}}, {4.41609F, {1, 2, 1}}, {-5.49765F, {1, 2, 2}}, {0.05836F, {0, 1, 0}}, {-0.0449F, {0, 1, 2}}, {-0.13333F, {3, 1, 1}}}, {{1.0F, {0, 1, 0}}, {-0.6566F, {0, 1, 2}}, {0.38614F, {2, 0, 0}}, {1.69402F, {2, 2, 1}}, {0.5769F, {0, 3, 2}}}};
-constexpr constant Rational<2U, 6U> mean_strayed_leaving{{{1.45655F, {0, 2, 0}}, {-0.8513F, {0, 2, 2}}}, {{1.0F, {0, 2, 0}}, {5.20752F, {0, 1, 1}}, {-10.8328F, {0, 1, 2}}, {7.04594F, {0, 1, 3}}, {0.61412F, {0, 0, 0}}, {-0.5602F, {0, 0, 1}}}};
-constexpr constant Rational<8U, 4U> coat_freed{{{1.2398F, {3, 0, 3}}, {-0.19796F, {3, 0, 2}}, {0.00867F, {3, 0, 0}}, {0.6508F, {2, 3, 1}}, {-0.92135F, {2, 2, 1}}, {3.33891F, {0, 2, 3}}, {-0.76761F, {0, 2, 2}}, {0.09188F, {0, 1, 0}}}, {{1.0F, {3, 0, 3}}, {0.00844F, {1, 0, 2}}, {2.41575F, {0, 2, 1}}, {0.22054F, {0, 1, 0}}}};
-constexpr constant Rational<4U, 4U> mean_coat_trapped{{{0.05824F, {0, 0, 0}}, {-0.05141F, {0, 0, 1}}, {1.9348F, {0, 1, 1}}, {-1.88778F, {0, 1, 3}}}, {{1.0F, {0, 2, 1}}, {-0.31409F, {0, 4, 2}}, {0.44452F, {0, 1, 0}}, {0.55884F, {0, 0, 1}}}};
+constexpr constant Rational<5U, 5U> strayed_entering{
+    {{0.07578F, {0, 1, 0}}, {0.59046F, {0, 3, 0}}, {0.09138F, {1, 3, 0}}, {1.18121F, {0, 3, 2}}, {-1.98756F, {1, 3, 2}}},
+    {{1.0F, {1, 0, 1}}, {1.24723F, {0, 1, 0}}, {1.67224F, {0, 3, 1}}, {3.24314F, {3, 0, 2}}, {-1.03098F, {0, 1, 2}}}
+};
+constexpr constant Rational<4U, 4U> mean_strayed_entering{
+    {{0.09067F, {0, 1, 1}}, {0.36498F, {0, 2, 1}}, {0.10045F, {0, 3, 0}}, {-0.05082F, {0, 1, 3}}}, {{1.0F, {0, 2, 3}}, {0.35328F, {0, 2, 0}}, {4.23288F, {0, 0, 2}}, {-3.30931F, {0, 0, 3}}}
+};
+constexpr constant Rational<7U, 5U> strayed_leaving{
+    {{0.46347F, {3, 3, 0}}, {0.94101F, {0, 2, 2}}, {4.41609F, {1, 2, 1}}, {-5.49765F, {1, 2, 2}}, {0.05836F, {0, 1, 0}}, {-0.0449F, {0, 1, 2}}, {-0.13333F, {3, 1, 1}}},
+    {{1.0F, {0, 1, 0}}, {-0.6566F, {0, 1, 2}}, {0.38614F, {2, 0, 0}}, {1.69402F, {2, 2, 1}}, {0.5769F, {0, 3, 2}}}
+};
+constexpr constant Rational<2U, 6U> mean_strayed_leaving{
+    {{1.45655F, {0, 2, 0}}, {-0.8513F, {0, 2, 2}}}, {{1.0F, {0, 2, 0}}, {5.20752F, {0, 1, 1}}, {-10.8328F, {0, 1, 2}}, {7.04594F, {0, 1, 3}}, {0.61412F, {0, 0, 0}}, {-0.5602F, {0, 0, 1}}}
+};
+constexpr constant Rational<8U, 4U> coat_freed{
+    {{1.2398F, {3, 0, 3}}, {-0.19796F, {3, 0, 2}}, {0.00867F, {3, 0, 0}}, {0.6508F, {2, 3, 1}}, {-0.92135F, {2, 2, 1}}, {3.33891F, {0, 2, 3}}, {-0.76761F, {0, 2, 2}}, {0.09188F, {0, 1, 0}}},
+    {{1.0F, {3, 0, 3}}, {0.00844F, {1, 0, 2}}, {2.41575F, {0, 2, 1}}, {0.22054F, {0, 1, 0}}}
+};
+constexpr constant Rational<4U, 4U> mean_coat_trapped{
+    {{0.05824F, {0, 0, 0}}, {-0.05141F, {0, 0, 1}}, {1.9348F, {0, 1, 1}}, {-1.88778F, {0, 1, 3}}}, {{1.0F, {0, 2, 1}}, {-0.31409F, {0, 4, 2}}, {0.44452F, {0, 1, 0}}, {0.55884F, {0, 0, 1}}}
+};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -57,10 +76,6 @@ struct Visible_facets {
         const float3 place(0.0F, alpha, 0.0F);
         return {rational(mean_shadowed_share, place), rational(mean_facet_cosine, place)};
     }
-
-    friend auto operator+(const Visible_facets a, const Visible_facets b) -> Visible_facets { return {a.lost + b.lost, a.cosine + b.cosine}; }
-
-    friend auto operator*(const Visible_facets a, const float share) -> Visible_facets { return {a.lost * share, a.cosine * share}; }
 };
 
 struct Microfacets {
@@ -82,11 +97,6 @@ struct Microfacets {
     }
 
     auto widened(const float added) const -> Microfacets { return {variance + float3(added, added, 0.0F)}; }
-
-    auto blurred(const float radius) const -> Microfacets {
-        const float tilt = 0.5F * radius;
-        return widened(tilt * tilt);
-    }
 
     auto scaled(const float factor) const -> Microfacets { return Microfacets{variance * factor}.widened(smoothest_variance); }
 
@@ -151,6 +161,14 @@ struct Microfacets {
         return view.z > 0.0F && light.z > 0.0F ? facing() : float2(0.0F);
     }
 
+    template <typename Value>
+    auto mirrored(const float3 view, const float3 light, const float radius, const Value value) const -> Scattered {
+        const float tilt = 0.5F * radius;
+        const float3 half_vector = safe_normalize(view + light);
+        const float2 lobe = widened(tilt * tilt).reflected(view, light, half_vector);
+        return {lobe.x * value(metal::dot(view, half_vector)), lobe.y};
+    }
+
     auto refracted(const float3 view, const float3 light, const float3 half_vector, const float index) const -> float2 {
         const float entering = metal::dot(view, half_vector);
         const float leaving = metal::dot(light, half_vector);
@@ -212,7 +230,7 @@ struct Hazy_facets {
 
     template <typename... At>
     auto visible(const At... at) const -> Visible_facets {
-        return over([&](const Microfacets lobe) { return lobe.visible(at...); });
+        return {over([&](const Microfacets lobe) { return lobe.visible(at...).lost; }), over([&](const Microfacets lobe) { return lobe.visible(at...).cosine; })};
     }
 
     template <typename... At>
@@ -220,8 +238,9 @@ struct Hazy_facets {
         return over([&](const Microfacets lobe) { return strayed_energy(index, lobe.alpha(), cosine...); });
     }
 
-    auto reflected(const float3 view, const float3 light, const float3 half_vector, const float radius) const -> float2 {
-        return over([&](const Microfacets lobe) { return lobe.blurred(radius).reflected(view, light, half_vector); });
+    template <typename Value>
+    auto mirrored(const float3 view, const float3 light, const float radius, const Value value) const -> Scattered {
+        return over([&](const Microfacets lobe) { return lobe.mirrored(view, light, radius, value); });
     }
 
     auto refracted(const float3 view, const float3 light, const float3 half_vector, const float index) const -> float2 {

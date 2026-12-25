@@ -16,13 +16,15 @@ target_sources(
         FILE_SET HEADERS
             BASE_DIRS ../..
             FILES
-                atmosphere.h
                 background.h
                 blur.h
                 color.h
                 coverage.h
                 environment/stars.h
+                environment/clouds.h
                 environment/fire.h
+                environment/precipitation.h
+                environment/sky.h
                 environment/volumes.h
                 environment/water.h
                 finishing.h
@@ -43,6 +45,7 @@ target_sources(
                 simulation/ocean.h
                 simulation/particles.h
                 simulation/pressure.h
+                simulation/simulation.h
                 simulation/waves.h
                 transitions.h
                 viewport.h
@@ -52,7 +55,7 @@ target_sources(
         FILE_SET msl_headers
             TYPE HEADERS
             BASE_DIRS ../..
-            FILES image_pair.h transitions/cloth.h transitions/matter.h transitions/motion.h transitions/orders.h transitions/planes.h viewport_operations.h
+            FILES finishes.h image_pair.h marks.h transitions/cloth.h transitions/matter.h transitions/motion.h transitions/orders.h transitions/planes.h viewport_operations.h
         FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap EffectsLayout.apinotes
 )
 target_link_libraries(rasm-effects-layouts INTERFACE ${package_dependencies})

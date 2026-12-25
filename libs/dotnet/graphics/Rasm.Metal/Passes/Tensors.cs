@@ -13,6 +13,7 @@ internal static class Tensors {
     extension(CommandScope scope) {
         internal IO<Unit> Execute(GraphPass pass, Seq<MPSImage> feeds, Seq<MPSImage> targets)
             => from executable in IO.lift(() => scope.Encoder.Graphs.Cached(pass).Map(scope.Stream.Resources.Hold))
+               from afforded in IO.lift(() => CommandStream.Bounded(executable.Value.WorkUnits, pass))
                from bound in IO.lift(() => executable.Value.Bound(feeds, targets))
                from encoded in IO.lift(() => {
                    using NSAutoreleasePool pool = new();

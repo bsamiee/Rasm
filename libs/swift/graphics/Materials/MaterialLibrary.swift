@@ -63,14 +63,14 @@ public struct Material: Sendable {
     public let device: any MTLDevice
     public let stages: [String: Stage]
 
-    public init(folder: URL, device: any MTLDevice, archive: URL? = nil) throws(RenderingError) {
+    public init(folder: URL, device: any MTLDevice, archives: URL? = nil) throws(RenderingError) {
         let runtime = try Runtime(folder.appending(component: Self.names.binary))
         let listing = try RenderingError.bridging(as: { .libraryNotFound(folder, $0) }) { try Data(contentsOf: folder.appending(component: Self.names.listing)) }
         let shaders = folder.appending(component: Self.names.shaders).path(percentEncoded: false)
         let opened = try unsafe shaders.withCString { path throws(RenderingError) in
             try unsafe listing.withUnsafeBytes { text throws(RenderingError) in
                 let source = unsafe MaterialShaders(path: path, bytes: nil, size: 0, listing: text.baseAddress?.assumingMemoryBound(to: CChar.self), listingSize: text.count)
-                let kept = archive?.path(percentEncoded: false)
+                let kept = archives?.path(percentEncoded: false)
                 return try unsafe withUnsafePointer(to: source) { source throws(RenderingError) in
                     try runtime.made { library, error in
                         unsafe runtime.open(materialsLayoutInterfaceDigest, Unmanaged.passUnretained(device as AnyObject).toOpaque(), source, 1, kept, library, error)
@@ -206,7 +206,7 @@ public struct BakedMaterial: Sendable {
 
     @unsafe fileprivate var record: MaterialMaps {
         let extent = MTLPackedFloat2(elements: (Float(rows.width) * texel, Float(rows.height) * texel))
-        return unsafe MaterialMaps(uniformTexel: material_texel_unformed(), rows: opaque(rows), rowMask: allRows(of: rows), extent: extent)
+        return unsafe MaterialMaps(uniformTexel: material_texel_unformed(), rows: opaque(rows), rowMask: allRows(of: rows), extent: extent, program: nil, corner: .init(), texels: 0)
     }
 }
 
@@ -214,11 +214,11 @@ public struct BakedMaterial: Sendable {
     private let library: MaterialLibrary
     fileprivate let address: UInt
 
-    public init(_ lights: [LightRecord], backdrop: StudioRecord = .photographic, panorama: (any MTLTexture)? = nil, size: Float = 1, in library: MaterialLibrary) throws(RenderingError) {
+    public init(_ lights: [LightRecord], backdrop: StudioLight = .photographic, panorama: (any MTLTexture)? = nil, size: Float = 1, in library: MaterialLibrary) throws(RenderingError) {
         self.library = library
         self.address = try unsafe lights.withUnsafeBufferPointer { lights throws(RenderingError) in
             let lighting = unsafe MaterialLighting(
-                lights: lights.baseAddress, lightCount: lights.count, pictures: nil, pictureCount: 0, panorama: panorama.map(opaque), backdrop: backdrop, turn: PackedQuaternion(elements: (0, 0, 0, 1)),
+                lights: lights.baseAddress, pictures: nil, lightCount: lights.count, panorama: panorama.map(opaque), backdrop: backdrop, turn: PackedQuaternion(elements: (0, 0, 0, 1)),
                 gain: MTLPackedFloat3Make(1, 1, 1), size: size, side: 512, filteredSide: 128)
             return try unsafe withUnsafePointer(to: lighting) { lighting throws(RenderingError) in
                 try library.runtime.made { studio, error in unsafe library.runtime.furnish(OpaquePointer(bitPattern: library.address), lighting, studio, error) }
@@ -252,10 +252,10 @@ public struct BakedMaterial: Sendable {
         }
     }
 
-    @concurrent public func show(_ shot: MaterialShot = .quick, by studio: Studio, on output: any MTLTexture, pace: scheduling_pace = scheduling_pace_frame) async throws(RenderingError) {
+    @concurrent public func show(_ shot: MaterialShot = .quick, by studio: Studio, on output: any MTLTexture, scale: Float = 1, pace: scheduling_pace = scheduling_pace_frame) async throws(RenderingError) {
         try unsafe withUnsafePointer(to: shot) { shot throws(RenderingError) in
             try library.runtime.settled { error in
-                unsafe library.runtime.show(OpaquePointer(bitPattern: address), OpaquePointer(bitPattern: studio.address), shot, UInt32(output.width), UInt32(output.height), opaque(output), pace, error)
+                unsafe library.runtime.show(OpaquePointer(bitPattern: address), OpaquePointer(bitPattern: studio.address), shot, opaque(output), scale, pace, error)
             }
         }
     }
@@ -293,7 +293,7 @@ public struct BakedMaterial: Sendable {
     let clear: @convention(c) (OpaquePointer?) -> Void
     let raise: @convention(c) (OpaquePointer?, UnsafePointer<MaterialBody>, Handle, Handle?) -> MaterialStatus
     let light: @convention(c) (OpaquePointer?, OpaquePointer?, UnsafePointer<MaterialShot>, UnsafePointer<MaterialPicture>, scheduling_pace, Handle?) -> MaterialStatus
-    let show: @convention(c) (OpaquePointer?, OpaquePointer?, UnsafePointer<MaterialShot>, UInt32, UInt32, UnsafeMutableRawPointer, scheduling_pace, Handle?) -> MaterialStatus
+    let show: @convention(c) (OpaquePointer?, OpaquePointer?, UnsafePointer<MaterialShot>, UnsafeMutableRawPointer, Float, scheduling_pace, Handle?) -> MaterialStatus
     let lower: @convention(c) (OpaquePointer?) -> Void
 
     init(_ library: URL) throws(RenderingError) {

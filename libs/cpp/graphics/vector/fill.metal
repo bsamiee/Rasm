@@ -166,7 +166,9 @@ auto vector_layers(constant vector_view& view,
     const auto resolved = [&] {
         const uint2 tile = pixel / view.tile_size;
         const vector_tile_bin bin = bins[size_t(tile.y) * vector_tile_grid(view).x + tile.x];
-        return fold(Steps<vector_shape_limit>(metal::min(bin.count, view.shape_count)), background, [&](const uint slot, const float4 backdrop) { return layers(backdrop, references[bin.offset + slot], pixel); });
+        return fold(Steps<vector_shape_limit>(metal::min(bin.count, view.shape_count)), background, [&](const uint slot, const float4 backdrop) {
+            return layers(backdrop, references[bin.offset + slot], pixel);
+        });
     };
     const bool inside = metal::all(pixel < uint2(view.width, view.height));
     metal::all(pixel < uint2(output.get_width(), output.get_height())) ? output.write(inside ? resolved() : background, pixel) : void();

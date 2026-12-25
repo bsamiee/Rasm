@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../aggregates/minerals.h"
+#include "../layouts/joints.h"
 #include "../layouts/units.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -26,8 +27,9 @@ typedef struct ROLE(substance, 0.5F) material_terrazzo {
 
 inline auto material_terrazzo::operator()(const Surface_state held) const -> Surface_state {
     const bool between = inlaid != 0U;
-    const Surface_state unit = metal::all(layout.module > 0.0F) ? layout(held) : held.with<&Surface_state::edge>(Dual<2>(-FLT_MAX));
-    const Surface_state gap = bedded(unit);
+    const Surface_state unit = metal::all(layout.size > 0.0F) ? layout(held) : held.with<&Surface_state::edge>(Dual<2>(-FLT_MAX));
+    const material_joint flush = material_joint_flush;
+    const Surface_state gap = flush.bedded(unit);
     const Surface_state ground = between ? gap : unit;
     const Surface_state other = between ? unit : gap;
     const auto polished = [&](metal_surface_properties surface) {
@@ -62,7 +64,7 @@ inline auto material_terrazzo::operator()(const Surface_state held) const -> Sur
 
 // --- [PRESETS] -------------------------------------------------------------------------
 
-#define GRID(side, strip) {.cell = material_cell_stack, .module = {side, side}, .cut = {1.0F, 1.0F, 1.0F, 0.0F}, .tolerance = {.reach = 0.1F, .span = 1.0F}, .edge = material_edge_square, .joint = {.width = {strip, strip}, .fullness = 2.0F, .feather = 64.0F}, .turns = 1U}
+#define GRID(side, strip) {.size = {(side) - (strip), (side) - (strip)}, .joint = {strip, strip}, .cell = material_cell_stack, .cut = {1.0F, 1.0F, 1.0F, 0.0F}, .tolerance = {.reach = 0.1F, .span = 1.0F}, .edge = material_edge_square, .turns = 1U}
 #define GROUND(depth) {.cut = depth, .hold = {0.0F, 0.02F}}
 #define PINHOLES(amount) {.grading = {.openings = {0.0012F, 0.0008F, 0.0005F, 0.0003F}, .passing = {1.0F, 0.6F, 0.3F, 0.1F}, .finest = 0.0002F}, .shape = material_particle_shape_bubble, .volume = amount, .patch = 0.08F, .segregation = 0.7F, .seed = 5U}
 #define BRASS {.color = {0.9097F, 0.7783F, 0.4228F, 1.0F}, .roughness = 0.12F, .ior = 1.5F, .metalness = 1.0F}
@@ -84,7 +86,7 @@ PRESET material_terrazzo material_terrazzo_bianco_nero = {
     .exposure = GROUND(0.05F), .air = PINHOLES(0.004F), CEMENT(0.83F, 0.785F, 0.75F), .grit = 0.16F
 };
 PRESET material_terrazzo material_terrazzo_palladiana = {
-    .layout = {.cell = material_cell_rubble, .module = {0.24F, 0.2F}, .scatter = {0.24F, 0.3F}, .cut = {8.0F, 8.0F, 8.0F, 0.0F}, .tolerance = {.shift = {0.002F, 0.002F}, .turn = 0.03F, .wander = 0.0012F, .reach = 0.05F, .span = 1.0F}, .edge = {.fullness = 2.0F, .corner = 0.004F}, .joint = {.width = {0.022F, 0.022F}, .fullness = 2.0F, .feather = 64.0F}, .turns = 1U, .seed = 9U},
+    .layout = {.size = {0.218F, 0.178F}, .joint = {0.022F, 0.022F}, .cell = material_cell_rubble, .scatter = {0.24F, 0.3F}, .cut = {8.0F, 8.0F, 8.0F, 0.0F}, .tolerance = {.shift = {0.002F, 0.002F}, .turn = 0.03F, .wander = 0.0012F, .reach = 0.05F, .span = 1.0F}, .edge = {.fullness = 2.0F, .corner = 0.004F}, .turns = 1U, .seed = 9U},
     .chips = {.packing = {.grading = material_grading_terrazzo_standard, .shape = material_particle_shape_crushed, .volume = 0.6F, .film = 0.0002F, .seed = 13U}, .kinds = {material_particle_kind_botticino, material_particle_kind_verona, material_particle_kind_alpi, material_particle_kind_marquina, material_particle_kind_siena}, .shares = {0.4F, 0.2F, 0.18F, 0.12F, 0.1F}, .fining = {0.3F}},
     .exposure = GROUND(0.02F), .air = PINHOLES(0.003F), CEMENT(0.5F, 0.46F, 0.4F), .grit = 0.15F, .inlaid = 1U
 };

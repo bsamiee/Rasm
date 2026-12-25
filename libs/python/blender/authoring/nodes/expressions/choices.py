@@ -7,7 +7,7 @@ from typing import Literal, TYPE_CHECKING
 import bpy
 from expression import NOTHING, Option, Some
 
-from rasm.nodes.expressions.terms import broadcast_term, Expr, math, rgba, Scalar, Term, vector, widest
+from rasm.nodes.expressions.terms import broadcast_term, elementwise, Expr, math, rgba, Scalar, Term, widest
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
 from rasm.nodes.interfaces.sockets import base_socket, DATA_TYPES
 
@@ -42,12 +42,13 @@ def enable_output(enable: Term, value: Term, /, *, socket_type: Option[type[bpy.
 def menu(selector: Term | MenuItem, cases: Mapping[MenuItem, Term], /, *, socket_type: Option[type[bpy.types.NodeSocket]] = NOTHING) -> Expr:
     """Builds Menu Switch over items in case order."""
     kind = socket_type.map(base_socket).default_with(lambda: widest(*cases.values()))
-    chosen, selected = (None, selector) if isinstance(selector, MenuItem) else (selector, None)
+    cased = enumerate((broadcast_term(value, kind) for value in cases.values()), 1)
+    chosen = () if selector is None or isinstance(selector, MenuItem) else (("Menu", selector),)
     return Expr(
         kind=bpy.types.GeometryNodeMenuSwitch,
-        inputs=(*(() if chosen is None else (("Menu", chosen),)), *enumerate((broadcast_term(value, kind) for value in cases.values()), 1)),
+        inputs=(*chosen, *cased),
         members={"data_type": DATA_TYPES[kind]},
-        content=Some(MenuItems(items=tuple(cases), selected=selected)),
+        content=Some(MenuItems(items=tuple(cases), selected=selector if isinstance(selector, MenuItem) else None)),
         socket="Output",
         socket_type=kind,
     )
@@ -68,16 +69,16 @@ def menus(selector: Term | MenuItem, cases: Mapping[MenuItem, tuple[Term, ...]],
 
 def where(gate: Term, on: Term, off: Term) -> Expr:
     """Selects each pixel by binary mask over both evaluated branches, dropping nonfinite values on the unselected branch."""
-    shape = widest(on, off)
-    branches = ((off, math("SUBTRACT", 1.0, gate)), (on, gate))
-    match shape:
-        case bpy.types.NodeSocketColor:
-            separated = tuple((Expr.of(bpy.types.ShaderNodeSeparateColor, broadcast_term(branch, shape), members={"mode": "RGB"}), mask) for branch, mask in branches)
-            red, green, blue, alpha = (math("ADD", *(math("DIVIDE", parts.at(channel), mask) for parts, mask in separated)) for channel in ("Red", "Green", "Blue", "Alpha"))
-            return rgba(red, green, blue, alpha)
+
+    def chosen(on: Term, off: Term) -> Expr:
+        return elementwise("ADD", elementwise("DIVIDE", on, gate), elementwise("DIVIDE", off, math("SUBTRACT", 1.0, gate)))
+
+    match widest(on, off):
+        case bpy.types.NodeSocketColor as shape:
+            sides = tuple(Expr.of(bpy.types.ShaderNodeSeparateColor, broadcast_term(side, shape), members={"mode": "RGB"}) for side in (on, off))
+            return rgba(*(chosen(*(side.at(channel) for side in sides)) for channel in ("Red", "Green", "Blue", "Alpha")))
         case _:
-            operation = vector if shape is bpy.types.NodeSocketVector else math
-            return operation("ADD", *(operation("DIVIDE", branch, mask) for branch, mask in branches))
+            return chosen(on, off)
 
 
 def equal(a: Scalar, b: Scalar, /) -> Expr:
@@ -98,31 +99,21 @@ def compare(
     dot: Scalar | None = None,
 ) -> Expr:
     """Compares native operands with optional tolerance, angle, or dot-product threshold."""
-    carrier = base_socket(data_type) if data_type is not None else widest(a, b)
-    exact = operation in {"EQUAL", "NOT_EQUAL"}
+    carrier = widest(a, b) if data_type is None else base_socket(data_type)
     shape: type[bpy.types.NodeSocket]
     match carrier, operation:
         case _, "BRIGHTER" | "DARKER":
             shape = bpy.types.NodeSocketColor
         case bpy.types.NodeSocketBool, _:
             shape = bpy.types.NodeSocketInt
-        case bpy.types.NodeSocketColor, _ if not exact:
+        case bpy.types.NodeSocketColor, "LESS_THAN" | "LESS_EQUAL" | "GREATER_THAN" | "GREATER_EQUAL":
             shape = bpy.types.NodeSocketVector
         case _:
             shape = carrier
-    vector_mode = shape is bpy.types.NodeSocketVector
-    extras = tuple(
-        (address, value)
-        for address, value, enabled in (
-            ("Epsilon", epsilon, exact and shape in {bpy.types.NodeSocketFloat, bpy.types.NodeSocketVector, bpy.types.NodeSocketColor}),
-            ("Angle", angle, vector_mode and mode == "DIRECTION"),
-            ("C", dot, vector_mode and mode == "DOT_PRODUCT"),
-        )
-        if value is not None and enabled
-    )
+    thresholds = ((address, value) for address, value in (("Epsilon", epsilon), ("Angle", angle), ("C", dot)) if value is not None)
     return Expr(
         kind=bpy.types.FunctionNodeCompare,
-        inputs=(("A", broadcast_term(a, shape)), ("B", broadcast_term(b, shape)), *extras),
+        inputs=(("A", broadcast_term(a, shape)), ("B", broadcast_term(b, shape)), *thresholds),
         members={"data_type": DATA_TYPES[shape], "mode": mode, "operation": operation},
         socket="Result",
         socket_type=bpy.types.NodeSocketBool,

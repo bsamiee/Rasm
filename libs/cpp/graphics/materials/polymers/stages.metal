@@ -1,4 +1,5 @@
 #include "graphics/materials/program.h"
+#include "graphics/materials/polymers/composites.h"
 #include "graphics/materials/polymers/molded.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -12,5 +13,7 @@ MATERIAL_STAGE(material_printing);
 MATERIAL_STAGE(material_molding);
 MATERIAL_STAGE(material_granules);
 MATERIAL_STAGE(material_foaming);
-MATERIAL_STAGE(material_bloom);
+MATERIAL_STAGE(material_clouding);
 MATERIAL_STAGE(material_molded);
+MATERIAL_STAGE(material_chips);
+MATERIAL_STAGE(material_composite);

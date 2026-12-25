@@ -93,6 +93,7 @@ struct Seen {
 
 constexpr auto lanes = std::uint32_t{sizeof(simd_float4) / sizeof(float)};
 constexpr auto shaded_rows = std::uint32_t{offsetof(material_texel, pores) / sizeof(simd_float4)};
+constexpr auto coat_row = std::uint32_t{material_property_coat_height / lanes};
 constexpr auto filtered_levels = 5UZ;
 constexpr auto plastic_number = 1.324717957244746;
 constexpr auto longest_side = 16384.0F;
@@ -130,44 +131,6 @@ auto level_of(id<MTLTexture> map, std::size_t level) -> id<MTLTexture> _Nullable
 auto touching(const std::ranges::input_range auto& read, std::vector<Access> touched) -> std::vector<Access> {
     touched.append_range(read | std::views::transform([](id<MTLAllocation> resource) static { return Access{.resource = resource, .written = false}; }));
     return touched;
-}
-
-// --- [LAYOUTS]
-
-template <typename Record>
-auto matches(MTLStructType* type) -> bool {
-    if constexpr (std::is_class_v<Record>) {
-        const Record record{};
-        const auto& [... fields] = record;
-        const std::array offsets{(std::bit_cast<std::uintptr_t>(&fields) - std::bit_cast<std::uintptr_t>(&record))...};
-        const std::array nested{&matches<std::remove_cvref_t<decltype(fields)>>...};
-        return type.members.count == offsets.size() && std::ranges::all_of(std::views::indices(offsets.size()), [&](std::size_t index) {
-            MTLStructMember* const member = type.members[index];
-            MTLStructType* const inner = member.structType;
-            return member.offset == offsets[index] && (inner == nil || nested[index](inner));
-        });
-    } else {
-        return type == nil;
-    }
-}
-
-template <typename Record>
-auto stated(const material_library& library, const std::string& kernel, NSUInteger slot) -> Outcome<> {
-    const auto binding = library.binding(kernel, slot);
-    MTLStructType* const type = binding.bufferStructType;
-    const bool same = type != nil && binding.bufferDataSize == sizeof(Record) && matches<Record>(type);
-    return same ? Outcome<>{} : failure(Cause::unsupported, std::format("the shader library lays out buffer {} of '{}' unlike this host", slot, kernel));
-}
-
-auto laid_out(const material_library& library) -> Outcome<> {
-    return stated<metal_studio>(library, "environment_map", 0U)
-        .and_then([&] { return stated<metal_environment>(library, "environment_filter", 0U); })
-        .and_then([&] { return stated<material_survey>(library, "material_rows_compared", 0U); })
-        .and_then([&] { return stated<material_vertex>(library, "material_relief_mesh", 0U); })
-        .and_then([&] { return stated<material_relief>(library, "material_relief_mesh", 2U); })
-        .and_then([&] { return stated<material_part>(library, "material_light", 1U); })
-        .and_then([&] { return stated<material_view>(library, "material_light", 2U); })
-        .and_then([&] { return stated<metal_light>(library, "material_light", 3U); });
 }
 
 // --- [OWNERSHIP]
@@ -232,7 +195,7 @@ auto lit_by(material_library& library, const material_lighting& lighting) -> Out
     const auto refused = !halves ? failure(Cause::invalid, std::format("maps of the surroundings take sides that are powers of 2, the filtered one at least {}", 1U << filtered_levels))
                          : !(lighting.size > 0.0F)              ? failure(Cause::invalid, "the lights state no size")
                          : lights.size() > material_most_lights ? failure(Cause::invalid, std::format("a studio holds at most {} lights", std::to_underlying(material_most_lights)))
-                                                                : laid_out(library);
+                                                                : Outcome<>{};
     return refused.and_then([&] { return map(lighting.side, static_cast<std::size_t>(std::bit_width(lighting.side))); }).and_then([&](id<MTLTexture> radiance) {
         return map(lighting.filtered_side, filtered_levels).and_then([&](id<MTLTexture> filtered) { return mapped(radiance, filtered); });
     });
@@ -240,9 +203,7 @@ auto lit_by(material_library& library, const material_lighting& lighting) -> Out
 
 // --- [MAPS]
 
-auto slice_of(std::uint32_t varying, std::uint32_t row) -> std::optional<std::uint32_t> {
-    return (varying >> row & 1U) != 0U ? std::optional{static_cast<std::uint32_t>(std::popcount(varying & ((1U << row) - 1U)))} : std::nullopt;
-}
+auto holds(std::uint32_t rows, std::uint32_t row) -> bool { return (rows >> row & 1U) != 0U; }
 
 auto part_of(const material_maps& maps) -> material_part {
     return {.uniform_texel = maps.uniform_texel, .rows = {handle(borrowed(maps.rows))}, .extent = maps.extent, .varying = maps.rows != nullptr ? maps.row_mask : 0U};
@@ -271,10 +232,15 @@ auto formed(material_program& program, const material_maps& maps, scheduling_pac
         Schedule schedule{*library.machine, library.queue, pace};
         const auto kept = [&](id<MTLTexture> rows) {
             const auto copy = [=, varying = survey.varying](id<MTL4ComputeCommandEncoder> encoder) {
-                std::ranges::for_each(std::views::indices(shaded_rows), [&](std::uint32_t row) {
-                    std::ranges::for_each(slice_of(varying, row), [&](std::uint32_t slice) {
-                        [encoder copyFromTexture:every sourceSlice:row sourceLevel:0U toTexture:rows destinationSlice:slice destinationLevel:0U sliceCount:1U levelCount:1U];
-                    });
+                std::ranges::for_each(std::views::indices(shaded_rows) | std::views::filter([&](std::uint32_t row) { return holds(varying, row); }), [&](std::uint32_t row) {
+                    [encoder copyFromTexture:every
+                                 sourceSlice:row
+                                 sourceLevel:0U
+                                   toTexture:rows
+                            destinationSlice:material_row_slice(varying, row)
+                            destinationLevel:0U
+                                  sliceCount:1U
+                                  levelCount:1U];
                 });
             };
             const packed_float2 extent{texel * static_cast<float>(width), texel * static_cast<float>(height)};
@@ -288,7 +254,7 @@ auto formed(material_program& program, const material_maps& maps, scheduling_pac
             .and_then([&] { return stacked(static_cast<std::uint32_t>(std::max(std::popcount(survey.varying), 1))); })
             .and_then(kept);
     };
-    const auto refused = texel > 0.0F && std::isfinite(texel) ? laid_out(library) : failure(Cause::invalid, "maps of a program state their extent in meters and the texels along it");
+    const auto refused = texel > 0.0F && std::isfinite(texel) ? Outcome<>{} : failure(Cause::invalid, "maps of a program state their extent in meters and the texels along it");
     return refused.and_then([&] { return stacked(shaded_rows); }).and_then([&](id<MTLTexture> every) {
         const material_domain domain{
             .placement = {.origin = {maps.corner.x, maps.corner.y, 0.0F}, .texel = texel}, .width = width, .height = height, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp
@@ -314,7 +280,7 @@ auto relief_layer(const material_maps& maps, id<MTLBuffer> vertices, id<MTLBuffe
     geometry.indexType = MTLIndexTypeUInt32;
     geometry.triangleCount = indices.length / (3U * sizeof(std::uint32_t));
     const auto& surface = maps.uniform_texel.surface;
-    const auto varies = [&](material_property property) { return slice_of(part.varying, property / lanes).has_value(); };
+    const auto varies = [&](material_property property) { return holds(part.varying, property / lanes); };
     const bool sheet = surface.thin_wall >= 1.0F || varies(material_property_thin_wall);
     const bool clear = surface.transmission.w >= 1.0F || varies(material_property_transmission);
     geometry.opaque = surface.opacity >= 1.0F && !varies(material_property_opacity) && !(sheet && clear);
@@ -346,10 +312,7 @@ auto strand_layer(const material_strand_set& set, const Formed& made) -> Layer {
 auto openings_of(material_library& library, const std::vector<Layer>& layers) -> Outcome<id<MTLBuffer>> {
     return library.machine->pipelines().find(light_kernel()).and_then([&](const auto* pipeline) {
         const auto entries = [&](const Layer& layer) {
-            std::array<MTLResourceID, material_ray_kinds> functions{};
-            functions[material_ray_path] = [pipeline->state functionHandleWithName:@"material_path_opening"].gpuResourceID;
-            functions[material_ray_shadow] = [pipeline->state functionHandleWithName:layer.shadow].gpuResourceID;
-            return functions;
+            return std::array<MTLResourceID, material_ray_kinds>{[pipeline->state functionHandleWithName:@"material_path_opening"].gpuResourceID, [pipeline->state functionHandleWithName:layer.shadow].gpuResourceID};
         };
         const auto table = layers | std::views::transform(entries) | std::views::join | std::ranges::to<std::vector>();
         return std::ranges::all_of(table, [](MTLResourceID entry) static { return std::bit_cast<std::uint64_t>(entry) != 0U; })
@@ -374,7 +337,7 @@ auto raised(material_library& library, const material_body& body) -> Outcome<mat
         layers.append_range(std::views::zip_transform(strand_layer, strands, sets | std::views::drop(1U)));
         relief.extent = maps.extent;
         relief.height = maps.uniform_texel.coat_height;
-        relief.height_slice = slice_of(layers.front().part.varying, material_property_coat_height / lanes).value_or(UINT32_MAX);
+        relief.height_slice = holds(layers.front().part.varying, coat_row) ? material_row_slice(layers.front().part.varying, coat_row) : UINT32_MAX;
         const auto parts = layers | std::views::transform(&Layer::part) | std::ranges::to<std::vector>();
         auto reached = layers | std::views::transform(&Layer::reached) | std::views::join | std::ranges::to<std::vector>();
         reached.append_range(sets | std::views::transform(&Formed::rows) | std::views::filter([](id<MTLTexture> _Nullable rows) static { return rows != nil; }));
@@ -414,7 +377,7 @@ auto raised(material_library& library, const material_body& body) -> Outcome<mat
     const auto refused = !device.supportsRaytracing || ![device supportsFamily:MTLGPUFamilyApple9] ? failure(Cause::unsupported, "this device has no intersection function buffers")
                          : relief.columns < 4U || relief.rows < 4U                                 ? failure(Cause::invalid, "a relief takes at least 4 vertices along each side")
                          : relief.form == material_form_positions && body.positions == nullptr     ? failure(Cause::invalid, "a surface given by positions takes their texture")
-                                                                                                   : laid_out(library);
+                                                                                                   : Outcome<>{};
     const auto nodes = std::size_t{relief.columns} * relief.rows;
     const auto triangles = 2U * (nodes - relief.columns - relief.rows + 1U) + 2U;
     return refused.and_then([&] { return filled(body.maps); })

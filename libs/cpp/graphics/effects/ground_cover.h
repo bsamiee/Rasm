@@ -14,17 +14,19 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { shader_ground_cover_capacity = 32 };
+enum { shader_ground_cover_capacity = 32, shader_ground_cover_most_patches = 1 << 20 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct shader_ground_species {
+    simd_float4 tint;
+    simd_float4x3 ink;
     simd_float2 height;
+    simd_float2 lean;
+    simd_float2 droop;
     float half_width;
     float flexibility;
-    simd_float4 tint;
-    simd_float4 root;
-    simd_float4 tip;
+    float tint_spread;
     float cumulative_weight;
 } shader_ground_species;
 
@@ -49,6 +51,7 @@ typedef struct shader_ground_cover {
     simd_float2 taper;
     float clustering;
     float distant_width;
+    float reach;
 } shader_ground_cover;
 
 typedef struct shader_snow_cover {
@@ -70,9 +73,8 @@ typedef struct shader_snow_cover {
     float relief;
     float sky_fill;
     float sparkle_scale;
-    uint32_t reserved;
 } shader_snow_cover;
 
-static_assert(sizeof(shader_ground_species) == 80U && alignof(shader_ground_species) == 16U);
+static_assert(sizeof(shader_ground_species) == 128U && alignof(shader_ground_species) == 16U);
 static_assert(sizeof(shader_ground_cover) == 240U && alignof(shader_ground_cover) == 16U);
 static_assert(sizeof(shader_snow_cover) == 128U && alignof(shader_snow_cover) == 16U);

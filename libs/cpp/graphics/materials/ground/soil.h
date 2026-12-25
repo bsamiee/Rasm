@@ -53,7 +53,7 @@ PRESET material_soil material_soil_dried_mud = {
 PRESET material_soil material_soil_playa = {
     .bed = {.body = EARTH(0.255F, 0.185F, 0.135F), .swell = SWELL(0.005F, 0.4F), .grain = 0.002F, .relief = 0.0003F, .persistence = 0.65F, .speckle = 0.1F, .mottle = 0.08F, .patch = 0.12F, .porosity = 0.9F, .seed = 4U},
     .stones = {.aggregate = {.packing = {.grading = {.openings = {0.009F, 0.005F, 0.0025F, 0.0012F}, .passing = {1.0F, 0.7F, 0.45F, 0.2F}, .finest = 0.0006F}, .shape = material_particle_shape_weathered, .volume = 0.05F, .film = 0.0001F, .patch = 0.3F, .segregation = 0.4F, .seed = 5U}, .kinds = {material_particle_kind_basalt, material_particle_kind_ironstone, material_particle_kind_quartz}, .shares = {0.6F, 0.25F, 0.15F}}, .exposure = {.cut = 0.002F, .recess = 0.0006F}, .roughness = 0.8F, .dusting = 0.25F},
-    .crust = {.tint = {1.2F, 1.22F, 1.24F, 0.6F}, .thickness = 0.0007F, .reach = 0.11F, .raggedness = 0.7F, .seed = 6U},
+    .crust = material_rind_silt,
     .shrinkage = {.filling = {.body = FISSURE(0.13F, 0.09F, 0.06F, 0.009F), .opacity = 0.9F, .batter = 0.5F}, .walls = {.amplitude = 0.02F, .reach = 0.12F, .hurst = 0.7F, .ductility = 0.3F}, .spacing = {0.45F, 0.45F, 0.0F}, .turn = 0.4F, .spread = 0.7F, .bend = 0.5F, .share = 0.9F, .aperture = 0.005F, .aperture_spread = 0.6F, .scaling = 0.7F, .divisions = 7U, .division = 0.9F, .healing = 0.35F, .rounding = 0.04F, .curl = 0.0008F, .curl_reach = 0.012F, .seed = 7U},
     .seating = 0.0016F
 };

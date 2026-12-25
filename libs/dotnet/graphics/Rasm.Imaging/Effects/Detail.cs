@@ -160,6 +160,7 @@ public sealed record EdgeDetect : IEffect<EdgeDetect> {
     public float LowThreshold { get; init; } = new ImageFilter.Canny().Low;
     [Range(0d, 1d)]
     public float HighThreshold { get; init; } = new ImageFilter.Canny().High;
+    [Range(0, 20)]
     public Option<int> HysteresisPasses { get; init; }
     public bool Perceptual { get; init; }
 
@@ -320,7 +321,7 @@ public sealed record ContourStroke {
     [Description("Maximum drift of the centerline")]
     public ShortSideLength Wobble { get; init; } = ShortSideLength.Create(0f);
 
-    [Description("Threshold for leaving gaps in the stroke")]
+    [Description("Share of the stroke left as gaps")]
     [Range(0d, 1d)]
     public float Breaks { get; init; }
 

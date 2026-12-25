@@ -96,28 +96,22 @@ inline auto material_wires::operator()(const Surface_state held) const -> Surfac
 }
 
 inline auto material_glass_coating::operator()(const Surface_state held) const -> Surface_state {
-    struct Printed {
-        Dual<2> edge;
-        float breadth;
-        float seen;
-    };
-
-    const float pixel = held.site.footprint();
     const auto dotted = [&] {
         const Dual<2> across = plane_axis(held.site, float2(1.0F, 0.0F));
         const Dual<2> down = plane_axis(held.site, float2(0.0F, 1.0F));
-        const Dual<2> graded = saturate((down - grade.x) * safe_div(1.0F, grade.y - grade.x));
+        const Dual<2> breadth = mix(Dual<2>(diameter.x), diameter.y, saturate((down - grade.x) * safe_div(1.0F, grade.y - grade.x)));
         const Dual<2> center = fold(Steps<2U>(), Dual<2>(INFINITY), [&](const uint index, const Dual<2> nearest) {
             const float row = metal::floor(down.value / pitch.y - 0.5F) + float(index);
             const Dual<2> beside = across - pitch.x * (0.5F + stagger * (row - 2.0F * metal::floor(0.5F * row)));
             return min(nearest, length(beside - pitch.x * metal::rint(beside.value / pitch.x), down - pitch.y * (row + 0.5F)));
         });
-        return Printed{center - mix(Dual<2>(diameter.x), diameter.y, graded) * 0.5F, metal::mix(diameter.x, diameter.y, graded.value), noise_visibility(pixel / metal::min(pitch.x, pitch.y))};
+        const Dual<2> mean = saturate(breadth * breadth * (M_PI_4_F / (pitch.x * pitch.y)));
+        return mix(mean, coverage(center - breadth * 0.5F), noise_visibility(held.site.footprint() / metal::min(pitch.x, pitch.y)));
     };
     const auto laid = [&] {
-        const Printed print = pitch.x > 0.0F && pitch.y > 0.0F ? dotted() : Printed{Dual<2>(-INFINITY), 0.0F, 1.0F};
+        const Dual<2> printed = pitch.x > 0.0F && pitch.y > 0.0F ? dotted() : Dual<2>(1.0F);
+        const float covered = printed.value;
         const Dual<2> depth = age > 0.0F ? losses(held, age).depth : Dual<2>(-INFINITY);
-        const float covered = metal::mix(metal::saturate(M_PI_4_F * print.breadth * print.breadth * safe_div(1.0F, pitch.x * pitch.y)), coverage(print.edge).value, print.seen);
         const float gone = coverage(-depth).value;
         const float bitten = age > 0.0F ? 1.0F - smootherstep(0.0F, halo, -depth.value) : 0.0F;
         const float3 seen = metal::mix(color.rgb, spoiled.rgb, bitten);
@@ -130,12 +124,11 @@ inline auto material_glass_coating::operator()(const Surface_state held) const -
         const auto enamel = matte(beneath(held.surface, seen * passed), metal::mix(worn, held.surface.roughness, behind));
         const auto stopped = phase_mixed(enamel, metallic_beneath(held.surface, seen, worn, behind), metalness);
         constexpr float micrometer = 1.0e-6F;
-        const float rise = thickness * micrometer * (1.0F - behind);
-        const Surface_state coated = (ior > 0.0F ? held.replaced(filmed, covered * (1.0F - gone), held.constituent) : held)
-                                         .replaced(stopped, color.a * covered, material_glass_constituent_coating)
-                                         .replaced(beneath(held.surface, float3(backing) * passed), color.a * covered * gone, material_glass_constituent_backing)
-                                         .with<&Surface_state::oxide>(metal::max(held.oxide, bitten * covered));
-        return rise > 0.0F ? coated.raised(coverage(print.edge, rise) * (rise * print.seen * (1.0F - gone))) : coated;
+        return (ior > 0.0F ? held.replaced(filmed, covered * (1.0F - gone), held.constituent) : held)
+            .replaced(stopped, color.a * covered, material_glass_constituent_coating)
+            .replaced(beneath(held.surface, float3(backing) * passed), color.a * covered * gone, material_glass_constituent_backing)
+            .with<&Surface_state::oxide>(metal::max(held.oxide, bitten * covered))
+            .raised(printed * (thickness * micrometer * (1.0F - behind) * (1.0F - gone)));
     };
     return color.a > 0.0F || ior > 0.0F ? laid() : held;
 }

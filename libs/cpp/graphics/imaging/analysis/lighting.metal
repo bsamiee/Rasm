@@ -26,11 +26,11 @@ constexpr constant float rim_falloff = 1.4F;
     metal::texture2d<float, metal::access::read> down [[texture(3)]],
     constant Lighting_gradients& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const float covered = levels.read(position).a;
-    const float2 gradient(across.read(position).y, down.read(position).y);
-    const float2 slope = metal::abs(gradient);
+    const metal::float2x4 slopes(across.read(position), down.read(position));
+    const float2 gradient(slopes[0].y, slopes[1].y);
     const float magnitude = metal::length(gradient);
-    const float3 moment = parameters.steepest != 0U ? float3(metal::max(slope.x, slope.y)) : magnitude * float3(gradient, magnitude);
+    const float3 moment = parameters.steepest != 0U ? float3(metal::max(metal::abs(gradient.x), metal::abs(gradient.y))) : magnitude * float3(gradient, magnitude);
+    const float covered = slopes[0].a == 0.0F && slopes[1].a == 0.0F ? levels.read(position).a : 0.0F;
     output.write(covered > 0.0F && present(moment) ? covered * float4(moment, 1.0F) : float4(0.0F), position);
 }
 

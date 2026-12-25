@@ -1,5 +1,6 @@
 #include "effect.h"
 #include "graphics/effects/warp.h"
+#include "graphics/imaging/analysis/sorting.h"
 #include "graphics/imaging/color/grading.h"
 #include "graphics/shading/numerics/iteration.h"
 
@@ -79,20 +80,19 @@ struct Pixel_sort {
 
     auto shift(const int line, const uint seed) const -> float { return record.span == 0U && record.jitter > 0.0F ? record.jitter * (2.0F * unit_draws(int4(0, line, 0, 0), seed).x - 1.0F) : 0.0F; }
 
-    auto key(const float4 color, const metal_display_encoding encoding, const float line_shift) const -> ulong {
-        const auto measured = [&] {
+    auto measured(const float4 color, const metal_display_encoding encoding, const float line_shift) const -> float4 {
+        const auto keyed = [&] {
             const float raw = sort_metric_of(color, encoding, record.metric);
-            const float moved = raw - line_shift;
-            const float value = record.span == 0U && record.jitter > 0.0F ? (record.metric == shader_sort_metric_hue ? metal::fract(moved) : moved) : raw;
-            const bool2 within(value >= record.low, value <= record.high);
-            const bool wrapped = record.low > record.high;
-            const bool descending = record.descending != 0U;
-            const float signed_value = descending ? -value : value;
-            const uint bits = signed_value == 0.0F ? 0U : as_type<uint>(signed_value);
-            const uint ordered = bits ^ (signed_value < 0.0F ? ~0U : 1U << (8U * sizeof(uint) - 1U));
-            return metal::isfinite(value) && (wrapped ? metal::any(within) : metal::all(within)) ? (ulong(wrapped && within.x == descending) << 32U) | ordered : no_sort_key;
+            const bool jittered = record.span == 0U && record.jitter > 0.0F;
+            const float moved = jittered ? raw - line_shift : raw;
+            return span_key(jittered && record.metric == shader_sort_metric_hue ? metal::fract(moved) : moved, record.low, record.high, record.descending != 0U);
         };
-        return color.a > 0.0F ? measured() : no_sort_key;
+        return color.a > 0.0F ? keyed() : float4(0.0F);
+    }
+
+    auto key(const float4 color, const metal_display_encoding encoding, const float line_shift) const -> ulong {
+        const float4 key = measured(color, encoding, line_shift);
+        return key.y != float(span_place_outside) ? (ulong(key.z) << 32U) | ordered_float(key.x) : no_sort_key;
     }
 
     auto edge(const int segment, const int line, const uint seed) const -> int {
@@ -147,49 +147,31 @@ struct Pixel_sort {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void pixel_sort_keys(const metal::texture2d<float, metal::access::read> source [[texture(0)]],
-    device uint2* const keys [[buffer(0)]],
-    constant metal_display_encoding& encoding [[buffer(1)]],
-    constant shader_pixel_sort& record [[buffer(2)]],
-    constant uint& padded_length [[buffer(3)]],
-    const uint line [[threadgroup_position_in_grid]],
-    const uint lane [[thread_index_in_simdgroup]],
-    const uint lanes [[threads_per_simdgroup]]) {
+[[kernel]] void pixel_sort_keys(const metal::texture2d<float, metal::access::write> places [[texture(0)]],
+    const metal::texture2d<float, metal::access::write> keys [[texture(1)]],
+    const metal::texture2d<float, metal::access::read> source [[texture(2)]],
+    constant metal_display_encoding& encoding [[buffer(0)]],
+    constant shader_pixel_sort& record [[buffer(1)]],
+    const uint2 position [[thread_position_in_grid]]) {
     const Pixel_sort sort{record};
-    const uint length = sort.oriented(texture_extent(source)).x;
     const uint seed = seeded(record.seed);
-    const float line_shift = sort.shift(int(line), seed);
-    const ulong row_base = ulong(line) * padded_length;
-    const auto pack = [&](const uint turn, const uint2 carry) {
-        const uint index = turn * lanes + lane;
-        const bool active = index < length;
-        const ulong key = active && record.span != 1U ? sort.key(source.read(sort.oriented(uint2(index, line))), encoding, line_shift) : no_sort_key;
-        const uint member = uint(key != no_sort_key);
-        const uint shifted = metal::simd_shuffle_up(member, 1U);
-        const uint prior = lane == 0U ? carry.y : shifted;
-        const bool cut = member != 0U && prior != 0U && index > 0U && record.span > 1U && sort.segment(int(index), int(line), seed) != sort.segment(int(index) - 1, int(line), seed);
-        const uint span = carry.x + metal::simd_prefix_inclusive_sum(uint(index > 0U && (member == 0U || prior == 0U || cut)));
-        const uint phase = 1U - uint((key >> 32U) & 1UL);
-        const uint order = uint(key);
-        const uint2 encoded(((uint(shader_sort_line_limit - 1) - span) << 17U) | (phase << 16U) | (~order >> 16U), (order << 16U) | index);
-        keys[row_base + index] = active ? encoded : uint2(0U, ~0U);
-        return uint2(metal::simd_broadcast(span, ushort(lanes - 1U)), metal::simd_broadcast(member, ushort(lanes - 1U)));
-    };
-    static_cast<void>(fold(Steps<shader_sort_line_limit>(padded_length / lanes), uint2(0U), pack));
+    const int2 at = int2(position);
+    const float4 key = record.span != 1U ? sort.measured(source.read(sort.oriented(position)), encoding, sort.shift(at.y, seed)) : float4(0.0F);
+    const bool starts = key.y != float(span_place_outside) && at.x > 0 && record.span > 1U && sort.segment(at.x, at.y, seed) != sort.segment(at.x - 1, at.y, seed);
+    keys.write(float4(key.x, starts ? float(span_place_start) : key.y, key.zw), position);
+    places.write(float4(float(at.x)), position);
 }
 
 [[kernel]] void pixel_sort_gather(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    const device uint2* const keys [[buffer(0)]],
-    constant shader_pixel_sort& record [[buffer(1)]],
-    constant uint& padded_length [[buffer(2)]],
-    constant metal_display_encoding& encoding [[buffer(3)]],
-    constant metal_display_encoding& destination [[buffer(4)]],
+    const metal::texture2d<float, metal::access::read> places [[texture(2)]],
+    constant shader_pixel_sort& record [[buffer(0)]],
+    constant metal_display_encoding& encoding [[buffer(1)]],
+    constant metal_display_encoding& destination [[buffer(2)]],
     const uint2 pixel [[thread_position_in_grid]]) {
     const Pixel_sort sort{record};
     const uint2 at = sort.oriented(pixel);
-    const uint index = keys[ulong(at.y) * padded_length + at.x].y & 0xFFFFU;
-    const float4 color = source.read(sort.oriented(uint2(index, at.y)));
+    const float4 color = source.read(sort.oriented(uint2(uint(places.read(at).x), at.y)));
     output.write(encoding == destination ? color : display_encoded_premultiplied(display_decoded_premultiplied(color, encoding), destination), pixel);
 }
 

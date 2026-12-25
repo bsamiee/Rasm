@@ -24,7 +24,7 @@ public enum ImageField: Sendable {
         try RenderingError.require(
             [texelSizeInMeters.x, texelSizeInMeters.y].allSatisfy { $0.isNormal && $0 > 0 } && (target.pixelFormat == .rgba16Float || target.pixelFormat == .rgba32Float), .parameters)
         let settings = HeightNormalParameters(texelSize: texelSizeInMeters, across: across, down: down)
-        return ImageGPU.kernel("height_normals", into: target, reading: [heights], buffers: [.value(settings)])
+        return Pass("height_normals", bindings: Pass.bindings([target, heights, nil], buffers: [.value(settings)]), library: .rendering)
     }
 
     public static func normals(

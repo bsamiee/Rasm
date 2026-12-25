@@ -1,8 +1,13 @@
 #pragma once
 
+#include "../../shading/hash.h"
 #include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 #include "../../shading/varying.h"
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { line_profile_taps = 64, line_trace_taps = 32 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -30,9 +35,9 @@ typedef struct Coherent_lines {
     packed_float4 ink;
     packed_float4 paper;
     float width MEANING("Width of a line in texels");
-    float threshold MEANING("Least difference in light between a line and its surroundings, as a share of white");
+    float threshold MEANING("Least difference in light between a line of that width and its surroundings, as a share of white");
     float softness MEANING("Rise in that difference from paper to full ink");
-    float coherence MEANING("Reach of the smoothing along a line in line widths, 0 to keep every break");
+    float coherence MEANING("Reach of the smoothing each way along a line in line widths, 0 to keep every break");
 } Coherent_lines;
 
 static_assert(sizeof(Edge_source_luma_parameters) == 12U && alignof(Edge_source_luma_parameters) == 4U);
@@ -46,7 +51,6 @@ static_assert(sizeof(Coherent_lines) == 48U && alignof(Coherent_lines) == 4U);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-
 template <typename Pixel>
 static inline auto edge_folded(const Pixel held, const Pixel response, const uint strongest) -> Pixel {
     return strongest != 0U ? metal::max(held, metal::abs(response)) : metal::fma(response, response, held);
@@ -56,16 +60,11 @@ static inline auto edge_resolved(const float3 folded, const Edge_response_parame
     return float4((parameters.strongest != 0U ? folded : metal::fast::sqrt(folded)) * parameters.gain, 1.0F);
 }
 
-static inline auto stroke_coverage(const float2 offset, const float distance, const float width) -> float {
-    const float2 normal = distance > 0.0F ? metal::abs(offset / distance) : float2(1.0F, 0.0F);
-    const float major = metal::max(normal.x, normal.y);
-    const float minor = metal::min(normal.x, normal.y);
-    const auto distribution = [&](const float at) {
-        const float span = metal::max(0.5F * (major + minor) - metal::abs(at), 0.0F);
-        const float tail = span < minor ? span * span / (2.0F * major * minor) : (span - 0.5F * minor) / major;
-        return at < 0.0F ? tail : 1.0F - tail;
-    };
-    return metal::saturate(distribution(0.5F * width - distance) - distribution(-0.5F * width - distance));
+static inline auto stroke_coverage(const float2 across, const float distance, const float width) -> float {
+    const float length = metal::length(across);
+    const float2 pixel = length > 0.0F ? metal::abs(across / length) : float2(1.0F, 0.0F);
+    const auto passed = [&](const float bound) { return uniform_cdf(bound - distance + 0.5F * (pixel.x + pixel.y), pixel); };
+    return metal::saturate(passed(0.5F * width) - passed(-0.5F * width));
 }
 
 #endif

@@ -239,7 +239,7 @@ enum class Submission : std::uint8_t { idle, pending, invalidated, endless };
 struct metal_denoiser {
     oidn::DeviceRef device;
     id<MTLCommandQueue> _Nonnull queue;
-    id<MTLBuffer> _Nullable landing{[queue.device newBufferWithLength:sizeof(std::uint32_t) options:MTLResourceStorageModePrivate]};
+    id<MTLBuffer> _Nonnull landing;
     dispatch_group_t _Nonnull flying{dispatch_group_create()};
     std::array<id<MTLBuffer>, output_slot> snapshots{};
     std::deque<id<MTLCommandBuffer>> copies{};
@@ -250,8 +250,8 @@ struct metal_denoiser {
     os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
     Submission submission{Submission::idle};
 
-    metal_denoiser(oidn::DeviceRef context, id<MTLCommandQueue> command_queue)
-        : device(std::move(context)), queue(command_queue) {}
+    metal_denoiser(oidn::DeviceRef context, id<MTLCommandQueue> command_queue, id<MTLBuffer> landed)
+        : device(std::move(context)), queue(command_queue), landing(landed) {}
 
     metal_denoiser(const metal_denoiser&) = delete;
     auto operator=(const metal_denoiser&) -> metal_denoiser& = delete;
@@ -488,7 +488,11 @@ auto open_device(id<MTLCommandQueue> queue) -> Outcome<std::unique_ptr<metal_den
             device.commit();
             return outcome(device);
         })
-        .transform([&] { return std::make_unique<metal_denoiser>(std::move(device), queue); });
+        .and_then([&] {
+            const id<MTLBuffer> landing = [queue.device newBufferWithLength:sizeof(std::uint32_t) options:MTLResourceStorageModePrivate];
+            return required(landing, nil, "Metal could not allocate a buffer to follow the denoiser", Cause::out_of_memory);
+        })
+        .transform([&](id<MTLBuffer> landing) { return std::make_unique<metal_denoiser>(std::move(device), queue, landing); });
 }
 
 }

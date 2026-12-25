@@ -45,6 +45,7 @@ static inline auto blended(const Surface_state first, const Surface_state second
     next.coat = level(first.coat, second.coat);
     next.edge = seen.edge;
     next.bed = seen.bed;
+    next.gap = seen.gap;
     next.pores = mean(first.pores, second.pores);
     next.moisture = mean(first.moisture, second.moisture);
     next.oxide = mean(first.oxide, second.oxide);

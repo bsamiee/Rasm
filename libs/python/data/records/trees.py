@@ -1,4 +1,4 @@
-"""Keyed owner trees with their edits, and walks reaching each node once."""
+"""Keyed owner trees with their edits, values gathered by key, and walks reaching each node once."""
 
 from collections import defaultdict
 from collections.abc import Callable, Collection, Hashable, Iterable, Iterator, Mapping
@@ -150,10 +150,7 @@ def merge[V, K: Hashable, N: Hashable](state: Tree[V, K, N], edits: Iterable[Edi
     gone = frozenset(edit.key for edit in held if isinstance(edit, Deleted))
     lifted = gone.union(edit.key for edit in held if isinstance(edit, Moved))
     owners = {key: owner for key, owner in state.rows if key not in gone} | {edit.key: Owner(rows=edit.rows) for edit in held if isinstance(edit, Inserted)}
-    changed: defaultdict[K, list[Reparametrized[V, K, N]]] = defaultdict(list)
-    for edit in held:
-        if isinstance(edit, Reparametrized):
-            changed[edit.key].append(edit)
+    changed = gathered((edit.key, edit) for edit in held if isinstance(edit, Reparametrized))
 
     def applied(values: tuple[tuple[N, V], ...], edit: Reparametrized[V, K, N], /) -> tuple[tuple[N, V], ...]:
         removed = edit.before.keys() - edit.after.keys()
@@ -189,6 +186,14 @@ def revert[V, K: Hashable, N: Hashable](current: Tree[V, K, N], applied: Iterabl
     return tuple(undone for edit in applied if edit.key in owners for undone in reversed_fields(edit, owners[edit.key].values))
 
 
+def gathered[K: Hashable, V](rows: Iterable[tuple[K, V]], /) -> dict[K, tuple[V, ...]]:
+    """Returns the values of each key, keys and values in the order the rows first show them."""
+    held: defaultdict[K, list[V]] = defaultdict(list)
+    for key, value in rows:
+        held[key].append(value)
+    return {key: tuple(values) for key, values in held.items()}
+
+
 def reached[T: Hashable | type](seeds: Iterable[T], children: Callable[[T], Iterable[T]], /) -> Block[T]:
     """Returns seeds and every node children reach from them, depth first in child order, each node once at its first reach."""
 
@@ -209,4 +214,4 @@ def reached[T: Hashable | type](seeds: Iterable[T], children: Callable[[T], Iter
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Deleted", "Edit", "Inserted", "Moved", "Owner", "Place", "Reparametrized", "Tree", "diff", "merge", "reached", "revert", "transfer"]
+__all__ = ["Deleted", "Edit", "Inserted", "Moved", "Owner", "Place", "Reparametrized", "Tree", "diff", "gathered", "merge", "reached", "revert", "transfer"]

@@ -3,19 +3,17 @@
 from collections.abc import Callable, Container, Iterable, Mapping
 import ctypes
 from functools import cache, cached_property, partial
+from importlib import import_module
 import os
 from pathlib import Path
-import sys
 from types import MappingProxyType
 from typing import Final, Self
 from weakref import finalize
 
 from expression import Error, Ok
-import Metal
 import msgspec
 import numpy
 from numpy.typing import NDArray
-import objc
 
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.textures.materials.graphs import Domain, Environment, Material
@@ -24,6 +22,7 @@ from rasm.textures.materials.maps import COVERAGE, MaterialMaps
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
+Metal, objc = map(import_module, ("Metal", "objc"))
 _FORMATS: Final[Mapping[tuple[str, int], int]] = MappingProxyType({
     ("f", 1): Metal.MTLPixelFormatR32Float,
     ("f", 2): Metal.MTLPixelFormatRG32Float,
@@ -35,11 +34,22 @@ _FORMATS: Final[Mapping[tuple[str, int], int]] = MappingProxyType({
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
+type _Value = dict[str, _Value] | tuple[dict[str, _Value], ...] | NDArray[numpy.float32 | numpy.uint32] | tuple[float, ...] | bytes | float | None
+
+
+class _Raster(msgspec.Struct, frozen=True):
+    """A shared texture that lives as long as this record, and once written until the autorelease pool closes."""
+
+    address: int
+    read: Callable[[], Plane]
+    write: Callable[[NDArray[numpy.float32 | numpy.uint32]], None]
+
+
 class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakref=True, dict=True):
     """An opened shader library with pipelines compiled on first use."""
 
     listing: Listing
-    _device: objc.objc_object
+    _raster: Callable[[tuple[int, int], str, int], _Raster]
     _native: ctypes.CDLL
     _handle: ctypes.c_void_p
     _records: Mapping[str, type[ctypes.Structure]]
@@ -57,8 +67,28 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
             device, handle = Metal.MTLCreateSystemDefaultDevice(), ctypes.c_void_p()
             if device is None:
                 return Error(Fault.of(Reason.ABSENT, "host", member="Metal device"))
-            held = cls(listing=listing, _device=device, _native=native, _handle=handle, _records=records)
-            sources = held._stored("material_shaders", tuple({"path": bytes(path)} for path in paths), pointer=True)
+
+            def raster(shape: tuple[int, int], scalar: str, lanes: int, /) -> _Raster:
+                rows, columns = shape
+                whole = Metal.MTLRegionMake2D(0, 0, columns, rows)
+                descriptor = Metal.MTLTextureDescriptor.texture2DDescriptorWithPixelFormat_width_height_mipmapped_(_FORMATS[scalar, lanes], columns, rows, objc.NO)
+                descriptor.setStorageMode_(Metal.MTLStorageModeShared)
+                descriptor.setUsage_(Metal.MTLTextureUsageShaderRead | Metal.MTLTextureUsageShaderWrite)
+                texture = device.newTextureWithDescriptor_(descriptor)
+
+                def read() -> Plane:
+                    values = numpy.empty((rows, columns, 4 if lanes == 3 else lanes), numpy.float32)
+                    texture.getBytes_bytesPerRow_fromRegion_mipmapLevel_(values, values.strides[0], whole, 0)
+                    return numpy.ascontiguousarray(values[..., :lanes])
+
+                def write(values: NDArray[numpy.float32 | numpy.uint32], /) -> None:
+                    texture.retain().autorelease()
+                    texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow_(whole, 0, values, values.strides[0])
+
+                return _Raster(objc.pyobjc_id(texture), read, write)
+
+            held = cls(listing=listing, _raster=raster, _native=native, _handle=handle, _records=records)
+            sources = (records["material_shaders"] * len(paths))(*(held._record("material_shaders", {"path": bytes(path)}) for path in paths))
             digest, address = ctypes.c_uint64(int(listing.interface.digest, 16)), ctypes.c_void_p(objc.pyobjc_id(device))
             stored = None if archives is None else bytes(archives)
             answer = held._called(native.material_library_open, library, digest, address, sources, ctypes.c_size_t(len(paths)), stored, ctypes.byref(handle))
@@ -104,8 +134,8 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
         rows, columns = domain.shape
 
         def baked(program: ctypes.c_void_p, /) -> Outcome[MaterialMaps]:
-            outputs = {name: self._texture(domain.shape, "f", listed[name].lanes) for name in chosen}
-            record = self._stored(
+            outputs = {name: self._raster(domain.shape, "f", listed[name].lanes) for name in chosen}
+            record = self._record(
                 "material_bake",
                 {
                     "domain": {
@@ -119,15 +149,14 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
                         "overlap": domain.overlap,
                         "feather": domain.feather,
                     },
-                    "environment": msgspec.structs.asdict(around),
-                    "planes": tuple({"texture": texture, "property": listed[name].property} for name, texture in outputs.items()),
+                    "environment": msgspec.structs.asdict(around) | {"weathering": None if around.weathering is None else dict(around.weathering)},
+                    "planes": tuple({"texture": raster.address, "property": listed[name].property} for name, raster in outputs.items()),
                     "plane_count": len(outputs),
-                    "pace": pace,
+                    "pace": dict(pace),
                 },
-                pointer=True,
             )
-            return self._called(self._native.material_program_bake, material.stage.name, program, record).map(
-                lambda _: MaterialMaps.of(self.listing, ((name, _pixels(outputs.pop(name), listed[name].lanes)) for name in chosen))
+            return self._called(self._native.material_program_bake, material.stage.name, program, ctypes.byref(record)).map(
+                lambda _: MaterialMaps.of(self.listing, ((name, outputs.pop(name).read()) for name in chosen))
             )
 
         return _named(
@@ -161,8 +190,8 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
         program = ctypes.c_void_p()
         with objc.autorelease_pool():
             nodes = tuple(self._node(held, place) for held in place)
-            graph = self._stored("material_graph", {"nodes": nodes, "count": len(nodes), "formed": place.get(formed, 0)}, pointer=True)
-            made = self._called(self._native.material_program_create, material.stage.name, self._handle, graph, ctypes.byref(program))
+            graph = self._record("material_graph", {"nodes": nodes, "count": len(nodes), "formed": place.get(formed, 0)})
+            made = self._called(self._native.material_program_create, material.stage.name, self._handle, ctypes.byref(graph), ctypes.byref(program))
             try:
                 return made.bind(lambda _: use(program))
             finally:
@@ -175,7 +204,7 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
         count = self._native.material_library_stages_read(self._handle, ctypes.byref(stages))
         return {stage.name.decode(): (stage.size, {control.path.decode(): control for control in stage.parameters[: stage.parameter_count]}) for stage in stages[:count]}
 
-    def _node(self, material: Material, place: Mapping[Material | None, int], /) -> Mapping[str, object]:
+    def _node(self, material: Material, place: Mapping[Material | None, int], /) -> dict[str, _Value]:
         size, places = self._layouts[material.stage.name]
         kinds = self.listing.interface.cases["material_field_kind"]
         held = tuple((control, places[control.path], control.held(material.controls)) for control in material.stage.controls)
@@ -216,27 +245,25 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
     def _members(self, name: str, /) -> Mapping[str, Field]:
         return {field.name: field for field in self.listing.interface.records[name].fields}
 
-    def _stored(self, kind: str, value: object, /, *, pointer: bool = False) -> object:
-        """Converts a value to its native form, textures living until the surrounding autorelease pool closes.
+    def _record(self, kind: str, values: dict[str, _Value], /) -> ctypes.Structure:
+        """Builds a native record by member, which keeps the memory its pointers reach."""
+        members = self._members(kind)
 
-        Returns:
-            Record of a mapping's members keeping what their pointers reach, array of a tuple's records, address of a texture, or the value itself.
-        """
-        match value:
-            case Mapping():
-                members = self._members(kind)
-                record = self._records[kind](**{name: self._stored(members[name].type, item, pointer=members[name].pointer) for name, item in value.items()})
-                return ctypes.pointer(record) if pointer else record
-            case tuple() if pointer:
-                return (self._records[kind] * len(value))(*(self._stored(kind, item) for item in value))
-            case numpy.ndarray():
-                return objc.pyobjc_id(self._uploaded(value))
-            case objc.objc_object():
-                return objc.pyobjc_id(value)
-            case _:
-                return value
+        def stored(member: Field, value: _Value, /) -> object:
+            match value:
+                case numpy.ndarray():
+                    return self._uploaded(value)
+                case dict():
+                    record = self._record(member.type, value)
+                    return ctypes.pointer(record) if member.pointer else record
+                case tuple() if member.pointer:
+                    return (self._records[member.type] * len(value))(*(self._record(member.type, item) for item in value if isinstance(item, dict)))
+                case _:
+                    return value
 
-    def _called(self, function: Callable[..., int], subject: object, /, *arguments: object) -> Outcome[None]:
+        return self._records[kind](**{name: stored(members[name], value) for name, value in values.items()})
+
+    def _called(self, function: Callable[[*tuple[object, ...]], int], subject: object, /, *arguments: object) -> Outcome[None]:
         failure = ctypes.c_void_p()
         statuses = self.listing.interface.cases["material_status"]
         status = function(*arguments, ctypes.byref(failure))
@@ -244,41 +271,27 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakr
         self._native.material_error_destroy(failure)
         if status == statuses["stalled"]:
             try:
-                os.write(sys.__stderr__.fileno(), f"{subject}: {message}\n".encode())
+                os.write(2, f"{subject}: {message}\n".encode())
             finally:
-                os._exit(os.EX_SOFTWARE)
+                os._exit(1)
         return Ok(None) if status == statuses["done"] else Error(Fault.of(Reason.FAILED, subject, message))
 
-    def _texture(self, shape: tuple[int, int], scalar: str, lanes: int, /) -> objc.objc_object:
-        rows, columns = shape
-        descriptor = Metal.MTLTextureDescriptor.texture2DDescriptorWithPixelFormat_width_height_mipmapped_(_FORMATS[scalar, lanes], columns, rows, objc.NO)
-        descriptor.setStorageMode_(Metal.MTLStorageModeShared)
-        descriptor.setUsage_(Metal.MTLTextureUsageShaderRead | Metal.MTLTextureUsageShaderWrite)
-        return self._device.newTextureWithDescriptor_(descriptor)
-
-    def _uploaded(self, values: NDArray[numpy.generic], /) -> objc.objc_object:
-        """Copies a plane to a texture the autorelease pool holds, integers as 32 bits unsigned, all else as single floats, and a missing fourth lane as 1."""
+    def _uploaded(self, values: NDArray[numpy.generic], /) -> int:
+        """Returns the address of a texture holding a plane, integers as 32 bits unsigned, all else as single floats, and a missing fourth lane as 1."""
         rows, columns = values.shape[:2]
         lanes = values.size // (rows * columns)
         whole = numpy.pad(values, ((0, 0), (0, 0), (0, 1)), constant_values=1) if lanes == 3 else values
         source = numpy.ascontiguousarray(whole, numpy.uint32 if numpy.issubdtype(values.dtype, numpy.integer) else numpy.float32)
-        texture = self._texture((rows, columns), source.dtype.kind, lanes)
-        texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow_(Metal.MTLRegionMake2D(0, 0, columns, rows), 0, source, source.strides[0])
-        return texture.retain().autorelease()
+        raster = self._raster((rows, columns), source.dtype.kind, lanes)
+        raster.write(source)
+        return raster.address
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _pixels(texture: objc.objc_object, lanes: int, /) -> Plane:
-    rows, columns = texture.height(), texture.width()
-    values = numpy.empty((rows, columns, 4 if lanes == 3 else lanes), numpy.float32)
-    texture.getBytes_bytesPerRow_fromRegion_mipmapLevel_(values, values.strides[0], Metal.MTLRegionMake2D(0, 0, columns, rows), 0)
-    return numpy.ascontiguousarray(values[..., :lanes])
-
-
 def _spread(control: Control, value: object, /) -> tuple[float, ...]:
-    return tuple(numpy.broadcast_to(value, (control.lanes,)).tolist())
+    return tuple(numpy.broadcast_to(numpy.asarray(value), (control.lanes,)).tolist())
 
 
 def _named(*stated: tuple[str, Container[str], Iterable[str]]) -> Outcome[tuple[None, ...]]:

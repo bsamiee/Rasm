@@ -71,7 +71,7 @@ public sealed record FilmProcess([property: Description("Stock in the camera")] 
     [Description("Share of the lamp's color the eye takes for white")][Range(0d, 1d)] public float Adaptation { get; init; } = 1f;
     [Description("Stops of light over the one that shows clear film as white")][Range(-4d, 4d)] public float Projection { get; init; }
     [Description("Stray light on the screen as a share of white")][Range(0d, 0.1d)] public float Flare { get; init; } = 0.002f;
-    [Description("Deviation of the spot the projector or scanner lens draws on the film")][Range(0d, 1e-4d)] public UnitsNet.Length Lens { get; init; } = FromMicrometers(4.5d);
+    [Description("Deviation of the core of the spot the projector or scanner lens draws on the film")][Range(0d, 1e-4d)] public UnitsNet.Length Lens { get; init; } = FromMicrometers(3.7d);
 
     public Fin<ViewTransform> Developed()
         => Table(Gamut.StandardRgb).Map(static table => new ViewTransform(ColorMetadata.LinearSrgb.Encoding, [new ColorTransform.Film(table)], ColorMetadata.LinearSrgb.Encoding));
@@ -99,7 +99,7 @@ public sealed record FilmFrame(
     public static FilmFrame Super8 { get; } = new(FromMillimeters(5.79), FromMillimeters(4.23)) { Rate = 18f };
     public static FilmFrame Medium645 { get; } = new(FromMillimeters(56), FromMillimeters(45));
 
-    [Description("Grain of the fast, medium and slow crystals of the camera film against a diffuse densitometer, about 1.5 under a scanner lamp")]
+    [Description("Grain of the fast, medium and slow crystals of the camera film against a diffuse densitometer, about 1.3 for dyes and 1.6 for silver in a scan")]
     public Vector3 CameraGrain { get; init; } = Vector3.One;
     [Description("Grain of the fast, medium and slow crystals of the print")] public Vector3 PrintGrain { get; init; } = Vector3.One;
     [Description("Swing of the exposure from frame to frame in stops")][Range(0d, 4d)] public float Flicker { get; init; }
@@ -187,6 +187,16 @@ public sealed record FilmMarks(
     [Description("Wander of an edge against its size")][Range(0d, 1d)] public float Roughness { get; init; }
     public int Seed { get; init; }
 
+    internal double Crowd {
+        get {
+            const double largest = 2.5d;
+            double turned = Shape == FilmMarkShape.Stroke ? double.Sin(double.Min(double.Abs(Angle.Radians) + (largest * AngleSpread.Radians) + (0.5d * Curl.Radians), double.Pi / 2d)) : 1d;
+            double longest = Size.Centimeters * double.Exp(largest * SizeSpread);
+            double around = 4d * Width.Centimeters;
+            return Density * ((longest * turned) + around) * (longest + around);
+        }
+    }
+
     public static FilmMarks Dust { get; } = new(FilmMarkShape.Particle, 9f, FromMicrometers(26)) {
         Roughness = 0.75f, SizeSpread = 0.75f, Gathering = 0.3f, Opacity = 1.6f, Height = FromMicrometers(14), Shadow = 0.25f,
     };
@@ -229,6 +239,7 @@ public sealed record FilmMarks(
 
 public sealed record FilmWear(Seq<FilmMarks> Marks) : IDomains<FilmWear> {
     private const int Most = 12;
+    private const double Crowded = 128d;
 
     public static Seq<DomainRule<FilmWear>> Domains { get; } = [
         DomainRule.Of(static (FilmWear state) => state.Amount, static _ => Scale.Percent.Within(0d, 10d) with { Usual = Some((0d, 2d)) }),
@@ -259,6 +270,7 @@ public sealed record FilmWear(Seq<FilmMarks> Marks) : IDomains<FilmWear> {
         => from wear in FilmLimits.Admitted(this)
            from count in Fault.Unless(Marks.Count <= Most, ImagingReason.Miscounted, Marks.Count)
            from marks in Marks.Traverse(static held => FilmLimits.Admitted(held)).As()
+           from apart in Fault.Unless(Marks.ForAll(held => held.Crowd * Amount <= Crowded), ImagingReason.Range, Marks.Map(held => held.Crowd * Amount))
            select wear;
 
     private Option<FilmWear> Chosen(Func<FilmPlace, bool> place)

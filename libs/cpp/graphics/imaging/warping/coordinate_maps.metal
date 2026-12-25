@@ -75,13 +75,13 @@ inline auto cyclic(const Map_parameters map) -> bool2 {
     };
     const float2 still = pixel * (frame.source / frame.output);
     const auto step = [&](const uint, const Cursor held) {
+        const float3 from = held.mapped.point;
         const auto record = held.next;
         const auto map = parameters_of<Map_parameters>(record);
         const auto next = next_record(record);
         const bool last = next >= end;
         const Warp_frame local{frame.output, last ? frame.source : frame.output};
-        const float3 from = held.mapped.point;
-        const auto trace = [&](const auto parameters) { return traced(parameters, from, local, payload_after<decltype(parameters)>(record)); };
+        const auto trace = [&](const auto parameters) { return float3(1.0F, 1.0F, from.z) * traced(parameters, from.xy, local, payload_after<decltype(parameters)>(record)); };
         const float3 reached = from.z > 0.0F ? with_map(record, trace) : from;
         const float3 valid = present(reached) ? reached : float3(still, 0.0F);
         const auto blended = [&] {
@@ -127,12 +127,7 @@ inline auto cyclic(const Map_parameters map) -> bool2 {
             const uint2 taps = map.sampling == metal_sampling_code_nearest
                                    ? uint2(1U)
                                    : uint2(metal::clamp(metal::ceil(float2(spanned(float2(1.0F, 0.0F)), spanned(float2(0.0F, 1.0F))) - metal::sqrt(FLT_EPSILON)), 1.0F, most));
-            const auto averaged = [&] {
-                return fold(Steps<uint(warp_axis_limit * warp_axis_limit)>(taps.x * taps.y), float4(0.0F), [&](const uint index, const float4 held) {
-                    const float2 tap = pixel - 0.5F + (float2(uint2(index % taps.x, index / taps.x)) + 0.5F) / float2(taps);
-                    return held + shade(trace(tap).point, tap);
-                }) / float(taps.x * taps.y);
-            };
+            const auto averaged = [&] { return footprint_average<uint(warp_axis_limit)>(taps, [&](const float2 offset) { return shade(trace(pixel + offset).point, pixel + offset); }); };
             return metal::any(taps > 1U) ? averaged() : shade(center.point, pixel);
         };
         return center.last != nullptr ? filtered() : float4(0.0F);

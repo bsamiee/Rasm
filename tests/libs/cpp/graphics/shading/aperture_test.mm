@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <algorithm>
 #include <array>
@@ -10,7 +11,9 @@
 #include <numbers>
 #include <ranges>
 #include <span>
+#include <vector>
 
+#include "catch2/tolerance.hpp"
 #include "dispatch.hpp"
 
 extern "C" {
@@ -23,7 +26,7 @@ using Catch::Matchers::WithinAbs;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_METHOD(shading::Probes, "Summed iris mass recovers the polygon or circle area under squeeze and central obstruction", "[gpu][shading][iris]") {
+TEST_CASE_METHOD(shading::Probes, "Iris mass sums to the area of the opening, and drawn points fall in each box by its mass", "[gpu][shading][iris]") {
     constexpr auto shaped = [](int blades, float roundness, float obstruction, float squeeze) static {
         return metal_iris_parameters{.blades = blades, .rotation = 0.23F, .roundness = roundness, .obstruction = obstruction, .squeeze = squeeze, .circumradius = 1};
     };
@@ -54,6 +57,9 @@ TEST_CASE_METHOD(shading::Probes, "Summed iris mass recovers the polygon or circ
     };
     const auto masses =
         texture_probe<float>("iris_probe", irises.size() * boxes.size(), MTLSizeMake(rule.size(), 1, 1), rule, irises, radii, boxes, std::array{static_cast<std::uint32_t>(boxes.size())});
+    constexpr std::uint32_t side = 256;
+    constexpr auto draws = std::size_t{side} * side;
+    const auto points = probe<std::array<float, 2>>("iris_point_probe", irises.size() * draws, irises, std::array{side});
     std::ranges::for_each(std::views::indices(irises.size()), [&](std::size_t index) {
         const auto iris = irises[index];
         const auto radius = double(radii[index]);
@@ -67,7 +73,14 @@ TEST_CASE_METHOD(shading::Probes, "Summed iris mass recovers the polygon or circ
         const auto obstruction = double(iris.obstruction);
         const double expected = unsqueezed * radius * radius * (1.0 - obstruction * obstruction) / double(iris.squeeze);
         CHECK_THAT(std::ranges::fold_left(result, 0.0, std::plus{}), WithinAbs(expected, 0.025));
-        CHECK(std::ranges::all_of(result, [](float mass) { return mass >= 0 && mass <= 0.25001F; }));
+        std::vector<double> drawn(boxes.size());
+        std::ranges::for_each(std::span{points}.subspan(index * draws, draws), [&](const std::array<float, 2>& point) {
+            const auto cell = [radius](float at) { return static_cast<std::size_t>(std::clamp(std::floor(double(at) * radius * 2) + 8, 0.0, 15.0)); };
+            drawn[(cell(point[1]) * 16U) + cell(point[0])] += expected / static_cast<double>(draws);
+        });
+        const double box_perimeter = 2;
+        const double stratum = std::sqrt(expected) / side;
+        CHECK_THAT(result, Catch::Matchers::RangeEquals(drawn, test::Tolerance{.absolute = box_perimeter * stratum + 1e-6}));
     });
 }
 

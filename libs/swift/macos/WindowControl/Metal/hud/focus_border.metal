@@ -54,8 +54,8 @@ static inline auto border_wave(const overlay_border_look look, const float3 phas
     return metal::saturate((passed(start + 0.5F * width) - passed(start - 0.5F * width)) / width);
 }
 
-static inline auto border_level(const overlay_border_look look, const Overlay_box box, const float2 local, const Field_contour stroke, const float4 radii, const float thickness, const float phase, const float pixel)
-    -> float3 {
+static inline auto border_level(
+    const overlay_border_look look, const Overlay_box box, const float2 local, const Field_contour stroke, const float4 radii, const float thickness, const float phase, const float pixel) -> float3 {
     const float side = 2.0F * metal::max(metal::min(box.half_size.x, box.half_size.y), pixel);
     const float2 inverse = 0.5F / metal::max(box.half_size, pixel);
     const Border_track track = Border_track::of(local, box.half_size, radii);

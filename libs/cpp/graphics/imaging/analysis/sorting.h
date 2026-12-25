@@ -13,6 +13,8 @@ enum { sort_row_texels = 1 << 12, radix_digits = 1 << 8, radix_threads = 1 << 8,
 
 typedef enum Sort_metric : uint32_t { sort_metric_hue, sort_metric_saturation, sort_metric_luma } Sort_metric;
 
+typedef enum Span_place : uint32_t { span_place_outside, span_place_member, span_place_start } Span_place;
+
 typedef struct Spans_parameters {
     Sort_metric metric;
     Grading_style_parameters style;
@@ -40,6 +42,13 @@ static inline auto ordered_float(const float value) -> uint {
     constexpr uint sign = uint(1) << (sizeof(uint) * CHAR_BIT - 1U);
     const uint bits = as_type<uint>(value);
     return (bits & sign) != 0U ? 0U - bits : bits | sign;
+}
+
+static inline auto span_key(const float metric, const float low, const float high, const bool descending) -> float4 {
+    const bool wrapped = low > high;
+    const bool2 within(metric >= low, metric <= high);
+    const bool member = wrapped ? metal::any(within) : metal::all(within);
+    return metal::isfinite(metric) ? float4(descending ? -metric : metric, float(member ? span_place_member : span_place_outside), float(wrapped && within.x == descending), 0.0F) : float4(0.0F);
 }
 
 static inline auto radix_digit(const Radix_pass pass, const uint key) -> uint { return (pass.descending != 0U ? ~key : key) >> pass.shift & (radix_digits - 1U); }

@@ -1,6 +1,7 @@
 #include <metal_stdlib>
 
 #include "graphics/imaging/lens/bloom.h"
+#include "graphics/imaging/lens/lens.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/filter.h"
 #include "graphics/shading/grid.h"
@@ -67,18 +68,17 @@ constexpr constant uint ghost_limit = 64U;
             return metal::mix(place < 1.0F ? narrow.sample(linear_zero, at).rgb : float3(0.0F), place > 0.0F ? wide.sample(linear_zero, at).rgb : float3(0.0F), place);
         };
         const auto passed = [&](const float2 centered) {
-            const float fade = metal::saturate(1.0F - metal::length_squared(2.0F * centered));
-            const float3 dispersed = record.shift == 0.0F ? seen(centered, 0.0F) : float3(seen(centered, -record.shift).r, seen(centered, 0.0F).g, seen(centered, record.shift).b);
-            return fade > 0.0F ? fade * dispersed : float3(0.0F);
+            const float fade = 1.0F - metal::length_squared(2.0F * centered);
+            const auto dispersed = [&] { return float3(seen(centered, -record.shift).r, seen(centered, 0.0F).g, seen(centered, record.shift).b); };
+            return fade > 0.0F ? fade * (record.shift == 0.0F ? seen(centered, 0.0F) : dispersed()) : float3(0.0F);
         };
         const auto imaged = [&] {
             const float2 footprint = area / metal::abs(size);
             const float2 texels = footprint * detail * (1.0F + metal::abs(record.shift));
-            const float2 node = metal::rsqrt(3.0F) * 0.5F * footprint * metal::sqrt(1.0F - 1.0F / metal::max(texels * texels, 1.0F)) / extent;
+            const float2 unresolved = footprint * metal::sqrt(1.0F - 1.0F / metal::max(texels * texels, 1.0F)) / extent;
             const float2 middle = 0.5F * (low + high) / (size * extent);
-            const auto averaged = [&](const auto... corner) { return (... + passed(middle + node * (2.0F * float2(corner & 1, corner >> 1) - 1.0F))) / float(sizeof...(corner)); };
             const float3 coating = metal::select(float3(1.0F - record.modulation), float3(1.0F), copy % 3U == uint3(0U, 1U, 2U));
-            return coating * (metal::any(node > 0.0F) ? averaged(0, 1, 2, 3) : passed(middle)) * (area.x * area.y);
+            return coating * (metal::any(unresolved > 0.0F) ? box_average(passed, middle, unresolved) : passed(middle)) * (area.x * area.y);
         };
         return metal::all(area > 0.0F) ? held + imaged() : held;
     });

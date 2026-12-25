@@ -302,12 +302,14 @@ static inline vector_storage vector_arrange(const vector_view view, const vector
         const uint32_t mask_depth = shape.mask == vector_none ? 0U : nested == vector_none ? vector_none : nested + 1U;
         const uint32_t dash_count = shape.stroke != vector_none ? strokes[shape.stroke].dash_count : 0U;
         const vector_placement placement = {outline, shown, storage.tiles, storage.curves, mask_depth, 0U};
-        const vector_storage next = {storage.curves + shape.curve_count,
+        const vector_storage next = {
+            storage.curves + shape.curve_count,
             storage.tiles + outline.extent.x * outline.extent.y,
             storage.references + (shape.drawn != 0U ? shown.extent.x * shown.extent.y : 0U),
             storage.row_shapes + (shape.drawn != 0U ? shown.extent.y : 0U),
             storage.mask_depth > mask_depth ? storage.mask_depth : mask_depth,
-            storage.dash_count > dash_count ? storage.dash_count : dash_count};
+            storage.dash_count > dash_count ? storage.dash_count : dash_count
+        };
         placements[index] = placement;
         storage = next;
     }

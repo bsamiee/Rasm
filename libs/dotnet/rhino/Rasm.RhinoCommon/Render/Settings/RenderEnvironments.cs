@@ -52,6 +52,9 @@ public static class RenderEnvironments {
     public static IO<Unit> Write(RenderSettingsSource source, params Seq<EnvironmentUse> uses)
         => IO.lift(uses.Traverse(static row => row.Chosen).As()).Bind(steps => RenderSettingsSource.Edit(source, steps));
 
+    public static Step<RenderSettings> Throughout(Guid environment)
+        => Step.Write<RenderSettings>(settings => Usages.IterM(usage => new EnvironmentUse(usage, Some(environment), Overrides: true).Applied(settings)));
+
     // --- [INTENSITY]
 
     public static Preference<double> Intensity(RenderEnvironment environment, Option<Seq<string>> parameters = default)

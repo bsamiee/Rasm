@@ -109,6 +109,31 @@ struct Cloth_sample {
     }
 };
 
+struct Crossed_sample {
+    Cloth_sample first;
+    Cloth_sample second;
+
+    friend auto operator+(const Crossed_sample a, const Crossed_sample b) -> Crossed_sample { return {a.first + b.first, a.second + b.second}; }
+
+    friend auto operator*(const Crossed_sample a, const float weight) -> Crossed_sample { return {a.first * weight, a.second * weight}; }
+
+    auto over(const Surface_state held, const float depth) const -> Surface_state {
+        const Cloth_sample whole = first + second;
+        const Surface_state laid = whole.over(held, depth);
+        const auto crossed = [&] {
+            const auto lit = [&](const Cloth_sample one) {
+                auto surface = one.over(held, depth).surface;
+                surface.opacity = 1.0F;
+                return surface;
+            };
+            auto surface = phase_mixed(lit(first), lit(second), second.color.a / whole.color.a);
+            surface.opacity = laid.surface.opacity;
+            return laid.with<&Surface_state::surface>(surface);
+        };
+        return metal::min(first.color.a, second.color.a) > 0.0F ? crossed() : laid;
+    }
+};
+
 struct Undulation {
     float4 value;
     float4 slope;
@@ -352,9 +377,9 @@ static inline auto yarn_averaged(const material_yarn yarn, const float3 dyed, co
 // --- [LAYERS]
 
 template <size_t Count, typename Shade>
-static inline auto yarn_layered(const metal::array<Yarn_section, Count> sections, const Shade shade) -> Cloth_sample {
+static inline auto yarn_layered(const metal::array<Yarn_section, Count> sections, const Shade shade) -> decltype(shade(0U)) {
     constexpr float least = 0x1p-9F;
-    return fold(Steps<uint(Count)>(), Cloth_sample{}, [&](const uint index, const Cloth_sample sum) {
+    return fold(Steps<uint(Count)>(), decltype(shade(0U)){}, [&](const uint index, const decltype(shade(0U)) sum) {
         const float light = fold(Steps<uint(Count)>(), sections[index].cover, [&](const uint other, const float held) {
             const bool above = sections[other].height > sections[index].height || (sections[other].height == sections[index].height && other < index);
             return other != index && above ? held * (1.0F - sections[other].cover) : held;
@@ -364,19 +389,19 @@ static inline auto yarn_layered(const metal::array<Yarn_section, Count> sections
 }
 
 template <uint Finest, typename Near, typename Far>
-static inline auto cloth_sampled(const Surface_location at, const float feature, const Near near, const Far far) -> Cloth_sample {
+static inline auto cloth_sampled(const Surface_location at, const float feature, const Near near, const Far far) -> decltype(far(0.0F)) {
     constexpr float resolved = 0.4F;
     const float width = at.footprint();
     const float wanted = width / (resolved * feature);
     const float side = metal::clamp(metal::ceil(wanted), 1.0F, float(Finest));
     const float distance = metal::smoothstep(0.7F, 1.0F, wanted / float(Finest));
     const auto close = [&] {
-        return fold(Steps<Finest * Finest>(side * side), Cloth_sample{}, [&](const uint tap, const Cloth_sample sum) {
+        return fold(Steps<Finest * Finest>(side * side), decltype(far(0.0F)){}, [&](const uint tap, const decltype(far(0.0F)) sum) {
             const float2 shift = (float2(float(tap % uint(side)), float(tap / uint(side))) + 0.5F) / side - 0.5F;
             return sum + near(at.point.xy + at.dx.xy * shift.x + at.dy.xy * shift.y, width / side);
         }) * ((1.0F - distance) / (side * side));
     };
-    const Cloth_sample seen = distance < 1.0F ? close() : Cloth_sample{};
+    const auto seen = distance < 1.0F ? close() : decltype(far(0.0F)){};
     return distance > 0.0F ? seen + far(width) * distance : seen;
 }
 
@@ -408,4 +433,49 @@ inline auto material_hairs::operator()(const Surface_state held) const -> Surfac
 
 // --- [PRESETS] -------------------------------------------------------------------------
 
-PRESET material_hairs material_hairs_lint = {.strands = {.length = 0.005F, .length_spread = 1.5F, .width = 0.00002F, .width_spread = 0.5F, .depth = 0.00001F, .curvature_spread = 900.0F, .orientation_spread = 3.1416F, .density = 0.004F, .density_spread = 1.5F, .taper = 0.1F, .seed = 11U}, .color = {0.7F, 0.69F, 0.66F, 0.8F}, .lift = 0.0004F, .fuzz = 0.04F, .lie = 0.6F};
+PRESET material_fiber material_fiber_cotton = {.diameter = 0.0000179F, .roughness = 0.3F, .ior = 1.549F, .passing = 0.1F, .disorder = 0.16F, .mottle = 0.06F, .relief = 0.16F};
+PRESET material_fiber material_fiber_flax = {.diameter = 0.000018F, .roughness = 0.54F, .ior = 1.551F, .passing = 0.1F, .disorder = 0.08F, .mottle = 0.07F, .relief = 0.12F};
+PRESET material_fiber material_fiber_jute = {.diameter = 0.000045F, .roughness = 0.5F, .ior = 1.55F, .passing = 0.06F, .disorder = 0.24F, .mottle = 0.2F, .relief = 0.3F};
+PRESET material_fiber material_fiber_wool = {.diameter = 0.000025F, .roughness = 0.2F, .ior = 1.55F, .passing = 0.08F, .disorder = 0.32F, .mottle = 0.14F, .relief = 0.25F};
+PRESET material_fiber material_fiber_silk = {.diameter = 0.0000121F, .roughness = 0.11F, .ior = 1.556F, .passing = 0.15F, .disorder = 0.015F, .mottle = 0.03F, .relief = 0.05F};
+PRESET material_fiber material_fiber_polyester = {.diameter = 0.0000125F, .roughness = 0.22F, .ior = 1.593F, .passing = 0.2F, .disorder = 0.03F, .mottle = 0.03F, .relief = 0.06F};
+PRESET material_fiber material_fiber_pile = {.diameter = 0.0000185F, .roughness = 0.14F, .ior = 1.593F, .disorder = 0.12F, .mottle = 0.08F, .relief = 0.12F};
+PRESET material_fiber material_fiber_carbon = {.diameter = 0.000007F, .roughness = 0.2F, .ior = 2.3F, .disorder = 0.012F, .mottle = 0.03F, .relief = 0.05F};
+
+PRESET material_hairs material_hairs_lint = {
+    .strands = {.length = 0.005F, .length_spread = 1.2F, .width = 0.00002F, .width_spread = 0.5F, .depth = 0.00001F, .curvature_spread = 900.0F, .orientation_spread = 3.1416F, .density = 0.004F, .density_spread = 2.5F, .taper = 0.3F, .seed = 9U},
+    .color = {0.7F, 0.69F, 0.66F, 0.8F},
+    .lift = 0.0004F,
+    .fuzz = 0.04F,
+    .lie = 0.6F
+};
+
+PRESET material_hairs material_hairs_cotton = {
+    .strands = {.length = 0.0016F, .length_spread = 1.2F, .width = 0.000018F, .width_spread = 0.5F, .depth = 0.000009F, .curvature_spread = 1800.0F, .orientation_spread = 3.1416F, .density = 0.012F, .density_spread = 2.5F, .taper = 0.3F, .seed = 9U},
+    .color = {0.6F, 0.6F, 0.58F, 0.18F},
+    .lift = 0.0003F,
+    .fuzz = 0.12F,
+    .lie = 0.5F
+};
+
+PRESET material_hairs material_hairs_wool = {
+    .strands = {.length = 0.0026F, .length_spread = 1.2F, .width = 0.000025F, .width_spread = 0.5F, .depth = 0.0000125F, .curvature_spread = 1500.0F, .orientation_spread = 3.1416F, .density = 0.05F, .density_spread = 2.5F, .taper = 0.3F, .seed = 9U},
+    .color = {0.6F, 0.57F, 0.52F, 0.15F},
+    .lift = 0.0008F,
+    .fuzz = 0.32F,
+    .lie = 0.4F
+};
+
+PRESET material_hairs material_hairs_jute = {
+    .strands = {.length = 0.0035F, .length_spread = 1.2F, .width = 0.000035F, .width_spread = 0.5F, .depth = 0.0000175F, .curvature_spread = 900.0F, .orientation_spread = 3.1416F, .density = 0.045F, .density_spread = 2.5F, .taper = 0.3F, .seed = 9U},
+    .color = {0.68F, 0.54F, 0.35F, 0.4F},
+    .lift = 0.0006F,
+    .fuzz = 0.12F,
+    .lie = 0.5F
+};
+PRESET material_yarn material_yarn_jute = {.color = {0.5F, 0.31F, 0.14F, 1.0F}, .blend = {0.6F, 0.42F, 0.22F, 0.35F}, .fiber = material_fiber_jute, .diameter = 0.00088F, .reach = 0.02F, .shade = 0.05F, .wander = 0.06F, .twist = 150.0F, .unevenness = 0.2F, .slubs = 2.0F, .looseness = 0.35F, .slub_length = 0.012F, .slub_swell = 0.3F};
+PRESET material_yarn material_yarn_linen = {.color = {0.25F, 0.4F, 0.68F, 1.0F}, .fiber = material_fiber_flax, .diameter = 0.00031F, .reach = 0.015F, .shade = 0.05F, .wander = 0.06F, .twist = 560.0F, .unevenness = 0.2F, .slubs = 5.0F, .looseness = 0.28F, .slub_length = 0.012F, .slub_swell = 0.8F};
+PRESET material_yarn material_yarn_tweed = {.color = {0.62F, 0.59F, 0.52F, 1.0F}, .blend = {0.35F, 0.25F, 0.2F, 0.06F}, .fiber = material_fiber_wool, .diameter = 0.00082F, .plies = 2U, .ply_twist = -120.0F, .reach = 0.012F, .shade = 0.05F, .wander = 0.06F, .twist = 180.0F, .unevenness = 0.16F, .looseness = 0.6F};
+PRESET material_yarn material_yarn_worsted = {.color = {0.3F, 0.012F, 0.015F, 1.0F}, .fiber = material_fiber_wool, .diameter = 0.00041F, .plies = 2U, .ply_twist = -300.0F, .reach = 0.012F, .shade = 0.05F, .wander = 0.06F, .twist = 440.0F, .unevenness = 0.1F, .looseness = 0.4F};
+PRESET material_yarn material_yarn_cable_cotton = {.color = {0.7F, 0.66F, 0.57F, 1.0F}, .fiber = material_fiber_cotton, .diameter = 0.00042F, .plies = 2U, .ply_twist = -370.0F, .reach = 0.012F, .shade = 0.03F, .wander = 0.06F, .twist = 550.0F, .unevenness = 0.08F, .looseness = 0.22F};
+PRESET material_yarn material_yarn_aran = {.color = {0.62F, 0.57F, 0.47F, 1.0F}, .fiber = material_fiber_wool, .diameter = 0.0021F, .plies = 4U, .ply_twist = -90.0F, .reach = 0.03F, .shade = 0.05F, .wander = 0.06F, .twist = 135.0F, .unevenness = 0.07F, .looseness = 0.3F};

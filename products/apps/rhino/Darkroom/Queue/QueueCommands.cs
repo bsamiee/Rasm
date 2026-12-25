@@ -2,10 +2,12 @@ using System.Globalization;
 using Darkroom.Looks;
 using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
+using NodaTime.Text;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Input;
+using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia.Editing.Properties;
@@ -13,6 +15,7 @@ using Rasm.Skia.Editing;
 using Rasm.Skia.Interfaces;
 using Rasm.Traversals;
 using Rhino.DocObjects;
+using Rhino.Render;
 using Rhino;
 
 namespace Darkroom.Queue;
@@ -36,6 +39,8 @@ internal static class QueueCommands {
         => from menu in Reload(doc, QueuedRender.Of(new RenderView.Active()))
            from shown in Shown(menu.Queue)
            from looks in LookLibrary.Read(doc)
+           from quality in RenderQuality.Of(doc)
+           from environments in Contents.Rows(doc, RenderContentKind.Environment)
            from act in new Stages<Menu, RunAct>(menu, static _ =>
                    Prompt.Of(DarkroomWords.Write(LocalText.Culture, "Queue.Prompt"), new ValueRequest<Unit>(new Domain<Unit>.Any()),
                        static _ => IO.fail<StageStep<Menu, RunAct>>(Errors.Cancelled)) with {
@@ -52,8 +57,19 @@ internal static class QueueCommands {
                        static enabled => Conversions.Present(enabled, new Clay())),
                    Property.Of(static (Menu menu) => menu.Draft.Clay, static clay => clay.Albedo),
                    Property.Of(static (Menu menu) => menu.Draft.Clay, static clay => clay.Roughness),
+                   Property.Of(static (Menu menu) => menu.Draft.Quality).Mapped(static held => held.IsSome,
+                       enabled => Conversions.Present(enabled, quality)),
+                   Property.Of(static (Menu menu) => menu.Draft.Quality, static held => held.Preset),
+                   Property.Of(static (Menu menu) => menu.Draft.Quality, static held => held.CountsSamples),
+                   Property.Of(static (Menu menu) => menu.Draft.Quality, static held => held.Samples),
+                   Property.Of(static (Menu menu) => menu.Draft.Quality, static held => held.Seed),
+                   Property.Of(static (Menu menu) => menu.Draft.Sun).Mapped(
+                       static sun => sun.Map(LocalDateTimePattern.GeneralIso.Format).IfNone(""),
+                       static text => Conversions.Present(text).Traverse(static typed => LocalDateTimePattern.GeneralIso.Parse(typed) is { Success: true } parsed
+                           ? Fin.Succ(parsed.Value) : Fault.Of(RhinoReason.Invalid, typed)).As(),
+                       Some<Func<Menu, Domain<string>>>(static _ => new Domain<string>.Text(new TextRules()))),
                ],
-               Commands = Commands(doc, looks),
+               Commands = Commands(doc, looks, environments),
                Changed = (menu, commit) => Changed(doc, menu, commit),
                Executed = menu => Refreshed(doc, menu.Draft),
            }.Ask(doc).Map(static chosen => Some(chosen))
@@ -82,11 +98,15 @@ internal static class QueueCommands {
 
     // --- [COMMANDS]
 
-    private static Seq<Command<Menu>> Commands(RhinoDoc doc, LookLibrary looks)
+    private static Seq<Command<Menu>> Commands(RhinoDoc doc, LookLibrary looks, Seq<RenderContent> environments)
         => [
             Row.Choose<Menu, Option<Guid>>(nameof(QueuedRender.Look), _ => [None, .. looks.Stacks.Map(static look => Some(look.Id))],
                 static (menu, id) => menu with { Draft = menu.Draft with { Look = id } }) with {
                 Face = (_, id) => new Item<Option<Guid>>(id.Bind(looks.Find).Map(static look => look.Name).IfNone("Document")),
+            },
+            Row.Choose<Menu, Option<Guid>>(nameof(QueuedRender.Environment), _ => [None, .. environments.Map(static content => Some(content.Id))],
+                static (menu, id) => menu with { Draft = menu.Draft with { Environment = id } }) with {
+                Face = (_, id) => new Item<Option<Guid>>(id.Bind(key => environments.Find(content => content.Id == key)).Map(static content => content.Name).IfNone("Document")),
             },
             Row.Choose<Menu, RenderSize>(nameof(QueuedRender.Size), static menu => menu.Queue.Sizes,
                 static (menu, size) => menu with { Draft = menu.Draft with { Size = size } }) with {

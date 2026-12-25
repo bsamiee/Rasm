@@ -2,38 +2,54 @@
 
 #include <metal_stdlib>
 
+#include "graphics/effects/visualization.h"
 #include "graphics/shading/color.h"
+#include "graphics/shading/fields.h"
 #include "graphics/shading/perceptual.h"
 #include "graphics/shading/primitives.h"
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Comparison {
+    shader_image_comparison held;
+
+    auto aligned(const float2 at) const -> float2 { return transform(held.alignment) * float3(at, 1.0F); }
+
+    auto behind(const float2 at, const float2 pixel) const -> float { return field_coverage(held.divider - at[held.vertical & 1U], pixel[held.vertical & 1U]); }
+
+    template <typename First, typename Second>
+    auto level(const First first, const Second second) const -> float {
+        struct Match {
+            float2 squared;
+            float2 lightness;
+        };
+
+        constexpr uint widest = 2U * shader_comparison_most_reach + 1U;
+        const int reach = int(metal::min(held.reach, uint(shader_comparison_most_reach)));
+        const int side = 2 * reach + 1;
+        const float4 own_first = first(float2(0.0F));
+        const float4 own_second = second(float2(0.0F));
+        const float4 residual = own_first - own_second;
+        const Match best = fold(Steps<widest * widest>(uint(side * side)), Match{float2(metal::length_squared(residual)), float2(residual.x)}, [&](const uint index, const Match closest) {
+            const float2 shift = float2(int2(int(index) % side, int(index) / side) - reach);
+            const auto nearest = [&] {
+                const float4 forward = own_first - second(shift);
+                const float4 backward = first(shift) - own_second;
+                const float2 squared(metal::length_squared(forward), metal::length_squared(backward));
+                const bool2 nearer = squared < closest.squared;
+                return Match{metal::select(closest.squared, squared, nearer), metal::select(closest.lightness, float2(forward.x, backward.x), nearer)};
+            };
+            return metal::any(shift != 0.0F) && metal::length_squared(shift) <= float(reach * reach) ? nearest() : closest;
+        });
+        const float2 weight = metal::select(float2(0.5F), float2(best.squared.x > best.squared.y, best.squared.y > best.squared.x), best.squared.x != best.squared.y);
+        const float lightness = metal::dot(weight, best.lightness);
+        const float energy = metal::saturate((metal::sqrt(metal::max(best.squared.x, best.squared.y)) - held.tolerance) * held.gain);
+        return held.mode == shader_comparison_mode_signed_lightness ? 0.5F + metal::copysign(0.5F * energy, lightness != 0.0F ? lightness : residual.x) : energy;
+    }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto compare_vector(const float4 pixel, const metal_display_encoding encoding) -> float4 {
-    const float3 rgb = display_decoded(unpremultiply(pixel).rgb, encoding);
-    return float4(rgb_to_oklab(rgb) * pixel.a, pixel.a);
-}
-
-template <typename Reference, typename Candidate>
-static inline auto compare_magnitude(const Reference a, const Candidate b, const int radius, const metal_display_encoding encoding) -> float2 {
-    const float4 lab_a = compare_vector(a(float2(0.0F)), encoding);
-    const float4 lab_b = compare_vector(b(float2(0.0F)), encoding);
-    const float4 residual = lab_a - lab_b;
-    const float4 best = fold(0U, radius > 0 ? uint(2 * radius + 1) : 0U, 1U, float4(float2(metal::length_squared(residual)), float2(residual.x)), [&](const uint row, const float4 held) {
-        const int y = int(row) - radius;
-        const int reach = int(metal::fast::sqrt(float(radius * radius - y * y) + 0.5F));
-        return fold(0U, uint(2 * reach + 1), 1U, held, [&](const uint column, const float4 closest) {
-            const float2 shift(int(column) - reach, y);
-            const auto nearest = [&] {
-                const float4 forward = lab_a - compare_vector(b(shift), encoding);
-                const float4 reverse = compare_vector(a(shift), encoding) - lab_b;
-                const float2 distances(metal::length_squared(forward), metal::length_squared(reverse));
-                const bool2 nearer = distances < closest.xy;
-                return float4(metal::select(closest.xy, distances, nearer), metal::select(closest.zw, float2(forward.x, reverse.x), nearer));
-            };
-            return metal::any(shift != 0.0F) ? nearest() : closest;
-        });
-    });
-    const float tied = 0.5F * (best.z + best.w);
-    const float lightness = best.x > best.y ? best.z : best.y > best.x ? best.w : tied != 0.0F ? tied : residual.x;
-    return float2(metal::fast::sqrt(metal::max(best.x, best.y)), lightness);
+static inline auto oklab_premultiplied(const float4 pixel, const metal_display_encoding encoding) -> float4 {
+    return float4(rgb_to_oklab(display_decoded(unpremultiply(pixel).rgb, encoding)) * pixel.a, pixel.a);
 }

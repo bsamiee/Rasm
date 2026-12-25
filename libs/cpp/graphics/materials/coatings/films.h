@@ -14,9 +14,9 @@ typedef struct material_film {
     metal_colorant colorants MEANING("Substances dispersed in the film, a clear binder taking the rest")[material_film_colorants];
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Mean thickness once dry") USUAL(0.00002F, 0.002F);
     float leveling PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Wavelength of the relief that flow and surface tension smooth before the film sets") USUAL(0.0F, 0.02F);
-    float cling PARAMETER(parameter_unit_one, 0.01F, 1.0F, "Thickness left on the sharpest crest over the mean");
+    float cling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Thickness left on the sharpest crest over the mean");
     float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of thickness from place to place over the mean");
-    float reach PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance between thick and thin places");
+    float reach PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between thick and thin places");
     float batch PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of thickness from unit to unit over the mean");
     float drainage PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance from the edge of a unit over which the film drains thin");
     float gathering PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Extra thickness of the band that gathers inside that edge over the mean, heavier on the side a unit leaned to") USUAL(0.0F, 0.8F);

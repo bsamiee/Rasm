@@ -90,9 +90,10 @@ TEST_CASE_METHOD(shading::Probes, "A tabulated phase function interpolates its t
 }
 
 TEST_CASE_METHOD(shading::Probes, "Light entering a slab that absorbs nothing leaves through its two faces", "[gpu][shading][medium]") {
-    const auto slabs = std::views::cartesian_product(std::array{0.0F, 0.85F}, std::array{0.5F, 4.0F, 60.0F}, std::array{0.2F, 0.6F, 1.0F})
-                       | std::views::transform([](const auto& at) static { return shading_slab_input{std::get<0>(at), std::get<1>(at), std::get<2>(at)}; })
-                       | std::ranges::to<std::vector>();
+    const auto slabs = shading::crossed([](float asymmetry, float thickness, float cosine) static { return shading_slab_input{.asymmetry = asymmetry, .thickness = thickness, .cosine = cosine}; },
+        std::array{0.0F, 0.85F},
+        std::array{0.5F, 4.0F, 60.0F},
+        std::array{0.2F, 0.6F, 1.0F});
     const auto result = probe<std::array<float, 2>>("slab_probe", slabs.size(), slabs);
     std::ranges::for_each(std::views::zip(slabs, result), [](const auto& entry) static {
         const auto& [slab, faces] = entry;
@@ -103,22 +104,23 @@ TEST_CASE_METHOD(shading::Probes, "Light entering a slab that absorbs nothing le
 }
 
 TEST_CASE_METHOD(shading::Probes, "Marched transmittance, emission and mean depth match their closed forms at any sample count", "[gpu][shading][medium]") {
-    const auto segments = std::views::cartesian_product(std::array{1e-4F, 0.02F, 0.7F, 6.0F}, std::array{0.0F, 0.4F}, std::array{1U, 7U, 64U})
-                          | std::views::transform([](const auto& at) static { return shading_segment_input{std::get<0>(at), std::get<1>(at), 2.5F, std::get<2>(at)}; })
-                          | std::ranges::to<std::vector>();
+    const auto segments = shading::crossed([](float extinction, float slope, std::uint32_t samples) static { return shading_segment_input{.extinction = extinction, .slope = slope, .length = 2.5F, .samples = samples}; },
+        std::array{1e-4F, 0.02F, 0.7F, 6.0F},
+        std::array{0.0F, 0.4F},
+        std::array{1U, 7U, 64U});
     const auto result = probe<std::array<float, 4>>("march_probe", segments.size(), segments);
     std::ranges::for_each(std::views::zip(segments, result), [](const auto& entry) static {
         const auto& [segment, actual] = entry;
         CAPTURE(segment.extinction, segment.slope, segment.samples);
-        const double extinction = segment.extinction;
-        const double slope = segment.slope;
-        const double length = segment.length;
+        const auto extinction = double(segment.extinction);
+        const auto slope = double(segment.slope);
+        const auto length = double(segment.length);
         const double transmission = std::exp(-extinction * (length + (slope * length * length / 2)));
         CHECK_THAT(double(actual[0]), WithinRel(transmission, 1e-4) || WithinAbs(transmission, 1e-9));
         CHECK_THAT(double(actual[1]), WithinRel(3 * -std::expm1(-extinction * (length + (slope * length * length / 2))), 1e-3));
-        CHECK_THAT(double(actual[3]), WithinRel(slope == 0 ? extinction * length : extinction * -std::expm1(-slope * length) / slope, 1e-4));
+        CHECK_THAT(double(actual[3]), WithinRel(slope > 0 ? extinction * -std::expm1(-slope * length) / slope : extinction * length, 1e-4));
         const double thickness = extinction * length;
-        CHECK((slope != 0 || std::abs(double(actual[2]) - ((1 / extinction) - (length / std::expm1(thickness)))) < 5e-3 * length));
+        CHECK((slope > 0 || std::abs(double(actual[2]) - ((1 / extinction) - (length / std::expm1(thickness)))) < 5e-3 * length));
     });
 }
 

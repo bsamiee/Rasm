@@ -44,32 +44,29 @@ constexpr std::array metrics{
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-auto bake(benchmark::State& state, const Bakery& bakery, const Formed& formed, const std::expected<std::optional<Appearance>, std::string>& reference) -> void {
+auto bake(benchmark::State& state, const Formed& formed, const std::expected<std::optional<Appearance>, std::string>& reference) -> void {
     @autoreleasepool {
         const std::array chain{formed};
-        std::size_t peak{};
-        const auto timed = [&](const std::shared_ptr<material_program>& program) {
+        const auto timed = [&](const Bakery& bakery, const std::shared_ptr<material_program>& program) {
             return test::material::output(square).transform_error(described).and_then([&](id<MTLTexture> output) {
                 auto submit = [&] {
-                    return test::material::bake(*program, square, output).transform_error(described).transform([&] {
-                        const auto used = bakery.usage();
-                        peak = std::max<std::size_t>(peak, used.peak);
-                        return used.seconds;
-                    });
+                    const double before = bakery.usage().seconds;
+                    return test::material::bake(*program, square, output).transform_error(described).transform([&, before] { return bakery.usage().seconds - before; });
                 };
-                static_cast<void>(bakery.usage());
                 return settle(submit).and_then([&](double) { return measure_gpu(state, 1, submit); });
             });
         };
-        const auto look = [&](const Appearance& wanted) {
+        const auto look = [&](const Bakery& bakery, const Appearance& wanted) {
             return bakery.appearance(chain).transform_error(described).transform([&](const Appearance& made) {
                 state.counters["look_distance"] = benchmark::Counter{double(test::appearance::distance(test::appearance::differences(wanted, made)))};
                 state.counters["borrowed_channels"] = benchmark::Counter{std::fmax(0.0, std::fmax(double(made.roughness_from_color), double(made.height_from_color)))};
             });
         };
-        const auto measured = bakery.program(chain).transform_error(described).and_then(timed).and_then([&] {
-            state.counters["gpu_peak_bytes"] = benchmark::Counter{static_cast<double>(peak)};
-            return reference.and_then([&](const std::optional<Appearance>& held) { return held ? look(*held) : std::expected<void, std::string>{}; });
+        const auto measured = Bakery::open().transform_error(described).and_then([&](const Bakery& bakery) {
+            return bakery.program(chain).transform_error(described).and_then([&](const std::shared_ptr<material_program>& program) { return timed(bakery, program); }).and_then([&] {
+                state.counters["gpu_peak_bytes"] = benchmark::Counter{static_cast<double>(bakery.usage().peak)};
+                return reference.and_then([&](const std::optional<Appearance>& held) { return held ? look(bakery, *held) : std::expected<void, std::string>{}; });
+            });
         });
         verify_oracle(state, measured.has_value(), digest(std::string_view{formed.stage}), measured.error_or(""));
     }
@@ -103,7 +100,7 @@ auto register_benchmarks() -> void {
             std::ranges::for_each(presets, [&](const material_preset& preset) {
                 const auto name = std::format("{}/{}", stage.name, preset.name);
                 const auto reference = references.transform([&](const test::appearance::Reference_library& held) { return held.reference(name); });
-                benchmark::RegisterBenchmark(std::format("materials/bake/{}", name), bake, *opened, test::material::formed(stage, preset), reference)->UseManualTime()->Unit(benchmark::kMicrosecond);
+                benchmark::RegisterBenchmark(std::format("materials/bake/{}", name), bake, test::material::formed(stage, preset), reference)->UseManualTime()->Unit(benchmark::kMicrosecond);
             });
         });
     }

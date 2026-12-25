@@ -27,7 +27,7 @@ internal static class EffectKernels {
                     ink = surface.Working.Linear(surface.Print.Ink),
                     cross = style.Cross,
                     luminance = surface.Working.Luminance,
-                    dots = style.Dots,
+                    mark = style.Mark,
                     has_normals = surface.NormalMap.IsSome.Flag,
                     projection = new metal_print_projection {
                         sharpness = surface.Print.ProjectionSharpness,
@@ -53,15 +53,15 @@ internal static class EffectKernels {
                 }, [bands.Scalar, bands.LabelMask.IfNone(Clear)], taps: 7L, tables: [ramp]),
         };
 
-    private static Fin<(float First, float Second, Vector2 Cross, uint Dots, float MinimumAspect)> Styles(SurfacePrint style)
+    private static Fin<(float First, float Second, Vector2 Cross, metal_surface_mark_code Mark, float MinimumAspect)> Styles(SurfacePrint style)
         => style switch {
             SurfacePrint.Hatch {
                 Wobble: >= 0f and <= 0.45f, Width: >= 0f and <= 0.5f,
                 CrossThreshold: >= 0f and <= 1f, CrossSoftness: >= 0f and <= 1f,
             } hatch =>
-                (hatch.Wobble, hatch.CrossThreshold, new Vector2(hatch.Width, hatch.CrossSoftness), 0u, 0.25f),
+                (hatch.Wobble, hatch.CrossThreshold, new Vector2(hatch.Width, hatch.CrossSoftness), metal_surface_mark_code.hatch, 0.25f),
             SurfacePrint.Dots { Contrast: >= 0f and <= float.MaxValue, Radius: >= 0f and <= 0.707107f } dots =>
-                (dots.Contrast, dots.Radius, Vector2.Zero, 1u, 0.15f),
+                (dots.Contrast, dots.Radius, Vector2.Zero, metal_surface_mark_code.dots, 0.15f),
             SurfacePrint.Hatch or SurfacePrint.Dots => Fault.Of(ImagingReason.Range, style),
         };
 

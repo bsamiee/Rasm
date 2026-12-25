@@ -1,7 +1,9 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
+#include <magic_enum/magic_enum.hpp>
 
 #include <algorithm>
 #include <array>
@@ -12,7 +14,6 @@
 #include <limits>
 #include <map>
 #include <ranges>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -20,7 +21,6 @@
 #include "dispatch.hpp"
 
 extern "C" {
-#include "graphics/shading/gradient_noise.h"
 #include "graphics/shading/noise.h"
 #include "noise.metal"
 }
@@ -32,7 +32,6 @@ using Catch::Matchers::WithinAbs;
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr float inf = std::numeric_limits<float>::infinity();
-constexpr std::array<float, 4> noise_point{3.625F, -7.3125F, 12.1875F, -0.6875F};
 constexpr metal_octaves_parameters single_octave{.detail = 0, .roughness = 0.5F, .lacunarity = 2};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -86,38 +85,46 @@ constexpr auto noise_input =
                     .magic = {.depth = 1},
                     .wave = {.type = metal_wave_type_code_bands, .profile = metal_wave_profile_code_sine, .phase = 0, .detail_scale = 1}},
             .point = std::bit_cast<packed_float4>(point),
-            .field = 0x9E3779B9U
+            .field = 0x9E3779B9U,
+            .footprint = 0
         };
     };
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_METHOD(shading::Probes, "Gradient noise of every rank stays within its declared peak and slope along a line crossing many cells", "[gpu][shading][noise]") {
-    constexpr int steps = 4096;
-    constexpr float step = 0x1p-8F;
-    constexpr std::array direction{1.0F, 0.75F, 0.5F, 0.25F};
-    constexpr double steepest_fade = 15.0 / 8.0;
-    const std::array peaks{
-        metal_gradient_scale_one * metal_largest_slope_one,
-        metal_gradient_scale_two * metal_largest_slope_two,
-        metal_gradient_scale_three * metal_largest_slope_three,
-        metal_gradient_scale_four * metal_largest_slope_four
-    };
+TEST_CASE_METHOD(shading::Probes, "Scale and drift move every pattern, and a pixel wider than its cells sees its mean", "[gpu][shading][noise]") {
+    const auto basis = GENERATE(from_range(magic_enum::enum_values<metal_noise_basis_code>()));
     const auto rank = GENERATE(1, 2, 3, 4);
-    CAPTURE(rank);
-    const auto inputs = std::views::indices(steps) | std::views::transform([rank, &direction](int at) {
-        std::array<float, 4> point{};
-        std::ranges::transform(noise_point, direction, point.begin(), [distance = float(at) * step](float origin, float toward) { return origin + distance * toward; });
-        return noise_input(rank, metal_noise_basis_code_perlin, single_octave, {.fractal = metal_fractal_code_fbm, .offset = 0, .gain = 0}, {}, point);
-    }) | std::ranges::to<std::vector>();
-    const auto levels = probe<float>("noise_probe", inputs.size(), inputs) | std::views::transform([](float value) static { return (2.0 * double(value)) - 1.0; }) | std::ranges::to<std::vector>();
-    const auto peak = double(peaks[std::size_t(rank) - 1U]);
-    const double travel = double(step) * std::ranges::fold_left(direction | std::views::take(rank), 0.0, std::plus{});
-    const auto [lowest, highest] = std::ranges::minmax(levels);
-    const double widest = std::ranges::max(levels | std::views::pairwise_transform([](double from, double to) static { return std::abs(to - from); }));
-    CHECK(std::max(-lowest, highest) <= peak + 1e-6);
-    CHECK(widest <= (peak * (1.0 + (2.0 * steepest_fade)) * travel) + 1e-6);
-    CHECK(highest - lowest >= peak / 8.0);
+    CAPTURE(basis, rank);
+    constexpr std::size_t count = 2048;
+    const auto placed = [=](std::size_t at) {
+        const auto coordinate = [at](std::size_t step) { return static_cast<float>(static_cast<double>((at * step) % 1'048'576U) / 256.0) - 2048.0F; };
+        return std::array{coordinate(7'919), coordinate(5'003), coordinate(3'001), coordinate(1'009)};
+    };
+    const auto sampled = [&](float scale, float drift, float footprint) {
+        const auto inputs = std::views::indices(count) | std::views::transform([&](std::size_t at) {
+            const auto [x, y, z, w] = placed(at);
+            auto input = noise_input(rank, basis, single_octave, {}, {.feature = metal_voronoi_feature_code_f1, .exponent = 2, .randomness = 1, .smoothness = 0}, {(x * scale) + drift, (y * scale) - drift, z * scale, w});
+            input.source.scale_x = input.source.scale_y = scale;
+            input.source.drift_x = drift;
+            input.source.drift_y = -drift;
+            input.source.magic.depth = 0;
+            input.footprint = footprint;
+            return input;
+        }) | std::ranges::to<std::vector>();
+        return probe<float>("noise_probe", inputs.size(), inputs);
+    };
+    const auto moments = [](const std::vector<float>& values) static {
+        const auto mean = std::ranges::fold_left(values, 0.0, std::plus{}) / static_cast<double>(count);
+        return std::pair{mean, std::sqrt(std::ranges::fold_left(values | std::views::transform([mean](float value) { return std::pow(double(value) - mean, 2); }), 0.0, std::plus{}) / static_cast<double>(count))};
+    };
+    const auto still = sampled(1, 0, 0);
+    CHECK_THAT(sampled(2, 4, 0), Catch::Matchers::RangeEquals(still, test::Tolerance{1e-5}));
+    const auto [mean, deviation] = moments(still);
+    const auto [seen, left] = moments(sampled(1, 0, 64));
+    REQUIRE(deviation > 0.01);
+    CHECK(left < 0.2 * deviation);
+    CHECK_THAT(seen, WithinAbs(mean, 0.2 * deviation));
 }
 
 TEST_CASE_METHOD(shading::Probes, "One octave of each terrain is its closed form in the noise beneath it", "[gpu][shading][noise]") {
@@ -127,11 +134,10 @@ TEST_CASE_METHOD(shading::Probes, "One octave of each terrain is its closed form
         {metal_fractal_code_ridged_multifractal, 1.0F, [](double level, double lift) static { return (lift - std::abs(level)) * (lift - std::abs(level)); }}}));
     CAPTURE(kind, offset);
     const auto sampled = [this](metal_perlin_parameters law) {
-        const auto inputs = std::views::cartesian_product(std::views::iota(1, 5), std::views::iota(-4, 5)) | std::views::transform([=](const auto& pair) {
-            const auto [rank, step] = pair;
+        const auto inputs = shading::crossed([=](int rank, int step) {
             const auto at = float(step);
             return noise_input(rank, metal_noise_basis_code_perlin, single_octave, law, {}, {(0.37F * at) + 0.11F, (-0.53F * at) + 0.29F, (0.71F * at) - 0.43F, (0.19F * at) + 0.61F});
-        }) | std::ranges::to<std::vector>();
+        }, std::views::iota(1, 5), std::views::iota(-4, 5));
         return probe<float>("noise_probe", inputs.size(), inputs);
     };
     const auto levels = sampled({.fractal = metal_fractal_code_fbm, .offset = 0, .gain = 0});
@@ -140,25 +146,13 @@ TEST_CASE_METHOD(shading::Probes, "One octave of each terrain is its closed form
 }
 
 TEST_CASE_METHOD(shading::Probes, "Patterns report the slope, mean and variance a pixel holds, and repeat over their period", "[gpu][shading][noise]") {
-    constexpr std::array patterns{
-        shading_pattern_case_gradient,
-        shading_pattern_case_gradient_volume,
-        shading_pattern_case_octaves,
-        shading_pattern_case_eroded,
-        shading_pattern_case_ridged,
-        shading_pattern_case_wavelets,
-        shading_pattern_case_phasor,
-        shading_pattern_case_threshold,
-        shading_pattern_case_distance,
-        shading_pattern_case_border,
-        shading_pattern_case_triangular_border
-    };
+    constexpr auto patterns = magic_enum::enum_values<shading_pattern_case>();
     constexpr float step = 0x1p-8F;
     constexpr int period = 7;
     const auto pixel = GENERATE(std::array{0.25F, 0.0F, 0.0F, 0.25F}, std::array{0.9F, 0.3F, -0.05F, 0.15F}, std::array{4.0F, 0.0F, 0.0F, 4.0F});
     CAPTURE(pixel);
     const auto points = std::views::indices(4096U) | std::views::transform([](unsigned index) static { return std::array{(float(index % 64U) * 0.79F) - 25.0F, (float(index / 64U) * 0.83F) - 26.0F}; }) | std::ranges::to<std::vector>();
-    const auto samples = probe<shading_pattern_sample, patterns>("pattern_probe", points.size(), points, pixel, step, period);
+    const auto samples = probe<shading_pattern_sample, patterns>("pattern_probe", points.size(), points, pixel, std::array{step}, std::array{period});
     const auto examined = [&]<shading_pattern_case Pattern> {
         CAPTURE(Pattern);
         const auto values = samples.template values<Pattern>();
@@ -184,14 +178,14 @@ TEST_CASE_METHOD(shading::Probes, "Patterns report the slope, mean and variance 
 TEST_CASE_METHOD(shading::Probes, "Cells keep one site per identity, unchanged by whole periods", "[gpu][shading][noise]") {
     constexpr int period = 11;
     const auto points = std::views::indices(4096U) | std::views::transform([](unsigned index) static { return std::array{float(index % 64U) * 0.161F, float(index / 64U) * 0.157F}; }) | std::ranges::to<std::vector>();
-    const auto cells = probe<shading_cell_sample>("cell_probe", points.size(), points, period);
-    std::map<std::uint32_t, packed_float2> sites;
+    const auto cells = probe<shading_cell_sample>("cell_probe", points.size(), points, std::array{period});
+    std::map<std::uint32_t, std::array<float, 2>> sites;
     std::ranges::for_each(cells, [&](const auto& cell) {
         CAPTURE(cell.identity);
         CHECK(cell.identity == cell.shifted);
-        const auto& site = sites.try_emplace(cell.identity, cell.site).first->second;
+        const auto& [x, y] = sites.try_emplace(cell.identity, std::array{cell.site.x, cell.site.y}).first->second;
         const auto apart = [](float first, float second) static { return std::abs(std::remainder(double(first) - double(second), double(period))); };
-        CHECK(std::max(apart(site.x, cell.site.x), apart(site.y, cell.site.y)) <= 1e-4);
+        CHECK(std::max(apart(x, cell.site.x), apart(y, cell.site.y)) <= 1e-4);
     });
     CHECK(sites.size() >= 100U);
 }
@@ -201,16 +195,11 @@ TEST_CASE_METHOD(shading::Probes, "Unjittered Voronoi distances and cell radii f
     constexpr std::array boundaries{metal_voronoi_feature_code_distance_to_edge, metal_voronoi_feature_code_n_sphere_radius};
     constexpr std::array powers{0.5F, 1.0F, 2.0F, 3.0F, inf};
     constexpr std::array ranks{2, 3, 4};
-    constexpr auto stride = features.size() * powers.size();
-    const auto cells = std::views::indices(ranks.size() * stride)
-                       | std::views::transform([&](std::size_t index) { return std::tuple{ranks[index / stride], features[index / powers.size() % features.size()], powers[index % powers.size()]}; });
-    const auto edges = std::views::indices(ranks.size() * boundaries.size())
-                       | std::views::transform([&](std::size_t index) { return std::tuple{ranks[index / boundaries.size()], boundaries[index % boundaries.size()], 2.0F}; });
-    const auto inputs = std::views::concat(cells, edges) | std::views::transform([](const auto& row) static {
-        const auto [rank, feature, exponent] = row;
+    const auto lattice = [](int rank, metal_voronoi_feature_code feature, float exponent) static {
         return noise_input(
             rank, metal_noise_basis_code_voronoi, single_octave, {}, {.feature = feature, .exponent = exponent, .randomness = 0, .smoothness = 0}, {-2.6875F, 5.1875F, 0.40625F, -0.0625F});
-    }) | std::ranges::to<std::vector>();
+    };
+    const auto inputs = std::views::concat(shading::crossed(lattice, ranks, features, powers), shading::crossed(lattice, ranks, boundaries, std::array{2.0F})) | std::ranges::to<std::vector>();
     const auto result = probe<float>("noise_probe", inputs.size(), inputs);
     std::ranges::for_each(std::views::zip(inputs, result), [](const auto& entry) static {
         const auto [input, actual] = entry;

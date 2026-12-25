@@ -26,7 +26,7 @@
 
     <ItemGroup Label="Native Library">
         <NativeLibrary Include="$(_NativeLibrary)" />
-        <InterfaceHeader Include="$(NativeIncludeRoot)graphics/effects/simulation/simulation.h" />
+        <InterfaceHeader Include="$(NativeIncludeRoot)graphics/effects/simulation/*.h" />
         <BindingHeader
             Include="$(NativeIncludeRoot)graphics/scheduling/pace.h;$(NativeIncludeRoot)graphics/effects/environment/fire.h;$(NativeIncludeRoot)graphics/effects/simulation/*.h"
             LibraryPath="$(_NativeLibrary)" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Using="Rasm.Imaging.Shading" />

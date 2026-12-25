@@ -51,7 +51,7 @@ struct WindowHUDSurfacesTests {
         let state = RadialState(origin: CGPoint(x: 500, y: 500), slotCount: 8, currentSlot: 2, ringIndex: 1, maxVisitedRing: 2)
         let uniforms = state.uniforms(metrics: .standard, selected: true, configuration: clamped, viewport: viewport, context: EffectContext(time: 86_400.375), entry: 1)
         expectNoDifference(uniforms.time, 0.375)
-        expectNoDifference(uniforms.flags.contains(.hasSelection), true)
+        expectNoDifference(uniforms.frame.flags.contains(.hasSelection), true)
         expectNoDifference(uniforms.outerRadius, Float(RadialMetrics.standard.outerRadius))
         expectNoDifference(uniforms.innerRadius, uniforms.outerRadius - Float(clamped.thickness))
         expectNoDifference(uniforms.commitRadius, Float(RadialMetrics.standard.commitRadius))
@@ -83,13 +83,16 @@ struct WindowHUDSurfacesTests {
         expectNoDifference(surfaces.map(\.1), [CGRect(x: 1_688, y: 108, width: 232, height: 904), CGRect(x: 1_920, y: 108, width: 412, height: 792)])
     }
 
-    @Test func focusBorderStrategyAlignmentAndFunctionConstants() {
+    @Test func focusBorderAlignmentLooksAndProxyFunctionConstants() {
         expectNoDifference(FocusBorderConfiguration(alignment: .inside, thickness: 4).margin, 0)
         expectNoDifference(FocusBorderConfiguration(alignment: .center, thickness: 4).margin, 2)
         expectNoDifference(FocusBorderConfiguration(alignment: .outside, thickness: 4, glowRadius: 6).margin, 22)
-        expectNoDifference(
-            HUDShaderPass.focusBorder(style: .magneticSnap, glowEnabled: true).functionConstants, FunctionConstants([0: .uint32(ShaderBorderStyle.magneticSnap.rawValue), 1: .bool(true)]))
-        expectNoDifference(HUDShaderPass.focusBorder(style: nil, glowEnabled: nil).functionConstants, [:])
+        FocusBorderStyle.allCases.forEach { style in
+            let look = FocusBorderConfiguration(style: style).look
+            #expect(look.rise + look.hold + look.fall <= 1)
+        }
+        expectNoDifference(HUDShaderPass.windowProxy(mode: .genie, textured: false).functionConstants, FunctionConstants([0: .uint32(ShaderWindowProxyMode.genie.rawValue), 1: .bool(false)]))
+        expectNoDifference(HUDShaderPass.focusBorder.functionConstants, [:])
     }
 
     @Test func proxyAnimatorProducesZeroTailAndValidTransformsAcrossModes() {

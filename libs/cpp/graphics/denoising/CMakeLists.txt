@@ -28,7 +28,7 @@ cmake_path(RELATIVE_PATH oidn_rpath BASE_DIRECTORY "${CMAKE_INSTALL_FULL_LIBDIR}
 add_library(${PROJECT_NAME} SHARED denoiser.mm illumination.mm metalfx.mm)
 target_sources(
     ${PROJECT_NAME}
-    PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES denoiser.h
+    PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES denoiser.h temporal.hpp
     INTERFACE FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap Denoising.apinotes
     PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES errors.hpp
 )

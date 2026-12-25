@@ -1,6 +1,9 @@
 #pragma once
 
+#include <simd/simd.h>
+
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <span>
 #include <variant>
@@ -74,25 +77,18 @@ private:
 
     struct Frame;
 
-    static constexpr auto frames = 3UZ;
-
-    Machine(std::unique_ptr<Pipelines> pipelines, id<MTL4ArgumentTable> table, std::array<std::shared_ptr<Frame>, frames> ring)
-        : pipelines_{std::move(pipelines)}, table_{table}, ring_{std::move(ring)} {}
+    explicit Machine(std::unique_ptr<Pipelines> pipelines)
+        : pipelines_{std::move(pipelines)} {}
 
     std::unique_ptr<Pipelines> pipelines_;
-    id<MTL4ArgumentTable> table_;
-    std::array<std::shared_ptr<Frame>, frames> ring_;
-    std::bitset<buffer_slots> bound_buffers_{};
-    std::size_t bound_textures_{};
+    std::array<std::shared_ptr<Frame>, 2> frames_{};
     std::size_t begun_{};
     std::size_t landed_{};
-    dispatch_time_t rested_{DISPATCH_TIME_NOW};
-    dispatch_semaphore_t resting_{dispatch_semaphore_create(0)};
+    dispatch_semaphore_t turn_{dispatch_semaphore_create(1)};
+    std::chrono::steady_clock::time_point rested_{};
     Cost moving_{};
-    Usage usage_{};
     bool endless_{};
-    std::timed_mutex turn_{};
-    std::timed_mutex recording_{};
+    Usage usage_{};
     mutable std::mutex counting_{};
 };
 
@@ -113,49 +109,24 @@ public:
     auto finish() -> Outcome<>;
 
 private:
-    struct Region {
-        std::array<std::size_t, 3> origin;
-        std::array<std::size_t, 3> extent;
-    };
-
-    struct Memory {
-        id<MTLAllocation> owner;
-        id<MTLAllocation> resource;
-        std::size_t begin;
-        std::size_t end;
-        bool written;
-    };
-
-    static auto memory(const Access& access) -> Memory;
-
-    auto divided(const Pass& pass, Pipeline& pipeline, MTLSize group, const Region& region) -> Outcome<>;
+    auto divided(const Pass& pass, Pipeline& pipeline, simd_ulong3 group, simd_ulong3 origin, simd_ulong3 extent) -> Outcome<>;
     auto placed(Cost& cost, double work, std::invocable auto encode) -> Outcome<>;
-    auto alone(const auto& work, std::invocable auto encode) -> Outcome<>;
     auto moved(std::size_t bytes, const Command& command) -> Outcome<>;
-
-    auto encode(const Pass& pass, Pipeline& pipeline, MTLSize group, const Region& region) -> Outcome<>;
-    auto bind(const Pass& pass, Pipeline& pipeline) -> Outcome<>;
-    auto order(std::span<const Access> touched) -> void;
-    auto store(std::span<const std::byte> held) -> Outcome<MTLGPUAddress>;
+    auto alone(const auto& work, std::invocable auto encode) -> Outcome<>;
 
     auto claim() -> Outcome<>;
     auto begin() -> Outcome<>;
-    auto enter() -> Outcome<>;
-    auto leave() -> void;
     auto submit(bool settled = false) -> Outcome<>;
     auto release(std::size_t remaining) -> Outcome<>;
     auto settle(std::size_t remaining) -> Outcome<>;
     auto land(Machine::Frame& frame) -> void;
 
     Machine& machine_;
-    std::unique_lock<std::timed_mutex> recording_;
     id<MTL4CommandQueue> queue_;
     scheduling_pace pace_;
     std::shared_ptr<Outcome<>> fate_{std::make_shared<Outcome<>>()};
     std::shared_ptr<Machine::Frame> frame_{};
-    id<MTL4ComputeCommandEncoder> _Nullable encoder_{};
-    std::vector<Memory> touched_{};
-    const Pass* _Nullable bound_{};
+    bool claimed_{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

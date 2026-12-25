@@ -5,8 +5,10 @@ from enum import IntEnum
 from functools import cached_property, partial, reduce
 from itertools import chain, groupby
 from keyword import iskeyword
+from operator import getitem, or_
 from pathlib import Path
 import re
+from types import GenericAlias
 from typing import Annotated, Self
 
 from expression.extra.result import catch
@@ -95,12 +97,13 @@ class Choice(msgspec.Struct, frozen=True):
 
 
 class Control(msgspec.Struct, frozen=True, kw_only=True):
-    """One value a stage reads, with its unit in the Unified Code for Units of Measure."""
+    """One value a stage reads, with its unit in the Unified Code for Units of Measure, a color in linear Rec.709."""
 
     path: str
     scalar: str
     lanes: int
     code: str
+    color: bool
     meaning: str = ""
     cases: tuple[Choice, ...] = ()
     least: float | None = None
@@ -118,9 +121,11 @@ class Control(msgspec.Struct, frozen=True, kw_only=True):
         """Type of the control: a named choice, or a bounded value or tuple of them, either of which a field may replace."""
         number = type(self.number(0))
         least, most = (None if bound is None else reach(0, self.number(bound)) for reach, bound in ((min, self.least), (max, self.most)))
-        kind = IntEnum("".join(map(str.capitalize, words(self.path))), [(case.name, case.value) for case in self.cases]) if self.cases else Annotated[number, msgspec.Meta(ge=least, le=most)]
-        described = msgspec.Meta(description=self.meaning, extra={"unit": self.code, "usual": (self.usual_least, self.usual_most)})
-        return Annotated[(kind if self.lanes == 1 else tuple[(kind,) * self.lanes]) | Varying, described]
+        named = (
+            IntEnum("".join(map(str.capitalize, words(self.path))), [(case.name, case.value) for case in self.cases]) if self.cases else getitem(Annotated, (number, msgspec.Meta(ge=least, le=most)))
+        )
+        described = msgspec.Meta(description=self.meaning, extra={"unit": self.code, "color": self.color, "usual": (self.usual_least, self.usual_most)})
+        return getitem(Annotated, (or_(named if self.lanes == 1 else GenericAlias(tuple, (named,) * self.lanes), Varying), described))
 
     def number(self, value: float, /) -> float:
         """Returns the shortest number the shader's scalar type stores as it stores `value`, so 1.1 for the nearest single."""
@@ -147,27 +152,40 @@ class Preset(msgspec.Struct, frozen=True):
     values: Mapping[str, tuple[int | float, ...]]
 
 
-class Stage(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
-    """One process that forms or changes a surface, or joins two."""
+class Member(msgspec.Struct, frozen=True):
+    """Path inside a record where another part lies, `part` naming it in the listing."""
+
+    path: str
+    part: str
+
+
+class Part(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
+    """A record that stages share, such as a bond or a joint, with settings of its own to put in a stage's record."""
 
     name: str
-    surfaces: int
+    parts: tuple[Member, ...]
     controls: tuple[Control, ...] = msgspec.field(name="parameters")
     settings: tuple[Preset, ...] = msgspec.field(name="presets")
 
     @cached_property
     def record(self) -> type[msgspec.Struct]:
-        """Frozen record of the controls, nested as the shader nests them, each field typed with its limits, unit and meaning and 0 where left out."""
+        """Frozen record of the controls, nested as the shader nests them, each field typed with its limits, unit and meaning and 0 where left out.
+
+        The library refuses a 0 below a control's lower limit, so records start from a preset where one exists.
+        """
+
+        def nested(name: str, fields: Mapping[str | int, tuple[object, object]], /) -> type[msgspec.Struct]:
+            title = "".join(map(str.capitalize, words(name)))
+            return msgspec.defstruct(title, [(str(field), *held) for field, held in fields.items()], frozen=True, kw_only=True, forbid_unknown_fields=True, module=__name__)
 
         def typed(name: str, fields: Mapping[str | int, tuple[object, object]], /) -> tuple[object, object]:
             if 0 in fields:
                 kinds, zeros = zip(*fields.values(), strict=True)
-                return tuple[kinds], zeros
-            title = "".join(map(str.capitalize, words(name)))
-            made = msgspec.defstruct(title, [(str(field), *held) for field, held in fields.items()], frozen=True, kw_only=True, forbid_unknown_fields=True, module=__name__)
+                return GenericAlias(tuple, kinds), zeros
+            made = nested(name, fields)
             return made, made()
 
-        return _folded(((control.steps, (control.annotation, control.stated((0,) * control.lanes))) for control in self.controls), typed, self.name)[0]
+        return nested(self.name, _folded(((control.steps, (control.annotation, control.stated((0,) * control.lanes))) for control in self.controls), typed))
 
     @cached_property
     def presets(self) -> Mapping[str, msgspec.Struct]:
@@ -180,6 +198,14 @@ class Stage(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             preset.name: msgspec.convert(_folded(((control.steps, control.stated(preset.values.get(control.path, (0,) * control.lanes))) for control in self.controls), joined), self.record)
             for preset in self.settings
         }
+
+
+class Stage(Part, frozen=True, kw_only=True, eq=False, dict=True):
+    """One process that forms or changes a surface, or joins two, and the meters across which a picture shows it."""
+
+    surfaces: int
+    role: str
+    width: float
 
 
 # --- [PROPERTIES]
@@ -233,6 +259,7 @@ class Listing(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     """Everything a shader library offers."""
 
     formations: tuple[Stage, ...] = msgspec.field(name="stages")
+    components: tuple[Part, ...] = msgspec.field(name="parts")
     properties: tuple[Channel, ...] = msgspec.field(name="channels")
     interface: Interface = Interface(digest="0", records={}, cases={})
 
@@ -241,7 +268,8 @@ class Listing(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         """Decodes the listing of a shader library and those of libraries whose stages join it."""
 
         def merged(listings: tuple[Self, ...], /) -> Self:
-            return msgspec.structs.replace(listings[0], formations=tuple(chain.from_iterable(listing.formations for listing in listings)))
+            formations, components = (tuple(chain.from_iterable(rows)) for rows in zip(*((listing.formations, listing.components) for listing in listings), strict=True))
+            return msgspec.structs.replace(listings[0], formations=formations, components=components)
 
         def decoded(path: Path, /) -> Outcome[Self]:
             return catch(Path.read_bytes, exception=OSError)(path).bind(catch(msgspec.json.Decoder(cls).decode, exception=msgspec.DecodeError)).map_error(partial(Fault.of, Reason.UNREADABLE, path))
@@ -252,6 +280,11 @@ class Listing(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     def stages(self) -> Mapping[str, Stage]:
         """Stages by name."""
         return {stage.name: stage for stage in self.formations}
+
+    @cached_property
+    def parts(self) -> Mapping[str, Part]:
+        """Every record a stage may hold by name, stages that lie in others included."""
+        return {part.name: part for part in (*self.components, *self.formations)}
 
     @cached_property
     def channels(self) -> Mapping[str, Channel]:
@@ -271,12 +304,12 @@ class Listing(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _folded[T](rows: Iterable[tuple[tuple[str | int, ...], T]], join: Callable[[str, Mapping[str | int, T]], T], name: str = "", /) -> T:
-    """Joins rows that lie at paths into one nested value, innermost first."""
+def _folded[T](rows: Iterable[tuple[tuple[str | int, ...], T]], join: Callable[[str, Mapping[str | int, T]], T], name: str = "", /) -> Mapping[str | int, T]:
+    """Groups rows by the first step of their paths, joining what lies deeper into one value, innermost first."""
     groups = {step: tuple((steps[1:], leaf) for steps, leaf in held) for step, held in groupby(rows, key=lambda row: row[0][0])}
-    return join(name, {step: held[0][1] if not held[0][0] else _folded(held, join, step if isinstance(step, str) else name) for step, held in groups.items()})
+    return {step: join(within, _folded(held, join, within)) if held[0][0] else held[0][1] for step, held in groups.items() for within in (step if isinstance(step, str) else name,)}
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Cavity", "Channel", "Control", "Curvature", "Image", "Listing", "Noise", "Plane", "Property", "Stage", "Varying"]
+__all__ = ["Cavity", "Channel", "Control", "Curvature", "Image", "Listing", "Noise", "Part", "Plane", "Property", "Stage", "Varying"]

@@ -22,7 +22,6 @@ using namespace shading;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr constant uint texel_rows = sizeof(material_texel) / sizeof(float4);
 constexpr constant uint shaded_rows = __builtin_offsetof(material_texel, pores) / sizeof(float4);
 constexpr constant uint opacity_row = material_property_opacity / 4U;
 constexpr constant uint opacity_lane = material_property_opacity % 4U;
@@ -117,13 +116,13 @@ struct Flight {
 
 auto row_at(const device material_part& part, const float2 place, const uint row) -> float4 {
     constexpr metal::sampler tiled(metal::filter::linear, metal::address::repeat);
-    const uint slice = metal::popcount(part.varying & ((1U << row) - 1U));
+    const uint slice = material_row_slice(part.varying, row);
     return (part.varying >> row & 1U) != 0U ? part.rows.sample(tiled, place / float2(part.extent), slice, metal::level(0.0F)) : reinterpret_cast<const device float4*>(&part.uniform_texel)[row];
 }
 
 template <uint... Row>
 auto texel_at(const device material_part& part, const float2 place, metal::integer_sequence<uint, Row...>) -> material_texel {
-    const metal::array<float4, texel_rows> rows{{row_at(part, place, Row)...}};
+    const metal::array<float4, material_texel_rows> rows{{row_at(part, place, Row)...}};
     return reinterpret_cast<const thread material_texel&>(rows);
 }
 
@@ -209,7 +208,7 @@ struct Lit_surface {
 
     [[gnu::noinline]] auto scattered(const float3 light) const thread -> Scattered { return response.evaluate(light); }
 
-    [[gnu::noinline]] auto drawn(const float3 random) const thread -> Drawn { return response.drawn(random); }
+    [[gnu::noinline]] auto drawn(const float3 random) const thread -> Sampled { return response.drawn(random); }
 };
 
 auto matte() -> metal_surface_properties { return with<&metal_surface_properties::specular>(dielectric_surface(float3(1.0F), 1.0F), float4(0.0F)); }
@@ -358,7 +357,7 @@ struct Scene {
         const float3 emitted = safe_div(lit.response.emitted(), float3(view->shot.white_luminance));
         const Path shone = limited(path, illuminated(lit, at, placed, leaving.w) + emitted);
 
-        const Drawn drawn = lit.drawn(leaving.xyz);
+        const Sampled drawn = lit.drawn(leaving.xyz);
         const Sampled next = lit.response.weighed(drawn, drawn.enters ? Scattered{float3(0.0F), 0.0F} : lit.scattered(drawn.direction));
         const bool outside = metal::dot(next.direction, at.outward) > 0.0F;
         const bool straight = at.pane() && !outside;
@@ -515,10 +514,9 @@ OPENING auto material_shadow_pane(const uint geometry [[geometry_id]],
     device material_survey& survey [[buffer(0)]],
     constant uint& first [[buffer(1)]]) {
     const uint2 pixel = grid_position();
-    const Steps<texel_rows> steps(metal::min(rows.get_array_size(), metal::subsat(texel_rows, first)));
+    const Steps<material_texel_rows> steps(metal::min(rows.get_array_size(), metal::subsat(uint(material_texel_rows), first)));
     const auto differs = [&](const uint slice, const uint held) { return held | uint(metal::any(rows.read(pixel, slice) != rows.read(uint2(0U), slice))) << (first + slice); };
     const uint differing = metal::simd_or(fold(steps, 0U, differs));
     differing != 0U && metal::simd_is_first() ? void(metal::atomic_fetch_or_explicit(reinterpret_cast<device metal::atomic_uint*>(&survey.varying), differing, metal::memory_order_relaxed)) : void();
-    const Steps<texel_rows> kept(metal::all(pixel == 0U) ? steps.count : 0U);
-    each(kept, [&](const uint slice) { reinterpret_cast<device float4*>(&survey.texel)[first + slice] = rows.read(pixel, slice); });
+    each(Steps<material_texel_rows>(metal::all(pixel == 0U) ? steps.count : 0U), [&](const uint slice) { reinterpret_cast<device float4*>(&survey.texel)[first + slice] = rows.read(pixel, slice); });
 }

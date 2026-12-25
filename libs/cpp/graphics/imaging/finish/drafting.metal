@@ -14,7 +14,7 @@
     const uint2 p = grid_position();
     const auto light = [&] { return metal::dot(unpremultiply_translucent(shade.read(p)).rgb, float3(settings.luminance)); };
     output.write(shading::surface_print<metal_hatch_filter_code_area>(
-                     positions, normals, p, light, settings.has_normals != 0U, settings.mark(), settings.style, settings.cross, settings.paper, settings.ink, settings.projection),
+                     positions, normals, p, light, settings.has_normals != 0U, settings.mark, settings.style, settings.cross, settings.paper, settings.ink, settings.projection),
         p);
 }
 

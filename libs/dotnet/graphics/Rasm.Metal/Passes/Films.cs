@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using MetalPerformanceShaders;
+using Rasm.Imaging;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
@@ -14,6 +15,9 @@ namespace Rasm.Metal.Passes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Films {
+    private const int MostMarks = 12;
+    private const long MarksPerCell = 64L;
+
     // --- [RECORDS]
 
     internal static Work Table(ProceduralField.FilmTable table)
@@ -26,6 +30,10 @@ internal static class Films {
                 format = new Film_format { pixel = (float)grain.Pixel.Micrometers, stage = film_stage_code.camera }, origin = grain.Origin.Parameters(), seed = grain.Seed.Parameters(), amount = grain.Amount,
             },
         });
+
+    internal static Fin<long> Worn(FilmWear wear)
+        => Fault.Unless(wear.Marks.Count <= MostMarks, ImagingReason.Range, wear.Marks.Count)
+            .Map(_ => long.Max(1L, 2L * 3L * 3L * MarksPerCell * wear.Marks.Count));
 
     internal static Parameters Damaged(PositionalOperation.PictureDamage damage)
         => Marked(new Picture_damage {
@@ -84,8 +92,8 @@ internal static class Films {
         private Seq<Func<MPSImage, MPSImage, IO<Unit>>> Stage(film_stage_code stage, Vector3 grain, Option<FilmWear> wear)
             => Seq<Func<MPSImage, MPSImage, IO<Unit>>>((light, dyes) => Developed(light, dyes, stage))
                 + (grain == Vector3.Zero ? [] : Seq<Func<MPSImage, MPSImage, IO<Unit>>>((dyes, grained) => Grained(dyes, grained, grain, stage)))
-                + wear.ToSeq().Map<Func<MPSImage, MPSImage, IO<Unit>>>(held => (dyes, worn) => Run(
-                    Marked(Damage(held, Film.Frame, Film.Extent, Film.Origin, stage), held, Film.Frame, stage).Called("film_damage", 8L * int.Max(held.Marks.Count, 1)), worn, dyes));
+                + wear.ToSeq().Map<Func<MPSImage, MPSImage, IO<Unit>>>(held => (dyes, worn) => IO.lift(Worn(held)).Bind(units => Run(
+                    Marked(Damage(held, Film.Frame, Film.Extent, Film.Origin, stage), held, Film.Frame, stage).Called("film_damage", units), worn, dyes)));
 
         private IO<Unit> Developed(MPSImage light, MPSImage dyes, film_stage_code stage)
             => (from soft in Target.Scratch

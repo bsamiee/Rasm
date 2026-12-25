@@ -249,10 +249,9 @@ static inline auto scatter_margin(const metal_scatter_parameters scatter) -> flo
     const float cell = scatter.spacing * metal::fast::exp2(depth) * scale;
     const int layer = as_type<int>(uint(level) - wrap_hash_cell<uint>(metal::floor(zoom)) + (uint(behind) << 16U));
     const float2 shift = scatter.separation < scatter.spacing ? unit_draws(int4(layer, 0, 0, 0), branch(seeded(scatter.seed), 0U)).xy : float2(0.0F);
-    const Noise_point travel = Noise_point(float2(scatter.travel)) * (metal::fast::exp2(scatter.parallax * depth) * scale / cell);
-    const Lattice_point point = lattice_translated(lattice_split(travel), float4(-shift, 0.0F, 0.0F));
+    const Lattice<2> point = lattice_at(float2(scatter.travel), metal::fast::exp2(scatter.parallax * depth) * scale / cell).shifted(-shift);
     const float share = level < 0 ? phase : level + 1 == strata + start ? 1.0F - phase : 1.0F;
-    return Scatter_lattice{point.local.xy * cell, point.cell.xy, cell, depth, share, layer, scale, scale * scatter_margin(scatter), cell};
+    return Scatter_lattice{point.local * cell, point.cell, cell, depth, share, layer, scale, scale * scatter_margin(scatter), cell};
 }
 
 [[gnu::always_inline]] static inline auto scatter_attribute_bound(const Scatter_population drawn, const Scatter_lattice lattice) -> float2 {
@@ -356,7 +355,7 @@ template <typename Read>
 }
 
 [[gnu::noinline]] static inline auto wander_offset(const float time, const float rate, const uint key) -> float2 {
-    const Noise_point phase = Noise_point(time) * rate;
+    const auto phase = lattice_at(time, rate);
     return metal::clamp(float2(gradient_noise(phase, key), gradient_noise(phase, ~key)), -M_SQRT1_2_F, M_SQRT1_2_F);
 }
 
@@ -669,7 +668,7 @@ static inline auto soft_disc_share(const float softness) -> float {
     return 1.0F - softness * (1.0F - smoothstep_square * softness);
 }
 
-static inline auto disc_coverage(const float radius, const float2 offset, const float softness, const float2 footprint) -> float {
+static inline auto soft_disc_coverage(const float radius, const float2 offset, const float softness, const float2 footprint) -> float {
     const float width = softness * radius;
     const float resolved = metal::saturate(width / metal::max(footprint.x, footprint.y) - 1.0F);
     const float distance = metal::length(offset);
@@ -684,7 +683,7 @@ static inline auto disc_coverage(const float radius, const float2 offset, const 
 }
 
 static inline auto scatter_disc(const Scattered element, const float2 offset, const float softness, const float pixel) -> float {
-    return pixel > 0.0F ? disc_coverage(element.size, offset, softness, float2(pixel)) : float(metal::length(offset) < element.size);
+    return pixel > 0.0F ? soft_disc_coverage(element.size, offset, softness, float2(pixel)) : float(metal::length(offset) < element.size);
 }
 
 template <typename Read>

@@ -1,9 +1,11 @@
 using System.Collections.Generic;
 using System.Drawing;
+using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Render.Views;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
@@ -26,13 +28,13 @@ public interface IDefinedContent<TState> where TState : notnull {
 public sealed record ContentDefinition<TState>(string Caption, string Help, IconResource Icon, TState Default) where TState : notnull {
     public Seq<ContentField<TState>> Fields { get; init; }
     public Seq<string> Sections { get; init; }
-    public Option<Func<TState, LengthUnit, LengthUnit, TState>> ConvertUnits { get; init; }
+    public Seq<Func<RowScope, IO<Mounted>>> Form { get; init; }
     public Option<Func<Guid, string, bool>> AcceptsChild { get; init; }
     public Option<Func<Guid, bool>> Compatible { get; init; }
     public Option<IO<bool>> Defaults { get; init; }
 
-    public Func<RowScope, StateSource<TState>> Selected
-        => static scope => new(
+    public static StateSource<TState> Selected(RowScope scope)
+        => new(
             Held(scope).Map(static held => held.Map(static defined => defined.State)),
             scope.Document.Fold<DocumentEvent<ContentEvent.Changed>>(ContentEvent.Family.Of<ContentEvent.Changed>(), static (changes, doc) => changes.In(doc))
                 .Choose(static changed => Conversions.Present(changed.Content is IDefinedContent<TState>, changed)).Signal().Feed,
@@ -85,13 +87,15 @@ public sealed class ContentBinding<TState>(RenderContent content, ContentDefinit
     internal bool Icon(Size size, out Bitmap? bitmap) => (bitmap = Session.Run(Icons.Raster(definition.Icon, size)).ToOption().ValueUnsafe()) is not null;
 
     internal Unit Sections()
-        => ignore(Session.Run(Calls.Each(toSeq(definition.Fields.Filter(static row => row.Prompt.IsSome).Map(static row => row.Section).Distinct())
-            .Map(section => Calls.Accepted(() => content.AddAutomaticUserInterfaceSection(
-                definition.Sections.At(section).Map(static caption => LocalText.Of(caption).Local).IfNone(TypeName), section))))));
+        => ignore(Session.Run(definition.Form.IsEmpty ? Automatic : Calls.Accepted(() => content.AddUserInterfaceSection(new DefinedContentSection(new HostView.ContentSection {
+            Identity = content.GetType(), Presentation = new CommandPresentation(definition.Caption) { Help = definition.Help },
+            Scope = new ContentScope(RenderContentKind.Material | RenderContentKind.Environment | RenderContentKind.Texture) { Types = [content.TypeId] }, Children = definition.Form,
+        })))));
 
-    internal Unit ConvertUnits(LengthUnit from, LengthUnit to)
-        => definition.ConvertUnits.Iter(convert => ignore(Session.Run(IO.lift(() => Changes(state => convert(state, from, to)))
-            .Bind(changes => changes.IterM(row => new ParameterOwner.Content(content).Write(row.Name, row.Value))))));
+    private IO<Unit> Automatic
+        => Calls.Each(toSeq(definition.Fields.Filter(static row => row.Prompt.IsSome).Map(static row => row.Section).Distinct())
+            .Map(section => Calls.Accepted(() => content.AddAutomaticUserInterfaceSection(
+                definition.Sections.At(section).Map(static caption => LocalText.Of(caption).Local).IfNone(TypeName), section)))).Map(static _ => unit);
 
     internal Option<bool> AcceptsChild(Guid type, string slot) => definition.AcceptsChild.Map(accepts => Session.Run(IO.lift(() => accepts(type, slot))).IfFail(alternative: false));
 
@@ -121,8 +125,6 @@ public abstract class DefinedMaterial<TSelf, TState> : RenderMaterial, IDefinedC
     public sealed override bool VirtualIcon(Size size, out Bitmap? bitmap) => Binding.Icon(size, out bitmap);
 
     protected sealed override void OnAddUserInterfaceSections() => Binding.Sections();
-
-    public sealed override void ConvertUnits(LengthUnit from, LengthUnit to) => Binding.ConvertUnits(from, to);
 
     public sealed override bool IsContentTypeAcceptableAsChild(Guid type, string childSlotName)
         => Binding.AcceptsChild(type, childSlotName).IfNone(() => base.IsContentTypeAcceptableAsChild(type, childSlotName));
@@ -158,8 +160,6 @@ public abstract class DefinedTexture<TSelf, TState> : RenderTexture, IDefinedCon
     public sealed override bool VirtualIcon(Size size, out Bitmap? bitmap) => Binding.Icon(size, out bitmap);
 
     protected sealed override void OnAddUserInterfaceSections() => Binding.Sections();
-
-    public sealed override void ConvertUnits(LengthUnit from, LengthUnit to) => Binding.ConvertUnits(from, to);
 
     public sealed override bool IsContentTypeAcceptableAsChild(Guid type, string childSlotName)
         => Binding.AcceptsChild(type, childSlotName).IfNone(() => base.IsContentTypeAcceptableAsChild(type, childSlotName));
@@ -201,8 +201,6 @@ public abstract class DefinedEnvironment<TSelf, TState> : RenderEnvironment, IDe
     public sealed override bool VirtualIcon(Size size, out Bitmap? bitmap) => Binding.Icon(size, out bitmap);
 
     protected sealed override void OnAddUserInterfaceSections() => Binding.Sections();
-
-    public sealed override void ConvertUnits(LengthUnit from, LengthUnit to) => Binding.ConvertUnits(from, to);
 
     public sealed override bool IsContentTypeAcceptableAsChild(Guid type, string childSlotName)
         => Binding.AcceptsChild(type, childSlotName).IfNone(() => base.IsContentTypeAcceptableAsChild(type, childSlotName));

@@ -47,6 +47,7 @@ template <int Rank, int N, bool Filtered = false, bool Tiled = false>
 struct Place {
     static constexpr constant int rank = Rank;
     static constexpr constant int lanes = (Rank > 1 ? Rank : 2);
+    static constexpr constant int variables = N;
     static constexpr constant bool filtered = Filtered;
     static constexpr constant bool repeats = Tiled;
     Dual_vector<lanes, N> at;
@@ -105,7 +106,7 @@ struct Place {
     auto resolved(const Dual<N> level, const Spectrum spectrum) const -> Dual<N> {
         if constexpr (Filtered) {
             const float4 seen = spread(spectrum.width);
-            const float share = 1.0F - (2.0F - (2.0F + seen.x + seen.y) / seen.w) / float(Rank);
+            const float share = metal::saturate(1.0F - (2.0F - (2.0F + seen.x + seen.y) / seen.w) / float(Rank));
             const float kept = metal::rsqrt(seen.w) * metal::powr(share, spectrum.falloff);
             const float lost = spectrum.variance * (1.0F - kept);
             const float steepness = unrolled<0, Rank>(0.0F, [&](const int axis, const float sum) { return sum + metal::length_squared(at[axis].slope); }) / float(N);
@@ -156,12 +157,11 @@ static inline auto placed(const float point) -> Place<1, 2> { return placed_at<1
 template <int L>
 static inline auto placed(const metal::vec<float, L> point, const metal::matrix<float, 2, L> pixel) -> Place<L, L, true> { return placed_at<L, true>(point, pixel); }
 
-static inline auto placed(const float point, const float width) -> Place<1, 2, true> { return placed_at<1, true>(float2(point, 0.0F), metal::float2x2(float2(width, 0.0F), float2(0.0F))); }
+static inline auto placed(const float point, const float width) -> Place<1, 2, true> { return placed_at<1, true>(float2(point, 0.0F), metal::float2x2(width)); }
 
 template <int L>
 static inline auto placed(const metal::vec<float, L> point, const float width) -> Place<L, L, true> {
-    const auto step = [&](const int side) { return lanes_of<L, float>([&](const int axis) { return axis == side ? width : 0.0F; }); };
-    return placed(point, metal::matrix<float, 2, L>(step(0), step(1)));
+    return placed(point, metal::matrix<float, 2, L>(width));
 }
 
 template <typename Location>

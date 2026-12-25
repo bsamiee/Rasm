@@ -226,11 +226,10 @@ auto air_toward(const metal::texture2d<float, metal::access::sample> measured, c
 }
 
 [[kernel]] void local_tone_reduce(metal::texture2d_array<float, metal::access::write> output [[texture(0)]], metal::texture2d_array<float, metal::access::sample> finer [[texture(1)]]) {
-    const uint2 position = grid_position();
-    each(Steps<1U + local_tone_references>(output.get_array_size()), [&](const uint slice) {
-        const auto tap = [&](const float x, const float y) { return finer.sample(half_step, 2.0F * float2(position) + 1.0F + 0.75F * float2(x, y), slice); };
-        output.write(0.25F * (tap(-1.0F, -1.0F) + tap(1.0F, -1.0F) + tap(-1.0F, 1.0F) + tap(1.0F, 1.0F)), position, slice);
-    });
+    const uint3 position = grid_index();
+    const float2 center = 2.0F * shading::sample_position(position.xy);
+    const auto tap = [&](const float x, const float y) { return finer.sample(half_step, center + 0.75F * float2(x, y), position.z); };
+    output.write(0.25F * (tap(-1.0F, -1.0F) + tap(1.0F, -1.0F) + tap(-1.0F, 1.0F) + tap(1.0F, 1.0F)), position.xy, position.z);
 }
 
 [[kernel]] void local_tone_collapse(metal::texture2d<float, metal::access::write> output [[texture(0)]],

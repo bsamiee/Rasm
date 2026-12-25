@@ -11,10 +11,13 @@ enum { material_cell_corners = 32, material_cell_units = 16, material_unit_divis
 typedef enum material_tessellation : uint32_t { material_tessellation_cell, material_tessellation_ashlar, material_tessellation_fan } material_tessellation;
 
 typedef struct material_cell {
-    packed_float3 corners MEANING("Corners of each unit in turn, in modules from x toward y, then the bulge of the side leaving that corner: tangent of a quarter of its arc")[material_cell_corners];
+    packed_float4 corners MEANING("Corners of each unit in turn, from x toward y: lengths and heights of a unit across, then lengths and heights up")[material_cell_corners];
+    float bulges MEANING("Bulge of the side leaving each corner: tangent of a quarter of its arc")[material_cell_corners];
     uint8_t sides MEANING("Corners each unit takes in turn, 2 spanning a rectangle and 0 for no unit")[material_cell_units];
-    float pitch MEANING("Modules along x after which a unit repeats by itself, as in courses of their own width, 0 to repeat with the cell")[material_cell_units];
-    packed_float3 repeat MEANING("Modules along x after which the cell repeats, then the step along x and y to its next row");
+    packed_float2 pitches MEANING("Lengths and heights across after which a unit repeats by itself, as in courses of their own width, 0 to repeat with the cell")[material_cell_units];
+    packed_float4 along MEANING("First step after which the cell repeats, in the terms of the corners");
+    packed_float4 up MEANING("Second step after which the cell repeats");
+    float ratio PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Heights a length must span for the pattern to close, joints widening around other units, 0 for any");
 } material_cell;
 
 typedef struct material_tolerance {
@@ -56,34 +59,18 @@ typedef struct material_edge_section {
 #endif
 } material_edge_section;
 
-typedef struct material_joint_section {
-    simd_float2 width PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Width between units beside each other and between units above each other") USUAL(0.0F, 0.02F);
-    float recess PARAMETER(parameter_unit_meter, -0.02F, 0.2F, "Depth of the joint behind the faces it meets, overfilled below 0") USUAL(0.0F, 0.01F);
-    float hollow PARAMETER(parameter_unit_meter, -0.05F, 0.05F, "Further depth at the middle, a bead below 0") USUAL(-0.005F, 0.005F);
-    float fullness PARAMETER(parameter_unit_one, 0.1F, 64.0F, "Exponent of the hollow: 1 a V, 2 round, more flatter");
-    float splay PARAMETER(parameter_unit_meter, -0.05F, 0.05F, "Fall from the side it sheds toward to the other, struck below 0") USUAL(-0.006F, 0.006F);
-    float shed PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the joint sheds water toward");
-    float missing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the joint its filling fell out of") USUAL(0.0F, 0.1F);
-    float cavity PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Depth left where it fell out") USUAL(0.005F, 0.03F);
-    float feather PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Slope at which the filling thins over a unit's face, less smearing it further") USUAL(0.2F, 4.0F);
-#ifdef __METAL_VERSION__
-    auto deepest() const -> float;
-
-    auto level(const Dual<2> across, const float2 normal) const -> Dual<2>;
-#endif
-} material_joint_section;
-
 typedef struct ROLE(finish, 1.0F) material_units {
-    material_cell cell;
-    simd_float2 module PARAMETER(parameter_unit_meter, 0.0001F, 100.0F, "Size of one module, a unit with its joint");
-    simd_float2 origin PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Place of the first module");
-    simd_float2 scatter PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Departure of corners the units share, in modules, neighbors staying joined");
-    simd_float2 lap PARAMETER(parameter_unit_radian, -0.5F, 0.5F, "Slope every unit leans at, each lying on the next");
-    simd_float4 cut PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Size of the raw block units are cut from, 0 leaving each where it lies");
+    simd_float2 size PARAMETER(parameter_unit_meter, 0.0001F, 100.0F, "Length and height of a unit, or of one step in a pattern of many sizes");
+    simd_float2 joint PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Width of the gap between units beside each other and between units above each other") USUAL(0.0F, 0.02F);
+    float depth PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth of that gap where nothing fills it") USUAL(0.002F, 0.05F);
+    float angle PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn of the whole layout, which then repeats by no tile");
+    material_cell cell MEANING("Pattern the units are laid in");
+    simd_float2 scatter PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Departure of corners the units share, in lengths and heights, neighbors staying joined");
     material_tolerance tolerance;
     material_edge_section edge;
-    material_joint_section joint;
-    float angle PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn of the whole layout, which then repeats by no tile");
+    simd_float2 lap PARAMETER(parameter_unit_radian, -0.5F, 0.5F, "Slope every unit leans at, each lying on the next");
+    simd_float2 origin PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Place of the first unit");
+    simd_float4 cut PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Size of the raw block units are cut from, 0 leaving each where it lies");
     uint32_t turns PARAMETER(parameter_unit_one, 0, 4, "Ways a unit fits its place, each as likely");
     uint32_t divisions PARAMETER(parameter_unit_one, 0, material_unit_divisions, "Halvings of a block of random ashlar, 4 at most, or rings of setts in a fan");
     material_tessellation tessellation;
@@ -91,9 +78,7 @@ typedef struct ROLE(finish, 1.0F) material_units {
 #ifdef __METAL_VERSION__
     auto laid(const Surface_state held) const -> struct Laid_unit;
 
-    auto extent(const float2 period) const -> float2;
-
-    auto fitted(const float2 period) const -> float2;
+    auto module(const float2 period) const -> struct Unit_module;
 #endif
     STAGE
 } material_units;
@@ -102,45 +87,34 @@ typedef struct ROLE(finish, 1.0F) material_units {
 
 // --- [COURSED]
 
-PRESET material_cell material_cell_running = {.corners = {{0.0F, 0.0F, 0.0F}, {1.0F, 1.0F, 0.0F}}, .sides = {2U}, .repeat = {1.0F, 0.5F, 1.0F}};
-PRESET material_cell material_cell_third = {.corners = {{0.0F, 0.0F, 0.0F}, {1.0F, 1.0F, 0.0F}}, .sides = {2U}, .repeat = {1.0F, 1.0F / 3.0F, 1.0F}};
-PRESET material_cell material_cell_stack = {.corners = {{0.0F, 0.0F, 0.0F}, {1.0F, 1.0F, 0.0F}}, .sides = {2U}, .repeat = {1.0F, 0.0F, 1.0F}};
-PRESET material_cell material_cell_header = {.corners = {{0.0F, 0.0F, 0.0F}, {0.5F, 1.0F, 0.0F}}, .sides = {2U}, .repeat = {0.5F, 0.25F, 1.0F}};
-PRESET material_cell material_cell_soldier = {.corners = {{0.0F, 0.0F, 0.0F}, {1.0F, 1.0F, 0.0F}, {0.0F, 1.0F, 0.0F}, {1.0F / 3.0F, 4.0F, 0.0F}, {1.0F / 3.0F, 1.0F, 0.0F}, {2.0F / 3.0F, 4.0F, 0.0F}, {2.0F / 3.0F, 1.0F, 0.0F}, {1.0F, 4.0F, 0.0F}}, .sides = {2U, 2U, 2U, 2U}, .repeat = {1.0F, 0.5F, 4.0F}};
-PRESET material_cell material_cell_flemish = {.corners = {{0.0F, 0.0F, 0.0F}, {1.0F, 1.0F, 0.0F}, {1.0F, 0.0F, 0.0F}, {1.5F, 1.0F, 0.0F}}, .sides = {2U, 2U}, .repeat = {1.5F, 0.75F, 1.0F}};
-PRESET material_cell material_cell_monk = {.corners = {{0.0F, 0.0F, 0.0F}, {1.0F, 1.0F, 0.0F}, {1.0F, 0.0F, 0.0F}, {2.0F, 1.0F, 0.0F}, {2.0F, 0.0F, 0.0F}, {2.5F, 1.0F, 0.0F}}, .sides = {2U, 2U, 2U}, .repeat = {2.5F, 1.25F, 1.0F}};
-PRESET material_cell material_cell_sussex = {.corners = {{0.0F, 0.0F, 0.0F}, {1.0F, 1.0F, 0.0F}, {1.0F, 0.0F, 0.0F}, {2.0F, 1.0F, 0.0F}, {2.0F, 0.0F, 0.0F}, {3.0F, 1.0F, 0.0F}, {3.0F, 0.0F, 0.0F}, {3.5F, 1.0F, 0.0F}}, .sides = {2U, 2U, 2U, 2U}, .repeat = {3.5F, 1.75F, 1.0F}};
-PRESET material_cell material_cell_english = {.corners = {{0.0F, 0.0F, 0.0F}, {1.0F, 1.0F, 0.0F}, {-0.25F, 1.0F, 0.0F}, {0.25F, 2.0F, 0.0F}, {0.25F, 1.0F, 0.0F}, {0.75F, 2.0F, 0.0F}}, .sides = {2U, 2U, 2U}, .repeat = {1.0F, 0.0F, 2.0F}};
-PRESET material_cell material_cell_dutch = {.corners = {{0.0F, 0.0F, 0.0F}, {1.0F, 1.0F, 0.0F}, {-0.25F, 1.0F, 0.0F}, {0.25F, 2.0F, 0.0F}, {0.25F, 1.0F, 0.0F}, {0.75F, 2.0F, 0.0F}}, .sides = {2U, 2U, 2U}, .repeat = {1.0F, 0.5F, 2.0F}};
-PRESET material_cell material_cell_garden = {.corners = {{0.0F, 0.0F, 0.0F}, {1.0F, 1.0F, 0.0F}, {0.5F, 1.0F, 0.0F}, {1.5F, 2.0F, 0.0F}, {0.0F, 2.0F, 0.0F}, {1.0F, 3.0F, 0.0F}, {-0.25F, 3.0F, 0.0F}, {0.25F, 4.0F, 0.0F}, {0.25F, 3.0F, 0.0F}, {0.75F, 4.0F, 0.0F}}, .sides = {2U, 2U, 2U, 2U, 2U}, .repeat = {1.0F, 0.0F, 4.0F}};
-PRESET material_cell material_cell_common = {.corners = {{0.0F, 0.0F, 0.0F}, {1.0F, 1.0F, 0.0F}, {0.5F, 1.0F, 0.0F}, {1.5F, 2.0F, 0.0F}, {0.0F, 2.0F, 0.0F}, {1.0F, 3.0F, 0.0F}, {0.5F, 3.0F, 0.0F}, {1.5F, 4.0F, 0.0F}, {0.0F, 4.0F, 0.0F}, {1.0F, 5.0F, 0.0F}, {-0.25F, 5.0F, 0.0F}, {0.25F, 6.0F, 0.0F}, {0.25F, 5.0F, 0.0F}, {0.75F, 6.0F, 0.0F}}, .sides = {2U, 2U, 2U, 2U, 2U, 2U, 2U}, .repeat = {1.0F, 0.0F, 6.0F}};
+PRESET material_cell material_cell_running = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}}, .sides = {2U}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.5F, 0.0F, 0.0F, 1.0F}};
+PRESET material_cell material_cell_third = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}}, .sides = {2U}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {1.0F / 3.0F, 0.0F, 0.0F, 1.0F}};
+PRESET material_cell material_cell_stack = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}}, .sides = {2U}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.0F, 0.0F, 0.0F, 1.0F}};
+PRESET material_cell material_cell_header = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {0.5F, 0.0F, 0.0F, 1.0F}}, .sides = {2U}, .along = {0.5F, 0.0F, 0.0F, 0.0F}, .up = {0.25F, 0.0F, 0.0F, 1.0F}};
+PRESET material_cell material_cell_soldier = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}, {0.0F, 0.0F, 0.0F, 1.0F}, {0.0F, 1.0F, 1.0F, 1.0F}}, .sides = {2U, 2U}, .pitches = {{1.0F, 0.0F}, {0.0F, 1.0F}}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.0F, 0.0F, 1.0F, 1.0F}};
+PRESET material_cell material_cell_flemish = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}, {1.0F, 0.0F, 0.0F, 0.0F}, {1.5F, 0.0F, 0.0F, 1.0F}}, .sides = {2U, 2U}, .along = {1.5F, 0.0F, 0.0F, 0.0F}, .up = {0.75F, 0.0F, 0.0F, 1.0F}};
+PRESET material_cell material_cell_monk = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}, {1.0F, 0.0F, 0.0F, 0.0F}, {2.0F, 0.0F, 0.0F, 1.0F}, {2.0F, 0.0F, 0.0F, 0.0F}, {2.5F, 0.0F, 0.0F, 1.0F}}, .sides = {2U, 2U, 2U}, .along = {2.5F, 0.0F, 0.0F, 0.0F}, .up = {1.25F, 0.0F, 0.0F, 1.0F}};
+PRESET material_cell material_cell_sussex = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}, {1.0F, 0.0F, 0.0F, 0.0F}, {2.0F, 0.0F, 0.0F, 1.0F}, {2.0F, 0.0F, 0.0F, 0.0F}, {3.0F, 0.0F, 0.0F, 1.0F}, {3.0F, 0.0F, 0.0F, 0.0F}, {3.5F, 0.0F, 0.0F, 1.0F}}, .sides = {2U, 2U, 2U, 2U}, .along = {3.5F, 0.0F, 0.0F, 0.0F}, .up = {1.75F, 0.0F, 0.0F, 1.0F}};
+PRESET material_cell material_cell_english = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}, {-0.25F, 0.0F, 0.0F, 1.0F}, {0.25F, 0.0F, 0.0F, 2.0F}, {0.25F, 0.0F, 0.0F, 1.0F}, {0.75F, 0.0F, 0.0F, 2.0F}}, .sides = {2U, 2U, 2U}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.0F, 0.0F, 0.0F, 2.0F}};
+PRESET material_cell material_cell_dutch = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}, {-0.25F, 0.0F, 0.0F, 1.0F}, {0.25F, 0.0F, 0.0F, 2.0F}, {0.25F, 0.0F, 0.0F, 1.0F}, {0.75F, 0.0F, 0.0F, 2.0F}}, .sides = {2U, 2U, 2U}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.5F, 0.0F, 0.0F, 2.0F}};
+PRESET material_cell material_cell_garden = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}, {0.5F, 0.0F, 0.0F, 1.0F}, {1.5F, 0.0F, 0.0F, 2.0F}, {0.0F, 0.0F, 0.0F, 2.0F}, {1.0F, 0.0F, 0.0F, 3.0F}, {-0.25F, 0.0F, 0.0F, 3.0F}, {0.25F, 0.0F, 0.0F, 4.0F}, {0.25F, 0.0F, 0.0F, 3.0F}, {0.75F, 0.0F, 0.0F, 4.0F}}, .sides = {2U, 2U, 2U, 2U, 2U}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.0F, 0.0F, 0.0F, 4.0F}};
+PRESET material_cell material_cell_common = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}, {0.5F, 0.0F, 0.0F, 1.0F}, {1.5F, 0.0F, 0.0F, 2.0F}, {0.0F, 0.0F, 0.0F, 2.0F}, {1.0F, 0.0F, 0.0F, 3.0F}, {0.5F, 0.0F, 0.0F, 3.0F}, {1.5F, 0.0F, 0.0F, 4.0F}, {0.0F, 0.0F, 0.0F, 4.0F}, {1.0F, 0.0F, 0.0F, 5.0F}, {-0.25F, 0.0F, 0.0F, 5.0F}, {0.25F, 0.0F, 0.0F, 6.0F}, {0.25F, 0.0F, 0.0F, 5.0F}, {0.75F, 0.0F, 0.0F, 6.0F}}, .sides = {2U, 2U, 2U, 2U, 2U, 2U, 2U}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.0F, 0.0F, 0.0F, 6.0F}};
 
 // --- [WOVEN]
 
-PRESET material_cell material_cell_herringbone = {.corners = {{0.0F, 0.0F, 0.0F}, {2.0F, 1.0F, 0.0F}, {2.0F, 0.0F, 0.0F}, {3.0F, 2.0F, 0.0F}}, .sides = {2U, 2U}, .repeat = {4.0F, -1.0F, 1.0F}};
-PRESET material_cell material_cell_basket = {.corners = {{0.0F, 0.0F, 0.0F}, {2.0F, 1.0F, 0.0F}, {0.0F, 1.0F, 0.0F}, {2.0F, 2.0F, 0.0F}, {2.0F, 0.0F, 0.0F}, {3.0F, 2.0F, 0.0F}, {3.0F, 0.0F, 0.0F}, {4.0F, 2.0F, 0.0F}}, .sides = {2U, 2U, 2U, 2U}, .repeat = {4.0F, 2.0F, 2.0F}};
-PRESET material_cell material_cell_pinwheel = {.corners = {{0.0F, 0.0F, 0.0F}, {2.0F, 1.0F, 0.0F}, {2.0F, 0.0F, 0.0F}, {3.0F, 2.0F, 0.0F}, {1.0F, 2.0F, 0.0F}, {3.0F, 3.0F, 0.0F}, {0.0F, 1.0F, 0.0F}, {1.0F, 3.0F, 0.0F}, {1.0F, 1.0F, 0.0F}, {2.0F, 2.0F, 0.0F}}, .sides = {2U, 2U, 2U, 2U, 2U}, .repeat = {3.0F, 0.0F, 3.0F}};
-PRESET material_cell material_cell_versailles = {.corners = {{0.0F, 0.0F, 0.0F}, {1.0F, 2.0F, 0.0F}, {1.0F, 0.0F, 0.0F}, {2.0F, 2.0F, 0.0F}, {2.0F, 0.0F, 0.0F}, {4.0F, 2.0F, 0.0F}, {4.0F, 0.0F, 0.0F}, {6.0F, 2.0F, 0.0F}, {12.0F, 0.0F, 0.0F}, {15.0F, 3.0F, 0.0F}, {15.0F, 0.0F, 0.0F}, {18.0F, 2.0F, 0.0F}}, .sides = {2U, 2U, 2U, 2U, 2U, 2U}, .repeat = {27.0F, 21.0F, 1.0F}};
+PRESET material_cell material_cell_herringbone = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}, {1.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 1.0F, 1.0F, 0.0F}}, .sides = {2U, 2U}, .along = {0.0F, -1.0F, 0.0F, 1.0F}, .up = {1.0F, 1.0F, 1.0F, -1.0F}};
+PRESET material_cell material_cell_basket = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}, {0.0F, 0.0F, 0.0F, 1.0F}, {1.0F, 0.0F, 0.0F, 2.0F}, {1.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 1.0F, 1.0F, 0.0F}, {1.0F, 1.0F, 0.0F, 0.0F}, {1.0F, 2.0F, 1.0F, 0.0F}}, .sides = {2U, 2U, 2U, 2U}, .along = {1.0F, 2.0F, 0.0F, 0.0F}, .up = {1.0F, 0.0F, 1.0F, 0.0F}, .ratio = 2.0F};
+PRESET material_cell material_cell_triple_basket = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}, {0.0F, 0.0F, 0.0F, 1.0F}, {1.0F, 0.0F, 0.0F, 2.0F}, {0.0F, 0.0F, 0.0F, 2.0F}, {1.0F, 0.0F, 0.0F, 3.0F}, {1.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 1.0F, 1.0F, 0.0F}, {1.0F, 1.0F, 0.0F, 0.0F}, {1.0F, 2.0F, 1.0F, 0.0F}, {1.0F, 2.0F, 0.0F, 0.0F}, {1.0F, 3.0F, 1.0F, 0.0F}}, .sides = {2U, 2U, 2U, 2U, 2U, 2U}, .along = {1.0F, 3.0F, 0.0F, 0.0F}, .up = {1.0F, 0.0F, 1.0F, 0.0F}, .ratio = 3.0F};
+PRESET material_cell material_cell_pinwheel = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}, {1.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 1.0F, 1.0F, 0.0F}, {0.0F, 1.0F, 1.0F, 0.0F}, {1.0F, 1.0F, 1.0F, 1.0F}, {0.0F, 0.0F, 0.0F, 1.0F}, {0.0F, 1.0F, 1.0F, 1.0F}, {0.0F, 1.0F, 0.0F, 1.0F}, {1.0F, 0.0F, 1.0F, 0.0F}}, .sides = {2U, 2U, 2U, 2U, 2U}, .along = {1.0F, 1.0F, 0.0F, 0.0F}, .up = {0.0F, 0.0F, 1.0F, 1.0F}};
+PRESET material_cell material_cell_versailles = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 2.0F}, {1.0F, 0.0F, 0.0F, 0.0F}, {2.0F, 0.0F, 0.0F, 2.0F}, {2.0F, 0.0F, 0.0F, 0.0F}, {4.0F, 0.0F, 0.0F, 2.0F}, {4.0F, 0.0F, 0.0F, 0.0F}, {6.0F, 0.0F, 0.0F, 2.0F}, {12.0F, 0.0F, 0.0F, 0.0F}, {15.0F, 0.0F, 0.0F, 3.0F}, {15.0F, 0.0F, 0.0F, 0.0F}, {18.0F, 0.0F, 0.0F, 2.0F}}, .sides = {2U, 2U, 2U, 2U, 2U, 2U}, .along = {27.0F, 0.0F, 0.0F, 0.0F}, .up = {21.0F, 0.0F, 0.0F, 1.0F}};
 
 // --- [POLYGONAL]
 
-PRESET material_cell material_cell_chevron = {.corners = {{0.0F, 0.0F, 0.0F}, {2.0F, 2.0F, 0.0F}, {2.0F, 3.0F, 0.0F}, {0.0F, 1.0F, 0.0F}, {2.0F, 2.0F, 0.0F}, {4.0F, 0.0F, 0.0F}, {4.0F, 1.0F, 0.0F}, {2.0F, 3.0F, 0.0F}}, .sides = {4U, 4U}, .repeat = {4.0F, 0.0F, 1.0F}};
-PRESET material_cell material_cell_hexagon = {.corners = {{0.0F, 0.0F, 0.0F}, {0.5F, -0.25F, 0.0F}, {1.0F, 0.0F, 0.0F}, {1.0F, 0.75F, 0.0F}, {0.5F, 1.0F, 0.0F}, {0.0F, 0.75F, 0.0F}}, .sides = {6U}, .repeat = {1.0F, 0.5F, 1.0F}};
-PRESET material_cell material_cell_rubble = {.corners = {{0.0F, 0.0F, 0.0F}, {0.5F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F}, {1.0F, 1.0F, 0.0F}, {0.5F, 1.0F, 0.0F}, {0.0F, 1.0F, 0.0F}}, .sides = {6U}, .repeat = {1.0F, 0.5F, 1.0F}};
-PRESET material_cell material_cell_octagon = {.corners = {{0.29289322F, 0.0F, 0.0F}, {0.70710678F, 0.0F, 0.0F}, {1.0F, 0.29289322F, 0.0F}, {1.0F, 0.70710678F, 0.0F}, {0.70710678F, 1.0F, 0.0F}, {0.29289322F, 1.0F, 0.0F}, {0.0F, 0.70710678F, 0.0F}, {0.0F, 0.29289322F, 0.0F}, {1.0F, -0.29289322F, 0.0F}, {1.29289322F, 0.0F, 0.0F}, {1.0F, 0.29289322F, 0.0F}, {0.70710678F, 0.0F, 0.0F}}, .sides = {8U, 4U}, .repeat = {1.0F, 0.0F, 1.0F}};
-PRESET material_cell material_cell_scale = {.corners = {{0.0F, 0.0F, -0.41421356F}, {0.5F, -0.5F, -0.41421356F}, {1.0F, 0.0F, 0.41421356F}, {0.5F, 0.5F, 0.41421356F}}, .sides = {4U}, .repeat = {1.0F, 0.5F, 0.5F}};
-
-// --- [JOINTS]
-
-PRESET material_joint_section material_joint_flush = {.width = {0.01F, 0.01F}, .fullness = 2.0F, .shed = 1.5708F, .feather = 1.0F};
-PRESET material_joint_section material_joint_concave = {.width = {0.01F, 0.01F}, .recess = 0.001F, .hollow = 0.003F, .fullness = 2.0F, .feather = 2.0F};
-PRESET material_joint_section material_joint_vee = {.width = {0.01F, 0.01F}, .recess = 0.001F, .hollow = 0.004F, .fullness = 1.0F, .feather = 2.0F};
-PRESET material_joint_section material_joint_raked = {.width = {0.01F, 0.01F}, .recess = 0.01F, .fullness = 2.0F, .feather = 4.0F};
-PRESET material_joint_section material_joint_weathered = {.width = {0.01F, 0.01F}, .fullness = 2.0F, .splay = 0.005F, .shed = 1.5708F, .feather = 2.0F};
-PRESET material_joint_section material_joint_struck = {.width = {0.01F, 0.01F}, .fullness = 2.0F, .splay = -0.005F, .shed = 1.5708F, .feather = 2.0F};
-PRESET material_joint_section material_joint_beaded = {.width = {0.012F, 0.012F}, .recess = 0.005F, .hollow = -0.004F, .fullness = 2.0F, .feather = 4.0F};
-PRESET material_joint_section material_joint_open = {.width = {0.005F, 0.005F}, .recess = 0.02F, .fullness = 2.0F, .feather = 64.0F};
-PRESET material_joint_section material_joint_lapped = {.fullness = 2.0F, .feather = 64.0F};
+PRESET material_cell material_cell_chevron = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 1.0F, 0.0F}, {1.0F, 0.0F, 1.0F, 1.0F}, {0.0F, 0.0F, 0.0F, 1.0F}, {1.0F, 0.0F, 1.0F, 0.0F}, {2.0F, 0.0F, 0.0F, 0.0F}, {2.0F, 0.0F, 0.0F, 1.0F}, {1.0F, 0.0F, 1.0F, 1.0F}}, .sides = {4U, 4U}, .along = {2.0F, 0.0F, 0.0F, 0.0F}, .up = {0.0F, 0.0F, 0.0F, 1.0F}};
+PRESET material_cell material_cell_hexagon = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {0.5F, 0.0F, 0.0F, -0.25F}, {1.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 0.75F}, {0.5F, 0.0F, 0.0F, 1.0F}, {0.0F, 0.0F, 0.0F, 0.75F}}, .sides = {6U}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.5F, 0.0F, 0.0F, 1.0F}};
+PRESET material_cell material_cell_rubble = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {0.5F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}, {0.5F, 0.0F, 0.0F, 1.0F}, {0.0F, 0.0F, 0.0F, 1.0F}}, .sides = {6U}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.5F, 0.0F, 0.0F, 1.0F}};
+PRESET material_cell material_cell_octagon = {.corners = {{0.29289322F, 0.0F, 0.0F, 0.0F}, {0.70710678F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 0.29289322F}, {1.0F, 0.0F, 0.0F, 0.70710678F}, {0.70710678F, 0.0F, 0.0F, 1.0F}, {0.29289322F, 0.0F, 0.0F, 1.0F}, {0.0F, 0.0F, 0.0F, 0.70710678F}, {0.0F, 0.0F, 0.0F, 0.29289322F}, {1.0F, 0.0F, 0.0F, -0.29289322F}, {1.29289322F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 0.29289322F}, {0.70710678F, 0.0F, 0.0F, 0.0F}}, .sides = {8U, 4U}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.0F, 0.0F, 0.0F, 1.0F}};
+PRESET material_cell material_cell_scale = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {0.5F, 0.0F, 0.0F, -0.5F}, {1.0F, 0.0F, 0.0F, 0.0F}, {0.5F, 0.0F, 0.0F, 0.5F}}, .bulges = {-0.41421356F, -0.41421356F, 0.41421356F, 0.41421356F}, .sides = {4U}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.5F, 0.0F, 0.0F, 0.5F}};
 
 // --- [EDGES]
 
@@ -174,6 +148,15 @@ struct Unit_contour {
 
     template <typename Inset, typename Radius>
     auto outline(const uint count, const Inset inset, const Radius radius) const -> Dual<2>;
+};
+
+struct Unit_module {
+    float2 pitch;
+    float2 spare;
+    float2 stretch;
+    float2 period;
+
+    auto place(const float4 reach) const -> float2 { return stretch * float2(metal::dot(reach.xy, pitch), metal::dot(reach.zw, pitch)); }
 };
 
 struct Unit_pose {
@@ -278,14 +261,6 @@ inline auto material_edge_section::fall(const Dual<2> across, const float below)
     return swept([this, below](const float at) { return at > 0.0F ? -depth - below : at > -width ? -depth * rounded(1.0F + at / width, fullness) : 0.0F; }, across);
 }
 
-inline auto material_joint_section::deepest() const -> float { return metal::max(recess, 0.0F) + metal::abs(hollow) + metal::abs(splay) + (missing > 0.0F ? cavity : 0.0F); }
-
-inline auto material_joint_section::level(const Dual<2> across, const float2 normal) const -> Dual<2> {
-    const float facing = metal::dot(normal, bearing(shed));
-    const Dual<2> hollowed = swept([this](const float share) { return -hollow * (1.0F - metal::powr(1.0F - metal::saturate(share), fullness)); }, across);
-    return hollowed - recess - 0.5F * (metal::abs(splay) + splay * facing * (1.0F - across));
-}
-
 inline auto material_breaks::lost(const Dual<2> edge, const float2 toward, const Surface_location stock, const uint key) const -> Dual<2> {
     constexpr float least = 0.5F;
     const Dual<2> jagged = ruggedness(stock, size, raggedness, branch(key, 1U)) * jag;
@@ -337,29 +312,23 @@ static inline auto turned_by(const metal::float2x2 frame, const Surface_location
 }
 
 struct Unit_layout {
-    static constexpr constant float steps = 48.0F;
-    material_units units;
-    float2 module;
-    float2 extent;
+    const material_units& units;
+    Unit_module grid;
     Surface_location at;
     float margin;
 
     // --- [ADDRESSES]
 
-    static auto wrapped(const int2 index, const int2 count) -> int2 {
-        const int2 rest = index % metal::max(count, 1);
-        return metal::select(index, metal::select(rest, rest + count, rest < 0), count > 0);
+    auto grain() const -> float { return metal::min(grid.pitch.x, grid.pitch.y) / 48.0F; }
+
+    auto homed(const float2 place) const -> float2 { return metal::select(place, place - grid.period * metal::floor((place + 0.5F * grain()) / metal::max(grid.period, FLT_MIN)), grid.period > 0.0F); }
+
+    auto address(const float2 place) const -> int2 {
+        constexpr float aside = 0.37F;
+        return int2(metal::rint(homed(place) / grain() + aside));
     }
 
-    auto homed(const float2 middle) const -> float2 {
-        const float2 size = extent * module;
-        return metal::select(middle, middle - size * metal::floor((middle + 0.5F * module / steps) / metal::max(size, FLT_MIN)), size > 0.0F);
-    }
-
-    auto departed(const float2 place) const -> float2 {
-        const int2 address = wrapped(int2(metal::rint(place * steps)), int2(metal::rint(extent * steps)));
-        return (place + units.scatter * (2.0F * unit_draws(int4(address, 1, 0), units.seed).xy - 1.0F)) * module;
-    }
+    auto departed(const float2 place) const -> float2 { return place + units.scatter * grid.pitch * (2.0F * unit_draws(int4(address(place), 0, 1), units.seed).xy - 1.0F); }
 
     // --- [CANDIDATES]
 
@@ -375,11 +344,11 @@ struct Unit_layout {
     auto met(const Unit_pair held, const int4 cell, const Corner corner, const uint count, const float2 middle, const float2 half_extent, const float2 axis, const Unit_side cover = {}) const -> Unit_pair {
         const auto evaluated = [&] {
             const material_tolerance tolerance = units.tolerance;
-            const Unit_pose pose = tolerance.posed(hashed(cell, units.seed), 0.5F * units.joint.width);
+            const Unit_pose pose = tolerance.posed(hashed(cell, units.seed), 0.5F * units.joint);
             const metal::float2x2 back = metal::transpose(pose.turned);
             const Surface_location local = turned_by(back, {float3(at.point.xy - middle - pose.shift, at.point.z), at.dx, at.dy});
             const Unit_contour contour = unit_contour(corner, count, {local.point + float3(middle, 0.0F), local.dx, local.dy});
-            const auto inset = [&](const Unit_side side) { return 0.5F * metal::length(side.normal * units.joint.width) - metal::dot(metal::abs(side.normal), pose.growth); };
+            const auto inset = [&](const Unit_side side) { return 0.5F * metal::length(side.normal * units.joint) + metal::dot(metal::abs(side.normal * rotation(axis)), 0.5F * grid.spare) - metal::dot(metal::abs(side.normal), pose.growth); };
             const auto radius = [&](const uint meeting) { return metal::min(-units.edge.corner * metal::log(unit_draws(pcg(uint3(pose.words.xy, meeting))).x), metal::min(half_extent.x, half_extent.y)); };
             const Dual<2> edge = max(contour.outline(count, inset, radius), cover.line);
             const float2 normal = cover.line.value >= edge.value ? cover.normal : pose.turned * contour.first.normal;
@@ -410,37 +379,40 @@ struct Unit_layout {
 
     // --- [CELL]
 
+    static auto span(const float offset, const float step, const float reach) -> float2 {
+        const float2 ends = (offset + float2(-reach, reach)) / step;
+        return step == 0.0F ? float2(-INFINITY, INFINITY) : float2(metal::min(ends.x, ends.y), metal::max(ends.x, ends.y));
+    }
+
     auto listed(const Unit_pair before, const uint index, const uint first, const uint count) const -> Unit_pair {
-        const auto corner = [&](const uint next) { return float3(units.cell.corners[metal::min(first + next, uint(material_cell_corners) - 1U)]); };
-        const float4 box = fold(Steps<material_cell_corners>(count), float4(INFINITY, INFINITY, -INFINITY, -INFINITY), [&](const uint next, const float4 held) {
-            const float2 place = corner(next).xy;
-            return float4(metal::min(held.xy, place), metal::max(held.zw, place));
-        });
-        const float3 repeat = float3(units.cell.repeat);
-        const bool own = units.cell.pitch[index] > 0.0F;
-        const float asked = own ? units.cell.pitch[index] : repeat.x;
-        const float pitch = extent.x > 0.0F ? extent.x / metal::max(metal::rint(extent.x / asked), 1.0F) : asked;
-        const float shift = own ? 0.0F : repeat.y;
-        const int2 rows(int(metal::rint(extent.x / pitch)), int(metal::rint(extent.y / repeat.z)));
+        const auto held_corner = [&](const uint next) { return metal::min(first + next, uint(material_cell_corners) - 1U); };
+        const auto corner = [&](const uint next) { return grid.place(float4(units.cell.corners[held_corner(next)])); };
+        const float4 box = fold(Steps<material_cell_corners>(count), float4(INFINITY, INFINITY, -INFINITY, -INFINITY), [&](const uint next, const float4 held) { return float4(metal::min(held.xy, corner(next)), metal::max(held.zw, corner(next))); });
+        const float own = grid.stretch.x * metal::dot(float2(units.cell.pitches[index]), grid.pitch);
+        const float closed = grid.period.x > 0.0F && own > 0.0F ? grid.period.x / metal::max(metal::rint(grid.period.x / own), 1.0F) : own;
+        const float2 up = grid.place(float4(units.cell.up));
+        const metal::float2x2 step(own > 0.0F ? float2(closed, 0.0F) : grid.place(float4(units.cell.along)), own > 0.0F ? float2(0.0F, up.y) : up);
         const float2 middle = 0.5F * (box.xy + box.zw);
-        const float2 half_extent = 0.5F * (box.zw - box.xy) + units.scatter;
-        const float2 reach = half_extent + margin / module;
-        const float2 offset = at.point.xy / module - middle;
-        return crossed((offset.y + float2(-reach.y, reach.y)) / repeat.z, before, [&](const int line, const Unit_pair above) {
-            const float along = offset.x - float(line) * shift;
-            const int home = wrapped(int2(0, line), rows).y;
-            return crossed((along + float2(-reach.x, reach.x)) / pitch, above, [&](const int column, const Unit_pair held) {
-                const float2 step(float(column) * pitch + float(line) * shift, float(line) * repeat.z);
-                const float2 center = middle + step;
-                const int4 name(wrapped(int2(column + int(metal::rint(float(line - home) * shift / pitch)), line), rows), int(index), 0);
+        const float2 half_extent = 0.5F * (box.zw - box.xy) + units.scatter * grid.pitch;
+        const float2 reach = half_extent + margin;
+        const float2 offset = at.point.xy - middle;
+        const float turn = wedge(step[0], step[1]);
+        return crossed(span(wedge(step[0], offset), turn, metal::dot(metal::abs(step[0].yx), reach)), before, [&](const int row, const Unit_pair above) {
+            const float2 rest = offset - float(row) * step[1];
+            const float2 across = span(rest.x, step[0].x, reach.x);
+            const float2 along = span(rest.y, step[0].y, reach.y);
+            return crossed(float2(metal::max(across.x, along.x), metal::min(across.y, along.y)), above, [&](const int column, const Unit_pair held) {
+                const float2 moved = float(column) * step[0] + float(row) * step[1];
+                const float2 center = middle + moved;
+                const int4 name(address(center), int(index), 0);
                 const auto spanned = [&] {
-                    const float2 low = corner(0U).xy + step;
-                    const float2 high = corner(1U).xy + step;
+                    const float2 low = corner(0U) + moved;
+                    const float2 high = corner(1U) + moved;
                     return boxed(held, name, float2(departed(float2(low.x, center.y)).x, departed(float2(center.x, low.y)).y), float2(departed(float2(high.x, center.y)).x, departed(float2(center.x, high.y)).y));
                 };
                 const auto outlined = [&] {
-                    const auto placed_corner = [&](const uint next) { return float3(departed(corner(next).xy + step), corner(next).z); };
-                    return met(held, name, placed_corner, count, center * module, half_extent * module, safe_normalize((corner(1U).xy - corner(0U).xy) * module));
+                    const auto moved_corner = [&](const uint next) { return float3(departed(corner(next) + moved), units.cell.bulges[held_corner(next)]); };
+                    return met(held, name, moved_corner, count, center, half_extent, safe_normalize(corner(1U) - corner(0U)));
                 };
                 return count == 2U ? spanned() : outlined();
             });
@@ -468,12 +440,13 @@ struct Unit_layout {
         };
 
         const Steps<material_ashlar_divisions> halvings(units.divisions);
+        const float2 module = grid.pitch * grid.stretch;
         const int2 base = int2(metal::floor(at.point.xy / module));
         return fold(Steps<9U>(), Unit_pair{}, [&](const uint index, const Unit_pair before) {
             const int2 cell = base + int2(int(index % 3U), int(index / 3U)) - 1;
-            const int2 name = wrapped(cell, int2(extent));
+            const int2 name = address(float2(cell) * module);
             const int odd = (cell.x + cell.y) & 1;
-            const auto crossing = [&](const int x, const int y) { return departed(float2(cell + int2(x, y))); };
+            const auto crossing = [&](const int x, const int y) { return departed(float2(cell + int2(x, y)) * module); };
             const float4 block(crossing(0, 1 - odd).x, crossing(odd, 0).y, crossing(1, odd).x, crossing(1 - odd, 1).y);
             const auto leaf = [&](const uint path, const Unit_pair held) {
                 const Part part = fold(halvings, Part{block, true}, [&](const uint level, const Part parent) {
@@ -496,7 +469,7 @@ struct Unit_layout {
     // --- [FAN]
 
     auto fan() const -> Unit_pair {
-        const float2 pitch(module.x, 0.5F * module.y);
+        const float2 pitch = grid.pitch * grid.stretch * float2(1.0F, 0.5F);
         const float radius = metal::max(0.5F * pitch.x, pitch.y);
         const float ring = 2.0F * radius / float(metal::max(units.divisions, 1U));
         const float2 place = at.point.xy;
@@ -506,7 +479,7 @@ struct Unit_layout {
             const float2 spoke = place - center(line, nearest_column(line));
             const float distance = metal::max(metal::length(spoke), FLT_MIN);
             const float2 outward = sign * spoke / distance;
-            return Unit_side{0.0F, Dual<2>(sign * (distance - radius) + 0.5F * metal::length(outward * units.joint.width), float2(metal::dot(outward, at.dx.xy), metal::dot(outward, at.dy.xy))), outward, false, 0U};
+            return Unit_side{0.0F, Dual<2>(sign * (distance - radius) + 0.5F * metal::length(outward * units.joint), float2(metal::dot(outward, at.dx.xy), metal::dot(outward, at.dy.xy))), outward, false, 0U};
         };
         const auto outer = [](const Unit_side one, const Unit_side other) { return one.line.value > other.line.value ? one : other; };
         return crossed((place.y + float2(-radius - margin, radius + margin)) / pitch.y, Unit_pair{}, [&](const int line, const Unit_pair before) {
@@ -519,7 +492,7 @@ struct Unit_layout {
             const auto course = [&](const uint next, const Unit_pair held) {
                 const int level = int(distance) + int(next) * (metal::fract(distance) < 0.5F ? -1 : 1);
                 const int count = int(metal::rint(math_tau * (float(level) + 0.5F)));
-                const int4 name(wrapped(int2(column, line), int2(extent) * int2(1, 2)), level, 4);
+                const int4 name(address(center(line, column)), level, 4);
                 const float along = metal::fract(turn - unit_draws(name, units.seed).x) * float(count);
                 const float bulge = metal::tan(0.25F * math_tau / float(count));
                 const auto sett = [&](const uint step, const Unit_pair state) {
@@ -544,58 +517,55 @@ struct Unit_layout {
 
 // --- [LAYING]
 
-inline auto material_units::extent(const float2 period) const -> float2 {
+inline auto material_units::module(const float2 period) const -> Unit_module {
     constexpr uint longest = 64U;
-    const float step = safe_div(cell.repeat[1], cell.repeat[0]);
-    const auto open = [&](const uint rows) { return metal::abs(float(rows) * step - metal::rint(float(rows) * step)) * float(longest) >= 1.0F; };
-    const uint rows = fold(Steps<longest>(), 1U, [](const uint, const uint held) { return held + 1U; }, open);
-    const float2 block = tessellation == material_tessellation_cell ? float2(cell.repeat[0], float(rows) * cell.repeat[2]) : float2(tessellation == material_tessellation_ashlar ? 2.0F : 1.0F);
-    return angle == 0.0F ? metal::select(float2(0.0F), metal::max(metal::rint(period / (module * block)), 1.0F) * block, period > 0.0F) : float2(0.0F);
-}
-
-inline auto material_units::fitted(const float2 period) const -> float2 {
-    const float2 modules = extent(period);
-    return metal::select(module, period / metal::max(modules, FLT_MIN), modules > 0.0F);
+    const float2 asked = size + joint;
+    const bool celled = tessellation == material_tessellation_cell;
+    const bool woven = metal::any(float4(cell.along).zw != 0.0F) && metal::any(period > 0.0F);
+    const float ratio = !celled ? 0.0F : cell.ratio > 0.0F ? cell.ratio : woven ? metal::rint(asked.x / asked.y) : 0.0F;
+    const float height = ratio > 0.0F ? metal::max(asked.y, asked.x / ratio) : asked.y;
+    const float2 pitch(ratio > 0.0F ? ratio * height : asked.x, height);
+    const Unit_module loose{pitch, pitch - asked, float2(1.0F), float2(0.0F)};
+    const float2 along = loose.place(float4(cell.along));
+    const float2 up = loose.place(float4(cell.up));
+    const auto closed = [&](const float first, const float second) {
+        const float shift = safe_div(second, first);
+        const uint rows = fold(Steps<longest>(), 1U, [](const uint, const uint held) { return held + 1U; }, [&](const uint held) { return metal::abs(float(held) * shift - metal::rint(float(held) * shift)) * float(longest) >= 1.0F; });
+        return float(rows) * float2(1.0F, shift);
+    };
+    const float2 level = closed(along.y, up.y);
+    const float2 upright = closed(along.x, up.x);
+    const float2 repeat = celled ? metal::abs(float2(along.y == 0.0F ? along.x : level.x * up.x - level.y * along.x, upright.x * up.y - upright.y * along.y)) : pitch * (tessellation == material_tessellation_ashlar ? 2.0F : 1.0F);
+    const float2 count = metal::max(metal::rint(period / repeat), 1.0F);
+    const bool2 tiled = period > 0.0F && angle == 0.0F;
+    return {pitch, loose.spare, metal::select(float2(1.0F), period / (count * repeat), tiled), metal::select(float2(0.0F), period, tiled)};
 }
 
 inline auto material_units::laid(const Surface_state held) const -> Laid_unit {
+    const Unit_module grid = module(held.period);
     const Surface_location place{held.site.point - float3(origin, 0.0F), held.site.dx, held.site.dy};
-    const Surface_location at = swayed(tolerance, angle == 0.0F ? held.period : float2(0.0F), seed, turned_by(metal::transpose(rotation(angle)), place));
-    const float widest = metal::max(joint.width.x, joint.width.y);
-    const float margin = widest + farthest_deviation * (metal::length(tolerance.shift) + metal::length(tolerance.size) + tolerance.wander) + metal::max(at.span().x, at.span().y);
-    const Unit_pair pair = Unit_layout{*this, fitted(held.period), extent(held.period), at, margin}.nearest();
+    const Surface_location at = swayed(tolerance, grid.period, seed, turned_by(metal::transpose(rotation(angle)), place));
+    const float margin = metal::max(joint.x, joint.y) + metal::max(grid.spare.x, grid.spare.y) + farthest_deviation * (metal::length(tolerance.shift) + metal::length(tolerance.size) + tolerance.wander) + metal::max(at.span().x, at.span().y);
+    const Unit_pair pair = Unit_layout{*this, grid, at, margin}.nearest();
     const Unit unit = pair.first;
     const Unit neighbor = pair.second;
 
     const bool joined = metal::isfinite(neighbor.edge.value);
     const float half_pixel = 0.5F * metal::length(unit.edge.slope);
     const Dual<2> outline = joined ? unit.edge + min(neighbor.edge - half_pixel, 0.0F) : unit.edge;
-    const Dual<2> outside = max(unit.edge, 0.0F);
-    const Dual<2> gap = outside + max(neighbor.edge, 0.0F);
-    const Dual<2> across = joined && gap.value > 0.0F ? min(outside / gap, 0.5F) * 2.0F : Dual<2>();
+    const float beside = metal::max(unit.edge.value, 0.0F);
+    const float gap = joined ? beside + metal::max(neighbor.edge.value, 0.0F) : 0.0F;
+    const Dual<2> bed = held.height + (joined ? mix(unit.face, neighbor.face, metal::min(safe_div(beside, gap), 0.5F)) : unit.face);
 
     const bool breaking = edge.breaks.share * edge.breaks.size > 0.0F && outline.value > -edge.breaks.size - 2.0F * half_pixel;
     const Dual<2> loss = breaking ? edge.breaks.lost(outline, unit.toward, unit.stock, unit.key) : Dual<2>();
-    const Dual<2> relief = unit.face + edge.fall(outline, joint.deepest() + tolerance.thickness) - loss;
-
-    const auto fallen = [&] { return saturate((ruggedness(at, farthest_deviation * widest, edge.breaks.raggedness, branch(seed, 1U)) - normal_quantile(1.0F - joint.missing)) * farthest_deviation) * joint.cavity; };
-    const Dual<2> face = joined ? mix(unit.face, neighbor.face, across * 0.5F) : unit.face;
-    const Dual<2> bed = held.height + face + joint.level(across, unit.normal) + min(outline, 0.0F) * joint.feather;
-    const Dual<2> hole = joint.missing * widest > 0.0F ? fallen() : Dual<2>();
     const float worn = loss.value > 0.0F ? coverage(-loss).value : 0.0F;
-    return {held.with<&Surface_state::stock, &Surface_state::period, &Surface_state::edge, &Surface_state::bed, &Surface_state::element, &Surface_state::wear>(unit.stock, float2(0.0F), outline, bed - hole, unit.key, worn).raised(relief),
+    return {held.with<&Surface_state::stock, &Surface_state::period, &Surface_state::edge, &Surface_state::bed, &Surface_state::gap, &Surface_state::element, &Surface_state::wear>(unit.stock, float2(0.0F), outline, bed, gap, unit.key, worn)
+                .raised(unit.face + edge.fall(outline, depth) - loss),
         unit.local,
         unit.half_extent};
 }
 
 inline auto material_units::operator()(const Surface_state held) const -> Surface_state { return laid(held).state; }
-
-// --- [FILLING]
-
-static inline auto bedded(const Surface_state unit) -> Surface_state {
-    return unit.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::edge, &Surface_state::wear>(unit.site, unit.bed, unit.bed, -unit.edge, 0.0F);
-}
-
-static inline auto pointed(const Surface_state unit, const Surface_state filling) -> Surface_state { return blended(unit, filling, max(coverage(unit.coat - filling.coat), coverage(-unit.edge))); }
 
 #endif

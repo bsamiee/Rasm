@@ -258,7 +258,8 @@ struct Steps {
 
 template <uint Most, typename State, typename Step, typename... Continue>
 [[gnu::always_inline]] static inline auto fold(const Steps<Most> steps, State state, const Step step, const Continue... continuing) -> State {
-    for (uint index = 0U; index < steps.count && (... && continuing(state)); ++index) {
+    const uint rounds = metal::min(steps.count, Most);
+    for (uint index = 0U; index < rounds && (... && continuing(state)); ++index) {
         state = step(index, state);
     }
     return state;

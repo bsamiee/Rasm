@@ -3,32 +3,60 @@
 #include "graphics/imaging/relief/weathering.h"
 #include "graphics/shading/grid.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 namespace {
 
-struct Ground {
-    metal::texture2d<float, metal::access::read> states;
-    Relief_weathering settings;
-    uint2 pixel;
-    float3 center;
+// --- [TYPES] ---------------------------------------------------------------------------
 
-    template <typename State, typename Step>
-    auto around(const State initial, const Step step) const -> State {
-        const uint2 extent = texture_extent(states);
-        const bool2 closed = !wraps(settings.domain, metal_wrap_mode_code_periodic) && !wraps(settings.domain, metal_wrap_mode_code_black);
-        return each_neighbor(initial, [&](const int2 offset, const State held) {
-            const int2 raw = int2(pixel) + offset;
-            const int2 at = texel_index(settings.domain, raw, extent);
-            const bool open = metal::all(at >= 0);
-            return metal::any(closed && at != raw) ? held : step(offset, uint2(at), open, open ? Weathered::from(states.read(uint2(at))).levels() : center.xxx, held);
-        });
-    }
-
-    auto leaving(const int2 offset, const float3 levels) const -> float3 { return phase_excess(settings, center, levels, offset); }
-
-    auto arriving(const int2 offset, const float3 levels) const -> float3 { return phase_excess(settings, levels, center, -offset); }
+struct Neighbor {
+    uint2 at;
+    bool inside;
+    float2 toward;
+    float grade;
+    float3 leaving;
+    float3 arriving;
 };
+
+struct Exchange {
+    float3 gain;
+    float drop;
+    float power;
+    float2 runoff;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto levels(const float4 state) -> float3 { return state.x + float3(0.0F, state.y, state.y + state.z + state.w); }
+
+auto stable_share(const Relief_weathering settings) -> float {
+    constexpr float sides = 4.0F;
+    constexpr float corners = 4.0F;
+    const float2 texel(settings.domain.texel_size);
+    const float widest = metal::max(safe_div(texel.x, texel.y), safe_div(texel.y, texel.x));
+    return settings.mobility / (1.0F + widest * (sides + corners / 2.0F));
+}
+
+template <typename State, typename Step>
+auto around(const metal::texture2d<float, metal::access::read> states, const Relief_weathering settings, const uint2 pixel, const float3 center, const State start, const Step step) -> State {
+    constexpr uint side = 3U;
+    const uint2 extent = texture_extent(states);
+    const bool2 closed = !wraps(settings.domain, metal_wrap_mode_code_periodic) && !wraps(settings.domain, metal_wrap_mode_code_black);
+    return fold(Steps<side * side - 1U>(), start, [&](const uint index, const State held) {
+        const uint place = index + index / (side + 1U);
+        const int2 offset = int2(uint2(place % side, place / side)) - 1;
+        const int2 raw = int2(pixel) + offset;
+        const int2 at = texel_index(settings.domain, raw, extent);
+        const auto met = [&] {
+            const bool inside = metal::all(at >= 0);
+            const float2 reach = float2(offset) * float2(settings.domain.texel_size);
+            const float distance = metal::length(reach);
+            const float width = safe_div(settings.domain.texel_size.x * settings.domain.texel_size.y, distance * distance);
+            const float3 drop = center - (inside ? levels(states.read(uint2(at))) : center.xxx).yyz + metal::dot(reach, float2(settings.drift));
+            const float3 rest = distance * float3(settings.strength, settings.repose, 0.0F);
+            return Neighbor{uint2(at), inside, safe_div(reach, float2(distance)), safe_div(metal::max(drop.z, 0.0F), distance), width * metal::max(drop - rest, 0.0F), width * metal::max(-drop - rest, 0.0F)};
+        };
+        return metal::any(closed && at != raw) ? held : step(met(), held);
+    });
+}
 
 }
 
@@ -49,14 +77,14 @@ struct Ground {
 [[kernel]] void weathering_shares(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> states [[texture(1)]],
     constant Relief_weathering& settings [[buffer(0)]]) {
+    using Stored = metal::numeric_limits<half>;
     const uint2 pixel = grid_position();
-    const Weathered center = Weathered::from(states.read(pixel));
-    const Ground ground{states, settings, pixel, center.levels()};
-    const float3 excess =
-        ground.around(float3(0.0F), [&](const int2 offset, const uint2, const bool, const float3 levels, const float3 sum) { return sum + ground.leaving(offset, levels); });
-    const float limit = phase_mobility(settings.mobility);
-    const float2 shares = metal::min(limit, safe_div(float2(center.loose, center.water), excess.yz));
-    output.write(float4(shares, safe_div(center.load, center.water), limit * excess.x), pixel);
+    const float4 state = states.read(pixel);
+    const float3 excess = around(states, settings, pixel, levels(state), float3(0.0F), [](const Neighbor neighbor, const float3 sum) { return sum + neighbor.leaving; });
+    const float limit = stable_share(settings);
+    const float2 rates = metal::min(safe_div(float2(limit), float2(state.y, state.z + state.w)), safe_div(float2(1.0F), excess.yz, float2(INFINITY)));
+    const float3 shares = state.yzw * rates.xyy * (1.0F - float(Stored::epsilon())) - float(Stored::denorm_min());
+    output.write(float4(metal::max(shares, 0.0F), limit * excess.x), pixel);
 }
 
 [[kernel]] void weathering_step(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -67,24 +95,14 @@ struct Ground {
     metal::texture2d<float, metal::access::sample> exposures [[texture(5)]],
     metal::texture2d<float, metal::access::write> runoff [[texture(6)]],
     constant Relief_weathering& settings [[buffer(0)]]) {
-    struct Exchange {
-        float3 gain;
-        float power;
-        float2 runoff;
-    };
-
+    constexpr float ends = 2.0F;
     const uint2 pixel = grid_position();
-    const Weathered center = Weathered::from(states.read(pixel));
-    const Ground ground{states, settings, pixel, center.levels()};
+    const float4 state = states.read(pixel);
     const float4 share = shares.read(pixel);
-    const Exchange exchange = ground.around(Exchange{}, [&](const int2 offset, const uint2 at, const bool open, const float3 levels, const Exchange sum) {
-        const float2 reach = float2(offset) * float2(settings.domain.texel_size);
-        const float grade = metal::max(0.0F, ground.center.z - levels.z + metal::dot(reach, float2(settings.drift))) / metal::length(reach);
-        const float2 left = share.xy * ground.leaving(offset, levels).yz;
-        const float4 other = open ? shares.read(at) : float4(0.0F);
-        const float2 received = other.xy * ground.arriving(offset, levels).yz;
-        const float3 change = float3(received, received.y * other.z) - float3(left, left.y * share.z);
-        return Exchange{sum.gain + change, sum.power + left.y * grade, sum.runoff + left.y * metal::normalize(float2(offset))};
+    const auto exchange = around(states, settings, pixel, levels(state), Exchange{}, [&](const Neighbor neighbor, const Exchange sum) {
+        const float3 sent = share.xyz * neighbor.leaving.yzz;
+        const float3 received = neighbor.inside ? shares.read(neighbor.at).xyz * neighbor.arriving.yzz : float3(0.0F);
+        return Exchange{sum.gain + (received - sent), sum.drop + neighbor.leaving.z, sum.power + sent.y * neighbor.grade, sum.runoff + sent.y * neighbor.toward};
     });
     const auto control = [&](const auto image, const float4 absent) {
         const auto pooled = [&] {
@@ -93,14 +111,19 @@ struct Ground {
         };
         return metal::is_null_texture(image) ? absent : pooled();
     };
-    const float sky = control(exposures, float4(1.0F)).a;
     const float travel = metal::sqrt(settings.domain.texel_size.x * settings.domain.texel_size.y);
-    const auto decayed = [&](const float rate) { return 1.0F - metal::fast::exp(-rate * travel); };
-    const float2 source = travel * sky * float2(settings.rain, settings.fall) * control(supply, float4(1.0F)).xy;
-    const float resistance = control(hardness, float4(0.0F)).r;
-    const float3 carried = metal::max(float3(center.loose, center.water, center.load) + exchange.gain, 0.0F);
+    const auto spent = [&](const float rate) {
+        const float turn = metal::tanh(0.5F * rate * travel);
+        return 2.0F * turn / (1.0F + turn);
+    };
+    const float2 source = travel * control(exposures, float4(1.0F)).a * float2(settings.fall, settings.rain) * control(supply, float4(1.0F)).yx;
+    const float softness = 1.0F - control(hardness, float4(0.0F)).r;
+    const float3 carried = state.yzw + exchange.gain + float3(source, 0.0F);
     const float missing = settings.capacity * exchange.power - carried.z;
-    const Weathered moved{center.bed, carried.x + source.y, (carried.y + source.x) * (1.0F - decayed(settings.evaporation)), carried.z};
-    output.write(moved.exchanged(missing * decayed(missing > 0.0F ? settings.abrasion : settings.settling), resistance).crumbled(share.w * (1.0F - resistance)).stored(), pixel);
+    const float lifted = metal::min(missing * spent(missing > 0.0F ? settings.abrasion : settings.settling), stable_share(settings) * exchange.drop / ends);
+    const float swept = metal::min(carried.x, lifted);
+    const float worn = softness * metal::max(lifted - swept, 0.0F);
+    const float crumbled = softness * share.w;
+    output.write(float4(state.x - worn - crumbled, carried.x - swept + crumbled, carried.y * (1.0F - spent(settings.evaporation)), carried.z + swept + worn), pixel);
     metal::is_null_texture(runoff) ? void() : runoff.write(float4(exchange.runoff, 0.0F, 1.0F), pixel);
 }

@@ -78,7 +78,8 @@ public struct ZonePreviewConfiguration: Codable, Equatable, Sendable {
     public var morphK: Float = 24
     public var shadowFeather: Float = 10
     public var hdrBoost: Float = 0.2
-    public var glassRimIntensity: Float = 0.3
+    public var glassRimIntensity: Float = 1
+    public var glassThickness: Float?
     public var lighting: OverlayLighting?
     public var continuousCorners = true
     public var cornerRadii = BezelRadii.uniform(BezelRadii.standardWindowCorner)
@@ -255,7 +256,7 @@ struct ZonePreviewOverlayView: View {
     var body: some View {
         let hasEntered = entered == entrance.id
         let zone = hasEntered ? snapshot.target : entrance.frame
-        let motion: ZoneFlags = motionPolicy.permitsSpatialMotion ? [] : .reduceMotion
+        let motion: OverlayFlags = motionPolicy.permitsSpatialMotion ? [] : .reduceMotion
         ZonePreviewCanvas(zone: zone, snapshot: snapshot, canvas: canvas, configuration: configuration, cursor: cursor, accent: accent, motion: motion).motionAnimation(
             hasEntered ? configuration.curve.animation(in: theme.motion) : nil, value: zone, fallback: .fade
         ).id(entrance.id).onChange(of: entrance.id, initial: true) { entered = entrance.id }.accessibilityHidden(true)
@@ -269,12 +270,12 @@ struct ZonePreviewOverlayView: View {
     let configuration: ZonePreviewConfiguration
     let cursor: CGPoint?
     let accent: AdaptiveColor?
-    let motion: ZoneFlags
+    let motion: OverlayFlags
 
     var body: some View {
         HUDMetalCanvas(accent: accent) { _, context, _ in
             let theme = context.theme
-            let flags: ZoneFlags = [configuration.continuousCorners ? .continuousCorners : [], motion, context.reduceTransparency ? .reduceTransparency : []]
+            let flags: OverlayFlags = [configuration.continuousCorners ? .continuousCorners : [], motion, context.reduceTransparency ? .reduceTransparency : []]
             let target = snapshot.target
             let width = target.width > 0 ? zone.width / target.width : 1
             let height = target.height > 0 ? zone.height / target.height : 1
@@ -286,7 +287,7 @@ struct ZonePreviewOverlayView: View {
             let instances = snapshot.zoneRects.enumerated().compactMap { index, rect -> ZoneInstance? in
                 let spanned = snapshot.spannedIndices.contains(index)
                 let active = spanned || snapshot.activeIndices.contains(index)
-                let state: ZoneFlags = [active ? .active : [], spanned ? .spanned : []]
+                let state: OverlayFlags = [active ? .active : [], spanned ? .spanned : []]
                 let bounds = (morphing ? spanned : active) ? rect.applying(transform) : rect.offsetBy(dx: -canvas.minX, dy: -canvas.minY)
                 let (fill, border, glow) = active ? (theme.selection, theme.accent, configuration.glowRadius) : (theme.panel, theme.border, 0)
                 return bounds.isFiniteNonEmpty && bounds.intersects(visible)
@@ -311,14 +312,13 @@ struct ZonePreviewOverlayView: View {
                         }
                     return [
                         TilingGuideInstance(
-                            bounds: bounds.overlayBounds, primaryColor: theme.accent, secondaryColor: theme.border, pointer: SIMD2(Float(point.x), Float(point.y)),
-                            lineWidth: configuration.borderWidth, centerRatio: Float(guide.centerHalfFraction), cornerRadius: Float(radii.topLeading), progress: 1, kind: .dropZone,
-                            activeSector: sector)
+                            bounds: bounds.overlayBounds, primaryColor: theme.accent, secondaryColor: theme.border * SIMD4(1, 1, 1, 0.45), pointer: SIMD2(Float(point.x), Float(point.y)),
+                            lineWidth: configuration.borderWidth, centerRatio: Float(guide.centerHalfFraction), cornerRadius: Float(radii.topLeading), grip: 3 * configuration.borderWidth, progress: 1,
+                            kind: .dropZone, activeSector: sector)
                     ]
                 } ?? []
             let zones: [HUDPass] =
-                morphing
-                ? [.zoneQuads(input(instances.filter { !$0.stateFlags.contains(.spanned) })), .zoneField(input(instances.filter { $0.stateFlags.contains(.spanned) }))] : [.zoneQuads(input(instances))]
+                morphing ? [.zoneQuads(input(instances.filter { !$0.flags.contains(.spanned) })), .zoneField(input(instances.filter { $0.flags.contains(.spanned) }))] : [.zoneQuads(input(instances))]
             return zones + [.tilingGuides(guides)]
         }
     }

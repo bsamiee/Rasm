@@ -20,13 +20,12 @@
 #include <vector>
 
 #include "catch2/tolerance.hpp"
-#include "metal/compute_harness.hpp"
-
 #include "graphics/shading/blend.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/vector/contours.h"
 #include "graphics/vector/paints.h"
 #include "graphics/vector/paths.h"
+#include "metal/compute_harness.hpp"
 
 namespace {
 
@@ -119,7 +118,8 @@ struct Drawing {
     }
 
     auto view() const -> vector_view {
-        return {.transform = {.c0 = {1, 0, 0}, .c1 = {0, 1, 0}, .c2 = {0, 0, 1}},
+        return {
+            .transform = {.c0 = {1, 0, 0}, .c1 = {0, 1, 0}, .c2 = {0, 0, 1}},
             .background = background,
             .width = viewport.x,
             .height = viewport.y,
@@ -128,7 +128,8 @@ struct Drawing {
             .segment_capacity = 0,
             .tolerance = 0x1p-9F,
             .dither = 0,
-            .encoding = metal_display_encoding_linear_srgb};
+            .encoding = metal_display_encoding_linear_srgb
+        };
     }
 };
 
@@ -160,7 +161,8 @@ struct Tiled_scene {
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 constexpr auto polygon = [](std::span<const simd_float2> corners) static {
-    return std::views::indices(corners.size()) | std::views::transform([corners](std::size_t at) { return vector_line(corners[at], corners[(at + 1U) % corners.size()]); })
+    return std::views::indices(corners.size())
+           | std::views::transform([corners](std::size_t at) { return vector_line(corners[at], corners[(at + 1U) % corners.size()]); })
            | std::ranges::to<std::vector>();
 };
 
@@ -205,51 +207,59 @@ auto tiled(const Compute_harness& harness, const Drawing& drawing) -> Tiled_scen
         .hulls = uploaded(harness, std::vector<packed_float4>(drawing.mesh.size()))
     };
     const auto traced = [&] {
-        return Step{Dispatch{.entry = "vector_segments",
+        return Step{Dispatch{
+            .entry = "vector_segments",
             .grid = MTLSizeMake(storage.curves, 1, 1),
-            .buffers = numbered(std::array{scene.view, scene.shapes, scene.placements, scene.tiles, scene.segments, curves, contours, stations, strokes, dashes, widths})}};
+            .buffers = numbered(std::array{scene.view, scene.shapes, scene.placements, scene.tiles, scene.segments, curves, contours, stations, strokes, dashes, widths})
+        }};
     };
-    const std::vector<Step> counting{Step{Dispatch{.entry = "vector_measure", .buffers = numbered(std::array{contours, curves, stations}), .threadgroups = MTLSizeMake(drawing.contours.size(), 1, 1)}},
+    const std::vector<Step> counting{
+        Step{Dispatch{.entry = "vector_measure", .buffers = numbered(std::array{contours, curves, stations}), .threadgroups = MTLSizeMake(drawing.contours.size(), 1, 1)}},
         Step{test::metal::Fill{.buffer = scene.tiles, .value = 0U}},
         traced(),
-        Step{Dispatch{.entry = "vector_tiles",
-            .buffers = {{.index = 2U, .buffer = scene.placements}, {.index = 3U, .buffer = scene.tiles}},
-            .threadgroups = MTLSizeMake(drawing.shapes.size(), 1, 1)}}};
+        Step{Dispatch{.entry = "vector_tiles", .buffers = {{.index = 2U, .buffer = scene.placements}, {.index = 3U, .buffer = scene.tiles}}, .threadgroups = MTLSizeMake(drawing.shapes.size(), 1, 1)}}
+    };
     view.segment_capacity = checked(harness.run(counting).and_then([&](const auto&) { return harness.read<vector_tile>(scene.tiles); })).front().first + 1U;
     scene.view = checked(harness.upload(std::views::single(view)));
     scene.segments = uploaded(harness, std::vector<vector_segment>(view.segment_capacity));
     scene.steps = counting;
-    scene.steps.emplace_back(Dispatch{.entry = "vector_paint_colors",
+    scene.steps.emplace_back(Dispatch{
+        .entry = "vector_paint_colors",
         .grid = MTLSizeMake(drawing.paints.size(), 1, 1),
-        .buffers = {{.index = 0U, .buffer = scene.view},
+        .buffers = {
+            {.index = 0U, .buffer = scene.view},
             {.index = 7U, .buffer = scene.paints},
             {.index = 8U, .buffer = uploaded(harness, drawing.stops)},
             {.index = 9U, .buffer = uploaded(harness, drawing.mesh)},
             {.index = 10U, .buffer = scene.hulls},
             {.index = 11U, .buffer = scene.stops},
-            {.index = 12U, .buffer = scene.mesh}}});
+            {.index = 12U, .buffer = scene.mesh}
+        }
+    });
     scene.steps.push_back(traced());
     const auto rows = uploaded(harness, std::vector<vector_tile_row>(grid.y));
     const auto row_shapes = uploaded(harness, std::vector<std::uint32_t>(storage.row_shapes));
-    scene.steps.emplace_back(Dispatch{.entry = "vector_tile_rows",
-        .buffers = {{.index = 0U, .buffer = scene.view},
-            {.index = 1U, .buffer = scene.shapes},
-            {.index = 2U, .buffer = scene.placements},
-            {.index = 8U, .buffer = rows},
-            {.index = 9U, .buffer = row_shapes}},
-        .threadgroups = MTLSizeMake(grid.y, 1, 1)});
-    scene.steps.emplace_back(Dispatch{.entry = "vector_tile_bins",
+    scene.steps.emplace_back(Dispatch{
+        .entry = "vector_tile_rows",
+        .buffers =
+            {{.index = 0U, .buffer = scene.view}, {.index = 1U, .buffer = scene.shapes}, {.index = 2U, .buffer = scene.placements}, {.index = 8U, .buffer = rows}, {.index = 9U, .buffer = row_shapes}},
+        .threadgroups = MTLSizeMake(grid.y, 1, 1)
+    });
+    scene.steps.emplace_back(Dispatch{
+        .entry = "vector_tile_bins",
         .grid = MTLSizeMake(grid.x, grid.y, 1),
-        .buffers = {{.index = 0U, .buffer = scene.view},
-            {.index = 1U, .buffer = scene.shapes},
-            {.index = 2U, .buffer = scene.placements},
-            {.index = 3U, .buffer = scene.tiles},
-            {.index = 5U, .buffer = scene.bins},
-            {.index = 6U, .buffer = scene.references},
-            {.index = 7U, .buffer = scene.paints},
-            {.index = 8U, .buffer = rows},
-            {.index = 9U, .buffer = row_shapes}},
-        .simd_rows = true});
+        .buffers =
+            {{.index = 0U, .buffer = scene.view},
+                {.index = 1U, .buffer = scene.shapes},
+                {.index = 2U, .buffer = scene.placements},
+                {.index = 3U, .buffer = scene.tiles},
+                {.index = 5U, .buffer = scene.bins},
+                {.index = 6U, .buffer = scene.references},
+                {.index = 7U, .buffer = scene.paints},
+                {.index = 8U, .buffer = rows},
+                {.index = 9U, .buffer = row_shapes}},
+        .simd_rows = true
+    });
     return scene;
 }
 
@@ -265,16 +275,19 @@ auto rendered(const Drawing& drawing, Pipeline pipeline = Pipeline::compute) -> 
             const auto buffers = scene.resolve_buffers();
             scene.steps.emplace_back(Render_pass{
                 .label = "vector_render",
-                .colors = {{.texture = target,
-                    .clear = MTLClearColorMake(
-                        static_cast<double>(clear.x * clear.w), static_cast<double>(clear.y * clear.w), static_cast<double>(clear.z * clear.w), static_cast<double>(clear.w))}},
-                .draws = {{.vertex_entry = "vector_quad_vertex",
-                    .fragment_entry = "vector_resolve_fragment",
-                    .vertex_buffers = {buffers[0], buffers[1], buffers[2]},
-                    .fragment_buffers = {buffers[0], buffers[1], buffers[2], buffers[3], buffers[4], buffers[7], buffers[8], buffers[9], buffers[10]},
-                    .primitive = MTLPrimitiveTypeTriangleStrip,
-                    .vertex_count = 4U,
-                    .instance_count = drawing.shapes.size()}}
+                .colors =
+                    {{.texture = target,
+                        .clear =
+                            MTLClearColorMake(static_cast<double>(clear.x * clear.w), static_cast<double>(clear.y * clear.w), static_cast<double>(clear.z * clear.w), static_cast<double>(clear.w))}},
+                .draws = {
+                    {.vertex_entry = "vector_quad_vertex",
+                        .fragment_entry = "vector_resolve_fragment",
+                        .vertex_buffers = {buffers[0], buffers[1], buffers[2]},
+                        .fragment_buffers = {buffers[0], buffers[1], buffers[2], buffers[3], buffers[4], buffers[7], buffers[8], buffers[9], buffers[10]},
+                        .primitive = MTLPrimitiveTypeTriangleStrip,
+                        .vertex_count = 4U,
+                        .instance_count = drawing.shapes.size()}
+                }
             });
             return checked(harness.run(scene.steps).and_then([&](const auto&) { return harness.read_texture<std::array<float, 4>>(target); }));
         };
@@ -362,7 +375,8 @@ TEST_CASE("Strokes drawn over themselves cover each point once, level runs inclu
     const auto pieces = polyline(bend);
     const auto there = std::views::repeat(pieces, passes) | std::views::join | std::ranges::to<std::vector>();
     const auto first = drawing.outline(there, false);
-    drawing.contours = std::views::indices(passes) | std::views::transform([](std::uint32_t pass) static { return vector_contour{.first_curve = 3U * pass, .curve_count = 3U, .closed = 0U, .length = 0}; })
+    drawing.contours = std::views::indices(passes)
+                       | std::views::transform([](std::uint32_t pass) static { return vector_contour{.first_curve = 3U * pass, .curve_count = 3U, .closed = 0U, .length = 0}; })
                        | std::ranges::to<std::vector>();
     drawing.draw(first, drawing.solid(1, 1, 1, 1)).stroke = drawing.stroke([](vector_stroke& pen) static {
         pen.width = 2.2F;
@@ -380,10 +394,12 @@ TEST_CASE("Dashes keep their arc length around a circle", "[gpu][vector]") {
     constexpr float handle = 0.551915F * radius;
     constexpr simd_float2 center{24.3F, 23.8F};
     const auto at = [=](float x, float y) { return center + simd_float2{x, y}; };
-    const std::array quarters{vector_cubic(at(radius, 0), at(radius, handle), at(handle, radius), at(0, radius)),
+    const std::array quarters{
+        vector_cubic(at(radius, 0), at(radius, handle), at(handle, radius), at(0, radius)),
         vector_cubic(at(0, radius), at(-handle, radius), at(-radius, handle), at(-radius, 0)),
         vector_cubic(at(-radius, 0), at(-radius, -handle), at(-handle, -radius), at(0, -radius)),
-        vector_cubic(at(0, -radius), at(handle, -radius), at(radius, -handle), at(radius, 0))};
+        vector_cubic(at(0, -radius), at(handle, -radius), at(radius, -handle), at(radius, 0))
+    };
     constexpr double period = 2 * std::numbers::pi * static_cast<double>(radius) / 12;
     Drawing drawing{.viewport = {48, 48}, .background = {}, .dashes = {static_cast<float>(period * 0.6), static_cast<float>(period * 0.4)}};
     drawing.draw(drawing.outline(quarters), drawing.solid(1, 1, 1, 1)).stroke = drawing.stroke([](vector_stroke& pen) static {
@@ -490,8 +506,9 @@ TEST_CASE("Shapes show nothing in tiles their mask surrounds without reaching", 
     Drawing drawing{.viewport = {40, 40}, .background = {}};
     drawing.draw(drawing.outline(polygon(corners)), drawing.solid(1, 1, 1, 1)).drawn = 0U;
     drawing.draw(drawing.outline(rectangle(0, 0, 40, 40)), drawing.solid(1, 1, 1, 1)).mask = 0U;
-    const auto expected = std::views::indices(1600) | std::views::transform([](int pixel) static { return pixel % 40 < pixel / 40 ? 1.0 : pixel % 40 == pixel / 40 ? 0.5 : 0.0; })
-                          | std::ranges::to<std::vector>();
+    const auto expected = std::views::indices(1600) | std::views::transform([](int pixel) static {
+        return pixel % 40 < pixel / 40 ? 1.0 : pixel % 40 == pixel / 40 ? 0.5 : 0.0;
+    }) | std::ranges::to<std::vector>();
     check_alpha(rendered(drawing, pipeline), expected, lattice_tolerance);
 }
 
@@ -605,12 +622,14 @@ TEST_CASE("Mesh gradients return the color of the patch point under each pixel",
     const auto point = [&](std::size_t index) {
         const simd_float2 along = (corners[index | 1U] - corners[index & 2U]) / 3 + bulge;
         const simd_float2 down = (corners[index | 2U] - corners[index & 1U]) / 3;
-        return vector_mesh_point{.position = corners[index],
+        return vector_mesh_point{
+            .position = corners[index],
             .leading = corners[index] - along,
             .top = corners[index] - down,
             .trailing = corners[index] + along,
             .bottom = corners[index] + down,
-            .color = {static_cast<float>(index & 1U), static_cast<float>(index >> 1U), 0, 1}};
+            .color = {static_cast<float>(index & 1U), static_cast<float>(index >> 1U), 0, 1}
+        };
     };
     Drawing drawing{.viewport = {32, 32}, .background = {}, .mesh = {point(0), point(1), point(2), point(3)}};
     const auto ink = drawing.paint([](vector_paint& paint) static {
@@ -631,7 +650,8 @@ TEST_CASE("Mesh gradients return the color of the patch point under each pixel",
         const auto side = [&](std::size_t from, std::size_t to) {
             return cubic(simd_double(mesh[from].position), simd_double(mesh[from].bottom), simd_double(mesh[to].top), simd_double(mesh[to].position), v);
         };
-        const auto flat = simd_mix(simd_mix(simd_double(corners[0]), simd_double(corners[1]), simd_double2{u, u}), simd_mix(simd_double(corners[2]), simd_double(corners[3]), simd_double2{u, u}), simd_double2{v, v});
+        const auto flat = simd_mix(
+            simd_mix(simd_double(corners[0]), simd_double(corners[1]), simd_double2{u, u}), simd_mix(simd_double(corners[2]), simd_double(corners[3]), simd_double2{u, u}), simd_double2{v, v});
         return edge(0, 1) * (1 - v) + edge(2, 3) * v + side(0, 2) * (1 - u) + side(1, 3) * u - flat;
     };
     std::ranges::for_each(std::views::indices(256), [&](int at) {
@@ -665,9 +685,10 @@ TEST_CASE("Distance fields ignore outline parts buried in an overlap", "[gpu][ve
         const double total = 2 * length + 8 * std::numbers::pi;
         const double at = total * step / 16'000;
         const double turn = (at < 2 * length + 4 * std::numbers::pi ? at - 2 * length : at - 2 * length - 4 * std::numbers::pi) / 4;
-        return at < length ? a + along * at + across * 4 : at < 2 * length ? a + along * (at - length) - across * 4
-               : at < 2 * length + 4 * std::numbers::pi                    ? b + 4 * (along * std::sin(turn) + across * std::cos(turn))
-                                                                           : a - 4 * (along * std::sin(turn) + across * std::cos(turn));
+        return at < length                              ? a + along * at + across * 4
+               : at < 2 * length                        ? a + along * (at - length) - across * 4
+               : at < 2 * length + 4 * std::numbers::pi ? b + 4 * (along * std::sin(turn) + across * std::cos(turn))
+                                                        : a - 4 * (along * std::sin(turn) + across * std::cos(turn));
     });
     const auto depth = [&](simd_double2 at) { return std::min(from_segment(at, ends[0], ends[1]), from_segment(at, ends[2], ends[3])) - 4; };
     const auto outer = rim | std::views::filter([&](simd_double2 at) { return depth(at) > -1e-6; }) | std::ranges::to<std::vector>();
@@ -689,9 +710,9 @@ TEST_CASE("Contours of a cone link into one ring per level whose pieces meet exa
     constexpr std::uint32_t side = 65;
     constexpr simd_double2 center{32.2, 31.7};
     constexpr std::array levels{5.0F, 12.3F, 27.0F};
-    const auto cone = std::views::indices(side * side) | std::views::transform([=](std::uint32_t at) {
-        return static_cast<float>(simd_distance(simd_double2{at % side + 0.5, at / side + 0.5}, center));
-    }) | std::ranges::to<std::vector>();
+    const auto cone = std::views::indices(side * side)
+                      | std::views::transform([=](std::uint32_t at) { return static_cast<float>(simd_distance(simd_double2{at % side + 0.5, at / side + 0.5}, center)); })
+                      | std::ranges::to<std::vector>();
     @autoreleasepool {
         const auto harness = checked(Compute_harness::open());
         const auto field = checked(harness.texture(MTLSizeMake(side, side, 1), MTLPixelFormatR32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{cone})));
@@ -703,16 +724,20 @@ TEST_CASE("Contours of a cone link into one ring per level whose pieces meet exa
         const auto used = checked(harness.upload(std::views::single(0U)));
         const auto curves = checked(harness.upload(std::vector<vector_curve>(capacity)));
         const auto contours = checked(harness.upload(std::vector<vector_contour>(capacity)));
-        const std::array tracing{Step{Dispatch{.entry = "vector_contours",
+        const std::array tracing{Step{Dispatch{
+            .entry = "vector_contours",
             .grid = MTLSizeMake(grid.x, grid.y, 1),
             .buffers = numbered(std::array{checked(harness.upload(std::views::single(view))), checked(harness.upload(levels)), cells, pieces, used, curves, contours}),
-            .textures = {{.index = 0U, .texture = field}}}}};
+            .textures = {{.index = 0U, .texture = field}}
+        }}};
         const auto count = checked(harness.run(tracing).and_then([&](const auto&) { return harness.read<std::uint32_t>(used); })).front();
         REQUIRE(count > levels.size());
         REQUIRE(count <= capacity);
-        const std::array linking{Step{Dispatch{.entry = "vector_contour_links",
+        const std::array linking{Step{Dispatch{
+            .entry = "vector_contour_links",
             .grid = MTLSizeMake(count, 1, 1),
-            .buffers = {{.index = 0U, .buffer = checked(harness.upload(std::views::single(grid)))}, {.index = 2U, .buffer = cells}, {.index = 3U, .buffer = pieces}}}}};
+            .buffers = {{.index = 0U, .buffer = checked(harness.upload(std::views::single(grid)))}, {.index = 2U, .buffer = cells}, {.index = 3U, .buffer = pieces}}
+        }}};
         const auto linked = checked(harness.run(linking).and_then([&](const auto&) { return harness.read<vector_contour_piece>(pieces); }));
         const auto traced = checked(harness.read<vector_curve>(curves));
         const auto found = std::span{linked}.first(count);

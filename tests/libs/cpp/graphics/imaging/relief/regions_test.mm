@@ -27,22 +27,24 @@ namespace imaging {
 
 namespace {
 
-constexpr int region_width = 37;
-constexpr int region_height = 29;
-constexpr auto region_texels = static_cast<std::size_t>(region_width * region_height);
+constexpr int width = 37;
+constexpr int height = 29;
 constexpr float region_texel = 0.25F;
 
 struct Field {
+    int width;
+    int height;
     std::vector<float> values;
     std::vector<std::uint32_t> elements;
 };
 
 template <typename Value>
-auto drawn(Value value) -> Field {
-    const auto texels = std::views::iota(0, region_width * region_height);
+auto drawn(int across, int down, Value value) -> Field {
     return {
-        .values = texels | std::views::transform([&](int at) { return value(at % region_width, at / region_width); }) | std::ranges::to<std::vector<float>>(),
-        .elements = std::vector<std::uint32_t>(region_texels)
+        .width = across,
+        .height = down,
+        .values = std::views::iota(0, across * down) | std::views::transform([&](int at) { return value(at % across, at / across); }) | std::ranges::to<std::vector<float>>(),
+        .elements = std::vector<std::uint32_t>(static_cast<std::size_t>(across * down))
     };
 }
 
@@ -51,25 +53,37 @@ auto masked(double phase, double share) -> float { return phase - std::floor(pha
 auto noise() -> Field {
     std::mt19937 engine{7U};
     std::uniform_real_distribution<float> draw{0.0F, 1.0F};
-    auto field = drawn([&](int, int) { return draw(engine); });
+    auto field = drawn(width, height, [&](int, int) { return draw(engine); });
     std::ranges::generate(field.elements, [at = 0]() mutable { return static_cast<std::uint32_t>(at++ / 5 % 3 == 0); });
     return field;
 }
 
 auto spiral() -> Field {
-    return drawn([](int column, int row) static {
-        const double x = ((column + 11) % region_width) - 18.0;
-        const double y = ((row + 9) % region_height) - 14.0;
+    return drawn(width, height, [](int column, int row) static {
+        const double x = ((column + 11) % width) - 18.0;
+        const double y = ((row + 9) % height) - 14.0;
         return masked((std::hypot(x, y) / 5.0) + (std::atan2(y, x) / (2.0 * std::numbers::pi)), 0.5);
     });
 }
 
 auto stripes() -> Field {
-    return drawn([](int x, int y) static { return masked((2.0 * x / region_width) + (3.0 * y / region_height), 0.5); });
+    return drawn(width, height, [](int x, int y) static { return masked((2.0 * x / width) + (3.0 * y / height), 0.5); });
 }
 
 auto band() -> Field {
-    return drawn([](int x, int y) static { return masked((static_cast<double>(y) / region_height) + (0.35 * std::sin(2.0 * std::numbers::pi * x / region_width)), 0.4); });
+    return drawn(width, height, [](int x, int y) static { return masked((static_cast<double>(y) / height) + (0.35 * std::sin(2.0 * std::numbers::pi * x / width)), 0.4); });
+}
+
+auto ring() -> Field {
+    return drawn(3, 3, [](int x, int y) static { return x == 1 && y == 1 ? 0.0F : 0.5F; });
+}
+
+auto line() -> Field {
+    return drawn(5, 1, [](int x, int) static { return x == 2 ? 0.0F : 0.5F; });
+}
+
+auto point() -> Field {
+    return drawn(1, 1, [](int, int) static { return 0.5F; });
 }
 
 struct Flooded {
@@ -79,20 +93,20 @@ struct Flooded {
 };
 
 struct Flooding {
-    std::vector<std::size_t> labels = std::vector<std::size_t>(region_texels);
+    std::vector<std::size_t> labels;
     std::vector<Flooded> regions = std::vector<Flooded>(1U);
 
-    Flooding(const Field& field, const Region_rule& rule) {
+    Flooding(const Field& field, const Region_rule& rule) : labels(field.values.size()) {
         const bool periodic = rule.domain.across == metal_wrap_mode_code_periodic;
         const auto wrapped = [](int at, int size) static { return ((at % size) + size) % size; };
         const auto inside = [&](std::size_t at) { return field.values[at] >= rule.low && field.values[at] <= rule.high; };
         const auto joined = [&](std::size_t a, std::size_t b) { return inside(a) && inside(b) && std::abs(field.values[a] - field.values[b]) <= rule.step && field.elements[a] == field.elements[b]; };
-        const auto steps = std::views::cartesian_product(std::views::iota(-1, 2), std::views::iota(-1, 2))
-                           | std::views::filter([&](const auto& step) { return std::abs(std::get<0>(step)) + std::abs(std::get<1>(step)) <= (rule.diagonal != 0U ? 2 : 1); });
-        std::vector<std::array<int, 2>> places(region_texels);
-        for (const auto seed : std::views::indices(region_texels) | std::views::filter([&](std::size_t at) { return inside(at) && labels[at] == 0U; })) {
-            const auto x0 = static_cast<int>(seed) % region_width;
-            const auto y0 = static_cast<int>(seed) / region_width;
+        const auto steps = std::views::iota(0, 9) | std::views::transform([](int at) static { return std::array{(at % 3) - 1, (at / 3) - 1}; })
+                           | std::views::filter([&](const auto& step) { return std::abs(step[0]) + std::abs(step[1]) <= (rule.diagonal != 0U ? 2 : 1); }) | std::ranges::to<std::vector>();
+        std::vector<std::array<int, 2>> places(labels.size());
+        for (const auto seed : std::views::indices(labels.size()) | std::views::filter([&](std::size_t at) { return inside(at) && labels[at] == 0U; })) {
+            const auto x0 = static_cast<int>(seed) % field.width;
+            const auto y0 = static_cast<int>(seed) / field.width;
             std::vector open{seed};
             std::uint32_t endless = 0U;
             labels[seed] = regions.size();
@@ -101,8 +115,8 @@ struct Flooding {
                 const auto from = open[next];
                 for (const auto [dx, dy] : steps) {
                     const std::array there{places[from][0] + dx, places[from][1] + dy};
-                    const std::array on{wrapped(there[0], region_width), wrapped(there[1], region_height)};
-                    const auto to = static_cast<std::size_t>((on[1] * region_width) + on[0]);
+                    const std::array on{wrapped(there[0], field.width), wrapped(there[1], field.height)};
+                    const auto to = static_cast<std::size_t>((on[1] * field.width) + on[0]);
                     if ((!periodic && on != there) || !joined(from, to)) {
                         continue;
                     }
@@ -115,7 +129,7 @@ struct Flooding {
             }
             const auto kept = [&](std::size_t at) {
                 const auto [x, y] = places[at];
-                return std::array{((endless & 1U) != 0U ? wrapped(x, region_width) : x) + 0.5, ((endless & 2U) != 0U ? wrapped(y, region_height) : y) + 0.5};
+                return std::array{((endless & 1U) != 0U ? wrapped(x, field.width) : x) + 0.5, ((endless & 2U) != 0U ? wrapped(y, field.height) : y) + 0.5};
             };
             regions.push_back(
                 {.places = open | std::views::transform(kept) | std::ranges::to<std::vector>(), .endless = endless, .key = (static_cast<std::uint32_t>(y0) << 16U) | static_cast<std::uint32_t>(x0)});
@@ -136,7 +150,7 @@ auto labeled(const Image& image, const Field& field, const Region_rule& rule, st
     const Relief_passes passes{image};
     const auto storage = [&](std::size_t bytes) { return checked(image.gpu.upload(std::vector(bytes / sizeof(std::uint32_t), soiled))); };
     const auto lines = std::max(image.extent.width, image.extent.height);
-    const auto values = image.plane(region_width, region_height, [&](std::size_t x, std::size_t y) { return std::array{7.0F, field.values[(y * region_width) + x], 7.0F, 1.0F}; });
+    const auto values = image.plane(image.extent.width, image.extent.height, [&](std::size_t x, std::size_t y) { return std::array{7.0F, field.values[(y * image.extent.width) + x], 7.0F, 1.0F}; });
     const auto elements = checked(image.gpu.texture(image.extent, MTLPixelFormatR32Uint, MTLTextureUsageShaderRead, std::as_bytes(std::span{field.elements})));
     const auto labels = checked(image.gpu.texture(image.extent, MTLPixelFormatR32Uint, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageShaderAtomic));
     const auto charts = passes.target(MTLPixelFormatR32Uint);
@@ -158,7 +172,7 @@ auto labeled(const Image& image, const Field& field, const Region_rule& rule, st
     std::vector<Step> steps{step("region_runs", rows, textures, buffers)};
     std::ranges::for_each(std::views::indices(rounds), [&](std::size_t) {
         steps.append_range(std::array{
-            step("region_joins", image.extent, textures, buffers), step("region_roots", image.extent, textures, buffers), step("region_offsets", MTLSizeMake(1U, 1U, 1U), textures, buffers)
+            step("region_joins", image.extent, textures, buffers), step("region_roots", rows, textures, buffers), step("region_offsets", MTLSizeMake(1U, 1U, 1U), textures, buffers)
         });
     });
     steps.append_range(std::array{
@@ -195,27 +209,27 @@ auto ruled(metal_wrap_mode_code wrap, bool diagonal, std::uint32_t capacity) -> 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("Regions match a flood fill on a sheet and a torus in membership, key, area, center, spread and axis", "[gpu][relief]") {
-    const auto draw = GENERATE(as<Field (*)()>{}, noise, spiral, stripes, band);
+    const auto draw = GENERATE(as<Field (*)()>{}, noise, spiral, stripes, band, ring, line, point);
     const auto wrap = GENERATE(metal_wrap_mode_code_clamp, metal_wrap_mode_code_periodic);
     const bool diagonal = GENERATE(false, true);
-    with_image(region_width, region_height, [&](const Image& image) {
-        const auto field = draw();
-        const auto rule = ruled(wrap, diagonal, region_texels + 1U);
+    const auto field = draw();
+    with_image(static_cast<std::size_t>(field.width), static_cast<std::size_t>(field.height), [&](const Image& image) {
+        const auto rule = ruled(wrap, diagonal, static_cast<std::uint32_t>(field.values.size()) + 1U);
         const Flooding expected{field, rule};
         const auto found = labeled(image, field, rule, diagonal ? 2U : 1U);
         const auto pairs = std::views::zip(expected.labels, found.numbers) | std::ranges::to<std::set<std::pair<std::size_t, std::uint32_t>>>();
         const auto numbers = pairs | std::views::values | std::ranges::to<std::set>();
         REQUIRE(found.tally.unfinished == 0U);
-        REQUIRE(pairs.contains({0U, 0U}));
-        REQUIRE(pairs.size() == expected.regions.size());
+        REQUIRE(pairs.contains({0U, 0U}) == std::ranges::contains(expected.labels, 0U));
+        REQUIRE(pairs.size() + (pairs.contains({0U, 0U}) ? 0U : 1U) == expected.regions.size());
         REQUIRE(numbers.size() == pairs.size());
-        std::ranges::for_each(pairs | std::views::drop(1), [&](const auto& pair) {
+        std::ranges::for_each(pairs | std::views::filter([](const auto& pair) static { return pair.first != 0U; }), [&](const auto& pair) {
             const auto& flooded = expected.regions[pair.first];
             const auto& region = found.regions[pair.second];
             const std::array texel{double{rule.domain.texel_size.x}, double{rule.domain.texel_size.y}};
             const auto count = static_cast<double>(flooded.places.size());
             const auto mean = [&](auto term) { return std::ranges::fold_left(flooded.places | std::views::transform(term), 0.0, std::plus{}) / count; };
-            const auto own = std::views::zip(found.numbers, found.locals) | std::views::filter([&](const auto& at) { return std::get<0>(at) == pair.second; }) | std::views::values;
+            const auto own = std::views::zip(found.numbers, found.locals) | std::views::filter([&](const auto& at) { return std::get<0>(at) == pair.second; }) | std::views::values | std::ranges::to<std::vector>();
             const auto framed = [&](auto term) { return std::ranges::fold_left(own | std::views::transform(term), 0.0, std::plus{}) / count; };
             const double x = mean([](const auto& at) static { return at[0]; });
             const double y = mean([](const auto& at) static { return at[1]; });
@@ -223,16 +237,16 @@ TEST_CASE("Regions match a flood fill on a sheet and a torus in membership, key,
             const double yy = (mean([&](const auto& at) { return std::pow(at[1] - y, 2.0); }) + (1.0 / 12.0)) * std::pow(texel[1], 2.0);
             const double xy = mean([&](const auto& at) { return (at[0] - x) * (at[1] - y); }) * texel[0] * texel[1];
             const auto length = double{region.half_extent.x};
-            const auto width = double{region.half_extent.y};
+            const auto breadth = double{region.half_extent.y};
             const auto off = [](double from, double to, int size) static { return std::abs(std::remainder(from - to, size)); };
             CAPTURE(wrap, diagonal, pair.first, pair.second, count);
             CHECK(region.key == flooded.key);
             CHECK(region.endless == flooded.endless);
-            CHECK(std::abs(region.area - (count * texel[0] * texel[1])) < 1e-3);
-            CHECK(off(region.centroid.x / texel[0], x, region_width) < 1e-3);
-            CHECK(off(region.centroid.y / texel[1], y, region_height) < 1e-3);
-            CHECK(std::abs((length * length) + (width * width) - (3.0 * (xx + yy))) < 3e-3 * (xx + yy));
-            CHECK(std::abs((length * length * width * width) - (9.0 * ((xx * yy) - (xy * xy)))) < 9e-3 * xx * yy);
+            CHECK(std::abs(double{region.area} - (count * texel[0] * texel[1])) < 1e-3);
+            CHECK(off(double{region.centroid.x} / texel[0], x, field.width) < 1e-3);
+            CHECK(off(double{region.centroid.y} / texel[1], y, field.height) < 1e-3);
+            CHECK(std::abs((length * length) + (breadth * breadth) - (3.0 * (xx + yy))) < 3e-3 * (xx + yy));
+            CHECK(std::abs((length * length * breadth * breadth) / (9.0 * ((xx * yy) - (xy * xy))) - 1.0) < 1e-3);
             CHECK(std::abs(framed([](const auto& at) static { return at[0]; })) < 1e-3 * length);
             CHECK(std::abs(framed([](const auto& at) static { return at[1]; })) < 1e-3 * length);
             CHECK(std::abs(framed([](const auto& at) static { return at[0] * at[1]; })) < 3e-3 * (xx + yy));
@@ -240,8 +254,26 @@ TEST_CASE("Regions match a flood fill on a sheet and a torus in membership, key,
     });
 }
 
+TEST_CASE("A diagonal crack one texel wide keeps its width at any length", "[gpu][relief]") {
+    constexpr int side = 512;
+    with_image(side, side, [](const Image& image) static {
+        const auto field = drawn(side, side, [](int x, int y) static { return x == y ? 0.5F : 0.0F; });
+        const auto rule = ruled(metal_wrap_mode_code_clamp, true, 3U);
+        const auto found = labeled(image, field, rule, 2U);
+        const std::array squared{std::pow(double{rule.domain.texel_size.x}, 2.0), std::pow(double{rule.domain.texel_size.y}, 2.0)};
+        constexpr double run = ((side * side) - 1.0) / 12.0;
+        constexpr double texel = 1.0 / 12.0;
+        const double longest = 0.5 * (((run + texel) * (squared[0] + squared[1])) + std::hypot((run + texel) * (squared[0] - squared[1]), 2.0 * run * std::sqrt(squared[0] * squared[1])));
+        const double shortest = squared[0] * squared[1] * texel * ((2.0 * run) + texel) / longest;
+        CHECK(found.tally.regions == 2U);
+        CHECK(std::abs((double{found.regions[1].half_extent.x} / std::sqrt(3.0 * longest)) - 1.0) < 1e-4);
+        CHECK(std::abs((double{found.regions[1].half_extent.y} / std::sqrt(3.0 * shortest)) - 1.0) < 1e-3);
+        CHECK(std::ranges::all_of(std::views::iota(0U, std::size_t{side}), [&](std::size_t at) { return std::abs(found.locals[at * (side + 1U)][2]) < 1.0F; }));
+    });
+}
+
 TEST_CASE("Regions past the capacity are counted, leave their texels empty and write nothing", "[gpu][relief]") {
-    with_image(region_width, region_height, [&](const Image& image) {
+    with_image(width, height, [&](const Image& image) {
         constexpr std::uint32_t capacity = 9U;
         const auto field = noise();
         const auto rule = ruled(metal_wrap_mode_code_clamp, false, capacity);

@@ -46,7 +46,7 @@
         <BindingHeader Include="$(NativeIncludeRoot)graphics/effects/particles/populations.h" MethodClassName="PopulationTypes" Namespace="$(RootNamespace).Pipelines" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Using="Rasm.Imaging.Shading" />
         <BindingHeader Include="$(NativeIncludeRoot)graphics/imaging/**/*.h;$(NativeIncludeRoot)graphics/viewport/**/*.h;$(NativeIncludeRoot)graphics/effects/environment/stars.h;$(NativeIncludeRoot)graphics/effects/environment/volumes.h"
             Exclude="$(NativeIncludeRoot)graphics/imaging/media/displays.h;$(NativeIncludeRoot)graphics/imaging/media/panels.h;$(NativeIncludeRoot)graphics/imaging/media/tubes.h;$(NativeIncludeRoot)graphics/imaging/media/video_signals.h;$(NativeIncludeRoot)graphics/imaging/print/*.h;$(NativeIncludeRoot)graphics/imaging/relief/domain.h;$(NativeIncludeRoot)graphics/imaging/relief/weathering.h"
-            MethodClassName="InternalMetalTypes" Namespace="$(RootNamespace).Pipelines" IncludeDirectory="$(NativeIncludeRoot)" Using="Rasm.Imaging.Materials;Rasm.Imaging.Shading" />
+            MethodClassName="InternalMetalTypes" Namespace="$(RootNamespace).Pipelines" IncludeDirectory="$(NativeIncludeRoot)" Using="Rasm.Imaging.Materials;Rasm.Imaging.Shading" Presets="false" />
     </ItemGroup>
 
     <ItemGroup Label="Native Library">

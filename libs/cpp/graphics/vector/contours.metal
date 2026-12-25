@@ -86,17 +86,20 @@ struct Field_corners {
     const float4 lower = window[2];
     const float2 leading = rate(cell);
     const float2 trailing = rate(cell + 1U);
-    const Field_corners corners{shading::sample_position(cell),
+    const Field_corners corners{
+        shading::sample_position(cell),
         float4(upper.yz, lower.zy),
         float4(upper.zw - upper.xy, lower.w - lower.y, lower.z - lower.x) * float4(leading.x, trailing.xx, leading.x),
-        float4(lower.yz - window[0].yz, window[3].zy - upper.zy) * float4(leading.yy, trailing.yy)};
+        float4(lower.yz - window[0].yz, window[3].zy - upper.zy) * float4(leading.yy, trailing.yy)
+    };
     const float4 values = corners.values;
     const float least = metal::min(metal::min(values.x, values.y), metal::min(values.z, values.w));
     const float most = metal::max(metal::max(values.x, values.y), metal::max(values.z, values.w));
     const uint level_count = metal::min(view.level_count, uint(vector_level_limit));
     const uint first = partition_point(0U, level_count, [&](const uint index) { return levels[index] <= least; });
     const uint last = present(values) ? partition_point(first, level_count, [&](const uint index) { return levels[index] <= most; }) : first;
-    const uint count = fold(Steps<vector_level_limit>(last - first), 0U, [&](const uint index, const uint sum) { return sum + uint(metal::dot(float4(corners.falling(levels[first + index])), float4(1.0F))); });
+    const uint count =
+        fold(Steps<vector_level_limit>(last - first), 0U, [&](const uint index, const uint sum) { return sum + uint(metal::dot(float4(corners.falling(levels[first + index])), float4(1.0F))); });
     const uint start = reserved(used, count);
     const uint position = cell.y * grid.x + cell.x;
     const metal::float3x2 frame = transform(view.frame);
@@ -112,7 +115,7 @@ struct Field_corners {
             contours[piece] = {piece, 1U, 0U, 0.0F};
             pieces[piece] = {position, index, ushort(entry), ushort(exit), vector_none};
         };
-        entered && piece < view.capacity ? stored() : void();
+        entered&& piece < view.capacity ? stored() : void();
         return piece + uint(entered);
     });
 }

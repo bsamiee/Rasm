@@ -4,6 +4,7 @@
 
     <PropertyGroup>
         <Description>Procedural materials baked and sampled on an Apple silicon GPU</Description>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <TestHost>metal</TestHost>
     </PropertyGroup>
 
@@ -27,6 +28,7 @@
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Metal.Materials/Rasm.Metal.Materials.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/collections/Rasm.Traversals/Rasm.Traversals.csproj" />
         <ProjectReference Include="../../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
     </ItemGroup>
 </Project>

@@ -23,8 +23,17 @@ inline constexpr auto texture_slots = 128UZ;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+struct Constant {
+    std::uint32_t index;
+    std::uint32_t value;
+    MTLDataType type{MTLDataTypeUInt};
+
+    auto operator<=>(const Constant&) const = default;
+};
+
 struct Kernel {
     std::string name;
+    std::vector<Constant> constants{};
     std::vector<std::string> reachable{};
 
     auto operator<=>(const Kernel&) const = default;
@@ -61,21 +70,19 @@ public:
     auto save() -> Outcome<>;
 
 private:
-    Pipelines(id<MTL4Compiler> compiler, MTL4CompilerTaskOptions* options, std::filesystem::path archives, std::optional<std::uint64_t> layout)
-        : compiler_{compiler}, options_{options}, archives_{std::move(archives)}, layout_{layout} {}
+    Pipelines(id<MTL4Compiler> compiler, std::filesystem::path folder, std::vector<id<MTL4Archive>> archives, std::optional<std::uint64_t> layout)
+        : compiler_{compiler}, folder_{std::move(folder)}, archives_{std::move(archives)}, layout_{layout} {}
 
-    auto function(const std::string& name) const -> Outcome<MTL4FunctionDescriptor*>;
+    auto function(const std::string& name, std::span<const Constant> constants = {}) const -> Outcome<MTL4FunctionDescriptor*>;
     auto described(const Kernel& kernel) const -> Outcome<MTL4ComputePipelineDescriptor*>;
-    auto archived(MTL4ComputePipelineDescriptor* descriptor) const -> id<MTLComputePipelineState> _Nullable;
 
     id<MTL4Compiler> compiler_;
-    MTL4CompilerTaskOptions* options_;
-    std::filesystem::path archives_;
+    std::filesystem::path folder_;
+    std::vector<id<MTL4Archive>> archives_;
     std::optional<std::uint64_t> layout_;
-    std::string unique_{text(NSProcessInfo.processInfo.globallyUniqueString)};
     std::vector<id<MTLLibrary>> libraries_{};
     std::map<Kernel, Pipeline> held_{};
-    std::size_t unsaved_{};
+    bool unsaved_{};
     mutable std::mutex lock_{};
 };
 

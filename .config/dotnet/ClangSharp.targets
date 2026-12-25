@@ -17,7 +17,7 @@
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
 
     <ItemDefinitionGroup Label="Bindings">
-        <BindingHeader MethodClassName="NativeMethods" Namespace="$(RootNamespace)" Access="Internal" Bundled="true" />
+        <BindingHeader MethodClassName="NativeMethods" Namespace="$(RootNamespace)" Access="Internal" Bundled="true" Presets="true" />
     </ItemDefinitionGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -26,7 +26,7 @@
         <NxRuntimeInput Include="ClangSharpPInvokeGenerator --version;clang++ -dumpversion" />
         <_BindingTool Include="ClangSharpPInvokeGenerator;ClangSharpPInvokeGenerator.exe;clang++;clang++.exe" />
         <_BindingOption Include="--language=$(_BindingLanguage);--std=$(_BindingStandard);--additional=-Werror;--additional=-ffreestanding;--additional=--target=arm64-apple-macos" />
-        <_BindingOption Include="--config=types=unix;--generate=generated-code=type;--generate=enum-member-type-name=false;--generate=file-scoped-namespaces;--log=exclusions" />
+        <_BindingOption Include="--config=types=unix;--generate=generated-code=type;--generate=enum-member-type-name=false;--generate=funcs-with-body=false;--generate=file-scoped-namespaces;--log=exclusions" />
     </ItemGroup>
 
     <ItemGroup Label="Remappings" Condition="'@(BindingHeader)' != ''">
@@ -102,7 +102,7 @@
             <_BindingLibraryNamespace>@(_BindingLibrary->'%(Namespace)')</_BindingLibraryNamespace>
             <_BoundLibrary>@(_BindingLibrary->'lib%(LibraryPath)')</_BoundLibrary>
             <_BindingToolFolders>$(PATH.Split($([System.IO.Path]::PathSeparator)))</_BindingToolFolders>
-            <_InterfaceDigestCommand Condition="'@(_BindingLibrary)' != ''">cmake -Dinterface_headers:STRING=&quot;@(_InterfaceHeader->'%(FullPath)')&quot; @(_BindingLibrary->'-Dinterface_root:PATH=&quot;%(IncludeDirectory)&quot;') -P &quot;@(_InterfaceDigestScript)&quot;</_InterfaceDigestCommand>
+            <_InterfaceDigestCommand Condition="'@(_BindingLibrary)' != ''">cmake -Dinterface_headers:STRING=&quot;@(_InterfaceHeader->'%(FullPath)')&quot; @(_BindingLibrary->'-Dinterface_root:PATH=&quot;%(IncludeDirectory)&quot; -Dinterface_output:STRING=%(Identity).interface') &quot;-Dinterface_content:STRING=@digest@\n@headers@&quot; -P &quot;@(_InterfaceDigestScript)&quot;</_InterfaceDigestCommand>
             <_InterfaceDigestCommand Condition="$([MSBuild]::IsOSUnixLike())">$(_InterfaceDigestCommand.Replace('$', '\$'))</_InterfaceDigestCommand>
         </PropertyGroup>
 
@@ -122,6 +122,8 @@
             <_BindingArgument Include="@(_BindingRemap->HasMetadata('Namespace')->'--with-using=*=%(Namespace)')" KeepMetadata="MethodClassName" KeepDuplicates="false" />
             <_BindingUsing Include="%(_BindingSet.Using)" MethodClassName="%(_BindingSet.Identity)" />
             <_BindingArgument Include="@(_BindingUsing->'--with-using=*=%(Identity)')" KeepMetadata="MethodClassName" KeepDuplicates="false" />
+            <_BindingPreset Include="$([MSBuild]::Unescape($([System.Text.RegularExpressions.Regex]::Replace($([System.IO.File]::ReadAllText('%(BindingHeader.FullPath)')), '(?ms)(?:(?!^PRESET ).)*(?:^PRESET \w+ (\w+))?', '$1;'))))" MethodClassName="%(BindingHeader.MethodClassName)" Condition="'%(BindingHeader.Presets)' == 'false'" />
+            <_BindingArgument Include="@(_BindingPreset->'--exclude=%(Identity)')" KeepMetadata="MethodClassName" KeepDuplicates="false" />
             <_BindingInputs Include="@(_BindingSet->'$(_BindingOutputDir)%(Identity).inputs')" KeepMetadata="MethodClassName" />
             <_BuiltDigestFile Include="@(NativeAsset->WithMetadataValue('Filename', '$(_BoundLibrary)')->WithMetadataValue('Preset', '')->'%(FullPath).digest'->Exists())" />
         </ItemGroup>
@@ -195,12 +197,23 @@
         <Touch Files="$(_BindingFile).headers" />
     </Target>
 
-    <Target Name="WriteInterfaceDigest" DependsOnTargets="PrepareBindingSets" Condition="'@(_BindingLibrary)' != ''" Inputs="@(_InterfaceHeader);@(_InterfaceDigestScript);@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).inputs');@(_BuiltDigestFile);@(_InterfaceDigestSource);$(MSBuildThisFileFullPath)" Outputs="@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).digest')">
-        <Error Condition="'@(_BindingLibrary->WithMetadataValue(`IncludeDirectory`, ``))' != ''" Text="$(MSBuildProjectName) binds library set @(_BindingLibrary) without IncludeDirectory, which must equal the HEADERS file set BASE_DIRS of its native library for its interface digest to match that library" />
-        <Exec Command="$(_InterfaceDigestCommand)" ConsoleToMSBuild="true" StandardOutputImportance="low">
-            <Output TaskParameter="ConsoleOutput" PropertyName="_InterfaceDigest" />
-        </Exec>
+    <Target Name="ListInterfaceHeaders" DependsOnTargets="PrepareBindingSets" Condition="'@(_BindingLibrary)' != ''">
         <PropertyGroup>
+            <_InterfaceFile>@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).interface')</_InterfaceFile>
+        </PropertyGroup>
+        <ReadLinesFromFile File="$(_InterfaceFile)">
+            <Output TaskParameter="Lines" PropertyName="_InterfaceLines" />
+        </ReadLinesFromFile>
+        <ItemGroup>
+            <_InterfaceHeader Include="$([MSBuild]::Unescape('$(_InterfaceLines)'))" KeepDuplicates="false" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="WriteInterfaceDigest" DependsOnTargets="ListInterfaceHeaders" Condition="'@(_BindingLibrary)' != ''" Inputs="@(_InterfaceHeader->Exists());@(_InterfaceDigestScript);@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).inputs');@(_BuiltDigestFile);@(_InterfaceDigestSource);$(MSBuildThisFileFullPath)" Outputs="@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).digest')">
+        <Error Condition="'@(_BindingLibrary->WithMetadataValue(`IncludeDirectory`, ``))' != ''" Text="$(MSBuildProjectName) binds library set @(_BindingLibrary) without IncludeDirectory, which must equal the HEADERS file set BASE_DIRS of its native library for its interface digest to match that library" />
+        <Exec Command="$(_InterfaceDigestCommand)" WorkingDirectory="$(_BindingOutputDir)" StandardOutputImportance="low" />
+        <PropertyGroup>
+            <_InterfaceDigest>$([System.IO.File]::ReadAllText('$(_InterfaceFile)').Substring(0, 16))</_InterfaceDigest>
             <_DigestClass>@(_BindingLibrary)</_DigestClass>
             <_DigestLibrary>@(_BindingLibrary->'%(LibraryPath)')</_DigestLibrary>
             <_DigestEntry>@(_BindingLibrary->'%(DigestEntry)')</_DigestEntry>
@@ -233,7 +246,7 @@
             <_MissingBinding Include="@(_ExpectedBinding)" Condition="'$(DesignTimeBuild)' != 'true'" />
             <_MissingBinding Remove="@(_CompiledBinding)" MatchOnMetadata="FullPath" MatchOnMetadataOptions="PathLike" Condition="'@(_MissingBinding)' != '' and '@(_CompiledBinding)' != ''" />
             <Compile Include="@(_CompiledBinding)" />
-            <FileWrites Include="@(_ExpectedBinding);@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).digest');@(_BindingInputs);@(_BindingSet->'$(_BindingOutputDir)%(Identity).headers')" />
+            <FileWrites Include="@(_ExpectedBinding);@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).digest');@(_BindingLibrary->'$(_BindingOutputDir)%(Identity).interface');@(_BindingInputs);@(_BindingSet->'$(_BindingOutputDir)%(Identity).headers')" />
             <_StaleBinding Include="$(_BindingOutputDir)*.g.cs;$(_BindingOutputDir)*.inputs;$(_BindingOutputDir)*.headers;$(_BindingOutputDir)*.digest" Condition="'$(DesignTimeBuild)' != 'true'" />
             <_StaleBinding Remove="@(FileWrites)" MatchOnMetadata="FullPath" MatchOnMetadataOptions="PathLike" Condition="'@(_StaleBinding)' != ''" />
         </ItemGroup>

@@ -1731,7 +1731,6 @@ dependencies = [
     { name = "rasm-datablocks" },
     { name = "rasm-image-data" },
     { name = "rasm-records" },
-    { name = "typing-inspection" },
 ]
 
 [[package]]

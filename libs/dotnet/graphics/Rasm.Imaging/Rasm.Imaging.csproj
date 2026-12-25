@@ -44,16 +44,16 @@
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
-        <BindingHeader Include="$(NativeIncludeRoot)graphics/shading/*.h;$(NativeIncludeRoot)graphics/shading/random/draws.h" MethodClassName="ShadingTypes" Namespace="$(RootNamespace).Shading" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" />
-        <BindingHeader Include="$(NativeIncludeRoot)graphics/imaging/relief/domain.h;$(NativeIncludeRoot)graphics/imaging/relief/weathering.h;$(NativeIncludeRoot)graphics/materials/**/*.h" Exclude="$(NativeIncludeRoot)graphics/materials/lighting.h;$(NativeIncludeRoot)graphics/materials/materials.h;$(NativeIncludeRoot)graphics/materials/preview.h;$(NativeIncludeRoot)graphics/materials/stage.h"
-            MethodClassName="MaterialTypes" Namespace="$(RootNamespace).Materials" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Using="$(RootNamespace).Shading" />
+        <BindingHeader Include="$(NativeIncludeRoot)graphics/shading/*.h;$(NativeIncludeRoot)graphics/shading/random/draws.h" MethodClassName="ShadingTypes" Namespace="$(RootNamespace).Shading" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Presets="false" />
+        <BindingHeader Include="$(NativeIncludeRoot)graphics/imaging/relief/domain.h;$(NativeIncludeRoot)graphics/imaging/relief/weathering.h;$(NativeIncludeRoot)graphics/materials/**/*.h" Exclude="$(NativeIncludeRoot)graphics/materials/lighting.h;$(NativeIncludeRoot)graphics/materials/materials.h;$(NativeIncludeRoot)graphics/materials/preview.h"
+            MethodClassName="MaterialTypes" Namespace="$(RootNamespace).Materials" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Using="$(RootNamespace).Shading" Presets="false" />
         <BindingHeader Include="$(NativeIncludeRoot)graphics/imaging/procedural/shapes.h" MethodClassName="ProceduralTypes" Namespace="$(RootNamespace).Procedural" IncludeDirectory="$(NativeIncludeRoot)" Using="$(RootNamespace).Shading" />
         <BindingHeader Include="$(NativeIncludeRoot)graphics/imaging/media/displays.h;$(NativeIncludeRoot)graphics/imaging/media/panels.h;$(NativeIncludeRoot)graphics/imaging/media/tubes.h;$(NativeIncludeRoot)graphics/imaging/media/video_signals.h;$(NativeIncludeRoot)graphics/imaging/print/*.h" MethodClassName="MediaTypes" Namespace="$(RootNamespace).Media" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" Using="$(RootNamespace).Shading" />
     </ItemGroup>
 
     <ItemGroup Label="Material Listing">
         <_MaterialShader Include="$(NativeIncludeRoot)graphics/materials/**/*.metal" />
-        <_MaterialListingInput Include="@(_MaterialShader);$(NativeIncludeRoot)graphics/materials/**/*.h;$(NativeIncludeRoot)graphics/materials/listing.*;$(NativeIncludeRoot)graphics/materials/*.jq" />
+        <_MaterialListingInput Include="@(_MaterialShader);$(NativeIncludeRoot)graphics/materials/**/*.h;$(NativeIncludeRoot)graphics/shading/**/*.h;$(NativeIncludeRoot)graphics/imaging/relief/*.h;$(NativeIncludeRoot)graphics/materials/listing.*;$(NativeIncludeRoot)graphics/materials/*.jq" />
         <EmbeddedResource Include="$(IntermediateOutputPath)materials.json" LogicalName="materials.json" WithCulture="false" />
         <FileWrites Include="$(IntermediateOutputPath)materials.json" />
         <UpToDateCheckInput Include="@(_MaterialListingInput)" />
@@ -86,6 +86,7 @@
         <ItemGroup>
             <_MaterialStage Include="@(_MaterialShader)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch($([System.IO.File]::ReadAllText('%(FullPath)')), '(?m)^MATERIAL_(STAGE|JOIN)\('))" />
         </ItemGroup>
-        <Exec Command="&quot;$(NativeIncludeRoot)graphics/materials/listing.sh&quot; &quot;$(IntermediateOutputPath)materials.json&quot; &quot;$(NativeIncludeRoot)&quot; @(_MaterialStage->'&quot;%(FullPath)&quot;', ' ')" />
+        <Exec Command="bash &quot;$(NativeIncludeRoot)graphics/materials/listing.sh&quot; &quot;$(IntermediateOutputPath)materials.partial.json&quot; &quot;$(NativeIncludeRoot)&quot; @(_MaterialStage->'&quot;%(FullPath)&quot;', ' ')" />
+        <Move SourceFiles="$(IntermediateOutputPath)materials.partial.json" DestinationFiles="$(IntermediateOutputPath)materials.json" />
     </Target>
 </Project>

@@ -4,6 +4,7 @@
 #include "effect.h"
 #include "graphics/effects/finishes.h"
 #include "graphics/effects/light.h"
+#include "graphics/shading/cells.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/primitives.h"
@@ -24,7 +25,10 @@ static inline auto foil_relief(const shader_foil record, const float2 point) -> 
     const float2 field = point * (record.scale * motif.x);
     const float radius = metal::length(point);
     const auto angle = [&] { return metal::precise::atan2(point.y, point.x); };
-    const auto cracked = [](const Noise_sample first, const Noise_sample second) { return first.site.x * 0.5F + second.value - first.value; };
+    const auto cracked = [&] {
+        const auto found = Cells<>{{}, 1.0F, 0.0F}(placed(field).branched(record.seed));
+        return 0.5F * (field.x + found.first.from.x) + M_SQRT1_2_F * (metal::length(found.other.from) - metal::length(found.first.from));
+    };
     switch (record.pattern) {
     case shader_foil_pattern_rainbow:
     case shader_foil_pattern_cosmos:
@@ -34,7 +38,7 @@ static inline auto foil_relief(const shader_foil record, const float2 point) -> 
     case shader_foil_pattern_liquid:
         return motif.w * gradient_noise(field, record.seed);
     case shader_foil_pattern_cracked_ice:
-        return motif.w * cell_ranked(field, 2.0F, 1.0F, record.seed, cracked);
+        return motif.w * cracked();
     case shader_foil_pattern_galaxy:
         return motif.w * metal::cos(motif.y * angle() + motif.x * record.scale * metal::log2(metal::max(radius, motif.z))) * metal::exp(-motif.y * radius);
     case shader_foil_pattern_sunburst:

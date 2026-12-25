@@ -35,7 +35,6 @@ template <uint Axis>
     constant Display_face& face [[buffer(0)]]) {
     constexpr float deviations = 3.0F;
     constexpr float widest = 64.0F;
-    constexpr metal::sampler border(metal::coord::pixel, metal::address::clamp_to_zero);
     const uint2 at = grid_position();
     const float2 step = float2(texture_extent(picture)) / float2(texture_extent(halo));
     const float deviation = metal::clamp(M_SQRT1_2_F * display::halo_radius(face.glass) / face.size[Axis] * float(texture_extent(halo)[Axis]), FLT_EPSILON, widest / deviations);
@@ -44,7 +43,8 @@ template <uint Axis>
         const float tap = float(index) - reach;
         const float weight = metal::exp(-0.5F * (tap / deviation) * (tap / deviation));
         const float2 center = float2(at) + 0.5F + tap * float2(Axis == 0U, Axis == 1U);
-        return held + weight * float4(area_average(picture, center * step, step, border).rgb, 1.0F);
+        const bool lit = center[Axis] > 0.0F && center[Axis] < float(texture_extent(halo)[Axis]);
+        return held + weight * float4(lit ? area_average(picture, center * step, step).rgb : float3(0.0F), 1.0F);
     });
     halo.write(float4(sum.rgb / sum.a, 1.0F), at);
 }
@@ -60,7 +60,7 @@ INSTANTIATE_KERNEL("display_halo_down", display_halo, 1U);
     const display::Raster raster{&tube};
     const float2 size = tube.screen.face.size;
     const float2 texels = float2(texture_extent(picture));
-    const float2 place = (float2(at.x, at.y % tube.lines) + 0.5F) / float2(beam.get_width(), tube.lines);
+    const float2 place = shading::sample_position(at) / float2(beam.get_width(), tube.lines);
     const float texel = raster.swept().x / texels.x;
     const float3 dark = raster.spot(float3(0.0F));
     const float3 error = raster.landing((place - 0.5F) * size, 0U);
@@ -74,8 +74,12 @@ INSTANTIATE_KERNEL("display_halo_down", display_halo, 1U);
         const float3 share = light * display::spot_share(reached - error - column * width, count * width, radius);
         return display::Beam{held.energy + share, held.radius + share * radius};
     };
-    const display::Beam landed = display::fold_reached<128U>(ends, metal::ceil(texels.x / stride), display::Beam{}, swept);
-    beam.write(float4(at.y < tube.lines ? landed.energy : safe_div(landed.radius, landed.energy, dark), 1.0F), at);
+    const auto land = [&] {
+        const display::Beam landed = display::fold_reached<128U>(ends, metal::ceil(texels.x / stride), display::Beam{}, swept);
+        beam.write(float4(landed.energy, 1.0F), at);
+        beam.write(float4(safe_div(landed.radius, landed.energy, dark), 1.0F), at + uint2(0U, tube.lines));
+    };
+    at.y < tube.lines ? land() : void();
 }
 
 [[kernel]] void tube_face(metal::texture2d<float, metal::access::write> output [[texture(0)]],

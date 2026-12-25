@@ -142,8 +142,6 @@ struct Warp_frame {
 
 // --- [COORDINATES]
 
-static inline auto periodic_axes(const Map_parameters map) -> bool2 { return bool2(map.across == metal_wrap_mode_code_periodic, map.down == metal_wrap_mode_code_periodic); }
-
 static inline auto shortest_way(const float2 delta, const float2 period, const bool2 periodic) -> float2 {
     return metal::any(periodic) ? metal::select(delta, delta - period * metal::rint(delta / period), periodic) : delta;
 }
@@ -153,16 +151,34 @@ static inline auto planar_point(const metal::float4x4 matrix, const float2 at) -
     return moved.w > 0.0F && present(moved) ? float3(moved.xy / moved.w, 1.0F) : float3(at, 0.0F);
 }
 
-static inline auto plane_sample(const metal_table_texture plane, const Map_parameters map, const float2 at, const float2 extent) -> float4 {
-    return sampled(plane, at / extent * float2(texture_extent(plane)), map.sampling, map.reach, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp);
+template <uint Most, typename Light>
+[[gnu::always_inline]] static inline auto footprint_average(const uint2 taps, const Light light) -> float4 {
+    return fold(Steps<Most * Most>(taps.x * taps.y), float4(0.0F), [&](const uint index, const float4 held) {
+        return held + light((float2(uint2(index % taps.x, index / taps.x)) + 0.5F) / float2(taps) - 0.5F);
+    }) / float(taps.x * taps.y);
 }
 
 // --- [MAPS]
 
-static inline auto traced(const Map_parameters, const float3 at, const Warp_frame frame, const device uchar* const) -> float3 { return float3(at.xy * (frame.source / frame.output), at.z); }
+static inline auto periodic_axes(const Map_parameters map) -> bool2 { return bool2(map.across == metal_wrap_mode_code_periodic, map.down == metal_wrap_mode_code_periodic); }
 
-static inline auto traced(const St_map_map_parameters record, const float3 at, const Warp_frame frame, const device uchar* const) -> float3 {
-    const float2 lookup = at.xy * float2(texture_extent(record.coordinates)) / frame.output;
+static inline auto plane_sample(const metal_table_texture plane, const Map_parameters map, const float2 at, const float2 extent) -> float4 {
+    return sampled(plane, at / extent * float2(texture_extent(plane)), map.sampling, map.reach, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp);
+}
+
+template <typename First, typename... Rest, typename Visit>
+static inline auto with_record(const uint code, const device uchar* const record, const Visit visit) {
+    if constexpr (sizeof...(Rest) > 0U) {
+        return code == 0U ? visit(parameters_of<First>(record)) : with_record<Rest...>(code - 1U, record, visit);
+    } else {
+        return visit(parameters_of<First>(record));
+    }
+}
+
+static inline auto traced(const Map_parameters, const float2 at, const Warp_frame frame, const device uchar* const) -> float3 { return float3(at * (frame.source / frame.output), 1.0F); }
+
+static inline auto traced(const St_map_map_parameters record, const float2 at, const Warp_frame frame, const device uchar* const) -> float3 {
+    const float2 lookup = at * float2(texture_extent(record.coordinates)) / frame.output;
     const bool2 periodic = periodic_axes(record.map);
     const float2 reference = metal::any(periodic) ? clamped(record.coordinates, int2(metal::floor(lookup))).xy : float2(0.0F);
     const float2 phase = present(reference) ? reference : float2(0.0F);
@@ -172,89 +188,56 @@ static inline auto traced(const St_map_map_parameters record, const float3 at, c
     };
     const float4 read = bilinear(record.coordinates, lookup, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp, float2(0.0F), unwound);
     const float2 uv = safe_div(read.xy, float2(read.w));
-    return float3(float2(uv.x, 1.0F - uv.y) * frame.source, at.z * read.w);
+    return float3(float2(uv.x, 1.0F - uv.y) * frame.source, read.w);
 }
 
-static inline auto traced(const Offsets_map_parameters record, const float3 at, const Warp_frame frame, const device uchar* const) -> float3 {
-    const float4 shift = transform(record.gain) * plane_sample(record.plane, record.map, at.xy, frame.output);
-    return float3(at.xy + shift.xy, at.z * shift.w);
+static inline auto traced(const Offsets_map_parameters record, const float2 at, const Warp_frame frame, const device uchar* const) -> float3 {
+    const float4 shift = transform(record.gain) * plane_sample(record.plane, record.map, at, frame.output);
+    return float3(at + shift.xy, shift.w);
 }
 
-static inline auto traced(const Gradient_map_parameters record, const float3 at, const Warp_frame frame, const device uchar* const) -> float3 {
-    const float2 slope = relief_slope([&](const float2 point) { return plane_sample(record.height, record.map, point, frame.output).z; }, at.xy, 1.0F);
-    const float4 plane = metal::is_null_texture(record.plane) ? float4(0.0F, 0.0F, 0.0F, 1.0F) : plane_sample(record.plane, record.map, at.xy, frame.output);
-    return float3(at.xy + record.refraction * (plane.xy + transform(record.gain) * float3(slope, 1.0F)), at.z * plane.w);
+static inline auto traced(const Gradient_map_parameters record, const float2 at, const Warp_frame frame, const device uchar* const) -> float3 {
+    const float2 slope = relief_slope([&](const float2 point) { return plane_sample(record.height, record.map, point, frame.output).z; }, at, 1.0F);
+    const float4 plane = metal::is_null_texture(record.plane) ? float4(0.0F, 0.0F, 0.0F, 1.0F) : plane_sample(record.plane, record.map, at, frame.output);
+    return float3(at + record.refraction * (plane.xy + transform(record.gain) * float3(slope, 1.0F)), plane.w);
 }
 
-static inline auto traced(const Planar_map_parameters record, const float3 at, const Warp_frame, const device uchar* const) -> float3 {
-    return planar_point(transform(record.homography), at.xy) * float3(1.0F, 1.0F, at.z);
+static inline auto traced(const Planar_map_parameters record, const float2 at, const Warp_frame, const device uchar* const) -> float3 { return planar_point(transform(record.homography), at); }
+
+static inline auto traced(const Reprojection_map_parameters record, const float2 at, const Warp_frame, const device uchar* const) -> float3 {
+    return float3(reprojected(record.output, lens_window(record.output, record.output_window), record.input, lens_window(record.input, record.input_window), record.turn, at), 1.0F);
 }
 
-static inline auto traced(const Reprojection_map_parameters record, const float3 at, const Warp_frame, const device uchar* const) -> float3 {
-    const float2 moved = reprojected(record.output, lens_window(record.output, record.output_window), record.input, lens_window(record.input, record.input_window), record.turn, at.xy);
-    return present(moved) ? float3(moved, at.z) : float3(at.xy, 0.0F);
+static inline auto traced(const Displacement_map_parameters record, const float2 at, const Warp_frame frame, const device uchar* const payload) -> float3 {
+    const auto moved = [&](const auto field) { return displaced(at, float2(record.center) * frame.source, metal::min(frame.source.x, frame.source.y), field); };
+    return float3(with_record<Twirl_parameters, Bulge_parameters, Wave_parameters, Turbulence_parameters, Kaleidoscope_parameters, Poles>(record.field, payload, moved), 1.0F);
 }
 
-static inline auto traced(const Polar_map_parameters record, const float3 at, const Warp_frame frame, const device uchar* const) -> float3 {
-    return float3(polar_point(at.xy, frame.source, record.center, record.inverse != 0U), at.z);
+static inline auto traced(const Polar_map_parameters record, const float2 at, const Warp_frame frame, const device uchar* const) -> float3 {
+    return float3(polar_point(at, frame.source, record.center, record.inverse != 0U), 1.0F);
 }
 
-static inline auto traced(const Shaken_map_parameters record, const float3 at, const Warp_frame frame, const device uchar* const) -> float3 {
-    const float2 moved = shaken_point(transform(record.motion) * float3(at.xy, 1.0F), frame.source, record.shake, record.time);
-    return float3(transform(record.placed) * float3(moved, 1.0F), at.z);
+static inline auto traced(const Shaken_map_parameters record, const float2 at, const Warp_frame frame, const device uchar* const) -> float3 {
+    const float2 moved = shaken_point(transform(record.motion) * float3(at, 1.0F), frame.source, record.shake, record.time);
+    return float3(transform(record.placed) * float3(moved, 1.0F), 1.0F);
 }
 
-static inline auto traced(const Grid_map_parameters record, const float3 at, const Warp_frame frame, const device uchar* const) -> float3 {
-    const float2 lookup = at.xy / frame.output * float2(texture_extent(record.points) - 1U) + 0.5F;
-    const float4 point = sampled(record.points, lookup, metal_sampling_code_cubic, 2, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp);
-    return float3(point.xy * frame.source, at.z);
-}
-
-static inline auto traced(const Displacement_map_parameters record, const float3 at, const Warp_frame frame, const device uchar* const payload) -> float3 {
-    const float side = metal::min(frame.source.x, frame.source.y);
-    const float2 offset = (at.xy - float2(record.center) * frame.source) / side;
-    const auto moved = [&]() -> float2 {
-        switch (record.field) {
-        case displacement_code_twirl:
-            return displaced(offset, *reinterpret_cast<const device Twirl_parameters*>(payload));
-        case displacement_code_bulge:
-            return displaced(offset, *reinterpret_cast<const device Bulge_parameters*>(payload));
-        case displacement_code_wave:
-            return displaced(offset, *reinterpret_cast<const device Wave_parameters*>(payload));
-        case displacement_code_turbulence:
-            return displaced(offset, *reinterpret_cast<const device Turbulence_parameters*>(payload));
-        case displacement_code_kaleidoscope:
-            return displaced(offset, *reinterpret_cast<const device Kaleidoscope_parameters*>(payload));
-        case displacement_code_poles:
-            return displaced(offset, *reinterpret_cast<const device Poles*>(payload));
-        }
-    };
-    return float3(at.xy + side * (moved() - offset), at.z);
+static inline auto traced(const Grid_map_parameters record, const float2 at, const Warp_frame frame, const device uchar* const) -> float3 {
+    const float2 lookup = at / frame.output * float2(texture_extent(record.points) - 1U) + 0.5F;
+    return float3(sampled(record.points, lookup, metal_sampling_code_cubic, 2, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp).xy * frame.source, 1.0F);
 }
 
 template <typename Visit>
 static inline auto with_map(const device uchar* const record, const Visit visit) {
-    switch (parameters_of<Map_parameters>(record).kind) {
-    case coordinate_map_code_st_map:
-        return visit(parameters_of<St_map_map_parameters>(record));
-    case coordinate_map_code_offsets:
-        return visit(parameters_of<Offsets_map_parameters>(record));
-    case coordinate_map_code_gradient:
-        return visit(parameters_of<Gradient_map_parameters>(record));
-    case coordinate_map_code_composed:
-        return visit(parameters_of<Map_parameters>(record));
-    case coordinate_map_code_planar:
-        return visit(parameters_of<Planar_map_parameters>(record));
-    case coordinate_map_code_reprojection:
-        return visit(parameters_of<Reprojection_map_parameters>(record));
-    case coordinate_map_code_displacement:
-        return visit(parameters_of<Displacement_map_parameters>(record));
-    case coordinate_map_code_polar:
-        return visit(parameters_of<Polar_map_parameters>(record));
-    case coordinate_map_code_shaken:
-        return visit(parameters_of<Shaken_map_parameters>(record));
-    case coordinate_map_code_grid:
-        return visit(parameters_of<Grid_map_parameters>(record));
-    }
+    return with_record<St_map_map_parameters,
+        Offsets_map_parameters,
+        Gradient_map_parameters,
+        Map_parameters,
+        Planar_map_parameters,
+        Reprojection_map_parameters,
+        Displacement_map_parameters,
+        Polar_map_parameters,
+        Shaken_map_parameters,
+        Grid_map_parameters>(parameters_of<Map_parameters>(record).kind, record, visit);
 }
 #endif

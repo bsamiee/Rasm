@@ -4,73 +4,71 @@
 #include "graphics/effects/warp.h"
 #include "graphics/imaging/warping/coordinate_maps.h"
 #include "graphics/shading/color.h"
-#include "graphics/shading/distortion.h"
-#include "graphics/shading/hash.h"
-#include "graphics/shading/noise.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant uint warp_most_taps = 4U;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+template <bool Inverse>
+struct Polar {
+    float3 record;
+
+    auto operator()(const Layer_site at, const float2 point) const -> float2 { return polar_point(point, at.site.extent(), record.xy, Inverse); }
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [RESAMPLING]
 
+template <typename Field>
+inline auto seam_feather(const Field) -> float {
+    return 0.0F;
+}
+
+template <bool Inverse>
+inline auto seam_feather(const Polar<Inverse> field) -> float {
+    return field.record.z;
+}
+
 template <metal_wrap_mode_code Across, metal_wrap_mode_code Down>
-[[gnu::always_inline]] inline auto reframed(const Layer_site at, const float2 target, const float share, const float feather = 0.0F) -> half4 {
+[[gnu::always_inline]] inline auto reframed(const Layer_site at, const float2 from, const float2 target, const float share, const float feather = 0.0F) -> half4 {
     const float2 extent = at.site.extent();
-    const float2 from = at.site.position - at.site.bounds.xy;
-    const float2 to = present(target) ? target - at.site.bounds.xy : from;
-    const auto horizontal = [&] {
-        const float move = to.x - from.x;
-        return Across == metal_wrap_mode_code_periodic && share < 1.0F ? from.x + share * (move - extent.x * metal::rint(move / extent.x)) : metal::mix(from.x, to.x, share);
-    };
-    const auto wrapped = [](const metal_wrap_mode_code mode, const float coordinate, const float length) {
-        return mode == metal_wrap_mode_code_clamp ? coordinate : folded(mode, coordinate, length, 0.0F).x;
-    };
-    const float2 position = float2(wrapped(Across, horizontal(), extent.x), wrapped(Down, metal::mix(from.y, to.y, share), extent.y));
-    const float2 inset = metal::min(at.site.pixel * 0.5F, extent * 0.5F);
+    const float2 inset = 0.5F * metal::min(float2(at.site.pixel), extent);
+    const bool2 periodic(Across == metal_wrap_mode_code_periodic, Down == metal_wrap_mode_code_periodic);
+    const float2 to = from + share * (present(target) ? shortest_way(target - from, extent, periodic) : float2(0.0F));
+    const auto wrapped = [](const metal_wrap_mode_code mode, const float point, const float length) { return mode == metal_wrap_mode_code_clamp ? point : folded(mode, point, length, 0.0F).x; };
+    const float2 position(wrapped(Across, to.x, extent.x), wrapped(Down, to.y, extent.y));
     const auto sample = [&](const float2 local) { return at.clamped(at.site.bounds.xy + metal::clamp(local, inset, extent - inset)); };
     const auto light = [&](const float2 local) { return at.site.linear(sample(local)); };
-    const auto periodic = [&] {
-        const float side = metal::min(position.x, extent.x - position.x);
-        const float x = position.x < inset.x ? position.x : position.x - extent.x;
-        return side < inset.x ? at.site.shown(metal::mix(light(float2(extent.x - inset.x, position.y)), light(float2(inset.x, position.y)), 0.5F + x / (2.0F * inset.x))) : sample(position);
+    const auto closed = [&] {
+        const float beyond = position.x - extent.x * metal::rint(position.x / extent.x);
+        const auto joined = [&] { return metal::mix(light(float2(extent.x - inset.x, position.y)), light(float2(inset.x, position.y)), 0.5F + 0.5F * beyond / inset.x); };
+        return metal::abs(beyond) < inset.x ? at.site.shown(joined()) : sample(position);
     };
-    return Across != metal_wrap_mode_code_periodic ? sample(position) : feather > 0.0F ? at.site.shown(polar_sample(position, extent.x, feather * share, light)) : periodic();
-}
-
-template <metal_wrap_mode_code Across, metal_wrap_mode_code Down>
-[[gnu::always_inline]] inline auto reframed(const Layer_site at, const float3 target, const float share) -> half4 {
-    return reframed<Across, Down>(at, target.xy, share, target.z);
-}
-
-static inline auto shifted(const Layer_site at, const float2 offset) -> Layer_site {
-    const auto [bounds, position, pixel, encoding, color, colors, payload, image] = at.site;
-    return {{bounds, position + offset, pixel, encoding, color, colors, payload, image}, at.layer};
+    return !periodic.x ? sample(position) : feather > 0.0F ? at.site.shown(polar_sample(position, extent.x, feather * share, light)) : closed();
 }
 
 template <typename Field, metal_wrap_mode_code Across = metal_wrap_mode_code_mirror, metal_wrap_mode_code Down = metal_wrap_mode_code_mirror>
 struct Mapped {
     Field field;
 
-    static constexpr constant float most_taps = 4.0F;
-
     auto moved(const Layer_site at, const float share) const -> half4 {
         const float pixel = at.site.pixel;
-        const auto target = field(at);
-        const auto spanned = [&](const float2 step) { return metal::length(field(shifted(at, step)).xy - target.xy) / pixel; };
-        const auto averaged = [&](const uint2 taps) {
-            const float4 light = fold(Steps<uint(most_taps * most_taps)>(taps.x * taps.y), float4(0.0F), [&](const uint index, const float4 held) {
-                const Layer_site placed = shifted(at, pixel * ((float2(uint2(index % taps.x, index / taps.x)) + 0.5F) / float2(taps) - 0.5F));
-                return held + at.site.linear(reframed<Across, Down>(placed, field(placed), share));
-            });
-            return at.site.shown(light / float(taps.x * taps.y));
+        const float2 from = at.site.position - at.site.bounds.xy;
+        const float2 target = field(at, from);
+        const auto seen = [&](const float2 point, const float2 shown) { return reframed<Across, Down>(at, point, shown, share, seam_feather(field)); };
+        const auto spanned = [&](const float2 step) { return share * metal::length(field(at, from + step) - target) / pixel; };
+        const float2 reach(spanned(float2(pixel, 0.0F)), spanned(float2(0.0F, pixel)));
+        const uint2 taps = present(reach) ? uint2(metal::clamp(metal::ceil(reach - 0.5F), 1.0F, float(warp_most_taps))) : uint2(1U);
+        const auto light = [&](const float2 offset) {
+            const float2 point = from + pixel * offset;
+            return at.site.linear(seen(point, field(at, point)));
         };
-        const auto resampled = [&] {
-            const float2 reach = share * float2(spanned(float2(pixel, 0.0F)), spanned(float2(0.0F, pixel)));
-            const uint2 taps = present(reach) ? uint2(metal::clamp(metal::ceil(reach - 0.5F), 1.0F, most_taps)) : uint2(1U);
-            return metal::any(taps > 1U) ? averaged(taps) : reframed<Across, Down>(at, target, share);
-        };
-        return share == 0.0F ? at.center() : resampled();
+        return metal::any(taps > 1U) ? at.site.shown(footprint_average<warp_most_taps>(taps, light)) : seen(from, target);
     }
 
     auto operator()(const Layer_site at) const -> half4 { return moved(at, 1.0F); }
@@ -83,77 +81,75 @@ template <typename Field, metal_wrap_mode_code Across, metal_wrap_mode_code Down
 
 // --- [FIELDS]
 
+inline auto short_side(const Layer_site at) -> float { return metal::min(at.site.extent().x, at.site.extent().y); }
+
+inline auto place_at(const Layer_site at, const float2 point) -> Coverage_place { return {at.site.bounds, at.site.bounds.xy + point, at.site.pixel, at.site.encoding, at.site.image}; }
+
 struct Heat_haze {
     shader_heat_haze record;
 
-    auto operator()(const Layer_site at) const -> float2 {
-        const float side = metal::min(at.site.extent().x, at.site.extent().y);
-        const float2 origin = swiftui_rect_center(at.site.bounds);
-        const float2 amount = varied(record.amplitude, at.place(), [&] { return at.center(); }) * float2(1.0F, record.vertical);
-        const float2 point = (at.site.position - origin) / side;
-        const float2 shifted = turbulent(point, record.source, record.seed, amount);
-        const float2 reach = metal::abs(amount);
-        return at.site.position + side * metal::clamp(shifted - point, -reach, reach);
+    auto operator()(const Layer_site at, const float2 point) const -> float2 {
+        const Coverage_place place = place_at(at, point);
+        const float2 amount = varied(record.amplitude, place, [&] { return at.clamped(place.position); }) * float2(1.0F, record.vertical);
+        const float2 offset = (point - 0.5F * at.site.extent()) / short_side(at);
+        const float2 most = metal::abs(amount);
+        return point + short_side(at) * metal::clamp(turbulent(offset, record.source, record.seed, amount) - offset, -most, most);
     }
 };
 
 struct Lens_warp {
     shader_lens_warp record;
 
-    auto operator()(const Site at) const -> float2 {
-        const float radius = metal::fast::length(at.half_size());
-        const float2 point = float2(record.center) + (at.centered() / radius) * float2(record.scale);
-        const float2 bent = record.inverse != 0U ? undistorted(record.lens, point) : distorted(record.lens, point);
-        return swiftui_rect_center(at.bounds) + bent * radius;
+    auto operator()(const Layer_site at, const float2 point) const -> float2 {
+        const float2 middle = at.site.half_size();
+        const float radius = metal::length(middle);
+        const float2 seen = float2(record.center) + (point - middle) / radius * float2(record.scale);
+        return middle + radius * (record.inverse != 0U ? undistorted(record.lens, seen) : distorted(record.lens, seen));
     }
 };
 
 struct Planar {
     metal_packed_float4x4 homography;
 
-    auto operator()(const Site at) const -> float2 {
-        const float3 point = planar_point(transform(homography), at.uv());
-        return at.bounds.xy + at.extent() * (point.z > 0.0F ? point.xy : at.uv());
-    }
+    auto operator()(const Layer_site at, const float2 point) const -> float2 { return planar_point(transform(homography), point / at.site.extent()).xy * at.site.extent(); }
 };
 
 struct Panorama {
     shader_panorama record;
 
-    auto operator()(const Site at) const -> float2 {
-        const float2 from = extent_of(record.output);
-        const float2 into = extent_of(record.input);
-        const float2 point = reprojected(record.output, window_of(record.output), record.input, window_of(record.input), record.turn, at.uv() * from);
-        return at.bounds.xy + at.extent() * point / into;
+    auto operator()(const Layer_site at, const float2 point) const -> float2 {
+        const auto [output, input, turn] = record;
+        return reprojected(output, window_of(output), input, window_of(input), turn, point / at.site.extent() * extent_of(output)) / extent_of(input) * at.site.extent();
     }
 };
 
 struct Edge_curl {
     shader_edge_curl record;
 
-    auto operator()(const Site at) const -> float2 {
-        const float down = at.uv().y;
+    auto operator()(const Layer_site at, const float2 point) const -> float2 {
+        const float2 extent = at.site.extent();
+        const float down = point.y / extent.y;
         const auto [top, bottom] = 1.0F - metal::smoothstep(0.0F, record.band, float2(down, 1.0F - down));
-        return at.position + float2(at.centered().x * record.pinch * (top + bottom), record.curl * (top - bottom));
+        return point + float2((point.x - 0.5F * extent.x) * record.pinch * (top + bottom), record.curl * (top - bottom));
     }
 };
 
 struct Liquify {
     shader_liquify record;
 
-    auto operator()(const Site at) const -> float2 {
-        return brushed(at.position, at.bounds.xy + at.extent() * record.center, record.travel, record.radius, record.pressure, record.turn, record.falloff);
+    auto operator()(const Layer_site at, const float2 point) const -> float2 {
+        return brushed(point, at.site.extent() * record.center, record.travel, record.radius, record.pressure, record.turn, record.falloff);
     }
 };
 
 struct Mesh_warp {
     shader_mesh_warp record;
 
-    auto operator()(const Site at) const -> float2 {
-        const float2 radial = at.centered();
-        const float radius = metal::min(at.extent().x, at.extent().y) * 0.5F;
-        const float weight = metal::saturate(1.0F - metal::length_squared(radial / radius));
-        return swiftui_rect_center(at.bounds) + rotation(weight * record.twist) * radial * (1.0F + weight * record.bulge) + at.extent() * record.offset;
+    auto operator()(const Layer_site at, const float2 point) const -> float2 {
+        const float2 middle = 0.5F * at.site.extent();
+        const float2 radial = point - middle;
+        const float weight = metal::saturate(1.0F - metal::length_squared(2.0F * radial / short_side(at)));
+        return middle + rotation(weight * record.twist) * radial * (1.0F + weight * record.bulge) + at.site.extent() * record.offset;
     }
 };
 
@@ -161,37 +157,25 @@ template <typename Field>
 struct Centered {
     float2 origin;
 
-    auto operator()(const Site at) const -> float2 {
-        const float2 center = at.bounds.xy + at.extent() * origin;
-        const float side = metal::min(at.extent().x, at.extent().y);
-        return center + side * displaced((at.position - center) / side, *at.items<Field>());
-    }
-};
-
-template <bool Inverse>
-struct Polar {
-    float3 record;
-
-    auto operator()(const Site at) const -> float3 { return float3(at.bounds.xy + polar_point(at.position - at.bounds.xy, at.extent(), record.xy, Inverse), record.z); }
+    auto operator()(const Layer_site at, const float2 point) const -> float2 { return displaced(point, origin * at.site.extent(), short_side(at), *at.site.items<Field>()); }
 };
 
 struct Shake {
     float time;
 
-    auto operator()(const Site at) const -> float2 { return at.bounds.xy + shaken_point(at.position - at.bounds.xy, at.extent(), *at.items<Pose_shake_parameters>(), time); }
+    auto operator()(const Layer_site at, const float2 point) const -> float2 { return shaken_point(point, at.site.extent(), *at.site.items<Pose_shake_parameters>(), time); }
 };
 
 struct Displacement {
     shader_displacement record;
 
-    auto operator()(const Layer_site at) const -> float2 {
-        const auto height = [&](const float2 point) __attribute__((always_inline)) {
-            const auto color = [&] { return at.clamped(point); };
-            const Coverage_place place{at.site.bounds, point, at.site.pixel, at.site.encoding, at.site.image};
+    auto operator()(const Layer_site at, const float2 point) const -> float2 {
+        const auto height = [&](const float2 tap) __attribute__((always_inline)) {
+            const Coverage_place place = place_at(at, tap);
+            const auto color = [&] { return at.clamped(place.position); };
             return record.photographic != 0U ? straight_luma(at.site.linear(color())) : covered(record.map, place, color);
         };
-        const float2 slope = relief_slope(height, at.site.position, record.radius) / 8.0F;
-        return at.site.position + metal::clamp(slope, -1.0F, 1.0F) * record.strength;
+        return point + metal::clamp(relief_slope(height, point, record.radius) / relief_slope_gain, -1.0F, 1.0F) * record.strength;
     }
 };
 
@@ -211,7 +195,7 @@ struct Ripple {
             return ring * float3(safe_normalize(delta) * (wave.amplitude * slope), wave.crest * metal::max(crest, 0.0F));
         };
         const float3 ripple = fold(Steps<shader_ripple_most_waves>(count), float3(0.0F), [&](const uint index, const float3 sum) { return sum + waved(waves[index]); });
-        const half4 color = reframed<metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp>(at, at.site.position - ripple.xy, share);
+        const half4 color = reframed<metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp>(at, position, position - ripple.xy, share);
         return lit_surface(at.site.encoding, color, float3(share * ripple.z));
     }
 
@@ -219,7 +203,7 @@ struct Ripple {
 };
 
 [[gnu::always_inline]] inline auto drawn(const Ripple ripple, const Layer_site at, const Blending_parameters blending, const float share) -> half4 {
-    return joined(at, share == 0.0F ? at.center() : ripple.moved(at, share), blending, 1.0F);
+    return joined(at, ripple.moved(at, share), blending, 1.0F);
 }
 
 struct Emboss {

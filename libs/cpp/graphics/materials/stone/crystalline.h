@@ -278,12 +278,14 @@ static inline auto mirrored_slope(const float slope, const float ior) -> float {
 
 static inline auto parted(const material_crystal_planes planes, const Crystallite crystal, const float3 axis, const Dual<3> mottle, const Surface_location at) -> Parting {
     constexpr float variation = 0.8F;
+    const float opening = 0.5F * planes.width;
+    const float mean = metal::min(safe_div(opening, planes.pitch), 0.5F);
     const auto split = [&] {
         const Lamella leaf = crystal.lamella(axis, planes.pitch, variation, mottle * planes.bend, at);
-        const float opened = coverage(leaf.contact - 0.5F * planes.width).value * metal::saturate(0.5F + 2.0F * mottle.value);
-        return Parting{leaf.resolved * opened, leaf.resolved * planes.turn * (float(leaf.index & 1) - 0.5F)};
+        const float opened = (coverage(leaf.contact - opening) - coverage(leaf.contact + opening)).value * metal::saturate(0.5F + 2.0F * mottle.value);
+        return Parting{metal::mix(mean, opened, leaf.resolved), leaf.resolved * planes.turn * (float(leaf.index & 1) - 0.5F)};
     };
-    return planes.pitch > 0.0F && crystal.population == 1.0F ? split() : Parting{0.0F, 0.0F};
+    return planes.pitch > 0.0F && crystal.population == 1.0F ? split() : Parting{mean, 0.0F};
 }
 
 static inline auto sectioned(const material_rock_mineral mineral, const Crystallite crystal, const Surface_location at, const metal_surface_properties blank) -> Rock_section {
@@ -291,7 +293,7 @@ static inline auto sectioned(const material_rock_mineral mineral, const Crystall
     constexpr uint tone_octaves = 4U;
     const float pixel = at.footprint();
     const bool distinct = crystal.population == 1.0F;
-    const float4 draw = unit_draws(int4(0), crystal.key);
+    const float2 cores = 0.5F + (crystal.draw.zw - 0.5F) * metal::rsqrt(crystal.population);
     const material_crystal_grain grain = mineral.grain;
     const float3 stretch(1.0F / grain.length, 1.0F, 1.0F);
     const Wander cloud = grain.pitch > 0.0F && distinct ? wander<tone_octaves>(crystal.local * stretch, grain.pitch, tone_exponent, 1.0F, pixel, crystal.key) : Wander{float4(0.0F), metal::matrix<float, 3, 4>(0.0F)};
@@ -300,13 +302,14 @@ static inline auto sectioned(const material_rock_mineral mineral, const Crystall
     const float strung = metal::mix(grain.width, metal::smoothstep(-0.5F, 0.5F, (0.5F * grain.width - metal::abs(mottle.value)) / band), distinct ? noise_visibility(pixel / metal::max(grain.pitch, FLT_MIN)) : 0.0F);
     const Parting broad = parted(mineral.cleavage, crystal, float3(0.0F, 0.0F, 1.0F), mottle, at);
     const Parting cross = parted(mineral.crossing, crystal, float3(0.0F, 1.0F, 0.0F), mottle, at);
-    const float rim = mineral.rim_width > 0.0F && distinct ? coverage(-along(crystal.edge, at) - mineral.rim_width).value : 0.0F;
+    const float inside = 1.0F - metal::min(safe_div(mineral.rim_width, -crystal.edge.value, 1.0F), 1.0F);
+    const float rim = mineral.rim_width <= 0.0F ? 0.0F : distinct ? coverage(-along(crystal.edge, at) - mineral.rim_width).value : 1.0F - inside * inside;
 
     const float4 tones = 1.0F + float4(mineral.cleavage.tone * broad.opened, mineral.crossing.tone * cross.opened, grain.strings * strung, mineral.rim * rim);
-    const float tone = metal::exp(mineral.color.a * standard_draw(draw.x) / metal::sqrt(crystal.population) + grain.mottle * mottle.value) * tones.x * tones.y * tones.z * tones.w;
+    const float tone = exponential_draw(mineral.color.a * metal::rsqrt(crystal.population), crystal.draw.x) * metal::exp(grain.mottle * mottle.value) * tones.x * tones.y * tones.z * tones.w;
     const float inward = 1.0F - metal::saturate(crystal.arrival.value * crystal.arrival.value);
     const auto zoned = [&](const float4 outer, const float4 inner, const float drawn_weight) { return metal::mix(outer.rgb, inner.rgb, metal::saturate(2.0F * drawn_weight * inner.a) * inward); };
-    const float3 body = metal::saturate(zoned(mineral.color, mineral.core, draw.z) * tone);
+    const float3 body = metal::saturate(zoned(mineral.color, mineral.core, cores.x) * tone);
 
     auto rock = blank;
     rock.base = float4(body, 1.0F);
@@ -325,7 +328,7 @@ static inline auto sectioned(const material_rock_mineral mineral, const Crystall
         const Facet planes = crystal.facet(metal::normalize(float3(broad.turn, cross.turn, 1.0F)), escape, at);
         const float steep = metal::length(planes.plane.slope) / metal::length(at.dx);
         const float returned = mineral.luster.a * planes.seen * metal::saturate(1.0F + 2.0F * grain.mottle * mottle.value) * (1.0F - metal::max(broad.opened, cross.opened)) * (1.0F - rim);
-        const float3 luster = zoned(mineral.luster, mineral.luster_core, draw.w);
+        const float3 luster = zoned(mineral.luster, mineral.luster_core, cores.y);
         auto inner = rock;
         inner.coat = float4(1.0F);
         inner.coat_ior = mineral.ior;
@@ -344,7 +347,7 @@ inline auto material_crystalline::operator()(const Surface_state held) const -> 
     const Surface_location at = held.stock;
     const auto banded = [&] {
         const Layer lamina = layering(at).lamina;
-        return Crystal_setting{lamina.normal, Dual<3>(banding * metal::log(metal::max(lamina.grade.x, FLT_EPSILON)))};
+        return Crystal_setting{lamina.normal, Dual<3>(banding * metal::log(metal::max(lamina.grade.x, FLT_EPSILON))), fabric_pole(layering.inclination, layering.azimuth)};
     };
     const Rock_section bare{held.surface, {0.0F, -INFINITY, 0.0F}, 0.0F, held.constituent, 0U};
     const Rock_section rock = grown<3>(growth, at, banding > 0.0F ? banded() : fabric_setting(growth), bare, [&](const Rock_section before, const Crystallite crystal, const Dual<2> share) {
@@ -352,7 +355,7 @@ inline auto material_crystalline::operator()(const Surface_state held) const -> 
         const Rock_section most = share.value > 0.5F ? next : before;
         return share.value < 1.0F ? Rock_section{phase_mixed(before.surface, next.surface, share.value), most.grain, mix(before.buried, next.buried, share.value), most.phase, most.key} : next;
     });
-    const Surface_state faced = finish.dressed(held.replaced(rock.surface, 1.0F, rock.phase), rock.grain);
+    const Surface_state faced = finish.dressed(held.with<&Surface_state::surface, &Surface_state::constituent>(rock.surface, rock.phase), rock.grain);
     return faced.with<&Surface_state::height, &Surface_state::element>(faced.height + rock.buried, held.element ^ rock.key);
 }
 

@@ -15,6 +15,7 @@ Tags:
     - { Name: Level_key, SwiftName: LevelKey }
     - { Name: Geometry_key, SwiftName: GeometryKey }
     - { Name: Sort_metric, SwiftName: SpanMetric, EnumKind: CFClosedEnum }
+    - { Name: Span_place, SwiftName: SpanPlace, EnumKind: CFClosedEnum }
     - { Name: Spans_parameters, SwiftName: SpanParameters }
     - { Name: Radix_pass, SwiftName: RadixPass }
     - { Name: Reduction, SwiftName: StatisticReduction, EnumKind: CFClosedEnum }
@@ -334,11 +335,6 @@ Tags:
           - { Name: defect_weights, SwiftName: defectWeights }
           - { Name: defect_crosstalk, SwiftName: defectCrosstalk }
           - { Name: defect_softness, SwiftName: defectSoftness }
-    - { Name: Jpeg_color_code, SwiftName: JPEGColorSpace, EnumKind: CFClosedEnum }
-    - Name: Jpeg_parameters
-      SwiftName: JPEGParameters
-      Fields:
-          - { Name: has_coded, SwiftName: hasCodedSize }
     - Name: Surface_print
       SwiftName: SurfacePrintParameters
       Fields:
@@ -347,12 +343,8 @@ Tags:
       SwiftName: IsolineBandParameters
       Fields:
           - { Name: index_width, SwiftName: indexWidth }
-    - Name: Guided_moments
-      SwiftName: GuidedMomentsParameters
-      Fields:
-          - { Name: external_guide, SwiftName: externalGuide }
+    - { Name: Guide_light, SwiftName: GuideLightParameters }
     - { Name: Guided_average, SwiftName: GuidedAverageParameters }
-    - { Name: Guided_reconstruction, SwiftName: GuidedReconstructionParameters }
     - { Name: Airlight, SwiftName: AirlightParameters }
     - { Name: Depth_haze, SwiftName: DepthHazeParameters }
     - Name: Haze
@@ -380,7 +372,6 @@ Tags:
     - { Name: Optical_flow, SwiftName: OpticalFlowParameters }
     - { Name: Flow_agreement, SwiftName: FlowAgreementParameters }
     - { Name: Interpolated_frame, SwiftName: InterpolatedFrameParameters }
-    - { Name: Pyramid, SwiftName: PyramidParameters }
     - { Name: Pyramid_scratch, SwiftName: PyramidScratch }
     - { Name: Deband, SwiftName: DebandParameters }
     - { Name: Antialias, SwiftName: AntialiasParameters }
@@ -412,6 +403,9 @@ Tags:
 
     # --- [MEDIA]
 
+    - { Name: Jpeg_limit, SwiftName: JPEGLimit, EnumKind: CFClosedEnum }
+    - { Name: Jpeg_color_code, SwiftName: JPEGColorSpace, EnumKind: CFClosedEnum }
+    - { Name: Jpeg_parameters, SwiftName: JPEGParameters }
     - Name: Display_aperture
       SwiftName: DisplayAperture
       Fields:
@@ -760,6 +754,7 @@ Tags:
     - { Name: Relief_curvature, SwiftName: ReliefCurvature }
     - { Name: Relief_dose, SwiftName: ReliefDose }
     - { Name: Relief_doses, SwiftName: ReliefDoses }
+    - { Name: Relief_downslope, SwiftName: ReliefDownslope }
     - { Name: Relief_layering, SwiftName: ReliefLayering }
     - { Name: Relief_boundary, SwiftName: ReliefBoundary }
     - { Name: Relief_profile, SwiftName: ReliefProfile }
@@ -798,9 +793,15 @@ Enumerators:
     - { Name: sky_profile_threads, SwiftName: SkyProfile.threadCount }
     - { Name: sky_coarse_stride, SwiftName: SkyProfile.coarseStride }
     - { Name: sort_row_texels, SwiftName: SpanParameters.rowLimit }
+    - { Name: radix_digits, SwiftName: RadixPass.digits }
+    - { Name: radix_threads, SwiftName: RadixPass.threads }
+    - { Name: radix_block, SwiftName: RadixPass.block }
     - { Name: sort_metric_hue, SwiftName: hue }
     - { Name: sort_metric_saturation, SwiftName: saturation }
     - { Name: sort_metric_luma, SwiftName: luma }
+    - { Name: span_place_outside, SwiftName: outside }
+    - { Name: span_place_member, SwiftName: member }
+    - { Name: span_place_start, SwiftName: start }
 
     # --- [COLOR]
 
@@ -844,6 +845,9 @@ Enumerators:
 
     # --- [FINISHING]
 
+    - { Name: jpeg_limit_generations, SwiftName: generations }
+    - { Name: jpeg_limit_tile_width, SwiftName: tileWidth }
+    - { Name: jpeg_limit_tile_height, SwiftName: tileHeight }
     - { Name: jpeg_color_code_luminance, SwiftName: luminance }
     - { Name: jpeg_color_code_ratio444, SwiftName: yCbCr444 }
     - { Name: jpeg_color_code_ratio422, SwiftName: yCbCr422 }
@@ -897,7 +901,6 @@ Enumerators:
     - { Name: feature_channels, SwiftName: Convolution.featureChannels }
     - { Name: feature_simdgroups, SwiftName: Convolution.featureSIMDGroups }
     - { Name: feature_kernel, SwiftName: Convolution.featureKernel }
-    - { Name: tone_max_slices, SwiftName: ToneStops.maximumSlices }
 
     # --- [PROCEDURAL]
 
@@ -947,18 +950,6 @@ Globals:
 
     # --- [MEDIA]
 
-    - { Name: film_marks_dust, SwiftName: FilmMarks.dust }
-    - { Name: film_marks_lint, SwiftName: FilmMarks.lint }
-    - { Name: film_marks_gate_hair, SwiftName: FilmMarks.gateHair }
-    - { Name: film_marks_scratches, SwiftName: FilmMarks.scratches }
-    - { Name: film_marks_abrasion, SwiftName: FilmMarks.abrasion }
-    - { Name: film_marks_cinch, SwiftName: FilmMarks.cinch }
-    - { Name: film_marks_chips, SwiftName: FilmMarks.chips }
-    - { Name: film_marks_mold, SwiftName: FilmMarks.mold }
-    - { Name: film_marks_water, SwiftName: FilmMarks.water }
-    - { Name: film_marks_tear, SwiftName: FilmMarks.tear }
-    - { Name: film_marks_splice, SwiftName: FilmMarks.splice }
-    - { Name: film_marks_tape, SwiftName: FilmMarks.tape }
     - { Name: display_view_front, SwiftName: DisplayView.front }
     - { Name: display_primaries_rec709, SwiftName: DisplayPrimaries.rec709 }
     - { Name: display_primaries_p3, SwiftName: DisplayPrimaries.p3 }

@@ -21,7 +21,7 @@ from rasm.editors.drawing.framebuffer import captured, captured_depth
 from rasm.editors.drawing.image_transfer import ColorTransfer, image_transfer
 from rasm.editors.drawing.programs import pattern, point_program, rounded_program, textured_quad
 from rasm.editors.drawing.rectangles import Rect
-from rasm.editors.drawing.state import Blend, blended, draw_batch, matrices, Polyline, Program, UNCLIPPED
+from rasm.editors.drawing.state import Blend, blended, draw_batch, limited_fill, matrices, Polyline, Program, UNCLIPPED
 from rasm.editors.resources.theme import Checker, Color, Metrics, overlaps, shaded_color, Theme, widget_colors
 from rasm.records.faults import Outcome
 
@@ -219,10 +219,12 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def points(self, data: gpu.types.GPUStorageBuf, count: int, *, size: float = 1.0) -> None:
         """Draws a square per stored point with a device-pixel size and no global point state changes."""
+        viewport, side = gpu.state.viewport_get()[2:], size * self.metrics.pixel_size
+        limited_fill(numpy.minimum(side, viewport).prod(), copies=count)
         shader, quad = point_program()
         UNCLIPPED()
-        shader.uniform_float("viewportSize", gpu.state.viewport_get()[2:])
-        shader.uniform_float("pointSize", size * self.metrics.pixel_size)
+        shader.uniform_float("viewportSize", viewport)
+        shader.uniform_float("pointSize", side)
         shader.storage_block("samples", data)
         quad.draw_instanced(shader, instance_count=count)
 

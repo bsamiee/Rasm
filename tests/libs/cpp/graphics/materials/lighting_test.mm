@@ -168,6 +168,7 @@ TEST_CASE("A body that absorbs nothing vanishes in uniform light, whatever it is
         Substance{"coated", changed([](auto& surface) { surface.coat.w = 1; })},
         Substance{"half coated metal", changed([](auto& surface) { surface.conductor.w = 1; surface.coat.w = 0.5F; })},
         Substance{"dusted", changed([](auto& surface) { surface.fuzz.w = 1; })},
+        Substance{"clear pane", changed([](auto& surface) { surface.transmission.w = 1; surface.thin_wall = 1; surface.roughness = 0; })},
         Substance{"mesh with holes", changed([](auto& surface) { surface.opacity = 0.5F; })},
     };
     std::ranges::for_each(std::array{material_form_sphere, material_form_cube}, [&](material_form form) {
@@ -219,8 +220,8 @@ TEST_CASE("A preview shows every view of a formed material, and refuses a pictur
     const material_node node{.stage = stage.name, .record = stage.presets[0].record, .size = stage.size, .varying = nullptr, .varying_count = 0, .before = 0, .second = 0};
     const material_graph graph{.nodes = &node, .count = 1, .formed = 0};
     const Owned<material_program, material_program_destroy> program{made<material_program>([&](auto value, auto error) { return material_program_create(bench.library.get(), &graph, value, error); })};
+    constexpr std::size_t side = 48;
     auto sheet = material_sheet_quick;
-    sheet.pixels = 48;
     sheet.texels = 256;
     sheet.cells = 128;
     sheet.shot.samples = 8;
@@ -230,7 +231,7 @@ TEST_CASE("A preview shows every view of a formed material, and refuses a pictur
         material_error_destroy(error);
         return status;
     };
-    MTLTextureDescriptor* const wide = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:4 * sheet.pixels height:sheet.pixels mipmapped:NO];
+    MTLTextureDescriptor* const wide = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:4 * side height:side mipmapped:NO];
     wide.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
     wide.storageMode = MTLStorageModeShared;
     const auto picture = [bench.device newTextureWithDescriptor:wide];
@@ -239,10 +240,10 @@ TEST_CASE("A preview shows every view of a formed material, and refuses a pictur
     CHECK(std::ranges::all_of(seen | std::views::join, [](float value) static { return std::isfinite(value); }));
     std::ranges::for_each(std::views::indices(4UZ), [&](std::size_t view) {
         CAPTURE(view);
-        const auto covered = std::ranges::count_if(std::views::indices(seen.size()), [&](std::size_t at) { return at % (4 * sheet.pixels) / sheet.pixels == view && seen[at][3] > 0.5F; });
-        CHECK(covered > std::ptrdiff_t{sheet.pixels} * sheet.pixels / 4);
+        const auto covered = std::ranges::count_if(std::views::indices(seen.size()), [&](std::size_t at) { return at % (4 * side) / side == view && seen[at][3] > 0.5F; });
+        CHECK(covered > std::ptrdiff_t{side * side / 4});
     });
-    CHECK(preview(bench.texture(sheet.pixels)) == material_status_invalid);
+    CHECK(preview(bench.texture(side)) == material_status_invalid);
 }
 
 }

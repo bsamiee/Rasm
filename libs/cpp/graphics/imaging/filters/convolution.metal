@@ -12,35 +12,63 @@ namespace {
 
 using Weights = const device float*;
 
+struct Tile_line {
+    static constexpr constant uint side = uint(fourier_tile_side);
+    static constexpr constant uint lanes = side / uint(fourier_samples_per_lane);
+    static constexpr constant uint count = side * uint(fourier_lines_per_group);
+
+    Fourier_waves waves;
+    uint lane;
+
+    static auto of(threadgroup float4* const scratch, const uint3 local) -> Tile_line { return {Fourier_line::storage(scratch, side, local.y), local.x}; }
+
+    template <typename Load>
+    auto transformed(const float sense, const Load load) const -> Tile_line {
+        return {Fourier_line{side, lane, lanes}(waves, sense, load), lane};
+    }
+
+    template <typename Store>
+    auto stored(const Store store) const -> void {
+        each(Steps<uint(fourier_samples_per_lane)>(), [&](const uint turn) { store(lane + turn * lanes, waves(lane + turn * lanes)); });
+    }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [TAPS]
+
+inline auto window_of(const Convolution record) -> Convolution { return record; }
+
+inline auto window_of(const Convolution_edges record) -> Convolution { return record.window; }
+
 template <typename Read>
-[[gnu::always_inline]] inline auto convolved(const Read read, const uint2 extent, const Weights weights) -> float4 {
-    return fold(Steps<uint(convolution_tap_limit)>(extent.x * extent.y), float4(0.0F), [&](const uint tap, const float4 sum) {
-        return metal::fma(read(uint2(tap % extent.x, tap / extent.x)), float4(weights[tap]), sum);
+[[gnu::always_inline]] inline auto convolved(const Convolution window, const Read read, const Weights weights) -> float4 {
+    return fold(Steps<uint(convolution_tap_limit)>(window.width * window.height), float4(0.0F), [&](const uint tap, const float4 sum) {
+        return metal::fma(read(uint2(tap % window.width, tap / window.width)), float4(weights[tap]), sum);
     });
 }
 
-struct Weighted_sum {
-    static auto window(const Convolution record) -> Convolution { return record; }
+template <typename Read>
+[[gnu::always_inline]] inline auto convolved(const Convolution_edges record, const Read read, const Weights weights) -> float4 {
+    const auto strongest = [&](const uint filter, const float3 held) {
+        return edge_folded(held, convolved(record.window, read, weights + ulong(filter) * record.window.width * record.window.height).rgb, record.response.strongest);
+    };
+    return edge_resolved(fold(Steps<uint(convolution_filter_limit)>(record.count), float3(0.0F), strongest), record.response);
+}
 
-    template <typename Read>
-    static auto response(const Convolution, const uint2 extent, const Weights weights, const Read read) -> float4 {
-        return convolved(read, extent, weights);
-    }
-};
+// --- [TILES]
 
-struct Edge_strength {
-    static auto window(const Convolution_edges record) -> Convolution { return record.window; }
+inline auto tile_step(const Fourier_tiles record) -> uint { return Tile_line::side - 2U * record.support; }
 
-    template <typename Read>
-    static auto response(const Convolution_edges record, const uint2 extent, const Weights weights, const Read read) -> float4 {
-        const auto folded = [&](const uint filter, const float3 held) {
-            return edge_folded(held, convolved(read, extent, weights + ulong(filter) * extent.x * extent.y).rgb, record.response.strongest);
-        };
-        return edge_resolved(fold(Steps<uint(convolution_filter_limit)>(record.count), float3(0.0F), folded), record.response);
-    }
-};
+inline auto tile_origin(const Fourier_tiles record, const uint column, const uint width) -> uint2 {
+    const uint columns = 1U + (width - 1U) / tile_step(record);
+    const uint index = record.first + column;
+    return uint2(index % columns, index / columns) * tile_step(record);
+}
+
+inline auto packed_channels(const float3 light, const uint slice) -> float4 { return slice == 0U ? float4(light.r, 0.0F, light.g, 0.0F) : float4(light.b, 0.0F, 0.0F, 0.0F); }
+
+inline auto spreading_light(const Fourier_tiles record, const float4 color) -> float3 { return bright_light(color.rgb, record.threshold * color.a, 0.0F); }
 
 }
 
@@ -48,7 +76,7 @@ struct Edge_strength {
 
 // --- [TAPS]
 
-template <typename Record, typename Filter>
+template <typename Record>
 [[kernel]] void convolution(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
     constant Record& record [[buffer(0)]],
@@ -59,9 +87,8 @@ template <typename Record, typename Filter>
     constexpr uint capacity = uint(convolution_tile_bytes) / sizeof(float4);
     threadgroup float4 tile[capacity];
     const uint2 position = grid_position();
-    const Convolution window = Filter::window(record);
-    const uint2 extent(window.width, window.height);
-    const uint2 span = size + extent - 1U;
+    const Convolution window = window_of(record);
+    const uint2 span = size + uint2(window.width, window.height) - 1U;
     const bool clamp = window.across == metal_wrap_mode_code_clamp && window.down == metal_wrap_mode_code_clamp;
     const auto seen = [&](const uint2 origin) {
         return [&, first = int2(origin) + int2(window.origin_x, window.origin_y)](const uint2 tap) { return clamp ? clamped(input, first + int2(tap)) : texel(input, first + int2(tap), window.across, window.down); };
@@ -75,13 +102,13 @@ template <typename Record, typename Filter>
             tile[index] = read(uint2(index % span.x, index / span.x));
         });
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        return Filter::response(record, extent, weights, [&](const uint2 tap) { return tile[(local.y + tap.y) * span.x + local.x + tap.x]; });
+        return convolved(record, [&](const uint2 tap) { return tile[(local.y + tap.y) * span.x + local.x + tap.x]; }, weights);
     };
-    output.write(ulong(span.x) * span.y <= capacity ? shared() : Filter::response(record, extent, weights, seen(position)), position);
+    output.write(ulong(span.x) * span.y <= capacity ? shared() : convolved(record, seen(position), weights), position);
 }
 
-INSTANTIATE_KERNEL("convolution", convolution, Convolution, Weighted_sum);
-INSTANTIATE_KERNEL("convolution_edges", convolution, Convolution_edges, Edge_strength);
+INSTANTIATE_KERNEL("convolution", convolution, Convolution);
+INSTANTIATE_KERNEL("convolution_edges", convolution, Convolution_edges);
 
 [[kernel]] void adaptive_sharpen(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::sample> input [[texture(1)]],
@@ -144,56 +171,32 @@ INSTANTIATE_KERNEL("denoise_residual", reconstruct, true);
     output.write(float4(metal::all(at == 0) ? 0.0F : metal::powr(ratio, -0.25F * record.exponent), record.coverage, 0.0F, 0.0F), position);
 }
 
-namespace {
-
-constexpr constant uint tile_side = uint(fourier_tile_side);
-constexpr constant uint tile_lines = uint(fourier_lines_per_group);
-constexpr constant uint tile_scratch = 2U * tile_side * tile_lines;
-
-inline auto tile_origin(const uint index, const uint width, const uint step) -> uint2 {
-    const uint columns = 1U + (width - 1U) / step;
-    return uint2(index % columns, index / columns) * step;
-}
-
-template <typename Load>
-inline auto transformed(const uint lane, const Fourier_waves storage, const float sense, const Load load) -> Fourier_waves {
-    return Fourier_line{tile_side, lane, tile_side / uint(fourier_samples_per_lane)}(storage, sense, load);
-}
-
-template <typename Store>
-inline auto stored(const uint lane, const Store store) -> void {
-    each(Steps<uint(fourier_samples_per_lane)>(), [&](const uint turn) { store(lane + turn * (tile_side / uint(fourier_samples_per_lane))); });
-}
-
-inline auto packed_channels(const float3 light, const uint slice) -> float4 { return slice == 0U ? float4(light.r, 0.0F, light.g, 0.0F) : float4(light.b, 0.0F, 0.0F, 0.0F); }
-
-}
-
 #define FOURIER_GROUP required_threads_per_threadgroup(fourier_tile_side / fourier_samples_per_lane, fourier_lines_per_group, 1)
 
 [[kernel, FOURIER_GROUP]] void fourier_spread_rows(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> spread [[texture(1)]],
     const uint3 element [[thread_position_in_grid]],
     const uint3 local [[thread_position_in_threadgroup]]) {
-    threadgroup float4 lines[tile_scratch];
+    threadgroup float4 scratch[2U * Tile_line::count];
     const int middle = int(spread.get_width() / 2U);
-    const float3 spilled = 1.0F / metal::max(1.0F - spread.read(uint2(uint(middle))).rgb, FLT_EPSILON);
-    const auto wrapped = [](const uint at) { return at <= tile_side / 2U ? int(at) : int(at) - int(tile_side); };
-    const Fourier_waves waves = transformed(local.x, Fourier_line::storage(lines, tile_side, local.y), 1.0F, [&](const uint column) {
+    const auto wrapped = [](const uint at) { return at <= Tile_line::side / 2U ? int(at) : int(at) - int(Tile_line::side); };
+    const auto halo = [&](const uint column) {
         const int2 offset(wrapped(column), wrapped(element.y));
         const bool inside = metal::all(metal::abs(offset) <= middle) && metal::any(offset != 0);
-        return packed_channels(inside ? spread.read(uint2(offset + middle)).rgb * spilled : float3(0.0F), element.z);
-    });
-    stored(local.x, [&](const uint column) { output.write(waves(column), uint2(column, element.y), element.z); });
+        return packed_channels(inside ? spread.read(uint2(offset + middle)).rgb : float3(0.0F), element.z);
+    };
+    Tile_line::of(scratch, local).transformed(1.0F, halo).stored([&](const uint column, const float4 wave) { output.write(wave, uint2(column, element.y), element.z); });
 }
 
 [[kernel, FOURIER_GROUP]] void fourier_spread_columns(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
     metal::texture2d_array<float, metal::access::read> rows [[texture(1)]],
     const uint3 element [[thread_position_in_grid]],
     const uint3 local [[thread_position_in_threadgroup]]) {
-    threadgroup float4 lines[tile_scratch];
-    const Fourier_waves waves = transformed(local.x, Fourier_line::storage(lines, tile_side, local.y), 1.0F, [&](const uint row) { return rows.read(uint2(element.y, row), element.z); });
-    stored(local.x, [&](const uint row) { output.write(waves(row) / float(tile_side * tile_side), uint2(element.y, row), element.z); });
+    threadgroup float4 scratch[2U * Tile_line::count];
+    const auto read = [&](const uint column) { return [&, column](const uint row) { return rows.read(uint2(column, row), element.z); }; };
+    const float4 whole = fold(Steps<Tile_line::side>(), float4(0.0F), [&, first = read(0U)](const uint row, const float4 sum) { return sum + first(row); });
+    const float4 gain = safe_div(float4(1.0F / float(Tile_line::side * Tile_line::side)), whole.xxzz);
+    Tile_line::of(scratch, local).transformed(1.0F, read(element.y)).stored([&](const uint row, const float4 wave) { output.write(wave * gain, uint2(element.y, row), element.z); });
 }
 
 [[kernel, FOURIER_GROUP]] void fourier_tile_rows(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
@@ -201,15 +204,16 @@ inline auto packed_channels(const float3 light, const uint slice) -> float4 { re
     constant Fourier_tiles& record [[buffer(0)]],
     const uint3 group [[threadgroup_position_in_grid]],
     const uint3 local [[thread_position_in_threadgroup]]) {
-    threadgroup float4 lines[tile_scratch];
-    const uint row = group.y * tile_lines + local.y;
-    const int2 origin = int2(tile_origin(record.first + group.x, source.get_width(), tile_side - 2U * record.support)) - int(record.support);
-    const Fourier_waves waves = transformed(local.x, Fourier_line::storage(lines, tile_side, local.y), 1.0F, [&](const uint column) {
+    threadgroup float4 scratch[2U * Tile_line::count];
+    const uint row = group.y * uint(fourier_lines_per_group) + local.y;
+    const int2 origin = int2(tile_origin(record, group.x, source.get_width())) - int(record.support);
+    const auto light = [&](const uint column) {
         const int2 at = origin + int2(uint2(column, row));
-        const float4 light = metal::all(at >= 0 && at < int2(texture_extent(source))) ? source.read(uint2(at)) : float4(0.0F);
-        return packed_channels(bright_light(light.rgb, record.threshold * light.a, 0.0F), group.z);
+        return packed_channels(metal::all(at >= 0 && at < int2(texture_extent(source))) ? spreading_light(record, source.read(uint2(at))) : float3(0.0F), group.z);
+    };
+    Tile_line::of(scratch, local).transformed(1.0F, light).stored([&](const uint column, const float4 wave) {
+        output.write(wave, uint2(group.x * Tile_line::side + column, row), group.z);
     });
-    stored(local.x, [&](const uint column) { output.write(waves(column), uint2(group.x * tile_side + column, row), group.z); });
 }
 
 [[kernel, FOURIER_GROUP]] void fourier_tile_columns(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
@@ -217,11 +221,11 @@ inline auto packed_channels(const float3 light, const uint slice) -> float4 { re
     metal::texture2d_array<float, metal::access::read> spread [[texture(2)]],
     const uint3 group [[threadgroup_position_in_grid]],
     const uint3 local [[thread_position_in_threadgroup]]) {
-    threadgroup float4 lines[tile_scratch];
-    const uint column = group.x * tile_lines + local.y;
-    const Fourier_waves light = transformed(local.x, Fourier_line::storage(lines, tile_side, local.y), 1.0F, [&](const uint row) { return rows.read(uint2(column, row), group.z); });
-    const Fourier_waves waves = transformed(local.x, light, -1.0F, [&](const uint row) { return complex_product(light(row), spread.read(uint2(column % tile_side, row), group.z)); });
-    stored(local.x, [&](const uint row) { output.write(waves(row), uint2(column, row), group.z); });
+    threadgroup float4 scratch[2U * Tile_line::count];
+    const uint column = group.x * uint(fourier_lines_per_group) + local.y;
+    const Tile_line light = Tile_line::of(scratch, local).transformed(1.0F, [&](const uint row) { return rows.read(uint2(column, row), group.z); });
+    const auto product = [&](const uint row) { return complex_product(light.waves(row), spread.read(uint2(column % Tile_line::side, row), group.z)); };
+    light.transformed(-1.0F, product).stored([&](const uint row, const float4 wave) { output.write(wave, uint2(column, row), group.z); });
 }
 
 [[kernel, FOURIER_GROUP]] void fourier_tile_resolve(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -230,28 +234,26 @@ inline auto packed_channels(const float3 light, const uint slice) -> float4 { re
     constant Fourier_tiles& record [[buffer(0)]],
     const uint3 group [[threadgroup_position_in_grid]],
     const uint3 local [[thread_position_in_threadgroup]]) {
-    threadgroup float4 lines[tile_scratch];
-    threadgroup float2 warm[tile_side * tile_lines];
-    const Fourier_waves storage = Fourier_line::storage(lines, tile_side, local.y);
-    const uint step = tile_side - 2U * record.support;
-    const uint row = group.y * tile_lines + local.y;
+    threadgroup float4 scratch[2U * Tile_line::count];
+    threadgroup float2 warm[Tile_line::count];
+    const uint step = tile_step(record);
+    const uint row = group.y * uint(fourier_lines_per_group) + local.y;
+    const uint2 origin = tile_origin(record, group.x, output.get_width());
     const auto restored = [&](const uint slice) {
-        return transformed(local.x, storage, -1.0F, [&](const uint column) { return columns.read(uint2(group.x * tile_side + column, metal::min(record.support + row, tile_side - 1U)), slice); });
+        const uint2 first(group.x * Tile_line::side, metal::min(record.support + row, Tile_line::side - 1U));
+        return Tile_line::of(scratch, local).transformed(-1.0F, [&](const uint column) { return columns.read(first + uint2(column, 0U), slice); });
     };
-    const Fourier_waves first = restored(0U);
-    stored(local.x, [&](const uint column) { warm[local.y * tile_side + column] = first(column).xz; });
-    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    const Fourier_waves second = restored(1U);
-    const uint2 origin = tile_origin(record.first + group.x, output.get_width(), step);
-    stored(local.x, [&](const uint column) {
+    const auto resolved = [&](const uint column, const float4 wave) {
         const uint2 at = origin + uint2(column - record.support, row);
         const bool inside = row < step && column >= record.support && column < record.support + step && metal::all(at < texture_extent(output));
         const auto written = [&] {
             const float4 center = source.read(at);
-            const float3 halo = metal::max(float3(warm[local.y * tile_side + column], second(column).x), 0.0F);
-            const float3 light = center.rgb + record.intensity * (halo - bright_light(center.rgb, record.threshold * center.a, 0.0F));
-            output.write(float4(center.a > 0.0F ? light : float3(0.0F), center.a), at);
+            const float3 halo = metal::max(float3(warm[local.y * Tile_line::side + column], wave.x), 0.0F);
+            output.write(float4(center.a > 0.0F ? center.rgb + record.intensity * (halo - spreading_light(record, center)) : float3(0.0F), center.a), at);
         };
         inside ? written() : static_cast<void>(0);
-    });
+    };
+    restored(0U).stored([&](const uint column, const float4 wave) { warm[local.y * Tile_line::side + column] = wave.xz; });
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    restored(1U).stored(resolved);
 }

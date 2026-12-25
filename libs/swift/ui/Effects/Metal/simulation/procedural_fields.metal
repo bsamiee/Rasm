@@ -187,13 +187,13 @@ struct Lightning {
             const float2 interval = metal::saturate((along + float2(-support, support)) / length) * float(count);
             const int2 indices = metal::min(int2(interval), count - 1);
             const auto sweep = [&](const uint step, const float4 held) {
-                const int index = int(step);
+                const int index = indices.x + int(step);
                 const float2 next = node(index + 1);
                 const Field_sample joined = bolt_nearer({held.z, held.w}, field_sample(capsule(held.xy, next, radius(index), radius(index + 1)), point));
                 return float4(next, joined.distance, joined.width);
             };
             const Field_sample empty = field_empty();
-            const float4 nearest = fold(uint(indices.x), uint(indices.y) + 1U, 1U, float4(node(indices.x), empty.distance, empty.width), sweep);
+            const float4 nearest = fold(Steps<uint(count)>(uint(indices.y - indices.x) + 1U), float4(node(indices.x), empty.distance, empty.width), sweep);
             return Field_sample{nearest.z, nearest.w};
         };
         return length > 0.0F && along >= -support && along <= length + support && metal::abs(wedge(delta, direction)) <= support + sway ? visited() : field_empty();
@@ -226,20 +226,15 @@ struct Lightning {
             const float sway = path.displacement * float(metal::min(int(bolt_limit_forks), path.depth));
             return branch.active && metal::abs(point.y - branch.start.y) <= branch.reach * (1.0F + sway) + support ? trace() : field_empty();
         };
-        const auto branches = [&](const uint index, const Field_sample held) { return bolt_nearer(held, forked(int(index))); };
-        return path.taper > 0.0F && path.chance > 0.0F && length > 0.0F ? fold(1U, record.branches + 1U, 1U, trunk, branches) : trunk;
+        const auto branches = [&](const uint index, const Field_sample held) { return bolt_nearer(held, forked(int(index) + 1)); };
+        return path.taper > 0.0F && path.chance > 0.0F && length > 0.0F ? fold(Steps<(1U << bolt_limit_levels) - 1U>(record.branches), trunk, branches) : trunk;
     }
 
     auto paint(const float4 base, const float4 core, const float4 corona, const Field_sample found, const float pixel) const -> float4 {
-        const auto halo = [&] {
-            const float edge = 1.0F - metal::smoothstep(0.75F * record.support, record.support, metal::max(found.distance, 0.0F));
-            return edge * bolt_halo(found.distance, found.width, record.glow_reach, record.glow_gain, record.falloff);
-        };
-        const float glow = record.glow_reach > 0.0F && found.width > 0.0F && found.distance < record.support ? halo() : 0.0F;
-        const float sheath =
-            record.glow_reach > 0.0F && found.width > 0.0F && found.distance < record.support ? bolt_sheath(found.distance, found.width, record.glow_reach, record.glow_gain, record.falloff) : 0.0F;
+        const float2 edge(1.0F - metal::smoothstep(0.75F * record.support, record.support, metal::max(found.distance, 0.0F)), 1.0F);
+        const float2 glow = found.distance < record.support ? edge * bolt_glow(found, record.glow_reach, record.glow_gain, record.falloff) : float2(0.0F);
         const float channel = metal::min(metal::saturate(found.width / pixel), field_coverage(found.distance, pixel));
-        const float3 light = record.radiance * (core.rgb * metal::max(channel, sheath) + corona.rgb * glow);
+        const float3 light = record.radiance * (core.rgb * metal::max(channel, glow.y) + corona.rgb * glow.x);
         return float4(base.rgb * record.flash + light, metal::max(base.a, metal::saturate(metal::max3(light.r, light.g, light.b))));
     }
 
@@ -379,7 +374,7 @@ struct Bokeh_field {
             const Scatter_lattice lattice = record.strata == 0U ? scatter_lattice(elements, level) : Scatter_lattice{travel - shift * cell, int2(shift), cell, 0.0F, 1.0F, index};
             return layer(held, lattice, depth, count == 1 ? span : 0.0F);
         };
-        return site.shown(fold(0U, layers, 1U, source, painted));
+        return site.shown(fold(Steps<metal_scatter_strata>(layers), source, painted));
     }
 };
 

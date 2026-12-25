@@ -35,7 +35,7 @@ TEST_CASE("A plane prints the same strokes from its derived normal as from its s
                 .ink = {0, 0, 0, 1},
                 .cross = {0.5F, 0},
                 .luminance = {.x = 0.25F, .y = 0.5F, .z = 0.25F},
-                .dots = 1,
+                .mark = metal_surface_mark_code_dots,
                 .has_normals = normal.has_value() ? 1U : 0U,
                 .projection = {.sharpness = 4, .gamma = 2.2F, .minimum_aspect = 0.15F}
             };

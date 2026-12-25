@@ -26,26 +26,22 @@ public struct ViewportSplats: Sendable {
     }
 
     private let keyGeneration: any MTLComputePipelineState
-    private let blockSorting: any MTLComputePipelineState
-    private let exchanges: [any MTLComputePipelineState]
     private let drawing: any MTLRenderPipelineState
+    private let depthTest: any MTLDepthStencilState
     private let format: MTLPixelFormat
 
     public static func prepare(using library: PipelineLibrary, format: MTLPixelFormat) async throws(RenderingError) -> Self {
         try await Self(
             keyGeneration: library.computePipeline(functionName: "viewport_splat_keys", reflection: PipelineLibrary.bindingReflection),
-            blockSorting: library.computePipeline(functionName: DescendingKeySort.blocks.function, reflection: PipelineLibrary.bindingReflection),
-            exchanges: DescendingKeySort.exchanges.concurrentMap { kernel async throws(RenderingError) in
-                try await library.computePipeline(functionName: kernel.function, reflection: PipelineLibrary.bindingReflection)
-            }, drawing: library.renderPipeline(vertexFunction: "viewport_splat_vertex", fragmentFunction: "viewport_splat_fragment", colorPixelFormats: [format], blendModes: [.premultipliedAlpha]),
-            format: format)
+            drawing: library.renderPipeline(vertexFunction: "viewport_splat_vertex", fragmentFunction: "viewport_splat_fragment", colorPixelFormats: [format], blendModes: [.premultipliedAlpha]),
+            depthTest: viewportDepthState(on: library.device), format: format)
     }
 
     public func draw(
-        _ splats: ViewportGeometryBuffer<ViewportGaussian>, harmonics: ViewportGeometryBuffer<SIMD4<Float>>, degree: Harmonics, camera: ViewportCamera, opaquePositions: any MTLTexture,
+        _ splats: ViewportGeometryBuffer<ViewportGaussian>, harmonics: ViewportGeometryBuffer<SIMD4<Float>>, degree: Harmonics, camera: ViewportCamera, depth: any MTLTexture,
         supportSigma: Float, minimumPixelVariance: Float, to target: any MTLTexture, into graph: inout PassGraph, crop: Crop? = nil, load: MTLLoadAction = .load
     ) throws(RenderingError) {
-        try validateViewportRender(target, inputs: [opaquePositions], device: graph.commandQueue.device, pipelineDevice: drawing.device, buffers: [splats.buffer, harmonics.buffer], format: format)
+        try validateViewportRender(target, inputs: [depth], device: graph.commandQueue.device, pipelineDevice: drawing.device, buffers: [splats.buffer, harmonics.buffer], format: format)
         try RenderingError.require(harmonics.count / degree.coefficients >= splats.count, .parameters)
         let count = splats.count
         let minBounds = crop?.minimum ?? SIMD3(repeating: -.infinity)
@@ -56,12 +52,13 @@ public struct ViewportSplats: Sendable {
         let constants = try graph.scratch.allocate(settings)
         let indirect = try graph.scratch.allocate(MTLDrawPrimitivesIndirectArguments(vertexCount: 4, instanceCount: 0, vertexStart: 0, baseInstance: 0))
         let order = try sorted(splats, harmonics: harmonics, uniforms: constants, indirect: indirect, into: &graph)
-        let arguments = try graph.argumentTable(buffers: [.buffer(constants.buffer, offset: constants.offset), .buffer(order.projections), .buffer(order.keys)], textures: [opaquePositions])
+        let arguments = try graph.argumentTable(buffers: [.buffer(constants.buffer, offset: constants.offset), .buffer(order.projections), .buffer(order.keys)])
         let usages =
-            renderReads([opaquePositions], vertexBuffers: [order.projections, order.keys, indirect.buffer]) + [
+            renderReads([], vertexBuffers: [order.projections, order.keys, indirect.buffer]) + [
                 PassResourceUsage(resource: constants.buffer, access: .read(stages: [.vertex, .fragment]))
             ]
-        try graph.renderPass(descriptor: .color(target, load: load), label: "Viewport.GaussianSplats", usages: usages) { scope throws(RenderingError) in
+        try graph.renderPass(descriptor: viewportPass(to: target, load: load, behind: depth), label: "Viewport.GaussianSplats", usages: usages) { scope throws(RenderingError) in
+            scope.setDepthStencilState(depthTest)
             scope.setRenderPipelineState(drawing)
             scope.setArgumentTable(arguments, atStages: [.vertex, .fragment])
             try scope.drawPrimitives(primitiveType: .triangleStrip, indirectBuffer: indirect.buffer, indirectOffset: indirect.offset)
@@ -71,25 +68,17 @@ public struct ViewportSplats: Sendable {
     private func sorted(
         _ splats: ViewportGeometryBuffer<ViewportGaussian>, harmonics: ViewportGeometryBuffer<SIMD4<Float>>, uniforms: ScratchSlice, indirect: ScratchSlice, into graph: inout PassGraph
     ) throws(RenderingError) -> (keys: any MTLBuffer, projections: any MTLBuffer) {
-        let padded = DescendingKeySort.paddedLength(for: splats.count)
         let device = graph.commandQueue.device
-        let keys = try device.buffer(of: SIMD2<UInt32>.self, count: padded)
-        let projections = try device.buffer(of: SIMD4<Float>.self, count: 3 * max(1, splats.count))
+        let count = max(1, splats.count)
+        let keys = try device.buffer(of: SIMD2<UInt32>.self, count: count)
+        let projections = try device.buffer(of: SIMD4<Float>.self, count: 3 * count)
         let generate = Pass(
             pipeline: keyGeneration,
             bindings: Pass.bindings(buffers: [
                 .buffer(keys), .buffer(splats.buffer), .buffer(uniforms.buffer, offset: uniforms.offset), .buffer(harmonics.buffer), .buffer(projections),
                 .buffer(indirect.buffer, offset: indirect.offset)
-            ]), grid: .threads(MTLSize(width: padded, height: 1, depth: 1)))
-        let passes = DescendingKeySort.passes(keys, length: padded) { kernel, buffers, grid in
-            let pipeline =
-                switch kernel {
-                case .blocks: blockSorting
-                case .exchange(let bits): exchanges[bits - 1]
-                }
-            return Pass(pipeline: pipeline, bindings: Pass.bindings(buffers: buffers), grid: grid)
-        }
-        try graph.encode([generate] + passes, label: "Viewport.Splats.Sort")
+            ]), grid: .threads(MTLSize(width: count, height: 1, depth: 1)))
+        try graph.encode([generate] + ImageSorting.pairs(in: keys, count: count, descending: true), label: "Viewport.Splats.Sort")
         return (keys, projections)
     }
 }

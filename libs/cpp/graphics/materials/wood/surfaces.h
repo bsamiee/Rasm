@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../layouts/joints.h"
 #include "../layouts/units.h"
 #include "../structure/fractures.h"
 #include "log.h"
@@ -52,7 +53,8 @@ typedef struct material_oiling {
 } material_oiling;
 
 typedef struct ROLE(substance, 1.0F) material_timber {
-    material_units boards MEANING("Layout of the boards, a module of 0 leaving one face");
+    material_units boards MEANING("Layout of the boards, a size of 0 leaving one face");
+    material_joint profile MEANING("Section of what gathers between them");
     material_sawing sawing;
     material_log wood;
     material_tooling tooling;
@@ -111,13 +113,14 @@ PRESET material_oiling material_oiling_limed = {.tint = {1.0F, 0.98F, 0.94F, 1.0
 
 PRESET material_tolerance material_tolerance_floor = {.tilt = {0.0F, 0.0003F}, .thickness = 0.00004F, .reach = 1.0F, .span = 10.0F};
 PRESET material_edge_section material_edge_floor = {.width = 0.0012F, .depth = 0.0005F, .fullness = 1.4F};
-PRESET material_joint_section material_joint_floor = {.width = {0.0004F, 0.0004F}, .recess = 0.0012F, .fullness = 2.0F, .feather = 2.0F};
-PRESET material_units material_units_plank_floor = {.cell = {.corners = {{0.0F, 0.0F, 0.0F}, {1.0F, 1.0F, 0.0F}}, .sides = {2U}, .repeat = {1.0F, 0.383F, 1.0F}}, .module = {1.8F, 0.19F}, .scatter = {0.1F, 0.0F}, .tolerance = material_tolerance_floor, .edge = material_edge_floor, .joint = material_joint_floor, .turns = 2U, .seed = 41U};
-PRESET material_units material_units_herringbone = {.cell = {.corners = {{0.0F, 0.0F, 0.0F}, {5.0F, 1.0F, 0.0F}, {5.0F, 0.0F, 0.0F}, {6.0F, 5.0F, 0.0F}}, .sides = {2U, 2U}, .repeat = {10.0F, -1.0F, 1.0F}}, .module = {0.09F, 0.09F}, .tolerance = material_tolerance_floor, .edge = material_edge_floor, .joint = material_joint_floor, .angle = 0.7854F, .turns = 2U, .seed = 42U};
-PRESET material_units material_units_basket = {.cell = material_cell_basket, .module = {0.07F, 0.07F}, .tolerance = material_tolerance_floor, .edge = material_edge_floor, .joint = material_joint_floor, .turns = 2U, .seed = 43U};
-PRESET material_units material_units_blocks = {.cell = material_cell_running, .module = {0.12F, 0.08F}, .tolerance = material_tolerance_floor, .edge = material_edge_floor, .joint = material_joint_floor, .turns = 4U, .seed = 44U};
-PRESET material_units material_units_cladding = {.cell = {.corners = {{0.0F, 0.0F, 0.0F}, {1.0F, 1.0F, 0.0F}}, .sides = {2U}, .repeat = {1.0F, 0.383F, 1.0F}}, .module = {2.4F, 0.145F}, .scatter = {0.1F, 0.0F},
-    .tolerance = {.size = {0.0F, 0.0012F}, .tilt = {0.0F, 0.012F}, .turn = 0.0008F, .thickness = 0.0008F, .wander = 0.0004F, .reach = 0.12F, .span = 10.0F}, .edge = {.breaks = {.share = 0.15F, .size = 0.02F, .slope = 0.3F, .jag = 0.25F, .raggedness = 0.6F, .halvings = 2U}, .width = 0.003F, .depth = 0.0022F, .fullness = 1.8F}, .joint = {.width = {0.003F, 0.005F}, .recess = 0.012F, .fullness = 2.0F, .feather = 4.0F}, .turns = 2U, .seed = 45U};
+PRESET material_joint material_joint_floor = {.recess = 0.0012F, .fullness = 2.0F, .feather = 2.0F};
+PRESET material_joint material_joint_cladding = {.recess = 0.012F, .fullness = 2.0F, .feather = 4.0F};
+PRESET material_units material_units_plank_floor = {.size = {1.7996F, 0.1896F}, .joint = {0.0004F, 0.0004F}, .depth = 0.003F, .cell = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}}, .sides = {2U}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.383F, 0.0F, 0.0F, 1.0F}}, .scatter = {0.1F, 0.0F}, .tolerance = material_tolerance_floor, .edge = material_edge_floor, .turns = 2U, .seed = 41U};
+PRESET material_units material_units_herringbone = {.size = {0.4496F, 0.0896F}, .joint = {0.0004F, 0.0004F}, .depth = 0.003F, .cell = material_cell_herringbone, .tolerance = material_tolerance_floor, .edge = material_edge_floor, .angle = 0.7854F, .turns = 2U, .seed = 42U};
+PRESET material_units material_units_basket = {.size = {0.1396F, 0.0696F}, .joint = {0.0004F, 0.0004F}, .depth = 0.003F, .cell = material_cell_basket, .tolerance = material_tolerance_floor, .edge = material_edge_floor, .turns = 2U, .seed = 43U};
+PRESET material_units material_units_blocks = {.size = {0.1196F, 0.0796F}, .joint = {0.0004F, 0.0004F}, .depth = 0.003F, .cell = material_cell_running, .tolerance = material_tolerance_floor, .edge = material_edge_floor, .turns = 4U, .seed = 44U};
+PRESET material_units material_units_cladding = {.size = {2.397F, 0.14F}, .joint = {0.003F, 0.005F}, .depth = 0.02F, .cell = {.corners = {{0.0F, 0.0F, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F, 1.0F}}, .sides = {2U}, .along = {1.0F, 0.0F, 0.0F, 0.0F}, .up = {0.383F, 0.0F, 0.0F, 1.0F}}, .scatter = {0.1F, 0.0F},
+    .tolerance = {.size = {0.0F, 0.0012F}, .tilt = {0.0F, 0.012F}, .turn = 0.0008F, .thickness = 0.0008F, .wander = 0.0004F, .reach = 0.12F, .span = 10.0F}, .edge = {.breaks = {.share = 0.15F, .size = 0.02F, .slope = 0.3F, .jag = 0.25F, .raggedness = 0.6F, .halvings = 2U}, .width = 0.003F, .depth = 0.0022F, .fullness = 1.8F}, .turns = 2U, .seed = 45U};
 
 #ifdef __METAL_VERSION__
 
@@ -199,7 +202,7 @@ static inline auto oiled(const material_oiling oil, const Grown wood) -> Grown {
 }
 
 inline auto material_timber::operator()(const Surface_state held) const -> Surface_state {
-    const bool laid_out = boards.module.x > 0.0F;
+    const bool laid_out = boards.size.x > 0.0F;
     const Laid_unit laid = laid_out ? boards.laid(held) : Laid_unit{held, held.stock.point.xy, float2(INFINITY)};
     const Surface_location face{float3(laid.local, laid.state.stock.point.z), laid.state.stock.dx, laid.state.stock.dy};
     const uint key = laid.state.element;
@@ -217,7 +220,7 @@ inline auto material_timber::operator()(const Surface_state held) const -> Surfa
     const Grown weathered = greying.degree > 0.0F ? greyed(greying, burnt, branch(key, 3U)) : burnt;
     const Grown soaked = oiling.uptake > 0.0F ? oiled(oiling, weathered) : weathered;
     const Surface_state finished = soaked.state.with<&Surface_state::element>(key);
-    const auto gathered = [&] { return pointed(finished, bedded(laid.state).with<&Surface_state::surface, &Surface_state::constituent>(dielectric_surface(joint.rgb, joint.a), uint(material_wood_joint))); };
+    const auto gathered = [&] { return pointed(finished, profile.bedded(laid.state).with<&Surface_state::surface, &Surface_state::constituent>(dielectric_surface(joint.rgb, joint.a), uint(material_wood_joint))); };
     return laid_out ? gathered() : finished;
 }
 

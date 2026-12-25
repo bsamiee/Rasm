@@ -31,14 +31,14 @@ public struct ViewportDrawing: Sendable {
     }
 
     public struct HiddenStroke: Sendable {
-        public let occlusion: any MTLTexture
+        public let depth: any MTLTexture
         public let stroke: Stroke
         public let depthBias: Float
         public let fade: Float
         public let fadeDepth: Float
 
-        public init(occlusion: any MTLTexture, stroke: Stroke, depthBias: Float, fade: Float, fadeDepth: Float) {
-            self.occlusion = occlusion
+        public init(depth: any MTLTexture, stroke: Stroke, depthBias: Float, fade: Float, fadeDepth: Float) {
+            self.depth = depth
             self.stroke = stroke
             self.depthBias = depthBias
             self.fade = fade
@@ -91,6 +91,7 @@ public struct ViewportDrawing: Sendable {
     }
 
     private let format: MTLPixelFormat
+    private let depthTest: any MTLDepthStencilState
     private let drafting: [any MTLRenderPipelineState]
     private let sectionWinding: any MTLRenderPipelineState
     private let sectionFill: any MTLRenderPipelineState
@@ -107,7 +108,7 @@ public struct ViewportDrawing: Sendable {
                 functionConstants: [0: .bool(variant & 1 != 0), 1: .bool(variant & 2 != 0)])
         }
         return try await Self(
-            format: format, drafting: drafting,
+            format: format, depthTest: viewportDepthState(on: library.device), drafting: drafting,
             sectionWinding: library.renderPipeline(vertexFunction: "viewport_mesh_vertex", fragmentFunction: "viewport_section_winding", colorPixelFormats: [.r32Float], blendModes: [.additive]),
             sectionFill: library.renderPipeline(vertexFunction: "viewport_fullscreen_vertex", fragmentFunction: "viewport_section_cap", colorPixelFormats: [format], blendModes: [.premultipliedAlpha]),
             xrayAccumulate: library.renderPipeline(
@@ -126,7 +127,7 @@ public struct ViewportDrawing: Sendable {
         _ segments: ViewportGeometryBuffer<ViewportLineSegment>, camera: ViewportCamera, stroke: Stroke, to target: any MTLTexture, into graph: inout PassGraph, hiddenStyle: HiddenStroke? = nil,
         pencilStyle: Pencil? = nil, load: MTLLoadAction = .load
     ) throws(RenderingError) {
-        let scene = hiddenStyle?.occlusion
+        let scene = hiddenStyle?.depth
         let pipeline = drafting[(scene == nil ? 0 : 1) + (pencilStyle == nil ? 0 : 2)]
         try validateViewportRender(target, inputs: [scene].compactMap(\.self), device: graph.commandQueue.device, pipelineDevice: pipeline.device, buffers: [segments.buffer], format: format)
         let passes = pencilStyle?.passes ?? 1
@@ -168,19 +169,21 @@ public struct ViewportDrawing: Sendable {
     }
 
     public func xray(
-        _ mesh: ViewportGeometryBuffer<ViewportMeshVertex>, camera: ViewportCamera, opaquePositions: any MTLTexture, density: Float, rimExponent: Float, minimumDensity: Float, depthBias: Float,
+        _ mesh: ViewportGeometryBuffer<ViewportMeshVertex>, camera: ViewportCamera, depth: any MTLTexture, density: Float, rimExponent: Float, minimumDensity: Float, depthBias: Float,
         to target: any MTLTexture, into graph: inout PassGraph, focusedObject: UInt32? = nil, otherObjectDensity: Float = 1, load: MTLLoadAction = .load
     ) throws(RenderingError) {
-        try validate(target, inputs: [opaquePositions], device: graph.commandQueue.device, geometry: mesh)
-        let descriptor = MTL4RenderPassDescriptor.color(target, load: load)
+        try validate(target, inputs: [depth], device: graph.commandQueue.device, geometry: mesh)
+        let descriptor = try viewportPass(to: target, load: load, behind: depth)
         descriptor.colorAttachments[1].texture = try viewportRenderTexture(target, format: .rgba32Float, storage: .memoryless)
         descriptor.colorAttachments[1].loadAction = .clear
         descriptor.colorAttachments[1].clearColor = MTLClearColorMake(0, 0, 0, 0)
         descriptor.colorAttachments[1].storeAction = .dontCare
         let style = SIMD4(max(0, density), max(0.01, rimExponent), min(max(0, minimumDensity), 1), focusedObject == nil ? 1 : min(max(0, otherObjectDensity), 1))
-        let selection = SIMD4(Float(bitPattern: focusedObject ?? .max), max(0, depthBias), 0, 0)
-        let geometry = try renderArguments(XrayRecord(camera: camera.uniforms, style: style, selection: selection), into: &graph, geometry: mesh.buffer, inputs: [opaquePositions])
+        let selection = SIMD4(Float(bitPattern: focusedObject ?? .max), max(0, depthBias), Float(target.width), Float(target.height))
+        let geometry = try renderArguments(XrayRecord(camera: camera.uniforms, style: style, selection: selection), into: &graph, geometry: mesh.buffer)
         try graph.renderPass(descriptor: descriptor, label: "Viewport.Xray", usages: geometry.usages) { scope in
+            scope.setDepthStencilState(depthTest)
+            scope.encoder.setDepthClipMode(.clamp)
             scope.setRenderPipelineState(xrayAccumulate)
             scope.setArgumentTable(geometry.table, atStages: [.vertex, .fragment])
             scope.encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: mesh.count)
@@ -190,17 +193,19 @@ public struct ViewportDrawing: Sendable {
     }
 
     public func layeredTransparency(
-        _ mesh: ViewportGeometryBuffer<ViewportMeshVertex>, camera: ViewportCamera, opaquePositions: any MTLTexture, tint: SIMD4<Float>, depthBias: Float, to target: any MTLTexture,
+        _ mesh: ViewportGeometryBuffer<ViewportMeshVertex>, camera: ViewportCamera, depth: any MTLTexture, tint: SIMD4<Float>, depthBias: Float, to target: any MTLTexture,
         into graph: inout PassGraph, tailDepthFalloff: Float = 4, tailOpacity: Float = 1, load: MTLLoadAction = .load
     ) throws(RenderingError) {
-        try validate(target, inputs: [opaquePositions], device: graph.commandQueue.device, geometry: mesh)
+        try validate(target, inputs: [depth], device: graph.commandQueue.device, geometry: mesh)
         let settings = GlassLayersRecord(
             camera: camera.uniforms, tint: tint, depthBias: max(0, depthBias), tailDepthFalloff: min(max(0, tailDepthFalloff), .greatestFiniteMagnitude), tailOpacity: min(max(0, tailOpacity), 1),
             reserved: 0)
-        let arguments = try renderArguments(settings, into: &graph, geometry: mesh.buffer, inputs: [opaquePositions])
-        let descriptor = MTL4RenderPassDescriptor.color(target, load: load)
+        let arguments = try renderArguments(settings, into: &graph, geometry: mesh.buffer)
+        let descriptor = try viewportPass(to: target, load: load, behind: depth)
         descriptor.imageblockSampleLength = max(glassInitialize.imageblockSampleLength, glassAccumulate.imageblockSampleLength, glassResolve.imageblockSampleLength)
         try graph.renderPass(descriptor: descriptor, label: "Viewport.Transparency", usages: arguments.usages) { scope in
+            scope.setDepthStencilState(depthTest)
+            scope.encoder.setDepthClipMode(.clamp)
             scope.setRenderPipelineState(glassInitialize)
             scope.encoder.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
             scope.setRenderPipelineState(glassAccumulate)

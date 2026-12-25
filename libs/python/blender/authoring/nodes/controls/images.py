@@ -3,11 +3,12 @@
 from collections.abc import Callable
 from contextlib import ExitStack
 from functools import partial
+from itertools import chain
 from pathlib import Path
 from typing import override
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, Some
+from expression import NOTHING, Ok, Option, Some
 from expression.extra.result import catch
 import msgspec.structs
 import numpy
@@ -17,6 +18,7 @@ import PyOpenColorIO
 from rasm.datablocks.errors import HostReason
 from rasm.datablocks.ids.marks import Mark
 from rasm.datablocks.ids.ownership import Ownership
+from rasm.datablocks.rna.availability import struct_in
 from rasm.datablocks.rna.paths import RnaPath, struct_at
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import differing
@@ -25,7 +27,7 @@ from rasm.image_data.sources.generated import acquire_generated, generated_ident
 from rasm.image_data.sources.tags import image_tag, Tag
 from rasm.nodes.graphs.content import NodeSettings, stamped_mark
 from rasm.nodes.trees.writes import applied_changes, written_member
-from rasm.records.faults import Fault, joined, Outcome, paired, Reason
+from rasm.records.faults import Fault, joined, Outcome, paired
 from rasm.records.stores import ContentHash
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -54,23 +56,18 @@ class Loaded(NodeSettings, frozen=True, kw_only=True):
 
     @override
     def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:
-        def shown(image: bpy.types.Image) -> Outcome[bool]:
-            def matches(tag: Tag) -> bool:
-                return tag.matches(image, str(self.path)) and (not self.packed or image.packed_file is not None)
-
-            return image_tag(self.tag).map(matches)
+        def shown(tag: Tag) -> bool:
+            image = struct_at(live, ("image",), bpy.types.Image)
+            return image.filter(lambda held: tag.matches(held, str(self.path)) and (not self.packed or held.packed_file is not None)).is_some()
 
         frames = self.frames.map(lambda want: framed_holder(live).map(lambda user: not differing(user, want.members))).default_value(Ok(True))
-        return paired(frames, struct_at(live, ("image",), bpy.types.Image).map(shown).default_value(Ok(False))).map(all)
+        return paired(frames, image_tag(self.tag).map(shown)).map(all)
 
     @override
     def apply(self, live: bpy.types.Node, namespace: str, scope: Option[ExitStack], rollback: ExitStack, /) -> Outcome[None]:
-        def framed(_: object) -> Outcome[bool]:
-            return applied_changes(written_member(rollback, partial(framed_holder, live), path, value) for want in self.frames.to_list() for path, value in want.members.items())
-
         def shown(image: bpy.types.Image) -> Outcome[None]:
-            """Sets the frames on both sides of the image, which can reset them, so a rollback ends on the prior ones."""
-            return framed(image).bind(lambda _: written_member(rollback, partial(Ok, live), ("image",), image)).bind(framed).map(lambda _: None)
+            frames = (written_member(rollback, partial(framed_holder, live), path, value) for want in self.frames.to_list() for path, value in want.members.items())
+            return applied_changes(chain((written_member(rollback, partial(Ok, live), ("image",), image),), frames)).map(lambda _: None)
 
         def packed(image: bpy.types.Image) -> Outcome[None]:
             return catch(image.pack, exception=RuntimeError)().map_error(partial(Fault.of, HostReason.REFUSED, image)).bind(lambda _: shown(image))
@@ -101,7 +98,7 @@ class Generated(NodeSettings, frozen=True, kw_only=True, eq=False):
 
     def acquire(self, namespace: str, *, of: Option[bpy.types.ID] = NOTHING, scope: Option[ExitStack] = NOTHING) -> Outcome[Option[bpy.types.Image]]:
         """Acquire the cached or newly packed image. A missing plane yields Nothing."""
-        return self.identity.bind(lambda resolved: acquire_generated(self.ownership, namespace, *resolved, self.name, self.plane, self.tag, of=of, scope=scope))
+        return self.identity.bind(lambda resolved: acquire_generated(self.ownership, namespace, resolved[0], resolved[1], self.name, self.plane, self.tag, of=of, scope=scope))
 
     @override
     def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:
@@ -124,15 +121,9 @@ class Generated(NodeSettings, frozen=True, kw_only=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def framed_holder(live: bpy.types.Node) -> Outcome[bpy.types.ImageUser | bpy.types.CompositorNodeImage]:
-    """Find the native frame controls of an image node."""
-    match live:
-        case bpy.types.CompositorNodeImage():
-            return Ok(live)
-        case bpy.types.ShaderNodeTexImage() | bpy.types.ShaderNodeTexEnvironment():
-            return Ok(live.image_user)
-        case _:
-            return Error(Fault.of(Reason.ABSENT, live, member="image_user"))
+def framed_holder(live: bpy.types.Node) -> Outcome[bpy.types.ImageUser | bpy.types.CompositorNodeImage | bpy.types.CompositorNodeCryptomatteV2]:
+    """Finds the frame controls of an image node, which compositor nodes hold themselves."""
+    return Ok(live) if isinstance(live, bpy.types.CompositorNodeImage | bpy.types.CompositorNodeCryptomatteV2) else struct_in(live, bpy.types.ImageUser)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

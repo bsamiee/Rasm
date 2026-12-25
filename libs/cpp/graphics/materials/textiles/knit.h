@@ -183,3 +183,71 @@ inline auto material_knit::operator()(const Surface_state held) const -> Surface
 
 // --- [PRESETS] -------------------------------------------------------------------------
 
+PRESET material_knit material_knit_jersey = {
+    .yarn = {.color = {0.36F, 0.37F, 0.38F, 1.0F}, .blend = {0.11F, 0.115F, 0.12F, 0.35F}, .fiber = material_fiber_cotton, .diameter = 0.00021F, .reach = 0.012F, .shade = 0.04F, .wander = 0.06F, .twist = 800.0F, .unevenness = 0.065F, .looseness = 0.2F},
+    .loop = {.gauge = {0.000714F, 0.000476F}, .bulge = 0.21F, .height = 0.94F, .depth = 0.58F, .compression = 0.25F, .unevenness = 0.03F, .skew = 0.03F},
+    .chart = {.wales = 1U, .courses = 1U},
+    .hairs = material_hairs_cotton,
+    .seed = 3U
+};
+
+PRESET material_knit material_knit_jersey_back = {
+    .yarn = {.color = {0.36F, 0.37F, 0.38F, 1.0F}, .blend = {0.11F, 0.115F, 0.12F, 0.35F}, .fiber = material_fiber_cotton, .diameter = 0.00021F, .reach = 0.012F, .shade = 0.04F, .wander = 0.06F, .twist = 800.0F, .unevenness = 0.065F, .looseness = 0.2F},
+    .loop = {.gauge = {0.000714F, 0.000476F}, .bulge = 0.21F, .height = 0.94F, .depth = 0.58F, .compression = 0.25F, .unevenness = 0.03F},
+    .chart = {.wales = 1U, .courses = 1U},
+    .hairs = material_hairs_cotton,
+    .reverse = 1U,
+    .seed = 3U
+};
+
+PRESET material_knit material_knit_rib = {
+    .yarn = {.color = {0.3F, 0.05F, 0.035F, 1.0F}, .fiber = material_fiber_wool, .diameter = 0.0021F, .plies = 4U, .ply_twist = -90.0F, .reach = 0.03F, .shade = 0.05F, .wander = 0.06F, .twist = 135.0F, .unevenness = 0.07F, .looseness = 0.3F},
+    .loop = {.gauge = {0.0056F, 0.0043F}, .bulge = 0.21F, .height = 0.94F, .depth = 0.58F, .compression = 0.25F, .unevenness = 0.03F},
+    .chart = {.purls = {0xCU}, .wales = 4U, .courses = 1U},
+    .hairs = material_hairs_wool,
+    .ribbing = 1.1F,
+    .seed = 3U
+};
+
+PRESET material_knit material_knit_purl = {
+    .yarn = material_yarn_aran,
+    .loop = {.gauge = {0.0056F, 0.0043F}, .bulge = 0.21F, .height = 0.94F, .depth = 0.58F, .compression = 0.25F, .unevenness = 0.03F},
+    .chart = {.purls = {0x1U}, .wales = 1U, .courses = 1U},
+    .hairs = material_hairs_wool,
+    .seed = 3U
+};
+
+PRESET material_knit material_knit_cable = {
+    .yarn = material_yarn_aran,
+    .loop = {.gauge = {0.0056F, 0.0043F}, .bulge = 0.21F, .height = 0.94F, .depth = 0.58F, .compression = 0.25F, .unevenness = 0.03F},
+    .chart = {.purls = {0xE07U}, .wales = 12U, .courses = 1U},
+    .cable = {.wales = 3U, .first = 3U, .courses = 14.0F, .lift = 1.1F},
+    .hairs = material_hairs_wool,
+    .ribbing = 0.7F,
+    .seed = 3U
+};
+
+PRESET material_knit material_knit_fair_isle = {
+    .yarn = {.color = {0.035F, 0.055F, 0.1F, 1.0F}, .fiber = material_fiber_wool, .diameter = 0.0021F, .plies = 2U, .ply_twist = -90.0F, .reach = 0.03F, .shade = 0.05F, .wander = 0.06F, .twist = 135.0F, .unevenness = 0.07F, .looseness = 0.4F},
+    .contrast = {0.62F, 0.58F, 0.48F, 1.0F},
+    .loop = {.gauge = {0.0056F, 0.005F}, .bulge = 0.21F, .height = 0.94F, .depth = 0.58F, .compression = 0.25F, .unevenness = 0.03F},
+    .chart = {.motif = {0x0U, 0xAAAU, 0x0U, 0x444U, 0x248U, 0x150U, 0xE0U, 0x249U, 0xE0U, 0x150U, 0x248U, 0x444U, 0x0U, 0x0U, 0xAAAU, 0x0U}, .wales = 12U, .courses = 16U},
+    .hairs = material_hairs_wool,
+    .seed = 3U
+};
+
+PRESET material_knit material_knit_lace = {
+    .yarn = {.color = {0.76F, 0.73F, 0.66F, 1.0F}, .fiber = material_fiber_cotton, .diameter = 0.0007F, .plies = 2U, .ply_twist = -300.0F, .reach = 0.012F, .shade = 0.03F, .wander = 0.06F, .twist = 450.0F, .unevenness = 0.05F, .looseness = 0.12F},
+    .loop = {.gauge = {0.0028F, 0.0021F}, .bulge = 0.21F, .height = 0.94F, .depth = 0.58F, .compression = 0.25F, .unevenness = 0.03F},
+    .chart = {.eyelets = {0x1U, 0x2U, 0x44U, 0x28U, 0x10U, 0x28U, 0x44U, 0x82U}, .wales = 8U, .courses = 8U},
+    .opening = 0.55F,
+    .seed = 3U
+};
+
+PRESET material_knit material_knit_net = {
+    .yarn = {.color = {0.04F, 0.04F, 0.042F, 1.0F}, .fiber = material_fiber_polyester, .diameter = 0.00012F, .reach = 0.012F, .shade = 0.02F, .wander = 0.06F, .twist = 100.0F},
+    .loop = {.gauge = {0.0011F, 0.0011F}, .bulge = 0.05F, .height = 0.75F, .depth = 0.58F, .compression = 0.25F, .unevenness = 0.01F},
+    .chart = {.eyelets = {0x1U, 0x2U}, .wales = 2U, .courses = 2U},
+    .opening = 0.44F,
+    .seed = 3U
+};

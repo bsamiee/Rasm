@@ -8,6 +8,7 @@
 #endif
 
 #include "../shading/noise.h"
+#include "../shading/parameter.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

@@ -33,15 +33,16 @@ internal sealed record KernelDispatch(Assembly Library, string Function, Paramet
     internal Option<nuint> ThreadgroupMemory { get; init; }
     internal (int Width, int Height) Block { get; init; } = (1, 1);
     internal bool Vertical { get; init; }
+    internal bool WritesLayers { get; init; }
 
     internal IO<Unit> Encode(
         CommandStream stream, IMTLTexture destination, Seq<Option<IMTLTexture>> textures,
         Seq<(int Offset, IMTLTexture Texture)> handles = default,
-        Option<PixelExtent> codedExtent = default, Option<IMTLBuffer> inputBuffer = default, ReadOnlyMemory<float> inlineWeights = default,
+        Option<IMTLBuffer> inputBuffer = default, ReadOnlyMemory<float> inlineWeights = default,
         Option<MTLRegion> coverage = default)
         => (from owner in use(stream.Pipelines.Kernel(this))
             let pipeline = owner.Value.State
-            from pieces in IO.lift(Pieces(stream, pipeline, coverage.IfNone(new MTLRegion(default, destination.DispatchSize)), codedExtent))
+            from pieces in IO.lift(Pieces(stream, owner.Value, coverage.IfNone(new MTLRegion(default, destination.DispatchSize))))
             from arguments in Arguments(pipeline.Device, handles)
             from companion in Companion.IsEmpty ? IO.pure<Action<ArgumentSlots>>(static _ => { }) : Argument(pipeline.Device, () => Companion.Span, 1)
             from weights in inlineWeights.IsEmpty ? IO.pure<Action<ArgumentSlots>>(slots => inputBuffer.Iter(input => slots.Buffer(input, 0, 2)))
@@ -88,26 +89,24 @@ internal sealed record KernelDispatch(Assembly Library, string Function, Paramet
         }
     }
 
-    private Fin<Seq<(metal_grid_origin Origin, MTLSize Grid, MTLSize Group, long WorkUnits)>> Pieces(
-        CommandStream stream, IMTLComputePipelineState pipeline, MTLRegion coverage, Option<PixelExtent> codedExtent) {
+    internal Fin<Seq<(metal_grid_origin Origin, MTLSize Grid, MTLSize Group, long WorkUnits)>> Pieces(CommandStream stream, ComputeProgram program, MTLRegion coverage) {
         nuint width = (nuint)((coverage.Size.Width - 1) / Block.Width + 1);
         nuint height = (nuint)((coverage.Size.Height - 1) / Block.Height + 1);
-        nint depth = coverage.Size.Depth;
-        MTLSize threads = Group(pipeline, GroupLimit, Vertical);
+        nint depth = WritesLayers ? 1 : coverage.Size.Depth;
+        nint lanes = (nint)program.State.ThreadExecutionWidth;
+        MTLSize threads = Group(program.State, Some(GroupLimit.IfNone(() =>
+            new MTLSize(lanes, (nint)long.Max(1L, CommandStream.GroupBudget / long.CreateSaturating((Int128)lanes * WorkUnits)), 1))), Vertical);
+        MTLSize step = GroupLimit.IsSome ? new MTLSize(1, 1, 1) : threads;
+        MTLSize scale = GroupLimit.IsSome ? threads : new MTLSize(1, 1, 1);
         long work = long.CreateSaturating((Int128)depth * WorkUnits);
-        return GroupLimit.IsSome
-            ? Seq((default(metal_grid_origin), new MTLSize((nint)width, (nint)height, depth), threads, long.CreateSaturating((Int128)width * (Int128)height * work)))
-            : from covered in codedExtent.Match(
-                  Some: coded => TexturePool.Bounded(coded).Map(extent => (
-                      Work: CodecWork(extent, width, height, work, threads), Width: PaddedLength(width, threads.Width), Height: PaddedLength(height, threads.Height))),
-                  None: () => (Work: work, Width: width, Height: height))
-              let alignment = SupportsRegions ? threads : new MTLSize((nint)covered.Width, (nint)covered.Height, 1)
-              from regions in stream.Regions(Name, covered.Width, covered.Height, covered.Work, alignment)
-              select regions.Map(region => (
-                  Origin: new metal_grid_origin { x = (uint)(coverage.Origin.X + region.Origin.X), y = (uint)(coverage.Origin.Y + region.Origin.Y) },
-                  Grid: new MTLSize(nint.Min(region.Size.Width, (nint)width - region.Origin.X), nint.Min(region.Size.Height, (nint)height - region.Origin.Y), depth),
-                  Group: threads,
-                  WorkUnits: long.CreateSaturating((Int128)region.Size.Width * region.Size.Height * covered.Work)));
+        return (SupportsRegions && program.ReadsOrigin ? stream.Regions(Name, width, height, work, step) : CommandStream.Whole(width, height, work))
+            .Map(regions => regions.Map(region => (
+                Origin: new metal_grid_origin {
+                    x = (uint)(coverage.Origin.X + region.Origin.X * scale.Width), y = (uint)(coverage.Origin.Y + region.Origin.Y * scale.Height),
+                },
+                Grid: new MTLSize(region.Size.Width, region.Size.Height, depth),
+                Group: threads,
+                WorkUnits: long.CreateSaturating((Int128)region.Size.Width * region.Size.Height * work))));
     }
 
     internal static MTLSize Group(IMTLComputePipelineState pipeline, Option<MTLSize> limit = default, bool vertical = false) {
@@ -119,29 +118,6 @@ internal sealed record KernelDispatch(Assembly Library, string Function, Paramet
         return Oriented(new MTLSize(width, height, nint.Min(nint.Min(bound.Depth, device.Depth), most / (width * height))));
 
         MTLSize Oriented(MTLSize size) => vertical ? new MTLSize(size.Height, size.Width, size.Depth) : size;
-    }
-
-    private static nuint PaddedLength(nuint extent, nint lanes) => lanes > 0 && extent > (nuint)lanes ? (extent + (nuint)lanes - 1) / (nuint)lanes * (nuint)lanes : extent;
-
-    private static long CodecWork(PixelExtent coded, nuint width, nuint height, long work, MTLSize group) {
-        (long columns, long rows) = (long.Min((long)width, group.Width), long.Min((long)height, group.Height));
-        (long paddedColumns, long boxColumns, long tentColumns) = CodecSpan((long)width, coded.Width, columns, 32);
-        (long paddedRows, long boxRows, long tentRows) = CodecSpan((long)height, coded.Height, rows, 16);
-        Int128 threads = (Int128)columns * rows;
-        Int128 groupWork = (Int128)paddedColumns * paddedRows * work + Math.BigMul(boxColumns, boxRows);
-        return long.CreateSaturating((groupWork + threads - 1) / threads + Math.BigMul(tentColumns, tentRows));
-    }
-
-    private static (long Padded, long Box, long Tent) CodecSpan(long frame, long coded, long lanes, long mcu) {
-        long reach = (coded + frame - 1) / frame;
-        long tentTaps = 2 * reach + 1;
-        long codedIntervals = ((lanes - 1) * coded + frame - 1) / frame;
-        long taps = long.Min(coded, codedIntervals + tentTaps);
-        long padded = Blocks(mcu) * mcu;
-        long boxTaps = long.Max(1, frame / coded) + 1;
-        return (padded, padded * boxTaps, Blocks(8) * tentTaps);
-
-        long Blocks(long block) => long.Min((coded + block - 1) / block, (taps + 2 * block - 2) / block);
     }
 
     private IO<Action<ArgumentSlots>> Arguments(IMTLDevice device, Seq<(int Offset, IMTLTexture Texture)> handles) {

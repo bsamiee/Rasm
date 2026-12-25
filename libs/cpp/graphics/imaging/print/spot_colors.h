@@ -261,8 +261,8 @@ static inline auto tooth_of(const Paper_stock stock, const float2 point, const f
     const auto strand = [&](const uint index, const Dual<2> held) {
         const metal::float2x2 frame = rotation(M_PI_F * float(index) / float(directions));
         const float2 size(stock.tooth_size * stock.fiber_aspect, stock.tooth_size);
-        const Gradient_sample sample = gradient_differential(float2(frame * point / size), branch(field, index));
-        return held + Dual<2>(sample.value, metal::transpose(frame) * (sample.derivative.xy / size));
+        const float4 noise = gradient_noise_slope(float2(frame * point / size), branch(field, index));
+        return held + Dual<2>(noise.w, metal::transpose(frame) * (noise.xy / size));
     };
     return seen > 0.0F ? fold(Steps<directions>(), Dual<2>(0.0F), strand) * Dual<2>(seen / (noise_deviation * metal::sqrt(float(directions)))) : Dual<2>(0.0F);
 }

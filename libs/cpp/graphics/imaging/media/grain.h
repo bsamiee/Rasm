@@ -13,7 +13,7 @@ typedef struct Film_grain {
     Film_format format;
     metal_grid_origin origin MEANING("Pixel of the frame at the first pixel of the picture");
     metal_seed_parameters seed;
-    packed_float3 amount MEANING("Grain of the fast, medium and slow crystals against a diffuse densitometer, about 1.5 under a collimated scanner lamp");
+    packed_float3 amount MEANING("Grain of the fast, medium and slow crystals against a diffuse densitometer, about 1.3 for dyes and 1.6 for silver in a scan from a collimated lamp");
 } Film_grain;
 
 typedef struct Picture_grain {
@@ -130,10 +130,13 @@ static inline auto grained(const float4 color, const uint2 at, const Picture_gra
             const float3 passed = picture.grain.amount[speed] * softened(speed);
             return passed * passed * film.mass[speed] * crystal_shares[speed] * film.ceiling * shares[speed] * (1.0F - shares[speed] + film.size_variance());
         };
-        return metal::sqrt((variance(0) + variance(1) + variance(2) + film.fog * (1.0F - filled)) / area) * picture.scan.read(at).rgb;
+        const float clear = picture.grain.amount[0] * softened(0);
+        return metal::sqrt((variance(0) + variance(1) + variance(2) + clear * clear * film.fog * (1.0F - filled)) / area) * picture.scan.read(at).rgb;
     };
     const float3 change = metal::is_null_texture(picture.scan) ? drawn() : scanned();
-    const float3 shared = metal::dot(change, float3(1.0F / 3.0F)) * metal::sqrt(3.0F);
-    return float4(color.rgb * metal::exp10(-metal::mix(shared, change, picture.chroma)), color.a);
+    const bool3 used = film.ceiling > 0.0F;
+    const float3 shared = metal::dot(change, float3(used)) * metal::rsqrt(metal::dot(float3(used), float3(1.0F)));
+    const float3 own = metal::select(float3(change.x), change, used);
+    return float4(color.rgb * metal::exp10(-metal::mix(shared, own, picture.chroma)), color.a);
 }
 #endif

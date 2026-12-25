@@ -369,29 +369,37 @@ public sealed class PassEncoder : IDisposable {
                from built in (from stream in use(Opened())
                               from offsets in use(IO.lift(() => Textures.Private(bytes)))
                               from sites in use(IO.lift(() => Textures.Private(bytes)))
-                              from swept in Threads(stream, "atlas_rows", new MTLSize(extent.Height, 2, 1), squared, 3, [(offsets, 0u)], Some(properties))
-                              from located in Threads(stream, "atlas_nearest", new MTLSize(extent.Width, 1, 1), squared, 3,
+                              from swept in Threads(stream, "atlas_rows", new MTLSize(extent.Height, 2, 1), extent.Width, squared, 3, [(offsets, 0u)], Some(properties))
+                              from located in Threads(stream, "atlas_nearest", new MTLSize(extent.Width, 1, 1), extent.Height, squared, 3,
                                   [(offsets, 0u), (sites, 1u), (donors, 2u)], Some(properties))
                               from completed in Completed(stream).Uninterrupted
                               select completed).Bracket()
                select donors;
     }
 
-    private static IO<Unit> Threads<T>(
-        CommandStream stream, string kernel, MTLSize threads, T values, nuint slot, Seq<(IMTLBuffer Buffer, uint Slot)> buffers, Option<IMTLTexture> read = default) where T : unmanaged
-        => (from pipeline in use(stream.Pipelines.Kernel(Parameters.NoArguments.Called(kernel)))
-            from issued in CommandStream.Encoded(() => stream.RootCommandBuffer.ComputeCommandEncoder, pass => {
-                pass.SetComputePipelineState(pipeline.Value.State);
-                read.Iter(texture => pass.SetTexture(texture, 0));
-                buffers.Iter(bound => pass.SetBuffer(bound.Buffer, 0, bound.Slot));
-                ArgumentSlots.Of(pass).Inline([values], slot);
-                pass.DispatchThreads(threads, KernelDispatch.Group(pipeline.Value.State));
-            }, kernel)
-            select issued).Bracket();
+    private static IO<Unit> Threads<T>(CommandStream stream, string kernel, MTLSize threads, long units, T values, nuint slot,
+        Seq<(IMTLBuffer Buffer, uint Slot)> buffers, Option<IMTLTexture> read = default) where T : unmanaged {
+        KernelDispatch dispatch = Parameters.NoArguments.Called(kernel, units);
+        return (from pipeline in use(stream.Pipelines.Kernel(dispatch))
+                from pieces in IO.lift(dispatch.Pieces(stream, pipeline.Value, new MTLRegion(default, threads)))
+                from issued in pieces.IterM(piece => CommandStream.Encoded(() => {
+                    ignore(stream.Settled().Spent(kernel, piece.WorkUnits));
+                    return stream.RootCommandBuffer.ComputeCommandEncoder;
+                }, pass => {
+                    pass.SetComputePipelineState(pipeline.Value.State);
+                    read.Iter(texture => pass.SetTexture(texture, 0));
+                    buffers.Iter(bound => pass.SetBuffer(bound.Buffer, 0, bound.Slot));
+                    ArgumentSlots arguments = ArgumentSlots.Of(pass);
+                    arguments.Inline([values], slot);
+                    arguments.Inline([piece.Origin.x, piece.Origin.y, 0u], ShadingTypes.grid_origin_slot);
+                    pass.DispatchThreads(piece.Grid, piece.Group);
+                }, kernel))
+                select issued).Bracket();
+    }
 
     // --- [POPULATIONS]
 
-    internal unsafe IO<ReadOnlyMemory<population_element>> Emitted(population_emission emission, int strata) {
+    internal unsafe IO<ReadOnlyMemory<population_element>> Emitted(population_emission emission, int strata, long units) {
         int codes = (int)BitOperations.RoundUpToPowerOf2(emission.tiles) * (int)BitOperations.RoundUpToPowerOf2(emission.tiles);
         return (from ranks in CommandStream.Shared(Device, (nuint)codes * (nuint)strata * sizeof(uint))
                 from counted in Run("population_count", [(ranks, 0u)])
@@ -404,7 +412,7 @@ public sealed class PassEncoder : IDisposable {
 
         IO<Unit> Run(string kernel, Seq<(IMTLBuffer Buffer, uint Slot)> buffers)
             => (from stream in use(Opened())
-                from issued in Threads(stream, kernel, new MTLSize(codes, strata, 1), emission, 1, buffers)
+                from issued in Threads(stream, kernel, new MTLSize(codes, strata, 1), units, emission, 1, buffers)
                 from completed in Completed(stream).Uninterrupted
                 select completed).Bracket();
 

@@ -66,8 +66,9 @@ static inline auto air_mass(const float zenith) -> float {
 }
 
 [[gnu::noinline]] static inline auto star_swing(const float time, const float rate, const uint key, const float parting) -> float3 {
-    const Noise_point phase = Noise_point(time) * rate;
-    return float3(gradient_noise(phase, key, float4(-parting)), gradient_noise(phase, key), gradient_noise(phase, key, float4(parting)));
+    const auto phase = lattice_at(time, rate);
+    const float2 step(parting, 0.0F);
+    return float3(gradient_noise(phase.shifted(-step), key), gradient_noise(phase, key), gradient_noise(phase.shifted(step), key));
 }
 
 static inline auto star_twinkle(const metal_star_parameters stars, const Scattered star, const float air) -> float3 {

@@ -12,13 +12,13 @@ from typing import Final, get_args, override, Self, TYPE_CHECKING, TypeIs
 import bpy
 from expression import Option
 
-from rasm.datablocks.ids.marks import identifier, Key
-from rasm.datablocks.rna.paths import definition_at, rna_definition, RnaPath
+from rasm.datablocks.ids.marks import Key
+from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
 from rasm.nodes.graphs.content import ItemContent, SocketMap
 from rasm.nodes.interfaces.collections import Item, NodeItems
 from rasm.nodes.interfaces.sockets import base_socket, DATA_TYPES, StructureType
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, Outcome
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -36,25 +36,25 @@ ZONE_INPUTS: Final = get_args(ZoneInput.__value__)
 class ZoneSection(Enum):
     """Native item collections that back variable sockets, each with the socket identifiers Blender gives its items."""
 
-    REPEAT = "repeat_items", r"Item_\d+"
-    STATE = "state_items", r"Item_\d+"
-    BUNDLE = "bundle_items", r"Item_\d+"
+    REPEAT = "repeat_items"
+    STATE = "state_items"
+    BUNDLE = "bundle_items"
     INPUT = "input_items", r"(?:Item|Input)_\d+"
-    OUTPUT = "output_items", r"Item_\d+"
+    OUTPUT = "output_items"
     MAIN = "main_items", r"Main_\d+"
     GENERATION = "generation_items", r"Generation_\d+"
     LIST = "list_items", r"(?:Field|List)_\d+"
     GRID = "grid_items", r"(?:Field|Grid)_\d+"
     CAPTURE = "capture_items", r"(?:Value|Attribute)(?:_\d+)?"
     SAMPLE = "sample_attribute_items", r"(?:Value|Attribute)_\d+"
-    BAKE = "bake_items", r"Item_\d+"
+    BAKE = "bake_items"
     VIEWER = "viewer_items", r"Item_\d+|Geometry|Value"
-    FORMAT = "format_items", r"Item_\d+"
-    MENU = "enum_items", r"Item_\d+"
+    FORMAT = "format_items"
+    MENU = "enum_items"
 
     pattern: re.Pattern[str]
 
-    def __new__(cls, collection: str, pattern: str) -> Self:
+    def __new__(cls, collection: str, pattern: str = r"Item_\d+") -> Self:
         """Keys the member by its collection."""
         member = object.__new__(cls)
         member._value_, member.pattern = collection, re.compile(pattern)
@@ -66,8 +66,8 @@ class ZoneSection(Enum):
 
     def identifiers(self, node: bpy.types.Node, /, *, output: bool) -> tuple[str, ...]:
         """Sockets of this collection on one side of a node, in item order."""
-        sockets = node.outputs if output else node.inputs
-        return tuple(socket.identifier for socket in sockets if self.pattern.fullmatch(socket.identifier)) if _CLOSURES.get(type(node), (self, self))[output] is self else ()
+        shown = _CLOSURES.get(type(node), (self, self))[output]
+        return tuple(socket.identifier for socket in (node.outputs if output else node.inputs) if shown is self and self.pattern.fullmatch(socket.identifier))
 
     def owned(self, node: bpy.types.Node, /) -> tuple[str, ...]:
         """Sockets of the items a node holds, read on the paired zone input where they show there alone."""
@@ -86,7 +86,7 @@ _CLOSURES: Final[Mapping[type[bpy.types.Node], tuple[ZoneSection | None, ZoneSec
 })
 
 
-class SocketItem(Item, frozen=True, kw_only=True):
+class SocketItem(Item, frozen=True):
     """Dynamic socket with a Blender type, shape, capture domain, and optional independent key."""
 
     kind: type[bpy.types.NodeSocket]
@@ -94,21 +94,6 @@ class SocketItem(Item, frozen=True, kw_only=True):
     domain: "rna_enums.AttributeDomainItems | None" = None
     key: Key | None = None
     settings: tuple[tuple[RnaPath, Value], ...] = ()
-
-    @classmethod
-    def of(
-        cls,
-        name: str,
-        kind: type[bpy.types.NodeSocket],
-        /,
-        *,
-        structure_type: StructureType = "AUTO",
-        domain: "rna_enums.AttributeDomainItems | None" = None,
-        key: Key | None = None,
-        settings: Iterable[tuple[RnaPath, Value]] = (),
-    ) -> Self:
-        """Declares one dynamic socket from a Blender socket class."""
-        return cls(name=name, kind=kind, structure_type=structure_type, domain=domain, key=key, settings=tuple(settings))
 
     @property
     @override
@@ -127,15 +112,15 @@ class SocketItem(Item, frozen=True, kw_only=True):
 
     @override
     def members(self, definition: bpy.types.Struct, /) -> Mapping[RnaPath, Value]:
-        properties = definition.properties
-        match properties.get("data_type"):
-            case bpy.types.EnumProperty(enum_items_static=names) if self.socket_type not in names:
-                kind = ("data_type", ATTRIBUTE_TYPES[self.socket_type])
-            case held:
-                kind = ("socket_type" if held is None else "data_type", self.socket_type)
-        shape = () if self.structure_type == "AUTO" and "structure_type" not in properties else (("structure_type", self.structure_type),)
-        domain = () if self.domain is None else (("attribute_domain" if "attribute_domain" in properties else "domain", self.domain),)
-        return {**{(name,): value for name, value in (kind, *shape, *domain)}, **dict(self.settings)}
+        properties, native = definition.properties, self.socket_type
+        kinds = properties.get("data_type")
+        stored = isinstance(kinds, bpy.types.EnumProperty) and native not in kinds.enum_items_static
+        stated: dict[str, Value] = {
+            "socket_type" if kinds is None else "data_type": ATTRIBUTE_TYPES.get(native, native) if stored else native,
+            "structure_type": None if self.structure_type == "AUTO" and "structure_type" not in properties else self.structure_type,
+            "attribute_domain" if "attribute_domain" in properties else "domain": self.domain,
+        }
+        return {(name,): value for name, value in stated.items() if value is not None} | dict(self.settings)
 
 
 class VariableItems(ItemContent, frozen=True, kw_only=True):
@@ -143,33 +128,27 @@ class VariableItems(ItemContent, frozen=True, kw_only=True):
 
     @property
     @abstractmethod
-    def declared(self) -> tuple[tuple[ZoneSection, tuple[Item, ...]], ...]:
+    def sections(self) -> tuple[tuple[ZoneSection, tuple[Item, ...]], ...]:
         """Items of each collection in order."""
 
-    def _collections(self, live: bpy.types.Node, namespace: str, /) -> Outcome[tuple[tuple[NodeItems, tuple[Item, ...]], ...]]:
-        definition = rna_definition(live)
-        return accumulated(
-            definition_at(definition, (section.value, 0))
-            .map(lambda held: NodeItems(node=live, slot=identifier(namespace, f"bound_{section.value}"), items=getattr(live, section.value), definition=held, identifiers=partial(section.owned, live)))
-            .map(lambda native: (native, items))
-            .to_result_with(partial(Fault.of, Reason.ABSENT, live, member=section.value))
-            for section, items in self.declared
-        )
+    def collections(self, live: bpy.types.Node, namespace: str, /) -> Outcome[tuple[tuple[NodeItems, tuple[Item, ...]], ...]]:
+        """Finds the live collection beside the items of each section."""
+        return accumulated(NodeItems.of(live, section.value, namespace, partial(section.owned, live)).map(lambda native: (native, items)) for section, items in self.sections)
 
     @override
     def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:
-        return self._collections(live, namespace).map(lambda rows: all(native.holds(items) for native, items in rows))
+        return self.collections(live, namespace).map(lambda rows: all(native.holds(items) for native, items in rows))
 
     @override
     def apply(self, live: bpy.types.Node, namespace: str, _scope: Option[ExitStack], rollback: ExitStack, /) -> Outcome[None]:
-        return self._collections(live, namespace).bind(lambda rows: accumulated(native.write(items, rollback) for native, items in rows)).map(lambda _: None)
+        return self.collections(live, namespace).bind(lambda rows: accumulated(native.write(items, rollback) for native, items in rows)).map(lambda _: None)
 
     @override
     def sockets(self, live: bpy.types.Node, namespace: str, /) -> SocketMap:
         def side(*, output: bool) -> Mapping[str, str]:
             return {
                 address: native
-                for section, items in self.declared
+                for section, items in self.sections
                 for native, item in zip(section.identifiers(live, output=output), items)
                 for address in (item.address, section.address(item))
             }
@@ -186,11 +165,6 @@ class ZoneItems(VariableItems, frozen=True, kw_only=True):
     def of(cls, section: ZoneSection, items: Iterable[SocketItem], /) -> Self:
         """Declares one native item section."""
         return cls(sections=((section, tuple(items)),))
-
-    @property
-    @override
-    def declared(self) -> tuple[tuple[ZoneSection, tuple[SocketItem, ...]], ...]:
-        return self.sections
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

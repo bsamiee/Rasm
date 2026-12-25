@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../shading/parameter.h"
 #include "../../shading/primitives.h"
 #include "../../shading/projections.h"
 #include "../../shading/varying.h"
@@ -35,7 +36,7 @@ typedef struct Outlines_parameters {
     float meters;
     metal_camera_parameters camera;
     float wobble;
-    float breaks;
+    float breaks MEANING("Share of a line left as gaps");
     float spacing;
     int32_t seed;
 } Outlines_parameters;

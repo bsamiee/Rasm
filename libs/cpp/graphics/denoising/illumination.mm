@@ -40,21 +40,21 @@ struct Arithmetic {
 };
 
 struct Lit {
-    id<MTLTexture> _Nullable light;
-    id<MTLTexture> _Nullable albedo;
-    id<MTLTexture> _Nullable reflectance;
-    id<MTLTexture> _Nullable irradiance;
+    id<MTLTexture> light;
+    id<MTLTexture> albedo;
+    id<MTLTexture> reflectance;
+    id<MTLTexture> irradiance;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto texture(void* _Nullable handle) -> id<MTLTexture> _Nullable { return (__bridge id<MTLTexture>)handle; }
+auto texture(void* handle) -> id<MTLTexture> { return (__bridge id<MTLTexture>)handle; }
 
-auto channels(id<MTLTexture> source, MTLTextureSwizzleChannels order) -> id<MTLTexture> _Nullable {
+auto channels(id<MTLTexture> source, MTLTextureSwizzleChannels order) -> id<MTLTexture> {
     return [source newTextureViewWithPixelFormat:source.pixelFormat textureType:source.textureType levels:NSMakeRange(0U, 1U) slices:NSMakeRange(0U, 1U) swizzle:order];
 }
 
-auto surface(id<MTLDevice> device, id<MTLTexture> like) -> id<MTLTexture> _Nullable {
+auto surface(id<MTLDevice> device, id<MTLTexture> like) -> id<MTLTexture> {
     MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA16Float width:like.width height:like.height mipmapped:NO];
     descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
     descriptor.storageMode = MTLStorageModePrivate;
@@ -94,7 +94,8 @@ struct metal_illumination_filter {
         const auto filtered = [&] -> Outcome<> {
             const bool resized = previous != nil && (previous.width != seen.width || previous.height != seen.height);
             const bool anew = resized || request.reset != 0U;
-            std::array<id<MTLTexture> __autoreleasing, 2> smooth{};
+            id<MTLTexture> diffuse = nil;
+            id<MTLTexture> specular = nil;
             resized ? [denoiser releaseTemporaryTextures] : anew ? [denoiser clearTemporalHistory] : void();
             denoiser.bilateralFilterIterations = request.rounds;
             denoiser.svgf.temporalWeighting = request.renewal > 0.0F ? MPSTemporalWeightingExponentialMovingAverage : MPSTemporalWeightingAverage;
@@ -107,12 +108,13 @@ struct metal_illumination_filter {
             });
             [denoiser encodeToCommandBuffer:commands
                               sourceTexture:layers[0].irradiance
-                         destinationTexture:&smooth[0]
+                         destinationTexture:&diffuse
                              sourceTexture2:layers[1].irradiance
-                        destinationTexture2:paired ? &smooth[1] : nullptr
+                        destinationTexture2:paired ? &specular : nullptr
                         motionVectorTexture:texture(request.motion)
                          depthNormalTexture:seen
                  previousDepthNormalTexture:anew ? nil : previous];
+            const std::array smooth{diffuse, specular};
             each_layer([&](std::size_t index) { combine(product, smooth[index], layers[index].reflectance, layers[index].irradiance); });
             combine(paired ? sum : copy, layers[0].irradiance, layers[paired ? 1UZ : 0UZ].irradiance, texture(request.output));
             previous = seen;
@@ -141,8 +143,9 @@ extern "C" metal_status metal_illumination_filter_encode(
     return graphics::denoising::answered(error, [&] -> Outcome<> {
         const bool whole = filter != nullptr && request != nullptr && request->commands != nullptr && request->layers[0].light != nullptr && request->depth != nullptr && request->normal != nullptr
                            && request->output != nullptr;
-        return !whole                                            ? failure(Cause::invalid, "missing filter, commands, light, depth, normal or output")
-               : request->renewal < 0.0F || request->renewal > 1.0F ? failure(Cause::invalid, "share of the new frame lies outside 0 to 1")
-                                                                 : filter->encode(*request);
+        return !whole ? failure(Cause::invalid, "missing filter, commands, light, depth, normal or output")
+               : !(request->renewal >= 0.0F && request->renewal <= 1.0F) ? failure(Cause::invalid, "the share of the new frame lies outside 0 to 1")
+               : request->rounds == 0U || request->rounds > metal_illumination_most_rounds ? failure(Cause::invalid, "the filter takes 1 to 16 rounds")
+                                                                                          : filter->encode(*request);
     });
 }

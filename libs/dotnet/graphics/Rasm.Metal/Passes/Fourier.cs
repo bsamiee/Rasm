@@ -16,6 +16,8 @@ namespace Rasm.Metal.Passes;
 
 file sealed record PointSpreadProduct(PixelExtent Input, PixelExtent Spread, WrapMode Border)
     : GraphPass(new TensorImage(Input).Cons(Fourier.Layout(Spread).Blocks), [new(Input)]) {
+    internal override long Operations => 1L << 4;
+
     internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) {
         bool open = Border == WrapMode.Black;
         Margins reach = new((Spread.Width - 1) / 2, (Spread.Height - 1) / 2, Spread.Width / 2, Spread.Height / 2);
@@ -36,6 +38,8 @@ file sealed record PointSpreadProduct(PixelExtent Input, PixelExtent Spread, Wra
 
 file sealed record SpectralNoise(PixelExtent Extent, PixelExtent Grid)
     : GraphPass([new(Grid), new(PixelExtent.Validated(Grid.Width / 2 + 1, Grid.Height).ThrowIfFail())], [new(Extent)]) {
+    internal override long Operations => 1L << 4;
+
     internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) {
         int count = Extent.Width * Extent.Height;
         MPSGraphTensor spectrum = graph.Spectrum(graph.Channel(feeds[0], 0));

@@ -35,7 +35,6 @@ namespace jpeg {
 constexpr constant uint side = 8U;
 constexpr constant float level = 128.0F;
 constexpr constant float white = 255.0F;
-constexpr constant float missing = -1.0F;
 constexpr constant float2 weights(0.299F, 0.114F);
 
 constexpr constant uchar quantization[2][side * side] = {
@@ -103,9 +102,9 @@ struct Coding {
     auto pooled(const uint2 sample, const Read read) const -> float3 {
         const float4 sum = fold(Steps<side>(1U << (shift.x + shift.y)), float4(0.0F), [&](const uint tap, const float4 held) {
             const float4 codes = read((sample << shift) + uint2(tap & ((1U << shift.x) - 1U), tap >> shift.x));
-            return codes.x < 0.0F ? held : held + float4(codes.yzw, 1.0F);
+            return metal::isnan(codes.x) ? held : held + float4(codes.yzw, 1.0F);
         });
-        return sum.w > 0.0F ? sum.xyz / sum.w : float3(missing);
+        return sum.w > 0.0F ? sum.xyz / sum.w : float3(NAN);
     }
 
     // --- [BLOCKS]
@@ -115,13 +114,13 @@ struct Coding {
         const auto mean = [&] {
             const metal::float2x4 sum = fold(Steps<side * side>(), metal::float2x4(0.0F), [&](const uint at, const metal::float2x4 held) {
                 const float4 codes = block(at);
-                const float4 present = float4(codes >= 0.0F);
-                return held + metal::float2x4(codes * present, present);
+                const bool4 absent = metal::isnan(codes);
+                return held + metal::float2x4(metal::select(codes, 0.0F, absent), float4(!absent));
             });
             return sum[0] / metal::max(sum[1], 1.0F);
         };
         const float4 own = block(index);
-        return (metal::any(own < 0.0F) ? metal::select(own, mean(), own < 0.0F) : own) - level;
+        return (metal::any(metal::isnan(own)) ? metal::select(own, mean(), metal::isnan(own)) : own) - level;
     }
 
     template <uint Stride, bool Forward, typename Block>

@@ -9,9 +9,11 @@ struct Radial_form {
 
     static auto of(const overlay_radial_menu_uniforms& menu) -> Radial_form {
         const bool still = (menu.frame.flags & overlay_flags_reduce_motion) != 0U;
-        return {still ? 1.0F : metal::mix(metal::saturate(menu.entry_scale), 1.0F, metal::saturate(menu.progress)),
+        return {
+            still ? 1.0F : metal::mix(metal::saturate(menu.entry_scale), 1.0F, metal::saturate(menu.progress)),
             menu.outer_radius > 0.0F ? metal::smoothstep(0.5F * menu.outer_radius, menu.outer_radius, menu.corner_radius) : 1.0F,
-            menu.inner_radius > 0.0F && (menu.frame.flags & overlay_flags_fill_ring) == 0U};
+            menu.inner_radius > 0.0F && (menu.frame.flags & overlay_flags_fill_ring) == 0U
+        };
     }
 
     auto contour(const float2 offset, const float outer, const float inner, const float corner) const -> Field_contour {

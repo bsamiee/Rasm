@@ -79,7 +79,7 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
     var halo: CGFloat {
         switch (glowRadius, style) {
         case (let radius?, _): max(0, radius)
-        case (nil, .glow), (nil, .breathingGlow): thickness * haloThicknessMultiplier
+        case (nil, .glow), (nil, .breathingGlow), (nil, .neonPulse): thickness * haloThicknessMultiplier
         default: 0
         }
     }
@@ -91,6 +91,18 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
     var cycleRate: Float {
         let standard = style.defaultCyclesPerSecond
         return standard > 0 ? clampedHUDMetric(cyclesPerSecond ?? standard) : 0
+    }
+
+    var look: BorderLook {
+        var look = style.look
+        switch style {
+        case .sheen: (look.rise, look.fall) = (sheenWidth / 2, sheenWidth / 2)
+        case .dashed:
+            let dash = (dashPattern ?? .init()).resolved
+            (look.period, look.hold) = (dash.x, dash.y)
+        default: ()
+        }
+        return look
     }
 
     var rampSamples: [SIMD4<Float>] {
@@ -107,8 +119,8 @@ public struct FocusBorderConfiguration: Codable, Equatable, Sendable {
         }
     }
 
-    fileprivate var rails: BorderFlags {
-        let requested: BorderFlags = [tabbedRail ? .tabbedRail : [], stackedRail ? .stackedRail : []]
+    fileprivate var rails: OverlayFlags {
+        let requested: OverlayFlags = [tabbedRail ? .tabbedRail : [], stackedRail ? .stackedRail : []]
         return railSpan > 0 && railWidth > 0 ? requested : []
     }
 
@@ -360,8 +372,8 @@ struct FocusBorderShaderView: View {
         let ramp = configuration.rampSamples
         HUDMetalCanvas(cadence: moves ? .display : .demand, accent: tint.map(AdaptiveColor.init(uniform:))) { _, context, budget in
             let primary = tint?.linearDisplayP3SIMD4 ?? context.theme.accent
-            let motion: BorderFlags = motionPolicy.permitsAmbientMotion && !budget.isPaused ? [] : .reduceMotion
-            let transparency: BorderFlags = context.reduceTransparency ? .reduceTransparency : []
+            let motion: OverlayFlags = motionPolicy.permitsAmbientMotion && !budget.isPaused ? [] : .reduceMotion
+            let transparency: OverlayFlags = context.reduceTransparency ? .reduceTransparency : []
             let border = FocusBorderInstance(
                 bounds: bounds.overlayBounds, cornerRadii: cornerRadii.overlayRadii, primaryColor: primary,
                 secondaryColor: configuration.secondaryColor?.linearDisplayP3SIMD4 ?? context.theme.selection, glowColor: configuration.glowColor?.linearDisplayP3SIMD4 ?? primary,

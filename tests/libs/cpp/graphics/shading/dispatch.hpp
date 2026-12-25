@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <ranges>
 #include <span>
 #include <string>
@@ -98,5 +99,17 @@ private:
 
     test::metal::Compute_harness harness_ = test::metal::checked(test::metal::Compute_harness::open());
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto crossed(auto make, const auto&... axes) {
+    const std::array sizes{static_cast<std::size_t>(std::ranges::size(axes))...};
+    const auto made = [&]<std::size_t... Axis>(std::size_t row, std::index_sequence<Axis...>) {
+        const auto place = [&](std::size_t axis) { return row / std::ranges::fold_left(sizes | std::views::drop(axis + 1U), 1UZ, std::multiplies{}) % sizes[axis]; };
+        return std::invoke(make, std::ranges::begin(axes)[static_cast<std::ptrdiff_t>(place(Axis))]...);
+    };
+    return std::views::indices(std::ranges::fold_left(sizes, 1UZ, std::multiplies{})) | std::views::transform([&](std::size_t row) { return made(row, std::index_sequence_for<decltype(axes)...>{}); })
+           | std::ranges::to<std::vector>();
+}
 
 }

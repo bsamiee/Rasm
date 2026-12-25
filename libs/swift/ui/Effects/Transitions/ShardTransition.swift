@@ -155,7 +155,7 @@ public struct ShardTransition: Equatable, Sendable {
         shard.home = home
         shard.radius = corners.map { simd_distance($0, home) }.max() ?? 0
         shard.release = piece.delay
-        shard.fall = 1 / (left * left)
+        shard.fall = 2 * (Float(gravity).isFinite ? max(0, Float(gravity)) : 0) / (side * left * left)
         shard.corners = UInt32(corners.count)
         var pose = ShardPose()
         pose.position = MTLPackedFloat3Make(home.x, home.y, 0)

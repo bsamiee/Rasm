@@ -5,7 +5,7 @@
 // --- [PRESETS] -------------------------------------------------------------------------
 
 #define MINERAL(red, green, blue, share) {.color = {red, green, blue, 1.0F}, .radius = {0.0016F, 0.0014F, 0.0012F, share}, .roughness = 0.03F, .ior = 1.55F}
-#define GLASS(red, green, blue) {.body = {.color = {red, green, blue, 1.0F}, .ior = 1.52F}, .clear = {red, green, blue, 0.8F}, .depth = 0.006F, .variety = 0.25F}
+#define GLASS(red, green, blue) {.body = {.color = {red, green, blue, 1.0F}, .ior = 1.52F}, .clear = {red, green, blue, 0.8F}, .depth = 0.006F, .variety = 0.25F, .stretch = 1.0F}
 
 // --- [MARBLES]
 

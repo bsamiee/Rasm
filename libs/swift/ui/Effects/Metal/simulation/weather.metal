@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 
 #include "coverage.h"
-#include "graphics/effects/atmosphere.h"
+#include "graphics/effects/environment/precipitation.h"
 #include "graphics/effects/ground_cover.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/color.h"
@@ -10,16 +10,11 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <typename Read, uint... Layer>
-static inline auto weather_transmission(const Read read, metal::integer_sequence<uint, Layer...>) -> float {
-    return (... * read(Layer));
-}
-
 template <typename Read>
-[[gnu::always_inline]] static inline auto precipitation(
-    const Scatter_population scatter, const float2 at, const float2 motion, const float pixel, constant shader_weather& weather, const Read read) -> float {
+[[gnu::always_inline]] static inline auto precipitation(const Scatter_population scatter, const float2 at, const float2 motion, const float pixel, constant shader_weather& weather, const Read read)
+    -> float {
     const float length = metal::fast::length(motion);
-    const float2 dir = length > 1e-6F ? motion / length : float2(0.0F, 1.0F);
+    const float2 dir = safe_normalize(motion);
     const auto trail = [&](const Scatter_lattice lattice) __attribute__((always_inline)) { return metal::min(length, lattice.cell * weather.trail_cells); };
     const auto opacity = [&](const float held, const Scattered drop, const float2 offset, const Scatter_lattice lattice) __attribute__((always_inline)) {
         const float streak_len = trail(lattice);
@@ -53,73 +48,77 @@ template <typename Read>
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
+[[kernel]] void weather_plan(metal::texture2d<float, metal::access::read> rays [[texture(0)]],
+    constant shader_weather& weather [[buffer(0)]],
+    device shader_weather_frame& frame [[buffer(1)]],
+    device shader_weather_plane* const planes [[buffer(2)]],
+    const uint index [[thread_position_in_grid]],
+    const uint count [[threads_per_grid]]) {
+    const uint2 size(rays.get_width(), rays.get_height());
+    const auto ray = [&](const uint2 step) { return safe_normalize(rays.read(metal::min((size - 1U) / 2U + step, size - 1U)).xyz); };
+    const float3 forward = ray(uint2(0U));
+    const auto axis = [&](const uint2 step) { return ray(step) - forward * metal::dot(ray(step), forward); };
+    const float3 axis_x = axis(uint2(1U, 0U));
+    const float3 axis_y = axis(uint2(0U, 1U));
+    const float3 up = metal::abs(forward.y) < M_SQRT1_2_F ? float3(0.0F, 1.0F, 0.0F) : float3(0.0F, 0.0F, 1.0F);
+    const float3 right = safe_normalize(metal::length_squared(axis_x) > 0.0F ? axis_x : metal::cross(up, forward));
+    const float3 down = safe_normalize(metal::length_squared(axis_y) > 0.0F ? axis_y : metal::cross(right, forward));
+    const float angle = metal::max3(metal::fast::length(axis_x), metal::fast::length(axis_y), 1.0F / float(metal::min(size.x, size.y)));
+    const metal::float3x3 axes(right, down, forward);
+    const float3 camera = weather.camera * axes;
+    const float2 wind = (weather.wind * axes).xy;
+    const float pitch = (weather.view.y - weather.view.x) / float(weather.layers);
+    const int first = int(metal::floor(camera.z / pitch)) + 1;
+    const int plane = first + int(index);
+    const uint key = branch(seeded(weather.scatter.elements.seed), as_type<uint>(plane));
+    const float rate = weather.gust_rate >= 0.0F ? weather.gust_rate : metal::fast::length(wind) / pitch;
+    const float now = weather.scatter.elements.time;
+    const float phase = 2.0F * metal::fract(metal::fract(now * rate) + unit_draws(int4(plane, 0, 0, 0), key).x);
+    const float span = rate * weather.shutter;
+    const float2 gust = (0.5F * (weather.sway + weather.gusts * pitch / math_tau)) * float2(metal::fast::sinpi(phase - span), metal::fast::sinpi(phase + span));
+    const float2 trail = wind * (0.5F * weather.shutter) + float2(gust.y - gust.x, 0.0F);
+    const float2 travel = wind * now - camera.xy + float2(gust.x + gust.y, 0.0F);
+    planes[index] = {packed_float2(trail), packed_float2(travel), key};
+    each(Steps<1U>(uint(index == 0U)), [&](const uint) { frame = {axes, camera.z, pitch, angle, first, count}; });
+}
+
 [[kernel]] void weather_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d<float, metal::access::read> world [[texture(2)]],
     metal::texture2d<float, metal::access::read> rays [[texture(3)]],
     constant shader_weather& weather [[buffer(0)]],
+    const device shader_weather_frame& frame [[buffer(1)]],
+    const device shader_weather_plane* const planes [[buffer(2)]],
     const uint2 at [[thread_position_in_grid]]) {
-    const uint2 size(output.get_width(), output.get_height());
-    const uint2 center = (size - 1U) / 2U;
-    const float2 extent = float2(size);
-    const float side = metal::min(extent.x, extent.y);
-    const float3 forward = safe_normalize(rays.read(center).xyz);
-    const float3 neighbor_x = safe_normalize(rays.read(metal::min(center + uint2(1U, 0U), size - 1U)).xyz);
-    const float3 neighbor_y = safe_normalize(rays.read(metal::min(center + uint2(0U, 1U), size - 1U)).xyz);
-    const float3 axis_x = neighbor_x - forward * metal::dot(neighbor_x, forward);
-    const float3 axis_y = neighbor_y - forward * metal::dot(neighbor_y, forward);
-    const float3 up = metal::abs(forward.y) < M_SQRT1_2_F ? float3(0.0F, 1.0F, 0.0F) : float3(0.0F, 0.0F, 1.0F);
-    const float3 right = safe_normalize(metal::length_squared(axis_x) > 0.0F ? axis_x : metal::cross(up, forward));
-    const float3 down = safe_normalize(metal::length_squared(axis_y) > 0.0F ? axis_y : metal::cross(right, forward));
-    const float angle = metal::max(metal::fast::length(axis_x), metal::max(metal::fast::length(axis_y), 1.0F / side));
-    const auto projected = [&](const float3 world_point) { return float2(metal::dot(world_point, right), metal::dot(world_point, down)); };
     const float3 direction = safe_normalize(rays.read(at).xyz);
-    const float along = metal::dot(direction, forward);
+    const float3 heading = direction * frame.axes;
     const float4 surface = world.read(at);
     const float far = surface.w > 0.0F ? metal::min(weather.view.y, metal::dot(surface.xyz - weather.camera, direction)) : weather.view.y;
-    const float pitch = (weather.view.y - weather.view.x) / float(weather.layers);
-    const float camera_depth = metal::dot(weather.camera, forward);
-    const int first = int(metal::floor((camera_depth + weather.view.x * along) / pitch)) + 1;
-    const float2 wind = projected(weather.wind);
-    const float rate = weather.gust_rate >= 0.0F ? weather.gust_rate : metal::fast::length(wind) / pitch;
-    const float now = weather.scatter.elements.time;
-    const float2 half_travel = wind * (0.5F * weather.shutter);
-    const float2 translation = wind * now - projected(weather.camera);
-    const float excursion = weather.sway + weather.gusts * pitch / math_tau;
-    const float phase_span = rate * weather.shutter;
-    const float phase_origin = metal::fract(now * rate);
-    const float tint = weather.tint.a;
-    const float2 visible = float2(weather.view.x, far) * along;
-    const auto layer_transmission = [&](const int plane, const float depth) __attribute__((noinline)) -> float {
-        const float distance = depth / along;
-        const uint key = branch(seeded(weather.scatter.elements.seed), as_type<uint>(plane));
-        const float phase = 2.0F * metal::fract(phase_origin + unit_draws(int4(plane, 0, 0, 0), key).x);
-        const float2 gust = excursion * float2(metal::fast::sinpi(phase - phase_span), metal::fast::sinpi(phase + phase_span));
-        const float2 travel = translation + float2(0.5F * (gust.x + gust.y), 0.0F);
-        const float2 trail = half_travel + float2(0.5F * (gust.y - gust.x), 0.0F);
-        const float scale = 1.0F / (depth * angle * side);
-        const float2 point = projected(direction) * (distance * scale);
-        shader_scatter scaled = weather.scatter;
-        scaled.elements = scatter_scaled(weather.scatter.elements, scale);
-        scaled.elements.seed.stream = key;
-        scaled.elements.travel = packed_float2(travel * scale);
-        const auto read = scatter_reader(scaled, {float4(0.0F, 0.0F, extent), float2(at) + 0.5F, 1.0F, metal_display_encoding_linear_srgb, {}}, [&](const float2 position) {
-            return source.read(uint2(metal::clamp(position, 0.0F, extent - 1.0F)));
-        });
-        const float opacity = precipitation(scaled.elements, point, trail * scale, 0.65F / side, weather, read);
-        const float edge = metal::saturate((depth - visible.x) / pitch) * metal::saturate((visible.y - depth) / pitch);
-        return 1.0F - opacity * tint * edge;
-    };
-    const auto layer = [&](const uint index) __attribute__((always_inline)) -> float {
-        const int plane = first + int(index);
-        const float depth = float(plane) * pitch - camera_depth;
-        return index < weather.layers && depth > visible.x && depth < visible.y ? layer_transmission(plane, depth) : 1.0F;
-    };
     const auto transmission = [&] {
-        const float particles = weather.scatter.elements.density.value > 0.0F && tint > 0.0F ? weather_transmission(layer, metal::make_integer_sequence<uint, shader_weather_maximum_layers>{}) : 1.0F;
-        return particles * metal::fast::exp(-weather.haze * far);
+        const float2 extent(output.get_width(), output.get_height());
+        const float2 visible = float2(weather.view.x, far) * heading.z;
+        const int first = int(metal::floor((frame.depth + visible.x) / frame.pitch)) + 1;
+        const auto color = [&](const float2 position) { return source.read(uint2(metal::clamp(position, 0.0F, extent - 1.0F))); };
+        const auto passed = [&](const uint index, const float held) __attribute__((always_inline)) -> float {
+            const int plane = first + int(index);
+            const uint slot = uint(plane - frame.first);
+            const float depth = float(plane) * frame.pitch - frame.depth;
+            const auto layer = [&]() __attribute__((always_inline)) {
+                const shader_weather_plane moved = planes[slot];
+                const float footprint = depth * frame.angle;
+                const metal_seed_parameters seed = with<&metal_seed_parameters::stream>(weather.scatter.elements.seed, moved.key);
+                const Scatter_population drops(with<&metal_scatter_parameters::seed, &metal_scatter_parameters::travel>(weather.scatter.elements, seed, moved.travel));
+                const Coverage_place place{float4(0.0F, 0.0F, extent), float2(at) + 0.5F, 1.0F, metal_display_encoding_linear_srgb, {}};
+                const auto read = scatter_reader(weather.scatter, place, color, 0.5F * extent, float2(1.0F / footprint));
+                const float opacity = precipitation(drops, heading.xy * (depth / heading.z), float2(moved.trail), 0.65F * footprint, weather, read);
+                const float edge = metal::saturate((depth - visible.x) / frame.pitch) * metal::saturate((visible.y - depth) / frame.pitch);
+                return 1.0F - opacity * weather.tint.a * edge;
+            };
+            return slot < frame.planes && depth > visible.x && depth < visible.y ? held * layer() : held;
+        };
+        return fold(Steps<shader_weather_maximum_layers>(weather.tint.a > 0.0F ? weather.layers : 0U), metal::fast::exp(-weather.haze * far), passed);
     };
-    const float held = along > 0.0F && far > 0.0F ? transmission() : 1.0F;
+    const float held = heading.z > 0.0F && far > 0.0F ? transmission() : 1.0F;
     output.write(blend_normal_premul(source.read(at), float4(weather.tint.rgb, 1.0F) * (1.0F - held)), at);
 }
 
@@ -138,24 +137,22 @@ template <typename Read>
         const float3 normal = safe_normalize(normals.read(at).xyz);
         const float coarse = gradient_noise(point.xyz * snow.grain, snow.seed);
         const float erosion = gradient_noise(point.xyz * (3.0F * snow.grain), branch(snow.seed, 1U));
-        const float up = normal.y;
         const float rim = (0.7F * coarse + 0.3F * erosion) * snow.erosion;
         const float elevation = metal::smoothstep(-snow.feather, snow.feather, point.y - snow.height + rim * snow.feather);
-        const float slope = metal::smoothstep(snow.slope.x, snow.slope.y, up + rim);
-        const float settle = elevation * slope * metal::saturate(up / snow.slope.x);
+        const float slope = metal::smoothstep(snow.slope.x, snow.slope.y, normal.y + rim);
+        const float settle = elevation * slope * metal::saturate(normal.y / snow.slope.x);
         const float3 perturbed = safe_normalize(normal + snow.relief * float3(coarse, 0.0F, erosion));
         const float diffuse = metal::saturate(metal::dot(perturbed, snow.light));
         const float lit = metal::saturate(sky * metal::mix(snow.sky_fill, 1.0F, diffuse));
         const float3 lighting = metal::mix(snow.sky * (1.0F - 0.55F * snow.shade), snow.sun, lit);
         const auto glints = [&] {
-            constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_zero);
-            const auto span = [&](const int2 axis) {
-                const float4 before = positions.read(edge, int2(at), -axis);
-                const float4 after = positions.read(edge, int2(at), axis);
-                return metal::min(before.w > 0.0F ? metal::distance(before.xyz, point.xyz) : INFINITY, after.w > 0.0F ? metal::distance(after.xyz, point.xyz) : INFINITY);
+            const auto gap = [&](const int2 step) {
+                const uint2 to = uint2(int2(at) + step);
+                const float4 beside = metal::all(to < uint2(positions.get_width(), positions.get_height())) ? positions.read(to) : float4(0.0F);
+                return beside.w > 0.0F ? metal::distance(beside.xyz, point.xyz) : INFINITY;
             };
             const float frequency = snow.grain * snow.sparkle_scale;
-            const float footprint = frequency * metal::max(span(int2(1, 0)), span(int2(0, 1)));
+            const float footprint = frequency * metal::max(metal::min(gap(int2(-1, 0)), gap(int2(1, 0))), metal::min(gap(int2(0, -1)), gap(int2(0, 1))));
             const float resolved = 1.0F - metal::smoothstep(0.5F, 2.0F, footprint);
             const auto grain = [&] {
                 const int3 cell = as_type<int3>(metal::floor(point.xyz * frequency));

@@ -69,7 +69,7 @@ typedef enum material_property : uint32_t {
     material_property_thickness STORED(surface.thickness) PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Depth of the body behind the surface, 0 for a deep one") = 34U,
     material_property_thin_wall STORED(surface.thin_wall) EXCHANGE(0U, "geometry_thin_walled", "") PARAMETER(parameter_unit_one, 0.0F, 1.0F, "1 for a sheet seen from both sides") = 35U,
     material_property_subsurface STORED(surface.subsurface) EXCHANGE(1U, "subsurface_color", "subsurface_weight") PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of light leaving beside where it entered, linear Rec.709, and its weight") = 36U,
-    material_property_subsurface_radius STORED(surface.subsurface_radius) EXCHANGE(0U, "subsurface_radius_scale", "subsurface_scatter_anisotropy") PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Mean free path for each band, and the direction light scatters in") = 40U,
+    material_property_subsurface_radius STORED(surface.subsurface_radius) EXCHANGE(0U, "subsurface_radius_scale", "subsurface_scatter_anisotropy") PARAMETER(parameter_unit_meter, -1.0F, __FLT_MAX__, "Mean free path for each band, and the direction light scatters in") = 40U,
     material_property_coat STORED(surface.coat) EXCHANGE(1U, "coat_color", "coat_weight") PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Color of the coat, linear Rec.709, and the share it covers") = 44U,
     material_property_coat_roughness STORED(surface.coat_roughness) EXCHANGE(0U, "coat_roughness", "") PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Perceptual roughness of the coat") = 48U,
     material_property_coat_ior STORED(surface.coat_ior) EXCHANGE(0U, "coat_ior", "") PARAMETER(parameter_unit_one, 1.0F, 5.0F, "Refractive index of the coat") = 49U,
@@ -138,10 +138,8 @@ enum { material_texel_rows = sizeof(material_texel) / sizeof(packed_float4) };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifdef __METAL_VERSION__
-static inline uint material_row_slice(const uint rows, const uint row) { return metal::popcount(rows & ((1U << row) - 1U)); }
-#else
-static inline uint32_t material_row_slice(const uint32_t rows, const uint32_t row) { return (uint32_t)__builtin_popcount(rows & ((1U << row) - 1U)); }
+#ifdef __cplusplus
+static inline uint32_t material_row_slice(const uint32_t rows, const uint32_t row) { return uint32_t(__builtin_popcount(rows & ((1U << row) - 1U))); }
 #endif
 
 static inline material_texel material_texel_unformed(void) {

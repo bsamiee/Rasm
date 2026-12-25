@@ -10,6 +10,7 @@
 #include "graphics/materials/interface_digest.h"
 #include "graphics/materials/library.hpp"
 #include "graphics/scheduling/transients.hpp"
+#include "graphics/shading/grid.h"
 
 using graphics::materials::answered;
 using graphics::materials::borrowed;
@@ -329,8 +330,8 @@ struct Baking {
 
     auto search_cuts() -> void {
         const auto narrowest = 2U * static_cast<std::uint32_t>(std::ceil(feather)) + free_columns;
-        const auto columns = [&](metal_wrap_mode_code wrap, std::uint32_t side) {
-            const auto most = std::min<std::uint32_t>(material_cut_columns, side / 2U);
+        const auto columns = [&](metal_wrap_mode_code wrap, std::uint32_t length) {
+            const auto most = std::min<std::uint32_t>(material_cut_columns, length / 2U);
             const auto wanted = bake.domain.overlap / bake.domain.placement.texel;
             const bool closes = wrap == metal_wrap_mode_code_periodic && wanted > 0.0F && bake.domain.positions == nullptr && most >= narrowest;
             return closes ? std::max(narrowest, static_cast<std::uint32_t>(std::min(wanted, static_cast<float>(most)))) : 0U;
@@ -542,6 +543,20 @@ auto baked(const material_program& program, const material_bake& bake, float foo
     return worked(program, bake, footprint, [&](const Pass& pass) { return schedule.run(pass); }).and_then([&] { return schedule.finish(); });
 }
 
+auto dispatched(const Pass& pass, id<MTLComputePipelineState> state, id<MTLComputeCommandEncoder> encoder) -> Outcome<> {
+    const std::array origin{static_cast<std::uint32_t>(pass.origin.width), static_cast<std::uint32_t>(pass.origin.height), 0U};
+    const auto width = state.threadExecutionWidth;
+    [encoder setComputePipelineState:state];
+    [encoder setBytes:origin.data() length:sizeof origin atIndex:grid_origin_slot];
+    std::ranges::for_each(std::views::indices(pass.textures.size()), [&](std::size_t index) { [encoder setTexture:pass.textures[index] atIndex:index]; });
+    std::ranges::for_each(pass.reached, [&](id<MTLAllocation> image) { [encoder useResource:static_cast<id<MTLResource>>(image) usage:MTLResourceUsageRead]; });
+    return each(pass.arguments, [&](const Argument& argument) {
+        const auto bound = [&](id<MTLBuffer> held) { [encoder setBuffer:held offset:0U atIndex:argument.slot]; };
+        const auto* const inlined = std::get_if<std::vector<std::byte>>(&argument.value);
+        return (inlined != nullptr ? buffer(encoder.device, *inlined) : Outcome<id<MTLBuffer>>{std::get<Range>(argument.value).buffer}).transform(bound);
+    }).transform([&] { [encoder dispatchThreads:pass.grid threadsPerThreadgroup:pass.group.value_or(MTLSizeMake(width, state.maxTotalThreadsPerThreadgroup / width, 1U))]; });
+}
+
 auto encoded(const material_program& program, const material_bake& bake, id<MTLComputeCommandEncoder> encoder) -> Outcome<> {
     auto& pipelines = program.library.machine->pipelines();
     std::vector<Pass> passes{};
@@ -552,7 +567,7 @@ auto encoded(const material_program& program, const material_bake& bake, id<MTLC
     const auto sent = [&]() -> Outcome<> {
         const auto costs = passes | std::views::transform([&](const Pass& pass) {
             const auto known = pipelines.known(pass.kernel);
-            const auto cost = known ? known->direct : Cost{};
+            const auto cost = known ? known->cost : Cost{};
             return Cost{.seconds = cost.seconds * pass.weight * static_cast<double>(pass.grid.width * pass.grid.height), .measured = cost.measured};
         }) | std::ranges::to<std::vector>();
         const auto seconds = std::ranges::fold_left(costs | std::views::transform(&Cost::seconds), 0.0, std::plus{});
@@ -560,7 +575,7 @@ auto encoded(const material_program& program, const material_bake& bake, id<MTLC
         const auto texels = static_cast<double>(bake.domain.width) * static_cast<double>(bake.domain.height);
         return std::ranges::contains(costs, 0.0, &Cost::measured) ? failure(Cause::invalid, "no bake has timed every pass of this material yet")
                : seconds > allowed                                ? failure(Cause::invalid, std::format("one command holds {:.0f} texels of this material and the domain {:.0f}", std::floor(texels * allowed / seconds), texels))
-                                                                  : each(passes, [&](const Pass& pass) { return encode(pass, pipelines, encoder); });
+                                                                  : each(passes, [&](const Pass& pass) { return pipelines.find(pass.kernel).and_then([&](const auto* pipeline) { return dispatched(pass, pipeline->state, encoder); }); });
     };
     return worked(program, bake, 0.0F, gathered).and_then(sent);
 }
@@ -598,7 +613,7 @@ auto material_library_open(uint64_t interface_digest,
         const auto* const kept = archives;
         return interface_digest != material_interface_digest()
                    ? failure(Cause::unsupported, "the caller was built against another version of materials.h")
-                   : graphics::scheduling::Pipelines::open(gpu, kept != nullptr ? kept : "").and_then(graphics::scheduling::Machine::open).and_then(opened);
+                   : graphics::scheduling::Pipelines::open(gpu, kept != nullptr ? kept : "", interface_digest).and_then(graphics::scheduling::Machine::open).and_then(opened);
     }));
 }
 
@@ -607,13 +622,18 @@ auto material_library_stages_read(const material_library* library, const materia
     return library->stages.size();
 }
 
+auto material_library_parts_read(const material_library* library, const material_stage* _Nullable* _Nonnull parts) noexcept -> size_t {
+    *parts = library->parts.data();
+    return library->parts.size();
+}
+
 auto material_library_channels_read(const material_library* library, const material_channel* _Nullable* _Nonnull channels) noexcept -> size_t {
     *channels = library->channels.data();
     return library->channels.size();
 }
 
-auto material_library_usage_take(material_library* library) noexcept -> material_usage {
-    const auto [longest, seconds, peak] = library->machine->take_usage();
+auto material_library_usage_read(const material_library* library) noexcept -> material_usage {
+    const auto [longest, seconds, peak] = library->machine->usage();
     return {.longest = longest, .seconds = seconds, .peak = peak};
 }
 

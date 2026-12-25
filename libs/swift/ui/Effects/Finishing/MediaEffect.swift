@@ -81,7 +81,7 @@ public enum MediaEffect: DrawnEffect {
     case blockGlitch(
         blockSize: CGFloat = 37.8, displacement: CGFloat = 21.6, density: Varying = Varying(0.18, follows: .clusters(), least: 0.2), seed: UInt32 = 0, rate: Double = 12, aspect: CGFloat = 1,
         split: SIMD2<Float> = SIMD2(repeating: 1), corruption: CGFloat = 0, stops: CGFloat = 4, levels: Int = 3)
-    case jpegDegrade(quality: CGFloat = 0.75, color: JPEGColorSpace = .yCbCr420, generations: Int32 = 1)
+    case jpegDegrade(quality: CGFloat = 0.75, color: JPEGColorSpace = .yCbCr420, generations: Int = 1)
     case dither(levels: CGFloat = 6, spread: CGFloat = 0.85, mode: DitherMode = .blueNoise, seed: UInt32 = 1, rate: Double = 0, thresholds: Image? = nil)
     case halftone(
         pitch: CGFloat = 8, separation: ImageHalftone.Separation = .monochrome(.init(radians: .pi / 4)), paperColor: Color? = .white, ink: Color = .black, shape: HalftoneSpot = .round,
@@ -154,6 +154,14 @@ public enum MediaEffect: DrawnEffect {
     }
 
     // --- [DRAWING]
+
+    public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
+        let pass = EffectPass.inline { size in inlinePass(in: size, context: context, budget: budget) }
+        return switch self {
+        case .jpegDegrade(_, _, let generations): Array(repeating: pass, count: min(max(1, generations), Int(JPEGLimit.generations.rawValue)))
+        default: [pass]
+        }
+    }
 
     public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
         let scale = Float(budget.sampleScale)
@@ -260,7 +268,7 @@ public enum MediaEffect: DrawnEffect {
         case .jpegDegrade(let quality, let color, let generations) where generations > 0:
             let unit = color.minimumCodedUnit &- 1
             let reach = CGSize(width: CGFloat(unit.x) * CGFloat(pixel), height: CGFloat(unit.y) * CGFloat(pixel))
-            let record = JPEGParameters(quality: Self.percent(quality), color: color, generations: generations, hasCodedSize: 0, width: 0, height: 0)
+            let record = JPEGParameters(quality: Self.percent(quality), color: color)
             return EffectDraw(MediaFunction.jpeg, record, reach: reach)
         case .jpegDegrade: return .unchanged
         case .dither(let levels, let spread, let mode, let seed, let rate, let thresholds):
@@ -316,21 +324,18 @@ public enum MediaEffect: DrawnEffect {
         case .jpegDegrade(let quality, let color, let generations) where generations > 0:
             try destination.validateWrite(inputs: [source], device: graph.commandQueue.device)
             let input = context.destination.stored(in: source.pixelFormat).displayEncoding
-            let output = context.destination.stored(in: destination.pixelFormat).displayEncoding
             let encoded: DisplayEncoding = input.linear == .linearDisplayP3 ? .displayP3 : .srgb
-            let stages = try session.resources(of: JPEGParameters.self, for: (source.width, source.height, input != encoded, output != encoded), in: graph) { allocator throws(RenderingError) in
-                try [input != encoded, output != encoded].map { needed throws(RenderingError) in
-                    needed ? try allocator.texture(width: source.width, height: source.height, pixelFormat: .rgba32Float, label: "JPEG.Codes") : nil
-                }
+            let sheets = try session.resources(of: JPEGParameters.self, for: (source.width, source.height), in: graph) { allocator throws(RenderingError) in
+                try (0..<2).map { _ throws(RenderingError) in try allocator.texture(width: source.width, height: source.height, pixelFormat: .rgba32Float, label: "JPEG.Codes") }
             }
-            let stored = stages[0] ?? source
-            let decoded = stages[1] ?? destination
+            let count = min(generations, Int(JPEGLimit.generations.rawValue))
             let codes = PixelEncoding(encoding: encoded, alpha: .premultiplied)
             let authored = PixelEncoding(space: context.destination)
-            let prepare = try stages[0].map { target throws(RenderingError) in [try ImagePresentation.copy(source, into: target, color: .init(from: authored, to: codes))] } ?? []
-            let finish = try stages[1].map { source throws(RenderingError) in [try ImagePresentation.copy(source, into: destination, color: .init(from: codes, to: authored))] } ?? []
-            let pass = try ImageFinish.jpeg(quality: Self.percent(quality), color: color, generations: generations).pass(from: stored, into: decoded)
-            try EffectLibrary.encode(prepare + [pass] + finish, into: &graph, label: "JPEG")
+            let settings = ImageFinish.jpeg(JPEGParameters(quality: Self.percent(quality), color: color))
+            let passes = try (0..<count).map { index throws(RenderingError) in try settings.pass(from: sheets[index % 2], into: sheets[(index + 1) % 2]) }
+            let prepare = try ImagePresentation.copy(source, into: sheets[0], color: .init(from: authored, to: codes))
+            let finish = try ImagePresentation.copy(sheets[count % 2], into: destination, color: .init(from: codes, to: authored))
+            try EffectLibrary.encode([prepare] + passes + [finish], into: &graph, label: "JPEG")
         case .jpegDegrade:
             let encoding = PixelEncoding(space: context.destination)
             try graph.encode(ImagePresentation.copy(source, into: destination, color: .init(from: encoding, to: encoding)))

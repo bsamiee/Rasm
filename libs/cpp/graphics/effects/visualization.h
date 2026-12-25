@@ -1,10 +1,10 @@
 #pragma once
 
+#include <simd/matrix_types.h>
+#include <simd/vector_types.h>
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 #else
-#include <simd/matrix_types.h>
-#include <simd/vector_types.h>
 #include <stdint.h>
 #endif
 
@@ -181,12 +181,13 @@ typedef struct shader_convolution_field {
 } shader_convolution_field;
 
 typedef struct shader_line_convolution {
-    simd_float2 grain MEANING("Pixels a random value covers, over the pixels of the output");
+    simd_float2 grain MEANING("Repeats of the noise tile across the output");
     float length MEANING("Pixels followed to each side");
-    float drift MEANING("Random values the noise has moved");
+    float drift MEANING("Tiles the noise has moved");
     float contrast;
     float tint PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Change of the color between a dark and a light streak");
     uint32_t steps PARAMETER(parameter_unit_one, 1U, shader_most_convolution_steps, "Steps to each side, and weights bound");
+    uint32_t axes MEANING("Whether a vector and its opposite mean the same");
     uint32_t colors;
 } shader_line_convolution;
 
@@ -484,7 +485,7 @@ static_assert(sizeof(shader_heat_cells) == 80U && alignof(shader_heat_cells) == 
 static_assert(sizeof(shader_terrain_light) == 16U && alignof(shader_terrain_light) == 4U);
 static_assert(sizeof(shader_hillshade) == 32U && alignof(shader_hillshade) == 8U);
 static_assert(sizeof(shader_convolution_field) == 12U && alignof(shader_convolution_field) == 4U);
-static_assert(sizeof(shader_line_convolution) == 32U && alignof(shader_line_convolution) == 8U);
+static_assert(sizeof(shader_line_convolution) == 40U && alignof(shader_line_convolution) == 8U);
 static_assert(sizeof(shader_spectrogram_column) == 8U && alignof(shader_spectrogram_column) == 4U);
 static_assert(sizeof(shader_spectrogram) == 32U && alignof(shader_spectrogram) == 4U);
 static_assert(sizeof(shader_glyph_curve) == 36U && alignof(shader_glyph_curve) == 4U);

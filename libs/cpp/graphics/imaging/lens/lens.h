@@ -33,10 +33,15 @@ typedef struct Lens_focus {
 
 typedef struct Lens_pupil {
     metal_iris_parameters iris MEANING("Blades that shape the opening");
-    float axial_color PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Share by which the blur of red falls short of that of blue, below 0 the other way") USUAL(-0.3F, 0.3F);
+    float axial_color PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Share by which the blur of red falls short of that of blue behind the focus and exceeds it in front, below 0 the other way") USUAL(-0.3F, 0.3F);
     float spherical PARAMETER(parameter_unit_one, -0.3F, 1.0F, "Blur the rim of the opening adds to its middle beyond the focus, which rims highlights below 0 and melts them above") USUAL(-0.2F, 0.4F);
     float barrel PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Radii by which the barrel shifts over the opening at a corner of the picture");
     float swirl PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Turn of the opening at a corner of the picture");
+
+#ifdef __METAL_VERSION__
+    auto channels(float side = 1.0F) const -> float4;
+    auto aberration(float side = 1.0F) const -> float;
+#endif
 } Lens_pupil;
 
 typedef struct Lens {
@@ -50,7 +55,7 @@ typedef struct Lens_face {
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance to the next face, or to the sensor");
     float index PARAMETER(parameter_unit_one, 1.0F, 2.5F, "Refractive index behind the face at the helium d line, 1 for air");
     float dispersion PARAMETER(parameter_unit_one, 0.0F, 0.1F, "Reciprocal Abbe number behind the face");
-    float extent PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Half width of the glass, or of the opening where the blades sit");
+    float extent PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Half width of the glass, or of the opening where the blades sit, 0 where nothing clips");
     metal_film_layer coating;
     uint32_t blades MEANING("1 for the place of the blades, which neither bend nor return light");
 } Lens_face;
@@ -74,54 +79,74 @@ inline auto Lens_focus::relative(const float depth) const -> float {
 }
 
 inline auto Lens_focus::radius(const float height) const -> float {
-    const float magnified = focal_length / (distance - focal_length);
-    return focal_length > 0.0F ? 0.5F * focal_length / f_number * magnified * height / sensor_height : 1.0F;
+    const float behind = metal::max(distance - focal_length, 0.0F);
+    return focal_length > 0.0F ? safe_div(0.5F * focal_length * focal_length * height, f_number * behind * sensor_height) : 1.0F;
 }
 
 // --- [OPENING]
 
-static inline auto spherical_density(const float4 landed, const float aberration) -> float4 {
-    const float whole = 1.0F + aberration;
-    const float4 target = whole * metal::saturate(landed);
-    const float4 origin = fold(Steps<3U>(), target, [&](const uint, const float4 held) {
+inline auto Lens_pupil::channels(const float side) const -> float4 {
+    const float3 spread = iris_radii(1.0F, metal::clamp(axial_color * side, -1.0F, 1.0F));
+    return float4(spread, metal::sqrt(metal::length_squared(spread) / 3.0F));
+}
+
+inline auto Lens_pupil::aberration(const float side) const -> float { return metal::max(spherical * side, caustic_aberration); }
+
+static inline auto pupil_height(const float4 landed, const float aberration) -> float4 {
+    return fold(Steps<3U>(), landed, [&](const uint, const float4 held) {
         const float4 bend = aberration * held * held;
-        return held - (held * (1.0F + bend) - target) / (1.0F + 3.0F * bend);
+        return held - (held * (1.0F + bend) - (1.0F + aberration) * landed) / (1.0F + 3.0F * bend);
     });
-    const float4 bend = aberration * origin * origin;
-    return whole * whole / ((1.0F + bend) * (1.0F + 3.0F * bend));
+}
+
+static inline auto spherical_density(const float4 landed, const float aberration) -> float4 {
+    const auto gathered = [&] {
+        const float4 height = pupil_height(metal::saturate(landed), aberration);
+        const float4 bend = aberration * height * height;
+        return (1.0F + aberration) * (1.0F + aberration) / ((1.0F + bend) * (1.0F + 3.0F * bend));
+    };
+    return aberration == 0.0F ? float4(1.0F) : gathered();
 }
 
 static inline auto barrel_opening(const float shift) -> float {
     const float inside = metal::saturate(shift);
-    return M_2_PI_F * (metal::acos(inside) - inside * metal::sqrt(1.0F - inside * inside));
+    return inside > 0.0F ? M_2_PI_F * (metal::acos(inside) - inside * metal::sqrt(1.0F - inside * inside)) : 1.0F;
 }
 
 static inline auto field_offset(const float2 centered, const float2 extent) -> float2 { return 2.0F * centered / metal::length(extent); }
 
 [[gnu::always_inline]] static inline auto lens_opening(const Lens_pupil pupil, const float2 field) {
-    const float fringe = metal::clamp(pupil.axial_color, -1.0F, 1.0F);
-    const float3 spread = iris_radii(1.0F, fringe);
+    const float obstruction = metal::saturate(pupil.iris.obstruction);
     const metal::float2x2 turn = rotation(-pupil.swirl * metal::length_squared(field));
-    return [turn,
+    return [pupil,
+               turn,
+               hole = obstruction * obstruction,
                axes = float2(pupil.iris.squeeze, 1.0F),
                round = pupil.iris.squeeze == 1.0F && iris_circular(pupil.iris),
-               spherical = pupil.spherical,
                area = iris_area(pupil.iris),
-               channels = float4(spread, metal::sqrt(metal::length_squared(spread) / 3.0F)),
                outline = iris_outline(pupil.iris),
-               weights = iris_weights(pupil.iris, fringe),
+               weights = iris_weights(pupil.iris, 0.0F),
                passed = iris_cat_eye(pupil.iris, pupil.barrel * (turn * field))](const float2 offset, const float4 radii, const float side = 1.0F, const float softness = 0.0F)
                __attribute__((always_inline)) -> float4 {
-        const float2 at = turn * offset;
-        const float2 shape = outline(at);
-        const float2 across = metal::abs((safe_normalize(at * axes) * axes) * turn);
-        const float ramp = softness + (round ? 1.0F : across.x + across.y);
+        const float4 channels = pupil.channels(side);
         const float4 seen = radii * channels;
-        const float4 color = weights(shape, radii.rgb, ramp);
-        const float4 open = float4(color.rgb, metal::all(radii.rgb == radii.a) ? color.a : weights(shape, radii.a, ramp).a);
-        const float aberration = metal::max(spherical * side, caustic_aberration);
-        const float4 bent = aberration == 0.0F ? float4(1.0F) : spherical_density(safe_div(float4(shape.x), seen), aberration);
-        return open * bent * passed(at, seen) / metal::max(area * seen * seen, 1.0F);
+        const float4 covered = area * seen * seen;
+        const float aberration = pupil.aberration(side);
+        const auto middle = [&] {
+            const float4 height = pupil_height(metal::sqrt(metal::min((1.0F - hole) / covered, 1.0F)), aberration);
+            return metal::max(safe_div(height * height - hole, float4(1.0F - hole), float4(1.0F)), 0.0F);
+        };
+        const auto around = [&]() __attribute__((always_inline)) {
+            const float2 at = turn * (metal::copysign(1.0F, side) * offset);
+            const float2 shape = outline(at);
+            const float2 across = metal::abs((safe_normalize(at * axes) * axes) * turn);
+            const float ramp = softness + (round ? 1.0F : across.x + across.y);
+            const float4 color = weights(shape, seen.rgb, ramp);
+            const float4 open = float4(color.rgb, metal::all(radii.rgb == radii.a) ? color.a : weights(shape, radii.a * channels.rgb, ramp).a);
+            const float4 clipped = pupil.barrel > 0.0F ? passed(at, seen) : float4(1.0F);
+            return open * clipped * spherical_density(safe_div(float4(shape.x), seen), aberration) / metal::max(covered, 1.0F);
+        };
+        return metal::all(offset == 0.0F) ? middle() : around();
     };
 }
 
@@ -140,12 +165,21 @@ static inline auto dispersed_along(const Tap tap, const float2 position, const f
     return dispersed(uint(taps), [&](const float length) { return tap(position + reach * ((length - middle) / (visible_light.longest - middle))); }, gamut);
 }
 
+// --- [AVERAGES]
+
+template <typename Field>
+static inline auto box_average(const Field field, const float2 middle, const float2 extent) {
+    const auto node = [&](const float2 toward) { return field(middle + toward * (0.5F * metal::rsqrt(3.0F)) * extent); };
+    return 0.25F * (node(float2(-1.0F)) + node(float2(1.0F, -1.0F)) + node(float2(-1.0F, 1.0F)) + node(float2(1.0F)));
+}
+
 // --- [ILLUMINATION]
 
 static inline auto lens_illumination(const Lens lens, const float2 pixel, const float strength) -> float {
+    const float2 extent = extent_of(lens.projection);
     const float3 sight = direction(lens.projection, window_of(lens.projection), pixel);
     const float forward = metal::max(-sight.z, 0.0F);
-    const float2 field = field_offset(pixel - 0.5F * extent_of(lens.projection), extent_of(lens.projection));
-    return present(sight) ? relative_illumination(forward * forward, strength * metal::length_squared(sight.xy)) * barrel_opening(lens.pupil.barrel * metal::length(field)) : 1.0F;
+    const float natural = strength > 0.0F ? relative_illumination(forward * forward, strength * metal::length_squared(sight.xy)) : 1.0F;
+    return present(sight) ? natural * barrel_opening(lens.pupil.barrel * metal::length(field_offset(pixel - 0.5F * extent, extent))) : 1.0F;
 }
 #endif

@@ -342,14 +342,15 @@ internal static class Filtering {
         };
         return (from valid in IO.lift(Fault.Unless(
                     lines.Width is > 0f and < float.PositiveInfinity && float.IsFinite(lines.Threshold) && lines.Softness is >= 0f and < float.PositiveInfinity
-                        && lines.Coherence is >= 0f and <= 1f, ImagingReason.Range, lines))
+                        && lines.Coherence is >= 0f and < float.PositiveInfinity, ImagingReason.Range, lines))
                 from tensor in target.Scratch
                 from structure in target.Scratch
                 from response in target.Scratch
                 from multiplied in target.Scope.Dispatch("structure_tensor", tensor, [target.Source], 9L)
                 from smoothed in Blur(new Target(target.Scope, tensor, structure, target.Extent), lines.Smoothing, lines.Smoothing, WrapMode.Clamp)
-                from measured in target.Scope.Dispatch(Parameters.Of(settings).Called("line_response", 11L), response, [target.Source, structure])
-                from inked in target.Dispatch(KernelPrograms.Kernel(settings, 13L), [target.Source, response])
+                from measured in target.Scope.Dispatch(
+                    Parameters.Of(settings).Called("line_response", 2L * (long)float.Min(InternalMetalTypes.line_profile_taps, 3f * lines.Width + 6f)), response, [target.Source, structure])
+                from inked in target.Dispatch(KernelPrograms.Kernel(settings, 2L + 2L * (long)float.Min(InternalMetalTypes.line_trace_taps, float.Ceiling(lines.Width * lines.Coherence))), [target.Source, response])
                 select inked).Bracket();
     }
 
@@ -368,12 +369,17 @@ internal static class Filtering {
                 from coefficients in target.Scope.Scratch(grid)
                 from filter in use(() => new MPSImageGuidedFilter(target.Scope.Encoder.Device, (nuint)(guided.Diameter / scale | 1)) { Epsilon = guided.Epsilon })
                 from regressed in IO.lift(() => filter.EncodeRegression(
-                    target.Scope.Stream.Settled().RootCommandBuffer, source.Texture, guidance.Texture, weight.Match<IMTLTexture?>(Some: static held => held.Texture, None: static () => null), coefficients.Texture))
+                    Counted("guided_regression", grid, 32L), source.Texture, guidance.Texture, weight.Match<IMTLTexture?>(Some: static held => held.Texture, None: static () => null), coefficients.Texture))
                 from full in Resampling.Bilinear(target.Scope, coefficients, extent)
                 from reconstructed in target.Scope.Scratch(extent, 1)
-                from encoded in IO.lift(() => filter.EncodeReconstruction(target.Scope.Stream.Settled().RootCommandBuffer, guide.Texture, full.Texture, reconstructed.Texture))
+                from encoded in IO.lift(() => filter.EncodeReconstruction(Counted("guided_restoration", extent, 4L), guide.Texture, full.Texture, reconstructed.Texture))
                 from spread in target.Scope.Dispatch("image_first_channel", target.Destination, [reconstructed])
                 select spread).Bracket();
+
+        IMTLCommandBuffer Counted(string stage, PixelExtent size, long reads) {
+            ignore(target.Scope.Stream.Settled().Spent(stage, reads * size.Width * size.Height));
+            return target.Scope.Stream.RootCommandBuffer;
+        }
 
         IO<MPSImage> Plane(MPSImage image, PixelExtent grid)
             => from plane in target.Scope.Scratch(target.Extent, 1)

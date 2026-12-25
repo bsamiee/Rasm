@@ -50,12 +50,30 @@ template <uint Most, typename Read, typename Write>
         const uint index = turn * width + lane;
         const auto own = index < count ? read(index) : zero;
         const auto through = prior + metal::simd_prefix_inclusive_sum(own);
-        const auto total = prior + metal::simd_sum(own);
-        return index < count ? (write(index, through), total) : total;
+        index < count ? void(write(index, through)) : void();
+        return prior + metal::simd_sum(own);
     });
 }
 
 // --- [HISTOGRAMS]
+
+template <uint Bins>
+[[gnu::always_inline]] static inline auto clear_tallies(threadgroup metal::atomic_uint (&counts)[Bins], const uint count, const uint lane, const uint lanes) -> void {
+    each_share<Bins>(count, lane, lanes, [&](const uint bin) { metal::atomic_store_explicit(&counts[bin], 0U, metal::memory_order_relaxed); });
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+}
+
+template <uint Bins, typename Observe>
+[[gnu::always_inline]] static inline auto add_tallies(
+    device metal::atomic_uint* const totals, threadgroup metal::atomic_uint (&counts)[Bins], const uint count, const uint lane, const uint lanes, const Observe observe) -> void {
+    clear_tallies(counts, count, lane, lanes);
+    observe(&counts[0]);
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    each_share<Bins>(count, lane, lanes, [&](const uint bin) {
+        const uint tally = metal::atomic_load_explicit(&counts[bin], metal::memory_order_relaxed);
+        return tally != 0U ? metal::atomic_fetch_add_explicit(&totals[bin], tally, metal::memory_order_relaxed) : 0U;
+    });
+}
 
 template <typename Histogram>
 [[gnu::always_inline]] static inline auto histogram_vote(const Histogram counts, const uint bin, const uint votes) -> uint {
@@ -67,8 +85,7 @@ template <typename Histogram>
 template <uint Bins, typename Count, typename Observe>
 [[gnu::always_inline]] static inline auto cumulative_histogram(
     threadgroup metal::atomic_uint (&counts)[Bins], threadgroup Count (&cumulative)[Bins], const uint index, const uint stride, const uint wave, const Observe observe) {
-    each_share<Bins>(Bins, index, stride, [&](const uint bin) { metal::atomic_store_explicit(&counts[bin], 0U, metal::memory_order_relaxed); });
-    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    clear_tallies(counts, Bins, index, stride);
     const auto recorded = observe([&](const uint bin, const uint votes) { return histogram_vote(&counts[0], bin, votes); });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     each(Steps<1U>(uint(wave == 0U)), [&](const uint) {

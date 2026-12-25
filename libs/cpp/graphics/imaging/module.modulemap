@@ -45,7 +45,6 @@ module ImagingLayout {
     header "finish/drafting.h"
     header "finish/enhancement.h"
     header "finish/glitch.h"
-    header "finish/jpeg.h"
     header "finish/reprojection.h"
     header "finish/restoration.h"
     header "finish/visibility.h"
@@ -62,6 +61,7 @@ module ImagingLayout {
     // --- [MEDIA]
 
     header "media/displays.h"
+    header "media/jpeg.h"
     header "media/panels.h"
     header "media/tubes.h"
     header "media/emulsions.h"
@@ -82,6 +82,14 @@ module ImagingLayout {
     // --- [PRESENTATION]
 
     header "present/present.h"
+
+    // --- [PRINT]
+
+    header "print/inks.h"
+    header "print/paper.h"
+    header "print/scanning.h"
+    header "print/screens.h"
+    header "print/spot_colors.h"
 
     // --- [PROCEDURAL]
 

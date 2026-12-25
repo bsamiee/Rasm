@@ -20,7 +20,7 @@ from rasm.datablocks.rna.values import Value
 from rasm.nodes.graphs.content import Content, NodeSettings
 from rasm.nodes.interfaces.declarations import Interface
 from rasm.nodes.trees.editing import group_tree
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.stores import content_hash
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -129,27 +129,26 @@ class Graph(Membered, frozen=True, kw_only=True, dict=True):
         zones: Iterable[ZonePair] = (),
     ) -> Outcome["Graph"]:
         """Compose graph parts, preserving link occurrences and applying final tree member overrides."""
-        held = tuple(parts)
+        held = (*parts, cls(kind=kind, members=members, links=tuple(links), zones=tuple(zones)))
         entries = (*(item for part in held for item in part.nodes.items()), *nodes)
-        paired = tuple(dict.fromkeys((*(pair for part in held for pair in part.zones), *zones)))
+        pairs = tuple(dict.fromkeys(pair for part in held for pair in part.zones))
 
-        def competing[K: Hashable, T](rows: tuple[tuple[K, T], ...], member: str, /) -> Iterator[Fault]:
+        def competing[K: Hashable, T](rows: tuple[tuple[K, T], ...], member: str, /) -> Iterator[Outcome[None]]:
             index = dict(rows)
-            return (fault for key in dict.fromkeys(key for key, value in rows if value != index[key]) for fault in Fault.of(Reason.OUTSIDE, kind, key, member=member))
+            return (Error(Fault.of(Reason.OUTSIDE, kind, key, member=member)) for key in dict.fromkeys(key for key, value in rows if value != index[key]))
 
-        faults = chain(
-            (fault for part in held if part.kind is not kind for fault in Fault.of(Reason.OUTSIDE, kind, part.kind, member="tree kind")),
+        def composed(_: object) -> "Graph":
+            paths = {path: value for part in held for path, value in part.paths.items()}
+            unique = dict.fromkeys(occurrence for part in held for occurrence in occurrences(part.links))
+            return cls(kind=kind, members=paths, nodes=dict(entries), links=tuple(link for link, _ in unique), zones=pairs)
+
+        conflicts = chain(
+            (Error(Fault.of(Reason.OUTSIDE, kind, part.kind, member="tree kind")) for part in held if part.kind is not kind),
             competing(entries, "distinct node keys"),
-            competing(tuple((zone.input_key, zone.output_key) for zone in paired), "one output per zone input"),
-            competing(tuple((zone.output_key, zone.input_key) for zone in paired), "one input per zone output"),
+            competing(tuple((zone.input_key, zone.output_key) for zone in pairs), "one output per zone input"),
+            competing(tuple((zone.output_key, zone.input_key) for zone in pairs), "one input per zone output"),
         )
-        match next(faults, None):
-            case None:
-                paths = {path: value for part in held for path, value in part.paths.items()} | dict(member_paths(members))
-                unique = dict.fromkeys(occurrence for part in (*(part.links for part in held), links) for occurrence in occurrences(part))
-                return Ok(cls(kind=kind, members=paths, nodes=dict(entries), links=tuple(link for link, _ in unique), zones=paired))
-            case first:
-                return Error((first, *faults))
+        return accumulated(conflicts).map(composed)
 
     @property
     def contents(self) -> dict[Key, NodeGroup | NodeSettings]:

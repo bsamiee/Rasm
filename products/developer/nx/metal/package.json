@@ -6,7 +6,8 @@
         "dist/**/*.js",
         "dist/**/*.d.ts",
         "executors.json",
-        "executors/*/schema.json"
+        "executors/*/schema.json",
+        "executors/*/textures/*"
     ],
     "type": "module",
     "sideEffects": false,

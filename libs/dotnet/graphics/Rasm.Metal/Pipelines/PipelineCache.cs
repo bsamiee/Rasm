@@ -9,10 +9,11 @@ namespace Rasm.Metal.Pipelines;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record ComputeProgram(IMTLComputePipelineState State, LanguageExt.HashSet<(MTLBindingType Type, nuint Slot)> Writes) : IDisposable {
+internal sealed record ComputeProgram(IMTLComputePipelineState State, LanguageExt.HashSet<(MTLBindingType Type, nuint Slot)> Writes, bool ReadsOrigin) : IDisposable {
     internal static ComputeProgram? Of(IMTLComputePipelineState? state)
         => state is { Reflection: { } reflection }
-            ? new(state, toHashSet(reflection.Bindings.Where(static binding => binding.Access is not MTLBindingAccess.ReadOnly).Select(static binding => (binding.Type, binding.Index))))
+            ? new(state, toHashSet(reflection.Bindings.Where(static binding => binding.Access is not MTLBindingAccess.ReadOnly).Select(static binding => (binding.Type, binding.Index))),
+                reflection.Bindings.Any(static binding => binding is { Type: MTLBindingType.Buffer, Used: true } && binding.Index == ShadingTypes.grid_origin_slot))
             : null;
 
     public void Dispose() => State.Dispose();
@@ -94,6 +95,8 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
             from name in Optional(assembly.GetName().Name).ToFin(Fault.Of(MetalReason.Missing, assembly))
             from stream in Optional(assembly.GetManifestResourceStream($"{name}.metallib") as UnmanagedMemoryStream).ToFin(Fault.Of(MetalReason.Missing, name))
             from library in Loaded(stream, name)
+            from alike in Fault.Unless(assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Where(static stated => stated.Key is "layout")
+                .All(stated => library.FunctionNames.Contains($"layout_{stated.Value}", StringComparer.Ordinal)), MetalReason.Mismatch, name)
             select library).Bind(loaded => {
                 using Lifetime<IMTLLibrary> held = loaded;
                 return read(held.Value);

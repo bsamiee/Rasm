@@ -6,6 +6,7 @@ from pathlib import Path
 
 import bpy
 from expression import Some
+import msgspec
 import numpy
 from numpy.typing import NDArray
 import pytest
@@ -39,6 +40,13 @@ from rasm.textures.materials.maps import MaterialMaps
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Receiver = tuple[bpy.types.Object, bpy.types.Material, bpy.types.MeshUVLoopLayer]
+
+
+class _Cut(msgspec.Struct, frozen=True, kw_only=True):
+    """Depth of a cut below the surface."""
+
+    depth_m: Scalar = 0.0
+
 
 # --- [FIXTURES] -------------------------------------------------------------------------
 
@@ -299,13 +307,13 @@ def test_bake_reads_named_uv_and_restores_shared_material(scene: bpy.types.Scene
 def test_bake_resolves_signed_output_after_artist_renames_a_shared_panel_key(identity: Identity, receiver_uv: Receiver) -> None:
     """Bake a signed field through native identifiers after its display name changes."""
 
-    @grouped(kind=bpy.types.ShaderNodeTree, panels={"height_m": ("height_m",)})
-    def cut(height_m: Scalar) -> dict[str, Term]:
-        return SurfaceFields(height_m=height_m).outputs(1.0)
+    @grouped(kind=bpy.types.ShaderNodeTree)
+    def cut(height_m: _Cut) -> dict[str, Term]:
+        return SurfaceFields(height_m=height_m.depth_m).outputs(1.0)
 
     receiver, material, uv = receiver_uv
     depth = -0.01425
-    tree = settled(tree_of(settled(install_surface(material, cut(depth), identity.manifest.id))))
+    tree = settled(tree_of(settled(install_surface(material, cut(_Cut(depth_m=depth)), identity.manifest.id))))
     group = next(node for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeGroup))
     keys = settled(InterfaceKeys.of_node(group, identity.manifest.id))
     settled(keys.socket("height_m", side="OUTPUT")).name = "Wear"
@@ -367,7 +375,16 @@ def test_runoff_divides_between_intakes(identity: Identity, linked: Callable[[bp
             runoff.group,
             wall,
             identity.manifest.id,
-            {"source": source, "release": (0.0, 0.2, 0.0), "gravity": (0.0, 0.0, -1.0), "attribute": "film", "guides": linked(tracks), "intake": 0.25, "breakup": 0.0, "uptake": 1.0},
+            {
+                "source": source,
+                "gravity": (0.0, 0.0, -1.0),
+                "attribute": "film",
+                "release_reach": (0.0, 0.2, 0.0),
+                "film_guides": linked(tracks),
+                "film_intake": 0.25,
+                "film_breakup": 0.0,
+                "film_uptake": 1.0,
+            },
         )
     )
 

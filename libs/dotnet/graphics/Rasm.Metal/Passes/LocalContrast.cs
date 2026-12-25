@@ -13,7 +13,6 @@ namespace Rasm.Metal.Passes;
 
 internal static class LocalContrast {
     private static readonly PixelExtent s_air = PixelExtent.Validated(32, 32).ThrowIfFail();
-    private static readonly PixelExtent s_unit = PixelExtent.Validated(1, 1).ThrowIfFail();
 
     // --- [LOCAL_TONE]
 
@@ -39,14 +38,16 @@ internal static class LocalContrast {
                 from air in filter.Haze.Filter(static haze => haze.Air.IsNone).Match(
                     Some: haze => from measured in target.Scope.Scratch(s_air)
                                   from encoded in target.Scope.Dispatch(
-                                      KernelPrograms.Kernel(haze.Estimate(), 64L) with { GroupLimit = Some(new MTLSize(32, 32, 1)), Block = (32, 32) }, measured, [target.Source])
+                                      KernelPrograms.Kernel(haze.Estimate(), 64L) with {
+                                          GroupLimit = Some(new MTLSize(s_air.Width, s_air.Height, 1)), Block = (s_air.Width, s_air.Height),
+                                      }, measured, [target.Source])
                                   select (MPSImage)measured,
                     None: () => IO.pure(target.Source))
                 from fields in Resampling.Pyramid(target.Extent, target.Source, levels, levels, (finer, extent, level) =>
                     from next in target.Scope.Scratch(extent, 4 * (1 + pairs * (filter.Haze.IsSome ? 2 : 1)))
                     from encoded in level is 0
-                        ? target.Scope.Dispatch(Parameters.Of(record).Called("local_tone_fields", 16L + 4L * references), next, [finer, air])
-                        : target.Scope.Dispatch("local_tone_reduce", next, [finer], 4L * pairs)
+                        ? target.Scope.Dispatch(Parameters.Of(record).Called("local_tone_fields", 16L + 4L * references) with { WritesLayers = true }, next, [finer, air])
+                        : target.Scope.Dispatch("local_tone_reduce", next, [finer], 4L)
                     select (MPSImage)next)
                 from change in toSeq(Range(1, levels)).Rev().FoldM(target.Source, (coarser, level) =>
                     from next in target.Scope.Scratch(fields[level].Extent, 1)

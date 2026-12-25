@@ -17,7 +17,6 @@ dependencies = [
     "rasm-datablocks",
     "rasm-image-data",
     "rasm-records",
-    "typing-inspection",
 ]
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------

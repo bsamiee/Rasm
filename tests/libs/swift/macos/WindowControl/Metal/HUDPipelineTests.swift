@@ -22,8 +22,7 @@ extension HUDPipelineRegistry.Entry {
 
 @Suite(.metal4, .serialized) @MainActor struct HUDPipelineTests {
     @Test(arguments: [
-        HUDShaderPass.radialMenu, .zoneQuad(appearance: .glass), .zoneField(appearance: .custom), .tilingGuide(kind: .dropZone), .focusBorder(style: .rotatingGradient, glowEnabled: true),
-        .windowProxy(mode: .genie)
+        HUDShaderPass.radialMenu, .zoneQuad, .zoneField, .tilingGuide, .focusBorder, .windowProxy(mode: .order), .windowProxy(mode: .camera), .windowProxy(mode: .genie), .windowProxy(mode: .edgePeek)
     ]) func compiledBindingsMatchOverlayLayout(pass: HUDShaderPass) async throws {
         let device = try MetalDevice.current
         let pipeline = try await HUDPipelineRegistry.shared.entry(for: pass, pixelFormat: .bgra8Unorm, device: device, reflection: [.bindingInfo, .bufferTypeInfo]).completed()
@@ -40,12 +39,14 @@ extension HUDPipelineRegistry.Entry {
             try fragment.expectBuffer(ZonePassUniforms.self, at: 0)
             try fragment.expectBuffer(ZoneInstance.self, at: 1)
         case .tilingGuide:
-            let fields: [PartialKeyPath<TilingGuideInstance>] = [\.bounds, \.primaryColor, \.secondaryColor, \.pointer, \.lineWidth, \.centerRatio, \.cornerRadius, \.progress, \.kind, \.activeSector]
-            try vertex.expectBuffer(ZonePassUniforms.self, at: 0)
+            let fields: [PartialKeyPath<TilingGuideInstance>] = [
+                \.bounds, \.primaryColor, \.secondaryColor, \.pointer, \.lineWidth, \.centerRatio, \.cornerRadius, \.grip, \.progress, \.kind, \.activeSector
+            ]
+            try vertex.expectBuffer(OverlayFrame.self, at: 0)
             try vertex.expectBuffer(TilingGuideInstance.self, at: 1, fields: fields)
             try fragment.expectBuffer(TilingGuideInstance.self, at: 1, fields: fields)
         case .focusBorder:
-            let fields: [PartialKeyPath<FocusBorderUniforms>] = [\.viewport, \.time, \.hdrBoost, \.railWidth, \.sheenWidth, \.style, \.flags, \.phase, \.rampCount, \.dash, \.glowExtentMultiplier]
+            let fields: [PartialKeyPath<FocusBorderUniforms>] = [\.frame, \.look, \.time, \.phase, \.rampCount, \.railWidth]
             try vertex.expectBuffer(FocusBorderUniforms.self, at: 0, fields: fields)
             try fragment.expectBuffer(FocusBorderUniforms.self, at: 0, fields: fields)
             try vertex.expectBuffer(FocusBorderInstance.self, at: 1)
@@ -60,9 +61,7 @@ extension HUDPipelineRegistry.Entry {
     }
 
     @Test(arguments: [
-        (HUDShaderPass.focusBorder(style: .rotatingGradient, glowEnabled: true), HUDShaderPass.focusBorder(style: .rotatingGradient, glowEnabled: false)),
-        (.focusBorder(style: .solid, glowEnabled: true), .focusBorder(style: .magneticSnap, glowEnabled: true)), (.windowProxy(mode: .burn), .windowProxy(mode: .dissolve)),
-        (.zoneQuad(appearance: .glass), .zoneQuad(appearance: .custom)), (.tilingGuide(kind: .dropZone), .tilingGuide(kind: .dwindleSplit))
+        (HUDShaderPass.windowProxy(mode: .order), HUDShaderPass.windowProxy(mode: .camera)), (.windowProxy(mode: .edgePeek), .windowProxy(mode: .edgePeek, textured: false)), (.zoneQuad, .zoneField)
     ]) func cacheDistinguishesShaderVariants(first: HUDShaderPass, second: HUDShaderPass) async throws {
         let device = try MetalDevice.current
         let registry = HUDPipelineRegistry.shared
@@ -76,18 +75,17 @@ extension HUDPipelineRegistry.Entry {
     @Test func equivalentFunctionConstantsReuseTheSamePipeline() async throws {
         let device = try MetalDevice.current
         let library = try PipelineLibrary(device: device, library: try PipelineLibrary.loadEffectsLibrary(device: device, bundle: .module))
-        let shader = HUDShaderPass.focusBorder(style: .rotatingGradient, glowEnabled: false)
-        func pipeline(_ constants: FunctionConstants?) async throws -> any MTLRenderPipelineState {
+        func pipeline(_ shader: HUDShaderPass, _ constants: FunctionConstants?) async throws -> any MTLRenderPipelineState {
             try await library.renderPipeline(
                 vertexFunction: shader.entryPoints.vertex, fragmentFunction: shader.entryPoints.fragment, colorPixelFormats: [.rgba8Unorm], blendModes: [.premultipliedAlpha],
                 functionConstants: constants)
         }
-        let ordered = try await pipeline(shader.functionConstants)
-        let reversed = try await pipeline(FunctionConstants([1: .bool(false), 0: .uint32(FocusBorderStyle.rotatingGradient.shaderValue.rawValue)]))
-        let unspecified = try await pipeline(nil)
-        let empty = try await pipeline(FunctionConstants())
+        let proxy = HUDShaderPass.windowProxy(mode: .genie, textured: false)
+        let ordered = try await pipeline(proxy, proxy.functionConstants)
+        let reversed = try await pipeline(proxy, FunctionConstants([1: .bool(false), 0: .uint32(ShaderWindowProxyMode.genie.rawValue)]))
+        let unspecified = try await pipeline(.radialMenu, nil)
+        let empty = try await pipeline(.radialMenu, FunctionConstants())
         #expect(ordered === reversed)
         #expect(unspecified === empty)
-        #expect(ordered !== unspecified)
     }
 }

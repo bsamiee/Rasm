@@ -22,10 +22,10 @@
 
 [[kernel]] void film_gate(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> picture [[texture(1)]], constant Film_gate& gate [[buffer(0)]]) {
     constexpr metal::sampler linear(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
-    constexpr uint taps = 16U;
+    constexpr uint most = 16U;
     const uint2 at = grid_position();
     const uint field = seeded(gate.seed);
-    const auto wander = [&](const uint axis) { return 3.0F * gradient_noise(Noise_point(gate.phase), branch(field, axis)); };
+    const auto wander = [&](const uint axis) { return 3.0F * gradient_noise(gate.phase, branch(field, axis)); };
     const float lifted = gate.breathing * wander(2U);
     const float pixel = gate.format.pixel;
     const float2 middle = 0.5F * float2(gate.frame);
@@ -33,7 +33,8 @@
     const float2 shift = float2(gate.weave) * float2(wander(0U), wander(1U)) + float2(0.0F, gate.jump * normal_draws(int4(int(gate.index), 0, 0, 0), field).x);
     const float2 place = shading::sample_position(at) + (center * (lifted / gate.focal_length) - shift) / pixel;
     const float radius = 0.5F * metal::abs(lifted) * gate.defocus / pixel;
-    const float4 seen = fold(Steps<taps>(), float4(0.0F), [&](const uint tap, const float4 sum) {
+    const uint taps = radius > 0.0F ? most : 1U;
+    const float4 seen = fold(Steps<most>(taps), float4(0.0F), [&](const uint tap, const float4 sum) {
         return sum + picture.sample(linear, place + radius * metal::sqrt((float(tap) + 0.5F) / float(taps)) * bearing(math_golden_angle * float(tap)));
     }) / float(taps);
     const float2 beyond = metal::abs(center) - middle * gate.opening + gate.corner;
