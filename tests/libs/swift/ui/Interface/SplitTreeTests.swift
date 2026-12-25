@@ -30,7 +30,7 @@ struct SplitTreeTests {
                 let (tree, panes) = codes.enumerated().reduce((SplitTree(pane: 0), [0])) { state, step in
                     let (tree, panes) = state
                     let place = step.element / 4 % panes.count
-                    let placement = SplitPlacement.allCases[step.element % 4]
+                    let placement = Edge.allCases[step.element % 4]
                     let position = [.trailing, .bottom].contains(placement) ? place + 1 : place
                     return step.element < 300 || panes.count == 1
                         ? (
