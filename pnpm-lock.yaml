@@ -3113,6 +3113,12 @@ importers:
 
   libs/typescript/web/motion:
     dependencies:
+      '@rasm/format':
+        specifier: workspace:*
+        version: link:../../data/format
+      '@rasm/web-interaction':
+        specifier: workspace:*
+        version: link:../interaction
       motion-dom:
         specifier: 'catalog:'
         version: 15.0.3
