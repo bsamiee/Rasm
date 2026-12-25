@@ -40,7 +40,7 @@
 
         &::before { flex: none; content: ''; }
 
-        &[data-outcome='waiting']::before { inline-size: 1em; aspect-ratio: 1; border: 0.125em solid color-mix(in oklab, currentcolor 25%, transparent); border-block-start-color: currentcolor; border-radius: 50%; animation: outcome-turn calc(var(--motion-cycle) / 4) linear infinite; }
+        &[data-outcome='waiting']::before { inline-size: 1em; aspect-ratio: 1; border: 0.125em solid color-mix(in oklab, currentcolor 25%, transparent); border-block-start-color: currentcolor; border-radius: 50%; animation: outcome-turn calc(var(--motion-cycle, 4s) / 4) linear infinite var(--motion-ambient, running); }
 
         &[data-outcome='success']::before { inline-size: 0.35em; block-size: 0.7em; border: solid; border-width: 0 0.125em 0.125em 0; rotate: 45deg; }
 
