@@ -447,6 +447,31 @@ private struct GrownColor: BitwiseCopyable {
         expectNoDifference(PipelineArchives(of: .rendering, in: folder).load { url in try? device.makeArchive(url: url) }.count, 2)
     }
 
+    @Test(.gpu("ray tracing", isMet: { $0.supportsRaytracing })) func buildsAndRefitsAStructureInOneSubmissionAndCompactsIt() async throws {
+        let device = try GPU.current.device
+        let renderer = try Renderer(device: device)
+        let corners: [SIMD3<Float>] = [SIMD3(0, 0, 0), SIMD3(1, 0, 0), SIMD3(0, 1, 0)]
+        let points = try device.buffer(copying: corners.span)
+        let triangle = MTL4AccelerationStructureTriangleGeometryDescriptor()
+        triangle.vertexBuffer = MTL4BufferRange(bufferAddress: points.gpuAddress, length: UInt64(points.length))
+        triangle.vertexStride = MemoryLayout<SIMD3<Float>>.stride
+        triangle.vertexFormat = .float3
+        triangle.triangleCount = 1
+        let descriptor = MTL4PrimitiveAccelerationStructureDescriptor()
+        descriptor.geometryDescriptors = [triangle]
+        descriptor.usage = .refit
+        var built: (any MTLAccelerationStructure)?
+        let submission = try await renderer.offscreen.submit { graph throws(RenderingError) in
+            let structure = try graph.build(descriptor, reading: [points])
+            try graph.refit(structure, to: descriptor, reading: [points])
+            built = structure
+        }
+        _ = try await submission.completion()
+        let structure = try #require(built)
+        let compact = try await renderer.compacted(structure)
+        #expect((1...structure.size).contains(compact.size))
+    }
+
     @Test func refusesTheSubmissionOfAnotherRing() async throws {
         let device = try GPU.current.device
         let (ring, other) = (try FrameRing(device: device), try FrameRing(device: device))

@@ -349,40 +349,6 @@ public final class Renderer: Sendable {
         return try await run(program, bundle: bundle)
     }
 
-    public func buildAccelerationStructure(
-        _ descriptor: sending MTL4AccelerationStructureDescriptor, reading resources: [any MTLResource], after producers: [GPUSubmission] = [], waitingFor: [QueueEventWait] = []
-    ) async throws(RenderingError) -> any MTLAccelerationStructure {
-        let label = "Acceleration structure build"
-        let sizes: MTLAccelerationStructureSizes
-        switch (device.supportsRaytracing, resources.allSatisfy { $0.device === device }) {
-        case (false, _): throw .unmet(.rayTracing)
-        case (true, false): throw .unmet(.sameDevice)
-        case (true, true): sizes = device.accelerationStructureSizes(descriptor: descriptor)
-        }
-        let structure: any MTLAccelerationStructure =
-            switch sizes.accelerationStructureSize {
-            case ...0: throw .unmet(.parameters)
-            default:
-                switch device.makeAccelerationStructure(size: sizes.accelerationStructureSize) {
-                case let structure?: structure
-                case nil: throw .unavailable(.accelerationStructure)
-                }
-            }
-        let scratch = try device.buffer(of: UInt8.self, count: max(sizes.buildScratchBufferSize, 1))
-        let uses =
-            resources.map { PassResourceUsage(resource: $0, access: .read(stages: .accelerationStructure)) } + [
-                PassResourceUsage(resource: structure, access: .write(stages: .accelerationStructure)), PassResourceUsage(resource: scratch, access: .write(stages: .accelerationStructure))
-            ]
-        let ticket = try await offscreen.submit(label: label, after: producers, waitingFor: waitingFor) { graph throws(RenderingError) in
-            try graph.computePass(label: label, usages: uses) { scope in
-                scope.encoder.build(
-                    destinationAccelerationStructure: structure, descriptor: descriptor, scratchBuffer: MTL4BufferRange(bufferAddress: scratch.gpuAddress, length: UInt64(scratch.length)))
-            }
-        }
-        _ = try await ticket.completion()
-        return structure
-    }
-
     public func submit(
         _ passes: [Pass], on ring: FrameRing? = nil, bundle: ShaderBundle? = nil, drawable: (any CAMetalDrawable)? = nil, presentation: DrawablePresentation = .immediate, label: String? = nil,
         after producers: [GPUSubmission] = [], waitingFor: [QueueEventWait] = [], signaling: [QueueEventSignal] = [], measurePasses: Bool = false
