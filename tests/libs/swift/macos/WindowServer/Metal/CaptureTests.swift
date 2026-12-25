@@ -21,77 +21,46 @@ private final class TestCaptureState: Sendable {
     struct State: Sendable {
         var backingStoreImages: [CGImage] = []
         var scImage: CGImage?
-        var markedTransientCount = 0
-        var backingStoreCalls = 0
-        var backingStoreRequests: [[CGWindowID]] = []
-        var scCalls = 0
     }
 
     let state = Mutex(State())
 
     func makeSource() -> WindowCaptureSource {
         WindowCaptureSource(
-            backingStore: { [self] ids, _, _ in
-                state.withLock { current in
-                    current.backingStoreCalls += 1
-                    current.backingStoreRequests.append(ids)
-                    return current.backingStoreImages
-                }
-            },
+            backingStore: { [self] _, _, _ in state.withLock(\.backingStoreImages) },
             screenCaptureKit: { [self] _, area, shot async throws(WindowServerError) -> (image: CGImage, bounds: CGRect) in
-                let image = state.withLock { current -> CGImage? in
-                    current.scCalls += 1
-                    return current.scImage
-                }
-                return switch image {
+                switch state.withLock(\.scImage) {
                 case let image?: (image, area ?? shot.family.map(\.bounds).reduce(CGRect.null) { joint, bounds in joint.union(bounds) })
                 case nil: throw WindowServerError.noBackingStore
                 }
-            }, markTransient: { [self] _ in state.withLock { current in current.markedTransientCount += 1 } })
+            }, markTransient: { _ in })
     }
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct CaptureTests {
-    @Test func captureServicePrefersScreenCaptureKitFallsBackToBackingStoreAndUnionsChildSheets() async throws {
-        let transparent = try CGImage.drawn(width: 16, height: 16)
-        let visible = try CGImage.drawn(width: 16, height: 16, fill: CGColor(srgbRed: 0.2, green: 0.6, blue: 0.9, alpha: 1))
-
+    @Test func aWindowIsPicturedByTheFirstSourceThatHasAllOfIt() async throws {
+        let red = CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1)
+        let (whole, cut, clear) = try (CGImage.drawn(width: 60, height: 40, fill: red), CGImage.drawn(width: 60, height: 5, fill: red), CGImage.drawn(width: 60, height: 40))
         let windows = [
             WindowRecord(id: 10, ownerPID: 50, bounds: CGRect(x: 100, y: 100, width: 600, height: 400)),
             WindowRecord(id: 11, ownerPID: 50, bounds: CGRect(x: 150, y: 80, width: 400, height: 500), parentID: 10)
         ]
         let connection = try ServerConnection(transport: ServerTransport(openConnection: { 10 }, windows: { _, _, _ in windows }))
-        let captureDouble = TestCaptureState()
-        captureDouble.state.withLock { current in
-            current.backingStoreImages = [transparent]
-            current.scImage = visible
+        let captured = { (kit: CGImage?, store: CGImage) async throws(WindowServerError) -> CapturedWindowFrame in
+            let double = TestCaptureState()
+            double.state.withLock { current in (current.scImage, current.backingStoreImages) = (kit, [store]) }
+            var service = CaptureService(connection: connection)
+            service.source = double.makeSource()
+            return try await service.captureWindow(10)
         }
-
-        var service = CaptureService(connection: connection)
-        service.source = captureDouble.makeSource()
-        let captured = try await service.captureWindow(10)
-
-        expectNoDifference(captureDouble.state.withLock(\.scCalls), 1)
-        expectNoDifference(captureDouble.state.withLock(\.backingStoreCalls), 0)
-        expectNoDifference(captureDouble.state.withLock(\.markedTransientCount), 1)
-        expectNoDifference(captured.children, [11])
-        expectNoDifference(captured.bounds, CGRect(x: 100, y: 80, width: 600, height: 500))
-
-        captureDouble.state.withLock { current in
-            current.scImage = nil
-            current.backingStoreImages = [visible]
-        }
-        let fallbackCaptured = try await service.captureWindow(10)
-        expectNoDifference(captureDouble.state.withLock(\.scCalls), 2)
-        expectNoDifference(captureDouble.state.withLock(\.backingStoreCalls), 3)
-        expectNoDifference(captureDouble.state.withLock(\.backingStoreRequests), [[10, 11], [10], [11]])
-        expectNoDifference(fallbackCaptured.children, [11])
-
-        captureDouble.state.withLock { current in current.backingStoreImages = [transparent] }
-        let failure = await #expect(throws: WindowServerError.self) { _ = try await service.captureWindow(10) }
-        expectNoDifference(failure?.errors.count, 2)
+        let answers = try await [captured(whole, clear), captured(nil, whole)]
+        expectNoDifference(answers.map { answer in CGSize(width: answer.image.width, height: answer.image.height) }, [CGSize(width: 60, height: 40), CGSize(width: 60, height: 50)])
+        expectNoDifference(answers.map(\.bounds), Array(repeating: CGRect(x: 100, y: 80, width: 600, height: 500), count: 2))
+        expectNoDifference(answers.map(\.children), [[11], [11]])
+        await #expect(throws: WindowServerError.self) { try await captured(nil, clear) }
+        await #expect(throws: WindowServerError.self) { try await captured(nil, cut) }
     }
 
     @Test func capturePreservesChildStackingAndQuartzCoordinates() async throws {

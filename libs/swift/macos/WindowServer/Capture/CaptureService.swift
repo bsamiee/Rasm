@@ -391,7 +391,12 @@ package struct WindowCaptureSource: Sendable {
             default: throw .noBackingStore
             }
         let rootFrame = family.first?.bounds ?? bounds
-        let backingScale = rootFrame.width > 0 ? CGFloat(root.width) / rootFrame.width : 1
+        let density = (across: CGFloat(root.width) / max(1, rootFrame.width), down: CGFloat(root.height) / max(1, rootFrame.height))
+        let backingScale =
+            switch abs(density.across - density.down) <= max(density.across, density.down) * 0.08 {
+            case true: density.across
+            case false: throw WindowServerError.noBackingStore
+            }
         let fitted =
             switch fittedPixelSize(for: viewport, at: shot.scale ?? backingScale, longestSide: shot.longestSide) {
             case let size?: size
