@@ -5,6 +5,7 @@ internal import Concurrency
 internal import CoreHID
 internal import CustomDump
 internal import Darwin
+internal import Files
 internal import Foundation
 internal import Keyboard
 internal import System
@@ -188,18 +189,21 @@ private func bindings(_ links: BindingLink<KeyChord>...) -> BindingStore<KeyChor
 
     @Test(.temporaryFolder, .timeLimit(.minutes(1)), arguments: [false, true]) func aKilledProcessStartsItsRecoveryUnlessItGaveEverythingBack(gaveBack: Bool) async throws {
         let folder = try TemporaryFolder.current.url.path(percentEncoded: false)
+        _ = try fileCall { unsafe FilePath(folder).appending("recovered").withPlatformString { path in unsafe mkfifo(path, S_IRUSR | S_IWUSR) } }
+        let reading = OwnedFileDescriptor(try FileDescriptor.open(folder + "/recovered", .readWrite))
         await #expect(processExitsWith: .signal(SIGKILL)) { [folder = folder as String, gaveBack] in
             try await MainActor.run {
                 let registrar = HotkeyRegistrar(
-                    broadcast: Broadcast(), client: TestHotKeyState().makeClient(), journal: FilePath(folder).appending("overrides.json"), recovery: ("/usr/bin/touch", [folder + "/recovered"]))
+                    broadcast: Broadcast(), client: TestHotKeyState().makeClient(), journal: FilePath(folder).appending("overrides.json"),
+                    recovery: ("/bin/sh", ["-c", #"echo ran > "$0""#, folder + "/recovered"]))
                 try registrar.remap(.default)
                 _ = gaveBack ? registrar.unregisterAll() : nil
                 withExtendedLifetime(registrar) { _ = kill(getpid(), SIGKILL) }
             }
         }
-        let recovered = { FileManager.default.fileExists(atPath: folder + "/recovered") }
-        for _ in 0..<(gaveBack ? 50 : 500) where !recovered() { try await Task.sleep(for: .milliseconds(20)) }
-        expectNoDifference(recovered(), !gaveBack)
+        let chunks = reading.descriptor.chunks()
+        let written = await Task.withDeadline(in: .seconds(gaveBack ? 1 : 10)) { await chunks.results().first { _ in true } }
+        expectNoDifference(written != nil, !gaveBack)
     }
 
     @Test(.temporaryFolder) func aStartAfterACrashTurnsSystemShortcutsOnThatWereOn() throws {

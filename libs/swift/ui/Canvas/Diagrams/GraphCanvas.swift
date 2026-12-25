@@ -366,12 +366,12 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
 
     @discardableResult private func edit(_ name: LocalizedStringResource, _ change: (inout GraphModel<NodeID, PortID, EdgeID, PortKind>) -> Bool) -> Bool {
         var next = model
-        switch change(&next) {
-        case true:
-            commit(next, as: name)
-            return true
-        case false: return false
+        let isChanged = change(&next)
+        switch isChanged {
+        case true: commit(next, as: name)
+        case false: ()
         }
+        return isChanged
     }
 
     private func commit(_ next: GraphModel<NodeID, PortID, EdgeID, PortKind>, as name: LocalizedStringResource) {

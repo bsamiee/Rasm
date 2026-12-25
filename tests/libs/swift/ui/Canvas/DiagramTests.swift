@@ -2,6 +2,7 @@ internal import CoreGraphics
 internal import CustomDump
 internal import Foundation
 internal import SwiftUI
+internal import TestSupport
 internal import Testing
 
 @testable internal import Canvas
@@ -118,7 +119,7 @@ struct DiagramTests {
     @Test func aCancelledRoutingPassKeepsWhatItFoundAndNoFalseFailure() async {
         func request(to x: CGFloat) -> GraphRouteRequest { GraphRouteRequest(start: .zero, end: CGPoint(x: x, y: 90), style: .obstacleAware()) }
         let cancelled = Task {
-            try? await Task.sleep(for: .seconds(60))
+            _ = try? await Task.waitForCancellation()
             var cache = GraphRouteCache<Int>()
             _ = cache.resolve(edgeID: 0, request: GraphRouteRequest(start: .zero, end: CGPoint(x: 200, y: 90), style: .obstacleAware()))
             return cache.count

@@ -322,9 +322,12 @@ struct SystemOverrides: Codable, Hashable, Sendable {
             }
         }
         try record(\.keyMappings, as: restored + kept)
-        do throws(WindowControlError) { try changes.isEmpty ? () : WindowControlError.catching { try client.replaceKeyMappings(Dictionary(uniqueKeysWithValues: changes)) } } catch {
-            throw error.adding([WindowControlError.failure { () throws(WindowControlError) in try record(\.keyMappings, as: owned) }])
-        }
+        do throws(WindowControlError) {
+            switch changes.isEmpty {
+            case true: ()
+            case false: try WindowControlError.catching { try client.replaceKeyMappings(Dictionary(uniqueKeysWithValues: changes)) }
+            }
+        } catch { throw error.adding([WindowControlError.failure { () throws(WindowControlError) in try record(\.keyMappings, as: owned) }]) }
         try record(\.keyMappings, as: kept)
         hyperKey = desired
     }
@@ -398,11 +401,7 @@ struct SystemOverrides: Codable, Hashable, Sendable {
         do throws(Errno) {
             switch (overrides == SystemOverrides(boot: boot), next == SystemOverrides(boot: boot)) {
             case (true, false): exitCommand = try recovery.map { command throws(Errno) in try ExitCommand(command.executable, arguments: command.arguments) }
-            case (false, true):
-                switch exitCommand.take() {
-                case let armed?: try armed.cancel()
-                case nil: ()
-                }
+            case (false, true): try exitCommand.take()?.cancel()
             case (true, true), (false, false): ()
             }
         } catch { logger.error("The recovery of system keys after a crash waits for the next start: \(error)") }

@@ -103,8 +103,9 @@ let packageOf = Dictionary(uniqueKeysWithValues: catalog.flatMap { dependency, p
 struct Suite: ExpressibleByArrayLiteral {
     let dependencies: [String]
     let metal: [String]?
+    let resources: [Resource]
 
-    init(_ dependencies: [String], metal: [String]? = nil) { (self.dependencies, self.metal) = (dependencies, metal) }
+    init(_ dependencies: [String], metal: [String]? = nil, resources: [Resource] = []) { (self.dependencies, self.metal, self.resources) = (dependencies, metal, resources) }
 
     init(arrayLiteral elements: String...) { self.init(elements) }
 }
@@ -132,13 +133,13 @@ func library(
 
 func suites(of subject: Target, at folder: String? = nil, _ suite: Suite) -> [Target] {
     let path = folder ?? subject.path.map { "tests/\($0)" }
-    func target(_ name: String, at path: String?, _ dependencies: [String], exclude: [String] = [], linker: [LinkerSetting] = []) -> Target {
+    func target(_ name: String, at path: String?, _ dependencies: [String], exclude: [String] = [], resources: [Resource] = [], linker: [LinkerSetting] = []) -> Target {
         .testTarget(
-            name: name, dependencies: ([subject.name] + suiteDependencies + dependencies).map(dependency), path: path, exclude: exclude, swiftSettings: suiteSwiftSettings,
+            name: name, dependencies: ([subject.name] + suiteDependencies + dependencies).map(dependency), path: path, exclude: exclude, resources: resources, swiftSettings: suiteSwiftSettings,
             linkerSettings: linkerSettings + linker)
     }
     let metal = suite.metal.map { target("\(subject.name)MetalTests", at: path.map { "\($0)/Metal" }, $0, linker: [.linkedFramework("Metal")]) }
-    return [target("\(subject.name)Tests", at: path, suite.dependencies, exclude: metal.map { _ in ["Metal"] } ?? [])] + [metal].compactMap(\.self)
+    return [target("\(subject.name)Tests", at: path, suite.dependencies, exclude: metal.map { _ in ["Metal"] } ?? [], resources: suite.resources)] + [metal].compactMap(\.self)
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -203,10 +204,11 @@ let exported: [(target: Target, suite: Suite?)] = [
                 "WindowServer", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "ConcurrencyExtras", "DequeModule", "IdentifiedCollections", "Logging", "MemberwiseInit",
                 "OrderedCollections", "ServiceLifecycle", "Subprocess", "Tagged", "VisionRecognition"
             ]),
-        [
-            "Applications", "Concurrency", "Desktop", "Encoding", "Files", "Host", "Hosting", "JSONRPC", "Keyboard", "Processes", "Search", "WindowServer", "AsyncAlgorithms", "CasePathsCore",
-            "Clocks", "OrderedCollections", "PropertyBased", "Subprocess", "Tagged"
-        ]
+        Suite(
+            [
+                "Applications", "Concurrency", "Desktop", "Encoding", "Files", "Host", "Hosting", "JSONRPC", "Keyboard", "Processes", "Search", "WindowServer", "AsyncAlgorithms", "CasePathsCore",
+                "Clocks", "OrderedCollections", "PropertyBased", "Subprocess", "Tagged"
+            ], resources: [.copy("server-messages.json")])
     ),
     (
         library(
@@ -239,7 +241,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             ], exclude: ["Metal"], swift: resourceSwiftSettings, plugins: ["MetalShaderPlugin"]),
         Suite(
             [
-                "Concurrency", "Desktop", "Effects", "Encoding", "Interface", "JSONRPC", "Keyboard", "OverlayLayout", "Pointer", "Rendering", "Trackpad", "WindowServer", "AsyncAlgorithms",
+                "Concurrency", "Desktop", "Effects", "Encoding", "Files", "Interface", "JSONRPC", "Keyboard", "OverlayLayout", "Pointer", "Rendering", "Trackpad", "WindowServer", "AsyncAlgorithms",
                 "CasePaths", "CasePathsCore", "IdentifiedCollections", "OrderedCollections", "PropertyBased", "Tagged"
             ], metal: ["Color", "Desktop", "Effects", "OverlayLayout", "Rendering", "AsyncAlgorithms"])
     ),

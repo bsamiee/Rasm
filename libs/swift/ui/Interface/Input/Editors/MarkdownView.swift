@@ -15,7 +15,7 @@ struct MarkdownNode: Identifiable, Sendable {
         case text(Int)
     }
 
-    private nonisolated(unsafe) static let lineBreak = /<[bB][rR]\s*\/?>/
+    private nonisolated(unsafe) static let lineBreak = #/(?i)<br\s*/?>/#
 
     let id: ID
     let kind: PresentationIntent.Kind?

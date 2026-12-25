@@ -225,14 +225,14 @@ public actor WindowController: Service {
                 await self.followAccessibility()
                 return nil
             }
-            switch socket.enabled ? stateDirectory : nil {
-            case let directory?:
+            switch (socket.enabled, stateDirectory) {
+            case (true, let directory?):
                 group.addTask { [logger] in
                     await WindowControlError.failure { () async throws(WindowControlError) in
                         try await self.serve(at: directory.appending("window-control.sock"), socket, onDrop: { [logger] error in logger.warning("\(error)") })
                     }
                 }
-            case nil: ()
+            case (false, _), (_, nil): ()
             }
             let first = await group.next()
             group.cancelAll()

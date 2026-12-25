@@ -66,10 +66,7 @@ private func assertDecodedRequest(_ method: String, _ request: AutomationRequest
 private struct Named: Decodable { let method: String }
 
 private struct RecordedMessages: Decodable {
-    static let recorded = Result {
-        let workspace = sequence(first: URL(filePath: #filePath)) { folder in folder.deletingLastPathComponent() }.dropFirst(6).first { _ in true }
-        return try JSONDecoder().decode(Self.self, from: Data(contentsOf: try #require(workspace).appending(path: "tests/libs/typescript/macos/automation/server-messages.json")))
-    }
+    static let recorded = Result { try JSONDecoder().decode(Self.self, from: Data(contentsOf: try #require(Bundle.module.url(forResource: "server-messages", withExtension: "json")))) }
 
     let requests: [[String: JSONValue]]
     let failures: [JSONValue]

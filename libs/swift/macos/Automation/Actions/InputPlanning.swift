@@ -80,9 +80,9 @@ extension ActionStep.PressSurface {
                 let bars = children.compactMap { child in shapes[child]?.role == .toolbar ? shapes[child]?.frame : nil }
                 let surface = Self(point: point, window: frame, titled: titled, parts: parts, bars: bars, resizable: resizable, responsive: false)
                 let responsive: Bool =
-                    switch surface.isOnBar ? hit : nil {
-                    case nil: false
-                    case let hit?:
+                    switch (surface.isOnBar, hit) {
+                    case (false, _), (_, nil): false
+                    case (true, let hit?):
                         try await accessibility.ask(hit) { hit throws(AutomationError) in
                             try ActionStep.nearest(along: hit.parentChain) { ancestor throws(AutomationError) -> Bool? in
                                 switch (ancestor == window, (shapes[ancestor]?.role ?? ancestor.role).map(Self.stops.contains) == true) {
