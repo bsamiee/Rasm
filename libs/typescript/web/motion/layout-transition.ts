@@ -101,20 +101,21 @@ const resize = (from: Place, to: Place, { size, soft, isRightToLeft, precision, 
 
 const stream = attach<typeof Args.Type, never>(
     Effect.fnUntraced(function* ({ node, latest }) {
-        const before = MutableRef.make<ReturnType<typeof measure>>(new Map());
+        const before = MutableRef.make<{ readonly places: ReturnType<typeof measure>; readonly canTravel: boolean }>({ places: new Map(), canTravel: false });
         const settle = () => {
             const { transition = 'spatial', size = 'instant', soft = 0, selector, when = '*', pin: pins = false, arc } = latest();
-            const held = MutableRef.get(before);
+            const { places, canTravel } = MutableRef.get(before);
             const isRightToLeft = node.matches(':dir(rtl)');
             const edge = isRightToLeft ? 'right' : 'left';
             const precision = 0.5 / (node.ownerDocument.defaultView?.devicePixelRatio ?? 1);
             const timing = MotionToken.timing(node, transition);
             node.querySelectorAll<HTMLElement>('[data-layout-pinned]:not([data-ending-style])').forEach(unpin);
-            held.values()
+            places
+                .values()
                 .filter(({ element }) => element.isConnected && element.matches(`${pins ? '' : '[data-collapse]'}[data-ending-style]:not([data-layout-pinned])`))
                 .forEach((place) => pin(node, place));
-            const after = node.matches(when) && MotionToken.hasTravel(node) ? [...measure(node, selector)] : [];
-            const starts = (id: string | HTMLElement, to: Place) => held.get(id) ?? (to.element.matches('[data-collapse]:is([data-starting-style], [data-presence="added"])') ? { ...to, shown: 0 } : undefined);
+            const after = canTravel && node.matches(when) && MotionToken.hasTravel(node) ? [...measure(node, selector)] : [];
+            const starts = (id: string | HTMLElement, to: Place) => places.get(id) ?? (to.element.matches('[data-collapse]:is([data-starting-style], [data-presence="added"])') ? { ...to, shown: 0 } : undefined);
             const moves = new Map<Element, { readonly from: Place; readonly to: Place; readonly x: number; readonly y: number }>(after.flatMap(([id, to]) => Array.fromNullishOr(starts(id, to)).map((from) => [to.element, { from, to, x: from[edge] - to[edge], y: from.top - to.top }])));
             const carried = (element: Element | null): typeof Pan.Point.Type => (element === null || element === node ? { x: 0, y: 0 } : (moves.get(element) ?? carried(element.parentElement)));
             moves.forEach(({ from, to, x, y }, element) => {
@@ -132,7 +133,8 @@ const stream = attach<typeof Args.Type, never>(
         node.toggleAttribute('data-layout-transition', true);
         yield* Renderer.onFlush({
             before: () => {
-                MutableRef.set(before, measure(node, latest().selector));
+                const { selector, when = '*' } = latest();
+                MutableRef.set(before, { places: measure(node, selector), canTravel: node.matches(when) });
             },
             after: settle,
         });

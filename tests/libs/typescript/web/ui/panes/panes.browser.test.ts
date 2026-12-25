@@ -1,6 +1,6 @@
 import 'virtual:@rasm/web-ui/theme.css';
 import '@rasm/web-ui/styles/ui.css';
-import { expect, it } from '@effect/vitest';
+import { assert, expect, it, vi } from '@effect/vitest';
 import { openCase } from '@rasm/testing/web/open-case';
 import { scanAccessibility } from '@rasm/testing/web/scan-accessibility';
 import { Effect } from 'effect';
@@ -145,6 +145,39 @@ it.live(
         yield* press('Previous pane');
         yield* press('Move tab to the next pane');
         yield* reads('Tabs', 'editor: plan, editor 2: detail section');
+    }),
+);
+
+it.live(
+    'lets panes travel after a command, a drop and an undo, and never under a hand on a divider',
+    Effect.fnUntraced(function* () {
+        const { point, reads, within } = yield* openCase(PanesCases.workbench);
+        const animate = yield* Effect.acquireRelease(
+            Effect.sync(() => vi.spyOn(Element.prototype, 'animate')),
+            (spy) => Effect.sync(() => spy.mockRestore()),
+        );
+        const countTravels = Effect.sync(() => {
+            const travels = animate.mock.contexts.filter((element) => element instanceof Element && element.matches('[data-pane], [role=separator]')).length;
+            animate.mockClear();
+            return travels;
+        });
+        const divider = within(page.getByRole('separator', { name: 'Divider between Files and detail' }));
+        yield* point({ ...divider(0, 100), keys: '[MouseLeft>]' }, divider(40, 100), divider(80, 100), { keys: '[/MouseLeft]' });
+        yield* measures('Files', 280);
+        yield* Effect.promise(() => document.body.animate([], 100).finished);
+        assert.strictEqual(yield* countTravels, 0);
+        yield* press('Undo');
+        yield* measures('Files', 200);
+        assert.isAbove(yield* countTravels, 0);
+        yield* press('Hide Files');
+        yield* measures('Files', 0);
+        assert.isAbove(yield* countTravels, 0);
+        yield* Effect.forEach(document.getAnimations(), ({ finished }) => Effect.promise(() => finished), { concurrency: 'unbounded', discard: true });
+        const tab = within(page.getByRole('tab', { name: 'plan' }));
+        const { width } = page.getByRole('tabpanel', { name: 'detail' }).element().getBoundingClientRect();
+        yield* point({ ...tab(10, 10), keys: '[MouseLeft>]' }, tab(width - 60, 100), tab(width - 40, 100), { keys: '[/MouseLeft]' });
+        yield* reads('Tabs', 'editor: section detail, editor 2: plan');
+        assert.isAbove(yield* countTravels, 0);
     }),
 );
 

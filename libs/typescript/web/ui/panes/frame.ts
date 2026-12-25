@@ -1,4 +1,5 @@
 import { Move } from '@rasm/web-interaction/pointer/move';
+import { LayoutTransition } from '@rasm/web-motion/layout-transition';
 import { Clock, Effect, Option, type Record, Schema, Stream } from 'effect';
 import { Command, Component, Mount, Renderer, UiSchema } from 'effect/ui';
 import { Html, HtmlMount } from 'effect/ui/html';
@@ -43,19 +44,23 @@ const treeOf = ({ tree, isUncontrolled }: typeof Props.Type, { localTree }: type
 const arrangeTree = (props: typeof Props.Type, model: typeof Model.Type, tree = treeOf(props, model)) => (model.size === null ? tree.arrange(unmeasured) : tree.arrange({ ...model.size, divider: 1, limits: props.limits }));
 
 const Measure = Mount.makeStream('PanesMeasure', {}, (node: HTMLElement) =>
-    Stream.merge(
-        Stream.map(HtmlMount.size(node), ({ width, height }) => Message.Measured({ width, height, rtl: node.matches(':dir(rtl)') })),
-        Stream.fromEventListener<FocusEvent>(node, 'focusin').pipe(
-            Stream.mapEffect(({ target }) =>
-                Effect.sync(() => {
-                    const element = target instanceof Element ? target : undefined;
-                    const pane = element?.closest('[data-pane]');
-                    pane?.querySelectorAll(`[${lastFocused}]`).forEach((previous) => previous.removeAttribute(lastFocused));
-                    element?.toggleAttribute(lastFocused, pane !== null && pane !== element);
-                }),
+    Stream.mergeAll(
+        [
+            LayoutTransition.stream(node, { size: 'clip', when: ':not([data-resizing], [data-unmeasured])' }),
+            Stream.map(HtmlMount.size(node), ({ width, height }) => Message.Measured({ width, height, rtl: node.matches(':dir(rtl)') })),
+            Stream.fromEventListener<FocusEvent>(node, 'focusin').pipe(
+                Stream.mapEffect(({ target }) =>
+                    Effect.sync(() => {
+                        const element = target instanceof Element ? target : undefined;
+                        const pane = element?.closest('[data-pane]');
+                        pane?.querySelectorAll(`[${lastFocused}]`).forEach((previous) => previous.removeAttribute(lastFocused));
+                        element?.toggleAttribute(lastFocused, pane !== null && pane !== element);
+                    }),
+                ),
+                Stream.drain,
             ),
-            Stream.drain,
-        ),
+        ],
+        { concurrency: 'unbounded' },
     ),
 );
 
@@ -112,7 +117,7 @@ const PanesFrame = Html.component({ name: 'Panes', props: Props, model: Model, m
         return {
             dividers,
             panes: [...frames.keys()],
-            root: p.part('div', (b) => b.attr('data-resizing', model.drag === null ? undefined : '').onMount(Measure({}))),
+            root: p.part('div', (b) => b.attrs({ 'data-resizing': model.drag === null ? undefined : '', 'data-unmeasured': model.size === null ? '' : undefined }).onMount(Measure({}))),
             pane: p.part('section', (b, pane: string) => {
                 const frame = frames.get(pane) ?? { x: 0, y: 0, width: 0, height: 0 };
                 const isHidden = frame.width <= 0 || frame.height <= 0;
