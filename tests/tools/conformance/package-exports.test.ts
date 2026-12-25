@@ -1,5 +1,5 @@
 import { joinPathFragments } from '@nx/devkit';
-import typescriptRule from '@rasm/conformance/typescript/rule';
+import packageExportsRule from '@rasm/conformance/package-exports/rule';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { describe, expect } from 'vitest';
 import { runRule } from '#/run-rule';
@@ -15,10 +15,10 @@ const missingExports = (paths: readonly string[]) => paths.map((path) => ({ sour
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe('typescript', () => {
+describe('package-exports', () => {
     it('reports dangling exports, patterns and directories and accepts conditional, shorthand, and matched pattern exports', async ({ workspace }) => {
         const shorthand = { root: 'libs/shorthand' };
-        const violations = await runRule(workspace, typescriptRule, undefined, {
+        const violations = await runRule(workspace, packageExportsRule, undefined, {
             projects: { library, shorthand },
             files: {
                 [file]: { exports: { './zeta': './zeta.ts', './styles/*': './css/*.css', './icons/*': './icons/*/icon.svg', './private': null, './client': { types: './client.d.ts', default: ['./client.js', './browser.js'] } } },
@@ -36,7 +36,7 @@ describe('typescript', () => {
     });
 
     it('accepts files produced by targets and reports missing files their output globs exclude', async ({ workspace }) => {
-        const violations = await runRule(workspace, typescriptRule, undefined, {
+        const violations = await runRule(workspace, packageExportsRule, undefined, {
             projects: { library: { ...library, targets: { build: { outputs: ['{projectRoot}/dist/**/*.js', '!{projectRoot}/dist/excluded.js'] } } } },
             files: { [file]: { exports: { '.': './dist/nested/entry.js', './chunks/*': './dist/chunks/*.js', './maps/*': './dist/*.map', './excluded': './dist/excluded.js', './types': './dist/client.d.ts' } } },
         });

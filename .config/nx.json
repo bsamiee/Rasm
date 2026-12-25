@@ -90,7 +90,7 @@
         "outputPath": false,
         "rules": [
             { "rule": "./tools/conformance/workspace/rule.ts" },
-            { "rule": "./tools/conformance/typescript/rule.ts" },
+            { "rule": "./tools/conformance/package-exports/rule.ts" },
             { "rule": "./tools/conformance/targets/rule.ts" },
             { "rule": "./tools/conformance/tasks/rule.ts" },
             {

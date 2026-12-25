@@ -15,7 +15,7 @@ const exportTargets = (value: unknown): readonly string[] =>
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const rule = createConformanceRule({
-    name: 'typescript',
+    name: 'package-exports',
     category: 'reliability',
     description: 'Reports package exports pointing to files neither present nor produced by a project target.',
     implementation: ({ tree, projectGraph }) =>

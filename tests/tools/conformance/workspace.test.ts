@@ -54,7 +54,7 @@ describe('workspace', () => {
             projects: { lib: { tags: ['release'] }, app: { release: { version: {} } } },
         });
 
-        const parallel: unknown = expect.stringMatching(/^nx\.json\/parallel /v);
+        const parallel: unknown = expect.stringMatching(/^nx\.json\/parallel .*, found "many"/v);
 
         expect(violations).toStrictEqual([
             { file: 'nx.json', message: parallel },

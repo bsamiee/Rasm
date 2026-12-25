@@ -32,6 +32,7 @@ describe('targets', () => {
                             dependsOn: [
                                 { projects: ['app'], target: 'toString' },
                                 { projects: ['app'], target: 'build' },
+                                'app:biuld',
                             ],
                         }),
                     },
@@ -42,7 +43,14 @@ describe('targets', () => {
         expect(violations).toStrictEqual([
             { sourceProject: 'lib', message: 'lib:test defaultConfiguration "toString" is not defined in configurations' },
             { sourceProject: 'lib', message: 'lib:test dependsOn {"projects":["app"],"target":"toString"} names no target, name an existing one or drop it' },
+            { sourceProject: 'lib', message: 'lib:test dependsOn "app:biuld" names no target, did you mean build?' },
         ]);
+    });
+
+    it('prints the value a schema refuses', async ({ workspace }) => {
+        const refused: unknown = expect.stringMatching(/^project\/targets\/build\/cache .*, found "often"$/v);
+
+        await expect(runRule(workspace, targetsRule, undefined, { projects: { lib: { targets: { build: run({ cache: 'often' }) } } } })).resolves.toStrictEqual([{ sourceProject: 'lib', message: refused }]);
     });
 
     it('accepts absent implicit dependencies in a workspace without their targets', async ({ workspace }) => {
