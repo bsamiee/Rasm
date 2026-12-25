@@ -154,19 +154,48 @@ Each check compiles the files one project owns under each runtime listing them:
 - Files read its value by `inject(key)`, typed `Effect.Success<typeof start>` in `ProvidedContext` of `vitest`, and open a database or bucket each
 - Direct Vitest runs write attachments under `.artifacts/vitest/<config owner>/`. Nx assigns attachments per project
 
+[REGRESSIONS]: Each fault gets one case, red on that fault first, that catches the faults around it as well:
+- Operations that depend on their order run beside a plain model, over steps `it.effect.prop` draws and shrinks to the few that fail
+- Something other than the code under test reads each result (`qpdf`, a browser's layout, a second engine)
+- Steps hold numbers that wrap around what exists (`page % pages.length`), so every drawn order runs
+- Breaks seeded in the code show whether the steps reach it, and a break that stays green names a step the case lacks
+
+```ts
+const Step = Schema.TaggedUnion({ Turn: { page: Schema.Natural }, Save: { mode: Schema.Literals(['Full', 'Incremental']) } });
+
+it.effect.prop(
+    'writes the pages a plain list holds after any edits and saves',
+    { steps: Arbitrary.array(Arbitrary.schema(Step), { maxLength: 8 }) },
+    Effect.fnUntraced(function* ({ steps }) {
+        const document = yield* Document.open(yield* samplePdf({}, {}, {}));
+        yield* Effect.reduce([...steps, Step.cases.Save.make({ mode: 'Full' })], () => [0, 0, 0], (turns, step) =>
+            Step.match(step, {
+                Turn: ({ page }) => Effect.as(Assembly.rotate(document, [page % 3], 90), turns.map((turn, at) => (at === page % 3 ? (turn + 90) % 360 : turn))),
+                Save: Effect.fnUntraced(function* ({ mode }) {
+                    const read = yield* qpdf(yield* Document.save(document, Document.WriteOptions.cases[mode].make({})));
+                    assert.deepStrictEqual([0, 1, 2].map((page) => read('pages', page, 'object', '/Rotate') ?? 0), turns);
+                    return turns;
+                }),
+            }),
+        );
+    }),
+);
+```
+
 [INTERFACES]: `@rasm/testing/web/<name>` holds each helper a case drives a page with, under its name in kebab case:
 - Browser suites run in Chromium, Firefox and WebKit, and a file naming an engine (`<module>.chromium.browser.test.ts`) runs in that one alone
 - WebKit on Linux names itself a Mac in its user agent, so pages expect Meta there while `ControlOrMeta` presses Control
 - Named states of a component sit in `<module>.cases.ts` beside its suites, as `Case.make` of `effect/ui/testing`
 - `openCase(state)` mounts a named state and drives it by pointer, keys, focus and its outputs
-- `DeviceInput` sends touch, dropped files, input methods and keys of other layouts through Chromium's protocol, so its cases sit in a file naming that engine
+- `DeviceInput` sends touch, dropped files, input methods and keys of other layouts to Chromium alone, so its cases sit in a file naming it
 - `emulateMedia` sets color scheme, reduced motion, contrast or forced colors until its scope ends, then gives an outer scope its values back
 - It goes on once the page has heard the change, and fails where an engine keeps its answer
 - `animationsOf(root).seek` pauses what moves under an element at `{ progress: 0.5 }` or `{ elapsed: '120 millis' }`, and fails where nothing moves
 - `animationsOf(root).finish` ends it and returns once the page has its events (`transitionend`)
 - `pixelsOf(element)` reads drawn colors by `at(x, y)`, and refuses an element `page.viewport` cannot hold
 - `countLayouts(work)` answers how many layouts Chromium ran during an effect, so a case holds an animation to none
-- `scanAccessibility(target)` answers WCAG 2.2 AA violations of an element (Vitest) or a locator (Playwright)
+- `scanAccessibility(target)` answers each part of an element or locator that breaks WCAG 2.2 AA or that axe could not decide
+- Cases state an undecided element (`outcome: 'incomplete'`) in their expected value once its pixels or its behavior were looked at
 - Scans end every finite animation first, so a case pauses one that closes what its scan reads
 - `tests/support/typescript/workbench` serves each state under `tests/libs/typescript/web` at `/__workbench/<Component>/<state>`
 - Workbench query parameters become attributes of the page's root element (`?dir=rtl&lang=fa&style=color-scheme:dark`)
