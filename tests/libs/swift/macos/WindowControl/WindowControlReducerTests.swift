@@ -245,7 +245,7 @@ struct WindowControlReducerTests {
 
         _ = state.reduce(.execute(command: .switcher(.open(slot: 1))))
         let session = try #require(state.interactionMode[case: \.switcher]?.id)
-        _ = state.reduce(.switcherInteraction(session: session, action: .query("Term")))
+        _ = state.reduce(.input(.switcher(.acted(.query("Term"), from: .panel(session)))))
         let current = try #require(state.interactionMode[case: \.switcher])
         expectNoDifference(current.items.map(\.id), [.window(2)])
 
@@ -257,7 +257,7 @@ struct WindowControlReducerTests {
         expectNoDifference(refreshed.selectedCandidate?.isMinimized, true)
         expectNoDifference(state.overlays.panel, .switcher(refreshed))
 
-        let commitEffects = state.reduce(.switcherInteraction(session: session, action: .commit))
+        let commitEffects = state.reduce(.input(.switcher(.acted(.commit, from: .panel(session)))))
         expectNoDifference(state.interactionMode, .idle)
         expectNoDifference(state.focusedWindowID, 2)
         expectNoDifference(state.overlays.panel, nil)

@@ -364,11 +364,11 @@ private func notice() throws -> CGEvent { try #require(CGEvent(source: CGEventSo
         }.value
         events.finish()
         expectNoDifference(routed, [true, true])
-        let actions = await Array(stream).compactMap { event in event[case: \.switcherKey] }
+        let actions = await Array(stream).compactMap { event in event[case: \.switcher] }
         #expect(
             actions.contains { action in
                 switch action {
-                case .perform(_, .close): true
+                case .acted(.perform(.close, _), _): true
                 default: false
                 }
             })
@@ -393,9 +393,9 @@ private func notice() throws -> CGEvent { try #require(CGEvent(source: CGEventSo
         double.heldFlags.withLock { flags in flags = [] }
         double.wakes.resolve()
         let (begun, cycled, released) = await (received.next(), received.next(), received.next())
-        expectNoDifference(begun, .switcherKey(.begin(hold: hold, binding: open, direction: .next)))
-        expectNoDifference(cycled, .switcherKey(.cycle(hold: hold, binding: open, direction: .next)))
-        expectNoDifference(released, .switcherKey(.release(hold)))
+        expectNoDifference(begun, .switcher(.began(hold, slot: 1, .next)))
+        expectNoDifference(cycled, .switcher(.acted(.cycle(slot: 1, .next), from: .keys(hold))))
+        expectNoDifference(released, .switcher(.acted(.commit, from: .keys(hold))))
     }
 
     @Test(arguments: [Key.Special.f4, .f17, .f18, .f19, .f20, .missionControl, .spotlight, .dictation, .doNotDisturb]) func aKeyThatCarriesFnByItselfIsNoTrigger(_ key: Key.Special) {

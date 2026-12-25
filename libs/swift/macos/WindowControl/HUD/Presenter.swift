@@ -271,7 +271,7 @@ final class ActiveGlassPanel: GlassVariantPanel {
         case let session? where session != state.id: dismissToast()
         default: ()
         }
-        switcher.onInteractiveDismissRequest = { [send, id = state.id] _ in send(.switcherInteraction(session: id, action: .cancel)) }
+        switcher.onInteractiveDismissRequest = { [send, id = state.id] _ in send(.input(.switcher(.acted(.cancel, from: .panel(id))))) }
         let screen = NSScreen.screens.first { screen in screen.cgDirectDisplayID == state.displayID?.rawValue } ?? NSScreen.main
         let size = SwitcherPanelView.preferredSize(in: screen?.visibleFrame.size ?? .zero, columns: policy.switcherColumns, configuration: settings.switcher)
         switcher.show(at: .screen(displayID: state.displayID?.rawValue), size: size, referenceScreen: screen) {

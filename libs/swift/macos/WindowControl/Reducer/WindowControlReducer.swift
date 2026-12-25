@@ -13,7 +13,7 @@ extension DesktopState {
     mutating func reduce(_ event: DesktopEvent) -> [DesktopEffect] {
         let effects = transition(on: event)
         switch event {
-        case .input, .switcherInteraction, .stripMotionTick, .execute: ()
+        case .input, .stripMotionTick, .execute: ()
         default: refreshSwitcher()
         }
         return effects
@@ -35,7 +35,6 @@ extension DesktopState {
         case .displaysChanged(let displays, let activeDisplayID, let spacesByDisplay, let managed):
             cancelStripSwipe() + updateDisplays(displays, active: activeDisplayID, spaces: spacesByDisplay, managed: managed) + reconcileWorkspacePlacement()
         case .cooperativeResize(let windowID, let proposedFrame): cooperativeResize(windowID, to: proposedFrame)
-        case .switcherInteraction(let session, let action): switcherInteraction(action, in: session)
         case .stripMotionTick(let key, let motion, let elapsed): advanceStripMotion(for: key, expected: motion, elapsed: elapsed)
         case .stripCentered(let key, let columnID): isWorkspaceVisible(key) ? cancelStripSwipe() + centerStripColumn(columnID, in: key) : []
         case .tabSelected(let key, let member): selectTab(member, in: key)
@@ -109,7 +108,7 @@ extension DesktopState {
         case (.hotKey(let id, let shortcut, .cancelled), .switcher(let current)): current.input.hold?.bindingID == id && current.input.hold?.shortcut == shortcut ? cancelSwitcher() : []
         case (.hotKey, _), (.hotKeyAvailabilityChanged, _), (.eventTapCutOff, _), (.eventTapRestored, _): []
         case (.keyChord(let shortcut), _): bindings.link(matching: shortcut).map { link in executeKey(link) } ?? []
-        case (.switcherKey(let event), _): switcherKey(event)
+        case (.switcher(let event), _): steerSwitcher(event)
         case (.modifierTrigger(let trigger), _): steerRadial(trigger.phase, at: trigger.cursorLocation, movement: nil, modifiers: trigger.activeModifiers)
         case (.radialCycleAdvance, _): advanceRadial()
         case (.mouseTrigger(let mouse), _): steerRadial(mouse.phase, at: mouse.location, movement: mouse.delta, modifiers: mouse.modifiers)

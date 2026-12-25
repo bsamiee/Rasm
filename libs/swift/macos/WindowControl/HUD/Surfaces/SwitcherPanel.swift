@@ -286,10 +286,10 @@ struct SwitcherPanelView: View {
 
     // --- [INTERACTION]
 
-    private func dispatch(_ action: SwitcherInteraction) { send(.switcherInteraction(session: state.id, action: action)) }
+    private func dispatch(_ action: SwitcherEvent.Action) { send(.input(.switcher(.acted(action, from: .panel(state.id))))) }
 
     private func handleNavigation(_ press: KeyPress) -> KeyPress.Result {
-        let action: SwitcherInteraction? =
+        let action: SwitcherEvent.Action? =
             switch (press.heldModifiers.isEmpty, press.key) {
             case (true, .leftArrow): .navigate(layoutDirection == .leftToRight ? .left : .right)
             case (true, .rightArrow): .navigate(layoutDirection == .leftToRight ? .right : .left)
@@ -387,7 +387,7 @@ private struct SwitcherTile: View {
         let shape = theme.surfaceShape(.card)
         let imageShape = theme.surfaceShape(.control)
         Button {
-            send(.switcherInteraction(session: session, action: .activate(candidate.target)))
+            send(.input(.switcher(.acted(.activate(candidate.target), from: .panel(session)))))
         } label: {
             VStack(alignment: .leading, spacing: theme.spacing.xs) {
                 imageShape.fill(theme.colors.surface).overlay { SwitcherPicture(candidate: candidate, outcome: picture.outcome, quality: .tile) }.frame(
@@ -463,7 +463,7 @@ private struct SwitcherActions: View {
         ForEach(candidate.windowActions, id: \.self) { action in
             let (title, shortcut, role) = action.presentation
             Button(role: role) {
-                send(.switcherInteraction(session: session, action: .perform(action, on: candidate.target)))
+                send(.input(.switcher(.acted(.perform(action, on: candidate.target), from: .panel(session)))))
             } label: {
                 HStack(spacing: theme.spacing.xxs) {
                     Text(title)

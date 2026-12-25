@@ -5,6 +5,12 @@ internal import Tagged
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension SwitcherState {
+    fileprivate func showing(_ profile: SwitcherProfile, in desktop: DesktopState) -> Self {
+        profile == self.profile ? self : Self(profile, query: query, input: input, displayID: displayID, in: desktop, previous: self)
+    }
+}
+
 extension DesktopState {
 
     // --- [SESSION]
@@ -49,56 +55,36 @@ extension DesktopState {
 
     // --- [INPUT]
 
-    mutating func switcherKey(_ event: SwitcherKeyEvent) -> [DesktopEffect] {
+    mutating func steerSwitcher(_ event: SwitcherEvent) -> [DesktopEffect] {
         let current = interactionMode[case: \.switcher]
         return switch event {
-        case .begin(let hold, let link, let direction) where bindings.link(for: link.trigger) == link:
-            switch link.command {
-            case .switcher(.open(let slot)):
-                switcherProfile(slot).map { profile in
-                    pendingActivation = nil
-                    let teardown = current == nil ? exitInteractionMode() : []
-                    let input = nextSwitcherInput(hold: hold)
-                    return teardown + show(SwitcherState(profile, query: "", input: input, displayID: activeDisplayID, in: self, starting: direction))
-                } ?? []
-            default: []
-            }
-        case .cycle(let hold, let link, let direction) where bindings.link(for: link.trigger) == link && current?.input.hold == hold:
-            switch link.command {
-            case .switcher(.open(let slot)):
-                current.map { state in
-                    let profile = switcherProfile(slot) ?? state.profile
-                    let next = profile == state.profile ? state : SwitcherState(profile, query: state.query, input: state.input, displayID: state.displayID, in: self, previous: state)
-                    return show(next.navigating(direction))
-                } ?? []
-            default: []
-            }
-        case .move(let hold, let direction) where current?.input.hold == hold: stepSwitcher(direction)
-        case .perform(let hold, let command) where current?.input.hold == hold: performSwitcherAction(command)
-        case .commit(let hold) where current?.input.hold == hold, .release(let hold) where current?.input.hold == hold: activateSwitcher(current?.selectedCandidate)
-        case .latch(let hold) where current?.input.hold == hold: current.map { state in switcherInteraction(.search, in: state.id) } ?? []
-        case .cancel(let hold) where current?.input.hold == hold: cancelSwitcher()
-        case .begin, .cycle, .move, .perform, .commit, .release, .latch, .cancel: []
+        case .began(let hold, let slot, let direction) where bindings.link(for: hold.shortcut)?.id == hold.bindingID:
+            switcherProfile(slot).map { profile in
+                pendingActivation = nil
+                let teardown = current == nil ? exitInteractionMode() : []
+                let input = nextSwitcherInput(hold: hold)
+                return teardown + show(SwitcherState(profile, query: "", input: input, displayID: activeDisplayID, in: self, starting: direction))
+            } ?? []
+        case .began: []
+        case .acted(let action, let origin): current.flatMap { state in state.input.accepts(origin) ? act(action, in: state) : nil } ?? []
         }
     }
 
-    mutating func switcherInteraction(_ action: SwitcherInteraction, in session: UInt64) -> [DesktopEffect] {
-        switch (interactionMode, action) {
-        case (.switcher(let state), _) where state.id != session: return []
-        case (.switcher(var state), .columns(let columns)):
-            state.columns = columns
-            interactionMode = .switcher(state)
-            return []
-        case (.switcher(let state), .query(let text)): return show(SwitcherState(state.profile, query: text, input: state.input, displayID: state.displayID, in: self, previous: state).searching())
-        case (.switcher(let state), .profile(let slot)):
-            return switcherProfile(slot).map { profile in show(SwitcherState(profile, query: state.query, input: state.input, displayID: state.displayID, in: self, previous: state)) } ?? []
-        case (.switcher(let state), .search): return show(state.searching())
-        case (.switcher, .navigate(let direction)): return stepSwitcher(direction)
-        case (.switcher(let state), .commit): return activateSwitcher(state.selectedCandidate)
-        case (.switcher(let state), .activate(let target)): return state.candidate(target).map { candidate in activateSwitcher(candidate) } ?? []
-        case (.switcher(let state), .perform(let command, let target)): return performSwitcherAction(command, on: state.candidate(target))
-        case (.switcher, .cancel): return cancelSwitcher()
-        case (.idle, _), (.radial, _), (.dragging, _), (.zoneEditing, _), (.capturingWorkspace, _), (.swiping, _): return []
+    private mutating func act(_ action: SwitcherEvent.Action, in state: SwitcherState) -> [DesktopEffect] {
+        switch action {
+        case .columns(let columns):
+            var next = state
+            next.columns = columns
+            return show(next)
+        case .query(let text): return show(SwitcherState(state.profile, query: text, input: state.input, displayID: state.displayID, in: self, previous: state).searching())
+        case .profile(let slot): return show(state.showing(switcherProfile(slot) ?? state.profile, in: self))
+        case .cycle(let slot, let direction): return show(state.showing(switcherProfile(slot) ?? state.profile, in: self).navigating(direction))
+        case .search: return show(state.searching())
+        case .navigate(let direction): return show(state.navigating(direction))
+        case .commit: return activateSwitcher(state.selectedCandidate)
+        case .activate(let target): return state.candidate(target).map { candidate in activateSwitcher(candidate) } ?? []
+        case .perform(let command, let target): return performSwitcherAction(command, on: target.map(state.candidate) ?? state.selectedCandidate)
+        case .cancel: return cancelSwitcher()
         }
     }
 

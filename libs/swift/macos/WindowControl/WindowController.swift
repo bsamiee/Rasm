@@ -1018,8 +1018,7 @@ public actor WindowController: Service {
         case nil: ()
         }
         switch (event, previous.interactionMode[case: \.switcher], failures.first, session) {
-        case (.input(.switcherKey(.commit)), let switcher?, let failure?, let live?), (.input(.switcherKey(.release)), let switcher?, let failure?, let live?),
-            (.switcherInteraction(_, .commit), let switcher?, let failure?, let live?), (.switcherInteraction(_, .activate), let switcher?, let failure?, let live?):
+        case (.input(.switcher(let act)), let switcher?, let failure?, let live?) where act.choosesCandidate:
             await live.presentSwitcherActivationFailure(failure, session: switcher.id, on: switcher.displayID, settings: next.settings)
         default: ()
         }

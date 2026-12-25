@@ -129,10 +129,10 @@ struct WindowHUDSurfacesTests {
         expectNoDifference(try #require(state.interactionMode[case: \.switcher]).items.map(\.id), [.window(2), .window(3), .window(1)])
 
         let session = try #require(state.interactionMode[case: \.switcher]?.id)
-        _ = state.reduce(.switcherInteraction(session: session, action: .query("Build")))
+        _ = state.reduce(.input(.switcher(.acted(.query("Build"), from: .panel(session)))))
         expectNoDifference(try #require(state.interactionMode[case: \.switcher]).items.map(\.id), [.window(2)])
 
-        _ = state.reduce(.switcherInteraction(session: session, action: .query("")))
+        _ = state.reduce(.input(.switcher(.acted(.query(""), from: .panel(session)))))
         _ = state.reduce(.execute(command: .switcher(.move(direction: .next))))
         expectNoDifference(try #require(state.interactionMode[case: \.switcher]).selectedCandidate?.id, .window(3))
 

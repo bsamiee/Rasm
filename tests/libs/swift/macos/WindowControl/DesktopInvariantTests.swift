@@ -75,7 +75,7 @@ private func event(_ code: Int, _ value: Int) -> DesktopEvent {
     case 2: .execute(command: .workspace(.switchTo(slot: .init(rawValue: value % 3 + 1))))
     case 3: .execute(command: .workspace(.moveWindow(workspace: LogicalWorkspaceKey(surface: surface, slot: .init(rawValue: value % 3 + 1)))), target: .window(id: .init(rawValue: CGWindowID(id))))
     case 4: .execute(command: .switcher(.open(slot: value % 3 + 1)))
-    case 5: .switcherInteraction(session: UInt64(value % 4), action: value.isMultiple(of: 2) ? .cancel : .commit)
+    case 5: .input(.switcher(.acted(value.isMultiple(of: 2) ? .cancel : .commit, from: .panel(UInt64(value % 4)))))
     case 6, 7: trigger(phases[value % 5], at: value % 80)
     case 8, 9: drag(phases[value % 5], id, at: value % 90, kind: value.isMultiple(of: 3) ? .resize(edges: [.right]) : .move)
     case 10: .execute(command: .zones(.edit()))

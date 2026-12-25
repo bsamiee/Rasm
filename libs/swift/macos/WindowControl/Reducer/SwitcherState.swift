@@ -121,18 +121,6 @@ enum SwitcherCandidate: Identifiable, Equatable, Sendable {
     }
 }
 
-enum SwitcherInteraction: Hashable, Sendable {
-    case query(String)
-    case columns(Int)
-    case profile(Int)
-    case search
-    case navigate(SwitcherNavigation)
-    case commit
-    case activate(SwitcherCandidate.Target)
-    case perform(SystemWindowCommand, on: SwitcherCandidate.Target)
-    case cancel
-}
-
 private enum GroupKey: Hashable, Sendable {
     case individual(SwitcherCandidate.Target)
     case tab(pid: pid_t, bundleID: String, id: String)
@@ -159,6 +147,13 @@ struct SwitcherState: Equatable, Sendable {
             switch focus {
             case .navigation(let hold): hold
             case .search: nil
+            }
+        }
+
+        func accepts(_ origin: SwitcherEvent.Origin) -> Bool {
+            switch origin {
+            case .panel(let id): id == session
+            case .keys(let held): held == hold
             }
         }
     }

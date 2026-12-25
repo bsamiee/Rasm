@@ -9,15 +9,34 @@ internal import WindowServer
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum SwitcherKeyEvent: Hashable, Sendable {
-    case begin(hold: SwitcherHold, binding: BindingLink<SystemShortcut>, direction: SwitcherNavigation)
-    case cycle(hold: SwitcherHold, binding: BindingLink<SystemShortcut>, direction: SwitcherNavigation)
-    case move(hold: SwitcherHold, direction: SwitcherNavigation)
-    case perform(hold: SwitcherHold, command: SystemWindowCommand)
-    case commit(SwitcherHold)
-    case release(SwitcherHold)
-    case latch(SwitcherHold)
-    case cancel(SwitcherHold)
+enum SwitcherEvent: Hashable, Sendable {
+    enum Origin: Hashable, Sendable {
+        case panel(UInt64)
+        case keys(SwitcherHold)
+    }
+
+    enum Action: Hashable, Sendable {
+        case query(String)
+        case columns(Int)
+        case profile(Int)
+        case search
+        case navigate(SwitcherNavigation)
+        case cycle(slot: Int, SwitcherNavigation)
+        case commit
+        case activate(SwitcherCandidate.Target)
+        case perform(SystemWindowCommand, on: SwitcherCandidate.Target? = nil)
+        case cancel
+    }
+
+    case began(SwitcherHold, slot: Int, SwitcherNavigation)
+    case acted(Action, from: Origin)
+
+    var choosesCandidate: Bool {
+        switch self {
+        case .acted(.commit, _), .acted(.activate, _): true
+        case .began, .acted: false
+        }
+    }
 }
 
 struct SwitcherHold: Hashable, Sendable {
@@ -145,7 +164,7 @@ struct DragConfirmation: Sendable {
     case eventTapCutOff(until: Duration)
     case eventTapRestored
     case hotKey(bindingID: UUID, shortcut: SystemShortcut, phase: GlobalHotKey.Phase)
-    case switcherKey(SwitcherKeyEvent)
+    case switcher(SwitcherEvent)
     case modifierTrigger(ModifierTriggerEvent)
     case mouseTrigger(MouseTriggerEvent)
     case radialCycleAdvance

@@ -503,7 +503,7 @@ struct TapRouterState: Sendable {
 
     // --- [SWITCHER]
 
-    mutating func cancelSwitcher() -> [InputEvent] { switcher.take().map { tracked in [.switcherKey(.cancel(tracked.hold))] } ?? [] }
+    mutating func cancelSwitcher() -> [InputEvent] { switcher.take().map { tracked in [.switcher(.acted(.cancel, from: .keys(tracked.hold)))] } ?? [] }
 
     private mutating func routeSwitcher(_ sample: TapEventSample, acceptsPresses: Bool) -> (events: [InputEvent], consumesKey: Bool) {
         let modifiers: Set<Modifier> =
@@ -528,8 +528,8 @@ struct TapRouterState: Sendable {
         case .flagsChanged where tracksRelease: switcher?.precedingFlags = sample.flags
         default: ()
         }
-        let leading = released.map { hold in [InputEvent.switcherKey(acceptsPresses ? .release(hold) : .latch(hold))] } ?? []
-        let pressed: SwitcherKeyEvent?
+        let leading = released.map { hold in [InputEvent.switcher(.acted(acceptsPresses ? .commit : .search, from: .keys(hold)))] } ?? []
+        let pressed: SwitcherEvent?
         switch sample.kind {
         case .keyDown where acceptsPresses && sample.keyCode != Key.unmappedCode:
             let shortcut = SystemShortcut(keyCode: sample.keyCode, flags: sample.flags, functionHeld: functionHeld)
@@ -537,57 +537,58 @@ struct TapRouterState: Sendable {
         default: pressed = nil
         }
         switch pressed {
-        case .cancel, .commit: switcher?.phase = .detached
+        case .acted(.cancel, _), .acted(.commit, _): switcher?.phase = .detached
         default: ()
         }
-        return (leading + (pressed.map { key in [.switcherKey(key)] } ?? []), pressed != nil)
+        return (leading + (pressed.map { key in [.switcher(key)] } ?? []), pressed != nil)
     }
 
-    private mutating func switcherPress(_ sample: TapEventSample, shortcut: SystemShortcut) -> SwitcherKeyEvent? {
+    private mutating func switcherPress(_ sample: TapEventSample, shortcut: SystemShortcut) -> SwitcherEvent? {
         let (modifiers, bindings) = (shortcut.modifiers, context.desktop.bindings)
         let exact = bindings.link(matching: shortcut)
         let forward = SystemShortcut(keyCode: sample.keyCode, modifiers: modifiers.subtracting([.shift]))
-        let open: BindingLink<SystemShortcut>? = (exact ?? (modifiers.contains(.shift) ? bindings.link(matching: forward) : nil)).flatMap { link in
+        let open: (link: BindingLink<SystemShortcut>, slot: Int)? = (exact ?? (modifiers.contains(.shift) ? bindings.link(matching: forward) : nil)).flatMap { link in
             switch link.command {
-            case .switcher(.open) where !link.trigger.modifiers.isEmpty: link
+            case .switcher(.open(let slot)) where !link.trigger.modifiers.isEmpty: (link, slot)
             default: nil
             }
         }
-        let shiftIsHold = switcher?.hold.modifiers.contains(.shift) ?? (open?.trigger.modifiers == [.shift])
+        let shiftIsHold = switcher?.hold.modifiers.contains(.shift) ?? (open?.link.trigger.modifiers == [.shift])
         let direction: SwitcherNavigation = modifiers.contains(.shift) && !shiftIsHold ? .previous : .next
-        let event: SwitcherKeyEvent?
+        let event: SwitcherEvent?
         switch (switcher, open, sample.isAutoRepeat) {
-        case (nil, let link?, false):
-            let hold = SwitcherHold(bindingID: link.id, shortcut: link.trigger, beganAt: sample.timestamp)
+        case (nil, let open?, false):
+            let hold = SwitcherHold(bindingID: open.link.id, shortcut: open.link.trigger, beganAt: sample.timestamp)
             switcher = SwitcherKeys(hold: hold, phase: .awaiting(previousSession: context.desktop.switcher?.session), precedingFlags: sample.flags)
-            event = .begin(hold: hold, binding: link, direction: direction)
+            event = .began(hold, slot: open.slot, direction)
         case (let active?, _, _) where active.acceptsNavigation:
             let local = SystemShortcut(keyCode: sample.keyCode, modifiers: modifiers.subtracting(active.hold.modifiers))
             let command = exact?.command ?? bindings.link(matching: local)?.command
-            event =
-                open.map { link in .cycle(hold: active.hold, binding: link, direction: direction) }
+            let action =
+                open.map { opened in SwitcherEvent.Action.cycle(slot: opened.slot, direction) }
                 ?? heldSwitcherKey(sample, modifiers: modifiers, hold: active.hold, binding: command, direction: direction)
+            event = action.map { action in .acted(action, from: .keys(active.hold)) }
         case (nil, _, _), (.some, _, _): event = nil
         }
         return event
     }
 
-    private func heldSwitcherKey(_ sample: TapEventSample, modifiers flags: Set<Modifier>, hold: SwitcherHold, binding: WindowCommand?, direction: SwitcherNavigation) -> SwitcherKeyEvent? {
+    private func heldSwitcherKey(_ sample: TapEventSample, modifiers flags: Set<Modifier>, hold: SwitcherHold, binding: WindowCommand?, direction: SwitcherNavigation) -> SwitcherEvent.Action? {
         let actions = context.legends[sample.keyCode].map { key in SystemWindowCommand.allCases.filter { action in action.switcherShortcut.key == key } } ?? []
         let action = actions.first { command in command.switcherShortcut.modifiers == flags } ?? actions.first { command in command.switcherShortcut.modifiers.union(hold.modifiers) == flags }
         return switch (binding, sample.keyCode) {
-        case (.switcher(.move(let step)), _): .move(hold: hold, direction: step)
-        case (.switcher(.perform(let command)), _): sample.isAutoRepeat ? nil : .perform(hold: hold, command: command)
-        case (nil, Key.Special.tab.codes.key): .move(hold: hold, direction: direction)
-        case (nil, Key.Special.left.codes.key): .move(hold: hold, direction: .left)
-        case (nil, Key.Special.right.codes.key): .move(hold: hold, direction: .right)
-        case (nil, Key.Special.down.codes.key): .move(hold: hold, direction: .down)
-        case (nil, Key.Special.up.codes.key): .move(hold: hold, direction: .up)
-        case (nil, Key.Special.home.codes.key): .move(hold: hold, direction: .first)
-        case (nil, Key.Special.end.codes.key): .move(hold: hold, direction: .last)
-        case (nil, Key.Special.escape.codes.key): .cancel(hold)
-        case (nil, Key.Special.return.codes.key), (nil, Key.Special.enter.codes.key): .commit(hold)
-        case (nil, _) where !sample.isAutoRepeat: action.map { command in .perform(hold: hold, command: command) }
+        case (.switcher(.move(let step)), _): .navigate(step)
+        case (.switcher(.perform(let command)), _): sample.isAutoRepeat ? nil : .perform(command)
+        case (nil, Key.Special.tab.codes.key): .navigate(direction)
+        case (nil, Key.Special.left.codes.key): .navigate(.left)
+        case (nil, Key.Special.right.codes.key): .navigate(.right)
+        case (nil, Key.Special.down.codes.key): .navigate(.down)
+        case (nil, Key.Special.up.codes.key): .navigate(.up)
+        case (nil, Key.Special.home.codes.key): .navigate(.first)
+        case (nil, Key.Special.end.codes.key): .navigate(.last)
+        case (nil, Key.Special.escape.codes.key): .cancel
+        case (nil, Key.Special.return.codes.key), (nil, Key.Special.enter.codes.key): .commit
+        case (nil, _) where !sample.isAutoRepeat: action.map { command in .perform(command) }
         default: nil
         }
     }
