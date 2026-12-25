@@ -25,18 +25,20 @@ public struct CodeEditorConfiguration: Equatable, Hashable, Sendable {
     public var highlightsCurrentLine: Bool
     public var isEditable: Bool
     public var tabWidth: Int
+    public var indentation: Indentation
     public var fontSize: CGFloat
     public var writingDirection: LayoutDirection?
 
     public init(
-        showsLineNumbers: Bool = true, wrapsLines: Bool = false, highlightsCurrentLine: Bool = true, isEditable: Bool = true, tabWidth: Int = 4, fontSize: CGFloat = 13,
-        writingDirection: LayoutDirection? = nil
+        showsLineNumbers: Bool = true, wrapsLines: Bool = false, highlightsCurrentLine: Bool = true, isEditable: Bool = true, tabWidth: Int = 4, indentation: Indentation = .automatic,
+        fontSize: CGFloat = 13, writingDirection: LayoutDirection? = nil
     ) {
         self.showsLineNumbers = showsLineNumbers
         self.wrapsLines = wrapsLines
         self.highlightsCurrentLine = highlightsCurrentLine
         self.isEditable = isEditable
         self.tabWidth = max(1, tabWidth)
+        self.indentation = indentation
         self.fontSize = fontSize.isFinite ? max(8, fontSize) : 13
         self.writingDirection = writingDirection
     }

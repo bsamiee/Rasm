@@ -101,6 +101,26 @@ private enum MarkdownContainer {
     }
 }
 
+struct MarkdownLineOpening {
+    private nonisolated(unsafe) static let pattern = /(?<indent>[ \t]*)(?:(?<quote>>(?:[ \t]?>)*)[ \t]?|(?:(?<bullet>[-*+])|(?<number>\d{1,9})(?<mark>[.)]))[ \t]+(?<box>\[[ xX]\][ \t]+)?)/
+
+    let length: Int
+    let isEmpty: Bool
+    let next: String
+
+    init?(_ line: Substring) {
+        switch unsafe line.prefixMatch(of: Self.pattern) {
+        case let match?:
+            let output = match.output
+            let number = output.number.flatMap { digits in Int(digits) }.map { number in "\(number + 1)\(output.mark ?? ".")" }
+            length = output.0.utf16.count
+            isEmpty = line[match.range.upperBound...].allSatisfy(\.isWhitespace)
+            next = "\(output.indent)\(number ?? String(output.quote ?? output.bullet ?? "")) \(output.box == nil ? "" : "[ ] ")"
+        case nil: return nil
+        }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension MarkdownBlock {

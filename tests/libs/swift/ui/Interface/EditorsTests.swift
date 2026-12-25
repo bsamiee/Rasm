@@ -64,6 +64,42 @@ struct EditorsTests {
         expectNoDifference(edit.following(NSRange(2..<7), documentLength: 11), expected)
     }
 
+    @MainActor @Test func undoTakesBackARunOfTypingAndThenTheLineBeforeIt() {
+        let document = EditorDocument(.source(""))
+        let session = EditorSession(document: document)
+        "one\ntwo".forEach { character in
+            let edit = EditorSourceEdit([.init(range: NSRange(location: document.content.string.utf16.count, length: 0), text: String(character))])
+            let text = edit.applying(to: document.content.string)
+            document.commit(.source(text), selection: .init(selections: [NSRange(location: text.utf16.count, length: 0)]), in: session, at: document.version, edit: edit)
+        }
+        document.undoManager.undo()
+        expectNoDifference(document.content, .source("one\n"))
+        expectNoDifference(session.selectedRanges, [NSRange(4..<4)])
+        document.undoManager.undo()
+        expectNoDifference(document.content, .source(""))
+        document.undoManager.redo()
+        expectNoDifference(document.content, .source("one\n"))
+    }
+
+    @MainActor @Test(arguments: [("if a {\n    b", "    if a {\n        b"), ("if a {\n\tb", "\tif a {\n\t\tb")]) func indentingKeepsTheStyleOfTheFileAndIsTakenBackByOutdenting(
+        _ source: String, _ expected: String
+    ) {
+        let session = EditorSession(document: EditorDocument(.source(source)))
+        session.select([NSRange(0..<source.utf16.count)])
+        session.perform(.indentLines)
+        expectNoDifference(session.document.content, .source(expected))
+        session.perform(.outdentLines)
+        expectNoDifference(session.document.content, .source(source))
+    }
+
+    @Test(arguments: [("  let a = 1", "\n  "), ("  if a { ", "\n    "), ("\tcall(", "\n\t  "), ("a", "\n")]) func returnKeepsTheIndentOfItsLineAndDeepensItAfterABracket(
+        _ line: String, _ expected: String
+    ) { expectNoDifference(Indentation.spaces(2).newline(after: line, in: line), expected) }
+
+    @Test(arguments: [("- a", "- "), ("9. nine", "10. "), ("  - [x] done", "  - [ ] "), ("> > q", "> > "), ("---", nil), ("-dash", nil)]) func returnContinuesAListOrQuote(
+        _ line: String, _ expected: String?
+    ) { expectNoDifference(MarkdownLineOpening(line[...])?.next, expected) }
+
     @MainActor @Test func editingCommandsWaitForCompositionInAnotherPane() {
         let document = EditorDocument(.source("first\nsecond"))
         let composing = EditorSession(document: document)

@@ -15,6 +15,25 @@ public enum CodeEditingCommand: Hashable, Sendable {
     case unfoldAll
 }
 
+public enum Indentation: Hashable, Sendable {
+    case automatic
+    case tabs
+    case spaces(Int)
+
+    func unit(in text: String) -> String {
+        switch self {
+        case .tabs: "\t"
+        case .spaces(let count): String(repeating: " ", count: max(1, count))
+        case .automatic: text.range(of: #"(?m)^(\t| {2,8})(?=\S)"#, options: .regularExpression).map { range in String(text[range]) } ?? "\t"
+        }
+    }
+
+    func newline(after line: String, in text: String) -> String {
+        let deepens = line.last { character in !character.isWhitespace }.map("{[(".contains) ?? false
+        return "\n" + line.prefix { character in character == " " || character == "\t" } + (deepens ? unit(in: text) : "")
+    }
+}
+
 @MemberwiseInit(.public) public struct EditorDocumentVersion: Hashable, Sendable {
     public let documentID: UUID
     public let lineage: UInt64
@@ -60,9 +79,16 @@ struct EditorDocumentDelta {
         }
     }
 
-    private enum UndoEdit {
-        case source(EditorSourceEdit)
-        case content(Content, EditorSourceEdit)
+    @MainActor private final class UndoStep {
+        weak var session: EditorSession?
+        let content: Content?
+        var edit: EditorSourceEdit
+
+        init(session: EditorSession?, content: Content?, edit: EditorSourceEdit) {
+            self.session = session
+            self.content = content
+            self.edit = edit
+        }
     }
 
     public nonisolated let id = UUID()
@@ -73,6 +99,7 @@ struct EditorDocumentDelta {
 
     @ObservationIgnored private(set) var lineIndex: CodeLineIndex
     @ObservationIgnored private(set) var lastDelta: EditorDocumentDelta?
+    @ObservationIgnored private var typing: UndoStep?
     @ObservationIgnored private let sessions = NSHashTable<EditorSession>.weakObjects()
 
     public init(_ content: Content) {
@@ -89,6 +116,7 @@ struct EditorDocumentDelta {
         case content: break
         default:
             undoManager.removeAllActions()
+            typing = nil
             self.content = content
             lineage &+= 1
             revision += 1
@@ -100,59 +128,43 @@ struct EditorDocumentDelta {
 
     func attach(_ session: EditorSession) { sessions.add(session) }
 
+    func endTyping() { typing = nil }
+
     func commit(
         _ content: Content, selection: EditorSession.Position, in session: EditorSession, at expectedVersion: EditorDocumentVersion, transactionID: UUID? = nil, actionName: String? = nil,
-        edit: EditorSourceEdit? = nil, attributedRanges: [NSRange] = []
+        edit: EditorSourceEdit? = nil, attributedRanges: [NSRange] = [], isTyping: Bool = false
     ) {
         switch (version == expectedVersion, edit, attributedRanges.isEmpty) {
         case (true, let explicit?, _) where !explicit.isEmpty && !self.content.isAttributed && !content.isAttributed:
-            restore(content: content, position: selection, in: session, transactionID: transactionID, actionName: actionName, edit: explicit, attributedRanges: attributedRanges)
+            restore(content: content, position: selection, in: session, transactionID: transactionID, actionName: actionName, edit: explicit, attributedRanges: attributedRanges, isTyping: isTyping)
         case (true, _, false) where self.content.isAttributed && content.isAttributed:
             restore(content: content, position: selection, in: session, transactionID: transactionID, actionName: actionName, edit: edit ?? EditorSourceEdit([]), attributedRanges: attributedRanges)
         case (true, _, _) where self.content != content:
-            restore(content: content, position: selection, in: session, transactionID: transactionID, actionName: actionName, edit: edit, attributedRanges: attributedRanges)
+            restore(content: content, position: selection, in: session, transactionID: transactionID, actionName: actionName, edit: edit, attributedRanges: attributedRanges, isTyping: isTyping)
         case (true, _, _) where session.position != selection: session.position = selection
         default: break
         }
     }
 
     private func restore(
-        content: Content, position: EditorSession.Position?, in session: EditorSession?, transactionID: UUID?, actionName: String?, edit proposedEdit: EditorSourceEdit?, attributedRanges: [NSRange]
+        content: Content, position: EditorSession.Position?, in session: EditorSession?, transactionID: UUID?, actionName: String?, edit proposedEdit: EditorSourceEdit?, attributedRanges: [NSRange],
+        isTyping: Bool = false
     ) {
         let before = self.content.string
         let after = content.string
         let edit = proposedEdit ?? EditorSourceEdit(from: before, to: after)
         let reverse = edit.inverted(in: before)
-        let inverse: UndoEdit =
-            switch (self.content, content) {
-            case (.source, .source): .source(reverse)
-            default: .content(self.content, reverse)
-            }
-        let previous = session?.position
-        let undoAttributedRanges = attributedRanges
-        let restorePrevious: @MainActor (EditorDocument) -> Void = { [weak session] document in
-            switch inverse {
-            case .source(let edit):
-                document.restore(
-                    content: .source(edit.applying(to: document.content.string)), position: previous, in: session, transactionID: nil, actionName: actionName, edit: edit, attributedRanges: [])
-            case .content(let content, let edit):
-                document.restore(content: content, position: previous, in: session, transactionID: nil, actionName: actionName, edit: edit, attributedRanges: undoAttributedRanges)
-            }
+        let isSource = !self.content.isAttributed && !content.isAttributed
+        let isKey = actionName == nil && !undoManager.isUndoing && !undoManager.isRedoing && (isTyping || edit.isOneCharacter(over: reverse))
+        let joined = isKey ? typing.flatMap { step in step.session === session ? reverse.joined(to: step.edit) : nil } : nil
+        switch joined {
+        case let joined?: typing?.edit = joined
+        case nil:
+            let step = UndoStep(session: session, content: isSource ? nil : self.content, edit: reverse)
+            registerUndo(of: step, position: session?.position, attributedRanges: attributedRanges, actionName: isKey ? String(localized: "Typing", bundle: .module) : actionName)
+            typing = isKey ? step : nil
         }
-        let register = { [undoManager] in
-            undoManager.registerUndo(withTarget: self, handler: restorePrevious)
-            switch actionName {
-            case let name?: undoManager.setActionName(name)
-            case nil: break
-            }
-        }
-        switch undoManager.groupingLevel {
-        case 0:
-            undoManager.beginUndoGrouping()
-            register()
-            undoManager.endUndoGrouping()
-        default: register()
-        }
+        typing = edit.breaksLine ? nil : typing
         let previousVersion = version
         self.content = content
         revision += 1
@@ -165,6 +177,24 @@ struct EditorDocumentDelta {
             case (true, let position?): pane.position = position
             default: pane.translate(edit, in: after, lineIndex: pane.folds.isEmpty ? nil : updatedIndex)
             }
+        }
+    }
+
+    private func registerUndo(of step: UndoStep, position: EditorSession.Position?, attributedRanges: [NSRange], actionName: String?) {
+        let register = { [undoManager] in
+            undoManager.registerUndo(withTarget: self) { document in
+                document.restore(
+                    content: step.content ?? .source(step.edit.applying(to: document.content.string)), position: position, in: step.session, transactionID: nil, actionName: actionName,
+                    edit: step.edit, attributedRanges: attributedRanges)
+            }
+            actionName.map(undoManager.setActionName)
+        }
+        switch undoManager.groupingLevel {
+        case 0:
+            undoManager.beginUndoGrouping()
+            register()
+            undoManager.endUndoGrouping()
+        default: register()
         }
     }
 }
@@ -250,7 +280,7 @@ struct EditorDocumentDelta {
         }
     }
 
-    public func perform(_ command: CodeEditingCommand, tabWidth: Int = 4) {
+    public func perform(_ command: CodeEditingCommand, indentation: Indentation = .automatic, tabWidth: Int = 4) {
         switch (document.hasActiveInput, document.content) {
         case (true, _), (_, .attributed): break
         case (false, .source(let text)):
@@ -283,11 +313,12 @@ struct EditorDocumentDelta {
                     actionName: String(localized: "Move Lines", bundle: .module), edit: changed.edit)
             case .indentLines, .outdentLines:
                 let source = text as NSString
-                let width = max(1, tabWidth)
+                let unit = indentation.unit(in: text)
+                let width = unit == "\t" ? max(1, tabWidth) : unit.count
                 let replacements = lines.covering(selectedRanges).ranges.joined().compactMap { line -> EditorSourceEdit.Replacement? in
                     let range = lines.lineRange(forLine: line)
                     switch command {
-                    case .indentLines: return .init(range: NSRange(location: range.location, length: 0), text: "\t")
+                    case .indentLines: return .init(range: NSRange(location: range.location, length: 0), text: unit)
                     default:
                         let prefix = (range.location..<(range.location + min(range.length, width))).lazy.map(source.character(at:))
                         let count = prefix.first == 9 ? 1 : prefix.prefix { $0 == 32 }.count
@@ -317,7 +348,7 @@ struct EditorSourceEdit {
     }
 
     private let changes: [Change]
-    private let breaksLine: Bool
+    let breaksLine: Bool
 
     init(_ replacements: [Replacement]) {
         let shifts = replacements.reductions(0) { shift, replacement in shift + replacement.text.utf16.count - replacement.range.length }
@@ -347,6 +378,20 @@ struct EditorSourceEdit {
     var changeCount: Int { changes.count }
 
     var totalUTF16Delta: Int { changes.reduce(0) { sum, change in sum + change.inserted.length - change.replacement.range.length } }
+
+    private var sole: Replacement? { changes.count == 1 ? changes.first?.replacement : nil }
+
+    func isOneCharacter(over inverse: Self) -> Bool { sole.flatMap { change in inverse.sole.map { removed in change.text.count + removed.text.count == 1 } } ?? false }
+
+    func joined(to earlier: Self) -> Self? {
+        switch (sole, earlier.sole) {
+        case (let next?, let last?) where next.text.isEmpty && last.range.length > 0 && next.range.length > 0 && next.range.location == last.range.upperBound:
+            Self([Replacement(range: NSUnionRange(last.range, next.range), text: last.text)])
+        case (let next?, let last?) where next.range.length == 0 && last.range.length == 0 && next.range.location + next.text.utf16.count == last.range.location:
+            Self([Replacement(range: next.range, text: next.text + last.text)])
+        default: nil
+        }
+    }
 
     // --- [APPLICATION]
 

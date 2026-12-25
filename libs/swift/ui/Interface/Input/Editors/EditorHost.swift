@@ -174,12 +174,13 @@ internal import os
             switch controller {
             case let controller?:
                 controller.editor?.session.hasActiveInput = controller.isEditingTransaction
-                controller.publishNativeEdit()
+                controller.publishNativeEdit(isTyping: true)
             case nil: break
             }
         }
         textView.onFocusChange = { [weak self] active in
             self?.refreshGutter()
+            self?.editor?.document.endTyping()
             self?.editor?.onFocusChange?(active)
         }
         textView.onLineCommand = { [weak self] command in self?.perform(command) ?? false }
@@ -233,10 +234,8 @@ internal import os
         let storageChanged = previous?.version != version && !sameTransaction
         let textChanged = storageChanged || synchronization == .nativeEdit
         let foldChanged = nativeFolds != presentation.position.folds
-        let desired = requested.configuration
-        let nextConfiguration = CodeEditorConfiguration(
-            showsLineNumbers: desired.showsLineNumbers, wrapsLines: desired.wrapsLines, highlightsCurrentLine: desired.highlightsCurrentLine, isEditable: desired.isEditable && requested.isEnabled,
-            tabWidth: desired.tabWidth, fontSize: desired.fontSize, writingDirection: desired.writingDirection)
+        var nextConfiguration = requested.configuration
+        nextConfiguration.isEditable = nextConfiguration.isEditable && requested.isEnabled
         let configChanged = configuration != nextConfiguration || previous?.layoutDirection != requested.layoutDirection
         let metricsChanged = previous?.metrics != requested.editorMetrics
         let currentAppearance = requested.appearance
@@ -632,7 +631,7 @@ internal import os
         publishNativeEdit()
     }
 
-    private func publishNativeEdit() {
+    private func publishNativeEdit(isTyping: Bool = false) {
         switch phase {
         case .ready(let installation), .pendingEdit(let installation):
             let current = installation.host
@@ -661,7 +660,8 @@ internal import os
                 let folds = edit.map { edit in gutterView.lineIndex.completeLineFolds(edit.translate(current.session.folds)) } ?? nativeFolds
                 let position = EditorSession.Position(selections: ranges, folds: folds, typing: current.session.position.typing, affinity: textView.selectionAffinity)
                 let transactionID = UUID()
-                document.commit(content, selection: position.selecting(ranges, in: content.string), in: current.session, at: installation.version, transactionID: transactionID, edit: edit)
+                document.commit(
+                    content, selection: position.selecting(ranges, in: content.string), in: current.session, at: installation.version, transactionID: transactionID, edit: edit, isTyping: isTyping)
                 let published = document.version == installation.version ? nil : document.version
                 published.map { version in
                     lastPublishedTransaction = (version, transactionID)
@@ -700,7 +700,9 @@ internal import os
             let current = installation.host
             switch current.document.version {
             case installation.version:
-                current.session.position = current.session.position.selecting(textView.selectedRanges.map(\.rangeValue), in: current.document.content.string, affinity: textView.selectionAffinity)
+                let position = current.session.position.selecting(textView.selectedRanges.map(\.rangeValue), in: current.document.content.string, affinity: textView.selectionAffinity)
+                (position == current.session.position ? nil : current.document)?.endTyping()
+                current.session.position = position
                 reportSelection()
             default: break
             }
@@ -723,9 +725,38 @@ internal import os
 
     func textView(_ view: NSTextView, doCommandBy command: Selector) -> Bool {
         switch command {
-        case #selector(NSResponder.insertTab(_:)) where view.selectedRanges.count > 1 || view.selectedRange().length > 0: perform(.indentLines)
+        case #selector(NSResponder.insertNewline(_:)): continueLine(in: view)
+        case #selector(NSResponder.insertTab(_:)) where view.selectedRanges.count > 1 || view.selectedRange().length > 0 || opening(in: view) != nil: perform(.indentLines)
+        case #selector(NSResponder.insertTab(_:)): enter(configuration.indentation.unit(in: view.string), in: view)
         case #selector(NSResponder.insertBacktab(_:)): perform(.outdentLines)
         default: false
+        }
+    }
+
+    private func enter(_ text: String, replacing range: NSRange? = nil, in view: NSTextView) -> Bool {
+        let types = !view.isRichText && !view.hasMarkedText() && view.selectedRanges.count == 1
+        (types ? view : nil)?.insertText(text, replacementRange: range ?? view.selectedRange())
+        return types
+    }
+
+    private func opening(in view: NSTextView) -> (line: NSRange, text: MarkdownLineOpening)? {
+        let caret = view.selectedRange().location
+        let text = view.string as NSString
+        let line = text.lineRange(for: NSRange(location: caret, length: 0))
+        let isCode = highlighting.markdownRuns.contains { run in run.intent == .code && NSLocationInRange(line.location, run.range) }
+        let opening = editor?.mode.usesSourceTypography == false && !isCode ? MarkdownLineOpening(text.substring(with: line)[...]) : nil
+        return opening.flatMap { opening in caret >= line.location + opening.length ? (line, opening) : nil }
+    }
+
+    private func continueLine(in view: NSTextView) -> Bool {
+        switch opening(in: view) {
+        case (let line, let opening)? where opening.isEmpty: return enter("", replacing: NSRange(location: line.location, length: opening.length), in: view)
+        case (_, let opening)?: return enter("\n" + opening.next, in: view)
+        case nil:
+            let caret = view.selectedRange().location
+            let start = gutterView.lineIndex.lineStart(forLine: gutterView.lineIndex.lineIndex(atUTF16Offset: caret))
+            let line = (view.string as NSString).substring(with: NSRange(start..<max(start, caret)))
+            return enter(configuration.indentation.newline(after: line, in: view.string), in: view)
         }
     }
 
@@ -739,7 +770,7 @@ internal import os
         case .ready(let installation)
         where (!mutatesText || configuration.isEditable) && !installation.host.document.content.isAttributed && installation.version == installation.host.document.version:
             let current = installation.host
-            current.session.perform(command, tabWidth: configuration.tabWidth)
+            current.session.perform(command, indentation: configuration.indentation, tabWidth: configuration.tabWidth)
             mount(current)
             return true
         default: return false
