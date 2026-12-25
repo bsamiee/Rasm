@@ -98,22 +98,26 @@ struct PanelsTests {
     }
 
     @MainActor @Test func surfaceSleepGatePausesForLockSleepOcclusionAndFreezesTimeline() {
+        func session(locked: Bool = false, asleep: Bool = false) -> LoginSession { LoginSession(onConsole: true, locked: locked, asleep: asleep, secureInput: false) }
         let gate = SurfaceSleepGate(initialState: .awake)
         expectNoDifference(gate.activity, .active)
 
-        gate.setThrottleHz(30)
+        var profile = PanelProfile.hud
+        profile.renderThrottleHz = 30
+        gate.follow(profile)
         expectNoDifference(gate.activity, .throttled(hz: 30))
 
-        gate.setSession(.screenLocked)
+        gate.setSession(session(locked: true))
         expectNoDifference(gate.activity, .paused)
 
-        gate.setSession(.available)
+        profile.staysAboveLockScreen = true
+        gate.follow(profile)
         expectNoDifference(gate.activity, .throttled(hz: 30))
 
-        gate.setSession(.displayAsleep)
+        gate.setSession(session(locked: true, asleep: true))
         expectNoDifference(gate.activity, .paused)
 
-        gate.setSession(.available)
+        gate.setSession(session())
         gate.setOccluded(true)
         expectNoDifference(gate.activity, .paused)
 

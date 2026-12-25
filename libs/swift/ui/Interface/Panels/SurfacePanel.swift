@@ -219,7 +219,7 @@ private struct SurfacePanelRootView<Content: View>: View {
         presenter: SurfacePanelPresenter = .live, @ContentBuilder content: () -> Content
     ) {
         self.transitionConfiguration = transitionConfiguration
-        sleepGate = SurfaceSleepGate(initialState: SurfaceSleepState(isWindowOccluded: true, requestedThrottleHz: profile.renderThrottleHz))
+        sleepGate = SurfaceSleepGate(initialState: SurfaceSleepState(staysAboveLockScreen: profile.staysAboveLockScreen, isWindowOccluded: true, requestedThrottleHz: profile.renderThrottleHz))
         self.notchBehavior = notchBehavior ?? (profile.archetype == .notch ? NotchBehavior() : nil)
         self.makePanel = makePanel
         self.overlays = overlays ?? OverlayController(spaceBinder: spaceBinder, presenter: presenter)
@@ -709,7 +709,7 @@ private struct SurfacePanelRootView<Content: View>: View {
 
     public func applyProfile(_ updated: PanelProfile) {
         contentBox.profile = updated
-        sleepGate.setThrottleHz(updated.renderThrottleHz)
+        sleepGate.follow(updated)
         reconfigure()
     }
 

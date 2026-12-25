@@ -366,6 +366,9 @@ final class ActiveGlassPanel: GlassVariantPanel {
                 )
             }
         obsolete.dismiss(animated: false)
+        var profile = toast.profile
+        profile.staysAboveLockScreen = lockScreen != nil
+        toast.applyProfile(profile)
         show(toast, content, at: placement)
         let duration = policy.flashDuration(reading: content.text)
         NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested, userInfo: [.announcement: content.text, .priority: NSAccessibilityPriorityLevel.high.rawValue])

@@ -142,6 +142,7 @@ public struct PanelProfile: Equatable, Sendable {
     public var usesFirstMouse = true
     public var ignoresMouseEvents = false
     public var hidesOnDeactivate = false
+    public var staysAboveLockScreen = false
     public var allowsInactiveToolTips = true
     public var constrainToVisibleFrame = true
     public var prefersMouseMovedEvents = true

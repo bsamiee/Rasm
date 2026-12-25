@@ -8,16 +8,15 @@ public import SwiftUI
 struct SurfaceSleepState: Equatable, Sendable {
     static let awake = Self()
 
-    var session: LoginSession.Availability = .available
+    var session = LoginSession(onConsole: true, locked: false, asleep: false, secureInput: false)
+    var staysAboveLockScreen = false
     var isWindowOccluded = false
     var isWindowMiniaturized = false
     var requestedThrottleHz: Int?
 
     var activity: RenderActivity {
-        switch session {
-        case .available where !isWindowOccluded && !isWindowMiniaturized: requestedThrottleHz.flatMap { $0 > 0 ? .throttled(hz: $0) : nil } ?? .active
-        default: .paused
-        }
+        let isShown = session.onConsole && !session.asleep && (!session.locked || staysAboveLockScreen)
+        return isShown && !isWindowOccluded && !isWindowMiniaturized ? requestedThrottleHz.flatMap { $0 > 0 ? .throttled(hz: $0) : nil } ?? .active : .paused
     }
 }
 
@@ -47,9 +46,7 @@ struct SurfaceSleepState: Equatable, Sendable {
     func startMonitoring() {
         monitorTask =
             monitorTask
-            ?? Task { @MainActor [weak self] in
-                do throws(DesktopError) { try await LoginSession.changes().forEach { session in self?.setSession(session.availability) } } catch { self?.onFailure?(error) }
-            }
+            ?? Task { @MainActor [weak self] in do throws(DesktopError) { try await LoginSession.changes().forEach { session in self?.setSession(session) } } catch { self?.onFailure?(error) } }
     }
 
     func attach(to observer: WindowObserver) {
@@ -69,11 +66,11 @@ struct SurfaceSleepState: Equatable, Sendable {
         }
     }
 
-    func setThrottleHz(_ hz: Int?) { updateState { $0.requestedThrottleHz = hz } }
+    func follow(_ profile: PanelProfile) { updateState { ($0.requestedThrottleHz, $0.staysAboveLockScreen) = (profile.renderThrottleHz, profile.staysAboveLockScreen) } }
 
     func setOccluded(_ isOccluded: Bool) { updateState { $0.isWindowOccluded = isOccluded } }
 
-    func setSession(_ availability: LoginSession.Availability) { updateState { $0.session = availability } }
+    func setSession(_ session: LoginSession) { updateState { $0.session = session } }
 
     private func updateState(_ mutate: (inout SurfaceSleepState) -> Void) {
         var next = state
