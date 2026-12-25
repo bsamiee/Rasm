@@ -77,7 +77,7 @@ struct MenuBarExtraContent: View {
                 }.fittedScrollHeight(maxHeight: available.map { size in max(0, size.height) })
         }.frame(width: min(width, available?.width ?? width)).contentShape(.interaction, .rect).contextMenu { RelayMenuItems(menuBar: menuBar) }.onChange(of: provider) {
             scrollPosition.scrollTo(edge: .top)
-        }.onChange(of: presentation?.wrappedValue) { scrollPosition.scrollTo(edge: .top) }
+        }.onChange(of: presentation?.wrappedValue) { scrollPosition.scrollTo(edge: .top) }.actionPresentation(.init(prominence: .subtle))
     }
 
     @ContentBuilder private func accounts(at now: Date) -> some View {
@@ -131,8 +131,7 @@ private struct StatusRow: View {
             }
             Spacer(minLength: 0)
             (store.signIn?.isRunning == true ? nil : provider).map { provider in
-                Button("Add Account", systemImage: "person.badge.plus") { store.addAccount(provider) }.buttonStyle(.surface).actionPresentation(.init(prominence: .subtle, shape: .rounded)).fixedSize()
-                    .disabled(!store.canAddAccount)
+                Button("Add Account", systemImage: "person.badge.plus") { store.addAccount(provider) }.buttonStyle(.surface).fixedSize().disabled(!store.canAddAccount)
             }
         }.font(theme.typography.callout).foregroundStyle(theme.colors.secondary)
     }
@@ -146,9 +145,7 @@ private struct StatusRow: View {
         case .connected: Image(systemName: "checkmark.circle").accessibilityHidden(true)
         }
         Text(description).fixedSize(horizontal: false, vertical: true).onChange(of: description, initial: true) { AccessibilityNotification.Announcement(description).post() }
-        Button(action: close) { Image(systemName: "xmark").accessibilityHidden(true) }.buttonStyle(.surface).actionPresentation(.init(prominence: .subtle, shape: .rounded)).disabled(
-            attempt.phase.is(\.cancelling)
-        ).accessibilityLabel(Text(help)).help(Text(help))
+        Button(action: close) { Image(systemName: "xmark").accessibilityHidden(true) }.buttonStyle(.surface).disabled(attempt.phase.is(\.cancelling)).accessibilityLabel(Text(help)).help(Text(help))
     }
 
     private func description(of attempt: SignInAttempt) -> String {
@@ -263,9 +260,7 @@ struct AccountCard: View {
                 AccountMenuItems(menuBar: menuBar, model: model, remove: remove)
             } label: {
                 Image(systemName: "ellipsis").accessibilityHidden(true)
-            }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.surface).actionPresentation(.init(prominence: .subtle, shape: .rounded)).controlSize(.small).fixedSize().accessibilityLabel(
-                Text("Actions for \(accountLabel)")
-            ).help("Account actions")
+            }.menuStyle(.button).menuIndicator(.hidden).buttonStyle(.surface).controlSize(.small).fixedSize().accessibilityLabel(Text("Actions for \(accountLabel)")).help("Account actions")
         }
     }
 
@@ -315,8 +310,8 @@ struct AccountCard: View {
             switch (signIn, model.isActive) {
             case (nil, true): mark.frame(width: extent, height: extent).surface(.accent(), in: Circle()).help(Text(title)).accessibilityElement(children: .ignore).accessibilityLabel(Text(title))
             case (nil, false), (.some, _):
-                Button(action: { act(model) }) { mark }.buttonStyle(.surface).actionPresentation(.init(prominence: .subtle, shape: .rounded)).pointerStyle(isEnabled ? .link : nil).disabled(!isEnabled)
-                    .accessibilityLabel(Text("\(Text(title)) for \(accountLabel)")).accessibilityValue(operationStatus ?? Text(""), isEnabled: operationStatus != nil).help(Text(title))
+                Button(action: { act(model) }) { mark }.buttonStyle(.surface).pointerStyle(isEnabled ? .link : nil).disabled(!isEnabled).accessibilityLabel(Text("\(Text(title)) for \(accountLabel)"))
+                    .accessibilityValue(operationStatus ?? Text(""), isEnabled: operationStatus != nil).help(Text(title))
             }
             operationStatus.map { _ in ProgressView().controlSize(.mini).allowsHitTesting(false).accessibilityHidden(true) }
         }.frame(width: extent, height: extent)

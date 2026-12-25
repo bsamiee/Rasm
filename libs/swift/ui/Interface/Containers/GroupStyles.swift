@@ -165,7 +165,7 @@ public struct DividedStack<Content: View>: View {
 public struct GlassClusterControlGroupStyle: ControlGroupStyle {
     let axis: Axis
     let spacing: CGFloat?
-    let shape: ControlShape
+    let outline: AnyShape
     let isInteractive: Bool?
 
     @Environment(\.theme) private var theme
@@ -174,12 +174,6 @@ public struct GlassClusterControlGroupStyle: ControlGroupStyle {
     public func makeBody(configuration: Configuration) -> some View {
         let gap = spacing ?? theme.spacing.xs + theme.spacing.xxs
         let layout = AnyLayout(along: axis, spacing: gap)
-        let outline =
-            switch shape {
-            case .automatic, .rounded: AnyShape(theme.surfaceShape(.control))
-            case .capsule: AnyShape(Capsule())
-            case .circle: AnyShape(Circle())
-            }
 
         GlassEffectContainer(spacing: gap) {
             layout {
@@ -229,7 +223,7 @@ extension DisclosureGroupStyle where Self == HeaderDisclosureGroupStyle {
 }
 
 extension ControlGroupStyle where Self == GlassClusterControlGroupStyle {
-    public static func glassCluster(axis: Axis = .horizontal, spacing: CGFloat? = nil, shape: ControlShape = .capsule, isInteractive: Bool? = nil) -> Self {
-        Self(axis: axis, spacing: spacing, shape: shape, isInteractive: isInteractive)
+    public static func glassCluster(axis: Axis = .horizontal, spacing: CGFloat? = nil, in outline: some Shape = Capsule(), isInteractive: Bool? = nil) -> Self {
+        Self(axis: axis, spacing: spacing, outline: AnyShape(outline), isInteractive: isInteractive)
     }
 }

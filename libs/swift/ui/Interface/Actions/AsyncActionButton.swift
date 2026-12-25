@@ -15,13 +15,6 @@ public enum ControlProminence: Hashable, CaseIterable, Sendable {
     case destructive
 }
 
-public enum ControlShape: Hashable, CaseIterable, Sendable {
-    case automatic
-    case rounded
-    case capsule
-    case circle
-}
-
 @MemberwiseInit(.public) public struct ControlFeedback: Hashable, Sendable {
     @MemberwiseInit(.public) public struct Shake: Hashable, Sendable {
         public var amplitude: CGFloat = 6
@@ -50,13 +43,13 @@ public enum ControlShape: Hashable, CaseIterable, Sendable {
     }
 
     public static let standard = Self()
-    public static let icon = Self(prominence: .subtle, shape: .circle)
+    public static let icon = Self(prominence: .subtle, failureSymbol: nil)
 
     public var prominence: ControlProminence = .standard
-    public var shape: ControlShape = .automatic
     public var surface: SurfaceStyle.Tier? = nil
     public var feedback: ControlFeedback = ControlFeedback()
     public var indicator: Indicator? = Indicator()
+    public var failureSymbol: String? = "exclamationmark.triangle"
 }
 
 @MemberwiseInit(.public) public struct ButtonMetrics: Equatable, Sendable {
@@ -65,14 +58,15 @@ public enum ControlShape: Hashable, CaseIterable, Sendable {
     public let minimumDimension: CGFloat
 }
 
-public struct SurfaceButtonStyle: ButtonStyle {
+public struct SurfaceButtonStyle<Outline: Shape>: ButtonStyle {
     private let explicitTier: SurfaceStyle.Tier?
-    private let explicitShape: ControlShape?
+    private let outline: Outline?
 
     @Environment(\.theme) private var theme
     @Environment(\.actionExecution) private var actionExecution
     @Environment(\.actionPresentation) private var presentation
     @Environment(\.buttonMetrics) private var metrics
+    @Environment(\.buttonSizing) private var sizing
     @Environment(\.accessibilityShowBorders) private var showsBorders
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.isFocused) private var isFocused
@@ -81,26 +75,27 @@ public struct SurfaceButtonStyle: ButtonStyle {
     @Environment(\.motionPolicy) private var motionPolicy
     @State private var isHovered = false
 
-    public init(tier: SurfaceStyle.Tier? = nil, shape: ControlShape? = nil) {
+    public init(tier: SurfaceStyle.Tier? = nil, in outline: Outline) {
         explicitTier = tier
-        explicitShape = shape
+        self.outline = outline
     }
 
     @ContentBuilder public func makeBody(configuration: Configuration) -> some View {
-        switch explicitShape ?? presentation.shape {
-        case .automatic, .rounded: button(configuration, in: theme.surfaceShape(.control))
-        case .capsule: button(configuration, in: Capsule())
-        case .circle: button(configuration, in: Circle(), square: true)
+        switch outline {
+        case let outline?: button(configuration, in: outline)
+        case nil: button(configuration, in: theme.surfaceShape(.control))
         }
     }
 
-    private func button(_ configuration: Configuration, in outline: some Shape, square: Bool = false) -> some View {
+    private func button(_ configuration: Configuration, in outline: some Shape) -> some View {
+        let fitted = outline.sizeThatFits(ProposedViewSize(width: 2, height: 1))
+        let isSquare = fitted.width == fitted.height
         let appearance = self.appearance(for: configuration)
         let target = metrics.minimumDimension
         let isPressed = isEnabled && configuration.isPressed
-        let layout = square ? AnyLayout(SquareControlLayout()) : AnyLayout(ZStackLayout())
-        let label = layout { configuration.label }.font(metrics.font).foregroundStyle(.theme(appearance.foreground)).padding(.horizontal, square ? metrics.padding.height : metrics.padding.width)
-            .padding(.vertical, metrics.padding.height).frame(minWidth: target, minHeight: target)
+        let layout = isSquare ? AnyLayout(SquareControlLayout()) : AnyLayout(ZStackLayout())
+        let label = layout { configuration.label }.font(metrics.font).foregroundStyle(.theme(appearance.foreground)).padding(.horizontal, isSquare ? metrics.padding.height : metrics.padding.width)
+            .padding(.vertical, metrics.padding.height).frame(minWidth: target, maxWidth: sizing == .flexible && !isSquare ? .infinity : nil, minHeight: target)
         return Group {
             switch appearance.resting {
             case nil, .some(.wash):
@@ -221,11 +216,13 @@ private struct ActionLabel<Title: View>: View {
         }
     }
 
-    @ContentBuilder private var warning: some View {
-        switch (run.execution, presentation.shape) {
-        case (.failed, .automatic), (.failed, .rounded), (.failed, .capsule): Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
-        case (.failed, .circle), (.idle, _), (.running, _), (.succeeded, _): EmptyView()
-        }
+    private var warning: some View {
+        let symbol: String? =
+            switch run.execution {
+            case .failed: presentation.failureSymbol
+            case .idle, .running, .succeeded: nil
+            }
+        return symbol.map { name in SystemSymbol(name).resolved.accessibilityHidden(true) }
     }
 }
 
@@ -362,7 +359,7 @@ struct CopyFeedbackButton: View {
             } icon: {
                 SystemSymbol(copied == nil ? "doc.on.doc" : "checkmark").resolved
             }.labelStyle(.iconOnly).font(typography.caption)
-        }.buttonStyle(.surface).actionPresentation(.icon).help(title).accessibilityValue(Text("Copied", bundle: .module), isEnabled: copied != nil).task(id: copied) {
+        }.buttonStyle(.surface(in: .circle)).actionPresentation(.icon).help(title).accessibilityValue(Text("Copied", bundle: .module), isEnabled: copied != nil).task(id: copied) {
             switch copied {
             case let token?:
                 switch await Result(catching: { try await Task.sleep(for: feedbackDuration) }) {
@@ -420,8 +417,19 @@ extension View {
     public func onActionFailure(perform report: @escaping @MainActor (any Error) -> Void) -> some View { environment(\.reportActionFailure, report) }
 }
 
-extension ButtonStyle where Self == SurfaceButtonStyle {
+extension SurfaceButtonStyle where Outline == ConcentricRectangle {
+    public init(tier: SurfaceStyle.Tier? = nil) {
+        explicitTier = tier
+        outline = nil
+    }
+}
+
+extension ButtonStyle where Self == SurfaceButtonStyle<ConcentricRectangle> {
     public static var surface: Self { Self() }
 
-    public static func surface(_ tier: SurfaceStyle.Tier, shape: ControlShape = .automatic) -> Self { Self(tier: tier, shape: shape) }
+    public static func surface(_ tier: SurfaceStyle.Tier) -> Self { Self(tier: tier) }
+}
+
+extension ButtonStyle {
+    public static func surface<Outline: Shape>(_ tier: SurfaceStyle.Tier? = nil, in outline: Outline) -> Self where Self == SurfaceButtonStyle<Outline> { Self(tier: tier, in: outline) }
 }

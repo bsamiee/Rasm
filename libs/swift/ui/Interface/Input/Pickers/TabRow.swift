@@ -7,15 +7,9 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum TabDistribution: Hashable, Sendable {
-    case equal
-    case fitted
-}
-
 @MemberwiseInit(.public) public struct TabRowStyle: Sendable {
     public static let standard = Self()
 
-    public var distribution: TabDistribution = .equal
     public var font: Typography.Role = .callout
     public var glyphSize: CGFloat? = nil
     public var height: CGFloat? = nil
@@ -38,6 +32,7 @@ public struct TabRow<Item: Identifiable, Content: View, Mark: View>: View where 
 
     @Environment(\.theme) private var theme
     @Environment(\.tabRowStyle) private var style
+    @Environment(\.buttonSizing) private var sizing
     @Environment(\.buttonMetrics) private var metrics
     @Environment(\.hairlineWidth) private var hairline
     @Environment(\.fontResolutionContext) private var fontContext
@@ -80,7 +75,7 @@ public struct TabRow<Item: Identifiable, Content: View, Mark: View>: View where 
     }
 
     private var row: some View {
-        let layout = style.distribution == .equal ? AnyLayout(EqualWidthLayout()) : AnyLayout(HStackLayout(spacing: theme.spacing.xxs))
+        let layout = sizing == .fitted ? AnyLayout(HStackLayout(spacing: theme.spacing.xxs)) : AnyLayout(EqualWidthLayout())
         let shape = RoundedRectangle(cornerRadius: theme.radii.control + inset)
         let divided = Set(items.map(\.id).adjacentPairs().lazy.filter { leading, trailing in !isEngaged(leading) && !isEngaged(trailing) }.map(\.1))
         return layout { ForEach(items) { item in tab(item, isDivided: divided.contains(item.id)) } }.motionAnimation(.snappy, value: selection.ids, fallback: .cut).geometryGroup().padding(inset)
@@ -104,7 +99,7 @@ public struct TabRow<Item: Identifiable, Content: View, Mark: View>: View where 
         } label: {
             option.view.accessibilityHidden(true).font(theme.typography.font(for: style.font)).lineLimit(1).foregroundStyle(theme.colors[style.ink[state]]).padding(
                 .horizontal, style.labelPadding ?? theme.spacing.sm
-            ).frame(maxWidth: style.distribution == .equal ? .infinity : nil, minHeight: max(0, height - 2 * inset)).overlay(alignment: .bottom) { selected ? nil : drawMark(item) }.background {
+            ).frame(maxWidth: sizing == .fitted ? nil : .infinity, minHeight: max(0, height - 2 * inset)).overlay(alignment: .bottom) { selected ? nil : drawMark(item) }.background {
                 (selected && position == nil ? style.fill[state] : nil).map { fill in ConcentricRectangle().fill(fill).matchedGeometryEffect(id: selection.allowsSeveral ? item.id : nil, in: space) }
             }
         }.buttonStyle(TabButtonStyle(fill: style.fill, state: state)).focused($focused, equals: item.id).focusEffectDisabled().focusVisibleRing(
