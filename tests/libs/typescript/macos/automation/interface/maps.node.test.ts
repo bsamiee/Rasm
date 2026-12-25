@@ -119,20 +119,23 @@ layer(nodeServicesLayer, { buildPerTest: true })('InterfaceMaps', (suite) => {
             const second = { ...first, instance: secondId };
             const french = { ...first, instance: frenchId, language: 'fr' };
             const unrelated = { ...first, instance: unrelatedId, identifier: 'example.synthetic.other' };
-            const observed = observation({ controls: { [BUTTON]: BUTTON_SHAPE } });
+            const observed = observation({ title: 'Settings of Alice Doe', controls: { [BUTTON]: BUTTON_SHAPE } });
             const different = observation({ container: LAYOUT, title: 'Separate language' });
             const delivered = yield* Deferred.make<void>();
-            const observations = Stream.make(AutomationRpcs.Event.cases.observed.make({ instance: firstId, identifier: BUNDLE, language: 'en', observation: observed }), AutomationRpcs.Event.cases.observed.make({ instance: firstId, language: 'en', observation: observation({ container: 'unidentified' }) })).pipe(
+            const observations = Stream.make(AutomationRpcs.Event.cases.observed.make({ ...first, user: OWNER, observation: observed }), AutomationRpcs.Event.cases.observed.make({ instance: firstId, language: 'en', user: OWNER, observation: observation({ container: 'unidentified' }) })).pipe(
                 Stream.onEnd(Deferred.succeed(delivered, undefined)),
             );
 
-            const maps = InterfaceMaps.layer({ folder, user: OWNER }).pipe(Layer.provide(Layer.mock(AutomationClient, { ...unlisted, observations })));
+            const maps = InterfaceMaps.layer({ folder }).pipe(Layer.provide(Layer.mock(AutomationClient, { ...unlisted, observations })));
             yield* Effect.gen(function* () {
                 const store = yield* InterfaceMaps;
                 yield* Deferred.await(delivered);
                 const english = (yield* store.read(BUNDLE))['en'];
                 assertDefined(english);
-                assert.deepStrictEqual(Record.keys(english.containers), [DOCUMENT]);
+                assert.deepStrictEqual(
+                    Record.map(english.containers, ({ container }) => container.title),
+                    { [DOCUMENT]: Option.some('Settings of <private>') },
+                );
 
                 yield* store.use(first, ({ modify }) => modify(observing(Struct.assign(observed, { at: DateTime.add(observed.at, { seconds: 10 }) }))));
                 const shared = yield* store.use(second, Struct.get('present'));
@@ -154,7 +157,7 @@ layer(nodeServicesLayer, { buildPerTest: true })('InterfaceMaps', (suite) => {
         'opens a map again after an open that failed in the database its caller gave',
         Effect.fnUntraced(function* () {
             const watched = { instance: yield* Schema.decodeEffect(Instance.fields.instance)('101@1001'), identifier: BUNDLE, language: 'en' };
-            const maps = InterfaceMaps.layerNoDeps({ user: OWNER }).pipe(Layer.provide(Layer.mock(AutomationClient, { ...unlisted, observations: Stream.never })), Layer.provideMerge(yield* storageLayer));
+            const maps = InterfaceMaps.layerNoDeps().pipe(Layer.provide(Layer.mock(AutomationClient, { ...unlisted, observations: Stream.never })), Layer.provideMerge(yield* storageLayer));
             yield* Effect.gen(function* () {
                 const [store, sql] = yield* Effect.all([InterfaceMaps, SqlClient.SqlClient]);
                 yield* sql`ALTER TABLE containers RENAME TO hidden`;

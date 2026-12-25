@@ -252,7 +252,8 @@ describe('InterfaceMap.observe', () => {
         { text: 'óalice alicé', expected: 'óalice alicé' },
         { text: '(alice)_alice', expected: '(<private>)_<private>' },
         { text: '/Users/alice/Notes', expected: '~/Notes' },
-    ])('redacts the user name and home only as whole words: $text', ({ text, expected }) => {
+        { text: 'Log Out Alice Doe…', expected: 'Log Out <private>…' },
+    ])('redacts the names and the home of the user only as whole words: $text', ({ text, expected }) => {
         const read = observedMap([observation({ title: text })]);
         assert.deepStrictEqual(read.containers[DOCUMENT]?.container.title, Option.some(expected));
     });
@@ -274,7 +275,7 @@ describe('InterfaceMap.observe', () => {
     });
 
     it('stores text as it is where an account states no name and a document is the root folder', () => {
-        const [, map] = InterfaceMap.empty.observe(observation({ documents: ['/'], controls: { [BUTTON]: { ...BUTTON_SHAPE, label: { text: 'Width - Height' } } } }), { username: '', homedir: '' });
+        const [, map] = InterfaceMap.empty.observe(observation({ documents: ['/'], controls: { [BUTTON]: { ...BUTTON_SHAPE, label: { text: 'Width - Height' } } } }), { username: '', fullName: '', homedir: '' });
         assert.deepStrictEqual(map.containers[DOCUMENT]?.controls[BUTTON]?.label, Option.some({ text: 'Width - Height' }));
     });
 

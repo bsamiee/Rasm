@@ -10,7 +10,7 @@ const decodeObservation = Schema.decodeSync(InterfaceSnapshot);
 const LAYOUT = '["AXWindow","Layout"]';
 const DIALOG = '["AXDialog","New Document"]';
 const START = Temporal.Instant.from('2026-11-25T09:00:00Z').epochMilliseconds;
-const OWNER = { username: 'alice', homedir: '/Users/alice' } as const;
+const OWNER = { username: 'alice', fullName: 'Alice Doe', homedir: '/Users/alice' } as const;
 const locate = <const Control extends { readonly role: string; readonly label: { readonly text: string } }>(control: Control) => [Formatter.formatJson([control.role, control.label.text]), control] as const;
 const [BUTTON, BUTTON_SHAPE] = locate({ kind: 'action', role: 'AXButton', label: { text: 'Apply' }, positional: false });
 const [RECENT, RECENT_ITEM] = locate({ kind: 'item', role: 'AXMenuItem', label: { text: 'Recent' } });

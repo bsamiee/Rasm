@@ -71,7 +71,7 @@ const open = Effect.fnUntraced(function* ({ application, documents = [], activat
     const running = Array.findFirst((yield* client.instances.get).running, ({ instance }) => isPlain && instance === application);
     const opened = yield* Option.match(running, {
         onSome: ({ instance }) => Effect.succeed({ instance, created: false, replacedOnDisk: false, failed: [], opened: Option.none<Schema.Json>() }),
-        onNone: () => client.launch({ url: row.url, documents, ...Struct.renameKeys(starting, { openParameters: 'opening' }) }, ({ instance }) => Effect.andThen(target.lease([{ _tag: 'launching', instance, name: row.name }]), Effect.ignore(setTarget(instance), { log: 'Warn', message: 'target not taken at launch' }))),
+        onNone: () => client.launch({ url: row.url, documents, ...starting }, ({ instance }) => Effect.andThen(target.lease([{ _tag: 'launching', instance, name: row.name }]), Effect.ignore(setTarget(instance), { log: 'Warn', message: 'target not taken at launch' }))),
     });
     yield* stillLatest;
     const activation = yield* activate ? client.activate({ instance: opened.instance }).pipe(AutomationError.toResult, Effect.asSome) : Effect.succeedNone;
@@ -132,7 +132,7 @@ const describe = Effect.fnUntraced(function* (application: string) {
         ...openCommand.pipe(Option.map(Struct.get('parameters')), Option.bindTo('openParameters'), Option.getOrUndefined),
         maps: mapped.pipe(Result.getOrElse(Record.empty<string, InterfaceMap>), Record.map(Struct.get('coverage'))),
         instances: target.matching(instances, row).matched,
-        unreadable: [...row.unread, ...Array.getFailures([...Option.toArray(scripted), mapped])],
+        unreadable: [...row.unreadable, ...Array.getFailures([...Option.toArray(scripted), mapped])],
     } satisfies ApplicationsResult;
 });
 

@@ -267,7 +267,7 @@ describe('AutomationClient.launch', () => {
         'launches a lone URL with empty options and receives the instance alone',
         Effect.fnUntraced(function* () {
             const { request, result } = yield* launch(LAUNCHED);
-            assert.deepStrictEqual({ tag: request.tag, payload: request.payload }, { tag: 'launch', payload: { url: APP.url, documents: [], arguments: [], environment: {}, new: false, opening: {} } });
+            assert.deepStrictEqual({ tag: request.tag, payload: request.payload }, { tag: 'launch', payload: { url: APP.url, documents: [], arguments: [], environment: {}, new: false, openParameters: {} } });
             assert.deepStrictEqual(yield* Effect.fromResult(result), { ...LAUNCHED, opened: Option.none(), state: Option.none(), failed: [] });
         }),
     );
