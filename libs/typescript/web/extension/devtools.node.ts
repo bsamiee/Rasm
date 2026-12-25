@@ -6,13 +6,16 @@ import { PageCondition } from '#/page-condition';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-const RELOAD = '() => chrome.runtime.reload()';
+const RELOAD_ON_CLOSE = "() => addEventListener('pagehide', () => chrome.runtime.reload())";
 const NAVIGATION_TIMEOUT = ['--timeout', `${Duration.toMillis(Duration.minutes(1))}`] as const;
 const INSTALL = [
-    `id=$(chrome-devtools install_extension "$1" | sed -n 's/^Extension installed. Id: //p')`,
-    `page=$(chrome-devtools new_page "chrome-extension://$id/${ExtensionManifest.file}" --background | sed -n 's/^\\([0-9]*\\): chrome-extension:.* \\[selected\\]$/\\1/p')`,
-    `chrome-devtools evaluate_script '${RELOAD}' --pageId "$page" --waitForStableDom false`,
-].join(' && ');
+    `ask() { said=$(chrome-devtools "$@") || { printf '%s\\n' "$said" >&2; exit 1; }; }`,
+    'ask install_extension "$1"',
+    `ask new_page "chrome-extension://\${said##*Id: }/${ExtensionManifest.file}" --background`,
+    `page=$(printf '%s\\n' "$said" | sed -n 's/^\\([0-9]*\\): chrome-extension:.* \\[selected\\]$/\\1/p')`,
+    `ask evaluate_script "${RELOAD_ON_CLOSE}" --pageId "$page" --waitForStableDom false`,
+    'ask close_page "$page"',
+].join('; ');
 const EXPANDED = '[role=combobox][aria-expanded=true]';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -56,7 +59,7 @@ class DevTools extends Data.Class<{ readonly id: number; readonly url: string }>
             () => ExtensionError.of({ _tag: 'Missing', expected: 'an extension ID' }, `chrome-devtools install_extension ${folder}`),
         );
         const page = yield* DevTools.open(new URL(ExtensionManifest.file, `chrome-extension://${id}`).href);
-        yield* DevTools.invoke('evaluate_script', RELOAD, '--pageId', `${page.id}`, '--waitForStableDom', 'false');
+        yield* DevTools.invoke('evaluate_script', RELOAD_ON_CLOSE, '--pageId', `${page.id}`, '--waitForStableDom', 'false');
         return id;
     }, Effect.scoped);
     static readonly installCommand = (folder: string) => ['sh', '-c', INSTALL, 'sh', folder] as const;
