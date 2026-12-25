@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Comparison } from '@rasm/benchmark/comparison';
 import swiftPlugin from '@rasm/nx-swift';
-import { bench } from '@rasm/nx-swift/executors/bench/executor';
+import { benchExecutor } from '@rasm/nx-swift/executors/bench/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Option, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
@@ -47,9 +47,9 @@ case "\${BENCH_BASE_ONLY:-}$out" in 1*/base-*) for file in "$run".*; do cp "$fil
     return {
         graph,
         sha: () => installed.committed()('rev-parse', 'HEAD').toString().trim(),
-        measured: (overrides: Readonly<Record<string, unknown>> = {}, project = suite.project) => installed.execute(bench, { ...suite, project }, overrides),
+        measured: (overrides: Readonly<Record<string, unknown>> = {}, project = suite.project) => installed.execute(benchExecutor, { ...suite, project }, overrides),
         report: async () => {
-            const { outputPath } = await installed.targetOptions(bench.options, suite);
+            const { outputPath } = await installed.targetOptions(benchExecutor.options, suite);
             return decodeReport(readFileSync(join(installed.root, Option.fromUndefinedOr(outputPath).pipe(Option.getOrThrow), `${suite.project}.bench.json`), 'utf-8'));
         },
     };
@@ -57,7 +57,7 @@ case "\${BENCH_BASE_ONLY:-}$out" in 1*/base-*) for file in "$run".*; do cp "$fil
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe(bench, () => {
+describe(benchExecutor, () => {
     test('measures instruction, allocation, and timing phases in every round of the merge base and the workspace, reporting the base commit', async ({ suite: { sha, measured, report } }) => {
         const commit = sha();
         const { success } = await measured();

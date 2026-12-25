@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import swiftPlugin from '@rasm/nx-swift';
-import { releasePublish } from '@rasm/nx/executors/release-publish/executor';
+import { releasePublishExecutor } from '@rasm/nx/executors/release-publish/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
@@ -30,7 +30,7 @@ const test = it
             })
             .committed('Other-v1.0.0', 'Relay-v1.0.0');
         const graph = await installed.graph(swiftPlugin, { outputPath: 'dist' });
-        return () => installed.execute(releasePublish, { graph, project: 'Relay', target: 'nx-release-publish', configuration: 'release' });
+        return () => installed.execute(releasePublishExecutor, { graph, project: 'Relay', target: 'nx-release-publish', configuration: 'release' });
     });
 
 // --- [TESTS] ---------------------------------------------------------------------------

@@ -2,11 +2,11 @@ import { execFileSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { join, matchesGlob, relative, resolve } from 'node:path';
 import swiftPlugin from '@rasm/nx-swift';
-import { pack } from '@rasm/nx-swift/executors/pack/executor';
-import { run } from '@rasm/nx-swift/executors/run/executor';
+import { packExecutor } from '@rasm/nx-swift/executors/pack/executor';
+import { runExecutor } from '@rasm/nx-swift/executors/run/executor';
+import { test } from '@rasm/testing-nx/xcode-workspace';
 import { Array, Predicate, Record, Result, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
-import { test } from '@rasm/testing-nx/xcode-workspace';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -16,11 +16,11 @@ const Settings = Schema.Struct({ buildSettings: Schema.Struct({ SRCROOT: Schema.
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const hashedBy = (inputs: readonly unknown[] | undefined) => {
-    const [kept, negated] = Array.partition(
+    const [included, negated] = Array.partition(
         (inputs ?? []).filter(Predicate.isString).map((input) => input.replace('{workspaceRoot}/', '')),
         (input) => (input.startsWith('!') ? Result.fail(input.slice(1)) : Result.succeed(input)),
     );
-    return (file: string) => kept.some((input) => matchesGlob(file, input)) && !negated.some((input) => matchesGlob(file, input));
+    return (file: string) => included.some((input) => matchesGlob(file, input)) && !negated.some((input) => matchesGlob(file, input));
 };
 
 // --- [FIXTURES] ------------------------------------------------------------------------
@@ -38,15 +38,15 @@ const it = test.extend('graph', { scope: 'file' }, async ({ fileWorkspace, xcode
 
 describe('inputs of Xcode targets', () => {
     it('hashes each Info.plist and entitlements file xcodebuild resolves for an application in every configuration of its build', async ({ graph, fileWorkspace }) => {
-        const { runs } = await fileWorkspace.targetOptions(run.options, { graph, project: 'Viewer', target: 'build' });
-        const located = runs
+        const { commands } = await fileWorkspace.targetOptions(runExecutor.options, { graph, project: 'Viewer', target: 'build' });
+        const located = commands
             .filter((argv) => argv.includes('xcodebuild'))
             .map((argv): readonly string[] => argv.slice(argv.indexOf('xcodebuild')))
             .flatMap(([tool = '', ...words]) =>
                 ['Debug', 'Release'].flatMap((configuration) => Schema.decodeSync(Settings)(execFileSync(...fileWorkspace.spawned(tool, ['-showBuildSettings', '-json', ...words.with(words.indexOf('-configuration') + 1, configuration)], { encoding: 'utf-8', env: { CFFIXED_USER_HOME: fileWorkspace.root } })))),
             )
             .flatMap(({ buildSettings: { SRCROOT, INFOPLIST_FILE, CODE_SIGN_ENTITLEMENTS } }) => [resolve(SRCROOT, INFOPLIST_FILE), resolve(SRCROOT, CODE_SIGN_ENTITLEMENTS)])
-            .map((at) => relative(fileWorkspace.root, realpathSync(at)));
+            .map((path) => relative(fileWorkspace.root, realpathSync(path)));
 
         expect({ resolved: Array.dedupe(located).length, unhashed: located.filter((file) => !hashedBy(graph.nodes['Viewer']?.data.targets?.['build']?.inputs)(file)) }).toStrictEqual({ resolved: 3, unhashed: [] });
     });
@@ -72,8 +72,8 @@ describe('inputs of Xcode targets', () => {
 
     it('hashes into the Xcode targets of each graph the file XCODE_XCCONFIG_FILE names at that graph, and none where it names nothing', async ({ workspace, swiftpm, scheme }) => {
         workspace.write({ ...swiftpm({ 'Package.swift': 'let package = Package(name: "Proj", targets: [.target(name: "Lib")])\n' }), 'Sources/Lib/Lib.swift': 'public let lib = 1\n', 'One.xcconfig': '', 'Two.xcconfig': '', ...scheme('Fixture.xcworkspace', 'Proj', { builds: ['Lib'] }) });
-        const configured = async (named: string) => {
-            vi.stubEnv('XCODE_XCCONFIG_FILE', named);
+        const configured = async (xcconfig: string) => {
+            vi.stubEnv('XCODE_XCCONFIG_FILE', xcconfig);
             const { nodes } = await workspace.graph(swiftPlugin);
             const hashed = hashedBy(nodes['Proj-Package']?.data.targets?.['build']?.inputs);
             return ['One.xcconfig', 'Two.xcconfig'].filter(hashed);
@@ -87,25 +87,25 @@ describe('hashes before and after an edit', () => {
     it.for([
         {
             case: 'a source of a build file folder holding a project another plugin infers',
-            written: { 'apps/Viewer/Sources/project.json': '{"name":"ViewerSources"}' },
+            addedFiles: { 'apps/Viewer/Sources/project.json': '{"name":"ViewerSources"}' },
             edited: { 'apps/Viewer/Sources/ViewerApp.swift': 'import SwiftUI\n' },
             changed: [{ project: 'Viewer', target: 'build', configuration: 'debug' }],
-            kept: [],
+            unchanged: [],
         },
-        { case: 'a Markdown file in an Xcode project folder', written: { 'apps/Viewer/README.md': '# Viewer\n' }, edited: { 'apps/Viewer/README.md': '# Viewer, edited\n' }, changed: [], kept: [{ project: 'Viewer', target: 'build', configuration: 'debug' }] },
+        { case: 'a Markdown file in an Xcode project folder', addedFiles: { 'apps/Viewer/README.md': '# Viewer\n' }, edited: { 'apps/Viewer/README.md': '# Viewer, edited\n' }, changed: [], unchanged: [{ project: 'Viewer', target: 'build', configuration: 'debug' }] },
         {
             case: 'the Info.plist an executable excludes from compilation',
             edited: { 'apps/Tool/Info.plist': '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>1.0.1</string></dict></plist>\n' },
             changed: [{ project: 'Tool', target: 'pack' }],
-            kept: [{ project: 'Fixture-Package', target: 'build' }],
+            unchanged: [{ project: 'Fixture-Package', target: 'build' }],
         },
-        { case: 'a file of a folder an executable excludes', edited: { 'apps/Tool/server/main.ts': 'console.log("edited");\n' }, changed: [], kept: [{ project: 'Fixture-Package', target: 'build' }] },
-        { case: 'a test target source', edited: { 'libs/tests/CoreTests/CoreTests.swift': 'import Core\nimport Testing\n\n@Test func oneIsStillOne() { #expect(one() == 1) }\n' }, changed: [{ project: 'Fixture-Package', target: 'test' }], kept: [{ project: 'Fixture-Package', target: 'build' }] },
+        { case: 'a file of a folder an executable excludes', edited: { 'apps/Tool/server/main.ts': 'console.log("edited");\n' }, changed: [], unchanged: [{ project: 'Fixture-Package', target: 'build' }] },
+        { case: 'a test target source', edited: { 'libs/tests/CoreTests/CoreTests.swift': 'import Core\nimport Testing\n\n@Test func oneIsStillOne() { #expect(one() == 1) }\n' }, changed: [{ project: 'Fixture-Package', target: 'test' }], unchanged: [{ project: 'Fixture-Package', target: 'build' }] },
         {
             case: 'a module no product links',
             edited: { 'libs/Loose/Loose.swift': 'public let loose = 1\n' },
             changed: [{ project: 'Fixture-Package', target: 'build' }],
-            kept: [
+            unchanged: [
                 { project: 'Tool', target: 'pack' },
                 { project: 'Viewer', target: 'build', configuration: 'debug' },
             ],
@@ -117,42 +117,42 @@ describe('hashes before and after an edit', () => {
                 { project: 'Tool', target: 'pack' },
                 { project: 'Viewer', target: 'build', configuration: 'debug' },
             ],
-            kept: [],
+            unchanged: [],
         },
         {
             case: 'the default test plan of a workspace scheme',
             plans: ['Fixture'],
-            written: { 'Fixture.xctestplan': '{ "testTargets": [{ "target": { "containerPath": "container:", "identifier": "CoreTests" } }] }' },
+            addedFiles: { 'Fixture.xctestplan': '{ "testTargets": [{ "target": { "containerPath": "container:", "identifier": "CoreTests" } }] }' },
             edited: { 'Fixture.xctestplan': '{ "testTargets": [{ "target": { "containerPath": "container:", "identifier": "CoreTests" } }], "version": 1 }' },
             changed: [{ project: 'Fixture-Package', target: 'test' }],
-            kept: [{ project: 'Fixture-Package', target: 'build' }],
+            unchanged: [{ project: 'Fixture-Package', target: 'build' }],
         },
         {
             case: 'a test target of a standalone package',
             manifests: { 'standalone/Package.swift': 'let package = Package(name: "Standalone", targets: [.executableTarget(name: "cli"), .testTarget(name: "CliTests", dependencies: ["cli"])])\n' },
-            written: { 'standalone/Sources/cli/main.swift': 'print("cli")\n', 'standalone/Tests/CliTests/CliTests.swift': 'import Testing\n' },
+            addedFiles: { 'standalone/Sources/cli/main.swift': 'print("cli")\n', 'standalone/Tests/CliTests/CliTests.swift': 'import Testing\n' },
             edited: { 'standalone/Tests/CliTests/CliTests.swift': 'import Testing\n@Test func ok() { #expect(1 == 1) }\n' },
             changed: [{ project: 'Standalone', target: 'test' }],
-            kept: [{ project: 'Standalone', target: 'build' }],
+            unchanged: [{ project: 'Standalone', target: 'build' }],
         },
-    ])('rehashes only the tasks reading $case on its edit', async ({ manifests = {}, plans = [], written, edited, changed, kept }, { workspace, xcode, swiftpm, scheme }) => {
+    ])('rehashes only the tasks reading $case on its edit', async ({ manifests = {}, plans = [], addedFiles, edited, changed, unchanged }, { workspace, xcode, swiftpm, scheme }) => {
         const hashes = async () => {
             const graph = await workspace.graph(swiftPlugin, { outputPath: 'dist' });
-            return Promise.all([...changed, ...kept].map((task) => workspace.hashed({ graph, ...task })));
+            return Promise.all([...changed, ...unchanged].map((task) => workspace.hashed({ graph, ...task })));
         };
-        workspace.write({ ...xcode, ...swiftpm(manifests), ...scheme('Fixture.xcworkspace', 'Fixture', { builds: ['Core', 'Middle', 'Loose', 'Tool'], tests: ['CoreTests'], plans, projects: ['apps/Viewer/Viewer.xcodeproj'] }), ...written });
+        workspace.write({ ...xcode, ...swiftpm(manifests), ...scheme('Fixture.xcworkspace', 'Fixture', { builds: ['Core', 'Middle', 'Loose', 'Tool'], tests: ['CoreTests'], plans, projects: ['apps/Viewer/Viewer.xcodeproj'] }), ...addedFiles });
         const before = await hashes();
         workspace.write(edited);
         const after = await hashes();
 
-        expect(after.map((hash, index) => hash !== before[index])).toStrictEqual([...changed.map(() => true), ...kept.map(() => false)]);
+        expect(after.map((hash, index) => hash !== before[index])).toStrictEqual([...changed.map(() => true), ...unchanged.map(() => false)]);
     });
 
     it('rehashes the release pack of an application on an edit to the ExportOptions plist the plugin names, handing that plist to the pack', async ({ workspace, xcode, plist }) => {
         const exportOptions = '.config/xcode/ExportOptions.plist';
         const packed = async () => {
             const graph = await workspace.graph(swiftPlugin, { outputPath: 'dist', exportOptions });
-            const { exportOptions: handed } = await workspace.targetOptions(pack.options, { graph, project: 'Viewer', target: 'pack', configuration: 'release' });
+            const { exportOptions: handed } = await workspace.targetOptions(packExecutor.options, { graph, project: 'Viewer', target: 'pack', configuration: 'release' });
             return [await workspace.hashed({ graph, project: 'Viewer', target: 'pack', configuration: 'release' }), handed] as const;
         };
         workspace.write({ ...xcode, [exportOptions]: plist({ method: 'developer-id' }) });

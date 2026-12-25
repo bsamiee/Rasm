@@ -2,7 +2,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import swiftPlugin from '@rasm/nx-swift';
-import { install } from '@rasm/nx-swift/executors/install/executor';
+import { installExecutor } from '@rasm/nx-swift/executors/install/executor';
 import { Array } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { it } from '#/installed';
@@ -15,11 +15,11 @@ const located = (path: string): string => (existsSync(path) ? realpathSync(path)
 
 const VIEWER = { nodes: { Viewer: { name: 'Viewer', type: 'app', data: { root: '.' } } }, dependencies: {} } as const;
 
-const installing = (applications: string) => ({ run: ['sh', '-c', 'for setting; do case $setting in DSTROOT=*) bundle="${setting#DSTROOT=}$0/Viewer.app/Contents/MacOS";; esac; done; mkdir -p "$bundle" && printf new > "$bundle/Viewer"', applications], folder: 'installation' });
+const installCommand = (applications: string) => ({ command: ['sh', '-c', 'for setting; do case $setting in DSTROOT=*) bundle="${setting#DSTROOT=}$0/Viewer.app/Contents/MacOS";; esac; done; mkdir -p "$bundle" && printf new > "$bundle/Viewer"', applications], folder: 'installation' });
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-describe(install, () => {
+describe(installExecutor, () => {
     it.for([
         { case: 'runs from inside its bundle', bundle: 'Viewer.app', notices: ['stale until relaunch: Viewer'] },
         { case: 'runs from a bundle whose name ends in its name', bundle: 'MyViewer.app', notices: [] },
@@ -38,7 +38,7 @@ describe(install, () => {
             expect(execFileSync('lsappinfo', ['find', `bundlepath=${realpathSync(launched)}`], { encoding: 'utf-8' }).trim()).not.toBe('');
         });
 
-        const { success } = await install({ runs: [installing(join(workspace.root, 'Applications'))] }, workspace.context({ graph: VIEWER, project: 'Viewer', target: 'install' }));
+        const { success } = await installExecutor({ commands: [installCommand(join(workspace.root, 'Applications'))] }, workspace.context({ graph: VIEWER, project: 'Viewer', target: 'install' }));
 
         expect({ success, notices: log.mock.calls.map((call) => String(call.at(-1))) }).toStrictEqual({ success: true, notices });
     });
@@ -49,12 +49,12 @@ describe(install, () => {
         { case: 'every invocation succeeds with no bundle installed before', prior: [], failing: false, executable: 'new' },
     ])('installs a complete bundle after all invocations succeed, where $case', async ({ prior, failing, executable }, { workspace }) => {
         const contents = join(workspace.root, 'Applications', 'Viewer.app', 'Contents', 'MacOS');
-        prior.forEach((written) => {
+        prior.forEach((file) => {
             mkdirSync(contents, { recursive: true });
-            writeFileSync(join(contents, 'Viewer'), written);
+            writeFileSync(join(contents, 'Viewer'), file);
         });
 
-        const [{ status }] = await Promise.allSettled([install({ runs: [installing(join(workspace.root, 'Applications')), ...(failing ? [{ run: ['false'], folder: 'installation' }] : [])] }, workspace.context({ graph: VIEWER, project: 'Viewer', target: 'install' }))]);
+        const [{ status }] = await Promise.allSettled([installExecutor({ commands: [installCommand(join(workspace.root, 'Applications')), ...(failing ? [{ command: ['false'], folder: 'installation' }] : [])] }, workspace.context({ graph: VIEWER, project: 'Viewer', target: 'install' }))]);
 
         expect({ status, executable: readFileSync(join(contents, 'Viewer'), 'utf-8') }).toStrictEqual({ status: failing ? 'rejected' : 'fulfilled', executable });
     });
@@ -72,11 +72,11 @@ describe(install, () => {
         vi.stubEnv('XDG_CONFIG_HOME', join(workspace.root, '.config'));
         const graph = await workspace.write(xcode).graph(swiftPlugin, { outputPath: 'dist' });
 
-        const { runs } = await workspace.targetOptions(install.options, { graph, project: 'Viewer', target: 'install' });
+        const { commands } = await workspace.targetOptions(installExecutor.options, { graph, project: 'Viewer', target: 'install' });
 
-        expect(runs?.map(({ folder }) => folder)).toStrictEqual(['dist/installation/Viewer/Release']);
+        expect(commands?.map(({ folder }) => folder)).toStrictEqual(['dist/installation/Viewer/Release']);
 
-        const { success } = await workspace.execute(install, { graph, project: 'Viewer', target: 'install' }, { symbols, __unparsed__: [`LOCAL_APPS_DIR=${applications}`, 'DEBUG_INFORMATION_FORMAT=dwarf-with-dsym'] });
+        const { success } = await workspace.execute(installExecutor, { graph, project: 'Viewer', target: 'install' }, { symbols, __unparsed__: [`LOCAL_APPS_DIR=${applications}`, 'DEBUG_INFORMATION_FORMAT=dwarf-with-dsym'] });
 
         expect({ success, installed: readdirSync(applications), symbols: readdirSync(symbols), preferences: existsSync(join(workspace.root, 'Library', 'Group Containers', 'group.com.apple.replayd', 'ScreenCaptureApprovals.plist')) }).toStrictEqual({
             success: true,
