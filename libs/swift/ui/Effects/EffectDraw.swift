@@ -163,6 +163,8 @@ public struct EffectDraw: Sendable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension Angle { internal var direction: SIMD2<Float> { SIMD2(Float(cos(radians)), Float(sin(radians))) } }
+
 extension CGSize { internal static func square(_ points: Float) -> Self { Self(width: CGFloat(points), height: CGFloat(points)) } }
 
 extension Set<Color> { internal static func stated(_ colors: Color?...) -> Self { Self(colors.compactMap(\.self)) } }

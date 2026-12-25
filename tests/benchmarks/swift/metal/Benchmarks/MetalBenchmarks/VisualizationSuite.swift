@@ -83,27 +83,26 @@ private func samplePlotTracks(_ count: Int, resolution: Resolution, frame: Int) 
     }
 }
 
-private func interfaceEffects(_ resolution: Resolution) -> KeyValuePairs<String, InterfaceEffect> {
+private func interfaceEffects(_ resolution: Resolution) -> KeyValuePairs<String, any DrawnEffect> {
     let extent = CGSize(width: resolution.width, height: resolution.height)
     let center = CGPoint(x: extent.width / 2, y: extent.height / 2)
     let region = { (origin: CGFloat, share: CGFloat) in
         SurfaceRegion(CGRect(x: origin * extent.width, y: origin * extent.height, width: share * extent.width, height: share * extent.height), radius: 12)
     }
-    let marker = Image(size: CGSize(width: 1, height: 1)) { _ in }
+    let rim = InterfaceEffect.MergeRim(color: .white, width: 1.5)
     return [
-        "controlMerge": .controlMerge([.init(region(0.1, 0.3)), .init(region(0.3, 0.3))], radius: 16, fill: .blue, rim: .white, rimWidth: 1.5),
-        "mergedContent": .mergedContent([region(0.1, 0.3), region(0.3, 0.3)], radius: 16, rim: .white, rimWidth: 1.5), "pointerLight": .pointerLight(.init(at: center)),
-        "contrastVeil": .contrastVeil(text: .white), "spotlight": .spotlight([region(0.3, 0.4)]), "selectionAnts": .selectionAnts(distance: marker, range: 8),
-        "voiceOrb": .voiceOrb(VoiceOrbActivity(state: .speaking, level: 0.6)), "pixelLoupe": .pixelLoupe(center: center, zoom: 8), "liquidLevel": .liquidLevel(.init(0.55)),
-        "holdFill": .holdFill(progress: 0.6, press: center), "scanReveal": .scanReveal(progress: 0.5, analysis: marker)
+        "controlMerge": InterfaceEffect.ControlMerge(regions: [.init(region(0.1, 0.3)), .init(region(0.3, 0.3))], radius: 16, fill: .blue, rim: rim),
+        "mergedContent": InterfaceEffect.MergedContent(regions: [region(0.1, 0.3), region(0.3, 0.3)], radius: 16, rim: rim),
+        "pointerLight": InterfaceEffect.PointerLight(pointer: .init(position: center)), "contrastVeil": InterfaceEffect.ContrastVeil(text: .white),
+        "spotlight": InterfaceEffect.Spotlight(regions: [region(0.3, 0.4)]), "voiceOrb": InterfaceEffect.VoiceOrb(activity: VoiceOrbActivity(state: .speaking, level: 0.6)),
+        "pixelLoupe": InterfaceEffect.PixelLoupe(center: center, zoom: 8), "liquidLevel": InterfaceEffect.LiquidLevel(level: 0.55),
+        "holdFill": InterfaceEffect.HoldFill(progress: 0.6, press: center)
     ]
 }
 
-private func readsImage(_ effect: InterfaceEffect) -> Bool {
-    switch effect {
-    case .selectionAnts, .scanReveal: true
-    case .controlMerge, .mergedContent, .pointerLight, .contrastVeil, .spotlight, .voiceOrb, .pixelLoupe, .liquidLevel, .holdFill: false
-    }
+private var picturedEffects: KeyValuePairs<String, any DrawnEffect> {
+    let marker = Image(size: CGSize(width: 1, height: 1)) { _ in }
+    return ["selectionAnts": InterfaceEffect.SelectionOutline(distance: marker, range: 8), "scanReveal": InterfaceEffect.ScanReveal(progress: 0.5, analysis: marker)]
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -268,12 +267,12 @@ internal enum VisualizationSuite {
             }
         }
 
-        interfaceEffects(resolution).forEach { name, effect in
+        interfaceEffects(resolution).forEach { name, effect in registerEffect("InterfaceEffect.encode", tags: ["variant": name]) { _ in effect } }
+
+        picturedEffects.forEach { name, effect in
             registerEffect(
                 "InterfaceEffect.encode", tags: ["variant": name],
-                reading: { surfaces throws(RenderingError) in
-                    try readsImage(effect) ? signedDistanceMaskTexture(device: surfaces.device, width: surfaces.width, height: surfaces.height, frame: 0) : nil
-                }
+                reading: { surfaces throws(RenderingError) in try signedDistanceMaskTexture(device: surfaces.device, width: surfaces.width, height: surfaces.height, frame: 0) }
             ) { _ in effect }
         }
 
