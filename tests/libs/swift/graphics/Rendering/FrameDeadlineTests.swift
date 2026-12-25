@@ -19,6 +19,7 @@ struct FrameDeadlineTests {
         frames.time.advance(by: .seconds(3))
         executor.runUntilIdle()
         #expect(frames.results == [head: [Self.late], behind: [.ringFaulted(head)]])
+        #expect(frames.signalCount == 2, "Another queue waits for a frame nobody waits for")
         await #expect(throws: Self.late) { try await waiter.value }
         await #expect(throws: Self.late) { try await frames.recover() }
     }
@@ -39,7 +40,7 @@ struct FrameDeadlineTests {
         let slot = try #require(try other.schedule.tryAcquire())
         stuck.time.advance(by: .seconds(3))
         #expect(throws: Self.late) { try other.send() }
-        #expect(throws: Self.late) { try other.schedule.begin(on: slot, answer: { _, _ in }, retire: {}) }
+        #expect(throws: Self.late) { try other.schedule.begin(on: slot, answer: { _, _ in }) }
         stuck.finish(head)
         #expect(try other.schedule.tryAcquire() != nil)
     }
@@ -50,6 +51,7 @@ struct FrameDeadlineTests {
         frames.time.advance(by: .seconds(10))
         frames.finish(head, driver)
         #expect(frames.results == [head: [Self.late]], "A late answer changed what the caller was told")
+        #expect(frames.signalCount == 1)
         #expect(frames.retiredCount == 1)
         try await frames.recover()
         #expect(try frames.schedule.tryAcquire() != nil)

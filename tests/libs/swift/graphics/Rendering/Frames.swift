@@ -40,6 +40,7 @@ final class Frames: Sendable {
     let time: Time
     let schedule: FrameSchedule
     private let outcomes = Mutex<[GPUCommitMetrics.ID: [RenderingError?]]>([:])
+    private let signals = Mutex(0)
     private let retirements = Mutex(0)
 
     init(depth: Int = 3, limit: Duration = .seconds(3), sharing other: Frames? = nil) {
@@ -52,11 +53,13 @@ final class Frames: Sendable {
     private let access: GPUAccess
 
     var results: [GPUCommitMetrics.ID: [RenderingError?]] { outcomes.withLock { $0 } }
+    var signalCount: Int { signals.withLock { $0 } }
     var retiredCount: Int { retirements.withLock { $0 } }
 
     func send() throws -> GPUCommitMetrics.ID {
         let slot = try #require(try schedule.tryAcquire(), "Every slot is taken")
-        return try schedule.begin(on: slot, answer: { [self] id, outcome in record(outcome, of: id) }, retire: { [self] in retirements.withLock { $0 += 1 } })
+        return try schedule.begin(
+            on: slot, answer: { [self] id, outcome in record(outcome, of: id) }, signal: { [self] in signals.withLock { $0 += 1 } }, retire: { [self] in retirements.withLock { $0 += 1 } })
     }
 
     private func record(_ outcome: Result<FrameSchedule.Feedback, RenderingError>, of id: GPUCommitMetrics.ID) {

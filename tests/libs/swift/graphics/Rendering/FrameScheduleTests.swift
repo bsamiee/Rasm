@@ -1,4 +1,5 @@
 internal import Concurrency
+internal import Dispatch
 internal import Foundation
 internal import Synchronization
 internal import Tagged
@@ -50,6 +51,7 @@ struct FrameScheduleTests {
         frames.finish(before)
         frames.finish(after)
         #expect(frames.results == [before: [nil], failed: [.submissionFailed(failed, NSError.gpu(3))], after: [.ringFaulted(failed)]])
+        #expect(frames.signalCount == 3, "Another queue waits for a frame that ended")
         try await frames.recover()
         #expect(try frames.schedule.tryAcquire() != nil)
     }
@@ -58,9 +60,7 @@ struct FrameScheduleTests {
         let schedule = FrameSchedule(depth: 2, limit: .seconds(3), access: GPUAccess(scheduler: Time().scheduler))
         let answers = Mutex<[Result<Int?, RenderingError>]>([])
         let slots = try (0..<2).map { _ in try #require(try schedule.tryAcquire()) }
-        let ids = try slots.map { slot in
-            try schedule.begin(on: slot, answer: { _, _ in answers.withLock { $0.append(Result { () throws(RenderingError) in try schedule.tryAcquire() }) } }, retire: {})
-        }
+        let ids = try slots.map { slot in try schedule.begin(on: slot, answer: { _, _ in answers.withLock { $0.append(Result { () throws(RenderingError) in try schedule.tryAcquire() }) } }) }
         let executor = ManualExecutor()
         let waiter = Task(executorPreference: executor) { try await schedule.acquire() }
         executor.runUntilIdle()
@@ -93,7 +93,7 @@ struct FrameScheduleTests {
         let access = GPUAccess(scheduler: Time().scheduler)
         let (refused, other) = (FrameSchedule(depth: 1, limit: .seconds(3), access: access), FrameSchedule(depth: 1, limit: .seconds(3), access: access))
         let slot = try #require(try refused.tryAcquire())
-        let id = try refused.begin(on: slot, answer: { _, _ in }, retire: {})
+        let id = try refused.begin(on: slot, answer: { _, _ in })
         let error = NSError.gpu(4)
         refused.complete(id, with: .init(start: 0, end: 0, error: error))
         #expect(throws: RenderingError.submissionFailed(id, error)) { try other.tryAcquire() }
@@ -117,6 +117,60 @@ struct FrameScheduleTests {
         try (0..<3).map { _ in try frames.send() }.forEach { frames.finish($0, 3) }
         try await frames.recover()
         #expect(try frames.schedule.tryAcquire() != nil)
+    }
+
+    @Test func takesTheNextPieceOfBlockingWorkWhicheverWayTheLastOneEnded() async throws {
+        let schedule = Frames(depth: 1).schedule
+        let queue = DispatchQueue(label: "FrameScheduleTests")
+        await #expect(throws: RenderingError.metal4Unsupported) { try await schedule.run(on: queue) { () throws(RenderingError) in throw .metal4Unsupported } }
+        try #require(schedule.inFlightCount == 0)
+        await #expect(throws: RenderingError.cancelled) {
+            try await withThrowingTaskGroup { group in
+                group.addTask { try await schedule.run(on: queue) {} }
+                group.cancelAll()
+                try await group.waitForAll()
+            }
+        }
+        #expect(try await schedule.run(on: queue) { 7 } == 7)
+        #expect(try schedule.tryAcquire() == 0)
+    }
+
+    @Test func holdsACancelledCallerWhileItsWorkUsesItsMemory() async throws {
+        let schedule = Frames(depth: 1).schedule
+        let (started, start) = AsyncStream<Void>.makeStream()
+        let writing = Mutex(true)
+        let work = Task {
+            try await schedule.run(on: DispatchQueue(label: "FrameScheduleTests")) {
+                start.yield()
+                Thread.sleep(forTimeInterval: 0.05)
+                writing.withLock { $0 = false }
+            }
+        }
+        _ = await started.first { _ in true }
+        work.cancel()
+        try await work.value
+        #expect(!writing.withLock { $0 })
+    }
+
+    @Test func leavesBlockingWorkThatPassesItsLimit() async throws {
+        let frames = Frames(depth: 1)
+        let (started, start) = AsyncStream<Void>.makeStream()
+        let ended = DispatchSemaphore(value: 0)
+        let queue = DispatchQueue(label: "FrameScheduleTests")
+        let work = Task {
+            try await frames.schedule.run(on: queue) {
+                start.yield()
+                _ = ended.wait(timeout: .now() + .seconds(5))
+            }
+        }
+        _ = await started.first { _ in true }
+        frames.time.advance(by: .seconds(3))
+        #expect(throws: RenderingError.renderTimedOut(.seconds(3))) { try frames.schedule.tryAcquire() }
+        ended.signal()
+        await #expect(throws: RenderingError.renderTimedOut(.seconds(3))) { try await work.value }
+        await withCheckedContinuation { drained in queue.async { drained.resume() } }
+        try await frames.recover()
+        #expect(try frames.schedule.tryAcquire() == 0)
     }
 
     @Test(arguments: [5, 8]) func holdsNothingAgainstWorkThatWasDisplacedOrLackedMemory(_ driver: Int) async throws {

@@ -15,7 +15,7 @@ public struct Denoiser: Sendable {
         public let memoryBudgetMiB: UInt32?
         public let jobLimit: Duration
 
-        public init(libraryURL: URL? = nil, defaultQuality: Quality = .balanced, memoryBudgetMiB: UInt32? = nil, jobLimit: Duration = .seconds(60)) {
+        public init(libraryURL: URL? = nil, defaultQuality: Quality = .balanced, memoryBudgetMiB: UInt32? = nil, jobLimit: Duration = .seconds(20)) {
             self.libraryURL = libraryURL
             self.defaultQuality = defaultQuality
             self.memoryBudgetMiB = memoryBudgetMiB
@@ -235,21 +235,7 @@ private final class DenoiserHandle: Sendable {
     }
 
     func run(_ job: Denoiser.Job, quality: Denoiser.Quality, memoryBudgetMiB: UInt32?) async throws(RenderingError) {
-        try await schedule.settled()
-        _ = try schedule.clearFault()
-        let slot = try await schedule.acquire()
-        let result = Deferred<Void, RenderingError>()
-        do {
-            let id = try schedule.begin(on: slot, answer: { _, outcome in result.resolve(with: outcome.map { _ in }) }, retire: {})
-            worker.async { [self] in
-                result.resolve(with: Result { () throws(RenderingError) in try execute(job, quality: quality, memoryBudgetMiB: memoryBudgetMiB) })
-                schedule.complete(id, with: .init(start: 0, end: 0, error: nil))
-            }
-        } catch {
-            schedule.release(slot)
-            throw error
-        }
-        try await result.value()
+        try await schedule.run(on: worker) { [self] () throws(RenderingError) in try execute(job, quality: quality, memoryBudgetMiB: memoryBudgetMiB) }
     }
 
     private func execute(_ job: Denoiser.Job, quality: Denoiser.Quality, memoryBudgetMiB: UInt32?) throws(RenderingError) {

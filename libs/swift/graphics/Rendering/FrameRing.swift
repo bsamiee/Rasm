@@ -317,10 +317,9 @@ public final class FrameRing: Sendable {
         let result = Deferred<GPUCommitMetrics, RenderingError>()
         let ticket = try schedule.begin(
             on: slotIndex,
-            answer: { id, outcome in
-                result.resolve(with: outcome.map { GPUCommitMetrics(id: id, gpuStartTime: $0.start, gpuEndTime: $0.end, passTimings: measurements?.resolve() ?? []) })
-                signaling.forEach { signal in signal.event.signaledValue = max(signal.event.signaledValue, signal.value) }
-            }, retire: { [self] in residency.retireTransient(retentions.allocations, inFlightCount: inFlightCount) })
+            answer: { id, outcome in result.resolve(with: outcome.map { GPUCommitMetrics(id: id, gpuStartTime: $0.start, gpuEndTime: $0.end, passTimings: measurements?.resolve() ?? []) }) },
+            signal: { signaling.forEach { signal in signal.event.signaledValue = max(signal.event.signaledValue, signal.value) } },
+            retire: { [self] in residency.retireTransient(retentions.allocations, inFlightCount: inFlightCount) })
         switch slotToStore.take() {
         case nil: preconditionFailure("Submission frame slot is absent")
         case var slot?:

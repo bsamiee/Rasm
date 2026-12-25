@@ -1,5 +1,6 @@
 internal import Concurrency
 internal import DequeModule
+internal import Dispatch
 internal import Foundation
 internal import Synchronization
 internal import Tagged
@@ -175,7 +176,8 @@ final class FrameSchedule: Sendable {
     // --- [FRAMES]
 
     func begin(
-        on slot: Int, answer: @escaping @Sendable (GPUCommitMetrics.ID, Result<Feedback, RenderingError>) -> Void, retire: @escaping @Sendable () -> Void
+        on slot: Int, answer: @escaping @Sendable (GPUCommitMetrics.ID, Result<Feedback, RenderingError>) -> Void, signal: @escaping @Sendable () -> Void = {},
+        retire: @escaping @Sendable () -> Void = {}
     ) throws(RenderingError) -> GPUCommitMetrics.ID {
         try access.check()
         let now = access.scheduler.elapsed()
@@ -184,7 +186,11 @@ final class FrameSchedule: Sendable {
             held.last += 1
             let id = held.last
             held.deadline.committed(id, at: now)
-            held.frames.append(Frame(id: id, slot: slot, retire: retire, answer: { answer(id, $0) }))
+            let settle: @Sendable (Result<Feedback, RenderingError>) -> Void = { outcome in
+                answer(id, outcome)
+                signal()
+            }
+            held.frames.append(Frame(id: id, slot: slot, retire: retire, answer: settle))
             return (id, held.watch() ? held.deadline.limit : nil)
         }
         watch(after: limit)
@@ -248,6 +254,33 @@ final class FrameSchedule: Sendable {
             lost.settled?.resolve(with: .failure(lost.failure))
         case nil: ()
         }
+    }
+
+    // --- [BLOCKING_WORK]
+
+    func run<Value: Sendable>(on queue: DispatchQueue, _ work: @escaping @Sendable () throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
+        try await settled()
+        _ = try clearFault()
+        let slot = try await acquire()
+        let result = Deferred<Value, RenderingError>()
+        let refused: @Sendable (GPUCommitMetrics.ID, Result<Feedback, RenderingError>) -> Void = { _, outcome in
+            switch outcome {
+            case .failure(let failure): result.resolve(with: .failure(failure))
+            case .success: ()
+            }
+        }
+        do {
+            let id = try begin(on: slot, answer: refused)
+            queue.async { [self] in
+                let outcome = Result(catching: work)
+                complete(id, with: Feedback(start: 0, end: 0, error: nil))
+                result.resolve(with: outcome)
+            }
+        } catch {
+            release(slot)
+            throw error
+        }
+        return try await withTaskCancellationShield { () async throws(RenderingError) in try await result.value() }
     }
 
     // --- [RECOVERY]
