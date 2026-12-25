@@ -271,7 +271,7 @@
             [part~='Tabs-indicator'] { inset-block: auto 0; block-size: 0; border-block-end: 2px solid var(--tone-fill); translate: var(--active-tab-left, 0); &:dir(rtl) { translate: calc(-1 * var(--active-tab-right, 0px)); } }
         }
 
-        &[data-height='longest'] [part~='Tabs-panel'] { grid-area: 1 / 1; &[data-hidden] { display: block; visibility: hidden; } }
+        &[data-height='longest'] [part~='Tabs-panel'] { grid-area: 1 / 1; &[data-hidden] { visibility: hidden; } }
 
         @media (forced-colors: active) { [part~='Tabs-tab'][aria-selected='true'] { color: HighlightText; forced-color-adjust: none; background: Highlight; } }
     }

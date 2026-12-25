@@ -306,7 +306,7 @@
         [part~='Hero-pair'] { block-size: var(--pair-size, 100%); }
     }
 
-    :is([part~='Hero-previous'], [part~='Hero-next']) { flex: none; font-variant-numeric: tabular-nums; &[hidden] { display: inline-flex; visibility: hidden; } }
+    :is([part~='Hero-previous'], [part~='Hero-next']) { flex: none; font-variant-numeric: tabular-nums; &[data-empty] { visibility: hidden; } }
 
     /* --- [CALENDAR] */
 

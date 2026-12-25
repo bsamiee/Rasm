@@ -80,7 +80,12 @@ const NavigationTabs = <Msg, R = never>(h: Html.H<Msg>, { key, label, tabs, curr
                 h.div
                     .key('panels')
                     .attr('part', 'panels')
-                    .children(tabs.map((tab) => parts.panel({ element: h.div.key(tab.id), value: tab.id })?.children(tab.children()))),
+                    .children(
+                        tabs.map((tab) => {
+                            const panel = parts.panel({ element: h.div.key(tab.id), value: tab.id });
+                            return (height === 'longest' ? panel?.attr('hidden', undefined) : panel)?.children(tab.children());
+                        }),
+                    ),
             ),
     });
 

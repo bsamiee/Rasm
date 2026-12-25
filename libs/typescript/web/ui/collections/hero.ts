@@ -75,29 +75,26 @@ const computeLayout = (
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const HeroViewport = Html.component({
-    name: 'CollectionHero',
-    props: Schema.Struct({ geometry: Geometry, count: Schema.Int, activeIndex: Schema.Int }),
-    model: Schema.Struct({ availableSize: Schema.NullOr(Schema.Finite), startIndex: Schema.Int, pressedIndex: Schema.NullOr(Schema.Int) }),
-    message: Message,
-}).make({
+const HeroViewport = Html.component({ name: 'CollectionHero', props: Schema.Struct({ geometry: Geometry, count: Schema.Int, activeIndex: Schema.Int }), model: Schema.Struct({ availableSize: Schema.NullOr(Schema.Finite), startIndex: Schema.Int, pressedIndex: Schema.NullOr(Schema.Int) }), message: Message }).make({
     init: ($) => ({ availableSize: null, startIndex: computeLayout($.props.geometry, $.props).startIndex, pressedIndex: null }),
     onPropsChange: () => Message.ChangedProps(),
     update: ($, message) => {
         const { geometry, count, activeIndex } = $.props;
-        const model = Message.match(message, {
-            Resized: ({ width, height }) => ({ ...$.model, availableSize: geometry.axis === 'block' ? height : width }),
-            ChangedProps: () => $.model,
-            StartedPress: () => ({ ...$.model, pressedIndex: activeIndex }),
-            EndedPress: () => ({ ...$.model, pressedIndex: null }),
-        });
+        const model = Message.match(message, { Resized: ({ width, height }) => ({ ...$.model, availableSize: geometry.axis === 'block' ? height : width }), ChangedProps: () => $.model, StartedPress: () => ({ ...$.model, pressedIndex: activeIndex }), EndedPress: () => ({ ...$.model, pressedIndex: null }) });
         return $.set({ ...model, startIndex: model.pressedIndex === null ? computeLayout(geometry, { ...model, count, activeIndex }).startIndex : model.startIndex });
     },
     parts: (p, { availableSize, startIndex, pressedIndex }) => ({
         availableSize,
         startIndex,
         activeIndex: Number.clamp(pressedIndex ?? p.props.activeIndex, { minimum: 0, maximum: Number.max(0, p.props.count - 1) }),
-        viewport: p.part('div', (viewport) => viewport.on('pointerdown', Message.StartedPress()).on('pointerup', Message.EndedPress()).on('pointercancel', Message.EndedPress()).on('pointerleave', Message.EndedPress()).onMount(HtmlMount.Size().pipe(Mount.map(Message.Resized)))),
+        viewport: p.part('div', (viewport) =>
+            viewport
+                .on('pointerdown', Message.StartedPress())
+                .on('pointerup', Message.EndedPress())
+                .on('pointercancel', Message.EndedPress())
+                .on('pointerleave', Message.EndedPress())
+                .onMount(HtmlMount.Size().pipe(Mount.map(Message.Resized))),
+        ),
     }),
 });
 
@@ -128,7 +125,7 @@ const draw = <Item, Msg, R>(h: Localized<Msg>, { isPair, ...geometry }: Collecti
             });
             const drawOverflow = (side: 'previous' | 'next', count: number, targetIndex: number) => {
                 const button = decorate(h.button.attrs({ type: 'button', part: `Hero-${side}` }), 'button', { size: 's' })
-                    .attr('hidden', count === 0 ? '' : undefined)
+                    .attr('data-empty', count === 0 ? '' : undefined)
                     .children(h.span.attr('data-visually-hidden', '').children(messages[`${side}Items`](count)), h.span.attr('aria-hidden', 'true').children(format.number(count)));
                 return Array.match(rows.slice(targetIndex, targetIndex + 1), { onEmpty: () => button, onNonEmpty: ([row]) => collection.rowTrigger(button, row.id) });
             };
