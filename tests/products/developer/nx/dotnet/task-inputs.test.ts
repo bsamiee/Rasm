@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-dotnet';
@@ -28,6 +28,20 @@ describe('task hashes', () => {
         const [first, ...rest] = await Array.fromAsync(sources, ([installer, unrelated]) => hashed(workspace, task, { HOST_INSTALLER: installer, ...(unrelated !== undefined && { OTHER_INSTALLER: unrelated }) }));
 
         expect(rest.map((value) => value === first)).toStrictEqual([false, true, true]);
+    });
+
+    test('hashes a folder an NxExternalPath item names by its entries, whenever they were installed', async ({ workspace, report, scratch }) => {
+        const installed = scratch('installed-');
+        workspace.write(report({ 'apps/App/App.csproj': { externalPaths: [installed] } }));
+        const keyed = async () => hashed(workspace, { graph: await workspace.graph(plugin), project: 'App', target: 'build' });
+        const first = await keyed();
+
+        utimesSync(installed, 1, 1);
+        const reinstalled = await keyed();
+        writeFileSync(join(installed, 'Host.dll'), '');
+        const added = await keyed();
+
+        expect([reinstalled === first, added === first]).toStrictEqual([true, false]);
     });
 
     test.for(['build', 'check--dotnet'])('hashes in %s the version of the SDK dotnet resolves', async (target, { workspace, analyzer, report }) => {

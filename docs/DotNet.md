@@ -299,7 +299,7 @@ Inference rules:
 - Project names are the `PackageId` of packable projects and the project file name of others
 - Configurations come from each project's `Configurations` property, lowercased (`-c debug`, `-c interface`, `-c xcode-asan`)
 - `NxPlatforms` names the systems that run a configuration, and every other system keeps its name on each row and ends its tasks
-- Task hashes hold every MSBuild file a project imports but `Directory.Packages.props`, its items, lock files, `dotnet --version`, and `DOTNET_ROOT`
+- Task hashes hold every MSBuild file a project imports but `Directory.Packages.props`, its items, lock files, and `dotnet --version`
 - Library builds and every `check` hash reference assemblies of referenced projects, so an edit inside a method body keeps their keys
 - Nx looks up a dependent whose references on disk give a cached key first, so an edit inside a method body builds its own project alone
 - Builds that copy references or native libraries, and packs, hash the sources of the projects below them

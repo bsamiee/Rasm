@@ -1,3 +1,4 @@
+import { readdirSync, statSync } from 'node:fs';
 import { basename, posix, resolve } from 'node:path';
 import { platform } from 'node:process';
 import { DependencyType, escapeGlob, type ProjectGraphExternalNode, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
@@ -141,7 +142,7 @@ const plugin = Plugin({
                     const external: readonly ProjectGraphExternalNode[] = Array.match(installed, {
                         onEmpty: Array.empty,
                         onNonEmpty: (paths) => {
-                            const digest = hashObject(paths.map((path) => [basename(path), Plugin.installedFileHash(path)]));
+                            const digest = hashObject(paths.map((path) => [basename(path), statSync(path, { throwIfNoEntry: false })?.isDirectory() === true ? readdirSync(path).toSorted() : Plugin.installedFileHash(path)]));
                             return [{ name: `msbuild:${node.name}`, type: 'msbuild', data: { packageName: node.name, version: digest, hash: digest } }];
                         },
                     });
