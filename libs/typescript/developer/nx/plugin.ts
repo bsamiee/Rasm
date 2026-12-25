@@ -118,6 +118,7 @@ type Answers<A, I> = {
     readonly tracks: (answer: A, file: string) => Partial<Omit<StampTrackers, 'folders'>>;
     readonly answer: (stale: Array.NonEmptyReadonlyArray<string>) => Effect.Effect<Record.ReadonlyRecord<string, Result.Result<A, Error>>, Error | readonly Error[], Runtime['Services']>;
 };
+type InstalledFile = { readonly identity: string; readonly hash: string };
 type AnswerEntry = { readonly key: string; readonly answers: Record.ReadonlyRecord<string, { readonly stamp: string; readonly answer: unknown }> };
 type NodeResult = Partial<StampTrackers> & { readonly projects?: Record.ReadonlyRecord<string, ProjectDefinition>; readonly externalNodes?: Record.ReadonlyRecord<string, ProjectGraphExternalNode>; readonly edges?: readonly RawProjectGraphDependency[]; readonly warnings?: readonly string[] };
 type PluginContext<Options> = ReturnType<typeof makePluginContext<Options>>;
@@ -146,13 +147,14 @@ const decodeSingleCommand = Schema.decodeUnknownOption(Schema.Struct({ ...Surrou
 
 // --- [GRAPH_MEMORY]
 
-const createGraphMemory = () => ({
+const createGraphMemory = (root?: string) => ({
+    root,
     cores: availableParallelism(),
     hashes: new Map<string, string | null>(),
     realpaths: new Map<string, string>(),
     globs: new Map<string, string>(),
     listings: new Map<string, Promise<readonly string[]>>(),
-    installed: new Map<string, string>(),
+    installed: { stamps: new Map<string, string>(), hashes: new Map<string, string | null>(), read: new Map<string, InstalledFile>(), stores: new Map<string, PluginCache<InstalledFile>>() },
     commands: new Map<string, ReturnType<typeof getPackageManagerCommand>>(),
     tsconfigs: new Map<string, unknown>(),
     bins: new Map<string, string | null>(),
@@ -168,11 +170,25 @@ const hashFileMemo = (at: string): string | null =>
         const stat = lstatSync(at, { throwIfNoEntry: false });
         return stat?.isDirectory() === true ? `${stat.mtimeMs}` : hashFile(at);
     });
+const installedStore = (root: string) => NxWorkspace.dataDirectory(root, `${NxWorkspace.slug(NxWorkspace.library.name)}-installed.hash`);
+const hashInstalled = (at: string, { root, installed } = memory()): string | null => {
+    const real = realpathMemo(at);
+    return installed.hashes.getOrInsertComputed(real, () => {
+        const stat = statSync(real, { bigint: true, throwIfNoEntry: false });
+        const identity = `${stat?.size}-${stat?.mtimeNs}`;
+        const held = stat?.isFile() === true && root !== undefined ? installed.stores.getOrInsertComputed(root, () => new PluginCache(installedStore(root))).get(real) : undefined;
+        const hash = held?.identity === identity ? held.hash : hashFileMemo(real);
+        (stat?.isFile() === true && hash !== null && held?.identity !== identity ? [hash] : []).forEach((found) => {
+            installed.read.set(real, { identity, hash: found });
+        });
+        return hash;
+    });
+};
 const isInstalled = (at: string): boolean => at.split(sep).includes('node_modules');
 const realpathMemo = (at: string): string => memory().realpaths.getOrInsertComputed(at, () => UndefinedOr.liftThrowable((f: string) => realpathSync(f))(at) ?? at);
 
 const stampTracked = Effect.fnUntraced(function* (workspaceRoot: string, entries: readonly Omit<StampTrackers, 'folders'>[]) {
-    const mem = memory();
+    const mem = activeGraph.getStore() ?? createGraphMemory(workspaceRoot);
     const unhashed = Array.dedupe(entries.flatMap(Struct.get('sources'))).filter((glob) => !mem.globs.has(glob));
     const sources = Effect.promise(() => hashMultiGlobWithWorkspaceContext(workspaceRoot, unhashed.map(Array.of)));
     const listings = Effect.forEach(entries, ({ listings: l }) => Effect.forEach(l, (p) => Effect.promise(() => mem.listings.getOrInsertComputed(p, () => globWithWorkspaceContext(workspaceRoot, [p]))), { concurrency: 'unbounded' }), { concurrency: 'unbounded' });
@@ -188,9 +204,11 @@ const stampTracked = Effect.fnUntraced(function* (workspaceRoot: string, entries
     );
     const variables = Function.memoize((environment: StampTrackers['environment']) => hashObject(environment.flatMap(select)));
     return entries.map(({ sources: globs, installed, environment, executables }, i) => {
-        const installedHash = mem.installed.getOrInsertComputed(hashArray([...installed]), () => hashObject(installed.map((at) => [at, realpathMemo(at), hashFileMemo(at)])));
+        const installedHash = mem.installed.stamps.getOrInsertComputed(hashArray([...installed]), () => hashObject(installed.map((at) => [at, realpathMemo(at), hashInstalled(at, mem)])));
         const bins =
-            executables.length > 0 && whichMod !== undefined ? [hashObject(executables.map((c) => [c, Option.match(Option.fromNullishOr(mem.bins.getOrInsertComputed(c, () => whichMod.default.sync(c, { nothrow: true }))), { onNone: Function.constNull, onSome: (f) => [f, hashFileMemo(f)] as const })] as const))] : [];
+            executables.length > 0 && whichMod !== undefined
+                ? [hashObject(executables.map((c) => [c, Option.match(Option.fromNullishOr(mem.bins.getOrInsertComputed(c, () => whichMod.default.sync(c, { nothrow: true }))), { onNone: Function.constNull, onSome: (f) => [f, hashInstalled(f, mem)] as const })] as const))]
+                : [];
         return hashArray([hashArray(globs.map((glob) => mem.globs.get(glob) ?? '')), hashArray((listed[i] ?? []).flat().toSorted()), installedHash, variables(environment), ...bins]);
     });
 });
@@ -207,6 +225,13 @@ const publishCache = Effect.fnUntraced(function* <Entry>(path: string, generatio
         new PluginCache(path, entries, Struct.keys(entries)).writeToDisk();
     }).pipe(Effect.when(Effect.sync(() => getDaemonClientEnvGeneration() === generation)));
     yield* Runtime.provide(Runtime.hold(`${path}.lock`).pipe(Effect.andThen(write)));
+});
+
+const publishInstalled = Effect.fnUntraced(function* (root: string, generation: number) {
+    const { read } = memory().installed;
+    const found = Object.fromEntries(read);
+    read.clear();
+    yield* Record.isEmptyRecord(found) ? Effect.void : publishCache<InstalledFile>(installedStore(root), generation, (entries) => ({ ...Record.filter(entries, (_, at) => existsSync(at)), ...found }));
 });
 
 // --- [ANSWERS]
@@ -941,6 +966,7 @@ const Plugin = Object.assign(
                 })),
             );
             yield* current && dirty ? write : Effect.void;
+            yield* publishInstalled(workspaceRoot, envGen);
             const results: CreateNodesResultArray = ordered.map(({ file, result }) => [file, result]);
             return Array.isReadonlyArrayNonEmpty(errors) ? yield* Effect.die(new AggregateCreateNodesError(errors, results)) : results;
         });
@@ -954,7 +980,7 @@ const Plugin = Object.assign(
                 return Array.match(isPluginEnabled(pluginName) ? files : [], {
                     onEmpty: () => Promise.resolve(Array.empty<readonly [string, CreateNodesResult]>()),
                     onNonEmpty: (matched) => {
-                        const graph = graphs.getOrInsertComputed(context.nxJsonConfiguration, () => new Map()).getOrInsertComputed(context.workspaceRoot, () => createGraphMemory());
+                        const graph = graphs.getOrInsertComputed(context.nxJsonConfiguration, () => new Map()).getOrInsertComputed(context.workspaceRoot, () => createGraphMemory(context.workspaceRoot));
                         return activeGraph.run(graph, () => Effect.runPromise(runNodes(matched, raw, context)));
                     },
                 });
@@ -963,8 +989,9 @@ const Plugin = Object.assign(
         return { name: pluginName, createNodes, ...(createDependencies !== undefined && { createDependencies }), ...(preTasksExecution !== undefined && { preTasksExecution }), ...(postTasksExecution !== undefined && { postTasksExecution }) };
     },
     {
-        installedFileHash: Function.compose(realpathMemo, hashFileMemo),
+        installedFileHash: (at: string) => hashInstalled(at),
         imports,
+        answers: answerFiles,
         executors,
         implementation,
         configInputs,

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, statSync, utimesSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, statSync, utimesSync } from 'node:fs';
 import { dirname, isAbsolute, join, posix, resolve } from 'node:path';
 import process, { execPath } from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -189,6 +189,24 @@ describe('cached entries', () => {
 
         expect([initial, warm, mtimeMs, moved]).toStrictEqual([['first', 'second'], 'first', 1_000_000, ['edited', 'second']]);
         expect([workspace.root, first, second].map((root) => existsSync(join(root, 'data/reading.hash')))).toStrictEqual(written);
+    });
+
+    it('read an installed file again only where its size or time differs, and keep the inference where its content is equal', async ({ workspace }) => {
+        const plugin = reading(['tool.lock']);
+        const described = (text: string) => inferred(plugin, workspace.write({ 'read.txt': text }).root, 'tool.lock').then((lib) => lib?.metadata?.description);
+        const installed = join(workspace.root, 'installed.json');
+        workspace.write({ 'nx.json': '{}', 'tool.lock': '1', 'installed.json': 'one' });
+        const first = await described('first');
+
+        chmodSync(installed, 0);
+        const unread = await described('second');
+        chmodSync(installed, 0o644);
+        utimesSync(installed, 1000, 1000);
+        const equal = await described('third');
+        workspace.write({ 'installed.json': 'two' });
+        const edited = await described('fourth');
+
+        expect([first, unread, equal, edited]).toStrictEqual(['first', 'first', 'first', 'fourth']);
     });
 
     it.for([
