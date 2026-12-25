@@ -37,26 +37,42 @@
         aspect-ratio: var(--chart-ratio, 2);
         container-type: size;
 
-        > :is(svg, [part~='Chart-raster']) { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; }
+        > :is(svg, [part~='Chart-raster'], [part~='Chart-marks']), > [part~='Chart-marks'] > div, > [part~='Chart-marks'] > div > svg { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; }
     }
 
-    [part~='Chart-marks'] { transition: none; }
+    [part~='Chart-marks'] {
+        svg { overflow: visible; isolation: isolate; }
 
-    [part~='Chart-marks']:is([data-entering], [data-ending-style]) { transition: opacity var(--motion-effects); }
+        > [data-slides] { clip-path: var(--chart-window, none); > svg { translate: var(--chart-shift, none); transition: translate var(--motion-spatial); } }
 
-    [part~='Chart-marks'][data-entering] { @starting-style { opacity: 0; } }
+        [data-entering] {
+            mix-blend-mode: plus-lighter;
+            transition: opacity var(--motion-effects);
 
-    [part~='Chart-marks'][data-ending-style] { opacity: 0; }
+            @starting-style { opacity: 0; }
+        }
 
-    :is([part~='Chart-raster'][data-enter-axis='x'], [part~='Chart-marks'][data-enter-axis='x'] > g > g > *) { animation: chart-enter-x var(--motion-spatial-slow); }
+        [data-ending-style] { opacity: 0; transition: opacity var(--motion-effects); }
+    }
 
-    :is([part~='Chart-raster'][data-enter-axis='y'], [part~='Chart-marks'][data-enter-axis='y'] > g > g > *) { animation: chart-enter-y var(--motion-spatial-slow); }
+    [part~='Chart-marks'] [data-moving] {
+        opacity: 1;
+        transition: clip-path var(--motion-spatial), fill var(--motion-effects);
 
-    [part~='Chart-marks'][data-enter-axis] > g > g > :has([data-path]) { --chart-from: var(--chart-start, 0); }
+        &[data-ending-style] { transition: clip-path var(--motion-effects); }
 
-    [part~='Chart-marks'][data-enter-axis='x'] > g > g > :has([data-path]) { animation-name: chart-enter-y; }
+        @starting-style { clip-path: var(--chart-was, none); fill: var(--chart-tint, none); }
+    }
 
-    [part~='Chart-marks'][data-enter-axis='y'] > g > g > :has([data-path]) { animation-name: chart-enter-x; }
+    :is([part~='Chart-raster'][data-enter-axis='x'], [part~='Chart-marks'][data-enter-axis='x'] > div) { animation: chart-enter-x var(--motion-spatial-slow); }
+
+    :is([part~='Chart-raster'][data-enter-axis='y'], [part~='Chart-marks'][data-enter-axis='y'] > div) { animation: chart-enter-y var(--motion-spatial-slow); }
+
+    [part~='Chart-marks'][data-enter-axis] > div:has([data-path]) { --chart-from: var(--chart-start, 0); }
+
+    [part~='Chart-marks'][data-enter-axis='x'] > div:has([data-path]) { animation-name: chart-enter-y; }
+
+    [part~='Chart-marks'][data-enter-axis='y'] > div:has([data-path]) { animation-name: chart-enter-x; }
 
     [data-enter-axis='radius'] { animation: chart-enter-radius var(--motion-spatial-slow); }
 
@@ -81,8 +97,10 @@
         margin: 0;
         list-style: '';
 
-        :is(button, span)::before { display: inline-block; inline-size: 0.75em; block-size: 0.75em; margin-inline-end: var(--chart-gap-narrow); content: ''; background: var(--series-color, currentcolor); border-radius: var(--chart-corner-inner); }
+        [part~='Chart-swatch'] { margin-inline-end: var(--chart-gap-narrow); vertical-align: -0.05em; }
     }
+
+    [part~='Chart-swatch'] { display: inline-block; inline-size: 1.5em; block-size: 0.75em; overflow: visible; }
 
     [part~='Chart-legendItem'] {
         min-block-size: 1.5rem;
@@ -94,7 +112,7 @@
 
         &[aria-pressed='false'] { text-decoration: line-through; }
 
-        &[aria-pressed='false']::before { background: none; box-shadow: inset 0 0 0 1px var(--series-color, currentcolor); }
+        &[aria-pressed='false'] > [part~='Chart-swatch'] { opacity: 0.4; }
     }
 
     :is([part~='Chart-tooltip'], [part~='Chart-latest']) {
@@ -126,11 +144,11 @@
 
         dl > div { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--chart-gap); }
 
-        dl > div::before { grid-row: 1; align-self: center; inline-size: 0.75em; block-size: 2px; content: ''; background: var(--series-color, currentcolor); }
+        dl > div > [part~='Chart-swatch'] { align-self: center; }
 
         dt { color: var(--color-secondary, inherit); }
 
-        dt:empty, div:has(> dt:empty)::before { display: none; }
+        dt:empty, div:has(> dt:empty) > [part~='Chart-swatch'] { display: none; }
 
         dd { margin: 0; }
     }
@@ -176,7 +194,7 @@
         > svg { display: block; inline-size: 100%; block-size: 100%; overflow: visible; }
     }
 
-    @media (forced-colors: active) { [part~='Chart-root'] svg, [part~='Chart-legend'] ::before, [part~='Chart-tooltip'] ::before { forced-color-adjust: none; } }
+    @media (forced-colors: active) { [part~='Chart-root'] svg { forced-color-adjust: none; } }
 }
 
 /* --- [KEYFRAMES] --------------------------------------------------------------------- */

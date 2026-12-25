@@ -25,8 +25,10 @@
         "./scene/redraw": "./scene/redraw.ts",
         "./series": "./series.ts",
         "./sound": "./sound.ts",
+        "./packed-scale": "./packed-scale.ts",
         "./sparkline": "./sparkline.ts",
         "./theme": "./theme.ts",
+        "./with-minimum-length": "./with-minimum-length.ts",
         "./waveform": "./waveform.ts",
         "./with-dots": "./with-dots.ts",
         "./package.json": "./package.json"

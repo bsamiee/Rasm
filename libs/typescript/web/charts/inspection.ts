@@ -2,7 +2,7 @@ import { resolveChartFocusStrategy } from '@tanstack/charts/cursor/host';
 import { findNearestPoint, viewportInteractionPoints } from '@tanstack/charts/scene';
 import type { ChartFocusStrategy, ChartPoint, ChartScene, ChartValue, ResolvedScale, SceneNode, SceneRect, StaticChartDefinition } from '@tanstack/charts/types';
 import { Array, Match, Number, Option, Order, Predicate, Record, Schema } from 'effect';
-import { ownersOf } from '#/scene/owners';
+import { SceneSeries } from '#/scene/series';
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -135,7 +135,7 @@ class ChartInspection<D, X extends ChartValue, Y extends ChartValue> {
         const length = axis === 'x' ? 'width' : 'height';
         const [first, last] = Option.match(this.#scale(axis), { onNone: () => [], onSome: ({ domain, map }) => [domain[0], domain.at(-1)].map(map) });
         const read = new Set<unknown>(reading.points.map(({ datum }) => datum));
-        const sides = boxesOf(nodes).flatMap((box) => (ownersOf(box).some(({ datum }) => read.has(datum)) ? [box[axis], box[axis] + box[length]] : []));
+        const sides = boxesOf(nodes).flatMap((box) => (SceneSeries.ownersOf(box).some(({ datum }) => read.has(datum)) ? [box[axis], box[axis] + box[length]] : []));
         const start = chart[axis];
         const end = start + chart[length];
         const rises = Order.isLessThanOrEqualTo(Number.Order)(first ?? 0, last ?? 0);

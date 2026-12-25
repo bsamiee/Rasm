@@ -105,7 +105,7 @@ describe('@rasm/web-charts', () => {
                                     root.setProps({ rows, markBudget });
                                 }).pipe(
                                     Effect.andThen(rendered),
-                                    Effect.map(() => ({ circles: node.querySelectorAll('[part~=Chart-marks]:not([data-ending-style]) circle').length, painted: node.querySelector('canvas') !== null })),
+                                    Effect.map(() => ({ circles: node.querySelectorAll('[part~=Chart-marks] svg > g:not([data-ending-style]) circle').length, painted: node.querySelector('canvas') !== null })),
                                 ),
                             ).pipe(run),
                         verify: (drawn, { here }) => {

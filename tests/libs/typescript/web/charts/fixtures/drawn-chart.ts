@@ -59,6 +59,21 @@ const drawChart = Effect.fnUntraced(function* <Data extends object>(state: Case.
                 const { e, f } = node.getCTM() ?? new DOMMatrix();
                 return { tag: node.tagName, series: node.dataset['series'], opacity: node.getAttribute('opacity'), x: x + e + width / 2, y: y + f + height / 2, width, left: x + e, right: x + e + width, top: y + f, bottom: y + f + height };
             }),
+        hold: (data: Data) =>
+            Effect.callback<void>((resume) => {
+                const observer = new MutationObserver(() => {
+                    container
+                        .querySelector('[part~=Chart-marks]')
+                        ?.getAnimations({ subtree: true })
+                        .forEach((move) => {
+                            move.pause();
+                            observer.disconnect();
+                            resume(Effect.void);
+                        });
+                });
+                observer.observe(container, { attributes: true, childList: true, subtree: true });
+                root.send({ _tag: 'Supplied', data });
+            }).pipe(Effect.andThen(settled)),
         told: () => container.querySelector('output')?.textContent,
         tooltips: () => [...container.querySelectorAll<HTMLElement>('[part~=Chart-tooltip]')].map((tooltip) => (tooltip.checkVisibility() ? [...tooltip.querySelectorAll('strong, dl > div, p')].map(rowOf).join(' | ') : null)),
         point: (x: number, y: number) =>
