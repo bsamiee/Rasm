@@ -215,9 +215,9 @@ public struct SettingsShell<Selection: Hashable & Sendable, Content: View>: View
                     }
                 }
             }.listStyle(.sidebar).overlay { matches.isEmpty ? ContentUnavailableView.search(text: query) : nil }
-        }.onChange(of: ids) { highlighted = highlighted.flatMap { ids.contains($0) ? $0 : nil } ?? fallback }.onChange(of: query) { highlighted = fallback }.onChange(of: current, initial: true) {
-            highlighted = matcher.isEmpty ? fallback : highlighted.flatMap { ids.contains($0) ? $0 : nil } ?? fallback
-        }
+        }.onExitCommand(perform: query.isEmpty ? nil : { query = "" }).onChange(of: ids) { highlighted = highlighted.flatMap { ids.contains($0) ? $0 : nil } ?? fallback }.onChange(of: query) {
+            highlighted = fallback
+        }.onChange(of: current, initial: true) { highlighted = matcher.isEmpty ? fallback : highlighted.flatMap { ids.contains($0) ? $0 : nil } ?? fallback }
     }
 
     private func resultRow(_ result: SettingsResult, highlighted: Bool) -> some View {

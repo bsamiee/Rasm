@@ -149,7 +149,7 @@ struct CommandPaletteView: View {
         SearchField(configuration.placeholder, text: $query).font(theme.typography.title3).focused($searchFocused).onAppear { searchFocused = true }.onSubmit { active.map(onSelect) }.onKeyPress(
             keys: [.upArrow, .downArrow], phases: [.down, .repeat]
         ) { press in
-            let next = press.modifiers.isEmpty ? RovingFocus.step(in: eligible, current: highlightedID, offset: press.key == .upArrow ? -1 : 1) : nil
+            let next = press.heldModifiers.isEmpty ? RovingFocus.step(in: eligible, current: highlightedID, offset: press.key == .upArrow ? -1 : 1) : nil
             highlightedID = next ?? highlightedID
             return next == nil ? .ignored : .handled
         }
